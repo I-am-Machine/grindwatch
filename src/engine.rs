@@ -88,6 +88,17 @@ const STUCK_STILL: f64 = 60.0;
 const STUCK_NO_EXP: f64 = 90.0;
 /// SP potions that last less than this get a message (and again when they are used up).
 const POTS_LOW: f64 = 3600.0;
+
+/// What is due about converters: 2 all used up, 1 last less than `POTS_LOW`, else 0.
+fn conv_stage(count: u32, left: Option<f64>) -> u8 {
+    if count == 0 {
+        2
+    } else if left.is_some_and(|l| l < POTS_LOW) {
+        1
+    } else {
+        0
+    }
+}
 /// A hunting character whose inventory is closed or off the potion tab this long gets one
 /// message (nothing can be counted then).
 const INV_CLOSED_MSG: f64 = 600.0;
@@ -289,6 +300,16 @@ fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::Telegra
     (!stocks.is_empty()).then_some(load)
 }
 
+/// An elemental converter the character's autohunt uses: icon and count once the inventory
+/// showed it, and pieces used while hunting lately.
+#[derive(Clone)]
+pub struct ConvItem {
+    pub element: grindwatch::pots::Element,
+    pub icon: Option<Arc<Rgba>>,
+    pub count: Option<u32>,
+    pub uses: u32,
+}
+
 /// (`Default` only for tests: a character with nothing read yet.)
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
@@ -315,6 +336,13 @@ pub struct CharView {
     pub heal_on: bool,
     pub heal: Option<(u32, Option<f64>, f64)>,
     pub heal_items: Vec<PotItem>,
+    /// The elemental converters its autohunt uses, counted like the potions: on/off, all of them
+    /// together (count, used per hour, seconds since seen), and each element.
+    pub conv_on: bool,
+    pub conv: Option<(u32, Option<f64>, f64)>,
+    pub conv_items: Vec<ConvItem>,
+    /// Converters used up while hunting that the player took out (to count them again).
+    pub conv_open: Vec<ConvItem>,
     /// Weight of the autopot's potions in the inventory and taken off per hour, once known.
     pub pot_weight: Option<(f64, f64)>,
     /// What the inventory window shows, and for how many seconds already.
@@ -832,6 +860,7 @@ struct Client {
     pots: grindwatch::pots::PotWatch,
     pot_stage: u8,
     heal_stage: u8,
+    conv_stage: u8,
     /// What the inventory shows (closed, another tab, the potions) and since when, and whether
     /// the player was told that nothing can be counted.
     inv_view: (InvView, f64),
@@ -1060,6 +1089,7 @@ impl Client {
             pots: Default::default(),
             pot_stage: 0,
             heal_stage: 0,
+            conv_stage: 0,
             inv_view: (InvView::Potions, 0.0),
             inv_sent: false,
             sp_dry_at: f64::NEG_INFINITY,
@@ -1409,6 +1439,7 @@ impl Client {
         self.pots = Default::default();
         self.pot_stage = 0;
         self.heal_stage = 0;
+        self.conv_stage = 0;
         self.inv_sent = false;
         self.sp_dry_at = f64::NEG_INFINITY;
         self.pot_guess = false;
@@ -2647,8 +2678,12 @@ impl Engine {
             if c.inv_view.0 != view {
                 c.inv_view = (view, now);
             }
-            // Out of pots mode only a closed inventory matters (the weight shows on every tab).
-            let active = self.notifier.as_ref().is_some_and(|n| n.state().cfg.pots_active(&name));
+            // Out of pots mode only a closed inventory matters (the weight shows on every tab),
+            // unless the character's converters are counted.
+            let active = self.notifier.as_ref().is_some_and(|n| {
+                let cfg = &n.state().cfg;
+                cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty()
+            });
             let missing = if active { view != InvView::Potions } else { view == InvView::Closed };
             if !missing {
                 c.inv_sent = false;
@@ -2696,6 +2731,13 @@ impl Engine {
                             added |= st.cfg.add_pot_item(&name, hp, &u.sig);
                         }
                     }
+                    // A converter used up while hunting: the character's autohunt uses it. One use
+                    // says so already, nothing else takes one away while hunting.
+                    for (e, _, _, used) in c.pots.converters() {
+                        if used >= 1 && !st.cfg.conv_removed(&name, e) {
+                            added |= st.cfg.add_conv(&name, e);
+                        }
+                    }
                     // Items of known kind that were learnt wrong earlier move to their kind.
                     for hp in [false, true] {
                         for sig in st.cfg.pot_sigs(&name, hp) {
@@ -2741,6 +2783,18 @@ impl Engine {
                         if !hp {
                             c.pot_guess = false;
                         }
+                    }
+                }
+                // The converters the same way (all elements it uses together).
+                let elements = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.conv_elements(&name));
+                if let Some(grindwatch::pots::Stock { count, rate, .. }) = c.pots.converter_stock(&elements, now) {
+                    let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
+                    let stage = conv_stage(count, left);
+                    if stage > c.conv_stage {
+                        c.conv_stage = stage;
+                        self.events.push(NotifyEvent { char: name.clone(), what: What::Converter { count, left }, map: c.map.clone(), at: now, cause: None, since: None });
+                    } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
+                        c.conv_stage = 0;
                     }
                 }
             }
@@ -3498,6 +3552,28 @@ impl Engine {
         }
         let pots_on = !sp_sigs.is_empty();
         let heal_on = !hp_sigs.is_empty();
+        // Converters: the elements its autohunt uses, each with what the inventory showed.
+        let seen = c.pots.converters();
+        let (elements, conv_open) = match (&c.name, &self.notifier) {
+            (Some(name), Some(n)) => {
+                let st = n.state();
+                let open = seen
+                    .iter()
+                    .filter(|s| s.3 > 0 && st.cfg.conv_removed(name, s.0))
+                    .map(|s| ConvItem { element: s.0, icon: Some(Arc::new(s.1.clone())), count: Some(s.2), uses: s.3 })
+                    .collect();
+                (st.cfg.conv_elements(name), open)
+            }
+            _ => Default::default(),
+        };
+        let conv_items: Vec<ConvItem> = elements
+            .iter()
+            .map(|e| {
+                let s = seen.iter().find(|s| s.0 == *e);
+                ConvItem { element: *e, icon: s.map(|s| Arc::new(s.1.clone())), count: s.map(|s| s.2), uses: s.map_or(0, |s| s.3) }
+            })
+            .collect();
+        let conv = c.pots.converter_stock(&elements, now).map(|s| (s.count, s.rate, s.age));
         let pots = sp_stock.as_ref().map(|s| (s.count, s.rate, s.age));
         let heal = hp_stock.as_ref().map(|s| (s.count, s.rate, s.age));
         // The autopot's potions take weight off while they last (see `pots::time_to_limit`):
@@ -3779,6 +3855,10 @@ impl Engine {
             heal_on,
             heal,
             heal_items,
+            conv_on: !elements.is_empty(),
+            conv,
+            conv_items,
+            conv_open,
             pot_weight,
             inv_view: c.inv_view.0,
             inv_since: now - c.inv_view.1,

@@ -26,7 +26,7 @@
 
 use super::super::{estimated, free_without_pots, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -311,6 +311,7 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
     if inv_hint(c).is_some() {
         let s = match c.inv_view {
             InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
+            InvView::Closed if c.conv_on => "Inventar zu: Converter und Gewicht unbekannt",
             InvView::Closed => "Inventar zu: Gewicht unbekannt",
             _ => "Inventar nicht im Tab mit den Tränken",
         };
@@ -321,6 +322,9 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         if on {
             found.extend(pots_warning(c, hp));
         }
+    }
+    if c.conv_on {
+        found.extend(conv_warning(c));
     }
     let full = status_line(&(Tone::Good, String::new()), c.autohunt, c.weight_full_secs);
     match (full, c.weight) {
@@ -352,6 +356,20 @@ fn pots_warning(c: &CharView, hp: bool) -> Option<(String, Color32)> {
     }
     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
     Some((format!("{} reichen noch ~{}", what, duration_short(left)), color))
+}
+
+/// Converters that run out within three hours or are gone, like `pots_warning`.
+fn conv_warning(c: &CharView) -> Option<(String, Color32)> {
+    let (_, _, color, _) = conv_cell(c);
+    if color != BAD && color != WARN {
+        return None;
+    }
+    let (count, rate, _) = c.conv?;
+    if count == 0 {
+        return Some(("Converter alle".to_string(), BAD));
+    }
+    let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
+    Some((format!("Converter reichen noch ~{}", duration_short(left)), color))
 }
 
 /// A piece of the single line ("kompakt").
@@ -1051,6 +1069,14 @@ impl App {
                 sub,
             });
         }
+        // The elemental converters autohunt uses, the one the character has most of first.
+        if c.conv_on {
+            let (count, sub, color, _) = conv_cell(c);
+            let mut known: Vec<_> = c.conv_items.iter().filter_map(|p| Some((p.count.unwrap_or(0), p.element, p.icon.as_ref()?))).collect();
+            known.sort_by_key(|p| std::cmp::Reverse(p.0));
+            let icons = known.iter().take(MAX_ICONS).map(|(_, e, img)| self.pot_icon(ctx, &format!("conv-{}", e.key()), img).id()).collect();
+            pots.push(PotRow { label: "Converter", icons, dot: CONV, count, color: if stale { MUTED } else { color }, sub });
+        }
         let keep = if o.compact { 1 } else { MAX_WARNINGS };
         let mut panel = Panel {
             compact: o.compact,
@@ -1689,6 +1715,17 @@ mod tests {
         c.heal = Some((0, Some(50.0), 3.0));
         assert_eq!(warnings(&c), vec![w("Heal-Pots alle", BAD)]);
         c.heal_on = false;
+        // Converters: three left at three an hour, then gone.
+        c.conv_on = true;
+        c.conv = Some((3, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter reichen noch ~1:00 h", WARN)]);
+        c.conv = Some((2, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter reichen noch ~40 min", BAD)]);
+        c.conv = Some((0, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter alle", BAD)]);
+        c.conv = Some((30, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![]);
+        c.conv_on = false;
         c.pots_dry = true;
         assert_eq!(warnings(&c), vec![w("SP leer: SP-Pots vermutlich alle", BAD)]);
         c.pots_dry = false;
