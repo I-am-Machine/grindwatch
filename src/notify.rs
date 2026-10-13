@@ -71,7 +71,7 @@ pub enum Category {
     NoProgress,
     /// The storage run planned for all characters is near.
     Plan,
-    /// A character's SP or heal potions run out.
+    /// A character's SP or heal potions or its elemental converters run out.
     Pots,
     /// A hunting character's inventory is closed or not on the potion tab: nothing is counted.
     Inventory,
@@ -243,6 +243,9 @@ pub enum What {
     Plan(String),
     /// SP potions (`hp`: heal potions) left (0: all used up) and how long they last.
     Pots { hp: bool, count: u32, left: Option<f64> },
+    /// The elemental converters autohunt uses: how many are left (0: all used up) and how long
+    /// they last.
+    Converter { count: u32, left: Option<f64> },
     /// The incident `was`, open since `since`, is over: hunting again, all green.
     Resolved { was: Incident, since: f64 },
     /// The inventory of a hunting character is closed (`tab`: open, but not on the potion tab),
@@ -313,7 +316,7 @@ impl Event {
             What::Incident(_) => Category::DeadOrStopped,
             What::Card(_) => Category::Card,
             What::Plan(_) => Category::Plan,
-            What::Pots { .. } | What::SpDry { .. } => Category::Pots,
+            What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } => Category::Pots,
             What::Inventory { .. } => Category::Inventory,
         }
     }
@@ -328,6 +331,8 @@ impl Event {
             What::Pots { hp: false, .. } => "pots".into(),
             What::Pots { hp: true, count: 0, .. } => "heal0".into(),
             What::Pots { hp: true, .. } => "heal".into(),
+            What::Converter { count: 0, .. } => "conv0".into(),
+            What::Converter { .. } => "conv".into(),
             What::Inventory { .. } => "inv".into(),
             What::Resolved { .. } => "ok".into(),
         }
@@ -360,6 +365,11 @@ impl Event {
             What::Card(item) => format!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
             What::Plan(text) => format!("🧺 {}", text),
             What::Pots { hp, count: 0, .. } => format!("{} {}: {} sind alle{} · {}", pot_icon(*hp), c, pot_name(*hp), on_map, at),
+            What::Converter { count: 0, .. } => format!("📜 {}: Converter sind alle, die Waffe verliert ihr Element{} · {}", c, on_map, at),
+            What::Converter { count, left } => match left {
+                Some(s) => format!("📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => format!("📜 {}: noch {} Converter{} · {}", c, count, on_map, at),
+            },
             What::Resolved { was, since } => format!(
                 "✅ {}: wieder alles grün. {} (Problem seit {}, {}){} · {}",
                 c,
@@ -370,7 +380,7 @@ impl Event {
                 at
             ),
             What::Inventory { tab: false } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: true } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, die Pots werden nicht gezählt{} · {}", c, on_map, at),
+            What::Inventory { tab: true } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}", c, on_map, at),
             What::SpDry { since } => format!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -425,6 +435,8 @@ impl Event {
             What::Pots { hp, count: 0, .. } => Some(format!("{}: {} sind alle", c, pot_name(*hp))),
             What::SpDry { .. } => Some(format!("{}: SP leer, SP-Pots vermutlich alle", c)),
             What::Pots { hp, count, .. } => Some(format!("{}: nur noch {} {}", c, count, pot_name(*hp))),
+            What::Converter { count: 0, .. } => Some(format!("{}: Converter sind alle", c)),
+            What::Converter { count, .. } => Some(format!("{}: nur noch {} Converter", c, count)),
             What::Inventory { tab: false } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
             What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
             What::Inventory { tab: true } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
@@ -1519,6 +1531,32 @@ mod tests {
         assert!(gate.pass(&empty.note(&clock), &c, 0.0));
         assert!(!gate.pass(&note_dead(), &c, 0.0));
         assert!(!gate.pass(&inv.note(&clock), &c, 0.0));
+        c.pots_msg = false;
+        let mut gate = Gate::default();
+        assert!(!gate.pass(&empty.note(&clock), &c, 0.0));
+    }
+
+    #[test]
+    fn converters_running_low_and_empty() {
+        let ev = |what: What, at: f64| Event { char: "Mafioso".into(), what, map: Some("Stalactic Cave".into()), at, cause: None, since: None };
+        let low = ev(What::Converter { count: 2, left: Some(2400.0) }, 0.0);
+        let text = low.telegram_text(&clock);
+        assert!(text.starts_with("📜 Mafioso: noch 2 Converter, reichen etwa"), "{}", text);
+        assert!(text.contains("Stalactic Cave"), "{}", text);
+        let empty = ev(What::Converter { count: 0, left: None }, 60.0);
+        assert!(empty.telegram_text(&clock).starts_with("📜 Mafioso: Converter sind alle"), "{}", empty.telegram_text(&clock));
+        assert_eq!(empty.alert_text().as_deref(), Some("Mafioso: Converter sind alle"));
+        assert_eq!(low.alert_text().as_deref(), Some("Mafioso: nur noch 2 Converter"));
+        // The potion switch, steps of their own beside the SP and heal potions.
+        assert_eq!(empty.category(), Category::Pots);
+        let sp = ev(What::Pots { hp: false, count: 0, left: None }, 60.0);
+        assert_ne!(empty.note(&clock).key, sp.note(&clock).key);
+        assert_ne!(empty.note(&clock).key, low.note(&clock).key);
+        let mut gate = Gate::default();
+        let mut c = cfg();
+        assert!(gate.pass(&low.note(&clock), &c, 0.0));
+        assert!(gate.pass(&empty.note(&clock), &c, 60.0));
+        assert!(gate.pass(&sp.note(&clock), &c, 60.0));
         c.pots_msg = false;
         let mut gate = Gate::default();
         assert!(!gate.pass(&empty.note(&clock), &c, 0.0));

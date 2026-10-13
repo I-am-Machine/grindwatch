@@ -3,6 +3,8 @@
 //! SP potions. Autohunt may drink several kinds (Blue Herbs and Blue Potions, say) and HP potions
 //! as well, so an item counts as SP potion when its count goes down while hunting and the SP bar
 //! jumps up with it. How many are left and how long they last at the pace of the last hours.
+//! The elemental converters autohunt uses (one per 20 minutes) are counted the same way; they are
+//! known by their icons.
 
 use crate::imageops::Rgba;
 use crate::inventory::{find_zeny_label, GLYPHS};
@@ -270,14 +272,94 @@ fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
     KNOWN.iter().find(|(h, ..)| sig_from_hex(h).is_some_and(|k| distance(&k, sig) <= SAME_ITEM))
 }
 
-/// The kind of a known item, if it is one.
+/// The kind of a known item, if it is one. Elemental converters are no potions.
 pub fn known_kind(sig: &Sig) -> Option<PotKind> {
-    known(sig).map(|k| k.1)
+    known(sig).map(|k| k.1).or_else(|| converter(sig).map(|_| PotKind::Other))
 }
 
-/// Whether the item is known to be no potion (Fly Wing): never counted as heal or SP potion.
+/// Whether the item is known to be no potion (Fly Wing, an elemental converter): never counted
+/// as heal or SP potion. Autohunt uses converters up one by one like potions, and the SP often
+/// regenerates in the same moment.
 pub fn never_a_potion(sig: &Sig) -> bool {
     known_kind(sig) == Some(PotKind::Other)
+}
+
+/// The four elemental converters: scrolls that give the weapon an element for 20 minutes.
+/// Autohunt uses one after another, so they run out like potions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Element {
+    Fire,
+    Water,
+    Earth,
+    Wind,
+}
+
+impl Element {
+    pub const ALL: [Element; 4] = [Element::Fire, Element::Water, Element::Earth, Element::Wind];
+
+    /// How the settings file stores it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Element::Fire => "fire",
+            Element::Water => "water",
+            Element::Earth => "earth",
+            Element::Wind => "wind",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Element> {
+        Self::ALL.into_iter().find(|e| e.key() == k)
+    }
+
+    /// The item's name in the game client.
+    pub fn name(self) -> &'static str {
+        match self {
+            Element::Fire => "Elemental Converter (Fire)",
+            Element::Water => "Elemental Converter (Water)",
+            Element::Earth => "Elemental Converter (Earth)",
+            Element::Wind => "Elemental Converter (Wind)",
+        }
+    }
+
+    /// The element alone, for short lists.
+    pub fn short(self) -> &'static str {
+        match self {
+            Element::Fire => "Fire",
+            Element::Water => "Water",
+            Element::Earth => "Earth",
+            Element::Wind => "Wind",
+        }
+    }
+}
+
+/// Signatures of the converters' icons (items 12114 to 12117) on an inventory slot, without the
+/// count. Fire is the one read in a player's inventory; the others are the same scroll with other
+/// symbols, drawn the same way onto that slot.
+const CONVERTERS: [(Element, &str); 4] = [
+    (Element::Fire, "fdfbf8faedddfaf1dffaf5eccb9989e1cbb1e8e3d9e9ccaed7bda1"),
+    (Element::Water, "fdfbf8f4ece1faf1dffaf5ecd8c0afd1bdb2e8e3d9e6d1b2d0b5a1"),
+    (Element::Earth, "fdfbf8faf1e1faf1dffaf5ecdac5b3dbc4b0e8e3d9e6d1b2c6af95"),
+    (Element::Wind, "fdfbf8efecd9faf1dffaf5ecc5bc98dec9afe8e3d9e2d0aed7bda1"),
+];
+/// The four scrolls differ only in their small symbols (about 70 to 180 apart, below
+/// `SAME_ITEM`), so they are told apart by the nearest one, without the bottom right block where
+/// the count's first digit reaches into the icon. A converter read in the game is about 30 from
+/// its own, the next other converter about 110; no other item of the test inventories comes
+/// closer than 270.
+const CONVERTER_NEAR: u32 = 70;
+/// Converters used closer together than this (taken by hand right after the autohunt's) give no
+/// pace yet.
+const CONVERTER_MIN_SPAN: f64 = 300.0;
+
+/// Which elemental converter the item is, if it is one.
+pub fn converter(sig: &Sig) -> Option<Element> {
+    let d = |s: &Sig| sig[..24].iter().zip(&s[..24]).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>();
+    CONVERTERS
+        .iter()
+        .filter_map(|(e, h)| Some((*e, d(&sig_from_hex(h)?))))
+        .min_by_key(|x| x.1)
+        .filter(|x| x.1 <= CONVERTER_NEAR)
+        .map(|x| x.0)
 }
 
 /// The name of a known item (the inventory shows icons only).
@@ -694,22 +776,59 @@ impl PotWatch {
     /// The items `sigs` taken together, each counted once (two signatures of one icon are one
     /// item); `None` when none of them was read yet.
     pub fn stock(&self, sigs: &[Sig], now: f64) -> Option<Stock> {
-        let mut ids: Vec<u64> = Vec::new();
-        let mut parts = Vec::new();
-        let (mut count, mut age) = (0, 0.0f64);
+        let mut found: Vec<&Tracked> = Vec::new();
         for sig in sigs {
-            let Some(t) = self.find(sig) else { continue };
-            if ids.contains(&t.id) {
-                continue;
+            if let Some(t) = self.find(sig).filter(|t| !found.iter().any(|f| f.id == t.id)) {
+                found.push(t);
             }
-            ids.push(t.id);
-            parts.push(t.count);
-            count += t.count;
-            age = age.max(now - t.at);
         }
-        if ids.is_empty() {
+        self.stock_of(&found, now)
+    }
+
+    /// The elemental converters seen lately, by element: (icon, count as last read, pieces used
+    /// while hunting). The four scrolls look too much alike for `find`, so they go by the
+    /// element each icon shows.
+    pub fn converters(&self) -> Vec<(Element, Rgba, u32, u32)> {
+        let mut out: Vec<(Element, Rgba, u32, u32)> = Vec::new();
+        for t in &self.items {
+            let Some(e) = converter(&t.sig) else { continue };
+            let used: u32 = self.uses.iter().filter(|u| u.id == t.id).map(|u| u.n).sum();
+            match out.iter_mut().find(|c| c.0 == e) {
+                // One element in two places (a stack moved, a second stack): together.
+                Some(c) => (c.2, c.3) = (c.2 + t.count, c.3 + used),
+                None => out.push((e, t.icon.clone(), t.count, used)),
+            }
+        }
+        out
+    }
+
+    /// The converters of the `elements` taken together, like `stock`. One lasts 20 minutes, so
+    /// there are only a few uses an hour: the rate goes by the time between the first and the
+    /// last use (counting from the first use until now would make two uses look like twice the
+    /// real pace, and warn too early).
+    pub fn converter_stock(&self, elements: &[Element], now: f64) -> Option<Stock> {
+        let found: Vec<&Tracked> = self.items.iter().filter(|t| converter(&t.sig).is_some_and(|e| elements.contains(&e))).collect();
+        let mut stock = self.stock_of(&found, now)?;
+        let mut uses: Vec<&Use> = self.uses.iter().filter(|u| found.iter().any(|t| t.id == u.id)).collect();
+        uses.sort_by(|a, b| a.at.total_cmp(&b.at));
+        stock.rate = match (uses.first(), uses.last()) {
+            (Some(a), Some(b)) if b.at - a.at >= CONVERTER_MIN_SPAN => {
+                let after_first: u32 = uses.iter().skip(1).map(|u| u.n).sum();
+                Some(after_first as f64 / (b.at - a.at) * 3600.0)
+            }
+            _ => None,
+        };
+        Some(stock)
+    }
+
+    fn stock_of(&self, found: &[&Tracked], now: f64) -> Option<Stock> {
+        if found.is_empty() {
             return None;
         }
+        let ids: Vec<u64> = found.iter().map(|t| t.id).collect();
+        let parts: Vec<u32> = found.iter().map(|t| t.count).collect();
+        let count = parts.iter().sum();
+        let age = found.iter().map(|t| now - t.at).fold(0.0f64, f64::max);
         let uses: Vec<&Use> = self.uses.iter().filter(|u| ids.contains(&u.id)).collect();
         let span = uses.iter().map(|u| u.at).min_by(f64::total_cmp).map(|first| (now - first).max(900.0));
         let rate = span.filter(|_| uses.len() >= 2).map(|span| uses.iter().map(|u| u.n).sum::<u32>() as f64 / span * 3600.0);
@@ -956,6 +1075,92 @@ mod tests {
         let blue: Vec<u32> = slots.iter().filter(|s| looks_like_sp(&s.sig)).map(|s| s.count).collect();
         assert!(blue.contains(&119), "{:?}", blue);
         assert!(!blue.contains(&300) && !blue.contains(&57), "{:?}", blue);
+    }
+
+    /// The Fire Converter as read in the farm inventory (15 of them, the "1" reaching into the icon).
+    const FIRE_CONVERTER: &str = "fefbf8fbeedefaf3e0fbf6edcd9a88e3ceb2e9e4daebcfafdcc3a4";
+
+    #[test]
+    fn converters_are_known_by_their_icon() {
+        // Each element by its own icon, and the one read in a real inventory as Fire.
+        for (e, h) in CONVERTERS {
+            assert_eq!(converter(&sig(h)), Some(e));
+        }
+        assert_eq!(converter(&sig(FIRE_CONVERTER)), Some(Element::Fire));
+        // The four scrolls are one item to `same`: only `converter` tells them apart.
+        assert!(same(&sig(CONVERTERS[0].1), &sig(CONVERTERS[1].1)));
+        // No potion is a converter, and no converter a potion.
+        for h in [BLUE_HERB, RED_POTION, CARROT, FLY_WING, BLUE_POTION, "fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd99"] {
+            assert_eq!(converter(&sig(h)), None, "{h}");
+        }
+        for (_, h) in CONVERTERS {
+            assert!(never_a_potion(&sig(h)));
+            assert_eq!(known_name(&sig(h)), None);
+        }
+        assert!(!never_a_potion(&sig(BLUE_HERB)));
+        assert_eq!(Element::from_key("wind"), Some(Element::Wind));
+        assert_eq!(Element::from_key("Wind"), None);
+        assert!(Element::ALL.iter().all(|e| Element::from_key(e.key()) == Some(*e)));
+    }
+
+    #[test]
+    fn finds_the_converter_in_a_real_inventory() {
+        crate::skip_without_fixtures!();
+        let slots = read_slots(&fixture("inventory_items_farm.png"));
+        let conv: Vec<(usize, u32, Option<Element>)> = slots.iter().filter_map(|s| converter(&s.sig).map(|e| (s.index, s.count, Some(e)))).collect();
+        assert_eq!(conv, vec![(9, 15, Some(Element::Fire))]);
+        // No other item of any test inventory looks like one.
+        for f in ["inventory_items_bianca.png", "inventory_items_herbs.png", "inventory_items_sage.png", "inventory_red_sage.png", "inventory_bianca.png"] {
+            let found: Vec<u32> = read_slots(&fixture(f)).iter().filter(|s| converter(&s.sig).is_some()).map(|s| s.count).collect();
+            assert!(found.is_empty(), "{f}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn converters_are_counted_and_their_pace_measured() {
+        let slot = |index, hex: &str, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        let (fire, wind) = (FIRE_CONVERTER, CONVERTERS[3].1);
+        let mut w = PotWatch::default();
+        // Two elements side by side, both read on their own slot although `same` mixes them up.
+        let mut inv = vec![slot(0, BLUE_HERB, 100), slot(1, fire, 6), slot(2, wind, 4)];
+        // One Fire Converter every 20 minutes while hunting, read every 10 s; the SP rises each
+        // time (a teleport, regeneration): it must not become an SP potion.
+        let mut sp = 0.5;
+        for k in 0..=360 {
+            let now = k as f64 * 10.0;
+            if k > 0 && k % 120 == 0 {
+                inv[1].count -= 1;
+                sp += 0.08;
+            }
+            w.vitals(now, Some(0.9), Some(sp));
+            w.observe(now, &inv, true);
+        }
+        let conv = w.converters();
+        assert_eq!(conv.iter().map(|c| (c.0, c.2, c.3)).collect::<Vec<_>>(), vec![(Element::Fire, 3, 3), (Element::Wind, 4, 0)]);
+        let s = w.converter_stock(&[Element::Fire], 3600.0).unwrap();
+        assert_eq!(s.count, 3);
+        // Three an hour: the pace between the first and the last use.
+        assert!((s.rate.unwrap() - 3.0).abs() < 0.01, "{:?}", s.rate);
+        assert_eq!(w.converter_stock(&[Element::Fire, Element::Wind], 3600.0).unwrap().count, 7);
+        assert_eq!(w.converter_stock(&[Element::Water], 3600.0), None);
+        assert!(w.consumables().iter().all(|c| converter(&c.sig).is_none() || c.kind == Some(PotKind::Other)));
+        // The last one used up: the stack goes away, the count is 0.
+        let mut w2 = PotWatch::default();
+        let mut inv = vec![slot(0, BLUE_HERB, 100), slot(1, RED_POTION, 50), slot(2, CARROT, 20), slot(3, fire, 1)];
+        w2.observe(0.0, &inv, true);
+        inv.pop();
+        for k in 1..=4 {
+            w2.observe(k as f64 * 10.0, &inv, true);
+        }
+        assert_eq!(w2.converter_stock(&[Element::Fire], 40.0).unwrap().count, 0);
+        // After two uses only a few seconds apart there is no pace yet.
+        let mut w3 = PotWatch::default();
+        let mut inv = vec![slot(0, fire, 5)];
+        for (k, n) in [(0, 5), (1, 4), (2, 3)] {
+            inv[0].count = n;
+            w3.observe(k as f64 * 10.0, &inv, true);
+        }
+        assert_eq!(w3.converter_stock(&[Element::Fire], 20.0).unwrap().rate, None);
     }
 
     #[test]

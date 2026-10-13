@@ -25,6 +25,8 @@ const WARN: Color32 = Color32::from_rgb(255, 196, 92);
 const BAD: Color32 = Color32::from_rgb(255, 107, 94);
 const HP: Color32 = Color32::from_rgb(92, 214, 92);
 const SP: Color32 = Color32::from_rgb(86, 150, 255);
+/// Marks the elemental converters where only a dot tells what a number is (the overlays).
+const CONV: Color32 = Color32::from_rgb(222, 132, 232);
 
 const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
@@ -74,6 +76,20 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
         );
     }
     let (stock, items) = if hp { (c.heal, &c.heal_items) } else { (c.pots, &c.pot_items) };
+    // Which items: known ones by name, the others as "Item" (the inventory shows icons only).
+    let parts: Vec<String> = items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Item"), fmt_int(n as u64)))).collect();
+    stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what))
+}
+
+/// The converter cell, like the potion cells: all elements the autohunt uses together.
+fn conv_cell(c: &CharView) -> (String, String, Color32, String) {
+    let parts: Vec<String> = c.conv_items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.element.short(), fmt_int(n as u64)))).collect();
+    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string())
+}
+
+/// A cell for something used up while hunting (potions, converters): the count of all its items
+/// together (`parts`: each of them), how long they last at the current pace, colour and tooltip.
+fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[String], unseen: String) -> (String, String, Color32, String) {
     match stock {
         Some((count, rate, age)) => {
             let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
@@ -90,8 +106,6 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
                 left.map_or(String::new(), |s| format!("reicht ~{}", duration_short(s)))
             };
             let mut tip = format!("{} {} im Inventar", fmt_int(count as u64), what);
-            // Which items: known ones by name, the others as "Item" (the inventory shows icons only).
-            let parts: Vec<String> = items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Item"), fmt_int(n as u64)))).collect();
             if !parts.is_empty() {
                 tip.push_str(&format!(": {}", parts.join(", ")));
             }
@@ -106,12 +120,7 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
             }
             (fmt_int(count as u64), sub, if age > 900.0 { MUTED } else { color }, tip)
         }
-        None => (
-            "–".into(),
-            "noch nicht gesehen".into(),
-            MUTED,
-            format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what),
-        ),
+        None => ("–".into(), "noch nicht gesehen".into(), MUTED, unseen),
     }
 }
 
@@ -124,10 +133,21 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
     let pots = c.pots_on || c.heal_on;
     match c.inv_view {
         InvView::Closed if pots => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed if c.conv_on => Some("Inventar zu: Converter und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
         InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte offen lassen."),
-        // The weight shows on every tab; only the potions need theirs.
+        // The weight shows on every tab; only the potions and converters need theirs.
         InvView::OtherTab if pots => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
+        InvView::OtherTab if c.conv_on => Some("Inventar steht nicht im Tab mit den Tränken: die Converter werden nicht gezählt."),
         InvView::OtherTab | InvView::Potions => None,
+    }
+}
+
+/// The inventory hint in two words, for the overview row.
+fn inv_short(c: &CharView) -> &'static str {
+    if c.inv_view == InvView::Closed {
+        "Inventar zu"
+    } else {
+        "Falscher Inventar-Tab"
     }
 }
 
@@ -1198,8 +1218,8 @@ impl App {
             (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
             (
                 &mut cfg.pots_msg,
-                "Pots gehen aus",
-                "Wenn die SP- oder Heal-Pots eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
+                "Pots oder Converter gehen aus",
+                "Wenn die SP- oder Heal-Pots oder die Converter eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
             ),
             (
                 &mut cfg.inv_msg,
@@ -1868,12 +1888,12 @@ impl App {
             Self::notice(ui, "Charakterbild aus dem Spiel", "Automatisch aus der Spielwelt geschnitten. Ein schärferes Bild kommt aus dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.", MUTED);
         }
         // Potions: what the autopot drinks for SP and for HP, found by itself; the player can
-        // move an item to the other kind or take it out.
+        // move an item to the other kind or take it out. The converters the autohunt uses below.
         ui.add_space(10.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Pots").font(semi(13.0)).color(TEXT)).on_hover_text(
-                "Zählt die Pots, die der Autopot nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.",
+            ui.label(RichText::new(if c.conv_on { "Pots und Converter" } else { "Pots" }).font(semi(13.0)).color(TEXT)).on_hover_text(
+                "Zählt die Pots, die der Autopot nimmt, und die Converter, die der Autohunt nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP oder Converter mehrerer Elemente, zählen sie zusammen.",
             );
             // Pots mode: automatic (on once the autopot's potions are known), on, or off for a
             // character that drinks none (no potions learnt, counted or reported).
@@ -1966,6 +1986,74 @@ impl App {
                     }
                 });
             }
+            // The converters its autohunt uses, as chips like the potions (they are known by their
+            // icons, so there is nothing to move to another kind).
+            let mut conv_remove: Option<grindwatch::pots::Element> = None;
+            if c.conv_on {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let (value, sub, color, tip) = conv_cell(c);
+                    ui.label(RichText::new("Converter").font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(value).font(semi(14.0)).color(color)).on_hover_text(&tip);
+                    if !sub.is_empty() {
+                        ui.label(RichText::new(sub).font(reg(12.0)).color(MUTED));
+                    }
+                    ui.add_space(4.0);
+                    for p in &c.conv_items {
+                        let key = format!("conv-{}", p.element.key());
+                        let tex = p.icon.as_ref().map(|icon| self.pot_icon(&ctx, &key, icon));
+                        let chip = egui::Frame::NONE.fill(LINE).corner_radius(6).inner_margin(egui::Margin { left: 4, right: 2, top: 2, bottom: 2 }).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.horizontal(|ui| {
+                                match &tex {
+                                    Some(t) => {
+                                        ui.image((t.id(), Vec2::splat(20.0)));
+                                    }
+                                    None => {
+                                        ui.label(RichText::new(p.element.short()).font(reg(11.5)).color(MUTED));
+                                    }
+                                }
+                                ui.label(RichText::new(p.count.map_or("–".to_string(), |n| fmt_int(n as u64))).font(reg(12.5)).color(TEXT));
+                                if ui.add(egui::Button::new(RichText::new("×").font(reg(13.0)).color(MUTED)).frame(false)).on_hover_text("Nicht mehr zählen").clicked() {
+                                    conv_remove = Some(p.element);
+                                }
+                            });
+                        });
+                        let tip = match p.count {
+                            Some(n) if p.uses > 0 => format!("{}: {} Stück, {} beim Farmen verbraucht", p.element.name(), fmt_int(n as u64), p.uses),
+                            Some(n) => format!("{}: {} Stück", p.element.name(), fmt_int(n as u64)),
+                            None => format!("{}: war seit dem Start noch nicht im offenen Inventar zu sehen", p.element.name()),
+                        };
+                        chip.response.on_hover_text(tip);
+                    }
+                });
+            }
+            // Taken out by the player but still used: one click counts it again.
+            let mut conv_add: Option<grindwatch::pots::Element> = None;
+            for p in &c.conv_open {
+                let key = format!("conv-{}", p.element.key());
+                let tex = p.icon.as_ref().map(|icon| self.pot_icon(&ctx, &key, icon));
+                ui.horizontal(|ui| {
+                    if let Some(t) = &tex {
+                        ui.add(egui::Image::new((t.id(), Vec2::splat(20.0))).tint(Color32::from_white_alpha(150)));
+                    }
+                    ui.label(RichText::new(format!("{}  nicht gezählt", p.count.map_or("–".to_string(), |n| fmt_int(n as u64)))).font(reg(12.0)).color(MUTED))
+                        .on_hover_text(format!("{}: von dir herausgenommen, wird aber beim Farmen verbraucht", p.element.name()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("Converter").font(reg(11.5)).color(MUTED)).frame(false)).on_hover_text("Wieder als Converter zählen").clicked() {
+                            conv_add = Some(p.element);
+                        }
+                    });
+                });
+            }
+            if let Some(e) = conv_remove {
+                self.notifier.state().cfg.remove_conv(&c.name, e);
+                self.notifier.send(Cmd::Save);
+            }
+            if let Some(e) = conv_add {
+                self.notifier.state().cfg.add_conv(&c.name, e);
+                self.notifier.send(Cmd::Save);
+            }
             // Used up but not counted: not judged yet, or taken out by the player.
             for p in &c.pot_open {
                 let tex = p.icon.as_ref().map(|icon| self.pot_icon(&ctx, &p.sig, icon));
@@ -1990,10 +2078,10 @@ impl App {
                     });
                 });
             }
-            let how = if !c.pots_on && !c.heal_on && c.pot_open.is_empty() {
-                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen."
+            let how = if !c.pots_on && !c.heal_on && !c.conv_on && c.pot_open.is_empty() {
+                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt und welche Converter der Autohunt nimmt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen."
             } else {
-                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt."
+                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt und welche Converter der Autohunt nimmt."
             };
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(how).font(reg(11.5)).color(MUTED)).wrap());
@@ -2273,46 +2361,57 @@ impl App {
                         }
                     });
                 }
-                // Potions the autopot drinks (SP and heal), and a closed inventory that keeps them
-                // from being counted.
+                // Potions the autopot drinks (SP and heal), the converters the autohunt uses, and a
+                // closed inventory that keeps them from being counted.
                 let hint = inv_hint(c);
-                if c.pots_on || c.pots_dry || c.heal_on || hint.is_some() {
+                let cells = [(0, c.pots_on || c.pots_dry, "SP-Pots"), (1, c.heal_on, "Heal-Pots"), (2, c.conv_on, "Converter")];
+                // Room left beside the cells for the inventory hint; without it, a line of its own.
+                let free = widths.iter().sum::<f32>() - cells.iter().filter(|x| x.1).map(|x| widths[x.0]).sum::<f32>();
+                if c.pots_on || c.pots_dry || c.heal_on || c.conv_on || hint.is_some() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        let mut used = 0.0;
-                        for (hp, on, label) in [(false, c.pots_on || c.pots_dry, "SP-Pots"), (true, c.heal_on, "Heal-Pots")] {
+                        for (col, on, label) in cells {
                             if !on {
                                 continue;
                             }
-                            let (value, sub, color, tip) = pots_cell(c, hp);
-                            let cw = widths[if hp { 1 } else { 0 }];
-                            let items = if hp { &c.heal_items } else { &c.pot_items };
+                            let (value, sub, color, tip) = if col == 2 { conv_cell(c) } else { pots_cell(c, col == 1) };
+                            let cw = widths[col];
+                            // Which items: their icons, the name where it is known.
+                            let icons: Vec<(String, Arc<Rgba>, String)> = if col == 2 {
+                                c.conv_items
+                                    .iter()
+                                    .filter_map(|p| Some((format!("conv-{}", p.element.key()), p.icon.clone()?, format!("{}: {}", p.element.name(), p.count.map_or("–".to_string(), |n| fmt_int(n as u64))))))
+                                    .collect()
+                            } else {
+                                let items = if col == 1 { &c.heal_items } else { &c.pot_items };
+                                items
+                                    .iter()
+                                    .filter_map(|p| Some((p.sig.clone(), p.icon.clone()?, format!("{}: {}", p.name.unwrap_or("Item"), p.count.map_or("–".to_string(), |n| fmt_int(n as u64))))))
+                                    .collect()
+                            };
                             let ctx = ui.ctx().clone();
                             ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
                                 ui.set_width(cw);
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 Self::stat(ui, label, &value, "", color, &tip);
-                                // Which potions: their icons, the name where it is known.
-                                for p in items.iter().take(3) {
-                                    if let Some(icon) = &p.icon {
-                                        let t = self.pot_icon(&ctx, &p.sig, icon);
-                                        let what = format!("{}: {}", p.name.unwrap_or("Item"), p.count.map_or("–".to_string(), |n| fmt_int(n as u64)));
-                                        ui.add(egui::Image::new((t.id(), Vec2::splat(15.0)))).on_hover_text(what);
-                                    }
+                                for (key, icon, what) in icons.iter().take(3) {
+                                    let t = self.pot_icon(&ctx, key, icon);
+                                    ui.add(egui::Image::new((t.id(), Vec2::splat(15.0)))).on_hover_text(what);
                                 }
                                 if !sub.is_empty() {
                                     ui.add(egui::Label::new(RichText::new(sub).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
                                 }
                             });
-                            used += cw;
                         }
-                        if let Some(h) = hint {
-                            let short = if c.inv_view == InvView::Closed { "Inventar zu" } else { "Falscher Inventar-Tab" };
-                            ui.allocate_ui_with_layout(Vec2::new((widths[0] + widths[1] + widths[2] - used).max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
-                                ui.label(RichText::new(short).font(semi(11.5)).color(WARN)).on_hover_text(h);
+                        if let Some(h) = hint.filter(|_| free >= 80.0) {
+                            ui.allocate_ui_with_layout(Vec2::new(free, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.label(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).on_hover_text(h);
                             });
                         }
                     });
+                    if let Some(h) = hint.filter(|_| free < 80.0) {
+                        ui.label(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).on_hover_text(h);
+                    }
                 }
                 // Totals since the recording started: the amount in semibold with its average per
                 // hour beside it; how long it was counted shows in the tooltip.

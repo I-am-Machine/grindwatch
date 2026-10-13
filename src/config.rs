@@ -206,12 +206,17 @@ pub struct TelegramConfig {
     pub sp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_items: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
+    /// Per character the elemental converters its autohunt uses (element keys, see
+    /// `pots::Element`; found when one is used up while hunting), and the ones the player took
+    /// out of them.
+    pub conv_items: std::collections::BTreeMap<String, Vec<String>>,
+    pub conv_removed: std::collections::BTreeMap<String, Vec<String>>,
     /// Earlier versions knew one SP potion per character: read once and moved into
     /// `sp_pot_items` by `AppConfig::load`, no longer written.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sp_pot_item: std::collections::BTreeMap<String, String>,
-    /// A message when a character's SP or heal potions last less than an hour, when they are
-    /// gone, and when its inventory is closed (nothing can be counted then).
+    /// A message when a character's SP or heal potions or its converters last less than an hour,
+    /// and when they are gone.
     pub pots_msg: bool,
     /// Pots mode per character, set by the player: on, or off (no potions counted, learnt or
     /// reported). A character not listed is automatic: on once its autopot's potions are known.
@@ -257,6 +262,8 @@ impl Default for TelegramConfig {
             sp_pot_removed: std::collections::BTreeMap::new(),
             hp_pot_items: std::collections::BTreeMap::new(),
             hp_pot_removed: std::collections::BTreeMap::new(),
+            conv_items: std::collections::BTreeMap::new(),
+            conv_removed: std::collections::BTreeMap::new(),
             sp_pot_item: std::collections::BTreeMap::new(),
             woe_sea: false,
             muted: Vec::new(),
@@ -555,7 +562,41 @@ impl TelegramConfig {
         self.remove_pot_item(name, false, sig)
     }
 
-    /// Fly Wings that earlier versions took for potions leave the lists.
+    /// The elemental converters the character's autohunt uses.
+    pub fn conv_elements(&self, name: &str) -> Vec<crate::pots::Element> {
+        let list = self.conv_items.iter().find(|(k, _)| crate::names::same_char(k, name)).map_or(&[][..], |(_, v)| v.as_slice());
+        list.iter().filter_map(|k| crate::pots::Element::from_key(k)).collect()
+    }
+
+    /// Whether the player took the converter out of the character's converters.
+    pub fn conv_removed(&self, name: &str, e: crate::pots::Element) -> bool {
+        self.conv_removed.iter().any(|(k, v)| crate::names::same_char(k, name) && v.iter().any(|x| x == e.key()))
+    }
+
+    /// Counts the converter as one the character uses (from now on, also after a restart).
+    /// Returns whether it was new.
+    pub fn add_conv(&mut self, name: &str, e: crate::pots::Element) -> bool {
+        Self::entry(&mut self.conv_removed, name).retain(|k| k != e.key());
+        self.conv_removed.retain(|_, v| !v.is_empty());
+        let list = Self::entry(&mut self.conv_items, name);
+        let new = !list.iter().any(|k| k == e.key());
+        if new {
+            list.push(e.key().to_string());
+        }
+        new
+    }
+
+    /// Stops counting the converter for the character; it is not added again by itself.
+    pub fn remove_conv(&mut self, name: &str, e: crate::pots::Element) {
+        Self::entry(&mut self.conv_items, name).retain(|k| k != e.key());
+        self.conv_items.retain(|_, v| !v.is_empty());
+        let removed = Self::entry(&mut self.conv_removed, name);
+        if !removed.iter().any(|k| k == e.key()) {
+            removed.push(e.key().to_string());
+        }
+    }
+
+    /// Fly Wings and converters that earlier versions took for potions leave the lists.
     fn drop_non_potions(&mut self) {
         for map in [&mut self.sp_pot_items, &mut self.sp_pot_removed, &mut self.hp_pot_items, &mut self.hp_pot_removed] {
             for list in map.values_mut() {
@@ -919,6 +960,41 @@ mod tests {
         assert!(!tg.add_pot_item("Sinx", true, &sig(fly)));
         assert_eq!(tg.sp_sigs("JustSage"), vec![sig(herb)]);
         assert!(tg.pot_items("Sinx", true).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn converters_per_char_are_kept() {
+        use crate::pots::Element;
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_conv_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        // A converter that an earlier version learnt as SP potion leaves the potions.
+        let herb = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
+        let fire = "fefbf8fbeedefaf3e0fbf6edcd9a88e3ceb2e9e4daebcfafdcc3a4";
+        std::fs::write(&p, format!(r#"{{"telegram": {{"sp_pot_items": {{"Mafioso": ["{herb}", "{fire}"]}}}}}}"#)).unwrap();
+        let mut cfg = AppConfig::load(&p);
+        assert_eq!(cfg.telegram.sp_items("Mafioso"), &[herb.to_string()]);
+        let tg = &mut cfg.telegram;
+        assert!(tg.conv_elements("Mafioso").is_empty());
+        assert!(tg.add_conv("Mafioso", Element::Fire));
+        assert!(!tg.add_conv("Mafioso", Element::Fire));
+        assert!(tg.add_conv("Mafioso", Element::Wind));
+        assert_eq!(tg.conv_elements("Mafioso"), vec![Element::Fire, Element::Wind]);
+        assert!(tg.conv_elements("Fiese_Hexe").is_empty());
+        // Taken out by the player: gone, and marked so it is not learnt again.
+        tg.remove_conv("Mafioso", Element::Wind);
+        assert_eq!(tg.conv_elements("Mafioso"), vec![Element::Fire]);
+        assert!(tg.conv_removed("Mafioso", Element::Wind) && !tg.conv_removed("Mafioso", Element::Fire));
+        cfg.save(&p).unwrap();
+        let back = AppConfig::load(&p).telegram;
+        assert_eq!(back.conv_elements("Mafioso"), vec![Element::Fire]);
+        assert!(back.conv_removed("Mafioso", Element::Wind));
+        // Added again by hand: counted again.
+        let mut back = back;
+        assert!(back.add_conv("Mafioso", Element::Wind));
+        assert!(!back.conv_removed("Mafioso", Element::Wind));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

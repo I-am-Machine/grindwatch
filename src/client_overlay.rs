@@ -1,6 +1,6 @@
 //! The panels on the game windows: one small window of the tracker's own per game client,
 //! placed inside that client's window and moving with it, with the character's EXP/h, weight,
-//! HP and SP with its potions, and a warning line while something is wrong.
+//! HP and SP with its potions, its converters, and a warning line while something is wrong.
 //!
 //! GameGuard: the game windows are only looked at (where they are, whether they are minimized,
 //! which window lies in front of them). Every change goes to our own panel windows, which are
@@ -15,7 +15,7 @@
 //! panels away and back, the cross drags them to another place, the same in every game window.
 
 use super::handle::{self, Event, Handle, Look};
-use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, text_width, weight_share, App, Target, BAD, BG, HP, LINE, MUTED, SP, TEXT, WARN};
+use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, text_width, weight_share, App, Target, BAD, BG, CONV, HP, LINE, MUTED, SP, TEXT, WARN};
 use crate::engine::{CharView, InvView, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
@@ -83,6 +83,8 @@ struct Panel {
     /// Heal and SP potions, for characters whose autopot drinks them.
     heal: Option<Pots>,
     sp_pots: Option<Pots>,
+    /// The converters, for characters whose autohunt uses them (beside the EXP/h).
+    conv: Option<Pots>,
     /// The two most urgent warnings (see `warnings`), none while all is well.
     warnings: Vec<(String, Color32)>,
     opacity: f32,
@@ -116,9 +118,13 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
             found.extend(pots_warning(c, hp));
         }
     }
+    if c.conv_on {
+        found.extend(conv_warning(c));
+    }
     if inv_hint(c).is_some() {
         let s = match c.inv_view {
             InvView::Closed if c.pots_on || c.heal_on => "Inventar zu: Pots und Gewicht unbekannt",
+            InvView::Closed if c.conv_on => "Inventar zu: Converter und Gewicht unbekannt",
             InvView::Closed => "Inventar zu: Gewicht unbekannt",
             _ => "Inventar nicht im Tab mit den Tränken",
         };
@@ -156,6 +162,20 @@ fn pots_warning(c: &CharView, hp: bool) -> Option<(String, Color32)> {
     Some((format!("{} reichen noch ~{}", what, duration_short(left)), color))
 }
 
+/// Converters that run out within three hours or are gone, like `pots_warning`.
+fn conv_warning(c: &CharView) -> Option<(String, Color32)> {
+    let (_, _, color, _) = conv_cell(c);
+    if color != BAD && color != WARN {
+        return None;
+    }
+    let (count, rate, _) = c.conv?;
+    if count == 0 {
+        return Some(("Converter alle".to_string(), BAD));
+    }
+    let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
+    Some((format!("Converter reichen noch ~{}", duration_short(left)), color))
+}
+
 fn steps(share: f64) -> f32 {
     (share.clamp(0.0, 1.0) as f32 * BAR_STEPS).round() / BAR_STEPS
 }
@@ -173,12 +193,17 @@ fn paint(ui: &mut egui::Ui, p: &Panel) {
     let top = rect.top() + PAD_Y;
 
     let y1 = top + LINE1_H / 2.0;
+    // The converters at the right end of the EXP column, the EXP/h in the room left of them.
+    let exp_w = match &p.conv {
+        Some(conv) => count_with_icon(&painter, left + COL_W, y1, conv, CONV) - 6.0 - left,
+        None => COL_W,
+    };
     let (exp, color, per_h) = &p.exp;
     if *per_h {
-        let e = text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, semi(13.5), *color, COL_W - 24.0);
+        let e = text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, semi(13.5), *color, exp_w - 24.0);
         text(&painter, Pos2::new(e.right() + 1.5, y1 + 1.0), Align2::LEFT_CENTER, "/h", reg(10.5), MUTED, 20.0);
     } else {
-        text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, reg(12.0), *color, COL_W);
+        text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, reg(12.0), *color, exp_w);
     }
     let g = text(&painter, Pos2::new(right_col, y1 + 0.5), Align2::LEFT_CENTER, "Gewicht", reg(11.0), MUTED, 60.0);
     text(&painter, Pos2::new(g.right() + 5.0, y1), Align2::LEFT_CENTER, &p.weight.0, semi(13.0), p.weight.1, COL_W - g.width() - 5.0);
@@ -205,22 +230,10 @@ fn paint(ui: &mut egui::Ui, p: &Panel) {
 fn vital(p: &egui::Painter, x: f32, y: f32, label: &str, share: Option<f32>, color: Color32, pots: Option<&Pots>) {
     text(p, Pos2::new(x, y), Align2::LEFT_CENTER, label, semi(10.5), MUTED, 20.0);
     let bar_left = x + 19.0;
-    let mut right = x + COL_W;
-    if let Some(pots) = pots {
-        let t = text(p, Pos2::new(right, y), Align2::RIGHT_CENTER, &pots.count, semi(12.5), pots.color, 46.0);
-        right = t.left() - 3.0;
-        match pots.icon {
-            Some(icon) => {
-                let r = Rect::from_center_size(Pos2::new(right - ICON / 2.0, y), Vec2::splat(ICON));
-                p.image(icon, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                right = r.left() - 7.0;
-            }
-            None => {
-                p.circle_filled(Pos2::new(right - 3.5, y), 3.0, color);
-                right -= 14.0;
-            }
-        }
-    }
+    let right = match pots {
+        Some(pots) => count_with_icon(p, x + COL_W, y, pots, color) - 7.0,
+        None => x + COL_W,
+    };
     let bar = Rect::from_min_max(Pos2::new(bar_left, y - BAR_H / 2.0), Pos2::new(right.max(bar_left + 24.0), y + BAR_H / 2.0));
     p.rect_filled(bar, CornerRadius::same(2), TRACK);
     if let Some(s) = share {
@@ -229,6 +242,24 @@ fn vital(p: &egui::Painter, x: f32, y: f32, label: &str, share: Option<f32>, col
         let w = bar.width() * s.clamp(0.0, 1.0);
         if w >= 1.0 {
             p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(w, BAR_H)), CornerRadius::same(2), fill);
+        }
+    }
+}
+
+/// A count ending at `right`, with the item's icon before it (a dot of `color` while the icon is
+/// not known yet). Returns where it begins.
+fn count_with_icon(p: &egui::Painter, right: f32, y: f32, pots: &Pots, color: Color32) -> f32 {
+    let t = text(p, Pos2::new(right, y), Align2::RIGHT_CENTER, &pots.count, semi(12.5), pots.color, 46.0);
+    let right = t.left() - 3.0;
+    match pots.icon {
+        Some(icon) => {
+            let r = Rect::from_center_size(Pos2::new(right - ICON / 2.0, y), Vec2::splat(ICON));
+            p.image(icon, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            r.left()
+        }
+        None => {
+            p.circle_filled(Pos2::new(right - 3.5, y), 3.0, color);
+            right - 7.0
         }
     }
 }
@@ -503,6 +534,13 @@ impl App {
         };
         let heal = c.heal_on.then(|| pots(true));
         let sp_pots = (c.pots_on || c.pots_dry).then(|| pots(false));
+        // The converter the character has most of stands for its converters.
+        let conv = c.conv_on.then(|| {
+            let (count, _, color, _) = conv_cell(c);
+            let icon = c.conv_items.iter().filter_map(|p| Some((p.count.unwrap_or(0), p.element, p.icon.as_ref()?))).max_by_key(|p| p.0);
+            let icon = icon.map(|(_, e, img)| self.pot_icon(ctx, &format!("conv-{}", e.key()), img).id());
+            Pots { count, color, icon }
+        });
         Panel {
             exp,
             weight,
@@ -510,6 +548,7 @@ impl App {
             sp: c.sp.map(|v| steps(v.share())),
             heal,
             sp_pots,
+            conv,
             warnings: warnings(c).into_iter().take(2).collect(),
             opacity,
         }
@@ -734,6 +773,7 @@ mod tests {
             sp: Some(0.5),
             heal: None,
             sp_pots: None,
+            conv: None,
             warnings: Vec::new(),
             opacity: 1.0,
         };
@@ -791,6 +831,17 @@ mod tests {
         c.heal = Some((0, Some(50.0), 3.0));
         assert_eq!(warnings(&c), vec![w("Heal-Pots alle", BAD)]);
         c.heal_on = false;
+        // Converters: three left at three an hour, then gone.
+        c.conv_on = true;
+        c.conv = Some((3, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter reichen noch ~1:00 h", WARN)]);
+        c.conv = Some((2, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter reichen noch ~40 min", BAD)]);
+        c.conv = Some((0, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Converter alle", BAD)]);
+        c.conv = Some((30, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![]);
+        c.conv_on = false;
         c.pots_dry = true;
         assert_eq!(warnings(&c), vec![w("SP leer: SP-Pots vermutlich alle", BAD)]);
         c.pots_dry = false;
@@ -806,6 +857,14 @@ mod tests {
         assert_eq!(warnings(&c), vec![w("Inventar zu: Pots und Gewicht unbekannt", WARN)]);
         c.heal_on = false;
         assert_eq!(warnings(&c), vec![w("Inventar zu: Gewicht unbekannt", WARN)]);
+        // A character with converters only needs the potion tab as well.
+        c.conv_on = true;
+        c.conv = Some((30, Some(3.0), 5.0));
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Converter und Gewicht unbekannt", WARN)]);
+        c.inv_view = InvView::OtherTab;
+        assert_eq!(warnings(&c), vec![w("Inventar nicht im Tab mit den Tränken", WARN)]);
+        c.conv_on = false;
+        c.inv_view = InvView::Closed;
         c.inv_view = InvView::Potions;
         // Full in 20 minutes; almost full without a forecast; nothing while autohunt is off.
         c.weight_full_secs = Some(1200.0);
