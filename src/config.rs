@@ -448,7 +448,7 @@ impl TelegramConfig {
 
     /// The heal or SP potions of a character as signatures.
     pub fn pot_sigs(&self, name: &str, hp: bool) -> Vec<crate::pots::Sig> {
-        self.pot_items(name, hp).iter().filter_map(|h| crate::pots::sig_from_hex(h)).collect()
+        self.pot_items(name, hp).iter().filter_map(|h| crate::pots::sig_from_hex(h)).filter(|s| !crate::pots::never_a_potion(s)).collect()
     }
 
     /// Whether the player took the item out of the character's heal or SP potions.
@@ -462,8 +462,11 @@ impl TelegramConfig {
     }
 
     /// Counts the item as heal or SP potion of the character (from now on, also after a
-    /// restart); one item is never both. Returns whether it was new.
+    /// restart); one item is never both, and a Fly Wing neither. Returns whether it was new.
     pub fn add_pot_item(&mut self, name: &str, hp: bool, sig: &crate::pots::Sig) -> bool {
+        if crate::pots::never_a_potion(sig) {
+            return false;
+        }
         {
             let (other, _) = self.pot_lists_mut(!hp);
             crate::pots::unlist(Self::entry(other, name), sig);
@@ -509,6 +512,16 @@ impl TelegramConfig {
 
     pub fn remove_sp_item(&mut self, name: &str, sig: &crate::pots::Sig) {
         self.remove_pot_item(name, false, sig)
+    }
+
+    /// Fly Wings that earlier versions took for potions leave the lists.
+    fn drop_non_potions(&mut self) {
+        for map in [&mut self.sp_pot_items, &mut self.sp_pot_removed, &mut self.hp_pot_items, &mut self.hp_pot_removed] {
+            for list in map.values_mut() {
+                list.retain(|h| crate::pots::sig_from_hex(h).is_none_or(|s| !crate::pots::never_a_potion(&s)));
+            }
+            map.retain(|_, v| !v.is_empty());
+        }
     }
 
     /// The single SP potion of earlier versions joins the character's SP potions.
@@ -581,6 +594,7 @@ impl AppConfig {
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
         cfg.ocr.scale = cfg.ocr.scale.clamp(1, 6);
         cfg.telegram.migrate_sp_pots();
+        cfg.telegram.drop_non_potions();
         cfg
     }
 
@@ -816,6 +830,28 @@ mod tests {
         assert!(tg.add_pot_item("JustSage", true, &sig(red)));
         assert_eq!(tg.pot_items("JustSage", true), &[red.to_string()]);
         assert_eq!(tg.sp_items("JustSage"), &[herb.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fly_wings_saved_as_potions_are_dropped() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_fly_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        let herb = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
+        let fly = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364";
+        std::fs::write(&p, format!(r#"{{"telegram": {{"sp_pot_items": {{"JustSage": ["{herb}", "{fly}"], "Sinx": ["{fly}"]}}, "hp_pot_removed": {{"Sinx": ["{fly}"]}}}}}}"#)).unwrap();
+        let cfg = AppConfig::load(&p);
+        assert_eq!(cfg.telegram.sp_items("JustSage"), &[herb.to_string()]);
+        assert!(cfg.telegram.sp_pot_items.get("Sinx").is_none());
+        assert!(cfg.telegram.hp_pot_removed.is_empty());
+        let mut tg = cfg.telegram;
+        let sig = |h: &str| crate::pots::sig_from_hex(h).unwrap();
+        assert!(!tg.add_sp_item("JustSage", &sig(fly)));
+        assert!(!tg.add_pot_item("Sinx", true, &sig(fly)));
+        assert_eq!(tg.sp_sigs("JustSage"), vec![sig(herb)]);
+        assert!(tg.pot_items("Sinx", true).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

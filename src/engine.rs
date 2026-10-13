@@ -3014,7 +3014,7 @@ impl Engine {
         let mut pot_open = Vec::new();
         for (u, removed) in used.iter().zip(removed) {
             let counted = sp_sigs.iter().chain(&hp_sigs).any(|s| grindwatch::pots::same(s, &u.sig));
-            if !counted && (removed || u.kind.is_none()) {
+            if !counted && !grindwatch::pots::never_a_potion(&u.sig) && (removed || u.kind.is_none()) {
                 pot_open.push(PotItem { sig: grindwatch::pots::sig_hex(&u.sig), name: grindwatch::pots::known_name(&u.sig), icon: Some(Arc::new(u.icon.clone())), count: Some(u.count), uses: u.uses, removed });
             }
         }

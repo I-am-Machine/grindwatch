@@ -257,10 +257,13 @@ pub enum PotKind {
 
 /// Items whose kind is known from the player's own clients (icon signatures as read there):
 /// they never have to be learnt, and they get their name. Cheese gives SP although it is yellow.
-const KNOWN: [(&str, PotKind, &str); 3] = [
+/// Autohunt uses up Fly Wings as fast as potions, and a teleport often lands where the SP has
+/// time to regenerate: never a potion, whatever the bars did.
+const KNOWN: [(&str, PotKind, &str); 4] = [
     ("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd99", PotKind::Sp, "Cheese"),
     ("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99", PotKind::Sp, "Blue Herb"),
     ("fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a", PotKind::Hp, "Red Potion"),
+    ("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556", PotKind::Other, "Fly Wing"),
 ];
 
 fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
@@ -270,6 +273,11 @@ fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
 /// The kind of a known item, if it is one.
 pub fn known_kind(sig: &Sig) -> Option<PotKind> {
     known(sig).map(|k| k.1)
+}
+
+/// Whether the item is known to be no potion (Fly Wing): never counted as heal or SP potion.
+pub fn never_a_potion(sig: &Sig) -> bool {
+    known_kind(sig) == Some(PotKind::Other)
 }
 
 /// The name of a known item (the inventory shows icons only).
@@ -918,7 +926,7 @@ mod tests {
     const BLUE_HERB: &str = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
     const RED_POTION: &str = "fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a";
     const CARROT: &str = "ffffffffffffeff3e7fffffffcefe39b9571e8cfc9f0966ad6a6a0";
-    const ORE: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556";
+    const FLY_WING: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556";
     /// A made-up Blue Potion: a blue bottle on white.
     const BLUE_POTION: &str = "ffffffe6ebfaffffff78a0e65a8cdc78a0e6466ec83c64be466ec8";
 
@@ -930,16 +938,16 @@ mod tests {
         assert!(looks_like_sp(&sig("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf6c59a1")));
         assert!(looks_like_sp(&sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897")));
         assert!(looks_like_sp(&sig(BLUE_POTION)));
-        // Red Potion, Carrot (HP food) and a grey ore with the pale blue slot shadow under it.
+        // Red Potion, Carrot (HP food) and the grey Fly Wing with the pale blue slot shadow under it.
         assert!(!looks_like_sp(&sig(RED_POTION)));
         assert!(!looks_like_sp(&sig(CARROT)));
-        assert!(!looks_like_sp(&sig(ORE)));
-        // Warm colours for heal items; blue ones and the grey ore are none.
+        assert!(!looks_like_sp(&sig(FLY_WING)));
+        // Warm colours for heal items; blue ones and the grey Fly Wing are none.
         assert!(looks_like_hp(&sig(RED_POTION)));
         assert!(looks_like_hp(&sig(CARROT)));
         assert!(!looks_like_hp(&sig(BLUE_HERB)));
         assert!(!looks_like_hp(&sig(BLUE_POTION)));
-        assert!(!looks_like_hp(&sig(ORE)));
+        assert!(!looks_like_hp(&sig(FLY_WING)));
         assert!(distance(&sig(BLUE_HERB), &sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897")) <= SAME_ITEM);
         assert!(distance(&sig(BLUE_HERB), &sig(BLUE_POTION)) > SAME_ITEM);
         // In the real inventory of the herbs fixture only the Blue Herb (119) and the light blue
@@ -972,14 +980,15 @@ mod tests {
         assert_eq!(known_kind(&sig("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd9c")), Some(PotKind::Sp));
         assert_eq!(known_kind(&red), Some(PotKind::Hp));
         assert_eq!(known_name(&herb), Some("Blue Herb"));
-        assert_eq!(known_kind(&sig(ORE)), None);
+        assert_eq!(known_kind(&sig(FLY_WING)), Some(PotKind::Other));
+        assert!(never_a_potion(&sig(FLY_WING)) && !never_a_potion(&herb) && !never_a_potion(&red));
         // Lifts both now and then: neither.
         assert_eq!(classify(v(2, 2, 9, 0), &herb), Some(PotKind::Other));
         assert_eq!(classify(v(1, 2, 9, 0), &red), Some(PotKind::Other));
         // Bars unreadable: the colour decides.
         assert_eq!(classify(v(0, 0, 0, 3), &herb), Some(PotKind::Sp));
         assert_eq!(classify(v(0, 0, 0, 3), &red), Some(PotKind::Hp));
-        assert_eq!(classify(v(0, 0, 0, 3), &sig(ORE)), Some(PotKind::Other));
+        assert_eq!(classify(v(0, 0, 0, 3), &sig(FLY_WING)), Some(PotKind::Other));
         // Often used, never a clear rise: only a red one is settled.
         assert_eq!(classify(v(1, 1, 12, 0), &red), Some(PotKind::Other));
         assert_eq!(classify(v(1, 1, 12, 0), &herb), None);
@@ -1055,6 +1064,34 @@ mod tests {
         assert_eq!(votes(&w, 0).judged, 2);
     }
 
+    #[test]
+    fn a_fly_wing_is_never_a_potion() {
+        let slot = |index, hex, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        // Both Fly Wing reads of the fixtures (40 and 35 next to the icon) are the one item.
+        assert!(never_a_potion(&sig("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364")));
+        let mut inv = vec![slot(0, FLY_WING, 200), slot(1, RED_POTION, 100)];
+        let mut w = PotWatch::default();
+        let mut sp = 0.3;
+        // Quiet gaps first, then a Fly Wing in every gap with the SP jumping right after the
+        // teleport: by the bars alone it would be an SP item.
+        for k in 0..400u32 {
+            let now = k as f64 * 0.75;
+            if k >= 80 && k % 10 == 3 {
+                inv[0].count -= 1;
+                sp += 0.06;
+            }
+            if k % 10 == 0 {
+                w.observe(now, &inv, true);
+            }
+            w.vitals(now, Some(0.8), Some(sp));
+        }
+        let fly = w.consumables().into_iter().find(|c| same(&c.sig, &sig(FLY_WING))).unwrap();
+        assert!(fly.uses >= 30, "{}", fly.uses);
+        assert!(w.items[0].votes.sp >= 10, "{:?}", w.items[0].votes);
+        assert_eq!(fly.kind, Some(PotKind::Other));
+        assert_eq!(known_name(&fly.sig), Some("Fly Wing"));
+    }
+
     /// Tiny random numbers for the hunts below (same run every time).
     struct Dice(u64);
 
@@ -1071,7 +1108,7 @@ mod tests {
     /// every two minutes. The bars are read every tick of 0.75 s (`None` with `bars` off), the
     /// inventory every 10th tick.
     fn hunt(secs: f64, bars: bool, two: bool) -> (PotWatch, f64) {
-        let names = [BLUE_HERB, RED_POTION, CARROT, ORE, BLUE_POTION];
+        let names = [BLUE_HERB, RED_POTION, CARROT, FLY_WING, BLUE_POTION];
         let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 300, icon: Rgba::new(24, 24) }).collect();
         let (mut sp, mut hp) = (0.8f64, 0.9f64);
         let mut dice = Dice(7);
@@ -1132,8 +1169,8 @@ mod tests {
         assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
         // The Carrot lifts no bar visibly: never an SP item.
         assert_ne!(kind_of(&w, CARROT), Some(Some(PotKind::Sp)));
-        // The ore is never used.
-        assert_eq!(kind_of(&w, ORE), None);
+        // The Fly Wing is never used here.
+        assert_eq!(kind_of(&w, FLY_WING), None);
         // Two SP items set for the autopot: both are found, the Red Potion stays out.
         let (w, now) = hunt(1800.0, true, true);
         assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
