@@ -347,6 +347,8 @@ pub struct CharView {
     pub pot_weight: Option<(f64, f64)>,
     /// What the inventory window shows, and for how many seconds already.
     pub inv_view: InvView,
+    /// The character window is the short Basic Information window: no weight anywhere on screen.
+    pub basic_short: bool,
     pub inv_since: f64,
     /// The SP ran dry while hunting with the inventory closed: the potions are probably gone.
     pub pots_dry: bool,
@@ -955,6 +957,13 @@ struct Client {
     /// HP and SP maximum of the read before: a value of the big window counts only when its
     /// maximum shows twice in a row (a digit OCR got wrong rarely does so twice).
     basic_max: (Option<u32>, Option<u32>),
+    /// EXP bars as the big window shows them (in the look without the EXP strip at the bottom).
+    basic_bars: Option<Bars>,
+    basic_short: bool,
+    /// The inventory in the classic look (no Zeny line, see `pots::classic_inventory`), and when
+    /// it may be looked for again.
+    inv_at: Option<(i32, i32)>,
+    inv_search_at: f64,
     /// Since when pictures of the reads that found no name are kept (see `name_diag`), and
     /// whether one of the Basic Information window without HP or SP was kept this run.
     name_diag_from: f64,
@@ -1141,6 +1150,10 @@ impl Client {
             basic_weight: None,
             basic_misses: 0,
             basic_max: (None, None),
+            basic_bars: None,
+            basic_short: false,
+            inv_at: None,
+            inv_search_at: 0.0,
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
             map_fp: None,
@@ -2160,7 +2173,8 @@ impl Engine {
                     st.equip_fp = Some(fp);
                     st.pending = None;
                     let t = Instant::now();
-                    // Black text on the window's white.
+                    // Only the black letters (no row lines, no icon edges).
+                    let (left, right) = (grindwatch::basicinfo::ink(&left), grindwatch::basicinfo::ink(&right));
                     let read = (self.ocr_lines(&left, 3, Some(true)), self.ocr_lines(&right, 3, Some(true)));
                     dur += t.elapsed();
                     if let (Some(l), Some(r)) = read {
@@ -2670,6 +2684,20 @@ impl Engine {
             // Whether the inventory is open on the potion tab: otherwise nothing can be counted,
             // and the player is told when it stays like that while hunting.
             let tab = grindwatch::pots::potion_tab(&frame);
+            // The classic look shows the inventory without the Zeny line: the same window and
+            // slots, found by its title button.
+            let classic = if tab.is_some() {
+                None
+            } else if c.inv_at.is_some_and(|at| grindwatch::pots::classic_inventory(&frame, at)) {
+                c.inv_at
+            } else if now >= c.inv_search_at {
+                c.inv_search_at = now + 10.0;
+                c.inv_at = grindwatch::basicinfo::windows(&frame).into_iter().find(|&at| grindwatch::pots::classic_inventory(&frame, at));
+                c.inv_at
+            } else {
+                None
+            };
+            let tab = tab.or(classic.map(|at| grindwatch::pots::classic_potion_tab(&frame, at)));
             let view = match tab {
                 None => InvView::Closed,
                 Some(false) => InvView::OtherTab,
@@ -2700,9 +2728,18 @@ impl Engine {
                     since: None,
                 });
             }
-            let slots = if view == InvView::Potions { grindwatch::pots::read_slots(&frame) } else { Vec::new() };
+            let first = classic.map(|at| (at.0 + grindwatch::pots::CLASSIC_FIRST.0, at.1 + grindwatch::pots::CLASSIC_FIRST.1));
+            let slots = match (view == InvView::Potions, first) {
+                (false, _) => Vec::new(),
+                (true, None) => grindwatch::pots::read_slots(&frame),
+                (true, Some(f)) => grindwatch::pots::read_grid(&frame, f, grindwatch::pots::CLASSIC_ROWS),
+            };
             if !slots.is_empty() {
-                c.pots.observe_with(now, &slots, &grindwatch::pots::icons(&frame), hunting);
+                let icons = match first {
+                    None => grindwatch::pots::icons(&frame),
+                    Some(f) => grindwatch::pots::grid_icons(&frame, f, grindwatch::pots::CLASSIC_ROWS),
+                };
+                c.pots.observe_with(now, &slots, &icons, hunting);
                 c.pots.weight(now, weight_read.map(|w| w.0));
                 if let Some(n) = &self.notifier {
                     let mut st = n.state();
@@ -2892,11 +2929,22 @@ impl Engine {
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
-            let shop = out.shop.clone();
+            let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
             let obs = out
                 .rows
                 .into_iter()
-                .map(|r| grindwatch::market::Observation { item: r.item, price: r.price, amount: r.amount, kind, map: map.clone(), server: server.clone(), shop: shop.clone(), seen_at: at })
+                .map(|r| grindwatch::market::Observation {
+                    item: r.item,
+                    price: r.price,
+                    amount: r.amount,
+                    kind,
+                    map: map.clone(),
+                    server: server.clone(),
+                    shop: shop.clone(),
+                    merchant: merchant.clone(),
+                    affixes: r.affixes,
+                    seen_at: at,
+                })
                 .collect();
             grindwatch::market::observe(obs);
         }
@@ -3036,6 +3084,26 @@ impl Engine {
             None => NameStep::Junk,
         };
         c.basic_weight = b.weight.or(c.basic_weight);
+        c.basic_short = b.short;
+        // The EXP bars: the short window prints the base share, the full one draws both bars.
+        c.basic_bars = match b.exp {
+            Some(f) => Some(Bars { base: Some(f), job: None, len: 1000, consistent: true, base_px: ((f * 1000.0).round() as u32, 1000), job_px: (0, 0) }),
+            None => {
+                let bars = grindwatch::basicinfo::level_bars(&img);
+                bars.first().map(|&(b0, len)| {
+                    let job = bars.get(1).copied();
+                    Bars {
+                        base: Some(b0 as f64 / len as f64),
+                        job: job.map(|(j, l)| j as f64 / l.max(1) as f64),
+                        len,
+                        consistent: true,
+                        base_px: (b0, len),
+                        job_px: job.unwrap_or((0, 0)),
+                    }
+                })
+            }
+        }
+        .or(c.basic_bars);
         let (hp_max, sp_max) = (b.hp.map(|v| v.max), b.sp.map(|v| v.max));
         let held = |v: Option<Vital>, before: Option<u32>| v.filter(|v| before == Some(v.max));
         let b = grindwatch::basicinfo::Basic { hp: held(b.hp, c.basic_max.0), sp: held(b.sp, c.basic_max.1), ..b };
@@ -3265,6 +3333,8 @@ impl Engine {
             *c.bar_lens.entry(b.len).or_default() += 1;
             b.with_len(typical_bar_len(&c.bar_lens).unwrap_or(b.len))
         });
+        // Without the EXP strip (the classic look): the bars of the big character window.
+        let bars = bars.or(c.basic_at.and(c.basic_bars));
         c.hp = hp.or(c.hp);
         c.sp = sp.or(c.sp);
         if !frozen && sp.is_some_and(|v| v.max > 0 && v.share() < SP_DRY) {
@@ -3754,7 +3824,8 @@ impl Engine {
                     .into(),
             ));
         }
-        if visible && c.name.is_some() && !c.confirm && c.map.is_none() && c.map_scan >= MAP_HINT_SCANS {
+        // The classic look has no map name under its minimap: nothing the player could change.
+        if visible && c.name.is_some() && !c.confirm && c.map.is_none() && c.map_scan >= MAP_HINT_SCANS && c.basic_at.is_none() {
             setting_hints.push((
                 "Kartenname nicht lesbar: Minimap oben rechts zeigen".into(),
                 "Kartenname nicht lesbar".into(),
@@ -3861,6 +3932,7 @@ impl Engine {
             conv_open,
             pot_weight,
             inv_view: c.inv_view.0,
+            basic_short: c.basic_at.is_some() && c.basic_short,
             inv_since: now - c.inv_view.1,
             pots_dry: c.pot_guess && pots_active,
             pots_mode,

@@ -127,6 +127,25 @@ fn shop_title(s: Option<&str>) -> String {
     s.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
+/// A character name: the game allows 23 characters.
+fn merchant_name(s: Option<&str>) -> String {
+    s.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(24).collect()
+}
+
+/// Separates the options of a piece in the database.
+const AFFIX_SEP: &str = " | ";
+
+/// The options of a piece as one text: at most 6, each at most 60 characters.
+fn affix_text(affixes: &[String]) -> String {
+    affixes
+        .iter()
+        .map(|a| a.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "/").chars().filter(|c| !c.is_control()).take(60).collect::<String>())
+        .filter(|a| !a.is_empty())
+        .take(6)
+        .collect::<Vec<_>>()
+        .join(AFFIX_SEP)
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Db, String> {
         if let Some(dir) = path.parent() {
@@ -148,7 +167,9 @@ impl Db {
                 hour INTEGER NOT NULL,
                 received_at INTEGER NOT NULL,
                 install TEXT NOT NULL,
-                shop TEXT NOT NULL DEFAULT ''
+                shop TEXT NOT NULL DEFAULT '',
+                merchant TEXT NOT NULL DEFAULT '',
+                affixes TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -157,21 +178,35 @@ impl Db {
                 count INTEGER NOT NULL,
                 last_seen INTEGER NOT NULL
             );
-            PRAGMA user_version = 2;",
+            PRAGMA user_version = 3;",
         )
         .map_err(|e| e.to_string())?;
-        // Version 1 had no store titles: the column comes in, and the same price in two stores
-        // within the hour is two offers now.
-        let has_shop = conn
-            .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = 'shop'")
-            .and_then(|mut s| s.exists([]))
+        // Version 1 had no store titles, version 2 no merchants and options: the columns come in.
+        // The same price of two merchants within the hour is two offers.
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''")] {
+            let has = conn
+                .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
+                .and_then(|mut s| s.exists([col]))
+                .map_err(|e| e.to_string())?;
+            if !has {
+                conn.execute_batch(&format!("ALTER TABLE obs ADD COLUMN {} {};", col, def)).map_err(|e| e.to_string())?;
+            }
+        }
+        // Trackers before 1.2.3 took the window's title "Merchant Shop - Name" for the store's
+        // title: the name is the merchant.
+        let mixed: Vec<(i64, String)> = conn
+            .prepare("SELECT id, shop FROM obs WHERE merchant = '' AND lower(shop) LIKE 'merchant shop%'")
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()))
             .map_err(|e| e.to_string())?;
-        if !has_shop {
-            conn.execute_batch("ALTER TABLE obs ADD COLUMN shop TEXT NOT NULL DEFAULT '';").map_err(|e| e.to_string())?;
+        for (id, shop) in mixed {
+            if let Some(name) = market::merchant_in_title(&shop) {
+                let _ = conn.execute("UPDATE OR IGNORE obs SET merchant = ?1, shop = '' WHERE id = ?2", params![name, id]);
+            }
         }
         conn.execute_batch(
             "DROP INDEX IF EXISTS obs_once;
-             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_shop ON obs(item_key, kind, price, map, server, shop, hour);",
+             DROP INDEX IF EXISTS obs_once_shop;
+             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_seller ON obs(item_key, kind, price, map, server, shop, merchant, hour);",
         )
         .map_err(|e| e.to_string())?;
         Ok(Db { conn, items: Prices::embedded() })
@@ -202,10 +237,19 @@ impl Db {
                 continue;
             };
             let key = item.to_lowercase();
+            let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
+            // Trackers before 1.2.3 send the window's title "Merchant Shop - Name" as the store's.
+            if merchant.is_empty() {
+                if let Some(m) = market::merchant_in_title(&shop) {
+                    merchant = merchant_name(Some(&m));
+                    shop.clear();
+                }
+            }
+            let hour = o.seen_at.div_euclid(3600);
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                     params![
                         item,
                         key,
@@ -215,14 +259,24 @@ impl Db {
                         map,
                         server,
                         o.seen_at,
-                        o.seen_at.div_euclid(3600),
+                        hour,
                         now,
                         install,
-                        shop_title(o.shop.as_deref())
+                        shop,
+                        merchant,
+                        affixes
                     ],
                 )
                 .map_err(|e| e.to_string())?;
             if n == 0 {
+                // The same row again, now with the options of the piece read: they go with it.
+                if !affixes.is_empty() {
+                    tx.execute(
+                        "UPDATE obs SET affixes = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND affixes = ''",
+                        params![affixes, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
                 rep.duplicates += 1;
                 continue;
             }
@@ -275,35 +329,52 @@ impl Db {
     }
 
     /// The stores an item was seen in during the last `days` days, newest first: one row per
-    /// store, kind, price and map, with the amount of its last sighting.
+    /// merchant, store, kind, price and map, with the amount of its last sighting and the
+    /// options of the piece once read.
     pub fn offers(&self, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Option<Vec<market::Offer>>, String> {
         let Some(name) = self.item_name(item)? else { return Ok(None) };
-        // SQLite takes the other columns from the row with the MAX: the last sighting.
         let mut q = self
             .conn
             .prepare(
-                "SELECT shop, kind, price, amount, map, MAX(seen_at) AS last FROM obs
+                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes FROM obs
                  WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
-                 GROUP BY shop, kind, price, map ORDER BY last DESC LIMIT ?4",
+                 ORDER BY seen_at DESC LIMIT 20000",
             )
             .map_err(|e| e.to_string())?;
         let since = now - days.clamp(1, 30) as i64 * 86_400;
         let rows = q
-            .query_map(params![name.to_lowercase(), since, server, limit as i64], |r| {
-                let kind = if r.get::<_, i64>(1)? == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
-                Ok(market::Offer {
-                    shop: r.get(0)?,
-                    kind,
-                    price: r.get::<_, i64>(2)?.max(0) as u64,
-                    amount: r.get::<_, Option<i64>>(3)?.map(|a| a.clamp(0, u32::MAX as i64) as u32),
-                    map: r.get(4)?,
-                    seen_at: r.get(5)?,
-                })
+            .query_map(params![name.to_lowercase(), since, server], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, String>(7)?,
+                ))
             })
             .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .collect();
-        Ok(Some(rows))
+            .filter_map(Result::ok);
+        let mut out: Vec<market::Offer> = Vec::new();
+        for (shop, merchant, kind, price, amount, map, seen_at, affixes) in rows {
+            let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
+            let price = price.max(0) as u64;
+            let affixes: Vec<String> = affixes.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect();
+            // Newest first: the first row of a store is its last sighting.
+            if let Some(o) = out.iter_mut().find(|o| o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
+                if o.affixes.is_empty() && !affixes.is_empty() {
+                    o.affixes = affixes;
+                }
+                continue;
+            }
+            if out.len() >= limit {
+                continue;
+            }
+            out.push(market::Offer { shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+        }
+        Ok(Some(out))
     }
 
     /// Daily medians of the last `days` days (today included), oldest first; days without
@@ -847,7 +918,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: None, affixes: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -861,6 +932,41 @@ mod tests {
     }
 
     const INSTALL: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn merchants_taken_for_store_titles_are_moved() {
+        // Version 2: the window's title "Merchant Shop - Name" was stored as the store's title.
+        let path = temp_db("v2");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE obs (id INTEGER PRIMARY KEY, item TEXT NOT NULL, item_key TEXT NOT NULL, kind INTEGER NOT NULL,
+                    price INTEGER NOT NULL, amount INTEGER, map TEXT NOT NULL DEFAULT '', server TEXT NOT NULL DEFAULT '',
+                    seen_at INTEGER NOT NULL, hour INTEGER NOT NULL, received_at INTEGER NOT NULL, install TEXT NOT NULL,
+                    shop TEXT NOT NULL DEFAULT '');
+                 CREATE UNIQUE INDEX obs_once_shop ON obs(item_key, kind, price, map, server, shop, hour);
+                 CREATE TABLE items (item_key TEXT PRIMARY KEY, item TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+                 INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, shop)
+                    VALUES ('Andre Card', 'andre card', 0, 190000, 'sograt desert', 1, 0, 1, 'x', 'Merchant Shop—Annex'),
+                           ('Hammer', 'hammer', 0, 250000, 'prontera', 1, 0, 1, 'x', 'Cheap Hammers');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let rows: Vec<(String, String)> = db
+            .conn
+            .prepare("SELECT shop, merchant FROM obs ORDER BY item")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("Cheap Hammers".to_string(), "".to_string())]);
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().count(), 2, "opening again changes nothing");
+    }
 
     #[test]
     fn store_titles_are_kept_and_old_databases_take_them() {
@@ -917,8 +1023,26 @@ mod tests {
         assert_eq!(offers.last().unwrap().shop, "B> Hammer");
         assert_eq!(offers.iter().find(|x| x.shop == "Cheap Hammers").unwrap().map, "prontera");
         assert_eq!(db.offers("nothing", 7, "", now, 60).unwrap(), None);
+        // The merchant and, read later from the item window, the options of the piece.
+        let wand = |affixes: &[&str]| Observation {
+            merchant: Some("Shopkeeper_7".into()),
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            seen_at: now - 30,
+            ..o("Arc Wand", 2_599_999, StoreKind::Vending, 30)
+        };
+        assert_eq!(db.insert(INSTALL, &[wand(&[])], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23", "Variable Casting Time -10%"])], now).unwrap().duplicates, 1, "the same row");
+        let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].merchant, "Shopkeeper_7");
+        assert_eq!(offers[0].affixes, ["MATK +23", "Variable Casting Time -10%"], "the options go with the row");
+        // An older tracker's upload: the window's title as the store's title.
+        let old = Observation { shop: Some("Merchant Shop—Annex".into()), seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
+        db.insert(INSTALL, &[old], now).unwrap();
+        let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 7, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 9, "opening again changes nothing");
     }
 
     #[test]

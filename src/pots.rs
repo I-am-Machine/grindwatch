@@ -163,10 +163,16 @@ pub fn sig_from_hex(h: &str) -> Option<Sig> {
 /// The slots of the open inventory window that show a count (empty when it is closed).
 pub fn read_slots(frame: &Rgba) -> Vec<Slot> {
     let Some((zx, zy)) = find_zeny_label(frame) else { return Vec::new() };
+    read_grid(frame, (zx as i32 + GRID_DX, zy as i32 + GRID_DY), ROWS)
+}
+
+/// The slots with a count of an inventory grid of 7 columns and `rows` rows whose first slot
+/// is at `first` (the inventory of the game's own look and the classic one share the slots).
+pub fn read_grid(frame: &Rgba, first: (i32, i32), rows: i32) -> Vec<Slot> {
     let mut out = Vec::new();
-    for r in 0..ROWS {
+    for r in 0..rows {
         for c in 0..COLS {
-            let (bx, by) = (zx as i32 + GRID_DX + PITCH * c, zy as i32 + GRID_DY + PITCH * r);
+            let (bx, by) = (first.0 + PITCH * c, first.1 + PITCH * r);
             if bx < 0 || by < 0 || bx + PITCH + 20 > frame.w as i32 || by + PITCH > frame.h as i32 {
                 continue;
             }
@@ -178,27 +184,75 @@ pub fn read_slots(frame: &Rgba) -> Vec<Slot> {
     out
 }
 
+/// The classic inventory window (the game's other look, with the tabs at the left; found by its
+/// title button, see `basicinfo::windows`): its first slot from the window origin, and its rows.
+pub const CLASSIC_FIRST: (i32, i32) = (43, 19);
+pub const CLASSIC_ROWS: i32 = 5;
+
+/// Whether the classic window at `at` is the inventory: where its grid lies, every slot shows an
+/// item icon or the pale shadow of an empty slot, and a few slots are empty.
+pub fn classic_inventory(frame: &Rgba, at: (i32, i32)) -> bool {
+    let pale = |p: [u8; 4]| p[2] >= 220 && (190..235).contains(&p[0]) && p[2] as u16 > p[0] as u16 + 15;
+    let (mut shadows, mut items) = (0, 0);
+    for r in 0..CLASSIC_ROWS {
+        for c in 0..COLS {
+            let (bx, by) = (at.0 + CLASSIC_FIRST.0 + PITCH * c, at.1 + CLASSIC_FIRST.1 + PITCH * r);
+            if (bx + 10..bx + 26).filter(|&x| px(frame, x, by + 21).is_some_and(pale)).count() >= 12 {
+                shadows += 1;
+            } else if has_icon(frame, bx, by) {
+                items += 1;
+            }
+        }
+    }
+    shadows >= 3 && shadows + items >= 30
+}
+
+/// Whether the slot at (bx, by) holds an item: every item icon has dark outline pixels, an empty
+/// slot only its pale shadow.
+fn has_icon(frame: &Rgba, bx: i32, by: i32) -> bool {
+    let mut dark = 0;
+    for y in by + 2..by + 26 {
+        for x in bx + 4..bx + 28 {
+            if px(frame, x, y).is_some_and(|p| p[0].max(p[1]).max(p[2]) < 120) {
+                dark += 1;
+            }
+        }
+    }
+    dark >= 8
+}
+
+/// Whether the potion tab of the classic inventory at `at` is in front: only the icon of the tab
+/// in front is coloured (the first tab, top left).
+pub fn classic_potion_tab(frame: &Rgba, at: (i32, i32)) -> bool {
+    let mut coloured = 0;
+    for y in at.1 + 20..at.1 + 58 {
+        for x in at.0 + 2..at.0 + 30 {
+            if px(frame, x, y).is_some_and(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 60) {
+                coloured += 1;
+            }
+        }
+    }
+    coloured >= 15
+}
+
 /// The signatures of every slot that holds an item, also where its count cannot be read (a
 /// digit covered by the next slot's icon, a tooltip over it): every item icon has dark outline
 /// pixels, an empty slot only its pale shadow.
 pub fn icons(frame: &Rgba) -> Vec<Sig> {
     let Some((zx, zy)) = find_zeny_label(frame) else { return Vec::new() };
+    grid_icons(frame, (zx as i32 + GRID_DX, zy as i32 + GRID_DY), ROWS)
+}
+
+/// `icons` of a grid as in `read_grid`.
+pub fn grid_icons(frame: &Rgba, first: (i32, i32), rows: i32) -> Vec<Sig> {
     let mut out = Vec::new();
-    for r in 0..ROWS {
+    for r in 0..rows {
         for c in 0..COLS {
-            let (bx, by) = (zx as i32 + GRID_DX + PITCH * c, zy as i32 + GRID_DY + PITCH * r);
+            let (bx, by) = (first.0 + PITCH * c, first.1 + PITCH * r);
             if bx < 0 || by < 0 || bx + PITCH > frame.w as i32 || by + PITCH > frame.h as i32 {
                 continue;
             }
-            let mut dark = 0;
-            for y in by + 2..by + 26 {
-                for x in bx + 4..bx + 28 {
-                    if px(frame, x, y).is_some_and(|p| p[0].max(p[1]).max(p[2]) < 120) {
-                        dark += 1;
-                    }
-                }
-            }
-            if dark >= 8 {
+            if has_icon(frame, bx, by) {
                 out.push(signature(frame, bx, by));
             }
         }
@@ -1049,6 +1103,30 @@ mod tests {
         }
         assert_eq!(potion_tab(&f), Some(false));
         assert_eq!(potion_tab(&Rgba::new(800, 600)), None);
+    }
+
+    #[test]
+    fn reads_the_classic_inventory() {
+        crate::skip_without_fixtures!();
+        let f = fixture("inventory_classic.png");
+        let wins = crate::basicinfo::windows(&f);
+        let inv: Vec<(i32, i32)> = wins.iter().copied().filter(|&at| classic_inventory(&f, at)).collect();
+        assert_eq!(inv.len(), 1, "{:?}", wins);
+        let at = inv[0];
+        assert!(classic_potion_tab(&f, at));
+        let counts: Vec<u32> = read_grid(&f, (at.0 + CLASSIC_FIRST.0, at.1 + CLASSIC_FIRST.1), CLASSIC_ROWS).iter().map(|s| s.count).collect();
+        assert_eq!(counts, vec![3, 1, 1, 1, 1, 1, 63, 8, 9, 4, 7, 2, 2, 2, 1, 1, 26, 14]);
+        assert_eq!(grid_icons(&f, (at.0 + CLASSIC_FIRST.0, at.1 + CLASSIC_FIRST.1), CLASSIC_ROWS).len(), counts.len());
+        // The character window is none.
+        for name in ["basicinfo_short.png", "basicinfo_full.png"] {
+            let g = fixture(name);
+            assert!(crate::basicinfo::windows(&g).iter().all(|&at| !classic_inventory(&g, at)), "{name}");
+        }
+        // The game's own inventory is the same window with the Zeny line below: the same slots.
+        let own = fixture("inventory_items_herbs.png");
+        let at = crate::basicinfo::windows(&own).into_iter().find(|&at| classic_inventory(&own, at)).unwrap();
+        let (zx, zy) = find_zeny_label(&own).unwrap();
+        assert_eq!((at.0 + CLASSIC_FIRST.0, at.1 + CLASSIC_FIRST.1), (zx as i32 + GRID_DX, zy as i32 + GRID_DY));
     }
 
     #[test]

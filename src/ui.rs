@@ -1894,6 +1894,10 @@ impl App {
                 let without = c.loot_weight.map_or(String::new(), |l| format!(", ohne Pots {:.0} %", l as f64 * 100.0 / w.1.max(1) as f64));
                 (tone, format!("{}{}", weight_text(w), without))
             }
+            None if c.basic_short => (
+                Tone::Quiet,
+                "Das kleine Basic-Information-Fenster zeigt kein Gewicht: dort oben rechts auf den runden Knopf klicken (groß), dann steht hier das Gewicht".to_string(),
+            ),
             None => (Tone::Quiet, "Inventar im Spiel offen lassen (Alt+E), dann steht hier das Gewicht".to_string()),
         };
         let _ = Self::status_row(ui, "Gewicht", &weight);
@@ -2395,6 +2399,7 @@ impl App {
                     _ if c.no_loot => ("lootet nicht".to_string(), MUTED),
                     (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
                     (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
+                    (None, None, _) if c.basic_short => ("Fenster groß".to_string(), MUTED),
                     (None, None, _) => ("Alt+E".to_string(), MUTED),
                     (None, Some(_), true) => ("steigt nicht".to_string(), MUTED),
                     (None, Some(_), false) => ("misst…".to_string(), MUTED),

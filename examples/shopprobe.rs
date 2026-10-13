@@ -82,6 +82,30 @@ fn main() {
             });
             break;
         }
+        if std::env::var_os("SHOPPROBE_DEBUG").is_some() {
+            for p in &panels {
+                let Some(a) = read_area(&frame, p) else { continue };
+                let crop = frame.crop(a.x as i32, a.y as i32, a.w, a.h);
+                if let Some(b) = grindwatch::market_ocr::picked_band(&crop) {
+                    let l = read(&mut ocr, max_dim, &grindwatch::market_ocr::picked_for_ocr(&crop, b));
+                    eprintln!("picked {:?}: {:?}", b, l.iter().map(|l| (l.x, l.y, l.text.clone())).collect::<Vec<_>>());
+                }
+                let lines = read(&mut ocr, max_dim, &crop);
+                eprintln!("panel {:?} info {:?}", a, grindwatch::market_ocr::parse_item_info(&lines, &mut db));
+            }
+        }
+        // The watcher over a few scans, as the tracker runs it: rows, merchant, options.
+        let mut watch = grindwatch::market_ocr::ShopWatch::default();
+        for k in 0..4 {
+            let out = watch.scan(&frame, 100.0 + k as f64 * 3.0, &mut db, false, &mut |img: &Rgba| Some(read(&mut ocr, max_dim, img)));
+            if !out.rows.is_empty() {
+                println!(
+                    "{}",
+                    serde_json::json!({ "scan": k, "kind": out.kind.map(|k| k.word()), "merchant": out.merchant, "shop": out.shop,
+                        "rows": out.rows.iter().map(|r| serde_json::json!([r.item, r.price, r.amount, r.affixes])).collect::<Vec<_>>() })
+                );
+            }
+        }
         let panels: Vec<_> = panels.iter().map(|p| serde_json::json!({"rect": [p.rect.x, p.rect.y, p.rect.w, p.rect.h], "title": p.title})).collect();
         println!("{}", serde_json::json!({ "file": path, "panels": panels, "pixel_ms": (pixel_ms * 10.0).round() / 10.0, "store": found }));
     }
