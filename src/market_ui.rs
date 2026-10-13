@@ -1,10 +1,13 @@
-//! The "Markt" page: prices of the player stores from the market server (search, current prices
-//! of vending shops and buying stores, a chart of the daily medians), the sharing settings and
-//! the server of this PC. Also keeps the market prices of the price list up to date.
+//! The "Markt" page: a search over the prices of the player stores on the common market server,
+//! and for the item picked its current prices in vending shops and buying stores with a chart
+//! of the daily medians. Everything else runs by itself: store windows are read and shared,
+//! the server is found through the download page. Also keeps the market prices of the price list
+//! up to date.
 
 use super::{fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, ServerStatus};
+use grindwatch::funnel::FunnelState;
+use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
 use std::time::{Duration, Instant};
 
 /// The search goes out once the typing paused this long.
@@ -12,24 +15,27 @@ const TYPE_PAUSE: Duration = Duration::from_millis(350);
 /// Market prices of the price list are asked again after this long (the market thread keeps
 /// them longer when nothing changed).
 const ASK_EVERY: Duration = Duration::from_secs(60);
+/// A search or an item that could not be loaded is asked again after this long, and an open
+/// item is refreshed this often.
+const RETRY_EVERY: Duration = Duration::from_secs(15);
+const REFRESH_EVERY: Duration = Duration::from_secs(120);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit und der Titel fremder Shops. Keine Spielernamen.";
+const SEARCH_ID: &str = "market_query";
 
 #[derive(Default)]
 pub(super) struct MarketUi {
     query: String,
-    /// The highlighted suggestion (arrow keys), and the names the server has prices of
-    /// (name, number of prices, last seen) as learnt from its answers.
-    cursor: usize,
-    known: Vec<(String, u64, i64)>,
     typed_at: Option<Instant>,
+    /// The search last sent, when, and whether a server was known then.
     sent_query: Option<String>,
+    sent_at: Option<Instant>,
+    sent_with_server: bool,
     selected: Option<String>,
-    settings_open: bool,
-    /// Text fields while they are edited (`None`: shown from the settings).
-    url: Option<String>,
-    upload_key: Option<String>,
-    bind: Option<String>,
-    server_key: Option<String>,
+    detail_at: Option<Instant>,
+    /// All stores of the open item are listed, not only the latest.
+    all_offers: bool,
+    /// The search field got the focus since the page was opened.
+    focused: bool,
     /// The market thread's state as last copied, and its version.
     state: Option<MarketState>,
     state_ver: u64,
@@ -59,9 +65,68 @@ fn short_date(d: &str) -> String {
     }
 }
 
+/// "prontera" → "Prontera"; map codes like "pay_fild08" stay as they are.
+fn map_name(m: &str) -> String {
+    let mut c = m.trim().chars();
+    match c.next() {
+        Some(f) if m.chars().all(|x| x.is_ascii_lowercase()) => f.to_uppercase().chain(c).collect(),
+        _ => m.trim().to_string(),
+    }
+}
+
+/// `text` cut to at most `max` characters, with "…" when cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        format!("{}…", text.chars().take(max.saturating_sub(1)).collect::<String>().trim_end())
+    }
+}
+
+/// Rows of stores shown before "Alle anzeigen".
+const OFFERS_SHOWN: usize = 8;
+
 fn day_number(d: &str) -> Option<i64> {
     let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
     Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp().div_euclid(86_400))
+}
+
+/// Whether there is a server to ask: this PC's own, or the common one.
+fn has_server(st: &MarketState) -> bool {
+    matches!(st.server, ServerStatus::Running { .. }) || market::server_url(&st.cfg, None).is_some()
+}
+
+/// The small status beside the title: word, colour of the dot, and the details on hover.
+fn status(st: &MarketState) -> (&'static str, Color32, String) {
+    let mine = format!(
+        "Von dir seit dem Start: {} Preise gelesen, {} gesendet, {} warten.",
+        fmt_int(st.taken),
+        fmt_int(st.sent),
+        fmt_int(st.pending as u64)
+    );
+    match &st.server {
+        ServerStatus::Running { stored, .. } => {
+            let (color, reach) = match &st.funnel {
+                FunnelState::Public(url) => (GOOD, format!("Für alle erreichbar unter {}.", url)),
+                FunnelState::Off | FunnelState::Starting => (MUTED, "Wird gerade für alle erreichbar gemacht.".to_string()),
+                _ => (WARN, "Noch nicht für alle erreichbar, siehe unten.".to_string()),
+            };
+            return ("Server", color, format!("Dieser PC ist der Marktserver für alle: {} Preise gespeichert. {}", fmt_int(*stored), reach));
+        }
+        ServerStatus::Failed(e) => return ("Server aus", BAD, format!("Der Marktserver auf diesem PC startet nicht: {}", e)),
+        ServerStatus::Off => {}
+    }
+    if market::server_url(&st.cfg, None).is_none() {
+        return ("Verbinde", MUTED, "Grindwatch sucht den Marktserver.".into());
+    }
+    let error = match (&st.search.result, &st.upload) {
+        (Some(Err(e)), _) | (_, Some((_, Err(e)))) => Some(e.clone()),
+        _ => None,
+    };
+    match error {
+        Some(e) => ("Offline", BAD, format!("Der Markt ist gerade nicht erreichbar ({}). Gelesene Preise warten auf diesem PC und gehen später raus. {}", e, mine)),
+        None => ("Live", GOOD, format!("Verbunden mit dem Markt aller Grindwatch-Nutzer. {}", mine)),
+    }
 }
 
 impl App {
@@ -128,75 +193,94 @@ impl App {
         ui.add_space(6.0);
         if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
             self.show_market = false;
+            self.market.focused = false;
         }
-        ui.add_space(4.0);
-        ui.label(RichText::new("Markt").font(semi(18.0)).color(TEXT));
-        ui.add(
-            egui::Label::new(
-                RichText::new("Preise aus Verkaufsständen und Kauf-Shops anderer Spieler, gesammelt von allen Trackern, die Marktpreise teilen.").font(reg(12.0)).color(MUTED),
-            )
-            .wrap(),
-        );
         let st = self.market_state();
-        let have_server = market::server_url(&st.cfg, None).is_some() || matches!(st.server, ServerStatus::Running { .. });
-        ui.add_space(8.0);
-        if !have_server {
-            Self::notice(
-                ui,
-                "Noch kein Marktserver eingestellt",
-                "Unter Einstellungen die Adresse des Marktservers eintragen. Bis dahin warten gelesene Preise auf diesem PC.",
-                WARN,
-            );
-            ui.add_space(8.0);
-        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Markt").font(semi(18.0)).color(TEXT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (word, color, hover) = status(&st);
+                Self::status_chip(ui, word, color).on_hover_text(hover);
+            });
+        });
+        ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
+        ui.add_space(10.0);
         self.market_search(ui, &st);
         if let Some(item) = self.market.selected.clone() {
             ui.add_space(10.0);
             self.market_detail(ui, &st, &item);
         }
-        ui.add_space(14.0);
-        if Self::fold_button(ui, "Einstellungen", self.market.settings_open).clicked() {
-            self.market.settings_open = !self.market.settings_open;
+        if st.cfg.server_on {
+            Self::server_notice(ui, &st);
         }
-        if self.market.settings_open {
-            ui.add_space(4.0);
-            self.market_settings(ui, &st);
-        } else if st.cfg.share {
-            ui.add(egui::Label::new(RichText::new(format!("Marktpreise teilen ist an. {}", SHARE_NOTE)).font(reg(11.5)).color(MUTED)).wrap());
-        }
+        ui.add_space(18.0);
+        Self::share_footer(ui, &st);
         ui.add_space(8.0);
     }
 
-    fn market_search(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        // The search field: a magnifier and the text, in a rounded frame.
-        let mut submit = false;
-        let (up, down, enter) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::Enter)));
-        let resp = egui::Frame::NONE
-            .fill(BG)
-            .stroke(Stroke::new(1.0, LINE))
+    /// A small rounded status: a coloured dot and a word.
+    fn status_chip(ui: &mut egui::Ui, word: &str, color: Color32) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(word.to_string(), reg(11.5), TEXT);
+        let size = Vec2::new(galley.size().x + 28.0, 22.0);
+        let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, CornerRadius::same(11), SURFACE);
+        p.circle_filled(Pos2::new(r.left() + 12.0, r.center().y), 3.5, color);
+        p.galley(Pos2::new(r.left() + 20.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
+        resp
+    }
+
+    /// The search field: a rounded box with a magnifier, cleared with the cross.
+    fn search_field(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let id = egui::Id::new(SEARCH_ID);
+        let focused = ui.memory(|m| m.has_focus(id));
+        let frame = egui::Frame::NONE
+            .fill(SURFACE)
+            .stroke(Stroke::new(1.0, if focused { BASE.gamma_multiply(0.75) } else { LINE }))
             .corner_radius(10)
-            .inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 })
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                    let p = ui.painter();
-                    p.circle_stroke(r.center() + Vec2::new(-1.5, -1.5), 5.5, Stroke::new(1.8, MUTED));
-                    p.line_segment([r.center() + Vec2::new(2.5, 2.5), r.center() + Vec2::new(7.0, 7.0)], Stroke::new(2.0, MUTED));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.market.query)
-                            .id(egui::Id::new("market_query"))
-                            .hint_text(RichText::new("Item suchen, z. B. Elu").color(MUTED))
-                            .frame(egui::Frame::NONE)
-                            .desired_width(ui.available_width())
-                            .font(reg(15.0)),
-                    )
-                })
-                .inner
-            })
-            .inner;
+            .inner_margin(egui::Margin { left: 34, right: 8, top: 7, bottom: 7 });
+        let mut edit = None;
+        let shown = frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let clear = !self.market.query.is_empty();
+                let w = ui.available_width() - if clear { 24.0 } else { 0.0 };
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.market.query)
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(RichText::new("Item suchen, z. B. Elunium").color(MUTED))
+                        .desired_width(w)
+                        .font(reg(14.0)),
+                );
+                if clear && ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Leeren").clicked() {
+                    self.market.query.clear();
+                    self.market.typed_at = None;
+                    self.market.selected = None;
+                    r.request_focus();
+                }
+                edit = Some(r);
+            });
+        });
+        let rect = shown.response.rect;
+        let p = ui.painter();
+        let c = Pos2::new(rect.left() + 17.0, rect.center().y - 1.0);
+        let s = Stroke::new(1.6, if focused { TEXT } else { MUTED });
+        p.circle_stroke(c, 5.5, s);
+        p.line_segment([c + Vec2::new(4.0, 4.0), c + Vec2::new(8.0, 8.0)], s);
+        let edit = edit.expect("search field shown");
+        if !self.market.focused {
+            self.market.focused = true;
+            edit.request_focus();
+        }
+        edit
+    }
+
+    fn market_search(&mut self, ui: &mut egui::Ui, st: &MarketState) {
+        let resp = self.search_field(ui);
         if resp.changed() {
             self.market.typed_at = Some(Instant::now());
-            self.market.cursor = 0;
             if self.market.selected.as_deref() != Some(self.market.query.trim()) {
                 self.market.selected = None;
             }
@@ -210,105 +294,88 @@ impl App {
             market::search("");
         }
         let paused = self.market.typed_at.is_none_or(|t| t.elapsed() >= TYPE_PAUSE);
-        if paused && !q.is_empty() && self.market.sent_query.as_deref() != Some(q.as_str()) {
+        let server = has_server(st);
+        let failed = matches!(st.search.result, Some(Err(_))) && !st.search.busy;
+        // Asked again by itself: the text changed, a server turned up, or the last try failed.
+        let again = self.market.sent_query.as_deref() != Some(q.as_str())
+            || (server && !self.market.sent_with_server)
+            || (failed && self.market.sent_at.is_none_or(|t| t.elapsed() >= RETRY_EVERY));
+        if paused && again {
             self.market.sent_query = Some(q.clone());
+            self.market.sent_at = Some(Instant::now());
+            self.market.sent_with_server = server;
             market::search(&q);
         }
         if !paused {
             ui.ctx().request_repaint_after(TYPE_PAUSE);
+        } else if failed {
+            ui.ctx().request_repaint_after(RETRY_EVERY);
         }
-        if let Some(Ok(hits)) = &st.search.result {
-            for h in hits {
-                match self.market.known.iter_mut().find(|k| k.0 == h.item) {
-                    Some(k) => *k = (h.item.clone(), h.count, h.last_seen),
-                    None => self.market.known.push((h.item.clone(), h.count, h.last_seen)),
-                }
-            }
-        }
-        if q.is_empty() || self.market.selected.as_deref() == Some(q.as_str()) {
-            return;
-        }
-        // Only items the market has prices of: what can really be bought or sold in a store.
-        let market: Vec<(String, u64)> = self.market.known.iter().filter(|k| k.1 > 0).map(|k| (k.0.clone(), k.1)).collect();
-        let hits = grindwatch::itemsearch::rank_in(&q, &market, 10);
-        ui.add_space(4.0);
-        if hits.is_empty() {
-            let text = if st.search.busy || !paused {
-                "Suche…".to_string()
-            } else if market.is_empty() {
-                "Noch keine Marktpreise gesammelt. Sobald Shops gelesen wurden, findest du die Items hier.".to_string()
-            } else {
-                format!("Keine Marktpreise zu „{}“.", q)
-            };
+        ui.add_space(8.0);
+        let muted = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(MUTED)).wrap());
-            return;
-        }
-        // Arrow keys move the highlight, Enter opens it.
-        if down {
-            self.market.cursor = (self.market.cursor + 1).min(hits.len() - 1);
-        }
-        if up {
-            self.market.cursor = self.market.cursor.saturating_sub(1);
-        }
-        if enter && resp.lost_focus() {
-            submit = true;
-        }
-        let cursor = self.market.cursor.min(hits.len() - 1);
-        let mut chosen: Option<String> = None;
-        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-            for (k, (name, count)) in hits.iter().enumerate() {
-                let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
-                let p = ui.painter();
-                if k == cursor || row.hovered() {
-                    p.rect_filled(r, CornerRadius::same(7), LINE);
+        };
+        // A result stays while the same search is asked again.
+        match &st.search.result {
+            None if st.search.busy => muted(ui, "Suche…"),
+            None => muted(ui, "Verbinde mit dem Markt…"),
+            Some(Err(_)) => muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
+            Some(Ok(hits)) if hits.is_empty() && q.is_empty() => {
+                muted(ui, "Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier.")
+            }
+            Some(Ok(hits)) if hits.is_empty() => muted(ui, "Kein Item mit Preisen gefunden."),
+            Some(Ok(hits)) => {
+                if q.is_empty() {
+                    ui.label(RichText::new("Meistgehandelt").font(semi(11.5)).color(MUTED));
+                    ui.add_space(2.0);
                 }
-                // The name with the typed part in the accent colour.
-                let lower = name.to_lowercase();
-                let at = lower.find(&q.to_lowercase());
-                let mut job = egui::text::LayoutJob::default();
-                let plain = egui::TextFormat { font_id: reg(13.5), color: TEXT, ..Default::default() };
-                let strong = egui::TextFormat { font_id: semi(13.5), color: BASE, ..Default::default() };
-                match at.filter(|a| name.is_char_boundary(*a) && name.is_char_boundary(*a + q.len())) {
-                    Some(a) => {
-                        job.append(&name[..a], 0.0, plain.clone());
-                        job.append(&name[a..a + q.len()], 0.0, strong);
-                        job.append(&name[a + q.len()..], 0.0, plain);
+                for h in hits.iter().take(if self.market.selected.is_some() { 5 } else { 12 }) {
+                    let selected = self.market.selected.as_deref() == Some(h.item.as_str());
+                    let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+                    let p = ui.painter();
+                    if selected || row.hovered() {
+                        p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
                     }
-                    None => job.append(name, 0.0, plain),
-                }
-                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                p.galley(Pos2::new(r.left() + 10.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
-                let info = match self.market.known.iter().find(|k| &k.0 == name) {
-                    Some((_, c, seen)) if *count > 0 => format!("{} {} · {}", fmt_int(*c), if *c == 1 { "Preis" } else { "Preise" }, ago(*seen)),
-                    _ => "noch keine Preise".to_string(),
-                };
-                p.text(Pos2::new(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, info, reg(11.5), if *count > 0 { GOOD } else { MUTED });
-                if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    chosen = Some(name.clone());
+                    p.text(Pos2::new(r.left() + 10.0, r.center().y - 8.0), Align2::LEFT_CENTER, &h.item, reg(13.5), TEXT);
+                    let info = format!("{} {} · zuletzt {}", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, ago(h.last_seen));
+                    p.text(Pos2::new(r.left() + 10.0, r.center().y + 9.0), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
+                    // What it goes for: sellers' median, or buyers' when nobody sells it.
+                    let right = Pos2::new(r.right() - 12.0, r.center().y);
+                    match h.price {
+                        Some(v) => {
+                            p.text(right, Align2::RIGHT_CENTER, zeny_short(v as f64), semi(14.0), if h.buying { JOB } else { BASE });
+                        }
+                        None => {
+                            p.text(right, Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
+                        }
+                    }
+                    if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.market.selected = Some(h.item.clone());
+                        self.market.detail_at = Some(Instant::now());
+                        self.market.all_offers = false;
+                        market::detail(&h.item);
+                    }
                 }
             }
-        });
-        if submit {
-            chosen = Some(hits[cursor].0.clone());
-        }
-        if let Some(name) = chosen {
-            self.market.query = name.clone();
-            self.market.selected = Some(name.clone());
-            market::detail(&name);
         }
     }
 
     fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, item: &str) {
-        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+        let detail = (st.detail.key == item).then_some(&st.detail);
+        let failed = detail.is_some_and(|d| !d.busy && matches!(d.result, Some(Err(_))));
+        let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
+        if self.market.detail_at.is_none_or(|t| t.elapsed() >= due) {
+            self.market.detail_at = Some(Instant::now());
+            market::detail(item);
+        }
+        ui.ctx().request_repaint_after(due);
+        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(item).font(semi(15.0)).color(TEXT));
+                ui.label(RichText::new(item).font(semi(16.0)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").font(reg(14.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
                         self.market.selected = None;
-                    }
-                    if ui.add(egui::Button::new(RichText::new("Neu laden").font(reg(11.5)).color(MUTED)).frame(false)).clicked() {
-                        market::detail(item);
                     }
                 });
             });
@@ -317,8 +384,8 @@ impl App {
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
                 ui.label(RichText::new(format!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
             }
-            let detail = (st.detail.key == item).then_some(&st.detail);
-            match detail.and_then(|d| if d.busy { None } else { d.result.as_ref() }) {
+            // The last answer stays while a refresh runs.
+            match detail.and_then(|d| d.result.as_ref()) {
                 None => {
                     ui.label(RichText::new("Lade Preise…").font(reg(12.0)).color(MUTED));
                 }
@@ -334,11 +401,67 @@ impl App {
                     );
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e).font(reg(12.0)).color(BAD));
+                    ui.label(RichText::new(e).font(reg(12.0)).color(MUTED));
                 }
-                Some(Ok(d)) => Self::market_prices(ui, d),
+                Some(Ok(d)) => {
+                    Self::market_prices(ui, d);
+                    Self::offers_list(ui, &d.offers, &mut self.market.all_offers);
+                }
             }
         });
+    }
+
+    /// The stores the item was seen in lately, newest first: the store's title, kind, map,
+    /// amount, when, and the price.
+    fn offers_list(ui: &mut egui::Ui, offers: &[Offer], all: &mut bool) {
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Händler").font(semi(13.5)).color(TEXT));
+            ui.label(RichText::new("letzte 7 Tage, neueste zuerst").font(reg(11.5)).color(MUTED));
+        });
+        ui.add_space(2.0);
+        if offers.is_empty() {
+            ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
+            return;
+        }
+        let shown = if *all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
+        for (i, o) in offers[..shown].iter().enumerate() {
+            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+            let p = ui.painter();
+            if i > 0 {
+                p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, LINE));
+            }
+            let selling = o.kind == StoreKind::Vending;
+            let color = if selling { BASE } else { JOB };
+            let price = zeny_short(o.price as f64);
+            // The title gets the room the price leaves.
+            let room = ((r.width() - 30.0 - price.chars().count() as f32 * 9.0) / 7.2).max(8.0) as usize;
+            let (title, title_color) = match o.shop.trim() {
+                "" => ("Shop ohne Titel".to_string(), MUTED),
+                t => (cut(t, room), TEXT),
+            };
+            p.circle_filled(Pos2::new(r.left() + 5.0, r.center().y - 8.0), 3.0, color);
+            p.text(Pos2::new(r.left() + 15.0, r.center().y - 8.0), Align2::LEFT_CENTER, title, reg(13.0), title_color);
+            let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
+            if !o.map.trim().is_empty() {
+                parts.push(map_name(&o.map));
+            }
+            if let Some(a) = o.amount.filter(|a| *a > 0) {
+                parts.push(format!("{} Stk.", fmt_int(a as u64)));
+            }
+            parts.push(ago(o.seen_at));
+            p.text(Pos2::new(r.left() + 15.0, r.center().y + 9.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
+            p.text(Pos2::new(r.right() - 2.0, r.center().y), Align2::RIGHT_CENTER, price, semi(13.5), color);
+            if o.shop.trim().chars().count() > room {
+                row.on_hover_text(o.shop.trim());
+            }
+        }
+        if offers.len() > OFFERS_SHOWN {
+            let text = if *all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
+            if ui.add(egui::Button::new(RichText::new(text).font(reg(12.0)).color(MUTED)).frame(false)).clicked() {
+                *all = !*all;
+            }
+        }
     }
 
     fn market_prices(ui: &mut egui::Ui, d: &ItemDetail) {
@@ -445,132 +568,52 @@ impl App {
         }
     }
 
-    /// A text field of the settings, applied when it loses the focus or with Enter.
-    fn settings_field(ui: &mut egui::Ui, buf: &mut Option<String>, current: &str, hint: &str, password: bool, width: f32) -> Option<String> {
-        let text = buf.get_or_insert_with(|| current.to_string());
-        let resp = ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(MUTED)).password(password).desired_width(width).font(reg(12.5)));
-        if resp.lost_focus() {
-            let v = text.trim().to_string();
-            *buf = None;
-            return (v != current).then_some(v);
-        }
-        if !resp.has_focus() && text != current {
-            // Changed elsewhere (another field saved): show the saved value.
-            *buf = None;
-        }
-        None
-    }
-
-    fn market_settings(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        let mut cfg = st.cfg.clone();
-        let mut changed = false;
-        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            changed |= ui
-                .checkbox(&mut cfg.share, RichText::new("Marktpreise teilen").font(reg(13.0)).color(TEXT))
-                .on_hover_text("Aus: Der Tracker liest keine Shops mehr, und was noch wartet, wird verworfen. Die Suche hier geht weiter.")
-                .changed();
-            ui.add(egui::Label::new(RichText::new(SHARE_NOTE).font(reg(11.5)).color(MUTED)).wrap());
-            // What happened to the prices read on this PC.
-            let mut status = format!("{} gelesen, {} gesendet, {} warten", fmt_int(st.taken), fmt_int(st.sent), fmt_int(st.pending as u64));
-            let mut color = MUTED;
-            if let Some((at, r)) = &st.upload {
-                match r {
-                    Ok(n) => status.push_str(&format!(". Zuletzt gesendet {} ({} neu)", ago(*at), n)),
-                    Err(e) => {
-                        status.push_str(&format!(". {} ({})", e, ago(*at)));
-                        color = WARN;
-                    }
-                }
+    /// Only on the PC that is the market server, and only while something is in the way of the
+    /// others reaching it.
+    fn server_notice(ui: &mut egui::Ui, st: &MarketState) {
+        let (title, body) = match (&st.server, &st.funnel) {
+            (ServerStatus::Failed(e), _) => ("Marktserver startet nicht", e.clone()),
+            (ServerStatus::Running { .. }, FunnelState::NotInstalled) => {
+                ("Marktserver nur auf diesem PC", "Für alle erreichbar wird er mit Tailscale (kostenlos, tailscale.com). Danach Grindwatch neu starten.".to_string())
             }
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(status).font(reg(11.5)).color(color));
-                if st.pending > 0 && cfg.share && ui.add(egui::Button::new(RichText::new("Jetzt senden").font(reg(11.5)).color(MUTED)).frame(false)).clicked() {
-                    market::flush();
-                }
-            });
-            ui.add_space(8.0);
-            ui.label(RichText::new("Marktserver").font(reg(12.0)).color(MUTED));
-            let env_url = std::env::var("GRINDWATCH_MARKET_URL").ok().filter(|u| !u.trim().is_empty());
-            if let Some(u) = &env_url {
-                ui.label(RichText::new(format!("{} (aus GRINDWATCH_MARKET_URL)", u)).font(reg(12.0)).color(TEXT));
-            } else if let Some(v) = {
-                let w = ui.available_width();
-                // Empty: the common server named on the download page.
-                let hint = market::default_server().map_or_else(|| "https://markt.beispiel.de".to_string(), |u| format!("{} (Standard)", u));
-                Self::settings_field(ui, &mut self.market.url, &cfg.server_url, &hint, false, w)
-            } {
-                cfg.server_url = v;
-                changed = true;
+            (ServerStatus::Running { .. }, FunnelState::NotConnected) => {
+                ("Marktserver nur auf diesem PC", "Tailscale ist nicht angemeldet oder nicht verbunden. Sobald es verbunden ist, auf „Erneut versuchen“ klicken.".to_string())
             }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Schlüssel").font(reg(12.0)).color(MUTED))
-                    .on_hover_text("Nur nötig, wenn der Marktserver einen Schlüssel für das Senden verlangt.");
-                if let Some(v) = Self::settings_field(ui, &mut self.market.upload_key, &cfg.upload_key, "keiner", true, 160.0) {
-                    cfg.upload_key = v;
-                    changed = true;
-                }
-            });
-            ui.add_space(10.0);
-            changed |= ui
-                .checkbox(&mut cfg.server_on, RichText::new("Marktserver auf diesem PC betreiben").font(reg(13.0)).color(TEXT))
-                .on_hover_text("Dieser PC sammelt die Preise aller Tracker in markt.sqlite im Datenordner. Andere erreichen ihn über einen Tunnel, siehe docs/marktserver.md.")
-                .changed();
-            if cfg.server_on {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Adresse").font(reg(12.0)).color(MUTED));
-                    if let Some(v) = Self::settings_field(ui, &mut self.market.bind, &cfg.server_bind, market::DEFAULT_BIND, false, 130.0) {
-                        cfg.server_bind = if v.is_empty() { market::DEFAULT_BIND.to_string() } else { v };
-                        changed = true;
-                    }
-                    ui.label(RichText::new("Schlüssel").font(reg(12.0)).color(MUTED)).on_hover_text("Tracker müssen ihn zum Senden mitschicken. Leer: jeder darf senden.");
-                    if let Some(v) = Self::settings_field(ui, &mut self.market.server_key, &cfg.server_key, "keiner", true, 120.0) {
-                        cfg.server_key = v;
-                        changed = true;
-                    }
-                });
-                let (text, color) = match &st.server {
-                    ServerStatus::Running { addr, stored } => (format!("Läuft auf {}, {} Preise gespeichert", addr, fmt_int(*stored)), GOOD),
-                    ServerStatus::Failed(e) => (format!("Startet nicht: {}", e), BAD),
-                    ServerStatus::Off => ("Startet…".to_string(), MUTED),
-                };
-                ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
-                use grindwatch::funnel::FunnelState;
-                let (text, color) = match &st.funnel {
-                    FunnelState::Off => (String::new(), MUTED),
-                    FunnelState::Starting => ("Tailscale Funnel wird eingerichtet…".to_string(), MUTED),
-                    FunnelState::NotInstalled => ("Von außen nicht erreichbar: Tailscale ist auf diesem PC nicht installiert (kostenlos auf tailscale.com).".to_string(), WARN),
-                    FunnelState::NotConnected => ("Von außen nicht erreichbar: Tailscale ist nicht angemeldet oder nicht verbunden.".to_string(), WARN),
-                    FunnelState::NeedsApproval(_) => ("Funnel muss einmal in deinem Tailscale-Konto erlaubt werden:".to_string(), WARN),
-                    FunnelState::Public(url) => (format!("Von außen erreichbar unter {}", url), GOOD),
-                    FunnelState::Failed(e) => (format!("Tailscale Funnel: {}", e), BAD),
-                };
-                if !text.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
-                }
-                if let FunnelState::NeedsApproval(link) = &st.funnel {
-                    ui.horizontal(|ui| {
-                        ui.hyperlink_to(RichText::new("Funnel erlauben").font(reg(12.0)), link);
-                        if ui.button(RichText::new("Erneut versuchen").font(reg(12.0))).clicked() {
-                            market::retry_funnel();
-                        }
-                    });
-                }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Der Tracker auf diesem PC sendet direkt an diesen Server. Mit Tailscale macht Grindwatch ihn kostenlos von außen erreichbar, ohne Domain und ohne Router-Einstellungen.")
-                            .font(reg(11.5))
-                            .color(MUTED),
-                    )
-                    .wrap(),
-                );
+            (ServerStatus::Running { .. }, FunnelState::NeedsApproval(_)) => {
+                ("Ein Klick fehlt noch", "Funnel einmal in deinem Tailscale-Konto erlauben. Danach ist der Server von selbst für alle erreichbar.".to_string())
+            }
+            (ServerStatus::Running { .. }, FunnelState::Failed(e)) => ("Marktserver nur auf diesem PC", format!("Tailscale Funnel: {}", e)),
+            _ => return,
+        };
+        ui.add_space(12.0);
+        Self::notice(ui, title, &body, WARN);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if let FunnelState::NeedsApproval(link) = &st.funnel {
+                ui.hyperlink_to(RichText::new("Funnel erlauben").font(reg(12.5)), link);
+                ui.add_space(8.0);
+            }
+            if matches!(st.server, ServerStatus::Running { .. }) && ui.button(RichText::new("Erneut versuchen").font(reg(12.0))).clicked() {
+                market::retry_funnel();
             }
         });
-        if changed {
-            market::set_config(cfg);
-            if let Some(s) = self.market.state.as_mut() {
-                s.cfg = market::state().map(|s| s.cfg).unwrap_or_default();
+    }
+
+    /// One quiet line about sharing, with the switch to turn it off.
+    fn share_footer(ui: &mut egui::Ui, st: &MarketState) {
+        ui.horizontal_wrapped(|ui| {
+            let text = if st.cfg.share {
+                "Shops, die du im Spiel öffnest, teilt Grindwatch automatisch."
+            } else {
+                "Teilen ist aus: Grindwatch liest keine Shops, die Suche geht weiter."
+            };
+            ui.label(RichText::new(text).font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
+            let switch = if st.cfg.share { "Ausschalten" } else { "Einschalten" };
+            if ui.add(egui::Button::new(RichText::new(switch).font(reg(11.0)).color(MUTED).underline()).frame(false)).clicked() {
+                let mut cfg = st.cfg.clone();
+                cfg.share = !cfg.share;
+                market::set_config(cfg);
             }
-        }
+        });
     }
 }

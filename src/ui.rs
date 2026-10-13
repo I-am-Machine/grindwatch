@@ -873,21 +873,6 @@ impl App {
         ch || cm
     }
 
-    /// A text button with a small chevron that points down when folded, up when open.
-    fn fold_button(ui: &mut egui::Ui, text: &str, open: bool) -> egui::Response {
-        let font = reg(12.5);
-        let w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), MUTED).size().x;
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(w + 16.0, 20.0), Sense::click());
-        let col = if resp.hovered() { TEXT } else { MUTED };
-        let p = ui.painter();
-        p.text(Pos2::new(r.left(), r.center().y), egui::Align2::LEFT_CENTER, text, font, col);
-        let c = Pos2::new(r.right() - 5.0, r.center().y);
-        let d = if open { -2.0 } else { 2.0 };
-        p.line_segment([Pos2::new(c.x - 3.5, c.y - d), Pos2::new(c.x, c.y + d)], Stroke::new(1.4, col));
-        p.line_segment([Pos2::new(c.x, c.y + d), Pos2::new(c.x + 3.5, c.y - d)], Stroke::new(1.4, col));
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    }
-
     /// A small rounded tag: the window of a storage run, a weekday, a mode.
     fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
         Self::tag(ui, text, semi(12.0), fg, bg, None)

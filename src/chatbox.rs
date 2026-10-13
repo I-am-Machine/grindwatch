@@ -715,6 +715,7 @@ mod tests {
 
     #[test]
     fn a_tall_battle_log_is_read_where_its_new_lines_are() {
+        crate::skip_without_fixtures!();
         // The chat as the game opens it is read whole.
         let img = fixture("chat_exp_map.png");
         let area = img.crop(4, 19, 580, 251);

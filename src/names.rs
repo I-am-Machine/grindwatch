@@ -378,6 +378,18 @@ fn layout(img: &Rgba, strict: bool) -> Option<Layout> {
     anchors.into_iter().find_map(|l| layout_at(l, &comps, strict))
 }
 
+/// Only the outlined white glyphs of `img`, black on white: what OCR reads best, whatever was
+/// behind the text (a bright town, a shop sign).
+pub fn text_only(img: &Rgba) -> Rgba {
+    let mut out = Rgba::new(img.w, img.h);
+    out.data.fill(255);
+    for (x, y) in text_pixels(img) {
+        let i = ((y * img.w + x) * 4) as usize;
+        out.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+    }
+    out
+}
+
 /// Where "Lv.<level>" lines start in `img`: the left edge and top row of each "L", top to
 /// bottom. Any part of a client picture can be searched: a quick look for the 2 px stem of an
 /// outlined "L" first, then the whole line is checked glyph by glyph around each one found.

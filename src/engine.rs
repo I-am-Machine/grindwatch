@@ -60,6 +60,11 @@ const UI_SEARCH: f64 = 8.0;
 const UI_SEARCH_FULL: f64 = 45.0;
 /// Where the "L" of "Lv." sits in the small HUD line at its usual place.
 const HUD_L: (i32, i32) = (48, 7);
+/// A client without a name this long keeps pictures of its reads (`debug/name_*`), for a few
+/// seconds every `NAME_DIAG_EVERY`, at most `NAME_SAVES` per run.
+const NAME_DIAG_AFTER: f64 = 60.0;
+const NAME_DIAG_EVERY: f64 = 900.0;
+const NAME_SAVES: usize = 24;
 /// Seconds between reads of the big window: it carries the HP and SP numbers.
 const BASIC_EVERY: f64 = 1.5;
 /// Level readings kept, and how many must agree before the level shown changes.
@@ -918,6 +923,13 @@ struct Client {
     basic_read: Option<grindwatch::basicinfo::Basic>,
     basic_weight: Option<(u32, u32)>,
     basic_misses: u32,
+    /// HP and SP maximum of the read before: a value of the big window counts only when its
+    /// maximum shows twice in a row (a digit OCR got wrong rarely does so twice).
+    basic_max: (Option<u32>, Option<u32>),
+    /// Since when pictures of the reads that found no name are kept (see `name_diag`), and
+    /// whether one of the Basic Information window without HP or SP was kept this run.
+    name_diag_from: f64,
+    vitals_diag: bool,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
     disconnected: Option<bool>,
@@ -1098,6 +1110,9 @@ impl Client {
             basic_read: None,
             basic_weight: None,
             basic_misses: 0,
+            basic_max: (None, None),
+            name_diag_from: f64::NEG_INFINITY,
+            vitals_diag: false,
             map_fp: None,
             disconnected: None,
             frozen_alerted: false,
@@ -1863,6 +1878,8 @@ struct Engine {
     /// saved (see `save_lobby`).
     lobby_tried: HashSet<isize>,
     lobby_saves: usize,
+    /// Pictures kept of character windows whose name could not be read, this run.
+    name_saves: usize,
     /// What the calculator reads per client window (see `calc_scan`), and the debug pictures of
     /// the status window saved in this run (with the last time).
     calc_reads: HashMap<isize, CalcRead>,
@@ -1933,6 +1950,7 @@ impl Engine {
             status_since: None,
             lobby_tried: HashSet::new(),
             lobby_saves: 0,
+            name_saves: 0,
             calc_reads: HashMap::new(),
             status_saves: (0, -1e9),
             shops: HashMap::new(),
@@ -2875,7 +2893,21 @@ impl Engine {
         // The name book decides what a read stands for: a slightly misread name of a confirmed
         // character is that character, a new name is taken only after it held for a while, and
         // nothing else ever becomes a character.
-        let read = names::read_header(&img, &lines);
+        let mut read = names::read_header(&img, &lines);
+        // The line is there but OCR made nothing of it (a bright town behind the text): once
+        // more with only the glyphs.
+        let mut lines = lines;
+        if read.is_none() && !anchors.is_empty() {
+            self.ocr_left = self.ocr_left.saturating_sub(1);
+            if let Some(clean) = self.ocr_lines(&names::text_only(&img), 3, Some(true)) {
+                read = names::read_header(&img, &clean);
+                lines = clean;
+            }
+        }
+        if read.is_none() {
+            let note = format!("kleine Zeile bei {:?}, L von Lv. bei {:?}", (ox, oy), anchors);
+            self.name_diag(id, "zeile", &img, &lines, note, now);
+        }
         // No line where it was: the window was dragged away, or switched to the big one.
         if read.is_none() && anchors.is_empty() {
             self.find_character_window(id, w, now);
@@ -2904,11 +2936,32 @@ impl Engine {
         }
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let t = Instant::now();
-        // Dark text on the light window.
-        let lines = self.ocr_lines(&img, 3, Some(true));
+        // Its black letters only.
+        let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&img), 3, Some(true));
         perf::add(Stage::OcrHeader, t.elapsed());
         let Some(lines) = lines else { return };
         let read = grindwatch::basicinfo::parse(&lines);
+        if read.as_ref().is_none_or(|b| b.level.is_none() || !names::plausible(&b.name)) {
+            self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
+            // Name read, but no HP or SP: one picture per client and run shows why.
+            if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
+                c.vitals_diag = true;
+                self.name_saves += 1;
+                let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+                let stem = format!("werte_{}_{}", win, chrono::Local::now().format("%H%M%S"));
+                let mut text = format!("Basic Information bei {:?}: {:?}", at, read);
+                for l in &lines {
+                    text.push_str(&format!("\n{:>5.0} {:>5.0} {:>4.0}x{:<3.0} {}", l.x, l.y, l.w, l.h, l.text));
+                }
+                let (dir, img) = (data_dir().join("debug"), img.clone());
+                std::thread::spawn(move || {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
+                    let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
+                });
+            }
+        }
         let Some(c) = self.clients.get_mut(&id) else { return };
         let Some(b) = read else {
             // Not there on a few reads in a row (closed, switched to the small line, dragged
@@ -2929,8 +2982,17 @@ impl Engine {
             None => NameStep::Junk,
         };
         c.basic_weight = b.weight.or(c.basic_weight);
+        let (hp_max, sp_max) = (b.hp.map(|v| v.max), b.sp.map(|v| v.max));
+        let held = |v: Option<Vital>, before: Option<u32>| v.filter(|v| before == Some(v.max));
+        let b = grindwatch::basicinfo::Basic { hp: held(b.hp, c.basic_max.0), sp: held(b.sp, c.basic_max.1), ..b };
+        c.basic_max = (hp_max.or(c.basic_max.0), sp_max.or(c.basic_max.1));
+        // A value held back is read again even if the picture stays the same.
+        let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
+            c.header_fp = None;
+        }
     }
 
     /// Looks for the character window when it is not where it was: the small line anywhere in
@@ -2960,13 +3022,16 @@ impl Engine {
         let (bw, bh) = grindwatch::basicinfo::SIZE;
         for at in grindwatch::basicinfo::windows(&frame).into_iter().take(6) {
             self.ocr_left = self.ocr_left.saturating_sub(1);
-            let lines = self.ocr_lines(&frame.crop(at.0, at.1, bw, bh), 3, Some(true)).unwrap_or_default();
-            if grindwatch::basicinfo::parse(&lines).is_some() {
-                if let Some(c) = self.clients.get_mut(&id) {
-                    (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
-                }
-                return;
+            let crop = frame.crop(at.0, at.1, bw, bh);
+            let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&crop), 3, Some(true)).unwrap_or_default();
+            if grindwatch::basicinfo::parse(&lines).is_none() {
+                self.name_diag(id, "kandidat", &crop, &lines, format!("Fenster mit Titelknopf bei {:?}, kein Charakterfenster", at), now);
+                continue;
             }
+            if let Some(c) = self.clients.get_mut(&id) {
+                (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+            }
+            return;
         }
         // Else OCR of the top left, and more rarely of the whole picture.
         self.ocr_left = self.ocr_left.saturating_sub(1);
@@ -2984,6 +3049,37 @@ impl Engine {
         if let Some(c) = self.clients.get_mut(&id) {
             (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
         }
+    }
+
+    /// Keeps the picture of a read that found no name and what OCR made of it
+    /// (`debug/name_<window>_<time>_<what>.png/.txt`): a client without a name for a minute
+    /// shows why, also on a friend's PC. Only the window read, never the whole picture.
+    fn name_diag(&mut self, id: isize, what: &str, img: &Rgba, lines: &[TextLine], note: String, now: f64) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if c.name.is_some() || now - c.first_seen < NAME_DIAG_AFTER || self.name_saves >= NAME_SAVES {
+            return;
+        }
+        // Every read of a few seconds, then a long pause.
+        if now - c.name_diag_from > NAME_DIAG_EVERY {
+            c.name_diag_from = now;
+        }
+        if now - c.name_diag_from > 6.0 {
+            return;
+        }
+        self.name_saves += 1;
+        let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+        let stem = format!("name_{}_{}_{}{}", win, chrono::Local::now().format("%H%M%S"), what, self.name_saves);
+        let mut text = note;
+        for l in lines {
+            text.push_str(&format!("\n{:>5.0} {:>5.0} {:>4.0}x{:<3.0} {}", l.x, l.y, l.w, l.h, l.text));
+        }
+        let dir = data_dir().join("debug");
+        let img = img.clone();
+        std::thread::spawn(move || {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
+            let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
+        });
     }
 
     /// What follows a read of the name from either window (`before`: the name until then, `fp`:
