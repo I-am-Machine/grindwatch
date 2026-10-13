@@ -23,6 +23,11 @@ const JOB: Color32 = Color32::from_rgb(123, 222, 231);
 const GOOD: Color32 = Color32::from_rgb(108, 212, 154);
 const WARN: Color32 = Color32::from_rgb(255, 196, 92);
 const BAD: Color32 = Color32::from_rgb(255, 107, 94);
+/// The Telegram page's accent (the paper plane's blue) and the edge of its cards.
+const TG: Color32 = Color32::from_rgb(84, 169, 235);
+const CARD_EDGE: Color32 = Color32::from_rgb(45, 49, 82);
+/// Filled buttons of the Telegram page: deep enough for white text.
+const TG_FILL: Color32 = Color32::from_rgb(36, 129, 204);
 const HP: Color32 = Color32::from_rgb(92, 214, 92);
 const SP: Color32 = Color32::from_rgb(86, 150, 255);
 /// Marks the elemental converters where only a dot tells what a number is (the overlays).
@@ -423,6 +428,38 @@ fn estimated(c: &CharView, text: String) -> String {
     }
 }
 
+/// Time to the next base level at the current pace, for the overview and the game overlay.
+fn level_up_cell(c: &CharView) -> (String, Color32) {
+    match (c.eta_secs, c.base_per_h) {
+        (Some(e), _) => (duration_short(e), TEXT),
+        (None, None) => ("misst…".to_string(), MUTED),
+        (None, Some(_)) => ("–".to_string(), MUTED),
+    }
+}
+
+/// Time until the inventory is full for the autohunt, coloured by how soon.
+fn full_cell(c: &CharView) -> (String, Color32) {
+    match (c.weight_full_secs, c.weight, c.weight_steady) {
+        _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
+        (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
+        (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
+        (None, None, _) if c.basic_short => ("Fenster groß".to_string(), MUTED),
+        (None, None, _) => ("Alt+E".to_string(), MUTED),
+        (None, Some(_), true) => ("steigt nicht".to_string(), MUTED),
+        (None, Some(_), false) => ("misst…".to_string(), MUTED),
+    }
+}
+
+/// Zeny per hour in short; "≈" while it rests on what was earned on the map before.
+fn zeny_cell(c: &CharView) -> (String, Color32) {
+    match c.zeny_per_h {
+        Some(z) if c.zeny_hist.is_some() => (format!("≈{}", zeny_tiny(z)), MUTED),
+        Some(z) => (zeny_tiny(z), TEXT),
+        None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => ("misst…".to_string(), MUTED),
+        None => ("–".to_string(), MUTED),
+    }
+}
+
 fn weight_text(w: (u32, u32, f64)) -> String {
     let share = w.0 as f64 / w.1.max(1) as f64;
     let age = if w.2 >= 120.0 { format!(", vor {}", duration_text(w.2)) } else { String::new() };
@@ -790,19 +827,34 @@ impl App {
         resp
     }
 
-    /// The bell of the storage plan (our own drawing), about 13 × 15 around `c`: dome, flared
-    /// body, rim, knob on top and the clapper below.
+    /// The bell of the storage plan, a hand bell like the Kafra service's (our own drawing),
+    /// about 14 × 18 around `c`: wooden grip with a knob, a ribbon tied round its foot, the bell
+    /// in `col` with a flared rim and a little shine, and the clapper below.
     fn paint_bell(p: &egui::Painter, c: Pos2, col: Color32) {
+        const K: f32 = 0.9;
+        let v = |x: f32, y: f32| c + Vec2::new(x * K, y * K);
+        let wood = Color32::from_rgb(186, 120, 66);
+        let ribbon = if col == BAD { TEXT } else { Color32::from_rgb(240, 98, 132) };
+        // Grip and knob.
+        p.rect_filled(Rect::from_min_max(v(-1.3, -10.2), v(1.3, -4.4)), CornerRadius::same(1), wood);
+        p.circle_filled(v(0.0, -10.8), 2.0 * K, wood);
+        // The bell: a rounded top widening downwards, then the flared rim.
         let mut body: Vec<Pos2> = (0..=10)
             .map(|i| {
                 let a = std::f32::consts::PI * i as f32 / 10.0;
-                Pos2::new(c.x - 4.4 * a.cos(), c.y - 1.8 - 4.4 * a.sin())
+                v(-4.0 * a.cos(), -1.6 - 2.8 * a.sin())
             })
             .collect();
-        body.extend([Pos2::new(c.x + 5.2, c.y + 2.6), Pos2::new(c.x + 6.6, c.y + 4.0), Pos2::new(c.x - 6.6, c.y + 4.0), Pos2::new(c.x - 5.2, c.y + 2.6)]);
+        body.extend([v(5.6, 3.0), v(-5.6, 3.0)]);
         p.add(egui::Shape::convex_polygon(body, col, Stroke::NONE));
-        p.circle_filled(Pos2::new(c.x, c.y - 6.8), 1.3, col);
-        p.circle_filled(Pos2::new(c.x, c.y + 5.8), 1.6, col);
+        p.rect_filled(Rect::from_min_max(v(-7.4, 2.4), v(7.4, 4.9)), CornerRadius::same(2), col);
+        p.line_segment([v(-1.8, -2.6), v(-3.2, 1.8)], Stroke::new(1.1, Color32::from_white_alpha(120)));
+        // Clapper.
+        p.circle_filled(v(0.0, 6.5), 1.7 * K, col.gamma_multiply(0.8));
+        // The ribbon round the foot of the grip, with its two short ends.
+        p.rect_filled(Rect::from_min_max(v(-2.4, -5.4), v(2.4, -3.9)), CornerRadius::same(1), ribbon);
+        p.line_segment([v(0.6, -4.6), v(3.4, -2.2)], Stroke::new(1.3, ribbon));
+        p.line_segment([v(0.6, -4.6), v(2.0, -1.6)], Stroke::new(1.3, ribbon));
     }
 
     fn bell_chip_width(ui: &egui::Ui, times: Option<&str>) -> f32 {
@@ -818,7 +870,7 @@ impl App {
         if resp.hovered() || active {
             p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
         }
-        Self::paint_bell(p, Pos2::new(r.left() + 11.5, r.center().y - 0.5), if urgent { BAD } else { BASE });
+        Self::paint_bell(p, Pos2::new(r.left() + 11.5, r.center().y + 2.0), if urgent { BAD } else { BASE });
         if let Some(t) = times {
             p.text(Pos2::new(r.left() + 21.0, r.center().y), egui::Align2::LEFT_CENTER, t, font, if urgent { BAD } else { TEXT });
         }
@@ -1019,21 +1071,130 @@ impl App {
         resp
     }
 
+    /// A section of the Telegram page: a rounded card with its title, an optional line below it
+    /// and the content.
+    fn tg_card<R>(ui: &mut egui::Ui, title: &str, sub: Option<&str>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        egui::Frame::NONE
+            .fill(SURFACE)
+            .stroke(Stroke::new(1.0, CARD_EDGE))
+            .corner_radius(12)
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(title).font(semi(14.5)).color(TEXT));
+                if let Some(sub) = sub {
+                    ui.add_space(1.0);
+                    ui.add(egui::Label::new(RichText::new(sub).font(reg(11.5)).color(MUTED)).wrap());
+                }
+                ui.add_space(10.0);
+                add(ui)
+            })
+            .inner
+    }
+
+    /// A thin line between the rows of a card, over its whole width.
+    fn tg_rule(ui: &mut egui::Ui) {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, CARD_EDGE));
+    }
+
+    /// An on/off switch in the page's blue; true when it was flipped.
+    fn tg_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+        let (r, mut resp) = ui.allocate_exact_size(Vec2::new(34.0, 20.0), Sense::click());
+        if resp.clicked() {
+            *on = !*on;
+            resp.mark_changed();
+        }
+        if ui.is_rect_visible(r) {
+            let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+            let p = ui.painter();
+            let track = if *on { TG } else { LINE };
+            p.rect_filled(r, CornerRadius::same(10), if resp.hovered() { track.gamma_multiply(1.15) } else { track });
+            let x = egui::lerp((r.left() + 10.0)..=(r.right() - 10.0), t);
+            p.circle_filled(Pos2::new(x, r.center().y), 7.0, if *on { Color32::WHITE } else { MUTED });
+        }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// One setting of the page: the label (its explanation on hover), on the right an optional
+    /// share in % and the switch. True when something changed.
+    fn tg_setting(ui: &mut egui::Ui, label: &str, tip: &str, on: &mut bool, pct: Option<&mut u8>) -> bool {
+        let mut changed = false;
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
+            let text = ui.add(egui::Label::new(RichText::new(label).font(reg(13.5)).color(if *on { TEXT } else { MUTED })).sense(Sense::click()));
+            if !tip.is_empty() {
+                text.clone().on_hover_text(tip);
+            }
+            // A click on the label flips the switch too.
+            if text.clicked() {
+                *on = !*on;
+                changed = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let s = Self::tg_switch(ui, on);
+                changed |= s.changed();
+                if !tip.is_empty() {
+                    s.on_hover_text(tip);
+                }
+                if let Some(pct) = pct {
+                    ui.add_space(6.0);
+                    changed |= ui.add_enabled(*on, egui::DragValue::new(pct).range(5..=95).suffix(" %")).changed();
+                }
+            });
+        });
+        changed
+    }
+
+    /// A small rounded word with a dot in front, in the colour of what it says.
+    fn tg_chip(ui: &mut egui::Ui, word: &str, color: Color32) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(word.to_string(), semi(11.5), color);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 26.0, 22.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, CornerRadius::same(11), color.gamma_multiply(0.14));
+        p.circle_filled(Pos2::new(r.left() + 11.0, r.center().y), 3.5, color);
+        p.galley(Pos2::new(r.left() + 18.0, r.center().y - galley.size().y / 2.0), galley, color);
+        resp
+    }
+
+    /// The buttons of the page: the main one filled blue, the others quiet.
+    fn tg_button(ui: &mut egui::Ui, text: &str, primary: bool, enabled: bool) -> egui::Response {
+        let (fill, fg, stroke) = if primary { (TG_FILL, Color32::WHITE, Stroke::NONE) } else { (Color32::TRANSPARENT, TEXT, Stroke::new(1.0, LINE)) };
+        let b = egui::Button::new(RichText::new(text).font(if primary { semi(13.0) } else { reg(13.0) }).color(fg))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(8)
+            .min_size(Vec2::new(0.0, 30.0));
+        ui.add_enabled(enabled, b)
+    }
+
+    /// The paper plane on a blue tile, at the head of the page.
+    fn tg_logo(ui: &mut egui::Ui) {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, CornerRadius::same(9), TG);
+        let c = r.center() + Vec2::new(-0.5, 0.5);
+        let (tip, left, tail, fold) = (c + Vec2::new(8.5, -7.5), c + Vec2::new(-8.5, -0.5), c + Vec2::new(1.2, 8.0), c + Vec2::new(-1.4, 2.6));
+        p.add(egui::Shape::convex_polygon(vec![left, tip, fold], Color32::WHITE, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(vec![fold, tip, tail], Color32::from_rgb(214, 234, 250), Stroke::NONE));
+        p.line_segment([fold, tip], Stroke::new(1.2, TG));
+    }
+
     /// One step of the guide: a number, then text with the commands and names to type in gold.
     fn guide_step(ui: &mut egui::Ui, n: usize, parts: &[(&str, bool)]) {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 9.0, LINE);
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n.to_string(), semi(11.0), TEXT);
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (r, _) = ui.allocate_exact_size(Vec2::new(22.0, 20.0), Sense::hover());
+            let c = Pos2::new(r.center().x, r.top() + 10.0);
+            ui.painter().circle_filled(c, 10.0, TG.gamma_multiply(0.18));
+            ui.painter().text(c, egui::Align2::CENTER_CENTER, n.to_string(), semi(11.5), TG);
             let mut job = egui::text::LayoutJob::default();
             for (text, strong) in parts {
-                let fmt = egui::TextFormat { font_id: if *strong { semi(12.5) } else { reg(12.5) }, color: if *strong { BASE } else { TEXT }, ..Default::default() };
+                let fmt = egui::TextFormat { font_id: if *strong { semi(12.5) } else { reg(12.5) }, color: if *strong { BASE } else { TEXT }, line_height: Some(18.0), ..Default::default() };
                 job.append(text, 0.0, fmt);
             }
             ui.add(egui::Label::new(job).wrap());
         });
-        ui.add_space(3.0);
+        ui.add_space(6.0);
     }
 
     /// Where the token is kept, as the player would look for it.
@@ -1105,15 +1266,6 @@ impl App {
         if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
             self.show_notify = false;
         }
-        ui.add_space(4.0);
-        ui.label(RichText::new("Telegram-Benachrichtigungen").font(semi(18.0)).color(TEXT));
-        ui.add(
-            egui::Label::new(
-                RichText::new("Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert.").font(reg(12.0)).color(MUTED),
-            )
-            .wrap(),
-        );
-        ui.add_space(10.0);
         let (mut cfg, status) = {
             let s = self.notifier.state();
             (s.cfg.clone(), s.status.clone())
@@ -1125,187 +1277,241 @@ impl App {
         }
         let connected = cfg.connected();
         let busy = matches!(status, Status::Busy(_));
-        if connected {
-            egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(14.0)).color(TEXT)).id_salt("tg_guide").default_open(false).show(ui, Self::notify_guide);
-        } else {
-            ui.label(RichText::new("So richtest du es ein").font(semi(15.0)).color(TEXT));
-            ui.add_space(4.0);
-            Self::notify_guide(ui);
-        }
-        ui.add_space(14.0);
-        ui.label(RichText::new("Bot-Token").font(semi(14.0)).color(TEXT));
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 84.0).max(120.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.tg_token)
-                    .id(egui::Id::new("tg_token"))
-                    .password(!self.tg_show)
-                    .desired_width(w)
-                    .hint_text(RichText::new("123456789:AAH…").color(MUTED))
-                    .font(reg(13.0)),
-            );
-            let label = if self.tg_show { "Verbergen" } else { "Zeigen" };
-            if ui.add(egui::Button::new(RichText::new(label).font(reg(12.5)))).clicked() {
-                self.tg_show = !self.tg_show;
-            }
-        });
-        ui.add_space(4.0);
-        let (line, color) = if connected {
-            let bot = if cfg.bot_username.is_empty() { format!("„{}“", cfg.bot_name) } else { format!("„{}“ (@{})", cfg.bot_name, cfg.bot_username) };
-            let to = if cfg.chat_name.is_empty() { String::new() } else { format!(", Nachrichten gehen an {}", cfg.chat_name) };
-            (format!("Verbunden mit {}{}", bot, to), GOOD)
-        } else {
-            ("Nicht verbunden".to_string(), MUTED)
-        };
-        ui.horizontal_top(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
-            ui.painter().circle_filled(Pos2::new(r.center().x, r.center().y + 1.0), 4.0, color);
-            ui.add(egui::Label::new(RichText::new(line).font(reg(13.0)).color(if connected { TEXT } else { MUTED })).wrap());
-        });
-        let note = match &status {
-            Status::Idle => None,
-            Status::Busy(t) => Some((t.as_str(), MUTED)),
-            Status::Done(t) => Some((t.as_str(), GOOD)),
-            Status::Failed(t) => Some((t.as_str(), BAD)),
-        };
-        if let Some((t, c)) = note {
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(t).font(reg(12.5)).color(c)).wrap());
-        }
+
+        // The head: the plane, the title and whether the bot is connected.
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let has_token = !self.tg_token.trim().is_empty();
-            if ui.add_enabled(has_token && !busy, egui::Button::new(RichText::new("Verbinden").font(reg(13.0)))).clicked() {
-                self.notifier.act(Cmd::Connect(self.tg_token.clone()), "verbinde…");
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            Self::tg_logo(ui);
+            ui.label(RichText::new("Telegram-Benachrichtigungen").font(semi(18.0)).color(TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if connected {
+                    Self::tg_chip(ui, "Verbunden", GOOD);
+                } else {
+                    Self::tg_chip(ui, "Nicht verbunden", MUTED);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new("Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert.").font(reg(12.0)).color(MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(12.0);
+
+        if !connected {
+            Self::tg_card(ui, "So richtest du es ein", None, Self::notify_guide);
+            ui.add_space(12.0);
+        }
+
+        // The connection: token, state and the three actions.
+        Self::tg_card(ui, "Verbindung", None, |ui| {
+            let (line, color) = if connected {
+                let bot = if cfg.bot_username.is_empty() { format!("„{}“", cfg.bot_name) } else { format!("„{}“ (@{})", cfg.bot_name, cfg.bot_username) };
+                let to = if cfg.chat_name.is_empty() { String::new() } else { format!(", Nachrichten gehen an {}", cfg.chat_name) };
+                (format!("Verbunden mit {}{}", bot, to), GOOD)
+            } else {
+                ("Nicht verbunden".to_string(), MUTED)
+            };
+            egui::Frame::NONE.fill(color.gamma_multiply(0.10)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(Pos2::new(r.center().x, r.center().y + 0.5), 4.5, color);
+                    ui.add(egui::Label::new(RichText::new(line).font(reg(13.0)).color(if connected { TEXT } else { MUTED })).wrap());
+                });
+            });
+            ui.add_space(12.0);
+            ui.label(RichText::new("Bot-Token").font(semi(12.5)).color(MUTED));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let w = (ui.available_width() - 92.0).max(120.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.tg_token)
+                        .id(egui::Id::new("tg_token"))
+                        .password(!self.tg_show)
+                        .desired_width(w)
+                        .margin(egui::Margin::symmetric(8, 6))
+                        .hint_text(RichText::new("123456789:AAH…").color(MUTED))
+                        .font(reg(13.0)),
+                );
+                let label = if self.tg_show { "Verbergen" } else { "Zeigen" };
+                if Self::tg_button(ui, label, false, true).clicked() {
+                    self.tg_show = !self.tg_show;
+                }
+            });
+            let note = match &status {
+                Status::Idle => None,
+                Status::Busy(t) => Some((t.as_str(), MUTED)),
+                Status::Done(t) => Some((t.as_str(), GOOD)),
+                Status::Failed(t) => Some((t.as_str(), BAD)),
+            };
+            if let Some((t, c)) = note {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(t).font(reg(12.5)).color(c)).wrap());
             }
-            if ui.add_enabled(connected && !busy, egui::Button::new(RichText::new("Testnachricht senden").font(reg(13.0)))).clicked() {
-                self.notifier.act(Cmd::Test, "sende…");
-            }
-            let saved = !cfg.token.is_empty() || cfg.chat_id.is_some();
-            if ui
-                .add_enabled(saved && !busy, egui::Button::new(RichText::new("Trennen").font(reg(13.0))))
-                .on_hover_text("Entfernt Token und Chat von diesem PC. Die Einstellungen unten bleiben.")
-                .clicked()
-            {
-                self.notifier.act(Cmd::Disconnect, "trenne…");
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                let has_token = !self.tg_token.trim().is_empty();
+                if Self::tg_button(ui, "Verbinden", !connected, has_token && !busy).clicked() {
+                    self.notifier.act(Cmd::Connect(self.tg_token.clone()), "verbinde…");
+                }
+                if Self::tg_button(ui, "Testnachricht senden", connected, connected && !busy).clicked() {
+                    self.notifier.act(Cmd::Test, "sende…");
+                }
+                let saved = !cfg.token.is_empty() || cfg.chat_id.is_some();
+                if Self::tg_button(ui, "Trennen", false, saved && !busy).on_hover_text("Entfernt Token und Chat von diesem PC. Die Einstellungen unten bleiben.").clicked() {
+                    self.notifier.act(Cmd::Disconnect, "trenne…");
+                }
+            });
+            if connected {
+                ui.add_space(10.0);
+                Self::tg_rule(ui);
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(13.0)).color(TEXT)).id_salt("tg_guide").default_open(false).show(ui, |ui| {
+                    ui.add_space(4.0);
+                    Self::notify_guide(ui);
+                });
             }
         });
-        ui.add_space(16.0);
+        ui.add_space(12.0);
+
+        // What to send.
         let mut changed = false;
-        ui.label(RichText::new("Nachricht bei").font(semi(15.0)).color(TEXT));
-        if !connected {
-            ui.label(RichText::new("Gilt, sobald der Bot verbunden ist.").font(reg(12.0)).color(MUTED));
-        }
-        ui.add_space(2.0);
-        // The weight warnings: two steps, each message with the time until the inventory is full.
-        for (on, pct) in [(&mut cfg.weight_55, &mut cfg.weight_low_pct), (&mut cfg.weight_66, &mut cfg.weight_high_pct)] {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                changed |= ui
-                    .checkbox(on, RichText::new("Gewicht erreicht").font(reg(13.5)).color(TEXT))
-                    .on_hover_text("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist.")
-                    .changed();
-                changed |= ui.add(egui::DragValue::new(pct).range(5..=95).suffix(" %")).changed();
-            });
-        }
-        for (value, label, tip) in [
-            (
-                &mut cfg.dead_or_stopped,
-                "Tod oder Autohunt gestoppt",
-                "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0, mit der Ursache. Autohunt gestoppt: über eine Minute aus, Verbindung getrennt, Client hängt oder geschlossen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
-            ),
-            (&mut cfg.no_progress, "5 Minuten keine EXP und kein Zeny", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt."),
-            (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
-            (
-                &mut cfg.pots_msg,
-                "Pots oder Converter gehen aus",
-                "Wenn die SP- oder Heal-Pots oder die Converter eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
-            ),
-            (
-                &mut cfg.inv_msg,
-                "Inventar zu",
-                "Wenn das Inventar eines farmenden Chars 10 Minuten zu ist oder nicht im Tab mit den Tränken steht: dann können Pots und Gewicht nicht gelesen werden.",
-            ),
-        ] {
-            changed |= ui.checkbox(value, RichText::new(label).font(reg(13.5)).color(TEXT)).on_hover_text(tip).changed();
-        }
-        ui.label(RichText::new("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.").font(reg(11.5)).color(MUTED));
-        ui.add_space(16.0);
-        ui.label(RichText::new("Charaktere").font(semi(15.0)).color(TEXT));
-        ui.label(RichText::new("Nachrichten für diesen Char:").font(reg(12.0)).color(MUTED));
-        ui.add_space(2.0);
+        Self::tg_card(ui, "Nachricht bei", (!connected).then_some("Gilt, sobald der Bot verbunden ist."), |ui| {
+            // The weight warnings: two steps, each message with the time until the inventory is full.
+            let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist.";
+            changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
+            Self::tg_rule(ui);
+            changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_66, Some(&mut cfg.weight_high_pct));
+            Self::tg_rule(ui);
+            changed |= Self::tg_setting(
+                ui,
+                "Storage Plan",
+                "Wenn das nächste Entleeren der Inventare ansteht und kurz vor seinem Ende noch einmal, mit den Chars, die dran sind. Einmal am Tag nach dem Aufstehen kommt der Plan für die nächsten 24 Stunden mit einem Bild der Übersicht. Die Zeiten, in denen nichts geplant wird, stellst du an der Glocke oben ein.",
+                &mut cfg.plan_msg,
+                None,
+            );
+            for (value, label, tip) in [
+                (
+                    &mut cfg.dead_or_stopped,
+                    "Tod oder Autohunt gestoppt",
+                    "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0, mit der Ursache. Autohunt gestoppt: über eine Minute aus, Verbindung getrennt, Client hängt oder geschlossen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
+                ),
+                (&mut cfg.no_progress, "5 Minuten keine EXP und kein Zeny", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt."),
+                (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
+                (
+                    &mut cfg.pots_msg,
+                    "Pots oder Converter gehen aus",
+                    "Wenn die SP- oder Heal-Pots oder die Converter eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
+                ),
+                (
+                    &mut cfg.inv_msg,
+                    "Inventar zu",
+                    "Wenn das Inventar eines farmenden Chars 10 Minuten zu ist oder nicht im Tab mit den Tränken steht: dann können Pots und Gewicht nicht gelesen werden.",
+                ),
+            ] {
+                Self::tg_rule(ui);
+                changed |= Self::tg_setting(ui, label, tip, value, None);
+            }
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.").font(reg(11.5)).color(MUTED)).wrap());
+        });
+        ui.add_space(12.0);
+
+        // For whom.
         let online: Vec<&str> = views.iter().filter(|v| !v.name.starts_with("Name wird")).map(|v| v.name.as_str()).collect();
         // Only confirmed names: the tracker keeps nothing under any other.
         let (chars, removed) = {
             let s = self.shared.lock().unwrap();
             (s.names.names.clone(), s.names.removed.clone())
         };
-        if chars.is_empty() {
-            ui.label(RichText::new("Noch keine Chars bekannt. Sobald der Tracker einen Char erkennt, steht er hier.").font(reg(12.5)).color(MUTED));
-        }
         if self.name_remove_ask.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(15)) {
             self.name_remove_ask = None;
         }
-        for name in &chars {
-            let mut on = !cfg.is_muted(name);
-            ui.horizontal(|ui| {
-                if ui.checkbox(&mut on, RichText::new(name).font(reg(13.5)).color(TEXT)).changed() {
-                    cfg.set_muted(name, !on);
-                    changed = true;
+        Self::tg_card(ui, "Charaktere", Some("Nachrichten für diesen Char:"), |ui| {
+            if chars.is_empty() {
+                ui.add(egui::Label::new(RichText::new("Noch keine Chars bekannt. Sobald der Tracker einen Char erkennt, steht er hier.").font(reg(12.5)).color(MUTED)).wrap());
+            }
+            for (k, name) in chars.iter().enumerate() {
+                if k > 0 {
+                    Self::tg_rule(ui);
                 }
-                if online.iter().any(|o| o == name) {
-                    ui.label(RichText::new("im Spiel").font(reg(11.0)).color(GOOD));
-                }
-                if ui
-                    .add(egui::Button::new(RichText::new("Entfernen").font(reg(11.0)).color(MUTED)).frame(false))
-                    .on_hover_text("Für einen falsch erkannten Namen: er verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an.")
-                    .clicked()
-                {
-                    self.name_remove_ask = Some((name.clone(), Instant::now()));
-                }
-            });
-        }
-        if let Some((name, _)) = self.name_remove_ask.clone() {
-            ui.add_space(6.0);
-            egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "„{}“ entfernen? Der Name verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an, bis du ihn zurückholst. Die gemessenen Daten bleiben.",
-                            name
-                        ))
-                        .font(reg(12.0))
-                        .color(TEXT),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("Ja, entfernen").font(reg(12.0)).color(WARN))).clicked() {
-                        // The engine sees the changed book with its next tick and lets the client
-                        // read its header anew.
-                        self.shared.lock().unwrap().names.remove(&name);
-                        self.name_remove_ask = None;
+                let mut on = !cfg.is_muted(name);
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add(egui::Label::new(RichText::new(name).font(reg(13.5)).color(if on { TEXT } else { MUTED })).truncate());
+                    if online.iter().any(|o| o == name) {
+                        Self::tag(ui, "im Spiel", reg(11.0), GOOD, GOOD.gamma_multiply(0.14), None);
                     }
-                    if ui.add(egui::Button::new(RichText::new("Abbrechen").font(reg(12.0)).color(MUTED))).clicked() {
-                        self.name_remove_ask = None;
-                    }
-                });
-            });
-        }
-        if !removed.is_empty() {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Entfernte Namen").font(reg(12.0)).color(MUTED));
-            for name in &removed {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).font(reg(12.5)).color(MUTED));
-                    if ui.add(egui::Button::new(RichText::new("Zurückholen").font(reg(11.0)).color(MUTED)).frame(false)).clicked() {
-                        self.shared.lock().unwrap().names.restore(name);
-                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        if Self::tg_switch(ui, &mut on).changed() {
+                            cfg.set_muted(name, !on);
+                            changed = true;
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("Entfernen").font(reg(11.5)).color(MUTED)).frame(false))
+                            .on_hover_text("Für einen falsch erkannten Namen: er verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an.")
+                            .clicked()
+                        {
+                            self.name_remove_ask = Some((name.clone(), Instant::now()));
+                        }
+                    });
                 });
             }
-        }
+            if let Some((name, _)) = self.name_remove_ask.clone() {
+                ui.add_space(8.0);
+                egui::Frame::NONE.fill(WARN.gamma_multiply(0.09)).stroke(Stroke::new(1.0, WARN.gamma_multiply(0.28))).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "„{}“ entfernen? Der Name verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an, bis du ihn zurückholst. Die gemessenen Daten bleiben.",
+                                name
+                            ))
+                            .font(reg(12.0))
+                            .color(TEXT),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let yes = egui::Button::new(RichText::new("Ja, entfernen").font(semi(12.5)).color(BG)).fill(WARN).corner_radius(8).min_size(Vec2::new(0.0, 28.0));
+                        if ui.add(yes).clicked() {
+                            // The engine sees the changed book with its next tick and lets the client
+                            // read its header anew.
+                            self.shared.lock().unwrap().names.remove(&name);
+                            self.name_remove_ask = None;
+                        }
+                        if Self::tg_button(ui, "Abbrechen", false, true).clicked() {
+                            self.name_remove_ask = None;
+                        }
+                    });
+                });
+            }
+            if !removed.is_empty() {
+                ui.add_space(12.0);
+                ui.label(RichText::new("Entfernte Namen").font(semi(12.5)).color(MUTED));
+                ui.add_space(2.0);
+                for name in &removed {
+                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(name).font(reg(12.5)).color(MUTED)).truncate());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(egui::Button::new(RichText::new("Zurückholen").font(reg(11.5)).color(TG)).frame(false)).clicked() {
+                                self.shared.lock().unwrap().names.restore(name);
+                            }
+                        });
+                    });
+                }
+            }
+        });
         if changed {
             {
                 let mut s = self.notifier.state();
@@ -1313,6 +1519,7 @@ impl App {
                 s.cfg.weight_66 = cfg.weight_66;
                 s.cfg.weight_low_pct = cfg.weight_low_pct;
                 s.cfg.weight_high_pct = cfg.weight_high_pct;
+                s.cfg.plan_msg = cfg.plan_msg;
                 s.cfg.dead_or_stopped = cfg.dead_or_stopped;
                 s.cfg.no_progress = cfg.no_progress;
                 s.cfg.sleep_on = cfg.sleep_on;
@@ -1327,36 +1534,55 @@ impl App {
             }
             self.notifier.send(Cmd::Save);
         }
+        ui.add_space(12.0);
+
         // What was sent, newest first, and why something was not sent.
-        ui.add_space(16.0);
-        ui.label(RichText::new("Verlauf").font(semi(15.0)).color(TEXT));
         let history = self.notifier.state().history.clone();
-        if history.is_empty() {
-            ui.label(RichText::new("Noch keine Nachrichten. Sobald etwas passiert, steht hier, was gesendet wurde.").font(reg(12.5)).color(MUTED));
-        }
-        for (k, h) in history.iter().rev().enumerate() {
-            ui.add_space(4.0);
-            let (state, color) = match &h.result {
-                SendResult::Sent => ("gesendet".to_string(), GOOD),
-                SendResult::Failed(e) => (format!("Fehler: {}", e), BAD),
-                SendResult::Skipped(why) => (format!("nicht gesendet: {}", why), MUTED),
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(&h.at).font(reg(11.5)).color(MUTED));
-                ui.label(RichText::new(&h.char).font(semi(12.0)).color(TEXT));
-                ui.label(RichText::new(state).font(reg(11.5)).color(color));
-            });
-            // The event itself; the overview of all chars that went with it folds out.
-            let text = h.text.replace(" / ", "\n");
-            let (event, overview) = text.split_once("\n\n").unwrap_or((text.as_str(), ""));
-            ui.add(egui::Label::new(RichText::new(event).font(reg(12.0)).color(if matches!(h.result, SendResult::Skipped(_)) { MUTED } else { TEXT })).wrap());
-            if !overview.is_empty() {
-                egui::CollapsingHeader::new(RichText::new("Übersicht aller Chars").font(reg(11.5)).color(MUTED)).id_salt(("tg_hist", k, &h.at)).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(overview).font(reg(11.5)).color(MUTED)).wrap());
-                });
+        Self::tg_card(ui, "Verlauf", None, |ui| {
+            if history.is_empty() {
+                ui.add(egui::Label::new(RichText::new("Noch keine Nachrichten. Sobald etwas passiert, steht hier, was gesendet wurde.").font(reg(12.5)).color(MUTED)).wrap());
             }
-        }
+            for (k, h) in history.iter().rev().enumerate() {
+                if k > 0 {
+                    ui.add_space(8.0);
+                    Self::tg_rule(ui);
+                    ui.add_space(8.0);
+                }
+                let (state, color) = match &h.result {
+                    SendResult::Sent => ("gesendet".to_string(), GOOD),
+                    SendResult::Failed(e) => (format!("Fehler: {}", e), BAD),
+                    SendResult::Skipped(why) => (format!("nicht gesendet: {}", why), MUTED),
+                };
+                let skipped = matches!(h.result, SendResult::Skipped(_));
+                let top = ui.cursor().top();
+                ui.horizontal_top(|ui| {
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 18.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(&h.char).font(semi(13.0)).color(TEXT)).truncate());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(RichText::new(&h.at).font(reg(11.0)).color(MUTED));
+                            });
+                        });
+                        ui.add(egui::Label::new(RichText::new(state).font(reg(11.5)).color(color)).wrap());
+                        // The event itself; the overview of all chars that went with it folds out.
+                        let text = h.text.replace(" / ", "\n");
+                        let (event, overview) = text.split_once("\n\n").unwrap_or((text.as_str(), ""));
+                        ui.add(egui::Label::new(RichText::new(event).font(reg(12.5)).color(if skipped { MUTED } else { TEXT })).wrap());
+                        if !overview.is_empty() {
+                            egui::CollapsingHeader::new(RichText::new("Übersicht aller Chars").font(reg(11.5)).color(MUTED)).id_salt(("tg_hist", k, &h.at)).show(ui, |ui| {
+                                ui.add(egui::Label::new(RichText::new(overview).font(reg(11.5)).color(MUTED)).wrap());
+                            });
+                        }
+                    });
+                });
+                // A bar in the colour of the result down the side of the entry.
+                let bottom = ui.min_rect().bottom();
+                let x = ui.min_rect().left();
+                ui.painter().rect_filled(Rect::from_min_max(Pos2::new(x, top + 2.0), Pos2::new(x + 3.0, bottom - 1.0)), CornerRadius::same(2), color.gamma_multiply(0.85));
+            }
+        });
         ui.add_space(12.0);
     }
 
@@ -2172,7 +2398,7 @@ impl App {
             ui.horizontal_top(|ui| {
                 let (tile, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
                 ui.painter().rect_filled(tile, CornerRadius::same(8), BASE.gamma_multiply(0.14));
-                Self::paint_bell(ui.painter(), tile.center() + Vec2::new(0.0, 0.5), BASE);
+                Self::paint_bell(ui.painter(), tile.center() + Vec2::new(0.0, 2.5), BASE);
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
@@ -2306,20 +2532,8 @@ impl App {
                     None if !c.rate_from_chat && c.bar_steps.0 > 0 => (format!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, bar_estimate_tip(c)),
                     None => ("misst…".to_string(), MUTED, "Die erste Zahl kommt nach etwa 2 Minuten Hunten.".to_string()),
                 };
-                let level_up = match (c.eta_secs, c.base_per_h) {
-                    (Some(e), _) => (duration_short(e), TEXT),
-                    (None, None) => ("misst…".to_string(), MUTED),
-                    (None, Some(_)) => ("–".to_string(), MUTED),
-                };
-                let full = match (c.weight_full_secs, c.weight, c.weight_steady) {
-                    _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
-                    (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
-                    (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
-                    (None, None, _) if c.basic_short => ("Fenster groß".to_string(), MUTED),
-                    (None, None, _) => ("Alt+E".to_string(), MUTED),
-                    (None, Some(_), true) => ("steigt nicht".to_string(), MUTED),
-                    (None, Some(_), false) => ("misst…".to_string(), MUTED),
-                };
+                let level_up = level_up_cell(c);
+                let full = full_cell(c);
                 let weight = match c.weight {
                     Some(w) => {
                         let (share, color) = weight_share(w, c);
@@ -2327,12 +2541,7 @@ impl App {
                     }
                     None => ("–".to_string(), String::new(), MUTED),
                 };
-                let zeny = match c.zeny_per_h {
-                    Some(z) if c.zeny_hist.is_some() => (format!("≈{}", zeny_tiny(z)), MUTED),
-                    Some(z) => (zeny_tiny(z), TEXT),
-                    None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => ("misst…".to_string(), MUTED),
-                    None => ("–".to_string(), MUTED),
-                };
+                let zeny = zeny_cell(c);
                 let kills = kills_cell(c);
                 // The cells show this measurement; the totals get a line of their own below.
                 // Kills per hour next to the count, once there are 90 seconds behind it.

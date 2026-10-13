@@ -349,7 +349,7 @@ impl App {
             ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT));
             ui.add(
                 egui::Label::new(
-                    RichText::new("Kleine eigene Fenster über dem Spiel: EXP/h, Gewicht, HP und SP mit den Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
+                    RichText::new("Kleine eigene Fenster über dem Spiel mit dem, was das Spiel nicht zeigt: EXP/h, Level-Up in, Kills, Zeny/h, Inventar voll in und die Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
                         .font(reg(12.0))
                         .color(MUTED),
                 )

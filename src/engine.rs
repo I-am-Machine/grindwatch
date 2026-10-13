@@ -3968,7 +3968,7 @@ impl Engine {
             std::mem::take(&mut s.status_wanted)
         };
         // The plan always shows in the window; messages about it only with the storage plan
-        // chosen in the Telegram settings (instead of the weight warnings).
+        // switched on in the Telegram settings (on by default).
         if !self.notifier.as_ref().map_or(false, |n| n.state().cfg.wants(grindwatch::notify::Category::Plan)) {
             self.plan_reminded = None;
             return;
