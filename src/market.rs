@@ -409,7 +409,32 @@ pub fn server_url(cfg: &MarketConfig, own: Option<std::net::SocketAddr>) -> Opti
     let env = std::env::var("GRINDWATCH_MARKET_URL").ok().filter(|u| !u.trim().is_empty());
     let url = env.unwrap_or_else(|| cfg.server_url.clone());
     let url = url.trim().trim_end_matches('/').to_string();
-    (!url.is_empty()).then_some(url)
+    if !url.is_empty() {
+        return Some(url);
+    }
+    default_server()
+}
+
+/// Where the common market server is, as the download page says (`markt.json`): set without a
+/// new version when the server moves.
+pub const DEFAULT_SERVER_FILE: &str = "https://i-am-machine.github.io/grindwatch/markt.json";
+const DEFAULT_REFRESH: Duration = Duration::from_secs(6 * 3600);
+static DEFAULT_SERVER: Mutex<Option<String>> = Mutex::new(None);
+
+/// The common market server from the download page, once read.
+pub fn default_server() -> Option<String> {
+    DEFAULT_SERVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The address in `markt.json` (`{"server_url": "https://…"}`); an empty one means none.
+pub fn parse_default_server(json: &str) -> Option<Option<String>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let url = v.get("server_url")?.as_str()?.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        return Some(None);
+    }
+    let ok = url.starts_with("https://") && url.len() <= 200 && url[8..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '/'));
+    ok.then_some(Some(url))
 }
 
 /// An answer the "Markt" page waits for.
@@ -448,6 +473,8 @@ pub struct MarketState {
     /// The last upload: when (Unix seconds) and how many the server took, or what went wrong.
     pub upload: Option<(i64, Result<u32, String>)>,
     pub server: ServerStatus,
+    /// The own server on the internet through Tailscale Funnel.
+    pub funnel: crate::funnel::FunnelState,
     pub search: Query<Vec<ItemHit>>,
     pub detail: Query<ItemDetail>,
     /// Market prices for the price list, by item (lower case).
@@ -466,6 +493,8 @@ pub enum Cmd {
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
     Flush,
+    /// Set up Tailscale Funnel again (after it was allowed in the account).
+    RetryFunnel,
     Stop,
 }
 
@@ -572,13 +601,54 @@ impl Worker {
                 }
             }
         };
-        let mut st = self.st();
-        st.server = status;
-        st.ver += 1;
+        let local = self.server.as_ref().map(|s| s.addr()).filter(|a| a.ip().is_loopback());
+        {
+            let mut st = self.st();
+            st.server = status;
+            st.funnel = crate::funnel::FunnelState::Off;
+            st.ver += 1;
+        }
+        if let Some(addr) = local {
+            self.open_funnel(addr.port());
+        }
+    }
+
+    /// Puts the own server on the internet with Tailscale Funnel (Windows; a development build
+    /// leaves the PC's Tailscale alone). The address also goes to `markt-adresse.txt`.
+    fn open_funnel(&self, port: u16) {
+        if !cfg!(windows) {
+            return;
+        }
+        let state = self.state.clone();
+        let file = self.data_dir.join("markt-adresse.txt");
+        {
+            let mut st = self.st();
+            st.funnel = crate::funnel::FunnelState::Starting;
+            st.ver += 1;
+        }
+        std::thread::Builder::new()
+            .name("markt-funnel".into())
+            .spawn(move || {
+                let r = crate::funnel::open(port);
+                if let crate::funnel::FunnelState::Public(url) = &r {
+                    let _ = std::fs::write(&file, format!("{}\r\n", url));
+                }
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(st.server, ServerStatus::Running { .. }) {
+                    st.funnel = r;
+                    st.ver += 1;
+                }
+            })
+            .ok();
     }
 
     fn handle(&mut self, cmd: Cmd) -> bool {
         match cmd {
+            Cmd::RetryFunnel => {
+                if let Some(addr) = self.own_addr().filter(|a| a.ip().is_loopback()) {
+                    self.open_funnel(addr.port());
+                }
+            }
             Cmd::Observe(obs) if self.cfg.share => {
                 let now = chrono::Utc::now().timestamp();
                 let mut new = 0;
@@ -875,6 +945,18 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     let (done_tx, done_rx) = sync_channel(1);
     let worker = Worker::new(cfg, Some(config_path), data_dir);
     let state = worker.state();
+    let watch = state.clone();
+    let _ = std::thread::Builder::new().name("markt-adresse".into()).spawn(move || loop {
+        if let Ok(r) = market_net::get(DEFAULT_SERVER_FILE, &[], TIMEOUT) {
+            if let Some(url) = (r.status == 200).then(|| parse_default_server(&r.body)).flatten() {
+                let changed = { std::mem::replace(&mut *DEFAULT_SERVER.lock().unwrap_or_else(|e| e.into_inner()), url.clone()) != url };
+                if changed {
+                    watch.lock().unwrap_or_else(|e| e.into_inner()).ver += 1;
+                }
+            }
+        }
+        std::thread::sleep(DEFAULT_REFRESH);
+    });
     if HANDLE.set(Handle { tx, state, done: Mutex::new(done_rx) }).is_ok() {
         let _ = std::thread::Builder::new().name("markt".into()).spawn(move || {
             worker.run(rx);
@@ -907,6 +989,11 @@ pub fn observe(obs: Vec<Observation>) {
     if !obs.is_empty() {
         send(Cmd::Observe(obs));
     }
+}
+
+/// Sets up Tailscale Funnel for the own server again.
+pub fn retry_funnel() {
+    send(Cmd::RetryFunnel);
 }
 
 pub fn set_config(cfg: MarketConfig) {
@@ -1083,6 +1170,15 @@ mod tests {
         if std::env::var_os("GRINDWATCH_MARKET_URL").is_none() {
             assert_eq!(server_url(&cfg, None), None);
         }
+    }
+
+    #[test]
+    fn the_common_server_from_the_download_page() {
+        assert_eq!(parse_default_server(r#"{"server_url": "https://pc.tail1a2b3c.ts.net/"}"#), Some(Some("https://pc.tail1a2b3c.ts.net".into())));
+        assert_eq!(parse_default_server(r#"{"server_url": ""}"#), Some(None), "no common server (yet)");
+        assert_eq!(parse_default_server(r#"{"server_url": "http://unsicher.example"}"#), None);
+        assert_eq!(parse_default_server(r#"{"server_url": "https://x.example/<script>"}"#), None);
+        assert_eq!(parse_default_server("kaputt"), None);
     }
 
     #[test]

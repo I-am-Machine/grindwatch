@@ -398,7 +398,9 @@ impl App {
                 ui.label(RichText::new(format!("{} (aus GRINDWATCH_MARKET_URL)", u)).font(reg(12.0)).color(TEXT));
             } else if let Some(v) = {
                 let w = ui.available_width();
-                Self::settings_field(ui, &mut self.market.url, &cfg.server_url, "https://markt.beispiel.de", false, w)
+                // Empty: the common server named on the download page.
+                let hint = market::default_server().map_or_else(|| "https://markt.beispiel.de".to_string(), |u| format!("{} (Standard)", u));
+                Self::settings_field(ui, &mut self.market.url, &cfg.server_url, &hint, false, w)
             } {
                 cfg.server_url = v;
                 changed = true;
@@ -435,9 +437,30 @@ impl App {
                     ServerStatus::Off => ("Startet…".to_string(), MUTED),
                 };
                 ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
+                use grindwatch::funnel::FunnelState;
+                let (text, color) = match &st.funnel {
+                    FunnelState::Off => (String::new(), MUTED),
+                    FunnelState::Starting => ("Tailscale Funnel wird eingerichtet…".to_string(), MUTED),
+                    FunnelState::NotInstalled => ("Von außen nicht erreichbar: Tailscale ist auf diesem PC nicht installiert (kostenlos auf tailscale.com).".to_string(), WARN),
+                    FunnelState::NotConnected => ("Von außen nicht erreichbar: Tailscale ist nicht angemeldet oder nicht verbunden.".to_string(), WARN),
+                    FunnelState::NeedsApproval(_) => ("Funnel muss einmal in deinem Tailscale-Konto erlaubt werden:".to_string(), WARN),
+                    FunnelState::Public(url) => (format!("Von außen erreichbar unter {}", url), GOOD),
+                    FunnelState::Failed(e) => (format!("Tailscale Funnel: {}", e), BAD),
+                };
+                if !text.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
+                }
+                if let FunnelState::NeedsApproval(link) = &st.funnel {
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to(RichText::new("Funnel erlauben").font(reg(12.0)), link);
+                        if ui.button(RichText::new("Erneut versuchen").font(reg(12.0))).clicked() {
+                            market::retry_funnel();
+                        }
+                    });
+                }
                 ui.add(
                     egui::Label::new(
-                        RichText::new("Der Tracker auf diesem PC sendet direkt an diesen Server. Andere tragen die Adresse des Tunnels ein (siehe docs/marktserver.md).")
+                        RichText::new("Der Tracker auf diesem PC sendet direkt an diesen Server. Mit Tailscale macht Grindwatch ihn kostenlos von außen erreichbar, ohne Domain und ohne Router-Einstellungen.")
                             .font(reg(11.5))
                             .color(MUTED),
                     )

@@ -9,6 +9,7 @@ pub mod config;
 pub mod display;
 pub mod equip;
 pub mod exptable;
+pub mod funnel;
 pub mod help;
 pub mod hud;
 pub mod hunt;
