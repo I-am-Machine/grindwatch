@@ -79,10 +79,23 @@ fn full_title(l: &TextLine) -> bool {
     s.len() >= 12 && strsim::levenshtein(&s[..s.len().min(16)], "basicinformation") <= 3
 }
 
-/// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %".
+/// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %"
+/// (OCR often loses the thin slashes or reads them as "!").
 fn level_row(text: &str) -> bool {
     let s = squash(text);
-    (s.starts_with("lv") || s.starts_with("ly")) && s.contains("exp") && text.matches('/').count() >= 2
+    (s.starts_with("lv") || s.starts_with("ly")) && s.contains("exp")
+}
+
+/// The window's text, black on white and nothing else: its letters are pure black, so the light
+/// window, the blue title bar and the bars behind the numbers drop out. OCR then keeps the thin
+/// slashes it loses on the colours.
+pub fn ink(img: &Rgba) -> Rgba {
+    let mut out = img.clone();
+    for p in out.data.chunks_exact_mut(4) {
+        let v = if p[0].max(p[1]).max(p[2]) <= 60 { 0 } else { 255 };
+        p[..3].copy_from_slice(&[v, v, v]);
+    }
+    out
 }
 
 /// The title line of the window in either size: "Basic Information", or the character's name
@@ -183,15 +196,21 @@ fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
     let at = ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min()?;
     // OCR garbles the dot now and then ("Lv¥.66").
-    let digits: String = s[at + 2..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    let digits: String = s[at + 2..]
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || "OoDlI".contains(*c))
+        .collect();
     number(&digits).filter(|l| (1..=999).contains(l))
 }
 
 /// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
-/// that the first is not above the second.
+/// that the first is not above the second. The slash may come as "!", "|" or "l"; two numbers
+/// with nothing between them are no reading ("273 1842" is "273 / 842" with the slash read as 1).
 fn pair(text: &str) -> Option<Vital> {
     let text: String = text.chars().skip_while(|c| !c.is_ascii_digit()).collect();
-    let (a, b) = text.split_once('/')?;
+    let at = text.find(['/', '!', '|', 'l', 'I'])?;
+    let (a, b) = (&text[..at], &text[at + 1..]);
     let cur = number(a.trim())?;
     let max = number(b.split_whitespace().next()?)?;
     (max > 0 && cur <= max).then_some(Vital { cur, max })
@@ -202,7 +221,9 @@ fn short_vitals(row: &str) -> (Option<Vital>, Option<Vital>) {
     let up = row.to_ascii_uppercase();
     let Some(at) = up.find("SP") else { return (None, None) };
     let (hp, sp) = row.split_at(at);
-    let hp = hp.trim_end().trim_end_matches(['|', 'l', 'I', '!', '1']).trim_end();
+    // The bar before "SP" (read as "|", "l", "I" or "!"), not a digit of the HP.
+    let hp = hp.trim_end();
+    let hp = hp.strip_suffix(['|', 'l', 'I', '!']).unwrap_or(hp);
     (if up.trim_start().starts_with("HP") { pair(hp) } else { None }, pair(sp))
 }
 
@@ -322,8 +343,21 @@ mod tests {
         assert_eq!((b.name.as_str(), b.level), ("ThisIsAFK!", Some(66)));
         // HP read above its maximum is no reading; SP 0 is.
         assert_eq!((b.hp, b.sp), (None, Some(Vital { cur: 0, max: 767 })));
+        // As Windows OCR read it on the user's PC: slashes lost or read as "!".
+        w[1].text = "Lv.66 Priest ! Lv.67 Exp. 79.1 %".into();
+        w[2].text = "HP. 2981 !2981 SP. 273 1842".into();
+        let b = parse(&w).unwrap();
+        assert_eq!((b.level, b.hp, b.sp), (Some(66), Some(Vital { cur: 2981, max: 2981 }), None));
         // Without the level row it is no window (a chat line, a party member).
         assert_eq!(parse(&[line("ThisIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
+    }
+
+    #[test]
+    fn ink_keeps_only_the_black_letters() {
+        let mut img = Rgba::new(3, 1);
+        img.data.copy_from_slice(&[0, 0, 0, 255, 198, 222, 247, 255, 41, 66, 123, 255]);
+        let out = ink(&img);
+        assert_eq!(out.data, vec![0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
     }
 
     #[test]
