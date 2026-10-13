@@ -9,7 +9,7 @@ use crate::platform;
 use grindwatch::bar::BarTracker;
 use grindwatch::barsteps::{self, BarSteps};
 use grindwatch::character::{CharRuntime, TickInput, Verdict};
-use grindwatch::chatbox::{find_chat_box, first_tab_open, prepare_text, slot_lines};
+use grindwatch::chatbox::{find_battle_box, first_tab_open, prepare_text, slot_lines};
 use grindwatch::config::{data_dir, AppConfig};
 use grindwatch::display::{self, Problem};
 use grindwatch::exptable::{need, ExpTable};
@@ -2340,7 +2340,7 @@ impl Engine {
                 c.map_at = now;
             }
         }
-        match find_chat_box(&frame) {
+        match find_battle_box(&frame, c.chat_box) {
             Some(b) => {
                 c.chat_box = Some(b);
                 c.chat_scans_failed = 0;
@@ -2446,7 +2446,14 @@ impl Engine {
                 c.inv_sent = false;
             }
             let hunting = c.autohunt == Some(AutoHunt::On);
-            if view != InvView::Potions && hunting && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
+            // Another tab only matters for a character whose potions are counted: the weight
+            // shows on every tab.
+            let pots_active = self.notifier.as_ref().is_some_and(|n| {
+                let cfg = &n.state().cfg;
+                !cfg.pot_items(&name, false).is_empty() || !cfg.pot_items(&name, true).is_empty()
+            });
+            let matters = view == InvView::Closed || (view == InvView::OtherTab && pots_active);
+            if matters && hunting && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
                 c.inv_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),

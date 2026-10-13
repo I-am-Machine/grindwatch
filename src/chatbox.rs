@@ -78,8 +78,9 @@ fn row_share(img: &Rgba, y: u32, x0: u32, x1: u32, f: impl Fn([u8; 4]) -> bool) 
 }
 
 /// First row below the message area of the frame with left line `l`, right line `r` and interior
-/// top `top`, given where the two border runs end (exclusive), or `None` if no bottom is found.
-fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u32) -> Option<u32> {
+/// top `top`, given where the two border runs end (exclusive), or `None` if no bottom is found;
+/// with whether it is an extra chat window (true) rather than the main one with the input bar.
+fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u32) -> Option<(u32, bool)> {
     let (li, gray) = (l as i64, |p: [u8; 4]| near(p, GRAY));
     // Normal state: a gray line runs exactly from the left border to the right border.
     for y in top + MIN_H..left_end.min(right_end) {
@@ -88,19 +89,36 @@ fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u
             && !is_at(img, li, yi, GRAY)
             && row_share(img, y, l + 1, r + 1, gray) >= 0.95
         {
-            return Some(y);
+            return Some((y, false));
         }
     }
     // Typing state: both borders stop at the same row and the bright input bar follows.
     let bright = |p: [u8; 4]| p[..3].iter().all(|&v| v >= TEXT_MIN);
-    (left_end == right_end && row_share(img, left_end, l + 1, r, bright) >= 0.9).then_some(left_end)
+    if left_end == right_end && row_share(img, left_end, l + 1, r, bright) >= 0.9 {
+        return Some((left_end, false));
+    }
+    // An extra chat window (e.g. one only for the battle messages) has no input bar: both borders
+    // stop together and the gray bottom line follows right after its rounded corners.
+    let end = left_end.min(right_end);
+    (left_end.abs_diff(right_end) <= 1 && r > l + 4)
+        .then(|| (end..end + 3).find(|&y| row_share(img, y, l + 2, r - 1, gray) >= 0.95))
+        .flatten()
+        .map(|y| (y, true))
 }
 
 /// Finds the chat message area: `(x, y, w, h)` inside the frame lines, without the scrollbar.
 /// Every frame line, the corner and the bottom must be present at matching positions, so other
-/// windows and bright maps do not produce a box; a partly covered chat yields `None`.
+/// windows and bright maps do not produce a box; a partly covered chat yields `None`. With several
+/// chat windows open, the largest one.
 pub fn find_chat_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
-    let mut best: Option<(i32, i32, u32, u32)> = None;
+    find_chat_boxes(frame).into_iter().next().map(|b| b.0)
+}
+
+/// Every chat window's message area, largest first, and whether it is an extra window (no input
+/// bar). Players split the chat: a small window for the battle messages (EXP, items) next to the
+/// main one with everything else.
+pub fn find_chat_boxes(frame: &Rgba) -> Vec<((i32, i32, u32, u32), bool)> {
+    let mut all: Vec<((i32, i32, u32, u32), bool)> = Vec::new();
     for (r, gray_top, gray_len) in gray_columns(frame) {
         if r < MIN_W.max(TOP_LINE + 5) || gray_top < 2 {
             continue;
@@ -118,14 +136,42 @@ pub fn find_chat_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
             if left_len < MIN_H {
                 return None;
             }
-            let bottom = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
-            Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
+            let (bottom, extra) = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
+            Some(((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top), extra))
         });
-        if let Some(area) = found.filter(|a| best.map_or(true, |b| a.2 * a.3 > b.2 * b.3)) {
-            best = Some(area);
+        all.extend(found);
+    }
+    all.sort_by_key(|(a, _)| std::cmp::Reverse(a.2 as u64 * a.3 as u64));
+    // One box per window: a smaller box inside or across a bigger one is a false inner border.
+    let mut out: Vec<((i32, i32, u32, u32), bool)> = Vec::new();
+    for a in all {
+        if !out.iter().any(|b| overlap(a.0, b.0)) {
+            out.push(a);
         }
     }
-    best
+    out
+}
+
+/// The chat window to read EXP and items from: a window showing EXP lines, an extra window (the
+/// player's battle log) before the main chat. The window read so far stays while it is still
+/// there, unless it shows no EXP and a battle log window does: a battle log that shows only item
+/// lines for a moment must not hand over to the main chat and back.
+pub fn find_battle_box(frame: &Rgba, prev: Option<(i32, i32, u32, u32)>) -> Option<(i32, i32, u32, u32)> {
+    let boxes = find_chat_boxes(frame);
+    let exp = |b: (i32, i32, u32, u32)| has_exp_lines(&frame.crop(b.0, b.1, b.2, b.3));
+    let best = boxes.iter().filter(|b| b.1).find(|b| exp(b.0)).or_else(|| boxes.iter().find(|b| exp(b.0))).map(|b| b.0);
+    let is_extra = |b: (i32, i32, u32, u32)| boxes.iter().any(|x| x.0 == b && x.1);
+    match prev.and_then(|p| boxes.iter().find(|b| b.0 == p).copied()) {
+        // The battle log stays, also while it shows only items.
+        Some((p, true)) => Some(p),
+        // The main chat gives way to a battle log that shows EXP.
+        Some((p, false)) => Some(best.filter(|&b| is_extra(b)).unwrap_or(p)),
+        None => best.or(boxes.first().map(|b| b.0)),
+    }
+}
+
+fn overlap(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
+    a.0 < b.0 + b.2 as i32 && b.0 < a.0 + a.2 as i32 && a.1 < b.1 + b.3 as i32 && b.1 < a.1 + a.3 as i32
 }
 
 /// Cheap check whether the message area shows any of the yellow (255,255,0) EXP lines.
@@ -275,6 +321,63 @@ mod tests {
         for x in x0..x1 + 1 {
             set(img, x, bottom, if typing { [239, 239, 239] } else { GRAY });
         }
+    }
+
+    /// An extra chat window like the player's "Kampfmeldung": the borders end just above the
+    /// bottom line, which starts after the rounded corners (as measured on 1920x1440 frames).
+    fn draw_extra(img: &mut Rgba, x0: u32, x1: u32, top: u32, bottom: u32) {
+        for x in x1 - 4 - TOP_LINE - 30..=x1 - 4 {
+            set(img, x, top - 1, WHITE);
+        }
+        set(img, x1 - 2, top - 1, GRAY);
+        set(img, x1 - 1, top, GRAY);
+        for y in top..bottom - 1 {
+            set(img, x0 - 1, y, WHITE);
+            if y > top {
+                set(img, x1, y, GRAY);
+            }
+        }
+        set(img, x0, bottom - 1, GRAY);
+        set(img, x1 - 2, bottom - 1, GRAY);
+        for x in x0 + 1..x1 - 2 {
+            set(img, x, bottom, GRAY);
+        }
+    }
+
+    fn yellow_lines(img: &mut Rgba, x: u32, y: u32) {
+        for yy in y..y + 3 {
+            for xx in x..x + 40 {
+                set(img, xx, yy, [255, 255, 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn battle_log_window_before_the_main_chat() {
+        let mut img = fill(900, 700, [40, 40, 36]);
+        // Main chat at the bottom, the battle log above it (areas as on the player's PC).
+        draw_frame(&mut img, 5, 600, 420, 671, false);
+        draw_extra(&mut img, 2, 299, 300, 377);
+        let boxes = find_chat_boxes(&img);
+        assert_eq!(boxes, vec![((5, 420, 583, 251), false), ((2, 300, 285, 77), true)]);
+        assert_eq!(find_chat_box(&img), Some((5, 420, 583, 251)));
+        // No EXP lines anywhere: the main chat.
+        assert_eq!(find_battle_box(&img, None), Some((5, 420, 583, 251)));
+        // EXP lines in both: the battle log, and it stays there.
+        yellow_lines(&mut img, 20, 440);
+        yellow_lines(&mut img, 20, 310);
+        let battle = (2, 300, 285, 77);
+        assert_eq!(find_battle_box(&img, None), Some(battle));
+        assert_eq!(find_battle_box(&img, Some((5, 420, 583, 251))), Some(battle));
+        let mut items_only = img.clone();
+        for yy in 310..313 {
+            for xx in 20..60 {
+                set(&mut items_only, xx, yy, [0, 255, 255]);
+            }
+        }
+        assert_eq!(find_battle_box(&items_only, Some(battle)), Some(battle));
+        // Read from the main chat so far and no battle log with EXP: it stays the main chat.
+        assert_eq!(find_battle_box(&items_only, Some((5, 420, 583, 251))), Some((5, 420, 583, 251)));
     }
 
     #[test]

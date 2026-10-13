@@ -121,10 +121,13 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
     if c.autohunt != Some(true) || c.inv_since < 60.0 {
         return None;
     }
+    let pots = c.pots_on || c.heal_on;
     match c.inv_view {
-        InvView::Closed => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
-        InvView::OtherTab => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
-        InvView::Potions => None,
+        InvView::Closed if pots => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte offen lassen."),
+        // The weight shows on every tab; only the potions need theirs.
+        InvView::OtherTab if pots => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
+        InvView::OtherTab | InvView::Potions => None,
     }
 }
 
@@ -451,7 +454,7 @@ pub struct App {
     /// The night-rest setting is open under the header (moon next to the name).
     show_plan: bool,
     /// The times of the storage plan (night, away, WoE) are unfolded.
-    plan_settings: bool,
+
     /// "Gesamt auf 0 setzen" was clicked once and waits for the confirmation (since when).
     zeny_reset_ask: Option<Instant>,
     /// The "Markt" page is open (stall at the top), and its state.
@@ -536,7 +539,6 @@ impl App {
             capture: None,
             overlay: Default::default(),
             show_plan: false,
-            plan_settings: false,
             zeny_reset_ask: None,
             map_reset_ask: None,
             name_remove_ask: None,
@@ -905,58 +907,19 @@ impl App {
         (text, fg, bg)
     }
 
-    /// The storage plan under the header (bell): the runs of the next 24 hours, and folded away
-    /// the times it keeps free (night, away from the PC, WoE).
+    /// The bell under the header: the times the storage plan keeps free (night, away from the PC,
+    /// WoE). The plan itself shows in the overview, so it is not repeated here.
     fn plan_panel(&mut self, ui: &mut egui::Ui) {
         let mut cfg = self.notifier.state().cfg.clone();
         let mut changed = false;
-        let (plan, planned, views) = {
-            let s = self.shared.lock().unwrap();
-            (s.plan.clone(), s.plan_at, s.views.clone())
-        };
         ui.add_space(6.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Storage Plan").font(semi(15.0)).color(TEXT)).on_hover_text(
-                    "Wann du welche Inventare entleerst, damit du so selten wie möglich an den PC musst. In der Nachtruhe, wenn du nicht am PC bist, und in der WoE plant er nichts; das Entleeren davor kommt direkt vorher.",
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Self::fold_button(ui, "Zeiten", self.plan_settings).on_hover_text("Nachtruhe, Zeiten ohne PC und WoE").clicked() {
-                        self.plan_settings = !self.plan_settings;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            // The runs: the time as a tag in its own column, the characters beside it.
-            let elapsed = planned.map_or(0.0, |t| t.elapsed().as_secs_f64());
-            if plan.is_empty() {
-                ui.label(RichText::new("In den nächsten 24 Stunden musst du kein Inventar entleeren.").font(reg(13.0)).color(GOOD));
-            }
-            let whens: Vec<(String, Color32, Color32)> = plan.iter().enumerate().map(|(k, r)| Self::run_when((r.from - elapsed).max(0.0), r.until - elapsed, k == 0, false)).collect();
-            let column = whens.iter().map(|(t, ..)| ui.painter().layout_no_wrap(t.clone(), semi(12.0), TEXT).size().x + 14.0).fold(0.0, f32::max);
-            for (k, (r, (when, fg, bg))) in plan.iter().zip(&whens).enumerate() {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    let tag = Self::pill(ui, when, *fg, *bg);
-                    ui.add_space((column - tag.rect.width()).max(0.0) + 4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for name in &r.chars {
-                            self.char_chip(ui, name, &views, if k == 0 { TEXT } else { MUTED });
-                        }
-                        let reason = Self::run_reason(r);
-                        if !reason.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(reason).font(reg(12.0)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-            }
-            if self.plan_settings {
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(2.0);
+            ui.label(RichText::new("Zeiten für den Storage Plan").font(semi(15.0)).color(TEXT)).on_hover_text(
+                "In der Nachtruhe, wenn du nicht am PC bist, und in der WoE plant er kein Entleeren; das Entleeren davor kommt direkt vorher.",
+            );
+            ui.add_space(6.0);
+            {
                 egui::Grid::new("plan_times").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
                     // Night rest: bedtime and hours.
                     changed |= ui.checkbox(&mut cfg.sleep_on, RichText::new("Nachtruhe").font(reg(13.0)).color(TEXT)).changed();
@@ -1927,6 +1890,28 @@ impl App {
             ui.label(RichText::new("Pots").font(semi(13.0)).color(TEXT)).on_hover_text(
                 "Zählt die Pots, die der Autopot nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.",
             );
+            // Pots mode: automatic (on once the autopot's potions are known), on, or off for a
+            // character that drinks none (no potions learnt, counted or reported).
+            let mode = self.notifier.state().cfg.pots_mode(&c.name);
+            let mut pick = mode;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new("Pots-Modus").font(reg(12.5)).color(MUTED));
+                let auto = if c.pots_on || c.heal_on { "Automatisch (an)" } else { "Automatisch (aus)" };
+                for (m, label, tip) in [
+                    (None, auto, "An, sobald der Tracker die Pots des Autopots erkannt hat"),
+                    (Some(true), "An", "Pots zählen, lernen und melden"),
+                    (Some(false), "Aus", "Dieser Char nimmt keine Pots: nichts zählen, lernen oder melden"),
+                ] {
+                    if ui.selectable_label(mode == m, RichText::new(label).font(reg(12.0))).on_hover_text(tip).clicked() {
+                        pick = m;
+                    }
+                }
+            });
+            if pick != mode {
+                self.notifier.state().cfg.set_pots_mode(&c.name, pick);
+                self.notifier.send(Cmd::Save);
+            }
             if let Some(hint) = inv_hint(c) {
                 ui.add(egui::Label::new(RichText::new(hint).font(reg(12.5)).color(WARN)).wrap());
             }

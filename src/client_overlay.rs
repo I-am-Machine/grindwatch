@@ -117,7 +117,11 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         }
     }
     if inv_hint(c).is_some() {
-        let s = if c.inv_view == InvView::Closed { "Inventar zu: Pots und Gewicht unbekannt" } else { "Inventar nicht im Tab mit den Tränken" };
+        let s = match c.inv_view {
+            InvView::Closed if c.pots_on || c.heal_on => "Inventar zu: Pots und Gewicht unbekannt",
+            InvView::Closed => "Inventar zu: Gewicht unbekannt",
+            _ => "Inventar nicht im Tab mit den Tränken",
+        };
         found.push((s.to_string(), WARN));
     }
     let full = status_line(&(Tone::Good, String::new()), c.autohunt, c.weight_full_secs);
@@ -790,10 +794,18 @@ mod tests {
         c.pots_dry = true;
         assert_eq!(warnings(&c), vec![w("SP leer: SP-Pots vermutlich alle", BAD)]);
         c.pots_dry = false;
-        // The inventory on another tab for a while.
+        // The inventory on another tab for a while: only a character with pots needs its tab.
         c.inv_view = InvView::OtherTab;
         c.inv_since = 120.0;
+        c.pots_on = false;
+        assert_eq!(warnings(&c), vec![]);
+        c.heal_on = true;
+        c.heal = Some((500, Some(50.0), 3.0));
         assert_eq!(warnings(&c), vec![w("Inventar nicht im Tab mit den Tränken", WARN)]);
+        c.inv_view = InvView::Closed;
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Pots und Gewicht unbekannt", WARN)]);
+        c.heal_on = false;
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Gewicht unbekannt", WARN)]);
         c.inv_view = InvView::Potions;
         // Full in 20 minutes; almost full without a forecast; nothing while autohunt is off.
         c.weight_full_secs = Some(1200.0);
