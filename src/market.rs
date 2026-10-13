@@ -4,8 +4,9 @@
 //! What a price is: an item with its unit price as a vending shop (a player sells) or a buying
 //! store (a player buys) shows it, read by OCR from a store window on the screen (see
 //! `market_ocr`): another player's store the player opened, or the player's own. Nothing else
-//! goes out: no character names, no shop titles, no chat; only item, price, amount, the kind of
-//! store, the map, an optional server label and the time.
+//! goes out: no character names, no chat; only item, price, amount, the kind of store, the
+//! title of another player's store, the map, an optional server label and the time. The server
+//! keeps the store titles for a history by merchant; its API does not hand them out yet.
 //!
 //! This module holds the data types shared by tracker and server, the item names, the price
 //! statistics, and the market thread of the tracker: it takes what the engine read, drops
@@ -82,6 +83,9 @@ pub struct Observation {
     pub map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Title of another player's store, as its window shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shop: Option<String>,
     /// Unix seconds.
     pub seen_at: i64,
 }
@@ -90,12 +94,13 @@ impl Observation {
     /// What makes two observations the same store row.
     fn dedup_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,
             self.map.as_deref().unwrap_or("").to_lowercase(),
-            self.server.as_deref().unwrap_or("").to_lowercase()
+            self.server.as_deref().unwrap_or("").to_lowercase(),
+            self.shop.as_deref().unwrap_or("").to_lowercase()
         )
     }
 }
@@ -955,7 +960,7 @@ mod tests {
     use super::*;
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, seen_at: t }
     }
 
     #[test]

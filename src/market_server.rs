@@ -117,6 +117,12 @@ fn label(s: Option<&str>, max: usize) -> Option<String> {
     ok.then_some(t)
 }
 
+/// A store title as kept: printable characters, single spaces, at most 80 characters. Titles
+/// are free text, so they never reject a price.
+fn shop_title(s: Option<&str>) -> String {
+    s.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Db, String> {
         if let Some(dir) = path.parent() {
@@ -137,9 +143,9 @@ impl Db {
                 seen_at INTEGER NOT NULL,
                 hour INTEGER NOT NULL,
                 received_at INTEGER NOT NULL,
-                install TEXT NOT NULL
+                install TEXT NOT NULL,
+                shop TEXT NOT NULL DEFAULT ''
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS obs_once ON obs(item_key, kind, price, map, server, hour);
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
                 item_key TEXT PRIMARY KEY,
@@ -147,7 +153,21 @@ impl Db {
                 count INTEGER NOT NULL,
                 last_seen INTEGER NOT NULL
             );
-            PRAGMA user_version = 1;",
+            PRAGMA user_version = 2;",
+        )
+        .map_err(|e| e.to_string())?;
+        // Version 1 had no store titles: the column comes in, and the same price in two stores
+        // within the hour is two offers now.
+        let has_shop = conn
+            .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = 'shop'")
+            .and_then(|mut s| s.exists([]))
+            .map_err(|e| e.to_string())?;
+        if !has_shop {
+            conn.execute_batch("ALTER TABLE obs ADD COLUMN shop TEXT NOT NULL DEFAULT '';").map_err(|e| e.to_string())?;
+        }
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS obs_once;
+             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_shop ON obs(item_key, kind, price, map, server, shop, hour);",
         )
         .map_err(|e| e.to_string())?;
         Ok(Db { conn, items: Prices::embedded() })
@@ -180,9 +200,22 @@ impl Db {
             let key = item.to_lowercase();
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    params![item, key, kind_code(o.kind), o.price as i64, o.amount.map(|a| a as i64), map, server, o.seen_at, o.seen_at.div_euclid(3600), now, install],
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![
+                        item,
+                        key,
+                        kind_code(o.kind),
+                        o.price as i64,
+                        o.amount.map(|a| a as i64),
+                        map,
+                        server,
+                        o.seen_at,
+                        o.seen_at.div_euclid(3600),
+                        now,
+                        install,
+                        shop_title(o.shop.as_deref())
+                    ],
                 )
                 .map_err(|e| e.to_string())?;
             if n == 0 {
@@ -746,7 +779,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -760,6 +793,48 @@ mod tests {
     }
 
     const INSTALL: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn store_titles_are_kept_and_old_databases_take_them() {
+        // A database of version 1: no titles, one price per row and hour.
+        let path = temp_db("v1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE obs (id INTEGER PRIMARY KEY, item TEXT NOT NULL, item_key TEXT NOT NULL, kind INTEGER NOT NULL,
+                    price INTEGER NOT NULL, amount INTEGER, map TEXT NOT NULL DEFAULT '', server TEXT NOT NULL DEFAULT '',
+                    seen_at INTEGER NOT NULL, hour INTEGER NOT NULL, received_at INTEGER NOT NULL, install TEXT NOT NULL);
+                 CREATE UNIQUE INDEX obs_once ON obs(item_key, kind, price, map, server, hour);
+                 CREATE TABLE items (item_key TEXT PRIMARY KEY, item TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+                 INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install)
+                    VALUES ('Elunium', 'elunium', 0, 100000, 'prontera', 1, 0, 1, 'x');
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(db.count(), 1, "old prices stay");
+        let now = chrono::Utc::now().timestamp();
+        let titled = |shop: Option<&str>| Observation { shop: shop.map(String::from), seen_at: now - 60, ..o("Hammer", 250_000, StoreKind::Vending, 60) };
+        let rep = db.insert(INSTALL, &[titled(Some("Cheap  Hammers\u{7}")), titled(Some("Weapons 4 U")), titled(Some("Cheap Hammers")), titled(None)], now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates, rep.rejected), (3, 1, 0), "the same price in another store is another offer");
+        let mut shops: Vec<String> = db
+            .conn
+            .prepare("SELECT shop FROM obs WHERE item_key = 'hammer' ORDER BY shop")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        shops.sort();
+        assert_eq!(shops, ["", "Cheap Hammers", "Weapons 4 U"]);
+        // The prices themselves do not name the stores (yet).
+        let info = serde_json::to_string(&db.prices("Hammer", "", now).unwrap().unwrap()).unwrap();
+        assert!(!info.contains("Hammers") && !info.contains("Weapons"), "{info}");
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().count(), 4, "opening again changes nothing");
+    }
 
     #[test]
     fn uploads_and_prices() {

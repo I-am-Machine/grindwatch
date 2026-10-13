@@ -2585,10 +2585,11 @@ impl Engine {
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
+            let shop = out.shop.clone();
             let obs = out
                 .rows
                 .into_iter()
-                .map(|r| grindwatch::market::Observation { item: r.item, price: r.price, amount: r.amount, kind, map: map.clone(), server: server.clone(), seen_at: at })
+                .map(|r| grindwatch::market::Observation { item: r.item, price: r.price, amount: r.amount, kind, map: map.clone(), server: server.clone(), shop: shop.clone(), seen_at: at })
                 .collect();
             grindwatch::market::observe(obs);
         }

@@ -49,4 +49,4 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/items?q=elu` | Items mit Preisen |
 | `GET /api/v1/health` | Status und Anzahl gespeicherter Preise |
 
-Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Namen, keine Shop-Titel. Derselbe Shop-Eintrag von mehreren Trackern in derselben Stunde zählt einmal.
+Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.

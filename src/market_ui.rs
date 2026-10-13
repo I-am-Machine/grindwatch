@@ -12,7 +12,7 @@ const TYPE_PAUSE: Duration = Duration::from_millis(350);
 /// Market prices of the price list are asked again after this long (the market thread keeps
 /// them longer when nothing changed).
 const ASK_EVERY: Duration = Duration::from_secs(60);
-pub(super) const SHARE_NOTE: &str = "Gesendet werden nur Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map und Zeit. Keine Namen, keine Shop-Titel.";
+pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit und der Titel fremder Shops. Keine Spielernamen.";
 
 #[derive(Default)]
 pub(super) struct MarketUi {

@@ -16,6 +16,10 @@
 //! - NPC windows are left out: an NPC sells and buys at the item's NPC price (with Discount and
 //!   Overcharge at most 24 % off), so a window whose prices are mostly that is an NPC's.
 //!
+//! - The title of another player's store stands at the top left of its window, above the first
+//!   row and left of the item names (where an NPC's window says "Shop Items"). It goes with the
+//!   prices; the player's own store keeps its title to itself.
+//!
 //! When something looks like a store, the engine saves one picture of it now and then
 //! (`debug/shop_<time>.png` with the read lines) to tune this with. Only rows of known items and
 //! lines made of window words stay readable in it; every other text (the shop title, names, the
@@ -422,6 +426,8 @@ pub struct StoreScan {
     pub own: bool,
     /// The prices are an NPC's.
     pub npc: bool,
+    /// Title of another player's store.
+    pub title: Option<String>,
     /// Rows of known items.
     pub rows: Vec<StoreRow>,
     /// Rows with a price, known item or not.
@@ -593,6 +599,9 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         }
     }
     scan.npc = npc_word || (npc_like > 0 && npc_like * 2 >= known);
+    if !scan.own && !scan.npc {
+        scan.title = store_title(lines, &scan.rows);
+    }
 
     scan.kind = match (vending, buying) {
         (true, false) => Some(StoreKind::Vending),
@@ -613,6 +622,37 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         }
     };
     scan
+}
+
+/// Longest store title kept (the client allows fewer characters; OCR may run on).
+const MAX_TITLE: usize = 80;
+
+/// The store's title: the line at the top left of the window, above the first row and left of
+/// the item names, that is no window word, price or row.
+fn store_title(lines: &[TextLine], rows: &[StoreRow]) -> Option<String> {
+    let first = rows.iter().flat_map(|r| r.lines.iter().copied()).min_by(|&a, &b| lines[a].y.total_cmp(&lines[b].y))?;
+    let names_x = rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].x).fold(f32::MAX, f32::min);
+    let top = lines[first].y;
+    let in_rows: Vec<usize> = rows.iter().flat_map(|r| r.lines.iter().copied()).collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            !in_rows.contains(i)
+                && l.y < top - 4.0
+                && l.y >= top - 48.0
+                && l.x + 8.0 < names_x
+                && !ui_line(&l.text)
+                && numbers(&mend_digits(&l.text)).iter().all(|n| !(n.unit || n.price_label || n.grouped))
+        })
+        .min_by(|a, b| a.1.y.total_cmp(&b.1.y))
+        .map(|(_, l)| l.text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| {
+            let f = fold(t);
+            t.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+                && ![BUYING_WORDS, VENDING_WORDS, CART_WORDS, NPC_SHOP_WORDS].iter().any(|ws| ws.iter().any(|w| f.contains(w)))
+        })
+        .map(|t| t.chars().filter(|c| !c.is_control()).take(MAX_TITLE).collect())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -656,6 +696,8 @@ const CONFIRM_SECS: f64 = 2.0;
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub kind: Option<StoreKind>,
+    /// Title of the store the rows come from (another player's store only).
+    pub shop: Option<String>,
     /// Rows to hand on now.
     pub rows: Vec<StoreRow>,
     /// A tuning picture and its text, when one was asked for and something looked like a store.
@@ -732,6 +774,7 @@ impl ShopWatch {
                     }
                 }
                 out.kind = Some(kind);
+                out.shop = scan.title.clone();
                 self.session = Some(s);
             }
             if capture && scan.store_like() {
@@ -936,6 +979,32 @@ mod tests {
         assert_eq!(s.kind, Some(StoreKind::Vending), "{:?}", s);
         assert!(s.usable());
         assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), vec![("Elemental Converter", 19_000)]);
+    }
+
+    #[test]
+    fn the_store_title_goes_with_the_prices() {
+        let mut db = Prices::embedded();
+        // Where the client puts it: top left, above the first row, left of the item names.
+        let lines = real(&[
+            (16.0, 69.0, 13.0, "Cheap  Hammers & Chains"),
+            (205.0, 93.0, 12.0, "250,000 z"),
+            (76.0, 96.0, 10.0, "Hammer"),
+            (205.0, 285.0, 12.0, "200,000 z"),
+            (76.0, 287.0, 11.0, "Chain"),
+            (296.0, 226.0, 12.0, "Buying Items"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+        assert_eq!(s.title.as_deref(), Some("Cheap Hammers & Chains"));
+        // Without a line there, or with a window word there, there is no title.
+        let s = parse_store(&lines[1..], &mut db);
+        assert_eq!(s.title, None);
+        let mut words = lines.clone();
+        words[0].text = "Buying Items".into();
+        assert_eq!(parse_store(&words, &mut db).title, None);
+        // The player's own store keeps its title to itself.
+        let own = window(&[&[("Shop Name", 40.0)], &[("My Shop", 40.0)], &[("Elunium", 60.0), ("120,000 z", 260.0), ("5 ea", 360.0)], &[("Open", 200.0)]]);
+        assert_eq!(parse_store(&own, &mut db).title, None);
     }
 
     #[test]
