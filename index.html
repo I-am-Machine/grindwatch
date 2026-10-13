@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grindwatch herunterladen</title>
+<meta name="description" content="Grindwatch zeigt für jeden Ragnarok-Zero-Client EXP und Zeny pro Stunde, Gewicht, Pots und ob der Autohunt läuft.">
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+@font-face { font-family: "Silkscreen"; src: url("fonts/silkscreen.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible"; src: url("fonts/atkinson-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible"; src: url("fonts/atkinson-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  --night-top: #1e1b48;
+  --night-bottom: #36226f;
+  --panel: #ffffff;
+  --title-a: #cedeff;
+  --title-b: #def7ff;
+  --title-c: #d6efff;
+  --frame: #8fa6d4;
+  --ink: #1f2440;
+  --ink-soft: #4f5878;
+  --title-ink: #27386a;
+  --gold: #f6c845;
+  --cyan: #3cc8d8;
+  --track: #14122b;
+  --win-blue: #0b5fb0;
+  --win-blue-deep: #094f93;
+}
+
+* { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  min-height: 100%;
+  background: var(--night-top) linear-gradient(165deg, var(--night-top) 0%, var(--night-bottom) 100%) no-repeat;
+}
+
+body {
+  margin: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+main {
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 3rem 1rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* A window of the game client: white body under a light blue title bar. */
+.win {
+  background: var(--panel);
+  border: 1px solid var(--frame);
+  border-radius: 7px;
+  box-shadow: 0 3px 0 rgba(8, 6, 30, 0.45);
+  overflow: hidden;
+}
+.win > h2,
+.win > .bar {
+  margin: 0;
+  padding: 0.35rem 0.9rem;
+  background: linear-gradient(180deg, var(--title-a) 0%, var(--title-b) 55%, var(--title-c) 100%);
+  border-bottom: 1px solid var(--frame);
+  color: var(--title-ink);
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.win > .body { padding: 1.25rem 1.25rem 1.4rem; }
+
+/* Hero */
+.hero .body { padding: 1.75rem 1.5rem 1.75rem; }
+.brand { display: flex; align-items: center; gap: 1rem; margin: 0 0 1rem; }
+.brand img { width: 64px; height: 64px; border-radius: 14px; flex: none; }
+h1 {
+  margin: 0;
+  font-family: "Silkscreen", "Atkinson Hyperlegible", monospace;
+  font-weight: 400;
+  font-size: clamp(2rem, 7vw, 2.9rem);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+.lead { margin: 0 0 1.5rem; max-width: 36rem; }
+
+/* The download button is an EXP bar: dark track, cyan to gold fill. */
+.exp {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.75rem 1.25rem;
+  border: 2px solid var(--track);
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--cyan) 0%, #9fd39a 48%, var(--gold) 100%);
+  box-shadow: inset 0 -4px 0 rgba(20, 18, 43, 0.22);
+  color: var(--track);
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-decoration: none;
+  text-align: center;
+}
+.exp:hover { filter: brightness(1.06) saturate(1.08); }
+.exp:focus-visible { outline: 3px solid var(--title-ink); outline-offset: 3px; }
+.exp[aria-disabled="true"] {
+  background: repeating-linear-gradient(90deg, #e3e7f2 0 14px, #d7dcea 14px 28px);
+  color: var(--ink-soft);
+  box-shadow: none;
+  cursor: default;
+  pointer-events: none;
+}
+.meta { margin: 0.6rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+
+/* Steps */
+ol.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+ol.steps > li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 3rem;
+  margin: 0 0 1.4rem;
+}
+ol.steps > li:last-child { margin-bottom: 0; }
+ol.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--track);
+  color: var(--gold);
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+h3 { margin: 0.1rem 0 0.25rem; font-size: 1.1rem; line-height: 1.35; }
+p { margin: 0 0 0.6rem; }
+p:last-child { margin-bottom: 0; }
+b.ui { font-weight: 700; color: var(--title-ink); }
+
+/* Sketch of the Windows warning, two states side by side. */
+figure.warn { margin: 0.9rem 0 0.2rem; }
+.warn-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.ss {
+  position: relative;
+  background: var(--win-blue);
+  color: #fff;
+  border-radius: 4px;
+  padding: 0.85rem 0.9rem 0.8rem;
+  font-family: "Segoe UI", "Atkinson Hyperlegible", system-ui, sans-serif;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  min-height: 11.5rem;
+  display: flex;
+  flex-direction: column;
+}
+.ss .ss-title { font-size: 1rem; font-weight: 600; line-height: 1.2; margin: 0 0 0.5rem; }
+.ss .ss-text { opacity: 0.85; margin: 0 0 0.5rem; }
+.ss .ss-link { text-decoration: underline; font-weight: 600; align-self: flex-start; margin-right: 1.2rem; }
+.ss .ss-buttons { margin-top: auto; display: flex; justify-content: flex-end; gap: 0.4rem; padding-top: 0.6rem; }
+.ss .ss-btn { border: 1px solid rgba(255, 255, 255, 0.85); padding: 0.25rem 0.55rem; border-radius: 2px; background: var(--win-blue-deep); white-space: nowrap; }
+.mark {
+  position: relative;
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+.mark::after {
+  content: attr(data-n);
+  position: absolute;
+  top: -0.95rem;
+  right: -0.95rem;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--track);
+  font: 700 0.85rem/1.45rem "Atkinson Hyperlegible", sans-serif;
+  text-align: center;
+}
+figcaption { margin-top: 0.6rem; color: var(--ink-soft); font-size: 0.9rem; }
+
+/* Two smaller windows side by side on wide screens. */
+.pair { display: grid; grid-template-columns: 1.35fr 1fr; gap: 1.5rem; align-items: start; }
+ul.plain { margin: 0; padding-left: 1.1rem; }
+ul.plain li { margin: 0 0 0.35rem; }
+kbd {
+  font-family: inherit;
+  font-size: 0.88em;
+  font-weight: 700;
+  padding: 0.05em 0.4em;
+  border: 1px solid var(--frame);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #f3f6ff;
+  white-space: nowrap;
+}
+.note { color: var(--ink-soft); font-size: 0.95rem; }
+
+footer {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem 3rem;
+  color: #c9c4ec;
+  font-size: 0.9rem;
+}
+footer p { margin: 0 0 0.5rem; max-width: 40rem; }
+footer a { color: #fff; }
+footer a:focus-visible, .win a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.win a { color: var(--title-ink); }
+
+@media (max-width: 640px) {
+  main { padding-top: 1.5rem; gap: 1.1rem; }
+  .hero .body { padding: 1.25rem 1.1rem 1.4rem; }
+  .win > .body { padding: 1.1rem 1rem 1.25rem; }
+  .brand img { width: 52px; height: 52px; border-radius: 12px; }
+  .pair { grid-template-columns: 1fr; gap: 1.1rem; }
+  ol.steps > li { padding-left: 2.6rem; }
+}
+@media (max-width: 480px) {
+  .warn-pair { grid-template-columns: 1fr; gap: 1.4rem; }
+  .ss { min-height: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .exp { transition: filter 120ms ease; }
+}
+</style>
+</head>
+<body>
+<main>
+  <section class="win hero" aria-labelledby="name">
+    <div class="bar">Für Ragnarok Zero Global</div>
+    <div class="body">
+      <div class="brand">
+        <img src="icon.png" alt="" width="64" height="64">
+        <h1 id="name">Grindwatch</h1>
+      </div>
+      <p class="lead">Zeigt dir für jeden Ragnarok-Zero-Client, wie es läuft: EXP und Zeny pro Stunde, Gewicht, Pots und ob der Autohunt noch läuft. Auf Wunsch kommt eine Nachricht aufs Handy, wenn ein Char stirbt oder hängen bleibt.</p>
+      <a class="exp" id="download" href="https://github.com/I-am-Machine/grindwatch/releases/latest/download/Grindwatch.exe">Grindwatch herunterladen</a>
+      <p class="meta" id="meta">Für Windows 10 und 11</p>
+    </div>
+  </section>
+
+  <section class="win" aria-labelledby="install">
+    <h2 id="install">So installierst du es</h2>
+    <div class="body">
+      <ol class="steps">
+        <li>
+          <h3>Datei öffnen</h3>
+          <p>Klick im Browser auf die heruntergeladene <b class="ui">Grindwatch.exe</b>. Meldet der Browser, dass die Datei selten heruntergeladen wird, wähle <b class="ui">Behalten</b> (bei Edge über die drei Punkte neben der Meldung).</p>
+        </li>
+        <li>
+          <h3>Windows-Warnung bestätigen</h3>
+          <p>Windows kennt Grindwatch noch nicht und zeigt beim ersten Start einmal eine blaue Warnung. Klick auf <b class="ui">Weitere Informationen</b> und dann auf <b class="ui">Trotzdem ausführen</b>.</p>
+          <figure class="warn">
+            <div class="warn-pair">
+              <div class="ss" role="img" aria-label="Erste Ansicht der Warnung: Weitere Informationen anklicken">
+                <p class="ss-title">Der Computer wurde durch Windows geschützt</p>
+                <p class="ss-text">Der Start einer unbekannten App wurde verhindert.</p>
+                <span class="ss-link mark" data-n="1">Weitere Informationen</span>
+                <div class="ss-buttons"><span class="ss-btn">Nicht ausführen</span></div>
+              </div>
+              <div class="ss" role="img" aria-label="Zweite Ansicht der Warnung: Trotzdem ausführen anklicken">
+                <p class="ss-title">Der Computer wurde durch Windows geschützt</p>
+                <p class="ss-text">App: Grindwatch.exe<br>Herausgeber: Unbekannter Herausgeber</p>
+                <div class="ss-buttons"><span class="ss-btn mark" data-n="2">Trotzdem ausführen</span><span class="ss-btn">Nicht ausführen</span></div>
+              </div>
+            </div>
+            <figcaption>So sieht die Warnung ungefähr aus. Danach fragt Windows nicht mehr.</figcaption>
+          </figure>
+        </li>
+        <li>
+          <h3>Fertig</h3>
+          <p>Grindwatch richtet sich selbst ein, legt einen Eintrag im Startmenü an und startet ab dann mit Windows. Gibt es eine neue Version, erscheint oben in Grindwatch ein Update-Knopf. Die heruntergeladene Datei kannst du löschen.</p>
+          <p class="note">Hattest du schon den RO EXP Tracker? Grindwatch übernimmt beim ersten Start deine Einstellungen, Preise und deinen Telegram-Bot und entfernt die alte Version.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="pair">
+    <section class="win" aria-labelledby="ingame">
+      <h2 id="ingame">Im Spiel einstellen</h2>
+      <div class="body">
+        <ul class="plain">
+          <li>Fenstermodus statt Vollbild</li>
+          <li>Das kleine Fenster mit Lv, Name, HP und SP offen lassen (<kbd>Alt</kbd>+<kbd>V</kbd>)</li>
+          <li>Im Chat den ersten Tab vorn lassen und dort die EXP- und Item-Meldungen einschalten</li>
+          <li>Inventar offen lassen (<kbd>Alt</kbd>+<kbd>E</kbd>)</li>
+          <li>Minimap oben rechts eingeblendet lassen</li>
+        </ul>
+        <p class="note" style="margin-top:0.8rem">Alles Weitere erklärt Grindwatch selbst unter <b class="ui">?</b> oben rechts.</p>
+      </div>
+    </section>
+
+    <section class="win" aria-labelledby="reads">
+      <h2 id="reads">Was Grindwatch liest</h2>
+      <div class="body">
+        <p>Nur, was auf dem Bildschirm zu sehen ist. Es drückt keine Tasten, klickt nichts an, liest keinen Spielspeicher und verändert nichts am Spiel.</p>
+        <p class="note">Ist in der Windows-Sicherheit die intelligente App-Steuerung eingeschaltet, blockiert Windows Grindwatch ganz. Dafür gibt es keine Ausnahme.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <p>Entfernen: Windows-Einstellungen, Apps, Installierte Apps, Grindwatch, Deinstallieren. Deine Einstellungen bleiben in <code>%APPDATA%\Grindwatch</code>, bis du den Ordner selbst löschst.</p>
+  <p>Grindwatch ist ein Fanprojekt und hat nichts mit Gravity oder Gravity Game Unite zu tun. Ragnarok ist eine Marke von Gravity Co., Ltd. <a href="https://github.com/I-am-Machine/grindwatch/releases">Alle Versionen und Prüfsummen</a>, <a href="https://github.com/I-am-Machine/grindwatch">Quellcode</a>.</p>
+</footer>
+
+<script>
+(function () {
+  var button = document.getElementById("download");
+  var meta = document.getElementById("meta");
+  fetch("https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+    .then(function (r) {
+      if (r.status === 404) { throw "none"; }
+      if (!r.ok) { throw "offline"; }
+      return r.json();
+    })
+    .then(function (rel) {
+      var exe = (rel.assets || []).filter(function (a) { return a.name === "Grindwatch.exe"; })[0];
+      if (!exe) { throw "none"; }
+      var version = String(rel.tag_name || "").replace(/^v/, "");
+      var mb = Math.max(1, Math.round(exe.size / 1048576));
+      meta.textContent = "Version " + version + ", " + mb + " MB, für Windows 10 und 11";
+    })
+    .catch(function (why) {
+      if (why !== "none") { return; }
+      button.setAttribute("aria-disabled", "true");
+      button.removeAttribute("href");
+      button.textContent = "Noch keine Version veröffentlicht";
+      meta.textContent = "Die erste Version erscheint in Kürze. Schau später noch mal vorbei.";
+    });
+})();
+</script>
+</body>
+</html>
