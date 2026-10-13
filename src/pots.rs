@@ -341,19 +341,20 @@ const CONVERTERS: [(Element, &str); 4] = [
     (Element::Earth, "fdfbf8faf1e1faf1dffaf5ecdac5b3dbc4b0e8e3d9e6d1b2c6af95"),
     (Element::Wind, "fdfbf8efecd9faf1dffaf5ecc5bc98dec9afe8e3d9e2d0aed7bda1"),
 ];
-/// The four scrolls differ only in their small symbols (about 70 to 180 apart, below
-/// `SAME_ITEM`), so they are told apart by the nearest one, without the bottom right block where
-/// the count's first digit reaches into the icon. A converter read in the game is about 30 from
-/// its own, the next other converter about 110; no other item of the test inventories comes
-/// closer than 270.
-const CONVERTER_NEAR: u32 = 70;
+/// The four scrolls differ only in their small symbols (about 40 to 130 apart, below
+/// `SAME_ITEM`), so they are told apart by the nearest one. Only the upper two rows of blocks
+/// count: the bottom row takes the digits of the count and the pink glow of a freshly picked up
+/// item. A converter read in the game is about 20 from its own; no other item of the test
+/// inventories or of the player's ten clients comes closer than 128.
+const CONVERTER_NEAR: u32 = 60;
+const CONVERTER_BYTES: usize = 18;
 /// Converters used closer together than this (taken by hand right after the autohunt's) give no
 /// pace yet.
 const CONVERTER_MIN_SPAN: f64 = 300.0;
 
 /// Which elemental converter the item is, if it is one.
 pub fn converter(sig: &Sig) -> Option<Element> {
-    let d = |s: &Sig| sig[..24].iter().zip(&s[..24]).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>();
+    let d = |s: &Sig| sig[..CONVERTER_BYTES].iter().zip(&s[..CONVERTER_BYTES]).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>();
     CONVERTERS
         .iter()
         .filter_map(|(e, h)| Some((*e, d(&sig_from_hex(h)?))))
@@ -1087,6 +1088,11 @@ mod tests {
             assert_eq!(converter(&sig(h)), Some(e));
         }
         assert_eq!(converter(&sig(FIRE_CONVERTER)), Some(Element::Fire));
+        // Read live with the pink glow of a fresh pickup and a neighbour's count at the bottom.
+        assert_eq!(converter(&sig("fefbf8fbeedefaf3e0fbf6edcd9a88e3ceb2f7dbdeebcfafddc6ac")), Some(Element::Fire));
+        // Items of the player's clients that come closest: an orange potion and a Wind-coloured one.
+        assert_eq!(converter(&sig("fffffffbf7f5fcfbfaffffffddc5b3dac4bbcdb9affdcd9beaa17a")), None);
+        assert_eq!(converter(&sig("fffffff4efe2f9f9f6fbf4f3c3b3b3eeeae7dee0e9dccec4e3ddd8")), None);
         // The four scrolls are one item to `same`: only `converter` tells them apart.
         assert!(same(&sig(CONVERTERS[0].1), &sig(CONVERTERS[1].1)));
         // No potion is a converter, and no converter a potion.
