@@ -10,8 +10,12 @@
 //! every frame of the main window (an immediate viewport, like the overview, repaints with each
 //! of them), so ten panels stay cheap. A small watcher thread polls the game windows' places and
 //! wakes the main window only when one moved, was minimized or got covered.
+//!
+//! Beside each panel sit its two small buttons (see `overlay_handle.rs`): the eye folds all
+//! panels away and back, the cross drags them to another place, the same in every game window.
 
-use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, text_width, weight_share, App, BAD, BG, HP, LINE, MUTED, SP, TEXT, WARN};
+use super::handle::{self, Event, Handle, Look};
+use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, text_width, weight_share, App, Target, BAD, BG, HP, LINE, MUTED, SP, TEXT, WARN};
 use crate::engine::{CharView, InvView, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
@@ -35,6 +39,8 @@ const WIDTH: f32 = 2.0 * PAD_X + 2.0 * COL_W + COL_GAP;
 const LINE1_H: f32 = 18.0;
 const LINE_GAP: f32 = 3.0;
 const LINE2_H: f32 = 14.0;
+/// Height without the warning line.
+const BASE_H: f32 = 2.0 * PAD_Y + LINE1_H + LINE_GAP + LINE2_H;
 const WARN_GAP: f32 = 2.0;
 const WARN_H: f32 = 16.0;
 const BAR_H: f32 = 5.0;
@@ -90,7 +96,7 @@ impl Panel {
 
     fn size(&self) -> Vec2 {
         let warn = if self.warnings.is_empty() { 0.0 } else { WARN_GAP + WARN_H };
-        Vec2::new(WIDTH, (2.0 * PAD_Y + LINE1_H + LINE_GAP + LINE2_H + warn).ceil())
+        Vec2::new(WIDTH, (BASE_H + warn).ceil())
     }
 }
 
@@ -223,35 +229,77 @@ fn vital(p: &egui::Painter, x: f32, y: f32, label: &str, share: Option<f32>, col
     }
 }
 
+/// Where the panels sit in the game windows: at one of the fixed places, or where they were
+/// dragged to (screen pixels from the top left of the client area).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Anchor(OverlayAnchor),
+    Free(i32, i32),
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place::Anchor(OverlayAnchor::default())
+    }
+}
+
+/// A panel's size and its buttons' size and offsets, in screen pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sizes {
+    panel: (u32, u32),
+    handle: (u32, u32),
+    /// Gap between the panel and its buttons, and how far the buttons sit below the panel's top.
+    gap: i32,
+    dy: i32,
+}
+
 /// Top left corner of a panel of `size` screen pixels inside a game window's client area.
-fn place(anchor: OverlayAnchor, a: ClientArea, size: (u32, u32)) -> (i32, i32) {
+fn place(at: Place, a: ClientArea, size: (u32, u32)) -> (i32, i32) {
     let (aw, ah, w, h) = (a.w as i32, a.h as i32, size.0 as i32, size.1 as i32);
     let center = a.x + (aw - w) / 2;
-    let (x, y) = match anchor {
-        OverlayAnchor::TopCenter => (center, a.y + EDGE),
+    let (x, y) = match at {
+        Place::Anchor(OverlayAnchor::TopCenter) => (center, a.y + EDGE),
         // Above the EXP strip, which the game draws at the bottom edge.
-        OverlayAnchor::BottomCenter => (center, a.y + ah - grindwatch::rozero::STRIP_H as i32 - EDGE - h),
-        OverlayAnchor::TopRight => (a.x + aw - w - EDGE_RIGHT, a.y + BELOW_MINIMAP),
+        Place::Anchor(OverlayAnchor::BottomCenter) => (center, a.y + ah - grindwatch::rozero::STRIP_H as i32 - EDGE - h),
+        Place::Anchor(OverlayAnchor::TopRight) => (a.x + aw - w - EDGE_RIGHT, a.y + BELOW_MINIMAP),
+        Place::Free(dx, dy) => (a.x + dx, a.y + dy),
     };
     // Inside the client area, as far as it is large enough.
     (x.min(a.x + aw - w).max(a.x), y.min(a.y + ah - h).max(a.y))
 }
 
-/// Where a panel goes on the desktop (screen pixels), and whether it may be seen there: the game
-/// window is not minimized and nothing else lies in front of it at that place.
+/// Top left corner of a panel's buttons: to the right of the panel at `pos`, or to its left where
+/// the game window ends on the right; inside the client area.
+fn handle_place(a: ClientArea, pos: (i32, i32), s: Sizes) -> (i32, i32) {
+    let (hw, hh) = (s.handle.0 as i32, s.handle.1 as i32);
+    let right = pos.0 + s.panel.0 as i32 + s.gap;
+    let x = if right + hw <= a.x + a.w as i32 { right } else { pos.0 - s.gap - hw };
+    let y = pos.1 + s.dy;
+    (x.min(a.x + a.w as i32 - hw).max(a.x), y.min(a.y + a.h as i32 - hh).max(a.y))
+}
+
+/// Where a panel and its buttons go on the desktop (screen pixels), and whether each may be seen
+/// there: the game window is not minimized and nothing else lies in front of it at that place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
     pos: (i32, i32),
     show: bool,
+    handle: (i32, i32),
+    handle_show: bool,
+    /// The game window's client area, for a move (its corner and size).
+    area: ClientArea,
 }
 
-/// Where the panel of the game window `id` goes and whether it may show. Read-only queries.
-fn locate(id: isize, anchor: OverlayAnchor, size: (u32, u32)) -> Option<Spot> {
+/// Where the panel of the game window `id` and its buttons go and whether they may show.
+/// Read-only queries.
+fn locate(id: isize, at: Place, s: Sizes) -> Option<Spot> {
     let area = platform::client_area(id)?;
     if area.minimized || area.w == 0 || area.h == 0 {
-        return Some(Spot { pos: (area.x, area.y), show: false });
+        return Some(Spot { pos: (area.x, area.y), show: false, handle: (area.x, area.y), handle_show: false, area });
     }
-    let pos = place(anchor, area, size);
+    let size = s.panel;
+    let pos = place(at, area, size);
+    let handle = handle_place(area, pos, s);
     // Z-order: the panels are always on top (else the game window would hide them as soon as it
     // has the focus), so a panel would float over any program put in front of its game window.
     // Hence a panel shows only while its game window can be seen at the panel's place. This
@@ -260,15 +308,16 @@ fn locate(id: isize, anchor: OverlayAnchor, size: (u32, u32)) -> Option<Spot> {
     // the game window. Hiding only while another program has the focus would also hide the
     // panels of all the clients on a second monitor next to a browser.
     let show = !platform::area_covered(id, (pos.0, pos.1, size.0, size.1));
-    Some(Spot { pos, show })
+    let handle_show = !platform::area_covered(id, (handle.0, handle.1, s.handle.0, s.handle.1));
+    Some(Spot { pos, show, handle, handle_show, area })
 }
 
-/// What the watcher looks at: the anchor, and per game window the size of its panel in screen
-/// pixels.
+/// What the watcher looks at: the place, and per game window the sizes of its panel and buttons
+/// in screen pixels.
 #[derive(Clone, Default, PartialEq)]
 struct Request {
-    anchor: OverlayAnchor,
-    panels: Vec<(isize, (u32, u32))>,
+    at: Place,
+    panels: Vec<(isize, Sizes)>,
 }
 
 #[derive(Default)]
@@ -331,7 +380,7 @@ fn watch(s: &WatchShared, ctx: &egui::Context) {
             return;
         }
         let req = s.request.lock().unwrap().clone();
-        let spots: HashMap<isize, Spot> = req.panels.iter().filter_map(|&(id, size)| Some((id, locate(id, req.anchor, size)?))).collect();
+        let spots: HashMap<isize, Spot> = req.panels.iter().filter_map(|&(id, sizes)| Some((id, locate(id, req.at, sizes)?))).collect();
         let changed = {
             let mut cur = s.spots.lock().unwrap();
             let changed = *cur != spots;
@@ -371,6 +420,8 @@ struct Shown {
     layered: bool,
     #[cfg(windows)]
     tries: u32,
+    /// Its two small buttons beside it.
+    handle: Handle,
 }
 
 /// The panels' state in the main window. Dropping it stops the watcher; the panel windows close
@@ -380,6 +431,8 @@ pub(super) struct ClientOverlays {
     shown: HashMap<isize, Shown>,
     #[cfg(windows)]
     searched: Option<Instant>,
+    #[cfg(windows)]
+    searched_buttons: Option<Instant>,
 }
 
 impl ClientOverlays {
@@ -389,12 +442,35 @@ impl ClientOverlays {
             shown: HashMap::new(),
             #[cfg(windows)]
             searched: None,
+            #[cfg(windows)]
+            searched_buttons: None,
         }
     }
 }
 
 fn viewport_id(id: isize) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("grindwatch_client_overlay", id))
+}
+
+fn handle_id(id: isize) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("grindwatch_client_overlay_buttons", id))
+}
+
+/// A panel during a move: where it started (screen pixels from the top left of its game window's
+/// client area) and how far it may go there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PanelMove {
+    pub from: (f32, f32),
+    pub max: (f32, f32),
+}
+
+impl PanelMove {
+    /// The panel's place after the pointer moved by `d` screen pixels.
+    pub fn at(&self, d: (f32, f32)) -> (i32, i32) {
+        let x = (self.from.0 + d.0).clamp(0.0, self.max.0.max(0.0));
+        let y = (self.from.1 + d.1).clamp(0.0, self.max.1.max(0.0));
+        (x.round() as i32, y.round() as i32)
+    }
 }
 
 impl App {
@@ -437,10 +513,11 @@ impl App {
 
     /// The panels on the game windows, while they are switched on. Called every frame of the main
     /// window, which the engine and the watcher wake when something changed.
-    pub(super) fn client_overlays(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig) {
+    /// Returns what happened on the panels' buttons since the last frame.
+    pub(super) fn client_overlays(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig) -> Vec<(Target, Event)> {
         if !(o.on && o.per_client) {
             self.overlay.clients = None;
-            return;
+            return Vec::new();
         }
         let opacity = o.opacity_pct.clamp(40, 100) as f32 / 100.0;
         let panels: Vec<(isize, Panel)> = views.iter().map(|c| (c.id, self.client_panel(ctx, c, opacity))).collect();
@@ -449,21 +526,51 @@ impl App {
         // one not open yet.
         let main_ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0) * ctx.zoom_factor();
         let ppp = |vid: egui::ViewportId| ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.native_pixels_per_point)).map_or(main_ppp, |p| p * ctx.zoom_factor());
-        let sized: Vec<(isize, Vec2, f32)> = panels.iter().map(|(id, p)| (*id, p.size(), ppp(viewport_id(*id)))).collect();
-        let request = Request { anchor: o.anchor, panels: sized.iter().map(|&(id, s, k)| (id, ((s.x * k).ceil() as u32, (s.y * k).ceil() as u32))).collect() };
+        let px = |v: f32, k: f32| (v * k).ceil() as u32;
+        let sized: Vec<(isize, Vec2, f32, f32)> = panels.iter().map(|(id, p)| (*id, p.size(), ppp(viewport_id(*id)), ppp(handle_id(*id)))).collect();
+        // A panel being dragged: its place right now, else the saved one.
+        let at = match self.overlay.drag.or(o.offset.map(|[x, y]| (x, y))) {
+            Some((x, y)) => Place::Free(x, y),
+            None => Place::Anchor(o.anchor),
+        };
+        let sizes = |s: Vec2, k: f32, kh: f32| Sizes {
+            panel: (px(s.x, k), px(s.y, k)),
+            handle: (px(handle::SIZE.x, kh), px(handle::SIZE.y, kh)),
+            gap: (handle::GAP * k).round() as i32,
+            // Beside the two lines of figures, also when a warning line makes the panel taller.
+            dy: (((BASE_H - handle::SIZE.y) / 2.0).max(0.0) * k).round() as i32,
+        };
+        let request = Request { at, panels: sized.iter().map(|&(id, s, k, kh)| (id, sizes(s, k, kh))).collect() };
         clients.watcher.ask(request);
         let spots = clients.watcher.spots();
         clients.shown.retain(|id, _| spots.contains_key(id) && panels.iter().any(|p| p.0 == *id));
-        for ((id, panel), (_, size, k)) in panels.into_iter().zip(sized) {
+        let look = Look { hidden: o.hidden, opacity };
+        let mut events = Vec::new();
+        for ((id, panel), (_, size, k, kh)) in panels.into_iter().zip(sized) {
             // Not looked at yet, or the game window is gone: no window (yet).
             let Some(spot) = spots.get(&id).copied() else { continue };
             let st = clients.shown.entry(id).or_default();
             if spot.show {
                 st.pos = Some(Pos2::new(spot.pos.0 as f32 / k, spot.pos.1 as f32 / k));
             }
+            // The buttons: while the panel may be seen, and while the panels are folded away
+            // (then they are all that is left, to bring them back).
+            let wanted = !o.only_warnings || !panel.warnings.is_empty();
+            if spot.handle_show {
+                let hpos = Pos2::new(spot.handle.0 as f32 / kh, spot.handle.1 as f32 / kh);
+                st.handle.show(ctx, handle_id(id), format!("{}{:x}", handle::TITLE_PREFIX, id), hpos, o.hidden || (wanted && spot.show), look);
+            } else if let Some(hpos) = st.handle.pos {
+                st.handle.show(ctx, handle_id(id), format!("{}{:x}", handle::TITLE_PREFIX, id), hpos, false, look);
+            }
+            events.extend(st.handle.events().into_iter().map(|e| (Target::Panel(id), e)));
+            if self.overlay.moving.as_ref().is_some_and(|m| m.target == Target::Panel(id)) && !st.handle.visible {
+                // The buttons went away during the move (window minimized or covered): it ends.
+                st.handle.stop_moving();
+                events.push((Target::Panel(id), Event::MoveEnd));
+            }
             // Never seen yet (minimized since the start): its window opens once it can be seen.
             let Some(pos) = st.pos else { continue };
-            let visible = spot.show && (!o.only_warnings || !panel.warnings.is_empty());
+            let visible = spot.show && wanted && !o.hidden;
             let vid = viewport_id(id);
             let builder = egui::ViewportBuilder::default()
                 .with_title(format!("{}{:x}", TITLE_PREFIX, id))
@@ -509,6 +616,20 @@ impl App {
         #[cfg(windows)]
         Self::client_windows_ready(ctx, &mut clients);
         self.overlay.clients = Some(clients);
+        events
+    }
+
+    /// Where the panel of the game window `id` stands now and how far it may be moved there
+    /// (screen pixels from the top left of the client area), to start a move.
+    pub(super) fn panel_move(&self, id: isize) -> Option<PanelMove> {
+        let clients = self.overlay.clients.as_ref()?;
+        let spot = clients.watcher.spots().get(&id).copied()?;
+        let size = clients.watcher.shared.request.lock().unwrap().panels.iter().find(|p| p.0 == id)?.1.panel;
+        let a = spot.area;
+        Some(PanelMove {
+            from: ((spot.pos.0 - a.x) as f32, (spot.pos.1 - a.y) as f32),
+            max: ((a.w as i32 - size.0 as i32) as f32, (a.h as i32 - size.1 as i32) as f32),
+        })
     }
 
     /// Readies our own panel windows (Windows): see `super::win::ready_panel`. Their windows are
@@ -539,6 +660,8 @@ impl App {
             // hidden: look again soon, for a few seconds at most (then with the next frames).
             again |= !ready && s.tries <= 50;
         }
+        let handles = clients.shown.iter_mut().map(|(id, s)| (format!("{}{:x}", handle::TITLE_PREFIX, id), &mut s.handle));
+        again |= super::handles_ready(handles, &mut clients.searched_buttons);
         if again {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -555,18 +678,47 @@ mod tests {
 
     #[test]
     fn panel_places_in_the_game_window() {
+        let at = Place::Anchor;
         let a = area(100, 50, 1920, 1440);
         let size = (338, 47);
-        assert_eq!(place(OverlayAnchor::TopCenter, a, size), (100 + (1920 - 338) / 2, 50 + EDGE));
+        assert_eq!(place(at(OverlayAnchor::TopCenter), a, size), (100 + (1920 - 338) / 2, 50 + EDGE));
         // Above the EXP strip at the bottom edge.
-        assert_eq!(place(OverlayAnchor::BottomCenter, a, size), (100 + (1920 - 338) / 2, 50 + 1440 - 24 - EDGE - 47));
-        assert_eq!(place(OverlayAnchor::TopRight, a, size), (100 + 1920 - 338 - EDGE_RIGHT, 50 + BELOW_MINIMAP));
+        assert_eq!(place(at(OverlayAnchor::BottomCenter), a, size), (100 + (1920 - 338) / 2, 50 + 1440 - 24 - EDGE - 47));
+        assert_eq!(place(at(OverlayAnchor::TopRight), a, size), (100 + 1920 - 338 - EDGE_RIGHT, 50 + BELOW_MINIMAP));
         // A window smaller than the panel: its top left corner, never outside to the left or top.
         let small = area(-500, 10, 300, 200);
-        assert_eq!(place(OverlayAnchor::TopRight, small, size), (-500, 10 + 200 - 47));
-        assert_eq!(place(OverlayAnchor::TopCenter, small, size), (-500, 10 + EDGE));
+        assert_eq!(place(at(OverlayAnchor::TopRight), small, size), (-500, 10 + 200 - 47));
+        assert_eq!(place(at(OverlayAnchor::TopCenter), small, size), (-500, 10 + EDGE));
         // Twice the pixels (a monitor at 200 %): still centred, the HUD gaps stay in pixels.
-        assert_eq!(place(OverlayAnchor::TopCenter, a, (676, 94)).0, 100 + (1920 - 676) / 2);
+        assert_eq!(place(at(OverlayAnchor::TopCenter), a, (676, 94)).0, 100 + (1920 - 676) / 2);
+        // Dragged somewhere: the same pixels from the top left in every window, inside it.
+        assert_eq!(place(Place::Free(40, 900), a, size), (140, 950));
+        assert_eq!(place(Place::Free(1800, 1430), a, size), (100 + 1920 - 338, 50 + 1440 - 47));
+        assert_eq!(place(Place::Free(1800, 1430), small, size), (-500, 10 + 200 - 47));
+    }
+
+    #[test]
+    fn buttons_beside_the_panel() {
+        let a = area(100, 50, 1920, 1440);
+        let s = Sizes { panel: (338, 47), handle: (22, 42), gap: 3, dy: 2 };
+        // Right of the panel, a little below its top.
+        assert_eq!(handle_place(a, (900, 56), s), (900 + 338 + 3, 58));
+        // At the right edge of the game window: left of the panel.
+        let right = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
+        assert_eq!(handle_place(a, right, s), (right.0 - 3 - 22, right.1 + 2));
+        // Never outside the game window, also at its bottom edge.
+        assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 42);
+    }
+
+    #[test]
+    fn a_move_stays_in_the_game_window() {
+        let m = PanelMove { from: (791.0, 6.0), max: (1582.0, 1393.0) };
+        assert_eq!(m.at((0.0, 0.0)), (791, 6));
+        assert_eq!(m.at((-120.4, 300.6)), (671, 307));
+        assert_eq!(m.at((-5000.0, -10.0)), (0, 0));
+        assert_eq!(m.at((5000.0, 5000.0)), (1582, 1393));
+        // A game window smaller than the panel: its top left corner.
+        assert_eq!(PanelMove { from: (0.0, 0.0), max: (-40.0, -3.0) }.at((50.0, 50.0)), (0, 0));
     }
 
     #[test]

@@ -4,7 +4,7 @@ Farm-Monitor für **Ragnarok Zero Global**: EXP pro Stunde für jeden laufenden 
 
 ## Nur Lesen, kein Eingriff ins Spiel
 
-Der Tracker liest nur, was in den Spielfenstern zu sehen ist: Bildpunkte und die Texterkennung von Windows. Er drückt keine Tasten, klickt nichts an, liest keinen Spielspeicher und verändert nichts am Spiel oder an seinen Dateien. Das Game-Overlay ist ein eigenes Fenster über dem Spiel und lässt jeden Klick ins Spiel durch.
+Der Tracker liest nur, was in den Spielfenstern zu sehen ist: Bildpunkte und die Texterkennung von Windows. Er drückt keine Tasten, klickt nichts an, liest keinen Spielspeicher und verändert nichts am Spiel oder an seinen Dateien. Das Game-Overlay ist ein eigenes Fenster über dem Spiel und lässt jeden Klick ins Spiel durch, außer auf seine zwei kleinen Knöpfe zum Ausblenden und Verschieben.
 
 ## Herunterladen und erster Start
 

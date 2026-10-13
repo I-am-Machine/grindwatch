@@ -281,11 +281,18 @@ pub struct OverlayConfig {
     pub only_warnings: bool,
     /// Top left corner of the overview on the desktop in points, once moved.
     pub pos: Option<[f32; 2]>,
+    /// Folded away with the small button beside it: the panels and the overview are hidden, only
+    /// their small buttons stay, to show them again.
+    pub hidden: bool,
+    /// Where the panels were dragged to, the same in every game window: their top left corner in
+    /// screen pixels from the top left of the window's client area (the game's HUD has a fixed
+    /// size in pixels). None: the place of `anchor`.
+    pub offset: Option<[i32; 2]>,
 }
 
 impl Default for OverlayConfig {
     fn default() -> Self {
-        Self { on: false, per_client: true, overview: false, anchor: OverlayAnchor::default(), click_through: true, opacity_pct: 90, only_warnings: false, pos: None }
+        Self { on: false, per_client: true, overview: false, anchor: OverlayAnchor::default(), click_through: true, opacity_pct: 90, only_warnings: false, pos: None, hidden: false, offset: None }
     }
 }
 

@@ -20,6 +20,11 @@ use std::time::{Duration, Instant};
 // The panels on the game windows: a file of their own, sharing this module's helpers.
 #[path = "client_overlay.rs"]
 mod client;
+// The two small buttons beside the panels and the overview.
+#[path = "overlay_handle.rs"]
+mod handle;
+
+use handle::{Event, Handle, Look};
 
 const TITLE: &str = "Grindwatch Overlay";
 /// Width without and with the SP potion column.
@@ -60,6 +65,81 @@ pub(super) struct OverlayUi {
     layered_tries: u32,
     /// The panels on the game windows while they are on.
     clients: Option<client::ClientOverlays>,
+    /// The overview's small buttons, and where the overview stands (points), also while it is
+    /// folded away (its buttons stay there).
+    handle: Handle,
+    overview_rect: Option<Rect>,
+    /// A move with the cross of the small buttons, and the panels' place during it.
+    moving: Option<Move>,
+    drag: Option<(i32, i32)>,
+    #[cfg(windows)]
+    searched_buttons: Option<Instant>,
+}
+
+/// What a strip of small buttons belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    /// The panel on the game window with this id (a move moves the panels on all of them).
+    Panel(isize),
+    Overview,
+}
+
+/// A move with the cross: from where the pointer was pressed (screen pixels) to where it is now.
+struct Move {
+    target: Target,
+    start: (f32, f32),
+    now: (f32, f32),
+    /// A panel: its place at the start. The overview: its rectangle at the start (points) and the
+    /// screen pixels per point of its monitor.
+    panel: Option<client::PanelMove>,
+    overview: Option<(Rect, f32)>,
+}
+
+impl Move {
+    fn delta(&self) -> (f32, f32) {
+        (self.now.0 - self.start.0, self.now.1 - self.start.1)
+    }
+
+    /// Hardly moved: a click on the cross, which leaves everything where it was.
+    fn is_click(&self) -> bool {
+        let d = self.delta();
+        d.0.abs() + d.1.abs() < 3.0
+    }
+
+    /// Where the overview stands now (points).
+    fn overview_rect(&self) -> Option<Rect> {
+        let (r, k) = self.overview?;
+        let d = self.delta();
+        Some(r.translate(Vec2::new(d.0, d.1) / k.max(0.1)))
+    }
+}
+
+fn overview_handle_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("grindwatch_overlay_buttons")
+}
+
+/// Readies our own button windows (Windows): see `win::ready_button`. Their windows are found by
+/// title, at most every 250 ms while one is missing, then only checked. True while one is not
+/// ready yet (look again soon).
+#[cfg(windows)]
+fn handles_ready<'a>(handles: impl Iterator<Item = (String, &'a mut Handle)>, searched: &mut Option<Instant>) -> bool {
+    // Only buttons whose window was asked for.
+    let mut list: Vec<(String, &mut Handle)> = handles.filter(|(_, h)| h.pos.is_some()).collect();
+    let missing = list.iter().any(|(_, h)| h.hwnd.is_none_or(|w| !win::is_own(w)));
+    if missing && searched.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+        *searched = Some(Instant::now());
+        let found = win::own_windows(handle::TITLE_PREFIX);
+        for (title, h) in list.iter_mut() {
+            h.hwnd = found.iter().find(|(t, _)| t == title).map(|(_, w)| *w);
+        }
+    }
+    let mut again = false;
+    for (_, h) in list.iter_mut() {
+        let ready = h.hwnd.is_some_and(win::ready_button);
+        h.tries = if ready { 0 } else { h.tries + 1 };
+        again |= !ready && h.tries <= 50;
+    }
+    again
 }
 
 /// One character's line in the overlay, ready to paint.
@@ -221,7 +301,12 @@ impl App {
             p.circle_filled(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, GOOD);
             p.circle_stroke(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, Stroke::new(1.5, BG));
         }
-        let tip = if on { "Game-Overlay (an)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein" } else { "Game-Overlay\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein" };
+        let hidden = on && self.notifier.state().cfg.overlay.hidden;
+        let tip = match (on, hidden) {
+            (true, true) => "Game-Overlay (ausgeblendet)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
+            (true, false) => "Game-Overlay (an)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
+            _ => "Game-Overlay\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
+        };
         let clicked = resp.on_hover_text(tip).clicked();
         // The header panels and pages close each other; another one opening closes ours.
         let others = [self.show_plan, self.show_notify, self.show_help, self.show_prices];
@@ -257,14 +342,28 @@ impl App {
             ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT));
             ui.add(
                 egui::Label::new(
-                    RichText::new("Kleine eigene Fenster über dem Spiel: EXP/h, Gewicht, HP und SP mit den Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein.")
+                    RichText::new("Kleine eigene Fenster über dem Spiel: EXP/h, Gewicht, HP und SP mit den Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
                         .font(reg(12.0))
                         .color(MUTED),
                 )
                 .wrap(),
             );
             ui.add_space(4.0);
-            save |= ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed();
+            if ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed() {
+                // Switched on: shown, also when it was folded away before.
+                o.hidden = false;
+                save = true;
+            }
+            if o.on && o.hidden {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(RichText::new("Ausgeblendet, nur die kleinen Knöpfe sind zu sehen.").font(reg(12.0)).color(MUTED));
+                    if ui.add(egui::Button::new(RichText::new("Wieder einblenden").font(reg(12.0)))).clicked() {
+                        o.hidden = false;
+                        save = true;
+                    }
+                });
+            }
             // Panels on the game windows, the overview, or both.
             let mut mode = match (o.per_client, o.overview) {
                 (true, true) => 2,
@@ -278,7 +377,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     let choices = [
-                        ("Auf jedem Spielfenster", "Ein kleines Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen immer durch ins Spiel. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
+                        ("Auf jedem Spielfenster", "Ein kleines Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die zwei kleinen Knöpfe daneben. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
                         ("Übersicht in einem Fenster", "Ein Fenster mit allen Chars untereinander, frei verschiebbar."),
                         ("Beides", "Die Felder auf den Spielfenstern und die Übersicht."),
                     ];
@@ -295,9 +394,15 @@ impl App {
             if o.per_client {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Platz im Spielfenster").font(reg(13.0)).color(TEXT));
-                    egui::ComboBox::from_id_salt("overlay_anchor").selected_text(RichText::new(o.anchor.label()).font(reg(13.0))).width(210.0).show_ui(ui, |ui| {
+                    // Dragged with the cross: "verschoben" until one of the places is picked again.
+                    let current = if o.offset.is_some() { "verschoben" } else { o.anchor.label() };
+                    egui::ComboBox::from_id_salt("overlay_anchor").selected_text(RichText::new(current).font(reg(13.0))).width(210.0).show_ui(ui, |ui| {
                         for a in OverlayAnchor::ALL {
-                            save |= ui.selectable_value(&mut o.anchor, a, RichText::new(a.label()).font(reg(13.0))).changed();
+                            if ui.selectable_label(o.offset.is_none() && o.anchor == a, RichText::new(a.label()).font(reg(13.0))).clicked() {
+                                o.anchor = a;
+                                o.offset = None;
+                                save = true;
+                            }
                         }
                     });
                 });
@@ -328,6 +433,7 @@ impl App {
                     .clicked()
             {
                 o.pos = None;
+                self.overlay.overview_rect = None;
                 if self.overlay.spawn.is_some() {
                     // The window may stand anywhere by now: move it, whatever it was opened with.
                     let to = first_place(ui.ctx(), WIDTH_POTS + (WIDTH_POTS - WIDTH));
@@ -368,25 +474,76 @@ impl App {
             let s = self.notifier.state();
             (s.cfg.overlay.clone(), s.cfg.plan_show)
         };
-        self.client_overlays(ctx, views, &o);
+        // A move whose overlay was switched off meanwhile ends without a trace.
+        let gone = match self.overlay.moving.as_ref().map(|m| m.target) {
+            Some(Target::Panel(_)) => !(o.on && o.per_client),
+            Some(Target::Overview) => !(o.on && o.overview),
+            None => false,
+        };
+        if gone {
+            self.overlay.moving = None;
+            self.overlay.drag = None;
+        }
+        self.overlay_follow_pointer(ctx);
+        let mut events = self.client_overlays(ctx, views, &o);
+        events.extend(self.overview_window(ctx, views, &o, plan_show));
+        self.overlay_events(ctx, events);
+    }
+
+    /// The overview and its small buttons; returns what happened on the buttons.
+    fn overview_window(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, plan_show: bool) -> Vec<(Target, Event)> {
         if !(o.on && o.overview) {
-            self.overlay.spawn = None;
-            self.overlay.opened = None;
-            self.overlay.moved = None;
-            #[cfg(windows)]
-            {
-                self.overlay.layered = None;
-            }
-            return;
+            self.overview_closed();
+            self.overlay.overview_rect = None;
+            self.overlay.handle = Handle::default();
+            return Vec::new();
         }
         // One column per kind of potion that some character drinks.
         let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on));
         let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8) as f32;
-        let spawn = *self.overlay.spawn.get_or_insert_with(|| o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)));
-        let opened = *self.overlay.opened.get_or_insert_with(Instant::now);
         let all: Vec<Row> = views.iter().map(row).collect();
         let total = all.len();
         let rows: Vec<Row> = all.into_iter().filter(|r| !o.only_warnings || r.warn).collect();
+        let size = Vec2::new(width, height(&rows));
+        if o.hidden {
+            // Folded away: only its buttons stay, where it stood.
+            self.overview_closed();
+        } else {
+            self.overview_shown(ctx, o, &rows, total, with_pots, plan_show, size);
+        }
+        let rect = self.overlay.overview_rect.unwrap_or_else(|| Rect::from_min_size(o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)), size));
+        let monitor = ctx.input(|i| i.raw.viewports.get(&overlay_id()).and_then(|v| v.monitor_size).or(i.viewport().monitor_size));
+        let at = handle::beside(rect, monitor.map_or(f32::INFINITY, |m| m.x));
+        let look = Look { hidden: o.hidden, opacity: o.opacity_pct.clamp(40, 100) as f32 / 100.0 };
+        self.overlay.handle.show(ctx, overview_handle_id(), format!("{}Übersicht", handle::TITLE_PREFIX), at, true, look);
+        #[cfg(windows)]
+        if handles_ready(std::iter::once((format!("{}Übersicht", handle::TITLE_PREFIX), &mut self.overlay.handle)), &mut self.overlay.searched_buttons) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.overlay.handle.events().into_iter().map(|e| (Target::Overview, e)).collect()
+    }
+
+    /// The overview's window is not shown (switched off or folded away).
+    fn overview_closed(&mut self) {
+        self.overlay.spawn = None;
+        self.overlay.opened = None;
+        self.overlay.moved = None;
+        #[cfg(windows)]
+        {
+            self.overlay.layered = None;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn overview_shown(&mut self, ctx: &egui::Context, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan_show: bool, size: Vec2) {
+        let width = size.x;
+        // Where it was moved to with the cross: the position the window is opened with follows it.
+        let dragged = self.overlay.moving.as_ref().filter(|m| m.target == Target::Overview).and_then(Move::overview_rect);
+        if let Some(r) = dragged {
+            self.overlay.spawn = Some(r.min);
+        }
+        let spawn = *self.overlay.spawn.get_or_insert_with(|| o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)));
+        let opened = *self.overlay.opened.get_or_insert_with(Instant::now);
         let plan = {
             let s = self.shared.lock().unwrap();
             let elapsed = s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
@@ -395,7 +552,6 @@ impl App {
                 plan_line(r.from - elapsed, r.until - elapsed, &r.chars, clock)
             })
         };
-        let size = Vec2::new(width, height(&rows));
         let builder = egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_decorations(false)
@@ -408,9 +564,118 @@ impl App {
             .with_mouse_passthrough(o.click_through)
             .with_position(spawn)
             .with_inner_size(size);
-        ctx.show_viewport_immediate(overlay_id(), builder, |ui, _| self.overlay_contents(ui, &o, &rows, total, with_pots, plan.as_ref(), spawn, opened));
+        ctx.show_viewport_immediate(overlay_id(), builder, |ui, _| self.overlay_contents(ui, o, rows, total, with_pots, plan.as_ref(), spawn, opened));
         #[cfg(windows)]
         self.overlay_layered(o.click_through);
+        // Where it stands now, for its buttons: where the player dragged it by itself, or where it
+        // was put.
+        let outer = ctx.input(|i| i.raw.viewports.get(&overlay_id()).and_then(|v| v.outer_rect));
+        let at = match (dragged, outer) {
+            (Some(r), _) => r.min,
+            (None, Some(r)) => r.min,
+            (None, None) => spawn,
+        };
+        self.overlay.overview_rect = Some(Rect::from_min_size(at, size));
+    }
+
+    /// During a move with the cross: the pointer now, and the panels' place that follows from it.
+    fn overlay_follow_pointer(&mut self, ctx: &egui::Context) {
+        let Some(m) = self.overlay.moving.as_mut() else { return };
+        // Windows tells where the pointer is (one read): steadier than the pointer seen by the
+        // moving button window.
+        #[cfg(windows)]
+        if let Some(c) = win::cursor_px() {
+            m.now = c;
+        }
+        match m.target {
+            Target::Panel(_) => self.overlay.drag = m.panel.map(|p| p.at(m.delta())),
+            Target::Overview => {
+                if let Some(r) = m.overview_rect() {
+                    self.overlay.overview_rect = Some(Rect::from_min_size(r.min, self.overlay.overview_rect.map_or(r.size(), |o| o.size())));
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// What happened on the small buttons: the eye folds the overlay away or back, the cross
+    /// starts, follows and ends a move.
+    fn overlay_events(&mut self, ctx: &egui::Context, events: Vec<(Target, Event)>) {
+        for (target, e) in events {
+            match e {
+                Event::Toggle => {
+                    self.overlay_move_end();
+                    let mut s = self.notifier.state();
+                    s.cfg.overlay.hidden = !s.cfg.overlay.hidden;
+                    drop(s);
+                    self.notifier.send(Cmd::Save);
+                }
+                Event::MoveStart(at) if self.overlay.moving.is_none() => {
+                    #[cfg(windows)]
+                    let at = win::cursor_px().unwrap_or(at);
+                    let (panel, overview) = match target {
+                        Target::Panel(id) => (self.panel_move(id), None),
+                        Target::Overview => {
+                            let k = ctx.input(|i| {
+                                let native = i.raw.viewports.get(&overlay_id()).or(i.raw.viewports.get(&overview_handle_id())).and_then(|v| v.native_pixels_per_point);
+                                native.or(i.viewport().native_pixels_per_point).unwrap_or(1.0)
+                            }) * ctx.zoom_factor();
+                            (None, self.overlay.overview_rect.map(|r| (r, k)))
+                        }
+                    };
+                    if panel.is_some() || overview.is_some() {
+                        self.overlay.moving = Some(Move { target, start: at, now: at, panel, overview });
+                        ctx.request_repaint();
+                    }
+                }
+                Event::MoveTo(at) => {
+                    if let Some(m) = self.overlay.moving.as_mut().filter(|m| m.target == target) {
+                        m.now = at;
+                    }
+                }
+                Event::MoveEnd if self.overlay.moving.as_ref().is_some_and(|m| m.target == target) => self.overlay_move_end(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Ends a move: the place the overlay was dragged to is kept (all panels share it), unless
+    /// the cross was only clicked.
+    fn overlay_move_end(&mut self) {
+        self.overlay_follow_pointer_final();
+        let Some(m) = self.overlay.moving.take() else { return };
+        let drag = self.overlay.drag.take();
+        if m.is_click() {
+            return;
+        }
+        match m.target {
+            Target::Panel(_) => {
+                if let Some((x, y)) = drag {
+                    self.notifier.state().cfg.overlay.offset = Some([x, y]);
+                    self.notifier.send(Cmd::Save);
+                }
+            }
+            Target::Overview => {
+                if let Some(r) = m.overview_rect() {
+                    self.notifier.state().cfg.overlay.pos = Some([r.min.x.round(), r.min.y.round()]);
+                    self.notifier.send(Cmd::Save);
+                    self.overlay.moved = None;
+                }
+            }
+        }
+    }
+
+    /// The pointer at the very end of a move (Windows: where it was let go).
+    fn overlay_follow_pointer_final(&mut self) {
+        #[cfg(windows)]
+        if let (Some(m), Some(c)) = (self.overlay.moving.as_mut(), win::cursor_px()) {
+            m.now = c;
+        }
+        if let Some(m) = self.overlay.moving.as_ref() {
+            if let Target::Panel(_) = m.target {
+                self.overlay.drag = m.panel.map(|p| p.at(m.delta()));
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -602,9 +867,9 @@ impl App {
 #[cfg(windows)]
 mod win {
     use windows::core::BOOL;
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        EnumWindows, GetCursorPos, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
         GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW,
     };
@@ -702,26 +967,49 @@ mod win {
         if !is_own(h) {
             return true;
         }
-        let h = HWND(h as *mut _);
+        let hw = HWND(h as *mut _);
+        let mut ready = true;
         unsafe {
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-            let mut ready = true;
+            let ex = GetWindowLongPtrW(hw, GWL_EXSTYLE) as u32;
             if !*layered {
                 ready = false;
                 if ex & WS_EX_LAYERED.0 != 0 {
                     let (mut key, mut alpha, mut flags) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
-                    let _ = GetLayeredWindowAttributes(h, Some(&mut key), Some(&mut alpha), Some(&mut flags));
-                    *layered = SetLayeredWindowAttributes(h, key, alpha, flags).is_ok();
+                    let _ = GetLayeredWindowAttributes(hw, Some(&mut key), Some(&mut alpha), Some(&mut flags));
+                    *layered = SetLayeredWindowAttributes(hw, key, alpha, flags).is_ok();
                 }
             }
-            let want = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
-            if ex & want != want {
-                SetWindowLongPtrW(h, GWL_EXSTYLE, (ex | want) as isize);
-                let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-                ready = false;
-            }
-            ready
         }
+        ready_button(h) && ready
+    }
+
+    /// Readies one of our small button windows beside the panels (our own window,
+    /// `own_windows`): the tool-window style and "no activate" as for the panels (see
+    /// `ready_panel`), so a click on a button reaches it while the game client keeps the focus.
+    /// True when nothing was missing.
+    pub fn ready_button(h: isize) -> bool {
+        if !is_own(h) {
+            return true;
+        }
+        let h = HWND(h as *mut _);
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            let want = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
+            if ex & want == want {
+                return true;
+            }
+            SetWindowLongPtrW(h, GWL_EXSTYLE, (ex | want) as isize);
+            let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            false
+        }
+    }
+
+    /// Where the mouse pointer is, in screen pixels (the process is per-monitor DPI aware, so
+    /// these are the same pixels as the game windows' places). Only reads.
+    pub fn cursor_px() -> Option<(f32, f32)> {
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p).ok()? };
+        Some((p.x as f32, p.y as f32))
     }
 }
 
@@ -751,6 +1039,22 @@ mod tests {
         // A place a later version knows and this one does not: the default, the rest stays.
         let later: OverlayConfig = serde_json::from_str(r#"{"on": true, "anchor": "links_unten", "opacity_pct": 70}"#).unwrap();
         assert_eq!((later.anchor, later.opacity_pct), (OverlayAnchor::TopCenter, 70));
+        // Files of the versions without the small buttons: shown, at the chosen place.
+        assert!(!partial.hidden && partial.offset.is_none());
+        let moved = OverlayConfig { on: true, hidden: true, offset: Some([40, -3]), ..Default::default() };
+        let back: OverlayConfig = serde_json::from_str(&serde_json::to_string(&moved).unwrap()).unwrap();
+        assert_eq!(back, moved);
+    }
+
+    #[test]
+    fn a_move_with_the_cross() {
+        let r = Rect::from_min_size(Pos2::new(100.0, 80.0), Vec2::new(310.0, 200.0));
+        let mut m = Move { target: Target::Overview, start: (500.0, 300.0), now: (501.0, 301.0), panel: None, overview: Some((r, 2.0)) };
+        assert!(m.is_click());
+        m.now = (700.0, 260.0);
+        assert!(!m.is_click());
+        // Screen pixels at 200 %: half as many points.
+        assert_eq!(m.overview_rect(), Some(r.translate(Vec2::new(100.0, -20.0))));
     }
 
     #[test]
