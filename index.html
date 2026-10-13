@@ -247,8 +247,8 @@ footer a:focus-visible, .win a:focus-visible { outline: 2px solid var(--gold); o
         <h1 id="name">Grindwatch</h1>
       </div>
       <p class="lead">Zeigt dir für jeden Ragnarok-Zero-Client, wie es läuft: EXP und Zeny pro Stunde, Gewicht, Pots und ob der Autohunt noch läuft. Auf Wunsch kommt eine Nachricht aufs Handy, wenn ein Char stirbt oder hängen bleibt.</p>
-      <a class="exp" id="download" href="https://github.com/I-am-Machine/grindwatch/releases/latest/download/Grindwatch.exe">Grindwatch herunterladen</a>
-      <p class="meta" id="meta">Für Windows 10 und 11</p>
+      <a class="exp" id="download" href="Grindwatch.exe" download>Grindwatch herunterladen</a>
+      <p class="meta" id="meta">Version 1.2.0, 16 MB, für Windows 10 und 11</p>
     </div>
   </section>
 
@@ -316,34 +316,8 @@ footer a:focus-visible, .win a:focus-visible { outline: 2px solid var(--gold); o
 
 <footer>
   <p>Entfernen: Windows-Einstellungen, Apps, Installierte Apps, Grindwatch, Deinstallieren. Deine Einstellungen bleiben in <code>%APPDATA%\Grindwatch</code>, bis du den Ordner selbst löschst.</p>
-  <p>Grindwatch ist ein Fanprojekt und hat nichts mit Gravity oder Gravity Game Unite zu tun. Ragnarok ist eine Marke von Gravity Co., Ltd. <a href="https://github.com/I-am-Machine/grindwatch/releases">Alle Versionen und Prüfsummen</a>, <a href="https://github.com/I-am-Machine/grindwatch">Quellcode</a>.</p>
+  <p>Grindwatch ist ein Fanprojekt und hat nichts mit Gravity oder Gravity Game Unite zu tun. Ragnarok ist eine Marke von Gravity Co., Ltd. <a href="Grindwatch.exe.sha256">Prüfsumme (SHA-256)</a>, <a href="https://github.com/I-am-Machine/grindwatch">Quellcode</a>.</p>
 </footer>
 
-<script>
-(function () {
-  var button = document.getElementById("download");
-  var meta = document.getElementById("meta");
-  fetch("https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
-    .then(function (r) {
-      if (r.status === 404) { throw "none"; }
-      if (!r.ok) { throw "offline"; }
-      return r.json();
-    })
-    .then(function (rel) {
-      var exe = (rel.assets || []).filter(function (a) { return a.name === "Grindwatch.exe"; })[0];
-      if (!exe) { throw "none"; }
-      var version = String(rel.tag_name || "").replace(/^v/, "");
-      var mb = Math.max(1, Math.round(exe.size / 1048576));
-      meta.textContent = "Version " + version + ", " + mb + " MB, für Windows 10 und 11";
-    })
-    .catch(function (why) {
-      if (why !== "none") { return; }
-      button.setAttribute("aria-disabled", "true");
-      button.removeAttribute("href");
-      button.textContent = "Noch keine Version veröffentlicht";
-      meta.textContent = "Die erste Version erscheint in Kürze. Schau später noch mal vorbei.";
-    });
-})();
-</script>
 </body>
 </html>
