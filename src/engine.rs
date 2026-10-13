@@ -832,8 +832,13 @@ struct Client {
     basic_read: Option<grindwatch::basicinfo::Basic>,
     basic_weight: Option<(u32, u32)>,
     basic_misses: u32,
-    /// Since when pictures of the reads that found no name are kept (see `name_diag`).
+    /// HP and SP maximum of the read before: a value of the big window counts only when its
+    /// maximum shows twice in a row (a digit OCR got wrong rarely does so twice).
+    basic_max: (Option<u32>, Option<u32>),
+    /// Since when pictures of the reads that found no name are kept (see `name_diag`), and
+    /// whether one of the Basic Information window without HP or SP was kept this run.
     name_diag_from: f64,
+    vitals_diag: bool,
     map_fp: Option<u64>,
     chat_fp: Option<(u64, u32)>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
@@ -1006,7 +1011,9 @@ impl Client {
             basic_read: None,
             basic_weight: None,
             basic_misses: 0,
+            basic_max: (None, None),
             name_diag_from: f64::NEG_INFINITY,
+            vitals_diag: false,
             map_fp: None,
             chat_fp: None,
             disconnected: None,
@@ -2737,6 +2744,24 @@ impl Engine {
         let read = grindwatch::basicinfo::parse(&lines);
         if read.as_ref().is_none_or(|b| b.level.is_none() || !names::plausible(&b.name)) {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
+            // Name read, but no HP or SP: one picture per client and run shows why.
+            if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
+                c.vitals_diag = true;
+                self.name_saves += 1;
+                let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+                let stem = format!("werte_{}_{}", win, chrono::Local::now().format("%H%M%S"));
+                let mut text = format!("Basic Information bei {:?}: {:?}", at, read);
+                for l in &lines {
+                    text.push_str(&format!("\n{:>5.0} {:>5.0} {:>4.0}x{:<3.0} {}", l.x, l.y, l.w, l.h, l.text));
+                }
+                let (dir, img) = (data_dir().join("debug"), img.clone());
+                std::thread::spawn(move || {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
+                    let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
+                });
+            }
         }
         let Some(c) = self.clients.get_mut(&id) else { return };
         let Some(b) = read else {
@@ -2758,8 +2783,17 @@ impl Engine {
             None => NameStep::Junk,
         };
         c.basic_weight = b.weight.or(c.basic_weight);
+        let (hp_max, sp_max) = (b.hp.map(|v| v.max), b.sp.map(|v| v.max));
+        let held = |v: Option<Vital>, before: Option<u32>| v.filter(|v| before == Some(v.max));
+        let b = grindwatch::basicinfo::Basic { hp: held(b.hp, c.basic_max.0), sp: held(b.sp, c.basic_max.1), ..b };
+        c.basic_max = (hp_max.or(c.basic_max.0), sp_max.or(c.basic_max.1));
+        // A value held back is read again even if the picture stays the same.
+        let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
+            c.header_fp = None;
+        }
     }
 
     /// Looks for the character window when it is not where it was: the small line anywhere in

@@ -179,12 +179,15 @@ fn number(s: &str) -> Option<u32> {
 /// prints next to them (the game drops the fraction), so a misread digit is no reading.
 fn vital(row: &str) -> Option<Vital> {
     let text: String = row.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
-    let (a, rest) = text.split_once('/')?;
-    let cur = number(a.split_whitespace().last()?)?;
-    let mut words = rest.split_whitespace();
-    let max = number(words.next()?)?;
-    let pct = words.collect::<String>();
-    let pct = number(pct.trim_end_matches('%').trim_end_matches(|c: char| !c.is_ascii_digit()))?;
+    // The slash often gets lost; the two numbers and the percentage stay in their order.
+    let (nums, pct) = text.split_once('%').map(|(a, _)| a).map(|a| {
+        let (nums, pct) = a.trim_end().rsplit_once(char::is_whitespace).unwrap_or(("", a));
+        (nums.to_string(), pct.to_string())
+    })?;
+    let words: Vec<&str> = nums.split(|c: char| c.is_whitespace() || c == '/').filter(|w| !w.is_empty()).collect();
+    let [a, b] = words[..] else { return None };
+    let (cur, max) = (number(a)?, number(b)?);
+    let pct = number(pct.trim_start_matches(|c: char| !c.is_ascii_digit()))?;
     if max == 0 || cur > max {
         return None;
     }
@@ -205,14 +208,14 @@ fn level(row: &str) -> Option<u32> {
 }
 
 /// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
-/// that the first is not above the second. The slash may come as "!", "|" or "l"; two numbers
-/// with nothing between them are no reading ("273 1842" is "273 / 842" with the slash read as 1).
+/// that the first is not above the second (the engine takes a maximum only when the read before
+/// showed it too).
 fn pair(text: &str) -> Option<Vital> {
     let text: String = text.chars().skip_while(|c| !c.is_ascii_digit()).collect();
-    let at = text.find(['/', '!', '|', 'l', 'I'])?;
-    let (a, b) = (&text[..at], &text[at + 1..]);
-    let cur = number(a.trim())?;
-    let max = number(b.split_whitespace().next()?)?;
+    // OCR drops the thin slash, or reads it as "!", "|" or "l": exactly two numbers either way.
+    let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || "/!|lI".contains(c)).filter(|w| !w.is_empty()).collect();
+    let [a, b] = words[..] else { return None };
+    let (cur, max) = (number(a)?, number(b)?);
     (max > 0 && cur <= max).then_some(Vital { cur, max })
 }
 
@@ -347,7 +350,12 @@ mod tests {
         w[1].text = "Lv.66 Priest ! Lv.67 Exp. 79.1 %".into();
         w[2].text = "HP. 2981 !2981 SP. 273 1842".into();
         let b = parse(&w).unwrap();
-        assert_eq!((b.level, b.hp, b.sp), (Some(66), Some(Vital { cur: 2981, max: 2981 }), None));
+        assert_eq!((b.level, b.hp, b.sp), (Some(66), Some(Vital { cur: 2981, max: 2981 }), Some(Vital { cur: 273, max: 1842 })));
+        // From the black letters only, Windows OCR drops the slashes.
+        w[1].text = "Lv.66 Priest Lv.67 Exp. 79.4 %".into();
+        w[2].text = "HP. 2696 2981 | SP. 842 842".into();
+        let b = parse(&w).unwrap();
+        assert_eq!((b.level, b.hp, b.sp), (Some(66), Some(Vital { cur: 2696, max: 2981 }), Some(Vital { cur: 842, max: 842 })));
         // Without the level row it is no window (a chat line, a party member).
         assert_eq!(parse(&[line("ThisIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
     }
@@ -398,6 +406,8 @@ mod tests {
         assert_eq!(parse(&w).unwrap().hp, None);
         assert_eq!(vital("SP 0 / 726 0%"), Some(Vital { cur: 0, max: 726 }));
         assert_eq!(vital("SP 666 / 726"), None);
+        assert_eq!(vital("HP 2979 3428 86%"), Some(Vital { cur: 2979, max: 3428 }));
+        assert_eq!(vital("HP 2979 3428 87%"), None);
         assert_eq!(weight("Weight: 1,234 / 2900 Zeny: 5"), Some((1234, 2900)));
         w.iter_mut().find(|l| l.text.starts_with("Weight")).unwrap().text = "Veight: 594 / 2900 Zeny: 29,655".into();
         assert_eq!(parse(&w).unwrap().weight, Some((594, 2900)));
