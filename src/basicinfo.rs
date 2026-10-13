@@ -1,9 +1,16 @@
-//! The big "Basic Information" window. Alt+V switches the character window at the top left
-//! between the small HUD line ("Lv.53 Name" over the HP and SP bars, see `names` and `vitals`)
-//! and this window: name, job, HP and SP with their numbers and percentages, base and job level,
-//! weight and Zeny, as dark text on a light window. The player may drag it anywhere, so it is
-//! found by its title in the whole picture, and read by OCR.
+//! The game's "Basic Information" window, besides the small HUD line ("Lv.53 Name" over the HP
+//! and SP bars, see `names` and `vitals`; Alt+V switches). It comes in two sizes, both dark text
+//! on a light window:
+//!
+//! * full: titled "Basic Information"; name, job, HP and SP with their numbers and percentages,
+//!   base and job level, weight and Zeny;
+//! * short (the window made smaller with its button): titled with the character's name; a row
+//!   "Lv.66 / Priest / Lv.67 / Exp. 78.4 %" and a row "HP. 2981 / 2981 | SP. 767 / 767".
+//!
+//! The player may drag it anywhere, so it is found by its rows in the whole picture, and read
+//! by OCR.
 
+use crate::imageops::Rgba;
 use crate::vitals::Vital;
 use crate::TextLine;
 
@@ -11,6 +18,39 @@ use crate::TextLine;
 /// is about 220 x 130 px; a little room on every side).
 pub const FROM_TITLE: (i32, i32) = (-28, -12);
 pub const SIZE: (u32, u32) = (250, 150);
+/// The window from the round button at the left end of its title bar (the top-left of its ring).
+pub const FROM_BUTTON: (i32, i32) = (-8, -6);
+
+/// Where windows of the game's classic style may be: the round button at the left end of their
+/// title bar, a dark blue ring (9 px) with light blue inside and around it. Inventory and other
+/// windows have it too; which one is the character window only OCR of it tells. The window
+/// origins (see `FROM_BUTTON`), top to bottom.
+pub fn windows(img: &Rgba) -> Vec<(i32, i32)> {
+    let px = |x: u32, y: u32| img.px(x, y);
+    let dark = |p: [u8; 4]| p[0].max(p[1]).max(p[2]) < 0x90 && p[2] as u16 > p[0] as u16 + 30;
+    let light = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) >= 0x90 && p[2] >= p[0];
+    let mut out = Vec::new();
+    if img.w < 16 || img.h < 16 {
+        return out;
+    }
+    for y in 2..img.h - 14 {
+        for x in 2..img.w - 14 {
+            if dark(px(x + 4, y))
+                && dark(px(x, y + 4))
+                && dark(px(x + 8, y + 4))
+                && light(px(x + 4, y + 1))
+                && light(px(x + 4, y + 5))
+                && light(px(x - 2, y + 4))
+                && light(px(x + 10, y + 4))
+                && light(px(x + 4, y - 2))
+            {
+                out.push((x as i32 + FROM_BUTTON.0, y as i32 + FROM_BUTTON.1));
+            }
+        }
+    }
+    out
+}
+
 /// Rows of text closer than this (centre to centre) are one row.
 const ROW_GAP: f32 = 6.0;
 /// The window's rows lie below the title within this distance, and left of its right edge.
@@ -31,13 +71,49 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
 }
 
-/// The title line, "Basic Information" as OCR reads it ("Basic lnformation", "BasicInformation").
+/// Whether a line is the title of the full window, "Basic Information" as OCR reads it ("Basic
+/// lnformation", "BasicInformation", the round buttons at its ends read as "o" or "e").
+fn full_title(l: &TextLine) -> bool {
+    let s = squash(&l.text);
+    let s = s.trim_start_matches(['o', 'e', 'c']);
+    s.len() >= 12 && strsim::levenshtein(&s[..s.len().min(16)], "basicinformation") <= 3
+}
+
+/// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %".
+fn level_row(text: &str) -> bool {
+    let s = squash(text);
+    (s.starts_with("lv") || s.starts_with("ly")) && s.contains("exp") && text.matches('/').count() >= 2
+}
+
+/// The title line of the window in either size: "Basic Information", or the character's name
+/// right above the level row of the short window.
 pub fn title(lines: &[TextLine]) -> Option<&TextLine> {
-    lines.iter().find(|l| {
-        let s = squash(&l.text);
-        let s = s.trim_start_matches('o').trim_start_matches('e');
-        s.len() >= 12 && strsim::levenshtein(&s[..s.len().min(16)], "basicinformation") <= 3
-    })
+    if let Some(t) = lines.iter().find(|l| full_title(l)) {
+        return Some(t);
+    }
+    let row = lines.iter().find(|l| level_row(&l.text))?;
+    let cy = row.y + row.h / 2.0;
+    lines
+        .iter()
+        .filter(|l| {
+            let d = cy - (l.y + l.h / 2.0);
+            (8.0..=26.0).contains(&d) && l.x < row.x + 60.0 && l.x + l.w > row.x - 30.0
+        })
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+}
+
+/// The name as OCR reads it from a row: without what the round buttons at the ends of a title
+/// make of themselves ("© ThisIsAFK! 2", "e Raging").
+fn clean_name(text: &str) -> String {
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    let junk = |w: &str| w.chars().count() <= 1 || !w.chars().any(|c| c.is_ascii_alphanumeric());
+    while words.first().is_some_and(|w| junk(w)) {
+        words.remove(0);
+    }
+    while words.last().is_some_and(|w| junk(w)) {
+        words.pop();
+    }
+    words.join(" ")
 }
 
 /// Lines of the window body below `t`, joined into rows (OCR may split one row into pieces: "HP",
@@ -105,9 +181,29 @@ fn vital(row: &str) -> Option<Vital> {
 /// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O").
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
-    let at = s.find("Lv").or_else(|| s.find("Ly")).or_else(|| s.find("LV"))?;
-    let digits: String = s[at + 2..].trim_start_matches(['.', ',', ':']).chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    let at = ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min()?;
+    // OCR garbles the dot now and then ("Lv¥.66").
+    let digits: String = s[at + 2..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
     number(&digits).filter(|l| (1..=999).contains(l))
+}
+
+/// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
+/// that the first is not above the second.
+fn pair(text: &str) -> Option<Vital> {
+    let text: String = text.chars().skip_while(|c| !c.is_ascii_digit()).collect();
+    let (a, b) = text.split_once('/')?;
+    let cur = number(a.trim())?;
+    let max = number(b.split_whitespace().next()?)?;
+    (max > 0 && cur <= max).then_some(Vital { cur, max })
+}
+
+/// "HP. 2981 / 2981 | SP. 767 / 767" (the bar between them may be read as "l", "I" or "!").
+fn short_vitals(row: &str) -> (Option<Vital>, Option<Vital>) {
+    let up = row.to_ascii_uppercase();
+    let Some(at) = up.find("SP") else { return (None, None) };
+    let (hp, sp) = row.split_at(at);
+    let hp = hp.trim_end().trim_end_matches(['|', 'l', 'I', '!', '1']).trim_end();
+    (if up.trim_start().starts_with("HP") { pair(hp) } else { None }, pair(sp))
 }
 
 /// "Weight: 594 / 2900 Zeny: 29,855": the weight and the most the character can carry.
@@ -120,12 +216,20 @@ fn weight(row: &str) -> Option<(u32, u32)> {
     (max > 0 && cur <= 2 * max).then_some((cur, max))
 }
 
-/// Reads the window from OCR lines of a picture that holds it; `None` without its title.
-/// The first row under the title is the name, the second the job.
+/// Reads the window from OCR lines of a picture that holds it; `None` without it. In the full
+/// window the first row under the title is the name and the second the job; the short one has
+/// the name in its title.
 pub fn parse(lines: &[TextLine]) -> Option<Basic> {
     let t = title(lines)?;
     let rows = rows(lines, t);
-    let name = rows.first()?.1.trim().to_string();
+    if !full_title(t) {
+        let lv = rows.first().filter(|r| level_row(&r.1))?;
+        let (hp, sp) = rows.get(1).map_or((None, None), |r| short_vitals(&r.1));
+        // The base level comes first, the job level after the job.
+        let base = lv.1.split('/').next().and_then(level);
+        return Some(Basic { name: clean_name(&t.text), level: base, hp, sp, weight: None });
+    }
+    let name = clean_name(&rows.first()?.1);
     let starts = |r: &&(f32, String), p: &str| squash(&r.1).starts_with(p);
     let find = |p: &str| rows.iter().skip(2).find(|r| starts(r, p)).map(|r| r.1.as_str());
     Some(Basic {
@@ -133,7 +237,8 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
         level: find("base").and_then(level),
         hp: find("hp").and_then(vital),
         sp: find("sp").and_then(vital),
-        weight: rows.iter().find(|r| squash(&r.1).contains("weight") || squash(&r.1).contains("welght")).and_then(|r| weight(&r.1)),
+        // "Weight", also as "Veight" or "Welght".
+        weight: rows.iter().find(|r| ["eight", "elght", "zeny"].iter().any(|w| squash(&r.1).contains(w))).and_then(|r| weight(&r.1)),
     })
 }
 
@@ -185,6 +290,65 @@ mod tests {
         assert_eq!(parse(&[line("Lv.53 I-Loot-Everything", 47.0, 5.0, 160.0)]), None);
     }
 
+    /// The short window as on the user's PC (exact pixels, OCR lines in frame pixels): the name
+    /// in the title between its two round buttons, the menu buttons below it.
+    fn short(dx: f32, dy: f32) -> Vec<TextLine> {
+        let l = |t: &str, x: f32, y: f32, w: f32| line(t, x + dx, y + dy, w);
+        vec![
+            l("e ThisIsAFK! e", 4.0, 3.0, 210.0),
+            l("Lv.66 / Priest / Lv.67 / Exp. 78.4 %", 6.0, 20.0, 166.0),
+            l("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 37.0, 147.0),
+            l("BETA", 103.0, 250.0, 20.0),
+        ]
+    }
+
+    #[test]
+    fn reads_the_short_window_anywhere() {
+        let want = Basic {
+            name: "ThisIsAFK!".into(),
+            level: Some(66),
+            hp: Some(Vital { cur: 2981, max: 2981 }),
+            sp: Some(Vital { cur: 767, max: 767 }),
+            weight: None,
+        };
+        assert_eq!(parse(&short(0.0, 0.0)), Some(want.clone()));
+        assert_eq!(parse(&short(812.0, 433.0)), Some(want));
+        // As another OCR reads it: "Ly", a slash glued to a word, the bar as "l".
+        let mut w = short(0.0, 0.0);
+        w[0].text = "© ThisIsAFK! 2".into();
+        w[1].text = "Ly.66 / Priest /Lv.67 /Exp. 76.4 %".into();
+        w[2].text = "HP. 2981 / 2961 l SP. 0 / 767".into();
+        let b = parse(&w).unwrap();
+        assert_eq!((b.name.as_str(), b.level), ("ThisIsAFK!", Some(66)));
+        // HP read above its maximum is no reading; SP 0 is.
+        assert_eq!((b.hp, b.sp), (None, Some(Vital { cur: 0, max: 767 })));
+        // Without the level row it is no window (a chat line, a party member).
+        assert_eq!(parse(&[line("ThisIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
+    }
+
+    #[test]
+    fn finds_classic_windows_by_their_title_button() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        // The short window at the top left of the user's client (exact pixels) and the full one
+        // with the inventory beside it on a friend's (from a compressed screenshot).
+        let short = load("basicinfo_short.png");
+        assert_eq!(windows(&short), vec![(4 + FROM_BUTTON.0, 4 + FROM_BUTTON.1)]);
+        let full = load("basicinfo_full.png");
+        assert_eq!(windows(&full)[..2], [(9 + FROM_BUTTON.0, 5 + FROM_BUTTON.1), (230 + FROM_BUTTON.0, 5 + FROM_BUTTON.1)]);
+        // The window read from there holds all its rows; dragged elsewhere it is found there.
+        let (x, y) = windows(&short)[0];
+        assert!(x <= 0 && y <= 0 && x + SIZE.0 as i32 >= 220 && y + SIZE.1 as i32 >= 60);
+        let mut moved = Rgba::new(900, 700);
+        for yy in 0..short.h {
+            for xx in 0..short.w {
+                let (i, j) = (((yy * short.w + xx) * 4) as usize, (((yy + 333) * moved.w + xx + 444) * 4) as usize);
+                moved.data[j..j + 4].copy_from_slice(&short.data[i..i + 4]);
+            }
+        }
+        assert_eq!(windows(&moved), vec![(448 + FROM_BUTTON.0, 337 + FROM_BUTTON.1)]);
+    }
+
     #[test]
     fn misreads_are_no_values() {
         let mut w = window(0.0, 0.0);
@@ -201,6 +365,9 @@ mod tests {
         assert_eq!(vital("SP 0 / 726 0%"), Some(Vital { cur: 0, max: 726 }));
         assert_eq!(vital("SP 666 / 726"), None);
         assert_eq!(weight("Weight: 1,234 / 2900 Zeny: 5"), Some((1234, 2900)));
+        w.iter_mut().find(|l| l.text.starts_with("Weight")).unwrap().text = "Veight: 594 / 2900 Zeny: 29,655".into();
+        assert_eq!(parse(&w).unwrap().weight, Some((594, 2900)));
         assert_eq!(level("Base Lv. 99"), Some(99));
+        assert_eq!(level("Ly¥.66 / Priest"), Some(66));
     }
 }

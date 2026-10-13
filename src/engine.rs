@@ -2735,8 +2735,9 @@ impl Engine {
     }
 
     /// Looks for the character window when it is not where it was: the small line anywhere in
-    /// the picture (with its HP and SP lines below it), else the big window, by OCR of the top
-    /// left first and, more rarely, of the whole picture.
+    /// the picture (with its HP and SP lines below it), else the Basic Information window (full or
+    /// short) among the classic windows, and when none of them is it, by OCR of the top left and,
+    /// more rarely, of the whole picture.
     fn find_character_window(&mut self, id: isize, w: &GameWin, now: f64) {
         let Some(c) = self.clients.get_mut(&id) else { return };
         if now < c.ui_search_at || c.loading || c.out_of_game() {
@@ -2756,6 +2757,19 @@ impl Engine {
                 return;
             }
         }
+        // The classic windows by their title button, each read until one is the character window.
+        let (bw, bh) = grindwatch::basicinfo::SIZE;
+        for at in grindwatch::basicinfo::windows(&frame).into_iter().take(6) {
+            self.ocr_left = self.ocr_left.saturating_sub(1);
+            let lines = self.ocr_lines(&frame.crop(at.0, at.1, bw, bh), 3, Some(true)).unwrap_or_default();
+            if grindwatch::basicinfo::parse(&lines).is_some() {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+                }
+                return;
+            }
+        }
+        // Else OCR of the top left, and more rarely of the whole picture.
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let corner = frame.crop(0, 0, frame.w.min(640), frame.h.min(420));
         let mut lines = self.ocr_lines(&corner, 2, Some(true)).unwrap_or_default();
