@@ -90,15 +90,35 @@ fn command(exe: &std::path::Path) -> std::process::Command {
     c
 }
 
-/// Puts the local server on `port` on the internet with Funnel (kept by Tailscale across
-/// restarts) and says where it is reachable. Takes a few seconds; call it off the window thread.
-pub fn open(port: u16) -> FunnelState {
-    let Some(exe) = tailscale_exe() else { return FunnelState::NotInstalled };
-    open_with(&exe, port, std::time::Duration::from_secs(20))
+/// How long the funnel command may wait for Funnel to be allowed in the Tailscale account. It
+/// goes on by itself once that is done, so nobody has to try again.
+const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// What the state means in one line, for `markt-adresse.txt` next to the data.
+pub fn describe(state: &FunnelState) -> String {
+    match state {
+        FunnelState::Off => "Marktserver nur auf diesem PC".into(),
+        FunnelState::Starting => "Tailscale Funnel wird eingerichtet".into(),
+        FunnelState::NotInstalled => "Von außen nicht erreichbar: Tailscale ist nicht installiert".into(),
+        FunnelState::NotConnected => "Von außen nicht erreichbar: Tailscale ist nicht angemeldet oder nicht verbunden".into(),
+        FunnelState::NeedsApproval(link) => format!("Funnel einmal im Tailscale-Konto erlauben: {}", link),
+        FunnelState::Public(url) => url.clone(),
+        FunnelState::Failed(e) => format!("Tailscale Funnel: {}", e),
+    }
 }
 
-/// `open` with this Tailscale command line, waiting at most `wait` for the funnel command.
-fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration) -> FunnelState {
+/// Puts the local server on `port` on the internet with Funnel (kept by Tailscale across
+/// restarts) and says where it is reachable. Takes a few seconds, or until Funnel is allowed in
+/// the Tailscale account (`progress` gets the link for that at once); call it off the window
+/// thread.
+pub fn open(port: u16, progress: &dyn Fn(&FunnelState)) -> FunnelState {
+    let Some(exe) = tailscale_exe() else { return FunnelState::NotInstalled };
+    open_with(&exe, port, std::time::Duration::from_secs(20), APPROVAL_WAIT, progress)
+}
+
+/// `open` with this Tailscale command line, waiting at most `wait` for the funnel command, or
+/// `approval` once it asked for Funnel to be allowed.
+fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approval: std::time::Duration, progress: &dyn Fn(&FunnelState)) -> FunnelState {
     let exe = exe.to_path_buf();
     let status = match command(&exe).args(["status", "--json"]).output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -131,11 +151,20 @@ fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration) -> Fun
     }
     drop(tx);
     let mut out = String::new();
-    let until = std::time::Instant::now() + wait;
+    let mut until = std::time::Instant::now() + wait;
+    let mut asked = None;
     let exit = loop {
         while let Ok(l) = rx.try_recv() {
             out.push_str(&l);
             out.push('\n');
+        }
+        // Not allowed yet: say where to allow it and wait for that, the command goes on then.
+        if asked.is_none() {
+            if let Some(link) = approval_link(&out) {
+                progress(&FunnelState::NeedsApproval(link.clone()));
+                until = std::time::Instant::now() + approval;
+                asked = Some(link);
+            }
         }
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
@@ -152,12 +181,12 @@ fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration) -> Fun
         out.push_str(&l);
         out.push('\n');
     }
-    if let Some(link) = approval_link(&out) {
-        return FunnelState::NeedsApproval(link);
-    }
     match exit {
         Some(s) if s.success() => public_address(&out).or(name).map_or_else(|| FunnelState::Failed("Tailscale nennt keine Adresse".into()), FunnelState::Public),
-        _ => FunnelState::Failed(out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Tailscale Funnel ohne Antwort").trim().to_string()),
+        _ => match approval_link(&out) {
+            Some(link) => FunnelState::NeedsApproval(link),
+            None => FunnelState::Failed(out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Tailscale Funnel ohne Antwort").trim().to_string()),
+        },
     }
 }
 
@@ -197,17 +226,27 @@ mod tests {
     #[test]
     fn runs_the_funnel_command() {
         let wait = std::time::Duration::from_secs(3);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let note = |s: &FunnelState| seen.borrow_mut().push(s.clone());
         let ok = fake("ok", "echo 'Available on the internet:'; echo; echo 'https://pc.tail1a2b3c.ts.net/'; echo '|-- proxy http://127.0.0.1:8787'");
-        assert_eq!(open_with(&ok, 8787, wait), FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
+        assert_eq!(open_with(&ok, 8787, wait, wait, &note), FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
         let args = std::fs::read_to_string(ok.parent().unwrap().join("args")).unwrap();
         assert_eq!(args.trim(), "funnel --bg --https=443 http://127.0.0.1:8787");
-        // Not allowed yet: the command prints the link and waits for it.
+        assert!(seen.borrow().is_empty(), "nothing to allow");
+        let link = "https://login.tailscale.com/f/funnel?node=nAbC123";
+        // Not allowed yet: the command prints the link and waits; allowed within the wait, it
+        // goes on by itself, longer than the normal wait.
+        let later = fake("later", "echo 'Funnel is not enabled on your tailnet.'; echo 'To enable, visit:'; echo; echo '  https://login.tailscale.com/f/funnel?node=nAbC123'; sleep 4; echo 'Success.'; echo 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'");
+        let r = open_with(&later, 8787, std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), &note);
+        assert_eq!(r, FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
+        assert_eq!(*seen.borrow(), vec![FunnelState::NeedsApproval(link.into())], "the link comes at once");
+        // Never allowed: it gives up after the wait for the approval and keeps the link.
         let ask = fake("ask", "echo 'Funnel is not enabled on your tailnet.'; echo 'To enable, visit:'; echo; echo '  https://login.tailscale.com/f/funnel?node=nAbC123'; sleep 30");
         let t = std::time::Instant::now();
-        assert_eq!(open_with(&ask, 8787, wait), FunnelState::NeedsApproval("https://login.tailscale.com/f/funnel?node=nAbC123".into()));
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "does not wait for the approval");
+        assert_eq!(open_with(&ask, 8787, wait, wait, &note), FunnelState::NeedsApproval(link.into()));
+        assert!(t.elapsed() < std::time::Duration::from_secs(12), "gives up after the wait");
         let bad = fake("bad", "echo 'error: serve config denied' >&2; exit 1");
-        assert_eq!(open_with(&bad, 8787, wait), FunnelState::Failed("error: serve config denied".into()));
+        assert_eq!(open_with(&bad, 8787, wait, wait, &note), FunnelState::Failed("error: serve config denied".into()));
     }
 
     #[test]

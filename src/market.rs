@@ -249,6 +249,13 @@ pub struct ItemHit {
     pub item: String,
     pub count: u64,
     pub last_seen: i64,
+    /// What it goes for: the median of the vending shops of the last 7 days, else of the buying
+    /// stores (servers before 1.2.2 do not send it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<u64>,
+    /// The price is from buying stores (nobody sold it in the last 7 days).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buying: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -450,6 +457,29 @@ pub struct Query<T> {
 pub struct ItemDetail {
     pub prices: PriceInfo,
     pub history: Vec<HistoryDay>,
+    /// The stores it was seen in lately, newest first.
+    pub offers: Vec<Offer>,
+}
+
+/// One store an item was seen in: who (the store's title as its window shows it), what for,
+/// how many, where and when last.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    /// Empty: no title read (the own store, or an older tracker).
+    #[serde(default)]
+    pub shop: String,
+    pub kind: StoreKind,
+    pub price: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<u32>,
+    #[serde(default)]
+    pub map: String,
+    pub seen_at: i64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OffersReply {
+    pub offers: Vec<Offer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -514,6 +544,8 @@ pub struct Worker {
     last_try: Option<Instant>,
     server: Option<crate::market_server::Server>,
     next_server_stats: Instant,
+    /// A Funnel attempt runs (it may wait a while for the approval).
+    funnel_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Worker {
@@ -543,6 +575,7 @@ impl Worker {
             last_try: None,
             server: None,
             next_server_stats: now,
+            funnel_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         w.apply_server();
         w
@@ -614,32 +647,32 @@ impl Worker {
     }
 
     /// Puts the own server on the internet with Tailscale Funnel (Windows; a development build
-    /// leaves the PC's Tailscale alone). The address also goes to `markt-adresse.txt`.
+    /// leaves the PC's Tailscale alone). Where it is reachable, or why not, also goes to
+    /// `markt-adresse.txt`. One attempt at a time: one waiting for the approval goes on by itself.
     fn open_funnel(&self, port: u16) {
-        if !cfg!(windows) {
+        if !cfg!(windows) || self.funnel_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         let state = self.state.clone();
+        let busy = self.funnel_busy.clone();
         let file = self.data_dir.join("markt-adresse.txt");
-        {
-            let mut st = self.st();
-            st.funnel = crate::funnel::FunnelState::Starting;
-            st.ver += 1;
+        let show = move |r: &crate::funnel::FunnelState| {
+            let _ = std::fs::write(&file, format!("{}\r\n", crate::funnel::describe(r)));
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(st.server, ServerStatus::Running { .. }) {
+                st.funnel = r.clone();
+                st.ver += 1;
+            }
+        };
+        show(&crate::funnel::FunnelState::Starting);
+        let spawned = std::thread::Builder::new().name("markt-funnel".into()).spawn(move || {
+            let r = crate::funnel::open(port, &show);
+            show(&r);
+            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            self.funnel_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        std::thread::Builder::new()
-            .name("markt-funnel".into())
-            .spawn(move || {
-                let r = crate::funnel::open(port);
-                if let crate::funnel::FunnelState::Public(url) = &r {
-                    let _ = std::fs::write(&file, format!("{}\r\n", url));
-                }
-                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                if matches!(st.server, ServerStatus::Running { .. }) {
-                    st.funnel = r;
-                    st.ver += 1;
-                }
-            })
-            .ok();
     }
 
     fn handle(&mut self, cmd: Cmd) -> bool {
@@ -806,7 +839,10 @@ impl Worker {
         };
         {
             let mut st = self.st();
-            *pick(&mut st) = Query { key: key.clone(), busy: true, result: None };
+            // The same question again (a refresh): the last answer stays until the new one.
+            let q = pick(&mut st);
+            let keep = if q.key == key { q.result.take() } else { None };
+            *q = Query { key: key.clone(), busy: true, result: keep };
             st.ver += 1;
         }
         let state = self.state.clone();
@@ -838,7 +874,9 @@ impl Worker {
         self.ask(item, |s| &mut s.detail, move |url| {
             let prices: PriceInfo = get_json(&format!("{}/api/v1/prices?item={}", url, enc(&it)))?;
             let history: History = get_json(&format!("{}/api/v1/history?item={}&days=30", url, enc(&it)))?;
-            Ok(ItemDetail { prices, history: history.days })
+            // Servers before 1.2.2 do not know the stores yet.
+            let offers = get_json::<OffersReply>(&format!("{}/api/v1/offers?item={}&days=7", url, enc(&it))).map_or_else(|_| Vec::new(), |r| r.offers);
+            Ok(ItemDetail { prices, history: history.days, offers })
         });
     }
 

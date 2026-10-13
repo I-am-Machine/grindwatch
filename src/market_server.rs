@@ -12,7 +12,9 @@
 //!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
-//! - `GET /api/v1/items?q=elu`: item names with prices, best matches first.
+//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first.
+//! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (title of the
+//!   store, kind, price, amount, map, last seen), newest first.
 //! - `GET /api/v1/health`.
 //! All take an optional `server=` (the server label of the prices).
 //!
@@ -45,6 +47,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most items per batch price request, and search results.
 const MAX_BATCH_ITEMS: usize = 100;
 const SEARCH_LIMIT: usize = 20;
+/// Stores listed for one item.
+const OFFERS_LIMIT: usize = 60;
 /// Daily copies of the database kept.
 const BACKUPS: usize = 7;
 
@@ -270,6 +274,38 @@ impl Db {
         Ok(Some(PriceInfo { item: name.clone(), vending: kind_stats(StoreKind::Vending)?, buying: kind_stats(StoreKind::Buying)? }))
     }
 
+    /// The stores an item was seen in during the last `days` days, newest first: one row per
+    /// store, kind, price and map, with the amount of its last sighting.
+    pub fn offers(&self, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Option<Vec<market::Offer>>, String> {
+        let Some(name) = self.item_name(item)? else { return Ok(None) };
+        // SQLite takes the other columns from the row with the MAX: the last sighting.
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT shop, kind, price, amount, map, MAX(seen_at) AS last FROM obs
+                 WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
+                 GROUP BY shop, kind, price, map ORDER BY last DESC LIMIT ?4",
+            )
+            .map_err(|e| e.to_string())?;
+        let since = now - days.clamp(1, 30) as i64 * 86_400;
+        let rows = q
+            .query_map(params![name.to_lowercase(), since, server, limit as i64], |r| {
+                let kind = if r.get::<_, i64>(1)? == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
+                Ok(market::Offer {
+                    shop: r.get(0)?,
+                    kind,
+                    price: r.get::<_, i64>(2)?.max(0) as u64,
+                    amount: r.get::<_, Option<i64>>(3)?.map(|a| a.clamp(0, u32::MAX as i64) as u32),
+                    map: r.get(4)?,
+                    seen_at: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(Some(rows))
+    }
+
     /// Daily medians of the last `days` days (today included), oldest first; days without
     /// prices are left out.
     pub fn history(&self, item: &str, days: u32, server: &str, now: i64) -> Result<Option<market::History>, String> {
@@ -317,7 +353,7 @@ impl Db {
             .map_err(|e| e.to_string())?;
         let hits = st
             .query_map(params![format!("%{}%", esc), format!("{}%", esc), limit as i64], |r| {
-                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)? })
+                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, price: None, buying: false })
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -746,9 +782,29 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("GET", "/api/v1/offers") => {
+            let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
+            let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(7).clamp(1, 30);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.offers(item, days, &server, unix, OFFERS_LIMIT)) {
+                Ok(Some(offers)) => Response::json(200, &serde_json::json!({ "offers": offers })),
+                Ok(None) => Response::error(404, "no prices for this item"),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/items") => {
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.search(&q, SEARCH_LIMIT)) {
+            let found = shared.db.lock().map_err(|e| e.to_string()).and_then(|db| {
+                let mut hits = db.search(&q, SEARCH_LIMIT)?;
+                // What each goes for, so the list shows prices without opening every item.
+                for h in hits.iter_mut() {
+                    if let Ok(Some(p)) = db.prices(&h.item, &server, unix) {
+                        h.price = p.value();
+                        h.buying = p.vending.week.is_none() && p.buying.week.is_some();
+                    }
+                }
+                Ok(hits)
+            });
+            match found {
                 Ok(items) => Response::json(200, &serde_json::json!({ "items": items })),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -757,7 +813,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             let stored = shared.db.lock().map_or(0, |d| d.count());
             Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored }))
         }
-        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
+        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
         _ => Response::error(404, "not found"),
     }
 }
@@ -829,11 +885,28 @@ mod tests {
             .collect();
         shops.sort();
         assert_eq!(shops, ["", "Cheap Hammers", "Weapons 4 U"]);
-        // The prices themselves do not name the stores (yet).
+        // The medians do not name the stores; the list of stores does, newest first.
         let info = serde_json::to_string(&db.prices("Hammer", "", now).unwrap().unwrap()).unwrap();
         assert!(!info.contains("Hammers") && !info.contains("Weapons"), "{info}");
+        let earlier = Observation { shop: Some("Weapons 4 U".into()), amount: Some(5), seen_at: now - 3 * 3600, ..o("Hammer", 250_000, StoreKind::Vending, 0) };
+        let older = Observation { shop: Some("Old stock".into()), seen_at: now - 9 * 86_400, ..o("Hammer", 200_000, StoreKind::Vending, 0) };
+        let buyer = Observation { shop: Some("B> Hammer".into()), seen_at: now - 120, ..o("Hammer", 180_000, StoreKind::Buying, 120) };
+        db.insert(INSTALL, &[earlier, older, buyer], now).unwrap();
+        let offers = db.offers("hammer", 7, "", now, 60).unwrap().unwrap();
+        let seen: Vec<(&str, StoreKind, u64, Option<u32>)> = offers.iter().map(|x| (x.shop.as_str(), x.kind, x.price, x.amount)).collect();
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        let mut latest = vec![seen[0].0, seen[1].0, seen[2].0];
+        latest.sort();
+        assert_eq!(latest, ["", "Cheap Hammers", "Weapons 4 U"]);
+        assert_eq!(seen[3], ("B> Hammer", StoreKind::Buying, 180_000, Some(2)));
+        let weapons = offers.iter().find(|x| x.shop == "Weapons 4 U").unwrap();
+        assert_eq!((weapons.seen_at, weapons.amount), (now - 60, Some(2)), "one row per store, with its last sighting");
+        assert!(offers.iter().all(|x| x.shop != "Old stock"), "only the last 7 days");
+        assert_eq!(offers.last().unwrap().shop, "B> Hammer");
+        assert_eq!(offers.iter().find(|x| x.shop == "Cheap Hammers").unwrap().map, "prontera");
+        assert_eq!(db.offers("nothing", 7, "", now, 60).unwrap(), None);
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 4, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 7, "opening again changes nothing");
     }
 
     #[test]
