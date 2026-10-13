@@ -65,6 +65,11 @@ pub struct Basic {
     pub hp: Option<Vital>,
     pub sp: Option<Vital>,
     pub weight: Option<(u32, u32)>,
+    /// Base EXP of the level as a share, as the short window prints it ("Exp. 78.4 %"); the full
+    /// one shows bars instead (see `level_bars`).
+    pub exp: Option<f64>,
+    /// The short window (made smaller with its button): it shows no weight.
+    pub short: bool,
 }
 
 fn squash(s: &str) -> String {
@@ -230,6 +235,54 @@ fn short_vitals(row: &str) -> (Option<Vital>, Option<Vital>) {
     (if up.trim_start().starts_with("HP") { pair(hp) } else { None }, pair(sp))
 }
 
+/// "Exp. 78.4 %" at the end of the short window's level row: the share of the base level.
+fn exp_share(row: &str) -> Option<f64> {
+    let low = row.to_ascii_lowercase();
+    let after = &row[low.rfind("exp")? + 3..];
+    let num: String = after.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
+    let v: f64 = num.replace(',', ".").trim_end_matches('.').parse().ok()?;
+    (0.0..=100.0).contains(&v).then_some(v / 100.0)
+}
+
+/// The base and job level bars of the full window, from its pixels: boxes with a grey frame
+/// (about 110 px inside, 4 rows high), filled blue from the left. The first box from the top is
+/// the base level, the second the job level. (filled pixels, inner width) of each.
+pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
+    let grey = |p: [u8; 4]| (100..=215).contains(&p[0]) && p[0].abs_diff(p[2]) < 25 && p[0].abs_diff(p[1]) < 25;
+    let fill = |p: [u8; 4]| p[2] as u16 > p[0] as u16 + 50 && p[2] > 120;
+    let empty = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) > 225;
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y + 5 < img.h {
+        // A grey top edge at least 80 px long, the same below 5 rows further down.
+        let mut found = None;
+        let mut x = 0;
+        while x < img.w {
+            let start = x;
+            while x < img.w && grey(img.px(x, y)) {
+                x += 1;
+            }
+            if x - start >= 80 && (start..x).all(|xx| grey(img.px(xx, y + 5))) {
+                found = Some((start, x));
+                break;
+            }
+            x += 1;
+        }
+        let Some((x0, x1)) = found else {
+            y += 1;
+            continue;
+        };
+        let mid = y + 2;
+        let inner: Vec<[u8; 4]> = (x0 + 1..x1 - 1).map(|xx| img.px(xx, mid)).collect();
+        if inner.iter().all(|&p| fill(p) || empty(p)) {
+            let filled = inner.iter().take_while(|&&p| fill(p)).count() as u32;
+            out.push((filled, inner.len() as u32));
+        }
+        y += 6;
+    }
+    out
+}
+
 /// "Weight: 594 / 2900 Zeny: 29,855": the weight and the most the character can carry.
 fn weight(row: &str) -> Option<(u32, u32)> {
     let at = row.to_ascii_lowercase().find("ght")?;
@@ -251,7 +304,7 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
         let (hp, sp) = rows.get(1).map_or((None, None), |r| short_vitals(&r.1));
         // The base level comes first, the job level after the job.
         let base = lv.1.split('/').next().and_then(level);
-        return Some(Basic { name: clean_name(&t.text), level: base, hp, sp, weight: None });
+        return Some(Basic { name: clean_name(&t.text), level: base, hp, sp, weight: None, exp: exp_share(&lv.1), short: true });
     }
     let name = clean_name(&rows.first()?.1);
     let starts = |r: &&(f32, String), p: &str| squash(&r.1).starts_with(p);
@@ -263,6 +316,8 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
         sp: find("sp").and_then(vital),
         // "Weight", also as "Veight" or "Welght".
         weight: rows.iter().find(|r| ["eight", "elght", "zeny"].iter().any(|w| squash(&r.1).contains(w))).and_then(|r| weight(&r.1)),
+        exp: None,
+        short: false,
     })
 }
 
@@ -306,6 +361,8 @@ mod tests {
             hp: Some(Vital { cur: 2979, max: 3428 }),
             sp: Some(Vital { cur: 666, max: 726 }),
             weight: Some((594, 2900)),
+            exp: None,
+            short: false,
         };
         assert_eq!(parse(&window(0.0, 0.0)), Some(want.clone()));
         // Dragged to the middle of the screen.
@@ -334,6 +391,8 @@ mod tests {
             hp: Some(Vital { cur: 2981, max: 2981 }),
             sp: Some(Vital { cur: 767, max: 767 }),
             weight: None,
+            exp: Some(0.784),
+            short: true,
         };
         assert_eq!(parse(&short(0.0, 0.0)), Some(want.clone()));
         assert_eq!(parse(&short(812.0, 433.0)), Some(want));
@@ -377,6 +436,10 @@ mod tests {
         let short = load("basicinfo_short.png");
         assert_eq!(windows(&short), vec![(4 + FROM_BUTTON.0, 4 + FROM_BUTTON.1)]);
         let full = load("basicinfo_full.png");
+        // Its base and job bars: 4 of 110 px and 74 of 110 px filled.
+        let (x, y) = windows(&full)[0];
+        assert_eq!(level_bars(&full.crop(x, y, SIZE.0, SIZE.1)), vec![(4, 110), (74, 110)]);
+        assert!(level_bars(&short.crop(-4, -2, SIZE.0, SIZE.1)).is_empty());
         assert_eq!(windows(&full)[..2], [(9 + FROM_BUTTON.0, 5 + FROM_BUTTON.1), (230 + FROM_BUTTON.0, 5 + FROM_BUTTON.1)]);
         // The window read from there holds all its rows; dragged elsewhere it is found there.
         let (x, y) = windows(&short)[0];
@@ -413,5 +476,7 @@ mod tests {
         assert_eq!(parse(&w).unwrap().weight, Some((594, 2900)));
         assert_eq!(level("Base Lv. 99"), Some(99));
         assert_eq!(level("Ly¥.66 / Priest"), Some(66));
+        assert_eq!(exp_share("Lv.66 Priest Lv.67 Exp. 79.4 %"), Some(0.794));
+        assert_eq!(exp_share("Lv.66 / Priest / Lv.67 / Exp. 0.0 %"), Some(0.0));
     }
 }
