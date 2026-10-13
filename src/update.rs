@@ -1,0 +1,1160 @@
+//! In-app updates. Finished versions are GitHub releases of the public repository
+//! `I-am-Machine/grindwatch`, each with the program `Grindwatch.exe` and its
+//! SHA-256 in `Grindwatch.exe.sha256`.
+//!
+//! * Check: at start and every 6 hours a GET of the newest release from the GitHub API (no token;
+//!   60 requests per hour and IP are allowed, a conditional request with the last ETag costs
+//!   nothing, and a rate limit is waited out). A newer version only shows a button; nothing is
+//!   installed without the player's click.
+//! * Install: the program is downloaded next to the running exe, checked against its SHA-256,
+//!   then swapped in. Windows cannot overwrite a running exe but can rename it, so the running
+//!   one becomes `Grindwatch.alt.exe` and the new one takes its name (same path, so the
+//!   Start-menu entry and the autostart stay valid). The new exe is started with `--nach-update`;
+//!   it closes the old window the way any newer start does (see `main.rs`) and removes the
+//!   `.alt.exe` once it runs. Should the new one not start, the old exe gets its name back.
+//!
+//! Only reads from GitHub; nothing is ever sent but the request itself.
+
+pub mod http;
+pub mod sha256;
+
+use serde::Deserialize;
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The newest release of the public releases repository (drafts and pre-releases excluded).
+pub const DEFAULT_URL: &str = "https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest";
+/// Where players find every version, for a manual download.
+pub const RELEASES_PAGE: &str = "https://github.com/I-am-Machine/grindwatch/releases";
+/// Release files from the official API come from here and nowhere else.
+const DOWNLOAD_ORIGIN: &str = "https://github.com/";
+pub const EXE_ASSET: &str = "Grindwatch.exe";
+pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
+/// The argument the new exe is started with after an update.
+pub const AFTER_UPDATE: &str = "--nach-update";
+/// Environment variable with another URL for the release JSON (a local test server).
+pub const URL_VAR: &str = "GRINDWATCH_UPDATE_URL";
+
+pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// Next try after a failed check (offline at autostart, GitHub down).
+pub const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+/// Longest wait for any single step of a request (connect, answer, next piece of a download).
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// Far above any real tracker exe (about 15 MB), far below anything that would hurt.
+const MAX_EXE: u64 = 256 << 20;
+const MAX_JSON: u64 = 2 << 20;
+const MAX_SHA_FILE: u64 = 64 << 10;
+
+pub fn user_agent() -> String {
+    format!("Grindwatch/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The URL of the release JSON: `GRINDWATCH_UPDATE_URL` (a test server), else the GitHub API on
+/// Windows. Other systems only run development builds, which a Windows release must never
+/// replace, so they check only against a test server.
+pub fn update_url() -> Option<String> {
+    let var = std::env::var(URL_VAR).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if var.is_some() {
+        return var;
+    }
+    cfg!(windows).then(|| DEFAULT_URL.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Versions
+
+/// One dot-separated part of a pre-release ("beta", "2").
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Ident {
+    Num(u64),
+    Text(String),
+}
+
+/// A semantic version (`1.2.3`, `1.3.0-beta.2`); build metadata (`+…`) is ignored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pre: Vec<Ident>,
+}
+
+impl Version {
+    /// `1.2.3`, also as a tag (`v1.2.3`); missing minor or patch count as 0.
+    pub fn parse(s: &str) -> Option<Version> {
+        let s = s.trim();
+        let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
+        let s = s.split('+').next()?;
+        let (core, pre) = match s.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (s, None),
+        };
+        let mut nums = core.split('.').map(|p| if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) { p.parse::<u64>().ok() } else { None });
+        let major = nums.next()??;
+        let minor = nums.next().unwrap_or(Some(0))?;
+        let patch = nums.next().unwrap_or(Some(0))?;
+        if nums.next().is_some() {
+            return None;
+        }
+        let pre = match pre {
+            None => Vec::new(),
+            Some(p) => p
+                .split('.')
+                .map(|id| {
+                    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                        None
+                    } else if id.bytes().all(|b| b.is_ascii_digit()) {
+                        id.parse().ok().map(Ident::Num)
+                    } else {
+                        Some(Ident::Text(id.to_string()))
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?,
+        };
+        Some(Version { major, minor, patch, pre })
+    }
+
+    /// The version of this program.
+    pub fn current() -> Version {
+        Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION")
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+            // A pre-release comes before its release.
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => self.pre.cmp(&other.pre),
+        })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        for (i, id) in self.pre.iter().enumerate() {
+            f.write_str(if i == 0 { "-" } else { "." })?;
+            match id {
+                Ident::Num(n) => write!(f, "{}", n)?,
+                Ident::Text(t) => f.write_str(t)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UpdError {
+    /// No connection (offline, name not resolved, refused).
+    Offline,
+    Timeout,
+    /// The secure connection failed (certificate, TLS interception).
+    Tls,
+    /// GitHub's limit for requests without login; until when (Unix time), if it said so.
+    RateLimited(Option<u64>),
+    /// The releases repository has no release yet (404).
+    NoRelease,
+    /// 5xx.
+    Server(u16),
+    /// Any other unexpected HTTP status.
+    Http(u16),
+    BadAnswer,
+    /// The newer release has no `Grindwatch.exe` (yet).
+    NoAsset,
+    /// Neither a `.sha256` file nor a hash in the release text: never installed unchecked.
+    NoChecksum,
+    /// The release file comes from somewhere other than GitHub.
+    BadSource,
+    TooLarge,
+    /// Fewer bytes than the release says.
+    Incomplete,
+    /// The SHA-256 of the download differs from the published one.
+    Mismatch,
+    /// The file is no Windows program.
+    NotAnExe,
+    /// Writing the download failed (the system's text).
+    Write(String),
+    /// The running exe could not be set aside or the new one not put in its place; nothing changed.
+    Replace(String),
+    /// The new version did not start; the old one is back.
+    Start,
+    /// The new version did not start and the old one could not be put back.
+    RollbackFailed(String),
+    /// Updates only exist for the Windows version.
+    Unsupported,
+}
+
+impl UpdError {
+    /// Worth another automatic check soon.
+    pub fn transient(&self) -> bool {
+        matches!(self, UpdError::Offline | UpdError::Timeout | UpdError::Server(_) | UpdError::BadAnswer)
+    }
+
+    /// Plain German for the window.
+    pub fn german(&self) -> String {
+        match self {
+            UpdError::Offline => "Keine Verbindung zu GitHub. Internet prüfen und später noch mal versuchen.".into(),
+            UpdError::Timeout => "GitHub antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.".into(),
+            UpdError::Tls => "Sichere Verbindung zu GitHub fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
+            UpdError::RateLimited(until) => match until.and_then(local_hhmm) {
+                Some(t) => format!("GitHub bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.", t),
+                None => "GitHub bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.".into(),
+            },
+            UpdError::NoRelease => "Auf GitHub ist noch keine Version veröffentlicht.".into(),
+            UpdError::Server(code) => format!("GitHub hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            UpdError::Http(code) => format!("GitHub meldet Fehler {}. Später noch mal versuchen.", code),
+            UpdError::BadAnswer => "Unerwartete Antwort von GitHub. Später noch mal versuchen.".into(),
+            UpdError::NoAsset => "Zu dieser Version gibt es noch keine Programmdatei. Später noch mal versuchen.".into(),
+            UpdError::NoChecksum => "Zu dieser Version fehlt die Prüfsumme. Ungeprüft wird nichts installiert.".into(),
+            UpdError::BadSource => "Die Programmdatei liegt nicht bei GitHub. Ungeprüft wird nichts installiert.".into(),
+            UpdError::TooLarge => "Die Programmdatei ist viel zu groß. Es wurde nichts geändert.".into(),
+            UpdError::Incomplete => "Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.".into(),
+            UpdError::Mismatch => "Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.".into(),
+            UpdError::NotAnExe => "Die heruntergeladene Datei ist kein Windows-Programm. Es wurde nichts geändert.".into(),
+            UpdError::Write(e) => format!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
+            UpdError::Replace(e) => format!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
+            UpdError::Start => "Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.".into(),
+            UpdError::RollbackFailed(e) => format!(
+                "Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}",
+                e, RELEASES_PAGE
+            ),
+            UpdError::Unsupported => "Updates gibt es nur für die Windows-Version.".into(),
+        }
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn local_hhmm(unix: u64) -> Option<String> {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(unix as i64, 0).single().map(|t| t.format("%H:%M").to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Releases
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asset {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    /// The SHA-256 GitHub computed itself on upload (hex), where it reports one.
+    pub sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub version: Version,
+    pub tag: String,
+    /// The release text (Markdown), see `notes_plain`.
+    pub body: String,
+    pub page: String,
+    pub exe: Option<Asset>,
+    pub sha_file: Option<Asset>,
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// A release as the GitHub API returns it (`GET /repos/{owner}/{repo}/releases/latest`).
+pub fn parse_release(json: &str) -> Result<Release, UpdError> {
+    let r: GhRelease = serde_json::from_str(json).map_err(|_| UpdError::BadAnswer)?;
+    let version = Version::parse(&r.tag_name).ok_or(UpdError::BadAnswer)?;
+    if r.draft {
+        return Err(UpdError::NoRelease);
+    }
+    let asset = |name: &str| {
+        r.assets
+            .iter()
+            // "new": still being uploaded.
+            .find(|a| a.name.eq_ignore_ascii_case(name) && a.state.as_deref().is_none_or(|s| s == "uploaded"))
+            .map(|a| Asset {
+                name: a.name.clone(),
+                url: a.browser_download_url.clone(),
+                size: a.size,
+                sha256: a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|h| is_sha256(h)).map(str::to_ascii_lowercase),
+            })
+    };
+    Ok(Release {
+        version,
+        tag: r.tag_name.clone(),
+        body: r.body.clone().unwrap_or_default(),
+        // Opened in the browser by a click, so only ever a web page.
+        page: r.html_url.clone().filter(|u| u.starts_with("https://")).unwrap_or_else(|| RELEASES_PAGE.to_string()),
+        exe: asset(EXE_ASSET),
+        sha_file: asset(SHA_ASSET),
+    })
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The SHA-256 in a `sha256sum` file or a release text: on a line that names the exe or says
+/// "sha", else the only one in the text.
+pub fn find_sha256(text: &str) -> Option<String> {
+    let mut lone = Vec::new();
+    for line in text.lines() {
+        let low = line.to_lowercase();
+        let named = low.contains(&EXE_ASSET.to_lowercase()) || low.contains("sha");
+        for word in line.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if is_sha256(word) {
+                if named {
+                    return Some(word.to_ascii_lowercase());
+                }
+                lone.push(word.to_ascii_lowercase());
+            }
+        }
+    }
+    lone.dedup();
+    (lone.len() == 1).then(|| lone.remove(0))
+}
+
+/// The release text for players: Markdown marks taken out, no checksums, at most 3000 characters.
+pub fn notes_plain(body: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (comment, link) = RE.get_or_init(|| (regex::Regex::new(r"(?s)<!--.*?-->").unwrap(), regex::Regex::new(r"\[([^\]]+)\]\([^)]*\)").unwrap()));
+    let body = comment.replace_all(body, "");
+    let mut out: Vec<String> = Vec::new();
+    for line in body.lines() {
+        if line.split(|c: char| !c.is_ascii_alphanumeric()).any(is_sha256) {
+            continue;
+        }
+        let t = line.trim_end();
+        let lead = t.trim_start();
+        let t = if let Some(rest) = lead.strip_prefix(['-', '*', '+']).filter(|r| r.starts_with(' ')) {
+            format!("• {}", rest.trim_start())
+        } else if lead.starts_with('#') {
+            lead.trim_start_matches('#').trim_start().to_string()
+        } else {
+            t.to_string()
+        };
+        let t = link.replace_all(&t, "$1").replace("**", "").replace("__", "").replace('`', "");
+        if t.trim().is_empty() && out.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        out.push(if t.trim().is_empty() { String::new() } else { t });
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let text = out.join("\n");
+    if text.chars().count() > 3000 {
+        text.chars().take(3000).collect::<String>() + " …"
+    } else {
+        text
+    }
+}
+
+/// Whether a release file may be downloaded: from the official API only files on GitHub (and
+/// only over HTTPS); a test server set by `GRINDWATCH_UPDATE_URL` serves its own.
+pub fn download_allowed(file_url: &str, api_url: &str) -> bool {
+    if api_url == DEFAULT_URL {
+        file_url.starts_with(DOWNLOAD_ORIGIN) && http::split_url(file_url).is_some()
+    } else {
+        http::split_url(file_url).is_some()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Checking
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Found {
+    /// A newer version with its program: offer it.
+    Newer(Release),
+    /// This is the newest version.
+    Current,
+    /// A newer version without its program file yet (still being uploaded).
+    NotReady(Version),
+}
+
+/// Asks GitHub for the newest release; keeps the ETag and the answer for conditional requests
+/// and waits out a rate limit.
+pub struct Checker {
+    url: String,
+    current: Version,
+    etag: Option<String>,
+    cached: Option<Release>,
+    /// No request before this Unix time (rate limit).
+    blocked_until: Option<u64>,
+}
+
+impl Checker {
+    pub fn new(url: &str, current: Version) -> Checker {
+        Checker { url: url.to_string(), current, etag: None, cached: None, blocked_until: None }
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn check(&mut self) -> Result<Found, UpdError> {
+        if let Some(until) = self.blocked_until {
+            if unix_now() < until {
+                return Err(UpdError::RateLimited(Some(until)));
+            }
+            self.blocked_until = None;
+        }
+        let etag = self.etag.clone().filter(|_| self.cached.is_some());
+        let mut headers = vec![("Accept", "application/vnd.github+json"), ("X-GitHub-Api-Version", "2022-11-28")];
+        if let Some(e) = &etag {
+            headers.push(("If-None-Match", e.as_str()));
+        }
+        let mut body = Vec::new();
+        let reply = http::get(&self.url, &headers, TIMEOUT, MAX_JSON, &mut |b| {
+            body.extend_from_slice(b);
+            Ok(())
+        })?;
+        let release = match reply.status {
+            200 => {
+                let r = parse_release(&String::from_utf8_lossy(&body))?;
+                self.etag = reply.etag.clone();
+                self.cached = Some(r.clone());
+                r
+            }
+            304 => self.cached.clone().ok_or(UpdError::BadAnswer)?,
+            404 => {
+                self.cached = None;
+                return Err(UpdError::NoRelease);
+            }
+            403 | 429 => {
+                let limited = reply.status == 429 || reply.rate_remaining == Some(0) || reply.retry_after.is_some() || reply.error_body.to_lowercase().contains("rate limit");
+                if !limited {
+                    return Err(UpdError::Http(reply.status));
+                }
+                let now = unix_now();
+                // Primary limit: until the reset; secondary: Retry-After, else at least a minute.
+                let until = match (reply.rate_remaining, reply.rate_reset, reply.retry_after) {
+                    (_, _, Some(s)) => now + s.max(1),
+                    (Some(0), Some(reset), _) if reset > now => reset,
+                    _ => now + 60,
+                };
+                self.blocked_until = Some(until);
+                return Err(UpdError::RateLimited(Some(until)));
+            }
+            s @ 500..=599 => return Err(UpdError::Server(s)),
+            s => return Err(UpdError::Http(s)),
+        };
+        Ok(if release.version <= self.current {
+            Found::Current
+        } else if release.exe.is_some() {
+            Found::Newer(release)
+        } else {
+            Found::NotReady(release.version)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Downloading and swapping
+
+/// The running exe while it is set aside during an update: `Grindwatch.alt.exe`.
+pub fn alt_path(exe: &Path) -> PathBuf {
+    exe.with_file_name(format!("{}.alt.exe", stem(exe)))
+}
+
+/// Where the new version is downloaded to, next to the exe (same folder, so the swap is a mere
+/// rename on the same drive).
+pub fn download_path(exe: &Path) -> PathBuf {
+    exe.with_file_name(format!("{}.download", stem(exe)))
+}
+
+fn stem(exe: &Path) -> String {
+    exe.file_stem().map_or_else(|| "Grindwatch".to_string(), |s| s.to_string_lossy().into_owned())
+}
+
+/// The SHA-256 the download must have: from the `.sha256` file, else from the release text,
+/// else the one GitHub computed on upload.
+fn expected_sha256(rel: &Release, api_url: &str) -> Result<String, UpdError> {
+    if let Some(a) = &rel.sha_file {
+        if !download_allowed(&a.url, api_url) {
+            return Err(UpdError::BadSource);
+        }
+        let mut text = Vec::new();
+        let reply = http::get(&a.url, &[], TIMEOUT, MAX_SHA_FILE, &mut |b| {
+            text.extend_from_slice(b);
+            Ok(())
+        })?;
+        return match reply.status {
+            200 => find_sha256(&String::from_utf8_lossy(&text)).ok_or(UpdError::NoChecksum),
+            s @ 500..=599 => Err(UpdError::Server(s)),
+            s => Err(UpdError::Http(s)),
+        };
+    }
+    find_sha256(&rel.body).or_else(|| rel.exe.as_ref().and_then(|a| a.sha256.clone())).ok_or(UpdError::NoChecksum)
+}
+
+/// Whether the bytes start like a Windows program. Development builds run on other systems and
+/// are tested with stand-ins, so only Windows insists.
+pub fn looks_like_exe(start: &[u8]) -> bool {
+    !cfg!(windows) || start.starts_with(b"MZ")
+}
+
+/// Downloads the program of `rel` next to `exe` and checks it. Returns the checked file; on any
+/// error nothing is left behind. `progress(done, total)` follows the download.
+pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, UpdError> {
+    use std::io::Write;
+    let asset = rel.exe.as_ref().ok_or(UpdError::NoAsset)?;
+    if !download_allowed(&asset.url, api_url) {
+        return Err(UpdError::BadSource);
+    }
+    let want = expected_sha256(rel, api_url)?;
+    let path = download_path(exe);
+    let result = (|| {
+        let mut file = std::fs::File::create(&path).map_err(|e| UpdError::Write(e.to_string()))?;
+        let mut hash = sha256::Sha256::new();
+        let mut head = Vec::with_capacity(2);
+        let mut done = 0u64;
+        progress(0, asset.size);
+        let reply = http::get(&asset.url, &[], TIMEOUT, MAX_EXE, &mut |b| {
+            if head.len() < 2 {
+                head.extend(b.iter().take(2 - head.len()));
+            }
+            hash.update(b);
+            file.write_all(b).map_err(|e| UpdError::Write(e.to_string()))?;
+            done += b.len() as u64;
+            progress(done, asset.size);
+            Ok(())
+        })?;
+        match reply.status {
+            200 => {}
+            s @ 500..=599 => return Err(UpdError::Server(s)),
+            s => return Err(UpdError::Http(s)),
+        }
+        // On disk before it replaces the program: a power cut must not leave half an exe.
+        file.sync_all().map_err(|e| UpdError::Write(e.to_string()))?;
+        if done == 0 || (asset.size > 0 && done != asset.size) {
+            return Err(UpdError::Incomplete);
+        }
+        if sha256::hex(&hash.finish()) != want {
+            return Err(UpdError::Mismatch);
+        }
+        if !looks_like_exe(&head) {
+            return Err(UpdError::NotAnExe);
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(path),
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
+}
+
+/// A rename, tried again for up to 10 seconds: right after the download a virus scanner may
+/// still hold the new file open.
+fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= 50 || e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}
+
+/// The new version in place of the old: which file is which.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swapped {
+    pub exe: PathBuf,
+    pub alt: PathBuf,
+}
+
+/// Puts the checked download `new` in place of `exe`; the old exe becomes `alt_path(exe)`.
+/// On failure everything is as before (the download removed).
+pub fn swap_in(exe: &Path, new: &Path) -> Result<Swapped, UpdError> {
+    let alt = alt_path(exe);
+    let fail = |e: std::io::Error| {
+        let _ = std::fs::remove_file(new);
+        UpdError::Replace(e.to_string())
+    };
+    // Left from an earlier update whose old process may still be ending.
+    if alt.exists() {
+        std::fs::remove_file(&alt).map_err(fail)?;
+    }
+    #[cfg(unix)]
+    if let Ok(m) = std::fs::metadata(exe) {
+        // Development builds: the download must stay executable like the program it replaces.
+        let _ = std::fs::set_permissions(new, m.permissions());
+    }
+    rename_retry(exe, &alt).map_err(fail)?;
+    if let Err(e) = rename_retry(new, exe) {
+        return Err(match std::fs::rename(&alt, exe) {
+            Ok(()) => fail(e),
+            Err(back) => UpdError::RollbackFailed(back.to_string()),
+        });
+    }
+    Ok(Swapped { exe: exe.to_path_buf(), alt })
+}
+
+/// Undoes `swap_in`: the old exe gets its name back, the new one goes.
+pub fn roll_back(s: &Swapped) -> Result<(), UpdError> {
+    if !s.alt.is_file() {
+        return Err(UpdError::RollbackFailed("die bisherige Version fehlt".into()));
+    }
+    let failed = download_path(&s.exe);
+    // Renamed rather than deleted: an exe that just ended may still be mapped for a moment.
+    let _ = std::fs::remove_file(&failed);
+    rename_retry(&s.exe, &failed).map_err(|e| UpdError::RollbackFailed(e.to_string()))?;
+    if let Err(e) = rename_retry(&s.alt, &s.exe) {
+        let _ = std::fs::rename(&failed, &s.exe);
+        return Err(UpdError::RollbackFailed(e.to_string()));
+    }
+    let _ = std::fs::remove_file(&failed);
+    Ok(())
+}
+
+/// Removes what an update left next to `exe`: the old exe (only possible once its process has
+/// ended) and a download that never got in place. True once neither is there.
+pub fn clean_up(exe: &Path) -> bool {
+    let mut clean = true;
+    for p in [alt_path(exe), download_path(exe)] {
+        if p.exists() && std::fs::remove_file(&p).is_err() {
+            clean = false;
+        }
+    }
+    clean
+}
+
+/// `clean_up` in the background, tried for a while: the old process may take a moment to end.
+pub fn spawn_clean_up(exe: PathBuf, delay: Duration) {
+    if !alt_path(&exe).exists() && !download_path(&exe).exists() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("update-cleanup".into()).spawn(move || {
+        std::thread::sleep(delay);
+        for _ in 0..120 {
+            if clean_up(&exe) {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+/// Starts the new version; it takes over from this one (see `main.rs`).
+pub fn start_new(exe: &Path) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(AFTER_UPDATE);
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The background thread
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Install {
+    #[default]
+    Idle,
+    Download {
+        done: u64,
+        total: u64,
+    },
+    /// Swapped in, the new version is starting.
+    Start,
+    Failed(UpdError),
+}
+
+#[derive(Clone, Debug)]
+pub struct State {
+    pub current: Version,
+    /// No checks here (development build without a test server).
+    pub disabled: bool,
+    pub checking: bool,
+    /// When the last check ended and how.
+    pub checked: Option<(chrono::DateTime<chrono::Local>, Result<(), UpdError>)>,
+    /// A newer version that can be installed.
+    pub available: Option<Release>,
+    pub install: Install,
+    /// The new version runs: close the window now.
+    pub close_now: bool,
+}
+
+pub struct Options {
+    /// URL of the release JSON; `None`: no checks.
+    pub url: Option<String>,
+    pub exe: PathBuf,
+    pub current: Version,
+    /// Pause before the first check, so it does not compete with the start of the window.
+    pub first_check: Duration,
+    /// How long the new version must keep running before this one closes (it usually closes
+    /// this one sooner, see `main.rs`); ending earlier counts as failed to start.
+    pub watch: Duration,
+    /// Called after every change of the state (the window repaints, also while minimized).
+    pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Options {
+    /// This program, with the URL from `update_url`.
+    pub fn for_this_exe() -> Options {
+        Options {
+            url: update_url(),
+            exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from(EXE_ASSET)),
+            current: Version::current(),
+            first_check: Duration::from_secs(3),
+            watch: Duration::from_secs(5),
+            wake: None,
+        }
+    }
+}
+
+enum Job {
+    Check,
+    Install,
+}
+
+#[derive(Clone)]
+pub struct Updater {
+    state: Arc<Mutex<State>>,
+    tx: Option<SyncSender<Job>>,
+}
+
+impl Updater {
+    pub fn spawn(opts: Options) -> Updater {
+        let state = Arc::new(Mutex::new(State {
+            current: opts.current.clone(),
+            disabled: opts.url.is_none(),
+            checking: false,
+            checked: None,
+            available: None,
+            install: Install::Idle,
+            close_now: false,
+        }));
+        let Some(url) = opts.url.clone() else { return Updater { state, tx: None } };
+        let (tx, rx) = sync_channel(4);
+        let st = state.clone();
+        let spawned = std::thread::Builder::new().name("update".into()).spawn(move || worker(rx, st, url, opts));
+        Updater { state, tx: spawned.ok().map(|_| tx) }
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// "Nach Updates suchen".
+    pub fn check_now(&self) {
+        match &self.tx {
+            Some(tx) => {
+                if tx.try_send(Job::Check).is_ok() {
+                    self.state().checking = true;
+                }
+            }
+            None => self.state().checked = Some((chrono::Local::now(), Err(UpdError::Unsupported))),
+        }
+    }
+
+    /// "Jetzt aktualisieren".
+    pub fn install(&self) {
+        let Some(tx) = &self.tx else { return };
+        let mut s = self.state();
+        if s.available.is_none() || matches!(s.install, Install::Download { .. } | Install::Start) {
+            return;
+        }
+        if tx.try_send(Job::Install).is_ok() {
+            s.install = Install::Download { done: 0, total: s.available.as_ref().and_then(|r| r.exe.as_ref()).map_or(0, |a| a.size) };
+        }
+    }
+}
+
+fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Options) {
+    let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
+    let wake = || {
+        if let Some(w) = &opts.wake {
+            w();
+        }
+    };
+    let mut checker = Checker::new(&url, opts.current.clone());
+    let mut next = Instant::now() + opts.first_check;
+    loop {
+        let job = match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            Ok(j) => j,
+            Err(RecvTimeoutError::Timeout) => Job::Check,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        match job {
+            Job::Check => {
+                lock().checking = true;
+                wake();
+                let r = checker.check();
+                let wait = match &r {
+                    Err(UpdError::RateLimited(Some(until))) => Duration::from_secs(until.saturating_sub(unix_now()).max(60)),
+                    Err(e) if e.transient() => RETRY_AFTER_ERROR,
+                    _ => CHECK_EVERY,
+                };
+                next = Instant::now() + wait;
+                let mut s = lock();
+                s.checking = false;
+                match &r {
+                    Ok(Found::Newer(rel)) => s.available = Some(rel.clone()),
+                    Ok(_) => s.available = None,
+                    // A failed check keeps what the last one found.
+                    Err(_) => {}
+                }
+                s.checked = Some((chrono::Local::now(), r.map(|_| ())));
+                drop(s);
+                wake();
+            }
+            Job::Install => {
+                let Some(rel) = lock().available.clone() else {
+                    // A check in between found nothing newer after all.
+                    lock().install = Install::Idle;
+                    wake();
+                    continue;
+                };
+                let result = install(
+                    &rel,
+                    &url,
+                    &opts,
+                    &mut |done, total| {
+                        lock().install = Install::Download { done, total };
+                        wake();
+                    },
+                    &mut || {
+                        lock().install = Install::Start;
+                        wake();
+                    },
+                );
+                {
+                    let mut s = lock();
+                    match result {
+                        Ok(()) => s.close_now = true,
+                        Err(e) => s.install = Install::Failed(e),
+                    }
+                }
+                wake();
+            }
+        }
+    }
+}
+
+/// Download, check, swap, start the new version and watch it for `opts.watch`; rolled back if
+/// it does not start or ends at once.
+fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut()) -> Result<(), UpdError> {
+    let new = download(rel, &opts.exe, url, progress)?;
+    let swapped = swap_in(&opts.exe, &new)?;
+    starting();
+    let mut child = match start_new(&opts.exe) {
+        Ok(c) => c,
+        Err(_) => {
+            roll_back(&swapped)?;
+            return Err(UpdError::Start);
+        }
+    };
+    let t0 = Instant::now();
+    while t0.elapsed() < opts.watch {
+        if let Ok(Some(_)) = child.try_wait() {
+            roll_back(&swapped)?;
+            return Err(UpdError::Start);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A release as `GET /repos/I-am-Machine/grindwatch/releases/latest` returns it
+    /// (fields as documented by GitHub, values made up).
+    pub(crate) fn sample(tag: &str, with_exe: bool) -> String {
+        let exe = r#"{
+              "url": "https://api.github.com/repos/I-am-Machine/grindwatch/releases/assets/301",
+              "id": 301,
+              "node_id": "RA_kwDOABCDEF4AAAEt",
+              "name": "Grindwatch.exe",
+              "label": "",
+              "uploader": { "login": "I-am-Machine", "id": 4242, "type": "User", "site_admin": false },
+              "content_type": "application/vnd.microsoft.portable-executable",
+              "state": "uploaded",
+              "size": 14837248,
+              "digest": "sha256:9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
+              "download_count": 12,
+              "created_at": "2026-10-13T09:00:00Z",
+              "updated_at": "2026-10-13T09:00:05Z",
+              "browser_download_url": "https://github.com/I-am-Machine/grindwatch/releases/download/TAG/Grindwatch.exe"
+            },"#;
+        format!(
+            r###"{{
+          "url": "https://api.github.com/repos/I-am-Machine/grindwatch/releases/180000001",
+          "assets_url": "https://api.github.com/repos/I-am-Machine/grindwatch/releases/180000001/assets",
+          "upload_url": "https://uploads.github.com/repos/I-am-Machine/grindwatch/releases/180000001/assets{{?name,label}}",
+          "html_url": "https://github.com/I-am-Machine/grindwatch/releases/tag/TAG",
+          "id": 180000001,
+          "author": {{ "login": "I-am-Machine", "id": 4242, "type": "User", "site_admin": false }},
+          "node_id": "RE_kwDOABCDEF4KuJ8B",
+          "tag_name": "TAG",
+          "target_commitish": "main",
+          "name": "Grindwatch TAG",
+          "draft": false,
+          "immutable": false,
+          "prerelease": false,
+          "created_at": "2026-10-13T08:59:00Z",
+          "updated_at": "2026-10-13T09:00:05Z",
+          "published_at": "2026-10-13T09:00:06Z",
+          "assets": [
+            {exe}
+            {{
+              "url": "https://api.github.com/repos/I-am-Machine/grindwatch/releases/assets/302",
+              "id": 302,
+              "name": "Grindwatch.exe.sha256",
+              "label": "",
+              "content_type": "text/plain",
+              "state": "uploaded",
+              "size": 85,
+              "digest": null,
+              "download_count": 3,
+              "created_at": "2026-10-13T09:00:05Z",
+              "updated_at": "2026-10-13T09:00:05Z",
+              "browser_download_url": "https://github.com/I-am-Machine/grindwatch/releases/download/TAG/Grindwatch.exe.sha256"
+            }}
+          ],
+          "tarball_url": "https://api.github.com/repos/I-am-Machine/grindwatch/tarball/TAG",
+          "zipball_url": "https://api.github.com/repos/I-am-Machine/grindwatch/zipball/TAG",
+          "body": "## Neu\r\n- **Update-Knopf** im Tracker\r\n- Namen werden besser erkannt, siehe [Hilfe](https://example.org/hilfe)\r\n\r\n<!-- intern -->\r\nSHA-256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }}"###,
+            exe = if with_exe { exe } else { "" }
+        )
+        .replace("TAG", tag)
+    }
+
+    #[test]
+    fn versions_compare_like_semver() {
+        let v = |s: &str| Version::parse(s).unwrap_or_else(|| panic!("{s}"));
+        assert_eq!(v("v1.2.3"), Version { major: 1, minor: 2, patch: 3, pre: vec![] });
+        assert_eq!(v("1.2"), v("1.2.0"));
+        assert_eq!(v(" V2.0.0+build.7 "), v("2.0.0"));
+        assert!(v("1.10.0") > v("1.9.9"));
+        assert!(v("1.1.1") > v("1.1.0"));
+        assert!(v("2.0.0") > v("1.99.99"));
+        // Pre-releases: before their release, ordered by their parts.
+        let order = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"];
+        for w in order.windows(2) {
+            assert!(v(w[0]) < v(w[1]), "{} < {}", w[0], w[1]);
+        }
+        assert_eq!(v("1.2.0").cmp(&v("v1.2.0")), Ordering::Equal);
+        for bad in ["", "v", "x.1.0", "1..0", "1.2.3.4", "1.2.3-", "1.2.3-be ta", "-1.0.0", "1.2.x"] {
+            assert_eq!(Version::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(v("v1.3.0-beta.2").to_string(), "1.3.0-beta.2");
+        assert_eq!(v("1.2").to_string(), "1.2.0");
+        assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
+        assert!(v("1.1.0") <= Version::current());
+    }
+
+    #[test]
+    fn release_json() {
+        let r = parse_release(&sample("v1.2.0", true)).unwrap();
+        assert_eq!(r.version, Version::parse("1.2.0").unwrap());
+        assert_eq!(r.tag, "v1.2.0");
+        assert_eq!(r.page, "https://github.com/I-am-Machine/grindwatch/releases/tag/v1.2.0");
+        let exe = r.exe.as_ref().unwrap();
+        assert_eq!(exe.url, "https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe");
+        assert_eq!(exe.size, 14_837_248);
+        assert_eq!(exe.sha256.as_deref(), Some("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"));
+        assert_eq!(r.sha_file.as_ref().unwrap().name, SHA_ASSET);
+        assert_eq!(r.sha_file.as_ref().unwrap().sha256, None);
+        assert_eq!(find_sha256(&r.body).as_deref(), Some("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"));
+        // Without the program file; an asset still uploading counts as missing.
+        assert_eq!(parse_release(&sample("v1.2.0", false)).unwrap().exe, None);
+        assert_eq!(parse_release(&sample("v1.2.0", true).replace("\"uploaded\"", "\"new\"")).unwrap().exe, None);
+        // Odd answers.
+        assert_eq!(parse_release(r#"{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}"#), Err(UpdError::BadAnswer));
+        assert_eq!(parse_release("<html>"), Err(UpdError::BadAnswer));
+        assert_eq!(parse_release(&sample("latest", true)), Err(UpdError::BadAnswer));
+        let minimal = parse_release(r#"{"tag_name":"v1.3.0","assets":[]}"#).unwrap();
+        assert_eq!((minimal.body.as_str(), minimal.page.as_str(), minimal.exe.is_none()), ("", RELEASES_PAGE, true));
+    }
+
+    #[test]
+    fn checksums_in_files_and_texts() {
+        let h = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(find_sha256(&format!("{h}  Grindwatch.exe\n")).as_deref(), Some(h));
+        assert_eq!(find_sha256(&format!("{} *Grindwatch.exe", h.to_uppercase())).as_deref(), Some(h));
+        assert_eq!(find_sha256(h).as_deref(), Some(h));
+        assert_eq!(find_sha256(&format!("Neu: Update-Knopf\n\nSHA-256: `{h}`")).as_deref(), Some(h));
+        // Two hashes: only the one named for the exe counts; two unnamed ones are ambiguous.
+        let other = "0".repeat(64);
+        assert_eq!(find_sha256(&format!("{other}  Anleitung.txt\n{h}  Grindwatch.exe")).as_deref(), Some(h));
+        assert_eq!(find_sha256(&format!("a {other}\nb {h}")), None);
+        assert_eq!(find_sha256("kein Hash hier, nur abc123"), None);
+        assert_eq!(find_sha256(&format!("{}g", &h[..63])), None);
+    }
+
+    #[test]
+    fn notes_for_players() {
+        let r = parse_release(&sample("v1.2.0", true)).unwrap();
+        assert_eq!(notes_plain(&r.body), "Neu\n• Update-Knopf im Tracker\n• Namen werden besser erkannt, siehe Hilfe");
+        assert_eq!(notes_plain(""), "");
+        assert_eq!(notes_plain("a\n\n\n\nb\n\n"), "a\n\nb");
+        assert_eq!(notes_plain("* eins\n+ zwei\n-drei\n### Titel"), "• eins\n• zwei\n-drei\nTitel");
+        assert!(notes_plain(&"x".repeat(5000)).ends_with(" …"));
+    }
+
+    #[test]
+    fn download_sources() {
+        let gh = "https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe";
+        assert!(download_allowed(gh, DEFAULT_URL));
+        assert!(!download_allowed("http://github.com/x/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://github.com.evil.example/x.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://evil.example/Grindwatch.exe", DEFAULT_URL));
+        // A test server serves its own files.
+        assert!(download_allowed("http://127.0.0.1:8123/dl/Grindwatch.exe", "http://127.0.0.1:8123/latest"));
+        assert!(!download_allowed("file:///C:/x.exe", "http://127.0.0.1:8123/latest"));
+    }
+
+    #[test]
+    fn german_texts() {
+        let all = [
+            UpdError::Offline,
+            UpdError::Timeout,
+            UpdError::Tls,
+            UpdError::RateLimited(None),
+            UpdError::RateLimited(Some(unix_now() + 600)),
+            UpdError::NoRelease,
+            UpdError::Server(502),
+            UpdError::Http(403),
+            UpdError::BadAnswer,
+            UpdError::NoAsset,
+            UpdError::NoChecksum,
+            UpdError::BadSource,
+            UpdError::TooLarge,
+            UpdError::Incomplete,
+            UpdError::Mismatch,
+            UpdError::NotAnExe,
+            UpdError::Write("Zugriff verweigert".into()),
+            UpdError::Replace("Zugriff verweigert".into()),
+            UpdError::Start,
+            UpdError::RollbackFailed("Zugriff verweigert".into()),
+            UpdError::Unsupported,
+        ];
+        for e in &all {
+            let t = e.german();
+            assert!(t.ends_with('.') || t.ends_with(RELEASES_PAGE), "{t}");
+            assert!(!t.contains(" – ") && !t.contains("--"), "{t}");
+            assert!(t.chars().next().unwrap().is_uppercase(), "{t}");
+            assert!(t.len() < 300, "{t}");
+        }
+        assert!(UpdError::RateLimited(Some(unix_now() + 600)).german().contains(" Uhr"));
+        assert!(UpdError::Server(502).german().contains("502"));
+        assert!(UpdError::Mismatch.german().contains("nichts geändert"));
+        assert!(UpdError::Start.german().contains("wiederhergestellt"));
+        assert!(UpdError::RollbackFailed("x".into()).german().contains(RELEASES_PAGE));
+        assert!(UpdError::Offline.transient() && UpdError::Server(503).transient());
+        assert!(!UpdError::NoRelease.transient() && !UpdError::RateLimited(None).transient());
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("grindwatch-update-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn file_names_next_to_the_exe() {
+        let exe = Path::new(r"C:\Users\x\AppData\Local\Programs\Grindwatch").join("Grindwatch.exe");
+        assert_eq!(alt_path(&exe).file_name().unwrap(), "Grindwatch.alt.exe");
+        assert_eq!(download_path(&exe).file_name().unwrap(), "Grindwatch.download");
+        assert_eq!(alt_path(&exe).parent(), exe.parent());
+        assert_eq!(alt_path(Path::new("/opt/grindwatch")).file_name().unwrap(), "grindwatch.alt.exe");
+    }
+
+    #[test]
+    fn swap_and_roll_back() {
+        let d = temp_dir("swap");
+        let exe = d.join("Grindwatch.exe");
+        let new = download_path(&exe);
+        std::fs::write(&exe, b"MZ alt 1.1.0").unwrap();
+        std::fs::write(&new, b"MZ neu 1.2.0").unwrap();
+        let s = swap_in(&exe, &new).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ neu 1.2.0");
+        assert_eq!(std::fs::read(&s.alt).unwrap(), b"MZ alt 1.1.0");
+        assert!(!new.exists());
+        roll_back(&s).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ alt 1.1.0");
+        assert!(!s.alt.exists() && !new.exists());
+
+        // A leftover .alt.exe of an earlier update is replaced; clean_up removes it afterwards.
+        std::fs::write(alt_path(&exe), b"MZ uralt 1.0.0").unwrap();
+        std::fs::write(&new, b"MZ neu 1.2.0").unwrap();
+        let s = swap_in(&exe, &new).unwrap();
+        assert_eq!(std::fs::read(&s.alt).unwrap(), b"MZ alt 1.1.0");
+        assert!(clean_up(&d.join("fehlt.exe")), "nothing to remove");
+        assert!(clean_up(&exe));
+        assert!(!s.alt.exists());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ neu 1.2.0");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn swap_fails_cleanly() {
+        let d = temp_dir("swapfail");
+        let exe = d.join("Grindwatch.exe");
+        let new = download_path(&exe);
+        // No exe to set aside: nothing changes, the download is removed.
+        std::fs::write(&new, b"MZ neu").unwrap();
+        assert!(matches!(swap_in(&exe, &new), Err(UpdError::Replace(_))));
+        assert!(!new.exists() && !exe.exists() && !alt_path(&exe).exists());
+        // The download vanished before it could be moved in: the old exe is back in place.
+        std::fs::write(&exe, b"MZ alt").unwrap();
+        assert!(matches!(swap_in(&exe, &new), Err(UpdError::Replace(_))));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ alt");
+        assert!(!alt_path(&exe).exists());
+        // Rolling back without the old exe fails loudly and leaves the exe where it is.
+        let s = Swapped { exe: exe.clone(), alt: alt_path(&exe) };
+        assert!(matches!(roll_back(&s), Err(UpdError::RollbackFailed(_))));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ alt");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

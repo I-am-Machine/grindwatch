@@ -1,0 +1,2642 @@
+use grindwatch::telegram::SendResult;
+use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, Shared, Tone, WeightSource};
+use grindwatch::pricebook::PriceBook;
+use grindwatch::telegram::{Cmd, Notifier, Status};
+use grindwatch::vitals::Vital;
+use crate::platform;
+use eframe::egui::{self, Align, Color32, CornerRadius, FontFamily, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
+use grindwatch::imageops::Rgba;
+use grindwatch::killshare::KillSource;
+use grindwatch::mobbars::COVERED;
+use grindwatch::util::{fmt_compact, fmt_int};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const BG: Color32 = Color32::from_rgb(26, 28, 48);
+const SURFACE: Color32 = Color32::from_rgb(35, 38, 66);
+const LINE: Color32 = Color32::from_rgb(52, 56, 92);
+const TEXT: Color32 = Color32::from_rgb(233, 234, 244);
+const MUTED: Color32 = Color32::from_rgb(150, 154, 186);
+const BASE: Color32 = Color32::from_rgb(255, 173, 33);
+const JOB: Color32 = Color32::from_rgb(123, 222, 231);
+const GOOD: Color32 = Color32::from_rgb(108, 212, 154);
+const WARN: Color32 = Color32::from_rgb(255, 196, 92);
+const BAD: Color32 = Color32::from_rgb(255, 107, 94);
+const HP: Color32 = Color32::from_rgb(92, 214, 92);
+const SP: Color32 = Color32::from_rgb(86, 150, 255);
+
+const ALL: &str = "Alle Charaktere";
+/// How a character gets its picture.
+const PORTRAIT_HOW: &str = "Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.";
+/// Width the buttons and the character list on the right of the header take, with some space.
+const HEADER_RIGHT: f32 = 344.0;
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
+const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
+const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
+
+fn semi(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semi".into()))
+}
+
+fn reg(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+fn tone_color(t: Tone) -> Color32 {
+    match t {
+        Tone::Good => GOOD,
+        Tone::Warn => WARN,
+        Tone::Bad => BAD,
+        Tone::Quiet => MUTED,
+    }
+}
+
+fn duration_text(secs: f64) -> String {
+    let m = (secs / 60.0).round() as i64;
+    if m < 60 {
+        format!("{} min", m.max(0))
+    } else {
+        format!("{} h {} min", m / 60, m % 60)
+    }
+}
+
+/// A potion cell (`hp`: heal potions, else SP potions): count of all items of that kind
+/// together, how long they last at the current pace, colour and tooltip.
+fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
+    let what = if hp { "Heal-Pots" } else { "SP-Pots" };
+    if c.pots_dry && !hp {
+        return (
+            "alle?".into(),
+            "SP leer".into(),
+            BAD,
+            "Die SP sind leer und es kommt keine EXP mehr, obwohl Autohunt an ist: die SP-Pots sind vermutlich alle. Gezählt werden konnten sie nicht, weil das Inventar zu war.".into(),
+        );
+    }
+    let (stock, items) = if hp { (c.heal, &c.heal_items) } else { (c.pots, &c.pot_items) };
+    match stock {
+        Some((count, rate, age)) => {
+            let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
+            let color = match left {
+                _ if count == 0 => BAD,
+                Some(s) if s < 3600.0 => BAD,
+                Some(s) if s < 3.0 * 3600.0 => WARN,
+                _ => TEXT,
+            };
+            // An old count (inventory closed): no warning can come, so say so where it is seen.
+            let sub = if age > 900.0 {
+                "Inventar zu".to_string()
+            } else {
+                left.map_or(String::new(), |s| format!("reicht ~{}", duration_short(s)))
+            };
+            let mut tip = format!("{} {} im Inventar", fmt_int(count as u64), what);
+            // Which items: known ones by name, the others as "Item" (the inventory shows icons only).
+            let parts: Vec<String> = items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Item"), fmt_int(n as u64)))).collect();
+            if !parts.is_empty() {
+                tip.push_str(&format!(": {}", parts.join(", ")));
+            }
+            if let Some(r) = rate {
+                tip.push_str(&format!(", verbraucht etwa {:.0} pro Stunde beim Farmen", r));
+            }
+            if age > 120.0 {
+                tip.push_str(&format!(
+                    ". Zuletzt gesehen vor {}. Gezählt und gewarnt wird nur, solange das Inventar im Tab mit den Tränken offen ist.",
+                    duration_short(age)
+                ));
+            }
+            (fmt_int(count as u64), sub, if age > 900.0 { MUTED } else { color }, tip)
+        }
+        None => (
+            "–".into(),
+            "noch nicht gesehen".into(),
+            MUTED,
+            format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what),
+        ),
+    }
+}
+
+/// What to tell about the inventory window of a hunting character: closed, or another tab in
+/// front, for a minute or longer (a quick look elsewhere is fine).
+fn inv_hint(c: &CharView) -> Option<&'static str> {
+    if c.autohunt != Some(true) || c.inv_since < 60.0 {
+        return None;
+    }
+    match c.inv_view {
+        InvView::Closed => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::OtherTab => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
+        InvView::Potions => None,
+    }
+}
+
+/// Short duration for the overview cells: "45 min", "2:15 h", "109 h".
+fn duration_short(secs: f64) -> String {
+    let m = (secs / 60.0).round() as i64;
+    if m < 60 {
+        format!("{} min", m.max(0))
+    } else if m < 600 {
+        format!("{}:{:02} h", m / 60, m % 60)
+    } else {
+        format!("{} h", (m + 30) / 60)
+    }
+}
+
+/// Tiny Zeny amount for the overview cells (the label says Zeny): "8.436", "82,7k", "1,2M".
+fn zeny_tiny(z: f64) -> String {
+    if z >= 1_000_000.0 {
+        format!("{:.1}M", z / 1_000_000.0).replace('.', ",")
+    } else if z >= 100_000.0 {
+        format!("{:.0}k", z / 1000.0)
+    } else if z >= 10_000.0 {
+        format!("{:.1}k", z / 1000.0).replace('.', ",")
+    } else {
+        fmt_int(z.round() as u64)
+    }
+}
+
+/// Short Zeny amount: "8.436 z", "82,7k z", "1,24 Mio z".
+fn zeny_short(z: f64) -> String {
+    if z >= 1_000_000.0 {
+        format!("{} z", fmt_compact(z))
+    } else if z >= 10_000.0 {
+        format!("{:.1}k z", z / 1000.0).replace('.', ",")
+    } else {
+        format!("{} z", fmt_int(z.round() as u64))
+    }
+}
+
+/// Zeny per hour of all characters in the game together: their live rate, or the rate learned
+/// on their map while the live measurement is still short. Returns the sum, how many characters
+/// it covers and whether learned rates are part of it.
+fn zeny_rate_all(views: &[CharView]) -> (f64, usize, bool) {
+    let mut sum = 0.0;
+    let mut counted = 0;
+    let mut estimated = false;
+    for v in views.iter().filter(|v| v.state == ClientState::Live) {
+        if let Some(z) = v.zeny_per_h {
+            sum += z;
+            counted += 1;
+            estimated |= v.zeny_hist.is_some();
+        }
+    }
+    (sum, counted, estimated)
+}
+
+fn zeny_rate_all_tip(counted: usize, estimated: bool) -> String {
+    let mut tip = format!(
+        "Zeny pro Stunde aller eingeloggten Chars zusammen ({} {}), zu deinen eigenen Preisen, sonst NPC-Preis.",
+        counted,
+        if counted == 1 { "Char" } else { "Chars" }
+    );
+    if estimated {
+        tip.push_str(" ≈: Bei Chars, die erst kurz auf ihrer Map sind, zählt der dort früher gemessene Wert.");
+    }
+    tip
+}
+
+fn pct(v: f64) -> String {
+    format!("{:.1} %", v * 100.0).replace('.', ",")
+}
+
+/// Weight share and its colour: yellow from `weight_soon` ("almost full"), red from
+/// `weight_warn` (the full warning, a little before the autohunt's own limit).
+fn weight_share((cur, max, _): (u32, u32, f64), c: &CharView) -> (f64, Color32) {
+    let share = cur as f64 / max.max(1) as f64;
+    (share, if share >= c.weight_warn { BAD } else if share >= c.weight_soon { WARN } else { MUTED })
+}
+
+/// Base EXP share as text: exact, estimated while covered in the game, or a lower bound.
+fn base_pct(c: &CharView) -> Option<String> {
+    match (c.base_frac, c.base_frac_est, c.base_frac_min) {
+        (Some(f), _, _) => Some(pct(f)),
+        (None, Some(f), _) => Some(format!("≈ {}", pct(f))),
+        (None, None, Some(m)) => Some(format!("über {:.0} %", m * 100.0)),
+        _ => None,
+    }
+}
+
+fn full_tip(c: &CharView) -> String {
+    if c.autohunt != Some(true) {
+        return "Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.".into();
+    }
+    let source = match c.weight_per_h {
+        Some((r, WeightSource::Live)) => format!("Zunahme in dieser Sitzung: {:+.0} pro Stunde (für diese Map gibt es noch keine Daten von früher).", r),
+        Some((r, WeightSource::Blend { live_min, hist_h, own })) => format!(
+            "Zunahme {:+.0} pro Stunde: {} Daten {} auf dieser Map, verrechnet mit den letzten {:.0} Minuten. Je länger auf einer Map gefarmt wurde, desto genauer wird der Wert.",
+            r,
+            hours_text(hist_h),
+            if own { format!("von {}", c.name) } else { "aller Chars".to_string() },
+            live_min
+        ),
+        Some((r, WeightSource::OwnHistory(h))) => {
+            format!("Geschätzt aus {} Daten von {} auf dieser Map: {:+.0} pro Stunde. Ab 2 Minuten fließt die aktuelle Zunahme mit ein.", hours_text(h), c.name, r)
+        }
+        Some((r, WeightSource::MapHistory(h))) => {
+            format!("Geschätzt aus {} Daten aller Chars auf dieser Map: {:+.0} pro Stunde. Ab 2 Minuten fließt die aktuelle Zunahme mit ein.", hours_text(h), r)
+        }
+        None => "Noch keine Daten: auf bekannten Maps sofort, sonst nach 10 Minuten Autohunt.".into(),
+    };
+    // The potions the autopot drinks free weight while they last: counted in.
+    let pots = c.pot_weight.map_or(String::new(), |(w, per_h)| {
+        format!(
+            "\nMit eingerechnet: die Pots des Autopots wiegen {:.0} und werden mit etwa {:.0} pro Stunde verbraucht. Das macht Gewicht frei, bis sie alle sind.",
+            w, per_h
+        )
+    });
+    format!(
+        "Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}",
+        c.weight_full * 100.0,
+        c.weight_warn * 100.0,
+        source,
+        pots
+    )
+}
+
+/// Game windows over the character hide the bars of its monsters: how much, if that matters.
+fn cover_text(c: &CharView) -> Option<String> {
+    (c.kills_cover >= COVERED).then(|| {
+        format!(
+            "Fenster im Spiel (Inventar, Ausrüstung o. ä.) liegen über dem Char und verdecken {:.0} % des Bereichs, in dem die HP-Leisten seiner Monster erscheinen. Die Fenster dürfen offen bleiben, nur nicht direkt unter dem Char: zur Seite schieben, dann zählt der Tracker wieder die eigenen Kills.",
+            c.kills_cover * 100.0
+        )
+    })
+}
+
+/// Kill count for the overview, the note behind it ("Party"), and the explanation.
+fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
+    let with = c.kills_partners.join(", ");
+    let source = match c.kills_source {
+        KillSource::OwnExp => "aus den eigenen EXP-Meldungen: der Char teilt EXP mit keinem anderen Char hier (allein auf der Map oder außer Reichweite der anderen), jede Meldung ist also ein Monster, das er getötet hat, auch mit einem Schlag".to_string(),
+        KillSource::Party => format!(
+            "als Party-Kills aus den EXP-Meldungen: der Char teilt EXP mit {}, jede Meldung ist ein Monster, das einer von ihnen getötet hat. Seine eigenen Kills über die HP-Leisten sind hier nicht verlässlich, {} (Leisten von {} Monstern gesehen)",
+            if with.is_empty() { "anderen Chars" } else { &with },
+            if c.kills_cover >= COVERED { "Fenster verdecken seine Kämpfe" } else { "er trifft selbst kaum Monster (etwa als Support)" },
+            fmt_int(c.kills_bars)
+        ),
+        KillSource::Bars => {
+            let shares = if with.is_empty() { String::new() } else { format!(" (er teilt EXP mit {}, deshalb zählen seine EXP-Meldungen nicht als seine Kills)", with) };
+            format!("über die HP-Leisten der Monster: das Spiel zeigt sie nur dem Char, der das Monster getroffen hat, jedes zählt einmal. Nur eigene Kills, keine der Party. Monster, die vom ersten Treffer sterben, bekommen keine Leiste und fehlen{}", shares)
+        }
+    };
+    let party = c.kills_source == KillSource::Party;
+    let since = match (&c.kills_wall_since, c.kills_secs) {
+        (Some(t), Some(d)) => format!(" (seit {}, {})", t, duration_text(d)),
+        (Some(t), None) => format!(" seit {}", t),
+        _ => String::new(),
+    };
+    let rate = c.kills_per_h.map_or("die Rate pro Stunde kommt nach 90 Sekunden".to_string(), |r| format!("{} pro Stunde", fmt_int(r.round() as u64)));
+    let (total, secs) = if party { (c.party_total, c.party_total_secs) } else { (c.kills_total, c.kills_total_secs) };
+    let warn = match (c.kills_source, cover_text(c)) {
+        (KillSource::OwnExp, _) | (_, None) => String::new(),
+        (_, Some(t)) => format!("\nAchtung: {}", t),
+    };
+    match c.kills {
+        Some(n) => (
+            fmt_int(n),
+            TEXT,
+            if party { "Party".into() } else { String::new() },
+            format!(
+                "{} {} in dieser Messung{}, {}. Gesamt seit Beginn der Aufzeichnung: {} in {} Zählzeit. Gezählt {}.{}",
+                fmt_int(n),
+                if party { "Party-Kills" } else { "Kills" },
+                since,
+                rate,
+                fmt_int(total),
+                duration_text(secs),
+                source,
+                warn
+            ),
+        ),
+        None => ("–".into(), MUTED, String::new(), "Kills werden gezählt, sobald der Client sichtbar ist (nicht minimiert).".into()),
+    }
+}
+
+/// What the session clock means.
+fn session_tip(c: &CharView) -> String {
+    let mut t = format!(
+        "Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Klick auf den Char). Die Gesamtwerte laufen weiter.",
+        c.kills_wall_since.clone().unwrap_or_default(),
+        c.kills_secs.map_or(String::new(), |d| format!(" ({})", duration_text(d)))
+    );
+    // Zeny/h may have started later (the battle log was readable only then).
+    if let (Some(z), Some(k)) = (c.zeny_secs, c.kills_secs) {
+        if k - z > 60.0 {
+            t.push_str(&format!("\nZeny/h misst seit {}.", duration_text(z)));
+        }
+    }
+    t
+}
+
+fn zeny_text(z: f64) -> String {
+    if z >= 1_000_000.0 {
+        format!("{} z", fmt_compact(z))
+    } else {
+        format!("{} z", fmt_int(z.round() as u64))
+    }
+}
+
+/// Start of the recording: "11.10.2026 01:05 Uhr" (files of earlier versions: the day only).
+fn since_text(since: &str) -> String {
+    if since.contains(':') {
+        format!("{} Uhr", since)
+    } else {
+        since.to_string()
+    }
+}
+
+fn zeny_tip(c: &CharView) -> String {
+    let total = c.zeny_total.as_ref().map_or(String::new(), |(z, since, secs)| {
+        format!("\nGesamt seit Beginn der Aufzeichnung ({}): {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen)", since_text(since), zeny_text(*z as f64), duration_text(*secs))
+    });
+    zeny_tip_rate(c) + &total
+}
+
+fn zeny_tip_rate(c: &CharView) -> String {
+    if let (Some(z), Some((h, own))) = (c.zeny_per_h, c.zeny_hist) {
+        return format!(
+            "Geschätzt aus {} Loot-Daten {} auf dieser Map: {} pro Stunde. Nach 90 Sekunden auf der Map zählt der aktuelle Loot.",
+            hours_text(h),
+            if own { format!("von {}", c.name) } else { "aller Chars".to_string() },
+            zeny_text(z)
+        );
+    }
+    if c.loot.is_empty() && c.loot_unknown.is_empty() {
+        return "Wert der aufgehobenen Items beim NPC-Händler. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“) einschalten.".into();
+    }
+    let mut t = format!(
+        "Wert der aufgehobenen Items beim NPC-Händler, seit Betreten der Map{}: {}",
+        c.zeny_secs.map_or(String::new(), |d| format!(" ({} gemessen)", duration_text(d))),
+        zeny_text(c.loot_zeny as f64)
+    );
+    for (name, n, z) in c.loot.iter().take(6) {
+        t.push_str(&format!("\n{} × {}: {}", n, name, zeny_text(*z as f64)));
+    }
+    if !c.loot_unknown.is_empty() {
+        t.push_str(&format!("\nOhne bekannten NPC-Preis: {}", c.loot_unknown.join(", ")));
+    }
+    t
+}
+
+fn bar_estimate_tip(c: &CharView) -> String {
+    format!(
+        "Die Kampfmeldung dieses Chars zeigt keine EXP, deshalb grob über den EXP-Balken geschätzt: gemessen wird die Zeit zwischen den Pixel-Schritten des Base-Balkens (bei Lv 66 ist ein Pixel rund 780.000 EXP). Bisher {} Schritte, ab {} gibt es einen Wert, mit jedem weiteren wird er genauer. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.",
+        c.bar_steps.0, c.bar_steps.1
+    )
+}
+
+
+fn hours_text(h: f64) -> String {
+    if h < 1.0 {
+        format!("{:.0} min", h * 60.0)
+    } else {
+        format!("{:.1} h", h).replace('.', ",")
+    }
+}
+
+/// "≈" in front of forecasts that rest on logged data rather than this session's.
+fn estimated(c: &CharView, text: String) -> String {
+    match c.weight_per_h {
+        Some((_, WeightSource::OwnHistory(_) | WeightSource::MapHistory(_))) => format!("≈ {}", text),
+        _ => text,
+    }
+}
+
+fn weight_text(w: (u32, u32, f64)) -> String {
+    let share = w.0 as f64 / w.1.max(1) as f64;
+    let age = if w.2 >= 120.0 { format!(", vor {}", duration_text(w.2)) } else { String::new() };
+    format!("{} / {} ({:.0} %{})", fmt_int(w.0 as u64), fmt_int(w.1 as u64), share * 100.0, age)
+}
+
+// The game overlay lives in its own file but inside this module, so it shares the palette, the
+// helpers and the portrait textures of the overview.
+#[path = "overlay.rs"]
+mod overlay;
+// The Landgris calculator: the card on a character's page and `App::open_calculator`.
+#[path = "calc_ui.rs"]
+mod calc_ui;
+// In-app updates: the header button, its panel and the line on the help page.
+#[path = "update_ui.rs"]
+mod update_ui;
+// The "Markt" page: prices of the player stores, sharing and the market server.
+#[path = "market_ui.rs"]
+mod market_ui;
+
+pub struct App {
+    shared: Arc<Mutex<Shared>>,
+    /// Selected client, `None` = overview.
+    selected: Option<isize>,
+    tex: HashMap<isize, (u64, TextureHandle)>,
+    /// Icons of inventory items (SP potions), by signature.
+    pot_tex: HashMap<String, TextureHandle>,
+    icon: Option<TextureHandle>,
+    banner: Option<(String, Instant)>,
+    first: bool,
+    start_minimized: bool,
+    /// The price list is open (Zeny bag at the top).
+    show_prices: bool,
+    /// Text in each item's price field while it is edited.
+    price_edit: HashMap<String, String>,
+    /// Telegram: the network thread, the settings page is open (paper plane at the top), the token
+    /// field (and the saved token it was last filled from), and whether it shows the token.
+    notifier: Notifier,
+    show_notify: bool,
+    tg_token: String,
+    tg_token_seen: String,
+    tg_show: bool,
+    /// The guide is open ("?" at the top; by itself on the very first start).
+    show_help: bool,
+    /// A picture of the overview is being taken for Telegram (since when).
+    capture: Option<Instant>,
+    /// The game overlay: its settings panel and the state of its window.
+    overlay: overlay::OverlayUi,
+    /// The night-rest setting is open under the header (moon next to the name).
+    show_plan: bool,
+    /// The times of the storage plan (night, away, WoE) are unfolded.
+    plan_settings: bool,
+    /// "Gesamt auf 0 setzen" was clicked once and waits for the confirmation (since when).
+    zeny_reset_ask: Option<Instant>,
+    /// The "Markt" page is open (stall at the top), and its state.
+    show_market: bool,
+    market: market_ui::MarketUi,
+    /// The reset button of this map was clicked once and waits for the confirmation.
+    map_reset_ask: Option<(String, Instant)>,
+    /// "Entfernen" was clicked at this character name and waits for the confirmation.
+    name_remove_ask: Option<(String, Instant)>,
+    /// Updates: the check in the background and their place in the window.
+    update: update_ui::UpdateUi,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, show_help: bool) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(REGULAR)));
+        fonts.font_data.insert("inter-semi".into(), Arc::new(egui::FontData::from_static(SEMIBOLD)));
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "inter".into());
+        let mut semi_fam = vec!["inter-semi".to_string()];
+        semi_fam.extend(fonts.families.get(&FontFamily::Proportional).unwrap().iter().skip(1).cloned());
+        fonts.families.insert(FontFamily::Name("semi".into()), semi_fam);
+        cc.egui_ctx.set_fonts(fonts);
+
+        let mut style = (*cc.egui_ctx.global_style()).clone();
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = BG;
+        v.window_fill = SURFACE;
+        v.extreme_bg_color = BG;
+        v.widgets.noninteractive.bg_fill = SURFACE;
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        v.widgets.inactive.bg_fill = SURFACE;
+        v.widgets.inactive.weak_bg_fill = SURFACE;
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+        v.widgets.inactive.corner_radius = CornerRadius::same(8);
+        v.widgets.hovered.bg_fill = LINE;
+        v.widgets.hovered.weak_bg_fill = LINE;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, MUTED);
+        v.widgets.hovered.corner_radius = CornerRadius::same(8);
+        v.widgets.active.bg_fill = LINE;
+        v.widgets.active.weak_bg_fill = LINE;
+        v.widgets.active.corner_radius = CornerRadius::same(8);
+        v.widgets.open.bg_fill = LINE;
+        v.widgets.open.weak_bg_fill = LINE;
+        v.widgets.open.corner_radius = CornerRadius::same(8);
+        v.selection.bg_fill = Color32::from_rgba_unmultiplied(255, 173, 33, 60);
+        v.selection.stroke = Stroke::new(1.0, BASE);
+        v.window_corner_radius = CornerRadius::same(10);
+        v.menu_corner_radius = CornerRadius::same(10);
+        v.window_stroke = Stroke::new(1.0, LINE);
+        style.visuals = v;
+        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        style.interaction.selectable_labels = false;
+        style.spacing.button_padding = Vec2::new(10.0, 5.0);
+        style.text_styles.insert(egui::TextStyle::Body, reg(14.0));
+        style.text_styles.insert(egui::TextStyle::Button, reg(14.0));
+        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
+        cc.egui_ctx.set_global_style(style);
+
+        let icon = grindwatch::imageops::load_png_rgba_bytes(ICON).ok().map(|i| {
+            cc.egui_ctx.load_texture("icon", egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.data), TextureOptions::LINEAR)
+        });
+        Self {
+            shared,
+            selected: None,
+            tex: HashMap::new(),
+            pot_tex: HashMap::new(),
+            icon,
+            banner: None,
+            first: true,
+            start_minimized,
+            show_prices: false,
+            price_edit: HashMap::new(),
+            notifier,
+            show_notify: false,
+            tg_token: String::new(),
+            tg_token_seen: String::new(),
+            tg_show: false,
+            show_help,
+            capture: None,
+            overlay: Default::default(),
+            show_plan: false,
+            plan_settings: false,
+            zeny_reset_ask: None,
+            map_reset_ask: None,
+            name_remove_ask: None,
+            update: update_ui::UpdateUi::new(&cc.egui_ctx),
+            show_market: false,
+            market: Default::default(),
+        }
+    }
+
+    fn avatar_tex(&mut self, ctx: &egui::Context, id: isize, av: &Option<(u64, Arc<Rgba>)>) -> Option<TextureHandle> {
+        let (ver, img) = av.as_ref()?;
+        if let Some((v, t)) = self.tex.get(&id) {
+            if v == ver {
+                return Some(t.clone());
+            }
+        }
+        let t = ctx.load_texture(
+            format!("av_{}_{}", id, ver),
+            egui::ColorImage::from_rgba_unmultiplied([img.w as usize, img.h as usize], &img.data),
+            TextureOptions::LINEAR,
+        );
+        self.tex.insert(id, (*ver, t.clone()));
+        Some(t)
+    }
+
+    /// The icon of an inventory item (SP potions), made once per signature.
+    fn pot_icon(&mut self, ctx: &egui::Context, sig: &str, icon: &Rgba) -> TextureHandle {
+        self.pot_tex
+            .entry(sig.to_string())
+            .or_insert_with(|| ctx.load_texture(format!("pot_{}", sig), egui::ColorImage::from_rgba_unmultiplied([icon.w as usize, icon.h as usize], &icon.data), TextureOptions::NEAREST))
+            .clone()
+    }
+
+    fn avatar(&mut self, ui: &mut egui::Ui, c: &CharView, size: f32) {
+        let ctx = ui.ctx().clone();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let r = CornerRadius::same((size * 0.22) as u8);
+        ui.painter().rect_filled(rect, r, SURFACE);
+        if let Some(t) = self.avatar_tex(&ctx, c.id, &c.avatar) {
+            egui::Image::new((t.id(), Vec2::splat(size))).corner_radius(r).paint_at(ui, rect);
+        } else {
+            let initial = c.name.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, semi(size * 0.42), MUTED);
+            if !c.name.starts_with("Name wird") {
+                resp.on_hover_text(PORTRAIT_HOW);
+            }
+        }
+        if c.state == ClientState::Minimized {
+            ui.painter().rect_filled(rect, r, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
+        }
+    }
+
+    /// Thin in-game style bar; red below a quarter for HP.
+    fn vital_bar(p: &egui::Painter, rect: Rect, v: Option<Vital>, color: Color32) {
+        p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(40, 43, 74));
+        if let Some(v) = v {
+            let fill = if color == HP && v.share() < 0.25 { BAD } else { color };
+            let w = rect.width() * v.share().clamp(0.0, 1.0) as f32;
+            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(w, rect.height())), CornerRadius::same(2), fill);
+        }
+    }
+
+    fn vital_text(label: &str, v: Option<Vital>) -> String {
+        match v {
+            Some(v) => format!("{} {} / {} ({:.0} %)", label, fmt_int(v.cur as u64), fmt_int(v.max as u64), v.share() * 100.0),
+            None => format!("{} –", label),
+        }
+    }
+
+    fn exp_strip(ui: &mut egui::Ui, c: &CharView) {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 14.0), Sense::hover());
+        let p = ui.painter();
+        let label_w = 64.0;
+        let mid = rect.center().x;
+        let left = Rect::from_min_max(rect.min, Pos2::new(mid - label_w / 2.0 - 3.0, rect.max.y));
+        let right = Rect::from_min_max(Pos2::new(mid + label_w / 2.0 + 3.0, rect.min.y), rect.max);
+        let track = Color32::from_rgb(40, 43, 74);
+        p.rect_filled(left, CornerRadius::same(4), track);
+        p.rect_filled(right, CornerRadius::same(4), track);
+        if let Some(b) = c.base_frac.or(c.base_frac_est) {
+            let fw = left.width() * b as f32;
+            let color = if c.base_frac.is_some() { BASE } else { BASE.gamma_multiply(0.7) };
+            p.rect_filled(Rect::from_min_max(Pos2::new(left.max.x - fw, left.min.y), left.max), CornerRadius::same(4), color);
+        } else if c.base_hidden {
+            // Hatched: the end of the fill is covered in the game (chat input line).
+            let mut x = left.min.x;
+            while x < left.max.x {
+                p.line_segment([Pos2::new(x, left.max.y), Pos2::new((x + 8.0).min(left.max.x), left.min.y)], Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 173, 33, 90)));
+                x += 6.0;
+            }
+        }
+        if let Some(j) = c.job_frac {
+            let fw = right.width() * j as f32;
+            p.rect_filled(Rect::from_min_max(right.min, Pos2::new(right.min.x + fw, right.max.y)), CornerRadius::same(4), JOB);
+        }
+        for k in 1..10 {
+            for r in [left, right] {
+                let x = r.min.x + r.width() * k as f32 / 10.0;
+                p.line_segment([Pos2::new(x, r.min.y + 4.0), Pos2::new(x, r.max.y - 4.0)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(26, 28, 48, 90)));
+            }
+        }
+        let lab = Rect::from_center_size(rect.center(), Vec2::new(label_w, rect.height() + 6.0));
+        p.rect_filled(lab, CornerRadius::same(5), BG);
+        p.text(lab.center(), egui::Align2::CENTER_CENTER, c.level.map_or("Lv –".into(), |l| format!("Lv {}", l)), semi(12.0), TEXT);
+    }
+
+    fn spark(ui: &mut egui::Ui, c: &CharView) {
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::hover());
+        let p = ui.painter();
+        if c.spark.len() < 2 {
+            let y = rect.max.y - 1.0;
+            let mut x = rect.min.x;
+            while x < rect.max.x {
+                p.line_segment([Pos2::new(x, y), Pos2::new((x + 4.0).min(rect.max.x), y)], Stroke::new(1.0, LINE));
+                x += 9.0;
+            }
+            p.text(Pos2::new(rect.min.x, rect.max.y - 8.0), egui::Align2::LEFT_BOTTOM, "Der Verlauf erscheint nach den ersten 10 Minuten", reg(12.0), MUTED);
+            return;
+        }
+        let hi = c.spark.iter().cloned().fold(f32::MIN, f32::max);
+        let lo = c.spark.iter().cloned().fold(f32::MAX, f32::min);
+        let mid = (hi + lo) / 2.0;
+        let half = ((hi - lo) / 2.0).max(mid.abs() * 0.08).max(1.0) * 1.25;
+        let n = c.spark.len();
+        let pts: Vec<Pos2> = c
+            .spark
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let t = ((v - (mid - half)) / (2.0 * half)).clamp(0.0, 1.0);
+                Pos2::new(rect.min.x + rect.width() * i as f32 / (n - 1) as f32, rect.max.y - 3.0 - (rect.height() - 8.0) * t)
+            })
+            .collect();
+        let mut mesh = egui::Mesh::default();
+        for (i, pt) in pts.iter().enumerate() {
+            let a = (i * 2) as u32;
+            mesh.colored_vertex(*pt, Color32::from_rgba_unmultiplied(255, 173, 33, 46));
+            mesh.colored_vertex(Pos2::new(pt.x, rect.max.y), Color32::from_rgba_unmultiplied(255, 173, 33, 0));
+            if i > 0 {
+                mesh.add_triangle(a - 2, a - 1, a);
+                mesh.add_triangle(a - 1, a, a + 1);
+            }
+        }
+        p.add(mesh);
+        p.add(egui::Shape::line(pts.clone(), Stroke::new(2.0, BASE)));
+        if let Some(last) = pts.last() {
+            p.circle_filled(*last, 3.5, BASE);
+        }
+        if resp.hovered() {
+            if let Some(h) = ui.ctx().pointer_hover_pos() {
+                let i = (((h.x - rect.min.x) / rect.width()) * (n - 1) as f32).round().clamp(0.0, (n - 1) as f32) as usize;
+                let mins = (n - 1 - i) * 5;
+                resp.on_hover_text(format!("{} pro Stunde, vor {} min", fmt_compact(c.spark[i] as f64), mins));
+            }
+        }
+    }
+
+    fn status_row(ui: &mut egui::Ui, label: &str, (tone, text): &(Tone, String)) -> egui::Response {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(Pos2::new(r.center().x, r.center().y + 1.0), 4.0, tone_color(*tone));
+            ui.add_sized(Vec2::new(78.0, 18.0), egui::Label::new(RichText::new(label).font(reg(13.0)).color(MUTED)));
+            ui.add(egui::Label::new(RichText::new(text).font(reg(13.5)).color(TEXT)).wrap());
+        })
+        .response
+    }
+
+    /// A labelled value on one line: muted label, the value in semibold, an optional second
+    /// value after it.
+    fn stat(ui: &mut egui::Ui, label: &str, value: &str, sub: &str, color: Color32, tip: &str) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new(label).font(reg(10.0)).color(MUTED)).on_hover_text(tip);
+            ui.add(egui::Label::new(RichText::new(value).font(semi(12.5)).color(color)).truncate()).on_hover_text(tip);
+            if !sub.is_empty() {
+                ui.add(egui::Label::new(RichText::new(sub).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(tip);
+            }
+        });
+    }
+
+    /// The Zeny bag button at the top: opens the price list.
+    fn zeny_bag(ui: &mut egui::Ui, active: bool) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
+        }
+        let c = r.center();
+        let gold = BASE;
+        let dark = Color32::from_rgb(200, 128, 18);
+        // Neck and tie, then the round body with a "z".
+        p.add(egui::Shape::convex_polygon(
+            vec![c + Vec2::new(-4.5, -9.0), c + Vec2::new(4.5, -9.0), c + Vec2::new(2.5, -4.5), c + Vec2::new(-2.5, -4.5)],
+            dark,
+            Stroke::NONE,
+        ));
+        p.circle_filled(c + Vec2::new(0.0, 2.5), 7.5, gold);
+        p.line_segment([c + Vec2::new(-3.5, -4.5), c + Vec2::new(3.5, -4.5)], Stroke::new(1.6, Color32::from_rgb(120, 70, 10)));
+        p.text(c + Vec2::new(0.0, 2.8), egui::Align2::CENTER_CENTER, "z", semi(11.0), BG);
+        resp
+    }
+
+    /// The night-rest chip next to the name: a crescent moon and the times ("23:30–08:30").
+    /// Small circular-arrow button that resets something; `armed` while its confirmation is open.
+    fn reset_icon(ui: &mut egui::Ui, armed: bool) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(20.0, 17.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || armed {
+            p.rect_filled(r.expand(1.0), CornerRadius::same(5), if armed { Color32::from_rgba_unmultiplied(255, 196, 92, 40) } else { LINE });
+        }
+        let col = if armed { WARN } else if resp.hovered() { TEXT } else { MUTED };
+        let c = r.center();
+        let rad = 5.0;
+        // An open circle from the top right round to the top left, the arrow head at its start.
+        let pts: Vec<Pos2> = (0..=24)
+            .map(|i| {
+                let a = (-55.0 + i as f32 * 12.5_f32).to_radians();
+                Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin())
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+        let a = (-55.0_f32).to_radians();
+        let start = Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin());
+        let dir = Vec2::new(a.sin(), -a.cos());
+        let perp = Vec2::new(-dir.y, dir.x);
+        p.add(egui::Shape::convex_polygon(vec![start + dir * 3.0, start - dir * 1.2 + perp * 2.6, start - dir * 1.2 - perp * 2.6], col, Stroke::NONE));
+        resp
+    }
+
+    /// The bell of the storage plan (our own drawing), about 13 × 15 around `c`: dome, flared
+    /// body, rim, knob on top and the clapper below.
+    fn paint_bell(p: &egui::Painter, c: Pos2, col: Color32) {
+        let mut body: Vec<Pos2> = (0..=10)
+            .map(|i| {
+                let a = std::f32::consts::PI * i as f32 / 10.0;
+                Pos2::new(c.x - 4.4 * a.cos(), c.y - 1.8 - 4.4 * a.sin())
+            })
+            .collect();
+        body.extend([Pos2::new(c.x + 5.2, c.y + 2.6), Pos2::new(c.x + 6.6, c.y + 4.0), Pos2::new(c.x - 6.6, c.y + 4.0), Pos2::new(c.x - 5.2, c.y + 2.6)]);
+        p.add(egui::Shape::convex_polygon(body, col, Stroke::NONE));
+        p.circle_filled(Pos2::new(c.x, c.y - 6.8), 1.3, col);
+        p.circle_filled(Pos2::new(c.x, c.y + 5.8), 1.6, col);
+    }
+
+    fn bell_chip_width(ui: &egui::Ui, times: Option<&str>) -> f32 {
+        times.map_or(24.0, |t| 27.0 + ui.painter().layout_no_wrap(t.to_string(), reg(12.0), TEXT).size().x)
+    }
+
+    /// The storage plan in the header: a small bell (our own drawing) and the deadline of the
+    /// next run; red when it is due within 15 minutes.
+    fn bell_chip(ui: &mut egui::Ui, active: bool, urgent: bool, times: Option<&str>) -> egui::Response {
+        let font = reg(12.0);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(Self::bell_chip_width(ui, times), 24.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
+        }
+        Self::paint_bell(p, Pos2::new(r.left() + 11.5, r.center().y - 0.5), if urgent { BAD } else { BASE });
+        if let Some(t) = times {
+            p.text(Pos2::new(r.left() + 21.0, r.center().y), egui::Align2::LEFT_CENTER, t, font, if urgent { BAD } else { TEXT });
+        }
+        resp
+    }
+
+    /// A time of day as two drag values (hours : minutes); true when it changed.
+    fn time_edit(ui: &mut egui::Ui, minutes: &mut u32) -> bool {
+        let mut h = *minutes / 60 % 24;
+        let mut m = *minutes % 60;
+        let ch = ui.add(egui::DragValue::new(&mut h).range(0..=23).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
+        ui.label(RichText::new(":").font(reg(13.0)).color(TEXT));
+        let cm = ui.add(egui::DragValue::new(&mut m).range(0..=59).speed(0.5).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
+        if ch || cm {
+            *minutes = h * 60 + m;
+        }
+        ch || cm
+    }
+
+    /// A text button with a small chevron that points down when folded, up when open.
+    fn fold_button(ui: &mut egui::Ui, text: &str, open: bool) -> egui::Response {
+        let font = reg(12.5);
+        let w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), MUTED).size().x;
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w + 16.0, 20.0), Sense::click());
+        let col = if resp.hovered() { TEXT } else { MUTED };
+        let p = ui.painter();
+        p.text(Pos2::new(r.left(), r.center().y), egui::Align2::LEFT_CENTER, text, font, col);
+        let c = Pos2::new(r.right() - 5.0, r.center().y);
+        let d = if open { -2.0 } else { 2.0 };
+        p.line_segment([Pos2::new(c.x - 3.5, c.y - d), Pos2::new(c.x, c.y + d)], Stroke::new(1.4, col));
+        p.line_segment([Pos2::new(c.x, c.y + d), Pos2::new(c.x + 3.5, c.y - d)], Stroke::new(1.4, col));
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// A small rounded tag: the window of a storage run, a weekday, a mode.
+    fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
+        Self::tag(ui, text, semi(12.0), fg, bg, None)
+    }
+
+    /// A rounded tag drawn in one piece (so that a row of them wraps as a whole): a small
+    /// picture in front if given, then the text.
+    fn tag(ui: &mut egui::Ui, text: &str, font: FontId, fg: Color32, bg: Color32, pic: Option<egui::TextureId>) -> egui::Response {
+        const PIC: f32 = 16.0;
+        let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
+        let left = if pic.is_some() { 2.0 + PIC + 5.0 } else { 7.0 };
+        let size = Vec2::new(left + galley.size().x + 7.0, (galley.size().y + 4.0).max(PIC + 4.0).round());
+        let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            p.rect_filled(r, CornerRadius::same(6), bg);
+            if let Some(t) = pic {
+                let at = Rect::from_min_size(Pos2::new(r.left() + 2.0, r.center().y - PIC / 2.0), Vec2::splat(PIC));
+                egui::Image::new((t, Vec2::splat(PIC))).corner_radius(4).paint_at(ui, at);
+            }
+            p.galley(Pos2::new(r.left() + left, r.center().y - galley.size().y / 2.0), galley, fg);
+        }
+        resp
+    }
+
+    /// A character of a storage run as a small tag: its portrait while its client is open, and
+    /// the name.
+    fn char_chip(&mut self, ui: &mut egui::Ui, name: &str, views: &[CharView], color: Color32) {
+        let ctx = ui.ctx().clone();
+        let pic = views
+            .iter()
+            .find(|v| v.avatar.is_some() && grindwatch::names::same_char(&v.name, name))
+            .and_then(|v| self.avatar_tex(&ctx, v.id, &v.avatar))
+            .map(|t| t.id());
+        Self::tag(ui, name, reg(12.5), color, BG, pic);
+    }
+
+    /// Why a storage run comes when it does, for the texts after its time.
+    fn run_reason(r: &grindwatch::storageplan::Run) -> &'static str {
+        if r.before_woe {
+            "vor der WoE"
+        } else if r.before_away {
+            "bevor du weg bist"
+        } else if r.before_sleep {
+            "vor dem Schlafen"
+        } else if r.everyone {
+            "einmal alle"
+        } else {
+            ""
+        }
+    }
+
+    /// The time tag of a storage run, `from` and `until` in seconds from now: text and colours.
+    /// `next`: the next run (its colour says how urgent it is); `words`: "zwischen 01:10 und
+    /// 02:30" instead of "01:10–02:30".
+    fn run_when(from: f64, until: f64, next: bool, words: bool) -> (String, Color32, Color32) {
+        let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
+        let (text, open) = if until <= 60.0 {
+            ("jetzt".to_string(), true)
+        } else if from <= 60.0 {
+            (format!("bis {}", clock(until)), true)
+        } else if words {
+            (format!("zwischen {} und {}", clock(from), clock(until)), false)
+        } else {
+            (format!("{}–{}", clock(from), clock(until)), false)
+        };
+        let (fg, bg) = match (next, open) {
+            (true, true) if until <= 900.0 => (BG, BAD),
+            (true, true) => (BG, BASE),
+            _ => (TEXT, LINE),
+        };
+        (text, fg, bg)
+    }
+
+    /// The storage plan under the header (bell): the runs of the next 24 hours, and folded away
+    /// the times it keeps free (night, away from the PC, WoE).
+    fn plan_panel(&mut self, ui: &mut egui::Ui) {
+        let mut cfg = self.notifier.state().cfg.clone();
+        let mut changed = false;
+        let (plan, planned, views) = {
+            let s = self.shared.lock().unwrap();
+            (s.plan.clone(), s.plan_at, s.views.clone())
+        };
+        ui.add_space(6.0);
+        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Storage Plan").font(semi(15.0)).color(TEXT)).on_hover_text(
+                    "Wann du welche Inventare entleerst, damit du so selten wie möglich an den PC musst. In der Nachtruhe, wenn du nicht am PC bist, und in der WoE plant er nichts; das Entleeren davor kommt direkt vorher.",
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Self::fold_button(ui, "Zeiten", self.plan_settings).on_hover_text("Nachtruhe, Zeiten ohne PC und WoE").clicked() {
+                        self.plan_settings = !self.plan_settings;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            // The runs: the time as a tag in its own column, the characters beside it.
+            let elapsed = planned.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            if plan.is_empty() {
+                ui.label(RichText::new("In den nächsten 24 Stunden musst du kein Inventar entleeren.").font(reg(13.0)).color(GOOD));
+            }
+            let whens: Vec<(String, Color32, Color32)> = plan.iter().enumerate().map(|(k, r)| Self::run_when((r.from - elapsed).max(0.0), r.until - elapsed, k == 0, false)).collect();
+            let column = whens.iter().map(|(t, ..)| ui.painter().layout_no_wrap(t.clone(), semi(12.0), TEXT).size().x + 14.0).fold(0.0, f32::max);
+            for (k, (r, (when, fg, bg))) in plan.iter().zip(&whens).enumerate() {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    let tag = Self::pill(ui, when, *fg, *bg);
+                    ui.add_space((column - tag.rect.width()).max(0.0) + 4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for name in &r.chars {
+                            self.char_chip(ui, name, &views, if k == 0 { TEXT } else { MUTED });
+                        }
+                        let reason = Self::run_reason(r);
+                        if !reason.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(reason).font(reg(12.0)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+            if self.plan_settings {
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(2.0);
+                egui::Grid::new("plan_times").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
+                    // Night rest: bedtime and hours.
+                    changed |= ui.checkbox(&mut cfg.sleep_on, RichText::new("Nachtruhe").font(reg(13.0)).color(TEXT)).changed();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        changed |= Self::time_edit(ui, &mut cfg.sleep_start_min);
+                        ui.label(RichText::new("für").font(reg(12.5)).color(MUTED));
+                        changed |= ui.add(egui::DragValue::new(&mut cfg.sleep_hours).range(1.0..=16.0).speed(0.1).fixed_decimals(1).suffix(" h")).changed();
+                    });
+                    ui.end_row();
+                    // Away from the PC: from, to and the weekdays.
+                    changed |= ui
+                        .checkbox(&mut cfg.away_on, RichText::new("Nicht am PC").font(reg(13.0)).color(TEXT))
+                        .on_hover_text("Zum Beispiel die Arbeitszeit")
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        changed |= Self::time_edit(ui, &mut cfg.away_start_min);
+                        ui.label(RichText::new("–").font(reg(12.5)).color(MUTED));
+                        changed |= Self::time_edit(ui, &mut cfg.away_end_min);
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        for (i, d) in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].iter().enumerate() {
+                            let on = cfg.away_days & (1 << i) != 0;
+                            let (fg, bg) = if on && cfg.away_on { (BG, BASE) } else if on { (TEXT, LINE) } else { (MUTED, SURFACE) };
+                            if Self::pill(ui, d, fg, bg).interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                cfg.away_days ^= 1 << i;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    // War of Emperium, official times in local time.
+                    let local = |m: u32| (chrono::Utc::now().date_naive().and_hms_opt(m / 60, m % 60, 0).map(|t| chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(t, chrono::Utc).with_timezone(&chrono::Local).format("%H:%M").to_string())).unwrap_or_default();
+                    let (a, b) = if cfg.woe_sea { (14 * 60, 15 * 60) } else { (19 * 60, 20 * 60) };
+                    changed |= ui
+                        .checkbox(&mut cfg.woe_on, RichText::new("WoE").font(reg(13.0)).color(TEXT))
+                        .on_hover_text("Kein Entleeren in der WoE (offizielle Zeiten von Ragnarok Zero Global). Das Entleeren davor kommt in der Stunde vor der WoE.")
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new(format!("Mi + So {}–{}", local(a), local(b))).font(reg(12.5)).color(MUTED));
+                        changed |= ui.selectable_value(&mut cfg.woe_sea, false, RichText::new("EU").font(reg(12.0))).changed();
+                        changed |= ui.selectable_value(&mut cfg.woe_sea, true, RichText::new("SEA").font(reg(12.0))).changed();
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(4.0);
+                changed |= ui.checkbox(&mut cfg.plan_show, RichText::new("In der Übersicht anzeigen").font(reg(12.5)).color(MUTED)).changed();
+            }
+        });
+        if changed {
+            {
+                let mut s = self.notifier.state();
+                s.cfg.plan_show = cfg.plan_show;
+                s.cfg.sleep_on = cfg.sleep_on;
+                s.cfg.sleep_start_min = cfg.sleep_start_min;
+                s.cfg.sleep_hours = cfg.sleep_hours;
+                s.cfg.away_on = cfg.away_on;
+                s.cfg.away_start_min = cfg.away_start_min;
+                s.cfg.away_end_min = cfg.away_end_min;
+                s.cfg.away_days = cfg.away_days;
+                s.cfg.woe_on = cfg.woe_on;
+                s.cfg.woe_sea = cfg.woe_sea;
+            }
+            self.notifier.send(Cmd::Save);
+        }
+    }
+
+    /// The Telegram button at the top (a paper plane): opens the Telegram settings. The dot:
+    /// connected (green), or the last message failed (red).
+    fn telegram_button(ui: &mut egui::Ui, active: bool, dot: Option<Color32>) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
+        }
+        let c = r.center() + Vec2::new(-0.5, 0.5);
+        let col = if active || resp.hovered() { TEXT } else { Color32::from_rgb(120, 190, 240) };
+        // Paper plane flying to the upper right: the wing, the fold and the tail.
+        let (tip, left, tail, fold) = (c + Vec2::new(7.5, -6.5), c + Vec2::new(-7.5, -0.5), c + Vec2::new(1.0, 7.0), c + Vec2::new(-1.2, 2.2));
+        p.add(egui::Shape::convex_polygon(vec![left, tip, fold], col, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(vec![fold, tip, tail], col.gamma_multiply(0.75), Stroke::NONE));
+        p.line_segment([fold, tip], Stroke::new(1.2, BG));
+        if let Some(dot) = dot {
+            p.circle_filled(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, dot);
+            p.circle_stroke(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, Stroke::new(1.5, BG));
+        }
+        resp
+    }
+
+    /// One step of the guide: a number, then text with the commands and names to type in gold.
+    fn guide_step(ui: &mut egui::Ui, n: usize, parts: &[(&str, bool)]) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 9.0, LINE);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n.to_string(), semi(11.0), TEXT);
+            let mut job = egui::text::LayoutJob::default();
+            for (text, strong) in parts {
+                let fmt = egui::TextFormat { font_id: if *strong { semi(12.5) } else { reg(12.5) }, color: if *strong { BASE } else { TEXT }, ..Default::default() };
+                job.append(text, 0.0, fmt);
+            }
+            ui.add(egui::Label::new(job).wrap());
+        });
+        ui.add_space(3.0);
+    }
+
+    /// Where the token is kept, as the player would look for it.
+    fn config_place() -> String {
+        #[cfg(windows)]
+        if std::env::var_os("GRINDWATCH_HOME").is_none() {
+            return "%APPDATA%\\Grindwatch\\config.json".into();
+        }
+        grindwatch::config::config_path().display().to_string()
+    }
+
+    fn notify_guide(ui: &mut egui::Ui) {
+        Self::guide_step(ui, 1, &[("In Telegram nach ", false), ("@BotFather", true), (" suchen (das offizielle Konto mit blauem Haken) und den Chat öffnen.", false)]);
+        Self::guide_step(ui, 2, &[("", false), ("/newbot", true), (" schicken und einen Namen für den Bot wählen, z. B. ", false), ("RO Tracker", true), (".", false)]);
+        Self::guide_step(
+            ui,
+            3,
+            &[
+                ("Einen Benutzernamen wählen: 5 bis 32 Zeichen, nur Buchstaben, Zahlen und _, am Ende ", false),
+                ("bot", true),
+                (", z. B. ", false),
+                ("mein_ro_bot", true),
+                (". Er lässt sich später nicht mehr ändern.", false),
+            ],
+        );
+        Self::guide_step(
+            ui,
+            4,
+            &[("BotFather antwortet mit dem Token, er sieht so aus: ", false), ("123456789:ABC…xyz", true), (". Kopieren und unten bei Bot-Token einfügen.", false)],
+        );
+        Self::guide_step(
+            ui,
+            5,
+            &[
+                ("Den Chat mit deinem Bot öffnen (Link ", false),
+                ("t.me/…", true),
+                (" in der Antwort von BotFather), auf ", false),
+                ("Starten", true),
+                (" tippen oder irgendeine Nachricht schicken, z. B. ", false),
+                ("/start", true),
+                (".", false),
+            ],
+        );
+        Self::guide_step(
+            ui,
+            6,
+            &[
+                ("Hier auf ", false),
+                ("Verbinden", true),
+                (" klicken, spätestens 24 Stunden nach deiner Nachricht. Der Tracker prüft den Token und merkt sich den Chat, aus dem die letzte Nachricht an den Bot kam.", false),
+            ],
+        );
+        Self::guide_step(ui, 7, &[("", false), ("Testnachricht senden", true), (": Kommt sie in Telegram an, ist alles fertig.", false)]);
+        ui.add_space(4.0);
+        Self::notice(
+            ui,
+            "Der Token ist wie ein Passwort",
+            &format!(
+                "Wer ihn hat, kann über deinen Bot Nachrichten schicken. Er bleibt nur auf diesem PC in {} und geht nur an api.telegram.org. Gerät er doch in fremde Hände: bei BotFather mit /token einen neuen erzeugen und hier neu verbinden.",
+                Self::config_place()
+            ),
+            WARN,
+        );
+    }
+
+    /// Telegram notifications: guide, token, connection and what to send for whom.
+    fn notify_view(&mut self, ui: &mut egui::Ui, views: &[CharView]) {
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
+            self.show_notify = false;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Telegram-Benachrichtigungen").font(semi(18.0)).color(TEXT));
+        ui.add(
+            egui::Label::new(
+                RichText::new("Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert.").font(reg(12.0)).color(MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(10.0);
+        let (mut cfg, status) = {
+            let s = self.notifier.state();
+            (s.cfg.clone(), s.status.clone())
+        };
+        // The field follows the saved token (cleaned up after "Verbinden", empty after "Trennen").
+        if cfg.token != self.tg_token_seen {
+            self.tg_token = cfg.token.clone();
+            self.tg_token_seen = cfg.token.clone();
+        }
+        let connected = cfg.connected();
+        let busy = matches!(status, Status::Busy(_));
+        if connected {
+            egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(14.0)).color(TEXT)).id_salt("tg_guide").default_open(false).show(ui, Self::notify_guide);
+        } else {
+            ui.label(RichText::new("So richtest du es ein").font(semi(15.0)).color(TEXT));
+            ui.add_space(4.0);
+            Self::notify_guide(ui);
+        }
+        ui.add_space(14.0);
+        ui.label(RichText::new("Bot-Token").font(semi(14.0)).color(TEXT));
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 84.0).max(120.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.tg_token)
+                    .id(egui::Id::new("tg_token"))
+                    .password(!self.tg_show)
+                    .desired_width(w)
+                    .hint_text(RichText::new("123456789:AAH…").color(MUTED))
+                    .font(reg(13.0)),
+            );
+            let label = if self.tg_show { "Verbergen" } else { "Zeigen" };
+            if ui.add(egui::Button::new(RichText::new(label).font(reg(12.5)))).clicked() {
+                self.tg_show = !self.tg_show;
+            }
+        });
+        ui.add_space(4.0);
+        let (line, color) = if connected {
+            let bot = if cfg.bot_username.is_empty() { format!("„{}“", cfg.bot_name) } else { format!("„{}“ (@{})", cfg.bot_name, cfg.bot_username) };
+            let to = if cfg.chat_name.is_empty() { String::new() } else { format!(", Nachrichten gehen an {}", cfg.chat_name) };
+            (format!("Verbunden mit {}{}", bot, to), GOOD)
+        } else {
+            ("Nicht verbunden".to_string(), MUTED)
+        };
+        ui.horizontal_top(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(Pos2::new(r.center().x, r.center().y + 1.0), 4.0, color);
+            ui.add(egui::Label::new(RichText::new(line).font(reg(13.0)).color(if connected { TEXT } else { MUTED })).wrap());
+        });
+        let note = match &status {
+            Status::Idle => None,
+            Status::Busy(t) => Some((t.as_str(), MUTED)),
+            Status::Done(t) => Some((t.as_str(), GOOD)),
+            Status::Failed(t) => Some((t.as_str(), BAD)),
+        };
+        if let Some((t, c)) = note {
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(RichText::new(t).font(reg(12.5)).color(c)).wrap());
+        }
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let has_token = !self.tg_token.trim().is_empty();
+            if ui.add_enabled(has_token && !busy, egui::Button::new(RichText::new("Verbinden").font(reg(13.0)))).clicked() {
+                self.notifier.act(Cmd::Connect(self.tg_token.clone()), "verbinde…");
+            }
+            if ui.add_enabled(connected && !busy, egui::Button::new(RichText::new("Testnachricht senden").font(reg(13.0)))).clicked() {
+                self.notifier.act(Cmd::Test, "sende…");
+            }
+            let saved = !cfg.token.is_empty() || cfg.chat_id.is_some();
+            if ui
+                .add_enabled(saved && !busy, egui::Button::new(RichText::new("Trennen").font(reg(13.0))))
+                .on_hover_text("Entfernt Token und Chat von diesem PC. Die Einstellungen unten bleiben.")
+                .clicked()
+            {
+                self.notifier.act(Cmd::Disconnect, "trenne…");
+            }
+        });
+        ui.add_space(16.0);
+        let mut changed = false;
+        ui.label(RichText::new("Nachricht bei").font(semi(15.0)).color(TEXT));
+        if !connected {
+            ui.label(RichText::new("Gilt, sobald der Bot verbunden ist.").font(reg(12.0)).color(MUTED));
+        }
+        ui.add_space(2.0);
+        // The weight warnings: two steps, each message with the time until the inventory is full.
+        for (on, pct) in [(&mut cfg.weight_55, &mut cfg.weight_low_pct), (&mut cfg.weight_66, &mut cfg.weight_high_pct)] {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                changed |= ui
+                    .checkbox(on, RichText::new("Gewicht erreicht").font(reg(13.5)).color(TEXT))
+                    .on_hover_text("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist.")
+                    .changed();
+                changed |= ui.add(egui::DragValue::new(pct).range(5..=95).suffix(" %")).changed();
+            });
+        }
+        for (value, label, tip) in [
+            (
+                &mut cfg.dead_or_stopped,
+                "Tod oder Autohunt gestoppt",
+                "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0, mit der Ursache. Autohunt gestoppt: über eine Minute aus, Verbindung getrennt, Client hängt oder geschlossen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
+            ),
+            (&mut cfg.no_progress, "5 Minuten keine EXP und kein Zeny", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt."),
+            (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
+            (
+                &mut cfg.pots_msg,
+                "Pots gehen aus",
+                "Wenn die SP- oder Heal-Pots eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
+            ),
+            (
+                &mut cfg.inv_msg,
+                "Inventar zu",
+                "Wenn das Inventar eines farmenden Chars 10 Minuten zu ist oder nicht im Tab mit den Tränken steht: dann können Pots und Gewicht nicht gelesen werden.",
+            ),
+        ] {
+            changed |= ui.checkbox(value, RichText::new(label).font(reg(13.5)).color(TEXT)).on_hover_text(tip).changed();
+        }
+        ui.label(RichText::new("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.").font(reg(11.5)).color(MUTED));
+        ui.add_space(16.0);
+        ui.label(RichText::new("Charaktere").font(semi(15.0)).color(TEXT));
+        ui.label(RichText::new("Nachrichten für diesen Char:").font(reg(12.0)).color(MUTED));
+        ui.add_space(2.0);
+        let online: Vec<&str> = views.iter().filter(|v| !v.name.starts_with("Name wird")).map(|v| v.name.as_str()).collect();
+        // Only confirmed names: the tracker keeps nothing under any other.
+        let (chars, removed) = {
+            let s = self.shared.lock().unwrap();
+            (s.names.names.clone(), s.names.removed.clone())
+        };
+        if chars.is_empty() {
+            ui.label(RichText::new("Noch keine Chars bekannt. Sobald der Tracker einen Char erkennt, steht er hier.").font(reg(12.5)).color(MUTED));
+        }
+        if self.name_remove_ask.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(15)) {
+            self.name_remove_ask = None;
+        }
+        for name in &chars {
+            let mut on = !cfg.is_muted(name);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut on, RichText::new(name).font(reg(13.5)).color(TEXT)).changed() {
+                    cfg.set_muted(name, !on);
+                    changed = true;
+                }
+                if online.iter().any(|o| o == name) {
+                    ui.label(RichText::new("im Spiel").font(reg(11.0)).color(GOOD));
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("Entfernen").font(reg(11.0)).color(MUTED)).frame(false))
+                    .on_hover_text("Für einen falsch erkannten Namen: er verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an.")
+                    .clicked()
+                {
+                    self.name_remove_ask = Some((name.clone(), Instant::now()));
+                }
+            });
+        }
+        if let Some((name, _)) = self.name_remove_ask.clone() {
+            ui.add_space(6.0);
+            egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "„{}“ entfernen? Der Name verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an, bis du ihn zurückholst. Die gemessenen Daten bleiben.",
+                            name
+                        ))
+                        .font(reg(12.0))
+                        .color(TEXT),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(RichText::new("Ja, entfernen").font(reg(12.0)).color(WARN))).clicked() {
+                        // The engine sees the changed book with its next tick and lets the client
+                        // read its header anew.
+                        self.shared.lock().unwrap().names.remove(&name);
+                        self.name_remove_ask = None;
+                    }
+                    if ui.add(egui::Button::new(RichText::new("Abbrechen").font(reg(12.0)).color(MUTED))).clicked() {
+                        self.name_remove_ask = None;
+                    }
+                });
+            });
+        }
+        if !removed.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Entfernte Namen").font(reg(12.0)).color(MUTED));
+            for name in &removed {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).font(reg(12.5)).color(MUTED));
+                    if ui.add(egui::Button::new(RichText::new("Zurückholen").font(reg(11.0)).color(MUTED)).frame(false)).clicked() {
+                        self.shared.lock().unwrap().names.restore(name);
+                    }
+                });
+            }
+        }
+        if changed {
+            {
+                let mut s = self.notifier.state();
+                s.cfg.weight_55 = cfg.weight_55;
+                s.cfg.weight_66 = cfg.weight_66;
+                s.cfg.weight_low_pct = cfg.weight_low_pct;
+                s.cfg.weight_high_pct = cfg.weight_high_pct;
+                s.cfg.dead_or_stopped = cfg.dead_or_stopped;
+                s.cfg.no_progress = cfg.no_progress;
+                s.cfg.sleep_on = cfg.sleep_on;
+                s.cfg.sleep_start_min = cfg.sleep_start_min;
+                s.cfg.sleep_hours = cfg.sleep_hours;
+                s.cfg.woe_on = cfg.woe_on;
+                s.cfg.woe_sea = cfg.woe_sea;
+                s.cfg.card = cfg.card;
+                s.cfg.pots_msg = cfg.pots_msg;
+                s.cfg.inv_msg = cfg.inv_msg;
+                s.cfg.muted = cfg.muted.clone();
+            }
+            self.notifier.send(Cmd::Save);
+        }
+        // What was sent, newest first, and why something was not sent.
+        ui.add_space(16.0);
+        ui.label(RichText::new("Verlauf").font(semi(15.0)).color(TEXT));
+        let history = self.notifier.state().history.clone();
+        if history.is_empty() {
+            ui.label(RichText::new("Noch keine Nachrichten. Sobald etwas passiert, steht hier, was gesendet wurde.").font(reg(12.5)).color(MUTED));
+        }
+        for (k, h) in history.iter().rev().enumerate() {
+            ui.add_space(4.0);
+            let (state, color) = match &h.result {
+                SendResult::Sent => ("gesendet".to_string(), GOOD),
+                SendResult::Failed(e) => (format!("Fehler: {}", e), BAD),
+                SendResult::Skipped(why) => (format!("nicht gesendet: {}", why), MUTED),
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(&h.at).font(reg(11.5)).color(MUTED));
+                ui.label(RichText::new(&h.char).font(semi(12.0)).color(TEXT));
+                ui.label(RichText::new(state).font(reg(11.5)).color(color));
+            });
+            // The event itself; the overview of all chars that went with it folds out.
+            let text = h.text.replace(" / ", "\n");
+            let (event, overview) = text.split_once("\n\n").unwrap_or((text.as_str(), ""));
+            ui.add(egui::Label::new(RichText::new(event).font(reg(12.0)).color(if matches!(h.result, SendResult::Skipped(_)) { MUTED } else { TEXT })).wrap());
+            if !overview.is_empty() {
+                egui::CollapsingHeader::new(RichText::new("Übersicht aller Chars").font(reg(11.5)).color(MUTED)).id_salt(("tg_hist", k, &h.at)).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(overview).font(reg(11.5)).color(MUTED)).wrap());
+                });
+            }
+        }
+        ui.add_space(12.0);
+    }
+
+    /// The "?" button at the top: opens the guide.
+    fn help_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
+        }
+        p.circle_stroke(r.center(), 8.5, Stroke::new(1.5, if active { TEXT } else { MUTED }));
+        p.text(r.center() + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", semi(12.0), if active { TEXT } else { MUTED });
+        resp
+    }
+
+    /// Problems of the PC (no OCR, no background capture, settings not saved), above the clients.
+    fn notices(ui: &mut egui::Ui, notices: &[Notice]) {
+        for n in notices {
+            ui.add_space(6.0);
+            Self::notice(ui, &n.title, &n.body, BAD);
+            if let Some((label, target)) = &n.action {
+                if ui.button(RichText::new(label).font(reg(12.5))).clicked() {
+                    platform::open(target);
+                }
+            }
+        }
+        if !notices.is_empty() {
+            ui.add_space(8.0);
+        }
+    }
+
+    /// The short guide (`grindwatch::help`), with this PC's data folder.
+    fn help_view(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
+            self.show_help = false;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Hilfe").font(semi(18.0)).color(TEXT));
+        let border = self.shared.lock().unwrap().capture_border;
+        for section in grindwatch::help::SECTIONS {
+            ui.add_space(10.0);
+            ui.label(RichText::new(section.title).font(semi(14.0)).color(BASE));
+            for item in section.items {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(RichText::new("•").font(reg(12.5)).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(*item).font(reg(12.5)).color(TEXT)).wrap());
+                });
+            }
+        }
+        if border {
+            ui.add_space(8.0);
+            Self::notice(ui, "Gelber Rahmen um die Spielfenster", "Auf diesem PC zeichnet Windows den Rahmen um jedes Spielfenster, das der Tracker liest. Er gehört zu Windows, ist harmlos und verschwindet, wenn der Tracker beendet wird.", MUTED);
+        }
+        ui.add_space(12.0);
+        let dir = grindwatch::config::data_dir();
+        ui.label(RichText::new(format!("Datenordner: {}", dir.display())).font(reg(11.5)).color(MUTED));
+        if ui.button(RichText::new("Datenordner öffnen").font(reg(12.5))).clicked() {
+            let _ = std::fs::create_dir_all(&dir);
+            platform::open(&dir.display().to_string());
+        }
+        ui.add_space(8.0);
+        self.update_help(ui);
+        ui.add_space(8.0);
+    }
+
+    /// Found items with NPC price and the player's own price, editable.
+    fn prices_view(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
+            self.show_prices = false;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Zeny").font(semi(18.0)).color(TEXT));
+        // All characters together: what comes in now and what came in since the recording began.
+        let (zeny_all, (rate_all, counted, estimated)) = {
+            let s = self.shared.lock().unwrap();
+            (s.zeny_all.clone(), zeny_rate_all(&s.views))
+        };
+        egui::Grid::new("zeny_all").num_columns(2).spacing(Vec2::new(14.0, 2.0)).show(ui, |ui| {
+            ui.label(RichText::new("Zeny pro Stunde, alle Accounts").font(reg(12.0)).color(MUTED));
+            ui.label(
+                RichText::new(if counted > 0 { format!("{}{} / h", if estimated { "≈ " } else { "" }, zeny_short(rate_all)) } else { "–".into() })
+                    .font(semi(14.0))
+                    .color(BASE),
+            )
+            .on_hover_text(zeny_rate_all_tip(counted, estimated));
+            ui.end_row();
+            ui.label(RichText::new("Gesamt, alle Accounts").font(reg(12.0)).color(MUTED));
+            ui.label(
+                RichText::new(zeny_all.as_ref().map_or("–".into(), |(z, since)| format!("{} seit {}", zeny_short(*z as f64), since_text(since))))
+                    .font(semi(14.0))
+                    .color(BASE),
+            );
+            ui.end_row();
+        });
+        // Start the total over; the per-map values below keep all their data.
+        if self.zeny_reset_ask.map_or(false, |t| t.elapsed() > Duration::from_secs(10)) {
+            self.zeny_reset_ask = None;
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let small = |t: &str, c: Color32| egui::Button::new(RichText::new(t).font(reg(12.0)).color(c));
+            if self.zeny_reset_ask.is_none() {
+                if ui
+                    .add(small("Gesamt auf 0 setzen", MUTED))
+                    .on_hover_text("Setzt die Gesamt-Zeny aller Chars auf 0 und zählt ab jetzt neu. Die Werte pro Map (Zeny/h, Gewicht/h, Farmzeit) und die Item-Liste bleiben.")
+                    .clicked()
+                {
+                    self.zeny_reset_ask = Some(Instant::now());
+                }
+            } else {
+                ui.label(RichText::new("Gesamt-Zeny wirklich auf 0 setzen?").font(reg(12.0)).color(TEXT));
+                if ui.add(small("Ja, auf 0", WARN)).clicked() {
+                    // Shown at once; the engine sets the same with its next update.
+                    let mut s = self.shared.lock().unwrap();
+                    s.reset_zeny_total = true;
+                    s.zeny_all = Some((0, chrono::Local::now().format(grindwatch::lootlog::SINCE_FORMAT).to_string()));
+                    drop(s);
+                    self.zeny_reset_ask = None;
+                }
+                if ui.add(small("Abbrechen", MUTED)).clicked() {
+                    self.zeny_reset_ask = None;
+                }
+            }
+        });
+        // What each map brings, from everything logged there (all characters).
+        let maps = self.shared.lock().unwrap().maps.clone();
+        if !maps.is_empty() {
+            ui.add_space(12.0);
+            ui.label(RichText::new("Maps").font(semi(15.0)).color(TEXT));
+            ui.add(egui::Label::new(RichText::new("Pro Stunde und Char auf jeder Map: Zeny aus allem, was dort gefarmt wurde, und wie schnell das Gewicht steigt (ab 10 Minuten Daten). Wird mit jeder Stunde Farmen genauer.").font(reg(11.5)).color(MUTED)).wrap());
+            if self.map_reset_ask.as_ref().map_or(false, |(_, t)| t.elapsed() > Duration::from_secs(10)) {
+                self.map_reset_ask = None;
+            }
+            // The map column takes what the number columns and the reset button leave.
+            let map_w = (ui.available_width() - 4.0 * 66.0 - 72.0).max(90.0);
+            egui::Grid::new("maps").num_columns(6).striped(true).spacing(Vec2::new(10.0, 4.0)).show(ui, |ui| {
+                for (h, tip) in [
+                    ("Map", ""),
+                    ("Zeny / h", "Zeny pro Stunde und Char"),
+                    ("Gewicht / h", "Gewichtszunahme pro Stunde und Char im Autohunt: wie schnell das Inventar dort voll wird"),
+                    ("Farmzeit", "Gemessene Farmzeit aller Chars zusammen"),
+                    ("Gesamt", "Wert von allem, was dort gefarmt wurde"),
+                ] {
+                    let r = ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
+                    if !tip.is_empty() {
+                        r.on_hover_text(tip);
+                    }
+                }
+                ui.end_row();
+                for m in &maps {
+                    ui.allocate_ui_with_layout(Vec2::new(map_w, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_width(map_w);
+                        ui.add(egui::Label::new(RichText::new(&m.name).font(reg(12.5)).color(TEXT)).truncate()).on_hover_text(&m.name);
+                    });
+                    ui.label(RichText::new(m.zeny_per_h.map_or("misst…".into(), zeny_short)).font(semi(12.5)).color(if m.zeny_per_h.is_some() { BASE } else { MUTED }));
+                    ui.label(RichText::new(m.weight_per_h.map_or("–".into(), |w| format!("{:+.0}", w))).font(reg(12.0)).color(TEXT));
+                    ui.label(RichText::new(duration_short(m.hours * 3600.0)).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(zeny_short(m.zeny as f64)).font(reg(12.0)).color(MUTED));
+                    let armed = self.map_reset_ask.as_ref().map_or(false, |(n, _)| *n == m.name);
+                    if Self::reset_icon(ui, armed)
+                        .on_hover_text("Daten dieser Map zurücksetzen: Zeny/h, Gewicht/h, Farmzeit und Gesamt fangen für alle Chars neu an. Die Gesamt-Zeny oben und die anderen Maps bleiben.")
+                        .clicked()
+                    {
+                        self.map_reset_ask = if armed { None } else { Some((m.name.clone(), Instant::now())) };
+                    }
+                    ui.end_row();
+                }
+            });
+            if let Some((map, _)) = self.map_reset_ask.clone() {
+                ui.add_space(6.0);
+                egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("„{}“ zurücksetzen? Zeny/h, Gewicht/h, Farmzeit und Gesamt dieser Map fangen für alle Chars neu an. Die Gesamt-Zeny oben bleibt.", map))
+                                .font(reg(12.0))
+                                .color(TEXT),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("Ja, zurücksetzen").font(reg(12.0)).color(WARN))).clicked() {
+                            // Gone from the table at once; the engine forgets the data with its next update.
+                            let mut s = self.shared.lock().unwrap();
+                            s.reset_map = Some(map.clone());
+                            s.maps.retain(|m| m.name != map);
+                            drop(s);
+                            self.map_reset_ask = None;
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Abbrechen").font(reg(12.0)).color(MUTED))).clicked() {
+                            self.map_reset_ask = None;
+                        }
+                    });
+                });
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Item-Preise").font(semi(15.0)).color(TEXT));
+        ui.add(
+            egui::Label::new(
+                RichText::new("Verkaufst du ein Item an Spieler teurer als beim NPC, trag hier deinen Preis ein. Er zählt dann in Zeny/h und Σ statt des NPC-Preises. Leer lassen = NPC-Preis. Eingabe z. B. 1500, 12k oder 1,5m.")
+                    .font(reg(12.0))
+                    .color(MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        let (items, mut book) = {
+            let s = self.shared.lock().unwrap();
+            (s.items.clone(), s.prices.clone())
+        };
+        // Sold to the NPC by a merchant with Overcharge: all NPC prices +24 %.
+        let mut oc = book.overcharge;
+        if ui
+            .checkbox(&mut oc, RichText::new(format!("Overcharge-Preise (Merchant, +{} % beim NPC)", grindwatch::pricebook::OVERCHARGE_PCT)).font(reg(13.0)).color(TEXT))
+            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Alle NPC-Preise zählen dann 24 % mehr, in Zeny/h, den Gesamtwerten und der Map-Tabelle. Eigene Preise bleiben, wie sie sind.")
+            .changed()
+        {
+            book.overcharge = oc;
+            let _ = book.save(&prices_path());
+            self.shared.lock().unwrap().prices = book.clone();
+        }
+        // Market prices from the player stores instead of the NPC price, where known.
+        let mut um = book.use_market;
+        if ui
+            .checkbox(&mut um, RichText::new("Marktpreise verwenden").font(reg(13.0)).color(TEXT))
+            .on_hover_text("An: Items ohne eigenen Preis zählen in Zeny/h und den Gesamtwerten mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.")
+            .changed()
+        {
+            book.use_market = um;
+            let _ = book.save(&prices_path());
+            self.shared.lock().unwrap().prices = book.clone();
+        }
+        ui.add_space(8.0);
+        if items.is_empty() {
+            ui.label(RichText::new("Noch keine Items gefunden. Sobald die Kampfmeldung Item-Meldungen zeigt, erscheinen sie hier.").font(reg(13.0)).color(MUTED));
+            return;
+        }
+        let mut items = items;
+        // Sorted by NPC value found, which typing a price does not change (rows stay in place).
+        items.sort_by_key(|i| (std::cmp::Reverse(i.npc as u64 * i.found), i.name.clone()));
+        let mut changed = false;
+        let w = ui.available_width();
+        egui::Grid::new("prices").num_columns(5).striped(true).spacing(Vec2::new(8.0, 6.0)).min_col_width(0.0).show(ui, |ui| {
+            for (h, tip) in [
+                ("Item", ""),
+                ("Gefunden", ""),
+                ("NPC", ""),
+                ("Markt", "Marktpreis: Median der Verkaufsstände der letzten 7 Tage (sonst der Kauf-Shops), vom Marktserver"),
+                ("Dein Preis", ""),
+            ] {
+                let r = ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
+                if !tip.is_empty() {
+                    r.on_hover_text(tip);
+                }
+            }
+            ui.end_row();
+            for it in &items {
+                ui.allocate_ui_with_layout(Vec2::new((w - 290.0).max(90.0), 20.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_width((w - 290.0).max(90.0));
+                    ui.add(egui::Label::new(RichText::new(&it.name).font(reg(13.0)).color(TEXT)).truncate());
+                });
+                ui.label(RichText::new(format!("× {}", fmt_int(it.found))).font(reg(12.0)).color(MUTED));
+                ui.label(RichText::new(zeny_short(book.npc(it.npc as u64) as f64)).font(reg(12.0)).color(if book.overcharge { BASE } else { MUTED }));
+                match book.market.get(&it.name) {
+                    Some(m) => {
+                        let r = ui.label(RichText::new(zeny_short(*m as f64)).font(reg(12.0)).color(if book.use_market { BASE } else { JOB }));
+                        r.on_hover_text(format!("Marktpreis {} z (Median der letzten 7 Tage). Im Markt nachsehen: Klick auf den Stand oben.", fmt_int(*m as u64)));
+                    }
+                    None => {
+                        ui.label(RichText::new("–").font(reg(12.0)).color(MUTED));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let own = book.custom.get(&it.name).copied();
+                    let text = self.price_edit.entry(it.name.clone()).or_insert_with(|| own.map_or(String::new(), |p| fmt_int(p as u64)));
+                    let valid = PriceBook::parse(text).is_some();
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .id(egui::Id::new(("price", &it.name)))
+                            .desired_width(64.0)
+                            .hint_text(RichText::new("NPC").color(MUTED))
+                            .text_color(if valid { BASE } else { BAD })
+                            .font(reg(13.0)),
+                    );
+                    // Parsed after the edit: the text now holds this frame's keystrokes.
+                    if resp.changed() {
+                        if let Some(p) = PriceBook::parse(text) {
+                            match p {
+                                Some(v) => book.custom.insert(it.name.clone(), v),
+                                None => book.custom.remove(&it.name),
+                            };
+                            changed = true;
+                        }
+                    }
+                    if own.is_some() && ui.add(egui::Button::new(RichText::new("×").font(reg(13.0)).color(MUTED)).frame(false)).on_hover_text("Zurück auf den NPC-Preis").clicked() {
+                        book.custom.remove(&it.name);
+                        self.price_edit.insert(it.name.clone(), String::new());
+                        changed = true;
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        if changed {
+            let _ = book.save(&prices_path());
+            self.shared.lock().unwrap().prices = book;
+        }
+    }
+
+    /// How long the measurement runs: a small clock and the time, drawn (no font glyph needed).
+    fn session_clock(ui: &mut egui::Ui, secs: f64, tip: &str) {
+        let text = ui.label(RichText::new(duration_short(secs)).font(reg(11.0)).color(MUTED)).on_hover_text(tip);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
+        resp.on_hover_text(tip);
+        let _ = text;
+        let p = ui.painter();
+        let c = r.center();
+        let stroke = Stroke::new(1.2, MUTED);
+        p.circle_stroke(c, 5.0, stroke);
+        p.line_segment([c, c + Vec2::new(0.0, -3.2)], stroke);
+        p.line_segment([c, c + Vec2::new(2.4, 0.0)], stroke);
+    }
+
+    fn autohunt_tag(ui: &mut egui::Ui, on: Option<bool>) {
+        let (text, color) = match on {
+            Some(true) => ("Autohunt an", GOOD),
+            Some(false) => ("Autohunt aus", WARN),
+            None => return,
+        };
+        egui::Frame::NONE
+            .fill(color.gamma_multiply(0.16))
+            .corner_radius(5)
+            .inner_margin(egui::Margin::symmetric(5, 0))
+            .show(ui, |ui| ui.label(RichText::new(text).font(reg(10.5)).color(color)));
+    }
+
+    fn notice(ui: &mut egui::Ui, title: &str, body: &str, color: Color32) {
+        egui::Frame::NONE
+            .fill(color.gamma_multiply(0.09))
+            .stroke(Stroke::new(1.0, color.gamma_multiply(0.28)))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(title).font(semi(13.5)).color(color));
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(RichText::new(body).font(reg(12.5)).color(TEXT)).wrap());
+            });
+    }
+
+    fn detail(&mut self, ui: &mut egui::Ui, c: &CharView) {
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(RichText::new("‹  Alle Charaktere").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
+            self.selected = None;
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            self.avatar(ui, c, 72.0);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.add_space(6.0);
+                ui.label(RichText::new(&c.name).font(semi(22.0)).color(TEXT));
+                let mut sub = c.level.map_or(String::new(), |l| format!("Base Lv {}", l));
+                if let Some(m) = &c.map {
+                    sub.push_str(&format!(", {}", m));
+                }
+                if c.active_secs >= 60.0 {
+                    sub.push_str(&format!(", gemessen seit {}", duration_text(c.active_secs)));
+                }
+                ui.label(RichText::new(sub).font(reg(13.0)).color(MUTED));
+                Self::autohunt_tag(ui, c.autohunt);
+            });
+        });
+        ui.add_space(10.0);
+        if let Some(l) = &c.lobby {
+            ui.label(RichText::new(format!("{}. Die Werte unten sind von vorher.", l.line)).font(reg(12.5)).color(WARN))
+                .on_hover_text("Der Tracker misst weiter, sobald der Char wieder im Spiel ist und sein Name oben links gelesen wurde.");
+            ui.add_space(8.0);
+        }
+        for (label, v, color) in [("HP", c.hp, HP), ("SP", c.sp, SP)] {
+            ui.horizontal(|ui| {
+                ui.add_sized(Vec2::new(26.0, 14.0), egui::Label::new(RichText::new(label).font(semi(12.0)).color(MUTED)));
+                let (r, _) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 130.0).max(60.0), 14.0), Sense::hover());
+                Self::vital_bar(ui.painter(), Rect::from_center_size(r.center(), Vec2::new(r.width(), 6.0)), v, color);
+                let t = v.map_or("–".to_string(), |v| format!("{} / {}  {:.0} %", fmt_int(v.cur as u64), fmt_int(v.max as u64), v.share() * 100.0));
+                ui.label(RichText::new(t).font(reg(12.5)).color(TEXT));
+            });
+        }
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            match c.base_per_h {
+                Some(v) if c.rate_estimated => ui
+                    .label(RichText::new(format!("≈ {}", fmt_compact(v))).font(semi(46.0)).color(MUTED))
+                    .on_hover_text(bar_estimate_tip(c)),
+                Some(v) => ui.label(RichText::new(fmt_compact(v)).font(semi(46.0)).color(TEXT)),
+                None => ui.label(RichText::new("Messung läuft").font(semi(30.0)).color(MUTED)),
+            };
+            ui.vertical(|ui| {
+                ui.add_space(16.0);
+                ui.label(RichText::new("Base EXP pro Stunde").font(reg(14.0)).color(MUTED));
+                match c.base_per_h {
+                    Some(v) => ui.label(RichText::new(fmt_int(v.round() as u64)).font(reg(12.0)).color(MUTED)),
+                    None => ui.label(RichText::new("erste Zahl nach etwa 2 Minuten Hunten").font(reg(12.0)).color(MUTED)),
+                };
+            });
+        });
+        ui.add_space(6.0);
+        Self::spark(ui, c);
+        ui.add_space(18.0);
+        Self::exp_strip(ui, c);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let base = base_pct(c).unwrap_or_else(|| "–".into());
+            let r = ui.label(RichText::new(base).font(semi(13.0)).color(BASE));
+            if c.base_frac.is_none() && c.base_hidden {
+                r.on_hover_text("Das Ende des Base-Balkens ist im Spiel verdeckt (Chat-Eingabezeile). Der Wert wird aus dem letzten sichtbaren Stand und der EXP aus der Kampfmeldung weitergerechnet.");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(c.job_frac.map_or("–".into(), pct)).font(semi(13.0)).color(JOB));
+            });
+        });
+        ui.add_space(14.0);
+        ui.columns(3, |cols| {
+            cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED));
+            cols[0].label(RichText::new(c.eta_secs.map_or("–".into(), duration_text)).font(semi(17.0)).color(TEXT));
+            cols[1].label(RichText::new("Inventar voll in").font(reg(12.5)).color(MUTED))
+                .on_hover_text(full_tip(c));
+            let full = match (c.weight_full_secs, c.weight_steady) {
+                _ if c.autohunt == Some(false) => "– (Autohunt aus)".into(),
+                (Some(s), _) if s <= 0.0 => "voll".into(),
+                (Some(s), _) => estimated(c, duration_text(s)),
+                (None, true) => "steigt nicht".into(),
+                _ => "–".into(),
+            };
+            cols[1].label(RichText::new(full).font(semi(17.0)).color(TEXT));
+            cols[2].label(RichText::new("Job pro Stunde").font(reg(12.5)).color(MUTED));
+            cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT));
+        });
+        ui.add_space(18.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, LINE));
+        ui.add_space(10.0);
+        let _ = Self::status_row(ui, "Status", &c.hunt);
+        if let (Some(since), Some(secs)) = (&c.kills_wall_since, c.kills_secs) {
+            ui.add_space(2.0);
+            let zeny = c.zeny_secs.filter(|z| secs - z > 60.0).map_or(String::new(), |z| format!(", Zeny/h seit {}", duration_text(z)));
+            let _ = Self::status_row(ui, "Messung", &(Tone::Good, format!("seit {} ({}){}", since, duration_text(secs), zeny)));
+        }
+        ui.add_space(2.0);
+        let weight = match c.weight {
+            Some(w) => {
+                let (share, _) = weight_share(w, c);
+                let tone = if share >= c.weight_warn {
+                    Tone::Bad
+                } else if share >= c.weight_soon {
+                    Tone::Warn
+                } else {
+                    Tone::Good
+                };
+                (tone, weight_text(w))
+            }
+            None => (Tone::Quiet, "Inventar im Spiel offen lassen (Alt+E), dann steht hier das Gewicht".to_string()),
+        };
+        let _ = Self::status_row(ui, "Gewicht", &weight);
+        ui.add_space(2.0);
+        let party = c.kills_source == KillSource::Party;
+        let (what, total) = if party { ("Party-Kills ", c.party_total) } else { ("", c.kills_total) };
+        let span = c.kills_secs.map_or("dieser Messung".into(), duration_text);
+        let kills = match (c.kills, c.kills_per_h) {
+            (Some(n), Some(r)) => (Tone::Good, format!("{} {}in {}, {} pro Stunde, gesamt {}", fmt_int(n), what, span, fmt_int(r.round() as u64), fmt_int(total))),
+            (Some(n), None) => (Tone::Good, format!("{} {}in {}, gesamt {}", fmt_int(n), what, span, fmt_int(total))),
+            _ => (Tone::Quiet, "Client nicht sichtbar".to_string()),
+        };
+        let r = Self::status_row(ui, "Kills", &kills);
+        r.on_hover_text(kills_cell(c).3);
+        if let Some(t) = cover_text(c).filter(|_| c.kills_source != KillSource::OwnExp) {
+            ui.add_space(6.0);
+            Self::notice(ui, "Fenster verdecken die Kämpfe", &t, WARN);
+            ui.add_space(4.0);
+        }
+        if let Some((z, since, secs)) = &c.zeny_total {
+            ui.add_space(2.0);
+            let _ = Self::status_row(ui, "Zeny gesamt", &(Tone::Good, format!("{} in {} Farmzeit seit {}, alle Maps", zeny_text(*z as f64), duration_text(*secs), since_text(since))));
+        }
+        ui.add_space(2.0);
+        let _ = Self::status_row(ui, "Kontrolle", &c.control);
+        if !c.cards.is_empty() {
+            ui.add_space(2.0);
+            let list: Vec<String> = c.cards.iter().rev().map(|(at, name)| format!("{} ({})", name, at)).collect();
+            let _ = Self::status_row(ui, "Karten", &(Tone::Good, list.join(", ")));
+        }
+        if !c.loot.is_empty() || !c.loot_unknown.is_empty() {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Loot, NPC-Wert").font(semi(13.5)).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let rate = c.zeny_per_h.map_or(String::new(), |z| format!("{} / h, ", zeny_text(z)));
+                    ui.label(RichText::new(format!("{}auf dieser Map {}", rate, zeny_text(c.loot_zeny as f64))).font(reg(12.5)).color(MUTED));
+                });
+            });
+            ui.add_space(2.0);
+            for (name, n, z) in c.loot.iter().take(8) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{} × {}", n, name)).font(reg(12.5)).color(TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(zeny_text(*z as f64)).font(reg(12.5)).color(MUTED));
+                    });
+                });
+            }
+            if !c.loot_unknown.is_empty() {
+                ui.label(RichText::new(format!("Ohne bekannten NPC-Preis: {}", c.loot_unknown.join(", "))).font(reg(12.0)).color(MUTED));
+            }
+        }
+        for (_, title, how) in &c.chat_hint {
+            ui.add_space(10.0);
+            Self::notice(ui, title, how, WARN);
+        }
+        if c.avatar.is_none() {
+            ui.add_space(10.0);
+            Self::notice(ui, "Charakterbild fehlt noch", PORTRAIT_HOW, MUTED);
+        } else if c.avatar_from_world {
+            ui.add_space(10.0);
+            Self::notice(ui, "Charakterbild aus dem Spiel", "Automatisch aus der Spielwelt geschnitten. Ein schärferes Bild kommt aus dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.", MUTED);
+        }
+        // Potions: what the autopot drinks for SP and for HP, found by itself; the player can
+        // move an item to the other kind or take it out.
+        ui.add_space(10.0);
+        egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Pots").font(semi(13.0)).color(TEXT)).on_hover_text(
+                "Zählt die Pots, die der Autopot nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.",
+            );
+            if let Some(hint) = inv_hint(c) {
+                ui.add(egui::Label::new(RichText::new(hint).font(reg(12.5)).color(WARN)).wrap());
+            }
+            if c.pots_dry {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("SP leer und keine EXP mehr: die SP-Pots sind vermutlich alle. Das Inventar war zu, darum konnten sie nicht gezählt werden.")
+                            .font(reg(12.5))
+                            .color(BAD),
+                    )
+                    .wrap(),
+                );
+            }
+            let ctx = ui.ctx().clone();
+            let mut add: Option<(String, bool)> = None;
+            let mut remove: Option<(String, bool)> = None;
+            // Per kind: the total, how long it lasts, and the items as chips (icon, count, a
+            // cross to stop counting one).
+            for hp in [false, true] {
+                let (on, items, label) = if hp { (c.heal_on, &c.heal_items, "Heal-Pots") } else { (c.pots_on || c.pots_dry, &c.pot_items, "SP-Pots") };
+                if !on {
+                    continue;
+                }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let (value, sub, color, tip) = pots_cell(c, hp);
+                    ui.label(RichText::new(label).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(value).font(semi(14.0)).color(color)).on_hover_text(&tip);
+                    if !sub.is_empty() {
+                        ui.label(RichText::new(sub).font(reg(12.0)).color(MUTED));
+                    }
+                    ui.add_space(4.0);
+                    for p in items {
+                        let tex = p.icon.as_ref().map(|icon| self.pot_icon(&ctx, &p.sig, icon));
+                        let chip = egui::Frame::NONE.fill(LINE).corner_radius(6).inner_margin(egui::Margin { left: 4, right: 2, top: 2, bottom: 2 }).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.horizontal(|ui| {
+                                match &tex {
+                                    Some(t) => {
+                                        ui.image((t.id(), Vec2::splat(20.0)));
+                                    }
+                                    None => {
+                                        ui.label(RichText::new("?").font(semi(12.0)).color(MUTED));
+                                    }
+                                }
+                                ui.label(RichText::new(p.count.map_or("–".to_string(), |n| fmt_int(n as u64))).font(reg(12.5)).color(TEXT));
+                                // Learnt wrong: one click moves it to the other kind.
+                                let other = if hp { "SP-Pot" } else { "Heal-Pot" };
+                                if ui.add(egui::Button::new(RichText::new(if hp { "zu SP" } else { "zu Heal" }).font(reg(11.0)).color(MUTED)).frame(false)).on_hover_text(format!("Ist ein {}: dorthin verschieben", other)).clicked() {
+                                    add = Some((p.sig.clone(), !hp));
+                                }
+                                if ui.add(egui::Button::new(RichText::new("×").font(reg(13.0)).color(MUTED)).frame(false)).on_hover_text(format!("Nicht mehr als {} zählen", &label[..label.len() - 1])).clicked() {
+                                    remove = Some((p.sig.clone(), hp));
+                                }
+                            });
+                        });
+                        let tip = match p.count {
+                            Some(n) if p.uses > 0 => format!("{} Stück, {} beim Farmen verbraucht", fmt_int(n as u64), p.uses),
+                            Some(n) => format!("{} Stück", fmt_int(n as u64)),
+                            None => "War seit dem Start noch nicht im offenen Inventar zu sehen".to_string(),
+                        };
+                        let tip = match p.name {
+                            Some(name) => format!("{}: {}", name, tip),
+                            None => tip,
+                        };
+                        chip.response.on_hover_text(tip);
+                    }
+                });
+            }
+            // Used up but not counted: not judged yet, or taken out by the player.
+            for p in &c.pot_open {
+                let tex = p.icon.as_ref().map(|icon| self.pot_icon(&ctx, &p.sig, icon));
+                ui.horizontal(|ui| {
+                    if let Some(t) = &tex {
+                        ui.add(egui::Image::new((t.id(), Vec2::splat(20.0))).tint(Color32::from_white_alpha(150)));
+                    }
+                    let state = if p.removed { "nicht gezählt" } else { "wird noch geprüft" };
+                    let tip = if p.removed {
+                        "Von dir herausgenommen"
+                    } else {
+                        "Wird beim Farmen verbraucht. Ob es SP oder HP gibt, zeigen die Leisten, wenn der Autopot es nimmt."
+                    };
+                    ui.label(RichText::new(format!("{}  {}", p.count.map_or("–".to_string(), |n| fmt_int(n as u64)), state)).font(reg(12.0)).color(MUTED)).on_hover_text(tip);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("Heal-Pot").font(reg(11.5)).color(MUTED)).frame(false)).on_hover_text("Als Heal-Pot zählen").clicked() {
+                            add = Some((p.sig.clone(), true));
+                        }
+                        if ui.add(egui::Button::new(RichText::new("SP-Pot").font(reg(11.5)).color(MUTED)).frame(false)).on_hover_text("Als SP-Pot zählen").clicked() {
+                            add = Some((p.sig.clone(), false));
+                        }
+                    });
+                });
+            }
+            let how = if !c.pots_on && !c.heal_on && c.pot_open.is_empty() {
+                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen."
+            } else {
+                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt."
+            };
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(RichText::new(how).font(reg(11.5)).color(MUTED)).wrap());
+            if let Some((sig, hp)) = add.and_then(|(h, hp)| grindwatch::pots::sig_from_hex(&h).map(|s| (s, hp))) {
+                self.notifier.state().cfg.add_pot_item(&c.name, hp, &sig);
+                self.notifier.send(Cmd::Save);
+            }
+            if let Some((sig, hp)) = remove.and_then(|(h, hp)| grindwatch::pots::sig_from_hex(&h).map(|s| (s, hp))) {
+                self.notifier.state().cfg.remove_pot_item(&c.name, hp, &sig);
+                self.notifier.send(Cmd::Save);
+            }
+        });
+        // A low weight limit: probably no Gym Pass yet, and how much longer the character would last.
+        let gym = self.shared.lock().unwrap().gym_hints.iter().find(|h| h.0 == c.name).cloned();
+        if let Some((name, max, now_h, gym_h)) = gym {
+            ui.add_space(10.0);
+            egui::Frame::NONE
+                .fill(JOB.gamma_multiply(0.09))
+                .stroke(Stroke::new(1.0, JOB.gamma_multiply(0.28)))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Tipp: Gym Pass").font(semi(13.5)).color(JOB));
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Gewichtslimit {}: vermutlich noch ohne Gym Pass. Mit Gym Pass (+2000) hält der Char etwa {} statt {}, bis das Inventar voll ist.",
+                                fmt_int(max as u64),
+                                duration_short(gym_h * 3600.0),
+                                duration_short(now_h * 3600.0)
+                            ))
+                            .font(reg(12.5))
+                            .color(TEXT),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    if ui.add(egui::Button::new(RichText::new("Hat schon Gym Pass").font(reg(12.0)).color(MUTED))).clicked() {
+                        let mut st = self.notifier.state();
+                        if !st.cfg.gym_pass.iter().any(|n| n == &name) {
+                            st.cfg.gym_pass.push(name.clone());
+                        }
+                        drop(st);
+                        self.notifier.send(Cmd::Save);
+                        self.shared.lock().unwrap().gym_hints.retain(|h| h.0 != name);
+                    }
+                });
+        }
+        ui.add_space(12.0);
+        self.calc_card(ui, c);
+        ui.add_space(12.0);
+        if ui.add(egui::Button::new(RichText::new("Messung neu starten").font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
+            self.shared.lock().unwrap().reset = Some(c.id);
+        }
+    }
+
+    /// The storage plan as a card above the characters: how often the inventories have to be
+    /// emptied in the next 24 hours, and the best times with the characters for each. A click
+    /// opens the whole plan with its settings.
+    fn plan_card(&mut self, ui: &mut egui::Ui, views: &[CharView]) {
+        if !self.notifier.state().cfg.plan_show {
+            return;
+        }
+        let (plan, planned) = {
+            let s = self.shared.lock().unwrap();
+            (s.plan.clone(), s.plan_at)
+        };
+        let Some(next) = plan.first() else { return };
+        let elapsed = planned.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let n = plan.len();
+        let head = if n == 1 {
+            format!("Heute 1× {} entleeren", next.inventories())
+        } else {
+            format!("Heute {}× Inventare entleeren", n)
+        };
+        let lead = if n == 1 { "Die beste Zeit:" } else { "Die besten Zeiten:" };
+        ui.add_space(6.0);
+        let mut card = egui::Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, SURFACE)).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).begin(ui);
+        {
+            let ui = &mut card.content_ui;
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (tile, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter().rect_filled(tile, CornerRadius::same(8), BASE.gamma_multiply(0.14));
+                Self::paint_bell(ui.painter(), tile.center() + Vec2::new(0.0, 0.5), BASE);
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+                        ui.label(RichText::new(head).font(semi(14.5)).color(TEXT));
+                        ui.label(RichText::new(lead).font(reg(12.5)).color(MUTED));
+                    });
+                    // Every run of the next 24 hours: when (the first one coloured by how urgent
+                    // it is), the characters, and why it lies there.
+                    for (k, r) in plan.iter().enumerate().take(5) {
+                        let (from, until) = ((r.from - elapsed).max(0.0), r.until - elapsed);
+                        let (when, fg, bg) = Self::run_when(from, until, k == 0, false);
+                        let mut side: Vec<String> = Vec::new();
+                        if k == 0 && until > 60.0 && from <= 60.0 {
+                            side.push(format!("noch {}", duration_short(until)));
+                        }
+                        let reason = Self::run_reason(r);
+                        if !reason.is_empty() {
+                            side.push(reason.to_string());
+                        }
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                            Self::pill(ui, &when, fg, bg);
+                            if !side.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(side.join(" · ")).font(reg(12.0)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
+                            }
+                            for name in &r.chars {
+                                self.char_chip(ui, name, views, if k == 0 { TEXT } else { MUTED });
+                            }
+                        });
+                    }
+                    if n > 5 {
+                        ui.label(RichText::new(format!("und {} weitere im Storage Plan", n - 5)).font(reg(12.0)).color(MUTED));
+                    }
+                });
+            });
+        }
+        let mut tip = "Damit du so selten wie möglich an den PC musst, entleerst du gleich auch die Inventare, die sonst vor dem nächsten Mal voll wären. Wann genau du im Zeitfenster entleerst, ändert den Plan nicht.".to_string();
+        if next.everyone {
+            tip.push_str("\nEinmal alle: danach sind alle Chars im selben Rhythmus.");
+        }
+        tip.push_str("\nKlicken für den ganzen Plan und die Zeiten.");
+        let resp = card.allocate_space(ui).interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.hovered() || self.show_plan {
+            card.frame.stroke = Stroke::new(1.0, LINE);
+        }
+        card.paint(ui);
+        if resp.on_hover_text(tip).clicked() {
+            self.show_plan = !self.show_plan;
+        }
+    }
+
+    fn overview(&mut self, ui: &mut egui::Ui, views: &[CharView]) {
+        ui.add_space(2.0);
+        // What all characters together bring in per hour right now, and in total since the
+        // recording started.
+        let zeny_all = self.shared.lock().unwrap().zeny_all.clone();
+        if views.iter().any(|v| v.state == ClientState::Live) || zeny_all.is_some() {
+            let (rate, counted, estimated) = zeny_rate_all(views);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new("Zeny / h alle Accounts").font(reg(12.0)).color(MUTED));
+                let value = if counted == 0 { "misst…".to_string() } else { format!("{}{} / h", if estimated { "≈ " } else { "" }, zeny_short(rate)) };
+                ui.label(RichText::new(value).font(semi(14.0)).color(if counted == 0 { MUTED } else { BASE })).on_hover_text(zeny_rate_all_tip(counted, estimated));
+                if let Some((total, since)) = &zeny_all {
+                    ui.label(RichText::new("· gesamt").font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(zeny_short(*total as f64)).font(semi(13.0)).color(TEXT))
+                        .on_hover_text(format!("Wert des Loots aller Chars seit {} (eigene Preise, sonst NPC-Preis)", since_text(since)));
+                }
+            });
+        }
+        // The next storage run: when, and whom to empty so that runs are as rare as possible.
+        self.plan_card(ui, views);
+        ui.add_space(2.0);
+        for c in views {
+            // The row is as tall as its content; the hover background is painted behind it
+            // afterwards into a slot reserved now.
+            let bg = ui.painter().add(egui::Shape::Noop);
+            // The whole row is clickable. Its click area goes in before the contents (with the size
+            // of the last frame), so the values on top of it still show their explanations.
+            let row_id = ui.id().with(("row", c.id));
+            let last: Option<Rect> = ui.ctx().data(|d| d.get_temp(row_id));
+            let resp = last.map(|r| ui.interact(r, row_id, Sense::click()));
+            ui.add_space(4.0);
+            let row = ui.horizontal_top(|child| {
+            child.allocate_ui_with_layout(Vec2::new(34.0, 60.0), Layout::top_down(Align::Center), |ui| {
+                self.avatar(ui, c, 34.0);
+                let (bars, resp) = ui.allocate_exact_size(Vec2::new(34.0, 10.0), Sense::hover());
+                let p = ui.painter();
+                Self::vital_bar(p, Rect::from_min_size(bars.min + Vec2::new(0.0, 2.0), Vec2::new(34.0, 3.0)), c.hp, HP);
+                Self::vital_bar(p, Rect::from_min_size(bars.min + Vec2::new(0.0, 7.0), Vec2::new(34.0, 3.0)), c.sp, SP);
+                resp.on_hover_text(format!("{}\n{}", Self::vital_text("HP", c.hp), Self::vital_text("SP", c.sp)));
+            });
+            child.add_space(8.0);
+            child.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                // Name and how long the measurement runs
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 17.0), Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(secs) = c.kills_secs {
+                        Self::session_clock(ui, secs, &session_tip(c));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&c.name).font(semi(13.0)).color(if c.lobby.is_some() { MUTED } else { TEXT })).truncate());
+                    });
+                });
+                // Out of the game: the values are from before, so the row only says where it is.
+                if let Some(l) = &c.lobby {
+                    ui.label(RichText::new(&l.line).font(reg(10.5)).color(MUTED));
+                    return;
+                }
+                // Autohunt, map, level
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 15.0), Layout::right_to_left(Align::Center), |ui| {
+                    let lv = c.level.map_or(String::new(), |l| format!("Lv {}", l));
+                    let p = base_pct(c).map_or(String::new(), |t| format!(" · {}", t));
+                    ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        Self::autohunt_tag(ui, c.autohunt);
+                        if let Some(m) = &c.map {
+                            ui.add(egui::Label::new(RichText::new(m).font(reg(10.5)).color(MUTED)).truncate());
+                        }
+                    });
+                });
+                ui.add_space(1.0);
+                // Two rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
+                // inventory (Zeny/h, inventory full, weight) below.
+                let exp = match c.base_per_h {
+                    Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, bar_estimate_tip(c)),
+                    Some(v) => (fmt_compact(v), TEXT, "Base EXP pro Stunde aus der Kampfmeldung".to_string()),
+                    None if !c.rate_from_chat && c.bar_steps.0 > 0 => (format!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, bar_estimate_tip(c)),
+                    None => ("misst…".to_string(), MUTED, "Die erste Zahl kommt nach etwa 2 Minuten Hunten.".to_string()),
+                };
+                let level_up = match (c.eta_secs, c.base_per_h) {
+                    (Some(e), _) => (duration_short(e), TEXT),
+                    (None, None) => ("misst…".to_string(), MUTED),
+                    (None, Some(_)) => ("–".to_string(), MUTED),
+                };
+                let full = match (c.weight_full_secs, c.weight, c.weight_steady) {
+                    _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
+                    (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
+                    (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
+                    (None, None, _) => ("Alt+E".to_string(), MUTED),
+                    (None, Some(_), true) => ("steigt nicht".to_string(), MUTED),
+                    (None, Some(_), false) => ("misst…".to_string(), MUTED),
+                };
+                let weight = match c.weight {
+                    Some(w) => {
+                        let (share, color) = weight_share(w, c);
+                        (format!("{:.0} %", share * 100.0), format!("{}/{}", fmt_int(w.0 as u64), fmt_int(w.1 as u64)), if color == MUTED { TEXT } else { color })
+                    }
+                    None => ("–".to_string(), String::new(), MUTED),
+                };
+                let zeny = match c.zeny_per_h {
+                    Some(z) if c.zeny_hist.is_some() => (format!("≈{}", zeny_tiny(z)), MUTED),
+                    Some(z) => (zeny_tiny(z), TEXT),
+                    None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => ("misst…".to_string(), MUTED),
+                    None => ("–".to_string(), MUTED),
+                };
+                let kills = kills_cell(c);
+                // The cells show this measurement; the totals get a line of their own below.
+                // Kills per hour next to the count, once there are 90 seconds behind it.
+                let kills_sub = match (c.kills, c.kills_per_h) {
+                    (Some(_), Some(r)) => format!("{}/h", fmt_int(r.round() as u64)),
+                    _ => kills.2.clone(),
+                };
+                let zeny_sub = String::new();
+                let w = ui.available_width();
+                let widths = [w * 0.32, w * 0.34, w * 0.34];
+                let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
+                    [
+                        ("EXP/h", exp.0, "", exp.1, exp.2),
+                        ("Level-Up in", level_up.0, "", level_up.1, "Bei der aktuellen EXP pro Stunde".to_string()),
+                        ("Kills", kills.0, &kills_sub, kills.1, kills.3.clone()),
+                    ],
+                    [
+                        ("Zeny/h", zeny.0, &zeny_sub, zeny.1, zeny_tip(c)),
+                        ("Inventar voll in", full.0, "", full.1, full_tip(c)),
+                        ("Gewicht", weight.0, &weight.1, weight.2, "Gewicht aus dem Inventar: Anteil, aktuell / maximal".to_string()),
+                    ],
+                ];
+                for row in &rows {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for ((label, value, sub, color, tip), cw) in row.iter().zip(widths) {
+                            ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(cw);
+                                Self::stat(ui, label, value, sub, *color, tip);
+                            });
+                        }
+                    });
+                }
+                // Potions the autopot drinks (SP and heal), and a closed inventory that keeps them
+                // from being counted.
+                let hint = inv_hint(c);
+                if c.pots_on || c.pots_dry || c.heal_on || hint.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let mut used = 0.0;
+                        for (hp, on, label) in [(false, c.pots_on || c.pots_dry, "SP-Pots"), (true, c.heal_on, "Heal-Pots")] {
+                            if !on {
+                                continue;
+                            }
+                            let (value, sub, color, tip) = pots_cell(c, hp);
+                            let cw = widths[if hp { 1 } else { 0 }];
+                            let items = if hp { &c.heal_items } else { &c.pot_items };
+                            let ctx = ui.ctx().clone();
+                            ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(cw);
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                Self::stat(ui, label, &value, "", color, &tip);
+                                // Which potions: their icons, the name where it is known.
+                                for p in items.iter().take(3) {
+                                    if let Some(icon) = &p.icon {
+                                        let t = self.pot_icon(&ctx, &p.sig, icon);
+                                        let what = format!("{}: {}", p.name.unwrap_or("Item"), p.count.map_or("–".to_string(), |n| fmt_int(n as u64)));
+                                        ui.add(egui::Image::new((t.id(), Vec2::splat(15.0)))).on_hover_text(what);
+                                    }
+                                }
+                                if !sub.is_empty() {
+                                    ui.add(egui::Label::new(RichText::new(sub).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
+                                }
+                            });
+                            used += cw;
+                        }
+                        if let Some(h) = hint {
+                            let short = if c.inv_view == InvView::Closed { "Inventar zu" } else { "Falscher Inventar-Tab" };
+                            ui.allocate_ui_with_layout(Vec2::new((widths[0] + widths[1] + widths[2] - used).max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.label(RichText::new(short).font(semi(11.5)).color(WARN)).on_hover_text(h);
+                            });
+                        }
+                    });
+                }
+                // Totals since the recording started: the amount in semibold with its average per
+                // hour beside it; how long it was counted shows in the tooltip.
+                let kills_total = c.kills.is_some().then(|| {
+                    let rate = (c.kills_total_secs >= 300.0).then(|| format!("{}/h", fmt_int((c.kills_total as f64 / c.kills_total_secs * 3600.0).round() as u64)));
+                    (format!("{} Kills", fmt_int(c.kills_total)), rate)
+                });
+                let zeny_total = c.zeny_total.as_ref().map(|(z, _, secs)| {
+                    let rate = (*secs >= 300.0).then(|| format!("{}/h", zeny_tiny(*z as f64 / secs * 3600.0)));
+                    (zeny_short(*z as f64), rate)
+                });
+                if kills_total.is_some() || zeny_total.is_some() {
+                    let tip = format!(
+                        "Gesamt seit Beginn der Aufzeichnung{}, daneben der Durchschnitt pro Stunde.\nKills: {} in {} Zählzeit, nur die eigenen des Chars.{}",
+                        c.zeny_total.as_ref().map_or(String::new(), |(_, since, _)| format!(" (Zeny seit {})", since_text(since))),
+                        fmt_int(c.kills_total),
+                        duration_text(c.kills_total_secs),
+                        c.zeny_total.as_ref().map_or(String::new(), |(z, _, secs)| format!("\nZeny: {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen).", zeny_text(*z as f64), duration_text(*secs)))
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("Gesamt").font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+                        for (k, part) in [kills_total, zeny_total].into_iter().flatten().enumerate() {
+                            if k > 0 {
+                                ui.add_space(8.0);
+                            }
+                            ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
+                            if let Some(r) = &part.1 {
+                                ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+                            }
+                        }
+                    });
+                }
+                ui.add_space(2.0);
+                // Autohunt status, HP and SP
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 14.0), Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (label, v, color) in [("SP", c.sp, SP), ("HP", c.hp, HP)] {
+                        let text = v.map_or(format!("{} –", label), |v| format!("{} {}/{}", label, fmt_int(v.cur as u64), fmt_int(v.max as u64)));
+                        let low = label == "HP" && v.map_or(false, |v| v.share() < 0.25);
+                        ui.label(RichText::new(text).font(reg(10.5)).color(if low { BAD } else { color.gamma_multiply(0.9) }));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.0, tone_color(c.hunt.0));
+                        ui.add(egui::Label::new(RichText::new(&c.hunt.1).font(reg(10.5)).color(if c.hunt.0 == Tone::Bad { BAD } else { MUTED })).truncate())
+                            .on_hover_text(&c.hunt.1);
+                    });
+                });
+                for (short, title, _) in &c.chat_hint {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.0, WARN);
+                        ui.add(egui::Label::new(RichText::new(short).font(reg(10.5)).color(WARN)).truncate()).on_hover_text(title);
+                    });
+                }
+                // A card find, for some minutes.
+                if let Some(card) = &c.card {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.0, BASE);
+                        ui.add(egui::Label::new(RichText::new(card).font(reg(10.5)).color(BASE)).truncate());
+                    });
+                }
+            });
+            });
+            ui.add_space(4.0);
+            let rect = row.response.rect.expand2(Vec2::new(6.0, 4.0));
+            ui.ctx().data_mut(|d| d.insert_temp(row_id, rect));
+            if resp.as_ref().map_or(false, |r| r.hovered()) {
+                ui.painter().set(bg, egui::Shape::rect_filled(rect, CornerRadius::same(8), SURFACE));
+            }
+            if resp.map_or(false, |r| r.clicked()) {
+                self.selected = Some(c.id);
+            }
+            let (sep, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().line_segment([sep.left_center(), sep.right_center()], Stroke::new(1.0, Color32::from_rgb(40, 43, 74)));
+        }
+    }
+}
+
+impl eframe::App for App {
+    /// Clear colour of every window: fully transparent, which the overlay panels (deferred
+    /// viewports, cleared with this colour) need around their rounded corners. The main window
+    /// is opaque and its panels cover all of it.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    /// Before every frame and also while the window is minimized or covered (then without one).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let _perf = crate::perf::Guard::new(crate::perf::Stage::Ui);
+        let ctx = ui.ctx().clone();
+        if self.first {
+            self.first = false;
+            if self.start_minimized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
+        let (views, status, alerts, notices) = {
+            let mut s = self.shared.lock().unwrap();
+            (s.views.clone(), s.status.clone(), std::mem::take(&mut s.alerts), s.notices.clone())
+        };
+        if !alerts.is_empty() {
+            platform::alert(true, false);
+            self.banner = Some((alerts.join("   "), Instant::now()));
+        }
+        if self.selected.map_or(false, |id| !views.iter().any(|v| v.id == id)) {
+            self.selected = None;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.selected = None;
+            self.show_prices = false;
+            self.show_notify = false;
+            self.show_help = false;
+            self.show_plan = false;
+            self.show_market = false;
+        }
+        self.market_sync();
+        egui::Panel::top("top").frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 6 })).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                // In a narrow window the buttons and the character list need the room of the title.
+                let update_w = self.update_chip_width(ui);
+                // The title needs about 190 px next to the bell and the buttons on the right.
+                let narrow = ui.available_width() < HEADER_RIGHT + 190.0 + update_w;
+                if let Some(i) = &self.icon {
+                    ui.add(egui::Image::new((i.id(), Vec2::splat(22.0))));
+                }
+                if !narrow {
+                    ui.label(RichText::new("Grindwatch").font(semi(15.0)).color(TEXT));
+                }
+                // The storage plan, right by the name: a bell with the deadline of the next run; a
+                // click opens the plan and its settings (night, time away, WoE).
+                let next = {
+                    let s = self.shared.lock().unwrap();
+                    let elapsed = s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
+                    s.plan.first().map(|r| (r.until - elapsed, r.inventories()))
+                };
+                let when = next.map(|(u, _)| if u <= 60.0 { "jetzt".to_string() } else { (chrono::Local::now() + chrono::Duration::seconds(u as i64)).format("%H:%M").to_string() });
+                // The time only when it fits next to the buttons on the right.
+                let room = ui.available_width() - HEADER_RIGHT - update_w;
+                let times = when.as_deref().filter(|t| !narrow && Self::bell_chip_width(ui, Some(t)) <= room);
+                let what = next.map_or("Inventare", |n| n.1);
+                let tip = match &when {
+                    Some(t) if t == "jetzt" => format!("Storage Plan: jetzt {} entleeren. Klicken für den Plan und die Zeiten.", what),
+                    Some(t) => format!("Storage Plan: {} entleeren bis {}. Klicken für den Plan und die Zeiten.", what, t),
+                    None => "Storage Plan: in den nächsten 24 Stunden kein Entleeren nötig. Klicken für die Zeiten.".to_string(),
+                };
+                let urgent = next.is_some_and(|(u, _)| u <= 900.0);
+                if Self::bell_chip(ui, self.show_plan, urgent, times).on_hover_text(tip).clicked() {
+                    self.show_plan = !self.show_plan;
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let current = self.selected.and_then(|id| views.iter().find(|v| v.id == id)).map_or(ALL.to_string(), |v| v.name.clone());
+                    let mut sel = self.selected;
+                    egui::ComboBox::from_id_salt("char")
+                        .selected_text(RichText::new(current).font(reg(13.5)))
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut sel, None, ALL);
+                            for v in &views {
+                                ui.selectable_value(&mut sel, Some(v.id), &v.name);
+                            }
+                        });
+                    if sel != self.selected {
+                        self.show_prices = false;
+                        self.show_notify = false;
+                        self.show_help = false;
+                        self.show_market = false;
+                    }
+                    self.selected = sel;
+                    ui.add_space(4.0);
+                    if Self::zeny_bag(ui, self.show_prices).on_hover_text("Item-Preise festlegen: eigene Verkaufspreise statt NPC-Preis").clicked() {
+                        self.show_prices = !self.show_prices;
+                        self.show_notify = false;
+                        self.show_help = false;
+                        self.show_market = false;
+                    }
+                    if Self::market_button(ui, self.show_market).on_hover_text("Markt: Preise aus Verkaufsständen und Kauf-Shops").clicked() {
+                        self.show_market = !self.show_market;
+                        self.show_prices = false;
+                        self.show_notify = false;
+                        self.show_help = false;
+                    }
+                    let (connected, failed) = {
+                        let s = self.notifier.state();
+                        (s.cfg.connected(), matches!(s.status, Status::Failed(_)))
+                    };
+                    let (dot, tip) = match (connected, failed) {
+                        (true, true) => (Some(BAD), "Telegram: die letzte Nachricht kam nicht an, Details hier"),
+                        (true, false) => (Some(GOOD), "Telegram-Benachrichtigungen (verbunden)"),
+                        _ => (None, "Telegram-Benachrichtigungen einrichten"),
+                    };
+                    if Self::telegram_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
+                        self.show_notify = !self.show_notify;
+                        self.show_help = false;
+                        self.show_prices = false;
+                        self.show_market = false;
+                    }
+                    if Self::help_button(ui, self.show_help).on_hover_text("Hilfe: was der Tracker braucht und was die Werte bedeuten").clicked() {
+                        self.show_help = !self.show_help;
+                        self.show_notify = false;
+                        self.show_prices = false;
+                        self.show_market = false;
+                    }
+                    self.overlay_button(ui);
+                    self.update_chip(ui);
+                });
+            });
+            self.update_panel(ui);
+            self.update_note(ui);
+            if self.show_plan {
+                self.plan_panel(ui);
+            }
+            self.overlay_panel(ui);
+            if let Some((msg, t)) = &self.banner {
+                if t.elapsed() < Duration::from_secs(12) {
+                    ui.add_space(8.0);
+                    egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(255, 107, 94, 38)).corner_radius(8).inner_margin(8).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(msg).font(reg(13.0)).color(BAD));
+                    });
+                }
+            }
+        });
+        egui::Panel::bottom("bottom").frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 4, bottom: 6 })).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&status).font(reg(11.5)).color(MUTED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new("Nur Lesen, kein Eingriff ins Spiel").font(reg(11.5)).color(MUTED)).truncate());
+                });
+            });
+        });
+        // The day's storage plan goes to Telegram with a picture of the overview: one frame of
+        // it is captured (whatever page is open), then sent with the text.
+        if self.capture.is_none() && self.shared.lock().unwrap().status_request.is_some() {
+            self.capture = Some(Instant::now());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        if let Some(since) = self.capture {
+            let shot = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+            if shot.is_some() || since.elapsed() > Duration::from_secs(4) {
+                let png = shot.and_then(|img| {
+                    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    grindwatch::imageops::png_bytes_rgba(img.size[0] as u32, img.size[1] as u32, &rgba).ok()
+                });
+                if let Some(text) = self.shared.lock().unwrap().status_request.take() {
+                    self.notifier.send(Cmd::Status { text, png });
+                }
+                self.capture = None;
+            }
+            ctx.request_repaint();
+        }
+        let capturing = self.capture.is_some();
+        egui::CentralPanel::no_frame().frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 2 })).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                if capturing && !views.is_empty() {
+                    self.overview(ui, &views);
+                    return;
+                }
+                if self.show_help {
+                    self.help_view(ui);
+                    return;
+                }
+                if self.show_market {
+                    self.market_view(ui);
+                    return;
+                }
+                if !self.show_prices && !self.show_notify {
+                    Self::notices(ui, &notices);
+                }
+                if self.show_notify {
+                    self.notify_view(ui, &views);
+                } else if views.is_empty() {
+                    ui.add_space(60.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Kein Ragnarok-Client gefunden").font(semi(16.0)).color(TEXT));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Sobald ein Client läuft, erscheint er hier automatisch.").font(reg(13.0)).color(MUTED));
+                    });
+                } else if self.show_prices {
+                    self.prices_view(ui);
+                } else if let Some(c) = self.selected.and_then(|id| views.iter().find(|v| v.id == id)).cloned() {
+                    self.detail(ui, &c);
+                } else {
+                    self.overview(ui, &views);
+                }
+            });
+        });
+        self.overlay_window(&ctx, &views);
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}

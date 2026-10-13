@@ -1,0 +1,52 @@
+# Marktserver
+
+Ein PC sammelt die Marktpreise aller Tracker. Der Server steckt im Tracker selbst, eine eigene Installation braucht es nicht. Er lauscht nur lokal auf `127.0.0.1:8787`, ins Internet kommt er über einen Cloudflare Tunnel auf einer Subdomain.
+
+## Server einschalten
+
+1. Im Tracker oben auf das Stand-Symbol (Markt), dann **Einstellungen**.
+2. **Marktserver auf diesem PC betreiben** anhaken. Adresse `127.0.0.1:8787` so lassen.
+3. Optional einen **Schlüssel** setzen: Dann nimmt der Server nur Preise von Trackern an, die ihn mitschicken. Lesen (Suche, Preise, Verlauf) bleibt öffentlich.
+4. Der Status zeigt „Läuft auf 127.0.0.1:8787“. Test im Browser: `http://127.0.0.1:8787/api/v1/health`.
+
+Der Tracker auf diesem PC sendet seine Preise direkt an den eigenen Server, eine Adresse muss dafür nicht eingetragen werden.
+
+Daten: `%APPDATA%\Grindwatch\markt.sqlite`.
+
+## Cloudflare Tunnel
+
+Voraussetzung: Die Domain liegt bei Cloudflare.
+
+1. Cloudflare-Dashboard, **Networking** > **Tunnels** > **Create a tunnel**, Name z. B. `ro-markt`.
+2. Betriebssystem **Windows** wählen und den angezeigten Befehl (`cloudflared.exe service install <Token>`) in einer Eingabeaufforderung als Administrator ausführen. `cloudflared` läuft dann als Windows-Dienst und startet mit dem PC.
+3. Im Tunnel unter **Routes** > **Add route** > **Published application**: Subdomain `markt`, Domain wählen, **Service URL** `http://127.0.0.1:8787`.
+4. Test: `https://markt.<domain>/api/v1/health` liefert `{"ok":true,…}`.
+
+Der Server liest die echte Adresse der Besucher aus `CF-Connecting-IP` (nur bei Verbindungen von 127.0.0.1, also vom Tunnel). Die Begrenzungen gelten damit pro Besucher und pro Tracker-Installation: 120 Anfragen pro Minute und Adresse, 10 Uploads pro Minute und 3000 Preise pro Stunde und Installation.
+
+## Tracker der Freunde
+
+Im Tracker: Markt > **Einstellungen** > **Marktserver** `https://markt.<domain>` eintragen, bei gesetztem Schlüssel diesen unter **Schlüssel**. Alternativ in `config.json` unter `market.server_url` (und `market.upload_key`) oder per Umgebungsvariable `GRINDWATCH_MARKET_URL`.
+
+„Marktpreise teilen“ ist von Haus aus an. Bis eine Adresse eingetragen ist, warten gelesene Preise in `markt-warteschlange.json` (bis 14 Tage, höchstens 5000) und gehen danach raus.
+
+## Sicherung
+
+- Der Server legt einmal am Tag eine vollständige Kopie an: `%APPDATA%\Grindwatch\markt-sicherung\markt-JJJJ-MM-TT.sqlite`, die letzten 7 bleiben.
+- Für eine Sicherung außerhalb des PCs diesen Ordner mitsichern (NAS, Cloud-Ordner). Die Kopien sind in sich stimmig; `markt.sqlite` selbst nur bei ausgeschaltetem Server kopieren.
+- Zurückspielen: Server ausschalten (Haken weg), `markt.sqlite` durch eine Kopie ersetzen, Server wieder einschalten.
+
+## API
+
+Alles JSON, optional `server=` für ein Server-Label.
+
+| Anfrage | Inhalt |
+|---|---|
+| `POST /api/v1/observations` | `{"install": "<id>", "client": "1.0.0", "observations": [{"item", "price", "amount", "kind": "vending"/"buying", "map", "seen_at"}]}`, Schlüssel im Header `X-Market-Key` |
+| `GET /api/v1/prices?item=Elunium` | Median, Min, Max, Anzahl für 24 Std. und 7 Tage, zuletzt gesehen; Verkaufsstände und Kauf-Shops getrennt |
+| `GET /api/v1/prices/batch?item=A&item=B` | dasselbe für bis zu 100 Items |
+| `GET /api/v1/history?item=Elunium&days=30` | Tagesmediane (UTC) |
+| `GET /api/v1/items?q=elu` | Items mit Preisen |
+| `GET /api/v1/health` | Status und Anzahl gespeicherter Preise |
+
+Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Namen, keine Shop-Titel. Derselbe Shop-Eintrag von mehreren Trackern in derselben Stunde zählt einmal.

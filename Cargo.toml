@@ -1,0 +1,74 @@
+[package]
+name = "grindwatch"
+version = "1.2.0"
+edition = "2021"
+description = "Passiver Farm-Monitor für Ragnarok Zero Global (liest nur Bildschirmpixel)"
+build = "build.rs"
+
+[lib]
+name = "grindwatch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "grindwatch"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+strsim = "0.11"
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# The market server's storage (SQLite compiled in: nothing to install, also for the GNU target).
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Security_Authorization_AppCapabilityAccess",
+  "Security_Cryptography",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Registry",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# Telegram on Linux (development builds); Windows uses WinHTTP from the system.
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

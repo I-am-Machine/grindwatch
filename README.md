@@ -1,0 +1,52 @@
+# Grindwatch
+
+Farm-Monitor für **Ragnarok Zero Global**: EXP pro Stunde für jeden laufenden Client auf einen Blick: Zeit bis zum Level-Up, Kills, Zeny pro Stunde, Gewicht, Pots und ob der Autohunt läuft. Mehrere Clients gleichzeitig (erprobt mit 10). Auf Wunsch kommen Hinweise per Telegram aufs Handy.
+
+## Nur Lesen, kein Eingriff ins Spiel
+
+Der Tracker liest nur, was in den Spielfenstern zu sehen ist: Bildpunkte und die Texterkennung von Windows. Er drückt keine Tasten, klickt nichts an, liest keinen Spielspeicher und verändert nichts am Spiel oder an seinen Dateien. Das Game-Overlay ist ein eigenes Fenster über dem Spiel und lässt jeden Klick ins Spiel durch.
+
+## Herunterladen und erster Start
+
+1. Rechts unter **Releases** die neueste Version öffnen und **Grindwatch.exe** herunterladen.
+2. Die Datei starten. Windows kennt das Programm nicht und zeigt vielleicht „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** und dann **Trotzdem ausführen** klicken.
+3. Der Tracker kopiert sich nach `%LOCALAPPDATA%\Programs\Grindwatch`, legt im Startmenü **Grindwatch** an und startet ab dann mit Windows (minimiert). Die heruntergeladene Datei kannst du danach löschen.
+
+Er braucht Windows 10 oder 11 mit einer Windows-Sprache in lateinischer Schrift (Deutsch, Englisch …). Ist in der Windows-Sicherheit „Intelligente App-Steuerung“ eingeschaltet, blockiert Windows den Tracker; dafür gibt es keine Ausnahme.
+
+Im Spiel: Fenstermodus, das kleine Fenster mit Lv, Name, HP und SP offen (Alt+V), das Chatfenster mit den EXP-Meldungen, das Inventar offen (Alt+E). Alles Weitere steht im Tracker unter **?** oben rechts.
+
+## Benachrichtigungen per Telegram
+
+In Telegram bei **@BotFather** mit `/newbot` einen eigenen Bot anlegen und den Token, den BotFather schickt, im Tracker beim Papierflieger oben einfügen. Dann deinem Bot `/start` schicken und im Tracker auf **Verbinden** klicken; der Tracker führt dich Schritt für Schritt durch.
+
+## Updates
+
+Gibt es eine neue Version, erscheint oben im Tracker ein grüner Knopf **Update** mit der Versionsnummer. Ein Klick zeigt, was neu ist, und **Jetzt aktualisieren** lädt die neue Version, prüft sie (SHA-256) und startet den Tracker neu. Einstellungen, Preise und Protokolle bleiben erhalten. Ohne deinen Klick wird nie etwas installiert. Selbst nachsehen kannst du unter **?** ganz unten mit **Nach Updates suchen**.
+
+Wer noch den **RO EXP Tracker** (1.0 oder 1.1) hat, lädt Grindwatch einmal hier herunter und startet ihn. Grindwatch schließt den alten Tracker, übernimmt Einstellungen, Preise, Telegram-Bot und Protokolle aus `%APPDATA%\RO-EXP-Tracker` und entfernt die alte Version samt Autostart und Startmenü-Eintrag. Ab dann geht es per Knopf.
+
+Die Prüfsumme einer heruntergeladenen Datei kannst du selbst vergleichen: in PowerShell `Get-FileHash Grindwatch.exe` ausführen und mit **Grindwatch.exe.sha256** im Release vergleichen.
+
+## Wo deine Daten liegen
+
+Einstellungen, Item-Preise und Protokolle (CSV-Dateien für Excel) liegen in `%APPDATA%\Grindwatch`. Im Tracker unter **?** führt **Datenordner öffnen** direkt dorthin. Läuft etwas schief, steht der Grund in `fehler.txt` in diesem Ordner.
+
+## Entfernen
+
+Windows-Einstellungen, **Apps**, **Installierte Apps** (Windows 10: „Apps & Features“), **Grindwatch**, **Deinstallieren**. Das entfernt Programm, Startmenü-Eintrag und Autostart. Der Datenordner `%APPDATA%\Grindwatch` bleibt; den kannst du danach selbst löschen.
+
+Nur den Autostart abschalten: Task-Manager (Strg+Umschalt+Esc), **Autostart-Apps**, **Grindwatch**, **Deaktivieren**.
+
+## Entwicklung
+
+Rust, gebaut wird die Windows-exe mit MinGW:
+
+```
+cargo test --release
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+Die Tests mit echten Spielaufnahmen brauchen das private Repository `grindwatch-data` neben diesem (oder `GRINDWATCH_FIXTURES`); ohne es werden sie übersprungen. Veröffentlichen: [docs/RELEASE.md](docs/RELEASE.md).
+
+Grindwatch ist ein Fanprojekt und steht in keiner Verbindung zu Gravity oder Gravity Game Unite. Ragnarok ist eine Marke von Gravity Co., Ltd.

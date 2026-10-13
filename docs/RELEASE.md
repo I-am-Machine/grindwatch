@@ -1,0 +1,50 @@
+# Neue Version veröffentlichen
+
+Code und fertige Versionen liegen im öffentlichen `I-am-Machine/grindwatch`, die Versionen als GitHub-Releases, jeweils mit zwei Dateien: `Grindwatch.exe` und `Grindwatch.exe.sha256`. Der Tracker fragt beim Start und dann alle 6 Stunden `GET https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest` ab (ohne Token, mit ETag) und vergleicht `tag_name` (`v1.2.0`) mit seiner Version aus `Cargo.toml`.
+
+## Einmalig
+
+- `gh auth login` mit einem Token, das Releases in `grindwatch` schreiben darf (Fine-grained Token: nur `grindwatch`, Contents: Read and write).
+- Den Versions-Commit vor dem Release pushen: Das Release setzt seinen Tag auf den aktuellen Stand von `main` auf GitHub.
+
+## Release
+
+```
+tools/release.sh --dry-run 1.2.0        # nur bauen und Prüfsumme, nichts wird gesendet
+tools/release.sh 1.2.0 notizen.md       # veröffentlichen
+```
+
+Das Skript
+
+1. bricht ab, wenn die Version nicht neuer ist als `Cargo.toml` und das letzte Release,
+2. setzt die Version in `Cargo.toml` und baut `cargo build --release --target x86_64-pc-windows-gnu`,
+3. legt `dist/v1.2.0/Grindwatch.exe` und die `.sha256` daneben an,
+4. legt das Release als Entwurf an, lädt beide Dateien über `uploads.github.com` hoch, vergleicht Größe und GitHubs eigene Prüfsumme und veröffentlicht erst dann (ein Entwurf ist für den Tracker unsichtbar; geht etwas schief, löscht das Skript den Entwurf),
+5. committet `Cargo.toml`/`Cargo.lock` als „Version 1.2.0“ und setzt den Tag `v1.2.0`, beides nur lokal.
+
+Es pusht keinen Code; den Versions-Commit danach selbst pushen. Ohne `notizen.md` werden die Commit-Titel seit dem letzten Tag die Notizen. Die Notizen (Markdown) sehen die Spieler im Update-Fenster als Text; nachträglich auf GitHub ändern geht jederzeit.
+
+## Was beim Spieler passiert
+
+1. Neue Version gefunden: oben erscheint „Update 1.2.0“. Nichts passiert ohne Klick.
+2. „Jetzt aktualisieren“: Download nach `Grindwatch.download` neben der exe, Prüfung gegen die SHA-256 (aus der `.sha256`, sonst aus dem Release-Text, sonst GitHubs `digest`).
+3. Tausch: die laufende exe wird zu `Grindwatch.alt.exe` umbenannt (das erlaubt Windows), die neue bekommt ihren Namen. Startmenü und Autostart zeigen weiter auf denselben Pfad.
+4. Die neue exe startet mit `--nach-update`, schließt das alte Fenster wie bei jedem neueren Start, zeigt „Aktualisiert auf 1.2.0“ und löscht die `.alt.exe`.
+5. Startet die neue nicht oder endet sofort, bekommt die alte exe ihren Namen zurück und läuft weiter, mit einer Meldung.
+
+Spieler mit dem alten RO EXP Tracker (1.0 und 1.1 fragen ein Repo ab, das es nicht gibt) laden Grindwatch einmal von Hand und starten ihn. Er schließt den alten Tracker, zieht `%APPDATA%\RO-EXP-Tracker` nach `%APPDATA%\Grindwatch` um und entfernt altes Programm, Autostart, Startmenü-Eintrag und den Eintrag unter Apps (`src/legacy.rs`).
+
+## Wenn etwas schiefgeht
+
+- Fehlerhafte Version veröffentlicht: eine neue, höhere Version mit dem Fix veröffentlichen. Der Knopf bietet nur neuere Versionen an, ein Zurück gibt es nicht.
+- Tracker startet nach einem Update nicht mehr: im Ordner `%LOCALAPPDATA%\Programs\Grindwatch` die `Grindwatch.exe` löschen und `Grindwatch.alt.exe` in `Grindwatch.exe` umbenennen, oder die exe neu herunterladen.
+
+## Testen ohne GitHub
+
+`GRINDWATCH_UPDATE_URL` ersetzt die Adresse der Release-JSON (auch unter Windows), z. B. ein Ordner mit `latest.json` und der exe hinter `python -m http.server 8123`:
+
+```
+set GRINDWATCH_UPDATE_URL=http://127.0.0.1:8123/latest.json
+```
+
+In `latest.json` dann `tag_name` und unter `assets` die `browser_download_url` auf denselben Server. Linux-Entwicklungsbuilds prüfen nur, wenn die Variable gesetzt ist.

@@ -1,0 +1,1173 @@
+//! SP potions in the inventory: the item slots of the open inventory window (7 by 4 below the
+//! title, left of the Zeny panel) with the count each shows, and which items are the character's
+//! SP potions. Autohunt may drink several kinds (Blue Herbs and Blue Potions, say) and HP potions
+//! as well, so an item counts as SP potion when its count goes down while hunting and the SP bar
+//! jumps up with it. How many are left and how long they last at the pace of the last hours.
+
+use crate::imageops::Rgba;
+use crate::inventory::{find_zeny_label, GLYPHS};
+use std::collections::VecDeque;
+
+/// Slot grid of the inventory window, relative to the Zeny label: first slot, pitch, size.
+const GRID_DX: i32 = -106;
+const GRID_DY: i32 = -136;
+const PITCH: i32 = 32;
+const COLS: i32 = 7;
+const ROWS: i32 = 4;
+/// The count under an icon: digits 6 px wide in 7 px cells from here, 9 rows high.
+const COUNT_DX: i32 = 19;
+const COUNT_DY: i32 = 20;
+const CELL: i32 = 7;
+/// Dark pixels of an icon may touch a digit; more than this many in its box spoil the read.
+/// Pixels of a digit that the next slot's icon may hide on its right side.
+const MAX_COVERED: u32 = 4;
+const MAX_EXTRA: usize = 8;
+/// Icon part used to tell items apart (above the count).
+const SIG_X: i32 = 6;
+const SIG_Y: i32 = 2;
+const SIG_SIDE: i32 = 18;
+/// Mean colour differences up to this (sum over the signature) are the same item.
+const SAME_ITEM: u32 = 27 * 14;
+/// Reads of one slot further apart than this say nothing about what was used in between.
+const MAX_GAP: f64 = 60.0;
+
+/// Mean colours of 3 x 3 blocks of an icon: enough to tell items apart, and robust against
+/// the count digits changing next to it.
+pub type Sig = [u8; 27];
+
+#[derive(Clone, Debug)]
+pub struct Slot {
+    /// Position in the grid, row by row.
+    pub index: usize,
+    pub sig: Sig,
+    pub count: u32,
+    pub icon: Rgba,
+}
+
+fn ink(p: [u8; 4]) -> bool {
+    p[0].max(p[1]).max(p[2]) < 70
+}
+
+fn px(f: &Rgba, x: i32, y: i32) -> Option<[u8; 4]> {
+    (x >= 0 && y >= 0 && (x as u32) < f.w && (y as u32) < f.h).then(|| f.px(x as u32, y as u32))
+}
+
+/// The count shown in the slot whose top-left corner is (bx, by), if there is one.
+fn read_count(f: &Rgba, bx: i32, by: i32) -> Option<u32> {
+    let mut text = String::new();
+    for k in 0..6 {
+        let x0 = bx + COUNT_DX + CELL * k;
+        // A digit beyond the slot's own width lies under the next slot, whose icon may cover
+        // its right side ("119" with an item next to it): a few missing pixels there are fine.
+        let under_next = x0 + 6 > bx + PITCH;
+        let mut box_ink = [[false; 6]; 9];
+        for (y, row) in box_ink.iter_mut().enumerate() {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = px(f, x0 + x as i32, by + COUNT_DY + y as i32).is_some_and(ink);
+            }
+        }
+        // (score, missing pixels, digit): a full match beats any partly covered one.
+        let mut best: Option<(i32, u32, char)> = None;
+        for (ch, rows) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
+            // The glyph rows 3..12 of the weight font; "1" is 5 wide and sits at the right.
+            let w = rows[3].len();
+            let pad = 6 - w;
+            let (mut n, mut extra, mut missing, mut missing_left) = (0, 0, 0u32, 0);
+            for y in 0..9 {
+                let row = rows[3 + y].as_bytes();
+                for x in 0..6 {
+                    let want = x >= pad && row[x - pad] == b'#';
+                    match (want, box_ink[y][x]) {
+                        (true, true) => n += 1,
+                        (true, false) => {
+                            missing += 1;
+                            if x < 3 {
+                                missing_left += 1;
+                            }
+                        }
+                        (false, true) => extra += 1,
+                        _ => {}
+                    }
+                }
+            }
+            let fits = if missing == 0 {
+                extra <= MAX_EXTRA
+            } else {
+                under_next && missing <= MAX_COVERED && missing_left == 0 && extra <= 2 && n >= 3 * missing as i32 * 2
+            };
+            if fits {
+                let score = n as i32 - 2 * extra as i32 - 2 * missing as i32;
+                if best.is_none_or(|(b, m, _)| (missing == 0 && m > 0) || ((missing == 0) == (m == 0) && score > b)) {
+                    best = Some((score, missing, *ch));
+                }
+            }
+        }
+        match best {
+            Some((_, _, ch)) => text.push(ch),
+            None => break,
+        }
+    }
+    text.parse().ok().filter(|n| *n > 0)
+}
+
+fn signature(f: &Rgba, bx: i32, by: i32) -> Sig {
+    let mut sig = [0u8; 27];
+    let b = SIG_SIDE / 3;
+    for by3 in 0..3 {
+        for bx3 in 0..3 {
+            let mut sum = [0u32; 3];
+            for y in 0..b {
+                for x in 0..b {
+                    if let Some(p) = px(f, bx + SIG_X + bx3 * b + x, by + SIG_Y + by3 * b + y) {
+                        for c in 0..3 {
+                            sum[c] += p[c] as u32;
+                        }
+                    }
+                }
+            }
+            for c in 0..3 {
+                sig[(by3 * 3 + bx3) as usize * 3 + c] = (sum[c] / (b * b) as u32) as u8;
+            }
+        }
+    }
+    sig
+}
+
+pub fn distance(a: &Sig, b: &Sig) -> u32 {
+    a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u32).sum()
+}
+
+/// Whether two signatures are the same item.
+pub fn same(a: &Sig, b: &Sig) -> bool {
+    distance(a, b) <= SAME_ITEM
+}
+
+pub fn sig_hex(s: &Sig) -> String {
+    s.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+pub fn sig_from_hex(h: &str) -> Option<Sig> {
+    let mut s = [0u8; 27];
+    if h.len() != 54 {
+        return None;
+    }
+    for (i, b) in s.iter_mut().enumerate() {
+        *b = u8::from_str_radix(h.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(s)
+}
+
+/// The slots of the open inventory window that show a count (empty when it is closed).
+pub fn read_slots(frame: &Rgba) -> Vec<Slot> {
+    let Some((zx, zy)) = find_zeny_label(frame) else { return Vec::new() };
+    let mut out = Vec::new();
+    for r in 0..ROWS {
+        for c in 0..COLS {
+            let (bx, by) = (zx as i32 + GRID_DX + PITCH * c, zy as i32 + GRID_DY + PITCH * r);
+            if bx < 0 || by < 0 || bx + PITCH + 20 > frame.w as i32 || by + PITCH > frame.h as i32 {
+                continue;
+            }
+            if let Some(count) = read_count(frame, bx, by) {
+                out.push(Slot { index: (r * COLS + c) as usize, sig: signature(frame, bx, by), count, icon: frame.crop(bx + 4, by + 2, 24, 24) });
+            }
+        }
+    }
+    out
+}
+
+/// The signatures of every slot that holds an item, also where its count cannot be read (a
+/// digit covered by the next slot's icon, a tooltip over it): every item icon has dark outline
+/// pixels, an empty slot only its pale shadow.
+pub fn icons(frame: &Rgba) -> Vec<Sig> {
+    let Some((zx, zy)) = find_zeny_label(frame) else { return Vec::new() };
+    let mut out = Vec::new();
+    for r in 0..ROWS {
+        for c in 0..COLS {
+            let (bx, by) = (zx as i32 + GRID_DX + PITCH * c, zy as i32 + GRID_DY + PITCH * r);
+            if bx < 0 || by < 0 || bx + PITCH > frame.w as i32 || by + PITCH > frame.h as i32 {
+                continue;
+            }
+            let mut dark = 0;
+            for y in by + 2..by + 26 {
+                for x in bx + 4..bx + 28 {
+                    if px(frame, x, y).is_some_and(|p| p[0].max(p[1]).max(p[2]) < 120) {
+                        dark += 1;
+                    }
+                }
+            }
+            if dark >= 8 {
+                out.push(signature(frame, bx, by));
+            }
+        }
+    }
+    out
+}
+
+/// Whether an icon looks like an SP item. Blue Potions, Blue Herbs, Grape and Blueberry Juice are
+/// cyan, blue or purple, HP items red, orange, yellow or white. Only coloured blocks of the
+/// signature count, weighed by how colourful they are: the pale blue shadow under every slot and
+/// grey or white parts are too dull to tip it.
+pub fn looks_like_sp(sig: &Sig) -> bool {
+    let (mut blue, mut all, mut strong) = (0i32, 0i32, false);
+    for b in sig.chunks(3) {
+        let (r, g, bl) = (b[0] as i32, b[1] as i32, b[2] as i32);
+        let (max, min) = (r.max(g).max(bl), r.min(g).min(bl));
+        let chroma = max - min;
+        if chroma < 20 {
+            continue;
+        }
+        let sector = if max == r {
+            (g - bl) as f64 / chroma as f64
+        } else if max == g {
+            2.0 + (bl - r) as f64 / chroma as f64
+        } else {
+            4.0 + (r - g) as f64 / chroma as f64
+        };
+        let hue = (sector * 60.0).rem_euclid(360.0);
+        all += chroma;
+        if (180.0..=320.0).contains(&hue) {
+            blue += chroma;
+            strong |= chroma >= 40;
+        }
+    }
+    strong && blue * 10 >= all * 6
+}
+
+/// Whether one of the hex signatures in `list` is the item `sig` (variants of one icon differ a
+/// little, depending on what is drawn next to it).
+pub fn listed(list: &[String], sig: &Sig) -> bool {
+    list.iter().filter_map(|h| sig_from_hex(h)).any(|s| distance(&s, sig) <= SAME_ITEM)
+}
+
+/// Removes every signature of the item `sig` from `list`.
+pub fn unlist(list: &mut Vec<String>, sig: &Sig) {
+    list.retain(|h| sig_from_hex(h).is_none_or(|s| distance(&s, sig) > SAME_ITEM));
+}
+
+/// What an item used up while hunting is, by what its uses do to the HP and SP bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotKind {
+    /// Lifts the SP: one of the SP items the autopot drinks.
+    Sp,
+    /// Lifts the HP: one of the heal items the autopot drinks.
+    Hp,
+    /// Lifts both, or nothing that can be seen (food, buff potions): not counted.
+    Other,
+}
+
+/// Items whose kind is known from the player's own clients (icon signatures as read there):
+/// they never have to be learnt, and they get their name. Cheese gives SP although it is yellow.
+const KNOWN: [(&str, PotKind, &str); 3] = [
+    ("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd99", PotKind::Sp, "Cheese"),
+    ("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99", PotKind::Sp, "Blue Herb"),
+    ("fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a", PotKind::Hp, "Red Potion"),
+];
+
+fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
+    KNOWN.iter().find(|(h, ..)| sig_from_hex(h).is_some_and(|k| distance(&k, sig) <= SAME_ITEM))
+}
+
+/// The kind of a known item, if it is one.
+pub fn known_kind(sig: &Sig) -> Option<PotKind> {
+    known(sig).map(|k| k.1)
+}
+
+/// The name of a known item (the inventory shows icons only).
+pub fn known_name(sig: &Sig) -> Option<&'static str> {
+    known(sig).map(|k| k.2)
+}
+
+/// Whether an icon looks like an HP item: red, orange or yellow potions, herbs and fruit. Only
+/// for uses whose bars could not be read.
+pub fn looks_like_hp(sig: &Sig) -> bool {
+    let (mut warm, mut all, mut strong) = (0i32, 0i32, false);
+    for b in sig.chunks(3) {
+        let (r, g, bl) = (b[0] as i32, b[1] as i32, b[2] as i32);
+        let (max, min) = (r.max(g).max(bl), r.min(g).min(bl));
+        let chroma = max - min;
+        if chroma < 20 {
+            continue;
+        }
+        all += chroma;
+        // Red to yellow: red is the largest part and blue the smallest.
+        if max == r && min == bl {
+            warm += chroma;
+            strong |= chroma >= 40;
+        }
+    }
+    strong && warm * 10 >= all * 6
+}
+
+/// What the bars did around the uses of one item: uses with a clear SP rise only, with a clear HP
+/// rise only, all uses that could be judged, and uses with the bars unreadable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Votes {
+    pub sp: u32,
+    pub hp: u32,
+    pub judged: u32,
+    pub blind: u32,
+}
+
+/// What the votes say about an item, if anything yet.
+pub fn classify(v: Votes, sig: &Sig) -> Option<PotKind> {
+    // An SP item lifts the SP at many of its uses (a spell cast in the same moment can hide the
+    // rise); a chance rise (regeneration, a skill) now and then must not make an HP potion count
+    // as SP potion, and an HP potion lifts the HP besides.
+    if v.sp >= 2 && v.sp >= 3 * v.hp && 4 * v.sp >= v.judged {
+        return Some(PotKind::Sp);
+    }
+    // The same for the HP, stricter: HP rises by chance more often (regeneration, heals by
+    // others), and a small SP item (Cheese) must not count as heal item by them. A heal item
+    // lifts the HP at most of its uses.
+    if v.hp >= 3 && v.hp >= 4 * v.sp && 5 * v.hp >= 2 * v.judged {
+        return Some(PotKind::Hp);
+    }
+    if v.hp >= 2 && v.hp >= v.sp {
+        return Some(PotKind::Other);
+    }
+    // The bars could not be read around its uses (covered by a window): the icon colour decides.
+    if v.blind >= 3 && v.judged < 3 {
+        return Some(if looks_like_sp(sig) {
+            PotKind::Sp
+        } else if looks_like_hp(sig) {
+            PotKind::Hp
+        } else {
+            PotKind::Other
+        });
+    }
+    // Used often without a clear rise of either bar (food, buff potions, small HP potions): not
+    // an SP item, unless it looks like one; then it stays open for the player to decide.
+    if v.judged >= 10 && !looks_like_sp(sig) {
+        return Some(PotKind::Other);
+    }
+    None
+}
+
+#[derive(Clone, Debug)]
+struct Tracked {
+    id: u64,
+    index: usize,
+    sig: Sig,
+    count: u32,
+    at: f64,
+    icon: Rgba,
+    votes: Votes,
+    /// How often each weight per piece was seen when only this item went down (see `weight`).
+    unit_votes: Vec<(u32, u32)>,
+    /// Missing from the inventory since, and on how many reads in a row (see `observe_with`).
+    missing: Option<(f64, u32)>,
+}
+
+impl Tracked {
+    /// The weight of one piece, once the same value was seen a few times and clearly most often
+    /// (a pickup in the same gap shows as some other value).
+    fn unit_weight(&self) -> Option<u32> {
+        let total: u32 = self.unit_votes.iter().map(|v| v.1).sum();
+        let best = self.unit_votes.iter().max_by_key(|v| v.1)?;
+        (best.1 >= 3 && best.1 * 10 >= total * 4).then_some(best.0)
+    }
+}
+
+/// One drop of an item's count while hunting: between which reads of the inventory, how many,
+/// whether another item dropped in the same gap (then the bars cannot tell which did what), and
+/// whether the bars around it were looked at already.
+#[derive(Clone, Debug)]
+struct Use {
+    id: u64,
+    from: f64,
+    at: f64,
+    n: u32,
+    shared: bool,
+    judged: bool,
+}
+
+/// An item used up while hunting lately (at least twice).
+#[derive(Clone, Debug)]
+pub struct Consumable {
+    pub sig: Sig,
+    pub icon: Rgba,
+    pub count: u32,
+    pub uses: u32,
+    pub kind: Option<PotKind>,
+}
+
+/// Several items taken together (the SP items of one character).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stock {
+    /// Sum of the counts.
+    pub count: u32,
+    /// All of them used per hour while hunting, once known.
+    pub rate: Option<f64>,
+    /// Seconds since the oldest of the counts was read.
+    pub age: f64,
+    /// The count of each item found, in the order of the signatures asked for.
+    pub parts: Vec<u32>,
+    /// Weight of all of them and weight used up per hour, once every used item's weight per
+    /// piece is known.
+    pub weight: Option<f64>,
+    pub weight_per_h: Option<f64>,
+}
+
+/// HP and SP readings (time, HP share, SP share) kept for judging the uses: a use is judged a few
+/// seconds after it was seen, over at most `MAX_LOOK` seconds before.
+const VITALS_KEEP: f64 = 120.0;
+/// Two readings further apart than this do not show what happened in between.
+const STEP_GAP: f64 = 3.0;
+/// Readings looked at for a use: from the inventory read that still showed the old count to a
+/// tick after the one that showed the new count, in case the bar is drawn a moment after the
+/// count. Not wider: the windows of neighbouring reads would share the rises of other potions.
+const LOOK_AFTER: f64 = 0.8;
+/// Longer gaps between two inventory reads hold too much regeneration to tell a potion apart.
+const MAX_LOOK: f64 = 20.0;
+/// Rises (share of the maximum) that count as a potion at least. A Blue Herb gives a Sage with
+/// high INT 3 to 7 % of its SP, a Red Potion a Sage 1.5 to 3 % of its HP. Natural regeneration
+/// is learnt from the gaps without any use and raises these where it is strong (Magnificat).
+const SP_JUMP: f64 = 0.025;
+const HP_JUMP: f64 = 0.015;
+/// Share of a window the readings of both bars must cover to judge it.
+const COVER: f64 = 0.6;
+/// Gaps without any use that are needed before uses are judged, and how many are kept.
+const QUIET_MIN: usize = 6;
+const QUIET_KEEP: usize = 40;
+
+/// Watches the counts of one character's items, and the HP and SP bars around their uses.
+#[derive(Clone, Debug, Default)]
+pub struct PotWatch {
+    items: Vec<Tracked>,
+    uses: Vec<Use>,
+    next_id: u64,
+    /// Time of the last inventory read.
+    last_read: Option<f64>,
+    vitals: VecDeque<(f64, Option<f64>, Option<f64>)>,
+    /// Gaps between two inventory reads in which no count dropped, waiting for the readings after
+    /// them; and the largest rise of SP and HP in each judged one (regeneration).
+    waiting: Vec<(f64, f64)>,
+    quiet: VecDeque<(f64, f64)>,
+    /// The items that went down at the last inventory read (id, pieces), and the inventory
+    /// weight read with the read before.
+    last_drops: Vec<(u64, u32)>,
+    last_weight: Option<(f64, u32)>,
+}
+
+/// How long the uses of the last hours are looked at.
+const RATE_WINDOW: f64 = 3.0 * 3600.0;
+
+/// The largest rise of one bar from a reading to the next that ends in the window `a..=b`, and
+/// the share of the window the readings cover.
+fn rise(readings: &VecDeque<(f64, Option<f64>, Option<f64>)>, a: f64, b: f64, sp: bool) -> (f64, f64) {
+    let (mut best, mut covered) = (0.0f64, 0.0);
+    let mut prev: Option<(f64, f64)> = None;
+    for &(t, hp, spv) in readings {
+        let Some(v) = (if sp { spv } else { hp }) else { continue };
+        if let Some((t0, v0)) = prev.filter(|(t0, _)| t - t0 <= STEP_GAP) {
+            covered += (t.min(b) - t0.max(a)).max(0.0);
+            if t > a && t <= b {
+                best = best.max(v - v0);
+            }
+        }
+        prev = Some((t, v));
+    }
+    (best, if b > a { covered / (b - a) } else { 0.0 })
+}
+
+impl PotWatch {
+    /// The counts read now; `hunting`: autohunt on (only then a drop counts as use).
+    pub fn observe(&mut self, now: f64, slots: &[Slot], hunting: bool) {
+        let icons: Vec<Sig> = slots.iter().map(|s| s.sig).collect();
+        self.observe_with(now, slots, &icons, hunting);
+    }
+
+    /// Like `observe`, with the icons of all slots that hold an item (`icons`): an item whose
+    /// count could not be read while its icon is still there is not used up.
+    pub fn observe_with(&mut self, now: f64, slots: &[Slot], icons: &[Sig], hunting: bool) {
+        // Each item read is matched to one tracked item: the one in the same slot if it looks the
+        // same (similar icons sit side by side), else the most similar one not matched yet.
+        let mut used = vec![false; self.items.len()];
+        let mut new_uses = Vec::new();
+        let mut drops = 0;
+        self.last_drops.clear();
+        for s in slots {
+            let same_slot = self.items.iter().position(|t| t.index == s.index && distance(&t.sig, &s.sig) <= SAME_ITEM).filter(|&i| !used[i]);
+            let nearest = || {
+                (0..self.items.len())
+                    .filter(|&i| !used[i] && distance(&self.items[i].sig, &s.sig) <= SAME_ITEM)
+                    .min_by_key(|&i| distance(&self.items[i].sig, &s.sig))
+            };
+            match same_slot.or_else(nearest) {
+                Some(i) => {
+                    used[i] = true;
+                    let t = &mut self.items[i];
+                    if s.count < t.count {
+                        drops += 1;
+                        self.last_drops.push((t.id, t.count - s.count));
+                    }
+                    if hunting && s.count < t.count && t.count - s.count <= 5 && now - t.at <= MAX_GAP {
+                        new_uses.push(Use { id: t.id, from: t.at, at: now, n: t.count - s.count, shared: false, judged: false });
+                    }
+                    t.count = s.count;
+                    t.at = now;
+                    t.index = s.index;
+                    t.icon = s.icon.clone();
+                }
+                None => {
+                    self.next_id += 1;
+                    self.items.push(Tracked {
+                        id: self.next_id,
+                        index: s.index,
+                        sig: s.sig,
+                        count: s.count,
+                        at: now,
+                        icon: s.icon.clone(),
+                        votes: Votes::default(),
+                        unit_votes: Vec::new(),
+                        missing: None,
+                    });
+                    used.push(true);
+                }
+            }
+        }
+        // An item that is no longer there while most of the others are (same tab open): used up.
+        let recent: Vec<usize> = (0..self.items.len()).filter(|&i| now - self.items[i].at <= 300.0 || used[i]).collect();
+        let back = recent.iter().filter(|&&i| used[i]).count();
+        // Only when its icon is gone too, and on three reads in a row over 20 s at least: one
+        // unreadable count or a tooltip over the slot is no used-up stack.
+        if back >= 3 && back * 2 >= recent.len() {
+            for &i in &recent {
+                if used[i] {
+                    self.items[i].missing = None;
+                    continue;
+                }
+                let t = &mut self.items[i];
+                if icons.iter().any(|s| distance(s, &t.sig) <= SAME_ITEM) {
+                    t.missing = None;
+                    continue;
+                }
+                let (first, n) = t.missing.unwrap_or((now, 0));
+                t.missing = Some((first, n + 1));
+                if n + 1 >= 3 && now - first >= 20.0 {
+                    if t.count > 0 {
+                        drops += 1;
+                    }
+                    t.count = 0;
+                    t.at = now;
+                    t.missing = None;
+                }
+            }
+        }
+        // Two items gone down in one gap: a rise of the bars could come from either.
+        for mut u in new_uses {
+            u.shared = drops > 1;
+            self.uses.push(u);
+        }
+        if let Some(last) = self.last_read.filter(|l| hunting && drops == 0 && now - l <= MAX_LOOK) {
+            self.waiting.push((last, now));
+        }
+        self.last_read = Some(now);
+        self.uses.retain(|u| now - u.at <= RATE_WINDOW);
+        self.items.retain(|t| now - t.at <= 6.0 * 3600.0);
+        let ids: Vec<u64> = self.items.iter().map(|t| t.id).collect();
+        self.uses.retain(|u| ids.contains(&u.id));
+        self.judge(now);
+    }
+
+    /// The inventory weight read with the counts just observed. When exactly one item went down
+    /// by `n` pieces and the weight fell by a multiple of `n`, that is the weight of one piece
+    /// (a pickup in the same gap would show as some other value, see `unit_weight`).
+    pub fn weight(&mut self, now: f64, weight: Option<u32>) {
+        if let (Some(w), Some((t0, w0)), [(id, n)]) = (weight, self.last_weight, self.last_drops.as_slice()) {
+            let d = w0 as i64 - w as i64;
+            if now - t0 <= MAX_LOOK && d > 0 && d % *n as i64 == 0 {
+                let unit = (d / *n as i64) as u32;
+                if (1..=50).contains(&unit) {
+                    if let Some(t) = self.items.iter_mut().find(|t| t.id == *id) {
+                        match t.unit_votes.iter_mut().find(|v| v.0 == unit) {
+                            Some(v) => v.1 += 1,
+                            None => t.unit_votes.push((unit, 1)),
+                        }
+                    }
+                }
+            }
+        }
+        self.last_weight = weight.map(|w| (now, w));
+    }
+
+    /// The HP and SP shares read now (`None`: unreadable), every tick.
+    pub fn vitals(&mut self, now: f64, hp: Option<f64>, sp: Option<f64>) {
+        if hp.is_some() || sp.is_some() {
+            self.vitals.push_back((now, hp, sp));
+        }
+        while self.vitals.front().is_some_and(|v| v.0 < now - VITALS_KEEP) {
+            self.vitals.pop_front();
+        }
+        self.judge(now);
+    }
+
+    /// The smallest rises of SP and HP that count as a potion: above the minimum and clearly
+    /// above what regeneration brings in the gaps without any use.
+    fn thresholds(&self) -> Option<(f64, f64)> {
+        if self.quiet.len() < QUIET_MIN {
+            return None;
+        }
+        let high = |sp: bool| {
+            let mut v: Vec<f64> = self.quiet.iter().map(|q| if sp { q.0 } else { q.1 }).collect();
+            v.sort_by(f64::total_cmp);
+            v[v.len() * 4 / 5]
+        };
+        Some((SP_JUMP.max(1.3 * high(true)), HP_JUMP.max(1.3 * high(false))))
+    }
+
+    /// Looks at the bars around the gaps and uses whose readings are complete now.
+    fn judge(&mut self, now: f64) {
+        let mut ready = Vec::new();
+        self.waiting.retain(|w| {
+            let done = now >= w.1 + LOOK_AFTER;
+            if done {
+                ready.push(*w);
+            }
+            !done
+        });
+        for (a, b) in ready {
+            let b = b + LOOK_AFTER;
+            let ((sp, sp_cov), (hp, hp_cov)) = (rise(&self.vitals, a, b, true), rise(&self.vitals, a, b, false));
+            if sp_cov >= COVER && hp_cov >= COVER {
+                self.quiet.push_back((sp, hp));
+                if self.quiet.len() > QUIET_KEEP {
+                    self.quiet.pop_front();
+                }
+            }
+        }
+        let limits = self.thresholds();
+        for u in self.uses.iter_mut().filter(|u| !u.judged && now >= u.at + LOOK_AFTER) {
+            u.judged = true;
+            let Some(t) = self.items.iter_mut().find(|t| t.id == u.id) else { continue };
+            let (a, b) = (u.from, u.at + LOOK_AFTER);
+            let ((sp, sp_cov), (hp, hp_cov)) = (rise(&self.vitals, a, b, true), rise(&self.vitals, a, b, false));
+            if sp_cov.max(hp_cov) < 0.2 {
+                t.votes.blind += 1;
+                continue;
+            }
+            if u.shared || u.at - u.from > MAX_LOOK {
+                continue;
+            }
+            let Some((sp_min, hp_min)) = limits.filter(|_| sp_cov >= COVER && hp_cov >= COVER) else { continue };
+            // Both bars rising at once (both potions drunk in one moment, a heal): says nothing.
+            match (sp >= sp_min, hp >= hp_min) {
+                (true, true) => {}
+                (true, false) => (t.votes.sp, t.votes.judged) = (t.votes.sp + 1, t.votes.judged + 1),
+                (false, true) => (t.votes.hp, t.votes.judged) = (t.votes.hp + 1, t.votes.judged + 1),
+                (false, false) => t.votes.judged += 1,
+            }
+        }
+    }
+
+    /// Items used up while hunting lately (at least twice), most used first.
+    pub fn consumables(&self) -> Vec<Consumable> {
+        let mut out = Vec::new();
+        for t in &self.items {
+            let n: u32 = self.uses.iter().filter(|u| u.id == t.id).map(|u| u.n).sum();
+            if n >= 2 {
+                out.push(Consumable { sig: t.sig, icon: t.icon.clone(), count: t.count, uses: n, kind: known_kind(&t.sig).or_else(|| classify(t.votes, &t.sig)) });
+            }
+        }
+        out.sort_by(|a, b| b.uses.cmp(&a.uses));
+        out
+    }
+
+    /// The tracked item that is `sig`.
+    fn find(&self, sig: &Sig) -> Option<&Tracked> {
+        self.items.iter().filter(|t| distance(&t.sig, sig) <= SAME_ITEM).min_by_key(|t| distance(&t.sig, sig))
+    }
+
+    /// The item `sig`: (an id that tells items apart, icon, count) as last read.
+    pub fn item(&self, sig: &Sig) -> Option<(u64, Rgba, u32)> {
+        self.find(sig).map(|t| (t.id, t.icon.clone(), t.count))
+    }
+
+    /// The items `sigs` taken together, each counted once (two signatures of one icon are one
+    /// item); `None` when none of them was read yet.
+    pub fn stock(&self, sigs: &[Sig], now: f64) -> Option<Stock> {
+        let mut ids: Vec<u64> = Vec::new();
+        let mut parts = Vec::new();
+        let (mut count, mut age) = (0, 0.0f64);
+        for sig in sigs {
+            let Some(t) = self.find(sig) else { continue };
+            if ids.contains(&t.id) {
+                continue;
+            }
+            ids.push(t.id);
+            parts.push(t.count);
+            count += t.count;
+            age = age.max(now - t.at);
+        }
+        if ids.is_empty() {
+            return None;
+        }
+        let uses: Vec<&Use> = self.uses.iter().filter(|u| ids.contains(&u.id)).collect();
+        let span = uses.iter().map(|u| u.at).min_by(f64::total_cmp).map(|first| (now - first).max(900.0));
+        let rate = span.filter(|_| uses.len() >= 2).map(|span| uses.iter().map(|u| u.n).sum::<u32>() as f64 / span * 3600.0);
+        // Weights need the weight per piece of every item counted (and of every item used).
+        let unit = |id: u64| self.items.iter().find(|t| t.id == id).and_then(|t| t.unit_weight());
+        let weight = ids.iter().zip(&parts).map(|(id, n)| unit(*id).map(|u| u as f64 * *n as f64)).sum::<Option<f64>>();
+        let weight_per_h = match (span, rate) {
+            (Some(span), Some(_)) => uses.iter().map(|u| unit(u.id).map(|w| w as f64 * u.n as f64)).sum::<Option<f64>>().map(|w| w / span * 3600.0),
+            _ => None,
+        };
+        Some(Stock { count, rate, age, parts, weight, weight_per_h })
+    }
+
+    /// The item `sig`: (count, used per hour, seconds since it was last seen).
+    pub fn status(&self, sig: &Sig, now: f64) -> Option<(u32, Option<f64>, f64)> {
+        self.stock(std::slice::from_ref(sig), now).map(|s| (s.count, s.rate, s.age))
+    }
+}
+
+/// Whether the inventory is open (`None`: not seen) with the tab of the potions in front: only
+/// the icon of the tab in front is coloured, the others are grey.
+pub fn potion_tab(frame: &Rgba) -> Option<bool> {
+    let (zx, zy) = find_zeny_label(frame)?;
+    let (zx, zy) = (zx as i32, zy as i32);
+    let mut coloured = 0;
+    for y in zy - 132..zy - 108 {
+        for x in zx - 140..zx - 120 {
+            if let Some(p) = px(frame, x, y) {
+                if p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 60 {
+                    coloured += 1;
+                }
+            }
+        }
+    }
+    Some(coloured >= 15)
+}
+
+/// Seconds until the inventory weight reaches `limit`, from `w` now and the measured net change
+/// `net` per second, which includes the potions the autopot drinks: each kind of potion
+/// (`lasts` seconds until it is used up, `per_s` weight it takes off per second) stops taking
+/// weight off when it runs out, so a character that pots a lot gets heavier faster from then on,
+/// and one above the limit only because of its potions comes below it while drinking them.
+/// `None`: the weight does not reach the limit.
+pub fn time_to_limit(w: f64, limit: f64, net: f64, pots: &[(f64, f64)]) -> Option<f64> {
+    let mut ends: Vec<(f64, f64)> = pots.iter().copied().filter(|p| p.0 >= 0.0 && p.1 > 0.0).collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut t, mut cur, mut rate) = (0.0f64, w, net);
+    for (end, per_s) in ends.into_iter().chain(std::iter::once((f64::INFINITY, 0.0))) {
+        if rate > 0.0 {
+            if cur >= limit {
+                return Some(t);
+            }
+            let at = t + (limit - cur) / rate;
+            if at <= end {
+                return Some(at);
+            }
+        }
+        if end.is_infinite() {
+            return None;
+        }
+        cur += rate * (end - t);
+        t = end;
+        rate += per_s;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imageops::load_png_rgba;
+
+    fn fixture(name: &str) -> Rgba {
+        load_png_rgba(&crate::testdata::path().join(name)).unwrap()
+    }
+
+    #[test]
+    fn sees_every_item_icon_also_without_a_count() {
+        crate::skip_without_fixtures!();
+        let f = fixture("inventory_items_herbs.png");
+        let slots = read_slots(&f);
+        let icons = icons(&f);
+        assert_eq!(icons.len(), slots.len(), "{} icons, {} counts", icons.len(), slots.len());
+        assert!(slots.iter().all(|s| icons.iter().any(|i| distance(i, &s.sig) <= SAME_ITEM)));
+    }
+
+    #[test]
+    fn sees_which_tab_of_the_inventory_is_in_front() {
+        crate::skip_without_fixtures!();
+        let mut f = fixture("inventory_items_herbs.png");
+        assert_eq!(potion_tab(&f), Some(true));
+        // Another tab in front: the potion icon turns grey.
+        let (zx, zy) = crate::inventory::find_zeny_label(&f).unwrap();
+        for y in zy - 132..zy - 108 {
+            for x in zx - 140..zx - 120 {
+                let p = f.px(x, y);
+                let g = ((p[0] as u32 + p[1] as u32 + p[2] as u32) / 3) as u8;
+                let i = ((y * f.w + x) * 4) as usize;
+                f.data[i..i + 3].copy_from_slice(&[g, g, g]);
+            }
+        }
+        assert_eq!(potion_tab(&f), Some(false));
+        assert_eq!(potion_tab(&Rgba::new(800, 600)), None);
+    }
+
+    #[test]
+    fn potions_the_autopot_drinks_free_weight() {
+        let h = 3600.0;
+        // No potions known: the plain net rate.
+        assert_eq!(time_to_limit(1000.0, 2000.0, 500.0 / h, &[]), Some(2.0 * h));
+        assert_eq!(time_to_limit(2100.0, 2000.0, 500.0 / h, &[]), Some(0.0));
+        assert_eq!(time_to_limit(1000.0, 2000.0, -100.0 / h, &[]), None);
+        // Loot +600/h, potions -800/h for 2 h (net -200/h): from 2100, above the limit only by
+        // its potions, down to 1700 after 2 h, then +600/h: full 30 min later.
+        let t = time_to_limit(2100.0, 2000.0, -200.0 / h, &[(2.0 * h, 800.0 / h)]).unwrap();
+        assert!((t - 2.5 * h).abs() < 1.0, "{}", t / h);
+        // Net +100/h while drinking for 1 h, +400/h after: 1900 + 100 = 2000 exactly at 1 h.
+        let t = time_to_limit(1900.0, 2000.0, 100.0 / h, &[(1.0 * h, 300.0 / h)]).unwrap();
+        assert!((t - 1.0 * h).abs() < 1.0, "{}", t / h);
+        // Two kinds that run out one after the other.
+        let t = time_to_limit(1000.0, 2000.0, 0.0, &[(1.0 * h, 200.0 / h), (2.0 * h, 300.0 / h)]).unwrap();
+        // 0..1 h: 0/h; 1..2 h: +200/h → 1200; after: +500/h → 800 more in 1.6 h.
+        assert!((t - 3.6 * h).abs() < 1.0, "{}", t / h);
+    }
+
+    #[test]
+    fn learns_the_weight_of_one_potion() {
+        let slot = |count| Slot { index: 0, sig: sig(BLUE_HERB), count, icon: Rgba::new(24, 24) };
+        let mut w = PotWatch::default();
+        let (mut now, mut count, mut weight) = (0.0, 200, 2000u32);
+        for k in 0..12 {
+            w.observe(now, &[slot(count)], true);
+            w.weight(now, Some(weight));
+            now += 8.0;
+            count -= 1;
+            // Every third gap a pickup (+13) comes in the same moment: another value.
+            weight = weight - 7 + if k % 3 == 2 { 13 } else { 0 };
+        }
+        let st = w.stock(&[sig(BLUE_HERB)], now).unwrap();
+        assert_eq!(st.weight, Some(7.0 * st.count as f64));
+        assert!(st.weight_per_h.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn reads_the_counts_of_the_inventory() {
+        crate::skip_without_fixtures!();
+        let counts: Vec<u32> = read_slots(&fixture("inventory_items_bianca.png")).iter().map(|s| s.count).collect();
+        assert_eq!(counts, vec![3, 2, 9, 10, 14, 8, 10, 4, 1, 1, 12, 10, 8, 5, 1, 1, 1, 4, 3, 8, 6, 37, 1, 5, 21, 13, 1]);
+        let sage: Vec<u32> = read_slots(&fixture("inventory_items_sage.png")).iter().map(|s| s.count).collect();
+        assert_eq!(sage, vec![1, 300, 40, 20, 20, 35, 58, 1, 12]);
+        let big: Vec<u32> = read_slots(&fixture("inventory_items_farm.png")).iter().map(|s| s.count).collect();
+        assert_eq!(&big[..7], &[103, 71, 3, 5, 3, 27, 9]);
+        // "119" runs under the next slot, whose icon covers the right side of the 9.
+        let herbs: Vec<u32> = read_slots(&fixture("inventory_items_herbs.png")).iter().map(|s| s.count).collect();
+        assert_eq!(herbs, vec![1, 300, 16, 20, 14, 57, 2, 6, 5, 3, 1, 119, 1, 1, 1]);
+        assert!(read_slots(&Rgba::new(800, 600)).is_empty());
+    }
+
+    #[test]
+    fn finds_the_potion_that_is_used_up() {
+        crate::skip_without_fixtures!();
+        let slots = read_slots(&fixture("inventory_items_sage.png"));
+        let mut w = PotWatch::default();
+        let mut now = 0.0;
+        let mut counts: Vec<Slot> = slots.clone();
+        w.observe(now, &counts, true);
+        // The 300-stack goes down one by one while hunting, the rest stays.
+        for _ in 0..6 {
+            now += 30.0;
+            counts[1].count -= 1;
+            w.observe(now, &counts, true);
+        }
+        let used = w.consumables();
+        assert_eq!(used.len(), 1);
+        assert_eq!((used[0].count, used[0].uses), (294, 6));
+        let (count, rate, age) = w.status(&used[0].sig, now).unwrap();
+        assert_eq!((count, age), (294, 0.0));
+        assert!((rate.unwrap() - 6.0 / 900.0 * 3600.0).abs() < 1e-6);
+        // Standing in town: no use counted.
+        counts[1].count -= 1;
+        w.observe(now + 30.0, &counts, false);
+        assert_eq!(w.consumables()[0].uses, 6);
+        assert_eq!(sig_from_hex(&sig_hex(&used[0].sig)), Some(used[0].sig));
+        // The last one used: the slot is gone while the others are still there.
+        let pot = used[0].sig;
+        let rest: Vec<Slot> = counts.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, s)| s.clone()).collect();
+        // One read without it says nothing yet (a tooltip over the slot, a misread count); three
+        // reads over 20 s do.
+        w.observe(now + 60.0, &rest, true);
+        assert_eq!(w.status(&pot, now + 60.0).unwrap().0, 293);
+        w.observe(now + 70.0, &rest, true);
+        w.observe(now + 80.0, &rest, true);
+        assert_eq!(w.status(&pot, now + 80.0).unwrap().0, 0);
+        // Its count unreadable but its icon still there (a digit covered by the next slot):
+        // not used up, however long.
+        let mut u = PotWatch::default();
+        u.observe(0.0, &counts, true);
+        let icons: Vec<Sig> = counts.iter().map(|s| s.sig).collect();
+        for k in 1..10 {
+            u.observe_with(k as f64 * 10.0, &rest, &icons, true);
+        }
+        assert_eq!(u.status(&pot, 90.0).unwrap().0, counts[1].count);
+        // Another tab (none of the items there): nothing is taken as used up.
+        let mut v = PotWatch::default();
+        v.observe(0.0, &slots, true);
+        v.observe(30.0, &[], true);
+        assert_eq!(v.status(&pot, 30.0).unwrap().0, 300);
+    }
+
+    fn sig(hex: &str) -> Sig {
+        sig_from_hex(hex).unwrap()
+    }
+
+    const BLUE_HERB: &str = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
+    const RED_POTION: &str = "fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a";
+    const CARROT: &str = "ffffffffffffeff3e7fffffffcefe39b9571e8cfc9f0966ad6a6a0";
+    const ORE: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556";
+    /// A made-up Blue Potion: a blue bottle on white.
+    const BLUE_POTION: &str = "ffffffe6ebfaffffff78a0e65a8cdc78a0e6466ec83c64be466ec8";
+
+    #[test]
+    fn the_icon_colour_tells_sp_items_from_hp_items() {
+        crate::skip_without_fixtures!();
+        // Blue Herb as read in JustSage's inventory, with the small differences between reads.
+        assert!(looks_like_sp(&sig(BLUE_HERB)));
+        assert!(looks_like_sp(&sig("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf6c59a1")));
+        assert!(looks_like_sp(&sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897")));
+        assert!(looks_like_sp(&sig(BLUE_POTION)));
+        // Red Potion, Carrot (HP food) and a grey ore with the pale blue slot shadow under it.
+        assert!(!looks_like_sp(&sig(RED_POTION)));
+        assert!(!looks_like_sp(&sig(CARROT)));
+        assert!(!looks_like_sp(&sig(ORE)));
+        // Warm colours for heal items; blue ones and the grey ore are none.
+        assert!(looks_like_hp(&sig(RED_POTION)));
+        assert!(looks_like_hp(&sig(CARROT)));
+        assert!(!looks_like_hp(&sig(BLUE_HERB)));
+        assert!(!looks_like_hp(&sig(BLUE_POTION)));
+        assert!(!looks_like_hp(&sig(ORE)));
+        assert!(distance(&sig(BLUE_HERB), &sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897")) <= SAME_ITEM);
+        assert!(distance(&sig(BLUE_HERB), &sig(BLUE_POTION)) > SAME_ITEM);
+        // In the real inventory of the herbs fixture only the Blue Herb (119) and the light blue
+        // bottle (2) look like SP items.
+        let slots = read_slots(&fixture("inventory_items_herbs.png"));
+        let blue: Vec<u32> = slots.iter().filter(|s| looks_like_sp(&s.sig)).map(|s| s.count).collect();
+        assert!(blue.contains(&119), "{:?}", blue);
+        assert!(!blue.contains(&300) && !blue.contains(&57), "{:?}", blue);
+    }
+
+    #[test]
+    fn votes_decide_what_an_item_is() {
+        let v = |sp, hp, judged, blind| Votes { sp, hp, judged, blind };
+        let herb = sig(BLUE_HERB);
+        let red = sig(RED_POTION);
+        assert_eq!(classify(v(0, 0, 0, 0), &herb), None);
+        assert_eq!(classify(v(1, 0, 1, 0), &red), None);
+        assert_eq!(classify(v(2, 0, 2, 0), &red), Some(PotKind::Sp));
+        // A rise now and then by chance is not enough.
+        assert_eq!(classify(v(2, 0, 9, 0), &herb), None);
+        assert_eq!(classify(v(3, 0, 12, 0), &herb), Some(PotKind::Sp));
+        assert_eq!(classify(v(5, 1, 9, 0), &herb), Some(PotKind::Sp));
+        assert_eq!(classify(v(4, 2, 9, 0), &herb), None);
+        assert_eq!(classify(v(1, 6, 9, 0), &herb), Some(PotKind::Hp));
+        assert_eq!(classify(v(0, 3, 3, 0), &red), Some(PotKind::Hp));
+        // HP rises at a few uses only (regeneration by chance): no heal item (yet), no SP item.
+        assert_eq!(classify(v(0, 3, 9, 0), &red), Some(PotKind::Other));
+        assert_eq!(classify(v(0, 4, 9, 0), &red), Some(PotKind::Hp));
+        // Cheese is known to give SP.
+        assert_eq!(known_kind(&sig("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd9c")), Some(PotKind::Sp));
+        assert_eq!(known_kind(&red), Some(PotKind::Hp));
+        assert_eq!(known_name(&herb), Some("Blue Herb"));
+        assert_eq!(known_kind(&sig(ORE)), None);
+        // Lifts both now and then: neither.
+        assert_eq!(classify(v(2, 2, 9, 0), &herb), Some(PotKind::Other));
+        assert_eq!(classify(v(1, 2, 9, 0), &red), Some(PotKind::Other));
+        // Bars unreadable: the colour decides.
+        assert_eq!(classify(v(0, 0, 0, 3), &herb), Some(PotKind::Sp));
+        assert_eq!(classify(v(0, 0, 0, 3), &red), Some(PotKind::Hp));
+        assert_eq!(classify(v(0, 0, 0, 3), &sig(ORE)), Some(PotKind::Other));
+        // Often used, never a clear rise: only a red one is settled.
+        assert_eq!(classify(v(1, 1, 12, 0), &red), Some(PotKind::Other));
+        assert_eq!(classify(v(1, 1, 12, 0), &herb), None);
+    }
+
+    #[test]
+    fn a_use_votes_for_the_bar_that_jumps() {
+        let slot = |index, hex, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        let mut inv = vec![slot(0, BLUE_HERB, 100), slot(1, RED_POTION, 100), slot(2, CARROT, 50)];
+        let mut w = PotWatch::default();
+        let (mut sp, mut hp) = (0.5, 0.8);
+        let mut tick = 0;
+        // Ticks of 0.75 s with an inventory read every 10th, except in the first `closed` gaps.
+        // `drink` changes counts and bars once, three ticks into the first gap; the next read
+        // sees it.
+        let mut run = |w: &mut PotWatch, inv: &mut Vec<Slot>, gaps: usize, closed: usize, drink: &dyn Fn(&mut Vec<Slot>, &mut f64, &mut f64)| {
+            for k in 0..gaps * 10 {
+                let now = tick as f64 * 0.75;
+                if k == 3 {
+                    drink(inv, &mut sp, &mut hp);
+                }
+                // Regeneration: 2 % SP and 0.5 % HP every 8 ticks.
+                if tick % 8 == 0 {
+                    sp += 0.02;
+                    hp += 0.005;
+                }
+                if tick % 10 == 0 && k / 10 >= closed {
+                    w.observe(now, inv, true);
+                }
+                w.vitals(now, Some(hp), Some(sp));
+                tick += 1;
+            }
+        };
+        // Hunting without any use: the gaps teach what regeneration brings.
+        run(&mut w, &mut inv, 8, 0, &|_, _, _| {});
+        assert!(w.quiet.len() >= QUIET_MIN, "{}", w.quiet.len());
+        let votes = |w: &PotWatch, i: usize| w.items[i].votes;
+        // A Blue Herb lifts the SP by 6 %, a Red Potion the HP by 3 %.
+        run(&mut w, &mut inv, 2, 0, &|inv, sp, _| {
+            inv[0].count -= 1;
+            *sp += 0.06;
+        });
+        run(&mut w, &mut inv, 2, 0, &|inv, _, hp| {
+            inv[1].count -= 1;
+            *hp += 0.03;
+        });
+        assert_eq!(votes(&w, 0), Votes { sp: 1, hp: 0, judged: 1, blind: 0 });
+        assert_eq!(votes(&w, 1), Votes { sp: 0, hp: 1, judged: 1, blind: 0 });
+        // Both in one gap: either could have done it, no vote.
+        run(&mut w, &mut inv, 2, 0, &|inv, sp, hp| {
+            inv[0].count -= 1;
+            inv[1].count -= 1;
+            *sp += 0.06;
+            *hp += 0.03;
+        });
+        assert_eq!((votes(&w, 0).judged, votes(&w, 1).judged), (1, 1));
+        // A Carrot eaten while only regeneration lifts the bars: judged, no vote.
+        run(&mut w, &mut inv, 2, 0, &|inv, _, _| inv[2].count -= 1);
+        assert_eq!(votes(&w, 2), Votes { sp: 0, hp: 0, judged: 1, blind: 0 });
+        // The second clear SP rise makes the Blue Herb an SP item; one HP rise is not enough.
+        run(&mut w, &mut inv, 2, 0, &|inv, sp, _| {
+            inv[0].count -= 1;
+            *sp += 0.05;
+        });
+        assert_eq!(votes(&w, 0), Votes { sp: 2, hp: 0, judged: 2, blind: 0 });
+        assert_eq!(classify(votes(&w, 0), &w.items[0].sig), Some(PotKind::Sp));
+        assert_eq!(classify(votes(&w, 1), &w.items[1].sig), None);
+        // A gap too long to tell (inventory closed for half a minute): no vote.
+        run(&mut w, &mut inv, 6, 4, &|inv, sp, _| {
+            inv[0].count -= 1;
+            *sp += 0.06;
+        });
+        assert_eq!(votes(&w, 0).judged, 2);
+    }
+
+    /// Tiny random numbers for the hunts below (same run every time).
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self, lo: f64, hi: f64) -> f64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            lo + (hi - lo) * ((self.0 >> 33) as f64 / (1u64 << 31) as f64)
+        }
+    }
+
+    /// A Sage hunting for `secs`: its spells drain the SP, regeneration brings 3 % every 8 s, the
+    /// autopot drinks a Blue Herb at 30 % SP (taking turns with a Blue Potion when `two`), a Red
+    /// Potion at half HP, either in the moment of the spell or a tick later, and a Carrot is eaten
+    /// every two minutes. The bars are read every tick of 0.75 s (`None` with `bars` off), the
+    /// inventory every 10th tick.
+    fn hunt(secs: f64, bars: bool, two: bool) -> (PotWatch, f64) {
+        let names = [BLUE_HERB, RED_POTION, CARROT, ORE, BLUE_POTION];
+        let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 300, icon: Rgba::new(24, 24) }).collect();
+        let (mut sp, mut hp) = (0.8f64, 0.9f64);
+        let mut dice = Dice(7);
+        let mut w = PotWatch::default();
+        let mut sp_drinks = 0;
+        let mut tick = 0u64;
+        loop {
+            let now = tick as f64 * 0.75;
+            if now > secs {
+                return (w, now);
+            }
+            if tick % 4 == 0 {
+                sp -= 0.018;
+                hp -= 0.006;
+            }
+            if tick % 32 == 0 {
+                hp += 0.006;
+            }
+            if tick % 11 == 5 {
+                sp += 0.03;
+            }
+            let now_or_later = tick % 4 != 0 || dice.next(0.0, 1.0) < 0.5;
+            if sp < 0.3 && now_or_later {
+                sp_drinks += 1;
+                if two && sp_drinks % 2 == 0 {
+                    sp += dice.next(0.08, 0.12);
+                    slots[4].count -= 1;
+                } else {
+                    sp += dice.next(0.035, 0.07);
+                    slots[0].count -= 1;
+                }
+            }
+            if hp < 0.5 && now_or_later {
+                hp += dice.next(0.016, 0.027);
+                slots[1].count -= 1;
+            }
+            if tick % 160 == 80 {
+                hp += 0.004;
+                slots[2].count -= 1;
+            }
+            (sp, hp) = (sp.min(1.0), hp.min(1.0));
+            if tick % 10 == 0 {
+                w.observe(now, &slots, true);
+            }
+            w.vitals(now, Some(hp).filter(|_| bars), Some(sp).filter(|_| bars));
+            tick += 1;
+        }
+    }
+
+    fn kind_of(w: &PotWatch, hex: &str) -> Option<Option<PotKind>> {
+        w.consumables().iter().find(|c| distance(&c.sig, &sig(hex)) <= SAME_ITEM).map(|c| c.kind)
+    }
+
+    #[test]
+    fn the_bars_show_which_items_the_autopot_drinks_for_sp() {
+        let (w, _) = hunt(1800.0, true, false);
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
+        // The Carrot lifts no bar visibly: never an SP item.
+        assert_ne!(kind_of(&w, CARROT), Some(Some(PotKind::Sp)));
+        // The ore is never used.
+        assert_eq!(kind_of(&w, ORE), None);
+        // Two SP items set for the autopot: both are found, the Red Potion stays out.
+        let (w, now) = hunt(1800.0, true, true);
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, BLUE_POTION), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
+        // Counted together: the sum, the pace of both.
+        let herb = w.status(&sig(BLUE_HERB), now).unwrap();
+        let potion = w.status(&sig(BLUE_POTION), now).unwrap();
+        let both = w.stock(&[sig(BLUE_HERB), sig(BLUE_POTION)], now).unwrap();
+        assert_eq!(both.count, herb.0 + potion.0);
+        assert_eq!(both.parts, vec![herb.0, potion.0]);
+        assert!((both.rate.unwrap() - herb.1.unwrap() - potion.1.unwrap()).abs() < 1.0, "{:?} {:?} {:?}", both, herb, potion);
+        // Two signatures of one item count it once.
+        let variant = sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897");
+        assert_eq!(w.stock(&[sig(BLUE_HERB), variant], now).unwrap().count, herb.0);
+        assert_eq!(w.stock(&[sig(BLUE_HERB), variant, sig(BLUE_POTION)], now).unwrap().parts.len(), 2);
+    }
+
+    #[test]
+    fn unreadable_bars_leave_it_to_the_icon_colour() {
+        let (w, _) = hunt(900.0, false, false);
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
+        // Orange: counted as heal item too (the autopot ate it while hunting).
+        assert_eq!(kind_of(&w, CARROT), Some(Some(PotKind::Hp)));
+    }
+
+    #[test]
+    fn lists_of_signatures() {
+        let mut list = vec![BLUE_HERB.to_string(), RED_POTION.to_string(), "kaputt".to_string()];
+        let variant = sig("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf6c59a1");
+        assert!(listed(&list, &variant));
+        assert!(!listed(&list, &sig(CARROT)));
+        unlist(&mut list, &variant);
+        assert_eq!(list, vec![RED_POTION.to_string(), "kaputt".to_string()]);
+    }
+}

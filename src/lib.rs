@@ -1,0 +1,69 @@
+pub mod bar;
+pub mod barsteps;
+pub mod calc;
+pub mod cdp;
+pub mod character;
+pub mod chatbox;
+pub mod config;
+pub mod display;
+pub mod equip;
+pub mod exptable;
+pub mod help;
+pub mod hud;
+pub mod hunt;
+pub mod imageops;
+pub mod inventory;
+pub mod killreplay;
+pub mod killshare;
+pub mod lines;
+pub mod lobby;
+pub mod loot;
+pub mod legacy;
+pub mod lootlog;
+pub mod market;
+pub mod market_net;
+pub mod market_ocr;
+pub mod market_server;
+pub mod mobbars;
+pub mod namebook;
+pub mod names;
+pub mod notify;
+pub mod ocrlang;
+pub mod parser;
+pub mod pixel;
+pub mod portrait;
+pub mod pots;
+pub mod pricebook;
+pub mod rozero;
+pub mod session;
+pub mod storageplan;
+pub mod telegram;
+#[doc(hidden)]
+pub mod testdata;
+pub mod setup;
+pub mod update;
+pub mod util;
+pub mod vitals;
+pub mod weightlog;
+
+#[cfg(windows)]
+pub mod win;
+
+pub mod autodetect;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+pub trait Ocr {
+    fn recognize_lines(&mut self, img: &imageops::Gray) -> Result<Vec<TextLine>, String>;
+
+    fn recognize(&mut self, img: &imageops::Gray) -> Result<Vec<String>, String> {
+        Ok(self.recognize_lines(img)?.into_iter().map(|l| l.text).collect())
+    }
+}

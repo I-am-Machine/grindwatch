@@ -1,0 +1,211 @@
+use grindwatch::imageops::Rgba;
+use grindwatch::mobbars::Pixels;
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug)]
+pub struct GameWin {
+    pub id: isize,
+    pub w: u32,
+    pub h: u32,
+    pub minimized: bool,
+}
+
+pub struct Grabber {
+    /// One capture for the whole app: every thread's grabber shares its sessions.
+    #[cfg(windows)]
+    wgc: Option<Arc<Mutex<grindwatch::win::wgc::Wgc>>>,
+    #[cfg(windows)]
+    wins: Vec<grindwatch::win::capture::GameWindow>,
+    /// Why there is no background capture at all (old Windows, no Direct3D 11).
+    #[cfg(windows)]
+    unavailable: Option<String>,
+    #[cfg(not(windows))]
+    fake: Option<fake::Fake>,
+}
+
+/// How the game windows are captured.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CaptureInfo {
+    /// Why game windows can only be read from the visible screen, if so.
+    pub problem: Option<String>,
+    /// Windows draws its yellow border around every captured game window (Windows 10).
+    pub border: bool,
+}
+
+impl Grabber {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        {
+            let wgc = if grindwatch::win::wgc::Wgc::supported() {
+                grindwatch::win::wgc::Wgc::new()
+            } else {
+                Err("Windows meldet, dass es hier keine Fensteraufnahme anbietet".into())
+            };
+            let unavailable = wgc.as_ref().err().cloned();
+            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable }
+        }
+        #[cfg(not(windows))]
+        {
+            Self { fake: fake::Fake::from_env() }
+        }
+    }
+
+    /// A grabber for another thread that uses the same capture sessions.
+    pub fn share(&self) -> Grabber {
+        #[cfg(windows)]
+        {
+            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone() }
+        }
+        #[cfg(not(windows))]
+        {
+            Self { fake: fake::Fake::from_env() }
+        }
+    }
+
+    pub fn capture_info(&self) -> CaptureInfo {
+        #[cfg(windows)]
+        {
+            match self.wgc.as_ref() {
+                Some(w) => {
+                    let w = w.lock().unwrap();
+                    CaptureInfo { problem: w.failed.values().next().cloned(), border: !w.border_removable }
+                }
+                None => CaptureInfo { problem: self.unavailable.clone(), border: false },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            CaptureInfo::default()
+        }
+    }
+
+    pub fn windows(&mut self) -> Vec<GameWin> {
+        #[cfg(windows)]
+        {
+            self.wins = grindwatch::win::capture::find_game_windows();
+            if let Some(w) = self.wgc.as_ref() {
+                w.lock().unwrap().retain(&self.wins.iter().map(|g| g.hwnd).collect::<Vec<_>>());
+            }
+            self.wins.iter().map(|g| GameWin { id: g.hwnd, w: g.w, h: g.h, minimized: g.minimized }).collect()
+        }
+        #[cfg(not(windows))]
+        {
+            self.fake.as_ref().map_or(Vec::new(), |f| f.windows())
+        }
+    }
+
+    pub fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
+        #[cfg(windows)]
+        {
+            if let Some(wgc) = self.wgc.as_ref() {
+                match wgc.lock().unwrap().grab_client(id, x, y, w, h) {
+                    Ok(img) => return img,
+                    Err(_) => {}
+                }
+            }
+            let g = self.wins.iter().find(|g| g.hwnd == id)?;
+            if g.minimized {
+                return None;
+            }
+            grindwatch::win::capture::capture(g.x + x, g.y + y, w, h).ok()
+        }
+        #[cfg(not(windows))]
+        {
+            self.fake.as_mut()?.grab(id, x, y, w, h)
+        }
+    }
+}
+
+impl Grabber {
+    /// Hands a part of the client area to `f` as pixels read in place (no copy where the capture
+    /// allows it).
+    pub fn with_region<R>(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32, f: impl FnOnce(Pixels) -> R) -> Option<R> {
+        #[cfg(windows)]
+        {
+            let g = self.wins.iter().find(|g| g.hwnd == id)?.clone();
+            if g.minimized {
+                return None;
+            }
+            if let Some(wgc) = self.wgc.as_ref() {
+                let mut f = Some(f);
+                let r = wgc.lock().unwrap().with_region(id, x, y, w, h, |data, w, h, pitch| (f.take().unwrap())(Pixels { data, w, h, stride: pitch, bgra: true }));
+                match r {
+                    Ok(r) => return r,
+                    Err(_) => {
+                        let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
+                        return Some((f.take()?)(Pixels::packed(&img.data, img.w, img.h, false)));
+                    }
+                }
+            }
+            let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
+            Some(f(Pixels::packed(&img.data, img.w, img.h, false)))
+        }
+        #[cfg(not(windows))]
+        {
+            let img = self.fake.as_mut()?.grab(id, x, y, w, h)?;
+            Some(f(Pixels::packed(&img.data, img.w, img.h, false)))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod fake {
+    use super::GameWin;
+    use grindwatch::imageops::{load_png_rgba, Rgba};
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    pub struct Fake {
+        dirs: Vec<Vec<PathBuf>>,
+        /// Client size of each window: the size of its first frame.
+        sizes: Vec<(u32, u32)>,
+        secs: f64,
+        t0: Instant,
+        cache: Vec<Option<(usize, Rgba)>>,
+    }
+
+    /// Width and height from a PNG header, without decoding the picture.
+    fn png_size(path: &PathBuf) -> Option<(u32, u32)> {
+        let reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?)).read_info().ok()?;
+        Some((reader.info().width, reader.info().height))
+    }
+
+    impl Fake {
+        pub fn from_env() -> Option<Self> {
+            let root = PathBuf::from(std::env::var("GRINDWATCH_FAKE_WINDOWS").ok()?);
+            let mut subs: Vec<PathBuf> = std::fs::read_dir(&root).ok()?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+            subs.sort();
+            let dirs: Vec<Vec<PathBuf>> = subs
+                .iter()
+                .map(|d| {
+                    let mut v: Vec<PathBuf> = std::fs::read_dir(d)
+                        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map_or(false, |x| x == "png")).collect())
+                        .unwrap_or_default();
+                    v.sort();
+                    v
+                })
+                .filter(|v| !v.is_empty())
+                .collect();
+            let secs = std::env::var("GRINDWATCH_FAKE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+            let sizes = dirs.iter().map(|frames| png_size(&frames[0]).unwrap_or((0, 0))).collect();
+            let n = dirs.len();
+            Some(Self { dirs, sizes, secs, t0: Instant::now(), cache: vec![None; n] })
+        }
+
+        pub fn windows(&self) -> Vec<GameWin> {
+            self.sizes.iter().enumerate().map(|(i, &(w, h))| GameWin { id: i as isize + 1, w, h, minimized: false }).collect()
+        }
+
+        pub fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
+            let i = (id - 1) as usize;
+            let frames = self.dirs.get(i)?;
+            let idx = ((self.t0.elapsed().as_secs_f64() / self.secs) as usize).min(frames.len() - 1);
+            let fresh = !matches!(&self.cache[i], Some((c, _)) if *c == idx);
+            if fresh {
+                self.cache[i] = Some((idx, load_png_rgba(&frames[idx]).ok()?));
+            }
+            Some(self.cache[i].as_ref()?.1.crop(x, y, w, h))
+        }
+    }
+}

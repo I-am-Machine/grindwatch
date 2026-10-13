@@ -1,0 +1,942 @@
+//! The market server: runs inside the tracker on the one PC that collects the prices for
+//! everyone ("Marktserver auf diesem PC betreiben"), keeps them in SQLite (`markt.sqlite`) and
+//! answers a small JSON API. It listens on 127.0.0.1:8787 by default; a Cloudflare Tunnel (or
+//! any reverse proxy) on the same PC makes it reachable from the internet (`docs/marktserver.md`).
+//!
+//! API (all JSON):
+//! - `POST /api/v1/observations`: `{"install": "<id>", "client": "1.0.0", "observations": [...]}`
+//!   (see [`crate::market::Observation`]), with the key in `X-Market-Key` when one is set. Every
+//!   price is checked on its own (known item, price and amount in range, sensible time); the
+//!   answer counts what was taken, what was a repeat and what was refused.
+//! - `GET /api/v1/prices?item=Elunium`: median, lowest and highest price and count of the last
+//!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
+//! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
+//! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
+//! - `GET /api/v1/items?q=elu`: item names with prices, best matches first.
+//! - `GET /api/v1/health`.
+//! All take an optional `server=` (the server label of the prices).
+//!
+//! Why a hand-written HTTP/1.1 server: the API is a handful of small requests, a tunnel or proxy
+//! in front speaks plain HTTP/1.1 to it, and the whole thing stays inside the tracker's one exe
+//! without an async runtime. Every connection gets one request and is closed; reads and writes
+//! have timeouts, headers and bodies have size limits, and connections at a time are capped.
+//!
+//! Why SQLite (bundled, compiled into the exe): prices pile up for years, the questions are "by
+//! item and time", and one file is easy to back up. A daily copy goes to `markt-sicherung/`.
+//!
+//! Nobody is identified: the server keeps the random installation id of the tracker that sent a
+//! price (to remove a spammer's prices if it ever comes to that), never an IP address. Addresses
+//! live only in memory for the rate limits.
+
+use crate::loot::Prices;
+use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Largest request head.
+const MAX_HEAD: usize = 16 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most items per batch price request, and search results.
+const MAX_BATCH_ITEMS: usize = 100;
+const SEARCH_LIMIT: usize = 20;
+/// Daily copies of the database kept.
+const BACKUPS: usize = 7;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limits {
+    /// Requests per minute from one address (every endpoint).
+    pub requests_per_min: u32,
+    /// Uploads per minute from one installation.
+    pub uploads_per_min: u32,
+    /// Prices per hour from one installation, and from one address.
+    pub obs_per_hour_install: u32,
+    pub obs_per_hour_ip: u32,
+    /// Most prices in one upload, largest body, connections at a time.
+    pub max_batch: usize,
+    pub max_body: usize,
+    pub max_conns: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            requests_per_min: 120,
+            uploads_per_min: 10,
+            obs_per_hour_install: 3000,
+            obs_per_hour_ip: 6000,
+            max_batch: 500,
+            max_body: 512 * 1024,
+            max_conns: 32,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub bind: String,
+    pub db: PathBuf,
+    /// Key uploads must carry in `X-Market-Key` (empty: none).
+    pub key: String,
+    pub limits: Limits,
+    /// Where the daily copy goes (`None`: no copies).
+    pub backup_dir: Option<PathBuf>,
+}
+
+impl Options {
+    pub fn new(bind: &str, db: PathBuf, key: &str) -> Self {
+        let backup_dir = db.parent().map(|p| p.join("markt-sicherung"));
+        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Storage
+
+pub struct Db {
+    conn: Connection,
+    items: Prices,
+}
+
+fn kind_code(k: StoreKind) -> i64 {
+    match k {
+        StoreKind::Vending => 0,
+        StoreKind::Buying => 1,
+    }
+}
+
+/// A map or server label as kept: trimmed, lower case, harmless characters only.
+fn label(s: Option<&str>, max: usize) -> Option<String> {
+    let t = s.unwrap_or("").trim().to_lowercase();
+    let ok = t.chars().count() <= max && t.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '\''));
+    ok.then_some(t)
+}
+
+impl Db {
+    pub fn open(path: &std::path::Path) -> Result<Db, String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        conn.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS obs (
+                id INTEGER PRIMARY KEY,
+                item TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                kind INTEGER NOT NULL,
+                price INTEGER NOT NULL,
+                amount INTEGER,
+                map TEXT NOT NULL DEFAULT '',
+                server TEXT NOT NULL DEFAULT '',
+                seen_at INTEGER NOT NULL,
+                hour INTEGER NOT NULL,
+                received_at INTEGER NOT NULL,
+                install TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS obs_once ON obs(item_key, kind, price, map, server, hour);
+            CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
+            CREATE TABLE IF NOT EXISTS items (
+                item_key TEXT PRIMARY KEY,
+                item TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
+            );
+            PRAGMA user_version = 1;",
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Db { conn, items: Prices::embedded() })
+    }
+
+    pub fn count(&self) -> u64 {
+        self.conn.query_row("SELECT COUNT(*) FROM obs", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64)
+    }
+
+    /// Checks and stores the prices of one upload. The same store row seen by several players
+    /// within the same hour is kept once (the unique index): it is one price, not several.
+    pub fn insert(&mut self, install: &str, obs: &[Observation], now: i64) -> Result<UploadReply, String> {
+        let mut rep = UploadReply::default();
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for o in obs {
+            let valid = (|| {
+                let item = canonical_item(&o.item, &self.items)?;
+                let ok = (1..=market::MAX_PRICE).contains(&o.price)
+                    && o.amount.is_none_or(|a| (1..=market::MAX_AMOUNT).contains(&a))
+                    && o.seen_at >= now - market::MAX_AGE_SECS
+                    && o.seen_at <= now + 600;
+                let map = label(o.map.as_deref(), 40)?;
+                let server = label(o.server.as_deref(), 30)?;
+                ok.then_some((item, map, server))
+            })();
+            let Some((item, map, server)) = valid else {
+                rep.rejected += 1;
+                continue;
+            };
+            let key = item.to_lowercase();
+            let n = tx
+                .execute(
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![item, key, kind_code(o.kind), o.price as i64, o.amount.map(|a| a as i64), map, server, o.seen_at, o.seen_at.div_euclid(3600), now, install],
+                )
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                rep.duplicates += 1;
+                continue;
+            }
+            rep.accepted += 1;
+            tx.execute(
+                "INSERT INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)
+                 ON CONFLICT(item_key) DO UPDATE SET count = count + 1, last_seen = max(last_seen, excluded.last_seen)",
+                params![key, item, o.seen_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(rep)
+    }
+
+    /// The name the server keeps for an item asked for (any case).
+    fn item_name(&self, item: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT item FROM items WHERE item_key = ?1", params![item.trim().to_lowercase()], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Current prices of an item; `None` when nobody has seen it in a store yet.
+    pub fn prices(&self, item: &str, server: &str, now: i64) -> Result<Option<PriceInfo>, String> {
+        let Some(name) = self.item_name(item)? else { return Ok(None) };
+        let key = name.to_lowercase();
+        let kind_stats = |kind: StoreKind| -> Result<KindStats, String> {
+            let mut q = self
+                .conn
+                .prepare(
+                    "SELECT seen_at, price FROM obs WHERE item_key = ?1 AND kind = ?2 AND seen_at >= ?3 AND (?4 = '' OR server = ?4)
+                     ORDER BY seen_at DESC LIMIT 50000",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows: Vec<(i64, i64)> = q
+                .query_map(params![key, kind_code(kind), now - 7 * 86_400, server], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            let week: Vec<u64> = rows.iter().map(|r| r.1 as u64).collect();
+            let day: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 86_400).map(|r| r.1 as u64).collect();
+            let last_seen: Option<i64> = self
+                .conn
+                .query_row("SELECT MAX(seen_at) FROM obs WHERE item_key = ?1 AND kind = ?2 AND (?3 = '' OR server = ?3)", params![key, kind_code(kind), server], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            Ok(KindStats { day: stats(&day), week: stats(&week), last_seen })
+        };
+        Ok(Some(PriceInfo { item: name.clone(), vending: kind_stats(StoreKind::Vending)?, buying: kind_stats(StoreKind::Buying)? }))
+    }
+
+    /// Daily medians of the last `days` days (today included), oldest first; days without
+    /// prices are left out.
+    pub fn history(&self, item: &str, days: u32, server: &str, now: i64) -> Result<Option<market::History>, String> {
+        let Some(name) = self.item_name(item)? else { return Ok(None) };
+        let since = (day_of(now) - days.clamp(1, 365) as i64 + 1) * 86_400;
+        let mut q = self
+            .conn
+            .prepare("SELECT seen_at, price, kind FROM obs WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3) ORDER BY seen_at LIMIT 500000")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(i64, i64, i64)> = q
+            .query_map(params![name.to_lowercase(), since, server], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        let per_kind = |k: i64| -> Vec<(i64, market::DayStat)> {
+            let v: Vec<(i64, u64)> = rows.iter().filter(|r| r.2 == k).map(|r| (r.0, r.1 as u64)).collect();
+            daily_medians(&v)
+        };
+        let (vend, buy) = (per_kind(0), per_kind(1));
+        let mut days_seen: Vec<i64> = vend.iter().chain(buy.iter()).map(|d| d.0).collect();
+        days_seen.sort_unstable();
+        days_seen.dedup();
+        let days = days_seen
+            .into_iter()
+            .map(|d| HistoryDay {
+                date: day_date(d),
+                vending: vend.iter().find(|x| x.0 == d).map(|x| x.1.clone()),
+                buying: buy.iter().find(|x| x.0 == d).map(|x| x.1.clone()),
+            })
+            .collect();
+        Ok(Some(market::History { item: name, days }))
+    }
+
+    /// Items with prices whose name contains `q`, names starting with it first, then the most
+    /// seen. An empty `q` gives the most seen items.
+    pub fn search(&self, q: &str, limit: usize) -> Result<Vec<ItemHit>, String> {
+        let q = q.trim().to_lowercase();
+        let esc: String = q.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT item, count, last_seen FROM items WHERE item_key LIKE ?1 ESCAPE '\\'
+                 ORDER BY (item_key LIKE ?2 ESCAPE '\\') DESC, count DESC, item_key LIMIT ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        let hits = st
+            .query_map(params![format!("%{}%", esc), format!("{}%", esc), limit as i64], |r| {
+                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)? })
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(hits)
+    }
+
+    /// A copy of the database (`VACUUM INTO`: consistent while the server runs).
+    pub fn backup(&self, to: &std::path::Path) -> Result<(), String> {
+        let _ = std::fs::remove_file(to);
+        self.conn.execute("VACUUM INTO ?1", params![to.to_string_lossy()]).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Rate limits
+
+struct Bucket {
+    tokens: f64,
+    at: Instant,
+}
+
+/// Token buckets per key ("ip:…", "install:…"), in memory only.
+#[derive(Default)]
+struct RateLimiter {
+    buckets: HashMap<String, Bucket>,
+}
+
+impl RateLimiter {
+    /// Takes `cost` tokens of a bucket holding `capacity` and refilling `per_sec`; on failure
+    /// the seconds until they are there.
+    fn take(&mut self, key: &str, cost: f64, capacity: f64, per_sec: f64, now: Instant) -> Result<(), u64> {
+        if self.buckets.len() > 50_000 {
+            self.buckets.retain(|_, b| now.duration_since(b.at) < Duration::from_secs(3600));
+        }
+        let b = self.buckets.entry(key.to_string()).or_insert(Bucket { tokens: capacity, at: now });
+        b.tokens = (b.tokens + now.duration_since(b.at).as_secs_f64() * per_sec).min(capacity);
+        b.at = now;
+        if b.tokens >= cost {
+            b.tokens -= cost;
+            Ok(())
+        } else {
+            Err((((cost - b.tokens) / per_sec.max(1e-9)).ceil() as u64).clamp(1, 3600))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// HTTP
+
+struct Shared {
+    db: Mutex<Db>,
+    key: String,
+    limits: Limits,
+    rate: Mutex<RateLimiter>,
+    conns: AtomicUsize,
+    stop: AtomicBool,
+}
+
+pub struct Server {
+    addr: SocketAddr,
+    bind: String,
+    shared: Arc<Shared>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Server {
+    pub fn start(opts: Options) -> Result<Server, String> {
+        let db = Db::open(&opts.db).map_err(|e| format!("Datenbank {}: {}", opts.db.display(), e))?;
+        let listener = TcpListener::bind(opts.bind.as_str()).map_err(|e| format!("{} lässt sich nicht öffnen: {}", opts.bind, e))?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let shared = Arc::new(Shared {
+            db: Mutex::new(db),
+            key: opts.key.clone(),
+            limits: opts.limits.clone(),
+            rate: Mutex::new(RateLimiter::default()),
+            conns: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
+        });
+        let sh = shared.clone();
+        let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
+        let mut threads = vec![accept];
+        if let Some(dir) = opts.backup_dir.clone() {
+            let sh = shared.clone();
+            if let Ok(t) = std::thread::Builder::new().name("markt-sicherung".into()).spawn(move || backup_loop(sh, dir)) {
+                threads.push(t);
+            }
+        }
+        Ok(Server { addr, bind: opts.bind, shared, threads })
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The address as it was asked for (to tell whether the settings changed).
+    pub fn bind(&self) -> &str {
+        &self.bind
+    }
+
+    pub fn key(&self) -> &str {
+        &self.shared.key
+    }
+
+    /// Prices stored.
+    pub fn stored(&self) -> u64 {
+        self.shared.db.lock().map_or(0, |d| d.count())
+    }
+
+    pub fn stop(mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        // Wakes the accept loop, which then sees the flag.
+        let wake = if self.addr.ip().is_unspecified() { SocketAddr::new(IpAddr::from([127, 0, 0, 1]), self.addr.port()) } else { self.addr };
+        let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
+    for stream in listener.incoming() {
+        if shared.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let Ok(mut stream) = stream else { continue };
+        if shared.conns.load(Ordering::SeqCst) >= shared.limits.max_conns {
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = write_response(&mut stream, &Response::error(503, "busy"));
+            continue;
+        }
+        shared.conns.fetch_add(1, Ordering::SeqCst);
+        let sh = shared.clone();
+        let spawned = std::thread::Builder::new().name("markt-anfrage".into()).spawn(move || {
+            handle_conn(stream, &sh);
+            sh.conns.fetch_sub(1, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            shared.conns.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A copy of the database a minute after the start and then once a day; the last `BACKUPS` are
+/// kept.
+fn backup_loop(shared: Arc<Shared>, dir: PathBuf) {
+    let mut next = Instant::now() + Duration::from_secs(60);
+    while !shared.stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(500));
+        if Instant::now() < next {
+            continue;
+        }
+        next = Instant::now() + Duration::from_secs(86_400);
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join(format!("markt-{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+        if let Ok(db) = shared.db.lock() {
+            let _ = db.backup(&file);
+        }
+        let mut old: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("markt-"))).collect())
+            .unwrap_or_default();
+        old.sort();
+        while old.len() > BACKUPS {
+            let _ = std::fs::remove_file(old.remove(0));
+        }
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: Vec<(String, String)>,
+    /// Names in lower case.
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    fn param(&self, name: &str) -> Option<&str> {
+        self.query.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+}
+
+struct Response {
+    status: u16,
+    body: String,
+    retry_after: Option<u64>,
+}
+
+impl Response {
+    fn json(status: u16, v: &impl serde::Serialize) -> Self {
+        Self { status, body: serde_json::to_string(v).unwrap_or_else(|_| "{}".into()), retry_after: None }
+    }
+
+    fn error(status: u16, msg: &str) -> Self {
+        Self::json(status, &serde_json::json!({ "error": msg }))
+    }
+
+    fn limited(secs: u64) -> Self {
+        Self { retry_after: Some(secs), ..Self::error(429, "rate limit") }
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
+        _ => "Internal Server Error",
+    }
+}
+
+fn write_response(stream: &mut TcpStream, r: &Response) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
+        r.status,
+        reason(r.status),
+        r.body.len()
+    );
+    if let Some(s) = r.retry_after {
+        head.push_str(&format!("Retry-After: {}\r\n", s));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(r.body.as_bytes())?;
+    stream.flush()
+}
+
+/// "%C3%84" and "+" decoded.
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Response> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break p;
+        }
+        if buf.len() > MAX_HEAD {
+            return Err(Response::error(431, "header too large"));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err(Response::error(400, "incomplete request")),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return Err(Response::error(408, "timeout")),
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split(' ');
+    let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if method.is_empty() || !target.starts_with('/') || !version.starts_with("HTTP/1.") {
+        return Err(Response::error(400, "bad request line"));
+    }
+    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string())).collect();
+    if headers.iter().any(|(k, _)| k == "transfer-encoding") {
+        return Err(Response::error(411, "content-length required"));
+    }
+    let len = match headers.iter().find(|(k, _)| k == "content-length") {
+        Some((_, v)) => v.parse::<usize>().map_err(|_| Response::error(400, "bad content-length"))?,
+        None => 0,
+    };
+    if len > max_body {
+        // Read (and drop) what the client sends anyway, up to a point: closing a socket with
+        // unread data resets the connection, and the client would never see the answer.
+        let mut left = (len - buf.len().saturating_sub(head_end + 4)).min(1 << 20);
+        while left > 0 {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+        return Err(Response::error(413, "body too large"));
+    }
+    let mut body = buf[head_end + 4..].to_vec();
+    while body.len() < len {
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err(Response::error(400, "incomplete body")),
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(_) => return Err(Response::error(408, "timeout")),
+        }
+    }
+    body.truncate(len);
+    let (path, qs) = target.split_once('?').unwrap_or((target, ""));
+    let query = qs
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (url_decode(k), url_decode(v))
+        })
+        .collect();
+    Ok(Request { method: method.to_string(), path: url_decode(path), query, headers, body })
+}
+
+/// The address a request comes from. Behind a tunnel or proxy on this PC every connection comes
+/// from 127.0.0.1, and the proxy names the real one (Cloudflare: `CF-Connecting-IP`); from
+/// anywhere else such a header could be made up, so it only counts from a loopback peer.
+fn client_ip(peer: IpAddr, req: &Request) -> IpAddr {
+    if peer.is_loopback() {
+        let named = req
+            .header("cf-connecting-ip")
+            .and_then(|v| v.trim().parse().ok())
+            .or_else(|| req.header("x-forwarded-for").and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse().ok()));
+        if let Some(ip) = named {
+            return ip;
+        }
+    }
+    peer
+}
+
+fn handle_conn(mut stream: TcpStream, shared: &Shared) {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let Ok(peer) = stream.peer_addr() else { return };
+    let resp = match read_request(&mut stream, shared.limits.max_body) {
+        Ok(req) => route(&req, client_ip(peer.ip(), &req), shared, Instant::now(), chrono::Utc::now().timestamp()),
+        Err(r) => r,
+    };
+    let _ = write_response(&mut stream, &resp);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+/// Same bytes, compared in constant time (the key must not be guessable from response times).
+fn same_key(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn valid_install(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) -> Response {
+    let lim = &shared.limits;
+    let take = |key: String, cost: f64, cap: f64, per_sec: f64| shared.rate.lock().map_or(Ok(()), |mut r| r.take(&key, cost, cap, per_sec, now));
+    if let Err(wait) = take(format!("ip:{}", ip), 1.0, lim.requests_per_min as f64, lim.requests_per_min as f64 / 60.0) {
+        return Response::limited(wait);
+    }
+    let server = req.param("server").unwrap_or("").trim().to_lowercase();
+    match (req.method.as_str(), req.path.trim_end_matches('/')) {
+        ("POST", "/api/v1/observations") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(up) = serde_json::from_slice::<Upload>(&req.body) else { return Response::error(400, "bad json") };
+            if up.observations.len() > lim.max_batch {
+                return Response::error(413, "too many observations");
+            }
+            if !valid_install(&up.install) {
+                return Response::error(400, "bad install id");
+            }
+            let n = up.observations.len() as f64;
+            if let Err(w) = take(format!("upload:{}", up.install), 1.0, lim.uploads_per_min as f64, lim.uploads_per_min as f64 / 60.0) {
+                return Response::limited(w);
+            }
+            if let Err(w) = take(format!("obs:{}", up.install), n, lim.obs_per_hour_install as f64, lim.obs_per_hour_install as f64 / 3600.0) {
+                return Response::limited(w);
+            }
+            if let Err(w) = take(format!("obsip:{}", ip), n, lim.obs_per_hour_ip as f64, lim.obs_per_hour_ip as f64 / 3600.0) {
+                return Response::limited(w);
+            }
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert(&up.install, &up.observations, unix)) {
+                Ok(rep) => Response::json(200, &rep),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/prices") => {
+            let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.prices(item, &server, unix)) {
+                Ok(Some(p)) => Response::json(200, &p),
+                Ok(None) => Response::error(404, "no prices for this item"),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/prices/batch") => {
+            let items: Vec<&str> = req.query.iter().filter(|(k, _)| k == "item").map(|(_, v)| v.as_str()).filter(|v| !v.trim().is_empty() && v.len() <= 100).collect();
+            if items.is_empty() || items.len() > MAX_BATCH_ITEMS {
+                return Response::error(400, "1 to 100 items");
+            }
+            let Ok(db) = shared.db.lock() else { return Response::error(500, "storage failed") };
+            let prices: Vec<PriceInfo> = items.iter().filter_map(|i| db.prices(i, &server, unix).ok().flatten()).collect();
+            Response::json(200, &serde_json::json!({ "prices": prices }))
+        }
+        ("GET", "/api/v1/history") => {
+            let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
+            let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 365);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.history(item, days, &server, unix)) {
+                Ok(Some(h)) => Response::json(200, &h),
+                Ok(None) => Response::error(404, "no prices for this item"),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/items") => {
+            let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.search(&q, SEARCH_LIMIT)) {
+                Ok(items) => Response::json(200, &serde_json::json!({ "items": items })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/health") | ("GET", "") => {
+            let stored = shared.db.lock().map_or(0, |d| d.count());
+            Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored }))
+        }
+        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
+        _ => Response::error(404, "not found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::market::{Observation, StoreKind};
+    use crate::market_net;
+
+    fn temp_db(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_srv_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("markt.sqlite")
+    }
+
+    fn opts(tag: &str, key: &str, limits: Limits) -> Options {
+        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None }
+    }
+
+    fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, seen_at: chrono::Utc::now().timestamp() - ago }
+    }
+
+    fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
+        let body = serde_json::to_vec(&Upload { install: install.into(), client: "test".into(), observations: obs }).unwrap();
+        let headers: Vec<(&str, &str)> = key.map(|k| vec![("X-Market-Key", k)]).unwrap_or_default();
+        market_net::post_json(&format!("{}/api/v1/observations", url), &headers, &body, Duration::from_secs(5)).unwrap()
+    }
+
+    fn get(url: &str, path: &str) -> market_net::Reply {
+        market_net::get(&format!("{}{}", url, path), &[], Duration::from_secs(5)).unwrap()
+    }
+
+    const INSTALL: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn uploads_and_prices() {
+        let srv = Server::start(opts("api", "geheim", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        // No key, wrong key: refused.
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 100_000, StoreKind::Vending, 60)]).status, 401);
+        assert_eq!(upload(&url, Some("falsch"), INSTALL, vec![o("Elunium", 100_000, StoreKind::Vending, 60)]).status, 401);
+        let batch = vec![
+            o("Elunium", 100_000, StoreKind::Vending, 3600),
+            o("elunium", 120_000, StoreKind::Vending, 7200),
+            o("Elunium", 110_000, StoreKind::Vending, 2 * 86_400),
+            o("Elunium", 90_000, StoreKind::Buying, 600),
+            o("+7 Blade", 2_500_000, StoreKind::Vending, 600),
+            // Refused one by one: unknown item, no price, too dear, no amount, from the future, too old.
+            o("Elunlum", 100_000, StoreKind::Vending, 60),
+            o("Elunium", 0, StoreKind::Vending, 60),
+            o("Elunium", market::MAX_PRICE + 1, StoreKind::Vending, 60),
+            Observation { amount: Some(0), ..o("Elunium", 5, StoreKind::Vending, 60) },
+            o("Elunium", 100_000, StoreKind::Vending, -3600),
+            o("Elunium", 100_000, StoreKind::Vending, 15 * 86_400),
+            Observation { map: Some("<script>".into()), ..o("Elunium", 7, StoreKind::Vending, 60) },
+        ];
+        let r = upload(&url, Some("geheim"), INSTALL, batch.clone());
+        assert_eq!(r.status, 200, "{}", r.body);
+        let rep: UploadReply = serde_json::from_str(&r.body).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates, rep.rejected), (5, 0, 7));
+        // The same store rows again (another player, the same hour): kept once.
+        let rep: UploadReply = serde_json::from_str(&upload(&url, Some("geheim"), "another-install-0001", batch[..5].to_vec()).body).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (0, 5));
+        assert_eq!(srv.stored(), 5);
+
+        let p: PriceInfo = serde_json::from_str(&get(&url, "/api/v1/prices?item=ELUNIUM").body).unwrap();
+        assert_eq!(p.item, "Elunium");
+        let day = p.vending.day.clone().unwrap();
+        assert_eq!((day.median, day.min, day.max, day.count), (110_000, 100_000, 120_000, 2));
+        let week = p.vending.week.clone().unwrap();
+        assert_eq!((week.median, week.count), (110_000, 3));
+        assert_eq!(p.buying.day.as_ref().unwrap().median, 90_000);
+        assert!(p.vending.last_seen.unwrap() > p.buying.last_seen.unwrap() - 7200);
+        assert_eq!(p.value(), Some(110_000));
+        let blade: PriceInfo = serde_json::from_str(&get(&url, "/api/v1/prices?item=%2B7%20Blade").body).unwrap();
+        assert_eq!(blade.vending.week.unwrap().median, 2_500_000);
+        assert!(blade.buying.week.is_none());
+        assert_eq!(get(&url, "/api/v1/prices?item=Jellopy").status, 404);
+        assert_eq!(get(&url, "/api/v1/prices").status, 400);
+
+        let b: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/prices/batch?item=Elunium&item=Jellopy&item=%2B7+Blade").body).unwrap();
+        assert_eq!(b["prices"].as_array().unwrap().len(), 2);
+
+        let h: market::History = serde_json::from_str(&get(&url, "/api/v1/history?item=elunium&days=7").body).unwrap();
+        assert!(!h.days.is_empty() && h.days.len() <= 3, "{:?}", h);
+        let last = h.days.last().unwrap();
+        assert!(last.vending.is_some() || last.buying.is_some());
+        let total: u32 = h.days.iter().map(|d| d.vending.as_ref().map_or(0, |v| v.count) + d.buying.as_ref().map_or(0, |v| v.count)).sum();
+        assert_eq!(total, 4);
+        // One day back: only today's prices.
+        let today: market::History = serde_json::from_str(&get(&url, "/api/v1/history?item=Elunium&days=1").body).unwrap();
+        assert!(today.days.len() <= 1);
+
+        let items: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=elu").body).unwrap();
+        assert_eq!(items["items"][0]["item"], "Elunium");
+        assert_eq!(items["items"][0]["count"], 4);
+        let all: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=").body).unwrap();
+        assert_eq!(all["items"].as_array().unwrap().len(), 2);
+        let none: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=%25").body).unwrap();
+        assert_eq!(none["items"].as_array().unwrap().len(), 0, "a % is no wildcard");
+
+        assert_eq!(get(&url, "/api/v1/health").status, 200);
+        assert_eq!(get(&url, "/nope").status, 404);
+        assert_eq!(get(&url, "/api/v1/observations").status, 405);
+        srv.stop();
+    }
+
+    #[test]
+    fn bad_requests() {
+        let lim = Limits { max_batch: 3, max_body: 4096, ..Limits::default() };
+        let srv = Server::start(opts("bad", "", lim)).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let post = |body: &[u8]| market_net::post_json(&format!("{}/api/v1/observations", url), &[], body, Duration::from_secs(5)).unwrap();
+        assert_eq!(post(b"{ kaputt").status, 400);
+        assert_eq!(post(br#"{"install": "x", "observations": []}"#).status, 400, "install id too short");
+        let four = vec![o("Elunium", 1, StoreKind::Vending, 1); 4];
+        assert_eq!(upload(&url, None, INSTALL, four).status, 413);
+        let big = vec![b' '; 5000];
+        assert_eq!(post(&big).status, 413);
+        // Without a key set on the server, uploads need none.
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 1000, StoreKind::Vending, 1)]).status, 200);
+        // Raw garbage on the socket gets an answer, not a hang.
+        let mut s = TcpStream::connect(srv.addr()).unwrap();
+        s.write_all(b"HELLO\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400"), "{}", answer);
+        srv.stop();
+    }
+
+    #[test]
+    fn rate_limits() {
+        let lim = Limits { uploads_per_min: 2, requests_per_min: 6, obs_per_hour_install: 5, ..Limits::default() };
+        let srv = Server::start(opts("rate", "", lim)).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let one = |p: u64| vec![o("Elunium", p, StoreKind::Vending, 1)];
+        assert_eq!(upload(&url, None, INSTALL, one(1000)).status, 200);
+        assert_eq!(upload(&url, None, INSTALL, one(1001)).status, 200);
+        let r = upload(&url, None, INSTALL, one(1002));
+        assert_eq!(r.status, 429, "third upload within the minute");
+        assert!(r.retry_after.is_some_and(|s| (1..=60).contains(&s)));
+        // Another installation has uploads of its own, but not more prices than allowed.
+        let six: Vec<Observation> = (0..6).map(|i| o("Elunium", 2000 + i, StoreKind::Vending, 1)).collect();
+        assert_eq!(upload(&url, None, "second-install-01", six).status, 429);
+        // Requests per address: the 7th in the minute is refused; another address (as named by
+        // a tunnel on this PC) is not.
+        let mut codes = Vec::new();
+        for _ in 0..4 {
+            codes.push(get(&url, "/api/v1/health").status);
+        }
+        assert_eq!(codes.last(), Some(&429), "{:?}", codes);
+        let other = market_net::get(&format!("{}/api/v1/health", url), &[("CF-Connecting-IP", "203.0.113.7")], Duration::from_secs(5)).unwrap();
+        assert_eq!(other.status, 200);
+        srv.stop();
+    }
+
+    #[test]
+    fn header_from_tunnel_counts_only_from_loopback() {
+        let req = Request { method: "GET".into(), path: "/".into(), query: vec![], headers: vec![("cf-connecting-ip".into(), "203.0.113.7".into())], body: vec![] };
+        assert_eq!(client_ip("127.0.0.1".parse().unwrap(), &req), "203.0.113.7".parse::<IpAddr>().unwrap());
+        assert_eq!(client_ip("198.51.100.2".parse().unwrap(), &req), "198.51.100.2".parse::<IpAddr>().unwrap());
+        assert_eq!(url_decode("%2B7+Blade%"), "+7 Blade%");
+        assert_eq!(url_decode("Stra%C3%9Fe"), "Straße");
+    }
+
+    #[test]
+    fn data_stays_after_a_restart_and_backs_up() {
+        let o1 = opts("restart", "", Limits::default());
+        let db_path = o1.db.clone();
+        let srv = Server::start(o1.clone()).unwrap();
+        let url = format!("http://{}", srv.addr());
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Oridecon", 80_000, StoreKind::Buying, 10)]).status, 200);
+        srv.stop();
+        let srv = Server::start(o1).unwrap();
+        assert_eq!(srv.stored(), 1);
+        let copy = db_path.with_file_name("kopie.sqlite");
+        srv.shared.db.lock().unwrap().backup(&copy).unwrap();
+        assert_eq!(Db::open(&copy).unwrap().count(), 1);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_taken_port_is_reported() {
+        let first = Server::start(opts("port1", "", Limits::default())).unwrap();
+        let mut second = opts("port2", "", Limits::default());
+        second.bind = first.addr().to_string();
+        let err = Server::start(second).err().unwrap();
+        assert!(err.contains("lässt sich nicht öffnen"), "{}", err);
+        first.stop();
+    }
+
+    #[test]
+    fn the_tracker_uploads_its_queue() {
+        let srv = Server::start(opts("worker", "k", Limits::default())).unwrap();
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.command(market::Cmd::Observe(vec![o("Elunium", 100_000, StoreKind::Vending, 30), o("Elunium", 100_000, StoreKind::Vending, 20), o("Jellopy", 12, StoreKind::Buying, 10)]));
+        assert_eq!(w.pending(), 2, "the repeat is dropped");
+        w.upload(&format!("http://{}", srv.addr()));
+        assert_eq!(w.pending(), 0);
+        assert_eq!(srv.stored(), 2);
+        let st = w.state();
+        let st = st.lock().unwrap();
+        assert_eq!(st.sent, 2);
+        assert!(matches!(st.upload, Some((_, Ok(2)))));
+        drop(st);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

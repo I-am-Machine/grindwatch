@@ -1,0 +1,1098 @@
+//! Store windows in a client picture: finding them, reading their item rows, telling a vending
+//! shop from a buying store, and a privacy-safe picture of them for tuning.
+//!
+//! There is no capture of a real store window yet, so the reading is built on what is known of
+//! the client's windows and kept defensive:
+//! - Windows of the client are light panels with dark text (the inventory, the equipment and the
+//!   status window are), most with a light blue title bar. [`find_panels`] finds light panels with
+//!   text on a coarse grid of cells, which costs no OCR; only a panel whose pixels changed is read.
+//! - A row of a store is an item name followed by a price ("1,250,000 z", "1.250.000 Zeny") and
+//!   usually an amount ("5 ea", "x5", "Menge: 5"); the name may also stand on the line above.
+//!   Only names that are items of the game count (see `market::market_item`).
+//! - The kind comes from words of the window in the English and the German client ("Vending",
+//!   "Buying Store", "Kaufladen", "Verkaufsstand", "Price limit" …), else from its button: "Buy"
+//!   in another player's vending shop, "Sell" in a buying store, when the rows carry amounts (an
+//!   NPC shop's rows have none).
+//! - NPC windows are left out: an NPC sells and buys at the item's NPC price (with Discount and
+//!   Overcharge at most 24 % off), so a window whose prices are mostly that is an NPC's.
+//!
+//! When something looks like a store, the engine saves one picture of it now and then
+//! (`debug/shop_<time>.png` with the read lines) to tune this with. Only rows of known items and
+//! lines made of window words stay readable in it; every other text (the shop title, names, the
+//! title bar) is painted over, and so is dark text the OCR did not even see.
+
+use crate::imageops::Rgba;
+use crate::loot::Prices;
+use crate::market::{market_item, split_refine, StoreKind, MAX_AMOUNT, MAX_PRICE};
+use crate::TextLine;
+
+// ---------------------------------------------------------------------------------------
+// Panels
+
+/// Grid cell of the panel search, in pixels.
+pub const CELL: u32 = 16;
+/// Smallest panel in cells (a store window is wider and taller), and the largest area read.
+const MIN_CELLS: (u32, u32) = (12, 5);
+const MAX_AREA: (u32, u32) = (1300, 1100);
+/// Title bar of the client's windows: a light blue gradient 14 rows high, measured on the
+/// inventory and the equipment window. Rows 9, 11 and 13 of it identify it.
+const TITLE_ROWS: [(u32, [u8; 3]); 3] = [(9, [206, 222, 255]), (11, [222, 247, 255]), (13, [214, 239, 255])];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub rect: Rect,
+    /// Top row of the window's title bar, when it has the client's.
+    pub title: Option<u32>,
+}
+
+fn is_light(p: [u8; 4]) -> bool {
+    p[0].min(p[1]).min(p[2]) >= 170
+}
+
+fn is_ink(p: [u8; 4]) -> bool {
+    p[0].max(p[1]).max(p[2]) < 90
+}
+
+/// Light panels with dark text: candidate windows, the largest first (at most four). A cell
+/// counts when most of it is light and the rest is mostly dark (text); the game world is neither
+/// (even snow has shades between). Neighbouring cells make one panel.
+pub fn find_panels(frame: &Rgba) -> Vec<Panel> {
+    let (gw, gh) = (frame.w / CELL, frame.h / CELL);
+    if gw < MIN_CELLS.0 || gh < MIN_CELLS.1 {
+        return Vec::new();
+    }
+    // 0: no panel, 1: panel, 2: panel with text.
+    let mut grid = vec![0u8; (gw * gh) as usize];
+    for cy in 0..gh {
+        for cx in 0..gw {
+            let (mut light, mut ink, mut n) = (0u32, 0u32, 0u32);
+            for yy in (0..CELL).step_by(2) {
+                for xx in (0..CELL).step_by(2) {
+                    let p = frame.px(cx * CELL + xx, cy * CELL + yy);
+                    light += is_light(p) as u32;
+                    ink += is_ink(p) as u32;
+                    n += 1;
+                }
+            }
+            if light * 100 >= n * 55 && (light + ink) * 100 >= n * 85 {
+                grid[(cy * gw + cx) as usize] = if ink * 100 >= n * 6 { 2 } else { 1 };
+            }
+        }
+    }
+    let mut seen = vec![false; grid.len()];
+    let mut out = Vec::new();
+    for start in 0..grid.len() {
+        if grid[start] == 0 || seen[start] {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        let (mut cells, mut text) = (0u32, 0u32);
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            let (cx, cy) = (i as u32 % gw, i as u32 / gw);
+            (x0, y0, x1, y1) = (x0.min(cx), y0.min(cy), x1.max(cx), y1.max(cy));
+            cells += 1;
+            text += (grid[i] == 2) as u32;
+            let mut push = |nx: u32, ny: u32| {
+                let j = (ny * gw + nx) as usize;
+                if grid[j] != 0 && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            };
+            if cx > 0 {
+                push(cx - 1, cy);
+            }
+            if cx + 1 < gw {
+                push(cx + 1, cy);
+            }
+            if cy > 0 {
+                push(cx, cy - 1);
+            }
+            if cy + 1 < gh {
+                push(cx, cy + 1);
+            }
+        }
+        let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+        if bw >= MIN_CELLS.0 && bh >= MIN_CELLS.1 && cells * 10 >= bw * bh * 4 && text >= 3 {
+            let rect = Rect { x: x0 * CELL, y: y0 * CELL, w: bw * CELL, h: bh * CELL };
+            out.push(Panel { rect, title: title_bar(frame, rect) });
+        }
+    }
+    out.sort_by_key(|p| std::cmp::Reverse(p.rect.w * p.rect.h));
+    out.truncate(4);
+    out
+}
+
+/// The top row of a title bar of the client's windows just above or at the top of `r`.
+fn title_bar(frame: &Rgba, r: Rect) -> Option<u32> {
+    let xs: Vec<u32> = (r.x..(r.x + r.w).min(frame.w)).step_by(3).collect();
+    let row_is = |y: u32, c: [u8; 3]| xs.iter().filter(|&&x| crate::pixel::same(&frame.px(x, y), c)).count() * 10 >= xs.len() * 6;
+    let from = r.y.saturating_sub(40);
+    let to = (r.y + 24).min(frame.h.saturating_sub(14));
+    (from..to).find(|&y| y >= TITLE_ROWS[0].0 && TITLE_ROWS.iter().all(|(dy, c)| row_is(y - TITLE_ROWS[0].0 + dy, *c))).map(|y| y - TITLE_ROWS[0].0)
+}
+
+/// The area of a panel that is read: the panel with a small margin and, above it, the title bar
+/// (or room for one); `None` when it is too big to be a store window.
+pub fn read_area(frame: &Rgba, p: &Panel) -> Option<Rect> {
+    let x0 = p.rect.x.saturating_sub(6);
+    let y0 = p.title.unwrap_or(p.rect.y.saturating_sub(24)).min(p.rect.y);
+    let x1 = (p.rect.x + p.rect.w + 6).min(frame.w);
+    let y1 = (p.rect.y + p.rect.h + 6).min(frame.h);
+    let r = Rect { x: x0, y: y0, w: x1.saturating_sub(x0), h: y1.saturating_sub(y0) };
+    (r.w <= MAX_AREA.0 && r.h <= MAX_AREA.1 && r.w > 0 && r.h > 0).then_some(r)
+}
+
+// ---------------------------------------------------------------------------------------
+// Prices and rows
+
+/// Lower case, umlauts folded (OCR often drops their dots), signs to spaces, single spaces.
+pub fn fold(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars().flat_map(char::to_lowercase) {
+        match c {
+            'ä' => out.push('a'),
+            'ö' => out.push('o'),
+            'ü' => out.push('u'),
+            'ß' => out.push_str("ss"),
+            c if c.is_alphanumeric() => out.push(c),
+            _ => out.push(' '),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Mends OCR slips in numbers: in a run of digits, separators and look-alikes (O, o, l, I, |)
+/// with at least two digits and no more look-alikes than digits, the look-alikes become 0 and 1.
+/// Words ("Elunium", "Illusion") have no digits in such a run and stay as they are.
+pub fn mend_digits(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let numberish = |c: char| c.is_ascii_digit() || matches!(c, 'O' | 'o' | 'l' | 'I' | '|' | '.' | ',' | '\'');
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if !numberish(chars[i]) {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && numberish(chars[i]) {
+            i += 1;
+        }
+        // A run glued to letters ("Lv1", "1st", "Bolt") is part of a word.
+        let glued = (start > 0 && chars[start - 1].is_alphabetic()) || (i < chars.len() && chars[i].is_alphabetic() && !matches!(chars[i], 'z' | 'Z' | 'k' | 'K' | 'm' | 'M' | 'x'));
+        let run = &chars[start..i];
+        let digits = run.iter().filter(|c| c.is_ascii_digit()).count();
+        let slips = run.iter().filter(|c| matches!(c, 'O' | 'o' | 'l' | 'I' | '|')).count();
+        let mend = !glued && run.len() >= 2 && digits >= 1 && slips <= 2 * digits + 1;
+        for &c in run {
+            out.push(match c {
+                'O' | 'o' if mend => '0',
+                'l' | 'I' | '|' if mend => '1',
+                c => c,
+            });
+        }
+    }
+    // Spaces OCR puts into a grouped number: "1 ,250,000", "1, 250,000 z".
+    static GAPS: std::sync::OnceLock<(regex::Regex, regex::Regex)> = std::sync::OnceLock::new();
+    let (before_sep, after_sep) = GAPS.get_or_init(|| {
+        (
+            regex::Regex::new(r"(\d) +([.,]\d{3})").unwrap(),
+            regex::Regex::new(r"(?i)(\d[.,]) +(\d{3}(?:[.,]\d{3})* ?(?:zeny|z)\b)").unwrap(),
+        )
+    });
+    let out = before_sep.replace_all(&out, "$1$2");
+    let out = after_sep.replace_all(&out, "$1$2");
+    // An amount after an x: "xl" is x1, "x l0" is x10.
+    static X_AMOUNT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let x_amount = X_AMOUNT.get_or_init(|| regex::Regex::new(r"(^|\s)([xX×]) ?([0-9lIoO|]{1,5})(\s|$)").unwrap());
+    x_amount
+        .replace_all(&out, |c: &regex::Captures| {
+            let n: String = c[3].chars().map(|ch| match ch {
+                'l' | 'I' | '|' => '1',
+                'o' | 'O' => '0',
+                ch => ch,
+            }).collect();
+            format!("{}{}{}{}", &c[1], &c[2], n, &c[4])
+        })
+        .into_owned()
+}
+
+/// The value of "1,250,000", "1.250.000", "1250000", "1,5" (with a factor: 1,5k), and whether it
+/// was written with thousands separators.
+fn number_value(t: &str, mult: u64) -> Option<(u64, bool)> {
+    let seps: Vec<usize> = t.char_indices().filter(|(_, c)| matches!(c, '.' | ',' | '\'')).map(|(i, _)| i).collect();
+    if seps.is_empty() {
+        return Some((t.parse::<u64>().ok()?.checked_mul(mult)?, false));
+    }
+    if mult > 1 && seps.len() == 1 {
+        let (int, frac) = (&t[..seps[0]], &t[seps[0] + 1..]);
+        if (1..=2).contains(&frac.len()) {
+            let v: f64 = format!("{}.{}", int, frac).parse().ok()?;
+            return Some(((v * mult as f64).round() as u64, false));
+        }
+    }
+    let groups: Vec<&str> = t.split(['.', ',', '\'']).collect();
+    let ok = (1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3);
+    if !ok {
+        return None;
+    }
+    Some((groups.concat().parse::<u64>().ok()?.checked_mul(mult)?, true))
+}
+
+/// A number in a row and what stands around it.
+#[derive(Clone, Debug, PartialEq)]
+struct Num {
+    /// Byte range in the row text, with the marks that belong to it ("x" before, "z"/"ea" after).
+    start: usize,
+    end: usize,
+    value: u64,
+    grouped: bool,
+    /// Followed by "z" or "Zeny".
+    unit: bool,
+    /// Written with k or m.
+    mult: bool,
+    /// Marked as an amount: "5 ea", "x5", "(5)", "5 Stk".
+    amount: bool,
+    /// Right after "Price:" / "Preis:", or "Amount:" / "Menge:".
+    price_label: bool,
+    amount_label: bool,
+}
+
+const PRICE_LABELS: &[&str] = &["price", "preis", "einzelpreis", "stuckpreis", "kosten", "unit price"];
+const AMOUNT_LABELS: &[&str] = &["amount", "qty", "quantity", "count", "menge", "anzahl", "stuck", "stk", "stuckzahl"];
+const AMOUNT_MARKS: &[&str] = &["ea", "stk", "stuck", "stück", "stueck", "pcs", "pc", "x"];
+
+/// The word right after byte `i` (letters only, lower case), and where it ends.
+fn word_at(t: &str, i: usize) -> (String, usize) {
+    let n: usize = t[i..].chars().take_while(|c| c.is_alphabetic()).map(char::len_utf8).sum();
+    (t[i..i + n].to_lowercase(), i + n)
+}
+
+fn skip_spaces(t: &str, i: usize) -> usize {
+    i + t[i..].chars().take_while(|c| *c == ' ').count()
+}
+
+/// The numbers of a row (refines "+7" and slots "[4]" are part of the name, not numbers).
+fn numbers(t: &str) -> Vec<Num> {
+    let b = t.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    let mut prev_end = 0;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'[' => depth += 1,
+            b']' => depth = (depth - 1).max(0),
+            _ => {}
+        }
+        // "x5": the x of an amount.
+        let after_x = i >= 1 && matches!(b[i - 1], b'x' | b'X') && (i == 1 || matches!(b[i - 2], b' ' | b'|' | b'('));
+        let word_start = i == 0 || after_x || (!(b[i - 1] as char).is_alphanumeric() && b[i - 1] != b'+');
+        if !c.is_ascii_digit() || depth > 0 || !word_start {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        while j < b.len() && (b[j].is_ascii_digit() || (matches!(b[j], b'.' | b',' | b'\'') && j + 1 < b.len() && b[j + 1].is_ascii_digit())) {
+            j += 1;
+        }
+        let digits = &t[start..j];
+        // Glued to letters right after ("1st", "2nd"): a word.
+        if j < b.len() && (b[j] as char).is_alphabetic() {
+            let (w, wend) = word_at(t, j);
+            if !matches!(w.as_str(), "z" | "zeny" | "k" | "kk" | "m" | "mio" | "ea" | "x" | "stk" | "pcs" | "pc") {
+                i = wend.max(j + 1);
+                continue;
+            }
+        }
+        let mut end = j;
+        let mut k = skip_spaces(t, j);
+        let mut mult = 1u64;
+        let (w, wend) = word_at(t, k);
+        match w.as_str() {
+            "k" => mult = 1_000,
+            "kk" | "m" | "mio" => mult = 1_000_000,
+            _ => {}
+        }
+        if mult > 1 {
+            end = wend;
+            k = skip_spaces(t, wend);
+        }
+        let (w, wend) = word_at(t, k);
+        let unit = matches!(w.as_str(), "z" | "zeny");
+        if unit {
+            end = wend;
+            k = skip_spaces(t, wend);
+        }
+        let mut amount = false;
+        if !unit && mult == 1 {
+            let (w, wend) = word_at(t, k);
+            if AMOUNT_MARKS.contains(&w.as_str()) {
+                amount = true;
+                end = wend;
+            }
+        }
+        let mut s = start;
+        // "x5", "x 5": the x belongs to it.
+        let before = t[..start].trim_end_matches(' ');
+        if before.ends_with(['x', 'X', '×']) {
+            let x_at = before.len() - before.chars().last().map_or(1, char::len_utf8);
+            if x_at == 0 || t[..x_at].ends_with([' ', '|', '(']) {
+                amount = true;
+                s = x_at;
+            }
+        }
+        if before.ends_with('(') && t[end..].trim_start().starts_with(')') {
+            amount = true;
+            s = before.len() - 1;
+            end = end + (t[end..].len() - t[end..].trim_start().len()) + 1;
+        }
+        // "Preis: 140.000", "Menge 4": the word in front says what it is (not the mark of the
+        // number before, as in "20 Stk 9.500").
+        let from = prev_end.min(start);
+        let lab_src = t[from..start].trim_end_matches([':', ' ', '.', '=']);
+        let label = fold(lab_src.rsplit(|c: char| !c.is_alphabetic() && c != ' ').next().unwrap_or(""));
+        let words: Vec<&str> = label.split(' ').filter(|w| !w.is_empty()).collect();
+        let last = |n: usize| if words.len() >= n { words[words.len() - n..].join(" ") } else { String::new() };
+        let price2 = PRICE_LABELS.contains(&last(2).as_str());
+        let price_label = price2 || PRICE_LABELS.contains(&last(1).as_str());
+        let amount_label = AMOUNT_LABELS.contains(&last(1).as_str());
+        if price_label || amount_label {
+            // The label belongs to the number, not to the name before it.
+            let mut cut = lab_src;
+            for _ in 0..if price2 { 2 } else { 1 } {
+                cut = cut.trim_end_matches(|c: char| c.is_alphabetic()).trim_end();
+            }
+            s = s.min(from + cut.len());
+        }
+        // "9,5002z": OCR doubled the z as a 2 in front of it; the grouping tells.
+        let value = number_value(digits, mult).or_else(|| match digits.strip_suffix('2') {
+            Some(d) if unit && d.contains([',', '.']) => number_value(d, mult).filter(|v| v.1),
+            _ => None,
+        });
+        if let Some((value, grouped)) = value {
+            out.push(Num { start: s, end, value, grouped, unit, mult: mult > 1, amount, price_label, amount_label });
+            prev_end = end;
+        }
+        i = end.max(j);
+    }
+    out
+}
+
+/// A price as a store window or a player writes it: "1,250,000 z", "1.250.000 Zeny", "980z",
+/// "1250000", "1,5m", "150k", "2kk", OCR slips in the digits mended. The whole text must be the
+/// price. `None` for anything else, 0 and more than a store can ask.
+pub fn parse_price(text: &str) -> Option<u64> {
+    let t = mend_digits(text.trim());
+    let n = numbers(&t);
+    let [one] = n.as_slice() else { return None };
+    let rest = t[..one.start].trim().is_empty() && t[one.end..].trim().is_empty();
+    (rest && !one.amount && (1..=MAX_PRICE).contains(&one.value)).then_some(one.value)
+}
+
+/// One item row of a store.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoreRow {
+    /// The market name ("+7 Blade").
+    pub item: String,
+    pub price: u64,
+    pub amount: Option<u32>,
+    /// The OCR lines it was read from.
+    pub lines: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StoreScan {
+    pub kind: Option<StoreKind>,
+    /// The player's own store being set up (shop name field, "Open").
+    pub own: bool,
+    /// The prices are an NPC's.
+    pub npc: bool,
+    /// Rows of known items.
+    pub rows: Vec<StoreRow>,
+    /// Rows with a price, known item or not.
+    pub priced: usize,
+    /// Store words found, for the tuning text.
+    pub words: Vec<&'static str>,
+    /// Lines that may stay readable in a tuning picture: rows of known items and lines of window
+    /// words only.
+    pub keep: Vec<usize>,
+}
+
+impl StoreScan {
+    /// A store whose prices count.
+    pub fn usable(&self) -> bool {
+        self.kind.is_some() && !self.npc && !self.rows.is_empty()
+    }
+
+    /// Looks like a store window: worth a tuning picture.
+    pub fn store_like(&self) -> bool {
+        self.priced >= 2 || (self.priced >= 1 && (self.kind.is_some() || !self.words.is_empty()))
+    }
+}
+
+/// Words of the windows, folded (see [`fold`]).
+const BUYING_WORDS: &[&str] = &[
+    "buying store", "buyingstore", "buying shop", "buying booth", "price limit", "zeny limit", "purchase limit", "kaufladen", "ankauf", "einkaufsladen",
+    "kaufshop", "kauf shop", "kaufstand", "kaufgesuch", "preislimit", "kauflimit", "einkaufsliste",
+];
+const VENDING_WORDS: &[&str] = &["vending", "vend shop", "verkaufsstand", "verkaufsladen", "verkaufsshop", "verkaufs shop", "handelsstand"];
+const OWN_WORDS: &[&str] = &["shop name", "shop title", "store name", "shopname", "ladenname", "shoptitel", "ladentitel", "open shop", "shop offnen", "shop eroffnen", "laden offnen", "laden eroffnen"];
+const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen"];
+const SELL_BUTTONS: &[&str] = &["sell", "verkaufen"];
+/// Words a line of a store window may consist of without saying anything about anybody.
+const UI_WORDS: &[&str] = &[
+    "buy", "sell", "kaufen", "verkaufen", "einkaufen", "purchase", "cancel", "close", "ok", "abbrechen", "schliessen", "schlie", "item", "items", "name", "price",
+    "preis", "amount", "menge", "anzahl", "qty", "quantity", "count", "total", "gesamt", "summe", "zeny", "z", "ea", "stk", "stuck", "each", "unit", "einzelpreis",
+    "stuckpreis", "limit", "price limit", "vending", "buying", "store", "shop", "open", "offnen", "eroffnen", "list", "liste", "weight", "gewicht", "x", "k", "m",
+    "kaufladen", "verkaufsstand", "ankauf", "verkauf", "your", "dein", "deine", "available", "verfugbar", "max",
+];
+/// A row whose "name" is one of these is a sum or a field, no item.
+const NOT_ITEMS: &[&str] = &[
+    "total", "gesamt", "summe", "limit", "zeny", "guthaben", "balance", "kosten", "cost", "weight", "gewicht", "price", "preis", "amount", "menge", "anzahl", "preislimit",
+    "kauflimit",
+];
+
+/// The OCR lines grouped into visual rows (top to bottom, each left to right).
+fn visual_rows(lines: &[TextLine]) -> Vec<Vec<usize>> {
+    let mut idx: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].text.trim().is_empty()).collect();
+    idx.sort_by(|&a, &b| (lines[a].y + lines[a].h / 2.0).total_cmp(&(lines[b].y + lines[b].h / 2.0)));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for i in idx {
+        let cy = lines[i].y + lines[i].h / 2.0;
+        let joined = rows.last_mut().filter(|r| {
+            let (ry, rh) = r.iter().fold((0.0f32, 0.0f32), |(s, h), &j| (s + lines[j].y + lines[j].h / 2.0, h.max(lines[j].h)));
+            let rc = ry / r.len() as f32;
+            (cy - rc).abs() <= rh.max(lines[i].h) * 0.5
+        });
+        match joined {
+            Some(r) => r.push(i),
+            None => rows.push(vec![i]),
+        }
+    }
+    for r in &mut rows {
+        r.sort_by(|&a, &b| lines[a].x.total_cmp(&lines[b].x));
+    }
+    rows
+}
+
+/// The name part of a row: stray marks of icons and separators off its ends.
+fn clean_name(s: &str) -> String {
+    let t = s.trim_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '+' | '[' | ']' | '\'' | ')' | '(')));
+    let t = t.trim_end_matches(['(', '+']).trim();
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn ui_line(text: &str) -> bool {
+    let f = fold(&mend_digits(text));
+    !f.is_empty() && f.split(' ').all(|w| UI_WORDS.contains(&w) || w.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Reads the item rows and the kind of a store from the OCR lines of a window.
+pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
+    let mut scan = StoreScan::default();
+    let all = lines.iter().map(|l| fold(&l.text)).collect::<Vec<_>>().join(" | ");
+    let has = |words: &'static [&'static str], scan: &mut StoreScan| {
+        let found: Vec<&'static str> = words.iter().copied().filter(|w| all.split(" | ").any(|l| format!(" {} ", l).contains(&format!(" {} ", w)))).collect();
+        scan.words.extend(&found);
+        !found.is_empty()
+    };
+    let buying = has(BUYING_WORDS, &mut scan);
+    let vending = has(VENDING_WORDS, &mut scan);
+    scan.own = has(OWN_WORDS, &mut scan);
+    let npc_word = all.split(" | ").any(|l| l.split(' ').any(|w| w == "npc"));
+    let button = |words: &[&str]| lines.iter().any(|l| ui_line(&l.text) && fold(&l.text).split(' ').any(|w| words.contains(&w)));
+    let (buy_btn, sell_btn) = (button(BUY_BUTTONS), button(SELL_BUTTONS));
+
+    let rows = visual_rows(lines);
+    let mut used_as_name: Vec<usize> = Vec::new();
+    for (ri, row) in rows.iter().enumerate() {
+        let text = mend_digits(&row.iter().map(|&i| lines[i].text.trim()).collect::<Vec<_>>().join("  "));
+        let nums = numbers(&text);
+        let is_price = |n: &Num| (n.unit || n.price_label || (n.grouped && n.value >= 1000)) && !n.amount && !n.amount_label;
+        let Some(pi) = nums.iter().position(is_price) else { continue };
+        let price = nums[pi].value;
+        if !(1..=MAX_PRICE).contains(&price) {
+            continue;
+        }
+        let amount_tok = nums.iter().enumerate().find(|(i, n)| *i != pi && (n.amount || n.amount_label) && (1..=MAX_AMOUNT as u64).contains(&n.value));
+        // Without a mark, a single other plain number is the amount.
+        let amount_tok = amount_tok.or_else(|| {
+            let plain: Vec<(usize, &Num)> = nums.iter().enumerate().filter(|(i, n)| *i != pi && !is_price(n) && !n.mult).collect();
+            match plain.as_slice() {
+                [(i, n)] if (1..=MAX_AMOUNT as u64).contains(&n.value) => Some((*i, *n)),
+                _ => None,
+            }
+        });
+        let name_end = nums.iter().map(|n| n.start).min().unwrap_or(text.len());
+        let mut name = clean_name(&text[..name_end]);
+        let mut row_lines = row.clone();
+        // The name on the line above (a layout with the price below the name).
+        if name.chars().filter(|c| c.is_alphabetic()).count() < 3 && ri > 0 {
+            let prev = &rows[ri - 1];
+            let prev_text = prev.iter().map(|&i| lines[i].text.trim()).collect::<Vec<_>>().join(" ");
+            let gap = lines[row[0]].y - lines[prev[0]].y;
+            let h = lines[row[0]].h.max(lines[prev[0]].h);
+            if numbers(&mend_digits(&prev_text)).is_empty() && gap > 0.0 && gap <= h * 2.4 {
+                name = clean_name(&prev_text);
+                row_lines.extend(prev.iter().copied());
+                used_as_name.extend(prev.iter().copied());
+            }
+        }
+        let folded = fold(&name);
+        if folded.is_empty() || NOT_ITEMS.iter().any(|w| folded == *w || folded.starts_with(&format!("{} ", w))) {
+            continue;
+        }
+        scan.priced += 1;
+        let Some(item) = market_item(&name, db) else { continue };
+        let amount = amount_tok.map(|(_, n)| n.value as u32);
+        scan.keep.extend(row_lines.iter().copied());
+        scan.rows.push(StoreRow { item, price, amount, lines: row_lines });
+    }
+    for (i, l) in lines.iter().enumerate() {
+        if ui_line(&l.text) && !used_as_name.contains(&i) && !scan.keep.contains(&i) {
+            scan.keep.push(i);
+        }
+    }
+    scan.keep.sort_unstable();
+    scan.keep.dedup();
+
+    // NPC prices: the shop of an NPC (Discount: up to 24 % off twice the sell price) or the
+    // sale to one (Overcharge: up to 24 % on top of the sell price).
+    let (mut known, mut npc_like) = (0, 0);
+    for r in &scan.rows {
+        let (_, base) = split_refine(&r.item);
+        if let Some((_, sell)) = db.exact(base).filter(|(_, s)| *s > 0) {
+            known += 1;
+            let s = sell as u64;
+            if (s..=s * 124 / 100).contains(&r.price) || (2 * s * 76 / 100..=2 * s).contains(&r.price) {
+                npc_like += 1;
+            }
+        }
+    }
+    scan.npc = npc_word || (npc_like > 0 && npc_like * 2 >= known);
+
+    scan.kind = match (vending, buying) {
+        (true, false) => Some(StoreKind::Vending),
+        (false, true) => Some(StoreKind::Buying),
+        (true, true) => None,
+        (false, false) => {
+            let with_amount = scan.rows.iter().filter(|r| r.amount.is_some()).count();
+            if scan.rows.is_empty() || with_amount * 2 < scan.rows.len() {
+                None
+            } else {
+                match (buy_btn, sell_btn) {
+                    (true, false) => Some(StoreKind::Vending),
+                    (false, true) => Some(StoreKind::Buying),
+                    _ => None,
+                }
+            }
+        }
+    };
+    scan
+}
+
+// ---------------------------------------------------------------------------------------
+// Watching one client
+
+/// A panel read before: where, its pixels, when, whether it was a store.
+#[derive(Clone, Debug)]
+struct Look {
+    key: Rect,
+    fp: u64,
+    at: f64,
+    store: bool,
+}
+
+/// The store window being looked at: what was handed on already, and (for the player's own
+/// store) what waits for a second look.
+#[derive(Clone, Debug)]
+struct Session {
+    key: Rect,
+    kind: StoreKind,
+    sent: Vec<(String, u64)>,
+    pending: Vec<StoreRow>,
+    fp: u64,
+    at: f64,
+}
+
+/// The same window as before: a cursor on its edge or a highlighted row moves the panel's edge
+/// by a cell or two, which is no new window.
+fn same_place(a: &Rect, b: &Rect) -> bool {
+    let near = |p: u32, q: u32| p.abs_diff(q) <= 2 * CELL;
+    near(a.x, b.x) && near(a.y, b.y) && near(a.x + a.w, b.x + b.w) && near(a.y + a.h, b.y + b.h)
+}
+
+/// A panel with changed pixels is read again after this long, unless it was a store (read at
+/// once: the list scrolled, or another store opened in the same place).
+const RECHECK_SECS: f64 = 12.0;
+/// The player's own store counts once the same prices were seen this far apart: while a price
+/// is being typed, it changes.
+const CONFIRM_SECS: f64 = 2.0;
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub kind: Option<StoreKind>,
+    /// Rows to hand on now.
+    pub rows: Vec<StoreRow>,
+    /// A tuning picture and its text, when one was asked for and something looked like a store.
+    pub capture: Option<(Rgba, String)>,
+    /// An OCR read was made.
+    pub read: bool,
+}
+
+/// Store windows of one client over time: which panels were read, and the store being looked at.
+#[derive(Debug, Default)]
+pub struct ShopWatch {
+    looks: Vec<Look>,
+    session: Option<Session>,
+    /// What the last tuning picture showed (the same store is not saved twice).
+    last_capture: Option<u64>,
+}
+
+impl ShopWatch {
+    /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
+    /// returns lines in its pixels). `capture`: a tuning picture may be made.
+    pub fn scan(&mut self, frame: &Rgba, now: f64, db: &mut Prices, capture: bool, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Outcome {
+        let mut out = Outcome::default();
+        self.looks.retain(|l| now - l.at < 600.0);
+        for p in find_panels(frame) {
+            let Some(area) = read_area(frame, &p) else { continue };
+            let crop = frame.crop(area.x as i32, area.y as i32, area.w, area.h);
+            let fp = crop.fingerprint();
+            let li = self.looks.iter().position(|l| same_place(&l.key, &area));
+            if li.is_some_and(|i| self.looks[i].fp == fp) {
+                // Unchanged pixels: the same text. The player's own store gets its second look.
+                if let Some(s) = self.session.as_mut().filter(|s| same_place(&s.key, &area) && s.fp == fp && now - s.at >= CONFIRM_SECS) {
+                    for r in std::mem::take(&mut s.pending) {
+                        if !s.sent.contains(&(r.item.clone(), r.price)) {
+                            s.sent.push((r.item.clone(), r.price));
+                            out.rows.push(r);
+                        }
+                    }
+                    out.kind = Some(s.kind);
+                }
+                continue;
+            }
+            let due = li.is_none_or(|i| self.looks[i].store || now - self.looks[i].at >= RECHECK_SECS);
+            if !due || out.read {
+                continue;
+            }
+            let Some(lines) = ocr(&crop) else { continue };
+            out.read = true;
+            let scan = parse_store(&lines, db);
+            let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() };
+            match li {
+                Some(i) => self.looks[i] = look,
+                None => self.looks.push(look),
+            }
+            if let Some(kind) = scan.kind.filter(|_| scan.usable()) {
+                let s = match self.session.take() {
+                    Some(s) if same_place(&s.key, &area) && s.kind == kind => s,
+                    _ => Session { key: area, kind, sent: Vec::new(), pending: Vec::new(), fp, at: now },
+                };
+                let mut s = Session { fp, key: area, ..s };
+                let fresh: Vec<StoreRow> = if scan.own {
+                    // Prices that stayed since the last read count; the rest waits.
+                    let stayed = scan.rows.iter().filter(|r| s.pending.iter().any(|p| p.item == r.item && p.price == r.price) && now - s.at >= CONFIRM_SECS).cloned().collect();
+                    s.pending = scan.rows.clone();
+                    s.at = now;
+                    stayed
+                } else {
+                    s.pending.clear();
+                    scan.rows.clone()
+                };
+                for r in fresh {
+                    if !s.sent.contains(&(r.item.clone(), r.price)) {
+                        s.sent.push((r.item.clone(), r.price));
+                        out.rows.push(r);
+                    }
+                }
+                out.kind = Some(kind);
+                self.session = Some(s);
+            }
+            if capture && scan.store_like() {
+                let sig = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    for r in &scan.rows {
+                        (&r.item, r.price).hash(&mut h);
+                    }
+                    (scan.priced, scan.kind.map(|k| k.word())).hash(&mut h);
+                    h.finish()
+                };
+                if self.last_capture != Some(sig) {
+                    self.last_capture = Some(sig);
+                    out.capture = Some(tuning_picture(&crop, &lines, &scan));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The picture of a store window for tuning, with every text painted over that is not a row of
+/// a known item or made of window words, and the text that goes with it.
+pub fn tuning_picture(crop: &Rgba, lines: &[TextLine], scan: &StoreScan) -> (Rgba, String) {
+    let mut img = crop.clone();
+    let boxes = |keep: bool| -> Vec<(i32, i32, i32, i32)> {
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| scan.keep.contains(i) == keep)
+            .map(|(_, l)| ((l.x - 3.0) as i32, (l.y - 3.0) as i32, (l.x + l.w + 3.0) as i32, (l.y + l.h + 3.0) as i32))
+            .collect()
+    };
+    let (kept, hidden) = (boxes(true), boxes(false));
+    let inside = |b: &[(i32, i32, i32, i32)], x: i32, y: i32| b.iter().any(|&(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1);
+    const FILL: [u8; 4] = [225, 225, 225, 255];
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let (xi, yi) = (x as i32, y as i32);
+            let i = ((y * img.w + x) * 4) as usize;
+            let p = [img.data[i], img.data[i + 1], img.data[i + 2], img.data[i + 3]];
+            let paint = if inside(&kept, xi, yi) {
+                false
+            } else {
+                // A line that may hold a name goes as a whole; elsewhere dark pixels (text the
+                // OCR did not see) go.
+                inside(&hidden, xi, yi) || is_ink(p)
+            };
+            if paint {
+                img.data[i..i + 4].copy_from_slice(&FILL);
+            }
+        }
+    }
+    let kind = match scan.kind {
+        Some(StoreKind::Vending) => "Verkaufsstand",
+        Some(StoreKind::Buying) => "Kauf-Shop",
+        None => "unbekannt",
+    };
+    let mut text = format!(
+        "Shopfenster: {}, eigener Shop: {}, NPC-Preise: {}, Zeilen mit Preis: {}, bekannte Items: {}, Fensterwörter: {:?}\n\n",
+        kind,
+        if scan.own { "ja" } else { "nein" },
+        if scan.npc { "ja" } else { "nein" },
+        scan.priced,
+        scan.rows.len(),
+        scan.words
+    );
+    for r in &scan.rows {
+        text.push_str(&format!("Zeile: {} | {} z | Menge {}\n", r.item, r.price, r.amount.map_or("?".to_string(), |a| a.to_string())));
+    }
+    text.push('\n');
+    for &i in &scan.keep {
+        let l = &lines[i];
+        text.push_str(&format!("{:>5.0} {:>5.0} {:>4.0}  {}\n", l.x, l.y, l.h, l.text));
+    }
+    let hidden_n = lines.len() - scan.keep.len();
+    if hidden_n > 0 {
+        text.push_str(&format!("\n{} weitere Zeilen ausgeblendet (Namen, Titel und Ähnliches bleiben privat)\n", hidden_n));
+    }
+    (img, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str, x: f32, y: f32) -> TextLine {
+        TextLine { text: text.into(), x, y, w: 9.0 * text.chars().count() as f32, h: 14.0 }
+    }
+
+    /// A window's OCR lines: one entry per line, rows 20 px apart from y = 40.
+    fn window(rows: &[&[(&str, f32)]]) -> Vec<TextLine> {
+        rows.iter().enumerate().flat_map(|(r, ls)| ls.iter().map(move |(t, x)| line(t, *x, 40.0 + 20.0 * r as f32))).collect()
+    }
+
+    #[test]
+    fn prices_as_the_windows_show_them() {
+        assert_eq!(parse_price("1,250,000 z"), Some(1_250_000));
+        assert_eq!(parse_price("1.250.000"), Some(1_250_000));
+        assert_eq!(parse_price("1.250.000 Zeny"), Some(1_250_000));
+        assert_eq!(parse_price("1'250'000z"), Some(1_250_000));
+        assert_eq!(parse_price("980 z"), Some(980));
+        assert_eq!(parse_price("980Z"), Some(980));
+        assert_eq!(parse_price("1250000"), Some(1_250_000));
+        assert_eq!(parse_price("1,5m"), Some(1_500_000));
+        assert_eq!(parse_price("1.5M z"), Some(1_500_000));
+        assert_eq!(parse_price("150k"), Some(150_000));
+        assert_eq!(parse_price("2kk"), Some(2_000_000));
+        assert_eq!(parse_price("1,2 Mio"), Some(1_200_000));
+        // OCR slips in the digits.
+        assert_eq!(parse_price("1,O00,000 z"), Some(1_000_000));
+        assert_eq!(parse_price("l2,5OO z"), Some(12_500));
+        assert_eq!(parse_price("9,5002z"), Some(9_500), "z read as 2z");
+        assert_eq!(parse_price("95002z"), Some(95_002), "without grouping it cannot be told");
+        // No prices.
+        assert_eq!(parse_price("1,25 z"), None, "a decimal comma without k/m");
+        assert_eq!(parse_price("12,34,567"), None, "groups of three");
+        assert_eq!(parse_price("0 z"), None);
+        assert_eq!(parse_price("2,000,000,000 z"), None, "more than a store can ask");
+        assert_eq!(parse_price("5 ea"), None);
+        assert_eq!(parse_price("Elunium"), None);
+        assert_eq!(parse_price(""), None);
+    }
+
+    #[test]
+    fn digit_slips_only_in_numbers() {
+        assert_eq!(mend_digits("Elunium 1O0,000 z"), "Elunium 100,000 z");
+        assert_eq!(mend_digits("Illusion Oridecon"), "Illusion Oridecon");
+        assert_eq!(mend_digits("Lv1 1st"), "Lv1 1st");
+        assert_eq!(mend_digits("Elunium 1 ,250,000 z"), "Elunium 1,250,000 z");
+        assert_eq!(mend_digits("x 5  1, 250,000 z"), "x5  1,250,000 z");
+        assert_eq!(mend_digits("5, 120 Stk"), "5, 120 Stk");
+        assert_eq!(mend_digits("+7 Blade [4] xl 2,500,000 z"), "+7 Blade [4] x1 2,500,000 z");
+        assert_eq!(mend_digits("Box x lO"), "Box x10");
+        assert_eq!(mend_digits("Lexx lol"), "Lexx lol");
+        assert_eq!(fold("Verkäufer: Öffnen!"), "verkaufer offnen");
+    }
+
+    #[test]
+    fn another_players_vending_shop() {
+        let mut db = Prices::embedded();
+        // Name, amount and price in columns, read as separate lines; "Buy" and "Cancel" below.
+        let lines = window(&[
+            &[("Item", 40.0), ("Amount", 220.0), ("Price", 300.0)],
+            &[("Elunium", 40.0), ("5 ea", 220.0), ("120,000 z", 300.0)],
+            &[("Oridecon", 40.0), ("12 ea", 220.0), ("135.000 z", 300.0)],
+            &[("+7 Blade [4]", 40.0), ("1 ea", 220.0), ("2,500,000 z", 300.0)],
+            &[("Total", 40.0), ("0 z", 300.0)],
+            &[("Buy", 200.0), ("Cancel", 260.0)],
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+        assert!(!s.npc && !s.own && s.usable());
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(rows, vec![("Elunium", 120_000, Some(5)), ("Oridecon", 135_000, Some(12)), ("+7 Blade", 2_500_000, Some(1))]);
+    }
+
+    #[test]
+    fn rows_in_one_line_and_two_line_layouts() {
+        let mut db = Prices::embedded();
+        // Windows OCR keeps a row together when the gaps are small.
+        let one = window(&[&[("Elunium x3 125,000z", 40.0)], &[("Rough Elunium  20 Stk  9.500 Zeny", 40.0)], &[("Vending", 40.0)]]);
+        let s = parse_store(&one, &mut db);
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(rows, vec![("Elunium", 125_000, Some(3)), ("Rough Elunium", 9_500, Some(20))]);
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+        // Price and amount below the name.
+        let two = window(&[&[("Oridecon", 60.0)], &[("Preis: 140.000", 60.0), ("Menge: 4", 220.0)], &[("Verkaufsstand", 40.0)]]);
+        let s = parse_store(&two, &mut db);
+        assert_eq!(s.rows.len(), 1, "{:?}", s);
+        assert_eq!((s.rows[0].item.as_str(), s.rows[0].price, s.rows[0].amount), ("Oridecon", 140_000, Some(4)));
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+    }
+
+    #[test]
+    fn buying_stores() {
+        let mut db = Prices::embedded();
+        // Another player's buying store in the German client: "Verkaufen" is the button.
+        let lines = window(&[
+            &[("Kaufladen", 40.0)],
+            &[("Preislimit: 5.000.000 z", 40.0)],
+            &[("Elunium", 40.0), ("10", 220.0), ("95.000 z", 300.0)],
+            &[("Poring Card", 40.0), ("1", 220.0), ("8.000 z", 300.0)],
+            &[("Verkaufen", 200.0), ("Abbrechen", 280.0)],
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Buying));
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(rows, vec![("Elunium", 95_000, Some(10)), ("Poring Card", 8_000, Some(1))]);
+        // English client, no title word: the "Sell" button and amounts on every row.
+        let lines = window(&[&[("Oridecon", 40.0), ("x 7", 220.0), ("90,000 z", 300.0)], &[("Sell", 200.0), ("Cancel", 260.0)]]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Buying));
+        assert_eq!(s.rows[0].amount, Some(7));
+        // The own buying store being set up.
+        let lines = window(&[&[("Buying Store", 40.0)], &[("Shop Name", 40.0)], &[("Elunium", 40.0), ("2", 220.0), ("100,000 z", 300.0)], &[("Open", 200.0)]]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Buying));
+        assert!(s.own);
+    }
+
+    #[test]
+    fn npc_windows_and_other_windows_are_no_stores() {
+        let mut db = Prices::embedded();
+        // An NPC shop: twice the sell price (less Discount), no amounts.
+        let shop = window(&[&[("Red Potion", 40.0), ("10 z", 300.0)], &[("Fly Wing", 40.0), ("190 z", 300.0)], &[("Buy", 200.0)]]);
+        let s = parse_store(&shop, &mut db);
+        assert!(s.npc && !s.usable(), "{:?}", s);
+        // Selling loot to an NPC: amounts, a "Sell" button, but NPC sell prices (Overcharge).
+        let sale = window(&[&[("Jellopy", 40.0), ("x 120", 220.0), ("3 z", 300.0)], &[("Fly Wing", 40.0), ("x 3", 220.0), ("155 z", 300.0)], &[("Sell", 200.0)]]);
+        let s = parse_store(&sale, &mut db);
+        assert!(s.npc && !s.usable(), "{:?}", s);
+        // The inventory: "Zeny 255" and the weight are no prices.
+        let inv = window(&[&[("Inventory", 40.0)], &[("Zeny", 40.0), ("1,234,567", 300.0)], &[("945 / 5650", 200.0)]]);
+        let s = parse_store(&inv, &mut db);
+        assert!(s.rows.is_empty() && s.priced == 0, "{:?}", s);
+        // A shop title or a chat line with prices: no window words, no buttons.
+        let chat = window(&[&[("S> Elu 100k, Ori 120k", 40.0)], &[("Elunium 100,000 z", 40.0)]]);
+        let s = parse_store(&chat, &mut db);
+        assert_eq!(s.kind, None);
+        assert!(!s.usable());
+        // Unknown names never become rows.
+        let junk = window(&[&[("Qwxzy Gizmo", 40.0), ("1 ea", 220.0), ("100,000 z", 300.0)], &[("Vending", 40.0)]]);
+        let s = parse_store(&junk, &mut db);
+        assert!(s.rows.is_empty() && s.priced == 1 && s.store_like());
+    }
+
+    /// The game world: dark, a little noise.
+    fn world() -> Rgba {
+        let mut f = Rgba::new(800, 600);
+        for (i, px) in f.data.chunks_mut(4).enumerate() {
+            let v = 40 + (i * 7 % 23) as u8;
+            px.copy_from_slice(&[v, v + 5, v / 2, 255]);
+        }
+        f
+    }
+
+    /// A client picture with a window of the client's look: title bar, white body, black rows.
+    fn frame_with_window(x0: u32, y0: u32, w: u32, h: u32) -> Rgba {
+        let mut f = world();
+        let grad: [[u8; 3]; 14] = [
+            [173, 189, 222], [206, 214, 239], [181, 198, 231], [181, 198, 239], [156, 173, 222], [165, 189, 231], [156, 181, 231], [189, 206, 247], [173, 198, 247],
+            [206, 222, 255], [189, 222, 247], [222, 247, 255], [198, 222, 247], [214, 239, 255],
+        ];
+        let mut set = |x: u32, y: u32, c: [u8; 3]| {
+            let i = ((y * f.w + x) * 4) as usize;
+            f.data[i..i + 3].copy_from_slice(&c);
+        };
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let dy = y - y0;
+                let c = if dy < 14 {
+                    grad[dy as usize]
+                } else if dy == 14 {
+                    [0, 0, 0]
+                } else {
+                    [255, 255, 255]
+                };
+                set(x, y, c);
+            }
+        }
+        // Rows of "text": black strokes in the body.
+        for r in 0..6 {
+            let y = y0 + 30 + r * 22;
+            for x in (x0 + 20..x0 + w - 30).filter(|x| x % 7 < 3) {
+                for yy in y..y + 9 {
+                    set(x, yy, [0, 0, 0]);
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn finds_the_window_and_its_title_bar() {
+        let f = frame_with_window(200, 100, 320, 180);
+        let panels = find_panels(&f);
+        assert_eq!(panels.len(), 1, "{:?}", panels);
+        let p = panels[0];
+        assert!(p.rect.x <= 208 && p.rect.x + p.rect.w >= 510 && p.rect.y <= 130 && p.rect.y + p.rect.h >= 260, "{:?}", p);
+        assert_eq!(p.title, Some(100));
+        let area = read_area(&f, &p).unwrap();
+        assert_eq!(area.y, 100, "the title is read too (store words)");
+        // Nothing but game world: no panel.
+        assert!(find_panels(&world()).is_empty());
+    }
+
+    #[test]
+    fn watch_reads_once_and_hands_rows_on_once() {
+        let mut db = Prices::embedded();
+        let f = frame_with_window(200, 100, 320, 180);
+        let lines = window(&[&[("Vending", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)], &[("Buy", 150.0)]]);
+        let mut reads = 0;
+        let mut ocr = |_: &Rgba| {
+            reads += 1;
+            Some(lines.clone())
+        };
+        let mut w = ShopWatch::default();
+        let a = w.scan(&f, 10.0, &mut db, true, &mut ocr);
+        assert_eq!(a.kind, Some(StoreKind::Vending));
+        assert_eq!(a.rows.len(), 1);
+        let (pic, text) = a.capture.expect("a tuning picture");
+        let area = read_area(&f, &find_panels(&f)[0]).unwrap();
+        assert_eq!((pic.w, pic.h), (area.w, area.h));
+        assert!(text.contains("Elunium") && text.contains("Verkaufsstand"), "{}", text);
+        // The same pixels again: no new read, nothing handed on twice, no second picture.
+        let b = w.scan(&f, 15.0, &mut db, true, &mut ocr);
+        assert!(!b.read && b.rows.is_empty() && b.capture.is_none());
+        drop(ocr);
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn other_windows_are_read_now_and_then_only() {
+        let mut db = Prices::embedded();
+        let inventory = window(&[&[("Inventory", 20.0)], &[("Zeny", 20.0), ("255", 200.0)]]);
+        let mut reads = 0;
+        let mut ocr = |_: &Rgba| {
+            reads += 1;
+            Some(inventory.clone())
+        };
+        let mut w = ShopWatch::default();
+        assert!(w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, true, &mut ocr).read);
+        // Moved a little (or a cursor on its edge): the same window, not read again so soon.
+        let moved = frame_with_window(216, 100, 320, 180);
+        let b = w.scan(&moved, 14.0, &mut db, true, &mut ocr);
+        assert!(!b.read && b.capture.is_none());
+        assert!(w.scan(&moved, 30.0, &mut db, true, &mut ocr).read);
+        drop(ocr);
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn own_store_counts_after_a_second_look() {
+        let mut db = Prices::embedded();
+        let f = frame_with_window(200, 100, 320, 180);
+        let lines = window(&[&[("Vending", 20.0)], &[("Shop Name", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)]]);
+        let mut ocr = |_: &Rgba| Some(lines.clone());
+        let mut w = ShopWatch::default();
+        let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
+        assert!(a.read && a.rows.is_empty(), "the price may still be typed");
+        let b = w.scan(&f, 14.0, &mut db, false, &mut ocr);
+        assert_eq!(b.rows.len(), 1);
+        assert_eq!(b.rows[0].price, 120_000);
+    }
+
+    #[test]
+    fn tuning_picture_hides_names_and_titles() {
+        let mut db = Prices::embedded();
+        let mut img = Rgba::new(300, 100);
+        img.data.iter_mut().for_each(|b| *b = 255);
+        // Black text everywhere: a title, a row, a stray name the OCR missed.
+        for y in [5u32, 30, 70] {
+            for x in 10..200 {
+                let i = ((y * 300 + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        let lines = vec![
+            TextLine { text: "Hans' Laden S>Elu".into(), x: 10.0, y: 2.0, w: 190.0, h: 8.0 },
+            TextLine { text: "Elunium 5 ea 120,000 z".into(), x: 10.0, y: 27.0, w: 190.0, h: 8.0 },
+        ];
+        let scan = StoreScan { keep: vec![1], ..parse_store(&lines, &mut db) };
+        let (pic, text) = tuning_picture(&img, &lines, &scan);
+        let dark = |y: u32| (10..200).any(|x| pic.px(x, y)[0] < 90);
+        assert!(!dark(5), "title painted over");
+        assert!(dark(30), "item row readable");
+        assert!(!dark(70), "unread text painted over");
+        assert!(!text.contains("Hans"), "{}", text);
+        assert!(text.contains("1 weitere Zeilen ausgeblendet"), "{}", text);
+    }
+}

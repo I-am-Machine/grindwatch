@@ -1,0 +1,1070 @@
+//! Exact character name and base level from a client's header line ("Lv.53 I-Loot-Everything").
+//!
+//! The header is white bitmap text (2 px stems, 1 px black outline) at a fixed size. OCR only
+//! supplies character identities. The pixels decide which glyphs exist and where the name ends,
+//! and they settle what OCR gets wrong: underscores, letter case (glyph height), the look-alikes
+//! `I l 1 | i ! .` (glyph shape) and partial reads (glyphs no OCR character explains).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::imageops::Rgba;
+use crate::TextLine;
+
+/// Minimum channel value of glyph pixels.
+const WHITE: u8 = 200;
+/// Maximum channel value of outline pixels.
+const OUTLINE: u8 = 60;
+/// Rows from cap top to baseline (capitals are 9 px tall).
+const CAP_H: u32 = 8;
+/// Blank columns that make a space (glyphs are 1 column apart, words 5).
+const SPACE_GAP: u32 = 4;
+/// Blank columns that end the header text.
+const END_GAP: u32 = 10;
+/// Most OCR characters one pixel blob may hold (touching glyphs such as "FK" or "fi").
+const MAX_MERGE: usize = 3;
+/// Most pixel rows that may bridge the cut between two touching glyphs.
+const MAX_BRIDGES: usize = 1;
+/// Pixels a glyph may be narrower or wider than its character's usual range.
+const WIDTH_SLACK: u32 = 1;
+
+// Alignment costs.
+const SKIP_CHAR: f32 = 2.0;
+/// Dropping a doubled character (OCR stutter) is preferred.
+const SKIP_REPEAT: f32 = 1.8;
+const UNKNOWN_GLYPH: f32 = 3.0;
+/// A pixel-certain glyph OCR left out: underscores routinely, anything else rarely.
+const UNREAD_UNDERSCORE: f32 = 0.2;
+const UNREAD_CERTAIN: f32 = 1.5;
+const ALTERNATIVE: f32 = 0.1;
+/// A character whose shape the font model cannot check.
+const UNVERIFIED: f32 = 0.5;
+const WIDTH: f32 = 0.5;
+/// Above `SKIP_CHAR`: a stray OCR character is never carved out of a whole glyph.
+const MERGE: f32 = 2.5;
+/// Alignments closer than this are a tie.
+const TIE: f32 = 0.05;
+
+/// Narrow glyphs OCR confuses with each other; the pixels decide which one it is.
+const STEMS: &str = "Il1|i!.";
+/// OCR readings that split one glyph into two characters.
+const SPLIT_READS: &[(&str, char)] = &[("rn", 'm'), ("vv", 'w')];
+
+/// Reads `(base level, character name)` from the header crop (0,0,640,48) of a client frame.
+///
+/// `ocr_lines` are OCR results for that crop in native header pixels. Lines off the name row
+/// are ignored. Returns `None` when the header or the name is missing, the level does not
+/// match the digits in the pixels, OCR leaves glyphs of the name unexplained (partial read), or
+/// glyphs may be missing from the layout (white pixels run through the text rows, OCR has
+/// letters no glyph is left for).
+pub fn read_header(header: &Rgba, ocr_lines: &[TextLine]) -> Option<(u32, String)> {
+    read_header_checked(header, ocr_lines, true)
+}
+
+/// `read_header`; `strict` false skips the checks against glyphs the layout lost (pixels
+/// running through the text rows, OCR letters without a glyph), as earlier versions did.
+fn read_header_checked(header: &Rgba, ocr_lines: &[TextLine], strict: bool) -> Option<(u32, String)> {
+    let layout = layout(header, strict)?;
+    let text = row_text(ocr_lines, &layout.metrics, layout.x0, layout.name.last()?.x1);
+    let (level, rest) = split_level(&text, layout.digits)?;
+    // Some OCR engines keep text right of the name (a skill bubble) on the same line: retry
+    // without trailing words before giving up.
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let reads = (1..=words.len()).rev().find_map(|k| {
+        let chars: Vec<char> = words[..k].concat().chars().collect();
+        align(&chars, &layout.name, &layout.metrics, if strict { MAX_DROPPED_LETTERS } else { usize::MAX })
+    })?;
+    let mut name = String::new();
+    for (read, &space) in reads.iter().zip(&layout.space_before) {
+        if space {
+            name.push(' ');
+        }
+        name.push_str(read);
+    }
+    Some((level, name))
+}
+
+/// Longest character name the game allows.
+const MAX_NAME: usize = 23;
+/// Symbols a name may hold besides ASCII letters and digits (and single spaces between words).
+/// Every other symbol and every accented letter in a read is OCR making something out of glyph
+/// edges and outlines ("I-Loot-Every&hiQÖ", "Goldpiggiës", "•sel_Hexe", "0'andito").
+const NAME_SYMBOLS: &str = "-_!.";
+
+/// Whether a read can be a character name at all: 2 to 23 characters, at least one letter, only
+/// ASCII letters, digits, `- _ ! .` and single spaces between words.
+pub fn plausible(name: &str) -> bool {
+    let len = name.chars().count();
+    (2..=MAX_NAME).contains(&len)
+        && name == name.trim()
+        && !name.contains("  ")
+        && name.chars().any(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || NAME_SYMBOLS.contains(c))
+}
+
+/// Edit distance an OCR read may be from a confirmed name's identity key (by the key's length)
+/// and still be that name: short names allow fewer slips, or one misread letter would turn one
+/// character into another.
+fn slips_allowed(key_len: usize) -> usize {
+    match key_len {
+        0..=3 => 0,
+        4..=6 => 1,
+        7..=9 => 2,
+        _ => 3,
+    }
+}
+
+/// How far `read` is from the confirmed name `name` when it is an OCR variant of it: the same
+/// identity key (`ident`), a few slips apart (`slips_allowed`), or its leading or trailing words
+/// (OCR split the name). `None` when it is no variant. Names that differ only in digits are
+/// different characters (alts such as "Knight2" and "Knight3", or "Knight").
+pub fn variant_distance(read: &str, name: &str) -> Option<usize> {
+    let (kr, kn) = (ident(read), ident(name));
+    if kr.is_empty() || kn.is_empty() {
+        return None;
+    }
+    if kr == kn {
+        return Some(0);
+    }
+    let letters = |k: &str| k.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
+    if letters(&kr) == letters(&kn) {
+        return None;
+    }
+    let d = strsim::levenshtein(&kr, &kn);
+    (d <= slips_allowed(kn.chars().count()) || words_of(&kr, name)).then_some(d)
+}
+
+/// What a read is, measured against the confirmed names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap<'a> {
+    /// That confirmed name, or the one confirmed name it is closest to as an OCR variant.
+    Name(&'a str),
+    /// A variant of two confirmed names alike: no telling which one it is.
+    Ambiguous,
+    /// No confirmed name.
+    Other,
+}
+
+/// The confirmed name `read` stands for (see `variant_distance`).
+pub fn snap<'a>(read: &str, names: &'a [String]) -> Snap<'a> {
+    if let Some(n) = names.iter().find(|n| n.as_str() == read) {
+        return Snap::Name(n);
+    }
+    let mut best: Option<(usize, &'a str)> = None;
+    let mut tie = false;
+    for n in names {
+        let Some(d) = variant_distance(read, n) else { continue };
+        match best {
+            Some((b, _)) if d > b => {}
+            Some((b, _)) if d == b => tie = true,
+            _ => {
+                best = Some((d, n));
+                tie = false;
+            }
+        }
+    }
+    match best {
+        Some(_) if tie => Snap::Ambiguous,
+        Some((_, n)) => Snap::Name(n),
+        None => Snap::Other,
+    }
+}
+
+/// Canonical identity key of a name: case-folded, OCR look-alikes merged (`I l 1 | i !`,
+/// `0 O`, `rn m`), separators and punctuation dropped, a trailing `!`/`.` ignored.
+pub fn ident(name: &str) -> String {
+    let core = name.trim().trim_end_matches(['!', '.']);
+    let mut key = String::with_capacity(core.len());
+    for c in core.chars() {
+        match c {
+            'I' | 'i' | 'l' | '1' | '|' | '!' => key.push('l'),
+            'O' | 'o' | '0' => key.push('o'),
+            c if c.is_alphanumeric() => key.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    key.replace("rn", "m")
+}
+
+/// Whether two reads name the same character: equal identity keys, one read being the leading
+/// or trailing words of the other (OCR split the name at `_` or a space), or, for long names,
+/// an OCR slip apart. Names that differ in a digit (alts like "Knight2"/"Knight3") never match.
+pub fn same_char(a: &str, b: &str) -> bool {
+    let (ka, kb) = (ident(a), ident(b));
+    if ka.is_empty() || kb.is_empty() {
+        return false;
+    }
+    let digits = |k: &str| k.chars().filter(char::is_ascii_digit).collect::<String>();
+    let slips = match ka.chars().count().min(kb.chars().count()) {
+        0..=7 => 0,
+        8..=13 => 1,
+        _ => 2,
+    };
+    ka == kb
+        || words_of(&ka, b)
+        || words_of(&kb, a)
+        || (digits(&ka) == digits(&kb) && strsim::levenshtein(&ka, &kb) <= slips)
+}
+
+/// Whether `key` (at least 4 characters) is the identity of the leading or trailing words of
+/// `name`.
+fn words_of(key: &str, name: &str) -> bool {
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    key.chars().count() >= 4
+        && (1..words.len()).any(|k| ident(&words[..k].concat()) == key || ident(&words[k..].concat()) == key)
+}
+
+/// Reference rows of the font.
+#[derive(Clone, Copy, Debug)]
+enum Row {
+    Asc,
+    Cap,
+    X,
+    Mid,
+    Dot,
+    Base,
+    Under,
+    Desc,
+}
+
+/// Font rows of one header, calibrated from its leading "Lv".
+#[derive(Clone, Copy, Debug)]
+struct Metrics {
+    cap: u32,
+    x: u32,
+    base: u32,
+}
+
+impl Metrics {
+    fn row(&self, r: Row) -> u32 {
+        match r {
+            Row::Asc => self.cap - 1,
+            Row::Cap => self.cap,
+            Row::X => self.x,
+            Row::Mid => (self.cap + self.base) / 2,
+            Row::Dot => self.base - 1,
+            Row::Base => self.base,
+            Row::Under => self.base + 2,
+            Row::Desc => self.base + 3,
+        }
+    }
+}
+
+/// White pixels of one glyph, or of several glyphs that touch.
+#[derive(Clone, Debug)]
+struct Glyph {
+    x0: u32,
+    x1: u32,
+    top: u32,
+    bottom: u32,
+    px: Vec<(u32, u32)>,
+}
+
+impl Glyph {
+    fn new(px: Vec<(u32, u32)>) -> Option<Glyph> {
+        Some(Glyph {
+            x0: px.iter().map(|p| p.0).min()?,
+            x1: px.iter().map(|p| p.0).max()?,
+            top: px.iter().map(|p| p.1).min()?,
+            bottom: px.iter().map(|p| p.1).max()?,
+            px,
+        })
+    }
+
+    fn width(&self) -> u32 {
+        self.x1 - self.x0 + 1
+    }
+
+    fn spans(&self, m: &Metrics, top: Row, bottom: Row) -> bool {
+        self.top == m.row(top) && self.bottom == m.row(bottom)
+    }
+
+    /// The pixels in columns `a..=b`.
+    fn slice(&self, a: u32, b: u32) -> Option<Glyph> {
+        Glyph::new(self.px.iter().copied().filter(|p| (a..=b).contains(&p.0)).collect())
+    }
+
+    /// Sorted columns set in row `y`.
+    fn row(&self, y: u32) -> Vec<u32> {
+        let mut xs: Vec<u32> = self.px.iter().filter(|p| p.1 == y).map(|p| p.0).collect();
+        xs.sort_unstable();
+        xs
+    }
+
+    fn shared_columns(&self, other: &Glyph) -> u32 {
+        (self.x1.min(other.x1) + 1).saturating_sub(self.x0.max(other.x0))
+    }
+
+    fn absorb(&mut self, other: Glyph) {
+        self.x0 = self.x0.min(other.x0);
+        self.x1 = self.x1.max(other.x1);
+        self.top = self.top.min(other.top);
+        self.bottom = self.bottom.max(other.bottom);
+        self.px.extend(other.px);
+    }
+
+    /// Rows in which columns `s - 1` and `s` are both set.
+    fn bridges(&self, s: u32) -> usize {
+        self.px.iter().filter(|&&(x, y)| x == s && self.px.contains(&(s - 1, y))).count()
+    }
+}
+
+/// 8-connected components of a pixel set.
+fn components(px: &[(u32, u32)]) -> Vec<Vec<(u32, u32)>> {
+    let mut left: HashSet<(u32, u32)> = px.iter().copied().collect();
+    let mut out = Vec::new();
+    for &p in px {
+        if !left.remove(&p) {
+            continue;
+        }
+        let mut comp = vec![p];
+        let mut i = 0;
+        while let Some(&(x, y)) = comp.get(i) {
+            i += 1;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) {
+                        if left.remove(&(nx, ny)) {
+                            comp.push((nx, ny));
+                        }
+                    }
+                }
+            }
+        }
+        out.push(comp);
+    }
+    out
+}
+
+/// White pixels whose 4-neighbours are all white or dark, i.e. strokes of outlined text.
+fn text_pixels(img: &Rgba) -> Vec<(u32, u32)> {
+    let white = |x, y| img.px(x, y)[..3].iter().all(|&c| c >= WHITE);
+    let dark = |x, y| img.px(x, y)[..3].iter().all(|&c| c <= OUTLINE);
+    let mut out = Vec::new();
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let outlined = || {
+                [(0, -1), (0, 1), (-1, 0), (1, 0)].iter().all(|&(dx, dy)| {
+                    match (x.checked_add_signed(dx), y.checked_add_signed(dy)) {
+                        (Some(nx), Some(ny)) if nx < img.w && ny < img.h => white(nx, ny) || dark(nx, ny),
+                        _ => true,
+                    }
+                })
+            };
+            if white(x, y) && outlined() {
+                out.push((x, y));
+            }
+        }
+    }
+    out
+}
+
+/// Glyphs of the header line as laid out in the pixels.
+struct Layout {
+    metrics: Metrics,
+    /// Left edge of the "L".
+    x0: u32,
+    /// Number of level digits.
+    digits: usize,
+    name: Vec<Glyph>,
+    /// Whether a space precedes each name glyph.
+    space_before: Vec<bool>,
+}
+
+/// Finds "Lv.<digits> <name>" in the pixels.
+fn layout(img: &Rgba, strict: bool) -> Option<Layout> {
+    let comps: Vec<Glyph> = components(&text_pixels(img)).into_iter().filter_map(Glyph::new).collect();
+    let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| is_capital_l(g)).collect();
+    anchors.sort_by_key(|g| (g.top, g.x0));
+    anchors.into_iter().find_map(|l| layout_at(l, &comps, strict))
+}
+
+/// The capital L of "Lv": a 2 px stem with a 1 px foot, 9 rows tall.
+fn is_capital_l(g: &Glyph) -> bool {
+    g.top >= 1
+        && g.bottom == g.top + CAP_H
+        && (5..=7).contains(&g.width())
+        && (g.top..g.bottom).all(|y| g.row(y) == [g.x0, g.x0 + 1])
+        && g.row(g.bottom).len() == g.width() as usize
+}
+
+fn layout_at(l: &Glyph, comps: &[Glyph], strict: bool) -> Option<Layout> {
+    let band = l.top - 1..=l.bottom + 3;
+    let glyphs = group(
+        comps.iter().filter(|g| g.x0 > l.x1 && band.contains(&g.top) && band.contains(&g.bottom)).cloned().collect(),
+    );
+    let gap = |a: &Glyph, b: &Glyph| b.x0.saturating_sub(a.x1 + 1);
+    let [v, dot, rest @ ..] = glyphs.as_slice() else { return None };
+    let metrics = Metrics { cap: l.top, x: v.top, base: l.bottom };
+    let is_v = v.bottom == l.bottom && l.top < v.top && v.top < l.bottom && gap(l, v) < SPACE_GAP;
+    if !is_v || Shape::of(dot, &metrics).stem != Some('.') || gap(v, dot) >= SPACE_GAP {
+        return None;
+    }
+    let mut digits = 0;
+    let mut prev = dot;
+    for g in rest {
+        if gap(prev, g) >= SPACE_GAP {
+            break;
+        }
+        if !g.spans(&metrics, Row::Cap, Row::Base) {
+            return None;
+        }
+        digits += 1;
+        prev = g;
+    }
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    let (mut name, mut space_before) = (Vec::new(), Vec::new());
+    for g in &rest[digits..] {
+        if gap(prev, g) >= END_GAP {
+            break;
+        }
+        space_before.push(!name.is_empty() && gap(prev, g) >= SPACE_GAP);
+        name.push(g.clone());
+        prev = g;
+    }
+    // White pixels that run through the text rows beside or below the line (an HP bar frame,
+    // a bubble, bright ground showing through) may have swallowed glyphs: a "y" or "g" whose
+    // descender touches them leaves the band, the gap it leaves reads as a space and the name
+    // as "I-Loot-Ever thin". Such a line is no safe read.
+    let x_end = prev.x1 + END_GAP;
+    let cut = comps.iter().any(|g| {
+        !(band.contains(&g.top) && band.contains(&g.bottom)) && g.x1 > l.x1 && g.x0 <= x_end && g.px.iter().any(|p| band.contains(&p.1))
+    });
+    if cut && strict {
+        return None;
+    }
+    Some(Layout { metrics, x0: l.x0, digits, name, space_before })
+}
+
+/// Joins components stacked over each other (dots of i, j, !) into glyphs, ordered by x.
+fn group(mut comps: Vec<Glyph>) -> Vec<Glyph> {
+    comps.sort_by_key(|g| g.x0);
+    let mut out: Vec<Glyph> = Vec::new();
+    for g in comps {
+        match out.last_mut() {
+            Some(prev) if 2 * prev.shared_columns(&g) >= prev.width().min(g.width()) => prev.absorb(g),
+            _ => out.push(g),
+        }
+    }
+    out
+}
+
+/// OCR text on the header row between `x0` and `x1`, left to right.
+fn row_text(lines: &[TextLine], m: &Metrics, x0: u32, x1: u32) -> String {
+    let rows = m.row(Row::Asc) as f32 - 3.0..=m.row(Row::Base) as f32 + 3.0;
+    let cols = x0 as f32 - 8.0..=x1 as f32 + 8.0;
+    let mut row: Vec<&TextLine> = lines
+        .iter()
+        .filter(|l| rows.contains(&(l.y + l.h / 2.0)) && l.x <= *cols.end() && l.x + l.w >= *cols.start())
+        .collect();
+    row.sort_by(|a, b| a.x.total_cmp(&b.x));
+    row.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// Splits "Lv.53 I-Farm" into the level, taking exactly as many digits as the pixels show,
+/// and the remaining text.
+fn split_level(text: &str, digits: usize) -> Option<(u32, &str)> {
+    let mut cs = text.trim_start().chars();
+    let (l, v) = (cs.next()?, cs.next()?);
+    if !"LlI1|i".contains(l) {
+        return None;
+    }
+    // The pixels already proved "Lv."; OCR sometimes garbles the v ("L¥.66", "Lv¥.66").
+    let mut rest = cs.as_str();
+    if !"vVyY".contains(v) {
+        if v.is_ascii_digit() {
+            return None;
+        }
+    } else if let Some(c) = rest.chars().next().filter(|c| !c.is_ascii_digit() && !c.is_whitespace() && !".,:;".contains(*c)) {
+        rest = &rest[c.len_utf8()..];
+    }
+    let mut rest = rest.trim_start_matches(|c: char| c.is_whitespace() || ".,:;".contains(c));
+    let mut level = 0;
+    for _ in 0..digits {
+        let c = rest.chars().next()?;
+        level = level * 10 + level_digit(c)?;
+        rest = &rest[c.len_utf8()..];
+    }
+    (level > 0).then_some((level, rest))
+}
+
+fn level_digit(c: char) -> Option<u32> {
+    c.to_digit(10).or(match c {
+        'O' | 'o' | 'D' => Some(0),
+        'I' | 'l' | '|' | 'i' => Some(1),
+        'Z' | 'z' => Some(2),
+        'S' | 's' => Some(5),
+        'G' | 'b' => Some(6),
+        'B' => Some(8),
+        'g' | 'q' => Some(9),
+        _ => None,
+    })
+}
+
+/// Text of one glyph in an alignment; `None` for a glyph nothing explains.
+type GlyphText = Option<String>;
+
+/// Best alignment found so far up to a DP cell.
+#[derive(Clone)]
+struct Path {
+    cost: f32,
+    reads: Vec<GlyphText>,
+    /// Another path with a different reading is just as good.
+    ambiguous: bool,
+    /// OCR letters and digits left out that are no stutter (see `MAX_DROPPED_LETTERS`).
+    dropped: usize,
+}
+
+/// OCR letters (no doubled ones) the pixels may lack. OCR sees what the layout lost (a glyph
+/// swallowed by pixels around it, or one too faint to be text): a read that leaves letters out
+/// would name a character that does not exist.
+const MAX_DROPPED_LETTERS: usize = 0;
+
+/// Aligns OCR characters to the name glyphs and returns the text of each glyph, or `None` if
+/// some glyph stays unexplained (partial read, OCR contradicting the pixels) or two different
+/// readings explain the pixels equally well.
+fn align(chars: &[char], glyphs: &[Glyph], m: &Metrics, max_dropped: usize) -> Option<Vec<String>> {
+    let blobs: Vec<Blob> = glyphs.iter().map(|g| Blob::new(g, m)).collect();
+    let (n, k) = (chars.len(), blobs.len());
+    let mut best: Vec<Vec<Option<Path>>> = vec![vec![None; k + 1]; n + 1];
+    best[0][0] = Some(Path { cost: 0.0, reads: Vec::new(), ambiguous: false, dropped: 0 });
+    for i in 0..=n {
+        for j in 0..=k {
+            let Some(here) = best[i][j].clone() else { continue };
+            // (target cell, cost, read of the glyph consumed if any)
+            let mut moves: Vec<(usize, usize, f32, Option<GlyphText>)> = Vec::new();
+            let mut dropping_letter = false;
+            if i < n {
+                let same = |o: Option<&char>| o.is_some_and(|o| o.to_lowercase().eq(chars[i].to_lowercase()));
+                let repeat = same(i.checked_sub(1).map(|p| &chars[p])) || same(chars.get(i + 1));
+                dropping_letter = !repeat && chars[i].is_alphanumeric();
+                moves.push((i + 1, j, if repeat { SKIP_REPEAT } else { SKIP_CHAR }, None));
+            }
+            if j < k {
+                let (cost, alone) = match blobs[j].whole().certain {
+                    Some('_') => (UNREAD_UNDERSCORE, Some("_".to_string())),
+                    Some(c) => (UNREAD_CERTAIN, Some(c.to_string())),
+                    None => (UNKNOWN_GLYPH, None),
+                };
+                moves.push((i, j + 1, cost, Some(alone)));
+                for take in 1..=MAX_MERGE.min(n - i) {
+                    if let Some(fit) = read_glyph(&blobs[j], &chars[i..i + take], m) {
+                        moves.push((i + take, j + 1, fit.cost, Some(Some(fit.text))));
+                    }
+                }
+            }
+            for (ti, tj, cost, read) in moves {
+                let mut next = Path { cost: here.cost + cost, ..here.clone() };
+                next.dropped += usize::from(read.is_none() && dropping_letter);
+                next.reads.extend(read);
+                match &mut best[ti][tj] {
+                    Some(cur) if next.cost > cur.cost + TIE => {}
+                    Some(cur) if next.cost >= cur.cost - TIE => {
+                        cur.ambiguous |= next.ambiguous || next.reads != cur.reads;
+                    }
+                    slot => *slot = Some(next),
+                }
+            }
+        }
+    }
+    let end = best[n][k].take()?;
+    if end.ambiguous || end.dropped > max_dropped {
+        return None;
+    }
+    end.reads.into_iter().collect()
+}
+
+/// What reading needs to know about a glyph or a piece of one.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    top: u32,
+    bottom: u32,
+    width: u32,
+    parts: usize,
+    /// Identity among the stem look-alikes, if it is one.
+    stem: Option<char>,
+    /// Identity the pixels establish without OCR: `_`, `-` and the unmistakable stems `. ! i l I`.
+    certain: Option<char>,
+}
+
+impl Shape {
+    fn of(g: &Glyph, m: &Metrics) -> Shape {
+        let parts = components(&g.px).len();
+        let stem = stem(g, parts, m);
+        let flat = g.top == g.bottom;
+        let certain = if flat && g.top == m.row(Row::Under) && g.width() >= 5 {
+            Some('_')
+        } else if flat && g.top == m.row(Row::Mid) && (4..=6).contains(&g.width()) {
+            Some('-')
+        } else {
+            stem.filter(|c| ".!ilI".contains(*c))
+        };
+        Shape { top: g.top, bottom: g.bottom, width: g.width(), parts, stem, certain }
+    }
+
+    fn spans(&self, m: &Metrics, top: Row, bottom: Row) -> bool {
+        self.top == m.row(top) && self.bottom == m.row(bottom)
+    }
+}
+
+/// A name glyph ready for reading: the shapes of the whole blob and of its pieces between the
+/// cuts where touching glyphs can meet (each side at least 2 px wide, one row bridging the cut).
+struct Blob {
+    x0: u32,
+    x1: u32,
+    cuts: Vec<u32>,
+    pieces: HashMap<(u32, u32), Shape>,
+}
+
+impl Blob {
+    fn new(g: &Glyph, m: &Metrics) -> Blob {
+        let cuts: Vec<u32> = (g.x0 + 2..g.x1).filter(|&s| g.bridges(s) <= MAX_BRIDGES).collect();
+        let edges: Vec<u32> = std::iter::once(g.x0).chain(cuts.iter().copied()).chain([g.x1 + 1]).collect();
+        let mut pieces = HashMap::from([((g.x0, g.x1), Shape::of(g, m))]);
+        for (i, &a) in edges.iter().enumerate() {
+            for &b in &edges[i + 1..] {
+                if let Some(piece) = g.slice(a, b - 1).filter(|p| p.width() >= 2) {
+                    pieces.entry((a, b - 1)).or_insert_with(|| Shape::of(&piece, m));
+                }
+            }
+        }
+        Blob { x0: g.x0, x1: g.x1, cuts, pieces }
+    }
+
+    fn whole(&self) -> &Shape {
+        &self.pieces[&(self.x0, self.x1)]
+    }
+}
+
+/// Result of reading OCR characters as one glyph.
+struct Fit {
+    text: String,
+    cost: f32,
+}
+
+/// Reads `chars` as the blob `b`, splitting touching glyphs as needed.
+fn read_glyph(b: &Blob, chars: &[char], m: &Metrics) -> Option<Fit> {
+    let joined = SPLIT_READS
+        .iter()
+        .find(|(s, _)| s.chars().eq(chars.iter().copied()))
+        .and_then(|&(_, c)| read_char(b.whole(), c, m))
+        .map(|f| Fit { cost: f.cost + ALTERNATIVE, ..f });
+    joined.into_iter().chain(read_span(b, b.x0, chars, m)).min_by(|x, y| x.cost.total_cmp(&y.cost))
+}
+
+/// Reads `chars` left to right across the columns `start..` of `b`, trying every cut.
+fn read_span(b: &Blob, start: u32, chars: &[char], m: &Metrics) -> Option<Fit> {
+    let (&first, rest) = chars.split_first()?;
+    if rest.is_empty() {
+        return read_char(b.pieces.get(&(start, b.x1))?, first, m);
+    }
+    let (lo, hi) = chars.iter().fold((0, 0), |(lo, hi), &c| (lo + widths(c).0, hi + widths(c).1));
+    let w = b.x1 + 1 - start;
+    if w + WIDTH_SLACK < lo || w > hi + WIDTH_SLACK {
+        return None;
+    }
+    b.cuts
+        .iter()
+        .filter(|&&s| s >= start + 2)
+        .filter_map(|&s| {
+            let head = read_char(b.pieces.get(&(start, s - 1))?, first, m)?;
+            let tail = read_span(b, s, rest, m)?;
+            Some(Fit { text: head.text + &tail.text, cost: head.cost + tail.cost + MERGE })
+        })
+        .min_by(|x, y| x.cost.total_cmp(&y.cost))
+}
+
+/// Reads OCR character `c` as shape `g`: glyphs the pixels identify alone stay what they are,
+/// the pixels pick among the stem look-alikes and between upper and lower case. `None` if the
+/// glyph contradicts the character.
+fn read_char(g: &Shape, c: char, m: &Metrics) -> Option<Fit> {
+    // An accent is OCR reading the outline above a letter ("Goldpiggiës"): the plain letter,
+    // checked against the glyph like any other. Symbols outside names ("&", "•", "%") fit any
+    // glyph the font model does not know, so they never explain one.
+    let (c, folded) = match plain_letter(c) {
+        Some(p) => (p, ALTERNATIVE),
+        None => (c, 0.0),
+    };
+    if !(c.is_ascii_alphanumeric() || STEMS.contains(c) || NAME_SYMBOLS.contains(c)) {
+        return None;
+    }
+    let pixel_pick = |s: char| (s, if s == c { 0.0 } else { ALTERNATIVE });
+    let (ch, cost) = match g.certain {
+        Some(s) => (s == c || STEMS.contains(s) && STEMS.contains(c)).then(|| pixel_pick(s))?,
+        None => STEMS
+            .contains(c)
+            .then_some(g.stem)
+            .flatten()
+            .map(pixel_pick)
+            .or_else(|| candidates(c).find(|&(k, _)| fits(g, k, m)))?,
+    };
+    let (lo, hi) = widths(ch);
+    let off = lo.saturating_sub(g.width) + g.width.saturating_sub(hi);
+    let unverified = if STEMS.contains(ch) || rows(ch).is_some() { 0.0 } else { UNVERIFIED };
+    (off <= WIDTH_SLACK).then(|| Fit { text: ch.to_string(), cost: folded + cost + unverified + WIDTH * off as f32 })
+}
+
+/// The plain ASCII letter of an accented one OCR may make of it, if any.
+fn plain_letter(c: char) -> Option<char> {
+    const FOLD: [(&str, char); 14] = [
+        ("àáâãäå", 'a'),
+        ("ÀÁÂÃÄÅ", 'A'),
+        ("èéêë", 'e'),
+        ("ÈÉÊË", 'E'),
+        ("ìíîï", 'i'),
+        ("ÌÍÎÏ", 'I'),
+        ("òóôõö", 'o'),
+        ("ÒÓÔÕÖ", 'O'),
+        ("ùúûü", 'u'),
+        ("ÙÚÛÜ", 'U'),
+        ("ýÿ", 'y'),
+        ("ñ", 'n'),
+        ("çć", 'c'),
+        ("Ç", 'C'),
+    ];
+    FOLD.iter().find(|(from, _)| from.contains(c)).map(|&(_, to)| to)
+}
+
+/// OCR's character, then the look-alike glyph height tells apart: the other case, or the
+/// lowercase letter for a digit (`0 2 5 6 9` as `o z s b g`).
+fn candidates(c: char) -> impl Iterator<Item = (char, f32)> {
+    let alt = match c {
+        '0' => Some('o'),
+        '2' => Some('z'),
+        '5' => Some('s'),
+        '6' => Some('b'),
+        '9' => Some('g'),
+        c if c.is_lowercase() => c.to_uppercase().next(),
+        c => c.to_lowercase().next(),
+    };
+    std::iter::once((c, 0.0)).chain(alt.filter(|&a| a != c).map(|a| (a, ALTERNATIVE)))
+}
+
+/// Whether shape `g` fits character `c` as far as the font is known: its top and bottom rows
+/// and its number of pieces.
+fn fits(g: &Shape, c: char, m: &Metrics) -> bool {
+    if STEMS.contains(c) {
+        return g.stem == Some(c);
+    }
+    let pieces = match c {
+        'j' | ':' | ';' | '?' | '=' => Some(2),
+        c if c.is_ascii_alphanumeric() || "-_".contains(c) => Some(1),
+        _ => None,
+    };
+    pieces.is_none_or(|p| g.parts == p) && rows(c).is_none_or(|(top, bottom)| g.spans(m, top, bottom))
+}
+
+/// Top and bottom row of a character, where the font is known.
+fn rows(c: char) -> Option<(Row, Row)> {
+    Some(match c {
+        'b' | 'd' | 'f' | 'h' | 'k' => (Row::Asc, Row::Base),
+        'j' => (Row::Asc, Row::Desc),
+        'g' | 'p' | 'q' | 'y' => (Row::X, Row::Desc),
+        'a' | 'c' | 'e' | 'm' | 'n' | 'o' | 'r' | 's' | 'u' | 'v' | 'w' | 'x' | 'z' => (Row::X, Row::Base),
+        't' | 'A'..='I' | 'K'..='P' | 'R'..='Z' | '0'..='9' => (Row::Cap, Row::Base),
+        '-' => (Row::Mid, Row::Mid),
+        '_' => (Row::Under, Row::Under),
+        _ => return None,
+    })
+}
+
+/// Plausible glyph width range of a character in pixels.
+fn widths(c: char) -> (u32, u32) {
+    match c {
+        '.' | ',' | ':' | ';' | '\'' | '!' | '|' | 'i' | 'l' => (1, 3),
+        'I' | 'j' | '1' => (3, 5),
+        'f' | 'r' | 't' | '-' | '(' | ')' => (4, 6),
+        'c' | 'k' | 's' | 'x' | 'z' | 'E' | 'F' | 'J' | 'L' | 'T' => (5, 7),
+        'm' | 'w' | 'M' | 'W' => (9, 12),
+        '_' => (6, 10),
+        'A'..='Z' => (6, 9),
+        'a'..='z' | '0'..='9' => (6, 8),
+        _ => (2, 12),
+    }
+}
+
+/// Pixel identity of the narrow look-alikes: `.` dot on the baseline, `!` and `i` stem plus
+/// dot, `l` plain stem from the ascender, `|` stem below the baseline, `I` stem with
+/// symmetric serifs, `1` cap-height stem with nothing on its right but the foot.
+fn stem(g: &Glyph, parts: usize, m: &Metrics) -> Option<char> {
+    let w = g.width();
+    if w <= 3 && g.top >= m.row(Row::Dot) && g.bottom == m.row(Row::Base) {
+        Some('.')
+    } else if w <= 3 && parts == 2 && g.spans(m, Row::Cap, Row::Base) {
+        Some('!')
+    } else if w <= 3 && parts == 2 && g.spans(m, Row::Asc, Row::Base) {
+        Some('i')
+    } else if w <= 3 && parts == 1 && g.spans(m, Row::Asc, Row::Base) {
+        Some('l')
+    } else if w <= 3 && parts == 1 && g.top <= m.row(Row::Cap) && g.bottom > m.row(Row::Base) {
+        Some('|')
+    } else if parts == 1 && g.spans(m, Row::Cap, Row::Base) && serif_i(g) {
+        Some('I')
+    } else if w <= 6 && parts == 1 && g.spans(m, Row::Cap, Row::Base) && one(g) {
+        Some('1')
+    } else {
+        None
+    }
+}
+
+/// Digit 1 as far as the font allows: every row above the foot ends at the 2 px stem (a flag
+/// may stick out to the left).
+fn one(g: &Glyph) -> bool {
+    let stem = g.row((g.top + g.bottom) / 2);
+    stem.len() == 2 && stem[1] == stem[0] + 1 && (g.top..g.bottom).all(|y| g.row(y).last() == Some(&stem[1]))
+}
+
+/// Capital I: full-width top and bottom serifs around a centred 2 px stem.
+fn serif_i(g: &Glyph) -> bool {
+    let c = (g.x0 + g.x1) / 2;
+    let full = |y| g.row(y).len() == g.width() as usize;
+    g.width() >= 4
+        && g.width().is_multiple_of(2)
+        && full(g.top)
+        && full(g.bottom)
+        && (g.top + 1..g.bottom).all(|y| g.row(y) == [c, c + 1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imageops::load_png_rgba;
+
+    const TRUTH: [&str; 10] = [
+        "JustAutoHunt",
+        "ThatIsAFK!",
+        "ThatIsNuts!",
+        "I-Loot-Everything",
+        "-Bianca-",
+        "Brutalus_Maximus",
+        "Gregor_Kurzweilmann",
+        "Bandito",
+        "Goldpiggies",
+        "Lisel_Hexe",
+    ];
+
+    fn header(i: usize) -> Rgba {
+        let dir = crate::testdata::path();
+        load_png_rgba(&dir.join(format!("header_win{i}.png"))).unwrap()
+    }
+
+    /// An OCR line on the name row (y 5..19) covering columns `x0..x1`.
+    fn on_row(text: &str, x0: f32, x1: f32) -> TextLine {
+        TextLine { text: crate::testdata::real(text), x: x0, y: 5.0, w: x1 - x0, h: 14.0 }
+    }
+
+    /// An OCR line of other UI text below the name row.
+    fn below(text: &str, x0: f32, x1: f32) -> TextLine {
+        TextLine { text: crate::testdata::real(text), x: x0, y: 24.0, w: x1 - x0, h: 11.0 }
+    }
+
+    type Reading = Option<(u32, String)>;
+
+    fn read(i: usize, lines: &[TextLine]) -> Reading {
+        read_header(&header(i), lines)
+    }
+
+    fn named(level: u32, name: &str) -> Reading {
+        Some((level, crate::testdata::real(name)))
+    }
+
+    #[test]
+    fn raw_reads_from_the_user_pc() {
+        crate::skip_without_fixtures!();
+        let cases: [(Vec<TextLine>, Reading); 10] = [
+            (vec![on_row("Lv.52 JustAutoHunt", 47.0, 178.0)], named(52, TRUTH[0])),
+            (vec![on_row("Lv.66 That1sAFK!", 47.0, 152.0)], named(66, TRUTH[1])),
+            (vec![on_row("Lv.63 That1sNuts!", 47.0, 157.0)], named(63, TRUTH[2])),
+            (vec![on_row("Lv.53 1-Loot-Everything", 47.0, 205.0), below("ges", 150.0, 172.0)], named(53, TRUTH[3])),
+            (vec![on_row("Lv.66 -Bianca-", 47.0, 145.0)], named(66, TRUTH[4])),
+            (
+                vec![
+                    on_row("Lv.65 Brutalus", 47.0, 147.0),
+                    on_row("Maximus", 154.0, 210.0),
+                    below("Duple Strike", 200.0, 262.0),
+                ],
+                named(65, TRUTH[5]),
+            ),
+            // The name is missing in this read; the full read is in `robust_to_ocr_variants`.
+            (vec![on_row("Lv.66", 47.0, 83.0)], None),
+            (vec![on_row("Lv.66 Bandito", 47.0, 137.0)], named(66, TRUTH[7])),
+            (vec![on_row("Lv.65 Goldpiggies", 47.0, 171.0), below("am gam", 120.0, 160.0)], named(65, TRUTH[8])),
+            (vec![on_row("Lv.66 lisel Hexe", 47.0, 159.0)], named(66, TRUTH[9])),
+        ];
+        for (i, (lines, want)) in cases.iter().enumerate() {
+            assert_eq!(read(i, lines), *want, "win{i}");
+        }
+    }
+
+    #[test]
+    fn every_header_reads_exactly_with_a_full_ocr_read() {
+        crate::skip_without_fixtures!();
+        let levels = [52, 66, 63, 53, 66, 65, 66, 66, 65, 66];
+        for (i, (name, level)) in TRUTH.iter().zip(levels).enumerate() {
+            let lines = [on_row(&format!("Lv.{level} {name}"), 47.0, 240.0)];
+            assert_eq!(read(i, &lines), named(level, name), "win{i}");
+        }
+    }
+
+    #[test]
+    fn robust_to_ocr_variants() {
+        crate::skip_without_fixtures!();
+        let cases: &[(usize, &[TextLine], &str)] = &[
+            (9, &[on_row("Lv.66 Lisel Hexe", 47.0, 159.0)], "Lisel_Hexe"),
+            (9, &[on_row("Lv 66 lisel_Hexe", 47.0, 159.0)], "Lisel_Hexe"),
+            (
+                9,
+                &[on_row("Lv.66", 47.0, 83.0), on_row("lisel", 86.0, 119.0), on_row("Hexe", 126.0, 159.0)],
+                "Lisel_Hexe",
+            ),
+            (5, &[on_row("Lv.65 Brutalus Maximus", 47.0, 210.0)], "Brutalus_Maximus"),
+            (5, &[on_row("Lv.65 Brutalus_Maxirnus", 47.0, 210.0)], "Brutalus_Maximus"),
+            (6, &[on_row("Lv.66 Gregor_Kurzweilmann", 47.0, 238.0)], "Gregor_Kurzweilmann"),
+            (6, &[on_row("Lv.66 Gregor", 47.0, 129.0), on_row("Kurzweilmann", 136.0, 238.0)], "Gregor_Kurzweilmann"),
+            (1, &[on_row("Lv.66 That1sAFK.", 47.0, 152.0)], "ThatIsAFK!"),
+            (1, &[on_row("Lv.66 ThatIsAFK!!", 47.0, 152.0)], "ThatIsAFK!"),
+            (1, &[on_row("Lv.66 Thatlsafk!", 47.0, 152.0)], "ThatIsAFK!"),
+            (2, &[on_row("Lv.63 Thatl5Nuts!", 47.0, 157.0)], "ThatIsNuts!"),
+            (0, &[on_row("Lv.52 justautohunt", 47.0, 178.0)], "JustAutoHunt"),
+            (3, &[on_row("Lv.531-Loot-Everything", 47.0, 205.0)], "I-Loot-Everything"),
+            (3, &[on_row("Lv.53 l-loot-Everything", 47.0, 205.0)], "I-Loot-Everything"),
+            (7, &[on_row("Lv.66 BanDito", 47.0, 137.0)], "Bandito"),
+            (8, &[on_row("Lv.65 GoldpigGies", 46.0, 172.0)], "Goldpiggies"),
+            (8, &[on_row("Lv.65 Goldpiggiess", 46.0, 172.0)], "Goldpiggies"),
+            (0, &[on_row("Lv.52 JutAutoHunt", 47.0, 178.0)], "JustAutoHunt"),
+            (4, &[on_row("Lv.66 Bianca-", 47.0, 145.0)], "-Bianca-"),
+        ];
+        for (i, lines, want) in cases {
+            let got = read(*i, lines).map(|r| r.1);
+            assert_eq!(got, Some(crate::testdata::real(want)), "win{i} {:?}", lines[0].text);
+        }
+    }
+
+    #[test]
+    fn ignores_text_off_the_name() {
+        crate::skip_without_fixtures!();
+        let bubble = TextLine { text: "Duple Strike !!".into(), x: 245.0, y: 1.0, w: 85.0, h: 14.0 };
+        let lines = [on_row("Lv.66 That1sAFK!", 47.0, 152.0), bubble];
+        assert_eq!(read(1, &lines), named(66, "ThatIsAFK!"));
+        let shifted = TextLine { y: 8.0, ..on_row("Lv.65 Goldpiggies", 50.0, 165.0) };
+        assert_eq!(read(8, &[shifted, below("2771 / 2771", 100.0, 180.0)]), named(65, "Goldpiggies"));
+    }
+
+    #[test]
+    fn a_wide_gap_without_underscore_is_a_space() {
+        crate::skip_without_fixtures!();
+        let mut img = header(9);
+        let under = img.crop(119, 17, 8, 1);
+        assert!(under.data.chunks(4).all(|p| p[..3] == [255, 255, 255]), "underscore of Lisel_Hexe");
+        for x in 119..127 {
+            let i = ((17 * img.w + x) * 4) as usize;
+            img.data[i..i + 3].fill(0);
+        }
+        let lines = [on_row("Lv.66 lisel Hexe", 47.0, 159.0)];
+        assert_eq!(read_header(&img, &lines), named(66, "Lisel Hexe"));
+    }
+
+    #[test]
+    fn accents_from_the_outline_are_plain_letters() {
+        crate::skip_without_fixtures!();
+        assert_eq!(read(8, &[on_row("Lv.65 Goldpiggiës", 46.0, 172.0)]), named(65, "Goldpiggies"));
+        // Symbols fit any glyph the font model does not know: they never explain one.
+        assert_eq!(read(3, &[on_row("Lv.53 I-Loot-Every&hiQÖ", 47.0, 205.0)]), None);
+        assert_eq!(read(9, &[on_row("Lv.66 •sel_Hexe", 47.0, 159.0)]), None);
+    }
+
+    #[test]
+    fn glyphs_the_layout_lost_never_make_a_name() {
+        crate::skip_without_fixtures!();
+        // How "I-Loot-Ever thin" came about: the "y" and the "g" (the glyphs reaching below the
+        // baseline) were not in the layout, the gap the "y" left read as a space, and OCR's
+        // full "I-Loot-Everything" was aligned by leaving its "y" and "g" out.
+        let lines = [on_row("Lv.53 I-Loot-Everything", 47.0, 205.0)];
+        let set = |img: &mut Rgba, xs: std::ops::RangeInclusive<u32>, ys: std::ops::RangeInclusive<u32>, v: u8| {
+            for y in ys {
+                for x in xs.clone() {
+                    let i = ((y * img.w + x) * 4) as usize;
+                    img.data[i..i + 3].fill(v);
+                }
+            }
+        };
+        // The descenders run into a white line below the text (an outlined line, 2 rows down).
+        let mut touched = header(3);
+        set(&mut touched, 160..=208, 19..=21, 0);
+        set(&mut touched, 161..=207, 20..=20, 255);
+        set(&mut touched, 166..=167, 19..=19, 255);
+        set(&mut touched, 198..=202, 19..=19, 255);
+        // The two glyphs are gone from the picture.
+        let mut gone = header(3);
+        set(&mut gone, 164..=170, 6..=19, 0);
+        set(&mut gone, 197..=203, 6..=19, 0);
+        for img in [&touched, &gone] {
+            assert_eq!(read_header_checked(img, &lines, false), named(53, "I-Loot-Ever thin"), "earlier versions");
+            assert_eq!(read_header(img, &lines), None);
+        }
+        assert_eq!(read(3, &lines), named(53, "I-Loot-Everything"));
+    }
+
+    #[test]
+    fn rejects_partial_or_unverifiable_reads() {
+        crate::skip_without_fixtures!();
+        assert_eq!(read(5, &[on_row("Lv.65 Brutalus", 47.0, 147.0)]), None);
+        assert_eq!(read(6, &[on_row("Lv.66 Gregor", 47.0, 129.0)]), None);
+        assert_eq!(read(0, &[]), None);
+        assert_eq!(read(0, &[below("Lv.52 JustAutoHunt", 47.0, 178.0)]), None);
+        assert_eq!(read(0, &[on_row("Lv.5 JustAutoHunt", 47.0, 178.0)]), None);
+        assert_eq!(read(0, &[on_row("JustAutoHunt", 86.0, 178.0)]), None);
+        assert_eq!(read(0, &[on_row("Lv.52 Goldpiggies", 47.0, 178.0)]), None);
+        assert_eq!(read_header(&Rgba::new(640, 48), &[on_row("Lv.52 JustAutoHunt", 47.0, 178.0)]), None);
+    }
+
+    #[test]
+    fn identity_keys_merge_ocr_confusions() {
+        let same = [
+            ("That1sAFK.", "ThatIsAFK!"),
+            ("lisel Hexe", "Lisel_Hexe"),
+            ("Brutalus Maximus", "Brutalus_Maximus"),
+            ("1-Loot-Everything", "I-Loot-Everything"),
+            ("Brutalus_Maxirnus", "Brutalus_Maximus"),
+            ("G0ldpiggies", "Goldpiggies"),
+            ("|-Loot-Everything", "l-loot-everything"),
+        ];
+        for (a, b) in same {
+            assert_eq!(ident(a), ident(b), "{a} / {b}");
+        }
+        assert_eq!(ident("ThatIsAFK!"), "thatlsafk");
+        assert_ne!(ident("Lisel_Hexe"), ident("Lisel_Hexer"));
+    }
+
+    #[test]
+    fn same_char_tolerates_partial_reads_but_separates_characters() {
+        let same = [
+            ("Brutalus", "Brutalus_Maximus"),
+            ("Maximus", "Brutalus | Maximus"),
+            ("lisel", "Lisel_Hexe"),
+            ("That1sAFK.", "ThatIsAFK!"),
+            ("lisel Hexe", "Lisel_Hexe"),
+            ("Gregor_Kuzweilmann", "Gregor_Kurzweilmann"),
+            ("-Bianca-", "Bianca"),
+        ];
+        for (a, b) in same {
+            assert!(same_char(a, b) && same_char(b, a), "{a} / {b}");
+        }
+        for (i, a) in TRUTH.iter().enumerate() {
+            for b in &TRUTH[i + 1..] {
+                assert!(!same_char(a, b), "{a} / {b}");
+            }
+        }
+        for (a, b) in [
+            ("", "Bandito"),
+            ("Ba", "Bandito"),
+            ("Gold", "Goldpiggies"),
+            ("Knight2", "Knight3"),
+            ("Knight", "Knight2"),
+            ("Bianca", "Bianco"),
+        ] {
+            assert!(!same_char(a, b), "{a} / {b}");
+        }
+    }
+}

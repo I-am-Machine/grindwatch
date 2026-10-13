@@ -1,0 +1,585 @@
+//! Passive readers for the HUD in the top-right corner of a client: the map-name
+//! box below the minimap, the autohunt toggle (sword icon) and a loading/teleport
+//! screen heuristic. Everything is located from pixels relative to the top-right
+//! corner (the minimap's anchor); only the unscaled UI element sizes are assumed.
+
+use crate::imageops::Rgba;
+use std::ops::RangeInclusive;
+
+/// Search area for the map-name box, anchored at the top-right corner.
+const MAP_SEARCH: (u32, u32) = (480, 480);
+/// Minimum length of the map box's horizontal outline; longer than the outlines
+/// of buff icons (32 px) or the shop button (39 px).
+const MIN_BORDER_RUN: u32 = 48;
+/// Distance between the top and bottom outline of the map box.
+const BOX_HEIGHT: RangeInclusive<u32> = 14..=40;
+
+/// Search area for the toggle icons left of the minimap, anchored at the top-right corner.
+const ICON_SEARCH: (u32, u32) = (960, 540);
+/// Edge length of the sword / potion toggle icons.
+const ICON: u32 = 35;
+/// Horizontal distance from the sword icon to the potion icon right of it (51 px in the
+/// captures), and how far their rows may differ.
+const PAIR_STEP: RangeInclusive<u32> = ICON + 10..=ICON + 22;
+const PAIR_ROWS: u32 = 2;
+
+/// Share of black sample pixels from which a frame counts as a fade/loading screen.
+const BLACK_FRACTION: f64 = 0.8;
+
+fn min_max(p: [u8; 4]) -> (u8, u8) {
+    (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]))
+}
+
+/// Light, nearly neutral gray of the map box outline.
+fn is_box_border(p: [u8; 4]) -> bool {
+    let (lo, hi) = min_max(p);
+    lo >= 176 && hi - lo <= 40
+}
+
+/// Bright pastel pixels: icon outlines (pink or white-cyan) and glyphs.
+fn is_bright(p: [u8; 4]) -> bool {
+    let (lo, hi) = min_max(p);
+    lo >= 150 && hi >= 200
+}
+
+/// Horizontal run of border pixels `x0..=x1` on row `y`.
+struct Run {
+    y: u32,
+    x0: u32,
+    x1: u32,
+}
+
+fn border_runs(frame: &Rgba, x_start: u32, rows: u32) -> Vec<Run> {
+    let mut runs = Vec::new();
+    for y in 0..rows {
+        let mut start = None;
+        for x in x_start..=frame.w {
+            match (x < frame.w && is_box_border(frame.px(x, y)), start) {
+                (true, None) => start = Some(x),
+                (false, Some(s)) => {
+                    if x - s >= MIN_BORDER_RUN {
+                        runs.push(Run { y, x0: s, x1: x - 1 });
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    runs
+}
+
+/// Text area `(x, y, w, h)` inside the rounded map-name box below the minimap.
+///
+/// The box is found by its light outline: two long horizontal lines of equal
+/// extent, joined by vertical sides, enclosing a dark translucent fill. The
+/// topmost such box near the top-right corner wins.
+pub fn map_label_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
+    let runs = border_runs(frame, frame.w.saturating_sub(MAP_SEARCH.0), frame.h.min(MAP_SEARCH.1));
+    runs.iter().enumerate().find_map(|(i, top)| {
+        runs[i + 1..]
+            .iter()
+            .filter(|b| BOX_HEIGHT.contains(&(b.y - top.y)) && b.x0.abs_diff(top.x0) <= 2 && b.x1.abs_diff(top.x1) <= 2)
+            .find_map(|bottom| box_between(frame, top, bottom))
+    })
+}
+
+/// Confirms the vertical sides and the dark fill between two outline lines.
+fn box_between(frame: &Rgba, top: &Run, bottom: &Run) -> Option<(i32, i32, u32, u32)> {
+    let rows = top.y + 3..=bottom.y - 3;
+    let side = |cols: RangeInclusive<u32>| {
+        cols.filter(|&x| x < frame.w)
+            .map(|x| (x, rows.clone().filter(|&y| is_box_border(frame.px(x, y))).count()))
+            .max_by_key(|&(_, n)| n)
+            .filter(|&(_, n)| n * 4 >= rows.clone().count() * 3)
+            .map(|(x, _)| x)
+    };
+    let left = side(top.x0.saturating_sub(6)..=top.x0)?;
+    let right = side(top.x1..=top.x1 + 6)?;
+    let fill = (top.y + 1..bottom.y).flat_map(|y| (left + 1..right).map(move |x| frame.px(x, y)));
+    let dark = fill.filter(|&p| min_max(p).1 <= 120).count() as u32;
+    (dark * 2 >= (right - left - 1) * (bottom.y - top.y - 1))
+        .then(|| ((left + 2) as i32, (top.y + 2) as i32, right - left - 3, bottom.y - top.y - 3))
+}
+
+/// Digit look-alikes OCR produces in floor numbers.
+fn floor_digit(c: char) -> Option<char> {
+    match c {
+        '0'..='9' => Some(c),
+        'O' | 'o' => Some('0'),
+        'I' | 'l' | 'i' | 'L' | '|' | '!' => Some('1'),
+        'Z' | 'z' => Some('2'),
+        'S' | 's' => Some('5'),
+        'B' => Some('8'),
+        _ => None,
+    }
+}
+
+/// Canonical floor suffix (`2F`, `ZF`, `lF`, `1OF`, `2E` -> `2F`, `1F`, `10F`, ...).
+fn floor_suffix(word: &str) -> Option<String> {
+    let num = word.strip_suffix(['F', 'f', 'E'])?;
+    if !(1..=2).contains(&num.len()) {
+        return None;
+    }
+    num.chars().map(floor_digit).collect::<Option<String>>().map(|n| n + "F")
+}
+
+/// Splits a floor glued to the previous word (`Cave2F`); only real digits count here.
+fn split_glued_floor(word: &str) -> Option<(String, String)> {
+    let body = word.strip_suffix(['F', 'f', 'E'])?;
+    let name = body.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = &body[name.len()..];
+    (name.len() >= 2 && name.chars().all(|c| c.is_ascii_alphabetic()) && (1..=2).contains(&digits.len()))
+        .then(|| (name.to_string(), format!("{digits}F")))
+}
+
+/// Fixes letter/digit confusions inside a title-case name word
+/// (`NordfeId`, `Nordfe1d`, `Pr0ntera`, `lsland`).
+fn fix_word(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.iter().filter(|c| c.is_ascii_alphabetic()).count() < 2 {
+        return word.to_string();
+    }
+    let lower = |i: usize| chars.get(i).is_some_and(|c| c.is_ascii_lowercase());
+    let letter = |i: usize| chars.get(i).is_some_and(|c| c.is_ascii_alphabetic());
+    let vowel = |i: usize| chars.get(i).is_some_and(|c| "aeiouy".contains(*c));
+    let fixed = chars.iter().enumerate().map(|(i, &c)| match c {
+        'l' | '|' | '1' | '!' if i == 0 && lower(1) && vowel(1) => 'L',
+        'l' | '|' | '1' | '!' if i == 0 && lower(1) => 'I',
+        '|' | '1' | '!' if (i > 0 && letter(i - 1)) || lower(i + 1) => 'l',
+        'I' if i > 0 && lower(i - 1) => 'l',
+        '0' if i == 0 && lower(1) => 'O',
+        '0' if (i > 0 && letter(i - 1)) || letter(i + 1) => 'o',
+        _ => c,
+    });
+    fixed.collect()
+}
+
+fn trim_edges(words: &mut Vec<String>, junk: impl Fn(&str) -> bool) {
+    while words.last().is_some_and(|w| junk(w)) {
+        words.pop();
+    }
+    let lead = words.iter().take_while(|w| junk(w)).count();
+    words.drain(..lead);
+}
+
+/// Pixel signature of the player's map coordinates (the white digits right of the magnifier,
+/// just above the map name). Equal signatures mean the character has not moved; `None` when the
+/// HUD is not visible.
+pub fn position_signature(frame: &Rgba) -> Option<u64> {
+    let (x, y, _, _) = map_label_box(frame)?;
+    let (x0, y0) = (u32::try_from(x + 17).ok()?, u32::try_from(y - 18).ok()?);
+    let (w, h) = (52u32, 11u32);
+    if x0 + w > frame.w || y0 + h > frame.h {
+        return None;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut ink = 0;
+    for yy in y0..y0 + h {
+        for xx in x0..x0 + w {
+            let p = frame.px(xx, yy);
+            let on = p[0].min(p[1]).min(p[2]) > 200;
+            ink += on as u32;
+            hash = (hash ^ on as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    (ink >= 15).then_some(hash)
+}
+
+/// Normalizes the OCR text of the map-name box, e.g. `"| NordfeId Cave ZF."`
+/// -> `"Nordfeld Cave 2F"`. Returns `None` if no plausible name is left.
+pub fn clean_map_name(ocr_text: &str) -> Option<String> {
+    let keep = |c: char| c.is_ascii_alphanumeric() || matches!(c, '\'' | '-' | '|' | '!');
+    let text: String = ocr_text.chars().map(|c| if keep(c) { c } else { ' ' }).collect();
+    let mut words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(['\'', '-']).trim_end_matches(['|', '!']).to_string())
+        .filter(|w| !w.is_empty())
+        .collect();
+    trim_edges(&mut words, |w| !w.chars().any(|c| c.is_ascii_alphanumeric()));
+    if let [.., num, f] = words.as_slice() {
+        let joined = format!("{num}{f}");
+        if f.len() == 1 && floor_suffix(&joined).is_some() {
+            words.truncate(words.len() - 2);
+            words.push(joined);
+        }
+    }
+    trim_edges(&mut words, |w| matches!(w, "|" | "!" | "l" | "i" | "I"));
+    if let Some((name, floor)) = words.last().and_then(|w| split_glued_floor(w)) {
+        words.pop();
+        words.extend([name, floor]);
+    }
+    let floor = (words.len() >= 2).then(|| words.last().and_then(|w| floor_suffix(w))).flatten();
+    let name_len = words.len() - floor.is_some() as usize;
+    let mut name: Vec<String> = words[..name_len].iter().map(|w| fix_word(w)).collect();
+    if !name.iter().any(|w| w.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2) {
+        return None;
+    }
+    name.extend(floor);
+    Some(name.join(" "))
+}
+
+/// State of the in-game autohunt toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoHunt {
+    On,
+    Off,
+}
+
+/// Position (top-left, frame coordinates) and state of the autohunt sword icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoHuntIcon {
+    pub x: u32,
+    pub y: u32,
+    pub size: u32,
+    pub state: AutoHunt,
+}
+
+/// Autohunt state from the sword icon: blue with cyan glow = on, red = off.
+/// `None` if the icon is not visible (loading screen, hidden HUD, ...).
+pub fn autohunt_state(frame: &Rgba) -> Option<AutoHunt> {
+    find_autohunt_icon(frame).map(|icon| icon.state)
+}
+
+/// Locates the sword icon among the outlined square icons left of the minimap and classifies
+/// its tint. It must sit next to the potion icon (an outlined square without a blade, one step
+/// to the right): a single outlined square elsewhere, as a stretched or unusual picture can show
+/// one, is not taken for the toggle.
+pub fn find_autohunt_icon(frame: &Rgba) -> Option<AutoHuntIcon> {
+    let icons = framed_icons(frame);
+    let potion_right_of = |x: u32, y: u32| {
+        icons.iter().any(|&(px, py)| px > x && PAIR_STEP.contains(&(px - x)) && py.abs_diff(y) <= PAIR_ROWS && !has_sword_blade(frame, px, py))
+    };
+    icons
+        .iter()
+        .copied()
+        .filter(|&(x, y)| has_sword_blade(frame, x, y) && potion_right_of(x, y))
+        .find_map(|(x, y)| icon_tint(frame, x, y).map(|state| AutoHuntIcon { x, y, size: ICON, state }))
+}
+
+/// The sword glyph's main blade runs diagonally from the top-left towards the
+/// centre; the potion glyph (bottle and sparkles) leaves that band empty.
+fn has_sword_blade(frame: &Rgba, x: u32, y: u32) -> bool {
+    let band = || (6..=16).flat_map(|r| (r + 2..=r + 4).map(move |c| frame.px(x + c, y + r)));
+    band().filter(|&p| min_max(p).0 >= 170).count() * 10 >= band().count() * 7
+}
+
+/// Blue fill means on, red fill off; anything else is not the toggle.
+fn icon_tint(frame: &Rgba, x: u32, y: u32) -> Option<AutoHunt> {
+    let inner = 4..ICON - 4;
+    let pixels = inner.clone().flat_map(|r| inner.clone().map(move |c| frame.px(x + c, y + r)));
+    let red_minus_blue: i64 = pixels.map(|p| p[0] as i64 - p[2] as i64).sum();
+    match red_minus_blue / (inner.len() * inner.len()) as i64 {
+        d if d <= -25 => Some(AutoHunt::On),
+        d if d >= 25 => Some(AutoHunt::Off),
+        _ => None,
+    }
+}
+
+/// Top-left corners of brightly outlined square icons with a dark fill (the
+/// sword and potion toggles), best outline first, overlaps suppressed.
+fn framed_icons(frame: &Rgba) -> Vec<(u32, u32)> {
+    let x0 = frame.w.saturating_sub(ICON_SEARCH.0);
+    let (w, h) = (frame.w - x0, frame.h.min(ICON_SEARCH.1));
+    if w < ICON || h < ICON {
+        return Vec::new();
+    }
+    let mask = BrightMask::new(frame, x0, w, h);
+    let mut found: Vec<(u32, u32, u32)> = (0..=h - ICON)
+        .flat_map(|y| (0..=w - ICON).map(move |x| (x, y)))
+        .filter_map(|(x, y)| mask.outline_score(x, y).map(|s| (s, x0 + x, y)))
+        .collect();
+    found.sort_by_key(|&(score, ..)| std::cmp::Reverse(score));
+    let mut kept: Vec<(u32, u32)> = Vec::new();
+    for (_, x, y) in found {
+        if kept.iter().all(|&(kx, ky)| kx.abs_diff(x) >= ICON || ky.abs_diff(y) >= ICON) {
+            kept.push((x, y));
+        }
+    }
+    kept
+}
+
+/// Bright-pixel mask of a frame region with row/column prefix sums.
+struct BrightMask {
+    w: usize,
+    rows: Vec<u32>,
+    cols: Vec<u32>,
+}
+
+impl BrightMask {
+    fn new(frame: &Rgba, x0: u32, w: u32, h: u32) -> Self {
+        let (w, h) = (w as usize, h as usize);
+        let mut rows = vec![0; h * (w + 1)];
+        let mut cols = vec![0; (h + 1) * w];
+        for y in 0..h {
+            for x in 0..w {
+                let b = is_bright(frame.px(x0 + x as u32, y as u32)) as u32;
+                rows[y * (w + 1) + x + 1] = rows[y * (w + 1) + x] + b;
+                cols[(y + 1) * w + x] = cols[y * w + x] + b;
+            }
+        }
+        Self { w, rows, cols }
+    }
+
+    /// Bright pixels on row `y`, columns `x..x + len`.
+    fn row(&self, y: u32, x: u32, len: u32) -> u32 {
+        let base = y as usize * (self.w + 1);
+        self.rows[base + (x + len) as usize] - self.rows[base + x as usize]
+    }
+
+    /// Bright pixels in column `x`, rows `y..y + len`.
+    fn col(&self, x: u32, y: u32, len: u32) -> u32 {
+        let x = x as usize;
+        self.cols[(y + len) as usize * self.w + x] - self.cols[y as usize * self.w + x]
+    }
+
+    /// Bright pixels on each side (top, bottom, left, right) of the square ring at
+    /// `inset` of the icon at `(x, y)`, skipping `skip` pixels at both ends of a side.
+    fn ring(&self, x: u32, y: u32, inset: u32, skip: u32) -> impl Iterator<Item = u32> + '_ {
+        let (a, b) = (inset, ICON - 1 - inset);
+        let len = b + 1 - a - 2 * skip;
+        (0..4).map(move |side| match side {
+            0 => self.row(y + a, x + a + skip, len),
+            1 => self.row(y + b, x + a + skip, len),
+            2 => self.col(x + a, y + a + skip, len),
+            _ => self.col(x + b, y + a + skip, len),
+        })
+    }
+
+    /// Outline score of an icon at `(x, y)`: every side of the outline (one pixel
+    /// in, rounded corners skipped) at least 85 % bright, the ring just inside
+    /// the outline at most half bright.
+    fn outline_score(&self, x: u32, y: u32) -> Option<u32> {
+        const CORNER: u32 = 4;
+        const FILL_INSET: u32 = 5;
+        let side_len = ICON - 2 - 2 * CORNER;
+        let score = self
+            .ring(x, y, 1, CORNER)
+            .try_fold(0, |sum, n| (n * 20 >= side_len * 17).then_some(sum + n))?;
+        let fill: u32 = self.ring(x, y, FILL_INSET, 0).sum();
+        (fill * 2 <= 4 * (ICON - 2 * FILL_INSET)).then_some(score)
+    }
+}
+
+/// Map change / teleport: the frame is mostly black (fade), or the HUD anchors
+/// (map-name box and toggle icons) are all missing, as on the loading artwork. Lobby screens
+/// (title, character select) pass too; `lobby::out_of_game` tells them apart by the
+/// [`loading_bar`].
+pub fn is_loading_screen(frame: &Rgba) -> bool {
+    mostly_black(frame) || (map_label_box(frame).is_none() && framed_icons(frame).is_empty())
+}
+
+/// Shortest top edge of the loading bar's outline (240 px in the captures) and the height range
+/// of the outline.
+const LOAD_BAR_MIN: u32 = 120;
+const LOAD_BAR_HEIGHT: RangeInclusive<u32> = 8..=40;
+
+/// The pure cyan of the loading bar's outline.
+fn is_load_outline(p: [u8; 4]) -> bool {
+    p[0] <= 60 && p[1] >= 200 && p[2] >= 200
+}
+
+/// Outline `(x, y, w, h)` of the progress bar the game draws over every loading artwork: a long
+/// flat rectangle with a pure cyan 1 px outline (240x15 px, centred low on the 1920x1440
+/// captures). Lobby screens have the same missing HUD but never this bar.
+pub fn loading_bar(frame: &Rgba) -> Option<(u32, u32, u32, u32)> {
+    let mut runs: Vec<Run> = Vec::new();
+    for y in 0..frame.h {
+        // A run as long as the outline covers one of these samples; most rows have none.
+        if !(0..frame.w).step_by(LOAD_BAR_MIN as usize / 2).any(|x| is_load_outline(frame.px(x, y))) {
+            continue;
+        }
+        let mut start = None;
+        for x in 0..=frame.w {
+            match (x < frame.w && is_load_outline(frame.px(x, y)), start) {
+                (true, None) => start = Some(x),
+                (false, Some(s)) => {
+                    if x - s >= LOAD_BAR_MIN {
+                        runs.push(Run { y, x0: s, x1: x - 1 });
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    runs.iter().enumerate().find_map(|(i, top)| {
+        runs[i + 1..].iter().find_map(|b| {
+            let fits = LOAD_BAR_HEIGHT.contains(&(b.y - top.y)) && b.x0.abs_diff(top.x0) <= 2 && b.x1.abs_diff(top.x1) <= 2;
+            let side = |x: u32| (top.y..=b.y).filter(|&y| is_load_outline(frame.px(x, y))).count() as u32 * 4 >= (b.y - top.y + 1) * 3;
+            (fits && side(top.x0) && side(top.x1)).then(|| (top.x0, top.y, top.x1 - top.x0 + 1, b.y - top.y + 1))
+        })
+    })
+}
+
+fn mostly_black(frame: &Rgba) -> bool {
+    let samples = (0..frame.h)
+        .step_by(4)
+        .flat_map(|y| (0..frame.w).step_by(4).map(move |x| frame.px(x, y)));
+    let dark = samples.filter(|&p| min_max(p).1 <= 16).count();
+    let total = frame.w.div_ceil(4) as usize * frame.h.div_ceil(4) as usize;
+    total == 0 || dark as f64 >= BLACK_FRACTION * total as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imageops::load_png_rgba;
+    use AutoHunt::{Off, On};
+
+    #[test]
+    fn position_signature_tells_positions_apart() {
+        crate::skip_without_fixtures!();
+        let sigs: Vec<u64> = (0..10).map(|i| position_signature(&fixture(i)).unwrap_or_else(|| panic!("hud_win{i}"))).collect();
+        // Windows 1 and 9 both stand at "211 44"/"209 44"; all ten coordinates differ.
+        let mut uniq = sigs.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), 10);
+        assert_eq!(position_signature(&fixture(3)), position_signature(&fixture(3).clone()));
+        assert_eq!(position_signature(&Rgba::new(800, 600)), None);
+    }
+
+    /// Top-right 440x240 crops of ten real 1920x1440 clients (`hud_win<i>.png`).
+    const FIXTURES: [AutoHunt; 10] = [On, On, On, Off, On, On, On, Off, On, On];
+    /// Text area of the map box in every fixture (crop of x 1480..1920).
+    const LABEL: (i32, i32, u32, u32) = (298, 162, 119, 19);
+
+    fn fixture(i: usize) -> Rgba {
+        load_png_rgba(&crate::testdata::path().join(format!("hud_win{i}.png"))).unwrap()
+    }
+
+    fn filled(w: u32, h: u32, [r, g, b]: [u8; 3]) -> Rgba {
+        let mut img = Rgba::new(w, h);
+        img.data.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[r, g, b, 255]));
+        img
+    }
+
+    fn paste(dst: &mut Rgba, src: &Rgba, x: u32, y: u32) {
+        for row in 0..src.h {
+            let s = (row * src.w * 4) as usize;
+            let d = (((y + row) * dst.w + x) * 4) as usize;
+            dst.data[d..d + (src.w * 4) as usize].copy_from_slice(&src.data[s..s + (src.w * 4) as usize]);
+        }
+    }
+
+    fn noise(w: u32, h: u32) -> Rgba {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let data = (0..w * h * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect();
+        Rgba { w, h, data }
+    }
+
+    #[test]
+    fn locates_map_label_box() {
+        crate::skip_without_fixtures!();
+        for i in 0..FIXTURES.len() {
+            assert_eq!(map_label_box(&fixture(i)), Some(LABEL), "hud_win{i}");
+        }
+    }
+
+    #[test]
+    fn reads_autohunt_state_from_sword_not_potion() {
+        crate::skip_without_fixtures!();
+        for (i, &expected) in FIXTURES.iter().enumerate() {
+            let f = fixture(i);
+            let icons = framed_icons(&f);
+            assert_eq!(icons.len(), 2, "hud_win{i}: sword and potion");
+            let sword = find_autohunt_icon(&f).unwrap_or_else(|| panic!("hud_win{i}: no sword"));
+            assert_eq!(sword.state, expected, "hud_win{i}");
+            assert_eq!(
+                sword.x,
+                icons.iter().map(|p| p.0).min().unwrap(),
+                "hud_win{i}: sword is left of the potion"
+            );
+            assert!(sword.x + 200 < LABEL.0 as u32, "hud_win{i}: left of the map box");
+        }
+    }
+
+    #[test]
+    fn hud_follows_the_top_right_corner() {
+        crate::skip_without_fixtures!();
+        let mut frame = filled(1280, 720, [70, 60, 50]);
+        paste(&mut frame, &fixture(3), 1280 - 440, 0);
+        let (x, y, w, h) = LABEL;
+        assert_eq!(map_label_box(&frame), Some((x + 1280 - 440, y, w, h)));
+        assert_eq!(autohunt_state(&frame), Some(Off));
+        assert!(!is_loading_screen(&frame));
+    }
+
+    #[test]
+    fn black_and_noise_frames_have_no_hud() {
+        for frame in [filled(1920, 1440, [0, 0, 0]), noise(1920, 1440)] {
+            assert_eq!(map_label_box(&frame), None);
+            assert_eq!(autohunt_state(&frame), None);
+            assert!(is_loading_screen(&frame));
+        }
+        assert_eq!(autohunt_state(&Rgba::default()), None);
+        assert!(is_loading_screen(&Rgba::default()));
+    }
+
+    #[test]
+    fn detects_loading_and_teleport_screens() {
+        crate::skip_without_fixtures!();
+        for i in 0..FIXTURES.len() {
+            assert!(!is_loading_screen(&fixture(i)), "hud_win{i}");
+        }
+        // Fade to black while the HUD is still drawn.
+        let mut fade = filled(1920, 1440, [3, 3, 5]);
+        paste(&mut fade, &fixture(0), 1920 - 440, 0);
+        assert!(map_label_box(&fade).is_some());
+        assert!(is_loading_screen(&fade));
+        // Loading artwork: bright picture, no HUD.
+        let mut art = fixture(0);
+        for (i, px) in art.data.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i as u32 % art.w) as u8, (i as u32 / art.w) as u8);
+            px.copy_from_slice(&[x, y / 2 + 60, 180 - y / 2, 255]);
+        }
+        assert!(!mostly_black(&art));
+        assert!(is_loading_screen(&art));
+    }
+
+    #[test]
+    fn cleans_map_names() {
+        for raw in [
+            "Nordfeld Cave 2F",
+            "Nordfeld Cave ZF",
+            "Nordfeld Cave zF\n",
+            "NordfeId Cave 2F",
+            "Nordfe1d Cave 2F",
+            "| Nordfeld Cave 2F |",
+            "Nordfeld  Cave 2 F",
+            "Nordfeld Cave 2E",
+            "Nordfeld Cave2F",
+            "‘Nordfeld Cave 2F.",
+            "Nordfeld Cave 2F l",
+        ] {
+            assert_eq!(clean_map_name(raw).as_deref(), Some("Nordfeld Cave 2F"), "{raw:?}");
+        }
+        for raw in [
+            "Undersea Cave 1F",
+            "Undersea Cave lF",
+            "Undersea Cave IF",
+            "Undersea Cave |F",
+            "Undersea Cave !F",
+            "Undersea Cave 1 F",
+            "Undersea Cave l F",
+            "Undersea Cave 1f",
+            "\"Undersea Cave 1F\"",
+            "i Undersea Cave 1F|",
+        ] {
+            assert_eq!(clean_map_name(raw).as_deref(), Some("Undersea Cave 1F"), "{raw:?}");
+        }
+        assert_eq!(clean_map_name("Byalan lsland 1OF").as_deref(), Some("Byalan Island 10F"));
+        assert_eq!(clean_map_name("Pr0ntera").as_deref(), Some("Prontera"));
+        for junk in ["", "  | . ", "55 158", "F", "2F"] {
+            assert_eq!(clean_map_name(junk), None, "{junk:?}");
+        }
+    }
+}

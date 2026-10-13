@@ -1,0 +1,1049 @@
+//! Telegram Bot API client (getMe, getUpdates, sendMessage) and the background thread that sends
+//! the notifications. Network goes only to api.telegram.org and only with a token the user
+//! entered. The token is part of every request URL, so no URL, transport error text or token ever
+//! goes into an error message, a log or the UI.
+//!
+//! Windows uses WinHTTP from the system (its proxy settings and certificate store); other systems
+//! (development builds) use `ureq` with rustls.
+
+use crate::config::TelegramConfig;
+use crate::notify::{Gate, Note};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+pub const API: &str = "https://api.telegram.org";
+/// Longest wait for one request.
+pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Pause before the one retry after a transient error.
+const RETRY_PAUSE: Duration = Duration::from_secs(2);
+/// Longest flood-control wait that is retried at once.
+const MAX_FLOOD_WAIT: u64 = 10;
+/// Commands waiting for the network thread; more are dropped (the engine never waits).
+const QUEUE: usize = 64;
+/// Largest answer read (getUpdates with 100 messages stays far below).
+const MAX_BODY: usize = 1 << 20;
+
+pub const TEST_TEXT: &str = "✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TgError {
+    /// The text is no bot token.
+    TokenFormat,
+    /// Telegram does not know the token (401, 404).
+    Unauthorized,
+    /// getUpdates found no private message to the bot (its username).
+    NoMessage(String),
+    /// 409: a webhook is set, or another program polls the bot.
+    Conflict,
+    /// 403: blocked by the user or chat deleted.
+    Forbidden,
+    /// 400 "chat not found".
+    ChatNotFound,
+    /// 429 flood control: seconds to wait.
+    Flood(u64),
+    /// No connection (offline, name not resolved, refused).
+    Offline,
+    Timeout,
+    /// The secure connection failed (certificate, TLS interception).
+    Tls,
+    /// 5xx.
+    Server(u16),
+    /// Any other error Telegram reports (code, its description).
+    Api(i64, String),
+    BadAnswer,
+}
+
+impl TgError {
+    /// Worth one more try a moment later.
+    pub fn transient(&self) -> bool {
+        match self {
+            TgError::Offline | TgError::Timeout | TgError::Server(_) => true,
+            TgError::Flood(s) => *s <= MAX_FLOOD_WAIT,
+            _ => false,
+        }
+    }
+
+    /// Plain German for the settings page.
+    pub fn german(&self) -> String {
+        match self {
+            TgError::TokenFormat => "Das sieht nicht wie ein Bot-Token aus. Er hat die Form 123456789:AAH… (Zahlen, Doppelpunkt, rund 35 Zeichen). Am besten in der Nachricht von BotFather kopieren und hier einfügen.".into(),
+            TgError::Unauthorized => "Telegram kennt diesen Token nicht (401). Bitte genau so einfügen, wie BotFather ihn geschickt hat, oder bei BotFather mit /token einen neuen holen.".into(),
+            TgError::NoMessage(bot) => {
+                let who = if bot.is_empty() { "deinem Bot".to_string() } else { format!("@{}", bot) };
+                format!("Noch keine Nachricht an den Bot gefunden. Öffne in Telegram den Chat mit {}, tippe auf „Starten“ oder schick /start und klick dann noch mal auf „Verbinden“.", who)
+            }
+            TgError::Conflict => "Telegram meldet einen Konflikt (409): Für diesen Bot ist ein Webhook eingerichtet oder ein anderes Programm ruft seine Nachrichten ab. Am besten einen eigenen Bot nur für den Tracker anlegen.".into(),
+            TgError::Forbidden => "Der Bot darf dir nicht schreiben (403): In Telegram blockiert oder der Chat gelöscht. Schick dem Bot /start und klick auf „Verbinden“.".into(),
+            TgError::ChatNotFound => "Telegram findet den Chat nicht mehr. Schick dem Bot /start und klick auf „Verbinden“.".into(),
+            TgError::Flood(s) => format!("Telegram bremst gerade (zu viele Nachrichten). In {} Sekunden geht es wieder.", s),
+            TgError::Offline => "Keine Verbindung zu Telegram: kein Internet, oder api.telegram.org ist nicht erreichbar.".into(),
+            TgError::Timeout => "Telegram antwortet nicht (Zeitüberschreitung). Internetverbindung prüfen und später noch mal versuchen.".into(),
+            TgError::Tls => "Sichere Verbindung zu Telegram fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
+            TgError::Server(code) => format!("Telegram hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            TgError::Api(code, desc) => format!("Telegram meldet einen Fehler ({}): {}", code, desc),
+            TgError::BadAnswer => "Unerwartete Antwort von Telegram. Später noch mal versuchen.".into(),
+        }
+    }
+}
+
+/// The token as BotFather shows it, "<bot id>:<secret>", from pasted text (spaces, quotes or a
+/// leading "bot" are dropped). Only digits, letters, `_` and `-` pass, so it is safe in a URL.
+pub fn clean_token(input: &str) -> Option<String> {
+    let t = input.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == '`' || c.is_whitespace());
+    let t = match t.strip_prefix("bot") {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => rest,
+        _ => t,
+    };
+    let (id, secret) = t.split_once(':')?;
+    let ok = (3..=20).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && (20..=100).contains(&secret.len())
+        && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    ok.then(|| t.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotInfo {
+    pub first_name: String,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatInfo {
+    pub chat_id: i64,
+    pub first_name: String,
+}
+
+#[derive(Deserialize)]
+struct Reply<T> {
+    ok: bool,
+    result: Option<T>,
+    description: Option<String>,
+    error_code: Option<i64>,
+    parameters: Option<ReplyParams>,
+}
+
+#[derive(Deserialize)]
+struct ReplyParams {
+    retry_after: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    #[serde(default)]
+    is_bot: bool,
+    #[serde(default)]
+    first_name: String,
+    username: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Update {
+    update_id: i64,
+    message: Option<Message>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    from: Option<User>,
+    chat: Chat,
+    #[serde(default)]
+    date: i64,
+}
+
+#[derive(Deserialize)]
+struct Chat {
+    id: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    first_name: Option<String>,
+}
+
+/// Unpacks Telegram's answer `{"ok": …, "result": …}` or turns it into an error.
+fn reply<T: DeserializeOwned>(status: u16, body: &str) -> Result<T, TgError> {
+    let parsed: Result<Reply<serde_json::Value>, _> = serde_json::from_str(body);
+    let Ok(r) = parsed else {
+        return Err(match status {
+            401 | 404 => TgError::Unauthorized,
+            409 => TgError::Conflict,
+            429 => TgError::Flood(5),
+            500..=599 => TgError::Server(status),
+            _ => TgError::BadAnswer,
+        });
+    };
+    if r.ok {
+        return r.result.and_then(|v| serde_json::from_value(v).ok()).ok_or(TgError::BadAnswer);
+    }
+    let code = r.error_code.unwrap_or(status as i64);
+    let desc = r.description.unwrap_or_default();
+    Err(match code {
+        401 | 404 => TgError::Unauthorized,
+        403 => TgError::Forbidden,
+        409 => TgError::Conflict,
+        429 => TgError::Flood(r.parameters.and_then(|p| p.retry_after).unwrap_or(5)),
+        400 if desc.to_lowercase().contains("chat not found") => TgError::ChatNotFound,
+        500..=599 => TgError::Server(code as u16),
+        _ => TgError::Api(code, desc.chars().take(200).collect()),
+    })
+}
+
+pub fn parse_get_me(status: u16, body: &str) -> Result<BotInfo, TgError> {
+    let u: User = reply(status, body)?;
+    Ok(BotInfo { first_name: u.first_name, username: u.username.unwrap_or_default() })
+}
+
+/// The chat of the newest private message to the bot from a person, if any.
+pub fn parse_updates(status: u16, body: &str) -> Result<Option<ChatInfo>, TgError> {
+    let updates: Vec<Update> = reply(status, body)?;
+    Ok(updates
+        .into_iter()
+        .filter_map(|u| u.message.map(|m| (u.update_id, m)))
+        .filter(|(_, m)| m.chat.kind == "private" && m.from.as_ref().map_or(true, |f| !f.is_bot))
+        .max_by_key(|(id, m)| (m.date, *id))
+        .map(|(_, m)| ChatInfo {
+            chat_id: m.chat.id,
+            first_name: m.chat.first_name.or(m.from.map(|f| f.first_name)).unwrap_or_default(),
+        }))
+}
+
+pub fn parse_send(status: u16, body: &str) -> Result<(), TgError> {
+    reply::<serde_json::Value>(status, body).map(|_| ())
+}
+
+/// Where a request goes: scheme, host, port and path (with the token, so never shown).
+struct Target {
+    https: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+fn target(base: &str, token: &str, method: &str) -> Option<Target> {
+    let (https, rest) = if let Some(r) = base.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (false, base.strip_prefix("http://")?)
+    };
+    let host_port = rest.trim_end_matches('/');
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().ok()?),
+        None => (host_port, if https { 443 } else { 80 }),
+    };
+    (!host.is_empty() && !host.contains('/')).then(|| Target { https, host: host.to_string(), port, path: format!("/bot{}/{}", token, method) })
+}
+
+#[cfg(windows)]
+mod transport {
+    use super::{Target, TgError, MAX_BODY};
+    use std::ffi::c_void;
+    use std::time::Duration;
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Networking::WinHttp::*;
+
+    struct Handle(*mut c_void);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn map_code(code: u32) -> TgError {
+        match code {
+            ERROR_WINHTTP_TIMEOUT => TgError::Timeout,
+            ERROR_WINHTTP_SECURE_FAILURE | ERROR_WINHTTP_SECURE_FAILURE_PROXY => TgError::Tls,
+            _ => TgError::Offline,
+        }
+    }
+
+    fn map(e: windows::core::Error) -> TgError {
+        map_code(e.code().0 as u32 & 0xFFFF)
+    }
+
+    fn last() -> TgError {
+        map_code(unsafe { windows::Win32::Foundation::GetLastError().0 })
+    }
+
+    pub fn post(t: &Target, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
+        unsafe {
+            let agent = HSTRING::from("Grindwatch");
+            // The system's proxy settings (automatic since Windows 8.1, else the WinHTTP ones).
+            let mut s = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            if s.is_null() {
+                s = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            }
+            let session = Handle(s);
+            if session.0.is_null() {
+                return Err(last());
+            }
+            let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+            let _ = WinHttpSetTimeouts(session.0, ms, ms, ms, ms);
+            let host = HSTRING::from(t.host.as_str());
+            let conn = Handle(WinHttpConnect(session.0, &host, t.port, 0));
+            if conn.0.is_null() {
+                return Err(last());
+            }
+            let path = HSTRING::from(t.path.as_str());
+            let flags = if t.https { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+            let req = Handle(WinHttpOpenRequest(conn.0, w!("POST"), &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
+            if req.0.is_null() {
+                return Err(last());
+            }
+            let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
+            // Waiting for the response headers has a timeout of its own (90 s by default).
+            let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            let headers: Vec<u16> = format!("Content-Type: {}\r\n", content_type).encode_utf16().collect();
+            let len = body.len() as u32;
+            WinHttpSendRequest(req.0, Some(&headers), Some(body.as_ptr() as *const c_void), len, len, 0).map_err(map)?;
+            WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(map)?;
+            let mut status: u32 = 0;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            WinHttpQueryHeaders(
+                req.0,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut c_void),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+            .map_err(map)?;
+            let mut out = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                let mut n = 0u32;
+                WinHttpReadData(req.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut n).map_err(map)?;
+                if n == 0 || out.len() > MAX_BODY {
+                    break;
+                }
+                out.extend_from_slice(&buf[..n as usize]);
+            }
+            Ok((status as u16, String::from_utf8_lossy(&out).into_owned()))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod transport {
+    use super::{Target, TgError, MAX_BODY};
+    use std::time::Duration;
+
+    pub fn post(t: &Target, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
+        let url = format!("{}://{}:{}{}", if t.https { "https" } else { "http" }, t.host, t.port, t.path);
+        let mut cfg = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .user_agent("Grindwatch");
+        if !t.https {
+            // Only the local test server is spoken to without TLS: no proxy for it.
+            cfg = cfg.proxy(None);
+        }
+        let agent = ureq::Agent::new_with_config(cfg.build());
+        // Errors are mapped to kinds only: their texts may hold the URL with the token.
+        let map = |e: ureq::Error| match e {
+            ureq::Error::Timeout(_) => TgError::Timeout,
+            ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Pem(_) => TgError::Tls,
+            ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => TgError::Timeout,
+            _ => TgError::Offline,
+        };
+        let mut resp = agent.post(&url).header("Content-Type", content_type).send(body).map_err(map)?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
+        Ok((status, text))
+    }
+}
+
+/// One bot: its token and where the API is (the official one, or a local test server).
+pub struct Bot {
+    base: String,
+    token: String,
+    timeout: Duration,
+    pause: Duration,
+}
+
+impl std::fmt::Debug for Bot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Bot").field("base", &self.base).field("token", &"<gesetzt>").finish()
+    }
+}
+
+impl Bot {
+    pub fn new(token: &str) -> Result<Bot, TgError> {
+        Self::with_base(API, token)
+    }
+
+    pub fn with_base(base: &str, token: &str) -> Result<Bot, TgError> {
+        let token = clean_token(token).ok_or(TgError::TokenFormat)?;
+        Ok(Bot { base: base.to_string(), token, timeout: TIMEOUT, pause: RETRY_PAUSE })
+    }
+
+    /// Shorter waits (tests).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self.pause = timeout.min(RETRY_PAUSE);
+        self
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// One request with one retry after a transient error.
+    fn request<T>(&self, method: &str, body: &str, parse: impl Fn(u16, &str) -> Result<T, TgError>) -> Result<T, TgError> {
+        self.request_raw(method, body.as_bytes(), "application/json", parse)
+    }
+
+    fn request_raw<T>(&self, method: &str, body: &[u8], content_type: &str, parse: impl Fn(u16, &str) -> Result<T, TgError>) -> Result<T, TgError> {
+        let t = target(&self.base, &self.token, method).ok_or(TgError::Offline)?;
+        let once = || transport::post(&t, body, content_type, self.timeout).and_then(|(status, text)| parse(status, &text));
+        match once() {
+            Err(e) if e.transient() => {
+                let wait = match e {
+                    TgError::Flood(s) => Duration::from_secs(s),
+                    _ => self.pause,
+                };
+                std::thread::sleep(wait);
+                once()
+            }
+            r => r,
+        }
+        .map_err(|e| match e {
+            // Telegram's own words, without the token should it ever appear.
+            TgError::Api(code, desc) => TgError::Api(code, desc.replace(&self.token, "…")),
+            e => e,
+        })
+    }
+
+    pub fn get_me(&self) -> Result<BotInfo, TgError> {
+        self.request("getMe", "{}", parse_get_me)
+    }
+
+    /// The private chat that wrote to the bot last (messages stay at Telegram for 24 hours).
+    pub fn find_chat(&self, bot: &BotInfo) -> Result<ChatInfo, TgError> {
+        let body = r#"{"limit":100,"timeout":0,"allowed_updates":["message"]}"#;
+        self.request("getUpdates", body, parse_updates)?.ok_or_else(|| TgError::NoMessage(bot.username.clone()))
+    }
+
+    /// A picture (PNG) with a short caption (Telegram allows 1024 characters).
+    pub fn send_photo(&self, chat_id: i64, png: &[u8], caption: &str) -> Result<(), TgError> {
+        let boundary = "----grindwatch7d1f3a9c";
+        let caption: String = caption.chars().take(1000).collect();
+        let mut body = Vec::with_capacity(png.len() + 512);
+        for (name, value) in [("chat_id", chat_id.to_string()), ("caption", caption)] {
+            body.extend_from_slice(format!("--{}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{}\r\n", boundary, name, value).as_bytes());
+        }
+        body.extend_from_slice(format!("--{}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"status.png\"\r\nContent-Type: image/png\r\n\r\n", boundary).as_bytes());
+        body.extend_from_slice(png);
+        body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
+        self.request_raw("sendPhoto", &body, &format!("multipart/form-data; boundary={}", boundary), parse_send)
+    }
+
+    pub fn send(&self, chat_id: i64, text: &str) -> Result<(), TgError> {
+        let text: String = text.chars().take(4000).collect();
+        let body = serde_json::json!({ "chat_id": chat_id, "text": text }).to_string();
+        self.request("sendMessage", &body, parse_send)
+    }
+}
+
+/// Work for the network thread.
+pub enum Cmd {
+    /// A notification from the engine (still to pass the gate).
+    Note(Note),
+    /// Check the token, find the chat, keep both.
+    Connect(String),
+    Test,
+    /// Forget token and chat.
+    Disconnect,
+    /// Write the settings (switches, muted characters) to config.json.
+    Save,
+    /// The day's storage plan with the overview, and a picture of the tracker if there is one.
+    Status { text: String, png: Option<Vec<u8>> },
+}
+
+/// What the last action of the settings page led to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Idle,
+    Busy(String),
+    Done(String),
+    Failed(String),
+}
+
+#[derive(Debug)]
+pub struct TgState {
+    pub cfg: TelegramConfig,
+    pub status: Status,
+    /// The newest messages and what became of them, newest last.
+    pub history: std::collections::VecDeque<Sent>,
+    /// `telegram-verlauf.csv`, where every message is also written.
+    pub log: Option<std::path::PathBuf>,
+}
+
+/// What became of a message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SendResult {
+    Sent,
+    Failed(String),
+    /// Not sent, and why (switched off, character off, already reported).
+    Skipped(String),
+}
+
+impl SendResult {
+    pub fn label(&self) -> String {
+        match self {
+            SendResult::Sent => "gesendet".into(),
+            SendResult::Failed(e) => format!("Fehler: {}", e),
+            SendResult::Skipped(why) => format!("nicht gesendet: {}", why),
+        }
+    }
+}
+
+/// One message in the history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sent {
+    /// "11.10.2026 18:42:10".
+    pub at: String,
+    pub char: String,
+    pub text: String,
+    pub result: SendResult,
+}
+
+/// Entries kept in the window.
+pub const HISTORY: usize = 50;
+
+fn csv_field(s: &str) -> String {
+    s.replace(['\n', '\r'], " / ").replace(';', ",")
+}
+
+/// The last `HISTORY` entries of `telegram-verlauf.csv` ("Datum;Uhrzeit;Charakter;Ergebnis;Nachricht").
+pub fn read_history(text: &str) -> std::collections::VecDeque<Sent> {
+    let mut out: std::collections::VecDeque<Sent> = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.splitn(5, ';').collect();
+            (f.len() == 5).then(|| {
+                let result = match f[3] {
+                    "gesendet" => SendResult::Sent,
+                    r if r.starts_with("Fehler: ") => SendResult::Failed(r["Fehler: ".len()..].to_string()),
+                    r => SendResult::Skipped(r.strip_prefix("nicht gesendet: ").unwrap_or(r).to_string()),
+                };
+                Sent { at: format!("{} {}", f[0], f[1]), char: f[2].to_string(), text: f[4].to_string(), result }
+            })
+        })
+        .collect();
+    while out.len() > HISTORY {
+        out.pop_front();
+    }
+    out
+}
+
+fn record(state: &Mutex<TgState>, char: &str, text: &str, result: SendResult) {
+    let now = chrono::Local::now();
+    let entry = Sent { at: now.format("%d.%m.%Y %H:%M:%S").to_string(), char: char.to_string(), text: text.to_string(), result };
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = &s.log {
+        use std::io::Write;
+        let new = !path.exists();
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            if new {
+                let _ = f.write_all("Datum;Uhrzeit;Charakter;Ergebnis;Nachricht\r\n".as_bytes());
+            }
+            let _ = f.write_all(
+                format!("{};{};{};{};{}\r\n", now.format("%d.%m.%Y"), now.format("%H:%M:%S"), csv_field(char), csv_field(&entry.result.label()), csv_field(text)).as_bytes(),
+            );
+        }
+    }
+    s.history.push_back(entry);
+    while s.history.len() > HISTORY {
+        s.history.pop_front();
+    }
+}
+
+pub type SaveFn = Box<dyn Fn(&TelegramConfig) -> Result<(), String> + Send>;
+
+/// Handle to the network thread: the engine and the UI only queue work, nothing waits for the
+/// network.
+#[derive(Clone)]
+pub struct Notifier {
+    tx: SyncSender<Cmd>,
+    state: Arc<Mutex<TgState>>,
+}
+
+impl Notifier {
+    /// Starts the thread. `base` is the API address (`API`), `save` writes the settings.
+    pub fn spawn(cfg: TelegramConfig, base: &str, save: SaveFn) -> Notifier {
+        let (tx, rx) = sync_channel(QUEUE);
+        let state = Arc::new(Mutex::new(TgState { cfg, status: Status::Idle, history: Default::default(), log: None }));
+        let st = state.clone();
+        let base = base.to_string();
+        std::thread::Builder::new()
+            .name("grindwatch-telegram".into())
+            .spawn(move || worker(rx, st, base, save))
+            .expect("Telegram-Thread");
+        Notifier { tx, state }
+    }
+
+    /// Keeps the history in `path` from now on and shows what is in it already.
+    pub fn set_log(&self, path: std::path::PathBuf) {
+        let old = std::fs::read(&path).map(|b| read_history(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        let mut s = self.state();
+        s.history = old;
+        s.log = Some(path);
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, TgState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues work; false when the queue is full (the work is dropped).
+    pub fn send(&self, cmd: Cmd) -> bool {
+        match self.tx.try_send(cmd) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    /// Queues a settings-page action and shows `busy` until it is done.
+    pub fn act(&self, cmd: Cmd, busy: &str) {
+        self.state().status = Status::Busy(busy.to_string());
+        if !self.send(cmd) {
+            self.state().status = Status::Failed("Gerade beschäftigt, bitte gleich noch mal versuchen.".into());
+        }
+    }
+}
+
+fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, save: SaveFn) {
+    let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
+    let t0 = Instant::now();
+    let mut gate = Gate::default();
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            Cmd::Note(note) => {
+                let cfg = lock().cfg.clone();
+                // Not set up: nothing to send and nothing to show.
+                if !cfg.connected() {
+                    continue;
+                }
+                let why = if !cfg.wants(note.category) {
+                    Some("diese Art ist ausgeschaltet".to_string())
+                } else if cfg.silenced(&note.char, note.category) {
+                    Some("für diesen Char ausgeschaltet".to_string())
+                } else if !gate.pass(&note, &cfg, t0.elapsed().as_secs_f64()) {
+                    Some("schon gemeldet (höchstens eine pro Char und Art in 10 Minuten)".to_string())
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    record(&state, &note.char, &note.text, SendResult::Skipped(why));
+                    continue;
+                }
+                let (Ok(bot), Some(chat)) = (Bot::with_base(&base, &cfg.token), cfg.chat_id) else { continue };
+                let r = bot.send(chat, &note.text);
+                record(&state, &note.char, &note.text, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
+                let mut s = lock();
+                match r {
+                    Ok(()) => {
+                        if matches!(s.status, Status::Failed(_)) {
+                            s.status = Status::Idle;
+                        }
+                    }
+                    Err(e) => s.status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german())),
+                }
+            }
+            Cmd::Connect(token) => {
+                let r = Bot::with_base(&base, &token).and_then(|bot| {
+                    let me = bot.get_me()?;
+                    let chat = bot.find_chat(&me)?;
+                    Ok((bot.token().to_string(), me, chat))
+                });
+                match r {
+                    Ok((token, me, chat)) => {
+                        let cfg = {
+                            let mut s = lock();
+                            s.cfg.token = token;
+                            s.cfg.chat_id = Some(chat.chat_id);
+                            s.cfg.bot_name = me.first_name;
+                            s.cfg.bot_username = me.username;
+                            s.cfg.chat_name = chat.first_name;
+                            s.cfg.clone()
+                        };
+                        let saved = save(&cfg);
+                        lock().status = match saved {
+                            Ok(()) => Status::Done("Verbunden. Jetzt „Testnachricht senden“ drücken.".into()),
+                            Err(e) => Status::Failed(format!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
+                        };
+                    }
+                    Err(e) => lock().status = Status::Failed(e.german()),
+                }
+            }
+            Cmd::Test => {
+                let cfg = lock().cfg.clone();
+                let r = match (Bot::with_base(&base, &cfg.token), cfg.chat_id) {
+                    (Ok(bot), Some(chat)) => bot.send(chat, TEST_TEXT),
+                    _ => Err(TgError::NoMessage(cfg.bot_username.clone())),
+                };
+                record(&state, "Test", TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
+                lock().status = match r {
+                    Ok(()) => Status::Done(format!(
+                        "Testnachricht gesendet um {}. Ist sie in Telegram angekommen, ist alles fertig.",
+                        chrono::Local::now().format("%H:%M")
+                    )),
+                    Err(e) => Status::Failed(e.german()),
+                };
+            }
+            Cmd::Disconnect => {
+                let cfg = {
+                    let mut s = lock();
+                    s.cfg.token.clear();
+                    s.cfg.chat_id = None;
+                    s.cfg.bot_name.clear();
+                    s.cfg.bot_username.clear();
+                    s.cfg.chat_name.clear();
+                    s.cfg.clone()
+                };
+                lock().status = match save(&cfg) {
+                    Ok(()) => Status::Done("Getrennt. Token und Chat sind von diesem PC entfernt.".into()),
+                    Err(e) => Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e)),
+                };
+            }
+            Cmd::Status { text, png } => {
+                let cfg = lock().cfg.clone();
+                if !cfg.connected() {
+                    continue;
+                }
+                if !cfg.wants(crate::notify::Category::Plan) {
+                    record(&state, "Alle Chars", &text, SendResult::Skipped("Storage Plan wird nicht per Telegram geschickt".into()));
+                    continue;
+                }
+                let (Ok(bot), Some(chat)) = (Bot::with_base(&base, &cfg.token), cfg.chat_id) else { continue };
+                let mut r = bot.send(chat, &text);
+                if let (Ok(()), Some(png)) = (&r, &png) {
+                    r = bot.send_photo(chat, png, "Status in Grindwatch");
+                }
+                let shown = if png.is_some() { format!("{}\n(mit Bild der Übersicht)", text) } else { text };
+                record(&state, "Alle Chars", &shown, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
+                if let Err(e) = r {
+                    lock().status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                }
+            }
+            Cmd::Save => {
+                let cfg = lock().cfg.clone();
+                if let Err(e) = save(&cfg) {
+                    lock().status = Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notify::{Category, Event, Incident, What};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    const TOKEN: &str = "4242:Test_Token_ohne_Bedeutung_0000";
+
+    #[test]
+    fn history_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_tg_hist_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("telegram-verlauf.csv");
+        let state = Mutex::new(TgState { cfg: TelegramConfig::default(), status: Status::Idle, history: Default::default(), log: Some(path.clone()) });
+        record(&state, "Lisel_Hexe", "☠️ Lisel_Hexe ist tot (HP 0)\nWie: HP schnell; 6 Monster", SendResult::Sent);
+        record(&state, "Bandito", "⚖️ Gewicht", SendResult::Skipped("für diesen Char ausgeschaltet".into()));
+        record(&state, "Test", TEST_TEXT, SendResult::Failed("Keine Verbindung".into()));
+        let back = read_history(&std::fs::read_to_string(&path).unwrap());
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0].char, "Lisel_Hexe");
+        assert_eq!(back[0].text, "☠️ Lisel_Hexe ist tot (HP 0) / Wie: HP schnell, 6 Monster");
+        assert_eq!(back[1].result, SendResult::Skipped("für diesen Char ausgeschaltet".into()));
+        assert_eq!(back[2].result, SendResult::Failed("Keine Verbindung".into()));
+        assert_eq!(state.lock().unwrap().history.len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tokens_from_pasted_text() {
+        assert_eq!(clean_token(TOKEN).as_deref(), Some(TOKEN));
+        assert_eq!(clean_token(&format!("  {}\n", TOKEN)).as_deref(), Some(TOKEN));
+        assert_eq!(clean_token(&format!("\"{}\"", TOKEN)).as_deref(), Some(TOKEN));
+        assert_eq!(clean_token(&format!("bot{}", TOKEN)).as_deref(), Some(TOKEN));
+        for bad in ["", "hallo", "4242", "4242:", ":Test_Token_ohne_Bedeutung_0000", "abc:Test_Token_ohne_Bedeutung_0000", "4242:Test/../getMe?x=AAAAAAAAAAAAAAAA", "4242:Test_Token ohne_Bedeutung_0000"] {
+            assert_eq!(clean_token(bad), None, "{bad:?}");
+        }
+        assert_eq!(Bot::new("kein token").unwrap_err(), TgError::TokenFormat);
+        assert!(!format!("{:?}", Bot::new(TOKEN).unwrap()).contains("Test_Token"));
+    }
+
+    #[test]
+    fn get_me_answers() {
+        let ok = r#"{"ok":true,"result":{"id":110201543,"is_bot":true,"first_name":"RO Tracker","username":"mein_ro_bot","can_join_groups":true}}"#;
+        assert_eq!(parse_get_me(200, ok), Ok(BotInfo { first_name: "RO Tracker".into(), username: "mein_ro_bot".into() }));
+        assert_eq!(parse_get_me(401, r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#), Err(TgError::Unauthorized));
+        assert_eq!(parse_get_me(404, r#"{"ok":false,"error_code":404,"description":"Not Found"}"#), Err(TgError::Unauthorized));
+        assert_eq!(parse_get_me(404, "<html>Not Found</html>"), Err(TgError::Unauthorized));
+        assert_eq!(parse_get_me(502, "<html>Bad Gateway</html>"), Err(TgError::Server(502)));
+        assert_eq!(parse_get_me(200, "{}"), Err(TgError::BadAnswer));
+        assert_eq!(parse_get_me(200, "kaputt"), Err(TgError::BadAnswer));
+    }
+
+    #[test]
+    fn get_updates_answers() {
+        assert_eq!(parse_updates(200, r#"{"ok":true,"result":[]}"#), Ok(None), "no message to the bot yet");
+        let body = r#"{"ok":true,"result":[
+            {"update_id":1,"message":{"message_id":1,"from":{"id":5,"is_bot":false,"first_name":"Robert"},"chat":{"id":5,"first_name":"Robert","type":"private"},"date":1760000000,"text":"/start"}},
+            {"update_id":2,"message":{"message_id":2,"from":{"id":9,"is_bot":false,"first_name":"Gruppe"},"chat":{"id":-100,"title":"RO","type":"group"},"date":1760000100,"text":"hi"}},
+            {"update_id":3,"edited_message":{"message_id":1,"chat":{"id":5,"type":"private"},"date":1760000200}},
+            {"update_id":4,"message":{"message_id":3,"from":{"id":7,"is_bot":false,"first_name":"Robert Handy","username":"robert"},"chat":{"id":7,"first_name":"Robert Handy","username":"robert","type":"private"},"date":1760000050,"text":"hallo"}}
+        ]}"#;
+        assert_eq!(parse_updates(200, body), Ok(Some(ChatInfo { chat_id: 7, first_name: "Robert Handy".into() })), "newest private message");
+        assert_eq!(
+            parse_updates(409, r#"{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"}"#),
+            Err(TgError::Conflict)
+        );
+        assert_eq!(parse_updates(401, r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#), Err(TgError::Unauthorized));
+    }
+
+    #[test]
+    fn send_message_answers() {
+        let ok = r#"{"ok":true,"result":{"message_id":12,"from":{"id":1,"is_bot":true,"first_name":"RO Tracker"},"chat":{"id":7,"type":"private"},"date":1760000300,"text":"x"}}"#;
+        assert_eq!(parse_send(200, ok), Ok(()));
+        assert_eq!(parse_send(403, r#"{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}"#), Err(TgError::Forbidden));
+        assert_eq!(parse_send(400, r#"{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}"#), Err(TgError::ChatNotFound));
+        assert_eq!(
+            parse_send(429, r#"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 7","parameters":{"retry_after":7}}"#),
+            Err(TgError::Flood(7))
+        );
+        assert_eq!(
+            parse_send(400, r#"{"ok":false,"error_code":400,"description":"Bad Request: message text is empty"}"#),
+            Err(TgError::Api(400, "Bad Request: message text is empty".into()))
+        );
+        assert!(TgError::Flood(7).transient() && !TgError::Flood(60).transient() && !TgError::Unauthorized.transient());
+        for e in [TgError::Unauthorized, TgError::NoMessage("mein_ro_bot".into()), TgError::Timeout, TgError::Offline] {
+            assert!(!e.german().is_empty());
+        }
+        assert!(TgError::NoMessage("mein_ro_bot".into()).german().contains("@mein_ro_bot"));
+    }
+
+    /// A tiny HTTP server on localhost standing in for api.telegram.org: answers each request
+    /// with `answer(path, body)` and records (path, body).
+    fn mock(answer: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let lg = log.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head_end, len) = loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break (None, 0);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                        let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                        break (Some(p + 4), len);
+                    }
+                };
+                let Some(start) = head_end else { continue };
+                while buf.len() < start + len {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf[..start]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let body = String::from_utf8_lossy(&buf[start..(start + len).min(buf.len())]).to_string();
+                let (status, text) = answer(&path, &body);
+                lg.lock().unwrap().push((path, body));
+                let resp = format!("HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, text.len(), text);
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (base, log)
+    }
+
+    fn telegram_like(path: &str, _body: &str) -> (u16, String) {
+        if !path.starts_with(&format!("/bot{}/", TOKEN)) {
+            return (404, r#"{"ok":false,"error_code":404,"description":"Not Found"}"#.into());
+        }
+        let method = path.rsplit('/').next().unwrap_or("");
+        let ok = match method {
+            "getMe" => r#"{"ok":true,"result":{"id":110201543,"is_bot":true,"first_name":"RO Tracker","username":"mein_ro_bot"}}"#,
+            "getUpdates" => r#"{"ok":true,"result":[{"update_id":5,"message":{"message_id":1,"from":{"id":77,"is_bot":false,"first_name":"Robert"},"chat":{"id":77,"first_name":"Robert","type":"private"},"date":1760000000,"text":"/start"}}]}"#,
+            "sendMessage" | "sendPhoto" => r#"{"ok":true,"result":{"message_id":9,"chat":{"id":77,"type":"private"},"date":1760000001}}"#,
+            _ => return (404, r#"{"ok":false,"error_code":404,"description":"Not Found"}"#.into()),
+        };
+        (200, ok.into())
+    }
+
+    #[test]
+    fn requests_against_a_local_server() {
+        let (base, log) = mock(telegram_like);
+        let bot = Bot::with_base(&base, TOKEN).unwrap().with_timeout(Duration::from_secs(5));
+        let me = bot.get_me().unwrap();
+        assert_eq!(me.username, "mein_ro_bot");
+        assert_eq!(bot.find_chat(&me).unwrap(), ChatInfo { chat_id: 77, first_name: "Robert".into() });
+        bot.send(77, "⚖️ Lisel_Hexe: Gewicht 55 % \"x\"").unwrap();
+        let wrong = Bot::with_base(&base, "999999:Falscher_Token_ohne_Bedeutung").unwrap();
+        assert_eq!(wrong.get_me(), Err(TgError::Unauthorized));
+        let log = log.lock().unwrap();
+        let sent = log.iter().find(|(p, _)| p.ends_with("/sendMessage")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&sent.1).unwrap();
+        assert_eq!(v["chat_id"], 77);
+        assert_eq!(v["text"], "⚖️ Lisel_Hexe: Gewicht 55 % \"x\"");
+        assert!(log.iter().any(|(p, b)| p.ends_with("/getUpdates") && b.contains("\"allowed_updates\":[\"message\"]")));
+    }
+
+    #[test]
+    fn photo_as_multipart() {
+        let (base, log) = mock(telegram_like);
+        let bot = Bot::with_base(&base, TOKEN).unwrap().with_timeout(Duration::from_secs(5));
+        let png = crate::imageops::png_bytes_rgba(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        bot.send_photo(77, &png, "Status in Grindwatch").unwrap();
+        let log = log.lock().unwrap();
+        let (path, body) = log.iter().find(|(p, _)| p.ends_with("/sendPhoto")).unwrap();
+        assert!(path.ends_with("/sendPhoto"));
+        assert!(body.contains("name=\"chat_id\"\r\n\r\n77\r\n"), "{body}");
+        assert!(body.contains("name=\"caption\"\r\n\r\nStatus in Grindwatch\r\n"));
+        assert!(body.contains("name=\"photo\"; filename=\"status.png\"\r\nContent-Type: image/png"));
+        assert!(body.contains("PNG"));
+    }
+
+    #[test]
+    fn one_retry_after_a_server_error() {
+        let calls = Arc::new(Mutex::new(0));
+        let c = calls.clone();
+        let (base, _) = mock(move |p, b| {
+            let mut n = c.lock().unwrap();
+            *n += 1;
+            if *n == 1 {
+                (502, "<html>Bad Gateway</html>".into())
+            } else {
+                telegram_like(p, b)
+            }
+        });
+        let bot = Bot::with_base(&base, TOKEN).unwrap().with_timeout(Duration::from_secs(2));
+        bot.send(77, "hallo").unwrap();
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_silent_server_times_out() {
+        // A server that never answers: a timeout, not a hang.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://127.0.0.1:{}", silent.local_addr().unwrap().port());
+        let bot = Bot::with_base(&addr, TOKEN).unwrap().with_timeout(Duration::from_millis(600));
+        let t = Instant::now();
+        let e = bot.get_me().unwrap_err();
+        assert!(matches!(e, TgError::Timeout | TgError::Offline), "{:?}", e);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        drop(silent);
+    }
+
+    #[test]
+    fn nobody_listening() {
+        let closed = Bot::with_base("http://127.0.0.1:9", TOKEN).unwrap().with_timeout(Duration::from_millis(600));
+        assert!(matches!(closed.get_me(), Err(TgError::Offline | TgError::Timeout)));
+    }
+
+    fn wait(n: &Notifier, done: impl Fn(&TgState) -> bool) {
+        let t = Instant::now();
+        while !done(&n.state()) {
+            assert!(t.elapsed() < Duration::from_secs(15), "{:?}", n.state().status);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn notifier_connects_tests_and_sends() {
+        let (base, log) = mock(telegram_like);
+        let saved: Arc<Mutex<Vec<TelegramConfig>>> = Arc::new(Mutex::new(Vec::new()));
+        let sv = saved.clone();
+        let n = Notifier::spawn(TelegramConfig::default(), &base, Box::new(move |c| {
+            sv.lock().unwrap().push(c.clone());
+            Ok(())
+        }));
+        // Not connected yet: notes are dropped.
+        let ev = |what: What| Event { char: "Lisel_Hexe".into(), what, map: Some("Nordfeld Cave 2F".into()), at: 0.0, cause: None, since: None };
+        assert!(n.send(Cmd::Note(ev(What::Incident(Incident::HpZero)).note(&|_| "14:32".into()))));
+        n.act(Cmd::Connect("kaputt".into()), "verbinde…");
+        wait(&n, |s| matches!(s.status, Status::Failed(_)));
+        assert_eq!(n.state().status, Status::Failed(TgError::TokenFormat.german()));
+        n.act(Cmd::Connect(format!(" {} ", TOKEN)), "verbinde…");
+        wait(&n, |s| matches!(s.status, Status::Done(_)));
+        {
+            let s = n.state();
+            assert!(s.cfg.connected());
+            assert_eq!((s.cfg.chat_id, s.cfg.bot_username.as_str(), s.cfg.chat_name.as_str()), (Some(77), "mein_ro_bot", "Robert"));
+            assert_eq!(s.cfg.token, TOKEN);
+        }
+        assert_eq!(saved.lock().unwrap().last().map(|c| c.chat_id), Some(Some(77)));
+        n.act(Cmd::Test, "sende…");
+        wait(&n, |s| matches!(&s.status, Status::Done(t) if t.starts_with("Testnachricht")));
+        n.send(Cmd::Note(ev(What::Incident(Incident::HpZero)).note(&|_| "14:32".into())));
+        n.send(Cmd::Note(ev(What::Incident(Incident::HpZero)).note(&|_| "14:33".into())));
+        let muted = Event { char: "Bandito".into(), what: What::Card("Poring Card".into()), map: None, at: 0.0, cause: None, since: None };
+        n.state().cfg.set_muted("Bandito", true);
+        n.send(Cmd::Note(muted.note(&|_| "14:34".into())));
+        n.send(Cmd::Note(ev(What::Card("Poring Card".into())).note(&|_| "14:35".into())));
+        let t = Instant::now();
+        while log.lock().unwrap().iter().filter(|(p, _)| p.ends_with("/sendMessage")).count() < 3 && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let texts: Vec<String> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| p.ends_with("/sendMessage"))
+            .map(|(_, b)| serde_json::from_str::<serde_json::Value>(b).unwrap()["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                TEST_TEXT.to_string(),
+                "☠️ Lisel_Hexe ist tot (HP 0) · Nordfeld Cave 2F · 14:32".to_string(),
+                "🃏 Lisel_Hexe hat eine Karte gefunden: Poring Card · Nordfeld Cave 2F · 14:35".to_string(),
+            ],
+            "second death within the cooldown and the muted char are not sent"
+        );
+        assert_eq!(ev(What::Card("x Card".into())).category(), Category::Card);
+        n.act(Cmd::Disconnect, "trenne…");
+        wait(&n, |s| !s.cfg.connected() && matches!(s.status, Status::Done(_)));
+        let last = saved.lock().unwrap().last().cloned().unwrap();
+        assert!(last.token.is_empty() && last.chat_id.is_none() && last.muted == vec!["Bandito".to_string()]);
+    }
+
+    #[test]
+    fn notifier_reports_no_message_and_bad_token() {
+        let (base, _) = mock(|p, b| if p.ends_with("/getUpdates") { (200, r#"{"ok":true,"result":[]}"#.into()) } else { telegram_like(p, b) });
+        let n = Notifier::spawn(TelegramConfig::default(), &base, Box::new(|_| Ok(())));
+        n.act(Cmd::Connect(TOKEN.into()), "verbinde…");
+        wait(&n, |s| matches!(s.status, Status::Failed(_)));
+        assert_eq!(n.state().status, Status::Failed(TgError::NoMessage("mein_ro_bot".into()).german()));
+        assert!(!n.state().cfg.connected());
+        n.act(Cmd::Connect("12345:Anderer_Token_ohne_Bedeutung".into()), "verbinde…");
+        wait(&n, |s| matches!(&s.status, Status::Failed(t) if t.contains("401")));
+        let shown = format!("{:?}", n.state());
+        assert!(!shown.contains("Anderer_Token") && !shown.contains("Test_Token"), "{}", shown);
+    }
+}

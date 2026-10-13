@@ -1,0 +1,850 @@
+use crate::bar::BarCalib;
+use crate::exptable::{default_base_table, ExpTable};
+use crate::parser::ParserConfig;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct CharacterConfig {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub level: u32,
+    pub chat: Option<Region>,
+    pub bar: Option<Region>,
+    pub bar_calib: Option<BarCalib>,
+    pub auto: bool,
+    pub level_region: Option<Region>,
+    pub name_region: Option<Region>,
+    pub name_auto: bool,
+}
+
+impl Default for CharacterConfig {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            name: "Assassin Cross".into(),
+            enabled: true,
+            level: 50,
+            chat: None,
+            bar: None,
+            bar_calib: None,
+            auto: true,
+            level_region: None,
+            name_region: None,
+            name_auto: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct OcrConfig {
+    pub scale: u32,
+    pub invert: bool,
+    pub language: String,
+}
+
+impl Default for OcrConfig {
+    fn default() -> Self {
+        Self { scale: 3, invert: true, language: "auto".into() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct AppConfig {
+    pub characters: Vec<CharacterConfig>,
+    pub poll_ms: u64,
+    pub idle_pause_secs: u64,
+    pub tolerance_pct: f64,
+    pub ocr: OcrConfig,
+    pub parser: ParserConfig,
+    pub base_exp_table: ExpTable,
+    pub autostart: bool,
+    pub start_menu: bool,
+    pub always_on_top: bool,
+    pub save_debug_frames: bool,
+    pub hunt_enabled: bool,
+    pub hunt_min_alarm_secs: u64,
+    pub hunt_flash: bool,
+    pub hunt_sound: bool,
+    pub compact: bool,
+    /// Weight share (in %) at which the inventory counts as full, as set for autohunt in the game.
+    pub weight_full_pct: f64,
+    /// From this weight share (in %) the full warning (alert) comes.
+    pub weight_warn_pct: f64,
+    /// Weight share from which the app shows the weight red, and yellow.
+    #[serde(default = "default_weight_red")]
+    pub weight_red_pct: f64,
+    #[serde(default = "default_weight_yellow")]
+    pub weight_yellow_pct: f64,
+    /// Telegram notifications (bot token, chat, what to send).
+    pub telegram: TelegramConfig,
+    /// Market prices from player stores: sharing them, the server (see `market`).
+    pub market: MarketConfig,
+}
+
+/// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
+/// this file and never go into logs or error texts (hence no derived `Debug`).
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct MarketConfig {
+    /// Prices read in player stores go to the market server.
+    pub share: bool,
+    /// The market server prices go to and the "Markt" page asks (empty: none yet). The
+    /// environment variable `GRINDWATCH_MARKET_URL` takes precedence.
+    pub server_url: String,
+    /// Key the market server wants with uploads (empty: none).
+    pub upload_key: String,
+    /// Random id of this installation, for the server's rate limits. No personal data.
+    pub install_id: String,
+    /// Game server or region sent with every price; store windows do not show it, so it is set
+    /// here when prices of different servers must not mix (empty: none).
+    pub region: String,
+    /// The market server runs inside this tracker (on the PC that collects for everyone).
+    pub server_on: bool,
+    /// Address and port it listens on; 127.0.0.1 keeps it to this PC (a tunnel forwards to it).
+    pub server_bind: String,
+    /// Key uploads must carry (empty: none).
+    pub server_key: String,
+}
+
+impl Default for MarketConfig {
+    fn default() -> Self {
+        Self {
+            share: true,
+            server_url: String::new(),
+            upload_key: String::new(),
+            install_id: String::new(),
+            region: String::new(),
+            server_on: false,
+            server_bind: crate::market::DEFAULT_BIND.into(),
+            server_key: String::new(),
+        }
+    }
+}
+
+impl std::fmt::Debug for MarketConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let set = |k: &str| if k.is_empty() { "" } else { "<gesetzt>" };
+        f.debug_struct("MarketConfig")
+            .field("share", &self.share)
+            .field("server_url", &self.server_url)
+            .field("upload_key", &set(&self.upload_key))
+            .field("region", &self.region)
+            .field("server_on", &self.server_on)
+            .field("server_bind", &self.server_bind)
+            .field("server_key", &set(&self.server_key))
+            .finish()
+    }
+}
+
+/// Telegram notifications. The token is like a password: it stays in this file on this PC and
+/// never goes into logs or error texts (hence no derived `Debug`).
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct TelegramConfig {
+    pub token: String,
+    /// The private chat the messages go to (taken from the newest message to the bot).
+    pub chat_id: Option<i64>,
+    /// The bot's name and username, and the first name of the chat partner, for the status.
+    pub bot_name: String,
+    pub bot_username: String,
+    pub chat_name: String,
+    /// The game overlay (header button). Kept here with the other window settings, since this
+    /// part of the file is what the window saves.
+    pub overlay: OverlayConfig,
+    /// The Landgris calculator window (see `calc`).
+    pub calc: CalcConfig,
+    /// The two weight warnings: on/off (the names stay from the first version) and their shares
+    /// in %.
+    pub weight_55: bool,
+    pub weight_66: bool,
+    pub weight_low_pct: u8,
+    pub weight_high_pct: u8,
+    pub dead_or_stopped: bool,
+    pub card: bool,
+    /// No EXP and no Zeny for 5 minutes after a long steady run.
+    pub no_progress: bool,
+    /// The storage plan (when to empty which inventories) shows in the overview. It is never
+    /// sent by Telegram: the messages warn about the weight instead.
+    pub plan_show: bool,
+    /// Night rest for the storage plan: no run in it. Bedtime in minutes after midnight, and
+    /// hours of sleep.
+    pub sleep_on: bool,
+    pub sleep_start_min: u32,
+    pub sleep_hours: f64,
+    /// No storage run during the War of Emperium (official times; SEA instead of EU).
+    pub woe_on: bool,
+    pub woe_sea: bool,
+    /// A regular time away from the PC (work, out): no storage run in it. Local minutes after
+    /// midnight, weekdays as bits (bit 0 = Monday).
+    pub away_on: bool,
+    pub away_start_min: u32,
+    pub away_end_min: u32,
+    pub away_days: u8,
+    /// Characters the player marked as having the Gym Pass already (no hint about it).
+    pub gym_pass: Vec<String>,
+    /// Earlier versions counted SP potions only for the characters listed here; now every
+    /// character's potions are counted. Kept so old files load.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sp_pots: Vec<String>,
+    /// Per character the items that are its SP potions and its heal potions (icon signatures,
+    /// see `pots`; found by what the autopot drinks, or added by the player), and the items the
+    /// player took out of them (never added again by themselves).
+    pub sp_pot_items: std::collections::BTreeMap<String, Vec<String>>,
+    pub sp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
+    pub hp_pot_items: std::collections::BTreeMap<String, Vec<String>>,
+    pub hp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
+    /// Earlier versions knew one SP potion per character: read once and moved into
+    /// `sp_pot_items` by `AppConfig::load`, no longer written.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sp_pot_item: std::collections::BTreeMap<String, String>,
+    /// A message when a character's SP or heal potions last less than an hour, when they are
+    /// gone, and when its inventory is closed (nothing can be counted then).
+    pub pots_msg: bool,
+    /// A message when a hunting character's inventory stays closed or off the potion tab.
+    pub inv_msg: bool,
+    /// Characters without messages; every other character gets them, new ones too.
+    pub muted: Vec<String>,
+}
+
+impl Default for TelegramConfig {
+    fn default() -> Self {
+        Self {
+            token: String::new(),
+            chat_id: None,
+            bot_name: String::new(),
+            bot_username: String::new(),
+            chat_name: String::new(),
+            overlay: OverlayConfig::default(),
+            calc: CalcConfig::default(),
+            weight_55: true,
+            weight_66: true,
+            weight_low_pct: crate::notify::WEIGHT_STEPS[0],
+            weight_high_pct: crate::notify::WEIGHT_STEPS[1],
+            dead_or_stopped: true,
+            card: true,
+            no_progress: true,
+            plan_show: true,
+            sleep_on: true,
+            sleep_start_min: 23 * 60 + 30,
+            sleep_hours: 9.0,
+            woe_on: true,
+            away_on: false,
+            away_start_min: 8 * 60,
+            away_end_min: 17 * 60,
+            away_days: 0b001_1111,
+            gym_pass: Vec::new(),
+            sp_pots: Vec::new(),
+            pots_msg: true,
+            inv_msg: true,
+            sp_pot_items: std::collections::BTreeMap::new(),
+            sp_pot_removed: std::collections::BTreeMap::new(),
+            hp_pot_items: std::collections::BTreeMap::new(),
+            hp_pot_removed: std::collections::BTreeMap::new(),
+            sp_pot_item: std::collections::BTreeMap::new(),
+            woe_sea: false,
+            muted: Vec::new(),
+        }
+    }
+}
+
+/// The game overlay: small windows of the tracker's own above the game clients.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub on: bool,
+    /// A small panel on every game window, following it. Files of earlier versions, which only
+    /// knew the overview, load with it on: the player asked for the overlay on every client.
+    pub per_client: bool,
+    /// The overview of all characters in one window of its own (the first kind of overlay).
+    pub overview: bool,
+    /// Where the panel sits inside each game window.
+    pub anchor: OverlayAnchor,
+    /// Clicks go through the overview into the game below it; off to move it. The panels on the
+    /// game windows always let clicks through.
+    pub click_through: bool,
+    /// Opacity in % (40 to 100).
+    pub opacity_pct: u8,
+    /// Only characters that have a problem right now.
+    pub only_warnings: bool,
+    /// Top left corner of the overview on the desktop in points, once moved.
+    pub pos: Option<[f32; 2]>,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self { on: false, per_client: true, overview: false, anchor: OverlayAnchor::default(), click_through: true, opacity_pct: 90, only_warnings: false, pos: None }
+    }
+}
+
+/// Where the per-window panel sits in a game window. Saved as a word; a word this version does
+/// not know (written by a later one) loads as the default instead of failing the whole file.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "String", into = "String")]
+pub enum OverlayAnchor {
+    /// Top centre: the game draws no HUD there.
+    #[default]
+    TopCenter,
+    /// Bottom centre, just above the EXP bars.
+    BottomCenter,
+    /// Top right, below the minimap and the map name.
+    TopRight,
+}
+
+impl OverlayAnchor {
+    pub const ALL: [OverlayAnchor; 3] = [OverlayAnchor::TopCenter, OverlayAnchor::BottomCenter, OverlayAnchor::TopRight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OverlayAnchor::TopCenter => "oben Mitte",
+            OverlayAnchor::BottomCenter => "unten Mitte",
+            OverlayAnchor::TopRight => "oben rechts unter der Minimap",
+        }
+    }
+}
+
+impl From<String> for OverlayAnchor {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "bottom_center" => OverlayAnchor::BottomCenter,
+            "top_right" => OverlayAnchor::TopRight,
+            _ => OverlayAnchor::TopCenter,
+        }
+    }
+}
+
+impl From<OverlayAnchor> for String {
+    fn from(a: OverlayAnchor) -> Self {
+        match a {
+            OverlayAnchor::TopCenter => "top_center",
+            OverlayAnchor::BottomCenter => "bottom_center",
+            OverlayAnchor::TopRight => "top_right",
+        }
+        .to_string()
+    }
+}
+
+/// The Landgris calculator window.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct CalcConfig {
+    /// The calculator window stays above the game windows.
+    pub on_top: bool,
+}
+
+impl Default for CalcConfig {
+    fn default() -> Self {
+        Self { on_top: true }
+    }
+}
+
+impl std::fmt::Debug for TelegramConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramConfig")
+            .field("token", &if self.token.is_empty() { "" } else { "<gesetzt>" })
+            .field("chat_id", &self.chat_id.map(|_| "<gesetzt>"))
+            .field("bot_username", &self.bot_username)
+            .field("weight_55", &self.weight_55)
+            .field("weight_66", &self.weight_66)
+            .field("weight_low_pct", &self.weight_low_pct)
+            .field("weight_high_pct", &self.weight_high_pct)
+            .field("dead_or_stopped", &self.dead_or_stopped)
+            .field("card", &self.card)
+            .field("no_progress", &self.no_progress)
+            .field("plan_show", &self.plan_show)
+            .field("sleep_on", &self.sleep_on)
+            .field("sleep_start_min", &self.sleep_start_min)
+            .field("sleep_hours", &self.sleep_hours)
+            .field("woe_on", &self.woe_on)
+            .field("woe_sea", &self.woe_sea)
+            .field("muted", &self.muted)
+            .finish()
+    }
+}
+
+impl TelegramConfig {
+    /// A token and a chat to write to.
+    pub fn connected(&self) -> bool {
+        !self.token.is_empty() && self.chat_id.is_some()
+    }
+
+    pub fn wants(&self, c: crate::notify::Category) -> bool {
+        use crate::notify::Category::*;
+        match c {
+            Weight55 => self.weight_55,
+            Weight66 => self.weight_66,
+            DeadOrStopped => self.dead_or_stopped,
+            Card => self.card,
+            NoProgress => self.no_progress,
+            // The storage plan shows in the window only.
+            Plan => false,
+            Pots => self.pots_msg,
+            Inventory => self.inv_msg,
+        }
+    }
+
+    /// The time away from the PC, if set.
+    pub fn away(&self) -> Option<crate::storageplan::Away> {
+        (self.away_on && self.away_days != 0 && self.away_start_min != self.away_end_min)
+            .then(|| crate::storageplan::Away { start_min: self.away_start_min % 1440, end_min: self.away_end_min % 1440, days: self.away_days })
+    }
+
+    /// The night rest for the storage plan, if set.
+    pub fn sleep(&self) -> Option<crate::storageplan::Sleep> {
+        self.sleep_on.then(|| crate::storageplan::Sleep { start_min: self.sleep_start_min % 1440, hours: self.sleep_hours.clamp(1.0, 16.0) })
+    }
+
+    /// The two weight warnings in %, the lower first (1 to 99).
+    pub fn weight_steps(&self) -> [u8; 2] {
+        let (a, b) = (self.weight_low_pct.clamp(1, 99), self.weight_high_pct.clamp(1, 99));
+        [a.min(b), a.max(b)]
+    }
+
+    pub fn is_muted(&self, name: &str) -> bool {
+        let k = crate::names::ident(name);
+        self.muted.iter().any(|m| crate::names::ident(m) == k)
+    }
+
+    /// Whether a message of this kind about this char stays quiet. Counting SP-Pots is switched
+    /// on per char, which already asks for its messages: they go out even for a muted char.
+    /// (Potions are counted for every character now; the potion messages were asked for, so
+    /// they still go out for a muted char.)
+    pub fn silenced(&self, name: &str, c: crate::notify::Category) -> bool {
+        c != crate::notify::Category::Pots && self.is_muted(name)
+    }
+
+    fn pot_lists(&self, hp: bool) -> (&std::collections::BTreeMap<String, Vec<String>>, &std::collections::BTreeMap<String, Vec<String>>) {
+        if hp {
+            (&self.hp_pot_items, &self.hp_pot_removed)
+        } else {
+            (&self.sp_pot_items, &self.sp_pot_removed)
+        }
+    }
+
+    fn pot_lists_mut(&mut self, hp: bool) -> (&mut std::collections::BTreeMap<String, Vec<String>>, &mut std::collections::BTreeMap<String, Vec<String>>) {
+        if hp {
+            (&mut self.hp_pot_items, &mut self.hp_pot_removed)
+        } else {
+            (&mut self.sp_pot_items, &mut self.sp_pot_removed)
+        }
+    }
+
+    /// The heal (`hp`) or SP potions of a character (signatures as hex).
+    pub fn pot_items(&self, name: &str, hp: bool) -> &[String] {
+        self.pot_lists(hp).0.iter().find(|(k, _)| crate::names::same_char(k, name)).map_or(&[], |(_, v)| v.as_slice())
+    }
+
+    /// The heal or SP potions of a character as signatures.
+    pub fn pot_sigs(&self, name: &str, hp: bool) -> Vec<crate::pots::Sig> {
+        self.pot_items(name, hp).iter().filter_map(|h| crate::pots::sig_from_hex(h)).collect()
+    }
+
+    /// Whether the player took the item out of the character's heal or SP potions.
+    pub fn pot_removed(&self, name: &str, hp: bool, sig: &crate::pots::Sig) -> bool {
+        self.pot_lists(hp).1.iter().any(|(k, v)| crate::names::same_char(k, name) && crate::pots::listed(v, sig))
+    }
+
+    fn entry<'a>(map: &'a mut std::collections::BTreeMap<String, Vec<String>>, name: &str) -> &'a mut Vec<String> {
+        let key = map.keys().find(|k| crate::names::same_char(k, name)).cloned().unwrap_or_else(|| name.to_string());
+        map.entry(key).or_default()
+    }
+
+    /// Counts the item as heal or SP potion of the character (from now on, also after a
+    /// restart); one item is never both. Returns whether it was new.
+    pub fn add_pot_item(&mut self, name: &str, hp: bool, sig: &crate::pots::Sig) -> bool {
+        {
+            let (other, _) = self.pot_lists_mut(!hp);
+            crate::pots::unlist(Self::entry(other, name), sig);
+            other.retain(|_, v| !v.is_empty());
+        }
+        let (items, removed) = self.pot_lists_mut(hp);
+        crate::pots::unlist(Self::entry(removed, name), sig);
+        removed.retain(|_, v| !v.is_empty());
+        let list = Self::entry(items, name);
+        let new = !crate::pots::listed(list, sig);
+        if new {
+            list.push(crate::pots::sig_hex(sig));
+        }
+        new
+    }
+
+    /// Stops counting the item (all signatures of it) as heal or SP potion of the character.
+    pub fn remove_pot_item(&mut self, name: &str, hp: bool, sig: &crate::pots::Sig) {
+        let (items, removed) = self.pot_lists_mut(hp);
+        crate::pots::unlist(Self::entry(items, name), sig);
+        items.retain(|_, v| !v.is_empty());
+        let removed = Self::entry(removed, name);
+        if !crate::pots::listed(removed, sig) {
+            removed.push(crate::pots::sig_hex(sig));
+        }
+    }
+
+    pub fn sp_items(&self, name: &str) -> &[String] {
+        self.pot_items(name, false)
+    }
+
+    pub fn sp_sigs(&self, name: &str) -> Vec<crate::pots::Sig> {
+        self.pot_sigs(name, false)
+    }
+
+    pub fn sp_removed(&self, name: &str, sig: &crate::pots::Sig) -> bool {
+        self.pot_removed(name, false, sig)
+    }
+
+    pub fn add_sp_item(&mut self, name: &str, sig: &crate::pots::Sig) -> bool {
+        self.add_pot_item(name, false, sig)
+    }
+
+    pub fn remove_sp_item(&mut self, name: &str, sig: &crate::pots::Sig) {
+        self.remove_pot_item(name, false, sig)
+    }
+
+    /// The single SP potion of earlier versions joins the character's SP potions.
+    fn migrate_sp_pots(&mut self) {
+        for (name, hex) in std::mem::take(&mut self.sp_pot_item) {
+            let list = Self::entry(&mut self.sp_pot_items, &name);
+            if !list.contains(&hex) {
+                list.push(hex);
+            }
+        }
+    }
+
+    pub fn set_muted(&mut self, name: &str, muted: bool) {
+        let k = crate::names::ident(name);
+        self.muted.retain(|m| crate::names::ident(m) != k);
+        if muted {
+            self.muted.push(name.to_string());
+            self.muted.sort_by_key(|m| m.to_lowercase());
+        }
+    }
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            characters: vec![CharacterConfig::default()],
+            poll_ms: 500,
+            idle_pause_secs: 300,
+            tolerance_pct: 3.0,
+            ocr: OcrConfig::default(),
+            parser: ParserConfig::default(),
+            base_exp_table: default_base_table(),
+            autostart: true,
+            start_menu: true,
+            always_on_top: false,
+            save_debug_frames: false,
+            hunt_enabled: true,
+            hunt_min_alarm_secs: 120,
+            hunt_flash: true,
+            hunt_sound: false,
+            compact: false,
+            weight_full_pct: 68.0,
+            weight_warn_pct: 67.0,
+            weight_red_pct: default_weight_red(),
+            weight_yellow_pct: default_weight_yellow(),
+            telegram: TelegramConfig::default(),
+            market: MarketConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn hunt_cfg(&self) -> crate::hunt::HuntConfig {
+        crate::hunt::HuntConfig {
+            enabled: self.hunt_enabled,
+            min_alarm_secs: self.hunt_min_alarm_secs.max(30) as f64,
+            ..Default::default()
+        }
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.characters.iter().map(|c| c.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn load(path: &Path) -> AppConfig {
+        let mut cfg: AppConfig = load_json_or_keep(path);
+        if cfg.base_exp_table.is_empty() {
+            cfg.base_exp_table = default_base_table();
+        }
+        cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
+        cfg.ocr.scale = cfg.ocr.scale.clamp(1, 6);
+        cfg.telegram.migrate_sp_pots();
+        cfg
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        save_json(path, self).map_err(|e| e.to_string())
+    }
+}
+
+/// Reads a JSON file of the tracker. A missing file gives the default; a file that cannot be read
+/// as such (damaged, or written by something else) is kept as `<name>.defekt` before the default
+/// is used, so saving the default later never destroys the only copy of the data.
+pub fn load_json_or_keep<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    let Ok(bytes) = std::fs::read(path) else { return T::default() };
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            let mut keep = path.as_os_str().to_owned();
+            keep.push(".defekt");
+            let _ = std::fs::write(PathBuf::from(keep), &bytes);
+            T::default()
+        }
+    }
+}
+
+/// Serializes the partial writes of `config.json` (Telegram thread, market thread).
+static PART_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Writes the Telegram settings into `config.json` and leaves everything else in it as it is.
+/// Calls from different threads are serialized.
+pub fn save_telegram(path: &Path, tg: &TelegramConfig) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.telegram = tg.clone();
+    cfg.save(path)
+}
+
+/// Writes the market settings into `config.json` and leaves everything else in it as it is.
+pub fn save_market(path: &Path, market: &MarketConfig) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.market = market.clone();
+    cfg.save(path)
+}
+
+/// Writes a JSON file of the tracker through a temporary file, so a crash or a full disk never
+/// leaves half a file behind.
+pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let s = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, s)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Folder for settings and logs: `%APPDATA%\Grindwatch` on Windows.
+pub fn data_dir() -> PathBuf {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(p) = var("GRINDWATCH_HOME") {
+        return p;
+    }
+    #[cfg(windows)]
+    {
+        if let Some(a) = var("APPDATA") {
+            return a.join("Grindwatch");
+        }
+        if let Some(u) = var("USERPROFILE") {
+            return u.join("AppData").join("Roaming").join("Grindwatch");
+        }
+    }
+    if let Some(x) = var("XDG_CONFIG_HOME") {
+        return x.join("grindwatch");
+    }
+    if let Some(h) = var("HOME") {
+        return h.join(".config").join("grindwatch");
+    }
+    PathBuf::from(".")
+}
+
+/// Data folder of the versions before the rename (see `legacy`), unless `GRINDWATCH_HOME` sets
+/// the folder by hand.
+pub fn legacy_data_dir() -> Option<PathBuf> {
+    use crate::legacy::OLD_UNIX_DIR_NAME;
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if var("GRINDWATCH_HOME").is_some() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        if let Some(a) = var("APPDATA") {
+            return Some(a.join(crate::legacy::OLD_DIR_NAME));
+        }
+        if let Some(u) = var("USERPROFILE") {
+            return Some(u.join("AppData").join("Roaming").join(crate::legacy::OLD_DIR_NAME));
+        }
+    }
+    if let Some(x) = var("XDG_CONFIG_HOME") {
+        return Some(x.join(OLD_UNIX_DIR_NAME));
+    }
+    var("HOME").map(|h| h.join(".config").join(OLD_UNIX_DIR_NAME))
+}
+
+pub fn avatar_path(name: &str) -> PathBuf {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    data_dir().join("avatare").join(format!("{}.png", if safe.is_empty() { "_".into() } else { safe }))
+}
+
+pub fn config_path() -> PathBuf {
+    data_dir().join("config.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_defaults() {
+        let dir = std::env::temp_dir().join("grindwatch_cfg_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("config.json");
+        let d = AppConfig::load(&p);
+        assert_eq!(d.characters.len(), 1);
+        assert_eq!(d.base_exp_table.get(&75), Some(&1_698_195_300));
+        let mut c = d.clone();
+        c.characters[0].chat = Some(Region { x: -1920, y: 100, w: 500, h: 180 });
+        c.characters.push(CharacterConfig { id: c.next_id(), name: "Sinx".into(), ..Default::default() });
+        c.save(&p).unwrap();
+        let back = AppConfig::load(&p);
+        assert_eq!(back, c);
+        std::fs::write(&p, "{ kaputt").unwrap();
+        let broken = AppConfig::load(&p);
+        assert_eq!(broken, AppConfig::default());
+        assert!(dir.join("config.json.defekt").exists());
+        std::fs::write(&p, r#"{"poll_ms": 1, "characters": [{"name": "X"}]}"#).unwrap();
+        let partial = AppConfig::load(&p);
+        assert_eq!(partial.poll_ms, 150);
+        assert_eq!(partial.characters[0].name, "X");
+        assert_eq!(partial.characters[0].level, 50);
+        assert_eq!(partial.base_exp_table.len(), 60);
+    }
+
+    #[test]
+    fn telegram_settings_keep_the_rest_of_the_file() {
+        let dir = std::env::temp_dir().join("grindwatch_cfg_tg_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("config.json");
+        // A config.json of an earlier version: no "telegram" yet, all switches default on.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 70.0}"#).unwrap();
+        let old = AppConfig::load(&p);
+        assert_eq!(old.telegram, TelegramConfig::default());
+        assert!(!old.telegram.connected());
+        assert!(old.telegram.weight_55 && old.telegram.weight_66 && old.telegram.dead_or_stopped && old.telegram.card);
+        let mut tg = TelegramConfig { token: "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789".into(), chat_id: Some(77), ..Default::default() };
+        tg.set_muted("Bandito", true);
+        tg.set_muted("bandito", true);
+        assert_eq!(tg.muted, vec!["bandito".to_string()]);
+        assert!(tg.is_muted("Bandito"));
+        save_telegram(&p, &tg).unwrap();
+        let back = AppConfig::load(&p);
+        assert_eq!(back.telegram, tg);
+        assert_eq!(back.poll_ms, 700);
+        assert_eq!(back.weight_full_pct, 70.0);
+        tg.set_muted("Bandito", false);
+        assert!(tg.muted.is_empty());
+        // The token never shows in debug output.
+        let dbg = format!("{:?} {:?}", back, back.telegram);
+        assert!(!dbg.contains("ABCdef"), "{}", dbg);
+    }
+
+    #[test]
+    fn market_settings_keep_the_rest_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_market_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("config.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file of an earlier version: sharing on, no server, no address yet.
+        std::fs::write(&p, r#"{"poll_ms": 700}"#).unwrap();
+        let old = AppConfig::load(&p);
+        assert!(old.market.share && !old.market.server_on && old.market.server_url.is_empty());
+        assert_eq!(old.market.server_bind, "127.0.0.1:8787");
+        let m = MarketConfig { server_url: "https://markt.example.de".into(), upload_key: "geheim123".into(), server_key: "auch-geheim".into(), ..Default::default() };
+        save_market(&p, &m).unwrap();
+        let back = AppConfig::load(&p);
+        assert_eq!(back.market, m);
+        assert_eq!(back.poll_ms, 700);
+        let dbg = format!("{:?}", back);
+        assert!(!dbg.contains("geheim"), "{}", dbg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_single_sp_potion_of_old_files_is_kept() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_pots_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        let herb = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
+        let red = "fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a";
+        std::fs::write(&p, format!(r#"{{"telegram": {{"sp_pots": ["JustSage", "Sinx"], "sp_pot_item": {{"JustSage": "{}"}}}}}}"#, herb)).unwrap();
+        let old = AppConfig::load(&p);
+        assert!(old.telegram.sp_pot_item.is_empty());
+        assert_eq!(old.telegram.sp_items("JustSage"), &[herb.to_string()]);
+        assert_eq!(old.telegram.sp_items("justsage"), &[herb.to_string()]);
+        assert!(old.telegram.sp_items("Sinx").is_empty());
+        // Saved again: only the new key is written, and the choice stays.
+        old.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("sp_pot_item\""), "{}", text);
+        let back = AppConfig::load(&p);
+        assert_eq!(back, old);
+        // A second item joins, a variant of the first is no new item; removing one remembers it.
+        let mut tg = back.telegram;
+        let sig = |h: &str| crate::pots::sig_from_hex(h).unwrap();
+        assert!(tg.add_sp_item("JustSage", &sig(red)));
+        assert!(!tg.add_sp_item("JustSage", &sig("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf6c59a1")));
+        assert_eq!(tg.sp_sigs("JustSage"), vec![sig(herb), sig(red)]);
+        tg.remove_sp_item("JustSage", &sig(red));
+        assert_eq!(tg.sp_items("JustSage"), &[herb.to_string()]);
+        assert!(tg.sp_removed("JustSage", &sig(red)));
+        assert!(!tg.sp_removed("JustSage", &sig(herb)));
+        assert!(tg.add_sp_item("JustSage", &sig(red)));
+        assert!(!tg.sp_removed("JustSage", &sig(red)));
+        assert!(tg.sp_pot_removed.is_empty());
+        // Recognized as heal potion after all: one item is never both.
+        assert!(tg.add_pot_item("JustSage", true, &sig(red)));
+        assert_eq!(tg.pot_items("JustSage", true), &[red.to_string()]);
+        assert_eq!(tg.sp_items("JustSage"), &[herb.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_data_files_are_kept() {
+        use std::collections::BTreeMap;
+        let dir = std::env::temp_dir().join(format!("grindwatch_json_keep_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("loot-maps.json");
+        let empty: BTreeMap<String, u32> = load_json_or_keep(&p);
+        assert!(empty.is_empty(), "missing file: default");
+        assert!(!dir.join("loot-maps.json.defekt").exists());
+        let mut m = BTreeMap::new();
+        m.insert("Jürgens Map".to_string(), 7u32);
+        save_json(&p, &m).unwrap();
+        assert!(!dir.join("loot-maps.json.tmp").exists());
+        assert_eq!(load_json_or_keep::<BTreeMap<String, u32>>(&p), m);
+        std::fs::write(&p, b"{\"a\": 1, kaputt").unwrap();
+        let back: BTreeMap<String, u32> = load_json_or_keep(&p);
+        assert!(back.is_empty());
+        assert_eq!(std::fs::read(dir.join("loot-maps.json.defekt")).unwrap(), b"{\"a\": 1, kaputt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn default_weight_red() -> f64 {
+    60.0
+}
+
+fn default_weight_yellow() -> f64 {
+    50.0
+}

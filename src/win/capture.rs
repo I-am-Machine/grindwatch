@@ -1,0 +1,269 @@
+use crate::imageops::Rgba;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
+
+pub fn virtual_screen() -> (i32, i32, u32, u32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as u32,
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32,
+        )
+    }
+}
+
+pub fn capture(x: i32, y: i32, w: u32, h: u32) -> Result<Rgba, String> {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
+        return Err("Ungültiger Bereich".into());
+    }
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return Err("GetDC fehlgeschlagen".into());
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w as i32, h as i32);
+        let old = SelectObject(mem, bmp.into());
+        let blt = BitBlt(mem, 0, 0, w as i32, h as i32, Some(screen), x, y, SRCCOPY);
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        SelectObject(mem, old);
+        let lines = GetDIBits(mem, bmp, 0, h, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        blt.map_err(|e| format!("BitBlt: {}", e))?;
+        if lines == 0 {
+            return Err("GetDIBits fehlgeschlagen".into());
+        }
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            px[3] = 255;
+        }
+        Ok(Rgba { w, h, data: buf })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GameWindow {
+    pub hwnd: isize,
+    pub title: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub minimized: bool,
+}
+
+pub fn find_game_windows() -> Vec<GameWindow> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetClientRect, GetWindowTextW, IsIconic, IsWindowVisible};
+
+    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+        let out = &mut *(lp.0 as *mut Vec<GameWindow>);
+        if !IsWindowVisible(h).as_bool() {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(h, &mut buf);
+        if n <= 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&buf[..n as usize]);
+        let t = title.to_lowercase();
+        let browserish = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude"]
+            .iter()
+            .any(|b| t.contains(b));
+        if !t.starts_with("ragnarok") || browserish {
+            return BOOL(1);
+        }
+        // An Explorer window of a folder "Ragnarok…", a text file in Notepad or a browser tab
+        // carries the same title without being the game.
+        let mut class = [0u16; 128];
+        let n = GetClassNameW(h, &mut class);
+        if n > 0 && !is_game_class(&String::from_utf16_lossy(&class[..n as usize])) {
+            return BOOL(1);
+        }
+        let minimized = IsIconic(h).as_bool();
+        let mut r = RECT::default();
+        if GetClientRect(h, &mut r).is_err() {
+            return BOOL(1);
+        }
+        let mut p = POINT { x: 0, y: 0 };
+        let _ = ClientToScreen(h, &mut p);
+        let (w, hh) = ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32);
+        if !minimized && (w < 320 || hh < 240) {
+            return BOOL(1);
+        }
+        out.push(GameWindow { hwnd: h.0 as isize, title, x: p.x, y: p.y, w, h: hh, minimized });
+        BOOL(1)
+    }
+
+    let mut v: Vec<GameWindow> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    v
+}
+
+/// A game window's client area on the desktop. The process is per-monitor DPI aware, so these
+/// are physical screen pixels on every monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientArea {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// Minimized or hidden: nothing of it is on the screen.
+    pub minimized: bool,
+}
+
+/// Where the client area of the game window `hwnd` lies right now; `None` once it is gone.
+/// Read-only: these calls only ask the window manager, nothing is sent to the game window.
+pub fn client_area(hwnd: isize) -> Option<ClientArea> {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindow, IsWindowVisible};
+
+    unsafe {
+        let h = HWND(hwnd as *mut _);
+        if !IsWindow(Some(h)).as_bool() {
+            return None;
+        }
+        let minimized = IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool();
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r).ok()?;
+        let mut p = POINT { x: 0, y: 0 };
+        if !ClientToScreen(h, &mut p).as_bool() {
+            return None;
+        }
+        Some(ClientArea { x: p.x, y: p.y, w: (r.right - r.left).max(0) as u32, h: (r.bottom - r.top).max(0) as u32, minimized })
+    }
+}
+
+/// Whether the screen area `(x, y, w, h)` inside the game window `hwnd` shows something else
+/// than the game: another program's window in front of it, the tracker's main window, or no
+/// game at all (off the screen, on another virtual desktop).
+///
+/// Asks Windows which window a mouse click would reach at the corners and the centre of the
+/// area (`WindowFromPoint`), so its own rules decide what is in front: hidden, cloaked and
+/// click-through windows are skipped by Windows itself, which covers the tracker's panels on the
+/// game windows and the click-through overlays of other programs (Discord, GeForce). The
+/// tracker's own overview (always on top, ours) is ignored, as are windows of the game's own
+/// process and the stand-in Windows shows for a client that stopped responding (the panel then
+/// tells that the client hangs). Read-only: `WindowFromPoint` sends nothing to windows of other
+/// threads, and neither do the queries about the window found.
+pub fn area_covered(hwnd: isize, (x, y, w, h): (i32, i32, u32, u32)) -> bool {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, WS_EX_TOPMOST,
+    };
+
+    // A few pixels inside, so a neighbour's invisible resize border (part of its window for
+    // Windows) does not count.
+    const INSET: i32 = 4;
+    let (x0, y0) = (x + INSET, y + INSET);
+    let (x1, y1) = ((x + w as i32 - 1 - INSET).max(x0), (y + h as i32 - 1 - INSET).max(y0));
+    let points = [(x0, y0), (x1, y0), (x0, y1), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2)];
+    let own = std::process::id();
+    unsafe {
+        let game = HWND(hwnd as *mut _);
+        let mut game_pid = 0u32;
+        GetWindowThreadProcessId(game, Some(&mut game_pid));
+        for (px, py) in points {
+            let at = WindowFromPoint(POINT { x: px, y: py });
+            if at.is_invalid() {
+                return true;
+            }
+            let top = GetAncestor(at, GA_ROOT);
+            let top = if top.is_invalid() { at } else { top };
+            if top == game {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(top, Some(&mut pid));
+            if game_pid != 0 && pid == game_pid {
+                continue;
+            }
+            if pid == own && GetWindowLongPtrW(top, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+                continue;
+            }
+            let mut class = [0u16; 16];
+            let n = GetClassNameW(top, &mut class);
+            if n > 0 && String::from_utf16_lossy(&class[..n as usize]) == "Ghost" {
+                continue;
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// Window classes of programs that show a "Ragnarok…" title without being the game: Explorer,
+/// Notepad, Chromium and Electron apps (Chrome, Edge, Discord, VS Code), Firefox, Store apps,
+/// consoles and terminals.
+pub fn is_game_class(class: &str) -> bool {
+    const OTHERS: [&str; 9] = [
+        "CabinetWClass",
+        "ExploreWClass",
+        "Notepad",
+        "Chrome_WidgetWin_1",
+        "MozillaWindowClass",
+        "ApplicationFrameWindow",
+        "ConsoleWindowClass",
+        "CASCADIA_HOSTING_WINDOW_CLASS",
+        "Window Class",
+    ];
+    !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
+}
+
+/// How Windows presents the game window `hwnd`: whether it bitmap-stretches it (display scaling
+/// for a program that is not DPI aware) and whether a Direct3D program holds the screen in
+/// exclusive fullscreen with this window covering its monitor. In both cases the capture cannot
+/// be read (see `display`). `None` if the window is gone.
+pub fn display_state(hwnd: isize) -> Option<crate::display::WindowState> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::HiDpi::{
+        GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetDpiForWindow, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI,
+    };
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    unsafe {
+        let h = HWND(hwnd as *mut _);
+        let mut rect = RECT::default();
+        GetWindowRect(h, &mut rect).ok()?;
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        // A DPI-unaware window works at 96 DPI (a system-aware one at the system DPI) and is
+        // stretched to the monitor's DPI; a per-monitor-aware one draws at the monitor's DPI.
+        let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+        let monitor_dpi = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).map_or(0, |_| dpi_x);
+        let window_dpi = GetDpiForWindow(h);
+        let per_monitor = GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h)) == DPI_AWARENESS_PER_MONITOR_AWARE;
+        let stretch = if per_monitor || monitor_dpi == 0 || window_dpi == 0 { 1.0 } else { monitor_dpi as f32 / window_dpi as f32 };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let covers_monitor = GetMonitorInfoW(monitor, &mut info).as_bool() && rect == info.rcMonitor;
+        let d3d_fullscreen = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
+        Some(crate::display::WindowState { stretch, exclusive_fullscreen: covers_monitor && d3d_fullscreen })
+    }
+}

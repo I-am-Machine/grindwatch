@@ -1,0 +1,780 @@
+//! The game overlay: windows of the tracker's own that float above the game clients. Either a
+//! small panel on every game window (see `client_overlay.rs`), or the overview, one window with
+//! every character's EXP/h, weight, potions and problems at a glance, or both.
+//!
+//! GameGuard: these are ordinary top-level windows of this process, like the main window.
+//! Nothing is drawn into the game windows, no input goes to them, no hooks, no re-parenting.
+//! "Durchklicken" only tells Windows to let clicks on our window fall through to what lies below.
+//! The capture reads each game window by itself (Windows Graphics Capture), so the overlay on top
+//! does not get into the pictures the tracker reads; only the screen copy used on PCs without it
+//! would see the overlay where it covers a game window.
+
+use super::{duration_short, inv_hint, pots_cell, reg, semi, tone_color, weight_share, App, BAD, BASE, BG, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use crate::engine::{CharView, ClientState, Tone};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use grindwatch::config::{OverlayAnchor, OverlayConfig};
+use grindwatch::telegram::Cmd;
+use grindwatch::util::fmt_compact;
+use std::time::{Duration, Instant};
+
+// The panels on the game windows: a file of their own, sharing this module's helpers.
+#[path = "client_overlay.rs"]
+mod client;
+
+const TITLE: &str = "Grindwatch Overlay";
+/// Width without and with the SP potion column.
+const WIDTH: f32 = 264.0;
+const WIDTH_POTS: f32 = 310.0;
+const PAD: f32 = 8.0;
+const HEAD_H: f32 = 16.0;
+const HEAD_GAP: f32 = 5.0;
+const ROW_H: f32 = 26.0;
+const STATUS_H: f32 = 15.0;
+const ROW_GAP: f32 = 3.0;
+const AVATAR: f32 = 22.0;
+const WEIGHT_W: f32 = 38.0;
+const POTS_W: f32 = 46.0;
+/// Where the overlay opens when it does not fit beside the main window (points, main monitor).
+const START_POS: Pos2 = Pos2::new(40.0, 80.0);
+/// A moved overlay is saved once it has stood still this long (the move itself is Windows').
+const SETTLE: Duration = Duration::from_millis(600);
+
+/// The overlay's state in the window (the settings themselves are saved in the config).
+#[derive(Default)]
+pub(super) struct OverlayUi {
+    /// The settings panel under the header is open.
+    panel: bool,
+    /// Which other header pages and panels were open in the last frame: one opening closes ours.
+    others: [bool; 4],
+    /// Where the overlay window was opened. Passed unchanged every frame, so egui does not move
+    /// it back after the player dragged it somewhere else.
+    spawn: Option<Pos2>,
+    /// When the window was opened, and a new position waiting until the window stands still.
+    opened: Option<Instant>,
+    moved: Option<(Pos2, Instant)>,
+    /// The click-through setting the layered window was made visible for, and how often it was
+    /// tried (Windows).
+    #[cfg(windows)]
+    layered: Option<bool>,
+    #[cfg(windows)]
+    layered_tries: u32,
+    /// The panels on the game windows while they are on.
+    clients: Option<client::ClientOverlays>,
+}
+
+/// One character's line in the overlay, ready to paint.
+struct Row {
+    id: isize,
+    name: String,
+    avatar: Option<(u64, std::sync::Arc<grindwatch::imageops::Rgba>)>,
+    minimized: bool,
+    exp: (String, Color32),
+    weight: (String, Color32),
+    /// The SP and the heal potion count, for characters whose autopot drinks them.
+    pots: Option<(String, Color32)>,
+    heal: Option<(String, Color32)>,
+    /// A short line under the name while something is wrong.
+    status: Option<(String, Color32)>,
+    /// Something needs a look (for "Nur Chars mit Warnung").
+    warn: bool,
+}
+
+/// The line under the name: the problem of the status line (dead, autohunt off, no EXP,
+/// disconnected, hanging client), else an inventory that is full or about to be.
+fn status_line(hunt: &(Tone, String), autohunt: Option<bool>, full_secs: Option<f64>) -> Option<(String, Color32)> {
+    if matches!(hunt.0, Tone::Bad | Tone::Warn) {
+        return Some((hunt.1.clone(), tone_color(hunt.0)));
+    }
+    match full_secs {
+        _ if autohunt == Some(false) => None,
+        Some(s) if s <= 0.0 => Some(("Inventar voll".into(), BAD)),
+        Some(s) if s < 1800.0 => Some((format!("Inventar voll in {}", duration_short(s)), if s < 600.0 { BAD } else { WARN })),
+        _ => None,
+    }
+}
+
+fn row(c: &CharView) -> Row {
+    let exp = match c.base_per_h {
+        Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED),
+        Some(v) => (fmt_compact(v), BASE),
+        None => ("misst…".to_string(), MUTED),
+    };
+    // Coloured like the overview: yellow almost full, red at the full warning.
+    let weight = match c.weight {
+        Some(w) => {
+            let (share, color) = weight_share(w, c);
+            (format!("{:.0} %", share * 100.0), if color == MUTED { TEXT } else { color })
+        }
+        None => ("–".to_string(), MUTED),
+    };
+    let cell = |hp: bool| {
+        let (value, _, color, _) = pots_cell(c, hp);
+        (value, color)
+    };
+    let pots = (c.pots_on || c.pots_dry).then(|| cell(false));
+    let heal = c.heal_on.then(|| cell(true));
+    // A closed inventory: nothing about potions or weight can be told then.
+    let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs).or_else(|| inv_hint(c).map(|_| ("Inventar zu oder falscher Tab".to_string(), WARN)));
+    let warn = status.is_some() || matches!(weight.1, WARN | BAD) || [&pots, &heal].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
+    Row {
+        id: c.id,
+        name: c.name.clone(),
+        avatar: c.avatar.clone(),
+        minimized: c.state == ClientState::Minimized,
+        exp,
+        weight,
+        pots,
+        heal,
+        status,
+        warn,
+    }
+}
+
+/// The next storage run in one line, as the overview says it.
+fn plan_line(from: f64, until: f64, chars: &[String], clock: impl Fn(f64) -> String) -> (String, Color32) {
+    let inv = if chars.len() == 1 { "Inventar" } else { "Inventare" };
+    let (head, color) = if until <= 60.0 {
+        (format!("Jetzt {} entleeren", inv), BAD)
+    } else if from <= 60.0 {
+        (format!("{} entleeren bis {}", inv, clock(until)), if until < 900.0 { BAD } else { WARN })
+    } else {
+        (format!("{} entleeren {}–{}", inv, clock(from), clock(until)), MUTED)
+    };
+    if chars.is_empty() {
+        (head, color)
+    } else {
+        (format!("{}: {}", head, chars.join(", ")), color)
+    }
+}
+
+fn overlay_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("grindwatch_overlay")
+}
+
+/// Where an overlay that was never moved opens: beside the main window, so it is seen at once
+/// and covers nothing of the tracker, if that fits on its monitor; else at the top left.
+fn first_place(ctx: &egui::Context, width: f32) -> Pos2 {
+    let (main, monitor, minimized) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().minimized));
+    let (Some(main), Some(monitor)) = (main, monitor) else { return START_POS };
+    if minimized == Some(true) {
+        return START_POS;
+    }
+    let y = (main.top() + 60.0).max(0.0);
+    let right = main.right() + 12.0;
+    let left = main.left() - 12.0 - width;
+    if right >= 0.0 && right + width <= monitor.x {
+        Pos2::new(right, y)
+    } else if left >= 0.0 {
+        Pos2::new(left, y)
+    } else {
+        START_POS
+    }
+}
+
+/// Height of the overlay window for these rows (none: one line of text instead).
+fn height(rows: &[Row]) -> f32 {
+    let body = if rows.is_empty() {
+        ROW_H
+    } else {
+        rows.iter().map(|r| ROW_H + if r.status.is_some() { STATUS_H } else { 0.0 }).sum::<f32>() + ROW_GAP * (rows.len() - 1) as f32
+    };
+    (2.0 * PAD + HEAD_H + HEAD_GAP + body).ceil()
+}
+
+/// Text in one line, cut with "…" where it would pass `max_w`; returns where it went.
+fn text(p: &egui::Painter, pos: Pos2, anchor: Align2, s: &str, font: FontId, color: Color32, max_w: f32) -> Rect {
+    let mut job = egui::text::LayoutJob::single_section(s.to_owned(), egui::TextFormat::simple(font, color));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(8.0));
+    let galley = p.layout_job(job);
+    let rect = anchor.anchor_size(pos, galley.size());
+    p.galley(rect.min, galley, color);
+    rect
+}
+
+fn text_width(p: &egui::Painter, s: &str, font: FontId) -> f32 {
+    p.layout_no_wrap(s.to_owned(), font, TEXT).size().x
+}
+
+impl App {
+    /// The overlay button in the header: a layer over a screen, cyan with a dot while the overlay
+    /// is on. Opens the overlay settings under the header.
+    pub(super) fn overlay_button(&mut self, ui: &mut egui::Ui) {
+        let on = self.notifier.state().cfg.overlay.on;
+        let active = self.overlay.panel;
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        let behind = if active { LINE } else if resp.hovered() { SURFACE } else { BG };
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), behind);
+        }
+        let col = if active || resp.hovered() { TEXT } else { MUTED };
+        let c = r.center();
+        // The screen with its stand, and the layer over its upper left part; a gap in the colour
+        // behind the button sets the layer off from the screen.
+        let screen = Rect::from_center_size(c + Vec2::new(1.5, -0.5), Vec2::new(16.0, 11.0));
+        p.rect_stroke(screen, CornerRadius::same(2), Stroke::new(1.4, col), StrokeKind::Middle);
+        p.line_segment([Pos2::new(screen.center().x - 3.0, screen.max.y + 2.5), Pos2::new(screen.center().x + 3.0, screen.max.y + 2.5)], Stroke::new(1.4, col));
+        let layer = Rect::from_min_size(screen.min + Vec2::new(-4.0, -3.5), Vec2::new(10.0, 7.5));
+        p.rect_filled(layer.expand(1.4), CornerRadius::same(3), behind);
+        p.rect_filled(layer, CornerRadius::same(2), if on { JOB } else { col });
+        if on {
+            p.circle_filled(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, GOOD);
+            p.circle_stroke(r.right_top() + Vec2::new(-6.0, 7.0), 3.4, Stroke::new(1.5, BG));
+        }
+        let tip = if on { "Game-Overlay (an)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein" } else { "Game-Overlay\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein" };
+        let clicked = resp.on_hover_text(tip).clicked();
+        // The header panels and pages close each other; another one opening closes ours.
+        let others = [self.show_plan, self.show_notify, self.show_help, self.show_prices];
+        if others.iter().zip(self.overlay.others).any(|(now, before)| *now && !before) {
+            self.overlay.panel = false;
+        }
+        if clicked {
+            self.overlay.panel = !self.overlay.panel;
+            if self.overlay.panel {
+                self.show_plan = false;
+                self.show_notify = false;
+                self.show_help = false;
+                self.show_prices = false;
+            }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.overlay.panel = false;
+        }
+        self.overlay.others = [self.show_plan, self.show_notify, self.show_help, self.show_prices];
+    }
+
+    /// The overlay settings under the header.
+    pub(super) fn overlay_panel(&mut self, ui: &mut egui::Ui) {
+        if !self.overlay.panel {
+            return;
+        }
+        let before = self.notifier.state().cfg.overlay.clone();
+        let mut o = before.clone();
+        let mut save = false;
+        ui.add_space(6.0);
+        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT));
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Kleine eigene Fenster über dem Spiel: EXP/h, Gewicht, HP und SP mit den Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein.")
+                        .font(reg(12.0))
+                        .color(MUTED),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            save |= ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed();
+            // Panels on the game windows, the overview, or both.
+            let mut mode = match (o.per_client, o.overview) {
+                (true, true) => 2,
+                (false, true) => 1,
+                _ => 0,
+            };
+            // Under "Overlay anzeigen", one choice per line: they do not fit side by side in a
+            // narrow window.
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let choices = [
+                        ("Auf jedem Spielfenster", "Ein kleines Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen immer durch ins Spiel. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
+                        ("Übersicht in einem Fenster", "Ein Fenster mit allen Chars untereinander, frei verschiebbar."),
+                        ("Beides", "Die Felder auf den Spielfenstern und die Übersicht."),
+                    ];
+                    for (k, (label, tip)) in choices.into_iter().enumerate() {
+                        save |= ui.radio_value(&mut mode, k, RichText::new(label).font(reg(13.0)).color(TEXT)).on_hover_text(tip).changed();
+                    }
+                });
+            });
+            (o.per_client, o.overview) = match mode {
+                1 => (false, true),
+                2 => (true, true),
+                _ => (true, false),
+            };
+            if o.per_client {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Platz im Spielfenster").font(reg(13.0)).color(TEXT));
+                    egui::ComboBox::from_id_salt("overlay_anchor").selected_text(RichText::new(o.anchor.label()).font(reg(13.0))).width(210.0).show_ui(ui, |ui| {
+                        for a in OverlayAnchor::ALL {
+                            save |= ui.selectable_value(&mut o.anchor, a, RichText::new(a.label()).font(reg(13.0))).changed();
+                        }
+                    });
+                });
+            }
+            if o.overview {
+                save |= ui
+                    .checkbox(&mut o.click_through, RichText::new("Übersicht durchklicken").font(reg(13.0)).color(TEXT))
+                    .on_hover_text("Klicks gehen durch die Übersicht ins Spiel. Zum Verschieben ausschalten, dann die Übersicht mit der Maus ziehen. Die Felder auf den Spielfenstern lassen Klicks immer durch.")
+                    .changed();
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Deckkraft").font(reg(13.0)).color(TEXT));
+                ui.spacing_mut().slider_width = 150.0;
+                // The rail has the panel's colour by default and would vanish in it.
+                ui.visuals_mut().widgets.inactive.bg_fill = LINE;
+                let r = ui.add(egui::Slider::new(&mut o.opacity_pct, 40..=100).suffix(" %").trailing_fill(true));
+                // Shown at once while dragging, saved when let go.
+                save |= r.drag_stopped() || (r.changed() && !r.dragged());
+            });
+            save |= ui
+                .checkbox(&mut o.only_warnings, RichText::new("Nur Chars mit Warnung").font(reg(13.0)).color(TEXT))
+                .on_hover_text("Zeigt nur Chars, bei denen gerade etwas nicht stimmt: tot, Autohunt aus, keine EXP, Verbindung getrennt, Inventar fast voll oder zu, Pots knapp.")
+                .changed();
+            if o.overview
+                && ui
+                    .add(egui::Button::new(RichText::new("Position der Übersicht zurücksetzen").font(reg(12.0)).color(MUTED)).frame(false))
+                    .on_hover_text("Setzt die Übersicht wieder neben dieses Fenster, falls sie nicht mehr zu sehen ist.")
+                    .clicked()
+            {
+                o.pos = None;
+                if self.overlay.spawn.is_some() {
+                    // The window may stand anywhere by now: move it, whatever it was opened with.
+                    let to = first_place(ui.ctx(), WIDTH_POTS + (WIDTH_POTS - WIDTH));
+                    self.overlay.spawn = Some(to);
+                    ui.ctx().send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::OuterPosition(to));
+                }
+                self.overlay.moved = None;
+                save = true;
+            }
+            ui.add(egui::Label::new(RichText::new("Das Spiel muss im Fenstermodus laufen: über Vollbild zeigt Windows keine anderen Fenster.").font(reg(11.5)).color(MUTED)).wrap());
+            // The Landgris calculator for one of the characters, in its own window over the game.
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(RichText::new("Landgris Rechner").font(semi(13.5)).color(TEXT));
+            let chars: Vec<(isize, String)> = self.shared.lock().unwrap().views.iter().filter(|v| !v.name.starts_with("Name wird")).map(|v| (v.id, v.name.clone())).collect();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                for (id, name) in &chars {
+                    if ui.add(egui::Button::new(RichText::new(name).font(reg(12.0)))).on_hover_text("Diesen Char im Landgris Rechner öffnen").clicked() {
+                        self.open_calculator(*id);
+                    }
+                }
+            });
+            self.calc_settings(ui);
+        });
+        if o != before {
+            self.notifier.state().cfg.overlay = o;
+        }
+        if save {
+            self.notifier.send(Cmd::Save);
+        }
+    }
+
+    /// The overlay window itself, while it is switched on. It is drawn with the main window
+    /// (an immediate viewport), so it updates with the same pace and shares the portraits.
+    pub(super) fn overlay_window(&mut self, ctx: &egui::Context, views: &[CharView]) {
+        let (o, plan_show) = {
+            let s = self.notifier.state();
+            (s.cfg.overlay.clone(), s.cfg.plan_show)
+        };
+        self.client_overlays(ctx, views, &o);
+        if !(o.on && o.overview) {
+            self.overlay.spawn = None;
+            self.overlay.opened = None;
+            self.overlay.moved = None;
+            #[cfg(windows)]
+            {
+                self.overlay.layered = None;
+            }
+            return;
+        }
+        // One column per kind of potion that some character drinks.
+        let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on));
+        let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8) as f32;
+        let spawn = *self.overlay.spawn.get_or_insert_with(|| o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)));
+        let opened = *self.overlay.opened.get_or_insert_with(Instant::now);
+        let all: Vec<Row> = views.iter().map(row).collect();
+        let total = all.len();
+        let rows: Vec<Row> = all.into_iter().filter(|r| !o.only_warnings || r.warn).collect();
+        let plan = {
+            let s = self.shared.lock().unwrap();
+            let elapsed = s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            s.plan.first().filter(|_| plan_show).map(|r| {
+                let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
+                plan_line(r.from - elapsed, r.until - elapsed, &r.chars, clock)
+            })
+        };
+        let size = Vec2::new(width, height(&rows));
+        let builder = egui::ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false)
+            // Opening it must not take the focus from a game client.
+            .with_active(false)
+            .with_mouse_passthrough(o.click_through)
+            .with_position(spawn)
+            .with_inner_size(size);
+        ctx.show_viewport_immediate(overlay_id(), builder, |ui, _| self.overlay_contents(ui, &o, &rows, total, with_pots, plan.as_ref(), spawn, opened));
+        #[cfg(windows)]
+        self.overlay_layered(o.click_through);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn overlay_contents(&mut self, ui: &mut egui::Ui, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan: Option<&(String, Color32)>, spawn: Pos2, opened: Instant) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) {
+            // Closed by Windows (Alt+F4 while it had the focus): the same as the "×".
+            self.overview_off();
+            return;
+        }
+        ui.multiply_opacity(o.opacity_pct.clamp(40, 100) as f32 / 100.0);
+        let panel = ui.max_rect().shrink(0.5);
+        ui.painter().rect(panel, CornerRadius::same(10), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 232), Stroke::new(1.0, LINE), StrokeKind::Inside);
+        let inner = panel.shrink(PAD);
+        // Not click-through: the whole panel moves the window (Windows does the move), the "×" in
+        // the corner switches the overlay off.
+        let close = Rect::from_center_size(Pos2::new(inner.right() - 7.0, inner.top() + HEAD_H / 2.0), Vec2::splat(16.0));
+        if !o.click_through {
+            let drag = ui.interact(panel, ui.id().with("overlay_drag"), Sense::drag());
+            let on_close = ctx.pointer_hover_pos().is_some_and(|p| close.contains(p));
+            if drag.hovered() && !on_close {
+                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if drag.drag_started_by(egui::PointerButton::Primary) && !on_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let x = ui.interact(close, ui.id().with("overlay_close"), Sense::click());
+            let col = if x.hovered() { TEXT } else { MUTED };
+            if x.hovered() {
+                ui.painter().rect_filled(close, CornerRadius::same(4), LINE);
+            }
+            let (a, b) = (close.shrink(4.5).left_top(), close.shrink(4.5).right_bottom());
+            ui.painter().line_segment([a, b], Stroke::new(1.4, col));
+            ui.painter().line_segment([Pos2::new(a.x, b.y), Pos2::new(b.x, a.y)], Stroke::new(1.4, col));
+            let tip = if o.per_client { "Übersicht ausblenden" } else { "Overlay ausschalten" };
+            if x.on_hover_text(tip).clicked() {
+                self.overview_off();
+            }
+            self.overlay_remember_position(&ctx, o, spawn, opened);
+        }
+        let p = ui.painter().clone();
+        // Top line: the next storage run, else the name of the program.
+        let head_w = inner.width() - if o.click_through { 0.0 } else { 22.0 };
+        let head_y = inner.top() + HEAD_H / 2.0;
+        match plan {
+            Some((line, color)) => {
+                text(&p, Pos2::new(inner.left(), head_y), Align2::LEFT_CENTER, line, reg(11.5), *color, head_w);
+            }
+            None => {
+                let t = if o.click_through { "Grindwatch" } else { "Grindwatch · zum Verschieben ziehen" };
+                text(&p, Pos2::new(inner.left(), head_y), Align2::LEFT_CENTER, t, reg(11.0), MUTED, head_w);
+            }
+        }
+        let mut y = inner.top() + HEAD_H + HEAD_GAP;
+        p.line_segment([Pos2::new(inner.left(), y - HEAD_GAP / 2.0), Pos2::new(inner.right(), y - HEAD_GAP / 2.0)], Stroke::new(1.0, LINE));
+        if rows.is_empty() {
+            let (msg, color) = if total == 0 { ("Kein Ragnarok-Client gefunden", MUTED) } else { ("Alle Chars ohne Warnung", GOOD) };
+            let c = Pos2::new(inner.left() + 4.0, y + ROW_H / 2.0);
+            if total > 0 {
+                p.circle_filled(c, 3.5, GOOD);
+            }
+            text(&p, Pos2::new(inner.left() + if total > 0 { 13.0 } else { 0.0 }, c.y), Align2::LEFT_CENTER, msg, reg(12.5), color, inner.width());
+            return;
+        }
+        for (k, r) in rows.iter().enumerate() {
+            if k > 0 {
+                p.line_segment([Pos2::new(inner.left() + AVATAR + 7.0, y - ROW_GAP / 2.0), Pos2::new(inner.right(), y - ROW_GAP / 2.0)], Stroke::new(1.0, Color32::from_rgb(40, 43, 74)));
+            }
+            let mid = y + ROW_H / 2.0;
+            // Portrait: the overview's texture, else the initial on a tile.
+            let av = Rect::from_min_size(Pos2::new(inner.left(), mid - AVATAR / 2.0), Vec2::splat(AVATAR));
+            let rr = CornerRadius::same(5);
+            p.rect_filled(av, rr, SURFACE);
+            if let Some(t) = self.avatar_tex(&ctx, r.id, &r.avatar) {
+                egui::Image::new((t.id(), Vec2::splat(AVATAR))).corner_radius(rr).paint_at(ui, av);
+            } else {
+                let initial = r.name.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+                p.text(av.center(), Align2::CENTER_CENTER, initial, semi(10.5), MUTED);
+            }
+            if r.minimized {
+                p.rect_filled(av, rr, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
+            }
+            // From the right: heal and SP potions, weight, EXP/h; the name takes the rest.
+            let mut right = inner.right();
+            for (on, cell, dot) in [(with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
+                if !on {
+                    continue;
+                }
+                if let Some((value, color)) = cell {
+                    let t = text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, value, semi(12.0), *color, POTS_W - 10.0);
+                    p.circle_filled(Pos2::new(t.left() - 6.0, mid), 3.0, dot);
+                }
+                right -= POTS_W;
+            }
+            text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, &r.weight.0, semi(12.0), r.weight.1, WEIGHT_W - 4.0);
+            right -= WEIGHT_W;
+            let per_h = r.exp.1 != MUTED || r.exp.0.starts_with('≈');
+            if per_h {
+                let unit = text(&p, Pos2::new(right, mid + 1.0), Align2::RIGHT_CENTER, "/h", reg(10.0), MUTED, 20.0);
+                right = unit.left() - 1.0;
+            }
+            let exp_w = text_width(&p, &r.exp.0, semi(12.0));
+            let font = if per_h { semi(12.0) } else { reg(11.5) };
+            let e = text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, &r.exp.0, font, r.exp.1, exp_w + 2.0);
+            let name_x = av.right() + 7.0;
+            let name_color = if r.minimized { MUTED } else { TEXT };
+            let name_rect = text(&p, Pos2::new(name_x, mid), Align2::LEFT_CENTER, &r.name, semi(12.5), name_color, e.left() - 8.0 - name_x);
+            // Not click-through: a click on the name opens the character in the Landgris calculator.
+            if !o.click_through {
+                let hit = ui.interact(name_rect.expand(2.0), ui.id().with(("overlay_calc", r.id)), Sense::click());
+                if hit.on_hover_text("Im Landgris Rechner öffnen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.open_calculator(r.id);
+                }
+            }
+            y += ROW_H;
+            if let Some((s, color)) = &r.status {
+                let sy = y + STATUS_H / 2.0 - 2.0;
+                p.circle_filled(Pos2::new(name_x + 3.0, sy), 3.0, *color);
+                text(&p, Pos2::new(name_x + 10.0, sy), Align2::LEFT_CENTER, s, reg(11.0), *color, inner.right() - name_x - 10.0);
+                y += STATUS_H;
+            }
+            y += ROW_GAP;
+        }
+    }
+
+    /// The overview's "×": hides the overview and keeps the panels on the game windows, or
+    /// switches the overlay off when the overview is all of it (it comes back as it was).
+    fn overview_off(&mut self) {
+        {
+            let mut s = self.notifier.state();
+            let cfg = &mut s.cfg.overlay;
+            if cfg.per_client {
+                cfg.overview = false;
+            } else {
+                cfg.on = false;
+            }
+        }
+        self.notifier.send(Cmd::Save);
+    }
+
+    /// Keeps the place the player dragged the overlay to, once it stands still there.
+    fn overlay_remember_position(&mut self, ctx: &egui::Context, o: &OverlayConfig, spawn: Pos2, opened: Instant) {
+        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
+        // The first moments after opening the window report its place unreliably on some systems.
+        if opened.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        let now = outer.min;
+        let saved = o.pos.map(Pos2::from).unwrap_or(spawn);
+        if (now - saved).length() < 1.0 {
+            self.overlay.moved = None;
+            return;
+        }
+        match self.overlay.moved {
+            Some((at, since)) if (at - now).length() < 1.0 => {
+                if since.elapsed() >= SETTLE {
+                    self.notifier.state().cfg.overlay.pos = Some([now.x.round(), now.y.round()]);
+                    self.notifier.send(Cmd::Save);
+                    self.overlay.moved = None;
+                }
+            }
+            _ => self.overlay.moved = Some((now, Instant::now())),
+        }
+        ctx.request_repaint_after(SETTLE);
+    }
+
+    /// winit makes a click-through window "layered" without setting the layered attributes, and
+    /// Windows shows a layered window only once they are set. Sets them as they are (no colour key,
+    /// no extra alpha), as GLFW does for the same switch. Only the overlay's own window is touched.
+    #[cfg(windows)]
+    fn overlay_layered(&mut self, click_through: bool) {
+        if self.overlay.layered == Some(click_through) {
+            return;
+        }
+        if !click_through {
+            self.overlay.layered = Some(false);
+            self.overlay.layered_tries = 0;
+            return;
+        }
+        // The style changes with the next frames; give up after a while (nothing more to do then).
+        self.overlay.layered_tries += 1;
+        if win::show_layered(TITLE) || self.overlay.layered_tries > 240 {
+            self.overlay.layered = Some(true);
+            self.overlay.layered_tries = 0;
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+
+    struct Find {
+        pid: u32,
+        title: Vec<u16>,
+        found: Option<HWND>,
+    }
+
+    /// The window of this process with this title (never another program's window).
+    fn own_window(title: &str) -> Option<HWND> {
+        unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+            let f = &mut *(lp.0 as *mut Find);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != f.pid {
+                return BOOL(1);
+            }
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(h, &mut buf);
+            if n > 0 && buf[..n as usize] == f.title[..] {
+                f.found = Some(h);
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut f = Find { pid: std::process::id(), title: title.encode_utf16().collect(), found: None };
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut f as *mut Find as isize));
+        }
+        f.found
+    }
+
+    /// True once the overlay is layered and its attributes are set.
+    pub fn show_layered(title: &str) -> bool {
+        let Some(h) = own_window(title) else { return false };
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_LAYERED.0 == 0 {
+                return false;
+            }
+            let (mut key, mut alpha, mut flags) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            let _ = GetLayeredWindowAttributes(h, Some(&mut key), Some(&mut alpha), Some(&mut flags));
+            SetLayeredWindowAttributes(h, key, alpha, flags).is_ok()
+        }
+    }
+
+    /// Every window of the calling thread (the window thread, which owns all our windows) whose
+    /// title starts with `prefix`: (title, handle). Windows of other threads are skipped, since
+    /// reading their title would wait for that thread.
+    pub fn own_windows(prefix: &str) -> Vec<(String, isize)> {
+        struct All {
+            pid: u32,
+            tid: u32,
+            prefix: String,
+            found: Vec<(String, isize)>,
+        }
+        unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+            let f = &mut *(lp.0 as *mut All);
+            let mut pid = 0u32;
+            let tid = GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != f.pid || tid != f.tid {
+                return BOOL(1);
+            }
+            let mut buf = [0u16; 96];
+            let n = GetWindowTextW(h, &mut buf);
+            let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+            if title.starts_with(&f.prefix) {
+                f.found.push((title, h.0 as isize));
+            }
+            BOOL(1)
+        }
+        let mut f = All { pid: std::process::id(), tid: unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }, prefix: prefix.to_string(), found: Vec::new() };
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut f as *mut All as isize));
+        }
+        f.found
+    }
+
+    /// Whether the handle still is a window of this process.
+    pub fn is_own(h: isize) -> bool {
+        let h = HWND(h as *mut _);
+        let mut pid = 0u32;
+        unsafe { IsWindow(Some(h)).as_bool() && GetWindowThreadProcessId(h, Some(&mut pid)) != 0 && pid == std::process::id() }
+    }
+
+    /// Readies one of our panels on the game windows (our own window, `own_windows`): the
+    /// layered attributes winit leaves unset (as `show_layered` does, once: they stay while the
+    /// window is layered, and a panel always is), and the tool-window style, which keeps the
+    /// panels out of Alt+Tab, with "no activate", so that not even a stray click takes the focus
+    /// from a game client. winit writes its own styles anew whenever a panel is shown or hidden,
+    /// so the styles are checked every frame (one cheap read). True when nothing was missing.
+    pub fn ready_panel(h: isize, layered: &mut bool) -> bool {
+        if !is_own(h) {
+            return true;
+        }
+        let h = HWND(h as *mut _);
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            let mut ready = true;
+            if !*layered {
+                ready = false;
+                if ex & WS_EX_LAYERED.0 != 0 {
+                    let (mut key, mut alpha, mut flags) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+                    let _ = GetLayeredWindowAttributes(h, Some(&mut key), Some(&mut alpha), Some(&mut flags));
+                    *layered = SetLayeredWindowAttributes(h, key, alpha, flags).is_ok();
+                }
+            }
+            let want = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
+            if ex & want != want {
+                SetWindowLongPtrW(h, GWL_EXSTYLE, (ex | want) as isize);
+                let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                ready = false;
+            }
+            ready
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_load_with_the_overlay_off() {
+        // A Telegram block of an earlier version, without the overlay.
+        let tg: grindwatch::config::TelegramConfig = serde_json::from_str(r#"{"token": "", "plan_show": false}"#).unwrap();
+        assert_eq!(tg.overlay, OverlayConfig::default());
+        assert!(!tg.overlay.on && tg.overlay.click_through && tg.overlay.pos.is_none());
+        assert_eq!(tg.overlay.opacity_pct, 90);
+        let moved = OverlayConfig { on: true, pos: Some([-1800.0, 240.0]), ..Default::default() };
+        let back: OverlayConfig = serde_json::from_str(&serde_json::to_string(&moved).unwrap()).unwrap();
+        assert_eq!(back, moved);
+        let partial: OverlayConfig = serde_json::from_str(r#"{"on": true}"#).unwrap();
+        assert!(partial.on && partial.click_through);
+        // Files of the versions with the overview only: the panels on the game windows instead,
+        // as the player asked for.
+        assert!(partial.per_client && !partial.overview && partial.anchor == OverlayAnchor::TopCenter);
+        let both = OverlayConfig { per_client: true, overview: true, anchor: OverlayAnchor::TopRight, ..Default::default() };
+        let json = serde_json::to_string(&both).unwrap();
+        assert!(json.contains(r#""anchor":"top_right""#), "{json}");
+        assert_eq!(serde_json::from_str::<OverlayConfig>(&json).unwrap(), both);
+        // A place a later version knows and this one does not: the default, the rest stays.
+        let later: OverlayConfig = serde_json::from_str(r#"{"on": true, "anchor": "links_unten", "opacity_pct": 70}"#).unwrap();
+        assert_eq!((later.anchor, later.opacity_pct), (OverlayAnchor::TopCenter, 70));
+    }
+
+    #[test]
+    fn status_shows_problems_and_a_full_inventory() {
+        let ok = (Tone::Good, "Läuft".to_string());
+        assert_eq!(status_line(&ok, Some(true), Some(7200.0)), None);
+        assert_eq!(status_line(&(Tone::Quiet, "Fenster minimiert".into()), Some(true), None), None);
+        let off = status_line(&(Tone::Warn, "Autohunt aus".into()), Some(false), Some(0.0)).unwrap();
+        assert_eq!(off, ("Autohunt aus".to_string(), WARN));
+        let dc = status_line(&(Tone::Bad, "Verbindung getrennt seit 14:02".into()), Some(true), None).unwrap();
+        assert_eq!(dc.1, BAD);
+        assert_eq!(status_line(&ok, Some(true), Some(0.0)), Some(("Inventar voll".to_string(), BAD)));
+        assert_eq!(status_line(&ok, Some(true), Some(1200.0)), Some(("Inventar voll in 20 min".to_string(), WARN)));
+        // Autohunt off: nothing is picked up, the inventory does not fill.
+        assert_eq!(status_line(&(Tone::Good, "Läuft".into()), Some(false), Some(60.0)), None);
+    }
+
+    #[test]
+    fn plan_line_like_the_overview() {
+        let clock = |s: f64| format!("{:.0}", s / 60.0);
+        let chars = vec!["Sage".to_string(), "Knecht".to_string()];
+        assert_eq!(plan_line(-10.0, 30.0, &chars, clock), ("Jetzt Inventare entleeren: Sage, Knecht".to_string(), BAD));
+        assert_eq!(plan_line(0.0, 600.0, &chars, clock).1, BAD);
+        assert_eq!(plan_line(0.0, 3600.0, &chars, clock), ("Inventare entleeren bis 60: Sage, Knecht".to_string(), WARN));
+        assert_eq!(plan_line(3600.0, 7200.0, &chars[..1], clock), ("Inventar entleeren 60–120: Sage".to_string(), MUTED));
+    }
+}

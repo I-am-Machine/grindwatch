@@ -1,0 +1,1091 @@
+//! Market prices from player stores, collected by every tracker that has sharing on and kept in
+//! one database on the PC that runs the market server (see `market_server`).
+//!
+//! What a price is: an item with its unit price as a vending shop (a player sells) or a buying
+//! store (a player buys) shows it, read by OCR from a store window on the screen (see
+//! `market_ocr`): another player's store the player opened, or the player's own. Nothing else
+//! goes out: no character names, no shop titles, no chat; only item, price, amount, the kind of
+//! store, the map, an optional server label and the time.
+//!
+//! This module holds the data types shared by tracker and server, the item names, the price
+//! statistics, and the market thread of the tracker: it takes what the engine read, drops
+//! repeats of the same store, keeps the rest in `markt-warteschlange.json` until the server took
+//! it, runs the server when this PC is the one that collects, and answers the "Markt" page.
+
+use crate::config::MarketConfig;
+use crate::loot::Prices;
+use crate::market_net::{self, enc, NetError};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Highest price a store can show (vending is capped at one billion Zeny).
+pub const MAX_PRICE: u64 = 1_000_000_000;
+/// Largest stack in the game.
+pub const MAX_AMOUNT: u32 = 30_000;
+/// The same store row (kind, item, price, map) is taken once in this time: a store looked at
+/// again and again is one price, not many. After it, a store still there counts again: the price
+/// still holds.
+pub const DEDUP_SECS: i64 = 6 * 3600;
+/// Prices waiting for the server are kept this long (the server takes nothing older).
+pub const MAX_AGE_SECS: i64 = 14 * 86_400;
+/// Most prices kept waiting; the oldest go first.
+const MAX_PENDING: usize = 5000;
+/// Prices per upload.
+pub const BATCH: usize = 200;
+/// Upload as soon as this many wait, else every `UPLOAD_EVERY`.
+const UPLOAD_SOON: usize = 100;
+const UPLOAD_EVERY: Duration = Duration::from_secs(120);
+const BACKOFF_MAX: Duration = Duration::from_secs(1800);
+const TIMEOUT: Duration = Duration::from_secs(15);
+/// Market prices of the price list are asked again after this long.
+const BATCH_REFRESH: Duration = Duration::from_secs(600);
+pub const QUEUE_FILE: &str = "markt-warteschlange.json";
+/// Where the market server listens by default: this PC only (a tunnel on it forwards).
+pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
+pub const DB_FILE: &str = "markt.sqlite";
+/// Header carrying the upload key.
+pub const KEY_HEADER: &str = "X-Market-Key";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreKind {
+    /// A vending shop: a player sells.
+    Vending,
+    /// A buying store: a player buys.
+    Buying,
+}
+
+impl StoreKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            StoreKind::Vending => "vending",
+            StoreKind::Buying => "buying",
+        }
+    }
+}
+
+/// One price seen in a store.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Observation {
+    /// The market name: the item's name with the refine in front ("+7 Blade").
+    pub item: String,
+    /// Zeny per piece.
+    pub price: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<u32>,
+    pub kind: StoreKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Unix seconds.
+    pub seen_at: i64,
+}
+
+impl Observation {
+    /// What makes two observations the same store row.
+    fn dedup_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.kind.word(),
+            self.item.to_lowercase(),
+            self.price,
+            self.map.as_deref().unwrap_or("").to_lowercase(),
+            self.server.as_deref().unwrap_or("").to_lowercase()
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Item names
+
+/// Splits "+7 Blade" into the refine and the rest.
+pub fn split_refine(name: &str) -> (Option<u8>, &str) {
+    let t = name.trim();
+    if let Some(rest) = t.strip_prefix('+') {
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if (1..=2).contains(&digits) {
+            let after = &rest[digits..];
+            if after.starts_with(' ') {
+                if let Ok(r) = rest[..digits].parse::<u8>() {
+                    return (Some(r), after.trim_start());
+                }
+            }
+        }
+    }
+    (None, t)
+}
+
+/// Drops the slots ("Blade [4]" → "Blade"); the item has them anyway.
+fn strip_slots(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in s.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The market name of an item read in a store window: the known item the OCR'd name stands for
+/// (slips mended, slots dropped) with the refine in front, "+7 Blade". `None` for anything that is
+/// no item of the game: OCR crumbs and anything else must not get into the shared prices. An item
+/// with cards shows a longer name ("Bloody Blade"); it is another thing on the market and its
+/// name is no known item either, so it is left out as well.
+pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
+    let t = raw.trim().replace('＋', "+");
+    // OCR reads "+7Blade" now and then.
+    let t = match t.strip_prefix('+') {
+        Some(rest) => {
+            let d = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+            if (1..=2).contains(&d) && !rest[d..].starts_with(' ') {
+                format!("+{} {}", &rest[..d], &rest[d..])
+            } else {
+                t.clone()
+            }
+        }
+        None => t.clone(),
+    };
+    let (refine, rest) = split_refine(&t);
+    let base = strip_slots(rest);
+    if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return None;
+    }
+    let (name, _) = db.lookup(&base)?;
+    Some(with_refine(refine, &name))
+}
+
+fn with_refine(refine: Option<u8>, name: &str) -> String {
+    match refine {
+        Some(r) if r > 0 => format!("+{} {}", r, name),
+        _ => name.to_string(),
+    }
+}
+
+/// The server's check of an uploaded name: an item of the game exactly (case and signs aside),
+/// with an optional refine; returns the name as the server keeps it.
+pub fn canonical_item(name: &str, db: &Prices) -> Option<String> {
+    if name.len() > 80 || name.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let (refine, rest) = split_refine(name);
+    if refine.is_some_and(|r| r > 20) || rest.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return None;
+    }
+    let (base, _) = db.exact(rest)?;
+    Some(with_refine(refine, &base))
+}
+
+// ---------------------------------------------------------------------------------------
+// Statistics, shared by the server (computing) and the tracker (showing)
+
+/// Median, range and count of prices.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats {
+    pub median: u64,
+    pub min: u64,
+    pub max: u64,
+    pub count: u32,
+}
+
+/// One kind of store for one item: the last 24 hours, the last 7 days, the last sighting ever.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct KindStats {
+    pub day: Option<Stats>,
+    pub week: Option<Stats>,
+    pub last_seen: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PriceInfo {
+    pub item: String,
+    pub vending: KindStats,
+    pub buying: KindStats,
+}
+
+impl PriceInfo {
+    /// The price an item is valued at: the median of the vending shops of the last 7 days, else
+    /// of the buying stores.
+    pub fn value(&self) -> Option<u64> {
+        self.vending.week.as_ref().or(self.buying.week.as_ref()).map(|s| s.median)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayStat {
+    pub median: u64,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryDay {
+    /// "2026-10-13" (UTC).
+    pub date: String,
+    pub vending: Option<DayStat>,
+    pub buying: Option<DayStat>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    pub item: String,
+    pub days: Vec<HistoryDay>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemHit {
+    pub item: String,
+    pub count: u64,
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UploadReply {
+    pub accepted: u32,
+    pub duplicates: u32,
+    pub rejected: u32,
+}
+
+/// The body of an upload.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Upload {
+    pub install: String,
+    #[serde(default)]
+    pub client: String,
+    pub observations: Vec<Observation>,
+}
+
+/// Median of sorted values (the mean of the middle two for an even count).
+pub fn median(sorted: &[u64]) -> Option<u64> {
+    let n = sorted.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(sorted[n / 2]),
+        _ => Some((sorted[n / 2 - 1] + sorted[n / 2]) / 2),
+    }
+}
+
+/// Median, lowest and highest price. The range leaves out prices more than ten times off the
+/// median: one typo of a seller (or a misread digit) would otherwise be the "lowest price" for a
+/// week, while the median does not care. The count is of all prices.
+pub fn stats(prices: &[u64]) -> Option<Stats> {
+    let mut v = prices.to_vec();
+    v.sort_unstable();
+    let med = median(&v)?;
+    let (lo, hi) = (med / 10, med.saturating_mul(10));
+    let kept: Vec<u64> = v.iter().copied().filter(|p| (lo..=hi).contains(p)).collect();
+    Some(Stats { median: med, min: *kept.first().unwrap_or(&med), max: *kept.last().unwrap_or(&med), count: v.len() as u32 })
+}
+
+/// Day number (UTC) of Unix seconds.
+pub fn day_of(secs: i64) -> i64 {
+    secs.div_euclid(86_400)
+}
+
+pub fn day_date(day: i64) -> String {
+    chrono::DateTime::from_timestamp(day * 86_400, 0).map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+}
+
+/// Median and count per day (UTC) of (time, price) pairs, oldest day first.
+pub fn daily_medians(obs: &[(i64, u64)]) -> Vec<(i64, DayStat)> {
+    let mut by_day: BTreeMap<i64, Vec<u64>> = BTreeMap::new();
+    for (t, p) in obs {
+        by_day.entry(day_of(*t)).or_default().push(*p);
+    }
+    by_day
+        .into_iter()
+        .filter_map(|(d, mut v)| {
+            v.sort_unstable();
+            Some((d, DayStat { median: median(&v)?, count: v.len() as u32 }))
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// The waiting prices
+
+/// Prices waiting for the server, and what was taken lately (to drop repeats); kept in
+/// `markt-warteschlange.json` so nothing is lost by a restart or a server that is down.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Queue {
+    pub pending: Vec<Observation>,
+    /// Dedup key → when it was taken (Unix seconds).
+    pub recent: BTreeMap<String, i64>,
+}
+
+impl Queue {
+    pub fn load(path: &Path) -> Self {
+        crate::config::load_json_or_keep(path)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::config::save_json(path, self)
+    }
+
+    /// Takes an observation unless the same store row was taken within `DEDUP_SECS`; returns
+    /// whether it was new. `now`: Unix seconds.
+    pub fn add(&mut self, o: Observation, now: i64) -> bool {
+        self.prune(now);
+        let key = o.dedup_key();
+        if self.recent.get(&key).is_some_and(|t| now - t < DEDUP_SECS) {
+            return false;
+        }
+        self.recent.insert(key, now);
+        self.pending.push(o);
+        if self.pending.len() > MAX_PENDING {
+            let over = self.pending.len() - MAX_PENDING;
+            self.pending.drain(..over);
+        }
+        true
+    }
+
+    /// Forgets old repeats and prices the server would not take any more.
+    pub fn prune(&mut self, now: i64) {
+        self.recent.retain(|_, t| now - *t < DEDUP_SECS && *t <= now + 600);
+        self.pending.retain(|o| now - o.seen_at < MAX_AGE_SECS);
+    }
+
+    /// The oldest waiting prices, at most `BATCH`.
+    pub fn batch(&self) -> &[Observation] {
+        &self.pending[..self.pending.len().min(BATCH)]
+    }
+
+    /// The first `n` went to the server.
+    pub fn sent(&mut self, n: usize) {
+        self.pending.drain(..n.min(self.pending.len()));
+    }
+}
+
+/// A random id for this installation: the server's rate limits count per installation. It says
+/// nothing about the player or the PC.
+pub fn new_install_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    // Every RandomState is seeded from the system's random source.
+    (0..2u64)
+        .map(|i| {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(i);
+            h.write_u128(nanos);
+            h.write_u32(std::process::id());
+            format!("{:016x}", h.finish())
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// The market thread of the tracker
+
+/// Where the prices go and the "Markt" page asks: the own server when it runs, else the URL from
+/// `GRINDWATCH_MARKET_URL` or the settings. Without a trailing '/'.
+pub fn server_url(cfg: &MarketConfig, own: Option<std::net::SocketAddr>) -> Option<String> {
+    if let Some(a) = own {
+        let ip = if a.ip().is_unspecified() {
+            if a.is_ipv4() {
+                "127.0.0.1".to_string()
+            } else {
+                "[::1]".to_string()
+            }
+        } else if a.is_ipv6() {
+            format!("[{}]", a.ip())
+        } else {
+            a.ip().to_string()
+        };
+        return Some(format!("http://{}:{}", ip, a.port()));
+    }
+    let env = std::env::var("GRINDWATCH_MARKET_URL").ok().filter(|u| !u.trim().is_empty());
+    let url = env.unwrap_or_else(|| cfg.server_url.clone());
+    let url = url.trim().trim_end_matches('/').to_string();
+    (!url.is_empty()).then_some(url)
+}
+
+/// An answer the "Markt" page waits for.
+#[derive(Clone, Debug, Default)]
+pub struct Query<T> {
+    /// What was asked (the search text, the item).
+    pub key: String,
+    pub busy: bool,
+    pub result: Option<Result<T, String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemDetail {
+    pub prices: PriceInfo,
+    pub history: Vec<HistoryDay>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ServerStatus {
+    #[default]
+    Off,
+    /// Listening on this address, with the prices stored.
+    Running { addr: String, stored: u64 },
+    Failed(String),
+}
+
+/// What the window shows of the market thread.
+#[derive(Clone, Debug, Default)]
+pub struct MarketState {
+    pub cfg: MarketConfig,
+    /// Prices waiting for the server.
+    pub pending: usize,
+    /// Prices read in stores since the start (repeats left out), and taken by the server.
+    pub taken: u64,
+    pub sent: u64,
+    /// The last upload: when (Unix seconds) and how many the server took, or what went wrong.
+    pub upload: Option<(i64, Result<u32, String>)>,
+    pub server: ServerStatus,
+    pub search: Query<Vec<ItemHit>>,
+    pub detail: Query<ItemDetail>,
+    /// Market prices for the price list, by item (lower case).
+    pub batch: HashMap<String, PriceInfo>,
+    pub batch_items: Vec<String>,
+    pub batch_at: Option<Instant>,
+    /// Bumped with every change, so the window can tell.
+    pub ver: u64,
+}
+
+pub enum Cmd {
+    Observe(Vec<Observation>),
+    Config(MarketConfig),
+    Search(String),
+    Detail(String),
+    Batch(Vec<String>),
+    /// Upload now (tests, and a click on "Jetzt senden").
+    Flush,
+    Stop,
+}
+
+/// The market thread: the waiting prices, the uploads and the server of this PC.
+pub struct Worker {
+    state: Arc<Mutex<MarketState>>,
+    cfg: MarketConfig,
+    config_path: Option<PathBuf>,
+    data_dir: PathBuf,
+    queue: Queue,
+    queue_dirty: bool,
+    next_save: Instant,
+    next_upload: Instant,
+    backoff: Duration,
+    /// The last upload failed; when one was last tried.
+    failing: bool,
+    last_try: Option<Instant>,
+    server: Option<crate::market_server::Server>,
+    next_server_stats: Instant,
+}
+
+impl Worker {
+    /// `config_path`: where changed settings are saved (`None` in tests).
+    pub fn new(mut cfg: MarketConfig, config_path: Option<PathBuf>, data_dir: PathBuf) -> Self {
+        if cfg.install_id.is_empty() {
+            cfg.install_id = new_install_id();
+            if let Some(p) = &config_path {
+                let _ = crate::config::save_market(p, &cfg);
+            }
+        }
+        let mut queue = Queue::load(&data_dir.join(QUEUE_FILE));
+        queue.prune(chrono::Utc::now().timestamp());
+        let state = Arc::new(Mutex::new(MarketState { cfg: cfg.clone(), pending: queue.pending.len(), ..Default::default() }));
+        let now = Instant::now();
+        let mut w = Self {
+            state,
+            cfg,
+            config_path,
+            data_dir,
+            queue,
+            queue_dirty: false,
+            next_save: now,
+            next_upload: now + Duration::from_secs(20),
+            backoff: Duration::from_secs(60),
+            failing: false,
+            last_try: None,
+            server: None,
+            next_server_stats: now,
+        };
+        w.apply_server();
+        w
+    }
+
+    pub fn state(&self) -> Arc<Mutex<MarketState>> {
+        self.state.clone()
+    }
+
+    fn st(&self) -> MutexGuard<'_, MarketState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn own_addr(&self) -> Option<std::net::SocketAddr> {
+        self.server.as_ref().map(|s| s.addr())
+    }
+
+    fn url(&self) -> Option<String> {
+        server_url(&self.cfg, self.own_addr())
+    }
+
+    /// The key that goes with uploads: the own server's when it is the target.
+    fn key(&self) -> String {
+        if self.server.is_some() {
+            self.cfg.server_key.clone()
+        } else {
+            self.cfg.upload_key.clone()
+        }
+    }
+
+    /// Starts, stops or moves the own server as the settings say.
+    fn apply_server(&mut self) {
+        let want = self.cfg.server_on.then(|| (self.cfg.server_bind.trim().to_string(), self.cfg.server_key.clone()));
+        let same = match (&self.server, &want) {
+            (Some(s), Some((bind, key))) => s.bind() == bind && s.key() == key,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if let Some(s) = self.server.take() {
+            s.stop();
+        }
+        let status = match want {
+            None => ServerStatus::Off,
+            Some((bind, key)) => {
+                let opts = crate::market_server::Options::new(&bind, self.data_dir.join(DB_FILE), &key);
+                match crate::market_server::Server::start(opts) {
+                    Ok(s) => {
+                        let st = ServerStatus::Running { addr: s.addr().to_string(), stored: s.stored() };
+                        self.server = Some(s);
+                        st
+                    }
+                    Err(e) => ServerStatus::Failed(e),
+                }
+            }
+        };
+        let mut st = self.st();
+        st.server = status;
+        st.ver += 1;
+    }
+
+    fn handle(&mut self, cmd: Cmd) -> bool {
+        match cmd {
+            Cmd::Observe(obs) if self.cfg.share => {
+                let now = chrono::Utc::now().timestamp();
+                let mut new = 0;
+                for o in obs {
+                    if self.queue.add(o, now) {
+                        new += 1;
+                    }
+                }
+                if new > 0 {
+                    self.queue_dirty = true;
+                    let mut st = self.st();
+                    st.taken += new;
+                    st.pending = self.queue.pending.len();
+                    st.ver += 1;
+                }
+            }
+            Cmd::Observe(_) => {}
+            Cmd::Config(cfg) => {
+                let mut cfg = cfg;
+                if cfg.install_id.is_empty() {
+                    cfg.install_id = self.cfg.install_id.clone();
+                }
+                if cfg != self.cfg {
+                    // Sharing switched off: what waits is not sent later either.
+                    if !cfg.share && !self.queue.pending.is_empty() {
+                        self.queue.pending.clear();
+                        self.queue_dirty = true;
+                    }
+                    self.cfg = cfg;
+                    if let Some(p) = &self.config_path {
+                        let _ = crate::config::save_market(p, &self.cfg);
+                    }
+                    self.apply_server();
+                    // A new address or key: try at once.
+                    self.next_upload = Instant::now();
+                    self.backoff = Duration::from_secs(60);
+                    self.failing = false;
+                    let mut st = self.st();
+                    st.cfg = self.cfg.clone();
+                    st.pending = self.queue.pending.len();
+                    st.batch.clear();
+                    st.batch_at = None;
+                    st.ver += 1;
+                }
+            }
+            Cmd::Search(q) => self.query_search(q),
+            Cmd::Detail(item) => self.query_detail(item),
+            Cmd::Batch(items) => self.query_batch(items),
+            Cmd::Flush => self.next_upload = Instant::now(),
+            Cmd::Stop => return false,
+        }
+        true
+    }
+
+    /// Saves the waiting prices now and then, uploads when it is time, refreshes the server's
+    /// numbers.
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        if self.queue_dirty && now >= self.next_save {
+            self.save_queue();
+        }
+        // Many waiting (a big store, or a server back after a while): no need to wait for the
+        // next turn, unless the server is having trouble.
+        let soon = self.queue.pending.len() >= UPLOAD_SOON && !self.failing && self.last_try.is_none_or(|t| now >= t + Duration::from_secs(10));
+        if (now >= self.next_upload || soon) && self.cfg.share && !self.queue.pending.is_empty() {
+            if let Some(url) = self.url() {
+                self.upload(&url);
+            }
+        }
+        if now >= self.next_server_stats {
+            self.next_server_stats = now + Duration::from_secs(30);
+            if let Some(s) = &self.server {
+                let stored = s.stored();
+                let mut st = self.st();
+                if let ServerStatus::Running { stored: n, .. } = &mut st.server {
+                    if *n != stored {
+                        *n = stored;
+                        st.ver += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn save_queue(&mut self) {
+        self.queue_dirty = false;
+        self.next_save = Instant::now() + Duration::from_secs(30);
+        let _ = self.queue.save(&self.data_dir.join(QUEUE_FILE));
+    }
+
+    /// Sends the oldest waiting prices. Waits longer after each failure; a batch the server
+    /// refuses as wrong is dropped (sending it again would not make it right).
+    pub fn upload(&mut self, url: &str) {
+        let batch = self.queue.batch().to_vec();
+        if batch.is_empty() {
+            return;
+        }
+        let body = Upload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), observations: batch.clone() };
+        let body = serde_json::to_vec(&body).unwrap_or_default();
+        let key = self.key();
+        let mut headers = Vec::new();
+        if !key.is_empty() {
+            headers.push((KEY_HEADER, key.as_str()));
+        }
+        let reply = market_net::post_json(&format!("{}/api/v1/observations", url), &headers, &body, TIMEOUT);
+        let now = chrono::Utc::now().timestamp();
+        let (result, wait) = match reply {
+            Ok(r) if r.status == 200 => {
+                let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
+                self.queue.sent(batch.len());
+                self.queue_dirty = true;
+                self.backoff = Duration::from_secs(60);
+                let mut st = self.st();
+                st.sent += rep.accepted as u64;
+                drop(st);
+                // More waiting: the next batch soon.
+                let wait = if self.queue.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) };
+                (Ok(rep.accepted), wait)
+            }
+            Ok(r) if r.status == 429 => (Err("Marktserver: zu viele Preise auf einmal, später weiter".to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
+            Ok(r) if r.status == 401 || r.status == 403 => (Err("Marktserver: Schlüssel fehlt oder ist falsch".to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
+                self.queue.sent(batch.len());
+                self.queue_dirty = true;
+                (Err(format!("Marktserver hat {} Preise abgelehnt", batch.len())), UPLOAD_EVERY)
+            }
+            Ok(r) => {
+                let w = self.backoff;
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                (Err(format!("Marktserver: Fehler {}", r.status)), w)
+            }
+            Err(e) => {
+                let w = self.backoff;
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                (Err(e.german()), w)
+            }
+        };
+        self.next_upload = Instant::now() + wait;
+        self.last_try = Some(Instant::now());
+        self.failing = result.is_err();
+        let mut st = self.st();
+        st.upload = Some((now, result));
+        st.pending = self.queue.pending.len();
+        st.ver += 1;
+    }
+
+    /// Runs a request of the "Markt" page on a thread of its own (an upload may be under way) and
+    /// puts the answer into the state, if it is still the one asked for.
+    fn ask<T: Send + 'static>(&self, key: String, pick: fn(&mut MarketState) -> &mut Query<T>, f: impl FnOnce(&str) -> Result<T, String> + Send + 'static) {
+        let Some(url) = self.url() else {
+            let mut st = self.st();
+            *pick(&mut st) = Query { key, busy: false, result: Some(Err("Kein Marktserver eingestellt".into())) };
+            st.ver += 1;
+            return;
+        };
+        {
+            let mut st = self.st();
+            *pick(&mut st) = Query { key: key.clone(), busy: true, result: None };
+            st.ver += 1;
+        }
+        let state = self.state.clone();
+        std::thread::Builder::new()
+            .name("markt-abfrage".into())
+            .spawn(move || {
+                let r = f(&url);
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                let q = pick(&mut st);
+                if q.key == key {
+                    q.busy = false;
+                    q.result = Some(r);
+                    st.ver += 1;
+                }
+            })
+            .ok();
+    }
+
+    fn query_search(&self, q: String) {
+        let text = q.trim().to_string();
+        self.ask(q, |s| &mut s.search, move |url| {
+            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}", url, enc(&text)))?;
+            Ok(v.items)
+        });
+    }
+
+    fn query_detail(&self, item: String) {
+        let it = item.clone();
+        self.ask(item, |s| &mut s.detail, move |url| {
+            let prices: PriceInfo = get_json(&format!("{}/api/v1/prices?item={}", url, enc(&it)))?;
+            let history: History = get_json(&format!("{}/api/v1/history?item={}&days=30", url, enc(&it)))?;
+            Ok(ItemDetail { prices, history: history.days })
+        });
+    }
+
+    fn query_batch(&self, items: Vec<String>) {
+        let fresh = {
+            let st = self.st();
+            st.batch_items == items && st.batch_at.is_some_and(|t| t.elapsed() < BATCH_REFRESH)
+        };
+        let Some(url) = self.url().filter(|_| !fresh && !items.is_empty()) else { return };
+        {
+            let mut st = self.st();
+            st.batch_items = items.clone();
+            st.batch_at = Some(Instant::now());
+        }
+        let state = self.state.clone();
+        std::thread::Builder::new()
+            .name("markt-preise".into())
+            .spawn(move || {
+                let mut got = HashMap::new();
+                for chunk in items.chunks(50) {
+                    let q: Vec<String> = chunk.iter().map(|i| format!("item={}", enc(i))).collect();
+                    match get_json::<BatchReply>(&format!("{}/api/v1/prices/batch?{}", url, q.join("&"))) {
+                        Ok(b) => got.extend(b.prices.into_iter().map(|p| (p.item.to_lowercase(), p))),
+                        Err(_) => return,
+                    }
+                }
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                st.batch = got;
+                st.ver += 1;
+            })
+            .ok();
+    }
+
+    /// The thread's loop until `Cmd::Stop` (or the window is gone).
+    pub fn run(mut self, rx: Receiver<Cmd>) {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(cmd) => {
+                    if !self.handle(cmd) {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.tick();
+        }
+        if self.queue_dirty {
+            self.save_queue();
+        }
+        if let Some(s) = self.server.take() {
+            s.stop();
+        }
+    }
+
+    /// Handles a command at once (tests drive the worker without its thread).
+    pub fn command(&mut self, cmd: Cmd) {
+        self.handle(cmd);
+    }
+
+    pub fn pending(&self) -> usize {
+        self.queue.pending.len()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ItemsReply {
+    pub items: Vec<ItemHit>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BatchReply {
+    pub prices: Vec<PriceInfo>,
+}
+
+fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
+    let r = market_net::get(url, &[], TIMEOUT).map_err(|e: NetError| e.german())?;
+    match r.status {
+        200 => serde_json::from_str(&r.body).map_err(|_| "Unerwartete Antwort vom Marktserver".to_string()),
+        404 => Err("Noch keine Preise für dieses Item".to_string()),
+        429 => Err("Marktserver: zu viele Anfragen, gleich noch einmal versuchen".to_string()),
+        s => Err(format!("Marktserver: Fehler {}", s)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The thread's handle for the engine and the window
+
+struct Handle {
+    tx: SyncSender<Cmd>,
+    state: Arc<Mutex<MarketState>>,
+    /// Gets a message when the thread has finished (waiting prices saved, server stopped).
+    done: Mutex<Receiver<()>>,
+}
+
+static HANDLE: OnceLock<Handle> = OnceLock::new();
+
+/// Starts the market thread (once per process).
+pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
+    if HANDLE.get().is_some() {
+        return;
+    }
+    let (tx, rx) = sync_channel(256);
+    let (done_tx, done_rx) = sync_channel(1);
+    let worker = Worker::new(cfg, Some(config_path), data_dir);
+    let state = worker.state();
+    if HANDLE.set(Handle { tx, state, done: Mutex::new(done_rx) }).is_ok() {
+        let _ = std::thread::Builder::new().name("markt".into()).spawn(move || {
+            worker.run(rx);
+            let _ = done_tx.send(());
+        });
+    }
+}
+
+fn send(cmd: Cmd) {
+    if let Some(h) = HANDLE.get() {
+        // The engine never waits for the market: a full queue drops the command.
+        let _ = h.tx.try_send(cmd);
+    }
+}
+
+/// Whether the engine should look for store windows: only while prices are shared.
+pub fn scanning() -> bool {
+    HANDLE.get().is_some_and(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg.share)
+}
+
+/// The server label set for this PC (sent with every price), if any.
+pub fn region() -> Option<String> {
+    HANDLE.get().and_then(|h| {
+        let r = h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg.region.trim().to_string();
+        (!r.is_empty()).then_some(r)
+    })
+}
+
+pub fn observe(obs: Vec<Observation>) {
+    if !obs.is_empty() {
+        send(Cmd::Observe(obs));
+    }
+}
+
+pub fn set_config(cfg: MarketConfig) {
+    if let Some(h) = HANDLE.get() {
+        // Shown at once; the thread saves it and starts or stops the server.
+        h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg = cfg.clone();
+        let _ = h.tx.send(Cmd::Config(cfg));
+    }
+}
+
+pub fn search(q: &str) {
+    send(Cmd::Search(q.to_string()));
+}
+
+pub fn detail(item: &str) {
+    send(Cmd::Detail(item.to_string()));
+}
+
+/// Market prices for these items (the price list); asked again only after a while.
+pub fn want_prices(items: Vec<String>) {
+    send(Cmd::Batch(items));
+}
+
+pub fn flush() {
+    send(Cmd::Flush);
+}
+
+/// Ends the market thread and waits a moment for it (the waiting prices are saved).
+pub fn stop() {
+    if let Some(h) = HANDLE.get() {
+        if h.tx.send(Cmd::Stop).is_ok() {
+            if let Ok(rx) = h.done.lock() {
+                let _ = rx.recv_timeout(Duration::from_secs(3));
+            }
+        }
+    }
+}
+
+/// A copy of what the window shows (`None` before `start`).
+pub fn state() -> Option<MarketState> {
+    HANDLE.get().map(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+/// The version counter of the state, to tell whether a copy is worth taking.
+pub fn state_ver() -> u64 {
+    HANDLE.get().map_or(0, |h| h.state.lock().unwrap_or_else(|e| e.into_inner()).ver)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, seen_at: t }
+    }
+
+    #[test]
+    fn item_names_from_store_windows() {
+        let mut db = Prices::embedded();
+        assert_eq!(market_item("Elunium", &mut db), Some("Elunium".into()));
+        assert_eq!(market_item("Elunlum", &mut db), Some("Elunium".into()));
+        assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
+        assert_eq!(market_item("+7Blade[4]", &mut db), Some("+7 Blade".into()));
+        assert_eq!(market_item("+0 Blade", &mut db), Some("Blade".into()));
+        assert_eq!(market_item("Poring Card", &mut db), Some("Poring Card".into()));
+        assert_eq!(market_item("S> Elu billig", &mut db), None);
+        assert_eq!(market_item("Bloody Hunting Blade of Counter", &mut db), None);
+        assert_eq!(market_item("+77 Blade", &mut db), None);
+        assert_eq!(market_item("|||", &mut db), None);
+        // The server takes exact names only.
+        assert_eq!(canonical_item("elunium", &db), Some("Elunium".into()));
+        assert_eq!(canonical_item("+7 Blade", &db), Some("+7 Blade".into()));
+        assert_eq!(canonical_item("Elunlum", &db), None);
+        assert_eq!(canonical_item("DROP TABLE obs", &db), None);
+    }
+
+    #[test]
+    fn medians_and_ranges() {
+        assert_eq!(median(&[]), None);
+        assert_eq!(median(&[5]), Some(5));
+        assert_eq!(median(&[1, 3, 10]), Some(3));
+        assert_eq!(median(&[1, 3, 10, 20]), Some(6));
+        let s = stats(&[100_000, 120_000, 110_000, 1, 95_000_000]).unwrap();
+        assert_eq!(s.median, 110_000);
+        // The typo and the misread are no "lowest" and "highest" price.
+        assert_eq!((s.min, s.max, s.count), (100_000, 120_000, 5));
+        assert_eq!(stats(&[]), None);
+        let one = stats(&[42]).unwrap();
+        assert_eq!((one.median, one.min, one.max, one.count), (42, 42, 42, 1));
+    }
+
+    #[test]
+    fn daily_medians_by_utc_day() {
+        let d0 = 20_000 * 86_400;
+        let v = daily_medians(&[(d0 + 10, 100), (d0 + 3600, 300), (d0 + 7200, 200), (d0 + 86_400 + 5, 500), (d0 - 1, 7)]);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], (19_999, DayStat { median: 7, count: 1 }));
+        assert_eq!(v[1], (20_000, DayStat { median: 200, count: 3 }));
+        assert_eq!(v[2].1.median, 500);
+        assert_eq!(day_date(20_000), "2024-10-04");
+    }
+
+    #[test]
+    fn the_same_store_counts_once() {
+        let mut q = Queue::default();
+        let t = 1_760_000_000;
+        assert!(q.add(obs("Elunium", 100_000, StoreKind::Vending, "prontera", t), t));
+        // Looked at again a minute later, an amount sold meanwhile: the same row.
+        let mut again = obs("Elunium", 100_000, StoreKind::Vending, "prontera", t + 60);
+        again.amount = Some(3);
+        assert!(!q.add(again.clone(), t + 60));
+        // Another price, another kind, another map: new rows.
+        assert!(q.add(obs("Elunium", 95_000, StoreKind::Vending, "prontera", t), t + 61));
+        assert!(q.add(obs("Elunium", 100_000, StoreKind::Buying, "prontera", t), t + 62));
+        assert!(q.add(obs("Elunium", 100_000, StoreKind::Vending, "geffen", t), t + 63));
+        assert_eq!(q.pending.len(), 4);
+        // Still there hours later: the price still holds and counts again.
+        assert!(q.add(again, t + DEDUP_SECS + 1));
+        assert_eq!(q.pending.len(), 5);
+    }
+
+    #[test]
+    fn waiting_prices_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_queue_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(QUEUE_FILE);
+        let now = chrono::Utc::now().timestamp();
+        let mut q = Queue::default();
+        q.add(obs("Elunium", 100_000, StoreKind::Vending, "prontera", now), now);
+        q.add(obs("Oridecon", 90_000, StoreKind::Buying, "prontera", now), now);
+        q.save(&path).unwrap();
+        let mut back = Queue::load(&path);
+        assert_eq!(back, q);
+        // The repeat is still known after the restart.
+        assert!(!back.add(obs("Elunium", 100_000, StoreKind::Vending, "prontera", now + 5), now + 5));
+        // Too old for the server: dropped.
+        back.pending.push(obs("Jellopy", 10, StoreKind::Vending, "prontera", now - MAX_AGE_SECS - 1));
+        back.prune(now);
+        assert_eq!(back.pending.len(), 2);
+        back.sent(1);
+        assert_eq!(back.pending[0].item, "Oridecon");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_is_capped() {
+        let mut q = Queue::default();
+        let t = 1_760_000_000;
+        for i in 0..(MAX_PENDING as u64 + 10) {
+            q.add(obs("Jellopy", 10 + i, StoreKind::Vending, "prontera", t), t);
+        }
+        assert_eq!(q.pending.len(), MAX_PENDING);
+        assert_eq!(q.pending[0].price, 20, "the oldest went first");
+        assert_eq!(q.batch().len(), BATCH);
+    }
+
+    #[test]
+    fn install_ids_are_random() {
+        let (a, b) = (new_install_id(), new_install_id());
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn the_own_server_comes_first() {
+        let mut cfg = MarketConfig { server_url: " https://markt.example.de/ ".into(), ..Default::default() };
+        if std::env::var_os("GRINDWATCH_MARKET_URL").is_none() {
+            assert_eq!(server_url(&cfg, None), Some("https://markt.example.de".into()));
+        }
+        let own: std::net::SocketAddr = "0.0.0.0:8787".parse().unwrap();
+        assert_eq!(server_url(&cfg, Some(own)), Some("http://127.0.0.1:8787".into()));
+        cfg.server_url.clear();
+        if std::env::var_os("GRINDWATCH_MARKET_URL").is_none() {
+            assert_eq!(server_url(&cfg, None), None);
+        }
+    }
+
+    #[test]
+    fn observations_as_json() {
+        let o = obs("+7 Blade", 1_500_000, StoreKind::Buying, "prontera", 1_760_000_000);
+        let j = serde_json::to_string(&o).unwrap();
+        assert_eq!(j, r#"{"item":"+7 Blade","price":1500000,"amount":1,"kind":"buying","map":"prontera","seen_at":1760000000}"#);
+        let back: Observation = serde_json::from_str(r#"{"item":"Elunium","price":5,"kind":"vending","seen_at":1}"#).unwrap();
+        assert_eq!((back.amount, back.map, back.server), (None, None, None));
+    }
+}
