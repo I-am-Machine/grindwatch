@@ -452,6 +452,12 @@ const BUYING_WORDS: &[&str] = &[
 ];
 const VENDING_WORDS: &[&str] = &["vending", "vend shop", "verkaufsstand", "verkaufsladen", "verkaufsshop", "verkaufs shop", "handelsstand"];
 const OWN_WORDS: &[&str] = &["shop name", "shop title", "store name", "shopname", "ladenname", "shoptitel", "ladentitel", "open shop", "shop offnen", "shop eroffnen", "laden offnen", "laden eroffnen"];
+/// Another player's vending shop opens a purchase list next to its items ("Buying Items" over Buy
+/// and Cancel). Its own title is the shop's name, so this list is what tells it apart; the
+/// window shows no amounts per row.
+const CART_WORDS: &[&str] = &["buying items"];
+/// The NPC shop window has a purchase list too, below its "Shop Items".
+const NPC_SHOP_WORDS: &[&str] = &["shop items"];
 const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen"];
 const SELL_BUTTONS: &[&str] = &["sell", "verkaufen"];
 /// Words a line of a store window may consist of without saying anything about anybody.
@@ -514,7 +520,9 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     let buying = has(BUYING_WORDS, &mut scan);
     let vending = has(VENDING_WORDS, &mut scan);
     scan.own = has(OWN_WORDS, &mut scan);
-    let npc_word = all.split(" | ").any(|l| l.split(' ').any(|w| w == "npc"));
+    let cart = has(CART_WORDS, &mut scan);
+    let npc_shop = has(NPC_SHOP_WORDS, &mut scan);
+    let npc_word = npc_shop || all.split(" | ").any(|l| l.split(' ').any(|w| w == "npc"));
     let button = |words: &[&str]| lines.iter().any(|l| ui_line(&l.text) && fold(&l.text).split(' ').any(|w| words.contains(&w)));
     let (buy_btn, sell_btn) = (button(BUY_BUTTONS), button(SELL_BUTTONS));
 
@@ -590,6 +598,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         (true, false) => Some(StoreKind::Vending),
         (false, true) => Some(StoreKind::Buying),
         (true, true) => None,
+        (false, false) if cart && !npc_shop => Some(StoreKind::Vending),
         (false, false) => {
             let with_amount = scan.rows.iter().filter(|r| r.amount.is_some()).count();
             if scan.rows.is_empty() || with_amount * 2 < scan.rows.len() {
@@ -879,6 +888,80 @@ mod tests {
         assert!(!s.npc && !s.own && s.usable());
         let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
         assert_eq!(rows, vec![("Elunium", 120_000, Some(5)), ("Oridecon", 135_000, Some(12)), ("+7 Blade", 2_500_000, Some(1))]);
+    }
+
+    /// OCR lines (x, y, height) as the tracker read them from real store windows; the lines it
+    /// painted over (shop title, item names it did not know) are left out.
+    fn real(lines: &[(f32, f32, f32, &str)]) -> Vec<TextLine> {
+        lines.iter().map(|&(x, y, h, t)| TextLine { text: t.into(), x, y, w: 7.0 * t.chars().count() as f32, h }).collect()
+    }
+
+    #[test]
+    fn another_players_vending_shop_as_the_client_shows_it() {
+        let mut db = Prices::embedded();
+        // Item list on the left, the purchase list "Buying Items" next to it (Buy and Cancel
+        // greyed out until something is picked); no amounts in the rows.
+        let lines = real(&[
+            (506.0, 81.0, 20.0, "(b Quest"),
+            (205.0, 93.0, 12.0, "250,000 z"),
+            (76.0, 96.0, 10.0, "Hammer"),
+            (206.0, 125.0, 12.0, "100,000 z"),
+            (206.0, 157.0, 12.0, "100,000 z"),
+            (205.0, 189.0, 12.0, "250,000 z"),
+            (76.0, 192.0, 10.0, "Hammer"),
+            (205.0, 221.0, 12.0, "250,000 z"),
+            (296.0, 226.0, 12.0, "Buying Items"),
+            (205.0, 253.0, 12.0, "250,000 z"),
+            (205.0, 285.0, 12.0, "200,000 z"),
+            (76.0, 287.0, 11.0, "Chain"),
+            (206.0, 317.0, 12.0, "150,000 z"),
+            (76.0, 319.0, 11.0, "Chain"),
+            (205.0, 349.0, 12.0, "350,000 z"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending), "{:?}", s);
+        assert!(!s.npc && !s.own && s.usable());
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(rows, vec![("Hammer", 250_000), ("Hammer", 250_000), ("Chain", 200_000), ("Chain", 150_000)]);
+
+        let lines = real(&[
+            (112.0, 3.0, 10.0, "2644 264"),
+            (76.0, 105.0, 16.0, "Elemental Converter (F 19,000 Z"),
+            (212.0, 141.0, 12.0, "39,000 z"),
+            (296.0, 242.0, 12.0, "Buying Items"),
+            (504.0, 403.0, 11.0, "Cancel"),
+            (459.0, 404.0, 12.0, "Buy"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending), "{:?}", s);
+        assert!(s.usable());
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), vec![("Elemental Converter", 19_000)]);
+    }
+
+    #[test]
+    fn the_npc_shop_window_is_no_player_store() {
+        let mut db = Prices::embedded();
+        // An NPC's shop: "Shop Items" above, the purchase list "Buying Items" and a total below.
+        let lines = real(&[
+            (16.0, 69.0, 13.0, "Shop Items"),
+            (230.0, 128.0, 10.0, "250 z"),
+            (76.0, 130.0, 13.0, "Fly Wing"),
+            (220.0, 160.0, 12.0, "1,000 z"),
+            (76.0, 162.0, 13.0, "Butterfly Wing"),
+            (231.0, 192.0, 10.0, "150 z"),
+            (220.0, 224.0, 12.0, "1,500 z"),
+            (280.0, 226.0, 12.0, "—Buying Items"),
+            (237.0, 256.0, 10.0, "50 z"),
+            (76.0, 258.0, 13.0, "Empty Bottle"),
+            (237.0, 288.0, 10.0, "60 z"),
+            (76.0, 290.0, 11.0, "Blue Herb"),
+            (230.0, 320.0, 10.0, "450 z"),
+            (292.0, 324.0, 11.0, "Total :"),
+            (350.0, 325.0, 12.0, "700 zeny"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert!(s.npc, "{:?}", s);
+        assert!(!s.usable());
     }
 
     #[test]
