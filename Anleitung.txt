@@ -13,7 +13,7 @@ Erster Start
 
 Einstellungen im Spiel
 - Fenstermodus statt Vollbild.
-- Oben links das kleine Fenster mit Lv, Name, HP und SP offen lassen (Alt+V). Daran erkennt der Tracker den Char.
+- Das Charakterfenster offen lassen: die kleine Zeile mit Lv, Name, HP und SP oder das große Fenster „Basic Information“ (Alt+V schaltet um), egal wo. Daran erkennt der Tracker den Char.
 - Einen neuen Char übernimmt der Tracker erst, wenn er dessen Namen etwa 10 Sekunden lang gleich gelesen hat. Leicht verlesene Namen bekannter Chars ordnet er dem richtigen Char zu. Sollte doch ein falscher Name auftauchen: bei den Telegram-Benachrichtigungen unter „Charaktere“ auf „Entfernen“ klicken.
 - Das Chatfenster unten links offen lassen, mit dem ersten Tab vorn (deutscher Client: „Kampfmeldung“), und dort die EXP-Meldungen und die Item-Meldungen („You got …“) einschalten. Deutscher oder englischer Spiel-Client ist egal: die Kampfmeldungen sind in beiden englisch, und der Tracker erkennt das Chatfenster an seinen Pixeln, nicht am Namen des Tabs.
 - Das Inventar offen lassen (Alt+E): daraus kommen Gewicht und „Inventar voll in“. Aber nicht direkt unter den Char schieben: dort verdeckt es die HP-Leisten der Monster, über die die Kills gezählt werden.

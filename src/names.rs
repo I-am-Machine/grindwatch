@@ -378,6 +378,34 @@ fn layout(img: &Rgba, strict: bool) -> Option<Layout> {
     anchors.into_iter().find_map(|l| layout_at(l, &comps, strict))
 }
 
+/// Where "Lv.<level>" lines start in `img`: the left edge and top row of each "L", top to
+/// bottom. Any part of a client picture can be searched: a quick look for the 2 px stem of an
+/// outlined "L" first, then the whole line is checked glyph by glyph around each one found.
+pub fn level_anchors(img: &Rgba) -> Vec<(u32, u32)> {
+    let white = |x: u32, y: u32| img.px(x, y)[..3].iter().all(|&c| c >= WHITE);
+    let stem = |x: u32, y: u32| white(x, y) && white(x + 1, y) && !white(x - 1, y) && !white(x + 2, y);
+    let mut out = Vec::new();
+    if img.w < 12 || img.h < CAP_H + 3 {
+        return out;
+    }
+    for y in 1..img.h - CAP_H - 1 {
+        for x in 1..img.w - 8 {
+            if white(x, y - 1) || !(y..y + CAP_H).all(|yy| stem(x, yy)) || !(x..x + 5).all(|xx| white(xx, y + CAP_H)) {
+                continue;
+            }
+            // The line around it, as the header crop shows it.
+            let (cx, cy) = (x as i32 - 8, y as i32 - 8);
+            let crop = img.crop(cx, cy, 420, CAP_H + 20);
+            let comps: Vec<Glyph> = components(&text_pixels(&crop)).into_iter().filter_map(Glyph::new).collect();
+            let found = comps.iter().any(|l| (l.x0, l.top) == (8, 8) && is_capital_l(l) && layout_at(l, &comps, false).is_some());
+            if found {
+                out.push((x, y));
+            }
+        }
+    }
+    out
+}
+
 /// The capital L of "Lv": a 2 px stem with a 1 px foot, 9 rows tall.
 fn is_capital_l(g: &Glyph) -> bool {
     g.top >= 1
@@ -1066,5 +1094,28 @@ mod tests {
         ] {
             assert!(!same_char(a, b), "{a} / {b}");
         }
+    }
+
+    #[test]
+    fn finds_the_level_line_anywhere_in_the_picture() {
+        crate::skip_without_fixtures!();
+        let dir = crate::testdata::path();
+        let hud = load_png_rgba(&dir.join("vitals_win0.png")).unwrap();
+        assert_eq!(level_anchors(&hud), vec![(48, 7)]);
+        // The window dragged into the middle of a game picture.
+        let mut frame = load_png_rgba(&dir.join("mobbars_brutalus.png")).unwrap();
+        assert!(level_anchors(&frame).is_empty());
+        for y in 0..hud.h {
+            for x in 0..hud.w {
+                let (i, j) = (((y * hud.w + x) * 4) as usize, (((y + 400) * frame.w + x + 500) * 4) as usize);
+                frame.data[j..j + 4].copy_from_slice(&hud.data[i..i + 4]);
+            }
+        }
+        assert_eq!(level_anchors(&frame), vec![(548, 407)]);
+        let (hp, sp) = crate::vitals::read_vitals(&frame.crop(500, 400, crate::vitals::AREA.0, crate::vitals::AREA.1));
+        assert!(hp.is_some() && sp.is_some(), "{:?} {:?}", hp, sp);
+        // The header read there gives the name as at the usual place.
+        let header = frame.crop(500, 400, 640, 48);
+        assert_eq!(read_header(&header, &[on_row("Lv.52 JustAutoHunt", 47.0, 178.0)]), named(52, TRUTH[0]));
     }
 }

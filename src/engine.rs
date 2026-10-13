@@ -52,6 +52,14 @@ const CHAT_SCALES: [u32; 3] = [3, 4, 2];
 const SWITCH_READS: u32 = 3;
 /// Reads of another name further apart than this start its count over.
 const PENDING_STALE: f64 = 60.0;
+/// Seconds between searches for the character window when it is not where it was; the search of
+/// the whole picture by OCR (for the big window) only every `UI_SEARCH_FULL` seconds.
+const UI_SEARCH: f64 = 8.0;
+const UI_SEARCH_FULL: f64 = 45.0;
+/// Where the "L" of "Lv." sits in the small HUD line at its usual place.
+const HUD_L: (i32, i32) = (48, 7);
+/// Seconds between reads of the big window: it carries the HP and SP numbers.
+const BASIC_EVERY: f64 = 1.5;
 /// Level readings kept, and how many must agree before the level shown changes.
 const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
@@ -806,6 +814,19 @@ struct Client {
     /// Pixels of the last header, map label and chat that went through OCR (and how often the
     /// chat was read as it is): unchanged pixels need no new OCR.
     header_fp: Option<u64>,
+    /// Where the character window is: the small HUD line ("Lv.53 Name" over the HP and SP bars,
+    /// offset from its usual place at the top left), or the big "Basic Information" window (Alt+V
+    /// switches between them; both may be dragged anywhere). `win_at` is the small one's offset.
+    /// Searched again when neither shows where it was, at most every `UI_SEARCH` seconds.
+    win_at: (i32, i32),
+    basic_at: Option<(i32, i32)>,
+    ui_search_at: f64,
+    ui_full_at: f64,
+    /// The last read of the big window not yet taken by the tick (HP and SP), the weight it showed
+    /// last, and the reads in a row that did not find it.
+    basic_read: Option<grindwatch::basicinfo::Basic>,
+    basic_weight: Option<(u32, u32)>,
+    basic_misses: u32,
     map_fp: Option<u64>,
     chat_fp: Option<(u64, u32)>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
@@ -971,6 +992,13 @@ impl Client {
             cover: 0.0,
             probe_lines: 0,
             header_fp: None,
+            win_at: (0, 0),
+            basic_at: None,
+            ui_search_at: 0.0,
+            ui_full_at: 0.0,
+            basic_read: None,
+            basic_weight: None,
+            basic_misses: 0,
             map_fp: None,
             chat_fp: None,
             disconnected: None,
@@ -2328,7 +2356,8 @@ impl Engine {
         }
         // A read close to the last accepted one counts at once; a big change (storage, a misread
         // digit of a partly covered inventory) only when the next read confirms it.
-        let weight_read = inventory::read_weight(&frame).and_then(|(cur, max)| {
+        // The big character window shows the weight too.
+        let weight_read = inventory::read_weight(&frame).or(c.basic_at.and(c.basic_weight)).and_then(|(cur, max)| {
             let near = c.weight.map_or(false, |(pc, pm, _)| pm == max && (cur as f64 - pc as f64).abs() <= max as f64 * WEIGHT_STEP);
             let confirmed = c.weight_raw == Some((cur, max));
             c.weight_raw = Some((cur, max));
@@ -2609,8 +2638,13 @@ impl Engine {
     }
 
     fn read_header(&mut self, id: isize, w: &GameWin, now: f64) {
+        if let Some(at) = self.clients.get(&id).and_then(|c| c.basic_at) {
+            self.read_basic(id, at, now);
+            return;
+        }
+        let (ox, oy) = self.clients.get(&id).map_or((0, 0), |c| c.win_at);
         let (hw, hh) = (HEADER.0.min(w.w), HEADER.1.min(w.h));
-        let Some(img) = self.grab(id, 0, 0, hw, hh) else { return };
+        let Some(img) = self.grab(id, ox, oy, hw, hh) else { return };
         // The same pixels as at the last good read: the same name, no OCR needed. Not while
         // another name waits for its next read (a character standing still would never get it).
         let fp = img.fingerprint();
@@ -2620,6 +2654,11 @@ impl Engine {
                 c.name_seen = now;
                 return;
             }
+        }
+        // The line moved a little (the window dragged): the HP and SP lines are read there too.
+        let anchors = names::level_anchors(&img);
+        if let (Some(&(lx, ly)), Some(c)) = (anchors.first(), self.clients.get_mut(&id)) {
+            c.win_at = (ox + lx as i32 - HUD_L.0, oy + ly as i32 - HUD_L.1);
         }
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let t = Instant::now();
@@ -2631,14 +2670,108 @@ impl Engine {
         // character is that character, a new name is taken only after it held for a while, and
         // nothing else ever becomes a character.
         let read = names::read_header(&img, &lines);
+        // No line where it was: the window was dragged away, or switched to the big one.
+        if read.is_none() && anchors.is_empty() {
+            self.find_character_window(id, w, now);
+        }
         let Some(c) = self.clients.get_mut(&id) else { return };
         let before = c.name.clone();
         let step = match read {
             Some((lv, raw)) => c.header_read(lv, &raw, &mut self.shared.lock().unwrap().names, now),
             None => NameStep::Junk,
         };
+        self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+    }
+
+    /// Reads the big "Basic Information" window at `at`: name and level like the small line, and
+    /// HP, SP and weight for the tick and the full scan.
+    fn read_basic(&mut self, id: isize, at: (i32, i32), now: f64) {
+        let (bw, bh) = grindwatch::basicinfo::SIZE;
+        let Some(img) = self.grab(id, at.0, at.1, bw, bh) else { return };
+        let fp = img.fingerprint();
+        if let Some(c) = self.clients.get_mut(&id) {
+            if c.name.is_some() && c.switch.is_none() && !c.confirm && c.header_fp == Some(fp) {
+                c.next_header = now + BASIC_EVERY;
+                c.name_seen = now;
+                return;
+            }
+        }
+        self.ocr_left = self.ocr_left.saturating_sub(1);
+        let t = Instant::now();
+        // Dark text on the light window.
+        let lines = self.ocr_lines(&img, 3, Some(true));
+        perf::add(Stage::OcrHeader, t.elapsed());
+        let Some(lines) = lines else { return };
+        let read = grindwatch::basicinfo::parse(&lines);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(b) = read else {
+            // Not there on a few reads in a row (closed, switched to the small line, dragged
+            // away, or a tooltip over it): looked for anew.
+            c.basic_misses += 1;
+            c.next_header = now + HEADER_EVERY.1;
+            if c.basic_misses >= 3 {
+                c.basic_at = None;
+                c.basic_misses = 0;
+                c.header_fp = None;
+            }
+            return;
+        };
+        c.basic_misses = 0;
+        let before = c.name.clone();
+        let step = match b.level.filter(|_| names::plausible(&b.name)) {
+            Some(lv) => c.header_read(lv, &b.name, &mut self.shared.lock().unwrap().names, now),
+            None => NameStep::Junk,
+        };
+        c.basic_weight = b.weight.or(c.basic_weight);
+        c.basic_read = Some(b);
+        self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+    }
+
+    /// Looks for the character window when it is not where it was: the small line anywhere in
+    /// the picture (with its HP and SP lines below it), else the big window, by OCR of the top
+    /// left first and, more rarely, of the whole picture.
+    fn find_character_window(&mut self, id: isize, w: &GameWin, now: f64) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if now < c.ui_search_at || c.loading || c.out_of_game() {
+            return;
+        }
+        c.ui_search_at = now + UI_SEARCH;
+        let whole = now >= c.ui_full_at;
+        let Some(frame) = self.grab(id, 0, 0, w.w, w.h) else { return };
+        let (vw, vh) = vitals::AREA;
+        for (lx, ly) in names::level_anchors(&frame) {
+            let at = (lx as i32 - HUD_L.0, ly as i32 - HUD_L.1);
+            let (hp, sp) = vitals::read_vitals(&frame.crop(at.0, at.1, vw, vh));
+            if hp.is_some() || sp.is_some() {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    (c.win_at, c.header_fp, c.next_header) = (at, None, now);
+                }
+                return;
+            }
+        }
+        self.ocr_left = self.ocr_left.saturating_sub(1);
+        let corner = frame.crop(0, 0, frame.w.min(640), frame.h.min(420));
+        let mut lines = self.ocr_lines(&corner, 2, Some(true)).unwrap_or_default();
+        if grindwatch::basicinfo::title(&lines).is_none() && whole {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.ui_full_at = now + UI_SEARCH_FULL;
+            }
+            lines = self.ocr_tiles(&frame, true);
+        }
+        let Some(t) = grindwatch::basicinfo::title(&lines) else { return };
+        let (dx, dy) = grindwatch::basicinfo::FROM_TITLE;
+        let at = (t.x.round() as i32 + dx, t.y.round() as i32 + dy);
+        if let Some(c) = self.clients.get_mut(&id) {
+            (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+        }
+    }
+
+    /// What follows a read of the name from either window (`before`: the name until then, `fp`:
+    /// the pixels read, `every`: seconds to the next read while the name holds).
+    fn after_name_read(&mut self, id: isize, before: Option<String>, step: NameStep, fp: u64, every: f64, now: f64) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
         // A name still to be confirmed after a lobby screen is read as often as an unknown one.
-        c.next_header = now + if c.name.is_some() && !c.confirm { HEADER_EVERY.0 } else { HEADER_EVERY.1 };
+        c.next_header = now + if c.name.is_some() && !c.confirm { every } else { HEADER_EVERY.1 };
         c.header_fp = (step != NameStep::Junk).then_some(fp);
         if step == NameStep::Junk || c.name.is_none() {
             return;
@@ -2710,7 +2843,8 @@ impl Engine {
         // is back, sooner than the next full scan.
         if c.out_of_game() {
             let (vw, vh) = vitals::AREA;
-            let back = self.grab(id, 0, 0, vw.min(w.w), vh.min(w.h)).is_some_and(|img| {
+            let (ox, oy) = c.win_at;
+            let back = self.grab(id, ox, oy, vw.min(w.w), vh.min(w.h)).is_some_and(|img| {
                 let (hp, sp) = vitals::read_vitals(&img);
                 hp.is_some() || sp.is_some()
             });
@@ -2740,8 +2874,17 @@ impl Engine {
             let w = k.wins.get(&id);
             (w.map(|w| w.total), frozen_since(w, Instant::now()).is_some(), w.map_or(0.0, |w| w.cover), w.map_or(0, |w| w.visible))
         };
+        // HP and SP: the lines of the small window every tick, or the numbers of the big one as
+        // often as it is read.
         let (vw, vh) = vitals::AREA;
-        let (hp, sp) = self.grab(id, 0, 0, vw.min(w.w), vh.min(w.h)).map_or((None, None), |img| vitals::read_vitals(&img));
+        let big = self.clients.get_mut(&id).and_then(|c| c.basic_at.map(|_| c.basic_read.take()));
+        let (hp, sp) = match big {
+            Some(read) => read.map_or((None, None), |b| (b.hp, b.sp)),
+            None => {
+                let (ox, oy) = self.clients.get(&id).map_or((0, 0), |c| c.win_at);
+                self.grab(id, ox, oy, vw, vh).map_or((None, None), |img| vitals::read_vitals(&img))
+            }
+        };
         let bars = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s));
         let table = &self.cfg.base_exp_table;
         let Some(c) = self.clients.get_mut(&id) else { return };
@@ -3155,11 +3298,11 @@ impl Engine {
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
         if visible && c.name.is_none() && now - c.first_seen >= NAME_HINT_AFTER {
             setting_hints.push((
-                "Name nicht lesbar: Fenster oben links offen lassen (Alt+V)".into(),
+                "Name nicht lesbar: Charakterfenster offen lassen (Alt+V)".into(),
                 "Name und Level nicht lesbar".into(),
-                "Der Tracker erkennt den Char am Namen oben links im Spielfenster (das kleine Fenster mit Lv, Name, HP und SP). \
-                 Bitte dieses Fenster an seinem Platz oben links offen lassen, im Spiel schaltet Alt+V es ein und aus. \
-                 Ohne den Namen misst der Tracker bei diesem Client nichts."
+                "Der Tracker erkennt den Char am Namen in seinem Charakterfenster: entweder die kleine Zeile mit Lv, Name, HP und SP \
+                 oder das große Fenster „Basic Information“ (Alt+V schaltet um). Beide dürfen irgendwo im Spielfenster stehen, \
+                 sie müssen nur offen und nicht von anderen Fenstern verdeckt sein. Ohne den Namen misst der Tracker bei diesem Client nichts."
                     .into(),
             ));
         }
@@ -3181,10 +3324,10 @@ impl Engine {
         let confirming = c.confirm && state == ClientState::Live;
         if visible && confirming && now - c.back_at >= NAME_HINT_AFTER {
             setting_hints.push((
-                "Name nicht lesbar: Fenster oben links offen lassen (Alt+V)".into(),
+                "Name nicht lesbar: Charakterfenster offen lassen (Alt+V)".into(),
                 "Name nach dem Login nicht lesbar".into(),
-                "Nach der Char-Auswahl misst der Tracker erst weiter, wenn er den Namen oben links im Spielfenster gelesen hat: \
-                 es könnte ein anderer Char eingeloggt sein. Bitte dieses Fenster oben links offen lassen, im Spiel schaltet Alt+V es ein und aus."
+                "Nach der Char-Auswahl misst der Tracker erst weiter, wenn er den Namen im Charakterfenster gelesen hat: \
+                 es könnte ein anderer Char eingeloggt sein. Bitte das Charakterfenster (kleine Zeile oder großes Fenster, Alt+V schaltet um) offen lassen."
                     .into(),
             ));
         }
@@ -3193,13 +3336,13 @@ impl Engine {
         } else if state == ClientState::Lobby {
             (Tone::Quiet, "Misst weiter, sobald der Char im Spiel ist und sein Name gelesen wurde".to_string())
         } else if confirming {
-            (Tone::Quiet, "Wieder im Spiel, wartet auf den Namen oben links".to_string())
+            (Tone::Quiet, "Wieder im Spiel, wartet auf den Namen im Charakterfenster".to_string())
         } else if let Some(p) = c.display {
             (Tone::Bad, p.summary())
         } else if c.name.is_none() && self.ocr.is_none() {
             (Tone::Bad, "Texterkennung von Windows fehlt, siehe Hinweis oben".to_string())
         } else if c.name.is_none() {
-            (Tone::Quiet, "Wartet auf Name und Level oben links im Spiel".to_string())
+            (Tone::Quiet, "Wartet auf Name und Level im Charakterfenster (Alt+V)".to_string())
         } else if st.bars.is_none() {
             (Tone::Bad, "EXP-Balken nicht lesbar".to_string())
         } else if s.lines > 0 {
@@ -3899,9 +4042,15 @@ impl Engine {
                     st.rt.bar.gained,
                     st.bars,
                     format!(
-                        "{} weight={:?} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0}",
+                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0}",
                         if c.avatar_world.is_some() { "world" } else if c.avatar.is_some() { "front" } else { "-" },
                         c.weight,
+                        c.hp,
+                        c.sp,
+                        match c.basic_at {
+                            Some(at) => format!("gross@{:?}", at),
+                            None => format!("klein@{:?}", c.win_at),
+                        },
                         c.kill_session,
                         st.rt.session.events.iter().filter(|e| e.1 > 0).count(),
                         c.kill_source,

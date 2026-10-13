@@ -1,4 +1,5 @@
 pub mod bar;
+pub mod basicinfo;
 pub mod barsteps;
 pub mod calc;
 pub mod cdp;

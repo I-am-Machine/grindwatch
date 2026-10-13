@@ -1771,7 +1771,7 @@ impl App {
         ui.add_space(10.0);
         if let Some(l) = &c.lobby {
             ui.label(RichText::new(format!("{}. Die Werte unten sind von vorher.", l.line)).font(reg(12.5)).color(WARN))
-                .on_hover_text("Der Tracker misst weiter, sobald der Char wieder im Spiel ist und sein Name oben links gelesen wurde.");
+                .on_hover_text("Der Tracker misst weiter, sobald der Char wieder im Spiel ist und sein Name im Charakterfenster gelesen wurde.");
             ui.add_space(8.0);
         }
         for (label, v, color) in [("HP", c.hp, HP), ("SP", c.sp, SP)] {

@@ -14,7 +14,7 @@ Der Tracker liest nur, was in den Spielfenstern zu sehen ist: Bildpunkte und die
 
 Er braucht Windows 10 oder 11 mit einer Windows-Sprache in lateinischer Schrift (Deutsch, Englisch …). Ist in der Windows-Sicherheit „Intelligente App-Steuerung“ eingeschaltet, blockiert Windows den Tracker; dafür gibt es keine Ausnahme.
 
-Im Spiel: Fenstermodus, das kleine Fenster mit Lv, Name, HP und SP offen (Alt+V), das Chatfenster mit den EXP-Meldungen, das Inventar offen (Alt+E). Alles Weitere steht im Tracker unter **?** oben rechts.
+Im Spiel: Fenstermodus, das Charakterfenster offen (kleine Zeile oder großes „Basic Information“, Alt+V), das Chatfenster mit den EXP-Meldungen, das Inventar offen (Alt+E). Alles Weitere steht im Tracker unter **?** oben rechts.
 
 ## Benachrichtigungen per Telegram
 
