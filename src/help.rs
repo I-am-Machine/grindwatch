@@ -65,8 +65,8 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: "Markt",
         items: &[
-            "Stand-Symbol oben: der Markt. Such ein Item und sieh, was es in Verkaufsständen und Kauf-Shops anderer Spieler kostet: Median, günstigster und teuerster Preis der letzten 24 Stunden und 7 Tage, wann es zuletzt gesehen wurde, und den Verlauf der letzten 30 Tage.",
-            "Die Preise kommen von allen Grindwatch-Nutzern: Öffnest du im Spiel einen Verkaufsstand oder Kauf-Shop, deinen eigenen oder den eines anderen Spielers, liest der Tracker Item, Preis und Menge. Gesendet werden Item, Preis, Menge, Art des Shops, Map, Zeit und der Titel des Shops eines anderen Spielers, keine Spielernamen. Abschalten kannst du das ganz unten auf der Markt-Seite. Einstellen musst du nichts: Den Marktserver findet Grindwatch von selbst.",
+            "Stand-Symbol oben: der Markt. Such ein Item und sieh, was es in Verkaufsständen und Kauf-Shops anderer Spieler kostet: Median, günstigster und teuerster Preis der letzten 24 Stunden und 7 Tage, den Verlauf der letzten 30 Tage und die Händler der letzten 7 Tage mit Map, Menge, Preis und Affixen.",
+            "Die Preise kommen von allen Grindwatch-Nutzern: Öffnest du im Spiel einen Verkaufsstand oder Kauf-Shop, deinen eigenen oder den eines anderen Spielers, liest der Tracker Item, Preis und Menge. Gesendet werden Item, Preis, Menge, Art des Shops, Map, Zeit und der Name des Händlers (aus der Titelzeile seines Shops). Öffnest du im Shop ein Item, kommen seine Affixe dazu. Dein eigener Shop bleibt bei dir. Abschalten kannst du das ganz unten auf der Markt-Seite. Einstellen musst du nichts: Den Marktserver findet Grindwatch von selbst.",
             "In der Item-Preisliste (Beutel oben) steht der Marktpreis neben dem NPC-Preis. Mit „Marktpreise verwenden“ zählt er auch in Zeny/h, wo du keinen eigenen Preis eingetragen hast.",
         ],
     },

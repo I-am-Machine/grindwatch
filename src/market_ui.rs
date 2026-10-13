@@ -19,7 +19,7 @@ const ASK_EVERY: Duration = Duration::from_secs(60);
 /// item is refreshed this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
-pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit und der Titel fremder Shops. Keine Spielernamen.";
+pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 
 #[derive(Default)]
@@ -65,13 +65,19 @@ fn short_date(d: &str) -> String {
     }
 }
 
-/// "prontera" → "Prontera"; map codes like "pay_fild08" stay as they are.
+/// "sograt desert" → "Sograt Desert"; map codes like "pay_fild08" stay as they are.
 fn map_name(m: &str) -> String {
-    let mut c = m.trim().chars();
-    match c.next() {
-        Some(f) if m.chars().all(|x| x.is_ascii_lowercase()) => f.to_uppercase().chain(c).collect(),
-        _ => m.trim().to_string(),
+    let m = m.trim();
+    if m.contains('_') {
+        return m.to_string();
     }
+    m.split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `text` cut to at most `max` characters, with "…" when cut.
@@ -82,6 +88,9 @@ fn cut(text: &str, max: usize) -> String {
         format!("{}…", text.chars().take(max.saturating_sub(1)).collect::<String>().trim_end())
     }
 }
+
+/// The random options of a piece.
+const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -400,7 +409,8 @@ impl App {
         }
         let shown = if *all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
         for (i, o) in offers[..shown].iter().enumerate() {
-            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+            let height = if o.affixes.is_empty() { 40.0 } else { 56.0 };
+            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
             let p = ui.painter();
             if i > 0 {
                 p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, LINE));
@@ -408,15 +418,21 @@ impl App {
             let selling = o.kind == StoreKind::Vending;
             let color = if selling { BASE } else { JOB };
             let price = zeny_short(o.price as f64);
-            // The title gets the room the price leaves.
+            // The name gets the room the price leaves.
             let room = ((r.width() - 30.0 - price.chars().count() as f32 * 9.0) / 7.2).max(8.0) as usize;
-            let (title, title_color) = match o.shop.trim() {
-                "" => ("Shop ohne Titel".to_string(), MUTED),
-                t => (cut(t, room), TEXT),
+            let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
+            let (who, who_color) = match (merchant, shop) {
+                ("", "") => ("Händler unbekannt".to_string(), MUTED),
+                ("", s) => (cut(s, room), TEXT),
+                (m, _) => (cut(m, room), TEXT),
             };
-            p.circle_filled(Pos2::new(r.left() + 5.0, r.center().y - 8.0), 3.0, color);
-            p.text(Pos2::new(r.left() + 15.0, r.center().y - 8.0), Align2::LEFT_CENTER, title, reg(13.0), title_color);
+            let line1 = r.top() + 12.0;
+            p.circle_filled(Pos2::new(r.left() + 5.0, line1), 3.0, color);
+            p.text(Pos2::new(r.left() + 15.0, line1), Align2::LEFT_CENTER, who, reg(13.0), who_color);
             let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
+            if !merchant.is_empty() && !shop.is_empty() {
+                parts.push(format!("„{}“", cut(shop, 28)));
+            }
             if !o.map.trim().is_empty() {
                 parts.push(map_name(&o.map));
             }
@@ -424,10 +440,21 @@ impl App {
                 parts.push(format!("{} Stk.", fmt_int(a as u64)));
             }
             parts.push(ago(o.seen_at));
-            p.text(Pos2::new(r.left() + 15.0, r.center().y + 9.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
-            p.text(Pos2::new(r.right() - 2.0, r.center().y), Align2::RIGHT_CENTER, price, semi(13.5), color);
-            if o.shop.trim().chars().count() > room {
-                row.on_hover_text(o.shop.trim());
+            p.text(Pos2::new(r.left() + 15.0, line1 + 17.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
+            if !o.affixes.is_empty() {
+                let text = cut(&o.affixes.join(" · "), ((r.width() - 30.0) / 6.4) as usize);
+                p.text(Pos2::new(r.left() + 15.0, line1 + 33.0), Align2::LEFT_CENTER, text, reg(11.0), AFFIX);
+            }
+            p.text(Pos2::new(r.right() - 2.0, line1 + 8.0), Align2::RIGHT_CENTER, price, semi(13.5), color);
+            let mut tip = Vec::new();
+            if merchant.chars().count() > room || !shop.is_empty() {
+                tip.push([merchant, shop].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" · "));
+            }
+            if !o.affixes.is_empty() {
+                tip.push(o.affixes.join("\n"));
+            }
+            if !tip.is_empty() {
+                row.on_hover_text(tip.join("\n\n"));
             }
         }
         if offers.len() > OFFERS_SHOWN {

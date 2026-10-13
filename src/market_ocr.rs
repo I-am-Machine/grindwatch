@@ -1,8 +1,7 @@
 //! Store windows in a client picture: finding them, reading their item rows, telling a vending
 //! shop from a buying store, and a privacy-safe picture of them for tuning.
 //!
-//! There is no capture of a real store window yet, so the reading is built on what is known of
-//! the client's windows and kept defensive:
+//! The reading is built on captures of real store windows and kept defensive:
 //! - Windows of the client are light panels with dark text (the inventory, the equipment and the
 //!   status window are), most with a light blue title bar. [`find_panels`] finds light panels with
 //!   text on a coarse grid of cells, which costs no OCR; only a panel whose pixels changed is read.
@@ -16,9 +15,14 @@
 //! - NPC windows are left out: an NPC sells and buys at the item's NPC price (with Discount and
 //!   Overcharge at most 24 % off), so a window whose prices are mostly that is an NPC's.
 //!
-//! - The title of another player's store stands at the top left of its window, above the first
-//!   row and left of the item names (where an NPC's window says "Shop Items"). It goes with the
-//!   prices; the player's own store keeps its title to itself.
+//! - The title bar of another player's vending window names the merchant ("Merchant Shop -
+//!   Name"); it goes with the prices. The store's own title is only on the sign above the
+//!   merchant, which the window does not tie to it. The player's own store stays private.
+//! - The picked row is drawn white and green on blue, which a read for dark text misses: it is
+//!   read on its own ([`picked_band`]).
+//! - An item window opened on a row (picture, name and description, and below it boxes with the
+//!   piece's random options) adds those options to the picked row, or to the only row of that
+//!   item ([`parse_item_info`]).
 //!
 //! When something looks like a store, the engine saves one picture of it now and then
 //! (`debug/shop_<time>.png` with the read lines) to tune this with. Only rows of known items and
@@ -27,7 +31,7 @@
 
 use crate::imageops::Rgba;
 use crate::loot::Prices;
-use crate::market::{market_item, split_refine, StoreKind, MAX_AMOUNT, MAX_PRICE};
+use crate::market::{market_item, merchant_in_title, split_refine, StoreKind, MAX_AMOUNT, MAX_PRICE};
 use crate::TextLine;
 
 // ---------------------------------------------------------------------------------------
@@ -417,6 +421,8 @@ pub struct StoreRow {
     pub amount: Option<u32>,
     /// The OCR lines it was read from.
     pub lines: Vec<usize>,
+    /// Random options of the piece, from its item window.
+    pub affixes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -428,6 +434,10 @@ pub struct StoreScan {
     pub npc: bool,
     /// Title of another player's store.
     pub title: Option<String>,
+    /// The merchant of another player's store, from the window's title.
+    pub merchant: Option<String>,
+    /// The row picked in the window (drawn white on blue).
+    pub selected: Option<usize>,
     /// Rows of known items.
     pub rows: Vec<StoreRow>,
     /// Rows with a price, known item or not.
@@ -575,7 +585,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         let Some(item) = market_item(&name, db) else { continue };
         let amount = amount_tok.map(|(_, n)| n.value as u32);
         scan.keep.extend(row_lines.iter().copied());
-        scan.rows.push(StoreRow { item, price, amount, lines: row_lines });
+        scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new() });
     }
     for (i, l) in lines.iter().enumerate() {
         if ui_line(&l.text) && !used_as_name.contains(&i) && !scan.keep.contains(&i) {
@@ -600,7 +610,11 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     }
     scan.npc = npc_word || (npc_like > 0 && npc_like * 2 >= known);
     if !scan.own && !scan.npc {
-        scan.title = store_title(lines, &scan.rows);
+        // The window's title names the merchant ("Merchant Shop - Name"); a line at that place
+        // that says something else is the store's title.
+        let top = scan.rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+        scan.merchant = lines.iter().filter(|l| l.y < top).filter_map(|l| merchant_in_title(&l.text).map(|n| (l.y, n))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
+        scan.title = store_title(lines, &scan.rows).filter(|t| merchant_in_title(t).is_none());
     }
 
     scan.kind = match (vending, buying) {
@@ -656,6 +670,132 @@ fn store_title(lines: &[TextLine], rows: &[StoreRow]) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------
+// The picked row and the item window
+
+/// The client draws the picked row of a store white on this blue.
+const PICKED: [u8; 3] = [115, 156, 239];
+
+fn is_picked(p: [u8; 4]) -> bool {
+    (0..3).all(|i| (p[i] as i32 - PICKED[i] as i32).abs() <= 10)
+}
+
+/// The band of the picked row in a store window `crop`: rows that are mostly that blue over a
+/// row's width, 16 to 40 of them in a block.
+pub fn picked_band(crop: &Rgba) -> Option<Rect> {
+    let mut hits: Vec<(u32, u32, u32)> = Vec::new();
+    for y in 0..crop.h {
+        let (mut n, mut first, mut last) = (0u32, u32::MAX, 0u32);
+        for x in 0..crop.w {
+            if is_picked(crop.px(x, y)) {
+                n += 1;
+                first = first.min(x);
+                last = x;
+            }
+        }
+        // The white text breaks the blue: it still covers well over half the row.
+        if n >= 90 && last >= first + 150 && n * 10 >= (last - first) * 5 {
+            hits.push((y, first, last));
+        }
+    }
+    let mut best: Option<Rect> = None;
+    let mut i = 0;
+    while i < hits.len() {
+        let mut j = i;
+        while j + 1 < hits.len() && hits[j + 1].0 == hits[j].0 + 1 {
+            j += 1;
+        }
+        let h = hits[j].0 - hits[i].0 + 1;
+        if (16..=40).contains(&h) {
+            let x0 = hits[i..=j].iter().map(|r| r.1).min().unwrap_or(0);
+            let x1 = hits[i..=j].iter().map(|r| r.2).max().unwrap_or(0);
+            let r = Rect { x: x0, y: hits[i].0, w: x1 - x0 + 1, h };
+            if best.is_none_or(|b| r.w * r.h > b.w * b.h) {
+                best = Some(r);
+            }
+        }
+        i = j + 1;
+    }
+    best
+}
+
+/// The picked row as dark text on white for the OCR: the blue goes white, everything else (the
+/// name in light grey, the price in green, their black shadow) black.
+pub fn picked_for_ocr(crop: &Rgba, band: Rect) -> Rgba {
+    let mut out = crop.crop(band.x as i32, band.y as i32, band.w, band.h);
+    for px in out.data.chunks_exact_mut(4) {
+        let near = (0..3).map(|i| (px[i] as i32 - PICKED[i] as i32).abs()).sum::<i32>() <= 60;
+        let v = if near { 255 } else { 0 };
+        px.copy_from_slice(&[v, v, v, 255]);
+    }
+    out
+}
+
+/// The picked row when its name came out a little off ("are Wand"): the same as another row's
+/// item in the store, with its price. Added to the scan's rows.
+fn picked_row(lines: &[TextLine], band: &[usize], scan: &mut StoreScan) -> Option<usize> {
+    let text = mend_digits(&band.iter().map(|&i| lines[i].text.trim()).collect::<Vec<_>>().join("  "));
+    let nums = numbers(&text);
+    let p = nums.iter().find(|n| (n.unit || (n.grouped && n.value >= 1000)) && !n.amount)?;
+    if !(1..=MAX_PRICE).contains(&p.value) {
+        return None;
+    }
+    let name = fold(&clean_name(&text[..nums.iter().map(|n| n.start).min().unwrap_or(text.len())]));
+    let item = scan
+        .rows
+        .iter()
+        .map(|r| (strsim::normalized_levenshtein(&fold(&r.item), &name), r.item.clone()))
+        .filter(|(sim, _)| *sim >= 0.75)
+        .max_by(|a, b| a.0.total_cmp(&b.0))?
+        .1;
+    scan.rows.push(StoreRow { item, price: p.value, amount: None, lines: band.to_vec(), affixes: Vec::new() });
+    Some(scan.rows.len() - 1)
+}
+
+/// What an item window shows of the piece: its name and its random options.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemInfo {
+    /// The market name, as the store's row has it.
+    pub item: String,
+    pub affixes: Vec<String>,
+}
+
+/// Lines of the description that only item windows have.
+const INFO_WORDS: &[&str] = &["type", "weight", "required level", "equippable by", "weapon level", "armor level", "slot", "gewicht", "typ"];
+
+/// An item window (opened on a row of a store): the item's name at the top, right of its
+/// picture, the description below it, and under the window the boxes with the piece's random
+/// options ("MATK +23", "Variable Casting Time -10%"), which stand further left than the text.
+pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
+    let marked = lines.iter().filter(|l| {
+        let f = fold(&l.text);
+        INFO_WORDS.iter().any(|w| f == *w || f.starts_with(&format!("{} ", w)))
+    });
+    if marked.count() == 0 {
+        return None;
+    }
+    let top = lines.iter().map(|l| l.y).fold(f32::MAX, f32::min);
+    let (name, item) = lines
+        .iter()
+        .filter(|l| l.y <= top + 24.0)
+        .filter_map(|l| market_item(&clean_name(&l.text), db).map(|i| (l, i)))
+        .min_by(|a, b| a.0.x.total_cmp(&b.0.x))?;
+    let mut affixes: Vec<(f32, String)> = lines
+        .iter()
+        .filter(|l| l.y > name.y + 80.0 && l.x + 30.0 < name.x)
+        .map(|l| (l.y, l.text.split_whitespace().collect::<Vec<_>>().join(" ")))
+        .filter(|(_, t)| t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| matches!(c, '+' | '-' | '%' | '−')) && t.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+        .map(|(y, t)| (y, t.chars().filter(|c| !c.is_control()).take(60).collect()))
+        .collect();
+    affixes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(ItemInfo { item, affixes: affixes.into_iter().map(|a| a.1).take(6).collect() })
+}
+
+/// Whether a row of the store is the piece an item window shows (refine aside).
+fn same_piece(row: &str, info: &str) -> bool {
+    fold(split_refine(row).1) == fold(split_refine(info).1)
+}
+
+// ---------------------------------------------------------------------------------------
 // Watching one client
 
 /// A panel read before: where, its pixels, when, whether it was a store.
@@ -677,6 +817,14 @@ struct Session {
     pending: Vec<StoreRow>,
     fp: u64,
     at: f64,
+    /// Who sells or buys, and the store's title.
+    merchant: Option<String>,
+    title: Option<String>,
+    /// The rows last read and the one picked, for the options of an item window.
+    rows: Vec<StoreRow>,
+    picked: Option<StoreRow>,
+    /// Rows whose options went out.
+    affixed: Vec<(String, u64)>,
 }
 
 /// The same window as before: a cursor on its edge or a highlighted row moves the panel's edge
@@ -698,6 +846,8 @@ pub struct Outcome {
     pub kind: Option<StoreKind>,
     /// Title of the store the rows come from (another player's store only).
     pub shop: Option<String>,
+    /// Its merchant, from the window's title.
+    pub merchant: Option<String>,
     /// Rows to hand on now.
     pub rows: Vec<StoreRow>,
     /// A tuning picture and its text, when one was asked for and something looked like a store.
@@ -743,10 +893,31 @@ impl ShopWatch {
             if !due || out.read {
                 continue;
             }
-            let Some(lines) = ocr(&crop) else { continue };
+            let Some(mut lines) = ocr(&crop) else { continue };
             out.read = true;
-            let scan = parse_store(&lines, db);
-            let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() };
+            // The picked row is white on blue, which the read for dark text misses: it is read
+            // on its own and takes the place of what was read there.
+            let band = picked_band(&crop);
+            let mut band_lines: Vec<usize> = Vec::new();
+            if let Some(b) = band {
+                if let Some(picked) = ocr(&picked_for_ocr(&crop, b)) {
+                    lines.retain(|l| {
+                        let cy = l.y + l.h / 2.0;
+                        !(cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32)
+                    });
+                    for l in picked {
+                        band_lines.push(lines.len());
+                        lines.push(TextLine { x: l.x + b.x as f32, y: l.y + b.y as f32, ..l });
+                    }
+                }
+            }
+            let mut scan = parse_store(&lines, db);
+            scan.selected = scan.rows.iter().position(|r| r.lines.iter().any(|i| band_lines.contains(i)));
+            if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
+                scan.selected = picked_row(&lines, &band_lines, &mut scan);
+            }
+            let info = if scan.usable() { None } else { parse_item_info(&lines, db) };
+            let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() || info.is_some() };
             match li {
                 Some(i) => self.looks[i] = look,
                 None => self.looks.push(look),
@@ -754,9 +925,29 @@ impl ShopWatch {
             if let Some(kind) = scan.kind.filter(|_| scan.usable()) {
                 let s = match self.session.take() {
                     Some(s) if same_place(&s.key, &area) && s.kind == kind => s,
-                    _ => Session { key: area, kind, sent: Vec::new(), pending: Vec::new(), fp, at: now },
+                    _ => Session {
+                        key: area,
+                        kind,
+                        sent: Vec::new(),
+                        pending: Vec::new(),
+                        fp,
+                        at: now,
+                        merchant: None,
+                        title: None,
+                        rows: Vec::new(),
+                        picked: None,
+                        affixed: Vec::new(),
+                    },
                 };
                 let mut s = Session { fp, key: area, ..s };
+                if scan.merchant.is_some() {
+                    s.merchant = scan.merchant.clone();
+                }
+                if scan.title.is_some() {
+                    s.title = scan.title.clone();
+                }
+                s.rows = scan.rows.clone();
+                s.picked = scan.selected.map(|i| scan.rows[i].clone());
                 let fresh: Vec<StoreRow> = if scan.own {
                     // Prices that stayed since the last read count; the rest waits.
                     let stayed = scan.rows.iter().filter(|r| s.pending.iter().any(|p| p.item == r.item && p.price == r.price) && now - s.at >= CONFIRM_SECS).cloned().collect();
@@ -774,8 +965,25 @@ impl ShopWatch {
                     }
                 }
                 out.kind = Some(kind);
-                out.shop = scan.title.clone();
+                out.shop = s.title.clone();
+                out.merchant = s.merchant.clone();
                 self.session = Some(s);
+            }
+            // An item window over a store: the options of the piece go with its row, the picked
+            // one, or the only row of that item.
+            if let (Some(info), Some(s)) = (info.filter(|i| !i.affixes.is_empty()), self.session.as_mut()) {
+                let row = s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
+                    let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();
+                    (same.len() == 1).then(|| same[0].clone())
+                });
+                if let Some(mut row) = row.filter(|r| !s.affixed.contains(&(r.item.clone(), r.price))) {
+                    s.affixed.push((row.item.clone(), row.price));
+                    row.affixes = info.affixes;
+                    out.rows.push(row);
+                    out.kind = Some(s.kind);
+                    out.shop = s.title.clone();
+                    out.merchant = s.merchant.clone();
+                }
             }
             if capture && scan.store_like() {
                 let sig = {
@@ -1005,6 +1213,86 @@ mod tests {
         // The player's own store keeps its title to itself.
         let own = window(&[&[("Shop Name", 40.0)], &[("My Shop", 40.0)], &[("Elunium", 60.0), ("120,000 z", 260.0), ("5 ea", 360.0)], &[("Open", 200.0)]]);
         assert_eq!(parse_store(&own, &mut db).title, None);
+    }
+
+    #[test]
+    fn the_merchant_comes_from_the_window_title() {
+        let mut db = Prices::embedded();
+        // The vending window's title bar: "Merchant Shop - <name>"; OCR reads the hyphen as a dash.
+        let lines = real(&[
+            (16.0, 69.0, 13.0, "Merchant Shop—Shopkeeper_7"),
+            (205.0, 93.0, 12.0, "510,000 z"),
+            (76.0, 96.0, 10.0, "Hydra Card"),
+            (206.0, 125.0, 12.0, "190,000 z"),
+            (76.0, 127.0, 11.0, "Andre Card"),
+            (296.0, 226.0, 12.0, "Buying Items"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+        assert_eq!(s.merchant.as_deref(), Some("Shopkeeper_7"));
+        assert_eq!(s.title, None, "the title bar is no store title");
+        assert_eq!(s.rows.len(), 2);
+    }
+
+    #[test]
+    fn the_picked_row_is_read_on_its_own() {
+        crate::skip_without_fixtures!();
+        // A vending window with the second row picked: white and green text on blue.
+        let img = crate::imageops::load_png_rgba(&crate::testdata::path().join("shop_vending_picked.png")).unwrap();
+        let band = picked_band(&img).expect("the picked row");
+        assert_eq!(band, Rect { x: 72, y: 131, w: 191, h: 28 });
+        let dark = picked_for_ocr(&img, band);
+        let black = dark.data.chunks_exact(4).filter(|p| p[0] == 0).count();
+        // Name and price (with their shadow) go black, the blue white.
+        assert!(black > 300 && black * 4 < dark.data.len() / 4, "{black}");
+        // Without a picked row: nothing.
+        let none = img.crop(0, 200, img.w, 200);
+        assert_eq!(picked_band(&none), None);
+    }
+
+    #[test]
+    fn the_picked_row_with_a_name_a_little_off() {
+        let mut db = Prices::embedded();
+        let mut lines = real(&[(205.0, 93.0, 12.0, "2,899,999 z"), (76.0, 96.0, 10.0, "Arc Wand"), (205.0, 157.0, 12.0, "189,999 z"), (76.0, 159.0, 13.0, "Arc Wand"), (296.0, 226.0, 12.0, "Buying Items")]);
+        let band = vec![lines.len(), lines.len() + 1];
+        lines.extend(real(&[(75.0, 126.0, 11.0, "are Wand"), (193.0, 126.0, 12.0, "2,599,999 Z")]));
+        let mut scan = parse_store(&lines, &mut db);
+        assert_eq!(scan.rows.len(), 2, "the misread name is no item: {:?}", scan.rows);
+        let i = picked_row(&lines, &band, &mut scan).expect("taken as the store's other Arc Wand");
+        assert_eq!((scan.rows[i].item.as_str(), scan.rows[i].price), ("Arc Wand", 2_599_999));
+        let mut scan = parse_store(&lines, &mut db);
+        lines[band[0]].text = "Zzzq".into();
+        assert_eq!(picked_row(&lines, &band, &mut scan), None, "nothing like a row of the store");
+    }
+
+    #[test]
+    fn the_options_of_a_piece_in_its_item_window() {
+        let mut db = Prices::embedded();
+        // An item window as read (picture left, text right) with the boxes of the random options
+        // below it, which start further left.
+        let lines = real(&[
+            (103.0, 30.0, 10.0, "Arc Wand"),
+            (215.0, 32.0, 9.0, "Collection"),
+            (107.0, 53.0, 11.0, "Magic staff retaining"),
+            (107.0, 148.0, 11.0, "INT +3, Unbreakable."),
+            (107.0, 166.0, 9.0, "MATK +95"),
+            (107.0, 203.0, 11.0, "Type : One-Handed Staff"),
+            (107.0, 221.0, 9.0, "ATK : 60"),
+            (107.0, 239.0, 12.0, "Weight : 40"),
+            (107.0, 277.0, 12.0, "Required Level : 24"),
+            (25.0, 359.0, 9.0, "MATK +23"),
+            (25.0, 388.0, 10.0, "Variable Casting Time -10%"),
+            (25.0, 414.0, 10.0, "Magical Damage to Demon Monsters +10%"),
+        ]);
+        let info = parse_item_info(&lines, &mut db).expect("an item window");
+        assert_eq!(info.item, "Arc Wand");
+        assert_eq!(info.affixes, ["MATK +23", "Variable Casting Time -10%", "Magical Damage to Demon Monsters +10%"]);
+        // Without options: the window, nothing to add.
+        assert_eq!(parse_item_info(&lines[..9], &mut db).unwrap().affixes, Vec::<String>::new());
+        // A store window or any other panel is no item window.
+        let store = real(&[(205.0, 93.0, 12.0, "510,000 z"), (76.0, 96.0, 10.0, "Hydra Card"), (296.0, 226.0, 12.0, "Buying Items")]);
+        assert_eq!(parse_item_info(&store, &mut db), None);
+        assert!(same_piece("+7 Arc Wand", "Arc Wand") && !same_piece("Arc Wand", "Wand"));
     }
 
     #[test]

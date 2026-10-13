@@ -83,30 +83,55 @@ pub struct Observation {
     pub map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
-    /// Title of another player's store, as its window shows it.
+    /// Title of another player's store (the sign above the merchant), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shop: Option<String>,
+    /// The character who sells or buys: the name in the window's title ("Merchant Shop - Name").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merchant: Option<String>,
+    /// Random options of this piece of gear, as its item window lists them ("MATK +23").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affixes: Vec<String>,
     /// Unix seconds.
     pub seen_at: i64,
 }
 
 impl Observation {
-    /// What makes two observations the same store row.
+    /// What makes two observations the same store row (the same row with its options read is
+    /// news: it goes out again).
     fn dedup_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,
             self.map.as_deref().unwrap_or("").to_lowercase(),
             self.server.as_deref().unwrap_or("").to_lowercase(),
-            self.shop.as_deref().unwrap_or("").to_lowercase()
+            self.shop.as_deref().unwrap_or("").to_lowercase(),
+            self.merchant.as_deref().unwrap_or("").to_lowercase(),
+            self.affixes.join("|").to_lowercase()
         )
     }
 }
 
 // ---------------------------------------------------------------------------------------
 // Item names
+
+/// The merchant's name in the title of a store window: "Merchant Shop - dashangren" (the
+/// client's vending window; OCR may make the hyphen a dash or drop the spaces). `None` for any
+/// other title.
+pub fn merchant_in_title(title: &str) -> Option<String> {
+    let t = title.trim();
+    let lower = t.to_lowercase();
+    let prefixes = ["merchant shop", "merchantshop", "buying store", "buyingstore"];
+    let p = prefixes.iter().find(|p| lower.starts_with(*p))?;
+    // The prefix is ASCII, so its length in bytes is the same in `t`.
+    let rest = t.get(p.len()..)?;
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '='));
+    let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some(name)
+}
 
 /// Splits "+7 Blade" into the refine and the rest.
 pub fn split_refine(name: &str) -> (Option<u8>, &str) {
@@ -428,9 +453,13 @@ pub const DEFAULT_SERVER_FILE: &str = "https://i-am-machine.github.io/grindwatch
 const DEFAULT_REFRESH: Duration = Duration::from_secs(6 * 3600);
 static DEFAULT_SERVER: Mutex<Option<String>> = Mutex::new(None);
 
-/// The common market server from the download page, once read.
+/// The common market server built in: the PC that collects for everyone, through Tailscale
+/// Funnel. `markt.json` on the download page overrides it, so it can move without a new version.
+pub const BUILTIN_SERVER: &str = "https://simulatedworlds.tail54f3fd.ts.net";
+
+/// The common market server: from the download page once read, else the built-in one.
 pub fn default_server() -> Option<String> {
-    DEFAULT_SERVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    DEFAULT_SERVER.lock().unwrap_or_else(|e| e.into_inner()).clone().or_else(|| Some(BUILTIN_SERVER.to_string()))
 }
 
 /// The address in `markt.json` (`{"server_url": "https://…"}`); an empty one means none.
@@ -461,13 +490,18 @@ pub struct ItemDetail {
     pub offers: Vec<Offer>,
 }
 
-/// One store an item was seen in: who (the store's title as its window shows it), what for,
-/// how many, where and when last.
+/// One store an item was seen in: who (the merchant's name, the store's title), what for, how
+/// many, where, when last, and the options of the piece when its item window was opened.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
-    /// Empty: no title read (the own store, or an older tracker).
+    /// Empty: no title known.
     #[serde(default)]
     pub shop: String,
+    /// Empty: not read (the own store, or an older tracker).
+    #[serde(default)]
+    pub merchant: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affixes: Vec<String>,
     pub kind: StoreKind,
     pub price: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1085,7 +1119,18 @@ mod tests {
     use super::*;
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), seen_at: t }
+    }
+
+    #[test]
+    fn the_merchant_from_the_window_title() {
+        assert_eq!(merchant_in_title("Merchant Shop - dashangren").as_deref(), Some("dashangren"));
+        assert_eq!(merchant_in_title("Merchant Shop—Annex").as_deref(), Some("Annex"));
+        assert_eq!(merchant_in_title("merchant shop – Luna Moon ").as_deref(), Some("Luna Moon"));
+        assert_eq!(merchant_in_title("MerchantShop-X_Y").as_deref(), Some("X_Y"));
+        assert_eq!(merchant_in_title("Merchant Shop - "), None);
+        assert_eq!(merchant_in_title("Cheap Hammers"), None);
+        assert_eq!(merchant_in_title("Shop Items"), None);
     }
 
     #[test]
@@ -1206,7 +1251,8 @@ mod tests {
         assert_eq!(server_url(&cfg, Some(own)), Some("http://127.0.0.1:8787".into()));
         cfg.server_url.clear();
         if std::env::var_os("GRINDWATCH_MARKET_URL").is_none() {
-            assert_eq!(server_url(&cfg, None), None);
+            // Nothing set and the download page not read: the server built in.
+            assert_eq!(server_url(&cfg, None), Some(BUILTIN_SERVER.to_string()));
         }
     }
 
