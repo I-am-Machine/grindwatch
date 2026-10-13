@@ -3,11 +3,10 @@ fn main() {
     for p in std::env::args().skip(1) {
         let img = grindwatch::imageops::load_png_rgba(std::path::Path::new(&p)).expect("png");
         let boxes = grindwatch::chatbox::find_chat_boxes(&img);
-        let desc: Vec<String> = boxes
-            .iter()
-            .map(|&((x, y, w, h), extra)| format!("({x},{y},{w},{h}) extra={extra} exp={}", grindwatch::chatbox::has_exp_lines(&img.crop(x, y, w, h))))
-            .collect();
-        let battle = grindwatch::chatbox::find_battle_box(&img, None);
+        let exp = |&(x, y, w, h): &(i32, i32, u32, u32)| grindwatch::chatbox::has_exp_lines(&img.crop(x, y, w, h));
+        let desc: Vec<String> = boxes.iter().map(|b| format!("({},{},{},{}) exp={}", b.0, b.1, b.2, b.3, exp(b))).collect();
+        // The window that shows EXP lines (the engine learns this by reading them, see `chatwins`).
+        let battle = boxes.iter().find(|b| exp(b)).copied();
         println!("{p}: {}  battle={:?}", desc.join("  "), battle);
         // With an OCR output folder given (GRINDWATCH_CHAT_OCR), the battle log's OCR input.
         if let (Some((x, y, w, h)), Ok(dir)) = (battle, std::env::var("GRINDWATCH_CHAT_OCR")) {

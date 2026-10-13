@@ -1,6 +1,7 @@
 //! The game overlay: windows of the tracker's own that float above the game clients. Either a
-//! small panel on every game window (see `client_overlay.rs`), or the overview, one window with
-//! every character's EXP/h, weight, potions and problems at a glance, or both.
+//! panel on every game window (see `client_overlay.rs`), or the overview, one window with the
+//! next storage runs and every character's EXP/h, weight, potions and problems at a glance, or
+//! both.
 //!
 //! GameGuard: these are ordinary top-level windows of this process, like the main window.
 //! Nothing is drawn into the game windows, no input goes to them, no hooks, no re-parenting.
@@ -9,12 +10,16 @@
 //! does not get into the pictures the tracker reads; only the screen copy used on PCs without it
 //! would see the overlay where it covers a game window.
 
-use super::{duration_short, inv_hint, pots_cell, reg, semi, tone_color, weight_share, App, BAD, BASE, BG, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use super::{duration_short, inv_hint, pots_cell, reg, run_when_at, semi, tone_color, weight_share, App, BAD, BASE, BG, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, ClientState, Tone};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::config::{OverlayAnchor, OverlayConfig};
+use grindwatch::imageops::Rgba;
+use grindwatch::storageplan::Run;
 use grindwatch::telegram::Cmd;
 use grindwatch::util::fmt_compact;
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // The panels on the game windows: a file of their own, sharing this module's helpers.
@@ -39,6 +44,18 @@ const ROW_GAP: f32 = 3.0;
 const AVATAR: f32 = 22.0;
 const WEIGHT_W: f32 = 38.0;
 const POTS_W: f32 = 46.0;
+/// The storage plan at the top: the bell beside the title, the runs and characters indented
+/// under it.
+const PLAN_TITLE_H: f32 = 22.0;
+const PLAN_INDENT: f32 = 30.0;
+const PLAN_LINE_H: f32 = 20.0;
+const PLAN_GAP: f32 = 5.0;
+const CHIP_GAP: f32 = 4.0;
+const CHIP_PIC: f32 = 16.0;
+/// Room under the last run, above the line to the characters.
+const PLAN_BOTTOM: f32 = 4.0;
+/// At most this many runs at the top: the next one and the one after it.
+const PLAN_RUNS: usize = 2;
 /// Where the overlay opens when it does not fit beside the main window (points, main monitor).
 const START_POS: Pos2 = Pos2::new(40.0, 80.0);
 /// A moved overlay is saved once it has stood still this long (the move itself is Windows').
@@ -193,8 +210,11 @@ fn row(c: &CharView) -> Row {
     };
     let pots = (c.pots_on || c.pots_dry).then(|| cell(false));
     let heal = c.heal_on.then(|| cell(true));
-    // A closed inventory: nothing about potions or weight can be told then.
-    let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs).or_else(|| inv_hint(c).map(|_| ("Inventar zu oder falscher Tab".to_string(), WARN)));
+    // A closed inventory: nothing about potions or weight can be told then. A setting in the
+    // game that keeps the tracker from reading (battle log, name, minimap) as on the panels.
+    let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs)
+        .or_else(|| inv_hint(c).map(|_| (if c.pots_active { "Inventar zu oder falscher Tab" } else { "Inventar zu" }.to_string(), WARN)))
+        .or_else(|| c.chat_hint.first().map(|h| (h.0.clone(), WARN)));
     let warn = status.is_some() || matches!(weight.1, WARN | BAD) || [&pots, &heal].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
     Row {
         id: c.id,
@@ -210,21 +230,104 @@ fn row(c: &CharView) -> Row {
     }
 }
 
-/// The next storage run in one line, as the overview says it.
-fn plan_line(from: f64, until: f64, chars: &[String], clock: impl Fn(f64) -> String) -> (String, Color32) {
-    let inv = if chars.len() == 1 { "Inventar" } else { "Inventare" };
-    let (head, color) = if until <= 60.0 {
-        (format!("Jetzt {} entleeren", inv), BAD)
-    } else if from <= 60.0 {
-        (format!("{} entleeren bis {}", inv, clock(until)), if until < 900.0 { BAD } else { WARN })
-    } else {
-        (format!("{} entleeren {}–{}", inv, clock(from), clock(until)), MUTED)
-    };
-    if chars.is_empty() {
-        (head, color)
-    } else {
-        (format!("{}: {}", head, chars.join(", ")), color)
+/// A character of a storage run as a chip: name, portrait (while its client is open) and width.
+struct Chip {
+    name: String,
+    id: isize,
+    avatar: Option<(u64, Arc<Rgba>)>,
+    w: f32,
+}
+
+/// One storage run at the top of the overview: its time tag (text and colours), what follows the
+/// tag, and the characters to empty.
+struct PlanRun {
+    when: String,
+    fg: Color32,
+    bg: Color32,
+    side: String,
+    chips: Vec<Chip>,
+}
+
+/// The next storage runs at the top of the overview, laid out: the first run's characters as
+/// chips in `rows`, the second run's in one line behind its tag.
+struct PlanBlock {
+    title: String,
+    runs: Vec<PlanRun>,
+    rows: Vec<Range<usize>>,
+    height: f32,
+}
+
+/// The next runs of the storage plan for the top of the overview, `width` points wide.
+/// `elapsed`: seconds since the plan was made; `clock` as for `run_when_at`; `measure` gives the
+/// width of a name in the chips' font. Coloured like the overview's card.
+fn plan_block(plan: &[Run], elapsed: f64, views: &[CharView], width: f32, clock: impl Fn(f64) -> String, measure: impl Fn(&str) -> f32) -> Option<PlanBlock> {
+    let first = plan.first()?;
+    let runs: Vec<PlanRun> = plan
+        .iter()
+        .take(PLAN_RUNS)
+        .enumerate()
+        .map(|(k, r)| {
+            let (from, until) = ((r.from - elapsed).max(0.0), r.until - elapsed);
+            let (when, fg, bg) = run_when_at(from, until, k == 0, false, &clock);
+            let mut side: Vec<String> = Vec::new();
+            if k == 0 && until > 60.0 && from <= 60.0 {
+                side.push(format!("noch {}", duration_short(until)));
+            }
+            let reason = App::run_reason(r);
+            if !reason.is_empty() {
+                side.push(reason.to_string());
+            }
+            let chips = r
+                .chars
+                .iter()
+                .map(|name| {
+                    let v = views.iter().find(|v| v.avatar.is_some() && grindwatch::names::same_char(&v.name, name));
+                    let avatar = v.and_then(|v| v.avatar.clone());
+                    let left = if avatar.is_some() { 2.0 + CHIP_PIC + 5.0 } else { 7.0 };
+                    Chip { name: name.clone(), id: v.map_or(0, |v| v.id), avatar, w: (left + measure(name) + 7.0).ceil() }
+                })
+                .collect();
+            PlanRun { when, fg, bg, side: side.join(" · "), chips }
+        })
+        .collect();
+    let rows = chip_rows(&runs[0].chips.iter().map(|c| c.w).collect::<Vec<_>>(), width - PLAN_INDENT, CHIP_GAP);
+    let mut height = PLAN_TITLE_H + PLAN_GAP + PLAN_LINE_H + rows.len() as f32 * (CHIP_GAP + PLAN_LINE_H) + PLAN_BOTTOM;
+    if runs.len() > 1 {
+        height += PLAN_GAP + 2.0 + PLAN_LINE_H;
     }
+    let title = if runs.len() == 1 { format!("{} entleeren", first.inventories()) } else { "Inventare entleeren".to_string() };
+    Some(PlanBlock { title, runs, rows, height })
+}
+
+/// Chips of these widths in rows no wider than `max_w` (a chip wider than that gets a row of its
+/// own): the index range of each row.
+fn chip_rows(widths: &[f32], max_w: f32, gap: f32) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut x) = (0, 0.0);
+    for (i, &w) in widths.iter().enumerate() {
+        if i == start {
+            x = w;
+        } else if x + gap + w > max_w {
+            rows.push(start..i);
+            (start, x) = (i, w);
+        } else {
+            x += gap + w;
+        }
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
+}
+
+/// A rounded tag with text, its left edge at `left_center`: the time of a storage run. Returns
+/// where it went.
+fn pill(p: &egui::Painter, left_center: Pos2, s: &str, fg: Color32, bg: Color32) -> Rect {
+    let galley = p.layout_no_wrap(s.to_owned(), semi(12.0), fg);
+    let r = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - 10.0), Vec2::new(galley.size().x + 14.0, 20.0));
+    p.rect_filled(r, CornerRadius::same(6), bg);
+    p.galley(Pos2::new(r.left() + 7.0, r.center().y - galley.size().y / 2.0), galley, fg);
+    r
 }
 
 fn overlay_id() -> egui::ViewportId {
@@ -251,14 +354,15 @@ fn first_place(ctx: &egui::Context, width: f32) -> Pos2 {
     }
 }
 
-/// Height of the overlay window for these rows (none: one line of text instead).
-fn height(rows: &[Row]) -> f32 {
+/// Height of the overlay window for these rows (none: one line of text instead) under a head of
+/// `head` points.
+fn height(rows: &[Row], head: f32) -> f32 {
     let body = if rows.is_empty() {
         ROW_H
     } else {
         rows.iter().map(|r| ROW_H + if r.status.is_some() { STATUS_H } else { 0.0 }).sum::<f32>() + ROW_GAP * (rows.len() - 1) as f32
     };
-    (2.0 * PAD + HEAD_H + HEAD_GAP + body).ceil()
+    (2.0 * PAD + head + HEAD_GAP + body).ceil()
 }
 
 /// Text in one line, cut with "…" where it would pass `max_w`; returns where it went.
@@ -342,7 +446,7 @@ impl App {
             ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT));
             ui.add(
                 egui::Label::new(
-                    RichText::new("Kleine eigene Fenster über dem Spiel: EXP/h, Gewicht, HP und SP mit den Pots, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
+                    RichText::new("Eigene Fenster über dem Spiel: EXP/h, Level-Up, Zeny/h, Kills/h, Gewicht, Pots und das nächste Entleeren, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
                         .font(reg(12.0))
                         .color(MUTED),
                 )
@@ -377,7 +481,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     let choices = [
-                        ("Auf jedem Spielfenster", "Ein kleines Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die zwei kleinen Knöpfe daneben. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
+                        ("Auf jedem Spielfenster", "Ein Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die zwei kleinen Knöpfe daneben. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
                         ("Übersicht in einem Fenster", "Ein Fenster mit allen Chars untereinander, frei verschiebbar."),
                         ("Beides", "Die Felder auf den Spielfenstern und die Übersicht."),
                     ];
@@ -406,7 +510,22 @@ impl App {
                         }
                     });
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Ansicht").font(reg(13.0)).color(TEXT));
+                    save |= ui
+                        .radio_value(&mut o.compact, false, RichText::new("Ausführlich").font(reg(13.0)).color(TEXT))
+                        .on_hover_text("EXP/h, Level-Up, Zeny/h und Kills/h, Gewicht mit „voll in“, das nächste Entleeren des Chars, SP- und Heal-Pots, dazu Warnungen.")
+                        .changed();
+                    save |= ui
+                        .radio_value(&mut o.compact, true, RichText::new("Kompakt").font(reg(13.0)).color(TEXT))
+                        .on_hover_text("Eine Zeile: EXP/h, Gewicht, Pots und die wichtigste Warnung.")
+                        .changed();
+                });
             }
+            save |= ui
+                .checkbox(&mut o.calc_button, RichText::new("Rechner-Knopf am Ausrüstungsfenster").font(reg(13.0)).color(TEXT))
+                .on_hover_text("Solange im Spiel das Ausrüstungsfenster offen ist (Alt+Q), sitzt neben seiner Titelleiste ein kleiner Knopf „Rechner“. Er öffnet den Char im Landgris Rechner. Der Klick geht nicht ans Spiel, das Spielfenster behält den Fokus.")
+                .changed();
             if o.overview {
                 save |= ui
                     .checkbox(&mut o.click_through, RichText::new("Übersicht durchklicken").font(reg(13.0)).color(TEXT))
@@ -485,7 +604,7 @@ impl App {
             self.overlay.drag = None;
         }
         self.overlay_follow_pointer(ctx);
-        let mut events = self.client_overlays(ctx, views, &o);
+        let mut events = self.client_overlays(ctx, views, &o, plan_show);
         events.extend(self.overview_window(ctx, views, &o, plan_show));
         self.overlay_events(ctx, events);
     }
@@ -504,12 +623,12 @@ impl App {
         let all: Vec<Row> = views.iter().map(row).collect();
         let total = all.len();
         let rows: Vec<Row> = all.into_iter().filter(|r| !o.only_warnings || r.warn).collect();
-        let size = Vec2::new(width, height(&rows));
+        let size = Vec2::new(width, height(&rows, HEAD_H));
         if o.hidden {
             // Folded away: only its buttons stay, where it stood.
             self.overview_closed();
         } else {
-            self.overview_shown(ctx, o, &rows, total, with_pots, plan_show, size);
+            self.overview_shown(ctx, views, o, &rows, total, with_pots, plan_show, size);
         }
         let rect = self.overlay.overview_rect.unwrap_or_else(|| Rect::from_min_size(o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)), size));
         let monitor = ctx.input(|i| i.raw.viewports.get(&overlay_id()).and_then(|v| v.monitor_size).or(i.viewport().monitor_size));
@@ -535,7 +654,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn overview_shown(&mut self, ctx: &egui::Context, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan_show: bool, size: Vec2) {
+    fn overview_shown(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan_show: bool, size: Vec2) {
         let width = size.x;
         // Where it was moved to with the cross: the position the window is opened with follows it.
         let dragged = self.overlay.moving.as_ref().filter(|m| m.target == Target::Overview).and_then(Move::overview_rect);
@@ -545,13 +664,15 @@ impl App {
         let spawn = *self.overlay.spawn.get_or_insert_with(|| o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)));
         let opened = *self.overlay.opened.get_or_insert_with(Instant::now);
         let plan = {
-            let s = self.shared.lock().unwrap();
-            let elapsed = s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
-            s.plan.first().filter(|_| plan_show).map(|r| {
-                let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
-                plan_line(r.from - elapsed, r.until - elapsed, &r.chars, clock)
-            })
+            let (runs, elapsed) = {
+                let s = self.shared.lock().unwrap();
+                (if plan_show { s.plan.clone() } else { Vec::new() }, s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64()))
+            };
+            let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
+            let measure = |s: &str| ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), reg(12.0), TEXT).size().x);
+            plan_block(&runs, elapsed, views, width - 2.0 * PAD, clock, measure)
         };
+        let size = Vec2::new(width, height(&rows, plan.as_ref().map_or(HEAD_H, |b| b.height)));
         let builder = egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_decorations(false)
@@ -679,7 +800,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn overlay_contents(&mut self, ui: &mut egui::Ui, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan: Option<&(String, Color32)>, spawn: Pos2, opened: Instant) {
+    fn overlay_contents(&mut self, ui: &mut egui::Ui, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool), plan: Option<&PlanBlock>, spawn: Pos2, opened: Instant) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) {
             // Closed by Windows (Alt+F4 while it had the focus): the same as the "×".
@@ -692,7 +813,8 @@ impl App {
         let inner = panel.shrink(PAD);
         // Not click-through: the whole panel moves the window (Windows does the move), the "×" in
         // the corner switches the overlay off.
-        let close = Rect::from_center_size(Pos2::new(inner.right() - 7.0, inner.top() + HEAD_H / 2.0), Vec2::splat(16.0));
+        let title_h = if plan.is_some() { PLAN_TITLE_H } else { HEAD_H };
+        let close = Rect::from_center_size(Pos2::new(inner.right() - 7.0, inner.top() + title_h / 2.0), Vec2::splat(16.0));
         if !o.click_through {
             let drag = ui.interact(panel, ui.id().with("overlay_drag"), Sense::drag());
             let on_close = ctx.pointer_hover_pos().is_some_and(|p| close.contains(p));
@@ -717,19 +839,16 @@ impl App {
             self.overlay_remember_position(&ctx, o, spawn, opened);
         }
         let p = ui.painter().clone();
-        // Top line: the next storage run, else the name of the program.
+        // At the top: the next storage runs, else the name of the program.
         let head_w = inner.width() - if o.click_through { 0.0 } else { 22.0 };
-        let head_y = inner.top() + HEAD_H / 2.0;
         match plan {
-            Some((line, color)) => {
-                text(&p, Pos2::new(inner.left(), head_y), Align2::LEFT_CENTER, line, reg(11.5), *color, head_w);
-            }
+            Some(b) => self.plan_head(ui, &p, inner, b, head_w),
             None => {
                 let t = if o.click_through { "Grindwatch" } else { "Grindwatch · zum Verschieben ziehen" };
-                text(&p, Pos2::new(inner.left(), head_y), Align2::LEFT_CENTER, t, reg(11.0), MUTED, head_w);
+                text(&p, Pos2::new(inner.left(), inner.top() + HEAD_H / 2.0), Align2::LEFT_CENTER, t, reg(11.0), MUTED, head_w);
             }
         }
-        let mut y = inner.top() + HEAD_H + HEAD_GAP;
+        let mut y = inner.top() + plan.map_or(HEAD_H, |b| b.height) + HEAD_GAP;
         p.line_segment([Pos2::new(inner.left(), y - HEAD_GAP / 2.0), Pos2::new(inner.right(), y - HEAD_GAP / 2.0)], Stroke::new(1.0, LINE));
         if rows.is_empty() {
             let (msg, color) = if total == 0 { ("Kein Ragnarok-Client gefunden", MUTED) } else { ("Alle Chars ohne Warnung", GOOD) };
@@ -798,6 +917,50 @@ impl App {
                 y += STATUS_H;
             }
             y += ROW_GAP;
+        }
+    }
+
+    /// The storage plan at the top of the overview: the bell with the title, then per run the
+    /// time tag (the next one coloured by how urgent it is) with the time left and why; the first
+    /// run's characters as chips below it, the second run's behind its tag.
+    fn plan_head(&mut self, ui: &egui::Ui, p: &egui::Painter, inner: Rect, b: &PlanBlock, title_w: f32) {
+        let ctx = ui.ctx().clone();
+        let tile = Rect::from_min_size(inner.left_top(), Vec2::splat(PLAN_TITLE_H));
+        let accent = if b.runs.first().is_some_and(|r| r.bg == BAD) { BAD } else { BASE };
+        p.rect_filled(tile, CornerRadius::same(6), accent.gamma_multiply(0.16));
+        App::paint_bell(p, tile.center() + Vec2::new(0.0, 0.5), accent);
+        let x0 = inner.left() + PLAN_INDENT;
+        text(p, Pos2::new(x0, tile.center().y), Align2::LEFT_CENTER, &b.title, semi(13.5), TEXT, title_w - PLAN_INDENT);
+        let mut y = tile.bottom();
+        for (k, r) in b.runs.iter().enumerate() {
+            y += if k == 0 { PLAN_GAP } else { PLAN_GAP + 2.0 };
+            let mid = y + PLAN_LINE_H / 2.0;
+            let tag = pill(p, Pos2::new(x0, mid), &r.when, r.fg, r.bg);
+            let after = if k == 0 { r.side.clone() } else { r.chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ") };
+            if !after.is_empty() {
+                text(p, Pos2::new(tag.right() + 7.0, mid), Align2::LEFT_CENTER, &after, reg(12.0), MUTED, inner.right() - tag.right() - 7.0);
+            }
+            y += PLAN_LINE_H;
+            if k > 0 {
+                continue;
+            }
+            for row in &b.rows {
+                y += CHIP_GAP;
+                let mut x = x0;
+                for chip in &r.chips[row.clone()] {
+                    let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(chip.w, PLAN_LINE_H));
+                    p.rect_filled(rect, CornerRadius::same(6), SURFACE);
+                    let mut tx = rect.left() + 7.0;
+                    if let Some(t) = self.avatar_tex(&ctx, chip.id, &chip.avatar) {
+                        let at = Rect::from_min_size(Pos2::new(rect.left() + 2.0, rect.center().y - CHIP_PIC / 2.0), Vec2::splat(CHIP_PIC));
+                        egui::Image::new((t.id(), Vec2::splat(CHIP_PIC))).corner_radius(4).paint_at(ui, at);
+                        tx = at.right() + 5.0;
+                    }
+                    text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, &chip.name, reg(12.0), TEXT, inner.right() - tx);
+                    x += chip.w + CHIP_GAP;
+                }
+                y += PLAN_LINE_H;
+            }
         }
     }
 
@@ -957,12 +1120,14 @@ mod win {
         unsafe { IsWindow(Some(h)).as_bool() && GetWindowThreadProcessId(h, Some(&mut pid)) != 0 && pid == std::process::id() }
     }
 
-    /// Readies one of our panels on the game windows (our own window, `own_windows`): the
-    /// layered attributes winit leaves unset (as `show_layered` does, once: they stay while the
-    /// window is layered, and a panel always is), and the tool-window style, which keeps the
-    /// panels out of Alt+Tab, with "no activate", so that not even a stray click takes the focus
-    /// from a game client. winit writes its own styles anew whenever a panel is shown or hidden,
-    /// so the styles are checked every frame (one cheap read). True when nothing was missing.
+    /// Readies one of our windows on the game windows, a panel, a calculator button or its tip
+    /// (our own window, `own_windows`): the layered attributes winit leaves unset (as
+    /// `show_layered` does, once: they stay while the window is layered, and a panel or the tip
+    /// always is; the button takes clicks and is not layered, it comes with `layered` already
+    /// true), and the tool-window style, which keeps them out of Alt+Tab, with "no activate": a
+    /// click on the button, or a stray one on a panel, never takes the focus from a game client.
+    /// winit writes its own styles anew whenever such a window is shown or hidden, so the styles
+    /// are checked every frame (one cheap read). True when nothing was missing.
     pub fn ready_panel(h: isize, layered: &mut bool) -> bool {
         if !is_own(h) {
             return true;
@@ -1032,6 +1197,8 @@ mod tests {
         // Files of the versions with the overview only: the panels on the game windows instead,
         // as the player asked for.
         assert!(partial.per_client && !partial.overview && partial.anchor == OverlayAnchor::TopCenter);
+        // Files from before the redesign: the detailed panels with the calculator button.
+        assert!(!partial.compact && partial.calc_button);
         let both = OverlayConfig { per_client: true, overview: true, anchor: OverlayAnchor::TopRight, ..Default::default() };
         let json = serde_json::to_string(&both).unwrap();
         assert!(json.contains(r#""anchor":"top_right""#), "{json}");
@@ -1072,13 +1239,41 @@ mod tests {
         assert_eq!(status_line(&(Tone::Good, "Läuft".into()), Some(false), Some(60.0)), None);
     }
 
+    fn run(from: f64, until: f64, chars: &[&str]) -> Run {
+        Run { from, until, chars: chars.iter().map(|s| s.to_string()).collect(), everyone: false, before_sleep: false, before_woe: false, before_away: false, full_at_night: Vec::new() }
+    }
+
     #[test]
-    fn plan_line_like_the_overview() {
+    fn plan_at_the_top_like_the_overview() {
         let clock = |s: f64| format!("{:.0}", s / 60.0);
-        let chars = vec!["Sage".to_string(), "Knecht".to_string()];
-        assert_eq!(plan_line(-10.0, 30.0, &chars, clock), ("Jetzt Inventare entleeren: Sage, Knecht".to_string(), BAD));
-        assert_eq!(plan_line(0.0, 600.0, &chars, clock).1, BAD);
-        assert_eq!(plan_line(0.0, 3600.0, &chars, clock), ("Inventare entleeren bis 60: Sage, Knecht".to_string(), WARN));
-        assert_eq!(plan_line(3600.0, 7200.0, &chars[..1], clock), ("Inventar entleeren 60–120: Sage".to_string(), MUTED));
+        // Names 10 points per character, chips 14 points more (no portraits here).
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        assert!(plan_block(&[], 0.0, &[], 300.0, clock, measure).is_none());
+        let one = [run(-10.0, 3600.0, &["Sage"])];
+        let b = plan_block(&one, 0.0, &[], 300.0, clock, measure).unwrap();
+        assert_eq!(b.title, "Inventar entleeren");
+        let r = &b.runs[0];
+        assert_eq!((r.when.as_str(), r.fg, r.bg, r.side.as_str()), ("bis 60", BG, BASE, "noch 1:00 h"));
+        assert_eq!((b.rows.clone(), b.height), (vec![0..1], PLAN_TITLE_H + PLAN_GAP + PLAN_LINE_H + CHIP_GAP + PLAN_LINE_H + PLAN_BOTTOM));
+        // Two runs at most; the first one red in its last 15 minutes, the next one quiet.
+        let names = ["Sage", "Knecht", "Lisel_Hexe", "Blauer_Mond", "Zwerg"];
+        let three = [run(0.0, 600.0, &names), run(3600.0, 7200.0, &["Sage", "Knecht"]), run(9000.0, 9600.0, &["Zwerg"])];
+        let b = plan_block(&three, 0.0, &[], 300.0, clock, measure).unwrap();
+        assert_eq!(b.title, "Inventare entleeren");
+        assert_eq!(b.runs.len(), 2);
+        assert_eq!((b.runs[0].fg, b.runs[0].bg), (BG, BAD));
+        assert_eq!((b.runs[1].when.as_str(), b.runs[1].fg, b.runs[1].bg), ("60–120", TEXT, LINE));
+        // 270 points for the chips: 54 + 74 + 114 in the first row, the rest in the second.
+        assert_eq!(b.rows, vec![0..3, 3..5]);
+        assert_eq!(b.height, PLAN_TITLE_H + PLAN_GAP + PLAN_LINE_H + 2.0 * (CHIP_GAP + PLAN_LINE_H) + PLAN_BOTTOM + PLAN_GAP + 2.0 + PLAN_LINE_H);
+    }
+
+    #[test]
+    fn chips_wrap_into_rows() {
+        assert_eq!(chip_rows(&[], 100.0, 4.0), Vec::<Range<usize>>::new());
+        assert_eq!(chip_rows(&[40.0, 40.0, 40.0], 100.0, 4.0), vec![0..2, 2..3]);
+        assert_eq!(chip_rows(&[40.0, 56.0], 100.0, 4.0), vec![0..2]);
+        // Too wide for any row: one of its own.
+        assert_eq!(chip_rows(&[150.0, 20.0], 100.0, 4.0), vec![0..1, 1..2]);
     }
 }

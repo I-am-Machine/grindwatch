@@ -103,7 +103,7 @@ pub fn title(lines: &[TextLine]) -> Option<&TextLine> {
 }
 
 /// The name as OCR reads it from a row: without what the round buttons at the ends of a title
-/// make of themselves ("© ThisIsAFK! 2", "e Raging").
+/// make of themselves ("© ThatIsAFK! 2", "e Raging").
 fn clean_name(text: &str) -> String {
     let mut words: Vec<&str> = text.split_whitespace().collect();
     let junk = |w: &str| w.chars().count() <= 1 || !w.chars().any(|c| c.is_ascii_alphanumeric());
@@ -295,7 +295,7 @@ mod tests {
     fn short(dx: f32, dy: f32) -> Vec<TextLine> {
         let l = |t: &str, x: f32, y: f32, w: f32| line(t, x + dx, y + dy, w);
         vec![
-            l("e ThisIsAFK! e", 4.0, 3.0, 210.0),
+            l("e ThatIsAFK! e", 4.0, 3.0, 210.0),
             l("Lv.66 / Priest / Lv.67 / Exp. 78.4 %", 6.0, 20.0, 166.0),
             l("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 37.0, 147.0),
             l("BETA", 103.0, 250.0, 20.0),
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn reads_the_short_window_anywhere() {
         let want = Basic {
-            name: "ThisIsAFK!".into(),
+            name: "ThatIsAFK!".into(),
             level: Some(66),
             hp: Some(Vital { cur: 2981, max: 2981 }),
             sp: Some(Vital { cur: 767, max: 767 }),
@@ -315,15 +315,15 @@ mod tests {
         assert_eq!(parse(&short(812.0, 433.0)), Some(want));
         // As another OCR reads it: "Ly", a slash glued to a word, the bar as "l".
         let mut w = short(0.0, 0.0);
-        w[0].text = "© ThisIsAFK! 2".into();
+        w[0].text = "© ThatIsAFK! 2".into();
         w[1].text = "Ly.66 / Priest /Lv.67 /Exp. 76.4 %".into();
         w[2].text = "HP. 2981 / 2961 l SP. 0 / 767".into();
         let b = parse(&w).unwrap();
-        assert_eq!((b.name.as_str(), b.level), ("ThisIsAFK!", Some(66)));
+        assert_eq!((b.name.as_str(), b.level), ("ThatIsAFK!", Some(66)));
         // HP read above its maximum is no reading; SP 0 is.
         assert_eq!((b.hp, b.sp), (None, Some(Vital { cur: 0, max: 767 })));
         // Without the level row it is no window (a chat line, a party member).
-        assert_eq!(parse(&[line("ThisIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
+        assert_eq!(parse(&[line("ThatIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
     }
 
     #[test]

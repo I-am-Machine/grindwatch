@@ -2,7 +2,8 @@
 //! title, left of the Zeny panel) with the count each shows, and which items are the character's
 //! SP potions. Autohunt may drink several kinds (Blue Herbs and Blue Potions, say) and HP potions
 //! as well, so an item counts as SP potion when its count goes down while hunting and the SP bar
-//! jumps up with it. How many are left and how long they last at the pace of the last hours.
+//! jumps up with it, clearly and again and again (see `classify`). How many are left and how long
+//! they last at the pace of the last hours.
 
 use crate::imageops::Rgba;
 use crate::inventory::{find_zeny_label, GLYPHS};
@@ -255,15 +256,18 @@ pub enum PotKind {
     Other,
 }
 
-/// Items whose kind is known from the player's own clients (icon signatures as read there):
-/// they never have to be learnt, and they get their name. Cheese gives SP although it is yellow.
-/// Autohunt uses up Fly Wings as fast as potions, and a teleport often lands where the SP has
-/// time to regenerate: never a potion, whatever the bars did.
-const KNOWN: [(&str, PotKind, &str); 4] = [
+/// Items whose kind is known from the player's own clients (icon signatures as read there): they
+/// get their name, and the bars only have to confirm that the autopot drinks them (a character
+/// may as well find them, or carry them for nothing). Cheese gives SP although it is yellow. The
+/// Fly Wing is never a potion: autohunt teleports with it all the time, and a regeneration tick
+/// in the same moment must not make it one.
+const KNOWN: [(&str, PotKind, &str); 5] = [
     ("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd99", PotKind::Sp, "Cheese"),
     ("fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99", PotKind::Sp, "Blue Herb"),
     ("fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a", PotKind::Hp, "Red Potion"),
+    // The Fly Wing as read in two inventories (the slot shadow under it differs a little).
     ("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556", PotKind::Other, "Fly Wing"),
+    ("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364", PotKind::Other, "Fly Wing"),
 ];
 
 fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
@@ -285,8 +289,7 @@ pub fn known_name(sig: &Sig) -> Option<&'static str> {
     known(sig).map(|k| k.2)
 }
 
-/// Whether an icon looks like an HP item: red, orange or yellow potions, herbs and fruit. Only
-/// for uses whose bars could not be read.
+/// Whether an icon looks like an HP item: red, orange or yellow potions, herbs and fruit.
 pub fn looks_like_hp(sig: &Sig) -> bool {
     let (mut warm, mut all, mut strong) = (0i32, 0i32, false);
     for b in sig.chunks(3) {
@@ -316,39 +319,69 @@ pub struct Votes {
     pub blind: u32,
 }
 
-/// What the votes say about an item, if anything yet.
+/// The least share of an item's uses that lift a bar, as far as `k` of `n` show it with some
+/// certainty (lower Wilson bound, `z` standard deviations): a few uses say little, a run of
+/// lucky ones early on must not settle anything.
+fn least_share(k: u32, n: u32, z: f64) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
+    let (n, p, z2) = (n as f64, k as f64 / n as f64, z * z);
+    (p + z2 / (2.0 * n) - z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt()) / (1.0 + z2 / n)
+}
+
+/// What the votes say about an item, if anything yet. Only clear and consistent rises of one bar
+/// make an unknown item one of the autopot's: it lifts the bar at more than half of its uses,
+/// with near certainty (a spell cast in the same moment can hide one rise or another), and hardly
+/// ever the other bar. Anything used often with a rise now and then is something else: autohunt
+/// teleports with Fly Wings every few seconds, and a regeneration tick (or a skill) in the same
+/// moment lifts the SP at a good part of them; early on, a run of such chance rises looks like a
+/// potion, hence the certainty.
 pub fn classify(v: Votes, sig: &Sig) -> Option<PotKind> {
-    // An SP item lifts the SP at many of its uses (a spell cast in the same moment can hide the
-    // rise); a chance rise (regeneration, a skill) now and then must not make an HP potion count
-    // as SP potion, and an HP potion lifts the HP besides.
-    if v.sp >= 2 && v.sp >= 3 * v.hp && 4 * v.sp >= v.judged {
-        return Some(PotKind::Sp);
-    }
-    // The same for the HP, stricter: HP rises by chance more often (regeneration, heals by
-    // others), and a small SP item (Cheese) must not count as heal item by them. A heal item
-    // lifts the HP at most of its uses.
-    if v.hp >= 3 && v.hp >= 4 * v.sp && 5 * v.hp >= 2 * v.judged {
-        return Some(PotKind::Hp);
-    }
-    if v.hp >= 2 && v.hp >= v.sp {
+    let known = known_kind(sig);
+    if known == Some(PotKind::Other) {
         return Some(PotKind::Other);
     }
-    // The bars could not be read around its uses (covered by a window): the icon colour decides.
-    if v.blind >= 3 && v.judged < 3 {
-        return Some(if looks_like_sp(sig) {
-            PotKind::Sp
-        } else if looks_like_hp(sig) {
-            PotKind::Hp
-        } else {
-            PotKind::Other
-        });
+    let (sp, hp) = match known {
+        // A known potion that is used up while hunting and was not found (see `is_loot`) is
+        // drunk: the bars only have to show which of the autopot's settings takes it. Its rise
+        // is missed more often where regeneration is strong (a Blue Herb gives a Sage little
+        // more than one tick of it, Cheese less); a heal drunk a moment later lifts the HP in its
+        // window now and then.
+        Some(PotKind::Sp) => (v.sp >= 3 && 4 * v.sp >= v.judged && v.sp >= v.hp, false),
+        Some(PotKind::Hp) => (false, v.hp >= 3 && 3 * v.hp >= v.judged && v.hp >= v.sp),
+        // Anything else: more than half of its uses with near certainty, the HP with a fourth rise
+        // at least (it rises by chance more often: regeneration, heals by others).
+        _ => (
+            v.sp >= 3 && v.sp >= 2 * v.hp && least_share(v.sp, v.judged, 2.33) >= 0.5,
+            v.hp >= 4 && v.hp >= 3 * v.sp && least_share(v.hp, v.judged, 2.33) >= 0.5,
+        ),
+    };
+    if sp {
+        return Some(PotKind::Sp);
     }
-    // Used often without a clear rise of either bar (food, buff potions, small HP potions): not
-    // an SP item, unless it looks like one; then it stays open for the player to decide.
-    if v.judged >= 10 && !looks_like_sp(sig) {
+    if hp {
+        return Some(PotKind::Hp);
+    }
+    // The bars could not be read around its uses (covered by a window): a known potion is taken
+    // for what it is, anything else waits for bars to be seen.
+    if let Some(k) = known.filter(|_| v.blind >= 3 && v.judged < 3) {
+        return Some(k);
+    }
+    // Used often without a clear and consistent rise (teleport items, food, buff potions): not
+    // the autopot's, unless the bars still hint at it.
+    if v.judged >= 10 && !(known.is_none() && promising(v)) {
         return Some(PotKind::Other);
     }
     None
+}
+
+/// Whether the bars hint that an unknown item may be one of the autopot's (shown to the player
+/// as still being checked): one bar rose at more than half of its uses as far as they show with
+/// some certainty. An item that meets a chance rise now and then (a teleport item) does not show.
+pub fn promising(v: Votes) -> bool {
+    let best = v.sp.max(v.hp);
+    best >= 4 && least_share(best, v.judged, 1.645) >= 0.5
 }
 
 #[derive(Clone, Debug)]
@@ -364,6 +397,11 @@ struct Tracked {
     unit_votes: Vec<(u32, u32)>,
     /// Missing from the inventory since, and on how many reads in a row (see `observe_with`).
     missing: Option<(f64, u32)>,
+    /// A drop seen at the last read, counted as use once the next read confirms it (a misread
+    /// count bounces back): (from, at, count before, pieces).
+    pending: Option<(f64, f64, u32, u32)>,
+    /// When the count went up while hunting: picked up, so loot rather than the autopot's.
+    gains: Vec<f64>,
 }
 
 impl Tracked {
@@ -392,11 +430,15 @@ struct Use {
 /// An item used up while hunting lately (at least twice).
 #[derive(Clone, Debug)]
 pub struct Consumable {
+    /// Picked up while hunting as well: loot, never counted as potion.
+    pub loot: bool,
     pub sig: Sig,
     pub icon: Rgba,
     pub count: u32,
     pub uses: u32,
     pub kind: Option<PotKind>,
+    /// Not settled yet, but the bars hint that it may be a potion (see `promising`).
+    pub promising: bool,
 }
 
 /// Several items taken together (the SP items of one character).
@@ -414,6 +456,19 @@ pub struct Stock {
     /// piece is known.
     pub weight: Option<f64>,
     pub weight_per_h: Option<f64>,
+}
+
+impl Stock {
+    /// The weight of what is left now, once known: the weight at the last read less what was
+    /// used up since at the pace of the last hours (the inventory may be on another tab).
+    pub fn weight_now(&self) -> Option<f64> {
+        let w = self.weight?;
+        if self.count == 0 {
+            return Some(0.0);
+        }
+        let used = self.rate.unwrap_or(0.0) * self.age / 3600.0;
+        Some(w * (self.count as f64 - used).max(0.0) / self.count as f64)
+    }
 }
 
 /// HP and SP readings (time, HP share, SP share) kept for judging the uses: a use is judged a few
@@ -509,9 +564,21 @@ impl PotWatch {
                         drops += 1;
                         self.last_drops.push((t.id, t.count - s.count));
                     }
-                    if hunting && s.count < t.count && t.count - s.count <= 5 && now - t.at <= MAX_GAP {
-                        new_uses.push(Use { id: t.id, from: t.at, at: now, n: t.count - s.count, shared: false, judged: false });
+                    // A drop counts as use once the next read does not bounce back above it.
+                    if let Some((from, at, before, n)) = t.pending {
+                        if s.count <= t.count {
+                            new_uses.push(Use { id: t.id, from, at, n, shared: false, judged: false });
+                        } else {
+                            let _ = before;
+                        }
+                        t.pending = None;
                     }
+                    if hunting && s.count < t.count && t.count - s.count <= 5 && now - t.at <= MAX_GAP {
+                        t.pending = Some((t.at, now, t.count, t.count - s.count));
+                    } else if hunting && s.count > t.count && now - t.at <= MAX_GAP {
+                        t.gains.push(now);
+                    }
+                    t.gains.retain(|g| now - g <= RATE_WINDOW);
                     t.count = s.count;
                     t.at = now;
                     t.index = s.index;
@@ -529,6 +596,8 @@ impl PotWatch {
                         votes: Votes::default(),
                         unit_votes: Vec::new(),
                         missing: None,
+                        pending: None,
+                        gains: Vec::new(),
                     });
                     used.push(true);
                 }
@@ -668,17 +737,42 @@ impl PotWatch {
         }
     }
 
+    /// Pieces of the item used up while hunting lately.
+    fn used(&self, t: &Tracked) -> u32 {
+        self.uses.iter().filter(|u| u.id == t.id).map(|u| u.n).sum()
+    }
+
+    /// Picked up while hunting about as often as it went down: loot that the character found
+    /// (and maybe misread now and then), not what its autopot drinks; known potions too (a
+    /// Knight that finds Blue Herbs never drinks them). A potion the bars show the autopot to
+    /// drink stays its own while its uses clearly outnumber the finds (Blue Herbs found while
+    /// drinking them).
+    fn is_loot(&self, t: &Tracked) -> bool {
+        let (n, found) = (self.used(t), t.gains.len() as u32);
+        let drunk = matches!(classify(t.votes, &t.sig), Some(PotKind::Sp | PotKind::Hp)) && n >= 2 * found;
+        found > 0 && n < 4 * found && !drunk
+    }
+
     /// Items used up while hunting lately (at least twice), most used first.
     pub fn consumables(&self) -> Vec<Consumable> {
         let mut out = Vec::new();
         for t in &self.items {
-            let n: u32 = self.uses.iter().filter(|u| u.id == t.id).map(|u| u.n).sum();
+            let n = self.used(t);
             if n >= 2 {
-                out.push(Consumable { sig: t.sig, icon: t.icon.clone(), count: t.count, uses: n, kind: known_kind(&t.sig).or_else(|| classify(t.votes, &t.sig)) });
+                let loot = self.is_loot(t);
+                let kind = if loot { Some(PotKind::Other) } else { classify(t.votes, &t.sig) };
+                let promising = kind.is_none() && promising(t.votes);
+                out.push(Consumable { sig: t.sig, icon: t.icon.clone(), count: t.count, uses: n, kind, loot, promising });
             }
         }
         out.sort_by(|a, b| b.uses.cmp(&a.uses));
         out
+    }
+
+    /// Items picked up while hunting lately and hardly used up: loot (Honey or Blue Herbs found
+    /// on the way), whatever was concluded about them before.
+    pub fn looted(&self) -> Vec<Sig> {
+        self.items.iter().filter(|t| self.is_loot(t)).map(|t| t.sig).collect()
     }
 
     /// The tracked item that is `sig`.
@@ -787,6 +881,28 @@ mod tests {
     }
 
     #[test]
+    fn found_items_and_misread_counts_are_no_potions() {
+        let slot = |count| Slot { index: 0, sig: sig(RED_POTION), count, icon: Rgba::new(24, 24) };
+        let honey = "fdfcfcfbf7e7f0e9e0eee3d5eadaaac4a88ae2cbc2cba89a8e6e6d";
+        let found = |count| Slot { index: 1, sig: sig(honey), count, icon: Rgba::new(24, 24) };
+        // A misread count that bounces back is no use.
+        let mut w = PotWatch::default();
+        for (k, n) in [100, 100, 97, 100, 100, 96, 100, 100].iter().enumerate() {
+            w.observe(k as f64 * 10.0, &[slot(*n)], true);
+        }
+        assert!(w.consumables().is_empty(), "{:?}", w.consumables().iter().map(|c| c.uses).collect::<Vec<_>>());
+        // Honey picked up while hunting (and read lower twice): loot, not a heal item.
+        let mut v = PotWatch::default();
+        for (k, n) in [5, 6, 6, 4, 4, 7, 7, 5, 5, 8, 8].iter().enumerate() {
+            v.observe(k as f64 * 10.0, &[found(*n)], true);
+        }
+        let c = v.consumables();
+        assert_eq!(c.len(), 1);
+        assert!(c[0].loot);
+        assert_eq!(c[0].kind, Some(PotKind::Other));
+    }
+
+    #[test]
     fn sees_every_item_icon_also_without_a_count() {
         crate::skip_without_fixtures!();
         let f = fixture("inventory_items_herbs.png");
@@ -882,6 +998,9 @@ mod tests {
             counts[1].count -= 1;
             w.observe(now, &counts, true);
         }
+        // The next read confirms the last drop (a misread count would bounce back).
+        now += 30.0;
+        w.observe(now, &counts, true);
         let used = w.consumables();
         assert_eq!(used.len(), 1);
         assert_eq!((used[0].count, used[0].uses), (294, 6));
@@ -926,7 +1045,14 @@ mod tests {
     const BLUE_HERB: &str = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
     const RED_POTION: &str = "fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a";
     const CARROT: &str = "ffffffffffffeff3e7fffffffcefe39b9571e8cfc9f0966ad6a6a0";
-    const FLY_WING: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556";
+    /// The Fly Wing as read in JustSage's inventory: grey, with the pale blue slot shadow under it.
+    const FLY_WING: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364";
+    const FLY_WING_2: &str = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161555556";
+    const CHEESE: &str = "fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd9c";
+    /// Honey as read in Goldpiggies's inventory (found while hunting).
+    const HONEY: &str = "fdfcfcfbf7e7f0e9e0eee3d5eadaaac4a88ae2cbc2cba89a8e6e6d";
+    /// A made-up event Fly Wing: a teleport item of another colour.
+    const EVENT_WING: &str = "ffffffffffffffffffd8e8f8a0c0e870a0e0c8d8f05080c84070b0";
     /// A made-up Blue Potion: a blue bottle on white.
     const BLUE_POTION: &str = "ffffffe6ebfaffffff78a0e65a8cdc78a0e6466ec83c64be466ec8";
 
@@ -963,35 +1089,61 @@ mod tests {
         let v = |sp, hp, judged, blind| Votes { sp, hp, judged, blind };
         let herb = sig(BLUE_HERB);
         let red = sig(RED_POTION);
+        let potion = sig(BLUE_POTION);
+        let carrot = sig(CARROT);
         assert_eq!(classify(v(0, 0, 0, 0), &herb), None);
-        assert_eq!(classify(v(1, 0, 1, 0), &red), None);
-        assert_eq!(classify(v(2, 0, 2, 0), &red), Some(PotKind::Sp));
-        // A rise now and then by chance is not enough.
-        assert_eq!(classify(v(2, 0, 9, 0), &herb), None);
+        // An unknown item: one bar at more than half of its uses, with near certainty. A few
+        // lucky uses are not enough, six in a row are.
+        assert_eq!(classify(v(3, 0, 3, 0), &potion), None);
+        assert_eq!(classify(v(5, 0, 5, 0), &potion), None);
+        assert_eq!(classify(v(6, 0, 6, 0), &potion), Some(PotKind::Sp));
+        assert_eq!(classify(v(12, 1, 14, 0), &potion), Some(PotKind::Sp));
+        // A rise at a third of the uses (regeneration meeting a teleport item): never.
+        assert_eq!(classify(v(4, 0, 9, 0), &potion), None);
+        assert_eq!(classify(v(4, 0, 12, 0), &potion), Some(PotKind::Other));
+        assert_eq!(classify(v(40, 1, 120, 0), &potion), Some(PotKind::Other));
+        // Lifts the HP about as often: neither.
+        assert_eq!(classify(v(8, 5, 14, 0), &potion), Some(PotKind::Other));
+        // The HP: four rises at least, hardly an SP rise beside them.
+        assert_eq!(classify(v(0, 3, 3, 0), &carrot), None);
+        assert_eq!(classify(v(0, 6, 6, 0), &carrot), Some(PotKind::Hp));
+        assert_eq!(classify(v(0, 8, 9, 0), &carrot), Some(PotKind::Hp));
+        assert_eq!(classify(v(3, 8, 11, 0), &carrot), Some(PotKind::Other));
+        assert_eq!(classify(v(0, 4, 9, 0), &carrot), None);
+        // A known potion that is drunk only needs the bars to show its side.
+        assert_eq!(classify(v(2, 0, 2, 0), &herb), None);
+        assert_eq!(classify(v(3, 0, 3, 0), &herb), Some(PotKind::Sp));
         assert_eq!(classify(v(3, 0, 12, 0), &herb), Some(PotKind::Sp));
-        assert_eq!(classify(v(5, 1, 9, 0), &herb), Some(PotKind::Sp));
-        assert_eq!(classify(v(4, 2, 9, 0), &herb), None);
-        assert_eq!(classify(v(1, 6, 9, 0), &herb), Some(PotKind::Hp));
-        assert_eq!(classify(v(0, 3, 3, 0), &red), Some(PotKind::Hp));
-        // HP rises at a few uses only (regeneration by chance): no heal item (yet), no SP item.
-        assert_eq!(classify(v(0, 3, 9, 0), &red), Some(PotKind::Other));
-        assert_eq!(classify(v(0, 4, 9, 0), &red), Some(PotKind::Hp));
-        // Cheese is known to give SP.
-        assert_eq!(known_kind(&sig("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd9c")), Some(PotKind::Sp));
+        assert_eq!(classify(v(3, 0, 13, 0), &herb), Some(PotKind::Other));
+        assert_eq!(classify(v(3, 3, 9, 0), &herb), Some(PotKind::Sp));
+        assert_eq!(classify(v(3, 4, 9, 0), &herb), None);
+        assert_eq!(classify(v(1, 6, 9, 0), &herb), None);
+        assert_eq!(classify(v(0, 3, 6, 0), &red), Some(PotKind::Hp));
+        assert_eq!(classify(v(0, 3, 10, 0), &red), Some(PotKind::Other));
+        assert_eq!(classify(v(3, 0, 3, 0), &red), None);
+        assert_eq!(known_kind(&sig(CHEESE)), Some(PotKind::Sp));
         assert_eq!(known_kind(&red), Some(PotKind::Hp));
         assert_eq!(known_name(&herb), Some("Blue Herb"));
         assert_eq!(known_kind(&sig(FLY_WING)), Some(PotKind::Other));
-        assert!(never_a_potion(&sig(FLY_WING)) && !never_a_potion(&herb) && !never_a_potion(&red));
-        // Lifts both now and then: neither.
-        assert_eq!(classify(v(2, 2, 9, 0), &herb), Some(PotKind::Other));
-        assert_eq!(classify(v(1, 2, 9, 0), &red), Some(PotKind::Other));
-        // Bars unreadable: the colour decides.
+        assert_eq!(known_kind(&sig(FLY_WING_2)), Some(PotKind::Other));
+        assert!(never_a_potion(&sig(FLY_WING)) && never_a_potion(&sig(FLY_WING_2)) && !never_a_potion(&herb) && !never_a_potion(&red));
+        assert_eq!(known_kind(&carrot), None);
+        // The Fly Wing is never a potion, whatever the bars did.
+        assert_eq!(known_name(&sig(FLY_WING)), Some("Fly Wing"));
+        assert_eq!(classify(v(9, 0, 9, 0), &sig(FLY_WING)), Some(PotKind::Other));
+        // Bars unreadable: a known potion is what it is, anything else waits for the bars.
         assert_eq!(classify(v(0, 0, 0, 3), &herb), Some(PotKind::Sp));
         assert_eq!(classify(v(0, 0, 0, 3), &red), Some(PotKind::Hp));
+        assert_eq!(classify(v(0, 0, 0, 30), &potion), None);
+        assert_eq!(classify(v(0, 0, 0, 30), &carrot), None);
         assert_eq!(classify(v(0, 0, 0, 3), &sig(FLY_WING)), Some(PotKind::Other));
-        // Often used, never a clear rise: only a red one is settled.
-        assert_eq!(classify(v(1, 1, 12, 0), &red), Some(PotKind::Other));
-        assert_eq!(classify(v(1, 1, 12, 0), &herb), None);
+        // Shown as still being checked while one bar rose at more than half of the uses, as far
+        // as they show it.
+        assert!(promising(v(4, 0, 4, 0)) && promising(v(0, 6, 7, 0)));
+        assert!(!promising(v(3, 0, 3, 0)) && !promising(v(3, 0, 4, 0)) && !promising(v(0, 5, 6, 0)) && !promising(v(4, 1, 12, 0)));
+        assert_eq!(classify(v(0, 6, 7, 0), &carrot), None);
+        assert_eq!(classify(v(0, 9, 11, 0), &carrot), None);
+        assert!(least_share(0, 0, 1.645) == 0.0 && least_share(10, 10, 1.645) > 0.75);
     }
 
     #[test]
@@ -1027,18 +1179,18 @@ mod tests {
         assert!(w.quiet.len() >= QUIET_MIN, "{}", w.quiet.len());
         let votes = |w: &PotWatch, i: usize| w.items[i].votes;
         // A Blue Herb lifts the SP by 6 %, a Red Potion the HP by 3 %.
-        run(&mut w, &mut inv, 2, 0, &|inv, sp, _| {
+        run(&mut w, &mut inv, 3, 0, &|inv, sp, _| {
             inv[0].count -= 1;
             *sp += 0.06;
         });
-        run(&mut w, &mut inv, 2, 0, &|inv, _, hp| {
+        run(&mut w, &mut inv, 3, 0, &|inv, _, hp| {
             inv[1].count -= 1;
             *hp += 0.03;
         });
         assert_eq!(votes(&w, 0), Votes { sp: 1, hp: 0, judged: 1, blind: 0 });
         assert_eq!(votes(&w, 1), Votes { sp: 0, hp: 1, judged: 1, blind: 0 });
         // Both in one gap: either could have done it, no vote.
-        run(&mut w, &mut inv, 2, 0, &|inv, sp, hp| {
+        run(&mut w, &mut inv, 3, 0, &|inv, sp, hp| {
             inv[0].count -= 1;
             inv[1].count -= 1;
             *sp += 0.06;
@@ -1046,14 +1198,20 @@ mod tests {
         });
         assert_eq!((votes(&w, 0).judged, votes(&w, 1).judged), (1, 1));
         // A Carrot eaten while only regeneration lifts the bars: judged, no vote.
-        run(&mut w, &mut inv, 2, 0, &|inv, _, _| inv[2].count -= 1);
+        run(&mut w, &mut inv, 3, 0, &|inv, _, _| inv[2].count -= 1);
         assert_eq!(votes(&w, 2), Votes { sp: 0, hp: 0, judged: 1, blind: 0 });
-        // The second clear SP rise makes the Blue Herb an SP item; one HP rise is not enough.
-        run(&mut w, &mut inv, 2, 0, &|inv, sp, _| {
+        // Two clear SP rises are not enough yet, the third makes the Blue Herb an SP item; one HP
+        // rise is not enough.
+        run(&mut w, &mut inv, 3, 0, &|inv, sp, _| {
             inv[0].count -= 1;
             *sp += 0.05;
         });
         assert_eq!(votes(&w, 0), Votes { sp: 2, hp: 0, judged: 2, blind: 0 });
+        assert_eq!(classify(votes(&w, 0), &w.items[0].sig), None);
+        run(&mut w, &mut inv, 3, 0, &|inv, sp, _| {
+            inv[0].count -= 1;
+            *sp += 0.05;
+        });
         assert_eq!(classify(votes(&w, 0), &w.items[0].sig), Some(PotKind::Sp));
         assert_eq!(classify(votes(&w, 1), &w.items[1].sig), None);
         // A gap too long to tell (inventory closed for half a minute): no vote.
@@ -1061,7 +1219,7 @@ mod tests {
             inv[0].count -= 1;
             *sp += 0.06;
         });
-        assert_eq!(votes(&w, 0).judged, 2);
+        assert_eq!(votes(&w, 0).judged, 3);
     }
 
     #[test]
@@ -1102,79 +1260,161 @@ mod tests {
         }
     }
 
-    /// A Sage hunting for `secs`: its spells drain the SP, regeneration brings 3 % every 8 s, the
-    /// autopot drinks a Blue Herb at 30 % SP (taking turns with a Blue Potion when `two`), a Red
-    /// Potion at half HP, either in the moment of the spell or a tick later, and a Carrot is eaten
-    /// every two minutes. The bars are read every tick of 0.75 s (`None` with `bars` off), the
-    /// inventory every 10th tick.
-    fn hunt(secs: f64, bars: bool, two: bool) -> (PotWatch, f64) {
-        let names = [BLUE_HERB, RED_POTION, CARROT, FLY_WING, BLUE_POTION];
-        let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 300, icon: Rgba::new(24, 24) }).collect();
-        let (mut sp, mut hp) = (0.8f64, 0.9f64);
-        let mut dice = Dice(7);
-        let mut w = PotWatch::default();
-        let mut sp_drinks = 0;
-        let mut tick = 0u64;
-        loop {
-            let now = tick as f64 * 0.75;
-            if now > secs {
-                return (w, now);
-            }
-            if tick % 4 == 0 {
-                sp -= 0.018;
-                hp -= 0.006;
-            }
-            if tick % 32 == 0 {
-                hp += 0.006;
-            }
-            if tick % 11 == 5 {
-                sp += 0.03;
-            }
-            let now_or_later = tick % 4 != 0 || dice.next(0.0, 1.0) < 0.5;
-            if sp < 0.3 && now_or_later {
-                sp_drinks += 1;
-                if two && sp_drinks % 2 == 0 {
-                    sp += dice.next(0.08, 0.12);
-                    slots[4].count -= 1;
-                } else {
-                    sp += dice.next(0.035, 0.07);
-                    slots[0].count -= 1;
-                }
-            }
-            if hp < 0.5 && now_or_later {
-                hp += dice.next(0.016, 0.027);
-                slots[1].count -= 1;
-            }
-            if tick % 160 == 80 {
-                hp += 0.004;
-                slots[2].count -= 1;
-            }
-            (sp, hp) = (sp.min(1.0), hp.min(1.0));
-            if tick % 10 == 0 {
-                w.observe(now, &slots, true);
-            }
-            w.vitals(now, Some(hp).filter(|_| bars), Some(sp).filter(|_| bars));
-            tick += 1;
+    /// A simulated hunt in ticks of 0.75 s: the bars are read every tick (`None` with `bars`
+    /// off), the inventory every 10th. Spells take `cast` SP and the monsters 0.6 % HP every 4th
+    /// tick; regeneration brings `regen.0` SP every `regen.1` ticks and 0.6 % HP every 32. The
+    /// autopot drinks the SP items in turn at 30 % SP and the heal item at half HP, either in the
+    /// moment of the spell or a tick later.
+    #[derive(Clone)]
+    struct Hunt {
+        secs: f64,
+        bars: bool,
+        sp0: f64,
+        cast: f64,
+        regen: (f64, u64),
+        /// (item, least and most SP or HP it gives).
+        sp_items: Vec<(&'static str, f64, f64)>,
+        heal: Option<(&'static str, f64, f64)>,
+        /// Items used every so many ticks besides (a Fly Wing to teleport, a Carrot eaten): the
+        /// HP it gives, and in how many of 100 uses a jump of the SP comes in the same moment
+        /// (regeneration meeting the teleport).
+        other: Vec<(&'static str, u64, f64, u32)>,
+        /// An item picked up every so many ticks, never drunk; its count read one lower now and
+        /// then, two reads in a row (a digit covered by a tooltip).
+        found: Option<(&'static str, u64)>,
+        seed: u64,
+    }
+
+    impl Default for Hunt {
+        fn default() -> Self {
+            Hunt { secs: 1800.0, bars: true, sp0: 0.8, cast: 0.018, regen: (0.03, 11), sp_items: Vec::new(), heal: None, other: Vec::new(), found: None, seed: 7 }
         }
     }
 
+    impl Hunt {
+        /// A Sage that drinks Blue Herbs and Red Potions, with a Carrot eaten every two minutes.
+        fn sage() -> Hunt {
+            Hunt { sp_items: vec![(BLUE_HERB, 0.035, 0.07)], heal: Some((RED_POTION, 0.016, 0.027)), other: vec![(CARROT, 160, 0.004, 0)], ..Default::default() }
+        }
+
+        /// Runs the hunt; `check` looks at the watch once a minute.
+        fn run_with(&self, mut check: impl FnMut(&PotWatch, f64)) -> (PotWatch, f64) {
+            let mut names: Vec<&str> = Vec::new();
+            for n in self.sp_items.iter().map(|i| i.0).chain(self.heal.map(|h| h.0)).chain(self.other.iter().map(|o| o.0)).chain(self.found.map(|f| f.0)).chain([FLY_WING]) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 300, icon: Rgba::new(24, 24) }).collect();
+            let at = |h: &str| names.iter().position(|n| *n == h).unwrap();
+            // Something found only: a few of it.
+            if let Some((f, _)) = self.found.filter(|f| !self.sp_items.iter().any(|i| i.0 == f.0)) {
+                slots[at(f)].count = 5;
+            }
+            let (mut sp, mut hp) = (self.sp0, 0.9f64);
+            let mut dice = Dice(self.seed);
+            let mut w = PotWatch::default();
+            let (mut sp_drinks, mut misread) = (0, 0);
+            let mut tick = 0u64;
+            loop {
+                let now = tick as f64 * 0.75;
+                if now > self.secs {
+                    return (w, now);
+                }
+                if tick % 4 == 0 {
+                    sp -= self.cast;
+                    hp -= 0.006;
+                }
+                if tick % 32 == 0 {
+                    hp += 0.006;
+                }
+                if tick % self.regen.1 == 5 % self.regen.1 {
+                    sp += self.regen.0;
+                }
+                let now_or_later = tick % 4 != 0 || dice.next(0.0, 1.0) < 0.5;
+                if sp < 0.3 && now_or_later && !self.sp_items.is_empty() {
+                    let (item, lo, hi) = self.sp_items[sp_drinks % self.sp_items.len()];
+                    sp_drinks += 1;
+                    sp += dice.next(lo, hi);
+                    slots[at(item)].count -= 1;
+                }
+                if let Some((item, lo, hi)) = self.heal.filter(|_| hp < 0.5 && now_or_later) {
+                    hp += dice.next(lo, hi);
+                    slots[at(item)].count -= 1;
+                }
+                for &(item, every, gives, jump) in &self.other {
+                    if tick % every == every / 2 {
+                        slots[at(item)].count -= 1;
+                        hp += gives;
+                        if dice.next(0.0, 100.0) < jump as f64 {
+                            sp += dice.next(0.06, 0.09);
+                        }
+                    }
+                }
+                if let Some((item, every)) = self.found {
+                    if tick % every == 3 {
+                        slots[at(item)].count += 1;
+                    }
+                }
+                (sp, hp) = (sp.clamp(0.0, 1.0), hp.clamp(0.0, 1.0));
+                if tick % 10 == 0 {
+                    let mut read = slots.clone();
+                    if let Some((item, _)) = self.found {
+                        if misread == 0 && dice.next(0.0, 1.0) < 0.08 {
+                            misread = 2;
+                        }
+                        if misread > 0 {
+                            misread -= 1;
+                            read[at(item)].count -= 1;
+                        }
+                    }
+                    w.observe(now, &read, true);
+                }
+                w.vitals(now, Some(hp).filter(|_| self.bars), Some(sp).filter(|_| self.bars));
+                if tick % 80 == 0 {
+                    check(&w, now);
+                }
+                tick += 1;
+            }
+        }
+
+        fn run(&self) -> (PotWatch, f64) {
+            self.run_with(|_, _| {})
+        }
+    }
+
+    fn consumable(w: &PotWatch, hex: &str) -> Option<Consumable> {
+        w.consumables().into_iter().find(|c| distance(&c.sig, &sig(hex)) <= SAME_ITEM)
+    }
+
     fn kind_of(w: &PotWatch, hex: &str) -> Option<Option<PotKind>> {
-        w.consumables().iter().find(|c| distance(&c.sig, &sig(hex)) <= SAME_ITEM).map(|c| c.kind)
+        consumable(w, hex).map(|c| c.kind)
+    }
+
+    fn votes_of(w: &PotWatch, hex: &str) -> Votes {
+        w.find(&sig(hex)).map_or(Votes::default(), |t| t.votes)
     }
 
     #[test]
-    fn the_bars_show_which_items_the_autopot_drinks_for_sp() {
-        let (w, _) = hunt(1800.0, true, false);
+    fn a_blue_herb_autopot_is_found_within_minutes() {
+        let (w, _) = Hunt { secs: 360.0, sp0: 0.35, ..Hunt::sage() }.run();
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)), "{:?}", votes_of(&w, BLUE_HERB));
+    }
+
+    #[test]
+    fn the_bars_show_which_items_the_autopot_drinks() {
+        let (w, _) = Hunt::sage().run();
         assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
-        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
-        // The Carrot lifts no bar visibly: never an SP item.
-        assert_ne!(kind_of(&w, CARROT), Some(Some(PotKind::Sp)));
-        // The Fly Wing is never used here.
+        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)), "{:?}", votes_of(&w, RED_POTION));
+        // The Carrot lifts no bar visibly: never a potion.
+        assert!(matches!(kind_of(&w, CARROT), Some(None | Some(PotKind::Other))), "{:?}", kind_of(&w, CARROT));
+        // The Fly Wing is never used.
         assert_eq!(kind_of(&w, FLY_WING), None);
-        // Two SP items set for the autopot: both are found, the Red Potion stays out.
-        let (w, now) = hunt(1800.0, true, true);
+        // Two SP items set for the autopot: both are found (the Blue Potion is unknown, so it
+        // needs the stricter evidence), the Red Potion stays out.
+        let (w, now) = Hunt { sp_items: vec![(BLUE_HERB, 0.035, 0.07), (BLUE_POTION, 0.08, 0.12)], ..Hunt::sage() }.run();
         assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
-        assert_eq!(kind_of(&w, BLUE_POTION), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, BLUE_POTION), Some(Some(PotKind::Sp)), "{:?}", votes_of(&w, BLUE_POTION));
         assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
         // Counted together: the sum, the pace of both.
         let herb = w.status(&sig(BLUE_HERB), now).unwrap();
@@ -1190,12 +1430,85 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_bars_leave_it_to_the_icon_colour() {
-        let (w, _) = hunt(900.0, false, false);
+    fn an_unknown_heal_item_needs_clear_rises() {
+        // A made-up heal potion the autopot drinks (the Carrot icon standing in for it).
+        let (w, _) = Hunt { heal: Some((CARROT, 0.03, 0.05)), other: Vec::new(), ..Hunt::sage() }.run();
+        assert_eq!(kind_of(&w, CARROT), Some(Some(PotKind::Hp)), "{:?}", votes_of(&w, CARROT));
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
+    }
+
+    #[test]
+    fn cheese_gives_little_sp_and_still_counts() {
+        // A character with weak regeneration and cheap skills, eating Cheese for SP.
+        let (w, _) = Hunt { cast: 0.01, regen: (0.012, 11), sp_items: vec![(CHEESE, 0.028, 0.04)], ..Default::default() }.run();
+        assert_eq!(kind_of(&w, CHEESE), Some(Some(PotKind::Sp)), "{:?}", votes_of(&w, CHEESE));
+    }
+
+    #[test]
+    fn teleport_items_never_count_however_often_regeneration_meets_them() {
+        // JustSage: strong SP regeneration, Blue Herbs, and autohunt teleporting with Fly Wings
+        // (and event Fly Wings) every 20 to 30 s, a jump of the SP at a third of them.
+        let hunt = Hunt {
+            secs: 3.0 * 3600.0,
+            cast: 0.025,
+            regen: (0.04, 11),
+            sp_items: vec![(BLUE_HERB, 0.035, 0.07)],
+            other: vec![(FLY_WING, 27, 0.0, 30), (EVENT_WING, 37, 0.0, 30)],
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        let (w, _) = hunt.run_with(|w, now| {
+            for c in w.consumables().iter().filter(|c| !is_item(&c.sig, BLUE_HERB)) {
+                if matches!(c.kind, Some(PotKind::Sp | PotKind::Hp)) || c.promising {
+                    seen.push((now, sig_hex(&c.sig), c.kind, w.find(&c.sig).map(|t| t.votes)));
+                }
+            }
+        });
+        assert!(seen.is_empty(), "{seen:#?}");
+        assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
+        assert_eq!(kind_of(&w, FLY_WING), Some(Some(PotKind::Other)));
+        assert_eq!(kind_of(&w, EVENT_WING), Some(Some(PotKind::Other)));
+        // The event wing lifted the SP at about two of five uses: the rules before (a quarter of
+        // them) took it for an SP item.
+        assert_eq!(known_kind(&sig(EVENT_WING)), None);
+        let v = votes_of(&w, EVENT_WING);
+        assert!(v.judged >= 30 && 4 * v.sp >= v.judged && 2 * v.sp < v.judged, "{v:?}");
+    }
+
+    fn is_item(s: &Sig, hex: &str) -> bool {
+        distance(s, &sig(hex)) <= SAME_ITEM
+    }
+
+    #[test]
+    fn found_potions_are_loot_never_the_autopots() {
+        // Gregor: a Knight that never drinks anything, finds Blue Herbs (and the count is misread
+        // one lower at times), with SP regeneration ticks.
+        let knight = Hunt { secs: 2.0 * 3600.0, cast: 0.0, regen: (0.03, 11), found: Some((BLUE_HERB, 200)), ..Default::default() };
+        let (w, _) = knight.run();
+        let herb = consumable(&w, BLUE_HERB).expect("misread drops count as uses");
+        assert!(herb.loot && herb.kind == Some(PotKind::Other) && !herb.promising, "{herb:?}");
+        assert!(w.looted().iter().any(|s| is_item(s, BLUE_HERB)));
+        // Honey found by a heal potter: loot as well.
+        let (w, _) = Hunt { found: Some((HONEY, 200)), ..Hunt::sage() }.run();
+        assert!(consumable(&w, HONEY).is_none_or(|c| c.loot && c.kind == Some(PotKind::Other)));
+        assert!(w.looted().iter().any(|s| is_item(s, HONEY)));
+        assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
+        // A Sage that drinks Blue Herbs and finds some now and then: they stay its SP items.
+        let (w, _) = Hunt { found: Some((BLUE_HERB, 400)), ..Hunt::sage() }.run();
+        let herb = consumable(&w, BLUE_HERB).unwrap();
+        assert!(!herb.loot && herb.kind == Some(PotKind::Sp), "{herb:?}");
+        assert!(w.looted().is_empty());
+    }
+
+    #[test]
+    fn covered_bars_leave_it_to_known_potions() {
+        let (w, _) = Hunt { secs: 900.0, bars: false, sp_items: vec![(BLUE_HERB, 0.035, 0.07), (BLUE_POTION, 0.08, 0.12)], ..Hunt::sage() }.run();
         assert_eq!(kind_of(&w, BLUE_HERB), Some(Some(PotKind::Sp)));
         assert_eq!(kind_of(&w, RED_POTION), Some(Some(PotKind::Hp)));
-        // Orange: counted as heal item too (the autopot ate it while hunting).
-        assert_eq!(kind_of(&w, CARROT), Some(Some(PotKind::Hp)));
+        // Unknown items are not taken by their colour: they wait for the bars.
+        assert_eq!(kind_of(&w, BLUE_POTION), Some(None));
+        assert!(!consumable(&w, BLUE_POTION).unwrap().promising);
+        assert!(matches!(kind_of(&w, CARROT), None | Some(None)), "{:?}", kind_of(&w, CARROT));
     }
 
     #[test]

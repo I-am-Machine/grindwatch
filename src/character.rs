@@ -1,7 +1,7 @@
 use crate::bar::{BarEvent, BarTracker};
 use crate::exptable::{need, ExpTable};
 use crate::hunt::{HuntConfig, HuntInput, HuntMonitor};
-use crate::lines::LineTracker;
+use crate::lines::{LineTracker, UpdateOut};
 use crate::parser::{fix_ocr_digits, ExpGain, ExpParser};
 use crate::session::Session;
 use std::collections::VecDeque;
@@ -96,11 +96,30 @@ impl CharRuntime {
         level: &mut u32,
         hunt_cfg: &HuntConfig,
     ) {
+        let read = inp.ocr_lines.map(|lines| (lines, self.lines.update(lines, inp.now)));
+        self.tick_chat(inp.now, read, inp.bar, parser, table, idle_secs, level, hunt_cfg);
+    }
+
+    /// Like `tick_with`, for a chat read whose lines a line tracker of its own (one per chat
+    /// window, see `chatwins`) has already followed: the OCR lines and what the tracker made of
+    /// them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_chat(
+        &mut self,
+        now: f64,
+        read: Option<(&[String], UpdateOut)>,
+        bar: Option<(f64, u32)>,
+        parser: &ExpParser,
+        table: &ExpTable,
+        idle_secs: f64,
+        level: &mut u32,
+        hunt_cfg: &HuntConfig,
+    ) {
+        let inp = TickInput { now, ocr_lines: read.as_ref().map(|r| r.0), bar };
         self.session.tick(inp.now, idle_secs);
         let lines_before = self.session.lines;
         let mut fresh_exp = false;
-        if let Some(lines) = inp.ocr_lines {
-            let out = self.lines.update(lines, inp.now);
+        if let Some((lines, out)) = read {
             self.last_ocr = lines.iter().map(|l| (l.clone(), parser.parse(l))).collect();
             if out.fresh.iter().any(|l| parser.parse(l).is_some()) {
                 fresh_exp = true;

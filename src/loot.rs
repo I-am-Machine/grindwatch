@@ -107,9 +107,192 @@ pub fn vote_pickup(readings: &[String]) -> Option<(String, u32)> {
     parsed.into_iter().find(|p| key(&p.0) == k && p.1 == n)
 }
 
+/// Hunting this long (seconds of weight reads) with the weight never rising and no item message,
+/// and this many monsters killed around the character meanwhile, before it counts as not
+/// looting. Most monsters drop something every few kills; the kills keep a character that loots
+/// a rarely dropping monster from being called a non-looter.
+pub const NO_LOOT_SECS: f64 = 600.0;
+pub const NO_LOOT_KILLS: u64 = 100;
+/// Weight reads further apart than this (inventory closed, window minimized) may hide a pickup:
+/// the span starts over. A last read older than this, or a last kill older than
+/// `NO_LOOT_IDLE`, says nothing about now.
+pub const NO_LOOT_GAP: f64 = 120.0;
+pub const NO_LOOT_IDLE: f64 = 180.0;
+/// The lightest potion weighs about this much per piece (for potions whose weight is not known).
+pub const MIN_POT_WEIGHT: f64 = 1.0;
+/// Potions drunk take weight off: when the weight fell by less than this share of what they
+/// took (with `POT_SLACK` for rounding), something came in to make up for it.
+const POT_SHARE: f64 = 0.5;
+const POT_SLACK: f64 = 3.0;
+
+/// Whether a hunting character picks anything up at all. Some farm with the autohunt's item
+/// pickup switched off: their weight never rises, so their inventory never gets full.
+///
+/// The weight only ever rises when an item comes in (the autopot's potions only take weight
+/// off), so the evidence is a quiet span: it starts with a weight read while hunting and lasts
+/// as long as no read is higher than the one before and no item message ("You got …") comes.
+/// A rise, a pickup or a gap in the reads starts it over; anything but hunting ends it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LootWatch {
+    /// The quiet span: when it began and the weight then.
+    since: Option<(f64, u32)>,
+    /// The last weight read.
+    last: Option<(f64, u32)>,
+    /// Monsters killed around the character within the span, and when the last one died.
+    kills: u64,
+    last_kill: Option<f64>,
+}
+
+impl LootWatch {
+    /// Not hunting (autohunt off, another character, out of the game): nothing is claimed, and
+    /// the evidence starts over.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A weight read while hunting.
+    pub fn weight(&mut self, now: f64, cur: u32) {
+        let quiet = self.since.is_some() && self.last.is_some_and(|(t, w)| cur <= w && now - t <= NO_LOOT_GAP);
+        if !quiet {
+            self.since = Some((now, cur));
+            self.kills = 0;
+        }
+        self.last = Some((now, cur));
+    }
+
+    /// An item picked up while farming (a "You got …" line).
+    pub fn pickup(&mut self, now: f64) {
+        self.since = self.last.map(|(_, w)| (now, w));
+        self.kills = 0;
+    }
+
+    /// Monsters killed around it (its own, or its party's EXP messages).
+    pub fn kills(&mut self, now: f64, n: u64) {
+        if n > 0 && self.since.is_some() {
+            self.kills += n;
+            self.last_kill = Some(now);
+        }
+    }
+
+    /// Whether it picks nothing up: the quiet span covers `NO_LOOT_SECS` of weight reads and
+    /// `NO_LOOT_KILLS` kills, it still hunts, and the weight fell at least about as much as the
+    /// potions it drank explain (`pots_per_h`: the weight they take off per hour, 0 when not
+    /// known). Potions drunk while the weight stays put mean loot made up for them.
+    pub fn not_looting(&self, now: f64, pots_per_h: f64) -> bool {
+        let (Some((t0, w0)), Some((t1, w1))) = (self.since, self.last) else { return false };
+        let hunting = self.last_kill.is_some_and(|t| now - t <= NO_LOOT_IDLE);
+        if !hunting || now - t1 > NO_LOOT_GAP || t1 - t0 < NO_LOOT_SECS || self.kills < NO_LOOT_KILLS {
+            return false;
+        }
+        let fell = w0 as f64 - w1 as f64;
+        fell + POT_SLACK >= pots_per_h.max(0.0) * (t1 - t0) / 3600.0 * POT_SHARE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `secs` of autohunt from `start`: a weight read every 8 s (`weight(t)`), a kill every
+    /// `kill_every` seconds (0: none), a pickup message at the times `pickups`.
+    fn hunt(w: &mut LootWatch, start: f64, secs: f64, kill_every: f64, weight: impl Fn(f64) -> u32, pickups: &[f64]) {
+        let mut t = start;
+        let mut next_kill = start + kill_every;
+        while t <= start + secs {
+            w.weight(t, weight(t));
+            while kill_every > 0.0 && next_kill <= t {
+                w.kills(next_kill, 1);
+                next_kill += kill_every;
+            }
+            for p in pickups.iter().filter(|p| **p > t - 8.0 && **p <= t) {
+                w.pickup(*p);
+            }
+            t += 8.0;
+        }
+    }
+
+    #[test]
+    fn a_character_without_pickups_is_found() {
+        // Weight flat at 1500, a kill every 5 s: after 10 minutes (and 100 kills) it is clear.
+        let mut w = LootWatch::default();
+        hunt(&mut w, 0.0, 560.0, 5.0, |_| 1500, &[]);
+        assert!(!w.not_looting(560.0, 0.0), "noch keine 10 Minuten");
+        hunt(&mut w, 568.0, 40.0, 5.0, |_| 1500, &[]);
+        assert!(w.not_looting(608.0, 0.0));
+        // Its potions take weight off (7 every minute, 420 per hour): the weight falls as much
+        // as they explain, so it still loots nothing.
+        let mut p = LootWatch::default();
+        hunt(&mut p, 0.0, 900.0, 5.0, |t| 2000 - (t / 60.0) as u32 * 7, &[]);
+        assert!(p.not_looting(900.0, 420.0));
+    }
+
+    #[test]
+    fn looting_characters_are_never_called_non_looters() {
+        // Right after the start, while it is measured.
+        let mut w = LootWatch::default();
+        hunt(&mut w, 0.0, 300.0, 3.0, |_| 1500, &[]);
+        assert!(!w.not_looting(300.0, 0.0));
+        // A rarely dropping monster: one item (+1) every 80 kills, a kill every 6 s. Every pickup
+        // starts the span over, so 10 minutes with 100 kills never come together.
+        let mut r = LootWatch::default();
+        hunt(&mut r, 0.0, 4.0 * 3600.0, 6.0, |t| 1500 + (t / 480.0) as u32, &[]);
+        assert!(!r.not_looting(4.0 * 3600.0, 0.0));
+        // The same with the item messages switched on, and a stack of 0.1-weight items that do
+        // not show in the weight: the "You got" lines alone keep it a looter.
+        let mut m = LootWatch::default();
+        let lines: Vec<f64> = (1..30).map(|k| k as f64 * 480.0).collect();
+        hunt(&mut m, 0.0, 4.0 * 3600.0, 6.0, |_| 1500, &lines);
+        assert!(!m.not_looting(4.0 * 3600.0, 0.0));
+        // Heavy potion use: the weight falls all the time (-1 per read), loot comes in now and
+        // then (+3 between two reads): a looter.
+        let mut h = LootWatch::default();
+        let heavy = |t: f64| 3000 - (t / 8.0) as u32 + 4 * (t / 240.0) as u32;
+        hunt(&mut h, 0.0, 3600.0, 5.0, heavy, &[]);
+        assert!(!h.not_looting(3600.0, 450.0));
+        // Loot hidden by potions between two reads (never a rise): the weight falls by far less
+        // than the potions it drinks (900 per hour) take off.
+        let mut q = LootWatch::default();
+        hunt(&mut q, 0.0, 1800.0, 5.0, |t| 3000 - (t / 60.0) as u32, &[]);
+        assert!(!q.not_looting(1800.0, 900.0));
+        // Not hunting: no kills, or none lately (a hanging client keeps its weight).
+        let mut n = LootWatch::default();
+        hunt(&mut n, 0.0, 1800.0, 0.0, |_| 1500, &[]);
+        assert!(!n.not_looting(1800.0, 0.0));
+        let mut s = LootWatch::default();
+        hunt(&mut s, 0.0, 900.0, 5.0, |_| 1500, &[]);
+        hunt(&mut s, 908.0, 300.0, 0.0, |_| 1500, &[]);
+        assert!(!s.not_looting(1208.0, 0.0), "seit 5 Minuten kein Kill");
+    }
+
+    #[test]
+    fn unknown_weight_keeps_quiet_and_looting_again_clears_at_once() {
+        // The inventory closed for 5 minutes in between: the reads before say nothing.
+        let mut w = LootWatch::default();
+        hunt(&mut w, 0.0, 400.0, 5.0, |_| 1500, &[]);
+        hunt(&mut w, 700.0, 400.0, 5.0, |_| 1500, &[]);
+        assert!(!w.not_looting(1100.0, 0.0));
+        // No weight read lately: nothing is claimed.
+        let mut v = LootWatch::default();
+        hunt(&mut v, 0.0, 900.0, 5.0, |_| 1500, &[]);
+        assert!(v.not_looting(900.0, 0.0));
+        v.kills(1000.0, 1);
+        assert!(!v.not_looting(1030.0, 0.0), "letztes Gewicht vor über 2 Minuten");
+        // Looting switched on: the first rise ends it.
+        let mut l = LootWatch::default();
+        hunt(&mut l, 0.0, 900.0, 5.0, |_| 1500, &[]);
+        assert!(l.not_looting(900.0, 0.0));
+        l.weight(908.0, 1501);
+        assert!(!l.not_looting(908.0, 0.0));
+        // So does an item message, and autohunt going off.
+        let mut m = LootWatch::default();
+        hunt(&mut m, 0.0, 900.0, 5.0, |_| 1500, &[]);
+        m.pickup(905.0);
+        assert!(!m.not_looting(905.0, 0.0));
+        let mut o = LootWatch::default();
+        hunt(&mut o, 0.0, 900.0, 5.0, |_| 1500, &[]);
+        o.reset();
+        assert!(!o.not_looting(900.0, 0.0));
+    }
 
     #[test]
     fn pickup_lines() {

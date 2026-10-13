@@ -153,6 +153,23 @@ pub enum BarEvent {
     NoTable(u32),
 }
 
+/// A level-up taken from a shrinking bar, with what was counted before it: a bar that comes back
+/// up to where it was with its next change was misread (a fade, a cover), not levelled up.
+#[derive(Debug, Clone)]
+struct LevelUndo {
+    settled: f64,
+    peak: f64,
+    gained: f64,
+    levelups: u32,
+    missing_level: Option<u32>,
+    level: u32,
+}
+
+/// The next change after a level-up that undoes it: back up to within this of the fill before.
+const UNDO_NEAR: f64 = 0.05;
+/// ... and at least this much higher than the fill after the level-up.
+const UNDO_RISE: f64 = 0.2;
+
 #[derive(Debug, Clone, Default)]
 pub struct BarTracker {
     pub settled: Option<f64>,
@@ -162,6 +179,13 @@ pub struct BarTracker {
     pub levelups: u32,
     pub missing_level: Option<u32>,
     pub width: u32,
+    /// Highest fill of this level so far: a bar that shrank (misread, partly covered) and grows
+    /// back gains nothing until it is past it again. Without this, every misread that sank and
+    /// came back added its height once more.
+    peak: Option<f64>,
+    undo: Option<LevelUndo>,
+    /// Level-ups taken back because the bar came straight back up.
+    pub false_levelups: u32,
 }
 
 impl BarTracker {
@@ -174,11 +198,14 @@ impl BarTracker {
         self.lost = 0.0;
         self.levelups = 0;
         self.missing_level = None;
+        self.undo = None;
     }
 
     pub fn forget(&mut self) {
         self.settled = None;
         self.candidate = None;
+        self.peak = None;
+        self.undo = None;
     }
 
     pub fn update(&mut self, f: f64, width: u32, credit: bool, table: &ExpTable, level: &mut u32) -> BarEvent {
@@ -190,6 +217,7 @@ impl BarTracker {
             match self.candidate {
                 Some(c) if (c - f).abs() <= noise => {
                     self.settled = Some(f);
+                    self.peak = Some(f);
                     self.candidate = None;
                     return BarEvent::Baseline;
                 }
@@ -214,9 +242,21 @@ impl BarTracker {
         self.settled = Some(f);
         let delta = f - settled;
         if delta > 0.0 {
+            // Straight back up to where it was before a level-up: that level-up was a misread.
+            if let Some(u) = self.undo.take().filter(|u| f >= u.settled - UNDO_NEAR && delta >= UNDO_RISE) {
+                self.gained = u.gained;
+                self.levelups = u.levelups;
+                self.missing_level = u.missing_level;
+                *level = u.level;
+                self.peak = Some(u.peak);
+                self.false_levelups += 1;
+            }
+            // Only what lies above the highest fill of this level is new EXP.
+            let peak = self.peak.unwrap_or(settled).max(settled);
+            self.peak = Some(peak.max(f));
             match need(table, *level) {
                 Some(n) => {
-                    let g = delta * n as f64;
+                    let g = (f - peak).max(0.0) * n as f64;
                     if credit {
                         self.gained += g;
                     }
@@ -230,13 +270,20 @@ impl BarTracker {
                 }
             }
         } else if delta < -0.5 || (settled >= 0.6 && f < settled - 0.3) {
+            if self.undo.is_none() {
+                let peak = self.peak.unwrap_or(settled).max(settled);
+                self.undo = Some(LevelUndo { settled, peak, gained: self.gained, levelups: self.levelups, missing_level: self.missing_level, level: *level });
+            }
             let a = need(table, *level);
+            // The rest of the old level counts from its highest fill.
+            let from = self.peak.unwrap_or(settled).max(settled);
             *level += 1;
             let b = need(table, *level);
+            self.peak = Some(f);
             if credit {
                 self.levelups += 1;
                 match (a, b) {
-                    (Some(a), Some(b)) => self.gained += (1.0 - settled) * a as f64 + f * b as f64,
+                    (Some(a), Some(b)) => self.gained += (1.0 - from).max(0.0) * a as f64 + f * b as f64,
                     _ => self.missing_level = Some(if a.is_none() { *level - 1 } else { *level }),
                 }
             }
@@ -391,6 +438,51 @@ mod tests {
         bt.update(0.4, 200, false, &t, &mut lvl);
         assert_eq!(bt.gained, 0.0);
         assert_eq!(bt.settled, Some(0.4));
+    }
+
+    #[test]
+    fn a_bar_that_sinks_and_comes_back_gains_nothing() {
+        // A partly covered or faded bar reads short for a moment: coming back is no EXP.
+        let t = default_base_table();
+        let n = need(&t, 66).unwrap() as f64;
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.50, 0.50, 0.45, 0.45, 0.50, 0.50, 0.45, 0.45, 0.50, 0.50] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        assert_eq!(bt.gained, 0.0);
+        bt.update(0.52, 421, true, &t, &mut lvl);
+        bt.update(0.52, 421, true, &t, &mut lvl);
+        assert!((bt.gained - 0.02 * n).abs() < 1.0, "{}", bt.gained);
+    }
+
+    #[test]
+    fn a_level_up_the_bar_takes_back_at_once_is_none() {
+        // -Bianca-: the bar read nearly empty twice (a fade, a cover) and then full again. Taken
+        // as a level-up it added a whole level of EXP.
+        let t = default_base_table();
+        let n = need(&t, 66).unwrap() as f64;
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.70, 0.70, 0.01, 0.01] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        assert_eq!((lvl, bt.levelups), (67, 1));
+        assert_eq!(bt.update(0.70, 421, true, &t, &mut lvl), BarEvent::None);
+        assert!(matches!(bt.update(0.70, 421, true, &t, &mut lvl), BarEvent::Gain(_)));
+        assert_eq!((lvl, bt.levelups, bt.false_levelups, bt.gained), (66, 0, 1, 0.0));
+        bt.update(0.71, 421, true, &t, &mut lvl);
+        bt.update(0.71, 421, true, &t, &mut lvl);
+        assert!((bt.gained - 0.01 * n).abs() < 1.0, "{}", bt.gained);
+        // A real level-up: the bar grows on from where it starts again.
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.95, 0.95, 0.02, 0.02, 0.03, 0.03, 0.40, 0.40] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        let n67 = need(&t, 67).unwrap() as f64;
+        assert_eq!((lvl, bt.levelups, bt.false_levelups), (67, 1, 0));
+        assert!((bt.gained - (0.05 * n + 0.40 * n67)).abs() < 1.0, "{}", bt.gained);
     }
 
     #[test]

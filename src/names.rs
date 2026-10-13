@@ -490,7 +490,7 @@ fn row_text(lines: &[TextLine], m: &Metrics, x0: u32, x1: u32) -> String {
     row.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-/// Splits "Lv.53 I-Farm" into the level, taking exactly as many digits as the pixels show,
+/// Splits "Lv.53 I-Loot" into the level, taking exactly as many digits as the pixels show,
 /// and the remaining text.
 fn split_level(text: &str, digits: usize) -> Option<(u32, &str)> {
     let mut cs = text.trim_start().chars();

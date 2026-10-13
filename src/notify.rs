@@ -235,8 +235,10 @@ pub enum Incident {
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     /// `step`: 0 for the first warning, 1 for the second; `full_in`: seconds until the
-    /// inventory counts as full, when known.
-    Weight { step: u8, pct: u8, cur: u32, max: u32, full_in: Option<f64> },
+    /// inventory counts as full, when known; `no_loot`: it hunts but picks nothing up, so the
+    /// inventory does not get full. `pots`: in pots mode, the weight of the autopot's potions in
+    /// `cur`; the step was crossed by the weight without them.
+    Weight { step: u8, pct: u8, cur: u32, max: u32, full_in: Option<f64>, no_loot: bool, pots: Option<u32> },
     Incident(Incident),
     Card(String),
     /// Reminder of the next storage run (the full text).
@@ -246,8 +248,9 @@ pub enum What {
     /// The incident `was`, open since `since`, is over: hunting again, all green.
     Resolved { was: Incident, since: f64 },
     /// The inventory of a hunting character is closed (`tab`: open, but not on the potion tab),
-    /// so its potions (and with it closed, its weight) cannot be read.
-    Inventory { tab: bool },
+    /// so its potions (and with it closed, its weight) cannot be read. `pots`: the character is in
+    /// pots mode (else only a closed inventory is told, for the weight).
+    Inventory { tab: bool, pots: bool },
     /// The SP potions are probably used up, seen without the inventory: the SP ran dry and no
     /// EXP came since `since` although autohunt is on.
     SpDry { since: f64 },
@@ -350,12 +353,27 @@ impl Event {
         let on_map = self.map.as_ref().map_or(String::new(), |m| format!(" · {}", m));
         let at = clock(self.at);
         match &self.what {
-            What::Weight { pct, cur, max, full_in, .. } => {
+            What::Weight { pct, cur, max, full_in, no_loot, pots, .. } => {
                 let full = match full_in {
+                    _ if *no_loot => " · lootet nicht".to_string(),
                     Some(s) if *s > 0.0 => format!(" · Inventar voll in etwa {} (gegen {})", duration_words(*s), clock(self.at + s)),
                     _ => String::new(),
                 };
-                format!("⚖️ {}: Gewicht {} % ({}/{}){}{} · {}", c, pct, cur, max, full, on_map, at)
+                match pots {
+                    // Pots mode: the potions still to be drunk do not fill the inventory.
+                    Some(p) => format!(
+                        "⚖️ {}: Gewicht ohne Pots {} % ({}/{}), mit Pots {:.0} %{}{} · {}",
+                        c,
+                        pct,
+                        cur.saturating_sub(*p),
+                        max,
+                        *cur as f64 * 100.0 / (*max).max(1) as f64,
+                        full,
+                        on_map,
+                        at
+                    ),
+                    None => format!("⚖️ {}: Gewicht {} % ({}/{}){}{} · {}", c, pct, cur, max, full, on_map, at),
+                }
             }
             What::Card(item) => format!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
             What::Plan(text) => format!("🧺 {}", text),
@@ -369,8 +387,9 @@ impl Event {
                 on_map,
                 at
             ),
-            What::Inventory { tab: false } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: true } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, die Pots werden nicht gezählt{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: true } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: false } => format!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: true, .. } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, die Pots werden nicht gezählt{} · {}", c, on_map, at),
             What::SpDry { since } => format!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -425,9 +444,10 @@ impl Event {
             What::Pots { hp, count: 0, .. } => Some(format!("{}: {} sind alle", c, pot_name(*hp))),
             What::SpDry { .. } => Some(format!("{}: SP leer, SP-Pots vermutlich alle", c)),
             What::Pots { hp, count, .. } => Some(format!("{}: nur noch {} {}", c, count, pot_name(*hp))),
-            What::Inventory { tab: false } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
+            What::Inventory { tab: false, pots: true } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
+            What::Inventory { tab: false, pots: false } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
             What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
-            What::Inventory { tab: true } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
+            What::Inventory { tab: true, .. } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
                 Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
@@ -463,7 +483,8 @@ enum Arm {
 pub struct CharWatch {
     name: String,
     map: Option<String>,
-    /// Last fresh weight read (time, current, max), and the share of the last confirmed pair.
+    /// Last fresh weight read (time, current, max; in pots mode without the autopot's potions),
+    /// and the share of the last confirmed pair (with them: the real weight).
     weight_prev: Option<(f64, u32, u32)>,
     weight_share: Option<f64>,
     arms: [Arm; 2],
@@ -725,15 +746,23 @@ impl CharWatch {
     /// above it while it was armed; both reads `REARM_POINTS` below arm it again. When one read
     /// pair crosses both thresholds, only the higher one is sent.
     pub fn weight(&mut self, now: f64, cur: u32, max: u32, steps: [u8; 2]) -> Vec<Event> {
-        let prev = self.weight_prev.replace((now, cur, max));
+        self.weight_with_pots(now, cur, max, steps, None)
+    }
+
+    /// The same in pots mode: `pots` is the weight of the autopot's potions in `cur`. They are
+    /// drunk while hunting and do not fill the inventory, so the steps go by the weight without
+    /// them: drinking and looting no longer move the weight up and down across a step.
+    pub fn weight_with_pots(&mut self, now: f64, cur: u32, max: u32, steps: [u8; 2], pots: Option<u32>) -> Vec<Event> {
+        let load = cur.saturating_sub(pots.unwrap_or(0));
+        let prev = self.weight_prev.replace((now, load, max));
         let mut out = Vec::new();
         let Some((t, pcur, pmax)) = prev else { return out };
         if max == 0 || pmax != max || now - t > WEIGHT_CONFIRM_GAP {
             return out;
         }
-        let (a, b) = (pcur as f64 * 100.0 / max as f64, cur as f64 * 100.0 / max as f64);
+        let (a, b) = (pcur as f64 * 100.0 / max as f64, load as f64 * 100.0 / max as f64);
         let (lo, hi) = (a.min(b), a.max(b));
-        self.weight_share = Some(b / 100.0);
+        self.weight_share = Some(cur as f64 / max as f64);
         let mut fired = None;
         for (i, step) in steps.iter().enumerate() {
             let s = *step as f64;
@@ -748,7 +777,7 @@ impl CharWatch {
             }
         }
         if let Some((step, pct)) = fired {
-            out.push(self.event(now, What::Weight { step, pct, cur, max, full_in: None }));
+            out.push(self.event(now, What::Weight { step, pct, cur, max, full_in: None, no_loot: false, pots }));
         }
         out
     }
@@ -920,6 +949,8 @@ pub struct CharLine {
     /// Weight share (0..1) and seconds until the inventory counts as full.
     pub share: Option<f64>,
     pub full_in: Option<f64>,
+    /// It hunts but picks nothing up: its inventory does not get full.
+    pub no_loot: bool,
     pub autohunt: Option<bool>,
     /// What is wrong, as the tracker shows it ("Tot · jetzt in Prontera", "Verbindung getrennt …").
     pub problem: Option<String>,
@@ -941,7 +972,7 @@ pub fn overview(chars: &[CharLine], low_pct: u8, now_text: &str, at: &dyn Fn(f64
     }
     let mut soon: Vec<&CharLine> = chars
         .iter()
-        .filter(|c| c.autohunt == Some(true) && (c.full_in.is_some_and(|s| s <= SOON_FULL_SECS) || c.share.is_some_and(|w| w * 100.0 >= low_pct as f64)))
+        .filter(|c| c.autohunt == Some(true) && !c.no_loot && (c.full_in.is_some_and(|s| s <= SOON_FULL_SECS) || c.share.is_some_and(|w| w * 100.0 >= low_pct as f64)))
         .collect();
     soon.sort_by(|a, b| a.full_in.unwrap_or(f64::MAX).total_cmp(&b.full_in.unwrap_or(f64::MAX)));
     if soon.is_empty() {
@@ -966,6 +997,7 @@ pub fn overview(chars: &[CharLine], low_pct: u8, now_text: &str, at: &dyn Fn(f64
         let mut parts = vec![c.share.map_or("Gewicht ?".to_string(), |w| format!("{:.0} %", w * 100.0))];
         match (c.autohunt, c.full_in) {
             (Some(false), _) => parts.push("Autohunt aus".into()),
+            _ if c.no_loot => parts.push("lootet nicht".into()),
             (_, Some(s)) if s <= 0.0 => parts.push("voll".into()),
             (_, Some(s)) => parts.push(format!("voll in {}", duration_words(s))),
             _ => {}
@@ -1114,7 +1146,7 @@ mod tests {
         assert!(read(&mut w, 1850).is_empty());
         assert!(read(&mut w, 1925).is_empty(), "first read at 55 %: not yet confirmed");
         let e = read(&mut w, 1930);
-        assert_eq!(kinds(&e), vec![What::Weight { step: 0, pct: 55, cur: 1930, max: 3500, full_in: None }]);
+        assert_eq!(kinds(&e), vec![What::Weight { step: 0, pct: 55, cur: 1930, max: 3500, full_in: None, no_loot: false, pots: None }]);
         assert_eq!(e[0].map.as_deref(), Some("Nordfeld Cave 2F"));
         assert!(read(&mut w, 1940).is_empty(), "one message per crossing");
         // Dropping a little below and back does not re-arm.
@@ -1124,12 +1156,12 @@ mod tests {
         assert!(read(&mut w, 1935).is_empty());
         // 66 %.
         assert!(read(&mut w, 2310).is_empty());
-        assert_eq!(kinds(&read(&mut w, 2320)), vec![What::Weight { step: 1, pct: 66, cur: 2320, max: 3500, full_in: None }]);
+        assert_eq!(kinds(&read(&mut w, 2320)), vec![What::Weight { step: 1, pct: 66, cur: 2320, max: 3500, full_in: None, no_loot: false, pots: None }]);
         // Storage run: well below both, then up again.
         assert!(read(&mut w, 500).is_empty());
         assert!(read(&mut w, 510).is_empty());
         assert!(read(&mut w, 1930).is_empty());
-        assert_eq!(kinds(&read(&mut w, 1931)), vec![What::Weight { step: 0, pct: 55, cur: 1931, max: 3500, full_in: None }]);
+        assert_eq!(kinds(&read(&mut w, 1931)), vec![What::Weight { step: 0, pct: 55, cur: 1931, max: 3500, full_in: None, no_loot: false, pots: None }]);
         assert_eq!(all.len(), 3);
     }
 
@@ -1150,14 +1182,37 @@ mod tests {
         assert!(s.weight(0.0, 2000, 3500, [55, 66]).is_empty());
         assert!(s.weight(5.0, 2001, 3500, [55, 66]).is_empty());
         assert!(s.weight(10.0, 2350, 3500, [55, 66]).is_empty());
-        assert_eq!(kinds(&s.weight(15.0, 2352, 3500, [55, 66])), vec![What::Weight { step: 1, pct: 66, cur: 2352, max: 3500, full_in: None }], "66 % armed from 57 %");
+        assert_eq!(kinds(&s.weight(15.0, 2352, 3500, [55, 66])), vec![What::Weight { step: 1, pct: 66, cur: 2352, max: 3500, full_in: None, no_loot: false, pots: None }], "66 % armed from 57 %");
         // Jumping over both thresholds sends only the higher one.
         let mut j = hunting("Jump", "Payon Cave 1F");
         j.weight(0.0, 1000, 3500, [55, 66]);
         j.weight(5.0, 1000, 3500, [55, 66]);
         j.weight(10.0, 2400, 3500, [55, 66]);
         let e = j.weight(15.0, 2400, 3500, [55, 66]);
-        assert_eq!(kinds(&e), vec![What::Weight { step: 1, pct: 66, cur: 2400, max: 3500, full_in: None }]);
+        assert_eq!(kinds(&e), vec![What::Weight { step: 1, pct: 66, cur: 2400, max: 3500, full_in: None, no_loot: false, pots: None }]);
+    }
+
+    #[test]
+    fn heavy_potters_get_one_message_per_step_of_their_loot() {
+        // JustSage carries 2050 weight of Blue Herbs and drinks 5 weight of them at every read,
+        // while a heavy pickup brings 500 every 100 reads: the real weight swings between 60 and
+        // 74 % across the 65 % step, the weight without the herbs only climbs.
+        let (mut real, mut plain) = (hunting("JustSage", "Northern Cave Lu"), hunting("JustSage", "Northern Cave Lu"));
+        let (mut sent, mut sent_plain) = (Vec::new(), Vec::new());
+        for k in 0..400u32 {
+            let t = k as f64 * 5.0;
+            let loot = 290 + 500 * ((k + 50) / 100);
+            let herbs = 2050 - 5 * k;
+            sent.extend(real.weight_with_pots(t, loot + herbs, 3500, [50, 65], Some(herbs)));
+            sent_plain.extend(plain.weight(t, loot + herbs, 3500, [50, 65]));
+        }
+        // By the real weight, 65 % was crossed again with every pickup.
+        assert_eq!(sent_plain.len(), 4, "{sent_plain:#?}");
+        // By the weight without the herbs: 50 % once, 65 % once.
+        let steps: Vec<u8> = sent.iter().map(|e| if let What::Weight { pct, .. } = e.what { pct } else { 0 }).collect();
+        assert_eq!(steps, vec![50, 65], "{sent:#?}");
+        let t = sent[1].telegram_text(&clock);
+        assert!(t.starts_with("⚖️ JustSage: Gewicht ohne Pots 65 % (2290/3500), mit Pots "), "{t}");
     }
 
     #[test]
@@ -1186,6 +1241,7 @@ mod tests {
             map: Some("Nordfeld Cave 2F".into()),
             share: Some(share),
             full_in,
+            no_loot: false,
             autohunt: Some(hunt),
             problem: problem.map(String::from),
         };
@@ -1194,6 +1250,8 @@ mod tests {
             line("JustAutoHunt", 0.61, Some(2100.0), true, None),
             line("Lisel_Hexe", 0.52, Some(9000.0), true, None),
             line("Bandito", 0.31, None, false, Some("Tot · jetzt in Prontera")),
+            // Hunts without picking anything up, its weight high from before: never "soon full".
+            CharLine { no_loot: true, ..line("JustSage", 0.58, None, true, None) },
         ];
         let at = |s: f64| format!("+{}m", (s / 60.0).round());
         let o = overview(&chars, 50, "18:45", &at);
@@ -1202,6 +1260,8 @@ mod tests {
         assert!(o.contains("Bald voll:\n• JustAutoHunt: 61 %, voll in 35 min (gegen +35m)\n• Lisel_Hexe: 52 %, voll in 2 h 30 min (gegen +150m)"), "{o}");
         assert!(o.contains("• -Bianca-: 14 % · voll in 22 h 13 min · Nordfeld Cave 2F"), "{o}");
         assert!(o.contains("• Bandito ⚠️: 31 % · Autohunt aus"), "{o}");
+        assert!(o.contains("• JustSage: 58 % · lootet nicht · Nordfeld Cave 2F"), "{o}");
+        assert!(!o.contains("JustSage: 58 %, "), "{o}");
         let calm = overview(&chars[..1], 50, "18:45", &at);
         assert!(calm.contains("Bald voll: keiner. Als Nächstes -Bianca- in 22 h 13 min"), "{calm}");
     }
@@ -1509,10 +1569,13 @@ mod tests {
         assert_ne!(heal.note(&clock).key, empty.note(&clock).key);
         assert!(gate.pass(&heal.note(&clock), &c, 70.0));
         // The inventory closed: its own switch, quiet for a muted char.
-        let inv = ev(What::Inventory { tab: false }, 80.0);
+        let inv = ev(What::Inventory { tab: false, pots: true }, 80.0);
         assert!(inv.telegram_text(&clock).starts_with("🎒 JustSage: Inventar ist zu"), "{}", inv.telegram_text(&clock));
         assert_eq!(inv.category(), Category::Inventory);
         assert!(gate.pass(&inv.note(&clock), &c, 80.0));
+        // Without pots mode only the weight is missed.
+        let plain = ev(What::Inventory { tab: false, pots: false }, 80.0).telegram_text(&clock);
+        assert!(plain.starts_with("🎒 JustSage: Inventar ist zu, das Gewicht wird nicht gelesen") && !plain.contains("Pots"), "{plain}");
         // Potion messages were asked for: a char muted for the rest still gets these.
         c.set_muted("JustSage", true);
         let mut gate = Gate::default();
@@ -1524,6 +1587,23 @@ mod tests {
         assert!(!gate.pass(&empty.note(&clock), &c, 0.0));
     }
 
+    #[test]
+    fn weight_message_names_the_forecast_or_that_it_loots_nothing() {
+        let ev = |full_in, no_loot| Event {
+            char: "JustSage".into(),
+            what: What::Weight { step: 1, pct: 66, cur: 2320, max: 3500, full_in, no_loot, pots: None },
+            map: Some("Northern Cave Lu".into()),
+            at: 0.0,
+            cause: None,
+            since: None,
+        };
+        let t = ev(Some(5400.0), false).telegram_text(&clock);
+        assert!(t.contains(" · Inventar voll in etwa "), "{t}");
+        let t = ev(None, true).telegram_text(&clock);
+        assert!(t.starts_with("⚖️ JustSage: Gewicht 66 % (2320/3500) · lootet nicht · Northern Cave Lu"), "{t}");
+        assert!(!t.contains("voll"), "{t}");
+    }
+
     fn cfg() -> TelegramConfig {
         TelegramConfig { token: "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789".into(), chat_id: Some(42), ..Default::default() }
     }
@@ -1531,7 +1611,7 @@ mod tests {
     #[test]
     fn gate_filters_kinds_chars_and_repeats() {
         let note = |char: &str, what: What| Event { char: char.into(), what, map: None, at: 0.0, cause: None, since: None }.note(&clock);
-        let w55 = || What::Weight { step: 0, pct: 55, cur: 1925, max: 3500, full_in: None };
+        let w55 = || What::Weight { step: 0, pct: 55, cur: 1925, max: 3500, full_in: None, no_loot: false, pots: None };
         let dead = || What::Incident(Incident::HpZero);
         let mut gate = Gate::default();
         let mut c = cfg();

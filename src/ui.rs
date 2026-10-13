@@ -86,6 +86,8 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
             // An old count (inventory closed): no warning can come, so say so where it is seen.
             let sub = if age > 900.0 {
                 "Inventar zu".to_string()
+            } else if count == 0 {
+                "alle".to_string()
             } else {
                 left.map_or(String::new(), |s| format!("reicht ~{}", duration_short(s)))
             };
@@ -116,18 +118,48 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
 }
 
 /// What to tell about the inventory window of a hunting character: closed, or another tab in
-/// front, for a minute or longer (a quick look elsewhere is fine).
+/// front, for a minute or longer (a quick look elsewhere is fine). Out of pots mode only a closed
+/// inventory matters: the weight shows on every tab.
 fn inv_hint(c: &CharView) -> Option<&'static str> {
     if c.autohunt != Some(true) || c.inv_since < 60.0 {
         return None;
     }
-    let pots = c.pots_on || c.heal_on;
     match c.inv_view {
-        InvView::Closed if pots => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
-        InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte offen lassen."),
-        // The weight shows on every tab; only the potions need theirs.
-        InvView::OtherTab if pots => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
-        InvView::OtherTab | InvView::Potions => None,
+        InvView::Closed if c.pots_active => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen (Alt+E)."),
+        InvView::OtherTab if c.pots_active => Some("Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt."),
+        _ => None,
+    }
+}
+
+/// In pots mode while none of the autopot's potions is known yet (switched on by the player):
+/// what helps to find them, short and in full.
+fn pots_search_hint(c: &CharView) -> Option<(&'static str, &'static str)> {
+    if !c.pots_active || c.pots_on || c.heal_on || c.pots_dry || c.lobby.is_some() {
+        return None;
+    }
+    Some(if c.inv_view != InvView::Potions {
+        ("Pots-Modus: Tränke-Tab öffnen", "Pots-Modus: Inventar im Tab mit den Tränken öffnen. Dann erkennt der Tracker beim Farmen, welche Pots der Autopot nimmt.")
+    } else {
+        ("sucht die Pots des Autopots…", "Das Inventar steht im Tab mit den Tränken. Ein Item zählt als Pot, sobald der Autopot es beim Farmen nimmt und die SP- oder HP-Leiste dabei immer wieder deutlich steigt.")
+    })
+}
+
+/// In pots mode, once the weight of the potions is known: room left until the inventory counts
+/// as full, by the weight without the autopot's potions.
+fn free_without_pots(c: &CharView) -> Option<u32> {
+    let (_, max, _) = c.weight?;
+    Some((max as f64 * c.weight_full - c.loot_weight? as f64).max(0.0).round() as u32)
+}
+
+/// In pots mode: the weight without the autopot's potions, for tooltips ("ohne Pots 40 %, 1.400"),
+/// or that it is still being learnt.
+fn weight_without_pots(c: &CharView) -> Option<String> {
+    let (_, max, _) = c.weight?;
+    match c.loot_weight {
+        Some(l) => Some(format!("Ohne Pots: {:.0} % ({} / {})", l as f64 * 100.0 / max.max(1) as f64, fmt_int(l as u64), fmt_int(max as u64))),
+        None if c.pot_weight_learning => Some("Pots-Gewicht wird noch gelernt: bis dahin zählt das ganze Gewicht.".into()),
+        None => None,
     }
 }
 
@@ -201,10 +233,12 @@ fn pct(v: f64) -> String {
 }
 
 /// Weight share and its colour: yellow from `weight_soon` ("almost full"), red from
-/// `weight_warn` (the full warning, a little before the autohunt's own limit).
+/// `weight_warn` (the full warning, a little before the autohunt's own limit). In pots mode the
+/// colour goes by the weight without the autopot's potions: they never fill the inventory.
 fn weight_share((cur, max, _): (u32, u32, f64), c: &CharView) -> (f64, Color32) {
     let share = cur as f64 / max.max(1) as f64;
-    (share, if share >= c.weight_warn { BAD } else if share >= c.weight_soon { WARN } else { MUTED })
+    let full = c.loot_weight.map_or(share, |l| l as f64 / max.max(1) as f64);
+    (share, if full >= c.weight_warn { BAD } else if full >= c.weight_soon { WARN } else { MUTED })
 }
 
 /// Base EXP share as text: exact, estimated while covered in the game, or a lower bound.
@@ -217,9 +251,15 @@ fn base_pct(c: &CharView) -> Option<String> {
     }
 }
 
+/// What "lootet nicht" in place of the time until the inventory is full means.
+const NO_LOOT_TIP: &str = "Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.";
+
 fn full_tip(c: &CharView) -> String {
     if c.autohunt != Some(true) {
         return "Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.".into();
+    }
+    if c.no_loot {
+        return NO_LOOT_TIP.into();
     }
     let source = match c.weight_per_h {
         Some((r, WeightSource::Live)) => format!("Zunahme in dieser Sitzung: {:+.0} pro Stunde (für diese Map gibt es noch keine Daten von früher).", r),
@@ -238,13 +278,24 @@ fn full_tip(c: &CharView) -> String {
         }
         None => "Noch keine Daten: auf bekannten Maps sofort, sonst nach 10 Minuten Autohunt.".into(),
     };
-    // The potions the autopot drinks free weight while they last: counted in.
-    let pots = c.pot_weight.map_or(String::new(), |(w, per_h)| {
-        format!(
-            "\nMit eingerechnet: die Pots des Autopots wiegen {:.0} und werden mit etwa {:.0} pro Stunde verbraucht. Das macht Gewicht frei, bis sie alle sind.",
-            w, per_h
-        )
-    });
+    // Pots mode: the inventory is full by the weight without the autopot's potions.
+    let pots = match (c.loot_weight, free_without_pots(c), c.pot_weight) {
+        (Some(l), Some(free), Some((w, _))) => format!(
+            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht.",
+            fmt_int(l as u64),
+            c.weight.map_or(0.0, |(_, max, _)| l as f64 * 100.0 / max.max(1) as f64),
+            fmt_int(free as u64),
+            w
+        ),
+        _ if c.pot_weight_learning => "\nPots-Gewicht wird noch gelernt: bis dahin zählt das ganze Gewicht.".to_string(),
+        // The potions the autopot drinks free weight while they last: counted in.
+        _ => c.pot_weight.map_or(String::new(), |(w, per_h)| {
+            format!(
+                "\nMit eingerechnet: die Pots des Autopots wiegen {:.0} und werden mit etwa {:.0} pro Stunde verbraucht. Das macht Gewicht frei, bis sie alle sind.",
+                w, per_h
+            )
+        }),
+    };
     format!(
         "Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}",
         c.weight_full * 100.0,
@@ -453,8 +504,6 @@ pub struct App {
     overlay: overlay::OverlayUi,
     /// The night-rest setting is open under the header (moon next to the name).
     show_plan: bool,
-    /// The times of the storage plan (night, away, WoE) are unfolded.
-
     /// "Gesamt auf 0 setzen" was clicked once and waits for the confirmation (since when).
     zeny_reset_ask: Option<Instant>,
     /// The "Markt" page is open (stall at the top), and its state.
@@ -468,16 +517,22 @@ pub struct App {
     update: update_ui::UpdateUi,
 }
 
+/// Inter for all text: regular as the proportional font, semibold as the family "semi" (see
+/// `semi`).
+fn font_definitions() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(REGULAR)));
+    fonts.font_data.insert("inter-semi".into(), Arc::new(egui::FontData::from_static(SEMIBOLD)));
+    fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "inter".into());
+    let mut semi_fam = vec!["inter-semi".to_string()];
+    semi_fam.extend(fonts.families.get(&FontFamily::Proportional).unwrap().iter().skip(1).cloned());
+    fonts.families.insert(FontFamily::Name("semi".into()), semi_fam);
+    fonts
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, show_help: bool) -> Self {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(REGULAR)));
-        fonts.font_data.insert("inter-semi".into(), Arc::new(egui::FontData::from_static(SEMIBOLD)));
-        fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "inter".into());
-        let mut semi_fam = vec!["inter-semi".to_string()];
-        semi_fam.extend(fonts.families.get(&FontFamily::Proportional).unwrap().iter().skip(1).cloned());
-        fonts.families.insert(FontFamily::Name("semi".into()), semi_fam);
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(font_definitions());
 
         let mut style = (*cc.egui_ctx.global_style()).clone();
         let mut v = egui::Visuals::dark();
@@ -889,24 +944,31 @@ impl App {
     /// `next`: the next run (its colour says how urgent it is); `words`: "zwischen 01:10 und
     /// 02:30" instead of "01:10–02:30".
     fn run_when(from: f64, until: f64, next: bool, words: bool) -> (String, Color32, Color32) {
-        let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
-        let (text, open) = if until <= 60.0 {
-            ("jetzt".to_string(), true)
-        } else if from <= 60.0 {
-            (format!("bis {}", clock(until)), true)
-        } else if words {
-            (format!("zwischen {} und {}", clock(from), clock(until)), false)
-        } else {
-            (format!("{}–{}", clock(from), clock(until)), false)
-        };
-        let (fg, bg) = match (next, open) {
-            (true, true) if until <= 900.0 => (BG, BAD),
-            (true, true) => (BG, BASE),
-            _ => (TEXT, LINE),
-        };
-        (text, fg, bg)
+        run_when_at(from, until, next, words, |secs| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string())
     }
+}
 
+/// `App::run_when` with the clock given: `clock(secs)` is the time of day `secs` from now. The
+/// game overlay shares it, and its tests pass a fixed clock.
+fn run_when_at(from: f64, until: f64, next: bool, words: bool, clock: impl Fn(f64) -> String) -> (String, Color32, Color32) {
+    let (text, open) = if until <= 60.0 {
+        ("jetzt".to_string(), true)
+    } else if from <= 60.0 {
+        (format!("bis {}", clock(until)), true)
+    } else if words {
+        (format!("zwischen {} und {}", clock(from), clock(until)), false)
+    } else {
+        (format!("{}–{}", clock(from), clock(until)), false)
+    };
+    let (fg, bg) = match (next, open) {
+        (true, true) if until <= 900.0 => (BG, BAD),
+        (true, true) => (BG, BASE),
+        _ => (TEXT, LINE),
+    };
+    (text, fg, bg)
+}
+
+impl App {
     /// The bell under the header: the times the storage plan keeps free (night, away from the PC,
     /// WoE). The plan itself shows in the overview, so it is not repeated here.
     fn plan_panel(&mut self, ui: &mut egui::Ui) {
@@ -915,10 +977,15 @@ impl App {
         ui.add_space(6.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Zeiten für den Storage Plan").font(semi(15.0)).color(TEXT)).on_hover_text(
-                "In der Nachtruhe, wenn du nicht am PC bist, und in der WoE plant er kein Entleeren; das Entleeren davor kommt direkt vorher.",
+            // The plan itself shows in the overview; here only the times it has to keep free.
+            ui.label(RichText::new("Wann bist du nicht am PC?").font(semi(15.0)).color(TEXT));
+            ui.add(
+                egui::Label::new(
+                    RichText::new("In diesen Zeiten plant der Tracker kein Entleeren; das letzte kommt direkt davor.").font(reg(12.0)).color(MUTED),
+                )
+                .wrap(),
             );
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             {
                 egui::Grid::new("plan_times").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
                     // Night rest: bedtime and hours.
@@ -1198,7 +1265,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 changed |= ui
                     .checkbox(on, RichText::new("Gewicht erreicht").font(reg(13.5)).color(TEXT))
-                    .on_hover_text("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist.")
+                    .on_hover_text("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.")
                     .changed();
                 changed |= ui.add(egui::DragValue::new(pct).range(5..=95).suffix(" %")).changed();
             });
@@ -1214,12 +1281,12 @@ impl App {
             (
                 &mut cfg.pots_msg,
                 "Pots gehen aus",
-                "Wenn die SP- oder Heal-Pots eines Chars nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
+                "Wenn die SP- oder Heal-Pots eines Chars im Pots-Modus nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
             ),
             (
                 &mut cfg.inv_msg,
                 "Inventar zu",
-                "Wenn das Inventar eines farmenden Chars 10 Minuten zu ist oder nicht im Tab mit den Tränken steht: dann können Pots und Gewicht nicht gelesen werden.",
+                "Wenn das Inventar eines farmenden Chars 10 Minuten zu ist: dann kann das Gewicht nicht gelesen werden. Im Pots-Modus auch, wenn es nicht im Tab mit den Tränken steht: dann werden die Pots nicht gezählt.",
             ),
         ] {
             changed |= ui.checkbox(value, RichText::new(label).font(reg(13.5)).color(TEXT)).on_hover_text(tip).changed();
@@ -1787,12 +1854,17 @@ impl App {
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
                 _ if c.autohunt == Some(false) => "– (Autohunt aus)".into(),
+                _ if c.no_loot => "lootet nicht".into(),
                 (Some(s), _) if s <= 0.0 => "voll".into(),
                 (Some(s), _) => estimated(c, duration_text(s)),
-                (None, true) => "steigt nicht".into(),
+                // Pots mode: how much room is left without the potions.
+                (None, true) => match free_without_pots(c) {
+                    Some(free) => format!("steigt nicht · {} frei", fmt_int(free as u64)),
+                    None => "steigt nicht".into(),
+                },
                 _ => "–".into(),
             };
-            cols[1].label(RichText::new(full).font(semi(17.0)).color(TEXT));
+            cols[1].label(RichText::new(full).font(semi(17.0)).color(TEXT)).on_hover_text(full_tip(c));
             cols[2].label(RichText::new("Job pro Stunde").font(reg(12.5)).color(MUTED));
             cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT));
         });
@@ -1809,15 +1881,13 @@ impl App {
         ui.add_space(2.0);
         let weight = match c.weight {
             Some(w) => {
-                let (share, _) = weight_share(w, c);
-                let tone = if share >= c.weight_warn {
-                    Tone::Bad
-                } else if share >= c.weight_soon {
-                    Tone::Warn
-                } else {
-                    Tone::Good
+                let tone = match weight_share(w, c).1 {
+                    BAD => Tone::Bad,
+                    WARN => Tone::Warn,
+                    _ => Tone::Good,
                 };
-                (tone, weight_text(w))
+                let without = c.loot_weight.map_or(String::new(), |l| format!(", ohne Pots {:.0} %", l as f64 * 100.0 / w.1.max(1) as f64));
+                (tone, format!("{}{}", weight_text(w), without))
             }
             None => (Tone::Quiet, "Inventar im Spiel offen lassen (Alt+E), dann steht hier das Gewicht".to_string()),
         };
@@ -1883,37 +1953,47 @@ impl App {
             Self::notice(ui, "Charakterbild aus dem Spiel", "Automatisch aus der Spielwelt geschnitten. Ein schärferes Bild kommt aus dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.", MUTED);
         }
         // Potions: what the autopot drinks for SP and for HP, found by itself; the player can
-        // move an item to the other kind or take it out.
+        // move an item to the other kind or take it out. All of it in pots mode only, which is
+        // automatic unless the player sets it.
         ui.add_space(10.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Pots").font(semi(13.0)).color(TEXT)).on_hover_text(
-                "Zählt die Pots, die der Autopot nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.",
-            );
-            // Pots mode: automatic (on once the autopot's potions are known), on, or off for a
-            // character that drinks none (no potions learnt, counted or reported).
-            let mode = self.notifier.state().cfg.pots_mode(&c.name);
-            let mut pick = mode;
+            let mut mode = c.pots_mode;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("Pots-Modus").font(reg(12.5)).color(MUTED));
-                let auto = if c.pots_on || c.heal_on { "Automatisch (an)" } else { "Automatisch (aus)" };
-                for (m, label, tip) in [
-                    (None, auto, "An, sobald der Tracker die Pots des Autopots erkannt hat"),
-                    (Some(true), "An", "Pots zählen, lernen und melden"),
-                    (Some(false), "Aus", "Dieser Char nimmt keine Pots: nichts zählen, lernen oder melden"),
-                ] {
-                    if ui.selectable_label(mode == m, RichText::new(label).font(reg(12.0))).on_hover_text(tip).clicked() {
-                        pick = m;
-                    }
-                }
+                ui.label(RichText::new("Pots").font(semi(13.0)).color(TEXT)).on_hover_text(
+                    "Zählt die Pots, die der Autopot nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.",
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let auto = if c.pots_auto { "Automatisch (an)" } else { "Automatisch (aus)" };
+                    ui.selectable_value(&mut mode, Some(false), RichText::new("Aus").font(reg(11.5)))
+                        .on_hover_text("Pots-Modus aus: keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz.");
+                    ui.selectable_value(&mut mode, Some(true), RichText::new("An").font(reg(11.5)))
+                        .on_hover_text("Pots-Modus an, auch solange noch keine Pots erkannt sind: der Tracker sagt, was er dafür braucht.");
+                    ui.selectable_value(&mut mode, None, RichText::new(auto).font(reg(11.5)))
+                        .on_hover_text("Der Pots-Modus geht von selbst an, sobald der Tracker die Pots des Autopots erkannt hat (Inventar beim Farmen im Tab mit den Tränken offen).");
+                });
             });
-            if pick != mode {
-                self.notifier.state().cfg.set_pots_mode(&c.name, pick);
+            if mode != c.pots_mode {
+                self.notifier.state().cfg.set_pots_mode(&c.name, mode);
                 self.notifier.send(Cmd::Save);
+            }
+            if !c.pots_active {
+                let how = if c.pots_mode == Some(false) {
+                    "Pots-Modus aus: keine Pots, keine Nachrichten über Pots. Das Gewicht zählt ganz."
+                } else {
+                    "Pots-Modus: geht von selbst an, sobald der Tracker sieht, dass der Autopot ein Item nimmt und die SP- oder HP-Leiste dabei steigt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen."
+                };
+                ui.add(egui::Label::new(RichText::new(how).font(reg(11.5)).color(MUTED)).wrap());
+                return;
             }
             if let Some(hint) = inv_hint(c) {
                 ui.add(egui::Label::new(RichText::new(hint).font(reg(12.5)).color(WARN)).wrap());
+            } else if let Some((_, hint)) = pots_search_hint(c) {
+                ui.add(egui::Label::new(RichText::new(hint).font(reg(12.5)).color(MUTED)).wrap());
+            }
+            if let Some(w) = weight_without_pots(c) {
+                ui.add(egui::Label::new(RichText::new(w).font(reg(12.0)).color(MUTED)).wrap());
             }
             if c.pots_dry {
                 ui.add(
@@ -1992,7 +2072,7 @@ impl App {
                     let tip = if p.removed {
                         "Von dir herausgenommen"
                     } else {
-                        "Wird beim Farmen verbraucht. Ob es SP oder HP gibt, zeigen die Leisten, wenn der Autopot es nimmt."
+                        "Wird beim Farmen verbraucht, und die Leisten stiegen dabei bisher. Zum Pot wird es, wenn das bei den meisten Malen so bleibt."
                     };
                     ui.label(RichText::new(format!("{}  {}", p.count.map_or("–".to_string(), |n| fmt_int(n as u64)), state)).font(reg(12.0)).color(MUTED)).on_hover_text(tip);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2008,7 +2088,7 @@ impl App {
             let how = if !c.pots_on && !c.heal_on && c.pot_open.is_empty() {
                 "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen."
             } else {
-                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt."
+                "Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt. Voll ist das Inventar erst, wenn das Gewicht ohne diese Pots die Grenze erreicht."
             };
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(how).font(reg(11.5)).color(MUTED)).wrap());
@@ -2236,11 +2316,17 @@ impl App {
                 };
                 let full = match (c.weight_full_secs, c.weight, c.weight_steady) {
                     _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
+                    _ if c.no_loot => ("lootet nicht".to_string(), MUTED),
                     (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
                     (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
                     (None, None, _) => ("Alt+E".to_string(), MUTED),
                     (None, Some(_), true) => ("steigt nicht".to_string(), MUTED),
                     (None, Some(_), false) => ("misst…".to_string(), MUTED),
+                };
+                // Pots mode: the room left without the potions while nothing comes in.
+                let full_sub = match free_without_pots(c) {
+                    Some(free) if c.autohunt != Some(false) && !c.no_loot && c.weight_full_secs.is_none() && c.weight_steady => format!("{} frei", fmt_int(free as u64)),
+                    _ => String::new(),
                 };
                 let weight = match c.weight {
                     Some(w) => {
@@ -2248,6 +2334,10 @@ impl App {
                         (format!("{:.0} %", share * 100.0), format!("{}/{}", fmt_int(w.0 as u64), fmt_int(w.1 as u64)), if color == MUTED { TEXT } else { color })
                     }
                     None => ("–".to_string(), String::new(), MUTED),
+                };
+                let weight_tip = match weight_without_pots(c) {
+                    Some(w) => format!("Gewicht aus dem Inventar: Anteil, aktuell / maximal\n{}", w),
+                    None => "Gewicht aus dem Inventar: Anteil, aktuell / maximal".to_string(),
                 };
                 let zeny = match c.zeny_per_h {
                     Some(z) if c.zeny_hist.is_some() => (format!("≈{}", zeny_tiny(z)), MUTED),
@@ -2273,8 +2363,8 @@ impl App {
                     ],
                     [
                         ("Zeny/h", zeny.0, &zeny_sub, zeny.1, zeny_tip(c)),
-                        ("Inventar voll in", full.0, "", full.1, full_tip(c)),
-                        ("Gewicht", weight.0, &weight.1, weight.2, "Gewicht aus dem Inventar: Anteil, aktuell / maximal".to_string()),
+                        ("Inventar voll in", full.0, &full_sub, full.1, full_tip(c)),
+                        ("Gewicht", weight.0, &weight.1, weight.2, weight_tip),
                     ],
                 ];
                 for row in &rows {
@@ -2289,9 +2379,10 @@ impl App {
                     });
                 }
                 // Potions the autopot drinks (SP and heal), and a closed inventory that keeps them
-                // from being counted.
+                // from being counted; in pots mode without any known yet, what helps to find them.
                 let hint = inv_hint(c);
-                if c.pots_on || c.pots_dry || c.heal_on || hint.is_some() {
+                let search = pots_search_hint(c).filter(|_| hint.is_none());
+                if c.pots_on || c.pots_dry || c.heal_on || hint.is_some() || search.is_some() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let mut used = 0.0;
@@ -2325,6 +2416,10 @@ impl App {
                             let short = if c.inv_view == InvView::Closed { "Inventar zu" } else { "Falscher Inventar-Tab" };
                             ui.allocate_ui_with_layout(Vec2::new((widths[0] + widths[1] + widths[2] - used).max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
                                 ui.label(RichText::new(short).font(semi(11.5)).color(WARN)).on_hover_text(h);
+                            });
+                        } else if let Some((short, long)) = search {
+                            ui.allocate_ui_with_layout(Vec2::new((widths[0] + widths[1] + widths[2] - used).max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(egui::Label::new(RichText::new(short).font(reg(11.0)).color(MUTED)).truncate()).on_hover_text(long);
                             });
                         }
                     });

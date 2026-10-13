@@ -50,7 +50,10 @@ impl App {
         let name = self.shared.lock().unwrap().views.iter().find(|v| v.id == char_id).map(|v| v.name.clone());
         if let Some(name) = name.filter(|n| !n.ends_with('…') && !n.trim().is_empty()) {
             let on_top = self.notifier.state().cfg.calc.on_top;
-            calc::open(&name, on_top);
+            // Compact and centred over that character's game window (only our own browser
+            // window is placed; the game window is only asked where it is).
+            let game = crate::platform::client_area(char_id).filter(|a| !a.minimized && a.w > 0 && a.h > 0).map(|a| (a.x, a.y, a.w as i32, a.h as i32));
+            calc::open_at(&name, on_top, game);
         }
     }
 

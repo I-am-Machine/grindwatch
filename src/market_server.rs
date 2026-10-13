@@ -44,7 +44,7 @@ const MAX_HEAD: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most items per batch price request, and search results.
 const MAX_BATCH_ITEMS: usize = 100;
-const SEARCH_LIMIT: usize = 20;
+const SEARCH_LIMIT: usize = 100;
 /// Daily copies of the database kept.
 const BACKUPS: usize = 7;
 

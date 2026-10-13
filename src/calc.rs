@@ -19,8 +19,13 @@
 //! The calculator has no item database: its equipment list holds the items the player entered.
 //! Items read in the game are matched against that list ([`crate::equip::best_match`]).
 //!
+//! The bridge also hides the page's donation buttons and dialogs and gives it a compact dark look
+//! for a window over the game (see `calc_bridge.js`); [`open_at`] sizes that window to a game
+//! window and centres it on it.
+//!
 //! GameGuard: nothing here touches the game. The browser is a program of its own; the only
-//! window calls go to the calculator's window (keep it on top, bring it to the front).
+//! window calls go to the calculator's window (keep it on top, bring it to the front, move it
+//! over the game). The game window's rectangle comes from the caller, read elsewhere.
 
 use crate::cdp::{self, Session};
 use crate::config::data_dir;
@@ -44,6 +49,13 @@ const BRIDGE: &str = include_str!("calc_bridge.js");
 const REREAD_SECS: i64 = 120;
 /// A started browser has this long to show its DevTools port and the page.
 const LAUNCH_WAIT: Duration = Duration::from_secs(25);
+/// The window's size when no game window is given. The compact page shows all four columns from
+/// 1062 px on, three or two in narrower windows.
+const DEFAULT_SIZE: (i32, i32) = (1100, 900);
+/// The window over a game window: this share of the game's width and height, within these
+/// limits (px).
+const OVER_GAME_W: (f64, i32, i32) = (0.62, 760, 1100);
+const OVER_GAME_H: (f64, i32, i32) = (0.80, 560, 900);
 
 fn now_secs() -> i64 {
     chrono::Local::now().timestamp()
@@ -264,8 +276,30 @@ pub struct CalcStatus {
     pub problem: bool,
 }
 
+/// A rectangle on the screen in physical pixels: x, y, width, height.
+pub type ScreenRect = (i32, i32, i32, i32);
+
+/// Where the calculator window goes over the game window `game` (its client area): about 62 % of
+/// the game's width and 80 % of its height (760..1100 x 560..900 px), centred on the game. `work`
+/// is the work area of the game's monitor: the window is no larger than it and stays inside it.
+pub fn placement(game: ScreenRect, work: Option<ScreenRect>) -> ScreenRect {
+    let (gx, gy, gw, gh) = game;
+    let size = |len: i32, (share, min, max): (f64, i32, i32)| ((len.max(0) as f64 * share).round() as i32).clamp(min, max);
+    let (mut w, mut h) = (size(gw, OVER_GAME_W), size(gh, OVER_GAME_H));
+    if let Some((_, _, ww, wh)) = work {
+        w = w.min(ww.max(1));
+        h = h.min(wh.max(1));
+    }
+    let (mut x, mut y) = (gx + (gw - w) / 2, gy + (gh - h) / 2);
+    if let Some((wx, wy, ww, wh)) = work {
+        x = x.clamp(wx, wx + ww.max(w) - w);
+        y = y.clamp(wy, wy + wh.max(h) - h);
+    }
+    (x, y, w, h)
+}
+
 enum Cmd {
-    Open(String),
+    Open(String, Option<ScreenRect>),
     OnTop(bool),
 }
 
@@ -286,12 +320,29 @@ fn handle() -> &'static Handle {
     })
 }
 
-/// Opens the calculator for the character `name` (or brings it to the front and shows it).
+/// Opens the calculator for the character `name` (or brings it to the front and shows it). The
+/// window keeps its place; a new one opens 1100 x 900 where the system puts it.
 pub fn open(name: &str, on_top: bool) {
+    open_at(name, on_top, None);
+}
+
+/// Opens the calculator for the character `name` like [`open`], over the game window whose client
+/// area is `game`: x, y, width, height in physical screen pixels, as
+/// `crate::win::capture::client_area` gives them. The window gets the size of [`placement`] and is
+/// centred on the game, kept inside that monitor's work area. A window that is already open is
+/// moved and resized to it (restored first when maximized); `None` (or an empty rectangle) leaves
+/// it where it is.
+///
+/// For the overlay's calculator button, e.g. with `ClientArea { x, y, w, h, .. }` of the client:
+/// `calc::open_at(&name, on_top, Some((x, y, w as i32, h as i32)))`.
+///
+/// Only the calculator's own browser window is moved; nothing is sent to the game window.
+pub fn open_at(name: &str, on_top: bool, game: Option<ScreenRect>) {
+    let game = game.filter(|g| g.2 > 0 && g.3 > 0);
     let h = handle();
     let tx = h.tx.lock().unwrap_or_else(|e| e.into_inner());
     let _ = tx.send(Cmd::OnTop(on_top));
-    let _ = tx.send(Cmd::Open(name.to_string()));
+    let _ = tx.send(Cmd::Open(name.to_string(), game));
 }
 
 /// Keeps the calculator window above other windows, or not.
@@ -330,7 +381,7 @@ fn is_calc_url(url: &str) -> bool {
 fn loading_url() -> String {
     let html = format!(
         "<!--rotracker--><title>{}</title><meta http-equiv=\"refresh\" content=\"20;url={}\">\
-         <body style=\"background:#1d2230;color:#e8eaf0;font:15px Segoe UI,Arial,sans-serif;padding:40px\">\
+         <body style=\"background:#1a1c30;color:#969aba;font:14px Segoe UI,Arial,sans-serif;padding:32px\">\
          Landgris RO Calculator wird geladen…</body>",
         WINDOW_TITLE, CALC_URL
     );
@@ -369,16 +420,22 @@ pub fn find_browser() -> Option<(PathBuf, &'static str)> {
     }
 }
 
-fn browser_args(profile: &Path) -> Vec<String> {
+/// The browser's command line; `bounds` is where the window opens, in the browser's own units
+/// (device-independent pixels on Windows; the exact place follows once the window is there).
+fn browser_args(profile: &Path, bounds: Option<ScreenRect>) -> Vec<String> {
+    let (w, h) = bounds.map_or(DEFAULT_SIZE, |b| (b.2, b.3));
     let mut a = vec![
         format!("--user-data-dir={}", profile.display()),
         "--remote-debugging-port=0".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
         "--disable-sync".to_string(),
-        "--window-size=1320,900".to_string(),
+        format!("--window-size={},{}", w, h),
         format!("--app={}", loading_url()),
     ];
+    if let Some((x, y, _, _)) = bounds {
+        a.insert(5, format!("--window-position={},{}", x, y));
+    }
     // Development on Linux: the browser does not take the proxy from the environment.
     #[cfg(not(windows))]
     if let Some(p) = std::env::var("HTTPS_PROXY").ok().filter(|p| !p.is_empty()) {
@@ -409,6 +466,8 @@ struct Worker {
     topmost: Option<bool>,
     front: bool,
     front_since: Option<Instant>,
+    /// Where the window should go (physical pixels), until it is there.
+    place: Option<ScreenRect>,
     /// An open request waits for its payload to be applied.
     apply_pending: bool,
     /// When the connection to the page broke: it is tried again for a moment (a reload, a busy page).
@@ -432,6 +491,7 @@ impl Worker {
             topmost: None,
             front: false,
             front_since: None,
+            place: None,
             apply_pending: false,
             dropped: None,
         }
@@ -449,7 +509,7 @@ impl Worker {
         loop {
             let busy = self.session.is_some() || self.launched.is_some();
             match rx.recv_timeout(Duration::from_millis(if busy { 700 } else { 3000 })) {
-                Ok(Cmd::Open(name)) => self.open(name),
+                Ok(Cmd::Open(name, game)) => self.open(name, game),
                 Ok(Cmd::OnTop(on)) => {
                     if on != self.on_top {
                         self.on_top = on;
@@ -463,12 +523,19 @@ impl Worker {
         }
     }
 
-    fn open(&mut self, name: String) {
+    fn open(&mut self, name: String, game: Option<ScreenRect>) {
         self.want = Some(name);
         self.seq += 1;
         self.apply_pending = true;
         self.front = true;
         self.front_since = Some(Instant::now());
+        if let Some(g) = game {
+            #[cfg(windows)]
+            let work = win::work_area(g);
+            #[cfg(not(windows))]
+            let work = None;
+            self.place = Some(placement(g, work));
+        }
         if self.session.is_some() {
             return;
         }
@@ -496,8 +563,12 @@ impl Worker {
                 let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
             }
         }
+        #[cfg(windows)]
+        let bounds = self.place.map(win::to_dips);
+        #[cfg(not(windows))]
+        let bounds = self.place;
         let mut cmd = std::process::Command::new(&exe);
-        cmd.args(browser_args(&profile)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        cmd.args(browser_args(&profile, bounds)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         match cmd.spawn() {
             Ok(_) => {
                 self.browser = Some(name);
@@ -637,15 +708,19 @@ impl Worker {
         Ok(())
     }
 
-    /// On top and to the front: the window is found by the title the bridge gives the page.
+    /// On top, in its place over the game and to the front: the window is found by the title the
+    /// bridge gives the page (our own browser window, never the game's).
     fn window(&mut self) {
-        let done = self.topmost == Some(self.on_top) && !self.front;
+        let done = self.topmost == Some(self.on_top) && !self.front && self.place.is_none();
         if done {
             return;
         }
         #[cfg(windows)]
         {
             if let Some(w) = win::find_window(WINDOW_TITLE) {
+                if let Some(r) = self.place.take() {
+                    win::move_to(w, r);
+                }
                 win::set_topmost(w, self.on_top);
                 if self.front {
                     win::to_front(w);
@@ -658,10 +733,12 @@ impl Worker {
         {
             self.topmost = Some(self.on_top);
             self.front = false;
+            self.place = None;
         }
         // The window may take a moment to show the title; after that, stop trying.
         if self.front_since.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
             self.front = false;
+            self.place = None;
         }
     }
 }
@@ -675,14 +752,53 @@ fn open_url(url: &str) {
 
 #[cfg(windows)]
 mod win {
+    use super::ScreenRect;
     use std::path::PathBuf;
     use windows::core::{BOOL, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
+        EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
     };
+
+    /// The monitor a screen rectangle lies on (mostly). Only asks the window manager about
+    /// coordinates; no window is involved.
+    fn monitor_of(r: ScreenRect) -> HMONITOR {
+        let rect = RECT { left: r.0, top: r.1, right: r.0 + r.2, bottom: r.1 + r.3 };
+        unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) }
+    }
+
+    /// The work area (the screen without the taskbar) of the monitor `r` lies on.
+    pub fn work_area(r: ScreenRect) -> Option<ScreenRect> {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe { GetMonitorInfoW(monitor_of(r), &mut info).as_bool() }.then(|| {
+            let w = info.rcWork;
+            (w.left, w.top, w.right - w.left, w.bottom - w.top)
+        })
+    }
+
+    /// `r` in device-independent pixels of its monitor, the unit of the browser's
+    /// --window-position and --window-size (the exact place follows with [`move_to`]).
+    pub fn to_dips(r: ScreenRect) -> ScreenRect {
+        let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+        let dpi = unsafe { GetDpiForMonitor(monitor_of(r), MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.map_or(96, |_| dpi_x).max(48);
+        let dip = |v: i32| (v as i64 * 96 / dpi as i64) as i32;
+        (dip(r.0), dip(r.1), dip(r.2), dip(r.3))
+    }
+
+    /// Moves and sizes the calculator's window to `r` (physical pixels; this process is per-monitor
+    /// DPI aware), restored first when it is minimized or maximized.
+    pub fn move_to(h: HWND, r: ScreenRect) {
+        unsafe {
+            if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetWindowPos(h, None, r.0, r.1, r.2, r.3, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -853,6 +969,49 @@ mod tests {
         // Anything but a JSON object stays out of the script.
         assert!(bridge_source(Some("alert(1)")).contains("var BACKUP = null;"));
         assert!(bridge_source(None).contains("var BACKUP = null;"));
+    }
+
+    #[test]
+    fn placed_over_the_game() {
+        // A 1920 x 1440 client: as large as the compact page wants it, centred.
+        assert_eq!(placement((0, 0, 1920, 1440), None), (410, 270, 1100, 900));
+        assert_eq!(placement((1920, 0, 1920, 1440), Some((1920, 0, 1920, 1400))), (2330, 270, 1100, 900));
+        // 62 % x 80 % in between the limits.
+        assert_eq!(placement((100, 50, 1280, 960), None), (100 + 243, 50 + 96, 794, 768));
+        // A small client: the smallest window, still centred on it.
+        assert_eq!(placement((100, 50, 1024, 768), None), (232, 127, 760, 614));
+        assert_eq!(placement((0, 0, 800, 600), None), (20, 20, 760, 560));
+    }
+
+    #[test]
+    fn placed_inside_the_work_area() {
+        let work = Some((0, 0, 1920, 1040));
+        // A game half off the screen: the window stays on it.
+        assert_eq!(placement((-300, 700, 800, 600), work), (0, 480, 760, 560));
+        assert_eq!(placement((1500, -100, 800, 600), work), (1160, 0, 760, 560));
+        // A work area smaller than the window: no larger than it.
+        assert_eq!(placement((0, 0, 2560, 1440), Some((0, 0, 1280, 720))), (180, 0, 1100, 720));
+        assert_eq!(placement((0, 0, 2560, 1440), Some((0, 0, 700, 500))), (0, 0, 700, 500));
+    }
+
+    #[test]
+    fn browser_window_bounds() {
+        let p = Path::new("profil");
+        let a = browser_args(p, Some((410, 270, 1100, 900)));
+        assert!(a.contains(&"--window-position=410,270".to_string()) && a.contains(&"--window-size=1100,900".to_string()));
+        let a = browser_args(p, None);
+        assert!(a.contains(&"--window-size=1100,900".to_string()) && !a.iter().any(|s| s.starts_with("--window-position")));
+        assert!(a.last().unwrap().starts_with("--app=data:"));
+    }
+
+    #[test]
+    fn bridge_hides_donations_and_has_the_skin() {
+        // The bridge script keeps its markers for the tracker and the parts the player asked for.
+        assert!(BRIDGE.contains("/*BACKUP*/null"));
+        for s in ["DonateDialog", "buymeacoffee", "UpdateLogDialog", "data-rot-hide", "SKIN_CSS", "Originalansicht", "GPL-3.0"] {
+            assert!(BRIDGE.contains(s), "{} fehlt", s);
+        }
+        assert!(BRIDGE.contains(SOURCE_URL) && BRIDGE.contains(LICENSE_URL));
     }
 
     #[test]

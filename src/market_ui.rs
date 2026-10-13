@@ -17,6 +17,10 @@ pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des
 #[derive(Default)]
 pub(super) struct MarketUi {
     query: String,
+    /// The highlighted suggestion (arrow keys), and the names the server has prices of
+    /// (name, number of prices, last seen) as learnt from its answers.
+    cursor: usize,
+    known: Vec<(String, u64, i64)>,
     typed_at: Option<Instant>,
     sent_query: Option<String>,
     selected: Option<String>,
@@ -164,55 +168,133 @@ impl App {
     }
 
     fn market_search(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.market.query)
-                .id(egui::Id::new("market_query"))
-                .hint_text(RichText::new("Item suchen, z. B. Elunium").color(MUTED))
-                .desired_width(ui.available_width())
-                .font(reg(13.5)),
-        );
+        // The search field: a magnifier and the text, in a rounded frame.
+        let mut submit = false;
+        let (up, down, enter) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::Enter)));
+        let resp = egui::Frame::NONE
+            .fill(BG)
+            .stroke(Stroke::new(1.0, LINE))
+            .corner_radius(10)
+            .inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                    let p = ui.painter();
+                    p.circle_stroke(r.center() + Vec2::new(-1.5, -1.5), 5.5, Stroke::new(1.8, MUTED));
+                    p.line_segment([r.center() + Vec2::new(2.5, 2.5), r.center() + Vec2::new(7.0, 7.0)], Stroke::new(2.0, MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.market.query)
+                            .id(egui::Id::new("market_query"))
+                            .hint_text(RichText::new("Item suchen, z. B. Elu").color(MUTED))
+                            .frame(egui::Frame::NONE)
+                            .desired_width(ui.available_width())
+                            .font(reg(15.0)),
+                    )
+                })
+                .inner
+            })
+            .inner;
         if resp.changed() {
             self.market.typed_at = Some(Instant::now());
+            self.market.cursor = 0;
+            if self.market.selected.as_deref() != Some(self.market.query.trim()) {
+                self.market.selected = None;
+            }
         }
         let q = self.market.query.trim().to_string();
+        // The server is asked for the names it has prices of: all of them (the most priced
+        // first) when the page opens, then what matches the typed text once the typing paused.
+        // The suggestions are ranked here, so a typo still finds the item.
+        if self.market.sent_query.is_none() && q.is_empty() {
+            self.market.sent_query = Some(String::new());
+            market::search("");
+        }
         let paused = self.market.typed_at.is_none_or(|t| t.elapsed() >= TYPE_PAUSE);
-        if paused && self.market.sent_query.as_deref() != Some(q.as_str()) {
+        if paused && !q.is_empty() && self.market.sent_query.as_deref() != Some(q.as_str()) {
             self.market.sent_query = Some(q.clone());
             market::search(&q);
         }
         if !paused {
             ui.ctx().request_repaint_after(TYPE_PAUSE);
         }
-        ui.add_space(4.0);
-        match &st.search.result {
-            _ if st.search.busy => {
-                ui.label(RichText::new("Suche…").font(reg(12.0)).color(MUTED));
-            }
-            Some(Ok(hits)) if hits.is_empty() => {
-                let text = if q.is_empty() { "Noch keine Preise gesammelt." } else { "Kein Item mit Preisen gefunden." };
-                ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
-            }
-            Some(Ok(hits)) => {
-                for h in hits.iter().take(if self.market.selected.is_some() { 5 } else { 12 }) {
-                    let selected = self.market.selected.as_deref() == Some(h.item.as_str());
-                    let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
-                    let p = ui.painter();
-                    if selected || row.hovered() {
-                        p.rect_filled(r, CornerRadius::same(6), if selected { LINE } else { SURFACE });
-                    }
-                    p.text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, &h.item, reg(13.0), TEXT);
-                    let info = format!("{} {} · {}", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, ago(h.last_seen));
-                    p.text(Pos2::new(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, info, reg(11.5), MUTED);
-                    if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.market.selected = Some(h.item.clone());
-                        market::detail(&h.item);
-                    }
+        if let Some(Ok(hits)) = &st.search.result {
+            for h in hits {
+                match self.market.known.iter_mut().find(|k| k.0 == h.item) {
+                    Some(k) => *k = (h.item.clone(), h.count, h.last_seen),
+                    None => self.market.known.push((h.item.clone(), h.count, h.last_seen)),
                 }
             }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e).font(reg(12.0)).color(BAD));
+        }
+        if q.is_empty() || self.market.selected.as_deref() == Some(q.as_str()) {
+            return;
+        }
+        // Only items the market has prices of: what can really be bought or sold in a store.
+        let market: Vec<(String, u64)> = self.market.known.iter().filter(|k| k.1 > 0).map(|k| (k.0.clone(), k.1)).collect();
+        let hits = grindwatch::itemsearch::rank_in(&q, &market, 10);
+        ui.add_space(4.0);
+        if hits.is_empty() {
+            let text = if st.search.busy || !paused {
+                "Suche…".to_string()
+            } else if market.is_empty() {
+                "Noch keine Marktpreise gesammelt. Sobald Shops gelesen wurden, findest du die Items hier.".to_string()
+            } else {
+                format!("Keine Marktpreise zu „{}“.", q)
+            };
+            ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(MUTED)).wrap());
+            return;
+        }
+        // Arrow keys move the highlight, Enter opens it.
+        if down {
+            self.market.cursor = (self.market.cursor + 1).min(hits.len() - 1);
+        }
+        if up {
+            self.market.cursor = self.market.cursor.saturating_sub(1);
+        }
+        if enter && resp.lost_focus() {
+            submit = true;
+        }
+        let cursor = self.market.cursor.min(hits.len() - 1);
+        let mut chosen: Option<String> = None;
+        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+            for (k, (name, count)) in hits.iter().enumerate() {
+                let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                let p = ui.painter();
+                if k == cursor || row.hovered() {
+                    p.rect_filled(r, CornerRadius::same(7), LINE);
+                }
+                // The name with the typed part in the accent colour.
+                let lower = name.to_lowercase();
+                let at = lower.find(&q.to_lowercase());
+                let mut job = egui::text::LayoutJob::default();
+                let plain = egui::TextFormat { font_id: reg(13.5), color: TEXT, ..Default::default() };
+                let strong = egui::TextFormat { font_id: semi(13.5), color: BASE, ..Default::default() };
+                match at.filter(|a| name.is_char_boundary(*a) && name.is_char_boundary(*a + q.len())) {
+                    Some(a) => {
+                        job.append(&name[..a], 0.0, plain.clone());
+                        job.append(&name[a..a + q.len()], 0.0, strong);
+                        job.append(&name[a + q.len()..], 0.0, plain);
+                    }
+                    None => job.append(name, 0.0, plain),
+                }
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                p.galley(Pos2::new(r.left() + 10.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
+                let info = match self.market.known.iter().find(|k| &k.0 == name) {
+                    Some((_, c, seen)) if *count > 0 => format!("{} {} · {}", fmt_int(*c), if *c == 1 { "Preis" } else { "Preise" }, ago(*seen)),
+                    _ => "noch keine Preise".to_string(),
+                };
+                p.text(Pos2::new(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, info, reg(11.5), if *count > 0 { GOOD } else { MUTED });
+                if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    chosen = Some(name.clone());
+                }
             }
-            None => {}
+        });
+        if submit {
+            chosen = Some(hits[cursor].0.clone());
+        }
+        if let Some(name) = chosen {
+            self.market.query = name.clone();
+            self.market.selected = Some(name.clone());
+            market::detail(&name);
         }
     }
 
@@ -230,10 +312,26 @@ impl App {
                     }
                 });
             });
+            // The NPC price is always known: what the item brings at any NPC, as a floor.
+            static NPC: std::sync::OnceLock<grindwatch::loot::Prices> = std::sync::OnceLock::new();
+            if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
+                ui.label(RichText::new(format!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
+            }
             let detail = (st.detail.key == item).then_some(&st.detail);
             match detail.and_then(|d| if d.busy { None } else { d.result.as_ref() }) {
                 None => {
                     ui.label(RichText::new("Lade Preise…").font(reg(12.0)).color(MUTED));
+                }
+                Some(Err(e)) if st.cfg.server_url.trim().is_empty() && std::env::var_os("GRINDWATCH_MARKET_URL").is_none() => {
+                    let _ = e;
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Marktpreise kommen vom Marktserver. Sobald seine Adresse unter Einstellungen steht, siehst du hier die Preise aus Verkaufsständen und Kauf-Shops.")
+                                .font(reg(12.5))
+                                .color(WARN),
+                        )
+                        .wrap(),
+                    );
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).font(reg(12.0)).color(BAD));

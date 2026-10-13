@@ -1,3 +1,4 @@
+pub mod itemsearch;
 pub mod bar;
 pub mod basicinfo;
 pub mod barsteps;
@@ -5,10 +6,14 @@ pub mod calc;
 pub mod cdp;
 pub mod character;
 pub mod chatbox;
+pub mod chatwins;
+#[cfg(test)]
+mod chatsim;
 pub mod config;
 pub mod display;
 pub mod equip;
 pub mod exptable;
+pub mod expratio;
 pub mod funnel;
 pub mod help;
 pub mod hud;

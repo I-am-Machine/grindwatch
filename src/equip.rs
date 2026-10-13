@@ -24,12 +24,28 @@ pub const ROW_H: f32 = 26.0;
 pub const LEFT_TEXT: (i32, u32) = (-84, 80);
 pub const RIGHT_TEXT: (i32, u32) = (58, 80);
 
+/// The equipment window around the preview's left border column and the top of the item list
+/// (`portrait::equip_panel`), measured on tests/fixtures/portrait_equip0.png and
+/// portrait_equip3.png: its left and right border columns, the first row of its title bar
+/// ("Equipped Items", `TITLE_H` rows, rounded at the top corners) and its bottom border row.
+/// The window is drawn at a fixed size whatever the client size: 280 x 194 pixels.
+pub const WINDOW_LEFT: i32 = -113;
+pub const WINDOW_RIGHT: i32 = 166;
+pub const WINDOW_TOP: i32 = -37;
+pub const WINDOW_BOTTOM: i32 = 156;
+pub const TITLE_H: i32 = 16;
+
 /// The tab strip of the equipment window ("Normal Eq…", "Special Eq…", "Title", "Damage Di…"):
-/// four tabs of this width from the window's left edge, which lies this far left of the preview's
-/// left border. A line of this grey runs under the tabs, except under the open one.
+/// four tabs of this width from the window's left edge (`WINDOW_LEFT`). A line of this grey runs
+/// under the tabs, except under the open one.
 const TAB_W: i32 = 70;
-const WINDOW_LEFT: i32 = -113;
 const TAB_LINE: [u8; 3] = [0xce; 3];
+
+/// The whole equipment window, title bar included, as (x, y, w, h) in the picture's pixels, from
+/// `portrait::equip_panel`'s `bx` and `top`.
+pub fn window_rect(bx: u32, top: u32) -> (i32, i32, i32, i32) {
+    (bx as i32 + WINDOW_LEFT, top as i32 + WINDOW_TOP, WINDOW_RIGHT - WINDOW_LEFT + 1, WINDOW_BOTTOM - WINDOW_TOP + 1)
+}
 
 /// Which tab of the equipment window is open, from the line under the tab strip (a few rows above
 /// the item list at `top`). `Some(true)`: the first tab, the worn equipment; `Some(false)`:
@@ -662,6 +678,35 @@ mod tests {
             // Both text columns and all five rows lie inside the window.
             assert!(bx as i32 + LEFT_TEXT.0 > 0 && bx as i32 + RIGHT_TEXT.0 + RIGHT_TEXT.1 as i32 <= img.w as i32);
             assert!(y as f32 + ROWS as f32 * ROW_H <= img.h as f32);
+        }
+    }
+
+    #[test]
+    fn whole_window_of_the_real_windows() {
+        crate::skip_without_fixtures!();
+        let dir = crate::testdata::path();
+        let border = |p: [u8; 4]| crate::pixel::near(&[p[0], p[1], p[2]], [0xc6; 3], 4);
+        // The title bar's blue, light at the top, and the game around the window: darker.
+        let title = |p: [u8; 4]| p[2] > 190 && p[2] > p[0] + 20;
+        let outside = |p: [u8; 4]| (p[0] as u32 + p[1] as u32 + p[2] as u32) < 300;
+        for name in ["portrait_equip0.png", "portrait_equip3.png"] {
+            let img = crate::imageops::load_png_rgba(&dir.join(name)).unwrap();
+            let (bx, top) = crate::portrait::equip_panel(&img).unwrap();
+            let (x, y, w, h) = window_rect(bx, top);
+            assert_eq!((w, h), (280, 194), "{name}");
+            let px = |x: i32, y: i32| img.px(x as u32, y as u32);
+            // Border columns left and right, from the item list down to the bottom row.
+            for yy in [top as i32 + 5, top as i32 + 40, y + h - 3] {
+                assert!(border(px(x, yy)) && border(px(x + w - 1, yy)), "{name} {yy}");
+                assert!(outside(px(x - 1, yy)) && outside(px(x + w, yy)), "{name} {yy}");
+            }
+            // The title bar starts on the first row (its corners are rounded), the game above it.
+            for xx in [x + 10, x + 40, x + w - 40, x + w - 10] {
+                assert!(title(px(xx, y)) && title(px(xx, y + TITLE_H - 1)), "{name} {xx}");
+                assert!(outside(px(xx, y - 1)), "{name} {xx}");
+            }
+            // The bottom border row, the game below it.
+            assert!(border(px(x + w / 2, y + h - 1)) && outside(px(x + 40, y + h)), "{name}");
         }
     }
 

@@ -149,6 +149,12 @@ impl std::fmt::Debug for MarketConfig {
     }
 }
 
+/// The rules the potion lists are learnt with. 2: only clear and consistent rises of a bar make
+/// an item a potion, known ones too (see `pots::classify`); the lists learnt with the lax rules
+/// before held Fly Wings and found Blue Herbs, so they are learnt anew once (see
+/// `TelegramConfig::migrate_pot_rules`).
+pub const POT_RULES: u8 = 2;
+
 /// Telegram notifications. The token is like a password: it stays in this file on this PC and
 /// never goes into logs or error texts (hence no derived `Debug`).
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -206,6 +212,14 @@ pub struct TelegramConfig {
     pub sp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_items: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
+    /// Pots mode per character, set by the player: on or off. A character not listed is
+    /// automatic: on once one of its autopot's potions is known (see `pots_active`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pots_mode: std::collections::BTreeMap<String, bool>,
+    /// The rules the potion lists were learnt with (see `POT_RULES`). A file without it was
+    /// written before this version: 0.
+    #[serde(default)]
+    pub pot_rules: u8,
     /// Earlier versions knew one SP potion per character: read once and moved into
     /// `sp_pot_items` by `AppConfig::load`, no longer written.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -213,9 +227,6 @@ pub struct TelegramConfig {
     /// A message when a character's SP or heal potions last less than an hour, when they are
     /// gone, and when its inventory is closed (nothing can be counted then).
     pub pots_msg: bool,
-    /// Pots mode per character, set by the player: on, or off (no potions counted, learnt or
-    /// reported). A character not listed is automatic: on once its autopot's potions are known.
-    pub pots_mode: std::collections::BTreeMap<String, bool>,
     /// A message when a hunting character's inventory stays closed or off the potion tab.
     pub inv_msg: bool,
     /// Characters without messages; every other character gets them, new ones too.
@@ -251,12 +262,13 @@ impl Default for TelegramConfig {
             gym_pass: Vec::new(),
             sp_pots: Vec::new(),
             pots_msg: true,
-            pots_mode: std::collections::BTreeMap::new(),
             inv_msg: true,
             sp_pot_items: std::collections::BTreeMap::new(),
             sp_pot_removed: std::collections::BTreeMap::new(),
             hp_pot_items: std::collections::BTreeMap::new(),
             hp_pot_removed: std::collections::BTreeMap::new(),
+            pots_mode: std::collections::BTreeMap::new(),
+            pot_rules: POT_RULES,
             sp_pot_item: std::collections::BTreeMap::new(),
             woe_sea: false,
             muted: Vec::new(),
@@ -292,11 +304,30 @@ pub struct OverlayConfig {
     /// screen pixels from the top left of the window's client area (the game's HUD has a fixed
     /// size in pixels). None: the place of `anchor`.
     pub offset: Option<[i32; 2]>,
+    /// The panels on the game windows as one line (EXP/h, weight, potions, the first warning)
+    /// instead of the detailed card.
+    pub compact: bool,
+    /// The small button at every open equipment window (Alt+Q) that opens the character in the
+    /// Landgris calculator, whatever kind of overlay is on.
+    pub calc_button: bool,
 }
 
 impl Default for OverlayConfig {
     fn default() -> Self {
-        Self { on: false, per_client: true, overview: false, anchor: OverlayAnchor::default(), click_through: true, opacity_pct: 90, only_warnings: false, pos: None, hidden: false, offset: None }
+        Self {
+            on: false,
+            per_client: true,
+            overview: false,
+            anchor: OverlayAnchor::default(),
+            click_through: true,
+            opacity_pct: 90,
+            only_warnings: false,
+            pos: None,
+            hidden: false,
+            offset: None,
+            compact: false,
+            calc_button: true,
+        }
     }
 }
 
@@ -461,32 +492,6 @@ impl TelegramConfig {
         self.pot_lists(hp).0.iter().find(|(k, _)| crate::names::same_char(k, name)).map_or(&[], |(_, v)| v.as_slice())
     }
 
-    /// The pots mode the player set for a character: on, off, or `None` (automatic).
-    pub fn pots_mode(&self, name: &str) -> Option<bool> {
-        self.pots_mode.iter().find(|(k, _)| crate::names::same_char(k, name)).map(|(_, v)| *v)
-    }
-
-    pub fn set_pots_mode(&mut self, name: &str, mode: Option<bool>) {
-        self.pots_mode.retain(|k, _| !crate::names::same_char(k, name));
-        if let Some(m) = mode {
-            self.pots_mode.insert(name.to_string(), m);
-        }
-    }
-
-    /// Pots modes set from outside once: `pots-modus.json` in `dir` maps names to true (on),
-    /// false (off) or null (automatic); renamed to `pots-modus.json.erledigt` afterwards (the
-    /// same file the RO EXP Tracker read). Returns whether something was set.
-    pub fn apply_pots_mode_file(&mut self, dir: &Path) -> bool {
-        let path = dir.join("pots-modus.json");
-        let Ok(bytes) = std::fs::read(&path) else { return false };
-        let Ok(modes) = serde_json::from_slice::<std::collections::BTreeMap<String, Option<bool>>>(&bytes) else { return false };
-        for (name, mode) in &modes {
-            self.set_pots_mode(name, *mode);
-        }
-        let _ = std::fs::rename(&path, dir.join("pots-modus.json.erledigt"));
-        !modes.is_empty()
-    }
-
     /// The heal or SP potions of a character as signatures.
     pub fn pot_sigs(&self, name: &str, hp: bool) -> Vec<crate::pots::Sig> {
         self.pot_items(name, hp).iter().filter_map(|h| crate::pots::sig_from_hex(h)).filter(|s| !crate::pots::never_a_potion(s)).collect()
@@ -522,6 +527,14 @@ impl TelegramConfig {
             list.push(crate::pots::sig_hex(sig));
         }
         new
+    }
+
+    /// Takes the item out of the character's heal or SP potions without remembering it as taken
+    /// out by the player (it was found to be loot), so it can come back if the autopot uses it.
+    pub fn unlist_pot_item(&mut self, name: &str, hp: bool, sig: &crate::pots::Sig) {
+        let (items, _) = self.pot_lists_mut(hp);
+        crate::pots::unlist(Self::entry(items, name), sig);
+        items.retain(|_, v| !v.is_empty());
     }
 
     /// Stops counting the item (all signatures of it) as heal or SP potion of the character.
@@ -563,6 +576,57 @@ impl TelegramConfig {
             }
             map.retain(|_, v| !v.is_empty());
         }
+    }
+
+    /// The pots mode the player set for the character: on, off, or `None` for automatic.
+    pub fn pots_mode(&self, name: &str) -> Option<bool> {
+        self.pots_mode.iter().find(|(k, _)| crate::names::same_char(k, name)).map(|(_, v)| *v)
+    }
+
+    pub fn set_pots_mode(&mut self, name: &str, mode: Option<bool>) {
+        self.pots_mode.retain(|k, _| !crate::names::same_char(k, name));
+        if let Some(on) = mode {
+            self.pots_mode.insert(name.to_string(), on);
+        }
+    }
+
+    /// What the automatic pots mode says: on once one of the autopot's potions is known for the
+    /// character (found by the bars, or added by the player).
+    pub fn pots_auto(&self, name: &str) -> bool {
+        !self.pot_items(name, false).is_empty() || !self.pot_items(name, true).is_empty()
+    }
+
+    /// Whether the character is in pots mode: its potions counted and shown, their messages,
+    /// the hints that help to find them, and its weight without them.
+    pub fn pots_active(&self, name: &str) -> bool {
+        self.pots_mode(name).unwrap_or_else(|| self.pots_auto(name))
+    }
+
+    /// Lists learnt with earlier rules are learnt anew, once: the lax rules took Fly Wings that a
+    /// regeneration tick met now and then, and Blue Herbs a character found, for SP potions.
+    /// What the player took out stays out. Returns whether anything changed.
+    pub fn migrate_pot_rules(&mut self) -> bool {
+        if self.pot_rules >= POT_RULES {
+            return false;
+        }
+        self.sp_pot_items.clear();
+        self.hp_pot_items.clear();
+        self.pot_rules = POT_RULES;
+        true
+    }
+
+    /// Pots mode per character set from outside once: `pots-modus.json` in `dir` maps character
+    /// names to true (on), false (off) or null (automatic). The file is renamed to
+    /// `pots-modus.json.erledigt` afterwards. Returns whether something was set.
+    pub fn apply_pots_mode_file(&mut self, dir: &Path) -> bool {
+        let path = dir.join("pots-modus.json");
+        let Ok(bytes) = std::fs::read(&path) else { return false };
+        let Ok(modes) = serde_json::from_slice::<std::collections::BTreeMap<String, Option<bool>>>(&bytes) else { return false };
+        for (name, mode) in &modes {
+            self.set_pots_mode(name, *mode);
+        }
+        let _ = std::fs::rename(&path, dir.join("pots-modus.json.erledigt"));
+        !modes.is_empty()
     }
 
     /// The single SP potion of earlier versions joins the character's SP potions.
@@ -634,6 +698,10 @@ impl AppConfig {
         }
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
         cfg.ocr.scale = cfg.ocr.scale.clamp(1, 6);
+        // Before the single SP potion of the oldest files joins the lists: that one the player
+        // chose. Until the next save writes the marker, the file still holds the old lists only,
+        // so doing it again then is the same.
+        cfg.telegram.migrate_pot_rules();
         cfg.telegram.migrate_sp_pots();
         cfg.telegram.drop_non_potions();
         if path.parent().is_some_and(|dir| cfg.telegram.apply_pots_mode_file(dir)) {
@@ -762,27 +830,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pots_mode_from_the_trackers_file_and_off_means_no_potions() {
-        let dir = std::env::temp_dir().join(format!("grindwatch_pots_mode_{}", std::process::id()));
+    fn pots_mode_set_once_from_a_file_and_off_means_no_potions() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_pots_mode_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        std::fs::write(&p, r#"{"telegram": {"sp_pot_items": {"Khabib_Normagomedov": ["fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf605a98"], "OnlySage": ["fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf605a98"]}}}"#).unwrap();
-        std::fs::write(dir.join("pots-modus.json"), r#"{"OnlySage": true, "Khabib_Normagomedov": false, "Holycashcow": null}"#).unwrap();
+        std::fs::write(&p, r#"{"poll_ms": 700, "telegram": {"pot_rules": 2}}"#).unwrap();
+        std::fs::write(dir.join("pots-modus.json"), r#"{"JustSage": true, "Goldpiggies": false, "Gregor_Kurzweilmann": null}"#).unwrap();
+        let cfg = AppConfig::load(&p);
+        assert_eq!(cfg.telegram.pots_mode("justsage"), Some(true));
+        assert_eq!(cfg.telegram.pots_mode("Goldpiggies"), Some(false));
+        assert_eq!(cfg.telegram.pots_mode("Gregor_Kurzweilmann"), None);
+        // Saved at once, the file put aside: the next start keeps it and reads nothing again.
+        assert!(dir.join("pots-modus.json.erledigt").exists() && !dir.join("pots-modus.json").exists());
+        assert_eq!(AppConfig::load(&p).telegram.pots_mode("JustSage"), Some(true));
+        // Off: no potions, nothing learnt; automatic again, they are back.
+        let herb = "fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf605a98";
+        std::fs::write(&p, format!(r#"{{"telegram": {{"pot_rules": 2, "sp_pot_items": {{"Gregor_Kurzweilmann": ["{herb}"], "JustSage": ["{herb}"]}}}}}}"#)).unwrap();
+        std::fs::write(dir.join("pots-modus.json"), r#"{"JustSage": true, "Gregor_Kurzweilmann": false}"#).unwrap();
         let mut cfg = AppConfig::load(&p);
         let t = &mut cfg.telegram;
-        assert_eq!((t.pots_mode("onlysage"), t.pots_mode("Khabib_Normagomedov"), t.pots_mode("Holycashcow")), (Some(true), Some(false), None));
-        // Off: no potions, nothing learnt.
-        assert!(t.pot_items("Khabib_Normagomedov", false).is_empty() && !t.pot_items("OnlySage", false).is_empty());
-        let sig = crate::pots::sig_from_hex("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e2b48f").unwrap();
-        assert!(!t.add_pot_item("Khabib_Normagomedov", true, &sig));
-        t.set_pots_mode("Khabib_Normagomedov", None);
-        assert!(!t.pot_items("Khabib_Normagomedov", false).is_empty());
-        // Saved at once and the file put aside, so the next start reads nothing again.
-        assert!(dir.join("pots-modus.json.erledigt").exists() && !dir.join("pots-modus.json").exists());
-        assert_eq!(AppConfig::load(&p).telegram.pots_mode("OnlySage"), Some(true));
+        assert!(t.pot_items("Gregor_Kurzweilmann", false).is_empty() && !t.pot_items("JustSage", false).is_empty());
+        let cheese = crate::pots::sig_from_hex("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e2b48f").unwrap();
+        assert!(!t.add_pot_item("Gregor_Kurzweilmann", true, &cheese));
+        t.set_pots_mode("Gregor_Kurzweilmann", None);
+        assert!(!t.pot_items("Gregor_Kurzweilmann", false).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 
     #[test]
     fn roundtrip_and_defaults() {
@@ -901,24 +976,58 @@ mod tests {
     }
 
     #[test]
-    fn fly_wings_saved_as_potions_are_dropped() {
-        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_fly_{}", std::process::id()));
+    fn potion_lists_of_the_lax_rules_are_learnt_anew_once() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_pot_rules_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
         let herb = "fffffffffffffffffff8f8f89493b45f609aae97bf847fcf664c99";
+        let wing = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364";
+        let honey = "fdfcfcfbf7e7f0e9e0eee3d5eadaaac4a88ae2cbc2cba89a8e6e6d";
+        let red = "fffffffbf7f5fcfbfafffefed5c6bad5c2bcc0a8a4d7a192b86a5a";
+        let sig = |h: &str| crate::pots::sig_from_hex(h).unwrap();
+        // Lists learnt with the lax rules: JustSage's Fly Wing, Goldpiggies's Honey.
+        std::fs::write(
+            &p,
+            format!(
+                r#"{{"poll_ms": 700, "telegram": {{"sp_pot_items": {{"JustSage": ["{herb}", "{wing}"]}}, "hp_pot_items": {{"Goldpiggies": ["{honey}"]}}, "sp_pot_removed": {{"JustSage": ["{red}"]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let old = AppConfig::load(&p);
+        assert!(old.telegram.sp_pot_items.is_empty() && old.telegram.hp_pot_items.is_empty());
+        // Fly Wings never stay in a list, not even among what the player took out.
         let fly = "ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364";
-        std::fs::write(&p, format!(r#"{{"telegram": {{"sp_pot_items": {{"JustSage": ["{herb}", "{fly}"], "Sinx": ["{fly}"]}}, "hp_pot_removed": {{"Sinx": ["{fly}"]}}}}}}"#)).unwrap();
+        std::fs::write(&p, format!(r#"{{"poll_ms": 700, "telegram": {{"pot_rules": 2, "sp_pot_items": {{"JustSage": ["{herb}", "{fly}"], "Sinx": ["{fly}"]}}, "hp_pot_removed": {{"Sinx": ["{fly}"]}}, "sp_pot_removed": {{"JustSage": ["{red}"]}}}}}}"#)).unwrap();
         let cfg = AppConfig::load(&p);
         assert_eq!(cfg.telegram.sp_items("JustSage"), &[herb.to_string()]);
-        assert!(cfg.telegram.sp_pot_items.get("Sinx").is_none());
-        assert!(cfg.telegram.hp_pot_removed.is_empty());
-        let mut tg = cfg.telegram;
-        let sig = |h: &str| crate::pots::sig_from_hex(h).unwrap();
-        assert!(!tg.add_sp_item("JustSage", &sig(fly)));
-        assert!(!tg.add_pot_item("Sinx", true, &sig(fly)));
-        assert_eq!(tg.sp_sigs("JustSage"), vec![sig(herb)]);
-        assert!(tg.pot_items("Sinx", true).is_empty());
+        assert!(cfg.telegram.sp_pot_items.get("Sinx").is_none() && cfg.telegram.hp_pot_removed.is_empty());
+        let mut t = cfg.telegram;
+        assert!(!t.add_sp_item("JustSage", &sig(fly)) && !t.add_pot_item("Sinx", true, &sig(fly)));
+        assert_eq!(old.telegram.pot_rules, POT_RULES);
+        // What the player took out stays out.
+        assert!(old.telegram.sp_removed("JustSage", &sig(red)));
+        // Nothing known: automatic pots mode is off.
+        let mut tg = old.telegram.clone();
+        assert!(!tg.pots_active("JustSage") && !tg.pots_auto("JustSage"));
+        // Learnt anew and saved: kept from then on, automatic pots mode on.
+        assert!(tg.add_sp_item("JustSage", &sig(herb)));
+        assert!(tg.pots_active("JustSage") && tg.pots_active("justsage"));
+        save_telegram(&p, &tg).unwrap();
+        let back = AppConfig::load(&p);
+        assert_eq!(back.telegram.sp_items("JustSage"), &[herb.to_string()]);
+        assert_eq!(back.poll_ms, 700);
+        // Set by the player: on without any potion known, off with them.
+        tg.set_pots_mode("Gregor_Kurzweilmann", Some(true));
+        tg.set_pots_mode("justsage", Some(false));
+        assert!(tg.pots_active("Gregor_Kurzweilmann") && !tg.pots_active("JustSage"));
+        assert_eq!(tg.pots_mode("JustSage"), Some(false));
+        assert_eq!(tg.pots_mode.len(), 2);
+        save_telegram(&p, &tg).unwrap();
+        assert_eq!(AppConfig::load(&p).telegram, tg);
+        // Automatic again.
+        tg.set_pots_mode("JustSage", None);
+        assert!(tg.pots_mode("JustSage").is_none() && tg.pots_active("JustSage"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

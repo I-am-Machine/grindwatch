@@ -1,10 +1,20 @@
-//! The panels on the game windows: one small window of the tracker's own per game client,
-//! placed inside that client's window and moving with it, with the character's EXP/h, weight,
-//! HP and SP with its potions, and a warning line while something is wrong.
+//! The panels on the game windows: one window of the tracker's own per game client, placed
+//! inside that client's window and moving with it. A panel shows what the game itself does not:
+//! EXP/h, the time to the next level, Zeny/h and kills per hour, the weight with the time until
+//! the inventory is full and the character's next storage run, the potions the autopot drinks
+//! with how long they last, and warnings while something is wrong. HP and SP are left out, the
+//! game shows them itself. "Kompakt" puts EXP/h, weight, potions and the most urgent warning in a
+//! single line.
+//!
+//! While a character's equipment window (Alt+Q) is open, a small button of ours sits beside its
+//! title bar: "Rechner" opens the character in the Landgris calculator. The engine finds the
+//! window (`CharView::equip_win`); the button comes and goes with it. The panel lets every click
+//! through to the game; the button takes clicks but never the focus, so the game keeps it. While
+//! the mouse is on the button, a tip of ours below it says what it does.
 //!
 //! GameGuard: the game windows are only looked at (where they are, whether they are minimized,
-//! which window lies in front of them). Every change goes to our own panel windows, which are
-//! always click-through and never take the focus.
+//! which window lies in front of them). Every change goes to our own windows; nothing is sent to
+//! a game window.
 //!
 //! Each panel is a deferred viewport: it repaints only when its own content changes, not with
 //! every frame of the main window (an immediate viewport, like the overview, repaints with each
@@ -14,13 +24,16 @@
 //! Beside each panel sit its two small buttons (see `overlay_handle.rs`): the eye folds all
 //! panels away and back, the cross drags them to another place, the same in every game window.
 
+use super::super::{estimated, free_without_pots, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, text_width, weight_share, App, Target, BAD, BG, HP, LINE, MUTED, SP, TEXT, WARN};
-use crate::engine::{CharView, InvView, Tone};
+use super::{duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
-use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::config::{OverlayAnchor, OverlayConfig};
-use grindwatch::util::fmt_compact;
+use grindwatch::killshare::KillSource;
+use grindwatch::storageplan::Run;
+use grindwatch::util::{fmt_compact, fmt_int};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,27 +42,82 @@ use std::time::{Duration, Instant};
 /// Window title of a panel, followed by the game window's id. Our own windows are found by it
 /// (Windows), see `super::win`.
 pub(super) const TITLE_PREFIX: &str = "Grindwatch Overlay · ";
+/// Window titles of a calculator button (followed by the game window's id) and of its tip. They
+/// start like a panel's, so one search finds them all.
+const BUTTON_TITLE: &str = "Grindwatch Overlay · Rechner · ";
+const TIP_TITLE: &str = "Grindwatch Overlay · Rechner-Tipp";
+/// A hidden window of ours that exists while the panels are on (see `keeper`).
+const KEEPER_TITLE: &str = "Grindwatch Overlay · Wache";
 
+// The detailed panel ("ausführlich"), in points: about 300 px wide on a game window of 1920 px.
+const FULL_W: f32 = 304.0;
 const PAD_X: f32 = 10.0;
-const PAD_Y: f32 = 6.0;
-/// Two columns: EXP/h over HP with the heal potions, weight over SP with the SP potions.
-const COL_W: f32 = 152.0;
-const COL_GAP: f32 = 14.0;
-const WIDTH: f32 = 2.0 * PAD_X + 2.0 * COL_W + COL_GAP;
-const LINE1_H: f32 = 18.0;
-const LINE_GAP: f32 = 3.0;
-const LINE2_H: f32 = 14.0;
-/// Height without the warning line.
-const BASE_H: f32 = 2.0 * PAD_Y + LINE1_H + LINE_GAP + LINE2_H;
-const WARN_GAP: f32 = 2.0;
-const WARN_H: f32 = 16.0;
+const PAD_Y: f32 = 8.0;
+/// The four figures at the top, label over value; EXP/h, the most important, wider and larger.
+/// Together as wide as the card inside its padding.
+const STAT_W: [f32; 4] = [88.0, 64.0, 60.0, 72.0];
+const STAT_GAP: f32 = 4.0;
+const STATS_H: f32 = 31.0;
+/// Space around the line under the figures.
+const DIVIDER: f32 = 13.0;
+const ROW_H: f32 = 18.0;
+const POT_ROW_H: f32 = 22.0;
+const ROW_GAP: f32 = 3.0;
+/// The rows below the figures share their columns: label, main value, bar or item icons, and
+/// what follows (time until full, how long the potions last).
+const COL_VALUE: f32 = 60.0;
+const COL_EXTRA: f32 = 108.0;
+const COL_TAIL: f32 = 178.0;
+const BAR_W: f32 = 64.0;
 const BAR_H: f32 = 5.0;
-const ICON: f32 = 15.0;
+/// Item icons are cut from the inventory at 24 px, shown a little smaller.
+const ICON: f32 = 20.0;
+const ICON_GAP: f32 = 3.0;
+const MAX_ICONS: usize = 3;
+const WARN_TOP: f32 = 7.0;
+const WARN_H: f32 = 19.0;
+const WARN_GAP: f32 = 3.0;
+const MAX_WARNINGS: usize = 2;
+/// Font sizes (points): the figures' labels and values (EXP/h larger), the rows' labels and
+/// values, what follows them (small, and the value of the time until full), the warnings.
+const F_STAT_LABEL: f32 = 10.5;
+const F_EXP: f32 = 16.0;
+const F_STAT: f32 = 13.5;
+const F_LABEL: f32 = 11.0;
+const F_VALUE: f32 = 13.0;
+const F_SMALL: f32 = 11.0;
+const F_TAIL: f32 = 12.0;
+const F_WARN: f32 = 11.5;
+/// The storage run's time tag.
+const F_TAG: f32 = 11.0;
+const TAG_H: f32 = 16.0;
+// The single line ("kompakt").
+const COMPACT_H: f32 = 26.0;
+const COMPACT_PAD: f32 = 9.0;
+const COMPACT_ICON: f32 = 18.0;
+/// A thin upright line with room on both sides, between the groups of the line.
+const SEP: f32 = 15.0;
+const COMPACT_WARN_MAX: f32 = 200.0;
+const COMPACT_MAX: f32 = 520.0;
+/// The calculator button (points), and its gap to the equipment window (screen pixels, like the
+/// window itself). Its tip below it: the text, its font, padding and height.
+const BUTTON_W: f32 = 84.0;
+const BUTTON_H: f32 = 22.0;
+const BUTTON_GAP: i32 = 4;
+const BUTTON_LABEL: &str = "Rechner";
+const TIP_TEXT: &str = "Diesen Char im Landgris-Rechner öffnen";
+const F_TIP: f32 = 12.0;
+const TIP_PAD: f32 = 8.0;
+const TIP_H: f32 = 22.0;
+const TIP_GAP: i32 = 4;
 const TRACK: Color32 = Color32::from_rgb(40, 43, 74);
-/// HP and SP bars in steps of 2.5 %: a panel repaints for a visible change only. While fighting
-/// they change all the time, so a change of the bars alone repaints at most this often.
-const BAR_STEPS: f32 = 40.0;
-const BARS_EVERY: Duration = Duration::from_millis(2000);
+/// The weight bar while the inventory is far from full: quiet, the colours are for warnings.
+const WEIGHT_FILL: Color32 = Color32::from_rgb(126, 134, 186);
+/// Shown before the first rate.
+const MEASURING: &str = "misst…";
+/// Rates, counts and times change all the time while hunting; a panel repaints for them at most
+/// this often. Warnings and changes of its size show at once.
+const VALUES_EVERY: Duration = Duration::from_millis(2000);
 
 /// Gap between the panel and the edge of the game window, and the place below the minimap (top
 /// right). The game draws its HUD in pixels of fixed size whatever the window size, so these are
@@ -63,52 +131,190 @@ const BELOW_MINIMAP: i32 = 256;
 const WATCH_SLOW: Duration = Duration::from_millis(120);
 const WATCH_FAST: Duration = Duration::from_millis(33);
 
-/// One panel's potion count with the icon of the potion item, if known.
-#[derive(Clone, PartialEq)]
-struct Pots {
+/// One of the four figures at the top of a panel.
+#[derive(Clone, Debug, PartialEq)]
+struct Stat {
+    label: &'static str,
+    value: String,
+    color: Color32,
+}
+
+/// The weight row: the share as text and its colour, the bar (`None` while unknown) with the
+/// autohunt's limit marked on it, and the time until full: (lead, value, colour).
+#[derive(Clone, Debug, PartialEq)]
+struct WeightRow {
+    text: String,
+    color: Color32,
+    bar: Option<f32>,
+    limit: f32,
+    full: Option<(&'static str, String, Color32)>,
+}
+
+/// The character's next storage run: the time tag (text and colours) and what follows it.
+#[derive(Clone, Debug, PartialEq)]
+struct RunRow {
+    when: String,
+    fg: Color32,
+    bg: Color32,
+    side: String,
+}
+
+/// One kind of potion: the items' icons (the one the character has most of first), the count of
+/// all of them and how long they last.
+#[derive(Clone, Debug, PartialEq)]
+struct PotRow {
+    label: &'static str,
+    icons: Vec<egui::TextureId>,
+    /// Stands in for the icon while none is known.
+    dot: Color32,
     count: String,
     color: Color32,
-    icon: Option<egui::TextureId>,
+    sub: String,
 }
 
 /// Everything a panel shows, ready to paint. Compared with the last one to repaint only on change.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Panel {
-    /// EXP/h as text, its colour, and whether it is a rate (a "/h" follows).
-    exp: (String, Color32, bool),
-    weight: (String, Color32),
-    /// HP and SP shares in steps (`BAR_STEPS`), unknown as `None`.
-    hp: Option<f32>,
-    sp: Option<f32>,
-    /// Heal and SP potions, for characters whose autopot drinks them.
-    heal: Option<Pots>,
-    sp_pots: Option<Pots>,
-    /// The two most urgent warnings (see `warnings`), none while all is well.
+    compact: bool,
+    /// Points: fixed for the card, as wide as its content for the single line.
+    width: f32,
+    stats: [Stat; 4],
+    weight: WeightRow,
+    run: Option<RunRow>,
+    /// The kinds of potion the autopot drinks, SP before heal.
+    pots: Vec<PotRow>,
+    /// The most urgent warnings (see `warnings`), none while all is well.
     warnings: Vec<(String, Color32)>,
     opacity: f32,
 }
 
 impl Panel {
-    /// The same panel, or one that differs in its HP and SP bars only.
-    fn same_but_bars(&self, other: &Panel) -> bool {
-        Panel { hp: other.hp, sp: other.sp, ..self.clone() } == *other
+    fn size(&self) -> Vec2 {
+        if self.compact {
+            return Vec2::new(self.width, COMPACT_H);
+        }
+        let mut h = 2.0 * PAD_Y + STATS_H + DIVIDER + ROW_H;
+        if self.run.is_some() {
+            h += ROW_GAP + ROW_H;
+        }
+        h += self.pots.len() as f32 * (ROW_GAP + POT_ROW_H);
+        let n = self.warnings.len() as f32;
+        if n > 0.0 {
+            h += WARN_TOP + n * WARN_H + (n - 1.0) * WARN_GAP;
+        }
+        Vec2::new(self.width, h.ceil())
     }
 
-    fn size(&self) -> Vec2 {
-        let warn = if self.warnings.is_empty() { 0.0 } else { WARN_GAP + WARN_H };
-        Vec2::new(WIDTH, (BASE_H + warn).ceil())
+    /// A change that has to show at once: a warning, the size or the look. Other values repaint
+    /// at most every `VALUES_EVERY`.
+    fn urgent_change(&self, other: &Panel) -> bool {
+        self.warnings != other.warnings || self.size() != other.size() || self.opacity != other.opacity || self.compact != other.compact
     }
 }
 
+/// The four figures: EXP/h, time to the level-up, Zeny/h and kills per hour (the count while
+/// there is no rate yet). Out of the game (character select) the values are from before: muted.
+fn stats(c: &CharView) -> [Stat; 4] {
+    let exp = match c.base_per_h {
+        Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
+        Some(v) => (fmt_compact(v), BASE),
+        None => (MEASURING.to_string(), MUTED),
+    };
+    let level_up = match (c.eta_secs, c.base_per_h) {
+        (Some(e), _) => (duration_short(e), TEXT),
+        (None, None) => (MEASURING.to_string(), MUTED),
+        (None, Some(_)) => ("–".to_string(), MUTED),
+    };
+    let zeny = match c.zeny_per_h {
+        Some(z) if c.zeny_hist.is_some() => (format!("≈ {}", zeny_tiny(z)), TEXT),
+        Some(z) => (zeny_tiny(z), TEXT),
+        None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => (MEASURING.to_string(), MUTED),
+        None => ("–".to_string(), MUTED),
+    };
+    let party = c.kills_source == KillSource::Party;
+    let (kills_label, kills) = match (c.kills_per_h, c.kills) {
+        (Some(r), _) => (if party { "Party-Kills/h" } else { "Kills/h" }, (fmt_int(r.round() as u64), TEXT)),
+        (None, Some(n)) => (if party { "Party-Kills" } else { "Kills" }, (fmt_int(n), TEXT)),
+        (None, None) => ("Kills/h", ("–".to_string(), MUTED)),
+    };
+    let stale = c.lobby.is_some();
+    let stat = |label: &'static str, (value, color): (String, Color32)| Stat { label, value, color: if stale { MUTED } else { color } };
+    [stat("EXP/h", exp), stat("Level-Up in", level_up), stat("Zeny/h", zeny), stat(kills_label, kills)]
+}
+
+/// The weight, coloured like the overview, and the time until the inventory counts as full.
+fn weight_row(c: &CharView) -> WeightRow {
+    let stale = c.lobby.is_some();
+    // Nothing is picked up while autohunt is off: no forecast then.
+    let full = match (c.weight_full_secs, c.weight, c.weight_steady) {
+        _ if c.autohunt == Some(false) || stale => None,
+        // Hunts without picking anything up: the inventory does not get full.
+        _ if c.no_loot => Some(("", "lootet nicht".to_string(), MUTED)),
+        (Some(s), _, _) if s <= 0.0 => Some(("", "voll".to_string(), BAD)),
+        (Some(s), _, _) => Some(("voll in", estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT })),
+        // Pots mode: the room left without the potions ("steigt nicht" and the room do not fit
+        // beside each other here).
+        (None, Some(_), true) => Some(match free_without_pots(c) {
+            Some(free) => ("stabil", format!("{} frei", fmt_int(free as u64)), MUTED),
+            None => ("", "steigt nicht".to_string(), MUTED),
+        }),
+        _ => None,
+    };
+    let limit = c.weight_full as f32;
+    match c.weight {
+        Some(w) => {
+            let (share, color) = weight_share(w, c);
+            // Whole percent: the panel repaints for a visible change only.
+            let pct = (share * 100.0).round();
+            let color = if stale { MUTED } else if color == MUTED { TEXT } else { color };
+            WeightRow { text: format!("{:.0} %", pct), color, bar: Some((pct as f32 / 100.0).clamp(0.0, 1.0)), limit, full }
+        }
+        None => WeightRow { text: "–".to_string(), color: MUTED, bar: None, limit, full },
+    }
+}
+
+/// This character's next storage run, if the plan has one for it. `elapsed`: seconds since the
+/// plan was made; `clock` as for `run_when_at`. Coloured like the overview's card: the next run
+/// orange while it is due, red in its last 15 minutes; a later one quiet.
+fn run_row(plan: &[Run], elapsed: f64, name: &str, clock: impl Fn(f64) -> String) -> Option<RunRow> {
+    let (k, r) = plan.iter().enumerate().find(|(_, r)| r.chars.iter().any(|n| grindwatch::names::same_char(n, name)))?;
+    let (from, until) = ((r.from - elapsed).max(0.0), r.until - elapsed);
+    let (when, fg, bg) = run_when_at(from, until, k == 0, true, clock);
+    let mut side: Vec<String> = Vec::new();
+    if k == 0 && until > 60.0 && from <= 60.0 {
+        side.push(format!("noch {}", duration_short(until)));
+    }
+    let reason = App::run_reason(r);
+    if !reason.is_empty() {
+        side.push(reason.to_string());
+    }
+    Some(RunRow { when, fg, bg, side: side.join(" · ") })
+}
+
 /// What a panel warns about, most urgent first: the problems of the status line (dead, autohunt
-/// off, no EXP, disconnected, hanging client), potions running out, an inventory that is closed
-/// or on another tab, and an inventory that is full or about to be. Red before yellow, else in
-/// this order.
+/// off, no EXP, disconnected, hanging client), the battle log or another setting in the game, an
+/// inventory that is closed or on another tab, potions running out, and an inventory that is
+/// full or about to be. Red before yellow, else in this order. Out of the game (login, character
+/// select) only that: everything else is from before.
 fn warnings(c: &CharView) -> Vec<(String, Color32)> {
+    if let Some(l) = &c.lobby {
+        return vec![(l.line.clone(), WARN)];
+    }
     let mut found: Vec<(String, Color32)> = Vec::new();
     // The hunt's problems only (no full inventory yet: it comes last).
     if let Some(s) = status_line(&c.hunt, c.autohunt, None) {
         found.push(s);
+    }
+    for (short, _, _) in &c.chat_hint {
+        found.push((short.clone(), WARN));
+    }
+    if inv_hint(c).is_some() {
+        let s = match c.inv_view {
+            InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
+            InvView::Closed => "Inventar zu: Gewicht unbekannt",
+            _ => "Inventar nicht im Tab mit den Tränken",
+        };
+        found.push((s.to_string(), WARN));
     }
     for hp in [false, true] {
         let on = if hp { c.heal_on } else { c.pots_on || c.pots_dry };
@@ -116,18 +322,10 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
             found.extend(pots_warning(c, hp));
         }
     }
-    if inv_hint(c).is_some() {
-        let s = match c.inv_view {
-            InvView::Closed if c.pots_on || c.heal_on => "Inventar zu: Pots und Gewicht unbekannt",
-            InvView::Closed => "Inventar zu: Gewicht unbekannt",
-            _ => "Inventar nicht im Tab mit den Tränken",
-        };
-        found.push((s.to_string(), WARN));
-    }
     let full = status_line(&(Tone::Good, String::new()), c.autohunt, c.weight_full_secs);
     match (full, c.weight) {
         (Some(s), _) => found.push(s),
-        (None, Some(w)) if c.autohunt != Some(false) => match weight_share(w, c).1 {
+        (None, Some(w)) if c.autohunt != Some(false) && !c.no_loot => match weight_share(w, c).1 {
             BAD => found.push(("Inventar fast voll".to_string(), BAD)),
             WARN => found.push(("Inventar bald voll".to_string(), WARN)),
             _ => {}
@@ -156,8 +354,66 @@ fn pots_warning(c: &CharView, hp: bool) -> Option<(String, Color32)> {
     Some((format!("{} reichen noch ~{}", what, duration_short(left)), color))
 }
 
-fn steps(share: f64) -> f32 {
-    (share.clamp(0.0, 1.0) as f32 * BAR_STEPS).round() / BAR_STEPS
+/// A piece of the single line ("kompakt").
+enum Piece<'a> {
+    Text(&'a str, FontId, Color32),
+    Gap(f32),
+    /// The thin line between two groups.
+    Sep,
+    /// An item icon, or a dot of this colour while none is known.
+    Icon(Option<egui::TextureId>, Color32),
+    Dot(Color32),
+}
+
+/// The single line: EXP/h, weight, the potions (the main item of each kind with the count of all)
+/// and the most urgent warning, in groups.
+fn compact_pieces(p: &Panel) -> Vec<Piece<'_>> {
+    let mut v = Vec::new();
+    let exp = &p.stats[0];
+    v.push(Piece::Text(&exp.value, semi(13.5), exp.color));
+    if exp.value != MEASURING {
+        v.push(Piece::Gap(2.5));
+        v.push(Piece::Text("/h", reg(10.0), MUTED));
+    }
+    v.push(Piece::Sep);
+    v.push(Piece::Text("Gewicht", reg(10.5), MUTED));
+    v.push(Piece::Gap(4.0));
+    v.push(Piece::Text(&p.weight.text, semi(12.5), p.weight.color));
+    for (k, pot) in p.pots.iter().enumerate() {
+        v.push(if k == 0 { Piece::Sep } else { Piece::Gap(9.0) });
+        v.push(Piece::Icon(pot.icons.first().copied(), pot.dot));
+        v.push(Piece::Gap(4.0));
+        v.push(Piece::Text(&pot.count, semi(12.5), pot.color));
+    }
+    if let Some((s, color)) = p.warnings.first() {
+        v.push(Piece::Sep);
+        v.push(Piece::Dot(*color));
+        v.push(Piece::Gap(5.0));
+        v.push(Piece::Text(s, reg(11.0), *color));
+    }
+    v
+}
+
+/// Width of the single line, its texts measured by `measure` (points). The warning, the last
+/// piece, is cut to `COMPACT_WARN_MAX`; steps of 8 points keep the width from changing with every
+/// value.
+fn compact_width(p: &Panel, measure: impl Fn(&str, FontId) -> f32) -> f32 {
+    let pieces = compact_pieces(p);
+    let last = pieces.len().saturating_sub(1);
+    let warned = !p.warnings.is_empty();
+    let content: f32 = pieces
+        .into_iter()
+        .enumerate()
+        .map(|(k, piece)| match piece {
+            Piece::Text(s, font, _) if warned && k == last => measure(s, font).min(COMPACT_WARN_MAX),
+            Piece::Text(s, font, _) => measure(s, font),
+            Piece::Gap(w) => w,
+            Piece::Sep => SEP,
+            Piece::Icon(..) => COMPACT_ICON,
+            Piece::Dot(_) => 6.0,
+        })
+        .sum();
+    ((content + 2.0 * COMPACT_PAD) / 8.0).ceil().min(COMPACT_MAX / 8.0) * 8.0
 }
 
 /// Paints one panel into its window (called by egui for the panel's viewport).
@@ -166,71 +422,235 @@ fn paint(ui: &mut egui::Ui, p: &Panel) {
     let painter = ui.painter().clone();
     let rect = ui.max_rect().shrink(0.5);
     // A warning tints the frame, so it is seen from the corner of the eye.
-    let border = p.warnings.first().map_or(LINE, |w| w.1.gamma_multiply(0.8));
-    painter.rect(rect, CornerRadius::same(9), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 236), Stroke::new(1.0, border), StrokeKind::Inside);
-    let left = rect.left() + PAD_X;
-    let right_col = left + COL_W + COL_GAP;
-    let top = rect.top() + PAD_Y;
-
-    let y1 = top + LINE1_H / 2.0;
-    let (exp, color, per_h) = &p.exp;
-    if *per_h {
-        let e = text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, semi(13.5), *color, COL_W - 24.0);
-        text(&painter, Pos2::new(e.right() + 1.5, y1 + 1.0), Align2::LEFT_CENTER, "/h", reg(10.5), MUTED, 20.0);
+    let border = p.warnings.first().map_or(LINE, |w| w.1.gamma_multiply(0.85));
+    painter.rect(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 240), Stroke::new(1.0, border), StrokeKind::Inside);
+    if p.compact {
+        paint_compact(ui, &painter, rect, p);
     } else {
-        text(&painter, Pos2::new(left, y1), Align2::LEFT_CENTER, exp, reg(12.0), *color, COL_W);
-    }
-    let g = text(&painter, Pos2::new(right_col, y1 + 0.5), Align2::LEFT_CENTER, "Gewicht", reg(11.0), MUTED, 60.0);
-    text(&painter, Pos2::new(g.right() + 5.0, y1), Align2::LEFT_CENTER, &p.weight.0, semi(13.0), p.weight.1, COL_W - g.width() - 5.0);
-
-    let y2 = top + LINE1_H + LINE_GAP + LINE2_H / 2.0;
-    vital(&painter, left, y2, "HP", p.hp, HP, p.heal.as_ref());
-    vital(&painter, right_col, y2, "SP", p.sp, SP, p.sp_pots.as_ref());
-
-    // The most urgent warning, and the next one beside it where it fits whole.
-    let y3 = top + LINE1_H + LINE_GAP + LINE2_H + WARN_GAP + WARN_H / 2.0;
-    let end = rect.right() - PAD_X;
-    let mut x = left;
-    for (k, (s, color)) in p.warnings.iter().enumerate() {
-        if k > 0 && x + 11.0 + text_width(&painter, s, reg(11.5)) > end {
-            break;
-        }
-        painter.circle_filled(Pos2::new(x + 3.0, y3), 3.0, *color);
-        let t = text(&painter, Pos2::new(x + 11.0, y3), Align2::LEFT_CENTER, s, reg(11.5), *color, end - x - 11.0);
-        x = t.right() + 14.0;
+        paint_full(ui, &painter, rect, p);
     }
 }
 
-/// "HP" or "SP", a thin bar like in the game, and the potion count with the potion's icon.
-fn vital(p: &egui::Painter, x: f32, y: f32, label: &str, share: Option<f32>, color: Color32, pots: Option<&Pots>) {
-    text(p, Pos2::new(x, y), Align2::LEFT_CENTER, label, semi(10.5), MUTED, 20.0);
-    let bar_left = x + 19.0;
-    let mut right = x + COL_W;
-    if let Some(pots) = pots {
-        let t = text(p, Pos2::new(right, y), Align2::RIGHT_CENTER, &pots.count, semi(12.5), pots.color, 46.0);
-        right = t.left() - 3.0;
-        match pots.icon {
-            Some(icon) => {
-                let r = Rect::from_center_size(Pos2::new(right - ICON / 2.0, y), Vec2::splat(ICON));
-                p.image(icon, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                right = r.left() - 7.0;
+/// An item icon on its own light background as cut from the inventory: drawn as a small tile.
+fn item_icon(ui: &egui::Ui, center: Pos2, tex: egui::TextureId, size: f32) {
+    let at = Rect::from_center_size(center, Vec2::splat(size));
+    egui::Image::new((tex, at.size())).corner_radius(4).paint_at(ui, at);
+}
+
+/// A small time tag on its colour (the storage run), left centred at `left_center`.
+fn tag(p: &egui::Painter, left_center: Pos2, s: &str, fg: Color32, bg: Color32, max_w: f32) -> Rect {
+    let mut job = egui::text::LayoutJob::single_section(s.to_owned(), egui::TextFormat::simple(semi(F_TAG), fg));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((max_w - 12.0).max(8.0));
+    let galley = p.layout_job(job);
+    let r = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - TAG_H / 2.0), Vec2::new(galley.size().x + 12.0, TAG_H));
+    p.rect_filled(r, CornerRadius::same(5), bg);
+    p.galley(Pos2::new(r.left() + 6.0, r.center().y - galley.size().y / 2.0), galley, fg);
+    r
+}
+
+fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
+    let inner = Rect::from_min_max(rect.min + Vec2::new(PAD_X, PAD_Y), rect.max - Vec2::new(PAD_X, PAD_Y));
+    let left = inner.left();
+    let right = inner.right();
+    let mut y = inner.top();
+    // The four figures, label over value; the values share their bottom line.
+    let mut x = left;
+    for (k, s) in panel.stats.iter().enumerate() {
+        let w = STAT_W[k];
+        text(p, Pos2::new(x, y), Align2::LEFT_TOP, s.label, reg(F_STAT_LABEL), MUTED, w - STAT_GAP);
+        let font = if k == 0 { semi(F_EXP) } else { semi(F_STAT) };
+        // The smaller values sit a little higher, so that all of them share their baseline.
+        let base = y + STATS_H + if k == 0 { 0.0 } else { -0.7 };
+        text(p, Pos2::new(x, base), Align2::LEFT_BOTTOM, &s.value, font, s.color, w - STAT_GAP);
+        x += w;
+    }
+    y += STATS_H + DIVIDER / 2.0;
+    p.line_segment([Pos2::new(left, y), Pos2::new(right, y)], Stroke::new(1.0, LINE));
+    y += DIVIDER / 2.0;
+
+    // Weight: share, a bar with the autohunt's limit, and the time until full.
+    let w = &panel.weight;
+    let mid = y + ROW_H / 2.0;
+    row_label(p, left, mid, "Gewicht");
+    text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, &w.text, semi(F_VALUE), w.color, COL_EXTRA - COL_VALUE - 4.0);
+    // No bar while the weight is unknown (inventory closed): an empty one would read as 0 %.
+    if let Some(share) = w.bar {
+        let bar = Rect::from_min_size(Pos2::new(left + COL_EXTRA, mid - BAR_H / 2.0), Vec2::new(BAR_W, BAR_H));
+        p.rect_filled(bar, CornerRadius::same(3), TRACK);
+        let fill = if w.color == TEXT || w.color == MUTED { WEIGHT_FILL } else { w.color };
+        let fw = bar.width() * share;
+        if fw >= 1.0 {
+            p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(fw, BAR_H)), CornerRadius::same(3), fill);
+        }
+        if w.limit > 0.0 && w.limit < 1.0 {
+            let lx = (bar.left() + bar.width() * w.limit).round() + 0.5;
+            p.line_segment([Pos2::new(lx, mid - 5.0), Pos2::new(lx, mid + 5.0)], Stroke::new(1.5, TEXT.gamma_multiply(0.7)));
+        }
+    }
+    if let Some((lead, value, color)) = &w.full {
+        let mut tx = left + COL_TAIL;
+        if !lead.is_empty() {
+            tx = text(p, Pos2::new(tx, mid), Align2::LEFT_CENTER, lead, reg(F_SMALL), MUTED, right - tx).right() + 4.0;
+        }
+        text(p, Pos2::new(tx, mid), Align2::LEFT_CENTER, value, semi(F_TAIL), *color, right - tx);
+    }
+    y += ROW_H;
+
+    // The character's next storage run.
+    if let Some(r) = &panel.run {
+        y += ROW_GAP;
+        let mid = y + ROW_H / 2.0;
+        row_label(p, left, mid, "Entleeren");
+        let at = left + COL_VALUE;
+        let t = tag(p, Pos2::new(at, mid), &r.when, r.fg, r.bg, right - at);
+        if !r.side.is_empty() && right - t.right() > 24.0 {
+            text(p, Pos2::new(t.right() + 6.0, mid), Align2::LEFT_CENTER, &r.side, reg(F_SMALL), MUTED, right - t.right() - 6.0);
+        }
+        y += ROW_H;
+    }
+
+    // Potions, one row per kind: the count of all items, their icons, how long they last.
+    for pot in &panel.pots {
+        y += ROW_GAP;
+        let mid = y + POT_ROW_H / 2.0;
+        row_label(p, left, mid, pot.label);
+        text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, &pot.count, semi(F_VALUE), pot.color, COL_EXTRA - COL_VALUE - 4.0);
+        let mut ix = left + COL_EXTRA + ICON / 2.0;
+        if pot.icons.is_empty() {
+            p.circle_filled(Pos2::new(left + COL_EXTRA + 4.0, mid), 3.5, pot.dot);
+        }
+        for t in &pot.icons {
+            item_icon(ui, Pos2::new(ix, mid), *t, ICON);
+            ix += ICON + ICON_GAP;
+        }
+        if !pot.sub.is_empty() {
+            text(p, Pos2::new(left + COL_TAIL, mid), Align2::LEFT_CENTER, &pot.sub, reg(F_SMALL), MUTED, right - left - COL_TAIL);
+        }
+        y += POT_ROW_H;
+    }
+
+    // Warnings, each on a band of its colour.
+    if !panel.warnings.is_empty() {
+        y += WARN_TOP;
+        for (k, (s, color)) in panel.warnings.iter().enumerate() {
+            if k > 0 {
+                y += WARN_GAP;
             }
-            None => {
-                p.circle_filled(Pos2::new(right - 3.5, y), 3.0, color);
-                right -= 14.0;
+            let band = warn_band(left, y, inner.width());
+            p.rect_filled(band, CornerRadius::same(5), color.gamma_multiply(0.16));
+            p.circle_filled(Pos2::new(band.left() + 9.0, band.center().y), 3.0, *color);
+            text(p, Pos2::new(band.left() + WARN_TEXT, band.center().y), Align2::LEFT_CENTER, s, reg(F_WARN), *color, band.width() - WARN_TEXT - 5.0);
+            y += WARN_H;
+        }
+    }
+}
+
+/// A warning's band reaches a little into the padding; its text starts after the dot.
+const WARN_TEXT: f32 = 17.0;
+fn warn_band(left: f32, top: f32, inner_w: f32) -> Rect {
+    Rect::from_min_size(Pos2::new(left - 4.0, top), Vec2::new(inner_w + 8.0, WARN_H))
+}
+
+fn row_label(p: &egui::Painter, x: f32, mid: f32, s: &str) {
+    text(p, Pos2::new(x, mid), Align2::LEFT_CENTER, s, reg(F_LABEL), MUTED, COL_VALUE - 5.0);
+}
+
+fn paint_compact(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
+    let mid = rect.center().y;
+    let end = rect.right() - COMPACT_PAD;
+    let mut x = rect.left() + COMPACT_PAD;
+    for piece in compact_pieces(panel) {
+        match piece {
+            Piece::Text(s, font, color) => {
+                let t = text(p, Pos2::new(x, mid), Align2::LEFT_CENTER, s, font, color, end - x);
+                x = t.right();
+            }
+            Piece::Gap(w) => x += w,
+            Piece::Sep => {
+                let sx = (x + SEP / 2.0).round() + 0.5;
+                p.line_segment([Pos2::new(sx, mid - 6.0), Pos2::new(sx, mid + 6.0)], Stroke::new(1.0, LINE));
+                x += SEP;
+            }
+            Piece::Icon(Some(t), _) => {
+                item_icon(ui, Pos2::new(x + COMPACT_ICON / 2.0, mid), t, COMPACT_ICON);
+                x += COMPACT_ICON;
+            }
+            Piece::Icon(None, dot) => {
+                p.circle_filled(Pos2::new(x + COMPACT_ICON / 2.0, mid), 3.5, dot);
+                x += COMPACT_ICON;
+            }
+            Piece::Dot(color) => {
+                p.circle_filled(Pos2::new(x + 3.0, mid), 3.0, color);
+                x += 6.0;
             }
         }
     }
-    let bar = Rect::from_min_max(Pos2::new(bar_left, y - BAR_H / 2.0), Pos2::new(right.max(bar_left + 24.0), y + BAR_H / 2.0));
-    p.rect_filled(bar, CornerRadius::same(2), TRACK);
-    if let Some(s) = share {
-        // Red below a quarter for HP, as in the overview.
-        let fill = if color == HP && s < 0.25 { BAD } else { color };
-        let w = bar.width() * s.clamp(0.0, 1.0);
-        if w >= 1.0 {
-            p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(w, BAR_H)), CornerRadius::same(2), fill);
+}
+
+/// What the calculator buttons hand to the main window: the clicks on them and the one the mouse
+/// is on (game window ids).
+#[derive(Default)]
+struct ButtonEvents {
+    clicks: Mutex<Vec<isize>>,
+    hover: Mutex<Option<isize>>,
+}
+
+/// The calculator button at an equipment window: a dark pill like the panels with a small
+/// calculator and "Rechner", lit while the mouse is on it (then the main window shows the tip
+/// below it). A click opens the character in the Landgris calculator: it is handed to the main
+/// window through `events`.
+fn calc_button(ui: &mut egui::Ui, id: isize, opacity: f32, events: &ButtonEvents) {
+    ui.multiply_opacity(opacity);
+    let rect = ui.max_rect().shrink(0.5);
+    let resp = ui.interact(rect, egui::Id::new("calc_button"), Sense::click());
+    let (hovered, pressed) = (resp.hovered(), resp.is_pointer_button_down_on());
+    {
+        let mut h = events.hover.lock().unwrap();
+        let now = if hovered { Some(id) } else { (*h).filter(|o| *o != id) };
+        if *h != now {
+            *h = now;
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         }
     }
+    let p = ui.painter();
+    let fill = if pressed {
+        LINE
+    } else if hovered {
+        SURFACE
+    } else {
+        Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 240)
+    };
+    p.rect(rect, CornerRadius::same((rect.height() / 2.0) as u8), fill, Stroke::new(1.0, if hovered { BASE } else { LINE }), StrokeKind::Inside);
+    // The calculator: its body, the display in the colour of base EXP, two rows of keys.
+    let col = if hovered { BASE } else { MUTED };
+    let body = Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 6.5), Vec2::new(10.0, 13.0));
+    p.rect_stroke(body, CornerRadius::same(2), Stroke::new(1.2, col), StrokeKind::Inside);
+    let display = Rect::from_min_size(body.min + Vec2::new(2.5, 2.5), Vec2::new(body.width() - 5.0, 2.5));
+    p.rect_filled(display, CornerRadius::same(1), BASE);
+    for row in 0..2 {
+        for k in 0..3 {
+            let key = Rect::from_min_size(body.min + Vec2::new(2.4 + k as f32 * 2.0, 6.6 + row as f32 * 2.6), Vec2::splat(1.4));
+            p.rect_filled(key, CornerRadius::ZERO, col);
+        }
+    }
+    let tx = body.right() + 6.0;
+    text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, BUTTON_LABEL, semi(12.0), TEXT, rect.right() - 8.0 - tx);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        events.clicks.lock().unwrap().push(id);
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+    }
+}
+
+/// The tip of the calculator buttons: what a click does, on a dark tile.
+fn paint_tip(ui: &mut egui::Ui, opacity: f32) {
+    ui.multiply_opacity(opacity);
+    let rect = ui.max_rect().shrink(0.5);
+    let p = ui.painter();
+    p.rect(rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 245), Stroke::new(1.0, LINE), StrokeKind::Inside);
+    text(p, Pos2::new(rect.left() + TIP_PAD, rect.center().y), Align2::LEFT_CENTER, TIP_TEXT, reg(F_TIP), TEXT, rect.width() - 2.0 * TIP_PAD);
 }
 
 /// Where the panels sit in the game windows: at one of the fixed places, or where they were
@@ -282,46 +702,101 @@ fn handle_place(a: ClientArea, pos: (i32, i32), s: Sizes) -> (i32, i32) {
     (x.min(a.x + a.w as i32 - hw).max(a.x), y.min(a.y + a.h as i32 - hh).max(a.y))
 }
 
-/// Where a panel and its buttons go on the desktop (screen pixels), and whether each may be seen
-/// there: the game window is not minimized and nothing else lies in front of it at that place.
+/// Top left corner of the calculator button (`button` screen pixels) at the equipment window
+/// `win` (x, y, w, h in client pixels, see `grindwatch::equip::window_rect`): just outside its right
+/// edge, centred on its title bar; on its left where the game window has no room on the right.
+/// Inside the client area.
+fn equip_button_place(a: ClientArea, win: (i32, i32, i32, i32), button: (u32, u32)) -> (i32, i32) {
+    let (aw, ah, bw, bh) = (a.w as i32, a.h as i32, button.0 as i32, button.1 as i32);
+    let (wx, wy, ww, _) = win;
+    let right = wx + ww + BUTTON_GAP;
+    let left = wx - BUTTON_GAP - bw;
+    let x = if right + bw <= aw || left < 0 { right } else { left };
+    let y = wy + (grindwatch::equip::TITLE_H - bh) / 2;
+    (a.x + x.min(aw - bw).max(0), a.y + y.min(ah - bh).max(0))
+}
+
+/// Top left corner of the button's tip (`tip` screen pixels): below the button at `at` (screen),
+/// reaching away from the equipment window `win`, or above the button where there is no room
+/// below. Inside the client area, as far as it is large enough.
+fn tip_place(a: ClientArea, win: (i32, i32, i32, i32), at: (i32, i32), button: (u32, u32), tip: (u32, u32)) -> (i32, i32) {
+    let (aw, ah, bw, bh, tw, th) = (a.w as i32, a.h as i32, button.0 as i32, button.1 as i32, tip.0 as i32, tip.1 as i32);
+    let (bx, by) = (at.0 - a.x, at.1 - a.y);
+    let x = if bx >= win.0 + win.2 { bx } else { bx + bw - tw };
+    let below = by + bh + TIP_GAP;
+    let y = if below + th <= ah { below } else { by - TIP_GAP - th };
+    (a.x + x.min(aw - tw).max(0), a.y + y.min(ah - th).max(0))
+}
+
+/// Where a panel and the calculator button go on the desktop (screen pixels), and whether they
+/// may be seen there: the game window is not minimized and nothing else lies in front of it at
+/// that place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
     pos: (i32, i32),
     show: bool,
+    /// The button and its tip, while the equipment window is open.
+    button: Option<((i32, i32), (i32, i32))>,
+    button_show: bool,
+    /// The panel's two small buttons.
     handle: (i32, i32),
     handle_show: bool,
     /// The game window's client area, for a move (its corner and size).
     area: ClientArea,
 }
 
-/// Where the panel of the game window `id` and its buttons go and whether they may show.
-/// Read-only queries.
-fn locate(id: isize, at: Place, s: Sizes) -> Option<Spot> {
-    let area = platform::client_area(id)?;
-    if area.minimized || area.w == 0 || area.h == 0 {
-        return Some(Spot { pos: (area.x, area.y), show: false, handle: (area.x, area.y), handle_show: false, area });
-    }
-    let size = s.panel;
-    let pos = place(at, area, size);
-    let handle = handle_place(area, pos, s);
-    // Z-order: the panels are always on top (else the game window would hide them as soon as it
-    // has the focus), so a panel would float over any program put in front of its game window.
-    // Hence a panel shows only while its game window can be seen at the panel's place. This
-    // asks Windows what lies in front there (read-only, see `area_covered`) instead of putting
-    // the panel into the game window's z-order, which would mean owning or re-stacking against
-    // the game window. Hiding only while another program has the focus would also hide the
-    // panels of all the clients on a second monitor next to a browser.
-    let show = !platform::area_covered(id, (pos.0, pos.1, size.0, size.1));
-    let handle_show = !platform::area_covered(id, (handle.0, handle.1, s.handle.0, s.handle.1));
-    Some(Spot { pos, show, handle, handle_show, area })
+/// What the watcher is asked about one game window: the sizes of its panel and the panel's
+/// buttons in screen pixels while the panels are on, and the calculator button while the
+/// equipment window is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ask {
+    id: isize,
+    sizes: Option<Sizes>,
+    button: Option<ButtonAsk>,
 }
 
-/// What the watcher looks at: the place, and per game window the sizes of its panel and buttons
-/// in screen pixels.
+/// The sizes of the button and its tip (screen pixels), and the equipment window it goes beside
+/// (client pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ButtonAsk {
+    size: (u32, u32),
+    tip: (u32, u32),
+    win: (i32, i32, i32, i32),
+}
+
+/// Where the panel of a game window, its buttons and the calculator button go and whether they
+/// may show. Read-only queries.
+fn locate(at: Place, ask: &Ask) -> Option<Spot> {
+    let area = platform::client_area(ask.id)?;
+    if area.minimized || area.w == 0 || area.h == 0 {
+        return Some(Spot { pos: (area.x, area.y), show: false, button: None, button_show: false, handle: (area.x, area.y), handle_show: false, area });
+    }
+    // Z-order: the panels are always on top (else the game window would hide them as soon as it
+    // has the focus), so a panel would float over any program put in front of its game window.
+    // Hence a panel shows only while its game window can be seen at the panel's place, and each
+    // button only where it can be seen. This asks Windows what lies in front there (read-only,
+    // see `area_covered`) instead of putting the panel into the game window's z-order, which
+    // would mean owning or re-stacking against the game window. Hiding only while another
+    // program has the focus would also hide the panels of all the clients on a second monitor
+    // next to a browser.
+    let free = |(x, y): (i32, i32), (w, h): (u32, u32)| !platform::area_covered(ask.id, (x, y, w, h));
+    let pos = ask.sizes.map(|s| place(at, area, s.panel));
+    let show = pos.zip(ask.sizes).is_some_and(|(p, s)| free(p, s.panel));
+    let handle = pos.zip(ask.sizes).map(|(p, s)| handle_place(area, p, s));
+    let handle_show = handle.zip(ask.sizes).is_some_and(|(h, s)| free(h, s.handle));
+    let button = ask.button.map(|b| {
+        let at = equip_button_place(area, b.win, b.size);
+        (at, tip_place(area, b.win, at, b.size, b.tip))
+    });
+    let button_show = button.zip(ask.button).is_some_and(|((at, _), b)| free(at, b.size));
+    Some(Spot { pos: pos.unwrap_or((area.x, area.y)), show, button, button_show, handle: handle.unwrap_or((area.x, area.y)), handle_show, area })
+}
+
+/// What the watcher looks at: the place of the panels, and the game windows with their panels.
 #[derive(Clone, Default, PartialEq)]
 struct Request {
     at: Place,
-    panels: Vec<(isize, Sizes)>,
+    panels: Vec<Ask>,
 }
 
 #[derive(Default)]
@@ -384,7 +859,7 @@ fn watch(s: &WatchShared, ctx: &egui::Context) {
             return;
         }
         let req = s.request.lock().unwrap().clone();
-        let spots: HashMap<isize, Spot> = req.panels.iter().filter_map(|&(id, sizes)| Some((id, locate(id, req.at, sizes)?))).collect();
+        let spots: HashMap<isize, Spot> = req.panels.iter().filter_map(|ask| Some((ask.id, locate(req.at, ask)?))).collect();
         let changed = {
             let mut cur = s.spots.lock().unwrap();
             let changed = *cur != spots;
@@ -404,35 +879,69 @@ fn watch(s: &WatchShared, ctx: &egui::Context) {
     }
 }
 
-/// One panel's window as last shown.
+/// One of our windows on a game window (a panel or its button) as last shown.
 #[derive(Default)]
-struct Shown {
-    /// The newest content (what the window paints when it repaints), and the content and time of
-    /// the last repaint asked for.
-    panel: Option<Arc<Panel>>,
-    painted: Option<(Arc<Panel>, Instant)>,
+struct OwnWindow {
     /// Where it stands (points of its monitor), once it could be placed.
     pos: Option<Pos2>,
+    /// Its viewport was asked for in the last frame, and whether it was visible then.
+    open: bool,
     visible: bool,
-    /// The place it was put right for after its window stood elsewhere (see below).
+    /// The place it was put right for after its window stood elsewhere (see `put_right`).
     fixed_for: Option<Pos2>,
-    /// Its window (Windows), found by its title, whether its layered attributes are set, and how
-    /// many frames in a row it was missing or needed its styles set again.
+    /// Its window (Windows), found by its title, whether its layered attributes are set (or not
+    /// needed), and how many frames in a row it was missing or needed its styles set again.
     #[cfg(windows)]
     hwnd: Option<isize>,
     #[cfg(windows)]
     layered: bool,
     #[cfg(windows)]
     tries: u32,
-    /// Its two small buttons beside it.
+}
+
+impl OwnWindow {
+    /// A window opened on another monitor than the main window may land elsewhere than asked
+    /// (points convert by the monitor it opens on); put it right once per place.
+    fn put_right(&mut self, ctx: &egui::Context, vid: egui::ViewportId, pos: Pos2) {
+        let outer = ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.outer_rect));
+        if let Some(outer) = outer.filter(|_| self.visible && self.fixed_for != Some(pos)) {
+            if (outer.min - pos).length() > 1.5 {
+                ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::OuterPosition(pos));
+            }
+            self.fixed_for = Some(pos);
+        }
+    }
+}
+
+/// One game window's panel and calculator button.
+#[derive(Default)]
+struct Shown {
+    /// The newest content (what the window paints when it repaints), and the content and time of
+    /// the last repaint asked for.
+    panel: Option<Arc<Panel>>,
+    painted: Option<(Arc<Panel>, Instant)>,
+    win: OwnWindow,
+    button: OwnWindow,
+    /// The opacity the button was last painted with.
+    button_painted: Option<f32>,
+    /// Where the button's tip goes (points of the tip's monitor), placed with the button.
+    tip: Option<Pos2>,
+    /// The panel's two small buttons beside it.
     handle: Handle,
 }
 
-/// The panels' state in the main window. Dropping it stops the watcher; the panel windows close
-/// with the next frame, which no longer shows them.
+/// The panels' state in the main window. Dropping it stops the watcher; the windows close with
+/// the next frame, which no longer shows them.
 pub(super) struct ClientOverlays {
     watcher: Watcher,
     shown: HashMap<isize, Shown>,
+    /// Clicks on the calculator buttons and the one the mouse is on, handed over from their
+    /// windows.
+    events: Arc<ButtonEvents>,
+    /// The tip under the button the mouse is on (one for all of them), and the opacity it was
+    /// last painted with.
+    tip: OwnWindow,
+    tip_painted: Option<f32>,
     #[cfg(windows)]
     searched: Option<Instant>,
     #[cfg(windows)]
@@ -444,6 +953,9 @@ impl ClientOverlays {
         Self {
             watcher: Watcher::start(ctx.clone()),
             shown: HashMap::new(),
+            events: Arc::new(ButtonEvents::default()),
+            tip: OwnWindow::default(),
+            tip_painted: None,
             #[cfg(windows)]
             searched: None,
             #[cfg(windows)]
@@ -454,6 +966,10 @@ impl ClientOverlays {
 
 fn viewport_id(id: isize) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("grindwatch_client_overlay", id))
+}
+
+fn button_viewport_id(id: isize) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("grindwatch_calc_button", id))
 }
 
 fn handle_id(id: isize) -> egui::ViewportId {
@@ -477,144 +993,235 @@ impl PanelMove {
     }
 }
 
+fn tip_viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("grindwatch_calc_tip")
+}
+
+fn panel_title(id: isize) -> String {
+    format!("{}{:x}", TITLE_PREFIX, id)
+}
+
+fn button_title(id: isize) -> String {
+    format!("{}{:x}", BUTTON_TITLE, id)
+}
+
+/// The calculator opens only for a character whose name is known.
+fn named(c: &CharView) -> bool {
+    !c.name.ends_with('…') && !c.name.trim().is_empty()
+}
+
+/// One of our windows over a game window that never takes the focus: borderless, transparent,
+/// always on top, not in the taskbar. `passthrough`: every click goes to the game below.
+fn own_window(title: String, pos: Pos2, size: Vec2, visible: bool, passthrough: bool) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_active(false)
+        .with_mouse_passthrough(passthrough)
+        .with_position(pos)
+        .with_inner_size(size)
+        .with_visible(visible)
+}
+
 impl App {
     /// The panel of one character, with the potion icons as textures of the main window (the
     /// panels share them).
-    fn client_panel(&mut self, ctx: &egui::Context, c: &CharView, opacity: f32) -> Panel {
-        let exp = match c.base_per_h {
-            Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, true),
-            Some(v) => (fmt_compact(v), super::BASE, true),
-            None => ("EXP/h misst…".to_string(), MUTED, false),
-        };
-        let weight = match c.weight {
-            Some(w) => {
-                let (share, color) = weight_share(w, c);
-                (format!("{:.0} %", share * 100.0), if color == MUTED { TEXT } else { color })
+    fn client_panel(&mut self, ctx: &egui::Context, c: &CharView, o: &OverlayConfig, run: Option<RunRow>, opacity: f32) -> Panel {
+        let stale = c.lobby.is_some();
+        let mut pots = Vec::new();
+        for (hp, on) in [(false, c.pots_on || c.pots_dry), (true, c.heal_on)] {
+            if !on {
+                continue;
             }
-            None => ("–".to_string(), MUTED),
-        };
-        let mut pots = |hp: bool| {
-            let (count, _, color, _) = pots_cell(c, hp);
+            let (count, sub, color, _) = pots_cell(c, hp);
             let items = if hp { &c.heal_items } else { &c.pot_items };
-            // The item the character has most of stands for its potions.
-            let icon = items.iter().filter(|p| !p.removed).filter_map(|p| Some((p.count.unwrap_or(0), &p.sig, p.icon.as_ref()?))).max_by_key(|p| p.0);
-            let icon = icon.map(|(_, sig, img)| self.pot_icon(ctx, sig, img).id());
-            Pots { count, color, icon }
-        };
-        let heal = c.heal_on.then(|| pots(true));
-        let sp_pots = (c.pots_on || c.pots_dry).then(|| pots(false));
-        Panel {
-            exp,
-            weight,
-            hp: c.hp.map(|v| steps(v.share())),
-            sp: c.sp.map(|v| steps(v.share())),
-            heal,
-            sp_pots,
-            warnings: warnings(c).into_iter().take(2).collect(),
-            opacity,
+            let mut known: Vec<&PotItem> = items.iter().filter(|p| !p.removed && p.icon.is_some()).collect();
+            known.sort_by_key(|p| std::cmp::Reverse(p.count.unwrap_or(0)));
+            let icons = known.iter().take(MAX_ICONS).filter_map(|p| Some(self.pot_icon(ctx, &p.sig, p.icon.as_ref()?).id())).collect();
+            pots.push(PotRow {
+                label: if hp { "Heal-Pots" } else { "SP-Pots" },
+                icons,
+                dot: if hp { HP } else { SP },
+                count,
+                color: if stale { MUTED } else { color },
+                sub,
+            });
         }
+        let keep = if o.compact { 1 } else { MAX_WARNINGS };
+        let mut panel = Panel {
+            compact: o.compact,
+            width: FULL_W,
+            stats: stats(c),
+            weight: weight_row(c),
+            run,
+            pots,
+            warnings: warnings(c).into_iter().take(keep).collect(),
+            opacity,
+        };
+        if panel.compact {
+            panel.width = compact_width(&panel, |s, font| ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, TEXT).size().x));
+        }
+        panel
     }
 
-    /// The panels on the game windows, while they are switched on. Called every frame of the main
-    /// window, which the engine and the watcher wake when something changed.
-    /// Returns what happened on the panels' buttons since the last frame.
-    pub(super) fn client_overlays(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig) -> Vec<(Target, Event)> {
-        if !(o.on && o.per_client) {
+    /// The panels on the game windows while they are switched on, and the calculator button at
+    /// every open equipment window while the overlay is on (whatever kind). Called every frame
+    /// of the main window, which the engine and the watcher wake when something changed.
+    /// Returns what happened on the panels' small buttons since the last frame.
+    pub(super) fn client_overlays(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, plan_show: bool) -> Vec<(Target, Event)> {
+        let panels_on = o.on && o.per_client;
+        let buttons_on = o.on && o.calc_button;
+        if !(panels_on || buttons_on) {
             self.overlay.clients = None;
             return Vec::new();
         }
+        keeper(ctx);
         let opacity = o.opacity_pct.clamp(40, 100) as f32 / 100.0;
-        let panels: Vec<(isize, Panel)> = views.iter().map(|c| (c.id, self.client_panel(ctx, c, opacity))).collect();
+        // Each character's next storage run, as the overview shows the plan.
+        let (plan, elapsed) = {
+            let s = self.shared.lock().unwrap();
+            (if plan_show && panels_on { s.plan.clone() } else { Vec::new() }, s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64()))
+        };
+        let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
+        // Per game window: its panel, and the equipment window the button goes beside.
+        let entries: Vec<(isize, String, Option<Panel>, Option<(i32, i32, i32, i32)>)> = views
+            .iter()
+            .map(|c| {
+                let panel = panels_on.then(|| {
+                    let run = run_row(&plan, elapsed, &c.name, clock);
+                    self.client_panel(ctx, c, o, run, opacity)
+                });
+                (c.id, c.name.clone(), panel, c.equip_win.filter(|_| buttons_on && named(c)))
+            })
+            .collect();
         let mut clients = self.overlay.clients.take().unwrap_or_else(|| ClientOverlays::new(ctx));
-        // Screen pixels per point of each panel's window (its monitor), or of the main window for
+        // Clicks on the calculator buttons since the last frame.
+        let clicked: Vec<isize> = std::mem::take(&mut *clients.events.clicks.lock().unwrap());
+        for id in clicked {
+            self.open_calculator(id);
+        }
+        // Screen pixels per point of each of our windows (its monitor), or of the main window for
         // one not open yet.
         let main_ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0) * ctx.zoom_factor();
         let ppp = |vid: egui::ViewportId| ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.native_pixels_per_point)).map_or(main_ppp, |p| p * ctx.zoom_factor());
         let px = |v: f32, k: f32| (v * k).ceil() as u32;
-        let sized: Vec<(isize, Vec2, f32, f32)> = panels.iter().map(|(id, p)| (*id, p.size(), ppp(viewport_id(*id)), ppp(handle_id(*id)))).collect();
+        let tip_size = Vec2::new((ctx.fonts_mut(|f| f.layout_no_wrap(TIP_TEXT.to_string(), reg(F_TIP), TEXT).size().x) + 2.0 * TIP_PAD).ceil(), TIP_H);
+        let tk = ppp(tip_viewport_id());
         // A panel being dragged: its place right now, else the saved one.
         let at = match self.overlay.drag.or(o.offset.map(|[x, y]| (x, y))) {
             Some((x, y)) => Place::Free(x, y),
             None => Place::Anchor(o.anchor),
         };
-        let sizes = |s: Vec2, k: f32, kh: f32| Sizes {
-            panel: (px(s.x, k), px(s.y, k)),
-            handle: (px(handle::SIZE.x, kh), px(handle::SIZE.y, kh)),
-            gap: (handle::GAP * k).round() as i32,
-            // Beside the two lines of figures, also when a warning line makes the panel taller.
-            dy: (((BASE_H - handle::SIZE.y) / 2.0).max(0.0) * k).round() as i32,
-        };
-        let request = Request { at, panels: sized.iter().map(|&(id, s, k, kh)| (id, sizes(s, k, kh))).collect() };
-        clients.watcher.ask(request);
+        let asks = entries
+            .iter()
+            .map(|(id, _, panel, equip)| {
+                let (k, bk, kh) = (ppp(viewport_id(*id)), ppp(button_viewport_id(*id)), ppp(handle_id(*id)));
+                Ask {
+                    id: *id,
+                    sizes: panel.as_ref().map(|p| Sizes {
+                        panel: (px(p.size().x, k), px(p.size().y, k)),
+                        handle: (px(handle::SIZE.x, kh), px(handle::SIZE.y, kh)),
+                        gap: (handle::GAP * k).round() as i32,
+                        // Level with the panel's top: the figures sit there.
+                        dy: 0,
+                    }),
+                    button: equip.map(|win| ButtonAsk { size: (px(BUTTON_W, bk), px(BUTTON_H, bk)), tip: (px(tip_size.x, tk), px(tip_size.y, tk)), win }),
+                }
+            })
+            .collect();
+        clients.watcher.ask(Request { at, panels: asks });
         let spots = clients.watcher.spots();
-        clients.shown.retain(|id, _| spots.contains_key(id) && panels.iter().any(|p| p.0 == *id));
+        clients.shown.retain(|id, _| spots.contains_key(id) && entries.iter().any(|e| e.0 == *id));
         let look = Look { hidden: o.hidden, opacity };
         let mut events = Vec::new();
-        for ((id, panel), (_, size, k, kh)) in panels.into_iter().zip(sized) {
+        for (id, _, panel, equip) in entries {
             // Not looked at yet, or the game window is gone: no window (yet).
             let Some(spot) = spots.get(&id).copied() else { continue };
             let st = clients.shown.entry(id).or_default();
-            if spot.show {
-                st.pos = Some(Pos2::new(spot.pos.0 as f32 / k, spot.pos.1 as f32 / k));
-            }
-            // The buttons: while the panel may be seen, and while the panels are folded away
-            // (then they are all that is left, to bring them back).
-            let wanted = !o.only_warnings || !panel.warnings.is_empty();
-            if spot.handle_show {
-                let hpos = Pos2::new(spot.handle.0 as f32 / kh, spot.handle.1 as f32 / kh);
-                st.handle.show(ctx, handle_id(id), format!("{}{:x}", handle::TITLE_PREFIX, id), hpos, o.hidden || (wanted && spot.show), look);
-            } else if let Some(hpos) = st.handle.pos {
-                st.handle.show(ctx, handle_id(id), format!("{}{:x}", handle::TITLE_PREFIX, id), hpos, false, look);
-            }
-            events.extend(st.handle.events().into_iter().map(|e| (Target::Panel(id), e)));
-            if self.overlay.moving.as_ref().is_some_and(|m| m.target == Target::Panel(id)) && !st.handle.visible {
-                // The buttons went away during the move (window minimized or covered): it ends.
-                st.handle.stop_moving();
-                events.push((Target::Panel(id), Event::MoveEnd));
-            }
-            // Never seen yet (minimized since the start): its window opens once it can be seen.
-            let Some(pos) = st.pos else { continue };
-            let visible = spot.show && wanted && !o.hidden;
-            let vid = viewport_id(id);
-            let builder = egui::ViewportBuilder::default()
-                .with_title(format!("{}{:x}", TITLE_PREFIX, id))
-                .with_decorations(false)
-                .with_transparent(true)
-                .with_always_on_top()
-                .with_taskbar(false)
-                .with_resizable(false)
-                // Never the focus, never a click: everything goes to the game below.
-                .with_active(false)
-                .with_mouse_passthrough(true)
-                .with_position(pos)
-                .with_inner_size(size)
-                .with_visible(visible);
-            let panel = Arc::new(panel);
-            let draw = panel.clone();
-            ctx.show_viewport_deferred(vid, builder, move |ui, _| paint(ui, &draw));
-            // Repainted when it comes into view and when its content changed; the bars alone
-            // now and then (see `BARS_EVERY`).
-            let due = match &st.painted {
-                _ if !st.visible => true,
-                None => true,
-                Some((old, _)) if **old == *panel => false,
-                Some((old, at)) if old.same_but_bars(&panel) => at.elapsed() >= BARS_EVERY,
-                Some(_) => true,
-            };
-            if visible && due {
-                ctx.request_repaint_of(vid);
-                st.painted = Some((panel.clone(), Instant::now()));
-            }
-            st.panel = Some(panel);
-            st.visible = visible;
-            // A window opened on another monitor than the main window may land elsewhere than
-            // asked (points convert by the monitor it opens on); put it right once per place.
-            let outer = ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.outer_rect));
-            if let Some(outer) = outer.filter(|_| visible && st.fixed_for != Some(pos)) {
-                if (outer.min - pos).length() > 1.5 {
-                    ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::OuterPosition(pos));
+            let at = |p: (i32, i32), k: f32| Pos2::new(p.0 as f32 / k, p.1 as f32 / k);
+            match panel {
+                Some(panel) => {
+                    // The two small buttons: while the panel may be seen, and while the panels
+                    // are folded away (then they are all that is left, to bring them back).
+                    let wanted = !o.only_warnings || !panel.warnings.is_empty();
+                    let kh = ppp(handle_id(id));
+                    let title = format!("{}{:x}", handle::TITLE_PREFIX, id);
+                    if spot.handle_show {
+                        let hpos = at(spot.handle, kh);
+                        st.handle.show(ctx, handle_id(id), title, hpos, o.hidden || (wanted && spot.show), look);
+                    } else if let Some(hpos) = st.handle.pos {
+                        st.handle.show(ctx, handle_id(id), title, hpos, false, look);
+                    }
+                    events.extend(st.handle.events().into_iter().map(|e| (Target::Panel(id), e)));
+                    if self.overlay.moving.as_ref().is_some_and(|m| m.target == Target::Panel(id)) && !st.handle.visible {
+                        // The buttons went away during the move (window minimized or covered): it ends.
+                        st.handle.stop_moving();
+                        events.push((Target::Panel(id), Event::MoveEnd));
+                    }
+                    Self::show_panel(ctx, st, id, panel, &spot, o.only_warnings, o.hidden, ppp(viewport_id(id)));
                 }
-                st.fixed_for = Some(pos);
+                None => {
+                    // The panels are off: its window closes with this frame.
+                    (st.win, st.panel, st.painted) = (OwnWindow::default(), None, None);
+                }
+            }
+
+            // The calculator button at the equipment window: takes the click (it is not
+            // click-through) but never the focus. Once placed, its window stays and hides while
+            // the equipment window is closed.
+            let bk = ppp(button_viewport_id(id));
+            if let Some((b, t)) = spot.button.filter(|_| spot.button_show) {
+                st.button.pos = Some(at(b, bk));
+                st.tip = Some(at(t, tk));
+            }
+            match st.button.pos.filter(|_| buttons_on) {
+                Some(bpos) => {
+                    let visible = spot.button_show && spot.button.is_some() && equip.is_some();
+                    let bvid = button_viewport_id(id);
+                    let events = clients.events.clone();
+                    let builder = own_window(button_title(id), bpos, Vec2::new(BUTTON_W, BUTTON_H), visible, false);
+                    ctx.show_viewport_deferred(bvid, builder, move |ui, _| calc_button(ui, id, opacity, &events));
+                    if visible && (!st.button.visible || st.button_painted != Some(opacity)) {
+                        ctx.request_repaint_of(bvid);
+                        st.button_painted = Some(opacity);
+                    }
+                    st.button.open = true;
+                    st.button.visible = visible;
+                    st.button.put_right(ctx, bvid, bpos);
+                }
+                None => {
+                    // Its window closes with this frame; it starts afresh when it comes back.
+                    st.button = OwnWindow { pos: st.button.pos, ..Default::default() };
+                    st.button_painted = None;
+                }
+            }
+        }
+        // The tip under the button the mouse is on.
+        let hovered = *clients.events.hover.lock().unwrap();
+        let tip_at = hovered.and_then(|id| clients.shown.get(&id).filter(|s| s.button.visible)?.tip);
+        if tip_at.is_some() {
+            clients.tip.pos = tip_at;
+        }
+        match clients.tip.pos.filter(|_| buttons_on) {
+            Some(pos) => {
+                let visible = tip_at.is_some();
+                let vid = tip_viewport_id();
+                ctx.show_viewport_deferred(vid, own_window(TIP_TITLE.to_string(), pos, tip_size, visible, true), move |ui, _| paint_tip(ui, opacity));
+                if visible && (!clients.tip.visible || clients.tip_painted != Some(opacity)) {
+                    ctx.request_repaint_of(vid);
+                    clients.tip_painted = Some(opacity);
+                }
+                clients.tip.open = true;
+                clients.tip.visible = visible;
+                clients.tip.put_right(ctx, vid, pos);
+            }
+            None => {
+                clients.tip = OwnWindow::default();
+                clients.tip_painted = None;
             }
         }
         #[cfg(windows)]
@@ -628,7 +1235,7 @@ impl App {
     pub(super) fn panel_move(&self, id: isize) -> Option<PanelMove> {
         let clients = self.overlay.clients.as_ref()?;
         let spot = clients.watcher.spots().get(&id).copied()?;
-        let size = clients.watcher.shared.request.lock().unwrap().panels.iter().find(|p| p.0 == id)?.1.panel;
+        let size = clients.watcher.shared.request.lock().unwrap().panels.iter().find(|p| p.id == id)?.sizes?.panel;
         let a = spot.area;
         Some(PanelMove {
             from: ((spot.pos.0 - a.x) as f32, (spot.pos.1 - a.y) as f32),
@@ -636,33 +1243,79 @@ impl App {
         })
     }
 
-    /// Readies our own panel windows (Windows): see `super::win::ready_panel`. Their windows are
-    /// found by title once, then only checked.
+    /// One game window's panel: its window, placed at `spot` (`k` screen pixels per point of its
+    /// monitor), repainted when its content calls for it.
+    fn show_panel(ctx: &egui::Context, st: &mut Shown, id: isize, panel: Panel, spot: &Spot, only_warnings: bool, hidden: bool, k: f32) {
+        if spot.show {
+            st.win.pos = Some(Pos2::new(spot.pos.0 as f32 / k, spot.pos.1 as f32 / k));
+        }
+        // Never seen yet (minimized since the start): its window opens once it can be seen.
+        let Some(pos) = st.win.pos else { return };
+        let visible = spot.show && !hidden && (!only_warnings || !panel.warnings.is_empty());
+        let vid = viewport_id(id);
+        // Never the focus, never a click: everything goes to the game below.
+        let builder = own_window(panel_title(id), pos, panel.size(), visible, true);
+        let panel = Arc::new(panel);
+        let draw = panel.clone();
+        ctx.show_viewport_deferred(vid, builder, move |ui, _| paint(ui, &draw));
+        // Repainted when it comes into view and when a warning or its size changed; rates and
+        // counts now and then (see `VALUES_EVERY`).
+        let due = match &st.painted {
+            _ if !st.win.visible => true,
+            None => true,
+            Some((old, _)) if **old == *panel => false,
+            Some((old, at)) if !old.urgent_change(&panel) => at.elapsed() >= VALUES_EVERY,
+            Some(_) => true,
+        };
+        if visible && due {
+            ctx.request_repaint_of(vid);
+            st.painted = Some((panel.clone(), Instant::now()));
+        }
+        st.panel = Some(panel);
+        st.win.open = true;
+        st.win.visible = visible;
+        st.win.put_right(ctx, vid, pos);
+    }
+
+    /// Readies our own windows on the game windows (Windows): see `super::win::ready_panel`.
+    /// Their windows are found by title once, then only checked.
     #[cfg(windows)]
     fn client_windows_ready(ctx: &egui::Context, clients: &mut ClientOverlays) {
-        // Only panels whose window was asked for (a panel never seen yet has none).
-        let missing = clients.shown.values().any(|s| s.panel.is_some() && s.hwnd.is_none_or(|h| !super::win::is_own(h)));
+        let lost = |w: &OwnWindow| w.open && w.hwnd.is_none_or(|h| !super::win::is_own(h));
+        // Only windows that were asked for (a panel never seen yet has none).
+        let missing = lost(&clients.tip) || clients.shown.values().any(|s| lost(&s.win) || lost(&s.button));
         if missing && clients.searched.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
             clients.searched = Some(Instant::now());
             let found = super::win::own_windows(TITLE_PREFIX);
-            for (id, s) in clients.shown.iter_mut() {
-                let title = format!("{}{:x}", TITLE_PREFIX, id);
-                let hwnd = found.iter().find(|(t, _)| *t == title).map(|(_, h)| *h);
-                if hwnd != s.hwnd {
-                    (s.hwnd, s.layered) = (hwnd, false);
+            let find = |title: &str| found.iter().find(|(t, _)| t == title).map(|(_, h)| *h);
+            // The button takes clicks, so it is no layered window: nothing to set there. The tip
+            // lets them through, like a panel.
+            let set = |w: &mut OwnWindow, title: &str, layered: bool| {
+                let hwnd = find(title);
+                if hwnd != w.hwnd {
+                    (w.hwnd, w.layered) = (hwnd, layered);
                 }
+            };
+            for (id, s) in clients.shown.iter_mut() {
+                set(&mut s.win, &panel_title(*id), false);
+                set(&mut s.button, &button_title(*id), true);
             }
+            set(&mut clients.tip, TIP_TITLE, false);
         }
         let mut again = false;
-        for s in clients.shown.values_mut().filter(|s| s.panel.is_some()) {
-            let ready = match s.hwnd {
-                Some(h) => super::win::ready_panel(h, &mut s.layered),
+        let wins = clients.shown.values_mut().flat_map(|s| [&mut s.win, &mut s.button]).chain(std::iter::once(&mut clients.tip));
+        for w in wins {
+            if !w.open {
+                continue;
+            }
+            let ready = match w.hwnd {
+                Some(h) => super::win::ready_panel(h, &mut w.layered),
                 None => false,
             };
-            s.tries = if ready { 0 } else { s.tries + 1 };
-            // A window just opened, or winit set its styles anew when the panel was shown or
+            w.tries = if ready { 0 } else { w.tries + 1 };
+            // A window just opened, or winit set its styles anew when it was shown or
             // hidden: look again soon, for a few seconds at most (then with the next frames).
-            again |= !ready && s.tries <= 50;
+            again |= !ready && w.tries <= 50;
         }
         let handles = clients.shown.iter_mut().map(|(id, s)| (format!("{}{:x}", handle::TITLE_PREFIX, id), &mut s.handle));
         again |= super::handles_ready(handles, &mut clients.searched_buttons);
@@ -672,44 +1325,39 @@ impl App {
     }
 }
 
+/// A hidden window of ours for as long as the panels or the calculator buttons are on. eframe
+/// runs the main window's frames while it is minimized only if it has another window that may be
+/// seen, so without one a tracker started minimized (with Windows) would never open the first
+/// panel. It is never shown and never painted.
+fn keeper(ctx: &egui::Context) {
+    let builder = egui::ViewportBuilder::default()
+        .with_title(KEEPER_TITLE)
+        .with_decorations(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_inner_size(Vec2::splat(1.0))
+        .with_visible(false);
+    ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("grindwatch_overlay_keeper"), builder, |_, _| {});
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::LobbyView;
 
     fn area(x: i32, y: i32, w: u32, h: u32) -> ClientArea {
         ClientArea { x, y, w, h, minimized: false }
     }
 
     #[test]
-    fn panel_places_in_the_game_window() {
-        let at = Place::Anchor;
-        let a = area(100, 50, 1920, 1440);
-        let size = (338, 47);
-        assert_eq!(place(at(OverlayAnchor::TopCenter), a, size), (100 + (1920 - 338) / 2, 50 + EDGE));
-        // Above the EXP strip at the bottom edge.
-        assert_eq!(place(at(OverlayAnchor::BottomCenter), a, size), (100 + (1920 - 338) / 2, 50 + 1440 - 24 - EDGE - 47));
-        assert_eq!(place(at(OverlayAnchor::TopRight), a, size), (100 + 1920 - 338 - EDGE_RIGHT, 50 + BELOW_MINIMAP));
-        // A window smaller than the panel: its top left corner, never outside to the left or top.
-        let small = area(-500, 10, 300, 200);
-        assert_eq!(place(at(OverlayAnchor::TopRight), small, size), (-500, 10 + 200 - 47));
-        assert_eq!(place(at(OverlayAnchor::TopCenter), small, size), (-500, 10 + EDGE));
-        // Twice the pixels (a monitor at 200 %): still centred, the HUD gaps stay in pixels.
-        assert_eq!(place(at(OverlayAnchor::TopCenter), a, (676, 94)).0, 100 + (1920 - 676) / 2);
-        // Dragged somewhere: the same pixels from the top left in every window, inside it.
-        assert_eq!(place(Place::Free(40, 900), a, size), (140, 950));
-        assert_eq!(place(Place::Free(1800, 1430), a, size), (100 + 1920 - 338, 50 + 1440 - 47));
-        assert_eq!(place(Place::Free(1800, 1430), small, size), (-500, 10 + 200 - 47));
-    }
-
-    #[test]
     fn buttons_beside_the_panel() {
         let a = area(100, 50, 1920, 1440);
-        let s = Sizes { panel: (338, 47), handle: (22, 42), gap: 3, dy: 2 };
-        // Right of the panel, a little below its top.
-        assert_eq!(handle_place(a, (900, 56), s), (900 + 338 + 3, 58));
+        let s = Sizes { panel: (304, 120), handle: (22, 42), gap: 3, dy: 0 };
+        // Right of the panel, level with its top.
+        assert_eq!(handle_place(a, (900, 56), s), (900 + 304 + 3, 56));
         // At the right edge of the game window: left of the panel.
         let right = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
-        assert_eq!(handle_place(a, right, s), (right.0 - 3 - 22, right.1 + 2));
+        assert_eq!(handle_place(a, right, s), (right.0 - 3 - 22, right.1));
         // Never outside the game window, also at its bottom edge.
         assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 42);
     }
@@ -726,35 +1374,190 @@ mod tests {
     }
 
     #[test]
-    fn panel_grows_by_the_warning_line() {
-        let mut p = Panel {
-            exp: ("8,8 M".into(), super::super::BASE, true),
-            weight: ("54 %".into(), TEXT),
-            hp: Some(1.0),
-            sp: Some(0.5),
-            heal: None,
-            sp_pots: None,
-            warnings: Vec::new(),
-            opacity: 1.0,
-        };
-        let plain = p.size();
-        let bars = Panel { hp: Some(0.25), sp: None, ..p.clone() };
-        assert!(p.same_but_bars(&bars) && bars.same_but_bars(&p) && p.same_but_bars(&p));
-        let weight = Panel { weight: ("55 %".into(), WARN), ..bars.clone() };
-        assert!(!p.same_but_bars(&weight));
-        p.warnings = vec![("Autohunt aus".into(), WARN), ("Inventar bald voll".into(), WARN)];
-        assert!(!p.same_but_bars(&bars));
-        assert_eq!(p.size().x, plain.x);
-        assert_eq!(p.size().y, plain.y + WARN_GAP + WARN_H);
-        assert!(plain.y <= 50.0 && plain.x < 360.0, "{plain:?}");
+    fn panel_places_in_the_game_window() {
+        let a = area(100, 50, 1920, 1440);
+        let size = (304, 120);
+        assert_eq!(place(Place::Anchor(OverlayAnchor::TopCenter), a, size), (100 + (1920 - 304) / 2, 50 + EDGE));
+        // Above the EXP strip at the bottom edge.
+        assert_eq!(place(Place::Anchor(OverlayAnchor::BottomCenter), a, size), (100 + (1920 - 304) / 2, 50 + 1440 - 24 - EDGE - 120));
+        assert_eq!(place(Place::Anchor(OverlayAnchor::TopRight), a, size), (100 + 1920 - 304 - EDGE_RIGHT, 50 + BELOW_MINIMAP));
+        // A window smaller than the panel: its top left corner, never outside to the left or top.
+        let small = area(-500, 10, 300, 200);
+        assert_eq!(place(Place::Anchor(OverlayAnchor::TopRight), small, size), (-500, 10 + 200 - 120));
+        assert_eq!(place(Place::Anchor(OverlayAnchor::TopCenter), small, size), (-500, 10 + EDGE));
+        // Twice the pixels (a monitor at 200 %): still centred, the HUD gaps stay in pixels.
+        assert_eq!(place(Place::Anchor(OverlayAnchor::TopCenter), a, (608, 240)).0, 100 + (1920 - 608) / 2);
     }
 
     #[test]
-    fn bars_change_in_visible_steps_only() {
-        assert_eq!(steps(0.501), steps(0.499));
-        assert_ne!(steps(0.50), steps(0.53));
-        assert_eq!(steps(1.7), 1.0);
-        assert_eq!(steps(-0.2), 0.0);
+    fn button_sits_beside_the_title_bar_of_the_equipment_window() {
+        let a = area(100, 50, 1920, 1440);
+        let (button, tip) = ((84, 22), (240, 22));
+        // The equipment window of tests/fixtures/portrait_equip0.png, as the engine gives it.
+        let win = grindwatch::equip::window_rect(1000, 400);
+        assert_eq!(win, (887, 363, 280, 194));
+        // Right of it, centred on its title bar (16 rows); the tip below, reaching right.
+        let at = equip_button_place(a, win, button);
+        assert_eq!(at, (100 + 887 + 280 + BUTTON_GAP, 50 + 363 - 3));
+        assert_eq!(tip_place(a, win, at, button, tip), (at.0, at.1 + 22 + TIP_GAP));
+        // At the right edge of the game window: on its left, the tip reaching left.
+        let edge = (1920 - 280 - 20, 300, 280, 194);
+        let at = equip_button_place(a, edge, button);
+        assert_eq!(at, (100 + 1620 - BUTTON_GAP - 84, 50 + 300 - 3));
+        assert_eq!(tip_place(a, edge, at, button, tip), (at.0 + 84 - 240, at.1 + 22 + TIP_GAP));
+        // Right at the top of the game window: inside it; at the bottom the tip goes above.
+        let top = (500, 0, 280, 194);
+        assert_eq!(equip_button_place(a, top, button).1, 50);
+        let low = (500, 1440 - 30, 280, 194);
+        let at = equip_button_place(a, low, button);
+        assert_eq!(tip_place(a, low, at, button, tip).1, at.1 - TIP_GAP - 22);
+        // Twice the pixels (a monitor at 200 %): the button grows, it stays centred on the title.
+        assert_eq!(equip_button_place(a, win, (168, 44)), (100 + 887 + 280 + BUTTON_GAP, 50 + 363 - 14));
+        // No room on either side (a narrow game window): right of it, inside the game window.
+        let narrow = area(0, 0, 400, 300);
+        assert_eq!(equip_button_place(narrow, (60, 40, 280, 194), button), (400 - 84, 37));
+    }
+
+    #[test]
+    fn button_shows_only_at_an_open_equipment_window() {
+        // The test windows (`GRINDWATCH_FAKE_WINDOWS` unset): no client area, nothing to place.
+        let ask = Ask { id: 1, sizes: None, button: Some(ButtonAsk { size: (84, 22), tip: (240, 22), win: (0, 0, 280, 194) }) };
+        if std::env::var_os("GRINDWATCH_FAKE_WINDOWS").is_none() {
+            assert_eq!(locate(Place::Anchor(OverlayAnchor::TopCenter), &ask), None);
+        }
+        // A named character with its equipment window open; the button is for named ones only.
+        let mut c = char_view();
+        assert!(named(&c) && c.equip_win.is_none());
+        c.equip_win = Some((887, 363, 280, 194));
+        c.name = "Name wird erkannt…".into();
+        assert!(!named(&c));
+    }
+
+    fn stat(label: &'static str, value: &str, color: Color32) -> Stat {
+        Stat { label, value: value.into(), color }
+    }
+
+    fn panel() -> Panel {
+        Panel {
+            compact: false,
+            width: FULL_W,
+            stats: [stat("EXP/h", "8,80 Mio", BASE), stat("Level-Up in", "1:45 h", TEXT), stat("Zeny/h", "82,7k", TEXT), stat("Kills/h", "412", TEXT)],
+            weight: WeightRow { text: "54 %".into(), color: TEXT, bar: Some(0.54), limit: 0.68, full: Some(("voll in", "1:20 h".into(), TEXT)) },
+            run: None,
+            pots: Vec::new(),
+            warnings: Vec::new(),
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn panel_grows_with_its_rows() {
+        let plain = panel();
+        let base = plain.size();
+        assert_eq!(base.x, FULL_W);
+        assert!(base.x >= 290.0 && base.x <= 310.0);
+        assert!(base.y <= 80.0, "{base:?}");
+        let run = RunRow { when: "bis 22:10".into(), fg: BG, bg: BASE, side: "noch 25 min".into() };
+        let pot = PotRow { label: "SP-Pots", icons: Vec::new(), dot: SP, count: "1.240".into(), color: TEXT, sub: "reicht ~6 h".into() };
+        let full = Panel { run: Some(run), pots: vec![pot.clone(), PotRow { label: "Heal-Pots", ..pot }], warnings: vec![("Autohunt aus".into(), WARN), ("Inventar bald voll".into(), WARN)], ..panel() };
+        let grown = full.size();
+        assert_eq!(grown.y, (base.y + ROW_GAP + ROW_H + 2.0 * (ROW_GAP + POT_ROW_H) + WARN_TOP + 2.0 * WARN_H + WARN_GAP).ceil());
+        assert!(grown.y <= 200.0, "{grown:?}");
+        // About 60 % of the card before (416 x 245 points with every row).
+        assert!(grown.x * grown.y <= 0.62 * 416.0 * 245.0, "{grown:?}");
+        // A new rate waits a little, a warning shows at once.
+        let faster = Panel { stats: [stat("EXP/h", "9,10 Mio", BASE), stat("Level-Up in", "1:40 h", TEXT), stat("Zeny/h", "83,0k", TEXT), stat("Kills/h", "420", TEXT)], ..panel() };
+        assert!(faster != plain && !plain.urgent_change(&faster));
+        assert!(plain.urgent_change(&Panel { warnings: vec![("Autohunt aus".into(), WARN)], ..panel() }));
+        // The single line: one height whatever it shows.
+        let line = Panel { compact: true, width: 300.0, ..full };
+        assert_eq!(line.size(), Vec2::new(300.0, COMPACT_H));
+    }
+
+    #[test]
+    fn compact_line_is_as_wide_as_its_content() {
+        // Every character 7 points wide.
+        let measure = |s: &str, _: FontId| s.chars().count() as f32 * 7.0;
+        let mut p = Panel { compact: true, ..panel() };
+        // "8,80 Mio", "/h", "Gewicht", "54 %": 21 characters; gaps 2.5 + 4, one line between.
+        let plain = compact_width(&p, measure);
+        assert_eq!(plain, ((21.0 * 7.0 + 6.5 + SEP + 2.0 * COMPACT_PAD) / 8.0).ceil() * 8.0);
+        p.pots = vec![PotRow { label: "SP-Pots", icons: Vec::new(), dot: SP, count: "1.240".into(), color: TEXT, sub: String::new() }];
+        let with_pots = compact_width(&p, measure);
+        assert!(with_pots >= plain + SEP + COMPACT_ICON + 4.0 + 35.0 - 8.0, "{plain} {with_pots}");
+        // A long warning is cut, the line stays below its maximum.
+        p.warnings = vec![("x".repeat(200), BAD)];
+        let warned = compact_width(&p, measure);
+        assert!(warned <= with_pots + SEP + 11.0 + COMPACT_WARN_MAX + 8.0 && warned <= COMPACT_MAX, "{warned}");
+        assert!(COMPACT_H <= 26.0);
+    }
+
+    /// The longest texts each place of the card shows, measured with the app's own fonts: they
+    /// fit there, nothing runs into the next column. (Longer ones, like a problem of the hunt
+    /// with its time, are cut with "…" by `text`.)
+    #[test]
+    fn longest_texts_fit_their_columns() {
+        let inner = FULL_W - 2.0 * PAD_X;
+        assert_eq!(STAT_W.iter().sum::<f32>(), inner);
+        assert!(COL_EXTRA + BAR_W <= COL_TAIL - 4.0);
+        assert!(COL_EXTRA + MAX_ICONS as f32 * ICON + (MAX_ICONS - 1) as f32 * ICON_GAP <= COL_TAIL - 4.0);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::font_definitions());
+        let mut bad: Vec<String> = Vec::new();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let w = |s: &str, font: FontId| ui.painter().layout_no_wrap(s.to_string(), font, TEXT).size().x;
+            let mut fits = |what: &str, width: f32, room: f32| {
+                if width > room {
+                    bad.push(format!("{what}: {width:.1} > {room:.1}"));
+                }
+            };
+            // The figures, label over value.
+            let stat_values: [&[&str]; 4] = [&["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING], &["9:59 h", "123 h", MEASURING], &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING], &["12.345", "1.412"]];
+            let stat_labels: [&[&str]; 4] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"]];
+            for k in 0..4 {
+                let room = STAT_W[k] - STAT_GAP;
+                for l in stat_labels[k] {
+                    fits(l, w(l, reg(F_STAT_LABEL)), room);
+                }
+                for v in stat_values[k] {
+                    fits(v, w(v, if k == 0 { semi(F_EXP) } else { semi(F_STAT) }), room);
+                }
+            }
+            // The rows: label, value, then what follows.
+            for l in ["Gewicht", "Entleeren", "Heal-Pots", "SP-Pots"] {
+                fits(l, w(l, reg(F_LABEL)), COL_VALUE - 5.0);
+            }
+            for v in ["100 %", "12.345", "alle?"] {
+                fits(v, w(v, semi(F_VALUE)), COL_EXTRA - COL_VALUE - 4.0);
+            }
+            fits("voll in ≈ 9:59 h", w("voll in", reg(F_SMALL)) + 4.0 + w("≈ 9:59 h", semi(F_TAIL)), inner - COL_TAIL);
+            fits("steigt nicht", w("steigt nicht", semi(F_TAIL)), inner - COL_TAIL);
+            fits("stabil 9.999 frei", w("stabil", reg(F_SMALL)) + 4.0 + w("9.999 frei", semi(F_TAIL)), inner - COL_TAIL);
+            for v in ["reicht ~9:59 h", "Inventar zu"] {
+                fits(v, w(v, reg(F_SMALL)), inner - COL_TAIL);
+            }
+            // The storage run: a near one with its time left, a later one as a window.
+            fits("bis 22:25 noch 25 min", 12.0 + w("bis 22:25", semi(F_TAG)) + 6.0 + w("noch 25 min", reg(F_SMALL)), inner - COL_VALUE);
+            fits("zwischen", 12.0 + w("zwischen 25:00 und 26:00", semi(F_TAG)), inner - COL_VALUE);
+            // The panel's own warnings.
+            let room = warn_band(0.0, 0.0, inner).width() - WARN_TEXT - 5.0;
+            for s in [
+                "Inventar zu: Pots und Gewicht unbekannt",
+                "Inventar zu: Gewicht unbekannt",
+                "Inventar nicht im Tab mit den Tränken",
+                "SP leer: SP-Pots vermutlich alle",
+                "Heal-Pots reichen noch ~2:59 h",
+                "In der Char-Auswahl seit 22:41",
+                "Autohunt aus, letzte EXP vor 59 min",
+                "Inventar voll in 25 min",
+            ] {
+                fits(s, w(s, reg(F_WARN)), room);
+            }
+            // The calculator button and its tip.
+            fits(BUTTON_LABEL, 10.0 + 10.0 + 6.0 + w(BUTTON_LABEL, semi(12.0)) + 8.0, BUTTON_W);
+            fits(TIP_TEXT, w(TIP_TEXT, reg(F_TIP)), 260.0);
+        });
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     fn char_view() -> CharView {
@@ -763,11 +1566,102 @@ mod tests {
             autohunt: Some(true),
             hunt: (Tone::Good, "Läuft".into()),
             inv_view: InvView::Potions,
+            pots_active: true,
             weight_warn: 0.66,
             weight_soon: 0.55,
             weight_full: 0.68,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn figures_of_a_hunting_character() {
+        let mut c = char_view();
+        let s = stats(&c);
+        assert_eq!(s.iter().map(|s| s.value.as_str()).collect::<Vec<_>>(), vec![MEASURING, MEASURING, "–", "–"]);
+        c.base_per_h = Some(8_800_000.0);
+        c.eta_secs = Some(6300.0);
+        c.zeny_per_h = Some(82_700.0);
+        c.kills = Some(37);
+        let s = stats(&c);
+        assert_eq!(s[0], stat("EXP/h", "8,80 Mio", BASE));
+        assert_eq!(s[1].value, "1:45 h");
+        assert_eq!(s[2].value, "82,7k");
+        // The count until there is a rate, then the rate.
+        assert_eq!((s[3].label, s[3].value.as_str()), ("Kills", "37"));
+        c.kills_per_h = Some(411.6);
+        assert_eq!((stats(&c)[3].label, stats(&c)[3].value.as_str()), ("Kills/h", "412"));
+        // Estimated from the bar: "≈", still in the colour of base EXP.
+        c.rate_estimated = true;
+        assert_eq!(stats(&c)[0], stat("EXP/h", "≈ 8,80 Mio", BASE));
+        // In the character select the values are from before.
+        c.lobby = Some(LobbyView { label: "Char-Auswahl".into(), since: "22:41".into(), line: "In der Char-Auswahl seit 22:41".into() });
+        assert!(stats(&c).iter().all(|s| s.color == MUTED));
+        assert_eq!(warnings(&c), vec![("In der Char-Auswahl seit 22:41".to_string(), WARN)]);
+    }
+
+    #[test]
+    fn weight_with_its_forecast() {
+        let mut c = char_view();
+        assert_eq!(weight_row(&c).bar, None);
+        c.weight = Some((1296, 2400, 3.0));
+        c.weight_full_secs = Some(4800.0);
+        let w = weight_row(&c);
+        assert_eq!((w.text.as_str(), w.color, w.bar, w.limit), ("54 %", TEXT, Some(0.54), 0.68));
+        assert_eq!(w.full, Some(("voll in", "1:20 h".to_string(), TEXT)));
+        // Almost full: yellow, the forecast red below 10 minutes.
+        c.weight = Some((1400, 2400, 3.0));
+        c.weight_full_secs = Some(300.0);
+        let w = weight_row(&c);
+        assert_eq!(w.color, WARN);
+        assert_eq!(w.full, Some(("voll in", "5 min".to_string(), BAD)));
+        c.weight_full_secs = Some(0.0);
+        assert_eq!(weight_row(&c).full, Some(("", "voll".to_string(), BAD)));
+        // It loots nothing: no forecast, "lootet nicht" instead.
+        c.weight_full_secs = None;
+        c.no_loot = true;
+        assert_eq!(weight_row(&c).full, Some(("", "lootet nicht".to_string(), MUTED)));
+        // Autohunt off: nothing is picked up, no forecast.
+        c.autohunt = Some(false);
+        assert_eq!(weight_row(&c).full, None);
+        // Pots mode: the colour goes by the weight without the potions (83 % with them, 33 %
+        // without), and while nothing comes in the room left without them shows.
+        c.autohunt = Some(true);
+        c.no_loot = false;
+        c.weight = Some((2900, 3500, 3.0));
+        c.loot_weight = Some(1140);
+        c.weight_steady = true;
+        let w = weight_row(&c);
+        assert_eq!((w.text.as_str(), w.color), ("83 %", TEXT));
+        assert_eq!(w.full, Some(("stabil", "1.240 frei".to_string(), MUTED)));
+        c.loot_weight = Some(2350);
+        assert_eq!(weight_row(&c).color, BAD);
+        // Not known yet: the whole weight.
+        c.loot_weight = None;
+        let w = weight_row(&c);
+        assert_eq!((w.color, w.full), (BAD, Some(("", "steigt nicht".to_string(), MUTED))));
+    }
+
+    fn run(from: f64, until: f64, chars: &[&str]) -> Run {
+        Run { from, until, chars: chars.iter().map(|s| s.to_string()).collect(), everyone: false, before_sleep: false, before_woe: false, before_away: false, full_at_night: Vec::new() }
+    }
+
+    #[test]
+    fn storage_run_of_the_character() {
+        let clock = |s: f64| format!("{:02}:{:02}", 22 + (s / 3600.0) as i64, (s / 60.0) as i64 % 60);
+        let plan = vec![run(0.0, 1500.0, &["Knecht", "Sage"]), run(10_800.0, 14_400.0, &["Lisel_Hexe"])];
+        // Due now: orange, with the time left.
+        let r = run_row(&plan, 0.0, "Sage", clock).unwrap();
+        assert_eq!((r.when.as_str(), r.fg, r.bg, r.side.as_str()), ("bis 22:25", BG, BASE, "noch 25 min"));
+        // Red in its last 15 minutes.
+        assert_eq!(run_row(&plan, 700.0, "Sage", clock).unwrap().bg, BAD);
+        // A later run: quiet, as a window.
+        let r = run_row(&plan, 0.0, "Lisel_Hexe", clock).unwrap();
+        assert_eq!((r.when.as_str(), r.bg), ("zwischen 25:00 und 26:00", LINE));
+        let mut before = plan.clone();
+        before[1].before_sleep = true;
+        assert_eq!(run_row(&before, 0.0, "Lisel_Hexe", clock).unwrap().side, "vor dem Schlafen");
+        assert_eq!(run_row(&plan, 0.0, "Name wird erkannt…", clock), None);
     }
 
     #[test]
@@ -784,6 +1678,10 @@ mod tests {
         assert_eq!(warnings(&c), vec![w("SP-Pots reichen noch ~40 min", BAD), w("Autohunt aus", WARN)]);
         c.pots = Some((1000, Some(150.0), 5.0));
         assert_eq!(warnings(&c), vec![w("Autohunt aus", WARN)]);
+        // The battle log after the hunt.
+        c.chat_hint = vec![("Kampflog nicht erkannt".into(), String::new(), String::new())];
+        assert_eq!(warnings(&c), vec![w("Autohunt aus", WARN), w("Kampflog nicht erkannt", WARN)]);
+        c.chat_hint.clear();
         c.hunt = (Tone::Good, "Läuft".into());
         assert_eq!(warnings(&c), vec![]);
         // Gone, and dry with the inventory closed.
@@ -794,18 +1692,17 @@ mod tests {
         c.pots_dry = true;
         assert_eq!(warnings(&c), vec![w("SP leer: SP-Pots vermutlich alle", BAD)]);
         c.pots_dry = false;
-        // The inventory on another tab for a while: only a character with pots needs its tab.
+        // The inventory on another tab for a while.
         c.inv_view = InvView::OtherTab;
         c.inv_since = 120.0;
-        c.pots_on = false;
-        assert_eq!(warnings(&c), vec![]);
-        c.heal_on = true;
-        c.heal = Some((500, Some(50.0), 3.0));
         assert_eq!(warnings(&c), vec![w("Inventar nicht im Tab mit den Tränken", WARN)]);
+        // Out of pots mode the tab does not matter, a closed inventory only for the weight.
+        c.pots_active = false;
+        assert_eq!(warnings(&c), vec![]);
         c.inv_view = InvView::Closed;
-        assert_eq!(warnings(&c), vec![w("Inventar zu: Pots und Gewicht unbekannt", WARN)]);
-        c.heal_on = false;
         assert_eq!(warnings(&c), vec![w("Inventar zu: Gewicht unbekannt", WARN)]);
+        c.pots_active = true;
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Pots und Gewicht unbekannt", WARN)]);
         c.inv_view = InvView::Potions;
         // Full in 20 minutes; almost full without a forecast; nothing while autohunt is off.
         c.weight_full_secs = Some(1200.0);
@@ -813,6 +1710,10 @@ mod tests {
         c.weight_full_secs = None;
         c.weight = Some((1680, 2400, 5.0));
         assert_eq!(warnings(&c), vec![w("Inventar fast voll", BAD)]);
+        // A character that loots nothing does not get fuller.
+        c.no_loot = true;
+        assert_eq!(warnings(&c), vec![]);
+        c.no_loot = false;
         c.autohunt = Some(false);
         assert_eq!(warnings(&c), vec![]);
     }

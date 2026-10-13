@@ -4,12 +4,16 @@
 //! The message area of the chat window is framed by a 1 px white line on the left, a 1 px gray
 //! (140,140,140) line on the right that meets a white top line through a diagonal corner, and at the
 //! bottom either a gray line (above "Press the Enter key…") or the bright input bar while typing.
-//! The scrollbar sits in the 12 px just inside the right line. Chat text is drawn in flat colours
-//! (EXP lines pure yellow) on top of the darkened map, so a brightness key separates it exactly.
+//! A battle log dragged out into a window of its own has the same frame, with the side lines
+//! ending two rows above the bottom line. The scrollbar sits in the 12 px just inside the right
+//! line. Chat text is drawn in flat colours (EXP lines pure yellow) on top of the darkened map, so
+//! a brightness key separates it exactly. The player may size the chat from one line to the whole
+//! game window.
 
 use crate::imageops::{scale_and_pad, Gray, Rgba, OCR_PAD};
 use crate::pixel;
 use crate::TextLine;
+use std::borrow::Cow;
 
 const WHITE: [u8; 3] = [255, 255, 255];
 const GRAY: [u8; 3] = [140, 140, 140];
@@ -22,11 +26,15 @@ const TOL: u8 = 14;
 /// Width of the scrollbar column left of the right frame line (incl. its gap).
 const SCROLLBAR_W: u32 = 12;
 /// Plausible message-area size (the window can be resized with its +/- buttons and by dragging).
-const MIN_H: u32 = 40;
-const MIN_W: u32 = 200;
-const MAX_W: u32 = 1400;
-/// Length of the white top line that must be visible left of the corner.
-const TOP_LINE: u32 = 60;
+/// One text line (15 px) is enough to be found, and any size up to the whole game window (8K
+/// wide); the other checks (corner, top line, bottom line) keep other windows out.
+const MIN_H: u32 = 14;
+const MIN_W: u32 = 120;
+const MAX_W: u32 = 7680;
+/// Length of the white top line that must be visible left of the corner. The tabs take the
+/// left of the top edge (the battle log in a window of its own: one tab, 91 px), so a narrow
+/// box shows little of the line.
+const TOP_LINE: u32 = 30;
 /// Darkest any channel of chat text gets; the map behind the chat is dimmed well below this.
 const TEXT_MIN: u8 = 200;
 /// Yellow pixels needed before the area counts as showing EXP lines (one line has ~250).
@@ -35,6 +43,13 @@ const MIN_EXP_PX: usize = 60;
 const LINE_TOP: u32 = 6;
 const LINE_PITCH: u32 = 15;
 const LINE_BAND: u32 = 10;
+/// Most line slots and pixels of width one OCR pass reads (see `read_part`): a normal chat
+/// (16 lines, 580 px) is read whole, a bigger one only where its newest lines are. More would
+/// cost OCR time with every client and make the OCR scale its picture down.
+pub const READ_SLOTS: u32 = 20;
+pub const READ_W: u32 = 640;
+/// Bright pixels in a slot's band that count as a line of text there.
+const SLOT_TEXT_PX: usize = 12;
 
 fn near(p: [u8; 4], c: [u8; 3]) -> bool {
     pixel::near(&p, c, TOL)
@@ -78,24 +93,27 @@ fn row_share(img: &Rgba, y: u32, x0: u32, x1: u32, f: impl Fn([u8; 4]) -> bool) 
 }
 
 /// First row below the message area of the frame with left line `l`, right line `r` and interior
-/// top `top`, given where the two border runs end (exclusive), or `None` if no bottom is found;
-/// with whether it is an extra chat window (true) rather than the main one with the input bar.
-fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u32) -> Option<(u32, bool)> {
+/// top `top`, given where the two border runs end (exclusive), or `None` if no bottom is found.
+fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u32) -> Option<u32> {
     let (li, gray) = (l as i64, |p: [u8; 4]| near(p, GRAY));
-    // Normal state: a gray line runs exactly from the left border to the right border.
-    for y in top + MIN_H..left_end.min(right_end) {
+    // Normal state: a gray line runs exactly from the left border to the right border. In a
+    // battle log dragged out into a window of its own the side lines stop two rows above it.
+    for y in top + MIN_H..left_end.min(right_end) + 3 {
         let yi = y as i64;
-        if !is_at(img, li - 1, yi, GRAY)
-            && !is_at(img, li, yi, GRAY)
-            && row_share(img, y, l + 1, r + 1, gray) >= 0.95
-        {
-            return Some((y, false));
+        // The line must not run on to the left (then `l` is no border but something inside):
+        // the chat window's left line crosses it, the window's diagonal corner meets it one row
+        // up, else nothing gray lies left of it.
+        let crosses = is_at(img, li, yi, WHITE);
+        let corner = !is_at(img, li + 1, yi, GRAY) && is_at(img, li + 1, yi - 1, GRAY);
+        let open = !is_at(img, li - 1, yi, GRAY) && !is_at(img, li, yi, GRAY);
+        if (crosses || corner || open) && row_share(img, y, l + 1, r + 1, gray) >= 0.95 {
+            return Some(y);
         }
     }
     // Typing state: both borders stop at the same row and the bright input bar follows.
     let bright = |p: [u8; 4]| p[..3].iter().all(|&v| v >= TEXT_MIN);
     if left_end == right_end && row_share(img, left_end, l + 1, r, bright) >= 0.9 {
-        return Some((left_end, false));
+        return Some(left_end);
     }
     // An extra chat window (e.g. one only for the battle messages) has no input bar: both borders
     // stop together and the gray bottom line follows right after its rounded corners.
@@ -103,7 +121,6 @@ fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u
     (left_end.abs_diff(right_end) <= 1 && r > l + 4)
         .then(|| (end..end + 3).find(|&y| row_share(img, y, l + 2, r - 1, gray) >= 0.95))
         .flatten()
-        .map(|y| (y, true))
 }
 
 /// Finds the chat message area: `(x, y, w, h)` inside the frame lines, without the scrollbar.
@@ -111,67 +128,51 @@ fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u
 /// windows and bright maps do not produce a box; a partly covered chat yields `None`. With several
 /// chat windows open, the largest one.
 pub fn find_chat_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
-    find_chat_boxes(frame).into_iter().next().map(|b| b.0)
+    find_chat_boxes(frame).into_iter().next()
 }
 
-/// Every chat window's message area, largest first, and whether it is an extra window (no input
-/// bar). Players split the chat: a small window for the battle messages (EXP, items) next to the
-/// main one with everything else.
-pub fn find_chat_boxes(frame: &Rgba) -> Vec<((i32, i32, u32, u32), bool)> {
-    let mut all: Vec<((i32, i32, u32, u32), bool)> = Vec::new();
+/// Every chat message area in the frame, largest first. The battle log can be a window of its
+/// own (a tab dragged out of the chat), often small, next to the big general chat.
+pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
+    let mut all: Vec<(i32, i32, u32, u32)> = Vec::new();
     for (r, gray_top, gray_len) in gray_columns(frame) {
         if r < MIN_W.max(TOP_LINE + 5) || gray_top < 2 {
             continue;
         }
-        let (ri, top) = (r as i64, gray_top - 1);
-        let corner = is_at(frame, ri - 1, top as i64, GRAY) && is_at(frame, ri - 2, top as i64 - 1, GRAY);
-        // The white line ends at r - 4; its last pixel is left out, softened edges dim it most.
-        let top_line = (r - 5 - TOP_LINE..=r - 5).all(|x| is_at(frame, x as i64, top as i64 - 1, WHITE));
-        if !corner || !top_line {
-            continue;
-        }
+        let ri = r as i64;
+        // The right line starts one row below the corner; gray map pixels right above it make
+        // the run start higher.
+        let corner_at = |top: u32| {
+            let corner = is_at(frame, ri - 1, top as i64, GRAY) && is_at(frame, ri - 2, top as i64 - 1, GRAY);
+            // The white line ends at r - 4 or r - 3; its last pixel is left out, softened edges
+            // dim it most.
+            corner && (r - 5 - TOP_LINE..=r - 5).all(|x| is_at(frame, x as i64, top as i64 - 1, WHITE))
+        };
+        let Some(top) = (gray_top - 1..=gray_top + 1).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t)) else { continue };
         // Nearest long white column first; inner false borders fail the bottom check.
         let found = (r.saturating_sub(MAX_W)..=r - MIN_W).rev().find_map(|l| {
             let left_len = run_down(frame, l, top, WHITE);
             if left_len < MIN_H {
                 return None;
             }
-            let (bottom, extra) = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
-            Some(((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top), extra))
+            let bottom = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
+            Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
         });
-        all.extend(found);
-    }
-    all.sort_by_key(|(a, _)| std::cmp::Reverse(a.2 as u64 * a.3 as u64));
-    // One box per window: a smaller box inside or across a bigger one is a false inner border.
-    let mut out: Vec<((i32, i32, u32, u32), bool)> = Vec::new();
-    for a in all {
-        if !out.iter().any(|b| overlap(a.0, b.0)) {
-            out.push(a);
+        if let Some(area) = found {
+            // One frame yields one area per right line; overlapping finds are the same window.
+            let overlaps = |b: &(i32, i32, u32, u32)| {
+                let (ax1, ay1, bx1, by1) = (area.0 + area.2 as i32, area.1 + area.3 as i32, b.0 + b.2 as i32, b.1 + b.3 as i32);
+                area.0 < bx1 && b.0 < ax1 && area.1 < by1 && b.1 < ay1
+            };
+            match all.iter().position(overlaps) {
+                Some(i) if all[i].2 * all[i].3 < area.2 * area.3 => all[i] = area,
+                Some(_) => {}
+                None => all.push(area),
+            }
         }
     }
-    out
-}
-
-/// The chat window to read EXP and items from: a window showing EXP lines, an extra window (the
-/// player's battle log) before the main chat. The window read so far stays while it is still
-/// there, unless it shows no EXP and a battle log window does: a battle log that shows only item
-/// lines for a moment must not hand over to the main chat and back.
-pub fn find_battle_box(frame: &Rgba, prev: Option<(i32, i32, u32, u32)>) -> Option<(i32, i32, u32, u32)> {
-    let boxes = find_chat_boxes(frame);
-    let exp = |b: (i32, i32, u32, u32)| has_exp_lines(&frame.crop(b.0, b.1, b.2, b.3));
-    let best = boxes.iter().filter(|b| b.1).find(|b| exp(b.0)).or_else(|| boxes.iter().find(|b| exp(b.0))).map(|b| b.0);
-    let is_extra = |b: (i32, i32, u32, u32)| boxes.iter().any(|x| x.0 == b && x.1);
-    match prev.and_then(|p| boxes.iter().find(|b| b.0 == p).copied()) {
-        // The battle log stays, also while it shows only items.
-        Some((p, true)) => Some(p),
-        // The main chat gives way to a battle log that shows EXP.
-        Some((p, false)) => Some(best.filter(|&b| is_extra(b)).unwrap_or(p)),
-        None => best.or(boxes.first().map(|b| b.0)),
-    }
-}
-
-fn overlap(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
-    a.0 < b.0 + b.2 as i32 && b.0 < a.0 + a.2 as i32 && a.1 < b.1 + b.3 as i32 && b.1 < a.1 + a.3 as i32
+    all.sort_by_key(|a| std::cmp::Reverse(a.2 * a.3));
+    all
 }
 
 /// Cheap check whether the message area shows any of the yellow (255,255,0) EXP lines.
@@ -209,6 +210,10 @@ pub fn text_mask(area: &Rgba) -> Gray {
 /// leaves a gap in the frame line just above the message `area`, the closed tabs do not.
 /// `None` when the row cannot be judged (covered or unusual layout).
 pub fn first_tab_open(frame: &Rgba, area: (i32, i32, u32, u32)) -> Option<bool> {
+    // The tabs of a narrower box are not where this looks.
+    if area.2 < 240 {
+        return None;
+    }
     let (x, y) = (u32::try_from(area.0).ok()?, u32::try_from(area.1 - 1).ok()?);
     let line = |p: [u8; 4]| p[..3].iter().all(|&v| v >= 150);
     let first = row_share(frame, y, x + 8, x + 110, line);
@@ -223,12 +228,72 @@ pub fn first_tab_open(frame: &Rgba, area: (i32, i32, u32, u32)) -> Option<bool> 
 /// OCR input for the message area: the text mask upscaled by up to `scale` and padded. Returns the
 /// image and the factor used.
 pub fn prepare_text(area: &Rgba, scale: u32, max_dim: u32) -> (Gray, u32) {
-    scale_and_pad(text_mask(area), scale, max_dim, 255)
+    prepare_mask(text_mask(area), scale, max_dim)
+}
+
+/// `prepare_text` for a text mask already made.
+pub fn prepare_mask(mask: Gray, scale: u32, max_dim: u32) -> (Gray, u32) {
+    scale_and_pad(mask, scale, max_dim, 255)
+}
+
+/// Fingerprint of a text mask: it changes with the text only, not with the map moving behind the
+/// window's see-through background (that never reaches the text brightness).
+pub fn mask_fingerprint(mask: &Gray) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ ((mask.w as u64) << 32 | mask.h as u64);
+    for b in &mask.data {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// Number of whole text lines a message area of height `h` shows.
 pub fn line_slots(h: u32) -> usize {
     h.checked_sub(LINE_TOP + LINE_BAND).map_or(0, |free| (free / LINE_PITCH + 1) as usize)
+}
+
+/// Whether line slot `k` of the message area shows text (in its left `READ_W` pixels).
+fn slot_has_text(area: &Rgba, k: u32) -> bool {
+    let (y0, w) = (LINE_TOP + k * LINE_PITCH, area.w.min(READ_W));
+    let bright = |&(x, y): &(u32, u32)| area.px(x, y)[..3].iter().any(|&v| v >= TEXT_MIN);
+    (y0..(y0 + LINE_BAND).min(area.h)).flat_map(|y| (0..w).map(move |x| (x, y))).filter(bright).take(SLOT_TEXT_PX).count() == SLOT_TEXT_PX
+}
+
+/// The part of a message area the OCR reads: all of it while it has at most `READ_SLOTS` line
+/// slots and `READ_W` pixels of width (the chat as the game opens it), else its left `READ_W`
+/// pixels (EXP and item lines are short) and `READ_SLOTS` slots ending with the lowest slot that
+/// shows text: the newest lines, at the bottom of a full battle log, higher up in one that is not
+/// full yet. The part starts at a slot boundary, so `slot_lines` numbers its lines like those
+/// of a box of its height; the last rows of the line above it are blanked.
+pub fn read_part(area: &Rgba) -> Cow<'_, Rgba> {
+    read_part_n(area, READ_SLOTS, READ_W)
+}
+
+/// `read_part` with at most `max_slots` line slots and `max_w` pixels of width: of a window that
+/// shows only pickups, or EXP lines in many lines, its newest lines are enough, and fewer lines
+/// cost the OCR less.
+pub fn read_part_n(area: &Rgba, max_slots: u32, max_w: u32) -> Cow<'_, Rgba> {
+    let (max_slots, max_w) = (max_slots.max(1), max_w.max(1));
+    let slots = line_slots(area.h) as u32;
+    if slots <= max_slots && area.w <= max_w {
+        return Cow::Borrowed(area);
+    }
+    let w = area.w.min(max_w);
+    if slots <= max_slots {
+        return Cow::Owned(area.crop(0, 0, w, area.h));
+    }
+    let last = (0..slots).rev().find(|&k| slot_has_text(area, k)).unwrap_or(slots - 1);
+    let first = (last + 1).saturating_sub(max_slots);
+    let top = first * LINE_PITCH;
+    // Down to the end of the band of the part's last slot, with a few rows to spare.
+    let h = (max_slots * LINE_PITCH + LINE_TOP + LINE_BAND - LINE_PITCH + 4).min(area.h - top);
+    let mut part = area.crop(0, top as i32, w, h);
+    if top > 0 {
+        for p in part.data[..(LINE_TOP / 2 * w * 4) as usize].chunks_exact_mut(4) {
+            p[..3].fill(0);
+        }
+    }
+    Cow::Owned(part)
 }
 
 /// Sorts OCR lines of `prepare_text` output (made with factor `scale` from an area of height
@@ -344,40 +409,16 @@ mod tests {
         }
     }
 
-    fn yellow_lines(img: &mut Rgba, x: u32, y: u32) {
-        for yy in y..y + 3 {
-            for xx in x..x + 40 {
-                set(img, xx, yy, [255, 255, 0]);
-            }
-        }
-    }
-
     #[test]
     fn battle_log_window_before_the_main_chat() {
         let mut img = fill(900, 700, [40, 40, 36]);
-        // Main chat at the bottom, the battle log above it (areas as on the player's PC).
+        // Main chat at the bottom, the battle log above it (areas as on the player's PC). Which
+        // one gives EXP and which items is learnt by reading them (see `chatwins`).
         draw_frame(&mut img, 5, 600, 420, 671, false);
         draw_extra(&mut img, 2, 299, 300, 377);
         let boxes = find_chat_boxes(&img);
-        assert_eq!(boxes, vec![((5, 420, 583, 251), false), ((2, 300, 285, 77), true)]);
+        assert_eq!(boxes, vec![(5, 420, 583, 251), (2, 300, 285, 77)]);
         assert_eq!(find_chat_box(&img), Some((5, 420, 583, 251)));
-        // No EXP lines anywhere: the main chat.
-        assert_eq!(find_battle_box(&img, None), Some((5, 420, 583, 251)));
-        // EXP lines in both: the battle log, and it stays there.
-        yellow_lines(&mut img, 20, 440);
-        yellow_lines(&mut img, 20, 310);
-        let battle = (2, 300, 285, 77);
-        assert_eq!(find_battle_box(&img, None), Some(battle));
-        assert_eq!(find_battle_box(&img, Some((5, 420, 583, 251))), Some(battle));
-        let mut items_only = img.clone();
-        for yy in 310..313 {
-            for xx in 20..60 {
-                set(&mut items_only, xx, yy, [0, 255, 255]);
-            }
-        }
-        assert_eq!(find_battle_box(&items_only, Some(battle)), Some(battle));
-        // Read from the main chat so far and no battle log with EXP: it stays the main chat.
-        assert_eq!(find_battle_box(&items_only, Some((5, 420, 583, 251))), Some((5, 420, 583, 251)));
     }
 
     #[test]
@@ -413,6 +454,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_battle_log_in_a_window_of_its_own() {
+        crate::skip_without_fixtures!();
+        // Goldpiggies's client: the battle log ("Kampfmeldung") dragged out into a small window
+        // above the general chat, whose lines end two rows above its bottom line.
+        let img = fixture("chat_two_windows.png");
+        let boxes = find_chat_boxes(&img);
+        assert_eq!(boxes.len(), 2, "{:?}", boxes);
+        assert_eq!(boxes[1], (1, 36, 286, 77));
+        assert!(has_exp_lines(&img.crop(boxes[1].0, boxes[1].1, boxes[1].2, boxes[1].3)));
+    }
+
+    #[test]
     fn no_false_positives() {
         crate::skip_without_fixtures!();
         for frame in [noise(1920, 1440), fill(800, 600, WHITE), fill(800, 600, GRAY), fill(800, 600, [0, 0, 0])] {
@@ -427,14 +480,286 @@ mod tests {
         // Right line interrupted (another window on top), no corner, no top line, no left line.
         assert_eq!(damaged(&|i| (40..60).for_each(|y| set(i, 596, y, black))), None);
         assert_eq!(damaged(&|i| set(i, 595, 19, black)), None);
-        assert_eq!(damaged(&|i| set(i, 560, 18, black)), None);
+        assert_eq!(damaged(&|i| set(i, 575, 18, black)), None);
         assert_eq!(damaged(&|i| (19..290).for_each(|y| set(i, 3, y, black))), None);
         // No bottom line and no input bar.
         assert_eq!(damaged(&|i| (0..610).for_each(|x| set(i, x, 270, black))), None);
-        // Too small to be the chat.
+        // A chat made as small as it goes (two lines) is still the chat; less than a line is not.
         let mut frame = noise(600, 400);
         draw_frame(&mut frame, 50, 400, 100, 130, false);
+        assert_eq!(find_chat_box(&frame), Some((50, 100, 400 - 12 - 50, 30)));
+        let mut frame = noise(600, 400);
+        draw_frame(&mut frame, 50, 400, 100, 110, false);
         assert_eq!(find_chat_box(&frame), None);
+    }
+
+    /// The two looks of a message area, measured on the real captures.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Look {
+        /// The chat window (`chat_exp_map.png`): two tabs (123 px each) left of the white top
+        /// line, the first one open (a gap in the line); the side lines run on past the gray line
+        /// above "Press the Enter key…"; the window's background darkens the map a lot.
+        Chat,
+        /// The battle log dragged out into a window of its own (`chat_two_windows.png`): one
+        /// 91 px tab, the side lines end two rows above the bottom line, which meets them
+        /// through diagonal corners; the map shows through more.
+        Window,
+    }
+
+    fn put(img: &mut Rgba, x: i64, y: i64, c: [u8; 3]) {
+        if x >= 0 && y >= 0 && x < img.w as i64 && y < img.h as i64 {
+            set(img, x as u32, y as u32, c);
+        }
+    }
+
+    /// The see-through background of a window: the map under `x0..x1` x `y0..y1`, darkened.
+    fn dim(img: &mut Rgba, (x0, y0, x1, y1): (i64, i64, i64, i64), keep: f32) {
+        for y in y0.max(0)..y1.min(img.h as i64) {
+            for x in x0.max(0)..x1.min(img.w as i64) {
+                let i = ((y as u32 * img.w + x as u32) * 4) as usize;
+                img.data[i..i + 3].iter_mut().for_each(|c| *c = (*c as f32 * keep) as u8);
+            }
+        }
+    }
+
+    /// A line of text like the chat font: 1 px strokes, 9 rows tall, starting at row `y`; rows
+    /// from `clip` on are cut off (the window shows text only inside its frame).
+    fn text_clip(img: &mut Rgba, x: i64, y: i64, len: i64, c: [u8; 3], clip: i64) {
+        let mut dot = |x: i64, y: i64| {
+            if y < clip {
+                put(img, x, y, c);
+            }
+        };
+        for k in 0..len {
+            dot(x + k, y + 4);
+            if k % 3 == 0 {
+                (0..9).for_each(|dy| dot(x + k, y + dy));
+            }
+        }
+    }
+
+    fn text(img: &mut Rgba, x: i64, y: i64, len: i64, c: [u8; 3]) {
+        text_clip(img, x, y, len, c, i64::MAX);
+    }
+
+    /// Draws a chat of `look` whose message area is `(x, y, w, h)`, cut where it leaves the
+    /// picture, with a yellow EXP line in each slot of `exp` and a white one in each of `white`.
+    fn draw_chat(img: &mut Rgba, look: Look, (x, y, w, h): (u32, u32, u32, u32), exp: &[u32], white: &[u32]) {
+        let (l, r, top, bottom) = (x as i64 - 1, (x + w + 12) as i64, y as i64, (y + h) as i64);
+        let tab = [206, 206, 206];
+        let line_top = match look {
+            Look::Chat => {
+                dim(img, (l - 3, top - 19, r + 4, bottom + 24), 0.25);
+                for yy in top - 17..top {
+                    [l, l + 123, l + 246].into_iter().for_each(|xx| put(img, xx, yy, tab));
+                }
+                (l..=l + 123).for_each(|xx| put(img, xx, top - 17, tab));
+                (l + 125..=l + 244).for_each(|xx| put(img, xx, top - 16, tab));
+                text(img, l + 20, top - 14, 70, WHITE);
+                text(img, l + 140, top - 14, 90, WHITE);
+                // Mail, settings and size buttons at the right of the tab row.
+                for k in 0..6 {
+                    for yy in top - 15..top - 5 {
+                        (0..10).for_each(|xx| put(img, r - 95 + k * 15 + xx, yy, [70, 110, 220]));
+                    }
+                }
+                (l + 123..=l + 246).for_each(|xx| put(img, xx, top - 1, tab));
+                (l + 247..=r - 4).for_each(|xx| put(img, xx, top - 1, WHITE));
+                (top..=bottom + 20).for_each(|yy| put(img, l, yy, WHITE));
+                put(img, l, bottom + 21, [143, 143, 143]);
+                (top + 1..=bottom + 22).for_each(|yy| put(img, r, yy, GRAY));
+                (l + 1..=r).for_each(|xx| put(img, xx, bottom, GRAY));
+                // "Press the Enter key to start chatting."
+                text(img, l + 4, bottom + 6, 200, WHITE);
+                LINE_TOP as i64
+            }
+            Look::Window => {
+                dim(img, (l + 1, top, r, bottom), 0.6);
+                dim(img, (l + 1, top - 16, l + 90, top), 0.6);
+                dim(img, (r - 12, top, r, bottom), 0.1);
+                (l + 2..=l + 87).for_each(|xx| put(img, xx, top - 17, WHITE));
+                put(img, l + 1, top - 16, WHITE);
+                put(img, l + 88, top - 17, GRAY);
+                put(img, l + 89, top - 16, GRAY);
+                (top - 15..top).for_each(|yy| put(img, l + 90, yy, GRAY));
+                (top - 15..=bottom - 2).for_each(|yy| put(img, l, yy, WHITE));
+                text(img, l + 5, top - 12, 75, WHITE);
+                for k in 0..3 {
+                    for yy in top - 14..top - 3 {
+                        (0..11).for_each(|xx| put(img, r - 49 + k * 15 + xx, yy, [90, 120, 230]));
+                    }
+                }
+                (l + 91..=r - 3).for_each(|xx| put(img, xx, top - 1, WHITE));
+                (top + 1..=bottom - 2).for_each(|yy| put(img, r, yy, GRAY));
+                put(img, r - 1, bottom - 1, GRAY);
+                put(img, l + 1, bottom - 1, GRAY);
+                (l + 2..=r - 2).for_each(|xx| put(img, xx, bottom, GRAY));
+                // The handle to resize the window, in the corner above the scrollbar's end.
+                for k in 0..4 {
+                    put(img, r - 3 - k, bottom - 6 + k, WHITE);
+                    put(img, r - 3 - k + 2, bottom - 6 + k + 2, WHITE);
+                }
+                8
+            }
+        };
+        put(img, r - 2, top - 1, GRAY);
+        put(img, r - 1, top, GRAY);
+        // The scrollbar: arrows at both ends, the thumb near the bottom.
+        for k in 0..4 {
+            for xx in r - 7 - k..=r - 7 + k {
+                put(img, xx, top + 2 + k, WHITE);
+                put(img, xx, bottom - 12 - k, WHITE);
+            }
+        }
+        for yy in (bottom - 40).max(top + 8)..bottom - 16 {
+            (r - 9..=r - 5).for_each(|xx| put(img, xx, yy, [107, 107, 107]));
+        }
+        for (slots, c) in [(exp, [255, 255, 0]), (white, WHITE)] {
+            for &k in slots {
+                text_clip(img, x as i64 + 2, top + line_top + (LINE_PITCH * k) as i64, (w as i64 - 6).min(170), c, bottom);
+            }
+        }
+    }
+
+    /// Noise in `lo..=255` per channel (a map, `lo` 200 a bright one), deterministic.
+    fn noise_from(w: u32, h: u32, lo: u8, seed: u32) -> Rgba {
+        let mut img = Rgba::new(w, h);
+        let mut s = seed | 1;
+        let span = 256 - lo as u32;
+        for p in img.data.chunks_exact_mut(4) {
+            for c in &mut p[..3] {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                *c = lo + (s % span) as u8;
+            }
+            p[3] = 255;
+        }
+        img
+    }
+
+    /// What the engine hands the OCR for a message area (`read_part`, then `prepare_text` at
+    /// scale 4), read back without OCR: each band of text rows is one line, sorted into its slot
+    /// by `slot_lines`. Returns the slots holding a line and the scale the picture got.
+    fn read_back(area: &Rgba) -> (Vec<usize>, u32) {
+        let part = read_part(area);
+        let (g, s) = prepare_text(&part, 4, 2600);
+        let ink: Vec<bool> = (0..g.h).map(|y| (0..g.w).any(|x| g.data[(y * g.w + x) as usize] < 128)).collect();
+        let mut lines = Vec::new();
+        let mut y = 0;
+        while y < ink.len() {
+            let start = y;
+            while y < ink.len() && ink[y] {
+                y += 1;
+            }
+            if y > start {
+                lines.push(TextLine { text: format!("{}' EXP received", 100 + lines.len()), x: 0.0, y: start as f32, w: 100.0, h: (y - start) as f32 });
+            }
+            y += 1;
+        }
+        let slots = slot_lines(&lines, s, part.h);
+        (slots.iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(k, _)| k).collect(), s)
+    }
+
+    /// The slots of the part read that hold the lines drawn in `drawn` (slots of the area).
+    fn expected_slots(h: u32, drawn: &[u32]) -> Vec<usize> {
+        let n = line_slots(h) as u32;
+        let last = drawn.iter().copied().filter(|k| *k < n).max().unwrap_or(0);
+        let first = if n <= READ_SLOTS { 0 } else { (last + 1).saturating_sub(READ_SLOTS) };
+        let mut v: Vec<usize> = drawn.iter().filter(|k| **k >= first && **k <= last).map(|k| (k - first) as usize).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn chats_of_every_size_anywhere_in_every_window() {
+        for (ww, wh) in [(1024, 768), (1920, 1440), (2560, 1440), (3840, 2160)] {
+            let maps = [noise_from(ww, wh, 120, 0x2545_f491 ^ ww), noise_from(ww, wh, 200, 0x9e37_79b9 ^ wh), fill(ww, wh, [24, 30, 40])];
+            let cases = [
+                // One line at the bottom-left, as the game opens it at the right edge, from the
+                // top edge (tabs cut off) over half the window, mid-sized, with the bottom line in
+                // the last row, the whole window.
+                (Look::Chat, (1, wh - 39, 300, 16)),
+                (Look::Chat, (ww - 13 - 580, wh / 3, 580, 251)),
+                (Look::Chat, (ww / 3, 1, ww / 2, wh / 2)),
+                (Look::Chat, (113, 77, 777, 333)),
+                (Look::Chat, (37, wh - 120, 420, 119)),
+                (Look::Chat, (1, 20, ww - 14, wh - 43)),
+                // The battle log in a window of its own: as narrow and low as it gets in the
+                // top-left corner, the size of the capture in the bottom-right corner, wide and
+                // flat, the whole window.
+                (Look::Window, (1, 18, 120, 18)),
+                (Look::Window, (ww - 13 - 286, wh - 78, 286, 77)),
+                (Look::Window, (ww - 900, wh / 4, 700, 61)),
+                (Look::Window, (1, 18, ww - 14, wh - 19)),
+            ];
+            for (i, (look, area)) in cases.into_iter().enumerate() {
+                let n = line_slots(area.3) as u32;
+                // Every other case shows a battle log that is not full yet (lines at the top).
+                let used = if i % 2 == 0 { n } else { (n / 2).max(1) };
+                let exp: Vec<u32> = (0..used).filter(|k| k % 2 == 0).collect();
+                let white: Vec<u32> = (0..used).filter(|k| k % 2 == 1).collect();
+                let mut frame = maps[i % 3].clone();
+                draw_chat(&mut frame, look, area, &exp, &white);
+                let what = format!("{look:?} {area:?} in {ww}x{wh}, map {}", i % 3);
+                assert_eq!(find_chat_boxes(&frame), vec![(area.0 as i32, area.1 as i32, area.2, area.3)], "{what}");
+                let shown = frame.crop(area.0 as i32, area.1 as i32, area.2, area.3);
+                assert!(has_exp_lines(&shown), "{what}");
+                let drawn: Vec<u32> = (0..used).collect();
+                let (slots, scale) = read_back(&shown);
+                assert_eq!(scale, 4, "{what}: OCR scale");
+                assert_eq!(slots, expected_slots(area.3, &drawn), "{what}: lines");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tall_battle_log_is_read_where_its_new_lines_are() {
+        // The chat as the game opens it is read whole.
+        let img = fixture("chat_exp_map.png");
+        let area = img.crop(4, 19, 580, 251);
+        assert!(matches!(read_part(&area), Cow::Borrowed(_)));
+        // 900 px tall (59 lines), 1500 wide: the newest 20 lines, 640 px of them, at the scale
+        // of a normal chat.
+        let mut frame = noise_from(1920, 1440, 120, 7);
+        let all: Vec<u32> = (0..59).collect();
+        draw_chat(&mut frame, Look::Chat, (100, 200, 1500, 900), &all, &[]);
+        let full = frame.crop(100, 200, 1500, 900);
+        let part = read_part(&full);
+        assert_eq!((part.w, part.h, line_slots(part.h)), (READ_W, 305, 20));
+        assert_eq!(prepare_text(&part, 4, 2600).1, 4);
+        assert_eq!(read_back(&full).0, (0..20).collect::<Vec<_>>());
+        // Not full yet (12 lines at the top): those.
+        let mut frame = noise_from(1920, 1440, 120, 7);
+        draw_chat(&mut frame, Look::Chat, (100, 200, 1500, 900), &(0..12).collect::<Vec<_>>(), &[]);
+        assert_eq!(read_back(&frame.crop(100, 200, 1500, 900)).0, (0..12).collect::<Vec<_>>());
+        // 30 lines: the last 20, from line 10 on; the line above the part leaves nothing.
+        let mut frame = noise_from(1920, 1440, 120, 7);
+        draw_chat(&mut frame, Look::Window, (100, 200, 600, 900), &(0..30).collect::<Vec<_>>(), &[]);
+        let full = frame.crop(100, 200, 600, 900);
+        assert_eq!(read_back(&full).0, (0..20).collect::<Vec<_>>());
+        let part = read_part(&full);
+        assert!(part.data[..(3 * part.w * 4) as usize].chunks_exact(4).all(|p| p[..3] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn only_the_newest_lines_of_a_chat() {
+        let mut frame = noise_from(1920, 1440, 120, 7);
+        draw_chat(&mut frame, Look::Chat, (100, 200, 580, 251), &(0..16).collect::<Vec<_>>(), &[]);
+        let area = frame.crop(100, 200, 580, 251);
+        let part = read_part_n(&area, 6, READ_W);
+        assert_eq!((part.w, part.h, line_slots(part.h)), (580, 95, 6));
+        // Lines 10 to 15 of the chat, the rows of line 9 above them blanked.
+        let row = |img: &Rgba, y: u32| img.data[(y * img.w * 4) as usize..((y + 1) * img.w * 4) as usize].to_vec();
+        assert!((3..95).all(|y| row(&part, y) == row(&area, 150 + y)));
+        assert!(row(&part, 0).chunks_exact(4).all(|p| p[..3] == [0, 0, 0]));
+        // Changing text changes the mask's fingerprint, the map behind it does not.
+        let mask = text_mask(&part);
+        let mut darker = part.clone().into_owned();
+        darker.data.chunks_exact_mut(4).filter(|p| p[..3].iter().all(|&c| c < 150)).for_each(|p| p[0] = p[0] / 2);
+        assert_eq!(mask_fingerprint(&text_mask(&darker)), mask_fingerprint(&mask));
+        let shorter = read_part_n(&area, 5, READ_W);
+        assert_ne!(mask_fingerprint(&text_mask(&shorter)), mask_fingerprint(&mask));
     }
 
     #[test]
@@ -517,5 +842,8 @@ mod tests {
         }
         assert_eq!(first_tab_open(&g, (4, 30, 280, 20)), Some(false));
         assert_eq!(first_tab_open(&Rgba::new(300, 60), (4, 30, 280, 20)), None);
+        // A narrow box: its tabs are not where this looks.
+        assert_eq!(first_tab_open(&f, (4, 30, 200, 20)), None);
     }
 }
+

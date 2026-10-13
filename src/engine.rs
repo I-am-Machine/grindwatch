@@ -8,8 +8,10 @@ use crate::perf::{self, Stage};
 use crate::platform;
 use grindwatch::bar::BarTracker;
 use grindwatch::barsteps::{self, BarSteps};
-use grindwatch::character::{CharRuntime, TickInput, Verdict};
-use grindwatch::chatbox::{find_battle_box, first_tab_open, prepare_text, slot_lines};
+use grindwatch::character::{CharRuntime, Verdict};
+use grindwatch::chatbox::{find_chat_boxes, first_tab_open, mask_fingerprint, prepare_mask, read_part_n, slot_lines, text_mask};
+use grindwatch::chatwins::{ChatTick, ChatWins};
+use grindwatch::expratio::{LineShare, Share};
 use grindwatch::config::{data_dir, AppConfig};
 use grindwatch::display::{self, Problem};
 use grindwatch::exptable::{need, ExpTable};
@@ -42,12 +44,12 @@ use std::time::{Duration, Instant};
 const TICK: Duration = Duration::from_millis(750);
 /// Seconds between header reads once the name is known (and while it is not).
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
-const CHAT_EVERY: f64 = 2.0;
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
 const SCAN_MIN_GAP: f64 = 4.0;
-/// OCR upscale factors used in turn for the chat; misreads depend on the factor, so the line
-/// tracker's votes over several readings cancel them out.
-const CHAT_SCALES: [u32; 3] = [3, 4, 2];
+/// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
+/// columns 56 px apart, 130 rows high), with this margin on every side.
+const EQUIP_PROBE_MARGIN: u32 = 4;
+const EQUIP_PROBE_SIZE: (u32, u32) = (57 + 2 * EQUIP_PROBE_MARGIN, 131 + 2 * EQUIP_PROBE_MARGIN);
 /// Consecutive reads of another confirmed name before the client counts as switched to it.
 const SWITCH_READS: u32 = 3;
 /// Reads of another name further apart than this start its count over.
@@ -63,9 +65,6 @@ const BASIC_EVERY: f64 = 1.5;
 /// Level readings kept, and how many must agree before the level shown changes.
 const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
-/// Failed full-frame scans before a known chat box is dropped (damage numbers and skill bubbles
-/// cover its frame lines for a moment all the time).
-const CHAT_KEEP_SCANS: u32 = 6;
 /// Length of the sliding window for EXP/h, so every client is measured over the same real time.
 const RATE_WINDOW: f64 = 900.0;
 /// Largest amount one pickup of a monster drop brings; more in one message is a trade or storage.
@@ -73,8 +72,11 @@ const MAX_DROP_STACK: u32 = 2;
 /// Seconds without a single changed pixel before a client counts as hanging (a live client
 /// always animates something; a lost connection freezes the picture behind its message box).
 const FROZEN_AFTER: f64 = 20.0;
-/// Seconds of chat reading without any EXP line before the battle-log hint is shown.
+/// Seconds of chat reading without any EXP line before the battle-log hint is shown (once the
+/// bar moved more than `BAR_AFTER_LINE` seconds after the last EXP line: kills the chat did not
+/// show).
 const NO_EXP_HINT_AFTER: f64 = 60.0;
+const BAR_AFTER_LINE: f64 = 15.0;
 /// Autohunt counts as stuck when it is on, the character has not moved for `STUCK_STILL` seconds
 /// and no EXP arrived for `STUCK_NO_EXP` seconds: it keeps hitting a monster that is already gone.
 const STUCK_STILL: f64 = 60.0;
@@ -197,8 +199,8 @@ const PORTRAIT_STEADY_SECS: f64 = 20.0;
 /// Weight share from which a character can no longer cast (game rule).
 const WEIGHT_NO_CAST: f64 = 0.9;
 /// OCR calls per tick (headers + chats); further reads wait for the next tick so the loop
-/// keeps its pace with many clients.
-const OCR_PER_TICK: u32 = 6;
+/// keeps its pace with many clients. A small battle log is read every tick (see `chatwins`).
+const OCR_PER_TICK: u32 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(Default))]
@@ -270,6 +272,18 @@ pub struct PotItem {
     pub removed: bool,
 }
 
+/// The weight of the autopot's potions a character carries now: in pots mode, once the weight of
+/// one piece of each is known. They are drunk while hunting, so they never fill the inventory.
+/// `None` otherwise (pots mode off, no potion known yet, weights still being learnt).
+fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::TelegramConfig, name: &str, now: f64) -> Option<f64> {
+    if !cfg.pots_active(name) {
+        return None;
+    }
+    let stocks: Vec<grindwatch::pots::Stock> = [false, true].into_iter().map(|hp| cfg.pot_sigs(name, hp)).filter(|s| !s.is_empty()).map(|s| pots.stock(&s, now)).collect::<Option<_>>()?;
+    let load = stocks.iter().map(|s| s.weight_now()).sum::<Option<f64>>()?;
+    (!stocks.is_empty()).then_some(load)
+}
+
 /// (`Default` only for tests: a character with nothing read yet.)
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
@@ -303,6 +317,18 @@ pub struct CharView {
     pub inv_since: f64,
     /// The SP ran dry while hunting with the inventory closed: the potions are probably gone.
     pub pots_dry: bool,
+    /// Pots mode: as the player set it (`None`: automatic), what automatic says now (one of the
+    /// autopot's potions is known), and whether it is on. Off, everything about potions above
+    /// stays empty.
+    pub pots_mode: Option<bool>,
+    pub pots_auto: bool,
+    pub pots_active: bool,
+    /// In pots mode: the weight without the autopot's potions once their weight is known, and
+    /// whether it is still being learnt (potions known, the weight of one piece not yet).
+    pub loot_weight: Option<u32>,
+    pub pot_weight_learning: bool,
+    /// What that weight gains per hour: the loot alone (what drinking takes off is added back).
+    pub loot_per_h: Option<f64>,
     /// (current, max, seconds since read) from the inventory window.
     pub weight: Option<(u32, u32, f64)>,
     pub hp: Option<Vital>,
@@ -310,6 +336,8 @@ pub struct CharView {
     pub base_per_h: Option<f64>,
     /// The rate comes from the battle log (exact) rather than the bar.
     pub rate_from_chat: bool,
+    /// The battle log misses lines: its rate is sized by the bar (see `grindwatch::expratio`).
+    pub rate_scaled: bool,
     /// The rate is a rough estimate from the EXP bar's pixel steps (battle log shows no EXP).
     pub rate_estimated: bool,
     /// Pixel steps of the Base bar seen so far and how many the estimate needs.
@@ -367,6 +395,9 @@ pub struct CharView {
     pub weight_soon: f64,
     /// The weight is not rising (nothing picked up lately).
     pub weight_steady: bool,
+    /// It hunts but picks nothing up (see `loot::LootWatch`): its inventory never gets full, so
+    /// there is no forecast, no storage run and no "full" message for it.
+    pub no_loot: bool,
     /// Weight gain per hour behind the forecast and where it comes from.
     pub weight_per_h: Option<(f64, WeightSource)>,
     pub spark: Vec<f32>,
@@ -383,6 +414,10 @@ pub struct CharView {
     pub card: Option<String>,
     /// Every card found since the tracker started: (time of day, name).
     pub cards: Vec<(String, String)>,
+    /// The equipment window (Alt+Q) while it is open: (x, y, w, h) in client pixels, title bar
+    /// included (see `grindwatch::equip::window_rect`). Only while the character's name is known and
+    /// shown (the calculator opens by name); the scans keep it current.
+    pub equip_win: Option<(i32, i32, i32, i32)>,
 }
 
 pub struct Shared {
@@ -492,7 +527,8 @@ pub enum ChatHint {
     NoTab,
     /// Another tab than "Kampfmeldung" is open.
     WrongTab,
-    /// The battle log is open but shows no EXP lines.
+    /// Chat windows are there, but none shows EXP lines (the battle log closed, or its EXP
+    /// messages switched off).
     NoExp,
 }
 
@@ -500,11 +536,11 @@ impl ChatHint {
     pub fn texts(self) -> (String, String) {
         let (title, body) = match self {
             ChatHint::NoExp => (
-                "Kampfmeldungen zeigen keine EXP",
-                "Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die EXP-Meldungen anhaken. Bis dahin misst der Tracker nur über den EXP-Balken.",
+                "Kampflog nicht erkannt: keine EXP-Meldungen",
+                "Kein Chatfenster zeigt EXP-Meldungen. Im Spiel den Kampflog offen lassen (Tab „Kampfmeldung“, vorn im Chatfenster oder als eigenes Fenster) und dort in den Einstellungen die EXP-Meldungen anhaken. Bis dahin misst der Tracker nur über den EXP-Balken.",
             ),
             ChatHint::WrongTab => (
-                "Kampfmeldungen nicht zu sehen: anderer Chat-Tab offen",
+                "Kampflog nicht erkannt: anderer Chat-Tab offen",
                 "Im Spiel im Chatfenster den ersten Tab links anklicken (deutscher Client: „Kampfmeldung“). Gerade ist ein anderer Tab offen, deshalb sieht der Tracker die Kampfmeldungen nicht.",
             ),
             ChatHint::NoItems => (
@@ -512,8 +548,8 @@ impl ChatHint {
                 "Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis.",
             ),
             ChatHint::NoTab => (
-                "Kampfmeldungen nicht zu sehen",
-                "Der Tracker findet das Chatfenster mit den Kampfmeldungen nicht: es ist zu, zu klein, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster unten links offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn. Bis dahin misst der Tracker nur über den EXP-Balken.",
+                "Kampflog nicht erkannt",
+                "Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken.",
             ),
         };
         (title.into(), body.into())
@@ -522,30 +558,39 @@ impl ChatHint {
     /// Short line for the overview.
     pub fn short(self) -> &'static str {
         match self {
-            ChatHint::NoExp => "Kampfmeldungen: EXP im Spiel einschalten",
-            ChatHint::WrongTab => "Kampfmeldungen nicht zu sehen: ersten Chat-Tab öffnen",
-            ChatHint::NoTab => "Kampfmeldungen nicht zu sehen",
+            ChatHint::NoExp => "Kampflog nicht erkannt: keine EXP-Meldungen",
+            ChatHint::WrongTab => "Kampflog nicht erkannt: ersten Chat-Tab öffnen",
+            ChatHint::NoTab => "Kampflog nicht erkannt",
             ChatHint::NoItems => "Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)",
         }
     }
 }
 
-/// What a client's battle log looks like right now.
+/// What a client's chat windows look like right now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChatState {
-    pub exp_lines: u64,
+    /// A chat window delivers EXP lines: one came lately, or the bar has not moved since the
+    /// last one (nothing killed meanwhile).
+    pub exp_box: bool,
     pub box_found: bool,
     pub first_tab_open: Option<bool>,
     pub scans_failed: u32,
-    /// Seconds the chat has been read without seeing any EXP line.
+    /// Seconds the chat windows have been read without any EXP line (since the last one).
     pub silent_secs: f64,
     /// The character is expected to receive EXP (autohunt on or bar moving).
     pub expects_exp: bool,
 }
 
+/// Whether the chat windows deliver EXP lines: the last one (`exp_seen`) came lately, or the bar
+/// has not moved since (nothing was killed meanwhile). A battle log closed while hunting stops
+/// delivering once the bar moves without a line.
+fn exp_delivering(exp_seen: Option<f64>, bar_moved_at: Option<f64>, now: f64) -> bool {
+    exp_seen.is_some_and(|t| now - t < NO_EXP_HINT_AFTER || bar_moved_at.map_or(true, |b| b <= t + BAR_AFTER_LINE))
+}
+
 /// Decides whether a client needs a hint about its battle log.
 pub fn chat_hint(c: ChatState) -> Option<ChatHint> {
-    if c.exp_lines > 0 {
+    if c.exp_box {
         None
     } else if !c.box_found {
         (c.scans_failed >= 3).then_some(ChatHint::NoTab)
@@ -576,6 +621,18 @@ struct Stats {
     chat_since: Option<f64>,
     gains: VecDeque<(f64, u64)>,
     counted_base: u64,
+    /// The bar against the lines (see `grindwatch::expratio`), the factor line EXP is scaled with
+    /// (above 1 when the battle log misses lines), and the line EXP so scaled, added up as it
+    /// came.
+    share: LineShare,
+    line_share: Option<Share>,
+    factor: f64,
+    scaled_base: f64,
+    /// Last time the bar's EXP total grew.
+    bar_moved_at: Option<f64>,
+    /// Lines of the chat window EXP counts from: another size of window misses another share of
+    /// the lines, so the comparison with the bar starts over.
+    exp_slots: Option<usize>,
     /// Last bar fraction that was fully visible, with the base EXP total at that moment, so the
     /// fraction can be carried forward while the end of the fill is covered.
     known_frac: Option<(f64, f64)>,
@@ -612,6 +669,12 @@ impl Stats {
             chat_since: None,
             gains: VecDeque::new(),
             counted_base: 0,
+            share: LineShare::default(),
+            line_share: None,
+            factor: 1.0,
+            scaled_base: 0.0,
+            bar_moved_at: None,
+            exp_slots: None,
             known_frac: None,
             steps: BarSteps::default(),
             loot: BTreeMap::new(),
@@ -643,6 +706,12 @@ impl Stats {
         self.chat_since = None;
         self.gains.clear();
         self.counted_base = 0;
+        self.share.clear();
+        self.line_share = None;
+        self.factor = 1.0;
+        self.scaled_base = 0.0;
+        self.bar_moved_at = None;
+        self.exp_slots = None;
         self.steps.reset();
         self.loot.clear();
         self.loot_times.clear();
@@ -669,23 +738,44 @@ impl Stats {
 
 
     /// Base EXP per hour over the last `RATE_WINDOW` seconds of real time (or since reading the
-    /// battle log started), the same window for every client.
+    /// battle log started), the same window for every client. Scaled by the bar when the battle
+    /// log misses lines (see `grindwatch::expratio`).
     fn chat_rate(&self, now: f64) -> Option<f64> {
         let span = (now - self.chat_since?).min(RATE_WINDOW);
         if span < 90.0 || self.rt.session.lines == 0 {
             return None;
         }
         let sum: u64 = self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum();
-        Some(sum as f64 / span * 3600.0)
+        Some(sum as f64 / span * 3600.0 * self.factor)
     }
 
-    /// Base EXP gained this session: the battle log once it delivers lines (exact), else the bar.
+    /// Base EXP gained this session: the battle log once it delivers lines (scaled by the bar
+    /// where it misses lines), else the bar.
     fn base_total(&self) -> f64 {
         if self.rt.session.lines > 0 {
-            self.rt.session.base as f64
+            self.scaled_base
         } else {
             self.rt.bar.gained
         }
+    }
+
+    /// Takes this tick's line EXP and bar EXP into the comparison of the two; `px_exp`: EXP of
+    /// one bar pixel (`None` while the level or bar length is unknown).
+    fn compare_bar(&mut self, now: f64, bar_before: f64, px_exp: Option<f64>, exp_slots: Option<usize>, tolerance_pct: f64) {
+        if exp_slots.is_some() && exp_slots != self.exp_slots {
+            self.share.clear();
+            self.exp_slots = exp_slots;
+        }
+        let base = self.rt.session.base;
+        self.scaled_base += base.saturating_sub(self.counted_base) as f64 * self.factor;
+        let bar = self.rt.bar.gained;
+        if bar > bar_before {
+            self.bar_moved_at = Some(now);
+            // Right on a pixel step: both totals for the comparison.
+            self.share.sample(now, base as f64, bar);
+        }
+        self.line_share = px_exp.and_then(|px| self.share.share(px));
+        self.factor = self.line_share.map_or(1.0, |s| s.factor(tolerance_pct));
     }
 }
 
@@ -718,11 +808,8 @@ struct Client {
     switch: Option<Pending>,
     next_header: f64,
     last_scan: f64,
-    chat_box: Option<(i32, i32, u32, u32)>,
-    chat_scans_failed: u32,
-    chat_tab_first: Option<bool>,
-    next_chat: f64,
-    chat_reads: usize,
+    /// Every chat window of the client, each with its own line memory (see `grindwatch::chatwins`).
+    chats: ChatWins,
     map: Option<String>,
     map_reads: VecDeque<String>,
     autohunt: Option<AutoHunt>,
@@ -752,6 +839,10 @@ struct Client {
     weight_hist: VecDeque<(f64, u32)>,
     /// Last weight read that the per-map log continues from.
     weight_prev: Option<(f64, u32, Option<String>)>,
+    /// Whether the character picks anything up while hunting (see `loot::LootWatch`), and
+    /// whether the last view said it does not (its weight then stays out of the per-map log).
+    loot_watch: loot::LootWatch,
+    no_loot: bool,
     /// The last raw weight read, to confirm a big change by a second identical read.
     weight_raw: Option<(u32, u32)>,
     /// A portrait seen in the equipment window: fingerprint, first seen, times seen in a row,
@@ -811,8 +902,8 @@ struct Client {
     cover: f32,
     /// EXP lines already written to the kill probe log.
     probe_lines: u64,
-    /// Pixels of the last header, map label and chat that went through OCR (and how often the
-    /// chat was read as it is): unchanged pixels need no new OCR.
+    /// Pixels of the last header and map label that went through OCR: unchanged pixels need no
+    /// new OCR (the chat windows keep theirs).
     header_fp: Option<u64>,
     /// Where the character window is: the small HUD line ("Lv.53 Name" over the HP and SP bars,
     /// offset from its usual place at the top left), or the big "Basic Information" window (Alt+V
@@ -828,7 +919,6 @@ struct Client {
     basic_weight: Option<(u32, u32)>,
     basic_misses: u32,
     map_fp: Option<u64>,
-    chat_fp: Option<(u64, u32)>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
     disconnected: Option<bool>,
     frozen_alerted: bool,
@@ -861,6 +951,11 @@ struct Client {
     /// When the HUD came back after the client was out of the game. Waits (no EXP, SP dry,
     /// standing still) count from here, never through the time outside.
     back_at: f64,
+    /// The open equipment window (x, y, w, h in client pixels, see `equip::window_rect`), and
+    /// the place (`portrait::equip_panel`) it was last seen at, kept after it closed: the game
+    /// opens it there again (see `equip_probe`).
+    equip_win: Option<(i32, i32, i32, i32)>,
+    equip_at: Option<(u32, u32)>,
 }
 
 /// What a full scan saw of the HUD, for the out-of-game state.
@@ -924,6 +1019,12 @@ enum NameStep {
 }
 
 impl Client {
+    /// The header shows this client's character: its name, no other one coming, no lobby and no
+    /// loading screen. The calculator's reads (and the button at the equipment window) need it.
+    fn calc_ready(&self) -> bool {
+        self.name.is_some() && self.switch.is_none() && !self.confirm && !self.loading && self.lobby.is_none()
+    }
+
     fn new(id: isize) -> Self {
         Self {
             first_seen: 0.0,
@@ -934,11 +1035,7 @@ impl Client {
             switch: None,
             next_header: 0.0,
             last_scan: -1e9,
-            chat_box: None,
-            chat_scans_failed: 0,
-            chat_tab_first: None,
-            next_chat: 0.0,
-            chat_reads: 0,
+            chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
             autohunt: None,
@@ -958,6 +1055,8 @@ impl Client {
             weight: None,
             weight_hist: VecDeque::new(),
             weight_prev: None,
+            loot_watch: Default::default(),
+            no_loot: false,
             weight_raw: None,
             portrait_cand: None,
             name_seen: f64::MIN,
@@ -1000,7 +1099,6 @@ impl Client {
             basic_weight: None,
             basic_misses: 0,
             map_fp: None,
-            chat_fp: None,
             disconnected: None,
             frozen_alerted: false,
             display: None,
@@ -1016,6 +1114,8 @@ impl Client {
             charselect_text: None,
             confirm: false,
             back_at: f64::NEG_INFINITY,
+            equip_win: None,
+            equip_at: None,
         }
     }
 
@@ -1077,6 +1177,7 @@ impl Client {
         self.bar_seen = None;
         self.weight_prev = None;
         self.weight_raw = None;
+        self.loot_watch.reset();
         self.stats.loot_clock = None;
         // "No EXP since …" starts over with the first EXP after the return.
         self.stats.rt.hunt.last_gain = None;
@@ -1097,6 +1198,7 @@ impl Client {
         self.weight_hist.clear();
         self.weight_prev = None;
         self.weight_raw = None;
+        self.loot_watch.reset();
         self.bar_seen = None;
     }
 
@@ -1269,6 +1371,8 @@ impl Client {
         self.kill_total += new;
         self.party_total += exp_new;
         keep(&mut self.kill_times, new);
+        // Monsters dying around it, for whether it loots: its own bars or the EXP messages.
+        self.loot_watch.kills(now, bar_new.max(exp_new));
     }
 
     /// Whether enough readings agree on the level shown.
@@ -1295,6 +1399,8 @@ impl Client {
         self.pot_guess = false;
         self.portrait_cand = None;
         self.weight = None;
+        self.loot_watch.reset();
+        self.no_loot = false;
         self.stuck_since = None;
         self.stats = Stats::new(level);
         self.restart_kills();
@@ -1445,7 +1551,56 @@ fn load_loot_log() -> LootLog {
             }
         }
     }
+    if apply_loot_cleanup(&data_dir(), &mut log) {
+        let _ = log.save(&path);
+    }
     log
+}
+
+/// One pickup to take out again, as named in `loot-bereinigung.json`.
+#[derive(serde::Deserialize)]
+struct BogusPickup {
+    datum: String,
+    uhrzeit: String,
+    charakter: String,
+    item: String,
+}
+
+/// Takes pickups that were counted by mistake out of `loot-protokoll.csv` and the per-map log,
+/// once: they are listed in `loot-bereinigung.json` in the data folder (Datum, Uhrzeit,
+/// Charakter, Item as in the protocol). Both files are kept as `.vor-loot-bereinigung` first, what
+/// was taken out goes to `loot-bereinigung.txt`, and the list is renamed to `.erledigt`. Returns
+/// whether the log changed. A build of 13.10.2026 counted lines that were still visible in a chat
+/// window again each time it switched windows; this is how those are cleaned up.
+fn apply_loot_cleanup(dir: &std::path::Path, log: &mut LootLog) -> bool {
+    let list_path = dir.join("loot-bereinigung.json");
+    let Ok(list) = std::fs::read(&list_path) else { return false };
+    let Ok(bogus) = serde_json::from_slice::<Vec<BogusPickup>>(&list) else { return false };
+    let csv_path = dir.join("loot-protokoll.csv");
+    let Ok(csv) = std::fs::read(&csv_path) else { return false };
+    let csv = String::from_utf8_lossy(&csv).into_owned();
+    let _ = std::fs::copy(&csv_path, dir.join("loot-protokoll.csv.vor-loot-bereinigung"));
+    let _ = std::fs::copy(dir.join("loot-maps.json"), dir.join("loot-maps.json.vor-loot-bereinigung"));
+    let (mut kept, mut report) = (String::with_capacity(csv.len()), String::new());
+    for line in csv.split_inclusive('\n') {
+        let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split(';').collect();
+        let hit = f.len() >= 7 && bogus.iter().any(|b| f[0].trim_start_matches('\u{feff}') == b.datum && f[1] == b.uhrzeit && f[2] == b.charakter && f[4] == b.item);
+        if hit {
+            let amount = f[5].parse().unwrap_or(1);
+            let zeny = f[6].parse().unwrap_or(0);
+            log.remove_pickup(f[2], f[3], f[4], amount, zeny);
+            report.push_str(line);
+        } else {
+            kept.push_str(line);
+        }
+    }
+    let changed = !report.is_empty();
+    if changed {
+        let _ = std::fs::write(&csv_path, kept);
+    }
+    let _ = std::fs::write(dir.join("loot-bereinigung.txt"), format!("Herausgenommen ({}):\r\n{}", chrono::Local::now().format("%d.%m.%Y %H:%M"), report));
+    let _ = std::fs::rename(&list_path, dir.join("loot-bereinigung.json.erledigt"));
+    changed
 }
 
 /// Kill totals per character. Counts of earlier versions have no counting time behind them, so
@@ -1597,7 +1752,7 @@ fn to_native(lines: Vec<TextLine>, factor: u32) -> Vec<TextLine> {
 /// cross-check each other: the battle-log rate of each is compared with the median of the others.
 fn party_check(views: &mut [CharView]) {
     let rates: Vec<(Option<String>, Option<f64>)> =
-        views.iter().map(|v| (v.map.clone(), v.base_per_h.filter(|_| v.rate_from_chat && v.state == ClientState::Live))).collect();
+        views.iter().map(|v| (v.map.clone(), v.base_per_h.filter(|_| v.rate_from_chat && !v.rate_scaled && v.state == ClientState::Live))).collect();
     for (i, v) in views.iter_mut().enumerate() {
         let (Some(map), Some(rate)) = (&rates[i].0, rates[i].1) else { continue };
         let mut others: Vec<f64> =
@@ -1926,8 +2081,11 @@ impl Engine {
     fn calc_scan(&mut self, id: isize, frame: &Rgba, now: f64) -> Duration {
         use grindwatch::equip;
         let mut dur = Duration::ZERO;
-        let Some(c) = self.clients.get(&id) else { return dur };
-        let Some(name) = c.name.clone().filter(|_| c.switch.is_none() && !c.confirm && !c.loading && c.lobby.is_none()) else { return dur };
+        let Some(c) = self.clients.get_mut(&id) else { return dur };
+        let Some(name) = c.name.clone().filter(|_| c.calc_ready()) else {
+            c.equip_win = None;
+            return dur;
+        };
         if let Some(lv) = c.level {
             grindwatch::calc::note_level(&name, lv);
         }
@@ -1937,6 +2095,11 @@ impl Engine {
         }
         // Only the first tab holds the worn gear; another open tab is no read (and no closing).
         let panel = portrait::equip_panel(frame).map(|(bx, top)| (bx, top, equip::normal_tab(frame, bx, top) != Some(false)));
+        // Where it is, on any tab, for the calculator button beside it.
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.equip_win = panel.map(|(bx, top, _)| equip::window_rect(bx, top));
+            c.equip_at = panel.map(|(bx, top, _)| (bx, top)).or(c.equip_at);
+        }
         match panel {
             Some((_, _, false)) => {}
             Some((bx, top, true)) => {
@@ -2005,6 +2168,22 @@ impl Engine {
             }
         }
         dur + t.elapsed()
+    }
+
+    /// The equipment window between two full scans (they come only every few seconds per
+    /// client): looked for every tick at the place it was last seen, where the game opens it
+    /// again, so the calculator button beside it comes and goes within a tick. A window opened or
+    /// moved elsewhere is found by the next full scan. One small grab of the preview.
+    fn equip_probe(&mut self, id: isize) {
+        let Some(c) = self.clients.get(&id) else { return };
+        let Some((bx, top)) = c.equip_at.filter(|_| c.calc_ready()) else { return };
+        let (x, y) = (bx.saturating_sub(EQUIP_PROBE_MARGIN), top.saturating_sub(EQUIP_PROBE_MARGIN));
+        let (w, h) = EQUIP_PROBE_SIZE;
+        let found = self.grab(id, x as i32, y as i32, w, h).and_then(|img| portrait::equip_panel(&img));
+        let here = found == Some((bx - x, top - y));
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.equip_win = here.then(|| grindwatch::equip::window_rect(bx, top));
+        }
     }
 
     /// OCR of a whole client picture in tiles the OCR takes at scale 2, overlapping so a window
@@ -2340,20 +2519,10 @@ impl Engine {
                 c.map_at = now;
             }
         }
-        match find_battle_box(&frame, c.chat_box) {
-            Some(b) => {
-                c.chat_box = Some(b);
-                c.chat_scans_failed = 0;
-                c.chat_tab_first = first_tab_open(&frame, b).or(c.chat_tab_first);
-            }
-            None => {
-                c.chat_scans_failed += 1;
-                if c.chat_scans_failed >= CHAT_KEEP_SCANS {
-                    c.chat_box = None;
-                    c.chat_tab_first = None;
-                }
-            }
-        }
+        // Every chat window, each with its own line memory: a new one (or one that moved) only
+        // sets where its count starts.
+        let boxes = find_chat_boxes(&frame);
+        c.chats.scan(now, &boxes, |b| first_tab_open(&frame, b));
         // A read close to the last accepted one counts at once; a big change (storage, a misread
         // digit of a partly covered inventory) only when the next read confirms it.
         // The big character window shows the weight too.
@@ -2363,16 +2532,33 @@ impl Engine {
             c.weight_raw = Some((cur, max));
             (near || confirmed).then_some((cur, max))
         });
+        // Whether it picks anything up: judged from the weight reads while hunting only.
+        if c.autohunt != Some(AutoHunt::On) || c.switch.is_some() {
+            c.loot_watch.reset();
+        } else if let Some((cur, _)) = weight_read {
+            c.loot_watch.weight(now, cur);
+        }
         if let Some((cur, max)) = weight_read {
             let was = c.weight.map_or(0.0, |w| w.0 as f64 / w.1.max(1) as f64);
             let share = cur as f64 / max.max(1) as f64;
             let warn = self.cfg.weight_warn_pct / 100.0;
+            // In pots mode the inventory is full by the weight without the autopot's potions:
+            // drinking them frees what they weigh.
+            let load = match (&c.name, &self.notifier) {
+                (Some(n), Some(tg)) => pot_load(&c.pots, &tg.state().cfg, n, now),
+                _ => None,
+            };
+            let loaded = |w: u32| (w as f64 - load.unwrap_or(0.0)).max(0.0) / max.max(1) as f64;
+            let (full_was, full_now) = (c.weight.map_or(0.0, |w| loaded(w.0)), loaded(cur));
             // During a character change the weight may be the new one's: it goes to nobody.
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 if share >= WEIGHT_NO_CAST && was < WEIGHT_NO_CAST {
                     self.alerts.push(format!("{}: Gewicht {:.0} %, ab 90 % kann der Char nicht mehr casten", n, share * 100.0));
-                } else if share >= warn && was < warn {
-                    self.alerts.push(format!("{}: Inventar voll ({:.0} % Gewicht)", n, share * 100.0));
+                } else if full_now >= warn && full_was < warn {
+                    match load {
+                        Some(_) => self.alerts.push(format!("{}: Inventar voll ({:.0} % Gewicht ohne Pots)", n, full_now * 100.0)),
+                        None => self.alerts.push(format!("{}: Inventar voll ({:.0} % Gewicht)", n, share * 100.0)),
+                    }
                 }
             }
             // Storage or selling: the live trend starts over.
@@ -2388,7 +2574,7 @@ impl Engine {
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 let steps = self.notifier.as_ref().map_or(grindwatch::notify::WEIGHT_STEPS, |n| n.state().cfg.weight_steps());
-                self.events.extend(w.weight(now, cur, max, steps));
+                self.events.extend(w.weight_with_pots(now, cur, max, steps, load.map(|l| (l.round() as u32).min(cur))));
             }
             // The live trend only covers autohunt time: standing around says nothing about how
             // fast the inventory fills while hunting.
@@ -2401,7 +2587,8 @@ impl Engine {
             }
             // Learn the gain per character and map, only while autohunt runs.
             if let (Some(name), Some(map), Some((t, from, prev_map))) = (&c.name, &c.map, &c.weight_prev) {
-                if c.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && c.switch.is_none() {
+                // A character that loots nothing says nothing about what the map brings.
+                if c.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && c.switch.is_none() && !c.no_loot {
                     self.weight_log_dirty |= self.weight_log.add(name, map, now - t, *from, cur, max);
                 }
             }
@@ -2442,22 +2629,18 @@ impl Engine {
             if c.inv_view.0 != view {
                 c.inv_view = (view, now);
             }
-            if view == InvView::Potions {
+            // Out of pots mode only a closed inventory matters (the weight shows on every tab).
+            let active = self.notifier.as_ref().is_some_and(|n| n.state().cfg.pots_active(&name));
+            let missing = if active { view != InvView::Potions } else { view == InvView::Closed };
+            if !missing {
                 c.inv_sent = false;
             }
             let hunting = c.autohunt == Some(AutoHunt::On);
-            // Another tab only matters for a character whose potions are counted: the weight
-            // shows on every tab.
-            let pots_active = self.notifier.as_ref().is_some_and(|n| {
-                let cfg = &n.state().cfg;
-                !cfg.pot_items(&name, false).is_empty() || !cfg.pot_items(&name, true).is_empty()
-            });
-            let matters = view == InvView::Closed || (view == InvView::OtherTab && pots_active);
-            if matters && hunting && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
+            if missing && hunting && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
                 c.inv_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::Inventory { tab: view == InvView::OtherTab },
+                    what: What::Inventory { tab: view == InvView::OtherTab, pots: active },
                     map: c.map.clone(),
                     at: now,
                     cause: None,
@@ -2471,7 +2654,21 @@ impl Engine {
                 if let Some(n) = &self.notifier {
                     let mut st = n.state();
                     let mut added = false;
+                    // Found while hunting: loot. If it was taken for a potion before, it leaves the
+                    // lists again (not as "taken out by the player", so it may come back if the
+                    // autopot really drinks it).
+                    for sig in c.pots.looted() {
+                        for hp in [false, true] {
+                            if grindwatch::pots::listed(st.cfg.pot_items(&name, hp), &sig) {
+                                st.cfg.unlist_pot_item(&name, hp, &sig);
+                                added = true;
+                            }
+                        }
+                    }
                     for u in c.pots.consumables() {
+                        if u.loot {
+                            continue;
+                        }
                         let hp = match u.kind {
                             Some(grindwatch::pots::PotKind::Sp) => false,
                             Some(grindwatch::pots::PotKind::Hp) => true,
@@ -2501,7 +2698,9 @@ impl Engine {
                 }
                 // Running out (all SP items together, all heal items together): once when they
                 // last less than an hour, once when they are gone; again after new ones came in.
-                for hp in [false, true] {
+                // Only in pots mode (just found the first potion: on from now).
+                let active = self.notifier.as_ref().is_some_and(|n| n.state().cfg.pots_active(&name));
+                for hp in [false, true].into_iter().filter(|_| active) {
                     let sigs = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.pot_sigs(&name, hp));
                     let Some(grindwatch::pots::Stock { count, rate, .. }) = c.pots.stock(&sigs, now) else { continue };
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
@@ -2820,38 +3019,39 @@ impl Engine {
             c.party_clock = None;
         }
         if switched {
-            c.chat_box = None;
+            c.chats.clear();
         }
     }
 
-    fn read_chat(&mut self, id: isize, now: f64) -> Option<Vec<String>> {
-        let c = self.clients.get_mut(&id)?;
-        let (x, y, w, h) = c.chat_box?;
-        if now < c.next_chat || self.ocr_left == 0 {
-            return None;
+    /// Reads the client's chat windows that are due (see `grindwatch::chatwins`): each one through
+    /// the OCR when its text changed, and what EXP and pickups the counting windows brought.
+    fn read_chats(&mut self, id: isize, now: f64) -> ChatTick {
+        let Some(due) = self.clients.get(&id).map(|c| c.chats.due(now)) else { return ChatTick::default() };
+        for i in due {
+            if self.ocr_left == 0 || self.ocr.is_none() {
+                break;
+            }
+            let Some(c) = self.clients.get_mut(&id) else { break };
+            let plan = c.chats.plan(i, now);
+            let (x, y, _, h) = plan.rect;
+            let Some(area) = self.grab(id, x, y, plan.w, h) else { continue };
+            // A window of any size: a big one is read where its newest lines are, like a normal
+            // one (see `chatbox::read_part_n`), so its OCR costs no more and keeps its scale.
+            let part = read_part_n(&area, plan.slots, plan.w);
+            let mask = text_mask(&part);
+            let Some(c) = self.clients.get_mut(&id) else { break };
+            let Some(scale) = c.chats.want_ocr(i, mask_fingerprint(&mask), now) else { continue };
+            self.ocr_left -= 1;
+            let Some(o) = self.ocr.as_mut() else { break };
+            let t = Instant::now();
+            let (g, s) = prepare_mask(mask, scale, o.max_dim);
+            let lines = o.engine.recognize_lines(&g).ok().map(|v| slot_lines(&v, s, part.h));
+            perf::add(Stage::OcrChat, t.elapsed());
+            if let (Some(lines), Some(c)) = (lines, self.clients.get_mut(&id)) {
+                c.chats.take(i, now, lines, &self.parser);
+            }
         }
-        c.next_chat = now + CHAT_EVERY;
-        let img = self.grab(id, x, y, w, h)?;
-        // Unchanged chat that was already read at every OCR scale: nothing new to read.
-        let fp = img.fingerprint();
-        let c = self.clients.get_mut(&id)?;
-        let reads = match c.chat_fp {
-            Some((f, n)) if f == fp => n,
-            _ => 0,
-        };
-        if reads >= CHAT_SCALES.len() as u32 {
-            return None;
-        }
-        c.chat_fp = Some((fp, reads + 1));
-        let scale = CHAT_SCALES[c.chat_reads % CHAT_SCALES.len()];
-        c.chat_reads += 1;
-        self.ocr_left -= 1;
-        let o = self.ocr.as_mut()?;
-        let t = Instant::now();
-        let (g, s) = prepare_text(&img, scale, o.max_dim);
-        let r = o.engine.recognize_lines(&g).ok().map(|v| slot_lines(&v, s, h));
-        perf::add(Stage::OcrChat, t.elapsed());
-        r
+        self.clients.get_mut(&id).map_or_else(ChatTick::default, |c| c.chats.settle(now))
     }
 
     fn update_client(&mut self, id: isize, now: f64) {
@@ -2885,7 +3085,8 @@ impl Engine {
         if c.name.is_none() || c.loading || c.confirm {
             return;
         }
-        let chat = self.read_chat(id, now);
+        self.equip_probe(id);
+        let chat = self.read_chats(id, now);
         // Alone on its map (among the clients here), a character shares EXP with nobody.
         let solo = self.clients.get(&id).and_then(|c| c.map.clone()).map_or(false, |m| {
             !self.clients.iter().any(|(o, oc)| *o != id && !oc.out_of_game() && oc.map.as_ref().map_or(false, |om| same_map(om, &m)))
@@ -2931,10 +3132,10 @@ impl Engine {
         if let Some(l) = header_level {
             st.level = l;
         }
-        if c.chat_box.is_some() && st.chat_gain0.is_none() {
+        if c.chats.found() && st.chat_gain0.is_none() {
             st.chat_gain0 = Some(st.rt.bar.gained);
         }
-        if chat.is_some() && st.chat_since.is_none() {
+        if chat.read && st.chat_since.is_none() {
             st.chat_since = Some(now);
         }
         if st.chat_since.is_some() && st.weight_at_chat.is_none() {
@@ -2955,9 +3156,16 @@ impl Engine {
             st.bars = Some(b);
         }
         let gain_before = st.rt.hunt.last_gain;
+        let bar_before = st.rt.bar.gained;
         let mut level = st.level;
-        st.rt.tick_with(
-            TickInput { now, ocr_lines: chat.as_deref(), bar: bars.and_then(|b| b.base.map(|f| (f, b.len))) },
+        // The read of the window EXP counts from (its own line memory followed it already).
+        let ChatTick { exp: exp_read, items: pickups, .. } = chat;
+        let (exp_raw, exp_out) = exp_read.map_or((None, None), |(r, o)| (Some(r), Some(o)));
+        let exp_tick = exp_raw.is_some();
+        st.rt.tick_chat(
+            now,
+            exp_raw.as_deref().zip(exp_out),
+            bars.and_then(|b| b.base.map(|f| (f, b.len))),
             &self.parser,
             table,
             self.cfg.idle_pause_secs as f64,
@@ -2967,14 +3175,11 @@ impl Engine {
         st.level = level;
         // Base EXP messages finalized in this tick: one per monster killed (with the time each
         // was first read, and its base EXP).
-        let exp_vals: Vec<(f64, u64)> = if chat.is_some() { st.rt.last_exp.clone() } else { Vec::new() };
+        let exp_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_exp.clone() } else { Vec::new() };
         let exp_works = st.rt.session.lines > 0;
-        // Lines finalized in this tick that are item pickups ("You got Fly Wing (1).").
-        let pickups: Vec<(String, u32)> = if chat.is_some() {
-            st.rt.last_finalized.iter().filter(|(_, exp)| exp.is_none()).filter_map(|(readings, _)| loot::vote_pickup(readings)).collect()
-        } else {
-            Vec::new()
-        };
+        // The bar against the lines: EXP of one bar pixel at this level.
+        let px_exp = st.bars.and_then(|b| need(table, st.level).map(|n| n as f64 / b.len.max(1) as f64));
+        st.compare_bar(now, bar_before, px_exp, c.chats.exp_window().map(|w| w.slots()), self.cfg.tolerance_pct);
         let base = st.rt.session.base;
         if base > st.counted_base {
             st.gains.push_back((now, base - st.counted_base));
@@ -3025,8 +3230,11 @@ impl Engine {
         }
         // SP potions used up while the inventory is closed (so they could not be counted): the SP
         // ran dry after the last EXP and nothing comes in although autohunt is on. Only for a
-        // character known to drink SP potions.
-        let pots_on = self.notifier.as_ref().is_some_and(|n| !n.state().cfg.pot_items(&name, false).is_empty());
+        // character in pots mode known to drink SP potions.
+        let pots_on = self.notifier.as_ref().is_some_and(|n| {
+            let st = n.state();
+            st.cfg.pots_active(&name) && !st.cfg.pot_items(&name, false).is_empty()
+        });
         let sigs = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.sp_sigs(&name));
         let pots_seen = c.pots.stock(&sigs, now).is_some_and(|s| s.count > 0 && s.age < 120.0);
         if pots_on
@@ -3065,7 +3273,7 @@ impl Engine {
         let st = &mut c.stats;
         // Hunting time on the map for the per-map loot log: battle log with item messages read,
         // autohunt on.
-        let hunting = c.chat_box.is_some() && st.loot_ever && c.autohunt == Some(AutoHunt::On);
+        let hunting = c.chats.found() && st.loot_ever && c.autohunt == Some(AutoHunt::On);
         match (&c.map, hunting, st.loot_clock) {
             (Some(map), true, Some(t)) => {
                 self.loot_log_dirty |= self.loot_log.add_time(&name, map, now - t);
@@ -3088,6 +3296,7 @@ impl Engine {
                 continue;
             }
             looted = true;
+            c.loot_watch.pickup(now);
             if let Some(card) = card_name(&raw, price.as_ref().map(|p| p.0.as_str())) {
                 let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
                 self.events.push(w.card(now, &card));
@@ -3145,17 +3354,25 @@ impl Engine {
 
     fn view(&self, c: &Client, now: f64, kills: &HashMap<isize, WinKills>) -> CharView {
         let (kill_count, kills_per_h) = kill_view(c, now);
-        // Potions: all SP items together and all heal items together, each of them, and what
-        // else is used up and not counted (not judged yet, or taken out by the player).
+        // Potions, in pots mode only: all SP items together and all heal items together, each of
+        // them, and what else is used up and not counted (the bars hint at a potion but it is not
+        // settled yet, or the player took it out).
         let used = c.pots.consumables();
-        let (sp_sigs, hp_sigs, removed): (Vec<grindwatch::pots::Sig>, Vec<grindwatch::pots::Sig>, Vec<bool>) = match (&c.name, &self.notifier) {
+        let (sp_sigs, hp_sigs, removed, pots_mode, pots_auto): (Vec<grindwatch::pots::Sig>, Vec<grindwatch::pots::Sig>, Vec<bool>, Option<bool>, bool) = match (&c.name, &self.notifier) {
             (Some(name), Some(n)) => {
                 let st = n.state();
                 let removed = used.iter().map(|u| st.cfg.pot_removed(name, false, &u.sig) || st.cfg.pot_removed(name, true, &u.sig)).collect();
-                (st.cfg.pot_sigs(name, false), st.cfg.pot_sigs(name, true), removed)
+                let (mode, auto) = (st.cfg.pots_mode(name), st.cfg.pots_auto(name));
+                // Out of pots mode nothing about potions shows.
+                if !mode.unwrap_or(auto) {
+                    (Vec::new(), Vec::new(), Vec::new(), mode, auto)
+                } else {
+                    (st.cfg.pot_sigs(name, false), st.cfg.pot_sigs(name, true), removed, mode, auto)
+                }
             }
             _ => Default::default(),
         };
+        let pots_active = pots_mode.unwrap_or(pots_auto);
         let sp_stock = c.pots.stock(&sp_sigs, now);
         let hp_stock = c.pots.stock(&hp_sigs, now);
         let items_of = |sigs: &[grindwatch::pots::Sig]| {
@@ -3179,7 +3396,7 @@ impl Engine {
         let mut pot_open = Vec::new();
         for (u, removed) in used.iter().zip(removed) {
             let counted = sp_sigs.iter().chain(&hp_sigs).any(|s| grindwatch::pots::same(s, &u.sig));
-            if !counted && !grindwatch::pots::never_a_potion(&u.sig) && (removed || u.kind.is_none()) {
+            if !counted && !grindwatch::pots::never_a_potion(&u.sig) && (removed || u.promising) {
                 pot_open.push(PotItem { sig: grindwatch::pots::sig_hex(&u.sig), name: grindwatch::pots::known_name(&u.sig), icon: Some(Arc::new(u.icon.clone())), count: Some(u.count), uses: u.uses, removed });
             }
         }
@@ -3203,6 +3420,14 @@ impl Engine {
             let parts: Vec<(f64, f64)> = [&sp_stock, &hp_stock].into_iter().flatten().filter_map(|s| Some((s.weight?, s.weight_per_h?))).collect();
             (!parts.is_empty()).then(|| parts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1)))
         };
+        // In pots mode the inventory is full by the weight without the autopot's potions, once
+        // the weight of each is known (each list with what it holds now, see `pot_load`).
+        let pot_lists: Vec<&Option<grindwatch::pots::Stock>> = [(&sp_sigs, &sp_stock), (&hp_sigs, &hp_stock)].into_iter().filter(|(s, _)| !s.is_empty()).map(|(_, st)| st).collect();
+        let load = pot_lists.iter().map(|s| s.as_ref().and_then(|s| s.weight_now())).sum::<Option<f64>>().filter(|_| !pot_lists.is_empty());
+        let pot_weight_learning = !pot_lists.is_empty() && load.is_none();
+        let loot_weight = c.weight.zip(load).map(|((cur, _, _), l)| (cur as f64 - l).max(0.0).round() as u32);
+        // What drinking takes off per hour while potions are left: added back, the rest is loot.
+        let drunk_per_h: f64 = [&sp_stock, &hp_stock].into_iter().flatten().filter(|s| s.count > 0).filter_map(|s| s.weight_per_h).sum();
         // Zeny/h of this visit; until it is measured long enough, what was logged on the map.
         let zeny_live = c.stats.zeny_rate(now, &self.book);
         let zeny_hist = match (&c.name, &c.map) {
@@ -3219,8 +3444,14 @@ impl Engine {
         };
         let moved_px = px_per_exp.map_or(0.0, |k| st.rt.bar.gained * k);
         let enough = s.active_secs >= 90.0 && (moved_px >= 6.0 || s.lines >= 6 || s.active_secs >= 600.0);
-        // Exact from the battle log; without it a rough estimate from the bar's pixel steps.
-        let base_per_h = if s.lines > 0 {
+        // A chat window delivers EXP lines: one came lately, or the bar has not moved since the
+        // last one (nothing killed meanwhile).
+        let exp_seen = c.chats.exp_seen();
+        let exp_box = exp_delivering(exp_seen, st.bar_moved_at, now);
+        let lines_live = s.lines > 0 && exp_box;
+        // From the battle log (sized by the bar where the log misses lines); without it a rough
+        // estimate from the bar's pixel steps.
+        let base_per_h = if lines_live {
             st.chat_rate(now)
         } else {
             px_per_exp.and_then(|k| st.steps.per_hour(1.0 / k, now))
@@ -3263,9 +3494,33 @@ impl Engine {
         // Counted down to the autohunt's limit (68 %), and only while autohunt runs: without it
         // nothing is picked up and the inventory never fills.
         let full = self.cfg.weight_full_pct / 100.0;
-        // A character that pots a lot: the potions still to be drunk free weight, so the time
-        // counts on until they are used up (only the potions its autopot drinks).
+        // A character that picks nothing up while hunting never fills its inventory either (not
+        // claimed once it is full: the autohunt stops picking up there). The potions its autopot
+        // drinks take weight off; where their weight is not known yet, each piece counts light.
+        let pots_per_h: f64 = [&sp_stock, &hp_stock]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.weight_per_h.or_else(|| s.rate.map(|r| r * loot::MIN_POT_WEIGHT)))
+            .sum();
+        let below_full = c.weight.is_some_and(|(cur, max, _)| (loot_weight.unwrap_or(cur) as f64) < max as f64 * full);
+        let no_loot = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h);
+        // The weight without the potions gains what is picked up: the measured change of the
+        // weight with what drinking took off added back.
+        let loot_rate = loot_weight.and(weight_rate).map(|r| r + drunk_per_h / 3600.0);
         let weight_full_secs = match (c.autohunt, c.weight, weight_rate) {
+            _ if no_loot => None,
+            // Pots mode: full once the weight without the potions reaches the limit (what the
+            // autopot drinks never fills the inventory).
+            (Some(AutoHunt::On), Some((_, max, _)), _) if loot_weight.is_some() => {
+                let (now_w, limit) = (loot_weight.unwrap_or(0) as f64, max as f64 * full);
+                if now_w >= limit {
+                    Some(0.0)
+                } else {
+                    loot_rate.filter(|r| *r > 0.0).map(|r| (limit - now_w) / r)
+                }
+            }
+            // Until then: a character that pots a lot frees weight with the potions still to be
+            // drunk, so the time counts on until they are used up.
             (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if !pot_flows.is_empty() => grindwatch::pots::time_to_limit(cur as f64, max as f64 * full, r, &pot_flows),
             (Some(AutoHunt::On), Some((cur, max, _)), _) if cur as f64 >= max as f64 * full => Some(0.0),
             (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if r > 0.0 => Some((max as f64 * full - cur as f64) / r),
@@ -3295,11 +3550,11 @@ impl Engine {
             ClientState::Live
         };
         let chat = ChatState {
-            exp_lines: s.lines,
-            box_found: c.chat_box.is_some(),
-            first_tab_open: c.chat_tab_first,
-            scans_failed: c.chat_scans_failed,
-            silent_secs: st.chat_since.map_or(0.0, |t| now - t),
+            exp_box,
+            box_found: c.chats.found(),
+            first_tab_open: c.chats.first_tab(),
+            scans_failed: c.chats.scans_failed,
+            silent_secs: st.chat_since.map_or(0.0, |t| now - exp_seen.map_or(t, |e| e.max(t))),
             expects_exp: c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0),
         };
         let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
@@ -3366,22 +3621,27 @@ impl Engine {
             (Tone::Quiet, "Wartet auf Name und Level im Charakterfenster (Alt+V)".to_string())
         } else if st.bars.is_none() {
             (Tone::Bad, "EXP-Balken nicht lesbar".to_string())
-        } else if s.lines > 0 {
-            match st.rt.verdict(table, st.level, self.cfg.tolerance_pct) {
-                Verdict::Confirmed { dev, .. } => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", dev * 100.0).replace('.', ",")),
-                Verdict::Mismatch { dev, level_hint, .. } => (
-                    Tone::Warn,
-                    match level_hint {
-                        Some(l) => format!("Kampfmeldung weicht {:+.0} % ab, passt zu Lv {}", dev * 100.0, l),
-                        None => format!("Kampfmeldung weicht {:+.0} % vom Balken ab", dev * 100.0),
-                    },
-                ),
-                Verdict::Collecting { .. } => (Tone::Good, "Kampfmeldung wird gelesen, Abgleich mit dem Balken läuft".to_string()),
-                Verdict::NoTable(l) => (Tone::Warn, format!("Keine EXP-Tabelle für Lv {}", l)),
-                Verdict::NoBar => (Tone::Good, "Kampfmeldung wird gelesen, Balken verdeckt".to_string()),
-            }
         } else if let Some(h) = hint {
             (Tone::Warn, h.texts().0)
+        } else if s.lines > 0 {
+            let tol = self.cfg.tolerance_pct;
+            let verdict = st.rt.verdict(table, st.level, tol);
+            let off = |dev: f64| match verdict {
+                Verdict::Mismatch { level_hint: Some(l), .. } => format!("Kampfmeldung weicht {:+.0} % ab, passt zu Lv {}", dev * 100.0, l),
+                _ => format!("Kampfmeldung weicht {:+.0} % vom Balken ab", dev * 100.0),
+            };
+            // The bar against the lines of the last hour first (see `grindwatch::expratio`); before
+            // that, all of the session.
+            match (st.line_share, &verdict) {
+                (Some(sh), _) if sh.missing(tol) => (Tone::Good, format!("Kampflog zeigt zu wenige Zeilen, EXP/h nach dem Balken (+{:.0} %)", (sh.ratio - 1.0) * 100.0)),
+                (Some(sh), _) if sh.excess(tol) => (Tone::Warn, off(1.0 / sh.ratio - 1.0)),
+                (Some(sh), _) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", (1.0 / sh.ratio - 1.0) * 100.0).replace('.', ",")),
+                (None, Verdict::Confirmed { dev, .. }) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", dev * 100.0).replace('.', ",")),
+                (None, Verdict::Mismatch { dev, .. }) => (Tone::Warn, off(*dev)),
+                (None, Verdict::Collecting { .. }) => (Tone::Good, "Kampfmeldung wird gelesen, Abgleich mit dem Balken läuft".to_string()),
+                (None, Verdict::NoTable(l)) => (Tone::Warn, format!("Keine EXP-Tabelle für Lv {}", l)),
+                (None, Verdict::NoBar) => (Tone::Good, "Kampfmeldung wird gelesen, Balken verdeckt".to_string()),
+            }
         } else if cons_ok {
             (Tone::Good, "Balken doppelt gelesen, beide Werte gleich".to_string())
         } else {
@@ -3426,13 +3686,20 @@ impl Engine {
             pot_weight,
             inv_view: c.inv_view.0,
             inv_since: now - c.inv_view.1,
-            pots_dry: c.pot_guess,
+            pots_dry: c.pot_guess && pots_active,
+            pots_mode,
+            pots_auto,
+            pots_active,
+            loot_weight,
+            pot_weight_learning,
+            loot_per_h: loot_rate.map(|r| r * 3600.0),
             weight: c.weight.map(|(cur, max, at)| (cur, max, now - at)),
             hp: c.hp.filter(|_| lobby.is_none()),
             sp: c.sp.filter(|_| lobby.is_none()),
             base_per_h,
-            rate_from_chat: s.lines > 0,
-            rate_estimated: s.lines == 0 && base_per_h.is_some(),
+            rate_from_chat: lines_live,
+            rate_scaled: lines_live && st.factor > 1.0,
+            rate_estimated: !lines_live && base_per_h.is_some(),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
             zeny_per_h: zeny_live.or(zeny_hist.map(|h| h.0)),
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
@@ -3470,7 +3737,8 @@ impl Engine {
             weight_full: full,
             weight_warn: self.cfg.weight_red_pct / 100.0,
             weight_soon: self.cfg.weight_yellow_pct / 100.0,
-            weight_steady: weight_rate.map_or(false, |r| r <= 0.0),
+            weight_steady: loot_rate.or(weight_rate).is_some_and(|r| r <= 0.0),
+            no_loot,
             weight_per_h,
             spark,
             active_secs: s.active_secs,
@@ -3481,6 +3749,7 @@ impl Engine {
             lobby,
             card: watch.and_then(|w| w.recent_card(now)).map(|n| format!("Karte gefunden: {}", n)),
             cards: watch.map_or(Vec::new(), |w| w.cards().map(|(t, n)| (self.clock(*t), n.clone())).collect()),
+            equip_win: c.equip_win.filter(|_| c.calc_ready()),
         }
     }
 
@@ -3543,6 +3812,15 @@ impl Engine {
         }
         self.flush_events(now);
         let mut views: Vec<CharView> = self.order.iter().filter_map(|id| self.clients.get(id)).map(|c| self.view(c, now, &kills)).collect();
+        for v in &views {
+            if let Some(c) = self.clients.get_mut(&v.id) {
+                // Looting again: the flat weight of the time without says nothing about the pace.
+                if c.no_loot && !v.no_loot {
+                    c.weight_hist.clear();
+                }
+                c.no_loot = v.no_loot;
+            }
+        }
         views.sort_by_key(|v| (v.name.starts_with("Name wird"), v.name.to_lowercase()));
         party_check(&mut views);
         let named = self.clients.values().filter(|c| c.name.is_some()).count();
@@ -3614,8 +3892,11 @@ impl Engine {
         self.held = keep;
         for mut e in ready {
             // A weight warning says when the inventory will be full (the forecast shown in the row).
-            if let What::Weight { full_in, .. } = &mut e.what {
-                *full_in = self.shared.lock().unwrap().views.iter().find(|v| v.name == e.char).and_then(|v| v.weight_full_secs);
+            if let What::Weight { full_in, no_loot, .. } = &mut e.what {
+                let s = self.shared.lock().unwrap();
+                let v = s.views.iter().find(|v| v.name == e.char);
+                *full_in = v.and_then(|v| v.weight_full_secs);
+                *no_loot = v.is_some_and(|v| v.no_loot);
             }
             if let Some(a) = e.alert_text() {
                 self.alerts.push(a);
@@ -3655,16 +3936,21 @@ impl Engine {
     fn inventories(views: &[CharView], bases: &BTreeMap<String, u32>) -> Vec<grindwatch::storageplan::Inventory> {
         views
             .iter()
-            .filter(|v| v.autohunt == Some(true) && v.state != ClientState::Minimized)
+            // A character that loots nothing never needs emptying.
+            .filter(|v| v.autohunt == Some(true) && v.state != ClientState::Minimized && !v.no_loot)
             .filter_map(|v| {
                 let (cur, max, _) = v.weight?;
                 let full_in = v.weight_full_secs?;
-                let rate = v.weight_per_h.map(|r| r.0).filter(|r| *r > 0.0)? / 3600.0;
+                // In pots mode by the weight without the autopot's potions and the loot alone.
+                let rate = v.loot_per_h.or(v.weight_per_h.map(|r| r.0)).filter(|r| *r > 0.0)? / 3600.0;
                 let full = max as f64 * v.weight_full;
+                let pots = v.loot_weight.map_or(0.0, |l| cur.saturating_sub(l) as f64);
                 // After storage it keeps what it had after the last run, else about 15 %. Equipment
                 // always weighs something: a stored base near 0 was a misread.
-                let base = bases.get(&v.name).map(|b| *b as f64).filter(|b| *b >= max as f64 * 0.02).unwrap_or(max as f64 * 0.15).min(full * 0.8);
-                Some(grindwatch::storageplan::Inventory { name: v.name.clone(), full_in, refill: (full - base) / rate, share: cur as f64 / max.max(1) as f64 })
+                let base = bases.get(&v.name).map(|b| *b as f64).filter(|b| *b >= max as f64 * 0.02).unwrap_or(max as f64 * 0.15);
+                let base = (base - pots).max(0.0).min(full * 0.8);
+                let now_w = v.loot_weight.unwrap_or(cur);
+                Some(grindwatch::storageplan::Inventory { name: v.name.clone(), full_in, refill: (full - base) / rate, share: now_w as f64 / max.max(1) as f64 })
             })
             .collect()
     }
@@ -3701,7 +3987,7 @@ impl Engine {
         let full_pct = self.cfg.weight_full_pct / 100.0;
         let gym_hints: Vec<(String, u32, f64, f64)> = views
             .iter()
-            .filter(|v| v.autohunt == Some(true) && !marked.iter().any(|m| names::same_char(m, &v.name)))
+            .filter(|v| v.autohunt == Some(true) && !v.no_loot && !marked.iter().any(|m| names::same_char(m, &v.name)))
             .filter_map(|v| {
                 let (_, max, _) = v.weight?;
                 let rate = v.weight_per_h.map(|r| r.0).filter(|r| *r > 20.0)?;
@@ -3819,6 +4105,7 @@ impl Engine {
                 map: v.map.clone(),
                 share: v.weight.map(|(cur, max, _)| cur as f64 / max.max(1) as f64),
                 full_in: v.weight_full_secs,
+                no_loot: v.no_loot,
                 autohunt: v.autohunt,
                 problem: (v.hunt.0 == Tone::Bad).then(|| v.hunt.1.clone()),
             })
@@ -3975,7 +4262,7 @@ impl Engine {
         }
         for (_, ids) in maps.into_iter().filter(|(_, ids)| ids.len() >= 2) {
             let cs: Vec<&Client> = ids.iter().filter_map(|id| self.clients.get(id)).collect();
-            let readable: Vec<bool> = cs.iter().map(|c| c.chat_box.is_some() && !c.minimized && !c.loading && c.stats.rt.session.lines > 0).collect();
+            let readable: Vec<bool> = cs.iter().map(|c| c.chats.exp_window().is_some() && !c.minimized && !c.loading && c.stats.rt.session.lines > 0).collect();
             let logs: Vec<Vec<(f64, u64)>> = cs.iter().map(|c| c.exp_log.iter().copied().collect()).collect();
             let groups = killshare::share_groups(cs.len(), |i, j| {
                 (readable[i] && readable[j]).then(|| killshare::shares(&logs[i], &logs[j], cs[i].map_since.max(cs[j].map_since), now)).flatten()
@@ -4028,6 +4315,7 @@ impl Engine {
 
     /// Writes full frames and the per-client state to `debug/` when `debug/dump.flag` exists.
     fn debug_dump(&mut self) {
+        let now = self.now();
         let dir = data_dir().join("debug");
         let flag = dir.join("dump.flag");
         if !flag.exists() {
@@ -4042,7 +4330,7 @@ impl Engine {
             if let Some(c) = self.clients.get(&w.id) {
                 let st = &c.stats;
                 txt.push_str(&format!(
-                    "win{} hwnd={} {}x{} min={} name={:?} lv={:?} map={:?} autohunt={:?} loading={} lobby={:?} confirm={} chat={:?} chatfail={} lines={} base={} job={} bar_gain={:.0} bars={:?} avatar={}\r\n",
+                    "win{} hwnd={} {}x{} min={} name={:?} lv={:?} map={:?} autohunt={:?} loading={} lobby={:?} confirm={} chat={} chatfail={} lines={} base={} job={} bar_gain={:.0} share={:?} bars={:?} avatar={}\r\n",
                     i,
                     w.id,
                     w.w,
@@ -4055,12 +4343,13 @@ impl Engine {
                     c.loading,
                     c.lobby.map(|(k, _)| k),
                     c.confirm,
-                    c.chat_box,
-                    c.chat_scans_failed,
+                    c.chats.describe(now),
+                    c.chats.scans_failed,
                     st.rt.session.lines,
                     st.rt.session.base,
                     st.rt.session.job,
                     st.rt.bar.gained,
+                    (st.line_share, st.rt.bar.levelups, st.rt.bar.false_levelups),
                     st.bars,
                     format!(
                         "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0}",
@@ -4091,6 +4380,54 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_bogus_pickups_leave_protocol_and_map_log() {
+        let dir = std::env::temp_dir().join(format!("grindwatch-lootfix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let csv = "\u{feff}Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n\
+                   13.10.2026;18:16:27;JustSage;Sograt Desert;Helm;1;22000\r\n\
+                   13.10.2026;18:18:34;JustSage;Sograt Desert;Helm;1;22000\r\n\
+                   13.10.2026;18:19:00;Lisel_Hexe;Nordfeld Cave 2F;Brigan;1;373\r\n";
+        std::fs::write(dir.join("loot-protokoll.csv"), csv).unwrap();
+        std::fs::write(dir.join("loot-bereinigung.json"), r#"[{"datum":"13.10.2026","uhrzeit":"18:18:34","charakter":"JustSage","item":"Helm"}]"#).unwrap();
+        let mut log = LootLog::default();
+        log.add_pickup("JustSage", "Sograt Desert", "Helm", 1, 22000);
+        log.add_pickup("JustSage", "Sograt Desert", "Helm", 1, 22000);
+        assert!(apply_loot_cleanup(&dir, &mut log));
+        let left = std::fs::read_to_string(dir.join("loot-protokoll.csv")).unwrap();
+        assert!(left.contains("18:16:27") && !left.contains("18:18:34") && left.contains("Brigan"));
+        assert_eq!(log.chars["JustSage"]["Sograt Desert"].items["Helm"], (1, 22000));
+        assert_eq!(log.chars["JustSage"]["Sograt Desert"].zeny, 22000);
+        // Done once: the list is put aside, a second start changes nothing.
+        assert!(dir.join("loot-bereinigung.json.erledigt").exists());
+        assert!(!apply_loot_cleanup(&dir, &mut log));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn equipment_window_probe_sees_the_preview_where_it_was() {
+        grindwatch::skip_without_fixtures!();
+        let path = grindwatch::testdata::path().join("portrait_equip0.png");
+        let img = grindwatch::imageops::load_png_rgba(&path).unwrap();
+        let (bx, top) = portrait::equip_panel(&img).unwrap();
+        let m = EQUIP_PROBE_MARGIN;
+        let (w, h) = EQUIP_PROBE_SIZE;
+        let probe = |dx: i32| portrait::equip_panel(&img.crop((bx - m) as i32 + dx, (top - m) as i32, w, h));
+        assert_eq!(probe(0), Some((m, m)));
+        // The window moved: not at the place any more.
+        assert_ne!(probe(9), Some((m, m)));
+        assert_ne!(probe(-3), Some((m, m)));
+        // The client of the probe, with its name: the window and its rect, title bar included.
+        let mut c = Client::new(1);
+        assert!(!c.calc_ready());
+        c.name = Some("Lisel_Hexe".into());
+        assert!(c.calc_ready());
+        c.confirm = true;
+        assert!(!c.calc_ready());
+        assert_eq!(grindwatch::equip::window_rect(bx, top), (bx as i32 - 113, top as i32 - 37, 280, 194));
+    }
 
     /// Three minutes of a character's kill count, one tick per second: an EXP message every
     /// `exp_every` seconds, a monster bar every `bar_every` seconds (0: none), windows covering
@@ -4147,10 +4484,25 @@ mod tests {
         assert_eq!(chat_hint(base), None, "gerade erst gefunden");
         assert_eq!(chat_hint(ChatState { silent_secs: 61.0, ..base }), Some(ChatHint::NoExp));
         assert_eq!(chat_hint(ChatState { silent_secs: 61.0, expects_exp: false, ..base }), None, "kein Hunt, keine Aussage");
-        assert_eq!(chat_hint(ChatState { silent_secs: 600.0, exp_lines: 3, ..base }), None);
+        assert_eq!(chat_hint(ChatState { silent_secs: 600.0, exp_box: true, ..base }), None, "ein Fenster liefert EXP");
         assert_eq!(chat_hint(ChatState { first_tab_open: Some(false), ..base }), Some(ChatHint::WrongTab));
         assert_eq!(chat_hint(ChatState { box_found: false, scans_failed: 2, ..base }), None);
         assert_eq!(chat_hint(ChatState { box_found: false, scans_failed: 3, ..base }), Some(ChatHint::NoTab));
+        // The battle log closed while the chat stays: no window delivers EXP any more.
+        assert_eq!(chat_hint(ChatState { silent_secs: 61.0, exp_box: false, ..base }), Some(ChatHint::NoExp));
+        assert!(ChatHint::NoExp.short().starts_with("Kampflog nicht erkannt"));
+        assert!(ChatHint::NoTab.short().starts_with("Kampflog nicht erkannt"));
+    }
+
+    #[test]
+    fn a_closed_battle_log_stops_delivering_once_the_bar_moves() {
+        assert!(!exp_delivering(None, Some(50.0), 100.0), "nie eine EXP-Zeile");
+        assert!(exp_delivering(Some(90.0), Some(95.0), 100.0), "gerade eben");
+        // Nothing killed for minutes (no monster around): still delivering.
+        assert!(exp_delivering(Some(100.0), Some(104.0), 400.0));
+        // Closed: the bar moves on, no line comes.
+        assert!(!exp_delivering(Some(100.0), Some(250.0), 400.0));
+        assert!(exp_delivering(Some(100.0), Some(250.0), 150.0), "noch keine Minute still");
     }
 
     /// The user's characters, as the name book knows them.
@@ -4458,6 +4810,32 @@ mod tests {
         assert_eq!((d.back_at, d.confirm), (46.0, true));
         // In the game nothing changes.
         assert_eq!(d.lobby_step(50.0, Seen::Hud), LobbyStep::None);
+    }
+
+    #[test]
+    fn a_character_that_loots_nothing_is_told_by_its_kills_and_weight() {
+        // Alone on its map, two EXP messages per weight read (every 8 s), the weight stays put.
+        let hunt = |c: &mut Client, from: f64, reads: u32| {
+            for k in 0..reads {
+                let now = from + k as f64 * 8.0;
+                c.loot_watch.weight(now, 1500);
+                c.count_kills(now, KillInput { solo: true, exp_works: true, exp: &[(now - 3.0, 900), (now - 1.0, 900)], bar_total: None, cover: 0.0 });
+            }
+        };
+        let mut c = hunting("JustAutoHunt");
+        hunt(&mut c, 20.0, 70);
+        assert!(!c.loot_watch.not_looting(572.0, 0.0), "erst 9 Minuten");
+        hunt(&mut c, 580.0, 11);
+        assert!(c.loot_watch.not_looting(660.0, 0.0));
+        // Out of the game and back: it starts over.
+        c.lobby_step(700.0, Seen::Lobby);
+        assert_eq!(c.lobby_step(708.0, Seen::Lobby), LobbyStep::Entered);
+        assert!(!c.loot_watch.not_looting(708.0, 0.0));
+        // Another character on the client: nothing carries over.
+        let mut d = hunting("JustAutoHunt");
+        hunt(&mut d, 20.0, 81);
+        d.forget_scene();
+        assert!(!d.loot_watch.not_looting(660.0, 0.0));
     }
 
     #[test]
