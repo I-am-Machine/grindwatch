@@ -200,17 +200,24 @@ fn vital(row: &str) -> Option<Vital> {
     (cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
 }
 
-/// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O").
+/// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O"). Windows OCR also makes
+/// the "v" a quote and a slash ("Base L\"/. 61"): then the first number after "Base" or "Job".
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
-    let at = ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min()?;
-    // OCR garbles the dot now and then ("Lv¥.66").
-    let digits: String = s[at + 2..]
-        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || "OoDlI".contains(*c))
-        .collect();
-    number(&digits).filter(|l| (1..=999).contains(l))
+    let digits = |rest: &str| -> String {
+        // OCR garbles the dot now and then ("Lv¥.66").
+        rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| c.is_ascii_digit() || "OoDlI".contains(*c)).collect()
+    };
+    let read = match ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min() {
+        Some(at) => digits(&s[at + 2..]),
+        None => {
+            let low = s.to_ascii_lowercase();
+            let label = ["base", "job"].iter().find_map(|p| low.find(p).map(|at| at + p.len()))?;
+            let rest = &s[label..];
+            digits(&rest[rest.find(|c: char| c.is_ascii_digit())?..])
+        }
+    };
+    number(&read).filter(|l| (1..=999).contains(l))
 }
 
 /// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
@@ -380,6 +387,31 @@ mod tests {
         assert_eq!(parse(&window(700.0, 380.0)), Some(want));
         // No title, no window (the small HUD line shows "Lv.53 Name").
         assert_eq!(parse(&[line("Lv.53 I-Loot-Everything", 47.0, 5.0, 160.0)]), None);
+    }
+
+    /// As Windows OCR read the full window on another friend's PC (black letters only): the "v"
+    /// of "Lv" as a quote and a slash, HP without its current value.
+    #[test]
+    fn reads_the_level_when_ocr_garbles_lv() {
+        let lines = vec![
+            line("Basic Information", 21.0, 4.0, 93.0),
+            line("Jaypee", 14.0, 24.0, 38.0),
+            line("Wizard", 13.0, 38.0, 36.0),
+            line("2544", 114.0, 56.0, 25.0),
+            line("10096", 177.0, 70.0, 28.0),
+            line("1261", 76.0, 71.0, 22.0),
+            line("1261", 115.0, 71.0, 22.0),
+            line("Base L\"/. 61", 21.0, 89.0, 55.0),
+            line("Job Lv. 62", 21.0, 101.0, 49.0),
+            line("VVeight:", 40.0, 121.0, 36.0),
+            line("1078 4430 zeny: 1 1825,218", 80.0, 121.0, 140.0),
+        ];
+        let b = parse(&lines).unwrap();
+        assert_eq!((b.name.as_str(), b.level, b.weight), ("Jaypee", Some(61), Some((1078, 4430))));
+        assert_eq!(b.sp, Some(Vital { cur: 1261, max: 1261 }));
+        for (row, want) in [("Base L\"/. 61", Some(61)), ("BaseL'/.6O", Some(60)), ("Job L\"/. 62", Some(62)), ("Base Lv.60", Some(60)), ("Base", None), ("Weight 594", None)] {
+            assert_eq!(level(row), want, "{row}");
+        }
     }
 
     /// The short window as on the user's PC (exact pixels, OCR lines in frame pixels): the name
