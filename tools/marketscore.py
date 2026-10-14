@@ -1,0 +1,195 @@
+r"""Scores the market reading against the hand-checked truth of real captures.
+
+    python tools/marketscore.py reads.jsonl [--fixtures DIR] [--fails N]
+
+`reads.jsonl` holds one JSON line per capture as written by `examples/panelparse.rs` (or the
+replay that also uses the picture): {"file": ".../X_panel.txt", "store": {...}, "item_window":
+{...}, "enchant_window": "..."}. The truth is `X_truth.json` next to the captures in
+grindwatch-data/fixtures/market (what each window really shows, labelled from the pictures and
+checked a second time). Prints the hit rate per field and the captures that went wrong.
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+
+STORE_KINDS = {"vending", "npc_shop", "own_shop"}
+
+
+def key(name):
+    """Item name for comparing: lower case, letters and digits only."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def split_refine(name):
+    m = re.match(r"^\+(\d{1,2})\s+(.*)$", (name or "").strip())
+    return (int(m.group(1)), m.group(2)) if m else (0, (name or "").strip())
+
+
+def opt_key(text):
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("reads")
+    ap.add_argument("--fixtures", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "grindwatch-data", "fixtures", "market"))
+    ap.add_argument("--fails", type=int, default=25)
+    a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+
+    reads = {}
+    for line in open(a.reads, encoding="utf-8"):
+        line = line.strip()
+        if line:
+            d = json.loads(line)
+            reads[os.path.basename(d["file"]).replace("_panel.txt", "")] = d
+
+    c = collections.Counter()
+    fails = collections.defaultdict(list)
+
+    def fail(field, stem, what):
+        fails[field].append(f"{stem}: {what}")
+
+    for name in sorted(os.listdir(a.fixtures)):
+        if not name.endswith("_truth.json"):
+            continue
+        stem = name[: -len("_truth.json")]
+        truth = json.load(open(os.path.join(a.fixtures, name), encoding="utf-8"))
+        r = reads.get(stem)
+        if r is None:
+            c["no_read"] += 1
+            continue
+        store = r.get("store") or {}
+        info = r.get("item_window") or None
+        wins = truth["windows"]
+
+        # Store windows.
+        stores = [w for w in wins if w["kind"] in STORE_KINDS and w["rows"]]
+        if not stores:
+            if store.get("usable") and store.get("rows"):
+                c["store_false"] += 1
+                fail("store_false", stem, f"store read where none is: {len(store['rows'])} rows")
+        for w in stores[:1]:
+            c["store_total"] += 1
+            if store.get("usable"):
+                c["store_found"] += 1
+            else:
+                fail("store_found", stem, f"{w['kind']} {w['merchant']!r} not read as store")
+            if w["kind"] == "vending" and w["merchant"]:
+                c["merchant_total"] += 1
+                if key(store.get("merchant")) == key(w["merchant"]):
+                    c["merchant_ok"] += 1
+                else:
+                    fail("merchant", stem, f"{w['merchant']!r} read {store.get('merchant')!r}")
+            # Rows: pieces per (item, price).
+            want = collections.Counter()
+            for row in w["rows"]:
+                if row["price"] > 0 and row["base_item"]:
+                    want[(key(row["base_item"]), row["price"])] += max(row["amount"], 1) if row["amount"] > 1 else 1
+            got = collections.Counter()
+            got_names = {}
+            for row in store.get("rows") or [] if store.get("usable") else []:
+                ref, base = split_refine(row["item"])
+                k = (key(base), row["price"])
+                got[k] += row.get("amount") or 1
+                got_names[k] = row["item"]
+            for k, n in want.items():
+                c["rows_total"] += 1
+                c["pieces_total"] += n
+                if k in got:
+                    c["rows_found"] += 1
+                    if got[k] == n:
+                        c["pieces_ok"] += 1
+                    else:
+                        fail("amount", stem, f"{k[0]} {k[1]}: {n} pieces, read {got[k]}")
+                else:
+                    near = [g for g in got if g[0] == k[0]]
+                    fail("rows", stem, f"missing {k[0]} {k[1]}" + (f" (read price {[g[1] for g in near]})" if near else ""))
+            for k in got:
+                c["rows_read"] += 1
+                if k not in want:
+                    c["rows_wrong"] += 1
+                    fail("rows_wrong", stem, f"read {got_names[k]!r} {k[1]} which the window does not show")
+
+        # Item windows (the offered piece; the "Equipped" comparison must not count).
+        items = [w for w in wins if w["kind"] == "item_info" and w["item_base"]]
+        for w in items[:1]:
+            c["item_total"] += 1
+            if not info:
+                fail("item_found", stem, f"item window {w['item_title']!r} not read")
+                continue
+            c["item_found"] += 1
+            ref, base = split_refine(info.get("item"))
+            if key(base) == key(w["item_base"]):
+                c["item_name_ok"] += 1
+            else:
+                fail("item_name", stem, f"{w['item_base']!r} read {info.get('item')!r}")
+            if w["item_refine"]:
+                c["item_refine_total"] += 1
+                if ref == w["item_refine"]:
+                    c["item_refine_ok"] += 1
+                else:
+                    fail("item_refine", stem, f"+{w['item_refine']} read +{ref}")
+            want_o = [opt_key(o) for o in w["options"]]
+            got_o = [opt_key(o) for o in info.get("affixes") or []]
+            for o in want_o:
+                c["opt_total"] += 1
+                if o in got_o:
+                    c["opt_ok"] += 1
+                else:
+                    fail("options", stem, f"missing {o!r} (read {got_o})")
+            for o in got_o:
+                c["opt_read"] += 1
+                if o not in want_o:
+                    c["opt_wrong"] += 1
+                    fail("options_wrong", stem, f"read {o!r} which is not an option of {w['item_title']!r}")
+            if w["item_forged"]:
+                c["forged_total"] += 1
+                maker = re.search(r"maker=([^;]+)", w["item_forged"])
+                if maker and key(info.get("maker")) == key(maker.group(1)):
+                    c["forged_ok"] += 1
+                else:
+                    fail("forged", stem, f"{w['item_forged']!r} read maker {info.get('maker')!r}")
+        if not items and info and info.get("item"):
+            c["item_false"] += 1
+            fail("item_false", stem, f"item window {info.get('item')!r} read where none is")
+
+        # Enchant description windows.
+        for w in [w for w in wins if w["kind"] == "enchant_desc"][:1]:
+            c["enchant_total"] += 1
+            if key(r.get("enchant_window")) == key(w["item_title"]):
+                c["enchant_ok"] += 1
+            else:
+                fail("enchant", stem, f"{w['item_title']!r} read {r.get('enchant_window')!r}")
+
+    def rate(ok, total):
+        return f"{c[ok]:>4} / {c[total]:<4} {100.0 * c[ok] / c[total]:5.1f} %" if c[total] else "   - /    -"
+
+    print("Läden erkannt          ", rate("store_found", "store_total"))
+    print("Händlername            ", rate("merchant_ok", "merchant_total"))
+    print("Zeilen (Item + Preis)  ", rate("rows_found", "rows_total"))
+    print("Stückzahl je Zeile     ", rate("pieces_ok", "rows_total"))
+    print(f"Falsche Zeilen          {c['rows_wrong']:>4} von {c['rows_read']} gelesenen")
+    print(f"Läden, wo keiner ist    {c['store_false']:>4}")
+    print("Itemfenster erkannt    ", rate("item_found", "item_total"))
+    print("Itemname               ", rate("item_name_ok", "item_total"))
+    print("Refine im Itemfenster  ", rate("item_refine_ok", "item_refine_total"))
+    print("Optionen               ", rate("opt_ok", "opt_total"))
+    print(f"Falsche Optionen        {c['opt_wrong']:>4} von {c['opt_read']} gelesenen")
+    print(f"Itemfenster, wo keins   {c['item_false']:>4}")
+    print("Geschmiedet (Hersteller)", rate("forged_ok", "forged_total"))
+    print("Enchant-Fenster        ", rate("enchant_ok", "enchant_total"))
+    if c["no_read"]:
+        print(f"Ohne Auswertung        {c['no_read']}")
+    if a.fails:
+        for field, items in fails.items():
+            print(f"\n## {field} ({len(items)})")
+            for f in items[: a.fails]:
+                print("  " + f)
+
+
+if __name__ == "__main__":
+    main()
