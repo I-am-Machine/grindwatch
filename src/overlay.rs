@@ -436,7 +436,7 @@ impl App {
         };
         let clicked = resp.on_hover_text(tip).clicked();
         // The header panels and pages close each other; another one opening closes ours.
-        let others = [self.show_plan, self.show_notify, self.show_market, self.show_prices];
+        let others = [self.show_plan, self.notify.is_some(), self.show_market, self.show_prices];
         if others.iter().zip(self.overlay.others).any(|(now, before)| *now && !before) {
             self.overlay.panel = false;
         }
@@ -444,7 +444,7 @@ impl App {
             self.overlay.panel = !self.overlay.panel;
             if self.overlay.panel {
                 self.show_plan = false;
-                self.show_notify = false;
+                self.notify = None;
                 self.show_market = false;
                 self.show_prices = false;
             }
@@ -452,7 +452,7 @@ impl App {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.overlay.panel = false;
         }
-        self.overlay.others = [self.show_plan, self.show_notify, self.show_market, self.show_prices];
+        self.overlay.others = [self.show_plan, self.notify.is_some(), self.show_market, self.show_prices];
     }
 
     /// A switch of what the panels show: a small pill, filled while on.
