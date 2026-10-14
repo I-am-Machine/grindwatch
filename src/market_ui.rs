@@ -1542,6 +1542,7 @@ mod tests {
             merchant: merchant.into(),
             affixes: Vec::new(),
             cards: cards.iter().map(|c| c.to_string()).collect(),
+            source: String::new(),
             kind: StoreKind::Vending,
             price,
             amount: None,

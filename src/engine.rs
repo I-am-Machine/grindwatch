@@ -3341,6 +3341,7 @@ impl Engine {
                     merchant: merchant.clone(),
                     affixes: r.affixes,
                     cards: r.cards,
+                    source: String::new(),
                     seen_at: at,
                 })
                 .collect();

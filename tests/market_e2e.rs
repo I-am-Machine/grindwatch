@@ -110,6 +110,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 merchant: o.merchant.clone(),
                 affixes: r.affixes.clone(),
                 cards: r.cards.clone(),
+                source: String::new(),
                 seen_at: now - 5,
             })
         })

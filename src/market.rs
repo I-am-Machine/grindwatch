@@ -97,16 +97,23 @@ pub struct Observation {
     /// Cards, see `cards`); `item` is then the item without them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<String>,
+    /// Where the row was read: empty for a store opened in the game, `SEARCH` for a hit of the
+    /// game's shop search (store title, item, amount and price, but no merchant and no map).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// Unix seconds.
     pub seen_at: i64,
 }
+
+/// `Observation::source` of a hit of the game's shop search.
+pub const SEARCH: &str = "search";
 
 impl Observation {
     /// What makes two observations the same store row (the same row with its options read is
     /// news: it goes out again).
     fn dedup_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,
@@ -115,7 +122,8 @@ impl Observation {
             self.shop.as_deref().unwrap_or("").to_lowercase(),
             self.merchant.as_deref().unwrap_or("").to_lowercase(),
             self.affixes.join("|").to_lowercase(),
-            self.cards.join("|").to_lowercase()
+            self.cards.join("|").to_lowercase(),
+            self.source
         )
     }
 }
@@ -694,6 +702,9 @@ pub struct Offer {
     /// The cards in the piece (see `Observation::cards`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<String>,
+    /// `SEARCH`: seen in the game's shop search, so no merchant and no map.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     pub kind: StoreKind,
     pub price: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1489,7 +1500,7 @@ mod tests {
     use super::*;
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), seen_at: t }
     }
 
     #[test]

@@ -384,7 +384,8 @@ impl Db {
                 shop TEXT NOT NULL DEFAULT '',
                 merchant TEXT NOT NULL DEFAULT '',
                 affixes TEXT NOT NULL DEFAULT '',
-                cards TEXT NOT NULL DEFAULT ''
+                cards TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -399,7 +400,7 @@ impl Db {
         // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards: the
         // columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -700,16 +701,20 @@ impl Db {
                     shop.clear();
                 }
             }
-            // A price nobody can be asked for (no merchant read) or found (no map) is no offer.
-            if merchant.is_empty() || map.is_empty() {
+            // A price nobody can be asked for (no merchant read) or found (no map) is no offer;
+            // a hit of the game's shop search has neither, but its store's title, which the
+            // search finds again.
+            let search = o.source == market::SEARCH;
+            if if search { shop.is_empty() } else { merchant.is_empty() || map.is_empty() } {
                 rep.rejected += 1;
                 continue;
             }
+            let source = if search { market::SEARCH } else { "" };
             let hour = o.seen_at.div_euclid(3600);
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         item,
                         key,
@@ -725,7 +730,8 @@ impl Db {
                         shop,
                         merchant,
                         affixes,
-                        cards
+                        cards,
+                        source
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -805,7 +811,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards FROM obs
+                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source FROM obs
                  WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                  ORDER BY seen_at DESC LIMIT 20000",
             )
@@ -823,12 +829,13 @@ impl Db {
                     r.get::<_, i64>(6)?,
                     r.get::<_, String>(7)?,
                     r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards) in rows {
+        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source) in rows {
             let cards = split_list(&cards);
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
             let price = price.max(0) as u64;
@@ -846,7 +853,7 @@ impl Db {
             if out.len() >= limit {
                 continue;
             }
-            out.push(market::Offer { item: String::new(), shop, merchant, affixes, cards, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            out.push(market::Offer { item: String::new(), shop, merchant, affixes, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
         }
         Ok(Some(out))
     }
@@ -861,7 +868,7 @@ impl Db {
         let mut st = self
             .conn
             .prepare(
-                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards FROM obs
+                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source FROM obs
                  WHERE (affixes != '' OR cards != '') AND lower(affixes || ' ' || cards) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                    AND item_key LIKE ?4 ESCAPE '\\'
                  ORDER BY seen_at DESC LIMIT 5000",
@@ -881,12 +888,13 @@ impl Db {
                     r.get::<_, i64>(7)?,
                     r.get::<_, String>(8)?,
                     r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards) in rows {
+        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source) in rows {
             let lower = format!("{} {}", affixes, cards).to_lowercase();
             if !words.iter().all(|w| lower.contains(w.as_str())) {
                 continue;
@@ -897,7 +905,7 @@ impl Db {
                 continue;
             }
             let (affixes, cards) = (split_list(&affixes), split_list(&cards));
-            out.push(market::Offer { item, shop, merchant, affixes, cards, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            out.push(market::Offer { item, shop, merchant, affixes, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
             if out.len() >= limit {
                 break;
             }
@@ -1613,7 +1621,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -1999,6 +2007,26 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hit of the game's shop search: no merchant and no map, but the store's title.
+    #[test]
+    fn hits_of_the_shop_search() {
+        let path = temp_db("search");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let hit = |shop: Option<&str>, price: u64| Observation { shop: shop.map(String::from), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 30, ..o("Elunium", price, StoreKind::Vending, 30) };
+        let rep = db.insert(INSTALL, &[hit(Some("Dungeon Stuff"), 95_000), hit(None, 96_000)], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 1), "a hit needs its store's title");
+        // The same hit again within the hour: once.
+        assert_eq!(db.insert(INSTALL, &[hit(Some("Dungeon Stuff"), 95_000)], now).unwrap().duplicates, 1);
+        // A store opened without merchant or map stays out, as before.
+        assert_eq!(db.insert(INSTALL, &[Observation { merchant: None, map: None, ..o("Elunium", 97_000, StoreKind::Vending, 30) }], now).unwrap().rejected, 1);
+        let offers = db.offers("Elunium", 7, "", now, 60).unwrap().unwrap();
+        let found = offers.iter().find(|x| x.price == 95_000).unwrap();
+        assert_eq!((found.shop.as_str(), found.merchant.as_str(), found.map.as_str(), found.source.as_str()), ("Dungeon Stuff", "", "", market::SEARCH));
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// Maps under their full names: sent cut or misread, and stored so by an older version.
