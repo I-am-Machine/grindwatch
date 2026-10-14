@@ -18,6 +18,12 @@
 //! - `GET /api/v1/affixes?q=matk demon&item=wand&days=30`: pieces whose options contain all the
 //!   words (without words: all pieces with options), of items whose name contains `item` (when
 //!   given), newest first, with their item and store.
+//! - `POST /api/v1/maps`: `{"install": "<id>", "client": "1.3.0", "server": null, "pieces": [...]}`
+//!   (see [`crate::mapshare::Piece`]), the map values of the trackers that share them, with the
+//!   key like prices. Each piece is checked on its own, implausible values are left out of it.
+//! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`: the maps with the median Zeny/h
+//!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
+//! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
 //! - `GET /api/v1/health`.
 //! All take an optional `server=` (the server label of the prices).
 //!
@@ -34,9 +40,10 @@
 //! live only in memory for the rate limits.
 
 use crate::loot::Prices;
+use crate::mapshare::{self, CharTotals, MapDetail, MapItem, MapRank, MapUpload, Piece, RankingReply};
 use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -64,6 +71,8 @@ pub struct Limits {
     /// Prices per hour from one installation, and from one address.
     pub obs_per_hour_install: u32,
     pub obs_per_hour_ip: u32,
+    /// Pieces of map values per hour from one installation (10 characters send about 40).
+    pub pieces_per_hour_install: u32,
     /// Most prices in one upload, largest body, connections at a time.
     pub max_batch: usize,
     pub max_body: usize,
@@ -77,6 +86,7 @@ impl Default for Limits {
             uploads_per_min: 10,
             obs_per_hour_install: 3000,
             obs_per_hour_ip: 6000,
+            pieces_per_hour_install: 1000,
             max_batch: 500,
             max_body: 512 * 1024,
             max_conns: 32,
@@ -143,6 +153,160 @@ fn merchant_name(s: Option<&str>) -> String {
 /// Separates the options of a piece in the database.
 const AFFIX_SEP: &str = " | ";
 
+/// Highest value one item's pickups of a character are taken at (a misread market price must
+/// not make a map look like gold).
+const MAX_VALUE: f64 = 1e12;
+/// Items listed for one map.
+const MAP_ITEMS: usize = 40;
+
+/// Which pieces the map ranking is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HuntFilter {
+    pub days: u32,
+    /// Server label ('' all).
+    pub server: String,
+    /// Base level from and to (0: no bound).
+    pub level_min: u32,
+    pub level_max: u32,
+    /// Only characters that did not share EXP with a party.
+    pub solo: bool,
+}
+
+impl Default for HuntFilter {
+    fn default() -> Self {
+        Self { days: 30, server: String::new(), level_min: 0, level_max: 0, solo: false }
+    }
+}
+
+impl HuntFilter {
+    fn from_request(req: &Request, server: &str) -> Self {
+        let num = |k: &str| req.param(k).and_then(|v| v.trim().parse::<u32>().ok());
+        Self {
+            days: num("days").unwrap_or(30).clamp(1, 90),
+            server: server.to_string(),
+            level_min: num("level_min").unwrap_or(0).min(1000),
+            level_max: num("level_max").unwrap_or(0).min(1000),
+            solo: matches!(req.param("solo"), Some("1" | "true")),
+        }
+    }
+}
+
+/// Rows listed in `markt-bereinigung.json` beside the database (`[{"id": 15, "item": "Matyr's
+/// Leash"}]`): taken out once, the file then becomes `.erledigt`. For pieces of gear that were
+/// stored without their options; which item is gear the server cannot tell by itself.
+#[derive(serde::Deserialize)]
+struct ListedRow {
+    id: i64,
+    item: String,
+}
+
+/// Version 4 keeps only complete offers: prices without a merchant or a map (trackers before
+/// 1.2.3, or a name OCR could not read) go, and so do the rows listed for removal. The database
+/// is copied to `markt-vor-bereinigung.sqlite` before anything is taken out, what went out is
+/// listed in `markt-bereinigung.txt`, and items without prices left leave the item list.
+fn clean_up(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let list_path = dir.join("markt-bereinigung.json");
+    let listed: Vec<ListedRow> = std::fs::read(&list_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let incomplete = "trim(merchant) = '' OR trim(map) = ''";
+    let old: i64 = if version < 4 { conn.query_row(&format!("SELECT COUNT(*) FROM obs WHERE {}", incomplete), [], |r| r.get(0)).map_err(|e| e.to_string())? } else { 0 };
+    if old > 0 || !listed.is_empty() {
+        let backup = dir.join("markt-vor-bereinigung.sqlite");
+        if !backup.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let mut report = String::new();
+        let row_text = |id: i64| -> Option<String> {
+            conn.query_row(
+                "SELECT item, kind, price, map, merchant, shop, datetime(seen_at, 'unixepoch') FROM obs WHERE id = ?1",
+                params![id],
+                |r| Ok(format!("{};{};{};{};{};{};{}\r\n", r.get::<_, String>(0)?, if r.get::<_, i64>(1)? == 1 { "Ankauf" } else { "Verkauf" }, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?)),
+            )
+            .ok()
+        };
+        let mut gone: Vec<i64> = Vec::new();
+        if old > 0 {
+            let ids: Vec<i64> = conn
+                .prepare(&format!("SELECT id FROM obs WHERE {} ORDER BY id", incomplete))
+                .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+                .map_err(|e| e.to_string())?;
+            gone.extend(ids);
+        }
+        for l in &listed {
+            let hit: Option<i64> = conn.query_row("SELECT id FROM obs WHERE id = ?1 AND item = ?2 AND affixes = ''", params![l.id, l.item], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+            if let Some(id) = hit.filter(|id| !gone.contains(id)) {
+                gone.push(id);
+            }
+        }
+        for id in &gone {
+            if let Some(t) = row_text(*id) {
+                report.push_str(&t);
+            }
+            conn.execute("DELETE FROM obs WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+        }
+        conn.execute_batch(
+            "DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        if !gone.is_empty() {
+            let head = format!("Aus der Marktdatenbank genommen am {} ({} Einträge, vorher gesichert in markt-vor-bereinigung.sqlite):\r\nItem;Art;Preis;Map;Händler;Shop;Gesehen (UTC)\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M"), gone.len());
+            let _ = std::fs::write(dir.join("markt-bereinigung.txt"), head + &report);
+        }
+        if !listed.is_empty() {
+            let _ = std::fs::rename(&list_path, dir.join("markt-bereinigung.json.erledigt"));
+        }
+    }
+    conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())
+}
+
+/// A piece of map values as the server keeps it, or `None` when it cannot be right (no map, a
+/// bad key, impossible times or numbers). Values that are only implausible (more kills per hour
+/// than an autohunt makes, an item the item list does not know) are left out of it, the rest of
+/// the piece stays. Returns the map as kept and the items with amount and NPC value.
+fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Vec<(String, u64, u64)>)> {
+    let map = label(Some(&p.map), 40).filter(|m| !m.is_empty())?;
+    // The map as it was sent (names are shown), but only harmless characters.
+    let shown: String = p.map.split_whitespace().collect::<Vec<_>>().join(" ");
+    let map = if shown.to_lowercase() == map { shown } else { map };
+    if !mapshare::valid_char_key(&p.char_key) || p.to < p.from || p.to - p.from > mapshare::MAX_PIECE_SPAN || p.to > now + 600 || p.from < now - mapshare::MAX_AGE_SECS {
+        return None;
+    }
+    let span = (p.to - p.from) as f64 + mapshare::MAX_GAP * 2.0;
+    let fine = |secs: f64| secs.is_finite() && (0.0..=span).contains(&secs);
+    if ![p.loot_secs, p.weight_secs, p.exp_secs, p.kill_secs].into_iter().all(fine) || !p.base_exp.is_finite() || p.base_exp < 0.0 || !p.weight_gain.is_finite() || p.items.len() > mapshare::MAX_ITEMS {
+        return None;
+    }
+    let mut q = p.clone();
+    q.map = map.clone();
+    q.level = p.level.filter(|l| (1..=255).contains(l));
+    let per_h = |v: f64, secs: f64| if secs > 0.0 { v / secs * 3600.0 } else { f64::INFINITY };
+    if p.base_exp > 0.0 && per_h(p.base_exp, p.exp_secs) > mapshare::MAX_EXP_PER_H || p.exp_secs > 0.0 && p.exp_secs < 1.0 {
+        (q.base_exp, q.exp_secs) = (0.0, 0.0);
+    }
+    if p.kills > 0 && per_h(p.kills as f64, p.kill_secs) > mapshare::MAX_KILLS_PER_H {
+        (q.kills, q.kill_secs) = (0, 0.0);
+    }
+    if p.weight_gain.abs() > mapshare::MAX_WEIGHT_GAIN || p.weight_gain != 0.0 && p.weight_secs <= 0.0 {
+        (q.weight_gain, q.weight_secs) = (0.0, 0.0);
+    }
+    let mut found = Vec::new();
+    if p.loot_secs >= 1.0 {
+        for (item, amount) in &p.items {
+            if !(1..=mapshare::MAX_ITEM_AMOUNT).contains(amount) {
+                continue;
+            }
+            if let Some((name, npc)) = items.exact(item) {
+                found.push((name, *amount, npc as u64 * amount));
+            }
+        }
+    }
+    q.items = found.iter().map(|(n, a, _)| (n.clone(), *a)).collect();
+    (q.secs() >= 1.0).then_some((q, map, found))
+}
+
 /// The options of a piece as one text: at most 6, each at most 60 characters.
 fn affix_text(affixes: &[String]) -> String {
     affixes
@@ -186,7 +350,7 @@ impl Db {
                 count INTEGER NOT NULL,
                 last_seen INTEGER NOT NULL
             );
-            PRAGMA user_version = 3;",
+            ",
         )
         .map_err(|e| e.to_string())?;
         // Version 1 had no store titles, version 2 no merchants and options: the columns come in.
@@ -217,7 +381,243 @@ impl Db {
              CREATE UNIQUE INDEX IF NOT EXISTS obs_once_seller ON obs(item_key, kind, price, map, server, shop, merchant, hour);",
         )
         .map_err(|e| e.to_string())?;
+        clean_up(&conn, path)?;
+        // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
+        // value as the server's item list gives it.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS hunts (
+                id INTEGER PRIMARY KEY,
+                install TEXT NOT NULL,
+                char_key TEXT NOT NULL,
+                map TEXT NOT NULL,
+                map_key TEXT NOT NULL,
+                server TEXT NOT NULL DEFAULT '',
+                level INTEGER,
+                party INTEGER NOT NULL DEFAULT 0,
+                from_at INTEGER NOT NULL,
+                to_at INTEGER NOT NULL,
+                received_at INTEGER NOT NULL,
+                loot_secs REAL NOT NULL,
+                weight_secs REAL NOT NULL,
+                weight_gain REAL NOT NULL,
+                exp_secs REAL NOT NULL,
+                base_exp REAL NOT NULL,
+                kill_secs REAL NOT NULL,
+                kills INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS hunts_once ON hunts(install, char_key, map_key, from_at);
+            CREATE INDEX IF NOT EXISTS hunts_map ON hunts(map_key, to_at);
+            CREATE INDEX IF NOT EXISTS hunts_time ON hunts(to_at);
+            CREATE TABLE IF NOT EXISTS hunt_items (
+                hunt INTEGER NOT NULL REFERENCES hunts(id) ON DELETE CASCADE,
+                item TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                npc INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Db { conn, items: Prices::embedded() })
+    }
+
+    /// Checks and stores the map values of one upload. A piece sent again (the answer to the
+    /// first try got lost) is kept once.
+    pub fn insert_hunts(&mut self, install: &str, server: Option<&str>, pieces: &[Piece], now: i64) -> Result<UploadReply, String> {
+        let mut rep = UploadReply::default();
+        let Some(server) = label(server, 30) else {
+            rep.rejected = pieces.len() as u32;
+            return Ok(rep);
+        };
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for p in pieces {
+            let Some((p, map, items)) = check_piece(p, &self.items, now) else {
+                rep.rejected += 1;
+                continue;
+            };
+            let n = tx
+                .execute(
+                    "INSERT OR IGNORE INTO hunts (install, char_key, map, map_key, server, level, party, from_at, to_at, received_at,
+                        loot_secs, weight_secs, weight_gain, exp_secs, base_exp, kill_secs, kills)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    params![
+                        install,
+                        p.char_key,
+                        map,
+                        map.to_lowercase(),
+                        server,
+                        p.level.map(|l| l as i64),
+                        p.party as i64,
+                        p.from,
+                        p.to,
+                        now,
+                        p.loot_secs,
+                        p.weight_secs,
+                        p.weight_gain,
+                        p.exp_secs,
+                        p.base_exp,
+                        p.kill_secs,
+                        p.kills as i64
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                rep.duplicates += 1;
+                continue;
+            }
+            let id = tx.last_insert_rowid();
+            for (item, amount, npc) in items {
+                tx.execute("INSERT INTO hunt_items (hunt, item, item_key, amount, npc) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, item, item.to_lowercase(), amount as i64, npc as i64])
+                    .map_err(|e| e.to_string())?;
+            }
+            rep.accepted += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(rep)
+    }
+
+    /// Pieces stored.
+    pub fn hunt_count(&self) -> u64 {
+        self.conn.query_row("SELECT COUNT(*) FROM hunts", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64)
+    }
+
+    /// Market price of each item (the median of the vending shops of the last 7 days, else of
+    /// the buying stores), for the items asked.
+    fn market_values(&self, items: impl Iterator<Item = String>, server: &str, now: i64) -> HashMap<String, Option<u64>> {
+        let mut out = HashMap::new();
+        for item in items {
+            if !out.contains_key(&item) {
+                let v = self.prices(&item, server, now).ok().flatten().and_then(|p| p.value());
+                out.insert(item, v);
+            }
+        }
+        out
+    }
+
+    /// Every character's totals per map (map key -> (map, characters)) for the pieces of the
+    /// last `days` days that pass the filter; `map_key` limits it to one map.
+    fn hunt_totals(&self, f: &HuntFilter, map_key: Option<&str>, now: i64) -> Result<BTreeMap<String, (String, Vec<CharTotals>)>, String> {
+        let since = now - f.days as i64 * 86_400;
+        let where_ = "h.to_at >= ?1 AND (?2 = '' OR h.server = ?2) AND (?3 IS NULL OR h.map_key = ?3)
+             AND (?4 = 0 OR (h.level IS NOT NULL AND h.level >= ?4)) AND (?5 = 0 OR (h.level IS NOT NULL AND h.level <= ?5))
+             AND (?6 = 0 OR h.party = 0)";
+        let args = params![since, f.server, map_key, f.level_min as i64, f.level_max as i64, f.solo as i64];
+        type Key = (String, String, String);
+        let mut chars: BTreeMap<Key, (String, CharTotals)> = BTreeMap::new();
+        {
+            let mut st = self
+                .conn
+                .prepare(&format!(
+                    "SELECT h.map_key, h.install, h.char_key, MAX(h.map), MAX(h.level),
+                        SUM(max(h.loot_secs, h.weight_secs, h.exp_secs, h.kill_secs)), SUM(h.loot_secs), SUM(h.weight_secs), SUM(h.weight_gain),
+                        SUM(h.exp_secs), SUM(h.base_exp), SUM(h.kill_secs), SUM(h.kills), MAX(h.to_at)
+                     FROM hunts h WHERE {} GROUP BY h.map_key, h.install, h.char_key",
+                    where_
+                ))
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map(args, |r| {
+                    Ok((
+                        (r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?),
+                        r.get::<_, String>(3)?,
+                        CharTotals {
+                            player: r.get(1)?,
+                            level: r.get::<_, Option<i64>>(4)?.map(|l| l.clamp(0, 1000) as u32),
+                            secs: r.get(5)?,
+                            loot_secs: r.get(6)?,
+                            weight_secs: r.get(7)?,
+                            weight_gain: r.get(8)?,
+                            exp_secs: r.get(9)?,
+                            base_exp: r.get(10)?,
+                            kill_secs: r.get(11)?,
+                            kills: r.get::<_, i64>(12)? as f64,
+                            last: r.get(13)?,
+                            ..Default::default()
+                        },
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (k, map, t) = row.map_err(|e| e.to_string())?;
+                chars.insert(k, (map, t));
+            }
+        }
+        // The loot of each character, valued at NPC and at market prices.
+        let mut loot: Vec<(Key, String, u64, u64)> = Vec::new();
+        {
+            let mut st = self
+                .conn
+                .prepare(&format!(
+                    "SELECT h.map_key, h.install, h.char_key, MAX(i.item), SUM(i.amount), SUM(i.npc)
+                     FROM hunt_items i JOIN hunts h ON h.id = i.hunt WHERE {} GROUP BY h.map_key, h.install, h.char_key, i.item_key",
+                    where_
+                ))
+                .map_err(|e| e.to_string())?;
+            let rows = st
+                .query_map(args, |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get::<_, String>(3)?, r.get::<_, i64>(4)?.max(0) as u64, r.get::<_, i64>(5)?.max(0) as u64)))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                loot.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        let market = self.market_values(loot.iter().map(|l| l.1.clone()), &f.server, now);
+        for (k, item, amount, npc) in loot {
+            if let Some((_, t)) = chars.get_mut(&k) {
+                t.zeny_npc += npc as f64;
+                t.zeny_market += market.get(&item).copied().flatten().map_or(npc as f64, |m| (m as f64 * amount as f64).min(MAX_VALUE));
+            }
+        }
+        let mut maps: BTreeMap<String, (String, Vec<CharTotals>)> = BTreeMap::new();
+        for ((map_key, _, _), (map, t)) in chars {
+            maps.entry(map_key).or_insert_with(|| (map, Vec::new())).1.push(t);
+        }
+        Ok(maps)
+    }
+
+    /// The maps farmed in the last `days` days, best first (see `mapshare::rank`).
+    pub fn ranking(&self, f: &HuntFilter, now: i64) -> Result<Vec<MapRank>, String> {
+        let mut out: Vec<MapRank> = self.hunt_totals(f, None, now)?.values().map(|(map, chars)| mapshare::rank(map, chars)).collect();
+        mapshare::sort_ranking(&mut out);
+        Ok(out)
+    }
+
+    /// One map: its ranking row and what drops there, the most worth per hour first. `None`
+    /// when nobody farmed it in that time.
+    pub fn map_detail(&self, map: &str, f: &HuntFilter, now: i64) -> Result<Option<MapDetail>, String> {
+        let key = map.trim().to_lowercase();
+        let totals = self.hunt_totals(f, Some(&key), now)?;
+        let Some((name, chars)) = totals.get(&key) else { return Ok(None) };
+        let rank = mapshare::rank(name, chars);
+        let since = now - f.days as i64 * 86_400;
+        let loot_secs: f64 = chars.iter().map(|c| c.loot_secs).sum();
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT MAX(i.item), SUM(i.amount), SUM(i.npc) FROM hunt_items i JOIN hunts h ON h.id = i.hunt
+                 WHERE h.to_at >= ?1 AND (?2 = '' OR h.server = ?2) AND h.map_key = ?3
+                   AND (?4 = 0 OR (h.level IS NOT NULL AND h.level >= ?4)) AND (?5 = 0 OR (h.level IS NOT NULL AND h.level <= ?5))
+                   AND (?6 = 0 OR h.party = 0)
+                 GROUP BY i.item_key",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(String, u64, u64)> = st
+            .query_map(params![since, f.server, key, f.level_min as i64, f.level_max as i64, f.solo as i64], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64, r.get::<_, i64>(2)?.max(0) as u64)))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        let market = self.market_values(rows.iter().map(|r| r.0.clone()), &f.server, now);
+        let hours = (loot_secs / 3600.0).max(1e-9);
+        let mut items: Vec<MapItem> = rows
+            .into_iter()
+            .map(|(item, amount, npc)| {
+                let m = market.get(&item).copied().flatten();
+                let value = m.map_or(npc as f64, |m| m as f64 * amount as f64);
+                MapItem { npc: npc / amount.max(1), market: m, per_h: amount as f64 / hours, zeny_per_h: value / hours, amount, item }
+            })
+            .collect();
+        items.sort_by(|a, b| b.zeny_per_h.total_cmp(&a.zeny_per_h).then(b.amount.cmp(&a.amount)));
+        items.truncate(MAP_ITEMS);
+        Ok(Some(MapDetail { rank, items }))
     }
 
     pub fn count(&self) -> u64 {
@@ -252,6 +652,11 @@ impl Db {
                     merchant = merchant_name(Some(&m));
                     shop.clear();
                 }
+            }
+            // A price nobody can be asked for (no merchant read) or found (no map) is no offer.
+            if merchant.is_empty() || map.is_empty() {
+                rep.rejected += 1;
+                continue;
             }
             let hour = o.seen_at.div_euclid(3600);
             let n = tx
@@ -962,11 +1367,52 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
-        ("GET", "/api/v1/health") | ("GET", "") => {
-            let stored = shared.db.lock().map_or(0, |d| d.count());
-            Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored }))
+        ("POST", "/api/v1/maps") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(up) = serde_json::from_slice::<MapUpload>(&req.body) else { return Response::error(400, "bad json") };
+            if up.pieces.len() > mapshare::MAX_PIECES {
+                return Response::error(413, "too many pieces");
+            }
+            if !valid_install(&up.install) {
+                return Response::error(400, "bad install id");
+            }
+            if let Err(w) = take(format!("mapup:{}", up.install), 1.0, lim.uploads_per_min as f64, lim.uploads_per_min as f64 / 60.0) {
+                return Response::limited(w);
+            }
+            let n = up.pieces.len() as f64;
+            if let Err(w) = take(format!("pieces:{}", up.install), n, lim.pieces_per_hour_install as f64, lim.pieces_per_hour_install as f64 / 3600.0) {
+                return Response::limited(w);
+            }
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_hunts(&up.install, up.server.as_deref(), &up.pieces, unix)) {
+                Ok(rep) => Response::json(200, &rep),
+                Err(_) => Response::error(500, "storage failed"),
+            }
         }
-        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
+        ("GET", "/api/v1/maps") => {
+            let f = HuntFilter::from_request(req, &server);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.ranking(&f, unix)) {
+                Ok(maps) => Response::json(200, &RankingReply { maps, days: f.days }),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/maps/detail") => {
+            let Some(map) = req.param("map").filter(|m| !m.trim().is_empty() && m.len() <= 60) else { return Response::error(400, "map missing") };
+            let f = HuntFilter::from_request(req, &server);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.map_detail(map, &f, unix)) {
+                Ok(Some(d)) => Response::json(200, &d),
+                Ok(None) => Response::error(404, "no data for this map"),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/health") | ("GET", "") => {
+            let (stored, hunts) = shared.db.lock().map_or((0, 0), |d| (d.count(), d.hunt_count()));
+            Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored, "map_pieces": hunts }))
+        }
+        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+            Response::error(405, "method not allowed")
+        }
         _ => Response::error(404, "not found"),
     }
 }
@@ -988,7 +1434,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: None, affixes: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -1034,9 +1480,56 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("Cheap Hammers".to_string(), "".to_string()), ("".to_string(), "Seller_9".to_string())]);
+        // The hammer's merchant was never read: no offer, it goes.
+        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("".to_string(), "Seller_9".to_string())]);
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 3, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 2, "opening again changes nothing");
+    }
+
+    #[test]
+    fn incomplete_prices_leave_and_are_refused() {
+        // Version 3 as it was on the server PC: some rows without merchant or map.
+        let path = temp_db("v3");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let mut db = Db::open(&path).unwrap();
+            let now = chrono::Utc::now().timestamp();
+            let rows = [
+                Observation { seen_at: now - 60, ..o("Hydra Card", 510_000, StoreKind::Vending, 60) },
+                Observation { seen_at: now - 60, ..o("Orcish Axe", 425_000, StoreKind::Vending, 60) },
+                Observation { seen_at: now - 60, merchant: Some("Mage_Shop".into()), affixes: vec!["MATK +5%".into()], ..o("Arc Wand", 99_000, StoreKind::Vending, 60) },
+            ];
+            assert_eq!(db.insert(INSTALL, &rows, now).unwrap().accepted, 3);
+            db.conn
+                .execute_batch(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant)
+                        VALUES ('Jur', 'jur', 0, 650000, 'prontera', 1, 0, 1, 'x', ''),
+                               ('Mummy Card', 'mummy card', 0, 300000, '', 1, 0, 1, 'x', 'Luna');
+                     INSERT INTO items (item_key, item, count, last_seen) VALUES ('jur', 'Jur', 1, 1), ('mummy card', 'Mummy Card', 1, 1);
+                     PRAGMA user_version = 3;",
+                )
+                .unwrap();
+            // Without merchant or map nothing is taken any more.
+            let rep = db.insert(INSTALL, &[Observation { merchant: None, ..o("Elunium", 100_000, StoreKind::Vending, 60) }, Observation { map: None, ..o("Elunium", 100_000, StoreKind::Vending, 60) }], now).unwrap();
+            assert_eq!((rep.accepted, rep.rejected), (0, 2));
+        }
+        // The axe was stored without its options: listed for removal (the id of another item, or of a
+        // piece with options, is left alone).
+        std::fs::write(dir.join("markt-bereinigung.json"), r#"[{"id": 2, "item": "Orcish Axe"}, {"id": 1, "item": "Orcish Axe"}, {"id": 3, "item": "Arc Wand"}]"#).unwrap();
+        let db = Db::open(&path).unwrap();
+        let items: Vec<String> = db.conn.prepare("SELECT item FROM obs ORDER BY item").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(items, ["Arc Wand", "Hydra Card"]);
+        let listed: Vec<String> = db.conn.prepare("SELECT item FROM items ORDER BY item").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(listed, ["Arc Wand", "Hydra Card"], "items without prices leave the search");
+        assert!(dir.join("markt-vor-bereinigung.sqlite").exists());
+        assert!(dir.join("markt-bereinigung.json.erledigt").exists() && !dir.join("markt-bereinigung.json").exists());
+        let report = std::fs::read_to_string(dir.join("markt-bereinigung.txt")).unwrap();
+        assert!(report.contains("3 Einträge") && report.contains("Jur;") && report.contains("Mummy Card;") && report.contains("Orcish Axe;"), "{report}");
+        let backup = Connection::open(dir.join("markt-vor-bereinigung.sqlite")).unwrap();
+        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().count(), 2, "opening again changes nothing");
     }
 
     #[test]
@@ -1059,7 +1552,7 @@ mod tests {
             .unwrap();
         }
         let mut db = Db::open(&path).unwrap();
-        assert_eq!(db.count(), 1, "old prices stay");
+        assert_eq!(db.count(), 0, "prices of version 1 name no merchant: they go");
         let now = chrono::Utc::now().timestamp();
         let titled = |shop: Option<&str>| Observation { shop: shop.map(String::from), seen_at: now - 60, ..o("Hammer", 250_000, StoreKind::Vending, 60) };
         let rep = db.insert(INSTALL, &[titled(Some("Cheap  Hammers\u{7}")), titled(Some("Weapons 4 U")), titled(Some("Cheap Hammers")), titled(None)], now).unwrap();
@@ -1124,12 +1617,12 @@ mod tests {
         assert_eq!(both("arc wand", ""), ["Arc Wand"], "all pieces of the item with options");
         assert_eq!(both("%", "matk"), Vec::<String>::new(), "no pattern from the name");
         // An older tracker's upload: the window's title as the store's title.
-        let old = Observation { shop: Some("Merchant Shop—Annex".into()), seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
+        let old = Observation { shop: Some("Merchant Shop—Annex".into()), merchant: None, seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();
         let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
         assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 10, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 9, "opening again changes nothing");
     }
 
     #[test]
@@ -1290,13 +1783,154 @@ mod tests {
         first.stop();
     }
 
+    fn piece(map: &str, key: &str, hours: f64, items: &[(&str, u64)], level: u32, party: bool) -> Piece {
+        let now = chrono::Utc::now().timestamp();
+        let secs = hours * 3600.0;
+        Piece {
+            map: map.into(),
+            char_key: crate::mapshare::char_key("s", key),
+            level: Some(level),
+            party,
+            from: now - secs as i64 - 60,
+            to: now - 60,
+            loot_secs: secs,
+            items: items.iter().map(|(i, n)| (i.to_string(), *n)).collect(),
+            weight_secs: secs,
+            weight_gain: 1000.0 * hours,
+            exp_secs: secs,
+            base_exp: 2_000_000.0 * hours,
+            kill_secs: secs,
+            kills: (400.0 * hours) as u64,
+        }
+    }
+
+    fn upload_maps(url: &str, key: Option<&str>, install: &str, pieces: Vec<Piece>) -> market_net::Reply {
+        let body = serde_json::to_vec(&MapUpload { install: install.into(), client: "test".into(), server: None, pieces }).unwrap();
+        let headers: Vec<(&str, &str)> = key.map(|k| vec![("X-Market-Key", k)]).unwrap_or_default();
+        market_net::post_json(&format!("{}/api/v1/maps", url), &headers, &body, Duration::from_secs(5)).unwrap()
+    }
+
+    #[test]
+    fn map_values_make_a_ranking() {
+        let srv = Server::start(opts("maps", "geheim", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        // Elunium goes for 100k in the stores; the NPC pays far less.
+        assert_eq!(upload(&url, Some("geheim"), INSTALL, vec![o("Elunium", 100_000, StoreKind::Vending, 600)]).status, 200);
+        let field = "Prontera Field 08";
+        let mut bad_key = piece(field, "x", 0.5, &[], 50, false);
+        bad_key.char_key = "Khabib".into();
+        let mut future = piece(field, "y", 0.5, &[], 50, false);
+        future.to += 7200;
+        let mut wild = piece("Nordfeld Cave 2F", "z", 0.5, &[("Jellopy", 10), ("Erfundenes Item", 3)], 70, false);
+        wild.kills = 1_000_000;
+        let batch = vec![
+            piece(field, "anna", 1.0, &[("Jellopy", 300), ("Elunium", 1)], 50, false),
+            piece(field, "bert", 2.0, &[("Jellopy", 1200)], 60, false),
+            piece("Nordfeld Cave 2F", "anna", 1.0, &[("Jellopy", 50)], 50, true),
+            bad_key,
+            future,
+            piece("<script>", "x", 1.0, &[], 50, false),
+            wild,
+        ];
+        assert_eq!(upload_maps(&url, None, INSTALL, batch.clone()).status, 401);
+        let r = upload_maps(&url, Some("geheim"), INSTALL, batch.clone());
+        assert_eq!(r.status, 200, "{}", r.body);
+        let rep: UploadReply = serde_json::from_str(&r.body).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates, rep.rejected), (4, 0, 3));
+        // Sent again (the answer got lost): kept once.
+        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), INSTALL, batch[..3].to_vec()).body).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (0, 3));
+        // A second player on the field.
+        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), "another-install-0001", vec![piece(field, "anna", 1.0, &[("Jellopy", 600)], 80, false)]).body).unwrap();
+        assert_eq!(rep.accepted, 1);
+
+        let jellopy = Prices::embedded().exact("Jellopy").unwrap().1 as f64;
+        let elunium = Prices::embedded().exact("Elunium").unwrap().1 as f64;
+        let r: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps").body).unwrap();
+        assert_eq!(r.days, 30);
+        let names: Vec<&str> = r.maps.iter().map(|m| m.map.as_str()).collect();
+        assert_eq!(names, [field, "Nordfeld Cave 2F"]);
+        let f = &r.maps[0];
+        assert_eq!((f.chars, f.players, f.level), (3, 2, Some(60)));
+        assert!((f.hours - 4.0).abs() < 1e-6);
+        // Per character and hour: anna 300 Jellopy + 1 Elunium, bert 600, the other anna 600.
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-3 * b.max(1.0));
+        assert!(near(f.zeny_npc_per_h, 600.0 * jellopy), "{:?}", f.zeny_npc_per_h);
+        assert!(near(f.zeny_market_per_h, 600.0 * jellopy), "{:?}", f.zeny_market_per_h);
+        assert!(near(f.exp_per_h, 2_000_000.0) && near(f.kills_per_h, 400.0) && near(f.weight_per_h, 1000.0));
+        // The cave: kills that cannot be left out, the made-up item too.
+        let cave = &r.maps[1];
+        assert_eq!(cave.chars, 2);
+        assert!(near(cave.kills_per_h, 400.0), "{:?}", cave.kills_per_h);
+
+        // Only characters on their own, and a level range.
+        let solo: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?solo=1").body).unwrap();
+        assert_eq!(solo.maps.iter().find(|m| m.map == "Nordfeld Cave 2F").map(|m| m.chars), Some(1));
+        let low: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?level_max=55").body).unwrap();
+        assert_eq!(low.maps.iter().find(|m| m.map == field).map(|m| m.chars), Some(1));
+
+        let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field%2008").body).unwrap();
+        assert_eq!(d.rank.map, field);
+        let items: Vec<&str> = d.items.iter().map(|i| i.item.as_str()).collect();
+        assert_eq!(items, ["Elunium", "Jellopy"], "the market price puts Elunium first");
+        assert_eq!(d.items[1].amount, 2100);
+        assert!((d.items[1].per_h - 525.0).abs() < 1e-6);
+        assert_eq!(d.items[0].market, Some(100_000));
+        assert!(elunium < 100_000.0);
+        assert_eq!(get(&url, "/api/v1/maps/detail?map=Nirgendwo").status, 404);
+        assert_eq!(get(&url, "/api/v1/maps/detail").status, 400);
+        let health: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/health").body).unwrap();
+        assert_eq!(health["map_pieces"], 5);
+        srv.stop();
+    }
+
+    #[test]
+    fn the_tracker_sends_map_values_only_when_shared() {
+        let o = opts("worker_maps", "k", Limits::default());
+        let db_path = o.db.clone();
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_maps_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: url.clone(), upload_key: "k".into(), share_maps: false, ..Default::default() };
+        let mut w = market::Worker::new(cfg.clone(), None, dir.clone());
+        let p = |name: &str| (name.to_string(), Piece { char_key: String::new(), ..piece("Prontera Field 08", "x", 0.5, &[("Jellopy", 50)], 60, false) });
+        w.command(market::Cmd::MapPieces(vec![p("Khabib")]));
+        assert_eq!(w.maps_pending(), 0, "switched off: dropped");
+        let secret = w.state().lock().unwrap().cfg.map_secret.clone();
+        assert!(!secret.is_empty());
+        let shared = crate::config::MarketConfig { share_maps: true, map_secret: String::new(), ..w.state().lock().unwrap().cfg.clone() };
+        w.command(market::Cmd::Config(shared));
+        w.command(market::Cmd::MapPieces(vec![p("Khabib"), p("OnlySage")]));
+        assert_eq!(w.maps_pending(), 2);
+        w.upload_maps(&url);
+        assert_eq!(w.maps_pending(), 0);
+        let st = w.state();
+        assert!(matches!(st.lock().unwrap().maps_upload, Some((_, Ok(2)))));
+        assert_eq!(st.lock().unwrap().cfg.map_secret, secret, "the secret stays");
+        // No names on the server, only the keys.
+        let c = Connection::open(&db_path).unwrap();
+        let keys: Vec<String> = c.prepare("SELECT char_key FROM hunts ORDER BY char_key").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        let mut want = vec![crate::mapshare::char_key(&secret, "Khabib"), crate::mapshare::char_key(&secret, "OnlySage")];
+        want.sort();
+        assert_eq!(keys, want);
+        let dump: String = c.prepare("SELECT * FROM hunts").unwrap().query_map([], |r| Ok(format!("{:?}", (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).unwrap().map(|r| r.unwrap()).collect();
+        assert!(!dump.contains("Khabib") && !dump.contains("OnlySage"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_tracker_uploads_its_queue() {
         let srv = Server::start(opts("worker", "k", Limits::default())).unwrap();
         let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
-        let mut w = market::Worker::new(cfg, None, dir.clone());
+        // Switched off in an earlier version: shops are shared all the same.
+        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), share: false, ..Default::default() };
+        let mut w = market::Worker::new(cfg.clone(), None, dir.clone());
+        assert!(w.state().lock().unwrap().cfg.share);
+        w.command(market::Cmd::Config(crate::config::MarketConfig { share: false, ..cfg }));
+        assert!(w.state().lock().unwrap().cfg.share, "it cannot be switched off");
         w.command(market::Cmd::Observe(vec![o("Elunium", 100_000, StoreKind::Vending, 30), o("Elunium", 100_000, StoreKind::Vending, 20), o("Jellopy", 12, StoreKind::Buying, 10)]));
         assert_eq!(w.pending(), 2, "the repeat is dropped");
         w.upload(&format!("http://{}", srv.addr()));

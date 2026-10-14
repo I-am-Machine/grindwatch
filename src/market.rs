@@ -15,6 +15,7 @@
 
 use crate::config::MarketConfig;
 use crate::loot::Prices;
+use crate::mapshare::{self, MapDetail, MapRank, MapUpload, Piece, RankingReply};
 use crate::market_net::{self, enc, NetError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -549,6 +550,13 @@ pub struct MarketState {
     /// Pieces whose options match the search text.
     pub affix_search: Query<Vec<Offer>>,
     pub detail: Query<ItemDetail>,
+    /// Map values waiting for the server, sent since the start, and the last upload of them.
+    pub maps_pending: usize,
+    pub maps_sent: u64,
+    pub maps_upload: Option<(i64, Result<u32, String>)>,
+    /// The ranking of the maps (the key is the filter asked with) and one map's details.
+    pub ranking: Query<Vec<MapRank>>,
+    pub map_detail: Query<MapDetail>,
     /// Market prices for the price list, by item (lower case).
     pub batch: HashMap<String, PriceInfo>,
     pub batch_items: Vec<String>,
@@ -570,6 +578,12 @@ pub enum Cmd {
     Flush,
     /// Set up Tailscale Funnel again (after it was allowed in the account).
     RetryFunnel,
+    /// Closed pieces of map values with the character's name (see `mapshare`).
+    MapPieces(Vec<(String, Piece)>),
+    /// The ranking of the maps, with the query string of its filter ("days=30&solo=1").
+    Ranking(String),
+    /// One map's details, with the filter's query string.
+    MapDetail(String, String),
     Stop,
 }
 
@@ -591,20 +605,35 @@ pub struct Worker {
     next_server_stats: Instant,
     /// A Funnel attempt runs (it may wait a while for the approval).
     funnel_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// Map values waiting for the server (`maps-warteschlange.json`), and when they are sent.
+    maps: mapshare::Queue,
+    maps_dirty: bool,
+    next_maps_upload: Instant,
+    maps_backoff: Duration,
 }
 
 impl Worker {
     /// `config_path`: where changed settings are saved (`None` in tests).
     pub fn new(mut cfg: MarketConfig, config_path: Option<PathBuf>, data_dir: PathBuf) -> Self {
-        if cfg.install_id.is_empty() {
-            cfg.install_id = new_install_id();
+        // Shops are always shared; a setting from an earlier version that switched it off is undone.
+        let forced = !cfg.share;
+        cfg.share = true;
+        if forced || cfg.install_id.is_empty() || cfg.map_secret.is_empty() {
+            if cfg.install_id.is_empty() {
+                cfg.install_id = new_install_id();
+            }
+            if cfg.map_secret.is_empty() {
+                cfg.map_secret = new_install_id();
+            }
             if let Some(p) = &config_path {
                 let _ = crate::config::save_market(p, &cfg);
             }
         }
         let mut queue = Queue::load(&data_dir.join(QUEUE_FILE));
         queue.prune(chrono::Utc::now().timestamp());
-        let state = Arc::new(Mutex::new(MarketState { cfg: cfg.clone(), pending: queue.pending.len(), ..Default::default() }));
+        let mut maps = mapshare::Queue::load(&data_dir.join(mapshare::QUEUE_FILE));
+        maps.prune(chrono::Utc::now().timestamp());
+        let state = Arc::new(Mutex::new(MarketState { cfg: cfg.clone(), pending: queue.pending.len(), maps_pending: maps.pending.len(), ..Default::default() }));
         let now = Instant::now();
         let mut w = Self {
             state,
@@ -621,6 +650,10 @@ impl Worker {
             server: None,
             next_server_stats: now,
             funnel_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            maps,
+            maps_dirty: false,
+            next_maps_upload: now + Duration::from_secs(30),
+            maps_backoff: Duration::from_secs(60),
         };
         w.apply_server();
         w
@@ -744,17 +777,35 @@ impl Worker {
                 }
             }
             Cmd::Observe(_) => {}
+            Cmd::MapPieces(pieces) if self.cfg.share_maps => {
+                for (name, mut p) in pieces {
+                    p.char_key = mapshare::char_key(&self.cfg.map_secret, &name);
+                    self.maps.add(p);
+                }
+                self.maps_dirty = true;
+                let mut st = self.st();
+                st.maps_pending = self.maps.pending.len();
+                st.ver += 1;
+            }
+            Cmd::MapPieces(_) => {}
+            Cmd::Ranking(filter) => self.query_ranking(filter),
+            Cmd::MapDetail(map, filter) => self.query_map_detail(map, filter),
             Cmd::Config(cfg) => {
                 let mut cfg = cfg;
                 if cfg.install_id.is_empty() {
                     cfg.install_id = self.cfg.install_id.clone();
                 }
+                if cfg.map_secret.is_empty() {
+                    cfg.map_secret = self.cfg.map_secret.clone();
+                }
+                cfg.share = true;
                 if cfg != self.cfg {
-                    // Sharing switched off: what waits is not sent later either.
-                    if !cfg.share && !self.queue.pending.is_empty() {
-                        self.queue.pending.clear();
-                        self.queue_dirty = true;
+                    if !cfg.share_maps && !self.maps.pending.is_empty() {
+                        self.maps.pending.clear();
+                        self.maps_dirty = true;
                     }
+                    self.next_maps_upload = Instant::now();
+                    self.maps_backoff = Duration::from_secs(60);
                     self.cfg = cfg;
                     if let Some(p) = &self.config_path {
                         let _ = crate::config::save_market(p, &self.cfg);
@@ -767,6 +818,7 @@ impl Worker {
                     let mut st = self.st();
                     st.cfg = self.cfg.clone();
                     st.pending = self.queue.pending.len();
+                    st.maps_pending = self.maps.pending.len();
                     st.batch.clear();
                     st.batch_at = None;
                     st.ver += 1;
@@ -797,6 +849,14 @@ impl Worker {
                 self.upload(&url);
             }
         }
+        if self.maps_dirty && now >= self.next_save {
+            self.save_queue();
+        }
+        if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.pending.is_empty() {
+            if let Some(url) = self.url() {
+                self.upload_maps(&url);
+            }
+        }
         if now >= self.next_server_stats {
             self.next_server_stats = now + Duration::from_secs(30);
             if let Some(s) = &self.server {
@@ -813,9 +873,76 @@ impl Worker {
     }
 
     fn save_queue(&mut self) {
-        self.queue_dirty = false;
         self.next_save = Instant::now() + Duration::from_secs(30);
-        let _ = self.queue.save(&self.data_dir.join(QUEUE_FILE));
+        if std::mem::take(&mut self.queue_dirty) {
+            let _ = self.queue.save(&self.data_dir.join(QUEUE_FILE));
+        }
+        if std::mem::take(&mut self.maps_dirty) {
+            let _ = self.maps.save(&self.data_dir.join(mapshare::QUEUE_FILE));
+        }
+    }
+
+    /// Sends the oldest waiting map values, like `upload` does with prices. A server that does
+    /// not know them yet (before 1.3.0) keeps them waiting.
+    pub fn upload_maps(&mut self, url: &str) {
+        let batch = self.maps.batch().to_vec();
+        if batch.is_empty() {
+            return;
+        }
+        let region = self.cfg.region.trim();
+        let body = MapUpload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), server: (!region.is_empty()).then(|| region.to_string()), pieces: batch.clone() };
+        let body = serde_json::to_vec(&body).unwrap_or_default();
+        let key = self.key();
+        let mut headers = Vec::new();
+        if !key.is_empty() {
+            headers.push((KEY_HEADER, key.as_str()));
+        }
+        let reply = market_net::post_json(&format!("{}/api/v1/maps", url), &headers, &body, TIMEOUT);
+        let now = chrono::Utc::now().timestamp();
+        let backoff = self.maps_backoff;
+        let (result, wait) = match reply {
+            Ok(r) if r.status == 200 => {
+                let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
+                self.maps.sent(batch.len());
+                self.maps_dirty = true;
+                self.maps_backoff = Duration::from_secs(60);
+                self.st().maps_sent += rep.accepted as u64;
+                (Ok(rep.accepted), if self.maps.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
+            }
+            Ok(r) if r.status == 429 => (Err("Marktserver: zu viele Map-Werte auf einmal, später weiter".to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
+            Ok(r) if r.status == 401 || r.status == 403 => (Err("Marktserver: Schlüssel fehlt oder ist falsch".to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 404 || r.status == 405 => (Err("Der Marktserver kennt Map-Werte noch nicht".to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
+                self.maps.sent(batch.len());
+                self.maps_dirty = true;
+                (Err(format!("Marktserver hat {} Map-Werte abgelehnt", batch.len())), UPLOAD_EVERY)
+            }
+            Ok(r) => (Err(format!("Marktserver: Fehler {}", r.status)), backoff),
+            Err(e) => (Err(e.german()), backoff),
+        };
+        if wait == backoff && result.is_err() {
+            self.maps_backoff = (self.maps_backoff * 2).min(BACKOFF_MAX);
+        }
+        self.next_maps_upload = Instant::now() + wait;
+        let mut st = self.st();
+        st.maps_upload = Some((now, result));
+        st.maps_pending = self.maps.pending.len();
+        st.ver += 1;
+    }
+
+    fn query_ranking(&self, filter: String) {
+        let f = filter.clone();
+        self.ask(filter, |s| &mut s.ranking, move |url| {
+            let r: RankingReply = get_json(&format!("{}/api/v1/maps?{}", url, f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Der Marktserver kennt Map-Werte noch nicht".to_string() } else { e })?;
+            Ok(r.maps)
+        });
+    }
+
+    fn query_map_detail(&self, map: String, filter: String) {
+        let (m, f) = (map.clone(), filter.clone());
+        self.ask(format!("{}|{}", map, filter), |s| &mut s.map_detail, move |url| {
+            get_json::<MapDetail>(&format!("{}/api/v1/maps/detail?map={}&{}", url, enc(&m), f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Noch keine Werte für diese Map".to_string() } else { e })
+        });
     }
 
     /// Sends the oldest waiting prices. Waits longer after each failure; a batch the server
@@ -981,7 +1108,11 @@ impl Worker {
             }
             self.tick();
         }
-        if self.queue_dirty {
+        // Map values the engine closed while it stopped.
+        while let Ok(Cmd::MapPieces(p)) = rx.try_recv() {
+            self.handle(Cmd::MapPieces(p));
+        }
+        if self.queue_dirty || self.maps_dirty {
             self.save_queue();
         }
         if let Some(s) = self.server.take() {
@@ -996,6 +1127,10 @@ impl Worker {
 
     pub fn pending(&self) -> usize {
         self.queue.pending.len()
+    }
+
+    pub fn maps_pending(&self) -> usize {
+        self.maps.pending.len()
     }
 }
 
@@ -1080,6 +1215,22 @@ pub fn region() -> Option<String> {
     })
 }
 
+/// Pieces of map values the engine closed; dropped unless the player shares them.
+pub fn map_pieces(pieces: Vec<(String, Piece)>) {
+    if !pieces.is_empty() {
+        send(Cmd::MapPieces(pieces));
+    }
+}
+
+/// The ranking of the maps; `filter` is the query string ("days=30&solo=1").
+pub fn ranking(filter: &str) {
+    send(Cmd::Ranking(filter.to_string()));
+}
+
+pub fn map_detail(map: &str, filter: &str) {
+    send(Cmd::MapDetail(map.to_string(), filter.to_string()));
+}
+
 pub fn observe(obs: Vec<Observation>) {
     if !obs.is_empty() {
         send(Cmd::Observe(obs));
@@ -1091,7 +1242,8 @@ pub fn retry_funnel() {
     send(Cmd::RetryFunnel);
 }
 
-pub fn set_config(cfg: MarketConfig) {
+pub fn set_config(mut cfg: MarketConfig) {
+    cfg.share = true;
     if let Some(h) = HANDLE.get() {
         // Shown at once; the thread saves it and starts or stops the server.
         h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg = cfg.clone();

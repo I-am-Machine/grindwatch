@@ -2973,7 +2973,10 @@ impl eframe::App for App {
                         .width(160.0)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut sel, None, ALL);
-                            for v in &views {
+                            // The overview goes by weight and moves; the choice stays by name.
+                            let mut by_name: Vec<&CharView> = views.iter().collect();
+                            by_name.sort_by_key(|v| (v.name.starts_with("Name wird"), v.name.to_lowercase()));
+                            for v in by_name {
                                 ui.selectable_value(&mut sel, Some(v.id), &v.name);
                             }
                         });

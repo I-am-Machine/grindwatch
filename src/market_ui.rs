@@ -4,9 +4,10 @@
 //! the server is found through the download page. Also keeps the market prices of the price list
 //! up to date.
 
-use super::{fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SURFACE, TEXT, WARN};
+use super::{duration_short, fmt_compact, fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::funnel::FunnelState;
+use grindwatch::mapshare::{MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,7 @@ const REFRESH_EVERY: Duration = Duration::from_secs(120);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
+const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
 
 #[derive(Default)]
 pub(super) struct MarketUi {
@@ -46,6 +48,87 @@ pub(super) struct MarketUi {
     synced_ver: u64,
     /// When the price list's market prices were last asked for, and for how many items.
     asked: Option<(Instant, usize)>,
+    /// The "Maps" tab is open, its filter, the column it is sorted by, the map picked, and when
+    /// the ranking and the map were last asked for (and with which filter).
+    maps_tab: bool,
+    /// The values all players share ("Shared", only where the market server runs) instead of the
+    /// own characters' ("Privat"), and the map picked among the own ones.
+    maps_shared: bool,
+    own_selected: Option<String>,
+    map_filter: MapFilter,
+    map_sort: MapSort,
+    map_selected: Option<String>,
+    ranking_asked: Option<(Instant, String)>,
+    map_detail_asked: Option<(Instant, String)>,
+}
+
+/// What the ranking is made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MapFilter {
+    days: u32,
+    /// Index into `LEVELS`.
+    level: usize,
+    solo: bool,
+}
+
+impl Default for MapFilter {
+    fn default() -> Self {
+        Self { days: 30, level: 0, solo: false }
+    }
+}
+
+/// Level ranges to pick from: label, from, to (0: open).
+const LEVELS: &[(&str, u32, u32)] = &[("Alle Level", 0, 0), ("Level 1–49", 1, 49), ("Level 50–69", 50, 69), ("Level 70–89", 70, 89), ("Level 90+", 90, 0)];
+const PERIODS: &[(u32, &str)] = &[(7, "7 Tage"), (30, "30 Tage"), (90, "90 Tage")];
+
+impl MapFilter {
+    fn query(&self) -> String {
+        let (_, from, to) = LEVELS[self.level.min(LEVELS.len() - 1)];
+        format!("days={}&level_min={}&level_max={}&solo={}", self.days, from, to, self.solo as u8)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum MapSort {
+    #[default]
+    Zeny,
+    Weight,
+    Exp,
+    Kills,
+    Hours,
+}
+
+impl MapSort {
+    fn value(self, m: &MapRank) -> Option<f64> {
+        match self {
+            MapSort::Zeny => m.zeny_market_per_h.or(m.zeny_npc_per_h),
+            MapSort::Weight => m.weight_per_h,
+            MapSort::Exp => m.exp_per_h,
+            MapSort::Kills => m.kills_per_h,
+            MapSort::Hours => Some(m.hours),
+        }
+    }
+}
+
+/// The maps ordered by a column, highest first; maps without that value last.
+fn sorted_maps(maps: &[MapRank], by: MapSort) -> Vec<&MapRank> {
+    let mut v: Vec<&MapRank> = maps.iter().collect();
+    v.sort_by(|a, b| match (by.value(a), by.value(b)) {
+        (Some(x), Some(y)) => y.total_cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => b.hours.total_cmp(&a.hours),
+    });
+    v
+}
+
+/// "1,2k", "850", "+1.240", for the weight and kills columns.
+fn per_h(v: Option<f64>, signed: bool) -> String {
+    match v {
+        None => "–".into(),
+        Some(v) if signed => format!("{}{}", if v < 0.0 { "−" } else { "+" }, fmt_int(v.abs().round() as u64)),
+        Some(v) => fmt_int(v.round() as u64),
+    }
 }
 
 /// "vor 5 Min." and the like, from Unix seconds.
@@ -219,19 +302,361 @@ impl App {
                 Self::status_chip(ui, word, color).on_hover_text(hover);
             });
         });
-        ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
+        let intro = if self.market.maps_tab && self.shared_maps_shown(&st) {
+            "Was ein Char pro Stunde auf jeder Map macht, gemessen beim Autohunt von allen Grindwatch-Nutzern, die Map-Werte teilen. Jeweils der Median über die Chars."
+        } else if self.market.maps_tab {
+            "Was deine Chars pro Stunde auf jeder Map machen, seit Beginn der Aufzeichnung auf diesem PC. Nur deine Daten, getrennt von den Werten anderer Spieler."
+        } else {
+            "Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern."
+        };
+        ui.add(egui::Label::new(RichText::new(intro).font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(10.0);
-        self.market_search(ui, &st);
-        if let Some(item) = self.market.selected.clone() {
-            ui.add_space(10.0);
-            self.market_detail(ui, &st, &item);
+        self.page_switch(ui);
+        ui.add_space(8.0);
+        if self.market.maps_tab {
+            self.maps_view(ui, &st);
+        } else {
+            self.market_search(ui, &st);
+            if let Some(item) = self.market.selected.clone() {
+                ui.add_space(10.0);
+                self.market_detail(ui, &st, &item);
+            }
         }
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
         }
         ui.add_space(18.0);
-        Self::share_footer(ui, &st);
+        if self.market.maps_tab {
+            Self::maps_footer(ui, &st);
+        } else {
+            Self::share_footer(ui);
+        }
         ui.add_space(8.0);
+    }
+
+    /// The shared ranking is a feature of the PC that runs the market server only.
+    fn shared_maps_shown(&self, st: &MarketState) -> bool {
+        st.cfg.server_on && self.market.maps_shared
+    }
+
+    /// The maps: the own characters' ("Privat"), and on the PC with the market server also what
+    /// all players share ("Shared"). The two never mix.
+    fn maps_view(&mut self, ui: &mut egui::Ui, st: &MarketState) {
+        if st.cfg.server_on {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (shared, label, tip) in [(false, "Privat", "Nur deine Chars, aus den Daten auf diesem PC"), (true, "Shared", "Alle Grindwatch-Nutzer, die Map-Werte teilen (nur in deiner Version, weil hier der Marktserver läuft)")] {
+                    let on = self.market.maps_shared == shared;
+                    let galley = ui.painter().layout_no_wrap(label.to_string(), if on { semi(12.0) } else { reg(12.0) }, Color32::PLACEHOLDER);
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
+                    let p = ui.painter();
+                    p.rect_filled(r, CornerRadius::same(12), if on { LINE } else if resp.hovered() { SURFACE } else { Color32::TRANSPARENT });
+                    p.rect_stroke(r, CornerRadius::same(12), Stroke::new(1.0, LINE), StrokeKind::Inside);
+                    p.galley(r.center() - galley.size() / 2.0, galley, if on { TEXT } else { MUTED });
+                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.market.maps_shared = shared;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+        if self.shared_maps_shown(st) {
+            self.shared_maps_view(ui, st);
+        } else {
+            self.own_maps_view(ui);
+        }
+    }
+
+    /// The own characters' maps, from the engine (only data of this PC).
+    fn own_maps_view(&mut self, ui: &mut egui::Ui) {
+        let own = self.shared.lock().unwrap().own_maps.clone();
+        if own.is_empty() {
+            ui.add(egui::Label::new(RichText::new("Noch keine Map-Werte. Sobald deine Chars im Autohunt farmen, stehen ihre Maps hier.").font(reg(12.5)).color(MUTED)).wrap());
+            return;
+        }
+        let ranks: Vec<MapRank> = own.iter().map(|d| d.rank.clone()).collect();
+        self.maps_table(ui, &ranks, true);
+        if let Some(d) = self.market.own_selected.as_ref().and_then(|m| own.iter().find(|d| &d.rank.map == m)) {
+            ui.add_space(10.0);
+            let mut close = false;
+            egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(map_name(&d.rank.map)).font(semi(16.0)).color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked();
+                    });
+                });
+                Self::map_numbers(ui, d, true);
+            });
+            if close {
+                self.market.own_selected = None;
+            }
+        }
+    }
+
+    /// The ranking of the maps: what one character makes per hour on each, from the values all
+    /// players share, with a filter and columns to sort by; a map picked shows what drops there.
+    fn shared_maps_view(&mut self, ui: &mut egui::Ui, st: &MarketState) {
+        let mut f = self.market.map_filter;
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("map_days")
+                .selected_text(RichText::new(PERIODS.iter().find(|p| p.0 == f.days).map_or("30 Tage", |p| p.1)).font(reg(12.5)))
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for (d, label) in PERIODS {
+                        ui.selectable_value(&mut f.days, *d, *label);
+                    }
+                });
+            egui::ComboBox::from_id_salt("map_level")
+                .selected_text(RichText::new(LEVELS[f.level].0).font(reg(12.5)))
+                .width(110.0)
+                .show_ui(ui, |ui| {
+                    for (i, l) in LEVELS.iter().enumerate() {
+                        ui.selectable_value(&mut f.level, i, l.0);
+                    }
+                });
+            ui.checkbox(&mut f.solo, RichText::new("Nur ohne Party").font(reg(12.5)))
+                .on_hover_text("Nur Chars, die ihre EXP mit niemandem geteilt haben. In einer Party teilen sich die Chars EXP und Kills.");
+        });
+        let filter = f.query();
+        let changed = f != self.market.map_filter;
+        self.market.map_filter = f;
+        let failed = st.ranking.key == filter && !st.ranking.busy && matches!(st.ranking.result, Some(Err(_)));
+        let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
+        let stale = self.market.ranking_asked.as_ref().is_none_or(|(t, q)| *q != filter || t.elapsed() >= due);
+        if changed || stale {
+            self.market.ranking_asked = Some((Instant::now(), filter.clone()));
+            market::ranking(&filter);
+        }
+        ui.ctx().request_repaint_after(due);
+        ui.add_space(8.0);
+        let muted = |ui: &mut egui::Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(MUTED)).wrap());
+        };
+        let result = (st.ranking.key == filter).then_some(st.ranking.result.as_ref()).flatten();
+        match result {
+            None => muted(ui, "Lade Maps…"),
+            Some(Err(e)) => muted(ui, &format!("{}. Grindwatch versucht es weiter.", e)),
+            Some(Ok(maps)) if maps.is_empty() => muted(
+                ui,
+                if f == MapFilter::default() {
+                    "Noch keine Map-Werte. Sobald Grindwatch-Nutzer mit „Map-Werte teilen“ im Autohunt farmen, stehen die Maps hier."
+                } else {
+                    "Keine Map mit Werten für diese Auswahl."
+                },
+            ),
+            Some(Ok(maps)) => {
+                let maps = maps.clone();
+                self.maps_table(ui, &maps, false);
+            }
+        }
+        if let Some(map) = self.market.map_selected.clone() {
+            ui.add_space(10.0);
+            self.map_card(ui, st, &map, &filter);
+        }
+    }
+
+    /// The maps as a list: name and Zeny/h, below them weight, EXP and kills per hour and how
+    /// much data stands behind them; the value sorted by stands out. Chips above pick the order.
+    fn maps_table(&mut self, ui: &mut egui::Ui, maps: &[MapRank], own: bool) {
+        let sorts: [(&str, MapSort, &str); 5] = [
+            ("Zeny/h", MapSort::Zeny, if own { "Wert der Beute pro Stunde und Char, wie auf der Zeny-Seite (deine Preise, sonst Markt- oder NPC-Preis)" } else { "Wert der Beute pro Stunde und Char, zum Marktpreis wo bekannt, sonst NPC-Preis" }),
+            ("Gewicht/h", MapSort::Weight, "Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)"),
+            ("EXP/h", MapSort::Exp, "Base-EXP pro Stunde und Char"),
+            ("Kills/h", MapSort::Kills, "Kills pro Stunde und Char"),
+            ("Daten", MapSort::Hours, "Wo am längsten gemessen wurde"),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("Sortiert nach").font(reg(11.5)).color(MUTED));
+            for (label, sort, tip) in sorts {
+                let on = self.market.map_sort == sort;
+                let galley = ui.painter().layout_no_wrap(label.to_string(), reg(11.5), Color32::PLACEHOLDER);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 16.0, 22.0), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(r, CornerRadius::same(11), if on { LINE } else if resp.hovered() { SURFACE } else { Color32::TRANSPARENT });
+                p.galley(r.center() - galley.size() / 2.0, galley, if on { TEXT } else { MUTED });
+                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.market.map_sort = sort;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let by = self.market.map_sort;
+        for m in sorted_maps(maps, by) {
+            let selected = if own { &self.market.own_selected } else { &self.market.map_selected };
+            let picked = selected.as_deref() == Some(m.map.as_str());
+            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
+            let p = ui.painter();
+            if picked || row.hovered() {
+                p.rect_filled(r, CornerRadius::same(8), if picked { LINE } else { SURFACE });
+            }
+            let zeny = m.zeny_market_per_h.or(m.zeny_npc_per_h);
+            let price = zeny.map_or("–".into(), |z| format!("{} /h", zeny_short(z)));
+            let price_w = p.layout_no_wrap(price.clone(), semi(14.0), BASE).size().x;
+            let room = ((r.width() - price_w - 36.0) / 7.6).max(8.0) as usize;
+            let top = r.top() + 13.0;
+            p.text(Pos2::new(r.left() + 10.0, top), Align2::LEFT_CENTER, cut(&map_name(&m.map), room), if by == MapSort::Zeny { semi(13.5) } else { reg(13.5) }, TEXT);
+            p.text(Pos2::new(r.right() - 12.0, top), Align2::RIGHT_CENTER, price, semi(14.0), if zeny.is_some() { BASE } else { MUTED });
+            // The other values, the one sorted by in full colour.
+            let mut job = egui::text::LayoutJob::default();
+            let parts = [
+                (MapSort::Weight, format!("Gewicht {}", per_h(m.weight_per_h, true))),
+                (MapSort::Exp, format!("EXP {}", m.exp_per_h.map_or("–".into(), fmt_compact))),
+                (MapSort::Kills, format!("Kills {}", per_h(m.kills_per_h, false))),
+                (MapSort::Hours, format!("{} {}, {}", m.chars, if m.chars == 1 { "Char" } else { "Chars" }, duration_short(m.hours * 3600.0))),
+            ];
+            for (i, (sort, text)) in parts.iter().enumerate() {
+                if i > 0 {
+                    job.append(" · ", 0.0, egui::TextFormat { font_id: reg(11.0), color: MUTED, ..Default::default() });
+                }
+                let (font, color) = if *sort == by { (semi(11.0), TEXT) } else { (reg(11.0), MUTED) };
+                job.append(text, 0.0, egui::TextFormat { font_id: font, color, ..Default::default() });
+            }
+            job.wrap.max_width = r.width() - 20.0;
+            job.wrap.max_rows = 1;
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(Pos2::new(r.left() + 10.0, top + 17.0 - galley.size().y / 2.0), galley, MUTED);
+            let mut tip = if own {
+                format!("{} {}, zusammen {} gefarmt", m.chars, if m.chars == 1 { "Char" } else { "Chars" }, duration_short(m.hours * 3600.0))
+            } else {
+                format!("{} Spieler, zusammen {} gemessen, zuletzt {}", m.players, duration_short(m.hours * 3600.0), ago(m.last))
+            };
+            if let Some(l) = m.level {
+                tip.push_str(&format!(". Typisches Level: {}", l));
+            }
+            if let (Some(market), Some(npc)) = (m.zeny_market_per_h, m.zeny_npc_per_h) {
+                tip.push_str(&format!(".\nZeny/h {}, nur zum NPC-Preis {}", zeny_short(market), zeny_short(npc)));
+            }
+            tip.push_str(".\nKlick zeigt, was dort droppt.");
+            if row.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let pick = if picked { None } else { Some(m.map.clone()) };
+                if own {
+                    self.market.own_selected = pick;
+                } else {
+                    self.market.map_selected = pick;
+                    self.market.map_detail_asked = None;
+                }
+            }
+        }
+    }
+
+    /// One map: its numbers and what drops there per hour, the most worth first.
+    fn map_card(&mut self, ui: &mut egui::Ui, st: &MarketState, map: &str, filter: &str) {
+        let key = format!("{}|{}", map, filter);
+        let mine = st.map_detail.key == key;
+        let failed = mine && !st.map_detail.busy && matches!(st.map_detail.result, Some(Err(_)));
+        let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
+        if self.market.map_detail_asked.as_ref().is_none_or(|(t, k)| *k != key || t.elapsed() >= due) {
+            self.market.map_detail_asked = Some((Instant::now(), key.clone()));
+            market::map_detail(map, filter);
+        }
+        egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(map_name(map)).font(semi(16.0)).color(TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                        self.market.map_selected = None;
+                    }
+                });
+            });
+            match mine.then_some(st.map_detail.result.as_ref()).flatten() {
+                None => {
+                    ui.label(RichText::new("Lade…").font(reg(12.0)).color(MUTED));
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e).font(reg(12.0)).color(MUTED));
+                }
+                Some(Ok(d)) => Self::map_numbers(ui, d, false),
+            }
+        });
+    }
+
+    fn map_numbers(ui: &mut egui::Ui, d: &MapDetail, own: bool) {
+        let r = &d.rank;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            let stat = |ui: &mut egui::Ui, label: &str, value: String, color: Color32| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(label).font(reg(11.0)).color(MUTED));
+                    ui.label(RichText::new(value).font(semi(15.0)).color(color));
+                });
+            };
+            stat(ui, "Zeny/h", r.zeny_market_per_h.or(r.zeny_npc_per_h).map_or("–".into(), zeny_short), BASE);
+            stat(ui, "NPC-Wert/h", r.zeny_npc_per_h.map_or("–".into(), zeny_short), TEXT);
+            stat(ui, "Gewicht/h", per_h(r.weight_per_h, true), TEXT);
+            stat(ui, "EXP/h", r.exp_per_h.map_or("–".into(), fmt_compact), JOB);
+            stat(ui, "Kills/h", per_h(r.kills_per_h, false), TEXT);
+        });
+        let mut basis = if own {
+            format!("{} {}, zusammen {} gefarmt", r.chars, if r.chars == 1 { "Char" } else { "Chars" }, duration_short(r.hours * 3600.0))
+        } else {
+            format!("{} {} von {} Spieler{}, {} gemessen", r.chars, if r.chars == 1 { "Char" } else { "Chars" }, r.players, if r.players == 1 { "" } else { "n" }, duration_short(r.hours * 3600.0))
+        };
+        if let Some(l) = r.level {
+            basis.push_str(&format!(", typisch Level {}", l));
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(basis).font(reg(11.5)).color(MUTED));
+        if d.items.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Beute pro Stunde").font(semi(13.5)).color(TEXT));
+        ui.add_space(4.0);
+        let item_w = (ui.available_width() - 3.0 * 76.0 - 3.0 * 8.0).max(90.0);
+        egui::Grid::new("map_items").num_columns(4).striped(true).spacing(Vec2::new(8.0, 4.0)).show(ui, |ui| {
+            for h in ["Item", "Stück/h", "Preis", "Wert/h"] {
+                ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
+            }
+            ui.end_row();
+            for i in &d.items {
+                ui.allocate_ui_with_layout(Vec2::new(item_w, 16.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(item_w);
+                    ui.add(egui::Label::new(RichText::new(&i.item).font(reg(12.0)).color(TEXT)).truncate());
+                });
+                let n = if i.per_h >= 10.0 { fmt_int(i.per_h.round() as u64) } else { format!("{:.1}", i.per_h).replace('.', ",") };
+                ui.label(RichText::new(n).font(reg(12.0)).color(TEXT));
+                let (price, market) = match i.market {
+                    Some(m) => (zeny_short(m as f64), true),
+                    None => (zeny_short(i.npc as f64), false),
+                };
+                ui.label(RichText::new(price).font(reg(12.0)).color(if market { BASE } else { MUTED }))
+                    .on_hover_text(match (market, own) {
+                        (true, true) => format!("Dein Preis oder Marktpreis (NPC: {})", zeny_short(i.npc as f64)),
+                        (true, false) => format!("Marktpreis (NPC: {})", zeny_short(i.npc as f64)),
+                        (false, true) => "NPC-Preis".to_string(),
+                        (false, false) => "NPC-Preis, am Markt noch nicht gesehen".to_string(),
+                    });
+                ui.label(RichText::new(zeny_short(i.zeny_per_h)).font(semi(12.0)).color(BASE));
+                ui.end_row();
+            }
+        });
+    }
+
+    /// The switch for sharing the own map values, and what happened to them.
+    fn maps_footer(ui: &mut egui::Ui, st: &MarketState) {
+        let mut on = st.cfg.share_maps;
+        ui.horizontal_wrapped(|ui| {
+            if ui.checkbox(&mut on, RichText::new("Map-Werte meiner Chars teilen").font(reg(12.0)).color(TEXT)).on_hover_text(MAPS_NOTE).changed() {
+                let mut cfg = st.cfg.clone();
+                cfg.share_maps = on;
+                market::set_config(cfg);
+            }
+        });
+        let line = if !st.cfg.share_maps {
+            "Aus: deine Chars fließen nicht in die Liste ein, ansehen kannst du sie trotzdem.".to_string()
+        } else {
+            match &st.maps_upload {
+                Some((_, Err(e))) => format!("{}. {} warten auf dem PC.", e, fmt_int(st.maps_pending as u64)),
+                Some((at, Ok(_))) => format!("Zuletzt gesendet {}, seit dem Start {} Stücke, {} warten.", ago(*at), fmt_int(st.maps_sent), fmt_int(st.maps_pending as u64)),
+                None => format!("Geht alle Viertelstunde raus. {} warten.", fmt_int(st.maps_pending as u64)),
+            }
+        };
+        ui.label(RichText::new(line).font(reg(11.0)).color(MUTED)).on_hover_text(MAPS_NOTE);
     }
 
     /// A small rounded status: a coloured dot and a word.
@@ -244,6 +669,32 @@ impl App {
         p.circle_filled(Pos2::new(r.left() + 12.0, r.center().y), 3.5, color);
         p.galley(Pos2::new(r.left() + 20.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
         resp
+    }
+
+    /// Prices or maps: two tabs above the page.
+    fn page_switch(&mut self, ui: &mut egui::Ui) {
+        let tabs = [(false, "Preise"), (true, "Maps")];
+        let font = semi(12.5);
+        let widths: Vec<f32> = tabs.iter().map(|(_, t)| ui.painter().layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x + 28.0).collect();
+        let (outer, _) = ui.allocate_exact_size(Vec2::new(widths.iter().sum::<f32>() + 6.0, 30.0), Sense::hover());
+        ui.painter().rect_filled(outer, CornerRadius::same(9), SURFACE);
+        let mut x = outer.left() + 3.0;
+        for ((maps, label), w) in tabs.iter().zip(widths) {
+            let r = Rect::from_min_size(Pos2::new(x, outer.top() + 3.0), Vec2::new(w, outer.height() - 6.0));
+            x += w;
+            let resp = ui.interact(r, egui::Id::new(("market_page", *label)), Sense::click());
+            let active = self.market.maps_tab == *maps;
+            let p = ui.painter();
+            if active {
+                p.rect_filled(r, CornerRadius::same(7), LINE);
+            }
+            let color = if active || resp.hovered() { TEXT } else { MUTED };
+            p.text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), color);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
+                self.market.maps_tab = *maps;
+                self.market.focused = false;
+            }
+        }
     }
 
     /// A search field: a rounded box with its sign (a magnifier, or the spark of the options),
@@ -723,21 +1174,8 @@ impl App {
         });
     }
 
-    /// One quiet line about sharing, with the switch to turn it off.
-    fn share_footer(ui: &mut egui::Ui, st: &MarketState) {
-        ui.horizontal_wrapped(|ui| {
-            let text = if st.cfg.share {
-                "Shops, die du im Spiel öffnest, teilt Grindwatch automatisch."
-            } else {
-                "Teilen ist aus: Grindwatch liest keine Shops, die Suche geht weiter."
-            };
-            ui.label(RichText::new(text).font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
-            let switch = if st.cfg.share { "Ausschalten" } else { "Einschalten" };
-            if ui.add(egui::Button::new(RichText::new(switch).font(reg(11.0)).color(MUTED).underline()).frame(false)).clicked() {
-                let mut cfg = st.cfg.clone();
-                cfg.share = !cfg.share;
-                market::set_config(cfg);
-            }
-        });
+    /// One quiet line about sharing: the shops opened in the game always go to the market.
+    fn share_footer(ui: &mut egui::Ui) {
+        ui.label(RichText::new("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.").font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
     }
 }

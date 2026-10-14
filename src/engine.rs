@@ -478,6 +478,8 @@ pub struct Shared {
     pub prices: PriceBook,
     /// Every item found since the recording started, for the price list.
     pub items: Vec<ItemRow>,
+    /// The maps of the own characters as the "Markt > Maps > Privat" view shows them.
+    pub own_maps: Vec<grindwatch::mapshare::MapDetail>,
     /// Loot value of all characters together since the recording started, and the day it began.
     pub zeny_all: Option<(u64, String)>,
     /// Per map, from the loot log: (map, Zeny per character-hour once 10 minutes are logged,
@@ -537,6 +539,7 @@ impl Shared {
             items: Vec::new(),
             zeny_all: None,
             maps: Vec::new(),
+            own_maps: Vec::new(),
             names: NameBook::open(&data_dir()),
             plan: Vec::new(),
             gym_hints: Vec::new(),
@@ -1624,6 +1627,10 @@ fn load_map_book() -> grindwatch::minimap::MapBook {
     book
 }
 
+fn own_maps_path() -> PathBuf {
+    data_dir().join(grindwatch::mapshare::OWN_FILE)
+}
+
 fn loot_log_path() -> PathBuf {
     data_dir().join("loot-maps.json")
 }
@@ -1843,6 +1850,68 @@ fn to_native(lines: Vec<TextLine>, factor: u32) -> Vec<TextLine> {
 
 /// Characters in one party with even share receive identical EXP, so clients on the same map
 /// cross-check each other: the battle-log rate of each is compared with the median of the others.
+/// The own characters' maps for "Markt > Maps > Privat": Zeny/h exactly as in the "Zeny" page
+/// (own prices, else market or NPC as chosen there) and weight/h from the loot and weight logs,
+/// base EXP and kills from the own pieces, and what drops there per hour. Only data of this PC.
+fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnMaps, book: &PriceBook) -> Vec<grindwatch::mapshare::MapDetail> {
+    use grindwatch::mapshare::{MapDetail, MapItem, MapRank};
+    let mut names: Vec<&String> = loot.maps.iter().filter(|(_, m)| m.secs >= 60.0).map(|(n, _)| n).chain(own.maps.keys()).collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|map| {
+            let l = loot.maps.get(map);
+            let secs = l.map_or(0.0, |l| l.secs);
+            let (exp, kills, level, last) = own.rates(map);
+            let mut chars: Vec<&String> = loot.chars.iter().filter(|(_, m)| m.contains_key(map)).map(|(c, _)| c).chain(own.maps.get(map).into_iter().flat_map(|m| m.keys())).collect();
+            chars.sort();
+            chars.dedup();
+            let own_secs: f64 = own.maps.get(map).map_or(0.0, |m| m.values().map(|t| t.exp_secs.max(t.kill_secs)).sum());
+            let rank = MapRank {
+                map: map.clone(),
+                chars: chars.len() as u32,
+                players: 1,
+                hours: secs.max(own_secs) / 3600.0,
+                level,
+                zeny_npc_per_h: l.filter(|l| l.secs >= grindwatch::lootlog::MIN_SECS).map(|l| l.zeny as f64 / l.secs * 3600.0),
+                zeny_market_per_h: l.and_then(|l| l.per_hour(book)),
+                weight_per_h: weight.get(map).and_then(|w| w.per_hour()),
+                exp_per_h: exp,
+                kills_per_h: kills,
+                last,
+            };
+            let mut items: Vec<MapItem> = l
+                .filter(|l| l.secs > 0.0)
+                .map(|l| {
+                    l.items
+                        .iter()
+                        .map(|(item, (n, npc))| {
+                            let value = book.value(item, *n, *npc);
+                            let unit = npc / (*n).max(1);
+                            let mine = value / (*n).max(1);
+                            MapItem { item: item.clone(), amount: *n, per_h: *n as f64 / l.secs * 3600.0, npc: unit, market: (mine != unit).then_some(mine), zeny_per_h: value as f64 / l.secs * 3600.0 }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            items.sort_by(|a, b| b.zeny_per_h.total_cmp(&a.zeny_per_h).then(b.amount.cmp(&a.amount)));
+            items.truncate(40);
+            MapDetail { rank, items }
+        })
+        .collect()
+}
+
+/// The fullest inventory first (weight share in whole percent, so two close ones keep their
+/// place), then the characters whose weight is not known, then those whose name is still being
+/// read; the name breaks ties.
+fn sort_by_weight(views: &mut [CharView]) {
+    views.sort_by_key(|v| {
+        let pct = v.weight.filter(|w| w.1 > 0).map(|(cur, max, _)| (cur as u64 * 100 / max as u64) as u32);
+        (v.name.starts_with("Name wird"), std::cmp::Reverse(pct), v.name.to_lowercase())
+    });
+}
+
 fn party_check(views: &mut [CharView]) {
     let rates: Vec<(Option<String>, Option<f64>)> =
         views.iter().map(|v| (v.map.clone(), v.base_per_h.filter(|_| v.rate_from_chat && !v.rate_scaled && v.state == ClientState::Live))).collect();
@@ -1934,6 +2003,11 @@ struct Engine {
     /// All kills per character since the recording started, kept across restarts.
     kills_total: BTreeMap<String, KillTotal>,
     kills_total_dirty: bool,
+    /// Pieces of map values: kept for the own maps (EXP and kills, `maps-privat.json`) and sent
+    /// to the market server while the player shares them.
+    map_values: grindwatch::mapshare::Collector,
+    own_maps: grindwatch::mapshare::OwnMaps,
+    own_maps_dirty: bool,
     /// When it is next checked who shares EXP with whom.
     next_share: f64,
     /// Debug: (client, until, frame number) while recording a burst of frames.
@@ -2021,6 +2095,9 @@ impl Engine {
             book: PriceBook::load(&prices_path()),
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
+            map_values: Default::default(),
+            own_maps: grindwatch::mapshare::OwnMaps::load(&own_maps_path()),
+            own_maps_dirty: false,
             next_share: 0.0,
             burst: None,
             prices: Prices::embedded(),
@@ -2074,8 +2151,10 @@ impl Engine {
             if let Some(map) = reset_map {
                 self.loot_log.reset_map(&map);
                 self.weight_log.reset_map(&map);
+                self.own_maps.reset_map(&map);
                 let _ = self.loot_log.save(&loot_log_path());
                 let _ = self.weight_log.save(&weight_log_path());
+                let _ = self.own_maps.save(&own_maps_path());
             }
             if let Some(id) = self.shared.lock().unwrap().reset.take() {
                 if let Some(c) = self.clients.get_mut(&id) {
@@ -2102,8 +2181,11 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
+                if std::mem::take(&mut self.own_maps_dirty) {
+                    let _ = self.own_maps.save(&own_maps_path());
+                }
                 if std::mem::take(&mut self.map_book_dirty) {
                     let _ = grindwatch::config::save_json(&map_book_path(), &self.map_book);
                 }
@@ -2119,6 +2201,8 @@ impl Engine {
                 }
             }
             self.drop_removed_names();
+            self.map_values.close(chrono::Utc::now().timestamp(), false);
+            self.hand_on_pieces();
             self.publish(now);
             self.plan_storage(now);
             perf_report.tick();
@@ -2138,6 +2222,27 @@ impl Engine {
                 left = left.saturating_sub(step);
             }
         }
+        // The open pieces of map values: into the own maps, and to the market thread, which saves
+        // them for the next start.
+        self.map_values.close(chrono::Utc::now().timestamp(), true);
+        self.hand_on_pieces();
+        if self.own_maps_dirty {
+            let _ = self.own_maps.save(&own_maps_path());
+        }
+    }
+
+    /// Closed pieces of map values: their EXP and kills into the own maps, and all of them to the
+    /// market thread (which drops them unless the player shares map values).
+    fn hand_on_pieces(&mut self) {
+        let pieces = self.map_values.take();
+        if pieces.is_empty() {
+            return;
+        }
+        for (name, p) in &pieces {
+            self.own_maps.add(name, p);
+        }
+        self.own_maps_dirty = true;
+        grindwatch::market::map_pieces(pieces);
     }
 
     fn enumerate(&mut self) {
@@ -2716,7 +2821,10 @@ impl Engine {
             if let (Some(name), Some(map), Some((t, from, prev_map))) = (&c.name, &c.map, &c.weight_prev) {
                 // A character that loots nothing says nothing about what the map brings.
                 if c.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && c.switch.is_none() && !c.no_loot {
-                    self.weight_log_dirty |= self.weight_log.add(name, map, now - t, *from, cur, max);
+                    if self.weight_log.add(name, map, now - t, *from, cur, max) {
+                        self.weight_log_dirty = true;
+                        self.map_values.weight(name, map, now - t, cur as f64 - *from as f64, chrono::Utc::now().timestamp());
+                    }
                 }
             }
             c.weight_prev = Some((now, cur, c.map.clone()));
@@ -3638,6 +3746,7 @@ impl Engine {
         match (&c.map, hunting, st.loot_clock) {
             (Some(map), true, Some(t)) => {
                 self.loot_log_dirty |= self.loot_log.add_time(&name, map, now - t);
+                self.map_values.loot_time(&name, map, now - t, chrono::Utc::now().timestamp());
                 st.loot_clock = Some(now);
             }
             (Some(_), true, None) => st.loot_clock = Some(now),
@@ -3668,6 +3777,7 @@ impl Engine {
                 log_pickup(&name, map, item, amount, zeny);
                 if let Some(z) = zeny {
                     self.loot_log.add_pickup(&name, map, item, amount, z);
+                    self.map_values.pickup(&name, map, item, amount, chrono::Utc::now().timestamp());
                     self.loot_log_dirty = true;
                 }
             }
@@ -3704,6 +3814,14 @@ impl Engine {
             self.events.extend(w.progress(now, gained || looted, !c.minimized));
         }
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, bar_total, cover });
+        // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map.
+        if let (Some(name), Some(map)) = (&c.name, &c.map) {
+            let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
+            let st = &c.stats;
+            let exact = st.rt.session.lines > 0 && exp_delivering(c.chats.exp_seen(), st.bar_moved_at, now);
+            let party = c.partners.as_ref().is_some_and(|p| !p.is_empty());
+            self.map_values.progress(name, map, now, chrono::Utc::now().timestamp(), hunting, exact.then(|| st.base_total()), c.kill_total, c.kill_total_secs, c.level, party);
+        }
         if let Some(name) = c.name.clone() {
             let t = KillTotal { kills: c.kill_total, secs: c.kill_total_secs, timed: true, party: c.party_total, party_secs: c.party_total_secs };
             if self.kills_total.get(&name) != Some(&t) {
@@ -4173,6 +4291,7 @@ impl Engine {
                 .collect();
             maps.sort_by(|a, b| b.zeny_per_h.unwrap_or(0.0).total_cmp(&a.zeny_per_h.unwrap_or(0.0)).then(b.hours.total_cmp(&a.hours)));
             s.maps = maps;
+            s.own_maps = own_maps(&self.loot_log, &self.weight_log, &self.own_maps, &self.book);
         }
         let kills = self.kills.lock().unwrap().wins.clone();
         for id in self.order.clone() {
@@ -4211,7 +4330,7 @@ impl Engine {
                 c.no_loot = v.no_loot;
             }
         }
-        views.sort_by_key(|v| (v.name.starts_with("Name wird"), v.name.to_lowercase()));
+        sort_by_weight(&mut views);
         party_check(&mut views);
         let named = self.clients.values().filter(|c| c.name.is_some()).count();
         let capture = self.grabber.capture_info();
@@ -4776,6 +4895,24 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fullest_inventory_comes_first() {
+        let v = |name: &str, weight: Option<(u32, u32, f64)>| CharView { name: name.into(), weight, ..Default::default() };
+        let mut views = vec![
+            v("Name wird gelesen", Some((5000, 5000, 0.0))),
+            v("Anna", Some((1000, 5000, 0.0))),
+            v("Khabib", None),
+            v("Bert", Some((4000, 5000, 0.0))),
+            v("OnlySage", Some((2100, 3000, 0.0))),
+            // 80.4 % and 80.0 % are both 80 %: the name decides, so they do not swap back and forth.
+            v("Zora", Some((4020, 5000, 0.0))),
+            v("Holycashcow", Some((0, 0, 0.0))),
+        ];
+        sort_by_weight(&mut views);
+        let names: Vec<&str> = views.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["Bert", "Zora", "OnlySage", "Anna", "Holycashcow", "Khabib", "Name wird gelesen"]);
+    }
 
     #[test]
     fn listed_bogus_pickups_leave_protocol_and_map_log() {

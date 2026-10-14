@@ -99,7 +99,8 @@ pub struct AppConfig {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct MarketConfig {
-    /// Prices read in player stores go to the market server.
+    /// Prices read in player stores go to the market server. Always on: earlier versions could
+    /// switch it off, the market thread turns it on again (see `market::Worker`).
     pub share: bool,
     /// The market server prices go to and the "Markt" page asks (empty: none yet). The
     /// environment variable `GRINDWATCH_MARKET_URL` takes precedence.
@@ -117,6 +118,11 @@ pub struct MarketConfig {
     pub server_bind: String,
     /// Key uploads must carry (empty: none).
     pub server_key: String,
+    /// The map values of the characters (loot, weight, EXP and kills per map) go to the market
+    /// server, without names (see `mapshare`). On unless the player turns it off.
+    pub share_maps: bool,
+    /// Secret the characters' keys are made with; never leaves this PC.
+    pub map_secret: String,
 }
 
 impl Default for MarketConfig {
@@ -130,6 +136,8 @@ impl Default for MarketConfig {
             server_on: false,
             server_bind: crate::market::DEFAULT_BIND.into(),
             server_key: String::new(),
+            share_maps: true,
+            map_secret: String::new(),
         }
     }
 }
@@ -145,6 +153,8 @@ impl std::fmt::Debug for MarketConfig {
             .field("server_on", &self.server_on)
             .field("server_bind", &self.server_bind)
             .field("server_key", &set(&self.server_key))
+            .field("share_maps", &self.share_maps)
+            .field("map_secret", &set(&self.map_secret))
             .finish()
     }
 }

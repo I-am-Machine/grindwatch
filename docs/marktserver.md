@@ -50,3 +50,15 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/health` | Status und Anzahl gespeicherter Preise |
 
 Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
+
+## Map-Werte
+
+Tracker mit „Map-Werte meiner Chars teilen“ (Markt > Maps, ganz unten, an ohne Zutun) senden alle Viertelstunde pro Char und Map, was im Autohunt gemessen wurde: aufgehobene Items mit Menge, Gewichtszunahme, Base-EXP und Kills, jeweils mit der Zeit, in der sie gemessen wurden, dazu Base-Level und ob der Char EXP mit einer Party geteilt hat (`POST /api/v1/maps`, gleicher Schlüssel wie bei den Preisen). Charnamen gehen nicht raus: ein Char ist ein Hash aus Name und einem Geheimnis, das nur in der `config.json` des Spielers steht.
+
+Die Rangliste aller Spieler („Shared“) zeigt nur der Tracker, in dem der Marktserver läuft; alle anderen sehen unter Maps nur ihre eigenen Chars („Privat“, aus `loot-maps.json`, `gewicht-maps.json` und `maps-privat.json`, nie mit den geteilten Werten vermischt).
+
+Der Server prüft jedes Stück (Zeitraum, Zahlen, bekannte Items) und rechnet die Rangliste pro Map aus dem Median der Chars: `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`, die Items einer Map mit `GET /api/v1/maps/detail?map=…`. Zeny gibt es zum NPC-Preis und zum Marktpreis (Median der Verkaufsstände der letzten 7 Tage, sonst NPC). Gespeichert in den Tabellen `hunts` und `hunt_items` derselben `markt.sqlite`.
+
+## Unvollständige Preise
+
+Preise ohne Händler oder ohne Map nimmt der Server nicht an und entfernt sie beim Start aus einer älteren Datenbank. Einzelne Einträge (etwa Ausrüstung ohne Affixe) lassen sich über `markt-bereinigung.json` neben der Datenbank herausnehmen: `[{"id": 15, "item": "Matyr's Leash"}]`. Vorher legt der Server eine Kopie als `markt-vor-bereinigung.sqlite` an, was herausging steht in `markt-bereinigung.txt`.

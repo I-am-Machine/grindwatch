@@ -1,0 +1,563 @@
+//! Map values of all Grindwatch users: what a character makes per hour on a map (Zeny from its
+//! loot, weight, base EXP, kills), sent by every tracker whose player turned "Map-Werte teilen" on
+//! and kept by the market server (see `market_server`), which answers a ranking of the maps.
+//!
+//! What goes out: pieces of at most a quarter of an hour of hunting, each for one character on
+//! one map: the map, the items picked up with their amounts, the weight gained, the base EXP and
+//! the kills, the seconds each of these was measured in, the base level, whether it shared EXP
+//! with a party, the time and an optional server label. No character names: a character is a
+//! random-looking key that only says "the same character as in the other pieces of this
+//! installation" (a hash of its name with a secret that never leaves the PC).
+//!
+//! Every value has its own seconds, because each is measured under its own conditions: loot
+//! while the battle log shows item messages, weight while the inventory is open, EXP while the
+//! battle log delivers EXP lines, kills while they are counted. A rate is always value / its own
+//! seconds.
+//!
+//! The ranking is the median over characters of each character's own rate (once it has
+//! `MIN_SECS` of that value on the map): one character farming for days weighs no more than one
+//! farming an hour, and a single misread stays an outlier.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// A piece is closed after this much wall time, or when nothing came for `IDLE_SECS`.
+pub const PIECE_SECS: i64 = 900;
+pub const IDLE_SECS: i64 = 300;
+/// Gaps between two updates longer than this are not counted (as in the loot and weight logs).
+pub const MAX_GAP: f64 = 90.0;
+/// A piece with less measured time than this is not sent.
+pub const MIN_PIECE_SECS: f64 = 60.0;
+/// Seconds of a value a character needs on a map before its rate counts in the ranking.
+pub const MIN_SECS: f64 = 600.0;
+/// Pieces waiting at most, and how old one may be (the server takes nothing older).
+const MAX_PENDING: usize = 3000;
+pub const MAX_AGE_SECS: i64 = 14 * 86_400;
+pub const QUEUE_FILE: &str = "maps-warteschlange.json";
+/// What the server checks a piece against.
+pub const MAX_PIECE_SPAN: i64 = 2 * 3600;
+pub const MAX_ITEMS: usize = 200;
+pub const MAX_ITEM_AMOUNT: u64 = 5000;
+pub const MAX_KILLS_PER_H: f64 = 10_000.0;
+pub const MAX_EXP_PER_H: f64 = 1e10;
+pub const MAX_WEIGHT_GAIN: f64 = 30_000.0;
+pub const MAX_PIECES: usize = 200;
+
+/// One character on one map for a while.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Piece {
+    pub map: String,
+    /// See `char_key`; filled by the market thread before the piece is kept for sending.
+    pub char_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
+    /// It shared EXP with a party on the map (its EXP and kills are then a party's share).
+    pub party: bool,
+    /// Unix seconds.
+    pub from: i64,
+    pub to: i64,
+    pub loot_secs: f64,
+    /// Item (the name the tracker's item list gives it) -> amount picked up.
+    pub items: BTreeMap<String, u64>,
+    pub weight_secs: f64,
+    pub weight_gain: f64,
+    pub exp_secs: f64,
+    pub base_exp: f64,
+    pub kill_secs: f64,
+    pub kills: u64,
+}
+
+impl Piece {
+    /// The longest any of its values was measured.
+    pub fn secs(&self) -> f64 {
+        self.loot_secs.max(self.weight_secs).max(self.exp_secs).max(self.kill_secs)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MapUpload {
+    pub install: String,
+    #[serde(default)]
+    pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    pub pieces: Vec<Piece>,
+}
+
+/// The key a character goes by: the first 16 hex digits of SHA-256 over the secret of this
+/// installation and the name (case aside). Without the secret nobody can tell which name it is.
+pub fn char_key(secret: &str, name: &str) -> String {
+    let mut h = crate::update::sha256::Sha256::new();
+    h.update(secret.as_bytes());
+    h.update(b"\n");
+    h.update(name.trim().to_lowercase().as_bytes());
+    crate::update::sha256::hex(&h.finish())[..16].to_string()
+}
+
+pub fn valid_char_key(k: &str) -> bool {
+    k.len() == 16 && k.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+// ---------------------------------------------------------------------------------------
+// Collecting in the tracker
+
+struct Open {
+    piece: Piece,
+    /// Unix seconds of the last value added.
+    touched: i64,
+}
+
+/// What the character's counters were at the last update, to take the difference.
+#[derive(Clone, Debug, PartialEq)]
+struct Mark {
+    map: String,
+    at: f64,
+    base: f64,
+    kills: u64,
+    kill_secs: f64,
+}
+
+/// The pieces of every character being farmed, by (character, map); closed ones wait in
+/// `done` for the market thread. The engine feeds it with the same values and under the same
+/// conditions as the loot and weight logs.
+#[derive(Default)]
+pub struct Collector {
+    open: BTreeMap<(String, String), Open>,
+    marks: BTreeMap<String, Mark>,
+    /// Closed pieces with the character's name (it becomes a key in the market thread).
+    pub done: Vec<(String, Piece)>,
+}
+
+impl Collector {
+    fn open(&mut self, char: &str, map: &str, unix: i64) -> &mut Piece {
+        let o = self.open.entry((char.to_string(), map.to_string())).or_insert_with(|| Open { piece: Piece { map: map.to_string(), from: unix, to: unix, ..Default::default() }, touched: unix });
+        o.touched = unix;
+        o.piece.to = unix;
+        &mut o.piece
+    }
+
+    /// Hunting time counted in the loot log (`dt` seconds).
+    pub fn loot_time(&mut self, char: &str, map: &str, dt: f64, unix: i64) {
+        if dt > 0.0 && dt <= MAX_GAP {
+            self.open(char, map, unix).loot_secs += dt;
+        }
+    }
+
+    /// A pickup counted in the loot log.
+    pub fn pickup(&mut self, char: &str, map: &str, item: &str, amount: u32, unix: i64) {
+        *self.open(char, map, unix).items.entry(item.to_string()).or_default() += amount as u64;
+    }
+
+    /// A weight change the weight log learned from.
+    pub fn weight(&mut self, char: &str, map: &str, dt: f64, gain: f64, unix: i64) {
+        if dt > 0.0 && dt <= MAX_GAP {
+            let p = self.open(char, map, unix);
+            p.weight_secs += dt;
+            p.weight_gain += gain;
+        }
+    }
+
+    /// The character's counters this tick: base EXP gained this session (`None` while the
+    /// battle log delivers no EXP lines), all its kills and the seconds they were counted in.
+    /// What grew since the last tick on the same map counts while it hunts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn progress(&mut self, char: &str, map: &str, now: f64, unix: i64, hunting: bool, base: Option<f64>, kills: u64, kill_secs: f64, level: Option<u32>, party: bool) {
+        let mark = Mark { map: map.to_string(), at: now, base: base.unwrap_or(f64::NAN), kills, kill_secs };
+        let prev = self.marks.insert(char.to_string(), mark);
+        let Some(prev) = prev.filter(|p| p.map == map && hunting) else { return };
+        let dt = now - prev.at;
+        if dt <= 0.0 || dt > MAX_GAP {
+            return;
+        }
+        let d_exp = base.map(|b| b - prev.base).filter(|d| d.is_finite() && *d >= 0.0);
+        let d_kills = kills.checked_sub(prev.kills);
+        let d_kill_secs = kill_secs - prev.kill_secs;
+        if d_exp.is_none() && !(d_kills.is_some() && d_kill_secs > 0.0) {
+            return;
+        }
+        let p = self.open(char, map, unix);
+        if let Some(d) = d_exp {
+            p.exp_secs += dt;
+            p.base_exp += d;
+        }
+        if let (Some(k), true) = (d_kills, d_kill_secs > 0.0 && d_kill_secs <= MAX_GAP) {
+            p.kill_secs += d_kill_secs;
+            p.kills += k;
+        }
+        if level.is_some() {
+            p.level = level;
+        }
+        p.party |= party;
+    }
+
+    /// Closes the pieces that are long enough or got nothing for a while; `all` closes every
+    /// one (the tracker ends).
+    pub fn close(&mut self, unix: i64, all: bool) {
+        let ripe: Vec<(String, String)> = self.open.iter().filter(|(_, o)| all || unix - o.piece.from >= PIECE_SECS || unix - o.touched >= IDLE_SECS).map(|(k, _)| k.clone()).collect();
+        for k in ripe {
+            if let Some(o) = self.open.remove(&k) {
+                if o.piece.secs() >= MIN_PIECE_SECS {
+                    self.done.push((k.0, o.piece));
+                }
+            }
+        }
+    }
+
+    pub fn take(&mut self) -> Vec<(String, Piece)> {
+        std::mem::take(&mut self.done)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The player's own values
+
+/// EXP and kills of one character on one map, from the pieces closed on this PC.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct OwnTotals {
+    pub exp_secs: f64,
+    pub base_exp: f64,
+    pub kill_secs: f64,
+    pub kills: u64,
+    pub level: Option<u32>,
+    /// Unix seconds of the newest piece.
+    pub last: i64,
+}
+
+/// The base EXP and kills of the player's own characters per map (`maps-privat.json`), kept on
+/// this PC whether the values are shared or not. Zeny and weight per map are in the loot and
+/// weight logs already; together they make the "Privat" view of the maps, which never mixes
+/// with what other players share.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct OwnMaps {
+    /// Map -> character -> totals.
+    pub maps: BTreeMap<String, BTreeMap<String, OwnTotals>>,
+}
+
+pub const OWN_FILE: &str = "maps-privat.json";
+
+impl OwnMaps {
+    pub fn load(path: &Path) -> Self {
+        crate::config::load_json_or_keep(path)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::config::save_json(path, self)
+    }
+
+    pub fn add(&mut self, char: &str, p: &Piece) {
+        let t = self.maps.entry(p.map.clone()).or_default().entry(char.to_string()).or_default();
+        t.exp_secs += p.exp_secs;
+        t.base_exp += p.base_exp;
+        t.kill_secs += p.kill_secs;
+        t.kills += p.kills;
+        if p.level.is_some() {
+            t.level = p.level;
+        }
+        t.last = t.last.max(p.to);
+    }
+
+    /// Base EXP and kills per hour and character on a map (all own characters together), once
+    /// `MIN_SECS` of each were measured; the median level; the newest piece.
+    pub fn rates(&self, map: &str) -> (Option<f64>, Option<f64>, Option<u32>, i64) {
+        let Some(chars) = self.maps.get(map) else { return (None, None, None, 0) };
+        let sum = |f: fn(&OwnTotals) -> (f64, f64)| {
+            let (v, secs) = chars.values().map(f).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+            (secs >= MIN_SECS).then(|| v / secs * 3600.0)
+        };
+        let levels: Vec<f64> = chars.values().filter_map(|t| t.level).map(|l| l as f64).collect();
+        (sum(|t| (t.base_exp, t.exp_secs)), sum(|t| (t.kills as f64, t.kill_secs)), median_f(levels).map(|l| l.round() as u32), chars.values().map(|t| t.last).max().unwrap_or(0))
+    }
+
+    /// Forgets a map (its data was reset in the "Zeny" page).
+    pub fn reset_map(&mut self, map: &str) {
+        self.maps.remove(map);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Waiting for the server
+
+/// Pieces waiting for the server; kept in `maps-warteschlange.json` across restarts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Queue {
+    pub pending: Vec<Piece>,
+}
+
+impl Queue {
+    pub fn load(path: &Path) -> Self {
+        crate::config::load_json_or_keep(path)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::config::save_json(path, self)
+    }
+
+    pub fn add(&mut self, p: Piece) {
+        self.pending.push(p);
+        if self.pending.len() > MAX_PENDING {
+            let over = self.pending.len() - MAX_PENDING;
+            self.pending.drain(..over);
+        }
+    }
+
+    pub fn prune(&mut self, unix: i64) {
+        self.pending.retain(|p| unix - p.to < MAX_AGE_SECS - 3600);
+    }
+
+    pub fn batch(&self) -> &[Piece] {
+        &self.pending[..self.pending.len().min(MAX_PIECES)]
+    }
+
+    pub fn sent(&mut self, n: usize) {
+        self.pending.drain(..n.min(self.pending.len()));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The ranking
+
+/// One map of the ranking: medians over the characters that farmed it (per hour and
+/// character), with how much data stands behind them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapRank {
+    pub map: String,
+    /// Characters and installations (players) with data on the map.
+    pub chars: u32,
+    pub players: u32,
+    /// Hours of hunting measured there, all characters together.
+    pub hours: f64,
+    /// Median base level of the characters.
+    pub level: Option<u32>,
+    /// Loot at NPC prices, and at market prices where the market knows the item (else NPC).
+    pub zeny_npc_per_h: Option<f64>,
+    pub zeny_market_per_h: Option<f64>,
+    pub weight_per_h: Option<f64>,
+    pub exp_per_h: Option<f64>,
+    pub kills_per_h: Option<f64>,
+    /// Unix seconds of the newest data.
+    pub last: i64,
+}
+
+/// An item farmed on a map: how many come per hour of hunting (all characters together) and
+/// what they are worth.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapItem {
+    pub item: String,
+    pub amount: u64,
+    pub per_h: f64,
+    pub npc: u64,
+    pub market: Option<u64>,
+    /// Value per hour at the market price where known, else NPC.
+    pub zeny_per_h: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapDetail {
+    pub rank: MapRank,
+    pub items: Vec<MapItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RankingReply {
+    pub maps: Vec<MapRank>,
+    pub days: u32,
+}
+
+/// One character's totals on one map, from which the ranking is made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharTotals {
+    pub player: String,
+    pub level: Option<u32>,
+    pub secs: f64,
+    pub loot_secs: f64,
+    pub zeny_npc: f64,
+    pub zeny_market: f64,
+    pub weight_secs: f64,
+    pub weight_gain: f64,
+    pub exp_secs: f64,
+    pub base_exp: f64,
+    pub kill_secs: f64,
+    pub kills: f64,
+    pub last: i64,
+}
+
+fn median_f(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
+}
+
+/// The ranking row of a map from the totals of its characters.
+pub fn rank(map: &str, chars: &[CharTotals]) -> MapRank {
+    let rate = |value: fn(&CharTotals) -> (f64, f64)| median_f(chars.iter().map(value).filter(|(_, s)| *s >= MIN_SECS).map(|(v, s)| v / s * 3600.0).collect());
+    let mut players: Vec<&str> = chars.iter().map(|c| c.player.as_str()).collect();
+    players.sort_unstable();
+    players.dedup();
+    let levels: Vec<f64> = chars.iter().filter_map(|c| c.level).map(|l| l as f64).collect();
+    MapRank {
+        map: map.to_string(),
+        chars: chars.len() as u32,
+        players: players.len() as u32,
+        hours: chars.iter().map(|c| c.secs).sum::<f64>() / 3600.0,
+        level: median_f(levels).map(|l| l.round() as u32),
+        zeny_npc_per_h: rate(|c| (c.zeny_npc, c.loot_secs)),
+        zeny_market_per_h: rate(|c| (c.zeny_market, c.loot_secs)),
+        weight_per_h: rate(|c| (c.weight_gain, c.weight_secs)),
+        exp_per_h: rate(|c| (c.base_exp, c.exp_secs)),
+        kills_per_h: rate(|c| (c.kills, c.kill_secs)),
+        last: chars.iter().map(|c| c.last).max().unwrap_or(0),
+    }
+}
+
+/// Best maps first: by Zeny/h at market prices, maps still without a rate last (most data
+/// first among them).
+pub fn sort_ranking(maps: &mut [MapRank]) {
+    maps.sort_by(|a, b| {
+        let za = a.zeny_market_per_h.or(a.zeny_npc_per_h);
+        let zb = b.zeny_market_per_h.or(b.zeny_npc_per_h);
+        match (za, zb) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => b.hours.total_cmp(&a.hours),
+        }
+        .then_with(|| a.map.cmp(&b.map))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_hide_the_name_but_stay_the_same() {
+        let a = char_key("geheim", "Khabib");
+        assert!(valid_char_key(&a));
+        assert_eq!(a, char_key("geheim", " khabib "));
+        assert_ne!(a, char_key("anderes", "Khabib"));
+        assert_ne!(a, char_key("geheim", "OnlySage"));
+        assert!(!valid_char_key("Khabib"));
+        assert!(!valid_char_key(&a.to_uppercase()));
+    }
+
+    #[test]
+    fn pieces_take_what_grew_while_hunting() {
+        let mut c = Collector::default();
+        let t0 = 1_800_000_000;
+        // First tick: only the mark.
+        c.progress("Anna", "Prontera Field", 0.0, t0, true, Some(1000.0), 10, 100.0, Some(60), false);
+        for i in 1..=60 {
+            let now = i as f64 * 5.0;
+            c.progress("Anna", "Prontera Field", now, t0 + i * 5, true, Some(1000.0 + i as f64 * 500.0), 10 + i as u64, 100.0 + now, Some(60), false);
+            c.loot_time("Anna", "Prontera Field", 5.0, t0 + i * 5);
+        }
+        c.pickup("Anna", "Prontera Field", "Jellopy", 7, t0 + 300);
+        c.weight("Anna", "Prontera Field", 300.0, 12.0, t0 + 300); // gap too long: not counted
+        c.weight("Anna", "Prontera Field", 60.0, 12.0, t0 + 300);
+        // Autohunt off: nothing counts, and the next tick starts from the new mark.
+        c.progress("Anna", "Prontera Field", 305.0, t0 + 305, false, Some(99_000.0), 500, 405.0, Some(60), false);
+        c.progress("Anna", "Prontera Field", 310.0, t0 + 310, true, Some(99_100.0), 501, 410.0, Some(61), true);
+        c.close(t0 + 310, false);
+        assert!(c.done.is_empty(), "not ripe yet");
+        c.close(t0 + PIECE_SECS, false);
+        let done = c.take();
+        assert_eq!(done.len(), 1);
+        let (name, p) = &done[0];
+        assert_eq!(name, "Anna");
+        assert_eq!(p.map, "Prontera Field");
+        assert_eq!((p.exp_secs, p.base_exp), (305.0, 30_100.0));
+        assert_eq!((p.kill_secs, p.kills), (305.0, 61));
+        assert_eq!(p.loot_secs, 300.0);
+        assert_eq!(p.items.get("Jellopy"), Some(&7));
+        assert_eq!((p.weight_secs, p.weight_gain), (60.0, 12.0));
+        assert_eq!((p.level, p.party), (Some(61), true));
+        assert_eq!((p.from, p.to), (t0 + 5, t0 + 310));
+    }
+
+    #[test]
+    fn a_map_change_or_a_new_session_starts_over() {
+        let mut c = Collector::default();
+        let t = 1_800_000_000;
+        c.progress("Bert", "A", 0.0, t, true, Some(0.0), 0, 0.0, None, false);
+        // Another map: no difference taken across.
+        c.progress("Bert", "B", 5.0, t + 5, true, Some(5000.0), 5, 5.0, None, false);
+        // The session restarted: its counters went down.
+        c.progress("Bert", "B", 10.0, t + 10, true, Some(10.0), 6, 10.0, None, false);
+        // The battle log stopped delivering EXP: kills still count.
+        c.progress("Bert", "B", 15.0, t + 15, true, None, 7, 15.0, None, false);
+        c.close(t + 15, true);
+        let done = c.take();
+        // Only 10 s of kills: below the minimum, not sent.
+        assert!(done.is_empty());
+    }
+
+    #[test]
+    fn idle_pieces_close_and_short_ones_are_dropped() {
+        let mut c = Collector::default();
+        let t = 1_800_000_000;
+        for i in 0..30 {
+            c.loot_time("Zora", "Map", 5.0, t + i * 5);
+        }
+        c.loot_time("Kurz", "Map", 5.0, t);
+        c.close(t + 150 + IDLE_SECS, false);
+        let done = c.take();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].0, "Zora");
+        assert_eq!(done[0].1.loot_secs, 150.0);
+    }
+
+    #[test]
+    fn own_values_add_up_per_map() {
+        let mut own = OwnMaps::default();
+        let p = |exp: f64, kills: u64, secs: f64, level: u32, to: i64| Piece { map: "Map".into(), exp_secs: secs, base_exp: exp, kill_secs: secs, kills, level: Some(level), to, ..Default::default() };
+        own.add("Anna", &p(1_000_000.0, 100, 300.0, 60, 10));
+        assert_eq!(own.rates("Map").0, None, "too little time yet");
+        own.add("Anna", &p(1_000_000.0, 100, 300.0, 61, 20));
+        own.add("Bert", &p(4_000_000.0, 400, 600.0, 80, 15));
+        let (exp, kills, level, last) = own.rates("Map");
+        assert_eq!(exp, Some(6_000_000.0 / 1200.0 * 3600.0));
+        assert_eq!(kills, Some(600.0 / 1200.0 * 3600.0));
+        assert_eq!((level, last), (Some(71), 20));
+        assert_eq!(own.rates("Other"), (None, None, None, 0));
+        own.reset_map("Map");
+        assert!(own.maps.is_empty());
+    }
+
+    fn ct(player: &str, zeny: f64, loot_secs: f64, level: u32) -> CharTotals {
+        CharTotals { player: player.into(), level: Some(level), secs: loot_secs, loot_secs, zeny_npc: zeny, zeny_market: zeny * 2.0, weight_secs: loot_secs, weight_gain: zeny / 100.0, ..Default::default() }
+    }
+
+    #[test]
+    fn the_ranking_takes_the_median_of_the_characters() {
+        let chars = vec![ct("p1", 100_000.0, 3600.0, 60), ct("p1", 300_000.0, 3600.0, 70), ct("p2", 50_000.0, 1800.0, 80), ct("p3", 9e9, 300.0, 90)];
+        let r = rank("Map", &chars);
+        assert_eq!((r.chars, r.players), (4, 3));
+        // The last one has too little time to count; the others: 100k, 300k, 100k per hour.
+        assert_eq!(r.zeny_npc_per_h, Some(100_000.0));
+        assert_eq!(r.zeny_market_per_h, Some(200_000.0));
+        assert_eq!(r.weight_per_h, Some(1000.0));
+        assert_eq!(r.exp_per_h, None);
+        assert_eq!(r.level, Some(75));
+        assert!((r.hours - 2.5833).abs() < 0.001);
+    }
+
+    #[test]
+    fn maps_without_a_rate_go_last() {
+        let m = |name: &str, z: Option<f64>, hours: f64| MapRank { map: name.into(), zeny_market_per_h: z, hours, ..Default::default() };
+        let mut v = vec![m("a", None, 1.0), m("b", Some(10.0), 1.0), m("c", Some(30.0), 0.5), m("d", None, 3.0)];
+        sort_ranking(&mut v);
+        let names: Vec<&str> = v.iter().map(|m| m.map.as_str()).collect();
+        assert_eq!(names, ["c", "b", "d", "a"]);
+    }
+}
