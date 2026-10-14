@@ -26,6 +26,8 @@ const LIST_EVERY: Duration = Duration::from_secs(30);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
+/// Why a piece card shows no options, and what reads them.
+const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
 const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
 
 #[derive(Default)]
@@ -1188,14 +1190,19 @@ impl App {
         }
     }
 
-    /// A piece of the offers like the game's item window: picture, name with refine (and slots),
-    /// a row of its slots with the cards and enchantments (their descriptions on hover, unfolded
-    /// below on a click), the random options, and the item's own description.
+    /// A piece of the offers as the game's item window shows it, top down: the window with the
+    /// picture, the name with refine (and slots) and the item's own description; under it the
+    /// boxes of the piece's random options, one each; under those the row of its slots with the
+    /// cards and enchantments (their descriptions on hover, unfolded below on a click) and the
+    /// free ones. Where no options were read for the piece, the box says so, and how they are
+    /// read.
     fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer) {
         let tex = self.item_icon(ui.ctx(), item);
         let info = itemdesc::get(item);
         let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0);
-        let shown = egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+        let gear = grindwatch::gear::is_gear(item) || slots.is_some() || !o.affixes.is_empty() || !o.cards.is_empty();
+        let top = ui.cursor().top();
+        egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
                 // The client's 24 px picture, doubled without smoothing.
@@ -1233,14 +1240,33 @@ impl App {
                     });
                 });
             });
-            // The slots: cards, then enchantments, then what is free (when the client knows how
-            // many the item has).
-            let enchants: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| itemdesc::is_enchant(a)).collect();
-            let options: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| !itemdesc::is_enchant(a)).collect();
-            let free = slots.map_or(0, |s| (s as usize).saturating_sub(o.cards.len()));
-            let mut unfold: Vec<(&str, Color32)> = Vec::new();
-            if !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
-                ui.add_space(10.0);
+            // The item's text, as the window shows it under the name.
+            ui.add_space(8.0);
+            self.description(ui, item);
+        });
+        // The boxes under the window: the piece's random options, one box each as the game
+        // draws them. Gear without any says so (its window showed none, or was not read: the
+        // options are read from the item window opened over the store, nothing else shows them).
+        let enchants: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| itemdesc::is_enchant(a)).collect();
+        let options: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| !itemdesc::is_enchant(a)).collect();
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for a in &options {
+                Self::option_box(ui, a, AFFIX);
+            }
+            if options.is_empty() && gear {
+                Self::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
+            }
+        });
+        // The slots: cards, then enchantments, then what is free (when the client knows how
+        // many the item has).
+        let free = slots.map_or(0, |s| (s as usize).saturating_sub(o.cards.len()));
+        let mut unfold: Vec<(&str, Color32)> = Vec::new();
+        if !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
+            ui.add_space(6.0);
+            egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                     for c in &o.cards {
@@ -1262,31 +1288,39 @@ impl App {
                         }
                     }
                     for _ in 0..free {
-                        Self::chip(ui, "leer", MUTED, false).on_hover_text("Freier Kartenslot");
+                        Self::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
                     }
                 });
-            }
-            for (name, colour) in unfold {
-                ui.add_space(8.0);
-                ui.label(RichText::new(name).font(semi(12.5)).color(colour));
-                self.description(ui, name);
-            }
-            if !options.is_empty() {
-                ui.add_space(10.0);
-                ui.label(RichText::new("Affixe").font(semi(12.0)).color(MUTED));
-                for a in options {
-                    ui.label(RichText::new(a).font(reg(12.0)).color(AFFIX));
-                }
-            }
-            ui.add_space(8.0);
-            Self::rule(ui);
-            ui.label(RichText::new("Beschreibung").font(semi(12.0)).color(MUTED));
-            ui.add_space(2.0);
-            self.description(ui, item);
-        });
-        if std::mem::take(&mut self.market.piece_scroll) {
-            ui.scroll_to_rect(shown.response.rect, None);
+            });
         }
+        for (name, colour) in unfold {
+            ui.add_space(8.0);
+            egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(name).font(semi(12.5)).color(colour));
+                ui.add_space(2.0);
+                self.description(ui, name);
+            });
+        }
+        if std::mem::take(&mut self.market.piece_scroll) {
+            let shown = Rect::from_min_max(Pos2::new(ui.min_rect().left(), top), Pos2::new(ui.min_rect().right(), ui.cursor().top()));
+            ui.scroll_to_rect(shown, None);
+        }
+    }
+
+    /// One of the boxes under an item window, as the game draws them: a thin frame across the
+    /// window's width with the option's text.
+    fn option_box(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Response {
+        egui::Frame::NONE
+            .fill(BG)
+            .stroke(Stroke::new(1.0, LINE))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(colour)).wrap());
+            })
+            .response
     }
 
     /// A rounded chip with a name in its colour, filled while `on`.
