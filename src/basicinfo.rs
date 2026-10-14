@@ -181,19 +181,20 @@ fn number(s: &str) -> Option<u32> {
 }
 
 /// "2979 / 3428 86%" after the label: both numbers, checked against the percentage the window
-/// prints next to them (the game drops the fraction), so a misread digit is no reading.
+/// prints next to them (the game drops the fraction), so a misread digit is no reading. Windows
+/// OCR loses the label and the slash, and reads "%" as "96" now and then ("2981 2981 10096").
 fn vital(row: &str) -> Option<Vital> {
-    let text: String = row.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
-    // The slash often gets lost; the two numbers and the percentage stay in their order.
-    let (nums, pct) = text.split_once('%').map(|(a, _)| a).map(|a| {
-        let (nums, pct) = a.trim_end().rsplit_once(char::is_whitespace).unwrap_or(("", a));
-        (nums.to_string(), pct.to_string())
-    })?;
-    let words: Vec<&str> = nums.split(|c: char| c.is_whitespace() || c == '/').filter(|w| !w.is_empty()).collect();
-    let [a, b] = words[..] else { return None };
+    let words: Vec<&str> = row
+        .split(|c: char| c.is_whitespace() || c == '/')
+        .filter(|w| w.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    let [a, b, p] = words[..] else { return None };
     let (cur, max) = (number(a)?, number(b)?);
-    let pct = number(pct.trim_start_matches(|c: char| !c.is_ascii_digit()))?;
-    if max == 0 || cur > max {
+    let pct = match p.strip_suffix('%') {
+        Some(n) => number(n)?,
+        None => number(p.strip_suffix("96")?)?,
+    };
+    if max == 0 || cur > max || pct > 100 {
         return None;
     }
     (cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
@@ -285,11 +286,13 @@ pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
 
 /// "Weight: 594 / 2900 Zeny: 29,855": the weight and the most the character can carry.
 fn weight(row: &str) -> Option<(u32, u32)> {
-    let at = row.to_ascii_lowercase().find("ght")?;
-    let rest = row[at + 3..].trim_start_matches([':', ';', ' ']);
-    let (a, b) = rest.split_once('/')?;
-    let cur = number(a.trim())?;
-    let max = number(b.split_whitespace().next()?)?;
+    let low = row.to_ascii_lowercase();
+    let at = low.find("ght")?;
+    // Up to "Zeny"; the slash between the numbers may be lost ("VVeight: 3712 5800 zeny: …").
+    let end = low.find("zeny").filter(|&e| e > at).unwrap_or(row.len());
+    let words: Vec<&str> = row[at + 3..end].split(|c: char| c.is_whitespace() || c == '/' || c == ':').filter(|w| !w.is_empty()).collect();
+    let [a, b] = words[..] else { return None };
+    let (cur, max) = (number(a)?, number(b)?);
     (max > 0 && cur <= 2 * max).then_some((cur, max))
 }
 
@@ -309,11 +312,19 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
     let name = clean_name(&rows.first()?.1);
     let starts = |r: &&(f32, String), p: &str| squash(&r.1).starts_with(p);
     let find = |p: &str| rows.iter().skip(2).find(|r| starts(r, p)).map(|r| r.1.as_str());
+    // OCR often skips the "HP" and "SP" labels: then they are the two rows after the job.
+    let base_at = rows.iter().position(|r| starts(&r, "base")).unwrap_or(rows.len());
+    let bars: Vec<&str> = rows.iter().take(base_at).skip(2).map(|r| r.1.as_str()).collect();
+    let (hp_row, sp_row) = match (find("hp"), find("sp")) {
+        (Some(h), Some(s)) => (Some(h), Some(s)),
+        _ if bars.len() == 2 => (Some(bars[0]), Some(bars[1])),
+        (h, s) => (h, s),
+    };
     Some(Basic {
         name,
         level: find("base").and_then(level),
-        hp: find("hp").and_then(vital),
-        sp: find("sp").and_then(vital),
+        hp: hp_row.and_then(vital),
+        sp: sp_row.and_then(vital),
         // "Weight", also as "Veight" or "Welght".
         weight: rows.iter().find(|r| ["eight", "elght", "zeny"].iter().any(|w| squash(&r.1).contains(w))).and_then(|r| weight(&r.1)),
         exp: None,
@@ -452,6 +463,30 @@ mod tests {
             }
         }
         assert_eq!(windows(&moved), vec![(448 + FROM_BUTTON.0, 337 + FROM_BUTTON.1)]);
+    }
+
+    /// Windows OCR of the full window on the user's PC (only the black letters): no "HP" and "SP"
+    /// labels, no slashes, "%" as "96" or lost, "W" as "VV".
+    #[test]
+    fn reads_the_full_window_as_windows_ocr_does() {
+        let l = |t: &str, x: f32, y: f32, w: f32| line(t, x, y, w);
+        let read = |hp: Vec<TextLine>, sp: Vec<TextLine>| {
+            let mut v = vec![l("Basic Information", 17.0, 2.0, 93.0), l("This1sAFK!", 10.0, 22.0, 55.0), l("Priest", 9.0, 36.0, 30.0)];
+            v.extend(hp);
+            v.extend(sp);
+            v.extend([l("Base Lv. 66", 17.0, 87.0, 57.0), l("Job Lv. 67", 17.0, 99.0, 49.0), l("VVeight: 3712 5800 zeny: 4071162", 45.0, 119.0, 171.0)]);
+            parse(&v).unwrap()
+        };
+        let b = read(
+            vec![l("10096", 173.0, 53.0, 28.0), l("2981", 71.0, 54.0, 23.0), l("2981", 110.0, 54.0, 23.0)],
+            vec![l("10096", 173.0, 68.0, 28.0), l("842", 77.0, 69.0, 18.0), l("842", 110.0, 69.0, 18.0)],
+        );
+        assert_eq!((b.level, b.hp, b.sp, b.weight), (Some(66), Some(Vital { cur: 2981, max: 2981 }), Some(Vital { cur: 842, max: 842 }), Some((3712, 5800))));
+        // A read without the HP percentage and with the SP number garbled: no values, the
+        // weight still.
+        let b = read(vec![l("2639 2981", 71.0, 54.0, 62.0)], vec![l("64%", 173.0, 68.0, 22.0), l("1' 842", 101.0, 69.0, 27.0)]);
+        assert_eq!((b.hp, b.sp, b.weight), (None, None, Some((3712, 5800))));
+        assert_eq!(vital("2639 2981 88%"), Some(Vital { cur: 2639, max: 2981 }));
     }
 
     #[test]
