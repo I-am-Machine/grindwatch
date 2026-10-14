@@ -1,11 +1,11 @@
-//! In-app updates. Finished versions are GitHub releases of the public repository
-//! `I-am-Machine/grindwatch`, each with the program `Grindwatch.exe` and its
-//! SHA-256 in `Grindwatch.exe.sha256`.
+//! In-app updates. Finished versions come from the common market server (the PC that collects
+//! the prices, reached through Tailscale Funnel), which offers the program `Grindwatch.exe` and
+//! its SHA-256 in `Grindwatch.exe.sha256` (see `market_server::release_files`). Its answer has
+//! the form of a GitHub release, so a release repository could take over again.
 //!
-//! * Check: at start and every 6 hours a GET of the newest release from the GitHub API (no token;
-//!   60 requests per hour and IP are allowed, a conditional request with the last ETag costs
-//!   nothing, and a rate limit is waited out). A newer version only shows a button; nothing is
-//!   installed without the player's click.
+//! * Check: at start and every 6 hours a GET of the version on offer (a conditional request with
+//!   the last ETag costs nothing, and a rate limit is waited out). A newer version only shows a
+//!   button; nothing is installed without the player's click.
 //! * Install: the program is downloaded next to the running exe, checked against its SHA-256,
 //!   then swapped in. Windows cannot overwrite a running exe but can rename it, so the running
 //!   one becomes `Grindwatch.alt.exe` and the new one takes its name (same path, so the
@@ -13,7 +13,7 @@
 //!   it closes the old window the way any newer start does (see `main.rs`) and removes the
 //!   `.alt.exe` once it runs. Should the new one not start, the old exe gets its name back.
 //!
-//! Only reads from GitHub; nothing is ever sent but the request itself.
+//! Only reads from the server; nothing is ever sent but the request itself.
 
 pub mod http;
 pub mod sha256;
@@ -25,12 +25,12 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The newest release of the public releases repository (drafts and pre-releases excluded).
-pub const DEFAULT_URL: &str = "https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest";
-/// Where players find every version, for a manual download.
-pub const RELEASES_PAGE: &str = "https://github.com/I-am-Machine/grindwatch/releases";
-/// Release files from the official API come from here and nowhere else.
-const DOWNLOAD_ORIGIN: &str = "https://github.com/";
+/// The version on offer at the common market server (`market::BUILTIN_SERVER`).
+pub const DEFAULT_URL: &str = "https://simulatedworlds.tail54f3fd.ts.net/api/v1/update";
+/// Where players find the newest version, for a manual download.
+pub const RELEASES_PAGE: &str = "https://simulatedworlds.tail54f3fd.ts.net/download";
+/// Release files from the official server come from here and nowhere else.
+const DOWNLOAD_ORIGIN: &str = "https://simulatedworlds.tail54f3fd.ts.net/download/";
 pub const EXE_ASSET: &str = "Grindwatch.exe";
 pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
 /// The argument the new exe is started with after an update.
@@ -52,8 +52,8 @@ pub fn user_agent() -> String {
     format!("Grindwatch/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The URL of the release JSON: `GRINDWATCH_UPDATE_URL` (a test server), else the GitHub API on
-/// Windows. Other systems only run development builds, which a Windows release must never
+/// The URL of the release JSON: `GRINDWATCH_UPDATE_URL` (a test server), else the common
+/// server on Windows. Other systems only run development builds, which a Windows release must never
 /// replace, so they check only against a test server.
 pub fn update_url() -> Option<String> {
     let var = std::env::var(URL_VAR).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
@@ -208,20 +208,20 @@ impl UpdError {
     /// Plain German for the window.
     pub fn german(&self) -> String {
         match self {
-            UpdError::Offline => "Keine Verbindung zu GitHub. Internet prüfen und später noch mal versuchen.".into(),
-            UpdError::Timeout => "GitHub antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.".into(),
-            UpdError::Tls => "Sichere Verbindung zu GitHub fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
+            UpdError::Offline => "Keine Verbindung zum Update-Server. Internet prüfen und später noch mal versuchen.".into(),
+            UpdError::Timeout => "Der Update-Server antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.".into(),
+            UpdError::Tls => "Sichere Verbindung zum Update-Server fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
             UpdError::RateLimited(until) => match until.and_then(local_hhmm) {
-                Some(t) => format!("GitHub bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.", t),
-                None => "GitHub bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.".into(),
+                Some(t) => format!("Der Update-Server bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.", t),
+                None => "Der Update-Server bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.".into(),
             },
-            UpdError::NoRelease => "Auf GitHub ist noch keine Version veröffentlicht.".into(),
-            UpdError::Server(code) => format!("GitHub hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
-            UpdError::Http(code) => format!("GitHub meldet Fehler {}. Später noch mal versuchen.", code),
-            UpdError::BadAnswer => "Unerwartete Antwort von GitHub. Später noch mal versuchen.".into(),
+            UpdError::NoRelease => "Auf dem Update-Server ist gerade keine Version bereitgestellt.".into(),
+            UpdError::Server(code) => format!("Der Update-Server hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            UpdError::Http(code) => format!("Der Update-Server meldet Fehler {}. Später noch mal versuchen.", code),
+            UpdError::BadAnswer => "Unerwartete Antwort vom Update-Server. Später noch mal versuchen.".into(),
             UpdError::NoAsset => "Zu dieser Version gibt es noch keine Programmdatei. Später noch mal versuchen.".into(),
             UpdError::NoChecksum => "Zu dieser Version fehlt die Prüfsumme. Ungeprüft wird nichts installiert.".into(),
-            UpdError::BadSource => "Die Programmdatei liegt nicht bei GitHub. Ungeprüft wird nichts installiert.".into(),
+            UpdError::BadSource => "Die Programmdatei liegt nicht auf dem Update-Server. Ungeprüft wird nichts installiert.".into(),
             UpdError::TooLarge => "Die Programmdatei ist viel zu groß. Es wurde nichts geändert.".into(),
             UpdError::Incomplete => "Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.".into(),
             UpdError::Mismatch => "Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.".into(),
@@ -386,8 +386,8 @@ pub fn notes_plain(body: &str) -> String {
     }
 }
 
-/// Whether a release file may be downloaded: from the official API only files on GitHub (and
-/// only over HTTPS); a test server set by `GRINDWATCH_UPDATE_URL` serves its own.
+/// Whether a release file may be downloaded: from the official server only its own download
+/// files (and only over HTTPS); a test server set by `GRINDWATCH_UPDATE_URL` serves its own.
 pub fn download_allowed(file_url: &str, api_url: &str) -> bool {
     if api_url == DEFAULT_URL {
         file_url.starts_with(DOWNLOAD_ORIGIN) && http::split_url(file_url).is_some()
@@ -1043,10 +1043,10 @@ mod tests {
 
     #[test]
     fn download_sources() {
-        let gh = "https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe";
-        assert!(download_allowed(gh, DEFAULT_URL));
-        assert!(!download_allowed("http://github.com/x/Grindwatch.exe", DEFAULT_URL));
-        assert!(!download_allowed("https://github.com.evil.example/x.exe", DEFAULT_URL));
+        assert!(download_allowed("https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("http://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://simulatedworlds.tail54f3fd.ts.net.evil.example/download/x.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe", DEFAULT_URL));
         assert!(!download_allowed("https://evil.example/Grindwatch.exe", DEFAULT_URL));
         // A test server serves its own files.
         assert!(download_allowed("http://127.0.0.1:8123/dl/Grindwatch.exe", "http://127.0.0.1:8123/latest"));

@@ -1,8 +1,21 @@
 # Neue Version veröffentlichen
 
-Code und fertige Versionen liegen im öffentlichen `I-am-Machine/grindwatch`, die Versionen als GitHub-Releases, jeweils mit zwei Dateien: `Grindwatch.exe` und `Grindwatch.exe.sha256`. Der Tracker fragt beim Start und dann alle 6 Stunden `GET https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest` ab (ohne Token, mit ETag) und vergleicht `tag_name` (`v1.2.0`) mit seiner Version aus `Cargo.toml`.
+Seit 14.10.2026 (GitHub-Konto gesperrt) kommen Versionen vom PC, der den Marktserver betreibt. Der Server bietet an:
 
-## Automatisch (der normale Weg)
+- `GET /api/v1/update`: die angebotene Version in der Form eines GitHub-Releases (`tag_name`, `assets` mit `Grindwatch.exe` und `.sha256`). Der Tracker fragt beim Start und alle 6 Stunden `https://simulatedworlds.tail54f3fd.ts.net/api/v1/update` (Tailscale Funnel).
+- `GET /download`: die Downloadseite für neue Spieler, dazu `/download/Grindwatch.exe` und `/download/Grindwatch.exe.sha256`.
+
+Die Dateien liegen in `%APPDATA%\Grindwatch\release` (`Grindwatch.exe`, `Grindwatch.exe.sha256`, `notizen.md`, `version.txt`).
+
+## Release auf diesem PC (der normale Weg)
+
+```
+powershell -ExecutionPolicy Bypass -File tools\release-local.ps1 1.3.3
+```
+
+Das Skript setzt die Version, committet und taggt nur `Cargo.toml`/`Cargo.lock`, baut aus einer sauberen Kopie dieses Commits (was andere Sessions im Ordner noch nicht committet haben, geht nicht mit raus), legt exe, Prüfsumme, Notizen (Commit-Titel seit dem letzten Tag) und zuletzt `version.txt` nach `release`, installiert die exe hier (`-NoInstall` lässt das weg) und sichert beide Repos als Bundle nach `OneDrive\Grindwatch-Sicherung`. Vorher also alles committen, was rausgehen soll.
+
+## Früher: GitHub (gesperrt)
 
 `version` in `Cargo.toml` (und `Cargo.lock`) erhöhen, committen, auf `main` pushen. Der Workflow `.github/workflows/release.yml` sieht, dass es zu dieser Version noch kein Release gibt, baut die exe, legt das Release `v<version>` mit `Grindwatch.exe` und `.sha256` an (Notizen: Commit-Titel seit dem letzten Tag) und legt dieselben zwei Dateien auf `gh-pages` für die Downloadseite. Ab dann zeigt jeder laufende Tracker den Update-Knopf (spätestens nach 6 Stunden oder sofort mit „Nach Updates suchen“ bzw. Neustart). Pushes ohne neue Version bauen nichts.
 

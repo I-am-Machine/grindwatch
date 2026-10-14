@@ -960,6 +960,8 @@ struct Shared {
     rate: Mutex<RateLimiter>,
     conns: AtomicUsize,
     stop: AtomicBool,
+    /// The version players update to (see `release_files`): `release` next to the database.
+    release_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -981,6 +983,7 @@ impl Server {
             rate: Mutex::new(RateLimiter::default()),
             conns: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
+            release_dir: opts.db.parent().map(|d| d.join("release")),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -1092,13 +1095,18 @@ impl Request {
 
 struct Response {
     status: u16,
-    body: String,
+    body: Vec<u8>,
+    content_type: &'static str,
     retry_after: Option<u64>,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_string(v).unwrap_or_else(|_| "{}".into()), retry_after: None }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None }
+    }
+
+    fn file(body: Vec<u8>, content_type: &'static str) -> Self {
+        Self { status: 200, body, content_type, retry_after: None }
     }
 
     fn error(status: u16, msg: &str) -> Self {
@@ -1108,6 +1116,81 @@ impl Response {
     fn limited(secs: u64) -> Self {
         Self { retry_after: Some(secs), ..Self::error(429, "rate limit") }
     }
+}
+
+const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
+
+/// The version on offer: `release/` next to the database holds `Grindwatch.exe`,
+/// `version.txt` ("1.3.3") and `notizen.md` (what is new), put there by
+/// `tools/release-local.ps1`.
+struct ReleaseFiles {
+    version: String,
+    exe: PathBuf,
+    size: u64,
+    sha256: String,
+    notes: String,
+}
+
+fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
+    let version = std::fs::read_to_string(dir.join("version.txt")).ok()?.trim().to_string();
+    crate::update::Version::parse(&version)?;
+    let exe = dir.join(crate::update::EXE_ASSET);
+    let size = std::fs::metadata(&exe).ok()?.len();
+    let sha256 = crate::update::find_sha256(&std::fs::read_to_string(dir.join(crate::update::SHA_ASSET)).ok()?)?;
+    let notes = std::fs::read_to_string(dir.join("notizen.md")).unwrap_or_default();
+    Some(ReleaseFiles { version, exe, size, sha256, notes })
+}
+
+/// The address this server is reached at, as the request named it: through Tailscale Funnel
+/// "https://name.ts.net", on this PC "http://127.0.0.1:port".
+fn public_base(req: &Request) -> String {
+    let host = req.header("host").unwrap_or("127.0.0.1").trim();
+    let tls = req.header("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")) || host.ends_with(".ts.net");
+    format!("{}://{}", if tls { "https" } else { "http" }, host)
+}
+
+/// The version on offer in the form of a GitHub release (`update::parse_release` reads both).
+fn update_json(r: &ReleaseFiles, base: &str) -> serde_json::Value {
+    use crate::update::{EXE_ASSET, SHA_ASSET};
+    serde_json::json!({
+        "tag_name": format!("v{}", r.version),
+        "name": format!("Grindwatch {}", r.version),
+        "body": r.notes,
+        "html_url": format!("{}/download", base),
+        "draft": false,
+        "assets": [
+            { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": r.size, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
+            { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}", base, SHA_ASSET), "size": 82, "state": "uploaded" },
+        ],
+    })
+}
+
+/// The download page for new players: the newest version, its checksum and what is new.
+fn download_page(r: Option<&ReleaseFiles>) -> String {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let body = match r {
+        Some(r) => format!(
+            "<p class=v>Version {v}</p>\
+             <a class=btn href=\"/download/{exe}\">Grindwatch.exe herunterladen</a>\
+             <p class=m>{mb:.1} MB · Windows 10 und 11 · Doppelklick startet und installiert, Updates kommen danach über den Knopf im Programm.</p>\
+             <p class=m>SHA-256: <code>{sha}</code></p>\
+             <h2>Neu</h2><pre>{notes}</pre>",
+            v = esc(&r.version),
+            exe = crate::update::EXE_ASSET,
+            mb = r.size as f64 / 1_048_576.0,
+            sha = r.sha256,
+            notes = esc(&crate::update::notes_plain(&r.notes)),
+        ),
+        None => "<p class=m>Gerade ist keine Version bereitgestellt. Bitte später noch mal versuchen.</p>".to_string(),
+    };
+    format!(
+        "<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Grindwatch</title>\
+         <style>body{{background:#141625;color:#e8e9f3;font:15px/1.5 system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px}}\
+         h1{{font-size:28px;margin:0 0 4px}}h2{{font-size:16px;margin-top:28px}}.v{{color:#9ea3c0;margin:0 0 20px}}\
+         .btn{{display:inline-block;background:#6cd49a;color:#0d1a12;font-weight:600;padding:12px 20px;border-radius:10px;text-decoration:none}}\
+         .m{{color:#9ea3c0;font-size:13px}}code{{font-size:12px;word-break:break-all}}pre{{white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#c9cbe0}}</style></head>\
+         <body><h1>Grindwatch</h1><p class=m>Farm-Monitor für Ragnarok Zero Global. Liest nur Bildschirmpixel, kein Eingriff ins Spiel.</p>{body}</body></html>"
+    )
 }
 
 fn reason(status: u16) -> &'static str {
@@ -1130,17 +1213,21 @@ fn reason(status: u16) -> &'static str {
 
 fn write_response(stream: &mut TcpStream, r: &Response) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
         reason(r.status),
+        r.content_type,
         r.body.len()
     );
     if let Some(s) = r.retry_after {
         head.push_str(&format!("Retry-After: {}\r\n", s));
     }
+    if r.content_type == EXE_TYPE {
+        head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
+    }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    stream.write_all(r.body.as_bytes())?;
+    stream.write_all(&r.body)?;
     stream.flush()
 }
 
@@ -1406,6 +1493,21 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
+            Some(r) => Response::json(200, &update_json(&r, &public_base(req))),
+            None => Response::error(404, "no release"),
+        },
+        ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref()).into_bytes(), "text/html; charset=utf-8"),
+        ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => {
+            match shared.release_dir.as_deref().and_then(release_files).and_then(|r| std::fs::read(&r.exe).ok()) {
+                Some(bytes) => Response::file(bytes, EXE_TYPE),
+                None => Response::error(404, "no release"),
+            }
+        }
+        ("GET", p) if p == format!("/download/{}", crate::update::SHA_ASSET) => match shared.release_dir.as_deref().and_then(release_files) {
+            Some(r) => Response::file(format!("{}  {}\n", r.sha256, crate::update::EXE_ASSET).into_bytes(), "text/plain; charset=utf-8"),
+            None => Response::error(404, "no release"),
+        },
         ("GET", "/api/v1/health") | ("GET", "") => {
             let (stored, hunts) = shared.db.lock().map_or((0, 0), |d| (d.count(), d.hunt_count()));
             Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored, "map_pieces": hunts }))
@@ -1771,6 +1873,44 @@ mod tests {
         assert_eq!(Db::open(&copy).unwrap().count(), 1);
         srv.stop();
         let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    /// The version in `release/` next to the database goes out as the update and the download:
+    /// the tracker's updater finds it, downloads it and checks it, like a GitHub release.
+    #[test]
+    fn serves_the_version_players_update_to() {
+        use crate::update;
+        let o = opts("release", "", Limits::default());
+        let rel = o.db.parent().unwrap().join("release");
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        assert_eq!(get(&url, "/api/v1/update").status, 404, "nothing on offer yet");
+        assert!(get(&url, "/download").body.contains("keine Version"));
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        let mut h = update::sha256::Sha256::new();
+        h.update(&exe);
+        let sha = update::sha256::hex(&h.finish());
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", sha)).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        std::fs::write(rel.join("notizen.md"), "## Neu in 9.9.9\n\n- Markt als Tabelle\n").unwrap();
+        let api = format!("{}/api/v1/update", url);
+        let found = update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap();
+        let update::Found::Newer(r) = found else { panic!("{:?}", found) };
+        assert_eq!((r.version.to_string().as_str(), r.exe.as_ref().unwrap().size), ("9.9.9", exe.len() as u64));
+        let dir = std::env::temp_dir().join(format!("grindwatch_release_dl_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = update::download(&r, &dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), exe);
+        let page = get(&url, "/download").body;
+        assert!(page.contains("Version 9.9.9") && page.contains(&sha) && page.contains("Markt als Tabelle"), "{}", page);
+        assert!(get(&url, "/download/Grindwatch.exe.sha256").body.starts_with(&sha));
+        // An older version on offer is no update.
+        std::fs::write(rel.join("version.txt"), "1.0.0").unwrap();
+        assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
