@@ -1,10 +1,9 @@
 //! The panels on the game windows: one window of the tracker's own per game client, placed
 //! inside that client's window and moving with it. A panel shows what the game itself does not:
-//! EXP/h, the time to the next level, Zeny/h and kills per hour, the weight with the time until
-//! the inventory is full and the character's next storage run, the potions the autopot drinks
-//! with how long they last, and warnings while something is wrong. HP and SP are left out, the
-//! game shows them itself. "Kompakt" puts EXP/h, weight, potions and the most urgent warning in a
-//! single line.
+//! EXP/h, the time to the next level, Zeny/h and kills per hour, the character's next storage
+//! run, the potions the autopot drinks with how long they last, and warnings while something is
+//! wrong; each of them can be switched off (`OverlayFields`). HP, SP and the weight are left out,
+//! the game shows them itself. "Kompakt" puts the same in a single line.
 //!
 //! While a character's equipment window (Alt+Q) is open, a small button of ours sits beside its
 //! title bar: "Rechner" opens the character in the Landgris calculator. The engine finds the
@@ -24,13 +23,13 @@
 //! Beside each panel sit its two small buttons (see `overlay_handle.rs`): the eye folds all
 //! panels away and back, the cross drags them to another place, the same in every game window.
 
-use super::super::{after_pots, estimated, free_without_pots, run_when_at, zeny_tiny};
+use super::super::{run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
 use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
-use grindwatch::config::{OverlayAnchor, OverlayConfig};
+use grindwatch::config::{OverlayAnchor, OverlayConfig, OverlayFields};
 use grindwatch::killshare::KillSource;
 use grindwatch::storageplan::Run;
 use grindwatch::util::{fmt_compact, fmt_int};
@@ -68,8 +67,6 @@ const ROW_GAP: f32 = 3.0;
 const COL_VALUE: f32 = 60.0;
 const COL_EXTRA: f32 = 108.0;
 const COL_TAIL: f32 = 178.0;
-const BAR_W: f32 = 64.0;
-const BAR_H: f32 = 5.0;
 /// Item icons are cut from the inventory at 24 px, shown a little smaller.
 const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 3.0;
@@ -86,7 +83,6 @@ const F_STAT: f32 = 13.5;
 const F_LABEL: f32 = 11.0;
 const F_VALUE: f32 = 13.0;
 const F_SMALL: f32 = 11.0;
-const F_TAIL: f32 = 12.0;
 const F_WARN: f32 = 11.5;
 /// The storage run's time tag.
 const F_TAG: f32 = 11.0;
@@ -110,9 +106,6 @@ const F_TIP: f32 = 12.0;
 const TIP_PAD: f32 = 8.0;
 const TIP_H: f32 = 22.0;
 const TIP_GAP: i32 = 4;
-const TRACK: Color32 = Color32::from_rgb(40, 43, 74);
-/// The weight bar while the inventory is far from full: quiet, the colours are for warnings.
-const WEIGHT_FILL: Color32 = Color32::from_rgb(126, 134, 186);
 /// Shown before the first rate.
 const MEASURING: &str = "misst…";
 /// Rates, counts and times change all the time while hunting; a panel repaints for them at most
@@ -137,20 +130,9 @@ struct Stat {
     label: &'static str,
     value: String,
     color: Color32,
-}
-
-/// The weight row: the share as text and its colour, the bar (`None` while unknown) with the
-/// autohunt's limit marked on it, and the time until full: (lead, value, colour). In pots mode a
-/// second row under it: the weight once the autopot has drunk all its potions (text, colour,
-/// bar; no bar while their weight is still being learnt).
-#[derive(Clone, Debug, PartialEq)]
-struct WeightRow {
-    text: String,
-    color: Color32,
-    bar: Option<f32>,
-    limit: f32,
-    full: Option<(&'static str, String, Color32)>,
-    after: Option<(String, Color32, Option<f32>)>,
+    /// Its share of the card's width (`STAT_W`), and whether it is EXP/h, set larger.
+    width: f32,
+    big: bool,
 }
 
 /// The character's next storage run: the time tag (text and colours) and what follows it.
@@ -181,8 +163,8 @@ struct Panel {
     compact: bool,
     /// Points: fixed for the card, as wide as its content for the single line.
     width: f32,
-    stats: [Stat; 4],
-    weight: WeightRow,
+    /// The figures switched on, in their order.
+    stats: Vec<Stat>,
     run: Option<RunRow>,
     /// The kinds of potion the autopot drinks, SP before heal.
     pots: Vec<PotRow>,
@@ -196,19 +178,31 @@ impl Panel {
         if self.compact {
             return Vec2::new(self.width, COMPACT_H);
         }
-        let mut h = 2.0 * PAD_Y + STATS_H + DIVIDER + ROW_H;
-        if self.weight.after.is_some() {
-            h += ROW_GAP + ROW_H;
+        // The figures, and the line under them when rows follow.
+        let rows = self.run.is_some() || !self.pots.is_empty();
+        let mut h = 2.0 * PAD_Y;
+        if !self.stats.is_empty() {
+            h += STATS_H + if rows { DIVIDER - ROW_GAP } else { 0.0 };
         }
+        let mut gap = !self.stats.is_empty();
         if self.run.is_some() {
-            h += ROW_GAP + ROW_H;
+            h += if gap { ROW_GAP } else { 0.0 } + ROW_H;
+            gap = true;
         }
-        h += self.pots.len() as f32 * (ROW_GAP + POT_ROW_H);
+        for _ in &self.pots {
+            h += if gap { ROW_GAP } else { 0.0 } + POT_ROW_H;
+            gap = true;
+        }
         let n = self.warnings.len() as f32;
         if n > 0.0 {
-            h += WARN_TOP + n * WARN_H + (n - 1.0) * WARN_GAP;
+            h += if gap { WARN_TOP } else { 0.0 } + n * WARN_H + (n - 1.0) * WARN_GAP;
         }
         Vec2::new(self.width, h.ceil())
+    }
+
+    /// Nothing to show: every part switched off, or none has anything.
+    fn is_empty(&self) -> bool {
+        self.stats.is_empty() && self.run.is_none() && self.pots.is_empty() && self.warnings.is_empty()
     }
 
     /// A change that has to show at once: a warning, the size or the look. Other values repaint
@@ -220,7 +214,7 @@ impl Panel {
 
 /// The four figures: EXP/h, time to the level-up, Zeny/h and kills per hour (the count while
 /// there is no rate yet). Out of the game (character select) the values are from before: muted.
-fn stats(c: &CharView) -> [Stat; 4] {
+fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     let exp = match c.base_per_h {
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
         Some(v) => (fmt_compact(v), BASE),
@@ -244,40 +238,9 @@ fn stats(c: &CharView) -> [Stat; 4] {
         (None, None) => ("Kills/h", ("–".to_string(), MUTED)),
     };
     let stale = c.lobby.is_some();
-    let stat = |label: &'static str, (value, color): (String, Color32)| Stat { label, value, color: if stale { MUTED } else { color } };
-    [stat("EXP/h", exp), stat("Level-Up in", level_up), stat("Zeny/h", zeny), stat(kills_label, kills)]
-}
-
-/// The weight, coloured like the overview, and the time until the inventory counts as full.
-fn weight_row(c: &CharView) -> WeightRow {
-    let stale = c.lobby.is_some();
-    // Nothing is picked up while autohunt is off: no forecast then.
-    let full = match (c.weight_full_secs, c.weight, c.weight_steady) {
-        _ if c.autohunt == Some(false) || stale => None,
-        // Hunts without picking anything up: the inventory does not get full.
-        _ if c.no_loot => Some(("", "lootet nicht".to_string(), MUTED)),
-        (Some(s), _, _) if s <= 0.0 => Some(("", "voll".to_string(), BAD)),
-        (Some(s), _, _) => Some(("voll in", estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT })),
-        // Pots mode: the room left without the potions ("steigt nicht" and the room do not fit
-        // beside each other here).
-        (None, Some(_), true) => Some(match free_without_pots(c) {
-            Some(free) => ("stabil", format!("{} frei", fmt_int(free as u64)), MUTED),
-            None => ("", "steigt nicht".to_string(), MUTED),
-        }),
-        _ => None,
-    };
-    let limit = c.weight_full as f32;
-    // Whole percent: the panel repaints for a visible change only.
-    let after = after_pots(c).map(|(text, _, color, share, _)| (text, if stale { MUTED } else { color }, share.map(|s| ((s * 100.0).round() as f32 / 100.0).clamp(0.0, 1.0))));
-    match c.weight {
-        Some(w) => {
-            let (share, color) = weight_share(w, c);
-            let pct = (share * 100.0).round();
-            let color = if stale { MUTED } else if color == MUTED { TEXT } else { color };
-            WeightRow { text: format!("{:.0} %", pct), color, bar: Some((pct as f32 / 100.0).clamp(0.0, 1.0)), limit, full, after }
-        }
-        None => WeightRow { text: "–".to_string(), color: MUTED, bar: None, limit, full, after: None },
-    }
+    let stat = |k: usize, label: &'static str, (value, color): (String, Color32)| Stat { label, value, color: if stale { MUTED } else { color }, width: STAT_W[k], big: k == 0 };
+    let all = [(f.exp, stat(0, "EXP/h", exp)), (f.level_up, stat(1, "Level-Up in", level_up)), (f.zeny, stat(2, "Zeny/h", zeny)), (f.kills, stat(3, kills_label, kills))];
+    all.into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect()
 }
 
 /// This character's next storage run, if the plan has one for it. `elapsed`: seconds since the
@@ -390,35 +353,37 @@ enum Piece<'a> {
     Dot(Color32),
 }
 
-/// The single line: EXP/h, weight, the potions (the main item of each kind with the count of all)
-/// and the most urgent warning, in groups.
+/// The single line: the figures switched on (EXP/h larger, the others with their label), the
+/// potions (the main item of each kind with the count of all) and the most urgent warning, in
+/// groups.
 fn compact_pieces(p: &Panel) -> Vec<Piece<'_>> {
     let mut v = Vec::new();
-    let exp = &p.stats[0];
-    v.push(Piece::Text(&exp.value, semi(13.5), exp.color));
-    if exp.value != MEASURING {
-        v.push(Piece::Gap(2.5));
-        v.push(Piece::Text("/h", reg(10.0), MUTED));
-    }
-    v.push(Piece::Sep);
-    v.push(Piece::Text("Gewicht", reg(10.5), MUTED));
-    v.push(Piece::Gap(4.0));
-    v.push(Piece::Text(&p.weight.text, semi(12.5), p.weight.color));
-    // Pots mode: where the weight goes once the potions are drunk ("83 % → 33 %").
-    if let Some((s, color, _)) = &p.weight.after {
-        v.push(Piece::Gap(4.0));
-        v.push(Piece::Text("→", reg(11.0), MUTED));
-        v.push(Piece::Gap(4.0));
-        v.push(Piece::Text(s, semi(12.5), *color));
+    for s in &p.stats {
+        if !v.is_empty() {
+            v.push(Piece::Sep);
+        }
+        if s.big {
+            v.push(Piece::Text(&s.value, semi(13.5), s.color));
+            if s.value != MEASURING {
+                v.push(Piece::Gap(2.5));
+                v.push(Piece::Text("/h", reg(10.0), MUTED));
+            }
+        } else {
+            v.push(Piece::Text(s.label, reg(10.5), MUTED));
+            v.push(Piece::Gap(4.0));
+            v.push(Piece::Text(&s.value, semi(12.5), s.color));
+        }
     }
     for (k, pot) in p.pots.iter().enumerate() {
-        v.push(if k == 0 { Piece::Sep } else { Piece::Gap(9.0) });
+        v.push(if k == 0 && !v.is_empty() { Piece::Sep } else if k == 0 { Piece::Gap(0.0) } else { Piece::Gap(9.0) });
         v.push(Piece::Icon(pot.icons.first().copied(), pot.dot));
         v.push(Piece::Gap(4.0));
         v.push(Piece::Text(&pot.count, semi(12.5), pot.color));
     }
     if let Some((s, color)) = p.warnings.first() {
-        v.push(Piece::Sep);
+        if !v.is_empty() {
+            v.push(Piece::Sep);
+        }
         v.push(Piece::Dot(*color));
         v.push(Piece::Gap(5.0));
         v.push(Piece::Text(s, reg(11.0), *color));
@@ -485,54 +450,35 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
     let left = inner.left();
     let right = inner.right();
     let mut y = inner.top();
-    // The four figures, label over value; the values share their bottom line.
+    // The figures switched on, label over value, sharing the width as their shares say; the
+    // values share their bottom line.
+    let share: f32 = panel.stats.iter().map(|s| s.width).sum();
     let mut x = left;
-    for (k, s) in panel.stats.iter().enumerate() {
-        let w = STAT_W[k];
+    for s in &panel.stats {
+        let w = s.width / share * inner.width();
         text(p, Pos2::new(x, y), Align2::LEFT_TOP, s.label, reg(F_STAT_LABEL), MUTED, w - STAT_GAP);
-        let font = if k == 0 { semi(F_EXP) } else { semi(F_STAT) };
+        let font = if s.big { semi(F_EXP) } else { semi(F_STAT) };
         // The smaller values sit a little higher, so that all of them share their baseline.
-        let base = y + STATS_H + if k == 0 { 0.0 } else { -0.7 };
+        let base = y + STATS_H + if s.big { 0.0 } else { -0.7 };
         text(p, Pos2::new(x, base), Align2::LEFT_BOTTOM, &s.value, font, s.color, w - STAT_GAP);
         x += w;
     }
-    y += STATS_H + DIVIDER / 2.0;
-    p.line_segment([Pos2::new(left, y), Pos2::new(right, y)], Stroke::new(1.0, LINE));
-    y += DIVIDER / 2.0;
-
-    // Weight: share, a bar with the autohunt's limit, and the time until full.
-    let w = &panel.weight;
-    let mid = y + ROW_H / 2.0;
-    row_label(p, left, mid, "Gewicht");
-    text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, &w.text, semi(F_VALUE), w.color, COL_EXTRA - COL_VALUE - 4.0);
-    // No bar while the weight is unknown (inventory closed): an empty one would read as 0 %.
-    if let Some(share) = w.bar {
-        weight_bar(p, left + COL_EXTRA, mid, share, w.color, w.limit);
-    }
-    if let Some((lead, value, color)) = &w.full {
-        let mut tx = left + COL_TAIL;
-        if !lead.is_empty() {
-            tx = text(p, Pos2::new(tx, mid), Align2::LEFT_CENTER, lead, reg(F_SMALL), MUTED, right - tx).right() + 4.0;
+    // Before every part but the first: a gap (under the figures, a line in it).
+    let mut first = true;
+    if !panel.stats.is_empty() {
+        y += STATS_H;
+        first = false;
+        if panel.run.is_some() || !panel.pots.is_empty() {
+            y += DIVIDER / 2.0;
+            p.line_segment([Pos2::new(left, y), Pos2::new(right, y)], Stroke::new(1.0, LINE));
+            y += DIVIDER / 2.0 - ROW_GAP;
         }
-        text(p, Pos2::new(tx, mid), Align2::LEFT_CENTER, value, semi(F_TAIL), *color, right - tx);
-    }
-    y += ROW_H;
-
-    // Pots mode: the weight once the potions are drunk, right under it.
-    if let Some((s, color, bar)) = &w.after {
-        y += ROW_GAP;
-        let mid = y + ROW_H / 2.0;
-        row_label(p, left, mid, "nach Pots");
-        text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, s, semi(F_VALUE), *color, COL_EXTRA - COL_VALUE - 4.0);
-        if let Some(share) = bar {
-            weight_bar(p, left + COL_EXTRA, mid, *share, *color, w.limit);
-        }
-        y += ROW_H;
     }
 
     // The character's next storage run.
     if let Some(r) = &panel.run {
-        y += ROW_GAP;
+        y += if first { 0.0 } else { ROW_GAP };
+        first = false;
         let mid = y + ROW_H / 2.0;
         row_label(p, left, mid, "Entleeren");
         let at = left + COL_VALUE;
@@ -545,7 +491,8 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
 
     // Potions, one row per kind: the count of all items, their icons, how long they last.
     for pot in &panel.pots {
-        y += ROW_GAP;
+        y += if first { 0.0 } else { ROW_GAP };
+        first = false;
         let mid = y + POT_ROW_H / 2.0;
         row_label(p, left, mid, pot.label);
         text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, &pot.count, semi(F_VALUE), pot.color, COL_EXTRA - COL_VALUE - 4.0);
@@ -565,7 +512,7 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
 
     // Warnings, each on a band of its colour.
     if !panel.warnings.is_empty() {
-        y += WARN_TOP;
+        y += if first { 0.0 } else { WARN_TOP };
         for (k, (s, color)) in panel.warnings.iter().enumerate() {
             if k > 0 {
                 y += WARN_GAP;
@@ -576,22 +523,6 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
             text(p, Pos2::new(band.left() + WARN_TEXT, band.center().y), Align2::LEFT_CENTER, s, reg(F_WARN), *color, band.width() - WARN_TEXT - 5.0);
             y += WARN_H;
         }
-    }
-}
-
-/// A weight bar at `x`: filled to `share`, coloured like its value (quiet while all is fine), with
-/// the autohunt's limit marked.
-fn weight_bar(p: &egui::Painter, x: f32, mid: f32, share: f32, color: Color32, limit: f32) {
-    let bar = Rect::from_min_size(Pos2::new(x, mid - BAR_H / 2.0), Vec2::new(BAR_W, BAR_H));
-    p.rect_filled(bar, CornerRadius::same(3), TRACK);
-    let fill = if color == TEXT || color == MUTED { WEIGHT_FILL } else { color };
-    let fw = bar.width() * share;
-    if fw >= 1.0 {
-        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(fw, BAR_H)), CornerRadius::same(3), fill);
-    }
-    if limit > 0.0 && limit < 1.0 {
-        let lx = (bar.left() + bar.width() * limit).round() + 0.5;
-        p.line_segment([Pos2::new(lx, mid - 5.0), Pos2::new(lx, mid + 5.0)], Stroke::new(1.5, TEXT.gamma_multiply(0.7)));
     }
 }
 
@@ -1109,14 +1040,14 @@ impl App {
             let icons = known.iter().take(MAX_ICONS).map(|(_, e, img)| self.pot_icon(ctx, &format!("conv-{}", e.key()), img).id()).collect();
             pots.push(PotRow { label: "Converter", icons, dot: CONV, count, color: if stale { MUTED } else { color }, sub });
         }
-        let keep = if o.compact { 1 } else { MAX_WARNINGS };
+        let f = &o.fields;
+        let keep = if !f.warnings { 0 } else if o.compact { 1 } else { MAX_WARNINGS };
         let mut panel = Panel {
             compact: o.compact,
             width: FULL_W,
-            stats: stats(c),
-            weight: weight_row(c),
-            run,
-            pots,
+            stats: stats(c, f),
+            run: run.filter(|_| f.run),
+            pots: if f.pots { pots } else { Vec::new() },
             warnings: warnings(c).into_iter().take(keep).collect(),
             opacity,
         };
@@ -1309,7 +1240,7 @@ impl App {
         }
         // Never seen yet (minimized since the start): its window opens once it can be seen.
         let Some(pos) = st.win.pos else { return };
-        let visible = spot.show && !hidden && (!only_warnings || !panel.warnings.is_empty());
+        let visible = spot.show && !hidden && !panel.is_empty() && (!only_warnings || !panel.warnings.is_empty());
         let vid = viewport_id(id);
         // Never the focus, never a click: everything goes to the game below.
         let builder = own_window(panel_title(id), pos, panel.size(), visible, true);
@@ -1491,16 +1422,19 @@ mod tests {
         assert!(!named(&c));
     }
 
-    fn stat(label: &'static str, value: &str, color: Color32) -> Stat {
-        Stat { label, value: value.into(), color }
+    fn stat(k: usize, label: &'static str, value: &str, color: Color32) -> Stat {
+        Stat { label, value: value.into(), color, width: STAT_W[k], big: k == 0 }
+    }
+
+    fn four() -> Vec<Stat> {
+        vec![stat(0, "EXP/h", "8,80 Mio", BASE), stat(1, "Level-Up in", "1:45 h", TEXT), stat(2, "Zeny/h", "82,7k", TEXT), stat(3, "Kills/h", "412", TEXT)]
     }
 
     fn panel() -> Panel {
         Panel {
             compact: false,
             width: FULL_W,
-            stats: [stat("EXP/h", "8,80 Mio", BASE), stat("Level-Up in", "1:45 h", TEXT), stat("Zeny/h", "82,7k", TEXT), stat("Kills/h", "412", TEXT)],
-            weight: WeightRow { text: "54 %".into(), color: TEXT, bar: Some(0.54), limit: 0.68, full: Some(("voll in", "1:20 h".into(), TEXT)), after: None },
+            stats: four(),
             run: None,
             pots: Vec::new(),
             warnings: Vec::new(),
@@ -1514,22 +1448,28 @@ mod tests {
         let base = plain.size();
         assert_eq!(base.x, FULL_W);
         assert!(base.x >= 290.0 && base.x <= 310.0);
-        assert!(base.y <= 80.0, "{base:?}");
+        assert_eq!(base.y, (2.0 * PAD_Y + STATS_H).ceil(), "the figures alone, no line under them");
         let run = RunRow { when: "bis 22:10".into(), fg: BG, bg: BASE, side: "noch 25 min".into() };
         let pot = PotRow { label: "SP-Pots", icons: Vec::new(), dot: SP, count: "1.240".into(), color: TEXT, sub: "reicht ~6 h".into() };
         let full = Panel { run: Some(run), pots: vec![pot.clone(), PotRow { label: "Heal-Pots", ..pot }], warnings: vec![("Autohunt aus".into(), WARN), ("Inventar bald voll".into(), WARN)], ..panel() };
         let grown = full.size();
-        assert_eq!(grown.y, (base.y + ROW_GAP + ROW_H + 2.0 * (ROW_GAP + POT_ROW_H) + WARN_TOP + 2.0 * WARN_H + WARN_GAP).ceil());
+        assert_eq!(grown.y, (base.y + DIVIDER + ROW_H + 2.0 * (ROW_GAP + POT_ROW_H) + WARN_TOP + 2.0 * WARN_H + WARN_GAP).ceil());
         assert!(grown.y <= 200.0, "{grown:?}");
         // About 60 % of the card before (416 x 245 points with every row).
         assert!(grown.x * grown.y <= 0.62 * 416.0 * 245.0, "{grown:?}");
         // A new rate waits a little, a warning shows at once.
-        let faster = Panel { stats: [stat("EXP/h", "9,10 Mio", BASE), stat("Level-Up in", "1:40 h", TEXT), stat("Zeny/h", "83,0k", TEXT), stat("Kills/h", "420", TEXT)], ..panel() };
+        let faster = Panel { stats: vec![stat(0, "EXP/h", "9,10 Mio", BASE), stat(1, "Level-Up in", "1:40 h", TEXT), stat(2, "Zeny/h", "83,0k", TEXT), stat(3, "Kills/h", "420", TEXT)], ..panel() };
         assert!(faster != plain && !plain.urgent_change(&faster));
         assert!(plain.urgent_change(&Panel { warnings: vec![("Autohunt aus".into(), WARN)], ..panel() }));
         // The single line: one height whatever it shows.
-        let line = Panel { compact: true, width: 300.0, ..full };
+        let line = Panel { compact: true, width: 300.0, ..full.clone() };
         assert_eq!(line.size(), Vec2::new(300.0, COMPACT_H));
+        // Parts switched off: only what is left, no gap before the first; nothing left, nothing shown.
+        let pots_only = Panel { stats: Vec::new(), run: None, warnings: Vec::new(), ..full.clone() };
+        assert_eq!(pots_only.size().y, (2.0 * PAD_Y + POT_ROW_H + ROW_GAP + POT_ROW_H).ceil());
+        let exp_only = Panel { stats: vec![stat(0, "EXP/h", "8,80 Mio", BASE)], ..panel() };
+        assert_eq!(exp_only.size(), base);
+        assert!(Panel { stats: Vec::new(), ..panel() }.is_empty() && !plain.is_empty());
     }
 
     #[test]
@@ -1537,9 +1477,14 @@ mod tests {
         // Every character 7 points wide.
         let measure = |s: &str, _: FontId| s.chars().count() as f32 * 7.0;
         let mut p = Panel { compact: true, ..panel() };
-        // "8,80 Mio", "/h", "Gewicht", "54 %": 21 characters; gaps 2.5 + 4, one line between.
+        // EXP/h only: "8,80 Mio", "/h": 10 characters and a gap of 2.5.
+        p.stats.truncate(1);
         let plain = compact_width(&p, measure);
-        assert_eq!(plain, ((21.0 * 7.0 + 6.5 + SEP + 2.0 * COMPACT_PAD) / 8.0).ceil() * 8.0);
+        assert_eq!(plain, ((10.0 * 7.0 + 2.5 + 2.0 * COMPACT_PAD) / 8.0).ceil() * 8.0);
+        // Another figure with its label: "Kills/h", "412", a gap of 4 and a line between.
+        let mut kills = p.clone();
+        kills.stats.push(stat(3, "Kills/h", "412", TEXT));
+        assert_eq!(compact_width(&kills, measure), ((20.0 * 7.0 + 2.5 + 4.0 + SEP + 2.0 * COMPACT_PAD) / 8.0).ceil() * 8.0);
         p.pots = vec![PotRow { label: "SP-Pots", icons: Vec::new(), dot: SP, count: "1.240".into(), color: TEXT, sub: String::new() }];
         let with_pots = compact_width(&p, measure);
         assert!(with_pots >= plain + SEP + COMPACT_ICON + 4.0 + 35.0 - 8.0, "{plain} {with_pots}");
@@ -1557,7 +1502,6 @@ mod tests {
     fn longest_texts_fit_their_columns() {
         let inner = FULL_W - 2.0 * PAD_X;
         assert_eq!(STAT_W.iter().sum::<f32>(), inner);
-        assert!(COL_EXTRA + BAR_W <= COL_TAIL - 4.0);
         assert!(COL_EXTRA + MAX_ICONS as f32 * ICON + (MAX_ICONS - 1) as f32 * ICON_GAP <= COL_TAIL - 4.0);
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::ui::font_definitions());
@@ -1582,15 +1526,12 @@ mod tests {
                 }
             }
             // The rows: label, value, then what follows.
-            for l in ["Gewicht", "Entleeren", "Heal-Pots", "SP-Pots"] {
+            for l in ["Entleeren", "Heal-Pots", "SP-Pots", "Converter"] {
                 fits(l, w(l, reg(F_LABEL)), COL_VALUE - 5.0);
             }
             for v in ["100 %", "12.345", "alle?"] {
                 fits(v, w(v, semi(F_VALUE)), COL_EXTRA - COL_VALUE - 4.0);
             }
-            fits("voll in ≈ 9:59 h", w("voll in", reg(F_SMALL)) + 4.0 + w("≈ 9:59 h", semi(F_TAIL)), inner - COL_TAIL);
-            fits("steigt nicht", w("steigt nicht", semi(F_TAIL)), inner - COL_TAIL);
-            fits("stabil 9.999 frei", w("stabil", reg(F_SMALL)) + 4.0 + w("9.999 frei", semi(F_TAIL)), inner - COL_TAIL);
             for v in ["reicht ~9:59 h", "Inventar zu"] {
                 fits(v, w(v, reg(F_SMALL)), inner - COL_TAIL);
             }
@@ -1635,82 +1576,31 @@ mod tests {
     #[test]
     fn figures_of_a_hunting_character() {
         let mut c = char_view();
-        let s = stats(&c);
+        let all = OverlayFields::default();
+        let s = stats(&c, &all);
         assert_eq!(s.iter().map(|s| s.value.as_str()).collect::<Vec<_>>(), vec![MEASURING, MEASURING, "–", "–"]);
         c.base_per_h = Some(8_800_000.0);
         c.eta_secs = Some(6300.0);
         c.zeny_per_h = Some(82_700.0);
         c.kills = Some(37);
-        let s = stats(&c);
-        assert_eq!(s[0], stat("EXP/h", "8,80 Mio", BASE));
+        let s = stats(&c, &all);
+        assert_eq!(s[0], stat(0, "EXP/h", "8,80 Mio", BASE));
         assert_eq!(s[1].value, "1:45 h");
         assert_eq!(s[2].value, "82,7k");
         // The count until there is a rate, then the rate.
         assert_eq!((s[3].label, s[3].value.as_str()), ("Kills", "37"));
         c.kills_per_h = Some(411.6);
-        assert_eq!((stats(&c)[3].label, stats(&c)[3].value.as_str()), ("Kills/h", "412"));
+        assert_eq!((stats(&c, &all)[3].label, stats(&c, &all)[3].value.as_str()), ("Kills/h", "412"));
         // Estimated from the bar: "≈", still in the colour of base EXP.
         c.rate_estimated = true;
-        assert_eq!(stats(&c)[0], stat("EXP/h", "≈ 8,80 Mio", BASE));
+        assert_eq!(stats(&c, &all)[0], stat(0, "EXP/h", "≈ 8,80 Mio", BASE));
         // In the character select the values are from before.
         c.lobby = Some(LobbyView { label: "Char-Auswahl".into(), since: "22:41".into(), line: "In der Char-Auswahl seit 22:41".into() });
-        assert!(stats(&c).iter().all(|s| s.color == MUTED));
+        assert!(stats(&c, &all).iter().all(|s| s.color == MUTED));
+        // Only the figures switched on, in their order.
+        let some = OverlayFields { level_up: false, zeny: false, ..all };
+        assert_eq!(stats(&c, &some).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "Kills/h"]);
         assert_eq!(warnings(&c), vec![("In der Char-Auswahl seit 22:41".to_string(), WARN)]);
-    }
-
-    #[test]
-    fn weight_with_its_forecast() {
-        let mut c = char_view();
-        assert_eq!(weight_row(&c).bar, None);
-        c.weight = Some((1296, 2400, 3.0));
-        c.weight_full_secs = Some(4800.0);
-        let w = weight_row(&c);
-        assert_eq!((w.text.as_str(), w.color, w.bar, w.limit), ("54 %", TEXT, Some(0.54), 0.68));
-        assert_eq!(w.full, Some(("voll in", "1:20 h".to_string(), TEXT)));
-        // Almost full: yellow, the forecast red below 10 minutes.
-        c.weight = Some((1400, 2400, 3.0));
-        c.weight_full_secs = Some(300.0);
-        let w = weight_row(&c);
-        assert_eq!(w.color, WARN);
-        assert_eq!(w.full, Some(("voll in", "5 min".to_string(), BAD)));
-        c.weight_full_secs = Some(0.0);
-        assert_eq!(weight_row(&c).full, Some(("", "voll".to_string(), BAD)));
-        // It loots nothing: no forecast, "lootet nicht" instead.
-        c.weight_full_secs = None;
-        c.no_loot = true;
-        assert_eq!(weight_row(&c).full, Some(("", "lootet nicht".to_string(), MUTED)));
-        // Autohunt off: nothing is picked up, no forecast.
-        c.autohunt = Some(false);
-        assert_eq!(weight_row(&c).full, None);
-        // Pots mode: the colour goes by the weight without the potions (83 % with them, 33 %
-        // without), and while nothing comes in the room left without them shows.
-        c.autohunt = Some(true);
-        c.no_loot = false;
-        c.weight = Some((2900, 3500, 3.0));
-        c.loot_weight = Some(1140);
-        c.weight_steady = true;
-        let w = weight_row(&c);
-        assert_eq!((w.text.as_str(), w.color), ("83 %", TEXT));
-        assert_eq!(w.full, Some(("stabil", "1.240 frei".to_string(), MUTED)));
-        c.loot_weight = Some(2350);
-        assert_eq!(weight_row(&c).color, BAD);
-        // Not known yet: the whole weight.
-        c.loot_weight = None;
-        let w = weight_row(&c);
-        assert_eq!((w.color, w.full), (BAD, Some(("", "steigt nicht".to_string(), MUTED))));
-        // In pots mode a row under it: the weight once the potions are drunk (33 % of 3.500),
-        // "lernt…" without a bar while their weight is still being learnt, nothing outside it.
-        assert_eq!(w.after, None);
-        c.pots_active = true;
-        c.loot_weight = Some(1140);
-        assert_eq!(weight_row(&c).after, Some(("33 %".to_string(), TEXT, Some(0.33))));
-        c.loot_weight = Some(2100);
-        assert_eq!(weight_row(&c).after, Some(("60 %".to_string(), WARN, Some(0.6))));
-        c.loot_weight = None;
-        c.pot_weight_learning = true;
-        assert_eq!(weight_row(&c).after, Some(("lernt…".to_string(), MUTED, None)));
-        c.pots_active = false;
-        assert_eq!(weight_row(&c).after, None);
     }
 
     fn run(from: f64, until: f64, chars: &[&str]) -> Run {

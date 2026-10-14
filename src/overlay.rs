@@ -1,6 +1,6 @@
 //! The game overlay: windows of the tracker's own that float above the game clients. Either a
 //! panel on every game window (see `client_overlay.rs`), or the overview, one window with the
-//! next storage runs and every character's EXP/h, weight, potions and problems at a glance, or
+//! next storage runs and every character's EXP/h, potions and problems at a glance, or
 //! both.
 //!
 //! GameGuard: these are ordinary top-level windows of this process, like the main window.
@@ -33,8 +33,8 @@ use handle::{Event, Handle, Look};
 
 const TITLE: &str = "Grindwatch Overlay";
 /// Width without and with the SP potion column.
-const WIDTH: f32 = 264.0;
-const WIDTH_POTS: f32 = 310.0;
+const WIDTH: f32 = 226.0;
+const WIDTH_POTS: f32 = 272.0;
 const PAD: f32 = 8.0;
 const HEAD_H: f32 = 16.0;
 const HEAD_GAP: f32 = 5.0;
@@ -42,7 +42,6 @@ const ROW_H: f32 = 26.0;
 const STATUS_H: f32 = 15.0;
 const ROW_GAP: f32 = 3.0;
 const AVATAR: f32 = 22.0;
-const WEIGHT_W: f32 = 38.0;
 const POTS_W: f32 = 46.0;
 /// The storage plan at the top: the bell beside the title, the runs and characters indented
 /// under it.
@@ -166,7 +165,6 @@ struct Row {
     avatar: Option<(u64, std::sync::Arc<grindwatch::imageops::Rgba>)>,
     minimized: bool,
     exp: (String, Color32),
-    weight: (String, Color32),
     /// The SP and the heal potion count, for characters whose autopot drinks them, and the
     /// converter count for those whose autohunt uses converters.
     pots: Option<(String, Color32)>,
@@ -198,14 +196,8 @@ fn row(c: &CharView) -> Row {
         Some(v) => (fmt_compact(v), BASE),
         None => ("misst…".to_string(), MUTED),
     };
-    // Coloured like the overview: yellow almost full, red at the full warning.
-    let weight = match c.weight {
-        Some(w) => {
-            let (share, color) = weight_share(w, c);
-            (format!("{:.0} %", share * 100.0), if color == MUTED { TEXT } else { color })
-        }
-        None => ("–".to_string(), MUTED),
-    };
+    // Not shown (the game shows the weight), but almost full is a warning.
+    let heavy = c.weight.is_some_and(|w| matches!(weight_share(w, c).1, WARN | BAD));
     let cell = |hp: bool| {
         let (value, _, color, _) = pots_cell(c, hp);
         (value, color)
@@ -221,14 +213,13 @@ fn row(c: &CharView) -> Row {
     let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs)
         .or_else(|| inv_hint(c).map(|_| (if c.pots_active || c.conv_on { "Inventar zu oder falscher Tab" } else { "Inventar zu" }.to_string(), WARN)))
         .or_else(|| c.chat_hint.first().map(|h| (h.0.clone(), WARN)));
-    let warn = status.is_some() || matches!(weight.1, WARN | BAD) || [&pots, &heal, &conv].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
+    let warn = status.is_some() || heavy || [&pots, &heal, &conv].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
     Row {
         id: c.id,
         name: c.name.clone(),
         avatar: c.avatar.clone(),
         minimized: c.state == ClientState::Minimized,
         exp,
-        weight,
         pots,
         heal,
         conv,
@@ -420,7 +411,7 @@ impl App {
         };
         let clicked = resp.on_hover_text(tip).clicked();
         // The header panels and pages close each other; another one opening closes ours.
-        let others = [self.show_plan, self.show_notify, self.show_help, self.show_prices];
+        let others = [self.show_plan, self.show_notify, self.show_market, self.show_prices];
         if others.iter().zip(self.overlay.others).any(|(now, before)| *now && !before) {
             self.overlay.panel = false;
         }
@@ -429,14 +420,28 @@ impl App {
             if self.overlay.panel {
                 self.show_plan = false;
                 self.show_notify = false;
-                self.show_help = false;
+                self.show_market = false;
                 self.show_prices = false;
             }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.overlay.panel = false;
         }
-        self.overlay.others = [self.show_plan, self.show_notify, self.show_help, self.show_prices];
+        self.overlay.others = [self.show_plan, self.show_notify, self.show_market, self.show_prices];
+    }
+
+    /// A switch of what the panels show: a small pill, filled while on.
+    fn field_chip(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(label.to_string(), reg(12.5), TEXT);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 22.0, 24.0), Sense::click());
+        let p = ui.painter();
+        let (fill, stroke, fg) = if on { (JOB.gamma_multiply(0.22), JOB, TEXT) } else { (BG, LINE, MUTED) };
+        p.rect(r, CornerRadius::same(12), if resp.hovered() { fill.gamma_multiply(1.6) } else { fill }, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        if on {
+            p.circle_filled(Pos2::new(r.left() + 10.0, r.center().y), 2.5, JOB);
+        }
+        p.galley(Pos2::new(r.left() + 16.0, r.center().y - galley.size().y / 2.0), galley, fg);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
     /// The overlay settings under the header.
@@ -450,15 +455,8 @@ impl App {
         ui.add_space(6.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT));
-            ui.add(
-                egui::Label::new(
-                    RichText::new("Eigene Fenster über dem Spiel: EXP/h, Level-Up, Zeny/h, Kills/h, Gewicht, Pots und das nächste Entleeren, dazu Warnungen. Sie greifen nicht ins Spiel ein. Daneben sitzen zwei kleine Knöpfe: das Auge blendet das Overlay aus und wieder ein, am Kreuz ziehst du es an eine andere Stelle.")
-                        .font(reg(12.0))
-                        .color(MUTED),
-                )
-                .wrap(),
-            );
+            ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT))
+                .on_hover_text("Eigene Fenster über dem Spiel, sie greifen nicht ins Spiel ein. Daneben zwei kleine Knöpfe: das Auge blendet aus und ein, am Kreuz ziehst du es an eine andere Stelle.");
             ui.add_space(4.0);
             if ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed() {
                 // Switched on: shown, also when it was folded away before.
@@ -519,14 +517,28 @@ impl App {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Ansicht").font(reg(13.0)).color(TEXT));
-                    save |= ui
-                        .radio_value(&mut o.compact, false, RichText::new("Ausführlich").font(reg(13.0)).color(TEXT))
-                        .on_hover_text("EXP/h, Level-Up, Zeny/h und Kills/h, Gewicht mit „voll in“, das nächste Entleeren des Chars, SP- und Heal-Pots, dazu Warnungen.")
-                        .changed();
-                    save |= ui
-                        .radio_value(&mut o.compact, true, RichText::new("Kompakt").font(reg(13.0)).color(TEXT))
-                        .on_hover_text("Eine Zeile: EXP/h, Gewicht, Pots und die wichtigste Warnung.")
-                        .changed();
+                    save |= ui.radio_value(&mut o.compact, false, RichText::new("Karte").font(reg(13.0)).color(TEXT)).on_hover_text("Untereinander, mit Symbolen der Pots.").changed();
+                    save |= ui.radio_value(&mut o.compact, true, RichText::new("Eine Zeile").font(reg(13.0)).color(TEXT)).on_hover_text("Alles in einer schmalen Zeile, nur die wichtigste Warnung.").changed();
+                });
+                // What the panels show: one switch each, lit while on. Shown at once in the game.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                    ui.label(RichText::new("Zeigen").font(reg(13.0)).color(TEXT));
+                    let f = &mut o.fields;
+                    for (on, label) in [
+                        (&mut f.exp, "EXP/h"),
+                        (&mut f.level_up, "Level-Up"),
+                        (&mut f.zeny, "Zeny/h"),
+                        (&mut f.kills, "Kills"),
+                        (&mut f.run, "Entleeren"),
+                        (&mut f.pots, "Pots"),
+                        (&mut f.warnings, "Warnungen"),
+                    ] {
+                        if Self::field_chip(ui, label, *on).clicked() {
+                            *on = !*on;
+                            save = true;
+                        }
+                    }
                 });
             }
             save |= ui
@@ -884,7 +896,8 @@ impl App {
             if r.minimized {
                 p.rect_filled(av, rr, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
             }
-            // From the right: converters, heal and SP potions, weight, EXP/h; the name takes the rest.
+            // From the right: converters, heal and SP potions, EXP/h; the name takes the rest (the weight
+            // only counts for the warning, the game shows it itself).
             let mut right = inner.right();
             for (on, cell, dot) in [(with_pots.2, &r.conv, CONV), (with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
                 if !on {
@@ -896,8 +909,6 @@ impl App {
                 }
                 right -= POTS_W;
             }
-            text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, &r.weight.0, semi(12.0), r.weight.1, WEIGHT_W - 4.0);
-            right -= WEIGHT_W;
             let per_h = r.exp.1 != MUTED || r.exp.0.starts_with('≈');
             if per_h {
                 let unit = text(&p, Pos2::new(right, mid + 1.0), Align2::RIGHT_CENTER, "/h", reg(10.0), MUTED, 20.0);

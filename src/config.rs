@@ -337,6 +337,30 @@ pub struct OverlayConfig {
     /// The small button at every open equipment window (Alt+Q) that opens the character in the
     /// Landgris calculator, whatever kind of overlay is on.
     pub calc_button: bool,
+    /// What the panels on the game windows show.
+    pub fields: OverlayFields,
+}
+
+/// What the panels on the game windows show, each switched on and off by itself. Files of
+/// earlier versions load with everything on.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct OverlayFields {
+    pub exp: bool,
+    pub level_up: bool,
+    pub zeny: bool,
+    pub kills: bool,
+    /// The character's next storage run.
+    pub run: bool,
+    /// SP and heal potions and the converters the autohunt uses.
+    pub pots: bool,
+    pub warnings: bool,
+}
+
+impl Default for OverlayFields {
+    fn default() -> Self {
+        Self { exp: true, level_up: true, zeny: true, kills: true, run: true, pots: true, warnings: true }
+    }
 }
 
 impl Default for OverlayConfig {
@@ -354,6 +378,7 @@ impl Default for OverlayConfig {
             offset: None,
             compact: false,
             calc_button: true,
+            fields: OverlayFields::default(),
         }
     }
 }

@@ -613,7 +613,6 @@ pub struct App {
     /// The WhatsApp button at the top was clicked: the page scrolls to the WhatsApp card once.
     wa_focus: bool,
     /// The guide is open ("?" at the top; by itself on the very first start).
-    show_help: bool,
     /// A picture of the overview is being taken for Telegram (since when).
     capture: Option<Instant>,
     /// The game overlay: its settings panel and the state of its window.
@@ -647,7 +646,7 @@ fn font_definitions() -> egui::FontDefinitions {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, show_help: bool) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, _first_start: bool) -> Self {
         cc.egui_ctx.set_fonts(font_definitions());
 
         let mut style = (*cc.egui_ctx.global_style()).clone();
@@ -711,7 +710,6 @@ impl App {
             wa_seen: (String::new(), String::new()),
             wa_show: false,
             wa_focus: false,
-            show_help,
             capture: None,
             overlay: Default::default(),
             show_plan: false,
@@ -1904,18 +1902,6 @@ impl App {
         ui.add_space(12.0);
     }
 
-    /// The "?" button at the top: opens the guide.
-    fn help_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
-        let p = ui.painter();
-        if resp.hovered() || active {
-            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
-        }
-        p.circle_stroke(r.center(), 8.5, Stroke::new(1.5, if active { TEXT } else { MUTED }));
-        p.text(r.center() + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", semi(12.0), if active { TEXT } else { MUTED });
-        resp
-    }
-
     /// Problems of the PC (no OCR, no background capture, settings not saved), above the clients.
     fn notices(ui: &mut egui::Ui, notices: &[Notice]) {
         for n in notices {
@@ -1930,42 +1916,6 @@ impl App {
         if !notices.is_empty() {
             ui.add_space(8.0);
         }
-    }
-
-    /// The short guide (`grindwatch::help`), with this PC's data folder.
-    fn help_view(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
-            self.show_help = false;
-        }
-        ui.add_space(4.0);
-        ui.label(RichText::new("Hilfe").font(semi(18.0)).color(TEXT));
-        let border = self.shared.lock().unwrap().capture_border;
-        for section in grindwatch::help::SECTIONS {
-            ui.add_space(10.0);
-            ui.label(RichText::new(section.title).font(semi(14.0)).color(BASE));
-            for item in section.items {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(RichText::new("•").font(reg(12.5)).color(MUTED));
-                    ui.add(egui::Label::new(RichText::new(*item).font(reg(12.5)).color(TEXT)).wrap());
-                });
-            }
-        }
-        if border {
-            ui.add_space(8.0);
-            Self::notice(ui, "Gelber Rahmen um die Spielfenster", "Auf diesem PC zeichnet Windows den Rahmen um jedes Spielfenster, das der Tracker liest. Er gehört zu Windows, ist harmlos und verschwindet, wenn der Tracker beendet wird.", MUTED);
-        }
-        ui.add_space(12.0);
-        let dir = grindwatch::config::data_dir();
-        ui.label(RichText::new(format!("Datenordner: {}", dir.display())).font(reg(11.5)).color(MUTED));
-        if ui.button(RichText::new("Datenordner öffnen").font(reg(12.5))).clicked() {
-            let _ = std::fs::create_dir_all(&dir);
-            platform::open(&dir.display().to_string());
-        }
-        ui.add_space(8.0);
-        self.update_help(ui);
-        ui.add_space(8.0);
     }
 
     /// Found items with NPC price and the player's own price, editable.
@@ -3128,7 +3078,6 @@ impl eframe::App for App {
             self.selected = None;
             self.show_prices = false;
             self.show_notify = false;
-            self.show_help = false;
             self.show_plan = false;
             self.show_market = false;
         }
@@ -3184,7 +3133,6 @@ impl eframe::App for App {
                     if sel != self.selected {
                         self.show_prices = false;
                         self.show_notify = false;
-                        self.show_help = false;
                         self.show_market = false;
                     }
                     self.selected = sel;
@@ -3192,14 +3140,12 @@ impl eframe::App for App {
                     if Self::zeny_bag(ui, self.show_prices).on_hover_text("Item-Preise festlegen: eigene Verkaufspreise statt NPC-Preis").clicked() {
                         self.show_prices = !self.show_prices;
                         self.show_notify = false;
-                        self.show_help = false;
                         self.show_market = false;
                     }
                     if Self::market_button(ui, self.show_market).on_hover_text("Markt: Preise aus Verkaufsständen und Kauf-Shops").clicked() {
                         self.show_market = !self.show_market;
                         self.show_prices = false;
                         self.show_notify = false;
-                        self.show_help = false;
                     }
                     let (connected, failed, wa_connected, wa_failed) = {
                         let s = self.notifier.state();
@@ -3212,7 +3158,6 @@ impl eframe::App for App {
                     };
                     if Self::telegram_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
                         self.show_notify = !self.show_notify;
-                        self.show_help = false;
                         self.show_prices = false;
                         self.show_market = false;
                     }
@@ -3225,13 +3170,6 @@ impl eframe::App for App {
                         // Opens the same page, at the WhatsApp card.
                         self.show_notify = true;
                         self.wa_focus = true;
-                        self.show_help = false;
-                        self.show_prices = false;
-                        self.show_market = false;
-                    }
-                    if Self::help_button(ui, self.show_help).on_hover_text("Hilfe: was der Tracker braucht und was die Werte bedeuten").clicked() {
-                        self.show_help = !self.show_help;
-                        self.show_notify = false;
                         self.show_prices = false;
                         self.show_market = false;
                     }
@@ -3259,7 +3197,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&status).font(reg(11.5)).color(MUTED));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new("Nur Lesen, kein Eingriff ins Spiel").font(reg(11.5)).color(MUTED)).truncate());
+                    self.update_footer(ui);
                 });
             });
         });
@@ -3288,10 +3226,6 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                 if capturing && !views.is_empty() {
                     self.overview(ui, &views);
-                    return;
-                }
-                if self.show_help {
-                    self.help_view(ui);
                     return;
                 }
                 if self.show_market {

@@ -1,6 +1,6 @@
 //! The update in the window: a calm button in the header while a newer version is out, a panel
-//! under the header with its release notes and "Jetzt aktualisieren", a line on the help page
-//! with "Nach Updates suchen", and after the restart a short note. The work itself (checking,
+//! under the header with its release notes and "Jetzt aktualisieren", the version in the footer
+//! (a click looks for updates), and after the restart a short note. The work itself (checking,
 //! downloading, swapping the exe) is `grindwatch::update` on a thread of its own.
 
 use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 /// How long "Aktualisiert auf …" shows after the restart.
 const NOTE_FOR: Duration = Duration::from_secs(20);
+/// How long the footer tells what a check asked for there found.
+const FOOTER_NOTE_FOR: Duration = Duration::from_secs(12);
 /// Room around the text of the header button: the dot in front and the padding.
 const CHIP_PAD: f32 = 21.0;
 /// Header widths (points) below which the button says only "Update", or shows only an arrow.
@@ -41,6 +43,8 @@ pub(super) struct UpdateUi {
     chip: Chip,
     /// The window was asked to close for the new version.
     closing: bool,
+    /// When the version in the footer was clicked: what the check found shows for a while.
+    asked: Option<Instant>,
 }
 
 impl UpdateUi {
@@ -51,7 +55,7 @@ impl UpdateUi {
         opts.wake = Some(Arc::new(move || c.request_repaint()));
         let exe = opts.exe.clone();
         let after = std::env::args().any(|a| a == AFTER_UPDATE);
-        UpdateUi { updater: Updater::spawn(opts), exe, panel: false, updated: after.then(Instant::now), cleaning: false, chip: Chip::Full, closing: false }
+        UpdateUi { updater: Updater::spawn(opts), exe, panel: false, updated: after.then(Instant::now), cleaning: false, chip: Chip::Full, closing: false, asked: None }
     }
 }
 
@@ -229,38 +233,34 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
 
-    /// On the help page: the version, "Nach Updates suchen" and what the last check found.
-    pub(super) fn update_help(&mut self, ui: &mut egui::Ui) {
+    /// In the footer, right: the version, and a click looks for updates. What the check found
+    /// shows beside it for a while ("aktuell", or a problem), a newer version as the button in
+    /// the header.
+    pub(super) fn update_footer(&mut self, ui: &mut egui::Ui) {
         let (checking, checked, available) = {
             let s = self.update.updater.state();
-            (s.checking, s.checked.clone(), s.available.as_ref().map(|r| r.version.to_string()))
+            (s.checking, s.checked.clone(), s.available.is_some())
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).font(reg(11.5)).color(MUTED));
-            let label = if checking { "Suche …" } else { "Nach Updates suchen" };
-            if ui.add_enabled(!checking, egui::Button::new(RichText::new(label).font(reg(12.5)))).clicked() {
-                self.update.updater.check_now();
-            }
-        });
-        if checking {
-            return;
+        let asked_lately = self.update.asked.is_some_and(|t| t.elapsed() < FOOTER_NOTE_FOR);
+        let (text, color) = match (checking, available, &checked) {
+            (true, _, _) => ("sucht …".to_string(), MUTED),
+            (_, false, Some((_, Ok(())))) if asked_lately => ("aktuell".to_string(), GOOD),
+            (_, false, Some((_, Err(_)))) if asked_lately => ("Update-Server nicht erreichbar".to_string(), WARN),
+            _ => (String::new(), MUTED),
+        };
+        let version = ui.add(egui::Label::new(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(reg(11.5)).color(MUTED)).sense(egui::Sense::click()));
+        let tip = match &checked {
+            Some((at, Ok(()))) => format!("Klicken: nach Updates suchen (zuletzt {} Uhr)", at.format("%H:%M")),
+            Some((_, Err(e))) => format!("Klicken: nach Updates suchen\n{}", e.german()),
+            None => "Klicken: nach Updates suchen".to_string(),
+        };
+        if version.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !checking {
+            self.update.updater.check_now();
+            self.update.asked = Some(Instant::now());
         }
-        match (available, checked) {
-            (Some(v), _) => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("Version {} ist da.", v)).font(reg(12.5)).color(GOOD));
-                    if ui.button(RichText::new("Ansehen").font(reg(12.5))).clicked() {
-                        self.update.panel = true;
-                    }
-                });
-            }
-            (None, Some((at, Ok(())))) => {
-                ui.label(RichText::new(format!("Du hast die neueste Version (gesucht um {} Uhr).", at.format("%H:%M"))).font(reg(12.0)).color(MUTED));
-            }
-            (None, Some((_, Err(e)))) => {
-                ui.add(egui::Label::new(RichText::new(e.german()).font(reg(12.0)).color(WARN)).wrap());
-            }
-            (None, None) => {}
+        if !text.is_empty() {
+            ui.label(RichText::new(text).font(reg(11.5)).color(color));
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
     }
 }
