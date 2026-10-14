@@ -15,9 +15,6 @@ use std::time::{Duration, Instant};
 /// The names of the enchantments (from `tools/enchants.py`), the list `market_ocr` takes them
 /// from an item window with: an affix spelled exactly like one of them is an enchantment.
 const ENCHANTS: &str = include_str!("../assets/roz_enchants.txt");
-/// The id ranges of the enchantments in the client (card-like items that are no cards), as in
-/// `tools/enchants.py`.
-const ENCHANT_IDS: [(u32, u32); 3] = [(4700, 4999), (29000, 29999), (310000, 311999)];
 /// Without the client found, the folders are looked at again this often (a game window started
 /// later shows where the game is).
 const RETRY_EVERY: Duration = Duration::from_secs(10);
@@ -103,7 +100,9 @@ impl Descriptions {
                 .filter(|n| (0.0..=8.0).contains(n))
                 .map(|n| n as u8);
             let card = name.ends_with(" Card");
-            let enchant = !card && ENCHANT_IDS.iter().any(|(a, b)| (*a..=*b).contains(&id));
+            // The enchant list (tools/enchants.py) decides: its id ranges plus every item whose text
+            // only describes a bonus (the eggs of the Taming Ring, footprint effects).
+            let enchant = !card && is_enchant(name);
             let kind = if card { Kind::Card } else if enchant { Kind::Enchant } else { Kind::Item };
             let (item, all_slots) = by.entry(key(name)).or_insert_with(|| (Item { name: name.to_string(), kind, slots: None, texts: Vec::new() }, Vec::new()));
             if kind == Kind::Enchant {
