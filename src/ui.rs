@@ -1210,17 +1210,18 @@ impl App {
         let tail = c + Vec2::new(-r * 0.95, r * 0.95);
         p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-r * 0.78, r * 0.35), tail, c + Vec2::new(-r * 0.3, r * 0.82)], col, Stroke::NONE));
         p.circle_filled(c, r - w * 0.5, bg);
-        // The handset: a thick arc from the upper left to the lower right with round ends.
-        let pts: Vec<Pos2> = (0..=8)
+        // The handset: an arc bulging to the lower left, earpiece at the upper left, mouthpiece at
+        // the lower right, both round.
+        let pts: Vec<Pos2> = (0..=12)
             .map(|i| {
-                let a = std::f32::consts::PI * (0.62 + 0.76 * i as f32 / 8.0);
-                c + Vec2::new(r * 0.12, -r * 0.12) + Vec2::new(a.cos(), a.sin()) * r * 0.48 * -1.0
+                let a = (70.0 + 130.0 * i as f32 / 12.0).to_radians();
+                c + Vec2::new(r * 0.12, -r * 0.12) + Vec2::new(a.cos(), a.sin()) * r * 0.44
             })
             .collect();
-        let hw = (r * 0.24).max(1.6);
+        let hw = (r * 0.2).max(1.4);
         p.add(egui::Shape::line(pts.clone(), Stroke::new(hw, col)));
         for end in [pts[0], pts[pts.len() - 1]] {
-            p.circle_filled(end, hw * 0.9, col);
+            p.circle_filled(end, hw * 0.95, col);
         }
     }
 
