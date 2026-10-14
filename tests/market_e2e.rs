@@ -15,15 +15,18 @@ fn lines(ls: &[(f32, f32, f32, &str)]) -> Vec<TextLine> {
     ls.iter().map(|&(x, y, h, t)| TextLine { text: t.into(), x, y, w: 7.0 * t.chars().count() as f32, h }).collect()
 }
 
-/// What the OCR gives for each picture the watcher reads, told apart by size: the store window,
-/// its title bar, the picked row on its own, and the item window with its option boxes.
+/// What the OCR gives for each picture the watcher reads, told apart by size: the store window
+/// (the picked row in it, its blue made white), its title bar, and the item window with its
+/// option boxes. The prices the pixels show are the ones these lines give.
 fn ocr(img: &Rgba) -> Option<Vec<TextLine>> {
     Some(match (img.w, img.h) {
-        // The window: every row but the picked one (white on blue), the title thinned to junk.
+        // The window, the picked row too; the title thinned to junk.
         (582, 574) => lines(&[
             (15.0, 82.0, 13.0, "Merc ant Shop - Hae ler_1"),
             (76.0, 110.0, 12.0, "Arc Wand"),
             (190.0, 110.0, 12.0, "2,899,999 Z"),
+            (76.0, 138.0, 12.0, "Arc Wand"),
+            (190.0, 138.0, 12.0, "2,599,999 Z"),
             (76.0, 174.0, 12.0, "Isis Card"),
             (190.0, 174.0, 12.0, "189,999 Z"),
             (76.0, 206.0, 12.0, "Driller Card"),
@@ -45,8 +48,6 @@ fn ocr(img: &Rgba) -> Option<Vec<TextLine>> {
         ]),
         // The title bar as black on white: clean.
         (582, h) if h < 110 => lines(&[(15.0, 82.0, 13.0, "Merchant Shop - Haendler_1")]),
-        // The picked row as black on white.
-        (191, 28) => lines(&[(3.0, 8.0, 12.0, "Arc Wand"), (121.0, 8.0, 12.0, "2,599,999 Z")]),
         // The item window: name right of the picture, description, the option boxes below.
         (348, 622) => lines(&[
             (103.0, 30.0, 10.0, "Arc Wand"),

@@ -130,16 +130,32 @@ pub fn merchant_in_title(title: &str) -> Option<String> {
     let t = title.trim();
     let lower = t.to_lowercase();
     // Where a prefix starts, at most a few characters in.
-    let (at, p) = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
+    let found = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
         .iter()
         .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
-        .min_by_key(|x| x.0)?;
+        .min_by_key(|x| x.0);
     // Lower case keeps the byte positions of these ASCII words.
-    let rest = t.get(at + p.len()..)?;
+    let rest = match found {
+        Some((at, p)) => t.get(at + p.len()..)?,
+        None => t.get(garbled_shop_prefix(t)?..)?,
+    };
     let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '='));
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
     (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some(name)
+}
+
+/// Where the dash after "Merchant Shop" ends when the OCR read the words a letter or two off
+/// ("Merchant op—Lisel_Hexe": the title bar's gradient cost it the "Sh"). Only with the dash, and
+/// only as close to "merchantshop" as two slips: "Merchant Bob - Cheap" is no title bar.
+fn garbled_shop_prefix(t: &str) -> Option<usize> {
+    const DASHES: [char; 7] = ['-', '–', '—', '‐', '−', '~', '='];
+    t.char_indices().filter(|(_, c)| DASHES.contains(c)).map(|(i, _)| i).find_map(|i| {
+        let head: String = t[..i].chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        // A speck read in front ("s— Merchant op— X").
+        let from = head.find('m').filter(|&m| m <= 3)?;
+        (strsim::levenshtein(&head[from..], "merchantshop") <= 2).then_some(i)
+    })
 }
 
 /// Splits "+7 Blade" into the refine and the rest.
@@ -182,17 +198,14 @@ pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
     market_piece(raw, db).map(|(item, _)| item)
 }
 
-/// `market_item` and the cards named in the piece's name ("+9 Double Kingbird Gakkung Bow":
-/// "+9 Gakkung Bow" with two Archer Skeleton Cards). A name the window cut short ("+9 Double
-/// Kingbird Gakkung B...") is the one item whose name starts that way.
-pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
+/// The refine of an OCR'd name and the rest without its slots: "+7 Blade [4]" is (7, "Blade").
+/// OCR reads "+ 7 Blade" and "+7Blade" now and then: the refine belongs to the plus.
+fn refine_and_base(raw: &str) -> (Option<u8>, String) {
     let t = raw.trim().replace('＋', "+");
-    // OCR reads "+ 7 Blade" now and then: the refine belongs to the plus.
     let t = match t.strip_prefix('+').map(str::trim_start) {
         Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("+{}", rest),
         _ => t,
     };
-    // OCR reads "+7Blade" now and then.
     let t = match t.strip_prefix('+') {
         Some(rest) => {
             let d = rest.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -205,11 +218,91 @@ pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)>
         None => t.clone(),
     };
     let (refine, rest) = split_refine(&t);
-    let base = strip_slots(rest);
+    (refine, strip_slots(rest))
+}
+
+/// A piece forged by a Blacksmith or brewed by an Alchemist, as the RO Zero client names it:
+/// the maker's name glued to the item's with a genitive s, without apostrophe or space
+/// ("Lisel_HexesGladius": "Lisel_Hexe" drawn blue, "sGladius" black; "BanditosEmbryo",
+/// "Merchant-SellersAlcohol"), a forged weapon's star crumbs and element in front ("Very Very Very
+/// StrongBanditosFinger").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crafted {
+    /// The market name, the refine in front ("+7 Gladius").
+    pub item: String,
+    /// Who made it.
+    pub maker: String,
+    /// "Very Strong", "Very Very Strong" or "Very Very Very Strong": star crumbs forged in.
+    pub stars: Option<String>,
+    /// "Fire", "Ice", "Earth" or "Wind": the element forged in.
+    pub element: Option<String>,
+}
+
+/// The crafted piece ([`Crafted`]) a name stands for when it is no item of the game itself
+/// (`market_piece` fails on it); `None` for anything else. For an item window's title: in a
+/// store's row such a piece is no plain one (a forged Gladius has no slots, star crumbs and an
+/// element add to its price), so `market_piece` leaves it out of the shared prices.
+///
+/// The item is what follows an "s" right after the maker's name (a letter, a digit or "_") and
+/// right before a capital, leftmost first. Names of the game with a genitive ("Guard's Boots",
+/// "Orc's Fang") are no crafted pieces, also with the apostrophe lost ("GuardsBoots").
+pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
+    let (refine, base) = refine_and_base(raw);
+    if refine.is_some_and(|r| r > 20) {
+        return None;
+    }
+    // The forge's words in front, spaced or glued to the maker ("StrongBandito").
+    static STARS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let stars_re = STARS.get_or_init(|| regex::Regex::new(r"(?i)^((?:very\s*){1,3})strong\s*").unwrap());
+    let (stars, rest) = match stars_re.captures(&base) {
+        Some(c) => {
+            let n = c[1].to_lowercase().matches("very").count();
+            (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..])
+        }
+        None => (None, base.as_str()),
+    };
+    // The element: spaced, or glued after the star words (a maker's name may start with one).
+    let mut element = None;
+    let mut rest = rest;
+    for e in ["Fire", "Ice", "Earth", "Wind"] {
+        let Some(after) = rest.get(..e.len()).filter(|w| w.eq_ignore_ascii_case(e)).map(|_| &rest[e.len()..]) else { continue };
+        if after.starts_with(' ') || (stars.is_some() && after.starts_with(|c: char| c.is_ascii_uppercase())) {
+            element = Some(e.to_string());
+            rest = after.trim_start();
+            break;
+        }
+    }
+    let b = rest.as_bytes();
+    for i in 2..b.len().saturating_sub(1) {
+        if !(b[i] == b's' && b[i + 1].is_ascii_uppercase() && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+            continue;
+        }
+        let maker = rest[..i].trim();
+        let tail = &rest[i + 1..];
+        // Cut short by the window ("Lisel_HexesGladi..."): the one item that starts so.
+        let cut = tail.trim_end().trim_end_matches(['.', '…', ' ']);
+        let name = if cut.len() < tail.trim_end().len() { db.game_item_starting(cut) } else { db.game_item(tail) };
+        let Some(name) = name.filter(|_| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2) else { continue };
+        if db.possessive_item_like(&base, &name) {
+            continue;
+        }
+        return Some(Crafted { item: with_refine(refine, &name), maker: maker.to_string(), stars, element });
+    }
+    None
+}
+
+/// `market_item` and the cards named in the piece's name ("+9 Double Kingbird Gakkung Bow":
+/// "+9 Gakkung Bow" with two Archer Skeleton Cards). A name the window cut short ("+9 Double
+/// Kingbird Gakkung B...") is the one item whose name starts that way.
+pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
+    let (refine, base) = refine_and_base(raw);
     // "Gakkung B...", "Gakkung B…", OCR also ".." or ". . .".
     let cut = base.trim_end().trim_end_matches(['.', '…', ' ']);
     let cut_short = cut.len() + 2 <= base.trim_end().len() || base.trim_end().ends_with('…');
     let base = if cut_short { cut.to_string() } else { base };
+    // A bracket left open: the window cut the name there ("Elemental Converter (F" is the Fire
+    // one, never the plain "Elemental Converter" of the NPC list).
+    let cut_short = cut_short || base.matches('(').count() > base.matches(')').count();
     if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
         return None;
     }
@@ -1373,6 +1466,50 @@ mod tests {
         assert_eq!(merchant_in_title("Merchant Shop - "), None);
         assert_eq!(merchant_in_title("Cheap Hammers"), None);
         assert_eq!(merchant_in_title("Shop Items"), None);
+        // "Shop" a letter or two off, as the panel read of a market walk gave it (910_panel.txt),
+        // with the dash after it.
+        assert_eq!(merchant_in_title("Merchant op—Lisel_Hexe").as_deref(), Some("Lisel_Hexe"));
+        assert_eq!(merchant_in_title("s— Merchant 5hop - Bandito").as_deref(), Some("Bandito"));
+        assert_eq!(merchant_in_title("MerchantShoo-Bandito").as_deref(), Some("Bandito"));
+        // Not the title bar: other words, no dash, or the bar split in two by the OCR
+        // (17983_panel.txt: "Merc ant" and "op an2Merc -").
+        assert_eq!(merchant_in_title("Merchant Bob - Cheap"), None);
+        assert_eq!(merchant_in_title("Merchants welcome - cheap"), None);
+        assert_eq!(merchant_in_title("Merchant Guild"), None);
+        assert_eq!(merchant_in_title("Merchant's Essence Lv. 1"), None);
+        assert_eq!(merchant_in_title("Merc ant"), None);
+        assert_eq!(merchant_in_title("op an2Merc -"), None);
+        assert_eq!(merchant_in_title("[Wanderer Merchant]"), None);
+    }
+
+    #[test]
+    fn forged_and_brewed_pieces() {
+        let mut db = Prices::embedded();
+        let piece = |item: &str, maker: &str, stars: Option<&str>, element: Option<&str>| {
+            Some(Crafted { item: item.into(), maker: maker.into(), stars: stars.map(String::from), element: element.map(String::from) })
+        };
+        // As the client names them (2643, 29134, 1584 and 4257_panel.txt of a market walk, the
+        // makers' names replaced): maker, genitive s and item glued together.
+        assert_eq!(crafted_piece("Lisel_HexesGladius", &mut db), piece("Gladius", "Lisel_Hexe", None, None));
+        assert_eq!(crafted_piece("BanditosEmbryo", &mut db), piece("Embryo", "Bandito", None, None));
+        assert_eq!(crafted_piece("Merchant-SellersAlcohol", &mut db), piece("Alcohol", "Merchant-Seller", None, None));
+        assert_eq!(crafted_piece("Very Very Very StrongBanditosFinger", &mut db), piece("Finger", "Bandito", Some("Very Very Very Strong"), None));
+        assert_eq!(crafted_piece("Very Strong Fire Lisel_HexesGladius", &mut db), piece("Gladius", "Lisel_Hexe", Some("Very Strong"), Some("Fire")));
+        assert_eq!(crafted_piece("Very Very StrongIceBanditosGladius", &mut db), piece("Gladius", "Bandito", Some("Very Very Strong"), Some("Ice")));
+        assert_eq!(crafted_piece("+7 Lisel_HexesGladius", &mut db), piece("+7 Gladius", "Lisel_Hexe", None, None));
+        // A maker whose name has an "s" before a capital: the cut that gives an item.
+        assert_eq!(crafted_piece("JamesBondsGladius", &mut db), piece("Gladius", "JamesBond", None, None));
+        // Items of the game with a genitive, also with the apostrophe glued or lost by the OCR.
+        for name in ["Gnarb'sBoots", "Ore'sFang", "Nordfeld soldier'sA Ü", "Nordfeld Soldier's Armor", "GuardsBoots", "Subiugation TearnsRing", "Zenorcs Fang"] {
+            assert_eq!(crafted_piece(name, &mut db), None, "{name}");
+        }
+        // Too little of the item, or no maker.
+        assert_eq!(crafted_piece("Lisel_HexesGl...", &mut db), None);
+        assert_eq!(crafted_piece("sGladius", &mut db), None);
+        assert_eq!(crafted_piece("Archeologistis Shoes", &mut db), None);
+        // A store's row stays without them: no plain piece's price.
+        assert_eq!(market_piece("Lisel_HexesGladius", &mut db), None);
+        assert_eq!(market_piece("Very Very Very StrongBanditosFinger", &mut db), None);
     }
 
     #[test]
@@ -1393,6 +1530,10 @@ mod tests {
         assert_eq!(market_piece("+9 Double Kingbird Gakkung B...", &mut db), Some(("+9 Gakkung Bow".into(), vec![skel(), skel()])));
         assert_eq!(market_piece("Gakkung B…", &mut db), Some(("Gakkung Bow".into(), vec![])));
         assert_eq!(market_piece("Kingbird Nichtda", &mut db), None, "card words alone make no item");
+        // A bracket the window left open (1584_panel.txt): the one converter it fits, else none.
+        assert_eq!(market_item("Elemental Converter (F", &mut db), Some("Elemental Converter (Fire)".into()));
+        assert_eq!(market_item("Elemental Converter (W", &mut db), None, "Water or Wind");
+        assert_eq!(market_item("LUK Stone (Upper)", &mut db), Some("LUK Stone (Upper)".into()));
         assert_eq!(canonical_cards(&[skel(), "Poring Card / Lunatic Card".into()], &db), Some(vec![skel(), "Poring Card / Lunatic Card".into()]));
         assert_eq!(canonical_cards(&["Elunium".into()], &db), None, "no card");
         assert_eq!(market_item("+77 Blade", &mut db), None);

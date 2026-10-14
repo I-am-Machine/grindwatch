@@ -4,7 +4,7 @@
 //! `cargo run --release --example shopprobe -- <out_dir> frame.png ...`
 //! OCR: Windows OCR on Windows, tesseract elsewhere (if installed), as the tracker does.
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
-use grindwatch::market_ocr::{find_panels, parse_store, read_area, tuning_picture};
+use grindwatch::market_ocr::{find_panels, lines_text, panel_for_ocr, parse_store, picked_band, read_area, read_window, tuning_picture};
 use grindwatch::{Ocr, TextLine};
 use std::path::Path;
 
@@ -47,10 +47,41 @@ fn read(ocr: &mut Box<dyn Ocr>, max_dim: u32, img: &Rgba) -> Vec<TextLine> {
     ocr.recognize_lines(&g).unwrap_or_default().into_iter().map(|l| TextLine { x: l.x / s - pad, y: l.y / s - pad, w: l.w / s, h: l.h / s, ..l }).collect()
 }
 
+/// `--crops`: each picture is a window as the test mode saves it (`debug/markt-test/<stamp>_panel.png`),
+/// read as the watcher reads it (`read_window`); its lines go to `<out_dir>/<stamp>_panel.txt`
+/// in the test mode's format, for `panelparse`. To compare: `--raw` reads the picture as it is,
+/// `--ocr` the picture `panel_for_ocr` makes, both without the prices from the pixels.
+fn crops(out_dir: &str, how: Option<String>, paths: impl Iterator<Item = String>) {
+    let (mut ocr, max_dim) = engine();
+    for path in paths {
+        let crop = load_png_rgba(Path::new(&path)).unwrap();
+        let lines = match how.as_deref() {
+            Some("--raw") => read(&mut ocr, max_dim, &crop),
+            Some(_) => read(&mut ocr, max_dim, &panel_for_ocr(&crop, picked_band(&crop))),
+            None => read_window(&crop, &mut |img: &Rgba| Some(read(&mut ocr, max_dim, img))).map(|r| r.lines).unwrap_or_default(),
+        };
+        let name = Path::new(&path).file_name().unwrap().to_string_lossy().replace(".png", ".txt");
+        std::fs::write(Path::new(out_dir).join(name), lines_text(&lines)).unwrap();
+    }
+}
+
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let out_dir = args.next().expect("usage: shopprobe <out_dir> <frame.png>...");
+    let mut args = std::env::args().skip(1).peekable();
+    let out_dir = args.next().expect("usage: shopprobe <out_dir> [--cells | --crops [--raw | --ocr]] <frame.png>...");
     std::fs::create_dir_all(&out_dir).unwrap();
+    // `--cells`: the prices each picture shows, read from its pixels as the watcher does.
+    if args.next_if_eq("--cells").is_some() {
+        for path in args {
+            let crop = load_png_rgba(Path::new(&path)).unwrap();
+            let cells: Vec<_> = grindwatch::market_ocr::price_cells(&panel_for_ocr(&crop, picked_band(&crop))).iter().map(|c| serde_json::json!([c.rect.x, c.rect.y, c.rect.w, c.value])).collect();
+            println!("{}", serde_json::json!({ "file": Path::new(&path).file_name().unwrap().to_string_lossy(), "cells": cells }));
+        }
+        return;
+    }
+    if args.next_if_eq("--crops").is_some() {
+        let how = args.next_if(|a| a == "--raw" || a == "--ocr");
+        return crops(&out_dir, how, args);
+    }
     let (mut ocr, max_dim) = engine();
     let mut db = grindwatch::loot::Prices::embedded();
     for path in args {
@@ -62,7 +93,7 @@ fn main() {
         for p in &panels {
             let Some(a) = read_area(&frame, p) else { continue };
             let crop = frame.crop(a.x as i32, a.y as i32, a.w, a.h);
-            let lines = read(&mut ocr, max_dim, &crop);
+            let lines = read(&mut ocr, max_dim, &panel_for_ocr(&crop, picked_band(&crop)));
             let scan = parse_store(&lines, &mut db);
             if !scan.store_like() {
                 continue;
@@ -90,7 +121,7 @@ fn main() {
                     let l = read(&mut ocr, max_dim, &grindwatch::market_ocr::picked_for_ocr(&crop, b));
                     eprintln!("picked {:?}: {:?}", b, l.iter().map(|l| (l.x, l.y, l.text.clone())).collect::<Vec<_>>());
                 }
-                let lines = read(&mut ocr, max_dim, &crop);
+                let lines = read(&mut ocr, max_dim, &panel_for_ocr(&crop, picked_band(&crop)));
                 eprintln!("panel {:?} info {:?}", a, grindwatch::market_ocr::parse_item_info(&lines, &mut db));
             }
         }

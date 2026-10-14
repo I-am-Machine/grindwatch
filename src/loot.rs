@@ -118,6 +118,17 @@ impl Prices {
         }
     }
 
+    /// Whether an OCR'd name is rather an item of the game named "<Someone>'s <item>" (its
+    /// apostrophe and space lost or misread) than a crafted piece of `item` ("GuardsBoots" is
+    /// Guard's Boots, "Subiugation TearnsRing" Subjugation Team's Ring, not Boots and Ring).
+    pub fn possessive_item_like(&self, name: &str, item: &str) -> bool {
+        let (k, tail) = (loose(&key(name)), key(item));
+        let close = |other: &str| {
+            other.len() > tail.len() + 1 && other.ends_with(&tail) && other.as_bytes()[other.len() - tail.len() - 1] == b's' && strsim::normalized_levenshtein(&k, &loose(other)) >= 0.75
+        };
+        game_names().keys().any(|o| close(o)) || self.by_key.keys().any(|o| close(o))
+    }
+
     /// `exact` for any item of the game: the table, else the client's item names.
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
         self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))

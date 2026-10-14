@@ -18,8 +18,12 @@
 //! - The title bar of another player's vending window names the merchant ("Merchant Shop -
 //!   Name"); it goes with the prices. The store's own title is only on the sign above the
 //!   merchant, which the window does not tie to it. The player's own store stays private.
-//! - The picked row is drawn white and green on blue, which a read for dark text misses: it is
-//!   read on its own ([`picked_band`]).
+//! - Prices are drawn in colour by their size, most over a lighter copy of the glyph: the read
+//!   takes the copies off ([`panel_for_ocr`]), and the prices are also read from their pixels
+//!   ([`price_cells`]) where the OCR loses them. Another player's vending window draws the
+//!   amounts over the items' icons ([`icon_count`]).
+//! - The picked row is drawn on blue, which a read for dark text takes for ink: its blue is made
+//!   white for the read ([`picked_band`]).
 //! - An item window opened on a row (picture, name and description, and below it boxes with the
 //!   piece's random options) adds those options to the picked row, or to the only row of that
 //!   item ([`parse_item_info`]).
@@ -184,6 +188,30 @@ pub fn fold(s: &str) -> String {
 /// with at least two digits and no more look-alikes than digits, the look-alikes become 0 and 1.
 /// Words ("Elunium", "Illusion") have no digits in such a run and stay as they are.
 pub fn mend_digits(s: &str) -> String {
+    // The client's price digits as the de-DE OCR reads them: the 9 as g (or q), the comma
+    // between groups as "/", a space after it ("24,ggg Z", "1,950/000 z", "499, ggg Z"). Only in
+    // the shape of a price, groups of three before z or Zeny, with a digit or a g in it, so names
+    // ("Chonchon Egg", "Gakkungg, Kumt") stay. An "a" is no 9: it was a 3 in one window and an 8
+    // in another ("agg,ggg Z", "ag,ggg Z"), and such a price stays unread.
+    static PRICE_SHAPE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let shape = PRICE_SHAPE.get_or_init(|| regex::Regex::new(r"(^|[^\p{L}\p{N}_])([0-9gqOolI|]{1,3}(?:[.,/] ?[0-9gqOolI|]{3})+)( ?(?:[zZ]eny|[zZ])\b)").unwrap());
+    let s = &shape.replace_all(s, |c: &regex::Captures| {
+        if !c[2].chars().any(|ch| ch.is_ascii_digit() || matches!(ch, 'g' | 'q')) {
+            return c[0].to_string();
+        }
+        let n: String = c[2]
+            .chars()
+            .filter(|&ch| ch != ' ')
+            .map(|ch| match ch {
+                'g' | 'q' => '9',
+                'O' | 'o' => '0',
+                'l' | 'I' | '|' => '1',
+                '/' => ',',
+                ch => ch,
+            })
+            .collect();
+        format!("{}{}{}", &c[1], n, &c[3])
+    });
     let chars: Vec<char> = s.chars().collect();
     let numberish = |c: char| c.is_ascii_digit() || matches!(c, 'O' | 'o' | 'l' | 'I' | '|' | '.' | ',' | '\'');
     let mut out = String::with_capacity(s.len());
@@ -309,7 +337,8 @@ fn numbers(t: &str) -> Vec<Num> {
         // "x5": the x of an amount.
         let after_x = i >= 1 && matches!(b[i - 1], b'x' | b'X') && (i == 1 || matches!(b[i - 2], b' ' | b'|' | b'('));
         let word_start = i == 0 || after_x || (!(b[i - 1] as char).is_alphanumeric() && b[i - 1] != b'+');
-        if !c.is_ascii_digit() || depth > 0 || !word_start {
+        let slashed = i >= 2 && b[i - 1] == b'/' && b[i - 2].is_ascii_digit();
+        if !c.is_ascii_digit() || depth > 0 || !word_start || slashed {
             i += 1;
             continue;
         }
@@ -317,6 +346,12 @@ fn numbers(t: &str) -> Vec<Num> {
         let mut j = i;
         while j < b.len() && (b[j].is_ascii_digit() || (matches!(b[j], b'.' | b',' | b'\'') && j + 1 < b.len() && b[j + 1].is_ascii_digit())) {
             j += 1;
+        }
+        // Glued to a slash and more digits ("14,000/000" with its z lost, a weight "32/100"):
+        // no number of its own, never 14,000 z.
+        if j + 1 < b.len() && b[j] == b'/' && b[j + 1].is_ascii_digit() {
+            i = j + 1;
+            continue;
         }
         let digits = &t[start..j];
         // Glued to letters right after ("1st", "2nd"): a word.
@@ -434,7 +469,8 @@ pub struct StoreScan {
     pub own: bool,
     /// The prices are an NPC's.
     pub npc: bool,
-    /// Title of another player's store.
+    /// Title of another player's store: never read. The client's vending window shows none (it
+    /// is on the sign above the merchant); every line taken for one was the title bar misread.
     pub title: Option<String>,
     /// The merchant of another player's store, from the window's title.
     pub merchant: Option<String>,
@@ -471,9 +507,14 @@ const BUYING_WORDS: &[&str] = &[
 const VENDING_WORDS: &[&str] = &["vending", "vend shop", "verkaufsstand", "verkaufsladen", "verkaufsshop", "verkaufs shop", "handelsstand"];
 const OWN_WORDS: &[&str] = &["shop name", "shop title", "store name", "shopname", "ladenname", "shoptitel", "ladentitel", "open shop", "shop offnen", "shop eroffnen", "laden offnen", "laden eroffnen"];
 /// Another player's vending shop opens a purchase list next to its items ("Buying Items" over Buy
-/// and Cancel). Its own title is the shop's name, so this list is what tells it apart; the
-/// window shows no amounts per row.
+/// and Cancel). Its title only names the merchant, so this list is what tells it apart; the
+/// window writes no amounts in its rows: they are drawn over the item's icon ([`icon_count`]).
 const CART_WORDS: &[&str] = &["buying items"];
+/// The Shop Search window (searching the stores of the whole server): its title, its search
+/// field and its count of searches left. Its result table has the column heads "Shop Name |
+/// Item | Qty. | Price" (see [`search_area`]).
+const SEARCH_WORDS: &[&str] = &["shop search", "contains word", "remaining searches", "search results"];
+
 /// The NPC shop window has a purchase list too, below its "Shop Items".
 const NPC_SHOP_WORDS: &[&str] = &["shop items"];
 const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen"];
@@ -491,6 +532,36 @@ const NOT_ITEMS: &[&str] = &[
     "kauflimit",
 ];
 
+/// The purchase list's title a letter or two off, as the OCR reads it now and then: "Buyinq
+/// Item", "Buying Item", "Buyinfltems". "Buying Store" and "Shop Items" are four and more off.
+fn cart_line(text: &str) -> bool {
+    let f: String = fold(text).chars().filter(|c| !c.is_whitespace()).collect();
+    (9..=13).contains(&f.chars().count()) && strsim::levenshtein(&f, "buyingitems") <= 2
+}
+
+/// Where the Shop Search window lies in a read (x0, y0, x1, y1), found by its column heads: a
+/// line "Shop Name" with "Price" or "Qty." right of it on its row. The window is often open
+/// beside a store (opened from its results); its rows are offers of many stores and must not
+/// mix into the store's rows (visual rows only go by height). Measured on the market walk: the
+/// rank icons of its rows 54 px left of "Shop Name", its title 83 px above it, its "Previous"
+/// 275 px below it, the prices up to 25 px right of "Price".
+fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    // "Shop Name" a letter off now and then ("S op Name").
+    let shop_name = |t: &str| {
+        let f: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
+        (6..=10).contains(&f.chars().count()) && strsim::levenshtein(&f, "shopname") <= 1
+    };
+    lines.iter().filter(|l| shop_name(&l.text)).find_map(|s| {
+        let heads: Vec<&TextLine> = lines.iter().filter(|l| (cy(l) - cy(s)).abs() <= 6.0 && l.x > s.x && l.x < s.x + 450.0).collect();
+        let column = |words: &[&str]| heads.iter().any(|l| words.contains(&fold(&l.text).as_str()));
+        if !column(&["price", "preis", "qty", "quantity", "menge", "anzahl"]) {
+            return None;
+        }
+        let right = heads.iter().map(|l| l.x + l.w).fold(s.x + s.w, f32::max);
+        Some((s.x - 70.0, s.y - 100.0, right + 60.0, s.y + 300.0))
+    })
+}
 /// The OCR lines grouped into visual rows (top to bottom, each left to right).
 fn visual_rows(lines: &[TextLine]) -> Vec<Vec<usize>> {
     let mut idx: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].text.trim().is_empty()).collect();
@@ -529,6 +600,20 @@ fn ui_line(text: &str) -> bool {
 /// Reads the item rows and the kind of a store from the OCR lines of a window.
 pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     let mut scan = StoreScan::default();
+    // A Shop Search window in the read: its lines are no part of a store beside it. They are
+    // emptied rather than dropped, so the rows' line numbers stay those of `lines`. Where its
+    // column heads were not read, its words still say that "Shop Name" may be its column.
+    let area = search_area(lines);
+    let searching = area.is_none() && lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w))));
+    let emptied: Vec<TextLine>;
+    let lines = match area {
+        Some((x0, y0, x1, y1)) => {
+            let inside = |l: &TextLine| (x0..=x1).contains(&(l.x + l.w / 2.0)) && (y0..=y1).contains(&(l.y + l.h / 2.0));
+            emptied = lines.iter().map(|l| if inside(l) { TextLine { text: String::new(), ..l.clone() } } else { l.clone() }).collect();
+            &emptied[..]
+        }
+        None => lines,
+    };
     let all = lines.iter().map(|l| fold(&l.text)).collect::<Vec<_>>().join(" | ");
     let has = |words: &'static [&'static str], scan: &mut StoreScan| {
         let found: Vec<&'static str> = words.iter().copied().filter(|w| all.split(" | ").any(|l| format!(" {} ", l).contains(&format!(" {} ", w)))).collect();
@@ -537,8 +622,15 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     };
     let buying = has(BUYING_WORDS, &mut scan);
     let vending = has(VENDING_WORDS, &mut scan);
-    scan.own = has(OWN_WORDS, &mut scan);
-    let cart = has(CART_WORDS, &mut scan);
+    // The Shop Search's "Shop Name" is a column head, no field of the player's own store.
+    scan.own = !searching && has(OWN_WORDS, &mut scan);
+    let mut cart = has(CART_WORDS, &mut scan);
+    let cart_lines: Vec<usize> = if cart { Vec::new() } else { (0..lines.len()).filter(|&i| cart_line(&lines[i].text)).collect() };
+    if !cart_lines.is_empty() {
+        cart = true;
+        scan.words.push(CART_WORDS[0]);
+        scan.keep.extend(&cart_lines);
+    }
     let npc_shop = has(NPC_SHOP_WORDS, &mut scan);
     let npc_word = npc_shop || all.split(" | ").any(|l| l.split(' ').any(|w| w == "npc"));
     let button = |words: &[&str]| lines.iter().any(|l| ui_line(&l.text) && fold(&l.text).split(' ').any(|w| words.contains(&w)));
@@ -556,16 +648,23 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
             continue;
         }
         let amount_tok = nums.iter().enumerate().find(|(i, n)| *i != pi && (n.amount || n.amount_label) && (1..=MAX_AMOUNT as u64).contains(&n.value));
-        // Without a mark, a single other plain number is the amount.
+        // Without a mark, a single other plain number is the amount; not in another player's
+        // vending window, which writes no amounts (the count is drawn over the item's icon, and
+        // what the OCR makes of it is mostly wrong: "96" for 16, "45" for 152).
         let amount_tok = amount_tok.or_else(|| {
             let plain: Vec<(usize, &Num)> = nums.iter().enumerate().filter(|(i, n)| *i != pi && !is_price(n) && !n.mult).collect();
             match plain.as_slice() {
-                [(i, n)] if (1..=MAX_AMOUNT as u64).contains(&n.value) => Some((*i, *n)),
+                [(i, n)] if !cart && (1..=MAX_AMOUNT as u64).contains(&n.value) => Some((*i, *n)),
                 _ => None,
             }
         });
-        let name_end = nums.iter().map(|n| n.start).min().unwrap_or(text.len());
-        let mut name = clean_name(&text[..name_end]);
+        // The icon's count read in front of the name ("96  Driller Card"): plain numbers before
+        // the first letter do not end the name. A price or a labelled number there does.
+        let first = text.find(char::is_alphabetic).unwrap_or(text.len());
+        let lead = nums.iter().take_while(|n| n.end <= first && !is_price(n) && !n.price_label && !n.amount_label).count();
+        let name_start = if lead > 0 { nums[lead - 1].end } else { 0 };
+        let name_end = nums[lead..].iter().map(|n| n.start).min().unwrap_or(text.len());
+        let mut name = clean_name(&text[name_start..name_end]);
         let mut row_lines = row.clone();
         // The name on the line above (a layout with the price below the name).
         if name.chars().filter(|c| c.is_alphabetic()).count() < 3 && ri > 0 {
@@ -612,11 +711,12 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     }
     scan.npc = npc_word || (npc_like > 0 && npc_like * 2 >= known);
     if !scan.own && !scan.npc {
-        // The window's title names the merchant ("Merchant Shop - Name"); a line at that place
-        // that says something else is the store's title.
+        // The window's title names the merchant ("Merchant Shop - Name"). The store's own title
+        // is not in the window, only on the sign above the merchant: anything else up there is
+        // the title bar misread ("Merchant op—Lisel_Hexe", "Merc ant") or an icon's count over a
+        // row ("7 • 1 f Token"), never the store's title.
         let top = scan.rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].y).fold(f32::MAX, f32::min);
         scan.merchant = lines.iter().filter(|l| l.y < top).filter_map(|l| merchant_in_title(&l.text).map(|n| (l.y, n))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
-        scan.title = store_title(lines, &scan.rows).filter(|t| merchant_in_title(t).is_none());
     }
 
     scan.kind = match (vending, buying) {
@@ -640,37 +740,6 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     scan
 }
 
-/// Longest store title kept (the client allows fewer characters; OCR may run on).
-const MAX_TITLE: usize = 80;
-
-/// The store's title: the line at the top left of the window, above the first row and left of
-/// the item names, that is no window word, price or row.
-fn store_title(lines: &[TextLine], rows: &[StoreRow]) -> Option<String> {
-    let first = rows.iter().flat_map(|r| r.lines.iter().copied()).min_by(|&a, &b| lines[a].y.total_cmp(&lines[b].y))?;
-    let names_x = rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].x).fold(f32::MAX, f32::min);
-    let top = lines[first].y;
-    let in_rows: Vec<usize> = rows.iter().flat_map(|r| r.lines.iter().copied()).collect();
-    lines
-        .iter()
-        .enumerate()
-        .filter(|(i, l)| {
-            !in_rows.contains(i)
-                && l.y < top - 4.0
-                && l.y >= top - 48.0
-                && l.x + 8.0 < names_x
-                && !ui_line(&l.text)
-                && numbers(&mend_digits(&l.text)).iter().all(|n| !(n.unit || n.price_label || n.grouped))
-        })
-        .min_by(|a, b| a.1.y.total_cmp(&b.1.y))
-        .map(|(_, l)| l.text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|t| {
-            let f = fold(t);
-            t.chars().filter(|c| c.is_alphanumeric()).count() >= 2
-                && ![BUYING_WORDS, VENDING_WORDS, CART_WORDS, NPC_SHOP_WORDS].iter().any(|ws| ws.iter().any(|w| f.contains(w)))
-        })
-        .map(|t| t.chars().filter(|c| !c.is_control()).take(MAX_TITLE).collect())
-}
-
 // ---------------------------------------------------------------------------------------
 // The picked row and the item window
 
@@ -682,7 +751,8 @@ fn is_picked(p: [u8; 4]) -> bool {
 }
 
 /// The band of the picked row in a store window `crop`: rows that are mostly that blue over a
-/// row's width, 16 to 40 of them in a block.
+/// row's width, 16 to 40 of them in a block. Rows dense with text inside it (fewer blue pixels)
+/// leave gaps of a few rows that do not split it (12152_panel.png: one band of 28 rows, not 17).
 pub fn picked_band(crop: &Rgba) -> Option<Rect> {
     let mut hits: Vec<(u32, u32, u32)> = Vec::new();
     for y in 0..crop.h {
@@ -703,7 +773,7 @@ pub fn picked_band(crop: &Rgba) -> Option<Rect> {
     let mut i = 0;
     while i < hits.len() {
         let mut j = i;
-        while j + 1 < hits.len() && hits[j + 1].0 == hits[j].0 + 1 {
+        while j + 1 < hits.len() && hits[j + 1].0 <= hits[j].0 + 4 {
             j += 1;
         }
         let h = hits[j].0 - hits[i].0 + 1;
@@ -720,42 +790,339 @@ pub fn picked_band(crop: &Rgba) -> Option<Rect> {
     best
 }
 
-/// The picked row as dark text on white for the OCR: the blue goes white, everything else (the
-/// name in light grey, the price in green, their black shadow) black.
+/// The picked row as the OCR gets it, cut out of [`panel_for_ocr`]'s picture (for looking at it).
 pub fn picked_for_ocr(crop: &Rgba, band: Rect) -> Rgba {
-    let mut out = crop.crop(band.x as i32, band.y as i32, band.w, band.h);
-    for px in out.data.chunks_exact_mut(4) {
-        let near = (0..3).map(|i| (px[i] as i32 - PICKED[i] as i32).abs()).sum::<i32>() <= 60;
-        let v = if near { 255 } else { 0 };
-        px.copy_from_slice(&[v, v, v, 255]);
+    panel_for_ocr(crop, Some(band)).crop(band.x as i32, band.y as i32, band.w, band.h)
+}
+
+/// The client draws a store's prices in colour by their size, most of them as a glyph with a
+/// lighter copy of it one pixel to the right (the glyph is drawn over it). Pairs of the copy's
+/// colour and the glyph's, measured on the captures of a market walk:
+/// - from 1,000,000 z: black over green; from 100,000,000 z: black over yellow-grey;
+/// - 1,000 to 9,999 z: red over yellow; below 1,000 z: blue over cyan.
+///
+/// 10,000 to 99,999 z (magenta), 100,000 to 999,999 z (blue) and 10,000,000 to 99,999,999 z
+/// (red) have no copy.
+const PRICE_COPIES: [([u8; 3], [u8; 3]); 4] = [([0, 255, 0], [0, 0, 0]), ([206, 206, 99], [0, 0, 0]), ([255, 255, 0], [255, 0, 0]), ([0, 255, 255], [0, 0, 255])];
+
+fn near(p: [u8; 4], c: [u8; 3]) -> bool {
+    (0..3).map(|i| (p[i] as i32 - c[i] as i32).abs()).sum::<i32>() <= 24
+}
+
+/// The store window as the OCR gets it, read once for every row:
+/// - The light copies under the prices go (see [`PRICE_COPIES`]). The read for dark text
+///   (`255 - min(r, g, b)`) takes both glyph and copy for ink, so the strokes come out two pixels
+///   wide and run together: Windows OCR then drops the price or garbles it ("1,15),", "3,9ff)",
+///   "2,cm z"). A pixel of a copy's colour right of a pixel of its glyph's goes white; the glyph
+///   stays, one pixel wide like the prices without a copy, which read fine. Blackening both
+///   instead merges the strokes.
+/// - The blue of the picked row (`band`, see [`picked_band`]) goes white. The client draws that
+///   row's text like any other row's (a black glyph over a light grey shadow), only the ground is
+///   blue, which the read for dark text takes for ink. Only the band: the title bar's blue
+///   gradient keeps the OCR's letters ("Merchant Shop").
+pub fn panel_for_ocr(crop: &Rgba, band: Option<Rect>) -> Rgba {
+    let mut img = crop.clone();
+    if let Some(b) = band {
+        for y in b.y..(b.y + b.h).min(img.h) {
+            for x in b.x..(b.x + b.w).min(img.w) {
+                let i = ((y * img.w + x) * 4) as usize;
+                if (0..3).map(|c| (img.data[i + c] as i32 - PICKED[c] as i32).abs()).sum::<i32>() <= 60 {
+                    img.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                }
+            }
+        }
+    }
+    let mut out = img.clone();
+    for y in 0..img.h {
+        for x in 1..img.w {
+            if price_copy(&img, x, y) {
+                let i = ((y * img.w + x) * 4) as usize;
+                out.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
     }
     out
 }
 
-/// Prices the game draws in colour (green from a million on, with a dark rim): the read for dark
-/// text loses their digits ("2,cm z"). The cell is drawn black on white: coloured and dark
-/// pixels become ink, the rest paper.
-pub fn colored_for_ocr(crop: &Rgba, r: Rect) -> Rgba {
-    let mut out = crop.crop(r.x as i32, r.y as i32, r.w, r.h);
-    for px in out.data.chunks_exact_mut(4) {
-        let (lo, hi) = (px[0].min(px[1]).min(px[2]), px[0].max(px[1]).max(px[2]));
-        let v = if hi - lo >= 120 || hi < 90 { 0 } else { 255 };
-        px.copy_from_slice(&[v, v, v, 255]);
+/// Whether the pixel at (x, y) is part of a price's copy: its colour, right of its glyph's.
+fn price_copy(img: &Rgba, x: u32, y: u32) -> bool {
+    x > 0 && {
+        let (p, left) = (img.px(x, y), img.px(x - 1, y));
+        PRICE_COPIES.iter().any(|&(copy, glyph)| near(p, copy) && near(left, glyph))
+    }
+}
+
+/// A price of a store window read from its pixels: where its digits and "Z" are, and its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PriceCell {
+    pub rect: Rect,
+    pub value: u64,
+}
+
+/// The "Z" after a price, 6 x 9 like the digits (`inventory::GLYPHS`, rows 3..12).
+const PRICE_Z: [&str; 9] = ["######", ".....#", "....#.", "...#..", "..#...", "..#...", ".#....", "#.....", "######"];
+/// The comma between groups: 2 wide, in rows 7..11 of a digit's 9.
+const PRICE_COMMA: [&str; 4] = [".#", ".#", ".#", "#."];
+
+/// Prices drawn in the client's 1 px digit font (the weight line's, `inventory::GLYPHS`), in
+/// whatever colour: every price ends in " Z" and is read from there to the left, glyph by glyph,
+/// without its copy (see [`PRICE_COPIES`]). A glyph that is no digit or comma (a cursor or a
+/// tooltip over it) drops the whole price.
+pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
+    use crate::inventory::GLYPHS;
+    let (w, h) = (crop.w as i32, crop.h as i32);
+    if w < 24 || h < 12 {
+        return Vec::new();
+    }
+    let mut ink = vec![false; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            ink[(y * w + x) as usize] = !is_light(crop.px(x as u32, y as u32)) && !price_copy(crop, x as u32, y as u32);
+        }
+    }
+    let at = |x: i32, y: i32| x >= 0 && y >= 0 && x < w && y < h && ink[(y * w + x) as usize];
+    let fits = |x0: i32, y0: i32, rows: &[&str]| rows.iter().enumerate().all(|(dy, r)| r.bytes().enumerate().all(|(dx, c)| (c == b'#') == at(x0 + dx as i32, y0 + dy as i32)));
+    let col = |x: i32, y: i32| (0..11).any(|d| at(x, y + d));
+    let mut out = Vec::new();
+    for y in 1..h - 10 {
+        for x in 1..w - 7 {
+            if !at(x, y) || !fits(x, y, &PRICE_Z) {
+                continue;
+            }
+            if (0..9).any(|d| at(x - 1, y + d) || at(x + 6, y + d)) || (0..6).any(|d| at(x + d, y - 1) || at(x + d, y + 9)) {
+                continue;
+            }
+            // The number: right of it a space of 2 to 8 columns, inside it gaps of at most 3.
+            let mut cx = x - 1;
+            let mut gap = 0;
+            while cx >= 0 && !col(cx, y) {
+                cx -= 1;
+                gap += 1;
+            }
+            if !(2..=8).contains(&gap) {
+                continue;
+            }
+            let mut text = String::new();
+            let mut left = cx;
+            let whole = loop {
+                let end = cx;
+                while cx >= 0 && col(cx, y) {
+                    cx -= 1;
+                }
+                let start = cx + 1;
+                let sw = end - start + 1;
+                let clear = |rows: std::ops::Range<i32>| !(start..=end).any(|xx| rows.clone().any(|yy| at(xx, y + yy)));
+                let ch = if sw == 2 && fits(start, y + 7, &PRICE_COMMA) && clear(0..7) {
+                    Some(',')
+                } else {
+                    GLYPHS
+                        .iter()
+                        .filter(|(c, _)| c.is_ascii_digit())
+                        .find(|(_, rows)| rows[3].len() as i32 == sw && fits(start, y, &rows[3..12]) && clear(9..11) && clear(-1..0))
+                        .map(|(c, _)| *c)
+                };
+                let Some(ch) = ch else { break false };
+                text.insert(0, ch);
+                left = start;
+                let mut g = 0;
+                while cx >= 0 && !col(cx, y) {
+                    cx -= 1;
+                    g += 1;
+                }
+                if g >= 4 || cx < 0 {
+                    break true;
+                }
+            };
+            let value = if whole { number_value(&text, 1).filter(|&(v, grouped)| v > 0 && v <= MAX_PRICE && (grouped || v < 1000)) } else { None };
+            if let Some((value, _)) = value {
+                out.push(PriceCell { rect: Rect { x: left as u32, y: y as u32, w: (x + 6 - left) as u32, h: 11 }, value });
+            }
+        }
     }
     out
 }
 
-/// Lines that look like a price cell ("… z") but give no price: most likely a coloured price.
-pub fn unread_prices(lines: &[TextLine]) -> Vec<usize> {
-    lines
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| {
-            let t = l.text.trim();
-            t.ends_with(['z', 'Z']) && t.chars().any(|c| c.is_ascii_digit()) && t.chars().filter(|c| c.is_alphabetic()).count() <= 4 && parse_price(t).is_none()
-        })
-        .map(|(i, _)| i)
-        .collect()
+/// A word the OCR made of a price: digits in it, a lone z, or a few of the signs it reads the
+/// thin digits as ("1,15),", "I,", "ggg", "3,9ff)").
+fn priceish(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_digit())
+        || matches!(word.to_lowercase().as_str(), "z" | "zeny")
+        || (word.chars().count() <= 4 && word.chars().all(|c| ",.)(/|Il1fgqoO-—'`~:;zZ".contains(c)))
+}
+
+/// The prices read from the pixels ([`price_cells`]) put into the OCR's read of the window. A
+/// price the OCR read the same stays as it was. One it missed or garbled ("1,15),", "ag,ggg Z",
+/// a lone "z", "1,111,111" not seen at all) comes from the pixels: what the OCR made of that
+/// cell goes (the words of a name before it stay), and the price stands at the height of the
+/// name left of it, as the OCR read that name: Windows OCR reads some windows a little rotated
+/// (its line boxes drift a few pixels from the top of the window to the bottom).
+pub fn with_pixel_prices(lines: &mut Vec<TextLine>, cells: &[PriceCell]) {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let mut gone = vec![false; lines.len()];
+    let mut add = Vec::new();
+    for c in cells {
+        let (x0, x1, ccy) = (c.rect.x as f32, (c.rect.x + c.rect.w) as f32, c.rect.y as f32 + 5.5);
+        let on: Vec<usize> = (0..lines.len()).filter(|&i| !gone[i] && (cy(&lines[i]) - ccy).abs() <= 12.0 && lines[i].x < x1 + 4.0 && lines[i].x + lines[i].w > x0 - 2.0).collect();
+        let agrees = on.iter().any(|&i| numbers(&mend_digits(&lines[i].text)).iter().any(|n| n.value == c.value && (n.unit || n.grouped) && !n.amount));
+        if agrees {
+            continue;
+        }
+        for &i in &on {
+            let l = &mut lines[i];
+            if l.x >= x0 - 8.0 {
+                gone[i] = true;
+                continue;
+            }
+            // A name with the price misread after it: only words as far right as the price may go.
+            let right = ((l.x + l.w - x0) / l.w.max(1.0) * l.text.chars().count() as f32).ceil() as usize + 2;
+            let mut words: Vec<&str> = l.text.split_whitespace().collect();
+            let mut cut = 0;
+            while let Some(w) = words.last() {
+                if cut + w.chars().count() > right || !priceish(w) {
+                    break;
+                }
+                cut += w.chars().count() + 1;
+                words.pop();
+            }
+            l.text = words.join(" ");
+            l.w = (x0 - 2.0 - l.x).max(1.0);
+            gone[i] = l.text.is_empty();
+        }
+        let name = (0..lines.len())
+            .filter(|&i| !gone[i])
+            .map(|i| &lines[i])
+            .filter(|l| l.x + l.w <= x0 + 2.0 && l.x >= x0 - 260.0 && (cy(l) - ccy).abs() <= 12.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !ui_line(&l.text))
+            .min_by(|a, b| (cy(a) - ccy).abs().total_cmp(&(cy(b) - ccy).abs()));
+        let (y, h) = name.map_or((c.rect.y as f32 - 1.0, 12.0), |l| (l.y, l.h));
+        add.push(TextLine { text: format!("{} z", with_commas(c.value)), x: x0, y, w: c.rect.w as f32, h });
+    }
+    let mut i = 0;
+    lines.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+    lines.extend(add);
+}
+
+fn with_commas(v: u64) -> String {
+    zeny(v).replace('.', ",")
+}
+
+/// A store window as read by [`read_window`].
+#[derive(Clone, Debug, Default)]
+pub struct WindowRead {
+    /// The OCR's lines with the prices from the pixels put in.
+    pub lines: Vec<TextLine>,
+    /// The picked row's band.
+    pub band: Option<Rect>,
+    /// The prices read from the pixels.
+    pub prices: Vec<PriceCell>,
+}
+
+/// Reads a store window once through `ocr`: the picture [`panel_for_ocr`] makes of it, with the
+/// prices from its pixels put in ([`with_pixel_prices`]).
+pub fn read_window(crop: &Rgba, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
+    let band = picked_band(crop);
+    let pic = panel_for_ocr(crop, band);
+    let mut lines = ocr(&pic)?;
+    let prices = price_cells(&pic);
+    with_pixel_prices(&mut lines, &prices);
+    Some(WindowRead { lines, band, prices })
+}
+
+/// Another player's vending window draws each row's stack count over the lower left of the item's
+/// icon, never as text: black digits of the inventory's font (`inventory::GLYPHS`, rows 3..12),
+/// one every 7 pixels, a "1" at the right of its 6. Measured on the 905 counts of a market walk
+/// against the row's price read from the pixels: their top 8 px below the price's, the first
+/// digit's cell 203 px left of the price's right edge, 217 px with four digits; the name, 185 px
+/// left of it, is drawn over the right two columns of a third digit.
+const COUNT_DY: i32 = 8;
+const COUNT_DX: i32 = 203;
+const COUNT_DX_LONG: i32 = 217;
+/// Dark pixels of the icon in a digit's box beside the digit's own.
+const COUNT_EXTRA: u32 = 8;
+
+/// The digit whose glyph (with all its pixels) is in the box at (x0, y0), its first `cols` columns
+/// looked at; dark pixels of the icon around it count against it.
+fn count_digit(img: &Rgba, x0: i32, y0: i32, cols: usize, max_extra: u32) -> Option<char> {
+    use crate::inventory::GLYPHS;
+    let ink = |x: i32, y: i32| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && {
+        let p = img.px(x as u32, y as u32);
+        p[0].max(p[1]).max(p[2]) < 70
+    };
+    let mut best: Option<(i32, char)> = None;
+    for (ch, rows) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
+        let pad = 6 - rows[3].len();
+        let (mut n, mut extra, mut missing) = (0i32, 0u32, 0u32);
+        for y in 0..9 {
+            let row = rows[3 + y].as_bytes();
+            for x in 0..cols.min(6) {
+                let want = x >= pad && row[x - pad] == b'#';
+                match (want, ink(x0 + x as i32, y0 + y as i32)) {
+                    (true, true) => n += 1,
+                    (true, false) => missing += 1,
+                    (false, true) => extra += 1,
+                    _ => {}
+                }
+            }
+        }
+        if missing == 0 && extra <= max_extra && n >= 5 {
+            let score = n - 2 * extra as i32;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, *ch));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The stack count on the icon of the row whose price the pixels show at `price` (see
+/// [`COUNT_DX`]); `None` where none is drawn (an NPC's shop, a buying store) or it cannot be read.
+pub fn icon_count(img: &Rgba, price: &PriceCell) -> Option<u32> {
+    let (right, top) = ((price.rect.x + price.rect.w) as i32, price.rect.y as i32 + COUNT_DY);
+    for (dx, least) in [(COUNT_DX_LONG, 4), (COUNT_DX, 1)] {
+        let x0 = right - dx;
+        // Not the middle of a longer count.
+        if count_digit(img, x0 - 7, top, 6, COUNT_EXTRA).is_some() {
+            continue;
+        }
+        let mut s = String::new();
+        for k in 0..5 {
+            let cx = x0 + 7 * k;
+            match count_digit(img, cx, top, 6, COUNT_EXTRA) {
+                Some(c) => s.push(c),
+                None => {
+                    // The name over the right two columns of a third digit: its first four.
+                    if dx == COUNT_DX && k == 2 {
+                        s.extend(count_digit(img, cx, top, 4, 2));
+                    }
+                    break;
+                }
+            }
+        }
+        if s.len() >= least {
+            return s.parse::<u32>().ok().filter(|v| (1..=MAX_AMOUNT).contains(v));
+        }
+    }
+    None
+}
+
+/// Rows of another player's vending window get their amount from the icon (see [`icon_count`]):
+/// the count over the icon of the row whose price, read from the pixels, is the row's.
+pub fn fill_icon_counts(img: &Rgba, lines: &[TextLine], prices: &[PriceCell], scan: &mut StoreScan) {
+    for r in scan.rows.iter_mut().filter(|r| r.amount.is_none()) {
+        let ys: Vec<f32> = r.lines.iter().map(|&i| lines[i].y + lines[i].h / 2.0).collect();
+        let price = prices
+            .iter()
+            .filter(|c| c.value == r.price)
+            .map(|c| (ys.iter().map(|y| (y - (c.rect.y as f32 + 5.5)).abs()).fold(f32::MAX, f32::min), c))
+            .filter(|(d, _)| *d <= 12.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, c)| c);
+        if let Some(c) = price {
+            r.amount = icon_count(img, c);
+        }
+    }
 }
 
 /// Rows of the same piece in one store (item, price, cards and options alike) as one row with
@@ -819,10 +1186,23 @@ pub struct ItemInfo {
     pub affixes: Vec<String>,
     /// The cards named in its title.
     pub cards: Vec<String>,
+    /// A forged or brewed piece (see `market::Crafted`): who made it, its star crumbs ("Very
+    /// Strong") and its element ("Fire"), for its options text ("Geschmiedet von <Maker>").
+    /// Such a window's options go with no store row: the rows hold plain pieces only.
+    pub maker: Option<String>,
+    pub stars: Option<String>,
+    pub element: Option<String>,
 }
 
 /// Lines of the description that only item windows have.
 const INFO_WORDS: &[&str] = &["type", "weight", "required level", "equippable by", "weapon level", "armor level", "slot", "gewicht", "typ"];
+
+/// An item window's "Type" line: "Type : Bow", or "Type :" with its value read as a line of its
+/// own (2749_panel.txt: "Type :" and "Helm"). The Shop Search's column head "Type" has no colon.
+fn type_line(text: &str) -> bool {
+    let f = fold(text);
+    f.starts_with("type ") || f.starts_with("typ ") || (matches!(f.as_str(), "type" | "typ") && text.contains(':'))
+}
 
 /// How far left of the item's name the boxes of its options start (about 80 px).
 const AFFIX_LEFT: std::ops::Range<f32> = 30.0..110.0;
@@ -836,18 +1216,25 @@ const AFFIX_LEFT: std::ops::Range<f32> = 30.0..110.0;
 pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
     let marked = lines.iter().filter(|l| {
         let f = fold(&l.text);
-        INFO_WORDS.iter().any(|w| f == *w || f.starts_with(&format!("{} ", w)))
+        type_line(&l.text) || INFO_WORDS.iter().any(|w| f.starts_with(&format!("{} ", w)) || (f == *w && !matches!(*w, "type" | "typ")))
     });
     if marked.count() == 0 {
         return None;
     }
-    let mut types: Vec<&TextLine> = lines.iter().filter(|l| fold(&l.text).starts_with("type ")).collect();
+    let mut types: Vec<&TextLine> = lines.iter().filter(|l| type_line(&l.text)).collect();
     types.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let (name, item) = types.iter().find_map(|t| {
+    // The title: an item of the game, or a forged or brewed one ("Lisel_HexesGladius").
+    let (name, (item, cards, crafted)) = types.iter().find_map(|t| {
         lines
             .iter()
             .filter(|l| (l.x - t.x).abs() <= 12.0 && l.y < t.y && l.y > t.y - 420.0)
-            .filter_map(|l| market_piece(&clean_name(&l.text), db).map(|i| (l, i)))
+            .filter_map(|l| {
+                let n = clean_name(&l.text);
+                match market_piece(&n, db) {
+                    Some((item, cards)) => Some((l, (item, cards, None))),
+                    None => crate::market::crafted_piece(&n, db).map(|c| (l, (c.item.clone(), Vec::new(), Some(c)))),
+                }
+            })
             .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
     })?;
     let mut affixes: Vec<(f32, String)> = lines
@@ -867,8 +1254,8 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
         }
     }
     affixes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (item, cards) = item;
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(10).collect() })
+    let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(10).collect(), maker, stars, element })
 }
 
 /// The enchantments of the game client (`assets/roz_enchants.txt`, from `tools/enchants.py`).
@@ -1022,55 +1409,34 @@ impl ShopWatch {
             if !due || out.read {
                 continue;
             }
-            let Some(mut lines) = ocr(&crop) else { continue };
+            // One read for every row, the picked one too, the prices from the pixels put in (see
+            // `read_window`). The fingerprint and the pictures kept for tests and tuning stay the
+            // window as it is; the lines kept for tests are those parsed (`examples/panelparse`).
+            let Some(WindowRead { lines, band, prices }) = read_window(&crop, ocr) else { continue };
             out.read = true;
             let stamp = format!("{:.0}", now * 10.0);
             if self.dev {
                 out.dev.push((format!("{stamp}_panel"), crop.clone(), lines_text(&lines)));
             }
-            // The picked row is white on blue, which the read for dark text misses: it is read
-            // on its own and takes the place of what was read there.
-            let band = picked_band(&crop);
-            let mut band_lines: Vec<usize> = Vec::new();
-            if let Some(b) = band {
-                let pic = picked_for_ocr(&crop, b);
-                let read = ocr(&pic);
-                if self.dev {
-                    out.dev.push((format!("{stamp}_markiert_{}_{}", b.x, b.y), pic, read.as_deref().map(lines_text).unwrap_or_default()));
-                }
-                if let Some(picked) = read {
-                    lines.retain(|l| {
-                        let cy = l.y + l.h / 2.0;
-                        !(cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32)
-                    });
-                    for l in picked {
-                        band_lines.push(lines.len());
-                        lines.push(TextLine { x: l.x + b.x as f32, y: l.y + b.y as f32, ..l });
-                    }
-                }
-            }
-            // Coloured prices (a million and more): each such cell read once more on its own.
-            for i in unread_prices(&lines).into_iter().take(6) {
-                let l = &lines[i];
-                let (x0, y0) = ((l.x - 3.0).max(0.0) as u32, (l.y - 3.0).max(0.0) as u32);
-                let (x1, y1) = (((l.x + l.w + 3.0) as u32).min(crop.w), ((l.y + l.h + 3.0) as u32).min(crop.h));
-                if x1 < x0 + 8 || y1 < y0 + 6 {
-                    continue;
-                }
-                let pic = colored_for_ocr(&crop, Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-                let read = ocr(&pic);
-                if self.dev {
-                    out.dev.push((format!("{stamp}_preis_{x0}_{y0}"), pic, read.as_deref().map(lines_text).unwrap_or_default()));
-                }
-                let text = read.map(|v| v.iter().map(|t| t.text.trim().to_string()).collect::<Vec<_>>().join(" "));
-                if let Some(t) = text.filter(|t| parse_price(t).is_some()) {
-                    lines[i].text = t;
-                }
-            }
+            let band_lines: Vec<usize> = band
+                .map(|b| {
+                    (0..lines.len())
+                        .filter(|&i| {
+                            let l = &lines[i];
+                            let cy = l.y + l.h / 2.0;
+                            cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let mut scan = parse_store(&lines, db);
             scan.selected = scan.rows.iter().position(|r| r.lines.iter().any(|i| band_lines.contains(i)));
             if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
                 scan.selected = picked_row(&lines, &band_lines, &mut scan);
+            }
+            // Another player's vending window: the amounts are the counts over the icons.
+            if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc && scan.words.contains(&CART_WORDS[0]) {
+                fill_icon_counts(&crop, &lines, &prices, &mut scan);
             }
             // The merchant from the title bar, read on its own: the gradient behind it costs the
             // OCR letters in the read of the whole window.
@@ -1150,10 +1516,12 @@ impl ShopWatch {
                 self.session = Some(s);
             }
             // An item window over a store: the options of the piece go with its row, the picked
-            // one, or the only row of that item.
+            // one, or the only row of that item. A forged or brewed piece's go with none: the
+            // store's rows are plain pieces (a forged Gladius is no "Gladius [3]").
             if let Some(i) = &info {
                 let to = match (&self.session, i.affixes.is_empty()) {
                     (_, true) => "ohne Affixe".to_string(),
+                    _ if i.maker.is_some() => "hergestellt, keiner Zeile zugeordnet".to_string(),
                     (None, false) => "kein Shop offen, nicht zugeordnet".to_string(),
                     (Some(s), false) => {
                         let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
@@ -1165,9 +1533,13 @@ impl ShopWatch {
                         }
                     }
                 };
-                out.notes.push(format!("Item-Fenster: {}, Affixe: {}, {}", i.item, if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
+                let made = i.maker.as_ref().map(|m| {
+                    let words: Vec<&str> = [i.stars.as_deref(), i.element.as_deref()].into_iter().flatten().collect();
+                    format!(" (hergestellt von {m}{}{})", if words.is_empty() { "" } else { ", " }, words.join(", "))
+                });
+                out.notes.push(format!("Item-Fenster: {}{}, Affixe: {}, {}", i.item, made.unwrap_or_default(), if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
             }
-            if let (Some(info), Some(s)) = (info.filter(|i| !i.affixes.is_empty()), self.session.as_mut()) {
+            if let (Some(info), Some(s)) = (info.filter(|i| !i.affixes.is_empty() && i.maker.is_none()), self.session.as_mut()) {
                 let row = s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
                     let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();
                     (same.len() == 1).then(|| same[0].clone())
@@ -1269,16 +1641,288 @@ pub fn tuning_picture(crop: &Rgba, lines: &[TextLine], scan: &StoreScan) -> (Rgb
 #[cfg(test)]
 mod tests {
 
+    /// A picture from rows of characters: '.' white, '#' black, the letters the colours of
+    /// [`PRICE_COPIES`] and the window's own: g green, y yellow-grey, Y yellow, r red, c cyan,
+    /// b blue, m magenta, s the light grey shadow of the names, p the picked row's blue.
+    fn pixels(rows: &[&str]) -> Rgba {
+        let mut img = Rgba::new(rows[0].len() as u32, rows.len() as u32);
+        for (y, r) in rows.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                let rgb: [u8; 3] = match c {
+                    b'#' => [0, 0, 0],
+                    b'g' => [0, 255, 0],
+                    b'y' => [206, 206, 99],
+                    b'Y' => [255, 255, 0],
+                    b'r' => [255, 0, 0],
+                    b'c' => [0, 255, 255],
+                    b'b' => [0, 0, 255],
+                    b'm' => [255, 24, 255],
+                    b's' => [231, 231, 231],
+                    b'p' => [115, 156, 239],
+                    _ => [255, 255, 255],
+                };
+                let i = (y * img.w as usize + x) * 4;
+                img.data[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+        img
+    }
+
+    fn chars(img: &Rgba) -> Vec<String> {
+        (0..img.h)
+            .map(|y| {
+                (0..img.w)
+                    .map(|x| match img.px(x, y) {
+                        [0, 0, 0, _] => '#',
+                        [255, 255, 255, _] => '.',
+                        [0, 255, 0, _] => 'g',
+                        [255, 0, 0, _] => 'r',
+                        [0, 0, 255, _] => 'b',
+                        _ => '?',
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     #[test]
-    fn green_prices_are_read_again() {
-        let l = |t: &str| TextLine { text: t.into(), x: 193.0, y: 317.0, w: 69.0, h: 12.0 };
-        let lines = vec![l("2,cm z"), l("400,000 z"), l("2,ff1) z"), l("Nordfeld Platinum He 400,000 Z"), l("Total : O Zeny")];
-        assert_eq!(unread_prices(&lines), vec![0, 2]);
-        // A green "2" with its dark rim on white: ink, the white stays paper.
-        let mut img = Rgba::new(4, 1);
-        img.data.copy_from_slice(&[0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 230, 230, 230, 255]);
-        let out = colored_for_ocr(&img, Rect { x: 0, y: 0, w: 4, h: 1 });
-        assert_eq!(out.data, vec![0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+    fn coloured_prices_lose_their_copy() {
+        // Top rows of a "1" as the client draws it for 1,555,555 z (15521_panel.png: black over
+        // green), for 1,588 z (11935_panel.png: red over yellow) and for 139,999,999 z
+        // (1584_panel.png: black over yellow-grey), and of the "7" of 739 z (2401_panel.png:
+        // blue over cyan). Only the glyph stays.
+        let glyphs: [[&str; 4]; 4] = [
+            ["..#g..", "###g..", "..#g..", "#####g"],
+            ["..rY..", "rrrY..", "..rY..", "rrrrrY"],
+            ["..#y..", "###y..", "..#y..", "#####y"],
+            ["bbbbbbc", "....bc.", "...bc..", "..bc..."],
+        ];
+        let rows: Vec<String> = (0..4).map(|y| glyphs.iter().map(|g| format!("{}.", g[y])).collect()).collect();
+        let img = pixels(&rows.iter().map(String::as_str).collect::<Vec<_>>());
+        let want: Vec<String> = rows.iter().map(|r| r.replace(['g', 'Y', 'y', 'c'], ".")).collect();
+        assert_eq!(chars(&panel_for_ocr(&img, None)), want);
+        // A copy's colour without its glyph left of it, and the window's other colours (the
+        // names' grey shadow, the picked row's blue, a magenta price) stay as they are.
+        let img = pixels(&[".g#s#p#m#Y#crg", "g.bYrcy..s.gb."]);
+        assert_eq!(panel_for_ocr(&img, None).data, img.data);
+    }
+
+    /// Draws a price in the client's price font (`inventory::GLYPHS`, the comma, the "Z"), each
+    /// glyph pixel in `glyph` over a copy one pixel right in `copy`, spaced as the client does.
+    fn draw_price(img: &mut Rgba, x: u32, y: u32, text: &str, glyph: [u8; 3], copy: Option<[u8; 3]>) {
+        let mut ink: Vec<(u32, u32)> = Vec::new();
+        let mut cx = x;
+        let put = |cx: u32, dy: u32, rows: &[&str], ink: &mut Vec<(u32, u32)>| {
+            for (r, row) in rows.iter().enumerate() {
+                for (c, b) in row.bytes().enumerate() {
+                    if b == b'#' {
+                        ink.push((cx + c as u32, y + dy + r as u32));
+                    }
+                }
+            }
+        };
+        for ch in text.chars() {
+            match ch {
+                ',' => {
+                    put(cx, 7, &PRICE_COMMA, &mut ink);
+                    cx += 4;
+                }
+                ' ' => cx += 5,
+                'Z' => put(cx, 0, &PRICE_Z, &mut ink),
+                d => {
+                    let rows = &crate::inventory::GLYPHS.iter().find(|(c, _)| *c == d).unwrap().1[3..12];
+                    put(cx, 0, rows, &mut ink);
+                    cx += rows[0].len() as u32 + 1;
+                }
+            }
+        }
+        let mut set = |x: u32, y: u32, c: [u8; 3]| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 3].copy_from_slice(&c);
+        };
+        if let Some(c) = copy {
+            for &(x, y) in &ink {
+                set(x + 1, y, c);
+            }
+        }
+        for &(x, y) in &ink {
+            set(x, y, glyph);
+        }
+    }
+
+    #[test]
+    fn prices_from_their_pixels() {
+        let mut img = Rgba::new(120, 110);
+        img.data.fill(255);
+        // The client's colours: black over green (1,000,000 z and more), blue over cyan (below
+        // 1,000 z), magenta without a copy (10,000 to 99,999 z).
+        draw_price(&mut img, 10, 5, "1,950,000 Z", [0, 0, 0], Some([0, 255, 0]));
+        draw_price(&mut img, 10, 25, "739 Z", [0, 0, 255], Some([0, 255, 255]));
+        draw_price(&mut img, 10, 85, "12,345 Z", [255, 24, 255], None);
+        // "Total : 0 Zeny" ends in a 0, and a price with a cursor's pixel in it is no price.
+        draw_price(&mut img, 10, 45, "0 Z", [0, 0, 0], None);
+        draw_price(&mut img, 10, 65, "450,000 Z", [0, 0, 255], None);
+        let i = ((68 * img.w + 12) * 4) as usize;
+        img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+        let cells: Vec<(u32, u32, u64)> = price_cells(&img).iter().map(|c| (c.rect.x, c.rect.y, c.value)).collect();
+        assert_eq!(cells, [(10, 5, 1_950_000), (10, 25, 739), (10, 85, 12_345)]);
+        // The window's text (black with a light grey shadow) and a word ending in Z are none.
+        let mut text = Rgba::new(120, 30);
+        text.data.fill(255);
+        draw_price(&mut text, 10, 5, "12 Z", [0, 0, 0], Some([231, 231, 231]));
+        assert_eq!(price_cells(&text).len(), 1, "a shadow of light grey is no ink");
+    }
+
+    /// Draws a stack count in the inventory's font as the client does over an item's icon: a
+    /// digit every 7 pixels, a "1" at the right of its 6.
+    fn draw_count(img: &mut Rgba, x0: i32, y0: i32, digits: &str) {
+        for (k, d) in digits.chars().enumerate() {
+            let rows = &crate::inventory::GLYPHS.iter().find(|(c, _)| *c == d).unwrap().1[3..12];
+            let pad = 6 - rows[0].len() as i32;
+            for (y, row) in rows.iter().enumerate() {
+                for (x, b) in row.bytes().enumerate() {
+                    if b == b'#' {
+                        let i = (((y0 + y as i32) as u32 * img.w + (x0 + 7 * k as i32 + pad + x as i32) as u32) * 4) as usize;
+                        img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_stack_count_over_the_icon() {
+        let mut img = Rgba::new(300, 230);
+        img.data.fill(255);
+        // A dull icon behind the counts: its pixels are no ink.
+        for y in 0..230 {
+            for x in 40..72 {
+                let i = ((y * 300 + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[107, 99, 90]);
+            }
+        }
+        for (k, p) in ["150,000 Z", "24,999 Z", "739 Z", "200,000 Z", "80,000 Z", "1,950,000 Z"].iter().enumerate() {
+            draw_price(&mut img, 205, 10 + 32 * k as u32, p, [0, 0, 0], None);
+        }
+        let cells = price_cells(&img);
+        assert_eq!(cells.len(), 6);
+        let at = |c: &PriceCell, dx: i32| ((c.rect.x + c.rect.w) as i32 - dx, c.rect.y as i32 + COUNT_DY);
+        // As measured: 8501 "16", 1584 "120" (the name over its 0), 2401 "2621" (four digits,
+        // further left), 729 "1", and a row without a count.
+        let (x, y) = at(&cells[0], COUNT_DX);
+        draw_count(&mut img, x, y, "16");
+        let (x, y) = at(&cells[1], COUNT_DX);
+        draw_count(&mut img, x, y, "120");
+        for yy in y - 2..y + 11 {
+            for xx in [x + 18, x + 19] {
+                let i = ((yy as u32 * 300 + xx as u32) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        let (x, y) = at(&cells[2], COUNT_DX_LONG);
+        draw_count(&mut img, x, y, "2621");
+        let (x, y) = at(&cells[3], COUNT_DX);
+        draw_count(&mut img, x, y, "1");
+        let (x, y) = at(&cells[5], COUNT_DX);
+        draw_count(&mut img, x, y, "3");
+        let counts: Vec<Option<u32>> = cells.iter().map(|c| icon_count(&img, c)).collect();
+        assert_eq!(counts, [Some(16), Some(120), Some(2621), Some(1), None, Some(3)]);
+
+        // The rows of the window get them, each from its own price's row.
+        let lines = real(&[
+            (76.0, 11.0, 11.0, "Driller Card"),
+            (205.0, 9.0, 12.0, "150,000 z"),
+            (76.0, 43.0, 11.0, "Elemental Converter (F"),
+            (205.0, 41.0, 12.0, "24,999 z"),
+            (76.0, 139.0, 11.0, "Elunium"),
+            (205.0, 137.0, 12.0, "80,000 z"),
+            (296.0, 200.0, 12.0, "Buying Items"),
+        ]);
+        let mut db = Prices::embedded();
+        let mut scan = parse_store(&lines, &mut db);
+        fill_icon_counts(&img, &lines, &cells, &mut scan);
+        let rows: Vec<(&str, Option<u32>)> = scan.rows.iter().map(|r| (r.item.as_str(), r.amount)).collect();
+        assert_eq!(rows, [("Driller Card", Some(16)), ("Elemental Converter (Fire)", Some(120)), ("Elunium", None)]);
+    }
+
+    /// OCR lines with their boxes (x, y, w, h).
+    fn boxes(lines: &[(f32, f32, f32, f32, &str)]) -> Vec<TextLine> {
+        lines.iter().map(|&(x, y, w, h, t)| TextLine { text: t.into(), x, y, w, h }).collect()
+    }
+
+    #[test]
+    fn prices_from_the_pixels_go_with_their_names() {
+        let mut db = Prices::embedded();
+        // 21550_panel.png read by Windows OCR as the watcher reads it (merchant's name
+        // replaced): a read a little rotated (the names' boxes drift from x 72 to 81 down the
+        // window), green prices lost or garbled. The pixels have every price.
+        let mut lines = boxes(&[
+            (105.0, 7.0, 58.0, 11.0, "2640 264"),
+            (-5.0, 87.0, 139.0, 12.0, "'—Merc ant Shop—Bandito"),
+            (201.0, 110.0, 57.0, 12.0, "473,ggg Z"),
+            (72.0, 114.0, 77.0, 14.0, "Orc Baby Card"),
+            (72.0, 140.0, 105.0, 14.0, "LUK Stone (Upper)"),
+            (202.0, 173.0, 57.0, 13.0, "698,ggg Z"),
+            (73.0, 180.0, 55.0, 11.0, "Mithril Ore"),
+            (74.0, 212.0, 37.0, 11.0, "Gladius"),
+            (75.0, 236.0, 106.0, 13.0, "Nordfeld Soldier's A"),
+            (193.0, 237.0, 68.0, 13.0, "1, 150,000 z"),
+            (295.0, 240.0, 66.0, 12.0, "Buying Item"),
+            (75.0, 254.0, 24.0, 8.0, "rmor"),
+            (76.0, 274.0, 86.0, 13.0, "Nordfeld Mantle"),
+            (255.0, 301.0, 7.0, 10.0, "z"),
+            (47.0, 308.0, 197.0, 20.0, "ArChebfoååt&Shåés (1113956ti6éij"),
+            (77.0, 332.0, 186.0, 14.0, "Archeologist's Shoe 1, 150,000 Z"),
+            (97.0, 364.0, 167.0, 12.0, "dfeld Soldier's A Z"),
+            (79.0, 382.0, 24.0, 8.0, "rmor"),
+            (79.0, 396.0, 186.0, 14.0, "Nordfeld Soldier's Arm 950,000 Z"),
+            (295.0, 402.0, 78.0, 11.0, "Total : O Zeny"),
+            (80.0, 428.0, 186.0, 13.0, "Nordfeld Soldier's A Z"),
+            (80.0, 446.0, 25.0, 8.0, "rmor"),
+            (81.0, 460.0, 186.0, 13.0, "Nordfeld Soldier's A Z"),
+            (81.0, 478.0, 25.0, 8.0, "rmor"),
+        ]);
+        let cells: Vec<PriceCell> = [
+            (205, 109, 56, 473_999),
+            (194, 141, 67, 1_450_000),
+            (205, 173, 56, 698_999),
+            (194, 205, 67, 1_950_000),
+            (194, 237, 67, 1_150_000),
+            (194, 269, 67, 1_950_000),
+            (194, 333, 67, 1_150_000),
+            (193, 365, 68, 8_450_000),
+            (205, 397, 56, 950_000),
+            (193, 429, 68, 3_950_000),
+            (193, 461, 68, 6_950_000),
+        ]
+        .iter()
+        .map(|&(x, y, w, value)| PriceCell { rect: Rect { x, y, w, h: 11 }, value })
+        .collect();
+        let before = parse_store(&lines, &mut db);
+        assert_eq!(before.rows.iter().map(|r| r.price).collect::<Vec<_>>(), [473_999, 698_999, 1_150_000, 1_150_000, 950_000]);
+        with_pixel_prices(&mut lines, &cells);
+        // What the OCR read right stays; the garbled tails go, the names before them stay. The
+        // price under the tooltip (y 301) has no cell: its "z" stays as the OCR read it.
+        assert!(lines.iter().any(|l| l.text == "473,ggg Z") && lines.iter().any(|l| l.text == "z"));
+        assert_eq!(lines.iter().filter(|l| l.text == "Nordfeld Soldier's A").count(), 3, "{lines:?}");
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.merchant.as_deref(), Some("Bandito"));
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("Orc Baby Card", 473_999),
+                ("LUK Stone (Upper)", 1_450_000),
+                ("Mithril Ore", 698_999),
+                ("Gladius", 1_950_000),
+                ("Nordfeld Soldier's Armor", 1_150_000),
+                ("Nordfeld Mantle", 1_950_000),
+                ("Archeologist's Shoes", 1_150_000),
+                ("Nordfeld Soldier's Armor", 950_000),
+                ("Nordfeld Soldier's Armor", 3_950_000),
+                ("Nordfeld Soldier's Armor", 6_950_000),
+            ]
+        );
     }
 
     #[test]
@@ -1358,6 +2002,39 @@ mod tests {
     }
 
     #[test]
+    fn prices_in_the_store_font_as_the_ocr_reads_them() {
+        // The de-DE OCR on the store windows of a market walk (1969, 1584, 12220, 15521, 2401,
+        // 3913 and 4006_panel.txt, 1969_titel.txt): the 9 as g, the comma as "/".
+        assert_eq!(parse_price("473,ggg Z"), Some(473_999));
+        assert_eq!(parse_price("698,ggg Z"), Some(698_999));
+        assert_eq!(mend_digits("Elemental Converter (F 24,ggg Z"), "Elemental Converter (F 24,999 Z");
+        assert_eq!(mend_digits("Elemental Converter (W lg,ggg Z"), "Elemental Converter (W 19,999 Z");
+        assert_eq!(parse_price("7gg,ggg Z"), Some(799_999));
+        assert_eq!(parse_price("499, ggg Z"), Some(499_999));
+        assert_eq!(parse_price("ggg,ggg Z"), Some(999_999));
+        assert_eq!(parse_price("15, ggg,ggg Z"), Some(15_999_999));
+        assert_eq!(mend_digits("Boulder Dwarf Squad 299, ggg Z"), "Boulder Dwarf Squad 299,999 Z");
+        assert_eq!(mend_digits("19,999, ggg Z-"), "19,999,999 Z-");
+        assert_eq!(parse_price("1,950/000 z"), Some(1_950_000));
+        assert_eq!(parse_price("8/450,000 z"), Some(8_450_000));
+        assert_eq!(parse_price("14/000,000 z"), Some(14_000_000));
+        assert_eq!(parse_price("19,000/000 z"), Some(19_000_000));
+        // An "a" was a 3 (399,999) in one window and an 8 (89,999) in another: no guess.
+        assert_eq!(mend_digits("agg,ggg Z"), "agg,ggg Z");
+        assert_eq!(parse_price("ag,ggg Z"), None);
+        // Not in the shape of a price: as it was.
+        assert_eq!(mend_digits("Chonchon Egg"), "Chonchon Egg");
+        assert_eq!(mend_digits("(E) Gakkungg, Kumt"), "(E) Gakkungg, Kumt");
+        assert_eq!(mend_digits("Total : O zeny"), "Total : O zeny");
+        assert_eq!(mend_digits("+9 Subjugation T ggg Z"), "+9 Subjugation T ggg Z");
+        assert_eq!(mend_digits("Ill, lol Z"), "Ill, lol Z", "no digit, no g: letters");
+        assert_eq!(mend_digits("32/100"), "32/100");
+        // A slashed number whose z was lost is no price of its own (it was 14,000).
+        assert_eq!(parse_price("14,000/000"), None);
+        assert_eq!(numbers("g SubjugationT 14,000/000").iter().filter(|n| n.value >= 1000).count(), 0);
+    }
+
+    #[test]
     fn another_players_vending_shop() {
         let mut db = Prices::embedded();
         // Name, amount and price in columns, read as separate lines; "Buy" and "Cancel" below.
@@ -1421,33 +2098,208 @@ mod tests {
         let s = parse_store(&lines, &mut db);
         assert_eq!(s.kind, Some(StoreKind::Vending), "{:?}", s);
         assert!(s.usable());
-        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), vec![("Elemental Converter", 19_000)]);
+        // The window cut the name: "(F" is the Fire converter (the game has no plain one).
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), vec![("Elemental Converter (Fire)", 19_000)]);
     }
 
     #[test]
-    fn the_store_title_goes_with_the_prices() {
+    fn nothing_in_the_window_is_the_store_title() {
         let mut db = Prices::embedded();
-        // Where the client puts it: top left, above the first row, left of the item names.
+        // The vending window has no title of the store (that is on the sign above the merchant):
+        // what stands at the top left is the title bar or an icon's count over a row. 20418 and
+        // 11935_panel.txt of a market walk, the merchants' names replaced.
         let lines = real(&[
-            (16.0, 69.0, 13.0, "Cheap  Hammers & Chains"),
-            (205.0, 93.0, 12.0, "250,000 z"),
-            (76.0, 96.0, 10.0, "Hammer"),
-            (205.0, 285.0, 12.0, "200,000 z"),
-            (76.0, 287.0, 11.0, "Chain"),
-            (296.0, 226.0, 12.0, "Buying Items"),
+            (16.0, 82.0, 13.0, "Merchant Shop—Bandito"),
+            (205.0, 141.0, 12.0, "550,000 z"),
+            (76.0, 143.0, 11.0, "Hair Brustl"),
+            (76.0, 169.0, 11.0, "Advanced Boulder Dwar"),
+            (255.0, 173.0, 10.0, "z"),
+            (51.0, 181.0, 12.0, "7 • 1 f Token"),
+            (205.0, 205.0, 12.0, "420,000 z"),
+            (76.0, 207.0, 11.0, "Hill Patrol Boots"),
+            (296.0, 242.0, 12.0, "Buying Items"),
         ]);
         let s = parse_store(&lines, &mut db);
-        assert_eq!(s.kind, Some(StoreKind::Vending));
-        assert_eq!(s.title.as_deref(), Some("Cheap Hammers & Chains"));
-        // Without a line there, or with a window word there, there is no title.
-        let s = parse_store(&lines[1..], &mut db);
-        assert_eq!(s.title, None);
-        let mut words = lines.clone();
-        words[0].text = "Buying Items".into();
-        assert_eq!(parse_store(&words, &mut db).title, None);
-        // The player's own store keeps its title to itself.
-        let own = window(&[&[("Shop Name", 40.0)], &[("My Shop", 40.0)], &[("Elunium", 60.0), ("120,000 z", 260.0), ("5 ea", 360.0)], &[("Open", 200.0)]]);
-        assert_eq!(parse_store(&own, &mut db).title, None);
+        assert!(s.usable(), "{s:?}");
+        assert_eq!((s.merchant.as_deref(), s.title.as_deref()), (Some("Bandito"), None));
+        let lines = real(&[
+            (16.0, 82.0, 13.0, "Merchant Shop—Lisel_Hexe"),
+            (47.0, 107.0, 20.0, "93 Willow Card"),
+            (206.0, 109.0, 12.0, "168,888 z"),
+            (46.0, 231.0, 24.0, "M4$ough Wind"),
+            (296.0, 242.0, 12.0, "Buying Items"),
+            (205.0, 269.0, 12.0, "666,666 z"),
+            (76.0, 272.0, 10.0, "Damascus"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!((s.merchant.as_deref(), s.title.as_deref()), (Some("Lisel_Hexe"), None));
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), [("Willow Card", 168_888), ("Damascus", 666_666)]);
+        // Where a store's title might be expected, top left above the rows: no title either.
+        let lines = real(&[(16.0, 69.0, 13.0, "Cheap  Hammers & Chains"), (205.0, 93.0, 12.0, "250,000 z"), (76.0, 96.0, 10.0, "Hammer"), (296.0, 226.0, 12.0, "Buying Items")]);
+        assert_eq!(parse_store(&lines, &mut db).title, None);
+    }
+
+    #[test]
+    fn the_purchase_list_a_letter_off_still_tells_a_vending_shop() {
+        let mut db = Prices::embedded();
+        // 910_panel.txt (merchant's name replaced): "Buyinq Item" for "Buying Items", and the
+        // title bar lost its "Sh".
+        let lines = real(&[
+            (50.0, 0.0, 15.0, "—-----.-----Ä±-.LÆ-----IQQYJ"),
+            (19.0, 77.0, 14.0, "Merchant op—Lisel_Hexe"),
+            (79.0, 107.0, 12.0, "Guard's Boots"),
+            (208.0, 107.0, 12.0, "400,000 z"),
+            (78.0, 139.0, 12.0, "Guard's Boots"),
+            (207.0, 139.0, 12.0, "400,000 z"),
+            (296.0, 242.0, 12.0, "Buyinq Item"),
+            (75.0, 293.0, 18.0, "Nordfeld Platinum He 400,000 Z"),
+            (74.0, 330.0, 11.0, "Flail"),
+            (205.0, 333.0, 7.0, "111 111"),
+            (74.0, 357.0, 18.0, "Nordfeld Platinum He 550,000 Z"),
+            (289.0, 403.0, 14.0, "Total : O Zeny"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.kind, Some(StoreKind::Vending), "{s:?}");
+        assert!(s.usable() && !s.own && !s.npc);
+        assert_eq!((s.merchant.as_deref(), s.title.as_deref()), (Some("Lisel_Hexe"), None));
+        assert!(s.words.contains(&"buying items") && s.keep.contains(&6), "the list's title is a window word: {s:?}");
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(rows, [("Guard's Boots", 400_000), ("Guard's Boots", 400_000), ("Nordfeld Platinum Helm", 400_000), ("Nordfeld Platinum Helm", 550_000)]);
+        // 17983 and 21550_panel.txt: "Buying Item", "Buyinfltems"; the title bar split in two
+        // names nobody.
+        for cart in ["Buying Item", "Buyinfltems", "•—Buying Items"] {
+            let lines = real(&[(81.0, 85.0, 13.0, "op andito -"), (12.0, 87.0, 11.0, "Merc ant"), (202.0, 109.0, 13.0, "585,000 z"), (73.0, 114.0, 13.0, "Creamy Card"), (296.0, 241.0, 12.0, cart), (295.0, 402.0, 12.0, "Total : O Zeny")]);
+            let s = parse_store(&lines, &mut db);
+            assert_eq!((s.kind, s.merchant.as_deref(), s.title.as_deref()), (Some(StoreKind::Vending), None, None), "{cart}");
+        }
+        // Words four and more letters off are another window's.
+        let mut other = lines.clone();
+        other[6].text = "Buying Store".into();
+        assert_eq!(parse_store(&other, &mut db).kind, Some(StoreKind::Buying));
+        other[6].text = "Shop Items".into();
+        assert_eq!(parse_store(&other, &mut db).kind, None);
+        assert!(!cart_line("Buying") && !cart_line("Buying Store") && !cart_line("Shop Items"));
+    }
+
+    /// 9940_panel.txt of a market walk: another player's vending window and the Shop Search window
+    /// beside it in one read (the shop opened from the search's results). The search's shop
+    /// names are replaced; "Merchant-Seller" stands for the merchant.
+    fn store_beside_the_shop_search() -> Vec<TextLine> {
+        real(&[
+            (0.0, 82.0, 13.0, "i— Merchant Shop- Merchant-Seller"),
+            (554.0, 82.0, 12.0, "O S opSearc"),
+            (735.0, 100.0, 11.0, "Card"),
+            (555.0, 101.0, 12.0, "Type"),
+            (648.0, 101.0, 10.0, "Item"),
+            (823.0, 101.0, 12.0, "Zeny"),
+            (255.0, 109.0, 10.0, "z"),
+            (76.0, 111.0, 11.0, "+7 Hood"),
+            (560.0, 120.0, 13.0, "Osell OBuy"),
+            (814.0, 140.0, 13.0, "Remaining searches:"),
+            (663.0, 140.0, 11.0, "Contains word"),
+            (928.0, 140.0, 11.0, "4 Search"),
+            (623.0, 165.0, 13.0, "Shop Name"),
+            (782.0, 165.0, 10.0, "Item"),
+            (934.0, 165.0, 10.0, "Price"),
+            (883.0, 165.0, 12.0, "QtY."),
+            (76.0, 201.0, 11.0, "+5 Double Hurricane"),
+            (205.0, 205.0, 12.0, "650,000 z"),
+            (569.0, 209.0, 17.0, "10"),
+            (605.0, 212.0, 10.0, "Shop A"),
+            (715.0, 212.0, 13.0, "Subjugation Team's Ring [1]"),
+            (892.0, 212.0, 10.0, "1"),
+            (76.0, 215.0, 12.0, "Tsurugi"),
+            (569.0, 234.0, 17.0, "10"),
+            (47.0, 235.0, 20.0, "96"),
+            (206.0, 237.0, 12.0, "150,000 z"),
+            (917.0, 237.0, 12.0, "1,500/000 z"),
+            (605.0, 237.0, 10.0, "Shop A"),
+            (715.0, 237.0, 13.0, "Subjugation Team's Ring [1]"),
+            (892.0, 237.0, 10.0, "1"),
+            (76.0, 239.0, 11.0, "Driller Card"),
+            (280.0, 242.0, 12.0, "•—Buying Items"),
+            (205.0, 269.0, 12.0, "400,000 z"),
+            (76.0, 272.0, 10.0, "Lute"),
+            (205.0, 301.0, 12.0, "200,000 z"),
+            (76.0, 303.0, 11.0, "Arc Wand"),
+            (916.0, 312.0, 12.0, "5 cm,cm z"),
+            (605.0, 312.0, 10.0, "Shop B"),
+            (715.0, 312.0, 13.0, "Subjugation Team's Ring [1]"),
+            (892.0, 312.0, 10.0, "1"),
+            (206.0, 333.0, 12.0, "100,000 z"),
+            (76.0, 335.0, 11.0, "Arc Wand"),
+            (911.0, 337.0, 12.0, "11/500,000 z"),
+            (605.0, 337.0, 13.0, "Shop C"),
+            (715.0, 337.0, 13.0, "+9 Hard Subjugation Team,.."),
+            (892.0, 337.0, 10.0, "1"),
+            (292.0, 403.0, 11.0, "Total :"),
+            (459.0, 404.0, 12.0, "Buy"),
+            (332.0, 404.0, 12.0, "O zeny"),
+            (708.0, 440.0, 9.0, "Previous"),
+        ])
+    }
+
+    #[test]
+    fn a_shop_search_beside_a_store_stays_out_of_it() {
+        let mut db = Prices::embedded();
+        let lines = store_beside_the_shop_search();
+        let s = parse_store(&lines, &mut db);
+        // Still the vending window it is, with its merchant; the search's "Shop Name" is no own
+        // store's field.
+        assert_eq!(s.kind, Some(StoreKind::Vending), "{s:?}");
+        assert!(s.usable() && !s.own && !s.npc);
+        assert_eq!(s.merchant.as_deref(), Some("Merchant-Seller"));
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(rows, [("Driller Card", 150_000, None), ("Lute", 400_000, None), ("Arc Wand", 200_000, None), ("Arc Wand", 100_000, None)]);
+        // No row from the search's columns: its prices ("1,500/000 z" beside "Tsurugi"), its
+        // Qty. "1", its items.
+        assert!(!s.rows.iter().any(|r| r.item == "Tsurugi" || r.price == 1_500_000 || r.item.contains("Subjugation")));
+        // The search's lines are no window words of the store either (they stay hidden in a
+        // tuning picture).
+        assert!(!s.keep.iter().any(|&i| lines[i].x > 500.0), "{:?}", s.keep);
+    }
+
+    #[test]
+    fn the_shop_search_alone_is_no_store() {
+        let mut db = Prices::embedded();
+        // 3012_panel.txt (shop names replaced): the Shop Search with its results.
+        let lines = real(&[
+            (296.0, 133.0, 12.0, "opSearc"),
+            (269.0, 152.0, 12.0, "Type"),
+            (274.0, 170.0, 14.0, "Osell OBuy I"),
+            (377.0, 191.0, 11.0, "Contains word"),
+            (528.0, 191.0, 13.0, "Remaining searches: 4"),
+            (337.0, 216.0, 13.0, "Shop Name"),
+            (496.0, 216.0, 10.0, "Item"),
+            (597.0, 216.0, 12.0, "QtY."),
+            (648.0, 216.0, 10.0, "Price"),
+            (283.0, 236.0, 16.0, "10"),
+            (319.0, 238.0, 10.0, "Shop A"),
+            (429.0, 238.0, 13.0, "Subjugation Team's Ring [1]"),
+            (606.0, 238.0, 10.0, "1"),
+            (630.0, 238.0, 12.0, "1,500,000 z"),
+            (319.0, 413.0, 11.0, "Shop B"),
+            (429.0, 413.0, 13.0, "+9 Subjugation Team's"),
+            (606.0, 413.0, 10.0, "1"),
+            (625.0, 413.0, 12.0, "14,000/000 z"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert!(!s.own && !s.usable() && s.rows.is_empty(), "{s:?}");
+        assert_eq!(s.kind, None);
+        // Its head a letter off (4076_panel.txt): the same window.
+        let mut misread = lines.clone();
+        misread[5].text = "S op Name".into();
+        assert!(search_area(&lines).is_some());
+        assert_eq!(search_area(&misread), search_area(&lines));
+        // A store below it, in the same columns: its rows stay.
+        let mut both = lines.clone();
+        both.extend(real(&[(290.0, 560.0, 13.0, "Merchant Shop - Bandito"), (300.0, 590.0, 10.0, "Lute"), (430.0, 588.0, 12.0, "400,000 z"), (520.0, 640.0, 12.0, "Buying Items")]));
+        let s = parse_store(&both, &mut db);
+        assert!(s.usable(), "{s:?}");
+        assert_eq!((s.merchant.as_deref(), s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>()), (Some("Bandito"), vec![("Lute", 400_000)]));
+        // Its column heads not read: its words still keep "Shop Name" from meaning the own store.
+        let s = parse_store(&lines.iter().filter(|l| !matches!(l.text.as_str(), "Price" | "QtY.")).cloned().collect::<Vec<_>>(), &mut db);
+        assert!(!s.own, "{s:?}");
     }
 
     #[test]
@@ -1470,19 +2322,54 @@ mod tests {
     }
 
     #[test]
-    fn the_picked_row_is_read_on_its_own() {
+    fn the_picked_row_is_read_with_the_window() {
         crate::skip_without_fixtures!();
-        // A vending window with the second row picked: white and green text on blue.
+        // A vending window with the second row picked: its text on blue.
         let img = crate::imageops::load_png_rgba(&crate::testdata::path().join("shop_vending_picked.png")).unwrap();
         let band = picked_band(&img).expect("the picked row");
         assert_eq!(band, Rect { x: 72, y: 131, w: 191, h: 28 });
-        let dark = picked_for_ocr(&img, band);
-        let black = dark.data.chunks_exact(4).filter(|p| p[0] == 0).count();
-        // Name and price (with their shadow) go black, the blue white.
-        assert!(black > 300 && black * 4 < dark.data.len() / 4, "{black}");
+        // In the band the blue goes white; the black glyphs and their grey shadow stay.
+        let count = |pic: &Rgba, c: [u8; 3]| {
+            let mut n = 0;
+            for y in band.y..band.y + band.h {
+                for x in band.x..band.x + band.w {
+                    n += (pic.px(x, y)[..3] == c) as usize;
+                }
+            }
+            n
+        };
+        let pic = panel_for_ocr(&img, Some(band));
+        assert!(count(&img, PICKED) > 2000);
+        assert_eq!(count(&pic, PICKED), 0);
+        assert_eq!(count(&pic, [0, 0, 0]), count(&img, [0, 0, 0]));
+        assert_eq!(count(&pic, [231, 231, 231]), count(&img, [231, 231, 231]));
+        assert_eq!(picked_for_ocr(&img, band).w, band.w);
         // Without a picked row: nothing.
         let none = img.crop(0, 200, img.w, 200);
         assert_eq!(picked_band(&none), None);
+    }
+
+    #[test]
+    fn the_picked_rows_blue_goes_white_in_its_band_only() {
+        // The picked row's blue, its black glyph with the grey shadow, a green price copy; the
+        // band is the middle two rows of four.
+        let img = pixels(&["pp#spp#g", "pp#spp#g", "pp#spp#g", "pp#spp#g"]);
+        let out = panel_for_ocr(&img, Some(Rect { x: 0, y: 1, w: 8, h: 2 }));
+        let row = |y: u32| (0..8).map(|x| out.px(x, y)).collect::<Vec<_>>();
+        let (w, b, s, p) = ([255, 255, 255, 255], [0, 0, 0, 255], [231, 231, 231, 255], [115, 156, 239, 255]);
+        assert_eq!(row(1), [w, w, b, s, w, w, b, w]);
+        assert_eq!(row(0), [p, p, b, s, p, p, b, w], "outside the band the blue stays");
+        // A band with rows thick with text inside it (fewer blue pixels there) is one band.
+        let mut img = Rgba::new(220, 40);
+        img.data.fill(255);
+        for y in 10..36 {
+            let blue = if (20..23).contains(&y) { 0..60 } else { 0..200 };
+            for x in blue {
+                let i = ((y * 220 + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&PICKED);
+            }
+        }
+        assert_eq!(picked_band(&img), Some(Rect { x: 0, y: 10, w: 200, h: 26 }));
     }
 
     #[test]
@@ -1583,6 +2470,94 @@ mod tests {
         assert_eq!(info.affixes, ["FLEE +13"]);
     }
 
+    /// 2643_panel.txt of a market walk: the item window of a forged Gladius, its maker's name
+    /// (replaced) glued to the item's; the shop signs around it left out.
+    fn forged_gladius_window() -> Vec<TextLine> {
+        real(&[
+            (168.0, 46.0, 11.0, "Lisel_HexesGladius"),
+            (172.0, 69.0, 13.0, "A strong dagger that is"),
+            (172.0, 88.0, 13.0, "usually crafted by traditional"),
+            (172.0, 107.0, 10.0, "artisans"),
+            (172.0, 143.0, 12.0, "Type : Dagger"),
+            (49.0, 161.0, 10.0, "30 A1"),
+            (172.0, 161.0, 10.0, "ATK : 105"),
+            (172.0, 179.0, 13.0, "Weight :"),
+            (224.0, 180.0, 10.0, "70"),
+            (172.0, 198.0, 13.0, "Weapon Level :"),
+            (262.0, 199.0, 10.0, "3"),
+            (172.0, 217.0, 13.0, "Required Level :"),
+            (264.0, 218.0, 10.0, "24"),
+            (172.0, 236.0, 13.0, "Equippable by : Swordsman"),
+            (172.0, 255.0, 13.0, "Class, Archer Class, Thief"),
+            (172.0, 274.0, 13.0, "Class, Mage Class, Merchant"),
+            (172.0, 293.0, 11.0, "Class"),
+            (90.0, 368.0, 10.0, "HIT +23"),
+            (90.0, 397.0, 13.0, "ASPD +14% (After Attack Delay Reduction)"),
+            (90.0, 426.0, 13.0, "Physical Damage to Angel Monsters +5%"),
+        ])
+    }
+
+    #[test]
+    fn the_item_window_of_a_forged_piece() {
+        let mut db = Prices::embedded();
+        let info = parse_item_info(&forged_gladius_window(), &mut db).expect("the forged Gladius' item window");
+        assert_eq!(info.item, "Gladius");
+        assert_eq!(info.affixes, ["HIT +23", "ASPD +14% (After Attack Delay Reduction)", "Physical Damage to Angel Monsters +5%"]);
+        assert_eq!((info.maker.as_deref(), info.stars.as_deref(), info.element.as_deref()), (Some("Lisel_Hexe"), None, None));
+        // Star crumbs and element in the title (4257_panel.txt), kept with the maker.
+        let mut lines = forged_gladius_window();
+        lines[0].text = "Very Very Very StrongBanditosGladius".into();
+        let info = parse_item_info(&lines, &mut db).unwrap();
+        assert_eq!((info.item.as_str(), info.maker.as_deref(), info.stars.as_deref()), ("Gladius", Some("Bandito"), Some("Very Very Very Strong")));
+        // A plain piece's window has no maker.
+        lines[0].text = "+7 Gladius [3]".into();
+        let info = parse_item_info(&lines, &mut db).unwrap();
+        assert_eq!((info.item.as_str(), info.maker), ("+7 Gladius", None));
+        // A store row of a forged or brewed piece stays unread (no plain piece's price).
+        let store = real(&[(16.0, 82.0, 13.0, "Merchant Shop—Bandito"), (193.0, 173.0, 12.0, "6,000,000 z"), (76.0, 175.0, 11.0, "Lisel_HexesGladius"), (296.0, 242.0, 12.0, "Buying Items")]);
+        let s = parse_store(&store, &mut db);
+        assert!(s.rows.is_empty() && s.priced == 1, "{s:?}");
+    }
+
+    #[test]
+    fn a_forged_pieces_options_go_with_no_plain_row() {
+        let mut db = Prices::embedded();
+        // A store with one plain Gladius, then the item window of a forged one: its options are
+        // no options of that Gladius.
+        let store = window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Gladius", 20.0), ("1,950,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let reads = std::cell::RefCell::new(vec![store.clone(), real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]), forged_gladius_window()]);
+        let mut ocr = |_: &Rgba| Some(reads.borrow_mut().remove(0));
+        let mut w = ShopWatch::default();
+        let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        assert_eq!(a.rows.len(), 1);
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        assert!(b.notes.iter().any(|n| n.contains("Gladius (hergestellt von Lisel_Hexe)") && n.contains("keiner Zeile zugeordnet")), "{:?}", b.notes);
+    }
+
+    #[test]
+    fn the_shop_searchs_type_is_no_item_window() {
+        let mut db = Prices::embedded();
+        // 3755_panel.txt: the Shop Search's column head "Type", an item above it in its column.
+        let lines = real(&[(440.0, 120.0, 13.0, "Hill Patrol Boots"), (439.0, 149.0, 12.0, "O S op Searc"), (440.0, 168.0, 12.0, "Type"), (533.0, 168.0, 10.0, "Item"), (508.0, 232.0, 13.0, "Shop Name")]);
+        assert_eq!(parse_item_info(&lines, &mut db), None);
+        // An item window's "Type :" whose value the OCR read apart (2749_panel.txt).
+        let helm = real(&[
+            (152.0, 174.0, 11.0, "Nordfeld Platinum Helm"),
+            (156.0, 197.0, 11.0, "A Deluxe Helm issued to"),
+            (196.0, 290.0, 11.0, "Helm"),
+            (156.0, 291.0, 12.0, "Type :"),
+            (156.0, 345.0, 13.0, "Weight :"),
+            (156.0, 383.0, 13.0, "Equippable by : All -lobs"),
+            (29.0, 376.0, 8.0, "a usa"),
+            (74.0, 442.0, 10.0, "MHP +63"),
+            (35.0, 447.0, 9.0, "10"),
+            (74.0, 471.0, 10.0, "AGI +3"),
+        ]);
+        let info = parse_item_info(&helm, &mut db).expect("the helm's item window");
+        assert_eq!((info.item.as_str(), info.affixes.clone()), ("Nordfeld Platinum Helm", vec!["MHP +63".to_string(), "AGI +3".to_string()]));
+    }
+
     #[test]
     fn the_npc_shop_window_is_no_player_store() {
         let mut db = Prices::embedded();
@@ -1624,6 +2599,35 @@ mod tests {
         assert_eq!(s.rows.len(), 1, "{:?}", s);
         assert_eq!((s.rows[0].item.as_str(), s.rows[0].price, s.rows[0].amount), ("Oridecon", 140_000, Some(4)));
         assert_eq!(s.kind, Some(StoreKind::Vending));
+    }
+
+    #[test]
+    fn the_icon_count_before_a_name_is_no_part_of_it() {
+        let mut db = Prices::embedded();
+        // 8501_panel.txt: the count over Driller Card's icon read as "96", left of its name; it
+        // emptied the name, and the wrapped second line of "+5 Double Hurricane Tsurugi" above
+        // was taken for it (Tsurugi for 150,000 z, 96 pieces).
+        let lines = real(&[
+            (0.0, 82.0, 13.0, "s— Merchant Shop- Merchant-Seller"),
+            (76.0, 201.0, 11.0, "+5 Double Hurricane"),
+            (205.0, 205.0, 12.0, "650,000 z"),
+            (76.0, 215.0, 12.0, "Tsurugi"),
+            (47.0, 235.0, 20.0, "96"),
+            (206.0, 237.0, 12.0, "150,000 z"),
+            (76.0, 239.0, 11.0, "Driller Card"),
+            (280.0, 242.0, 12.0, "•—Buying Items"),
+            (205.0, 269.0, 12.0, "400,000 z"),
+            (76.0, 272.0, 10.0, "Lute"),
+            (292.0, 403.0, 11.0, "Total :"),
+            (332.0, 404.0, 12.0, "O zeny"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(rows, [("Driller Card", 150_000, None), ("Lute", 400_000, None)]);
+        // Elsewhere a plain number in front still is the amount, and a labelled one ends the name.
+        let lines = window(&[&[("12", 20.0), ("Oridecon", 40.0), ("135.000 z", 300.0)], &[("Rough Elunium", 40.0), ("Menge: 4", 200.0), ("9.500 z", 300.0)], &[("Vending", 40.0)]]);
+        let rows: Vec<(String, u64, Option<u32>)> = parse_store(&lines, &mut db).rows.into_iter().map(|r| (r.item, r.price, r.amount)).collect();
+        assert_eq!(rows, [("Oridecon".to_string(), 135_000, Some(12)), ("Rough Elunium".to_string(), 9_500, Some(4))]);
     }
 
     #[test]

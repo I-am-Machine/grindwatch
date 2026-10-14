@@ -33,9 +33,9 @@ fn main() {
                 "merchant": scan.merchant,
                 "title": scan.title,
                 "priced": scan.priced,
-                "rows": scan.rows.iter().map(|r| serde_json::json!({"item": r.item, "price": r.price, "amount": r.amount, "cards": r.cards, "affixes": r.affixes})).collect::<Vec<_>>(),
+                "rows": scan.rows.iter().map(|r| serde_json::json!({"item": r.item, "price": r.price, "amount": r.amount, "cards": r.cards, "affixes": r.affixes, "lines": r.lines})).collect::<Vec<_>>(),
             },
-            "item_window": info.map(|i| serde_json::json!({"item": i.item, "cards": i.cards, "affixes": i.affixes})),
+            "item_window": info.map(|i| serde_json::json!({"item": i.item, "cards": i.cards, "affixes": i.affixes, "maker": i.maker, "stars": i.stars, "element": i.element})),
         });
         println!("{}", out);
     }
