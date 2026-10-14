@@ -187,6 +187,11 @@ pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
 /// Kingbird Gakkung B...") is the one item whose name starts that way.
 pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
     let t = raw.trim().replace('＋', "+");
+    // OCR reads "+ 7 Blade" now and then: the refine belongs to the plus.
+    let t = match t.strip_prefix('+').map(str::trim_start) {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("+{}", rest),
+        _ => t,
+    };
     // OCR reads "+7Blade" now and then.
     let t = match t.strip_prefix('+') {
         Some(rest) => {
@@ -1377,6 +1382,7 @@ mod tests {
         assert_eq!(market_item("Elunlum", &mut db), Some("Elunium".into()));
         assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
         assert_eq!(market_item("+7Blade[4]", &mut db), Some("+7 Blade".into()));
+        assert_eq!(market_item("+ 7 Blade [4]", &mut db), Some("+7 Blade".into()));
         assert_eq!(market_item("+0 Blade", &mut db), Some("Blade".into()));
         assert_eq!(market_item("Poring Card", &mut db), Some("Poring Card".into()));
         assert_eq!(market_item("S> Elu billig", &mut db), None);

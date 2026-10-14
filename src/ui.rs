@@ -2088,7 +2088,7 @@ impl App {
         let mut oc = book.overcharge;
         if ui
             .checkbox(&mut oc, RichText::new(format!("Overcharge-Preise (Merchant, +{} % beim NPC)", grindwatch::pricebook::OVERCHARGE_PCT)).font(reg(13.0)).color(TEXT))
-            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Alle NPC-Preise zählen dann 24 % mehr, in Zeny/h, den Gesamtwerten und der Map-Tabelle. Eigene Preise bleiben, wie sie sind.")
+            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und der Map-Tabelle. Eigene Preise und Marktpreise bleiben, wie sie sind.")
             .changed()
         {
             book.overcharge = oc;

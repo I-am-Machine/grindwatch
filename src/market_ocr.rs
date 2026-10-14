@@ -815,9 +815,42 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
         .filter(|(_, t)| t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| matches!(c, '+' | '-' | '%' | '−')) && t.chars().filter(|c| c.is_alphabetic()).count() >= 2)
         .map(|(y, t)| (y, t.chars().filter(|c| !c.is_control()).take(60).collect()))
         .collect();
+    // Enchantments in the slots: named ones ("Fighting Spirit Lv.4") have no sign of a number
+    // option, so they are taken by their name, anywhere below the item's name.
+    for l in lines.iter().filter(|l| l.y > name.y + 20.0 && l.y < name.y + 700.0) {
+        if let Some(e) = enchant(&l.text) {
+            if !affixes.iter().any(|(_, a)| fold(a) == fold(e)) {
+                affixes.push((l.y, e.to_string()));
+            }
+        }
+    }
     affixes.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (item, cards) = item;
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(6).collect() })
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(10).collect() })
+}
+
+/// The enchantments of the game client (`assets/roz_enchants.txt`, from `tools/enchants.py`).
+const ENCHANTS: &str = include_str!("../assets/roz_enchants.txt");
+
+/// The enchantment a line of an item window names, in the game's spelling: the same letters and
+/// digits, or one OCR slip in a long name.
+pub fn enchant(text: &str) -> Option<&'static str> {
+    static LIST: std::sync::OnceLock<Vec<(String, &'static str)>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(|| ENCHANTS.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| (fold(l), l.trim())).collect());
+    let f = fold(text);
+    if f.len() < 4 {
+        return None;
+    }
+    if let Some((_, e)) = list.iter().find(|(k, _)| *k == f) {
+        return Some(e);
+    }
+    // Only named ones: "STR +3" and the like differ in one digit from their neighbours.
+    list.iter()
+        .filter(|(k, _)| k.len() >= 10 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
+        .map(|(k, e)| (strsim::levenshtein(k, &f), *e))
+        .filter(|(d, _)| *d <= 1)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, e)| e)
 }
 
 /// Whether a row of the store is the piece an item window shows (refine aside).
@@ -1174,6 +1207,19 @@ pub fn tuning_picture(crop: &Rgba, lines: &[TextLine], scan: &StoreScan) -> (Rgb
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn enchantments_by_name() {
+        assert_eq!(enchant("Fighting Spirit Lv.4"), Some("Fighting Spirit Lv.4"));
+        assert_eq!(enchant("Fighting Spirlt Lv.4"), Some("Fighting Spirit Lv.4"));
+        assert_eq!(enchant("Force: Storm Gust Lv.1"), Some("Force: Storm Gust Lv.1"));
+        assert_eq!(enchant("archer's essence lv.2"), Some("Archer's Essence Lv.2"));
+        assert_eq!(enchant("STR +3"), Some("STR +3"));
+        assert_eq!(enchant("STR +8"), Some("STR +8"));
+        assert_eq!(enchant("Weight : 120"), None);
+        assert_eq!(enchant("Gakkung Bow"), None);
+    }
+
     use super::*;
 
     fn line(text: &str, x: f32, y: f32) -> TextLine {

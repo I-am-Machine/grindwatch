@@ -1,0 +1,246 @@
+# Enchantments of the Ragnarok Zero client (tools/enchants.py)
+Acolyte's Essence Lv.1
+Acolyte's Essence Lv.2
+AGI +1
+AGI +10
+AGI +2
+AGI +3
+AGI +3 LUK -3
+AGI +3 STR -3
+AGI +4
+AGI +5
+AGI +6
+AGI +7
+AGI +8
+AGI +9
+Alchemist Essence II Lv.1
+Alchemist Essence II Lv.2
+Alchemist Essence Lv.1
+Alchemist Essence Lv.2
+Archbishop Lv.1
+Archbishop Lv.2
+Archer's Essence Lv.1
+Archer's Essence Lv.2
+ASPD +1
+Assassin Essence II Lv.1
+Assassin Essence II Lv.2
+Assassin Essence Lv.1
+Assassin Essence Lv.2
+ATK +1%
+ATK +1% (Lower)
+ATK +2%
+ATK Large +1%
+ATK Medium +1%
+ATK Small +1%
+Bard & Dancer's Essence II Lv.1
+Bard & Dancer's Essence II Lv.2
+Bard & Dancer's Essence Lv.1
+Bard & Dancer's Essence Lv.2
+Blacksmith's Essence II Lv.1
+Blacksmith's Essence II Lv.2
+Blacksmith's Essence Lv.1
+Blacksmith's Essence Lv.2
+Blue Aura Effect
+Crit Lv.1
+Critical
+Critical (Garment)
+Critical (Lower)
+Critical (Upper)
+Critical Lv.1
+Critical Lv.2
+Crusader Essence II Lv.1
+Crusader Essence II Lv.2
+Crusader Essence Lv.1
+Crusader Essence Lv.2
+DEF +15
+DEF +20
+DEX +1
+DEX +10
+DEX +2
+DEX +3
+DEX +3 AGI -3
+DEX +3 VIT -3
+DEX +4
+DEX +5
+DEX +6
+DEX +7
+DEX +8
+DEX +9
+Double Attack
+Expert Archer Lv.1
+Fighting Spirit Lv.3
+Fighting Spirit Lv.4
+Fighting Spirit Lv.5
+FLEE +1
+FLEE +3
+Force: Acid Bomb Lv.1
+Force: Arrow Vulcan Lv.1
+Force: Blitz Beat Lv.1
+Force: Bowling Bash Lv.1
+Force: Clashing Spiral Lv.1
+Force: Double Strafe Lv.1
+Force: Falcon Assault Lv.1
+Force: Focused Arrow Strike Lv.1
+Force: Gravitation Field Lv.1
+Force: Guillotine Fist Lv.1
+Force: Holy Cross Lv.1
+Force: Lord of Vermilion Lv.1
+Force: Magnus Exorcismus Lv.1
+Force: Meteor Assault Lv.1
+Force: Meteor Storm Lv.1
+Force: Napalm Vulcan Lv.1
+Force: Occult Impaction Lv.1
+Force: Pierce Lv.1
+Force: Rapid Smiting Lv.1
+Force: Shield Boomerang Lv.1
+Force: Sonic Blow Lv.1
+Force: Storm Gust Lv.1
+Force: Waterball Lv.1
+HIT +1
+HP +100
+HP +200
+Hunter Essence II Lv.1
+Hunter Essence II Lv.2
+Hunter Essence Lv.1
+Hunter Essence Lv.2
+INT +1
+INT +10
+INT +2
+INT +3
+INT +3 DEX -3
+INT +3 VIT -3
+INT +4
+INT +5
+INT +6
+INT +7
+INT +8
+INT +9
+Knight's Essence II Lv.1
+Knight's Essence II Lv.2
+Knight's Essence Lv.1
+Knight's Essence Lv.2
+LUK +1
+LUK +10
+LUK +2
+LUK +3
+LUK +3 INT -3
+LUK +3 STR -3
+LUK +4
+LUK +5
+LUK +6
+LUK +7
+LUK +8
+LUK +9
+Mage's Essence Lv.1
+Mage's Essence Lv.2
+MATK +1%
+MATK +1% (Lower)
+MATK Lv.1
+MATK Lv.2
+MATK Lv.3
+MDEF +2
+MDEF +4
+Merchant's Essence Lv.1
+Merchant's Essence Lv.2
+MHP +1%
+MHP +300
+MHP +400
+MHP +50
+Monk's Essence II Lv.1
+Monk's Essence II Lv.2
+Monk's Essence Lv.1
+Monk's Essence Lv.2
+MSP +1%
+Priest Essence II Lv.1
+Priest Essence II Lv.2
+Priest Essence Lv.1
+Priest Essence Lv.2
+Recovery Up
+Resist: Acid Bomb Lv.1
+Resist: Arrow Vulcan Lv.1
+Resist: Blitz Beat Lv.1
+Resist: Bowling Bash Lv.1
+Resist: Clashing Spiral Lv.1
+Resist: Critical Lv.1
+Resist: Double Strafe Lv.1
+Resist: Falcon Assault Lv.1
+Resist: Focused Arrow Strike Lv.1
+Resist: Gravitation Field Lv.1
+Resist: Guillotine Fist Lv.1
+Resist: Holy Cross Lv.1
+Resist: Lord of Vermilion Lv.1
+Resist: Magnus Exorcismus Lv.1
+Resist: Meteor Assault Lv.1
+Resist: Meteor Storm Lv.1
+Resist: Napalm Vulcan Lv.1
+Resist: Occult Impaction Lv.1
+Resist: Pierce Lv.1
+Resist: Rapid Smiting Lv.1
+Resist: Shield Boomerang Lv.1
+Resist: Sonic Blow Lv.1
+Resist: Storm Gust Lv.1
+Resist: Waterball Lv.1
+Restore 1 SP
+Restore 10 HP
+Rogue's Essence II Lv.1
+Rogue's Essence II Lv.2
+Rogue's Essence Lv.1
+Rogue's Essence Lv.2
+Sage's Essence II Lv.1
+Sage's Essence II Lv.2
+Sage's Essence Lv.1
+Sage's Essence Lv.2
+Shadow Effect
+Sharp Lv.1
+Sharp Lv.2
+Sharp Lv.3
+SP +10
+SP +100
+SP +25
+SP +50
+Spell 1
+Spell 2
+Spell 3
+Spell 4
+Spell 5
+Spell Lv.1
+Spell Lv.2
+Spell Lv.3
+Spell Lv.4
+Spell Lv.5
+STR +1
+STR +10
+STR +2
+STR +3
+STR +3 DEX -3
+STR +3 INT -3
+STR +4
+STR +5
+STR +6
+STR +7
+STR +8
+STR +9
+Swordsman's Essence Lv.1
+Swordsman's Essence Lv.2
+Thief's Essence Lv.1
+Thief's Essence Lv.2
+Variable Casting Reduction (Garment)
+Variable Casting Reduction (Lower)
+Variable Casting Reduction (Middle)
+Variable Casting Reduction (Upper)
+VIT +1
+VIT +10
+VIT +2
+VIT +3
+VIT +3 AGI -3
+VIT +3 LUK -3
+VIT +4
+VIT +5
+VIT +6
+VIT +7
+VIT +8
+VIT +9
+Wizard Essence II Lv.1
+Wizard Essence II Lv.2
+Wizard Essence Lv.1
+Wizard Essence Lv.2

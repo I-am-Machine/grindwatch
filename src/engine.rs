@@ -859,6 +859,9 @@ struct Client {
     chats: ChatWins,
     map: Option<String>,
     map_reads: VecDeque<String>,
+    /// `map` was confirmed by reads since the last loading screen or lobby: only then is it
+    /// where the character stands now (store prices take no map from before a relog or warp).
+    map_fresh: bool,
     /// The map whose minimap was learnt on this visit.
     minimap_learnt: Option<String>,
     autohunt: Option<AutoHunt>,
@@ -1110,6 +1113,7 @@ impl Client {
             chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
+            map_fresh: false,
             minimap_learnt: None,
             autohunt: None,
             loading: false,
@@ -1253,6 +1257,12 @@ impl Client {
     /// Out of the game for good: what was measured stays, but what the client showed before
     /// (HP, autohunt, position) is no longer true, and the time outside counts for nothing.
     fn enter_lobby(&mut self) {
+        // Logged out (character select, login): the same character comes back where it was,
+        // so its map stays for its measurements, but it has to be read again before store
+        // prices take it (another character clears everything, see `forget_scene`).
+        self.map_reads.clear();
+        self.map_fp = None;
+        self.map_fresh = false;
         self.autohunt = None;
         self.hp = None;
         self.sp = None;
@@ -1274,6 +1284,7 @@ impl Client {
     fn forget_scene(&mut self) {
         self.map = None;
         self.map_reads.clear();
+        self.map_fresh = false;
         self.map_fp = None;
         self.map_scan = 0;
         self.autohunt = None;
@@ -2271,6 +2282,8 @@ impl Engine {
         self.shops.retain(|id, _| self.wins.iter().any(|w| w.id == *id));
         for w in &self.wins {
             self.clients.entry(w.id).or_insert_with(|| Client { first_seen: now, ..Client::new(w.id) }).minimized = w.minimized;
+            // Where the game lies, for the item pictures of the market (once per window).
+            grindwatch::itemicons::hint_window(w.id);
         }
         self.order = self.wins.iter().map(|w| w.id).collect();
     }
@@ -2696,6 +2709,7 @@ impl Engine {
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads.
             c.map_reads.clear();
+            c.map_fresh = false;
             return;
         }
         if c.confirm {
@@ -2746,6 +2760,7 @@ impl Engine {
                 }
                 c.map = best;
                 c.map_at = now;
+                c.map_fresh = true;
             }
         }
         // A map whose name box was read: its minimap is learnt, for the classic look (once per
@@ -3123,7 +3138,8 @@ impl Engine {
         if c.autohunt == Some(AutoHunt::On) || c.switch.is_some() || c.loading || c.confirm || c.lobby.is_some() {
             return Duration::ZERO;
         }
-        let map = c.map.clone();
+        // Only a map read since the last warp or relog: a stale one put prices on the old farm map.
+        let map = c.map.clone().filter(|_| c.map_fresh);
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
@@ -5391,6 +5407,7 @@ mod tests {
         assert_eq!(c.name.as_deref(), Some("JustSage"));
         assert_eq!((c.kill_total, c.kill_session, c.stats.loot_zeny), (120, 30, 5000));
         assert_eq!(c.map.as_deref(), Some("Nordfeld Cave 2F"));
+        assert!(!c.map_fresh, "store prices wait for a fresh read of the map");
     }
 
     #[test]

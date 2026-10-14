@@ -318,7 +318,8 @@ fn affix_text(affixes: &[String]) -> String {
         .iter()
         .map(|a| a.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "/").chars().filter(|c| !c.is_control()).take(60).collect::<String>())
         .filter(|a| !a.is_empty())
-        .take(6)
+        // Up to five random options and the enchantments in the slots.
+        .take(10)
         .collect::<Vec<_>>()
         .join(AFFIX_SEP)
 }

@@ -21,6 +21,7 @@ pub mod hud;
 pub mod hunt;
 pub mod imageops;
 pub mod inventory;
+pub mod itemicons;
 pub mod killreplay;
 pub mod killshare;
 pub mod lines;

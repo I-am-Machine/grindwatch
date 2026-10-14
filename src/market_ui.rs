@@ -29,9 +29,14 @@ const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben
 
 #[derive(Default)]
 pub(super) struct MarketUi {
-    /// The item name searched for, and the options (both may be given: an Arc Wand with MATK).
+    /// The item name searched for (a part of the name is enough), and, when the affix search is
+    /// switched on, the affixes the pieces must have too (an Arc Wand with MATK).
     query: String,
     affix: String,
+    affix_on: bool,
+    /// The item pictures shown so far (read from the game's data.grf, see `itemicons`); `None`
+    /// for items without one.
+    icons: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     typed_at: Option<Instant>,
     /// The search last sent, when, and whether a server was known then.
     sent_query: Option<String>,
@@ -702,22 +707,70 @@ impl App {
         (edit, changed)
     }
 
+    /// The picture of an item as a texture, once read from the game (in the background: the page
+    /// repaints a moment later).
+    fn item_icon(&mut self, ctx: &egui::Context, item: &str) -> Option<egui::TextureId> {
+        if let Some(t) = self.market.icons.get(item) {
+            return t.as_ref().map(|t| t.id());
+        }
+        match grindwatch::itemicons::get(item) {
+            Some(icon) => {
+                let img = egui::ColorImage::from_rgba_unmultiplied([icon.w as usize, icon.h as usize], &icon.rgba);
+                let tex = ctx.load_texture(format!("item:{}", item), img, egui::TextureOptions::NEAREST);
+                let id = tex.id();
+                self.market.icons.insert(item.to_string(), Some(tex));
+                Some(id)
+            }
+            None => {
+                if !grindwatch::itemicons::known(item) {
+                    self.market.icons.insert(item.to_string(), None);
+                } else if grindwatch::itemicons::pending() {
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+                None
+            }
+        }
+    }
+
+    /// An item picture 24 px high with its left edge at `left`, centred on `y`.
+    fn paint_icon(p: &egui::Painter, tex: Option<egui::TextureId>, left: f32, y: f32) {
+        if let Some(id) = tex {
+            let r = Rect::from_min_size(Pos2::new(left, y - 12.0), Vec2::splat(24.0));
+            p.image(id, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
+    }
+
     fn market_search(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        // Two fields side by side: the item's name and its options, alone or together.
+        // The item search by name (a part of it is enough). The affix search is switched on
+        // beside it and then works together with the name: an Arc Wand with MATK.
         let full = ui.available_width();
-        let item_w = ((full - 8.0) * 0.56).floor();
+        let toggle_w = 124.0;
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let (edit, c) = Self::search_box(ui, SEARCH_ID, &mut self.market.query, "Item, z. B. Arc Wand", item_w, false);
+            let (edit, c) = Self::search_box(ui, SEARCH_ID, &mut self.market.query, "Item, z. B. Arc Wand oder nur arc", full - toggle_w - 8.0, false);
             changed |= c;
             if !self.market.focused {
                 self.market.focused = true;
                 edit.request_focus();
             }
-            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix oder Karte, z. B. MATK", full - item_w - 8.0, true);
-            changed |= c;
+            let on = self.market.affix_on;
+            let label = RichText::new("Affix-Suche").font(semi(12.5)).color(if on { BG } else { MUTED });
+            let button = egui::Button::new(label).fill(if on { AFFIX } else { SURFACE }).stroke(Stroke::new(1.0, if on { AFFIX } else { LINE })).corner_radius(10);
+            let tip = if on { "Affix-Suche aus: nur nach dem Itemnamen suchen" } else { "Affix-Suche an: zusätzlich nach Affixen der Stücke suchen, zusammen mit dem Itemnamen" };
+            if ui.add_sized(Vec2::new(toggle_w, 36.0), button).on_hover_text(tip).clicked() {
+                self.market.affix_on = !on;
+                changed = true;
+                if self.market.affix_on {
+                    ui.memory_mut(|m| m.request_focus(egui::Id::new(AFFIX_ID)));
+                }
+            }
         });
+        if self.market.affix_on {
+            ui.add_space(6.0);
+            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix, z. B. MATK", full, true);
+            changed |= c;
+        }
         if changed {
             self.market.typed_at = Some(Instant::now());
             if self.market.selected.as_deref() != Some(self.market.query.trim()) {
@@ -725,7 +778,7 @@ impl App {
             }
         }
         let q = self.market.query.trim().to_string();
-        let affix = self.market.affix.trim().to_string();
+        let affix = if self.market.affix_on { self.market.affix.trim().to_string() } else { String::new() };
         let by_affix = !affix.is_empty();
         let key = market::affix_key(&q, &affix);
         let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q) } else { market::affix_search(q, affix) };
@@ -792,13 +845,16 @@ impl App {
                 for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
                     let selected = self.market.selected.as_deref() == Some(h.item.as_str());
                     let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+                    let tex = self.item_icon(ui.ctx(), &h.item);
                     let p = ui.painter();
                     if selected || row.hovered() {
                         p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
                     }
-                    p.text(Pos2::new(r.left() + 10.0, r.center().y - 8.0), Align2::LEFT_CENTER, &h.item, reg(13.5), TEXT);
+                    Self::paint_icon(p, tex, r.left() + 8.0, r.center().y);
+                    let x = r.left() + 42.0;
+                    p.text(Pos2::new(x, r.center().y - 8.0), Align2::LEFT_CENTER, &h.item, reg(13.5), TEXT);
                     let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, seen_when(h.last_seen), ago(h.last_seen));
-                    p.text(Pos2::new(r.left() + 10.0, r.center().y + 9.0), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
+                    p.text(Pos2::new(x, r.center().y + 9.0), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
                     // What it goes for: sellers' median, or buyers' when nobody sells it.
                     let right = Pos2::new(r.right() - 12.0, r.center().y);
                     match h.price {
@@ -839,6 +895,7 @@ impl App {
         ui.add_space(2.0);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
+            let tex = self.item_icon(ui.ctx(), &o.item);
             let p = ui.painter();
             if row.hovered() {
                 p.rect_filled(r, CornerRadius::same(8), SURFACE);
@@ -846,15 +903,17 @@ impl App {
             let selling = o.kind == StoreKind::Vending;
             let color = if selling { BASE } else { JOB };
             let price = zeny_short(o.price as f64);
-            let room = ((r.width() - 40.0 - price.chars().count() as f32 * 9.0) / 7.4).max(8.0) as usize;
+            let room = ((r.width() - 72.0 - price.chars().count() as f32 * 9.0) / 7.4).max(8.0) as usize;
             let top = r.top() + 12.0;
-            p.text(Pos2::new(r.left() + 10.0, top), Align2::LEFT_CENTER, cut(&o.item, room), reg(13.5), TEXT);
+            Self::paint_icon(p, tex, r.left() + 8.0, r.center().y);
+            let x = r.left() + 42.0;
+            p.text(Pos2::new(x, top), Align2::LEFT_CENTER, cut(&o.item, room), reg(13.5), TEXT);
             p.text(Pos2::new(r.right() - 12.0, top), Align2::RIGHT_CENTER, price, semi(14.0), color);
             let (text, color) = match (card_lines(&o.cards), o.affixes.is_empty()) {
                 (c, true) if !c.is_empty() => (c.join(" · "), CARD),
                 (c, _) => (c.into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join(" · "), AFFIX),
             };
-            p.text(Pos2::new(r.left() + 10.0, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 24.0) / 6.4) as usize), reg(11.0), color);
+            p.text(Pos2::new(x, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 56.0) / 6.4) as usize), reg(11.0), color);
             let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
             match (o.merchant.trim(), o.shop.trim()) {
                 ("", "") => {}
@@ -865,7 +924,7 @@ impl App {
                 parts.push(map_name(&o.map));
             }
             parts.push(ago(o.seen_at));
-            p.text(Pos2::new(r.left() + 10.0, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
+            p.text(Pos2::new(x, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
             let row = row.on_hover_text(card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.market.selected = Some(o.item.clone());
@@ -885,9 +944,13 @@ impl App {
             market::detail(item);
         }
         ui.ctx().request_repaint_after(due);
+        let tex = self.item_icon(ui.ctx(), item);
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                if let Some(id) = tex {
+                    ui.add(egui::Image::new((id, Vec2::splat(24.0))));
+                }
                 ui.label(RichText::new(item).font(semi(16.0)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
