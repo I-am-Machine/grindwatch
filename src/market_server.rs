@@ -15,8 +15,9 @@
 //! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map, last seen, options of the piece), newest first.
-//! - `GET /api/v1/affixes?q=matk demon&days=30`: pieces whose options contain all the words
-//!   (without words: all pieces with options), newest first, with their item and store.
+//! - `GET /api/v1/affixes?q=matk demon&item=wand&days=30`: pieces whose options contain all the
+//!   words (without words: all pieces with options), of items whose name contains `item` (when
+//!   given), newest first, with their item and store.
 //! - `GET /api/v1/health`.
 //! All take an optional `server=` (the server label of the prices).
 //!
@@ -127,6 +128,11 @@ fn label(s: Option<&str>, max: usize) -> Option<String> {
 /// are free text, so they never reject a price.
 fn shop_title(s: Option<&str>) -> String {
     s.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
+/// `s` for a LIKE pattern with `ESCAPE '\'`: its own % and _ match only themselves.
+fn like_escape(s: &str) -> String {
+    s.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
 /// A character name: the game allows 23 characters.
@@ -381,7 +387,7 @@ impl Db {
 
     /// Pieces of any item whose options contain every word of `q` (case aside), newest first: one
     /// row per item, merchant, store, kind, price and map.
-    pub fn affix_search(&self, q: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
+    pub fn affix_search(&self, q: &str, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
         // Without words: the newest pieces with any options.
         let first = words.first().cloned().unwrap_or_default();
@@ -391,12 +397,13 @@ impl Db {
             .prepare(
                 "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes FROM obs
                  WHERE affixes != '' AND lower(affixes) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
+                   AND item_key LIKE ?4 ESCAPE '\\'
                  ORDER BY seen_at DESC LIMIT 5000",
             )
             .map_err(|e| e.to_string())?;
         let since = now - days.clamp(1, 90) as i64 * 86_400;
         let rows = st
-            .query_map(params![format!("%{}%", esc), since, server], |r| {
+            .query_map(params![format!("%{}%", esc), since, server, format!("%{}%", like_escape(&item.trim().to_lowercase()))], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -930,8 +937,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         }
         ("GET", "/api/v1/affixes") => {
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            let item: String = req.param("item").unwrap_or("").chars().take(60).collect();
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 90);
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search(&q, days, &server, unix, OFFERS_LIMIT)) {
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search(&q, &item, days, &server, unix, OFFERS_LIMIT)) {
                 Ok(offers) => Response::json(200, &serde_json::json!({ "offers": offers })),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -1102,12 +1110,19 @@ mod tests {
         // Looking for options across items: every word must be in them.
         let staff = Observation { merchant: Some("Mage_Shop".into()), affixes: vec!["MATK +5%".into(), "Magical Damage to Demon Monsters +5%".into()], seen_at: now - 10, ..o("Staff", 99_000, StoreKind::Vending, 10) };
         db.insert(INSTALL, &[staff], now).unwrap();
-        let found = |q: &str| db.affix_search(q, 30, "", now, 60).unwrap().iter().map(|o| (o.item.clone(), o.price)).collect::<Vec<_>>();
+        let found = |q: &str| db.affix_search(q, "", 30, "", now, 60).unwrap().iter().map(|o| (o.item.clone(), o.price)).collect::<Vec<_>>();
         assert_eq!(found("matk"), [("Staff".to_string(), 99_000), ("Arc Wand".to_string(), 2_599_999)], "newest first");
         assert_eq!(found("demon matk"), [("Staff".to_string(), 99_000)]);
         assert_eq!(found("Variable casting"), [("Arc Wand".to_string(), 2_599_999)]);
         assert!(found("hit +").is_empty() && found("100%_").is_empty());
         assert_eq!(found("").len(), 2, "without words: every piece with options");
+        // Name and options together.
+        let both = |item: &str, q: &str| db.affix_search(q, item, 30, "", now, 60).unwrap().iter().map(|o| o.item.clone()).collect::<Vec<_>>();
+        assert_eq!(both("wand", "matk"), ["Arc Wand"]);
+        assert_eq!(both("Staff", "demon"), ["Staff"]);
+        assert_eq!(both("staff", "variable"), Vec::<String>::new(), "the options of another item");
+        assert_eq!(both("arc wand", ""), ["Arc Wand"], "all pieces of the item with options");
+        assert_eq!(both("%", "matk"), Vec::<String>::new(), "no pattern from the name");
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();

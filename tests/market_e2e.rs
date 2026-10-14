@@ -114,11 +114,14 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
         .collect();
     server.insert("e2e0000000000000", &obs, now).unwrap();
     for q in ["demon", "MATK +23", "variable casting"] {
-        let found = server.affix_search(q, 30, "", now, 60).unwrap();
+        let found = server.affix_search(q, "", 30, "", now, 60).unwrap();
         let got: Vec<(&str, u64, &str)> = found.iter().map(|o| (o.item.as_str(), o.price, o.merchant.as_str())).collect();
         assert_eq!(got, [("Arc Wand", 2_599_999, "Haendler_1")], "search {q:?}");
     }
-    assert!(server.affix_search("hit", 30, "", now, 60).unwrap().is_empty());
+    assert!(server.affix_search("hit", "", 30, "", now, 60).unwrap().is_empty());
+    // Name and options together: the Arc Wand with Demon, no card with it.
+    assert_eq!(server.affix_search("demon", "arc wand", 30, "", now, 60).unwrap().len(), 1);
+    assert!(server.affix_search("demon", "card", 30, "", now, 60).unwrap().is_empty());
     let offers = server.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
     assert_eq!(offers.len(), 4, "four Arc Wands in this store");
     assert_eq!(offers.iter().filter(|o| !o.affixes.is_empty()).count(), 1, "options on the picked one only");

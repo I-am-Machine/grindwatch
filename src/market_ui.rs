@@ -21,21 +21,13 @@ const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
-
-/// What the search looks through: item names, or the options of single pieces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum SearchMode {
-    #[default]
-    Items,
-    Affixes,
-}
+const AFFIX_ID: &str = "market_affix";
 
 #[derive(Default)]
 pub(super) struct MarketUi {
-    mode: SearchMode,
+    /// The item name searched for, and the options (both may be given: an Arc Wand with MATK).
     query: String,
-    /// The text of the other mode, kept while this one is shown.
-    other_query: String,
+    affix: String,
     typed_at: Option<Instant>,
     /// The search last sent, when, and whether a server was known then.
     sent_query: Option<String>,
@@ -102,6 +94,9 @@ fn cut(text: &str, max: usize) -> String {
 
 /// The random options of a piece.
 const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
+
+/// Pieces listed for a search by options.
+const OFFERS_LIMIT_SHOWN: usize = 30;
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -226,8 +221,6 @@ impl App {
         });
         ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(10.0);
-        self.mode_switch(ui);
-        ui.add_space(8.0);
         self.market_search(ui, &st);
         if let Some(item) = self.market.selected.clone() {
             ui.add_space(10.0);
@@ -253,124 +246,114 @@ impl App {
         resp
     }
 
-    /// Two tabs above the search: items by name, or pieces by their options.
-    fn mode_switch(&mut self, ui: &mut egui::Ui) {
-        let tabs = [(SearchMode::Items, "Items"), (SearchMode::Affixes, "Affixe")];
-        let font = semi(12.5);
-        let widths: Vec<f32> = tabs.iter().map(|(_, t)| ui.painter().layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x + 28.0).collect();
-        let (outer, _) = ui.allocate_exact_size(Vec2::new(widths.iter().sum::<f32>() + 6.0, 30.0), Sense::hover());
-        ui.painter().rect_filled(outer, CornerRadius::same(9), SURFACE);
-        let mut x = outer.left() + 3.0;
-        for ((mode, label), w) in tabs.iter().zip(widths) {
-            let r = Rect::from_min_size(Pos2::new(x, outer.top() + 3.0), Vec2::new(w, outer.height() - 6.0));
-            x += w;
-            let resp = ui.interact(r, egui::Id::new(("market_mode", *label)), Sense::click());
-            let active = self.market.mode == *mode;
-            let p = ui.painter();
-            if active {
-                p.rect_filled(r, CornerRadius::same(7), LINE);
-            }
-            let color = if active || resp.hovered() { TEXT } else { MUTED };
-            p.text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), color);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
-                self.market.mode = *mode;
-                std::mem::swap(&mut self.market.query, &mut self.market.other_query);
-                self.market.typed_at = None;
-                self.market.sent_query = None;
-                self.market.selected = None;
-                self.market.focused = false;
-            }
-        }
-    }
-
-    /// The search field: a rounded box with a magnifier, cleared with the cross.
-    fn search_field(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let id = egui::Id::new(SEARCH_ID);
+    /// A search field: a rounded box with its sign (a magnifier, or the spark of the options),
+    /// cleared with the cross. Returns whether the text changed.
+    fn search_box(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, width: f32, spark: bool) -> (egui::Response, bool) {
+        let id = egui::Id::new(id);
         let focused = ui.memory(|m| m.has_focus(id));
         let frame = egui::Frame::NONE
             .fill(SURFACE)
-            .stroke(Stroke::new(1.0, if focused { BASE.gamma_multiply(0.75) } else { LINE }))
+            .stroke(Stroke::new(1.0, if focused { if spark { AFFIX.gamma_multiply(0.8) } else { BASE.gamma_multiply(0.75) } } else { LINE }))
             .corner_radius(10)
-            .inner_margin(egui::Margin { left: 34, right: 8, top: 7, bottom: 7 });
+            .inner_margin(egui::Margin { left: 32, right: 6, top: 7, bottom: 7 });
         let mut edit = None;
-        let shown = frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let clear = !self.market.query.is_empty();
-                let w = ui.available_width() - if clear { 24.0 } else { 0.0 };
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.market.query)
-                        .id(id)
-                        .frame(egui::Frame::NONE)
-                        .hint_text(
-                            RichText::new(match self.market.mode {
-                                SearchMode::Items => "Item suchen, z. B. Elunium",
-                                SearchMode::Affixes => "Affix suchen, z. B. MATK oder Demon",
-                            })
-                            .color(MUTED),
-                        )
-                        .desired_width(w)
-                        .font(reg(14.0)),
-                );
-                if clear && ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Leeren").clicked() {
-                    self.market.query.clear();
-                    self.market.typed_at = None;
-                    self.market.selected = None;
-                    r.request_focus();
-                }
-                edit = Some(r);
-            });
+        let mut cleared = false;
+        let shown = ui.allocate_ui(Vec2::new(width, 36.0), |ui| {
+            frame.show(ui, |ui| {
+                ui.set_width(width - 38.0);
+                ui.horizontal(|ui| {
+                    let clear = !text.is_empty();
+                    let w = ui.available_width() - if clear { 22.0 } else { 0.0 };
+                    let r = ui.add(egui::TextEdit::singleline(text).id(id).frame(egui::Frame::NONE).hint_text(RichText::new(hint).color(MUTED)).desired_width(w).font(reg(14.0)));
+                    if clear && ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Leeren").clicked() {
+                        text.clear();
+                        cleared = true;
+                        r.request_focus();
+                    }
+                    edit = Some(r);
+                });
+            })
         });
-        let rect = shown.response.rect;
+        let rect = shown.inner.response.rect;
         let p = ui.painter();
-        let c = Pos2::new(rect.left() + 17.0, rect.center().y - 1.0);
-        let s = Stroke::new(1.6, if focused { TEXT } else { MUTED });
-        p.circle_stroke(c, 5.5, s);
-        p.line_segment([c + Vec2::new(4.0, 4.0), c + Vec2::new(8.0, 8.0)], s);
-        let edit = edit.expect("search field shown");
-        if !self.market.focused {
-            self.market.focused = true;
-            edit.request_focus();
+        let c = Pos2::new(rect.left() + 16.0, rect.center().y);
+        let col = if focused { TEXT } else { MUTED };
+        if spark {
+            // A small four-pointed spark: the options of a piece.
+            let (a, b) = (6.0, 2.0);
+            let pts = vec![
+                c + Vec2::new(0.0, -a),
+                c + Vec2::new(b, -b),
+                c + Vec2::new(a, 0.0),
+                c + Vec2::new(b, b),
+                c + Vec2::new(0.0, a),
+                c + Vec2::new(-b, b),
+                c + Vec2::new(-a, 0.0),
+                c + Vec2::new(-b, -b),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, if focused { AFFIX } else { MUTED }, Stroke::NONE));
+        } else {
+            let c = c - Vec2::new(1.0, 1.0);
+            let s = Stroke::new(1.6, col);
+            p.circle_stroke(c, 5.5, s);
+            p.line_segment([c + Vec2::new(4.0, 4.0), c + Vec2::new(8.0, 8.0)], s);
         }
-        edit
+        let edit = edit.expect("search field shown");
+        let changed = edit.changed() || cleared;
+        (edit, changed)
     }
 
     fn market_search(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        let resp = self.search_field(ui);
-        if resp.changed() {
+        // Two fields side by side: the item's name and its options, alone or together.
+        let full = ui.available_width();
+        let item_w = ((full - 8.0) * 0.56).floor();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (edit, c) = Self::search_box(ui, SEARCH_ID, &mut self.market.query, "Item, z. B. Arc Wand", item_w, false);
+            changed |= c;
+            if !self.market.focused {
+                self.market.focused = true;
+                edit.request_focus();
+            }
+            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix, z. B. MATK", full - item_w - 8.0, true);
+            changed |= c;
+        });
+        if changed {
             self.market.typed_at = Some(Instant::now());
             if self.market.selected.as_deref() != Some(self.market.query.trim()) {
                 self.market.selected = None;
             }
         }
         let q = self.market.query.trim().to_string();
-        let mode = self.market.mode;
-        let send = |q: &str| match mode {
-            SearchMode::Items => market::search(q),
-            SearchMode::Affixes => market::affix_search(q),
-        };
+        let affix = self.market.affix.trim().to_string();
+        let by_affix = !affix.is_empty();
+        let key = market::affix_key(&q, &affix);
+        let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q) } else { market::affix_search(q, affix) };
         // The server is asked for the names it has prices of: all of them (the most priced
         // first) when the page opens, then what matches the typed text once the typing paused.
-        // The suggestions are ranked here, so a typo still finds the item.
-        if self.market.sent_query.is_none() && q.is_empty() {
-            self.market.sent_query = Some(String::new());
-            send("");
+        // The suggestions are ranked here, so a typo still finds the item. With options typed,
+        // it is asked for the pieces that have them (of that item, when a name is typed too).
+        if self.market.sent_query.is_none() && q.is_empty() && !by_affix {
+            self.market.sent_query = Some(key.clone());
+            send("", "");
         }
         let paused = self.market.typed_at.is_none_or(|t| t.elapsed() >= TYPE_PAUSE);
         let server = has_server(st);
-        let failed = match mode {
-            SearchMode::Items => matches!(st.search.result, Some(Err(_))) && !st.search.busy,
-            SearchMode::Affixes => matches!(st.affix_search.result, Some(Err(_))) && !st.affix_search.busy,
+        let failed = if by_affix {
+            matches!(st.affix_search.result, Some(Err(_))) && !st.affix_search.busy
+        } else {
+            matches!(st.search.result, Some(Err(_))) && !st.search.busy
         };
         // Asked again by itself: the text changed, a server turned up, or the last try failed.
-        let again = self.market.sent_query.as_deref() != Some(q.as_str())
+        let again = self.market.sent_query.as_deref() != Some(key.as_str())
             || (server && !self.market.sent_with_server)
             || (failed && self.market.sent_at.is_none_or(|t| t.elapsed() >= RETRY_EVERY));
         if paused && again {
-            self.market.sent_query = Some(q.clone());
+            self.market.sent_query = Some(key.clone());
             self.market.sent_at = Some(Instant::now());
             self.market.sent_with_server = server;
-            send(&q);
+            send(&q, &affix);
         }
         if !paused {
             ui.ctx().request_repaint_after(TYPE_PAUSE);
@@ -381,8 +364,8 @@ impl App {
         let muted = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(MUTED)).wrap());
         };
-        if mode == SearchMode::Affixes {
-            self.affix_hits(ui, st, &q);
+        if by_affix {
+            self.affix_hits(ui, st, &key, &q);
             return;
         }
         // A result stays while the same search is asked again.
@@ -431,23 +414,23 @@ impl App {
     }
 
     /// Pieces whose options match the search text ("MATK", "Demon"), across all items.
-    fn affix_hits(&mut self, ui: &mut egui::Ui, st: &MarketState, q: &str) {
+    fn affix_hits(&mut self, ui: &mut egui::Ui, st: &MarketState, key: &str, item: &str) {
         let muted = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(MUTED)).wrap());
         };
-        let hits = match &st.affix_search.result {
-            None if st.affix_search.busy => return muted(ui, "Suche…"),
+        // Only the answer to what is typed now (an older one stays while the same is asked again).
+        let result = st.affix_search.result.as_ref().filter(|_| st.affix_search.key == key);
+        let hits = match result {
+            None if st.affix_search.busy || st.affix_search.key != key => return muted(ui, "Suche…"),
             None => return muted(ui, "Verbinde mit dem Markt…"),
             Some(Err(_)) => return muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
-            Some(Ok(h)) if h.is_empty() && q.is_empty() => {
-                return muted(ui, "Noch keine Affixe gesammelt. Öffnest du im Spiel in einem Shop ein Item, nimmt Grindwatch seine Affixe auf.")
-            }
-            Some(Ok(h)) if h.is_empty() => return muted(ui, "Kein Stück mit diesen Affixen gefunden."),
+            Some(Ok(h)) if h.is_empty() && item.is_empty() => return muted(ui, "Kein Stück mit diesen Affixen gesehen. Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."),
+            Some(Ok(h)) if h.is_empty() => return muted(ui, &format!("Kein {} mit diesen Affixen gesehen.", item)),
             Some(Ok(h)) => h,
         };
-        ui.label(RichText::new(if q.is_empty() { "Zuletzt gesehen" } else { "Stücke mit diesen Affixen" }).font(semi(11.5)).color(MUTED));
+        ui.label(RichText::new(format!("{} {} mit diesen Affixen", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
         ui.add_space(2.0);
-        for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { 20 }) {
+        for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let p = ui.painter();
             if row.hovered() {

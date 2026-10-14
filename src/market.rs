@@ -562,7 +562,8 @@ pub enum Cmd {
     Config(MarketConfig),
     Search(String),
     /// Pieces whose options contain the words.
-    AffixSearch(String),
+    /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`.
+    AffixSearch(String, String),
     Detail(String),
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
@@ -772,7 +773,7 @@ impl Worker {
                 }
             }
             Cmd::Search(q) => self.query_search(q),
-            Cmd::AffixSearch(q) => self.query_affixes(q),
+            Cmd::AffixSearch(item, words) => self.query_affixes(item, words),
             Cmd::Detail(item) => self.query_detail(item),
             Cmd::Batch(items) => self.query_batch(items),
             Cmd::Flush => self.next_upload = Instant::now(),
@@ -914,12 +915,13 @@ impl Worker {
         });
     }
 
-    /// Pieces whose options contain the words ("MATK", "Demon"); without words the newest pieces
-    /// with options.
-    fn query_affixes(&self, q: String) {
-        let words = q.trim().to_string();
-        self.ask(q, |s| &mut s.affix_search, move |url| {
-            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&days=30", url, enc(&words)))?;
+    /// Pieces whose options contain the words ("MATK", "Demon"), of items whose name contains
+    /// `item` when given. The answer is kept under the key `affix_key(item, words)`.
+    fn query_affixes(&self, item: String, words: String) {
+        let key = affix_key(&item, &words);
+        let (item, words) = (item.trim().to_string(), words.trim().to_string());
+        self.ask(key, |s| &mut s.affix_search, move |url| {
+            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&item={}&days=30", url, enc(&words), enc(&item)))?;
             Ok(v.offers)
         });
     }
@@ -1097,9 +1099,14 @@ pub fn set_config(cfg: MarketConfig) {
     }
 }
 
-/// The search by options of the pieces.
-pub fn affix_search(q: &str) {
-    send(Cmd::AffixSearch(q.to_string()));
+/// The search by options of the pieces, of items whose name contains `item` (empty: any).
+pub fn affix_search(item: &str, words: &str) {
+    send(Cmd::AffixSearch(item.to_string(), words.to_string()));
+}
+
+/// What an answer of `affix_search` is kept under (`MarketState::affix_search.key`).
+pub fn affix_key(item: &str, words: &str) -> String {
+    format!("{}\u{1}{}", item.trim(), words.trim())
 }
 
 pub fn search(q: &str) {
