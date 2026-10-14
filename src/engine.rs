@@ -102,6 +102,9 @@ fn conv_stage(count: u32, left: Option<f64>) -> u8 {
 /// A hunting character whose inventory is closed or off the potion tab this long gets one
 /// message (nothing can be counted then).
 const INV_CLOSED_MSG: f64 = 600.0;
+/// In the classic look: a weight older than this is no longer to be seen (the full Basic
+/// Information window shows it on every read).
+const WEIGHT_HIDDEN_AFTER: f64 = 60.0;
 
 /// What a client's inventory window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,6 +352,9 @@ pub struct CharView {
     pub inv_view: InvView,
     /// The character window is the short Basic Information window: no weight anywhere on screen.
     pub basic_short: bool,
+    /// The classic look, where the weight shows only in the full Basic Information window, and
+    /// it has not been readable for a minute.
+    pub weight_hidden: bool,
     pub inv_since: f64,
     /// The SP ran dry while hunting with the inventory closed: the potions are probably gone.
     pub pots_dry: bool,
@@ -960,6 +966,10 @@ struct Client {
     /// EXP bars as the big window shows them (in the look without the EXP strip at the bottom).
     basic_bars: Option<Bars>,
     basic_short: bool,
+    /// In the classic look: since when the weight has not been readable, and whether the player
+    /// was told.
+    weight_hidden_since: Option<f64>,
+    weight_hidden_sent: bool,
     /// The inventory in the classic look (no Zeny line, see `pots::classic_inventory`), and when
     /// it may be looked for again.
     inv_at: Option<(i32, i32)>,
@@ -1152,6 +1162,8 @@ impl Client {
             basic_max: (None, None),
             basic_bars: None,
             basic_short: false,
+            weight_hidden_since: None,
+            weight_hidden_sent: false,
             inv_at: None,
             inv_search_at: 0.0,
             name_diag_from: f64::NEG_INFINITY,
@@ -2712,7 +2724,16 @@ impl Engine {
                 let cfg = &n.state().cfg;
                 cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty()
             });
-            let missing = if active { view != InvView::Potions } else { view == InvView::Closed };
+            // In the classic look the weight is in the full Basic Information window, not in the
+            // inventory: the inventory matters for the potions only, the weight on its own.
+            let classic_look = c.basic_at.is_some();
+            let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look };
+            let weight_hidden = classic_look && c.weight.is_none_or(|w| now - w.2 >= WEIGHT_HIDDEN_AFTER);
+            match (weight_hidden, c.weight_hidden_since) {
+                (true, None) => c.weight_hidden_since = Some(now),
+                (false, _) => (c.weight_hidden_since, c.weight_hidden_sent) = (None, false),
+                _ => {}
+            }
             if !missing {
                 c.inv_sent = false;
             }
@@ -2722,6 +2743,17 @@ impl Engine {
                 self.events.push(NotifyEvent {
                     char: name.clone(),
                     what: What::Inventory { tab: view == InvView::OtherTab, pots: active },
+                    map: c.map.clone(),
+                    at: now,
+                    cause: None,
+                    since: None,
+                });
+            }
+            if hunting && !c.weight_hidden_sent && c.weight_hidden_since.is_some_and(|t| now - t >= INV_CLOSED_MSG) && now - c.back_at >= INV_CLOSED_MSG {
+                c.weight_hidden_sent = true;
+                self.events.push(NotifyEvent {
+                    char: name.clone(),
+                    what: What::WeightHidden { short: c.basic_short },
                     map: c.map.clone(),
                     at: now,
                     cause: None,
@@ -3074,6 +3106,7 @@ impl Engine {
                 c.basic_at = None;
                 c.basic_misses = 0;
                 c.header_fp = None;
+                c.basic_weight = None;
             }
             return;
         };
@@ -3083,7 +3116,8 @@ impl Engine {
             Some(lv) => c.header_read(lv, &b.name, &mut self.shared.lock().unwrap().names, now),
             None => NameStep::Junk,
         };
-        c.basic_weight = b.weight.or(c.basic_weight);
+        // The short window shows no weight: the last one read is no longer to be seen.
+        c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
         c.basic_short = b.short;
         // The EXP bars: the short window prints the base share, the full one draws both bars.
         c.basic_bars = match b.exp {
@@ -3933,6 +3967,7 @@ impl Engine {
             pot_weight,
             inv_view: c.inv_view.0,
             basic_short: c.basic_at.is_some() && c.basic_short,
+            weight_hidden: c.weight_hidden_since.is_some(),
             inv_since: now - c.inv_view.1,
             pots_dry: c.pot_guess && pots_active,
             pots_mode,
@@ -4606,7 +4641,7 @@ impl Engine {
                         c.hp,
                         c.sp,
                         match c.basic_at {
-                            Some(at) => format!("gross@{:?}", at),
+                            Some(at) => format!("gross@{:?}{}{}", at, if c.basic_short { "/klein" } else { "" }, if c.weight_hidden_since.is_some() { "/gewicht-nicht-lesbar" } else { "" }),
                             None => format!("klein@{:?}", c.win_at),
                         },
                         c.kill_session,

@@ -254,6 +254,9 @@ pub enum What {
     /// so its potions (and with it closed, its weight) cannot be read. `pots`: the character is in
     /// pots mode (else only a closed inventory is told, for the weight).
     Inventory { tab: bool, pots: bool },
+    /// In the game's classic look the weight shows only in the full Basic Information window: it
+    /// has not been readable for a while. `short`: the window is there, but made small.
+    WeightHidden { short: bool },
     /// The SP potions are probably used up, seen without the inventory: the SP ran dry and no
     /// EXP came since `since` although autohunt is on.
     SpDry { since: f64 },
@@ -320,7 +323,7 @@ impl Event {
             What::Card(_) => Category::Card,
             What::Plan(_) => Category::Plan,
             What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } => Category::Pots,
-            What::Inventory { .. } => Category::Inventory,
+            What::Inventory { .. } | What::WeightHidden { .. } => Category::Inventory,
         }
     }
 
@@ -337,6 +340,7 @@ impl Event {
             What::Converter { count: 0, .. } => "conv0".into(),
             What::Converter { .. } => "conv".into(),
             What::Inventory { .. } => "inv".into(),
+            What::WeightHidden { .. } => "weight-hidden".into(),
             What::Resolved { .. } => "ok".into(),
         }
     }
@@ -400,6 +404,11 @@ impl Event {
             What::Inventory { tab: false, pots: true } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
             What::Inventory { tab: false, pots: false } => format!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
             What::Inventory { tab: true, .. } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}", c, on_map, at),
+            What::WeightHidden { short: true } => format!(
+                "🎒 {}: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster){} · {}",
+                c, on_map, at
+            ),
+            What::WeightHidden { short: false } => format!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V){} · {}", c, on_map, at),
             What::SpDry { since } => format!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -460,6 +469,7 @@ impl Event {
             What::Inventory { tab: false, pots: false } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
             What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
             What::Inventory { tab: true, .. } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
+            What::WeightHidden { .. } => Some(format!("{}: Gewicht wird nicht gelesen", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
                 Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
@@ -1588,6 +1598,11 @@ mod tests {
         // Without pots mode only the weight is missed.
         let plain = ev(What::Inventory { tab: false, pots: false }, 80.0).telegram_text(&clock);
         assert!(plain.starts_with("🎒 JustSage: Inventar ist zu, das Gewicht wird nicht gelesen") && !plain.contains("Pots"), "{plain}");
+        // The classic look: the weight is not to be seen.
+        let hidden = ev(What::WeightHidden { short: true }, 80.0);
+        assert!(hidden.telegram_text(&clock).starts_with("🎒 JustSage: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein"), "{}", hidden.telegram_text(&clock));
+        assert_eq!(hidden.category(), Category::Inventory);
+        assert_ne!(hidden.note(&clock).key, inv.note(&clock).key);
         // Potion messages were asked for: a char muted for the rest still gets these.
         c.set_muted("JustSage", true);
         let mut gate = Gate::default();

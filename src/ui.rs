@@ -135,6 +135,14 @@ fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[Strin
 /// front, for a minute or longer (a quick look elsewhere is fine). Out of pots mode only a closed
 /// inventory matters: the weight shows on every tab.
 fn inv_hint(c: &CharView) -> Option<&'static str> {
+    // The classic look: the weight is in the full Basic Information window only.
+    if c.weight_hidden {
+        return Some(if c.basic_short {
+            "Gewicht nicht lesbar: das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster)."
+        } else {
+            "Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V)."
+        });
+    }
     if c.autohunt != Some(true) || c.inv_since < 60.0 {
         return None;
     }
@@ -181,7 +189,9 @@ fn weight_without_pots(c: &CharView) -> Option<String> {
 
 /// The inventory hint in two words, for the overview row.
 fn inv_short(c: &CharView) -> &'static str {
-    if c.inv_view == InvView::Closed {
+    if c.weight_hidden {
+        "Gewicht nicht lesbar"
+    } else if c.inv_view == InvView::Closed {
         "Inventar zu"
     } else {
         "Falscher Inventar-Tab"
@@ -2112,6 +2122,14 @@ impl App {
         }
         ui.add_space(2.0);
         let weight = match c.weight {
+            Some(w) if c.weight_hidden => (
+                Tone::Warn,
+                format!(
+                    "zuletzt {}, jetzt nicht lesbar: Basic Information {}",
+                    weight_text(w),
+                    if c.basic_short { "groß machen (runder Knopf oben rechts)" } else { "groß offen lassen (Alt+V)" }
+                ),
+            ),
             Some(w) => {
                 let tone = match weight_share(w, c).1 {
                     BAD => Tone::Bad,
