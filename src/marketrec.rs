@@ -802,8 +802,15 @@ mod tests {
         d
     }
 
-    fn dev_watch() -> ShopWatch {
+    /// A watcher for which the client's descriptions count as read (no client in the tests).
+    fn ready_watch() -> ShopWatch {
         let mut w = ShopWatch::default();
+        w.loading = Some(|| false);
+        w
+    }
+
+    fn dev_watch() -> ShopWatch {
+        let mut w = ready_watch();
         w.dev = true;
         w
     }
@@ -934,7 +941,7 @@ mod tests {
     fn the_recording_leaves_the_market_reading_as_it_is() {
         let mut db = Prices::embedded();
         let walk = [(10.0, frame(&[(200, 100, 320, 180)])), (11.5, frame(&[(200, 100, 320, 260)])), (15.0, frame(&[(200, 100, 320, 340)])), (20.0, world())];
-        let (mut plain, mut rec) = (ShopWatch::default(), dev_watch());
+        let (mut plain, mut rec) = (ready_watch(), dev_watch());
         for (tick, f) in &walk {
             let mut calls = 0;
             let a = plain.scan(f, *tick, &mut db, false, &mut |img: &Rgba| {
@@ -950,7 +957,7 @@ mod tests {
             assert_eq!(d.read.is_some(), b.read);
         }
         // Outside the test mode: the scan alone.
-        let mut off = ShopWatch::default();
+        let mut off = ready_watch();
         assert!(scan(&mut off, &walk[0].1, 10.0, &mut db, false, &mut fake_ocr).1.is_none());
     }
 
@@ -1096,7 +1103,7 @@ mod tests {
         let mut rec = Recorder::new();
         // The store read and its rows handed on before the test mode; then the test mode on with
         // the store still open (live: nothing new), another store elsewhere, all closed.
-        let mut w = ShopWatch::default();
+        let mut w = ready_watch();
         let store = frame(&[(200, 100, 320, 180)]);
         assert!(scan(&mut w, &store, 10.0, &mut db, false, &mut fake_ocr).1.is_none());
         w.dev = true;
