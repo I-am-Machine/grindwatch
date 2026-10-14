@@ -2728,6 +2728,12 @@ impl Engine {
         c.map_scan += 1;
         if let Some(text) = &lobby_text {
             match lobby::classify(text) {
+                // In the market test mode a screen out of the game the words do not tell is kept
+                // too (once, without login data): to see what the character select really shows.
+                Lobby::Unknown if self.market_test.0 => {
+                    c.charselect_since.get_or_insert(now);
+                    c.charselect_text = Some((lobby_fp, text.clone()));
+                }
                 Lobby::Unknown => {}
                 kind => {
                     c.lobby_kind = kind;
@@ -2748,11 +2754,24 @@ impl Engine {
         } else {
             Seen::Hud
         };
-        if c.lobby_step(now, seen) == LobbyStep::Entered {
+        let step = c.lobby_step(now, seen);
+        if step == LobbyStep::Entered {
             // Nothing of the character stays open while it is out: no "no EXP since", no
             // autohunt stop counted through the lobby time.
             if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
                 w.left_game();
+            }
+        }
+        // Market test mode: every way out of the game and back in goes to
+        // `debug/lobby-protokoll.txt`, to check the character select is seen.
+        if self.market_test.0 && step != LobbyStep::None {
+            let what = if step == LobbyStep::Entered { format!("aus dem Spiel ({})", c.lobby_kind.label()) } else { "zurück im Spiel".to_string() };
+            let line = format!("{}  {}  {}
+", chrono::Local::now().format("%d.%m. %H:%M:%S"), c.name.as_deref().unwrap_or("?"), what);
+            let path = data_dir().join("debug").join("lobby-protokoll.txt");
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = f.write_all(line.as_bytes());
             }
         }
         if let Some((kind, _)) = &mut c.lobby {
@@ -2763,7 +2782,7 @@ impl Engine {
         let save = c.charselect_text.clone().filter(|(fp, text)| {
             lobby_look
                 && *fp == lobby_fp
-                && c.lobby_kind == Lobby::CharSelect
+                && (c.lobby_kind == Lobby::CharSelect || (self.market_test.0 && c.lobby_kind == Lobby::Unknown))
                 && c.charselect_since.is_some_and(|t| now - t >= lobby::START_SECS)
                 && !lobby::private_text(text)
                 && !self.lobby_tried.contains(&id)
