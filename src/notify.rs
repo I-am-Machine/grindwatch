@@ -1042,7 +1042,7 @@ pub struct Gate {
 
 impl Gate {
     pub fn pass(&mut self, note: &Note, cfg: &TelegramConfig, now: f64) -> bool {
-        if !cfg.connected() || !cfg.wants(note.category) || cfg.silenced(&note.char, note.category) {
+        if !cfg.any_channel() || !cfg.wants(note.category) || cfg.silenced(&note.char, note.category) {
             return false;
         }
         let k = (names::ident(&note.char), note.key.clone());

@@ -213,8 +213,8 @@ pub fn parse_send(status: u16, body: &str) -> Result<(), TgError> {
     reply::<serde_json::Value>(status, body).map(|_| ())
 }
 
-/// Where a request goes: scheme, host, port and path (with the token, so never shown).
-struct Target {
+/// Where a request goes: scheme, host, port and path (with the token or key, so never shown).
+pub(crate) struct Target {
     https: bool,
     host: String,
     port: u16,
@@ -222,6 +222,11 @@ struct Target {
 }
 
 fn target(base: &str, token: &str, method: &str) -> Option<Target> {
+    target_at(base, &format!("/bot{}/{}", token, method))
+}
+
+/// `path` (with its query) on the server at `base` ("https://host[:port]").
+pub(crate) fn target_at(base: &str, path: &str) -> Option<Target> {
     let (https, rest) = if let Some(r) = base.strip_prefix("https://") {
         (true, r)
     } else {
@@ -232,7 +237,13 @@ fn target(base: &str, token: &str, method: &str) -> Option<Target> {
         Some((h, p)) => (h, p.parse().ok()?),
         None => (host_port, if https { 443 } else { 80 }),
     };
-    (!host.is_empty() && !host.contains('/')).then(|| Target { https, host: host.to_string(), port, path: format!("/bot{}/{}", token, method) })
+    (!host.is_empty() && !host.contains('/')).then(|| Target { https, host: host.to_string(), port, path: path.to_string() })
+}
+
+/// A GET request without body (used by the WhatsApp client): status and answer text. Errors are
+/// kinds only (the path may hold a key).
+pub(crate) fn get(t: &Target, timeout: Duration) -> Result<(u16, String), TgError> {
+    transport::send(t, "GET", &[], "", timeout)
 }
 
 #[cfg(windows)]
@@ -240,7 +251,7 @@ mod transport {
     use super::{Target, TgError, MAX_BODY};
     use std::ffi::c_void;
     use std::time::Duration;
-    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Networking::WinHttp::*;
 
     struct Handle(*mut c_void);
@@ -271,7 +282,7 @@ mod transport {
         map_code(unsafe { windows::Win32::Foundation::GetLastError().0 })
     }
 
-    pub fn post(t: &Target, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
+    pub fn send(t: &Target, method: &str, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
         unsafe {
             let agent = HSTRING::from("Grindwatch");
             // The system's proxy settings (automatic since Windows 8.1, else the WinHTTP ones).
@@ -292,16 +303,21 @@ mod transport {
             }
             let path = HSTRING::from(t.path.as_str());
             let flags = if t.https { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-            let req = Handle(WinHttpOpenRequest(conn.0, w!("POST"), &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
+            let verb = HSTRING::from(method);
+            let req = Handle(WinHttpOpenRequest(conn.0, &verb, &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
             if req.0.is_null() {
                 return Err(last());
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             // Waiting for the response headers has a timeout of its own (90 s by default).
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
-            let headers: Vec<u16> = format!("Content-Type: {}\r\n", content_type).encode_utf16().collect();
-            let len = body.len() as u32;
-            WinHttpSendRequest(req.0, Some(&headers), Some(body.as_ptr() as *const c_void), len, len, 0).map_err(map)?;
+            if content_type.is_empty() {
+                WinHttpSendRequest(req.0, None, None, 0, 0, 0).map_err(map)?;
+            } else {
+                let headers: Vec<u16> = format!("Content-Type: {}\r\n", content_type).encode_utf16().collect();
+                let len = body.len() as u32;
+                WinHttpSendRequest(req.0, Some(&headers), Some(body.as_ptr() as *const c_void), len, len, 0).map_err(map)?;
+            }
             WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(map)?;
             let mut status: u32 = 0;
             let mut size = std::mem::size_of::<u32>() as u32;
@@ -334,7 +350,7 @@ mod transport {
     use super::{Target, TgError, MAX_BODY};
     use std::time::Duration;
 
-    pub fn post(t: &Target, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
+    pub fn send(t: &Target, method: &str, body: &[u8], content_type: &str, timeout: Duration) -> Result<(u16, String), TgError> {
         let url = format!("{}://{}:{}{}", if t.https { "https" } else { "http" }, t.host, t.port, t.path);
         let mut cfg = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -353,7 +369,11 @@ mod transport {
             ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => TgError::Timeout,
             _ => TgError::Offline,
         };
-        let mut resp = agent.post(&url).header("Content-Type", content_type).send(body).map_err(map)?;
+        let mut resp = if method == "GET" {
+            agent.get(&url).call().map_err(map)?
+        } else {
+            agent.post(&url).header("Content-Type", content_type).send(body).map_err(map)?
+        };
         let status = resp.status().as_u16();
         let text = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
         Ok((status, text))
@@ -402,7 +422,7 @@ impl Bot {
 
     fn request_raw<T>(&self, method: &str, body: &[u8], content_type: &str, parse: impl Fn(u16, &str) -> Result<T, TgError>) -> Result<T, TgError> {
         let t = target(&self.base, &self.token, method).ok_or(TgError::Offline)?;
-        let once = || transport::post(&t, body, content_type, self.timeout).and_then(|(status, text)| parse(status, &text));
+        let once = || transport::send(&t, "POST", body, content_type, self.timeout).and_then(|(status, text)| parse(status, &text));
         match once() {
             Err(e) if e.transient() => {
                 let wait = match e {
@@ -465,6 +485,11 @@ pub enum Cmd {
     Save,
     /// The day's storage plan with the overview, and a picture of the tracker if there is one.
     Status { text: String, png: Option<Vec<u8>> },
+    /// WhatsApp: check number and key with a test message, keep both when it went out.
+    WaConnect { phone: String, key: String },
+    WaTest,
+    /// Forget the WhatsApp number and key.
+    WaDisconnect,
 }
 
 /// What the last action of the settings page led to.
@@ -480,6 +505,8 @@ pub enum Status {
 pub struct TgState {
     pub cfg: TelegramConfig,
     pub status: Status,
+    /// The same for the WhatsApp part of the page.
+    pub wa_status: Status,
     /// The newest messages and what became of them, newest last.
     pub history: std::collections::VecDeque<Sent>,
     /// `telegram-verlauf.csv`, where every message is also written.
@@ -580,13 +607,19 @@ pub struct Notifier {
 impl Notifier {
     /// Starts the thread. `base` is the API address (`API`), `save` writes the settings.
     pub fn spawn(cfg: TelegramConfig, base: &str, save: SaveFn) -> Notifier {
+        Self::spawn_with(cfg, base, crate::whatsapp::API, save)
+    }
+
+    /// The same with the WhatsApp API at `wa_base` (CallMeBot, or a local test server).
+    pub fn spawn_with(cfg: TelegramConfig, base: &str, wa_base: &str, save: SaveFn) -> Notifier {
         let (tx, rx) = sync_channel(QUEUE);
-        let state = Arc::new(Mutex::new(TgState { cfg, status: Status::Idle, history: Default::default(), log: None }));
+        let state = Arc::new(Mutex::new(TgState { cfg, status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: None }));
         let st = state.clone();
         let base = base.to_string();
+        let wa_base = wa_base.to_string();
         std::thread::Builder::new()
             .name("grindwatch-telegram".into())
-            .spawn(move || worker(rx, st, base, save))
+            .spawn(move || worker(rx, st, base, wa_base, save))
             .expect("Telegram-Thread");
         Notifier { tx, state }
     }
@@ -613,23 +646,57 @@ impl Notifier {
 
     /// Queues a settings-page action and shows `busy` until it is done.
     pub fn act(&self, cmd: Cmd, busy: &str) {
-        self.state().status = Status::Busy(busy.to_string());
+        let wa = matches!(cmd, Cmd::WaConnect { .. } | Cmd::WaTest | Cmd::WaDisconnect);
+        let set = |st: Status| {
+            let mut s = self.state();
+            if wa {
+                s.wa_status = st;
+            } else {
+                s.status = st;
+            }
+        };
+        set(Status::Busy(busy.to_string()));
         if !self.send(cmd) {
-            self.state().status = Status::Failed("Gerade beschäftigt, bitte gleich noch mal versuchen.".into());
+            set(Status::Failed("Gerade beschäftigt, bitte gleich noch mal versuchen.".into()));
         }
     }
 }
 
-fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, save: SaveFn) {
+/// Shortest time between two WhatsApp messages (CallMeBot's free service drops bursts).
+const WA_GAP: Duration = Duration::from_secs(4);
+
+/// The outcome of sending to every channel that is set up, as one history entry (the channel is
+/// named only when both are set up).
+fn outcome(fails: &[(&str, String)], both: bool) -> SendResult {
+    if fails.is_empty() {
+        return SendResult::Sent;
+    }
+    SendResult::Failed(fails.iter().map(|(ch, e)| if both { format!("{}: {}", ch, e) } else { e.clone() }).collect::<Vec<_>>().join(" / "))
+}
+
+fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: String, save: SaveFn) {
     let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
     let t0 = Instant::now();
     let mut gate = Gate::default();
+    let mut wa_last: Option<Instant> = None;
+    // One WhatsApp message, kept apart from the one before.
+    let mut wa_send = |cfg: &TelegramConfig, text: &str| {
+        if let Some(t) = wa_last {
+            let since = t.elapsed();
+            if since < WA_GAP {
+                std::thread::sleep(WA_GAP - since);
+            }
+        }
+        let r = crate::whatsapp::send(&wa_base, &cfg.wa_phone, &cfg.wa_key, text, crate::whatsapp::TIMEOUT);
+        wa_last = Some(Instant::now());
+        r
+    };
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Note(note) => {
                 let cfg = lock().cfg.clone();
                 // Not set up: nothing to send and nothing to show.
-                if !cfg.connected() {
+                if !cfg.any_channel() {
                     continue;
                 }
                 let why = if !cfg.wants(note.category) {
@@ -645,18 +712,38 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, save: Sav
                     record(&state, &note.char, &note.text, SendResult::Skipped(why));
                     continue;
                 }
-                let (Ok(bot), Some(chat)) = (Bot::with_base(&base, &cfg.token), cfg.chat_id) else { continue };
-                let r = bot.send(chat, &note.text);
-                record(&state, &note.char, &note.text, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
-                let mut s = lock();
-                match r {
-                    Ok(()) => {
-                        if matches!(s.status, Status::Failed(_)) {
-                            s.status = Status::Idle;
+                let mut fails = Vec::new();
+                if let (true, Ok(bot), Some(chat)) = (cfg.connected(), Bot::with_base(&base, &cfg.token), cfg.chat_id) {
+                    let r = bot.send(chat, &note.text);
+                    let mut s = lock();
+                    match r {
+                        Ok(()) => {
+                            if matches!(s.status, Status::Failed(_)) {
+                                s.status = Status::Idle;
+                            }
+                        }
+                        Err(e) => {
+                            s.status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                            fails.push(("Telegram", e.german()));
                         }
                     }
-                    Err(e) => s.status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german())),
                 }
+                if cfg.wa_connected() {
+                    let r = wa_send(&cfg, &note.text);
+                    let mut s = lock();
+                    match r {
+                        Ok(()) => {
+                            if matches!(s.wa_status, Status::Failed(_)) {
+                                s.wa_status = Status::Idle;
+                            }
+                        }
+                        Err(e) => {
+                            s.wa_status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                            fails.push(("WhatsApp", e.german()));
+                        }
+                    }
+                }
+                record(&state, &note.char, &note.text, outcome(&fails, cfg.connected() && cfg.wa_connected()));
             }
             Cmd::Connect(token) => {
                 let r = Bot::with_base(&base, &token).and_then(|bot| {
@@ -716,23 +803,90 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, save: Sav
             }
             Cmd::Status { text, png } => {
                 let cfg = lock().cfg.clone();
-                if !cfg.connected() {
+                if !cfg.any_channel() {
                     continue;
                 }
                 if !cfg.wants(crate::notify::Category::Plan) {
                     record(&state, "Alle Chars", &text, SendResult::Skipped("Storage Plan wird nicht per Telegram geschickt".into()));
                     continue;
                 }
-                let (Ok(bot), Some(chat)) = (Bot::with_base(&base, &cfg.token), cfg.chat_id) else { continue };
-                let mut r = bot.send(chat, &text);
-                if let (Ok(()), Some(png)) = (&r, &png) {
-                    r = bot.send_photo(chat, png, "Status in Grindwatch");
+                let mut fails = Vec::new();
+                let mut shown = text.clone();
+                if let (true, Ok(bot), Some(chat)) = (cfg.connected(), Bot::with_base(&base, &cfg.token), cfg.chat_id) {
+                    let mut r = bot.send(chat, &text);
+                    if let (Ok(()), Some(png)) = (&r, &png) {
+                        r = bot.send_photo(chat, png, "Status in Grindwatch");
+                    }
+                    if png.is_some() {
+                        shown = format!("{}\n(mit Bild der Übersicht)", text);
+                    }
+                    if let Err(e) = r {
+                        lock().status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                        fails.push(("Telegram", e.german()));
+                    }
                 }
-                let shown = if png.is_some() { format!("{}\n(mit Bild der Übersicht)", text) } else { text };
-                record(&state, "Alle Chars", &shown, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
-                if let Err(e) = r {
-                    lock().status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                // WhatsApp through CallMeBot takes text only.
+                if cfg.wa_connected() {
+                    if let Err(e) = wa_send(&cfg, &text) {
+                        lock().wa_status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                        fails.push(("WhatsApp", e.german()));
+                    }
                 }
+                record(&state, "Alle Chars", &shown, outcome(&fails, cfg.connected() && cfg.wa_connected()));
+            }
+            Cmd::WaConnect { phone, key } => {
+                let r = match (crate::whatsapp::clean_phone(&phone), crate::whatsapp::clean_key(&key)) {
+                    (None, _) => Err(crate::whatsapp::WaError::PhoneFormat),
+                    (_, None) => Err(crate::whatsapp::WaError::KeyFormat),
+                    (Some(phone), Some(key)) => {
+                        let mut probe = lock().cfg.clone();
+                        probe.wa_phone = phone.clone();
+                        probe.wa_key = key.clone();
+                        wa_send(&probe, crate::whatsapp::TEST_TEXT).map(|_| (phone, key))
+                    }
+                };
+                record(&state, "Test", crate::whatsapp::TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
+                match r {
+                    Ok((phone, key)) => {
+                        let cfg = {
+                            let mut s = lock();
+                            s.cfg.wa_phone = phone;
+                            s.cfg.wa_key = key;
+                            s.cfg.clone()
+                        };
+                        let saved = save(&cfg);
+                        lock().wa_status = match saved {
+                            Ok(()) => Status::Done("Verbunden. Eine Testnachricht ist unterwegs zu WhatsApp (kann ein, zwei Minuten dauern).".into()),
+                            Err(e) => Status::Failed(format!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
+                        };
+                    }
+                    Err(e) => lock().wa_status = Status::Failed(e.german()),
+                }
+            }
+            Cmd::WaTest => {
+                let cfg = lock().cfg.clone();
+                let r = if cfg.wa_connected() { wa_send(&cfg, crate::whatsapp::TEST_TEXT) } else { Err(crate::whatsapp::WaError::KeyFormat) };
+                record(&state, "Test", crate::whatsapp::TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
+                lock().wa_status = match r {
+                    Ok(()) => Status::Done(format!(
+                        "Testnachricht abgeschickt um {}. Kommt sie in WhatsApp an, ist alles fertig.",
+                        chrono::Local::now().format("%H:%M")
+                    )),
+                    Err(e) => Status::Failed(e.german()),
+                };
+            }
+            Cmd::WaDisconnect => {
+                let cfg = {
+                    let mut s = lock();
+                    s.cfg.wa_phone.clear();
+                    s.cfg.wa_key.clear();
+                    s.cfg.clone()
+                };
+                let saved = save(&cfg);
+                lock().wa_status = match saved {
+                    Ok(()) => Status::Done("Getrennt. Nummer und Key sind von diesem PC entfernt.".into()),
+                    Err(e) => Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e)),
+                };
             }
             Cmd::Save => {
                 let cfg = lock().cfg.clone();
@@ -759,7 +913,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("telegram-verlauf.csv");
-        let state = Mutex::new(TgState { cfg: TelegramConfig::default(), status: Status::Idle, history: Default::default(), log: Some(path.clone()) });
+        let state = Mutex::new(TgState { cfg: TelegramConfig::default(), status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: Some(path.clone()) });
         record(&state, "Lisel_Hexe", "☠️ Lisel_Hexe ist tot (HP 0)\nWie: HP schnell; 6 Monster", SendResult::Sent);
         record(&state, "Bandito", "⚖️ Gewicht", SendResult::Skipped("für diesen Char ausgeschaltet".into()));
         record(&state, "Test", TEST_TEXT, SendResult::Failed("Keine Verbindung".into()));
@@ -1045,5 +1199,48 @@ mod tests {
         wait(&n, |s| matches!(&s.status, Status::Failed(t) if t.contains("401")));
         let shown = format!("{:?}", n.state());
         assert!(!shown.contains("Anderer_Token") && !shown.contains("Test_Token"), "{}", shown);
+    }
+
+    #[test]
+    fn notifier_over_whatsapp_only() {
+        let (wa, log) = mock(|p, _| if p.contains("apikey=999") { (203, "APIKey is invalid. Please create a new one.".into()) } else { (200, "<b>Message queued.</b>".into()) });
+        let saved: Arc<Mutex<Vec<TelegramConfig>>> = Arc::new(Mutex::new(Vec::new()));
+        let sv = saved.clone();
+        // Telegram stays unset: its address is never asked.
+        let n = Notifier::spawn_with(TelegramConfig::default(), "http://127.0.0.1:9", &wa, Box::new(move |c| {
+            sv.lock().unwrap().push(c.clone());
+            Ok(())
+        }));
+        n.act(Cmd::WaConnect { phone: "0151 12345678".into(), key: "123".into() }, "verbinde…");
+        wait(&n, |s| matches!(s.wa_status, Status::Failed(_)));
+        assert_eq!(n.state().wa_status, Status::Failed(crate::whatsapp::WaError::PhoneFormat.german()));
+        n.act(Cmd::WaConnect { phone: "+49 151 12345678".into(), key: "999".into() }, "verbinde…");
+        wait(&n, |s| matches!(s.wa_status, Status::Failed(_)));
+        assert_eq!(n.state().wa_status, Status::Failed(crate::whatsapp::WaError::BadKey.german()));
+        assert!(!n.state().cfg.wa_connected());
+        n.act(Cmd::WaConnect { phone: "+49 151 12345678".into(), key: "Your APIKEY is 123123.".into() }, "verbinde…");
+        wait(&n, |s| matches!(s.wa_status, Status::Done(_)));
+        {
+            let s = n.state();
+            assert_eq!((s.cfg.wa_phone.as_str(), s.cfg.wa_key.as_str()), ("+4915112345678", "123123"));
+        }
+        assert_eq!(saved.lock().unwrap().last().map(|c| c.wa_key.clone()).as_deref(), Some("123123"));
+        assert!(n.state().status == Status::Idle, "the Telegram part stays as it was");
+        let ev = Event { char: "Lisel_Hexe".into(), what: What::Card("Poring Card".into()), map: None, at: 0.0, cause: None, since: None };
+        n.send(Cmd::Note(ev.note(&|_| "14:35".into())));
+        let t = Instant::now();
+        while log.lock().unwrap().len() < 3 && t.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let paths: Vec<String> = log.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(paths.len(), 3, "{:?}", paths);
+        assert!(paths.iter().all(|p| p.starts_with("/whatsapp.php?phone=%2B4915112345678&text=")), "{:?}", paths);
+        assert!(paths[2].contains("Poring%20Card") && paths[2].ends_with("&apikey=123123"), "{}", paths[2]);
+        wait(&n, |s| s.history.back().map_or(false, |h| h.text.contains("Poring Card") && h.result == SendResult::Sent));
+        n.act(Cmd::WaDisconnect, "trenne…");
+        wait(&n, |s| matches!(s.wa_status, Status::Done(_)));
+        assert!(!n.state().cfg.any_channel());
+        let shown = format!("{:?}", n.state());
+        assert!(!shown.contains("123123") && !shown.contains("4915112345678"), "{}", shown);
     }
 }

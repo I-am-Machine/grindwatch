@@ -25,6 +25,8 @@ const WARN: Color32 = Color32::from_rgb(255, 196, 92);
 const BAD: Color32 = Color32::from_rgb(255, 107, 94);
 /// The Telegram page's accent (the paper plane's blue) and the edge of its cards.
 const TG: Color32 = Color32::from_rgb(84, 169, 235);
+/// WhatsApp's green, for its logo and button.
+const WA: Color32 = Color32::from_rgb(37, 211, 102);
 const CARD_EDGE: Color32 = Color32::from_rgb(45, 49, 82);
 /// Filled buttons of the Telegram page: deep enough for white text.
 const TG_FILL: Color32 = Color32::from_rgb(36, 129, 204);
@@ -37,7 +39,7 @@ const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
 const PORTRAIT_HOW: &str = "Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.";
 /// Width the buttons and the character list on the right of the header take, with some space.
-const HEADER_RIGHT: f32 = 344.0;
+const HEADER_RIGHT: f32 = 376.0;
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
@@ -603,6 +605,13 @@ pub struct App {
     tg_token: String,
     tg_token_seen: String,
     tg_show: bool,
+    /// WhatsApp: number and key fields, the saved pair they were last filled from, key shown.
+    wa_phone: String,
+    wa_key: String,
+    wa_seen: (String, String),
+    wa_show: bool,
+    /// The WhatsApp button at the top was clicked: the page scrolls to the WhatsApp card once.
+    wa_focus: bool,
     /// The guide is open ("?" at the top; by itself on the very first start).
     show_help: bool,
     /// A picture of the overview is being taken for Telegram (since when).
@@ -697,6 +706,11 @@ impl App {
             tg_token: String::new(),
             tg_token_seen: String::new(),
             tg_show: false,
+            wa_phone: String::new(),
+            wa_key: String::new(),
+            wa_seen: (String::new(), String::new()),
+            wa_show: false,
+            wa_focus: false,
             show_help,
             capture: None,
             overlay: Default::default(),
@@ -1188,6 +1202,72 @@ impl App {
         resp
     }
 
+    /// The speech bubble with the handset, centred on `c`, `r` the bubble's radius.
+    fn wa_glyph(p: &egui::Painter, c: Pos2, r: f32, col: Color32, bg: Color32) {
+        let w = (r * 0.2).max(1.4);
+        // The bubble and its tail at the lower left.
+        p.circle_stroke(c, r, Stroke::new(w, col));
+        let tail = c + Vec2::new(-r * 0.95, r * 0.95);
+        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-r * 0.78, r * 0.35), tail, c + Vec2::new(-r * 0.3, r * 0.82)], col, Stroke::NONE));
+        p.circle_filled(c, r - w * 0.5, bg);
+        // The handset: a thick arc from the upper left to the lower right with round ends.
+        let pts: Vec<Pos2> = (0..=8)
+            .map(|i| {
+                let a = std::f32::consts::PI * (0.62 + 0.76 * i as f32 / 8.0);
+                c + Vec2::new(r * 0.12, -r * 0.12) + Vec2::new(a.cos(), a.sin()) * r * 0.48 * -1.0
+            })
+            .collect();
+        let hw = (r * 0.24).max(1.6);
+        p.add(egui::Shape::line(pts.clone(), Stroke::new(hw, col)));
+        for end in [pts[0], pts[pts.len() - 1]] {
+            p.circle_filled(end, hw * 0.9, col);
+        }
+    }
+
+    fn whatsapp_button(ui: &mut egui::Ui, active: bool, dot: Option<Color32>) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        let bg = if resp.hovered() || active { if active { LINE } else { SURFACE } } else { BG };
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), bg);
+        }
+        let col = if active || resp.hovered() { TEXT } else { Color32::from_rgb(110, 214, 146) };
+        Self::wa_glyph(p, r.center() + Vec2::new(0.5, -0.5), 8.0, col, bg);
+        if let Some(dot) = dot {
+            p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, dot);
+            p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, Stroke::new(1.5, BG));
+        }
+        resp
+    }
+
+    /// The WhatsApp logo: the white bubble on a green rounded square, `size` points wide.
+    fn wa_logo(ui: &mut egui::Ui, size: f32) {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, CornerRadius::same((size * 0.26) as u8), WA);
+        Self::wa_glyph(p, r.center() + Vec2::new(0.5, -0.5), size * 0.3, Color32::WHITE, WA);
+    }
+
+    /// A card of the notifications page with a logo before its title.
+    fn channel_card<R>(ui: &mut egui::Ui, logo: impl FnOnce(&mut egui::Ui), title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        egui::Frame::NONE
+            .fill(SURFACE)
+            .stroke(Stroke::new(1.0, CARD_EDGE))
+            .corner_radius(12)
+            .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    logo(ui);
+                    ui.label(RichText::new(title).font(semi(14.5)).color(TEXT));
+                });
+                ui.add_space(10.0);
+                add(ui)
+            })
+            .inner
+    }
+
     /// A section of the Telegram page: a rounded card with its title, an optional line below it
     /// and the content.
     fn tg_card<R>(ui: &mut egui::Ui, title: &str, sub: Option<&str>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -1286,11 +1366,16 @@ impl App {
 
     /// The paper plane on a blue tile, at the head of the page.
     fn tg_logo(ui: &mut egui::Ui) {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+        Self::tg_logo_sized(ui, 34.0);
+    }
+
+    fn tg_logo_sized(ui: &mut egui::Ui, size: f32) {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(r, CornerRadius::same(9), TG);
-        let c = r.center() + Vec2::new(-0.5, 0.5);
-        let (tip, left, tail, fold) = (c + Vec2::new(8.5, -7.5), c + Vec2::new(-8.5, -0.5), c + Vec2::new(1.2, 8.0), c + Vec2::new(-1.4, 2.6));
+        p.rect_filled(r, CornerRadius::same((size * 0.26) as u8), TG);
+        let k = size / 34.0;
+        let c = r.center() + Vec2::new(-0.5, 0.5) * k;
+        let (tip, left, tail, fold) = (c + Vec2::new(8.5, -7.5) * k, c + Vec2::new(-8.5, -0.5) * k, c + Vec2::new(1.2, 8.0) * k, c + Vec2::new(-1.4, 2.6) * k);
         p.add(egui::Shape::convex_polygon(vec![left, tip, fold], Color32::WHITE, Stroke::NONE));
         p.add(egui::Shape::convex_polygon(vec![fold, tip, tail], Color32::from_rgb(214, 234, 250), Stroke::NONE));
         p.line_segment([fold, tip], Stroke::new(1.2, TG));
@@ -1377,6 +1462,33 @@ impl App {
         );
     }
 
+    fn wa_guide(ui: &mut egui::Ui) {
+        use grindwatch::whatsapp::{ACTIVATE_TEXT, BOT_NUMBER};
+        Self::guide_step(ui, 1, &[("Die Nummer ", false), (BOT_NUMBER, true), (" im Handy als Kontakt speichern, Name egal, z. B. ", false), ("CallMeBot", true), (".", false)]);
+        Self::guide_step(ui, 2, &[("In WhatsApp diesem Kontakt genau das schicken: ", false), (ACTIVATE_TEXT, true)]);
+        Self::guide_step(
+            ui,
+            3,
+            &[
+                ("Nach ein paar Sekunden kommt die Antwort mit deinem Key: ", false),
+                ("Your APIKEY is 123456", true),
+                (". Kommt nach 2 Minuten nichts, erst nach 24 Stunden noch mal versuchen.", false),
+            ],
+        );
+        Self::guide_step(ui, 4, &[("Unten deine eigene Handynummer mit Ländervorwahl eintragen, z. B. ", false), ("+49 151 12345678", true), (", und den Key einfügen.", false)]);
+        Self::guide_step(ui, 5, &[("Auf ", false), ("Verbinden", true), (" klicken: Der Tracker schickt eine Testnachricht. Kommt sie in WhatsApp an, ist alles fertig.", false)]);
+        ui.add_space(4.0);
+        Self::notice(
+            ui,
+            "CallMeBot ist ein fremder Dienst",
+            &format!(
+                "Die Nachrichten gehen über api.callmebot.com an deine eigene Nummer, kostenlos für den privaten Gebrauch. Nur Text, das Bild der Übersicht kommt per WhatsApp nicht mit. Nummer und Key bleiben nur auf diesem PC in {}.",
+                Self::config_place()
+            ),
+            WARN,
+        );
+    }
+
     /// Telegram notifications: guide, token, connection and what to send for whom.
     fn notify_view(&mut self, ui: &mut egui::Ui, views: &[CharView]) {
         ui.add_space(6.0);
@@ -1394,15 +1506,24 @@ impl App {
         }
         let connected = cfg.connected();
         let busy = matches!(status, Status::Busy(_));
+        let wa_status = self.notifier.state().wa_status.clone();
+        if (cfg.wa_phone.clone(), cfg.wa_key.clone()) != self.wa_seen {
+            self.wa_seen = (cfg.wa_phone.clone(), cfg.wa_key.clone());
+            self.wa_phone = cfg.wa_phone.clone();
+            self.wa_key = cfg.wa_key.clone();
+        }
+        let wa_connected = cfg.wa_connected();
+        let wa_busy = matches!(wa_status, Status::Busy(_));
 
         // The head: the plane, the title and whether the bot is connected.
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             Self::tg_logo(ui);
-            ui.label(RichText::new("Telegram-Benachrichtigungen").font(semi(18.0)).color(TEXT));
+            Self::wa_logo(ui, 34.0);
+            ui.label(RichText::new("Benachrichtigungen").font(semi(18.0)).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if connected {
+                if connected || wa_connected {
                     Self::tg_chip(ui, "Verbunden", GOOD);
                 } else {
                     Self::tg_chip(ui, "Nicht verbunden", MUTED);
@@ -1412,19 +1533,19 @@ impl App {
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(
-                RichText::new("Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert.").font(reg(12.0)).color(MUTED),
+                RichText::new("Über deinen eigenen Telegram-Bot oder per WhatsApp schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. Eins von beiden reicht, beide gehen auch.").font(reg(12.0)).color(MUTED),
             )
             .wrap(),
         );
         ui.add_space(12.0);
 
-        if !connected {
-            Self::tg_card(ui, "So richtest du es ein", None, Self::notify_guide);
+        if !connected && !wa_connected {
+            Self::tg_card(ui, "So richtest du Telegram ein", None, Self::notify_guide);
             ui.add_space(12.0);
         }
 
         // The connection: token, state and the three actions.
-        Self::tg_card(ui, "Verbindung", None, |ui| {
+        Self::channel_card(ui, |ui| Self::tg_logo_sized(ui, 22.0), "Telegram", |ui| {
             let (line, color) = if connected {
                 let bot = if cfg.bot_username.is_empty() { format!("„{}“", cfg.bot_name) } else { format!("„{}“ (@{})", cfg.bot_name, cfg.bot_username) };
                 let to = if cfg.chat_name.is_empty() { String::new() } else { format!(", Nachrichten gehen an {}", cfg.chat_name) };
@@ -1486,7 +1607,7 @@ impl App {
                     self.notifier.act(Cmd::Disconnect, "trenne…");
                 }
             });
-            if connected {
+            if connected || wa_connected {
                 ui.add_space(10.0);
                 Self::tg_rule(ui);
                 ui.add_space(4.0);
@@ -1498,9 +1619,88 @@ impl App {
         });
         ui.add_space(12.0);
 
+        // WhatsApp through CallMeBot: number, key, state and the three actions.
+        if self.wa_focus {
+            ui.scroll_to_cursor(Some(Align::TOP));
+            self.wa_focus = false;
+        }
+        Self::channel_card(ui, |ui| Self::wa_logo(ui, 22.0), "WhatsApp", |ui| {
+            let (line, color) = if wa_connected { (format!("Verbunden, Nachrichten gehen an {}", cfg.wa_phone), GOOD) } else { ("Nicht verbunden".to_string(), MUTED) };
+            egui::Frame::NONE.fill(color.gamma_multiply(0.10)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(Pos2::new(r.center().x, r.center().y + 0.5), 4.5, color);
+                    ui.add(egui::Label::new(RichText::new(line).font(reg(13.0)).color(if wa_connected { TEXT } else { MUTED })).wrap());
+                });
+            });
+            ui.add_space(4.0);
+            egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(13.0)).color(TEXT)).id_salt("wa_guide").default_open(!wa_connected).show(ui, |ui| {
+                ui.add_space(4.0);
+                Self::wa_guide(ui);
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Deine Handynummer").font(semi(12.5)).color(MUTED));
+            ui.add_space(2.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.wa_phone)
+                    .id(egui::Id::new("wa_phone"))
+                    .desired_width(ui.available_width().min(260.0))
+                    .margin(egui::Margin::symmetric(8, 6))
+                    .hint_text(RichText::new("+49 151 12345678").color(MUTED))
+                    .font(reg(13.0)),
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new("CallMeBot-Key").font(semi(12.5)).color(MUTED));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.wa_key)
+                        .id(egui::Id::new("wa_key"))
+                        .password(!self.wa_show)
+                        .desired_width(160.0)
+                        .margin(egui::Margin::symmetric(8, 6))
+                        .hint_text(RichText::new("123456").color(MUTED))
+                        .font(reg(13.0)),
+                );
+                let label = if self.wa_show { "Verbergen" } else { "Zeigen" };
+                if Self::tg_button(ui, label, false, true).clicked() {
+                    self.wa_show = !self.wa_show;
+                }
+            });
+            let note = match &wa_status {
+                Status::Idle => None,
+                Status::Busy(t) => Some((t.as_str(), MUTED)),
+                Status::Done(t) => Some((t.as_str(), GOOD)),
+                Status::Failed(t) => Some((t.as_str(), BAD)),
+            };
+            if let Some((t, c)) = note {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(t).font(reg(12.5)).color(c)).wrap());
+            }
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                let filled = !self.wa_phone.trim().is_empty() && !self.wa_key.trim().is_empty();
+                let changed = (self.wa_phone.trim(), self.wa_key.trim()) != (cfg.wa_phone.as_str(), cfg.wa_key.as_str());
+                if Self::tg_button(ui, "Verbinden", !wa_connected || changed, filled && !wa_busy && (!wa_connected || changed)).clicked() {
+                    self.notifier.act(Cmd::WaConnect { phone: self.wa_phone.clone(), key: self.wa_key.clone() }, "verbinde und schicke eine Testnachricht…");
+                }
+                if Self::tg_button(ui, "Testnachricht senden", wa_connected && !changed, wa_connected && !wa_busy).clicked() {
+                    self.notifier.act(Cmd::WaTest, "sende…");
+                }
+                if Self::tg_button(ui, "Trennen", false, wa_connected && !wa_busy).on_hover_text("Entfernt Nummer und Key von diesem PC. Die Einstellungen unten bleiben.").clicked() {
+                    self.notifier.act(Cmd::WaDisconnect, "trenne…");
+                }
+            });
+        });
+        ui.add_space(12.0);
+
         // What to send.
         let mut changed = false;
-        Self::tg_card(ui, "Nachricht bei", (!connected).then_some("Gilt, sobald der Bot verbunden ist."), |ui| {
+        Self::tg_card(ui, "Nachricht bei", (!connected && !wa_connected).then_some("Gilt, sobald Telegram oder WhatsApp verbunden ist."), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
             let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
@@ -3000,9 +3200,9 @@ impl eframe::App for App {
                         self.show_notify = false;
                         self.show_help = false;
                     }
-                    let (connected, failed) = {
+                    let (connected, failed, wa_connected, wa_failed) = {
                         let s = self.notifier.state();
-                        (s.cfg.connected(), matches!(s.status, Status::Failed(_)))
+                        (s.cfg.connected(), matches!(s.status, Status::Failed(_)), s.cfg.wa_connected(), matches!(s.wa_status, Status::Failed(_)))
                     };
                     let (dot, tip) = match (connected, failed) {
                         (true, true) => (Some(BAD), "Telegram: die letzte Nachricht kam nicht an, Details hier"),
@@ -3011,6 +3211,19 @@ impl eframe::App for App {
                     };
                     if Self::telegram_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
                         self.show_notify = !self.show_notify;
+                        self.show_help = false;
+                        self.show_prices = false;
+                        self.show_market = false;
+                    }
+                    let (dot, tip) = match (wa_connected, wa_failed) {
+                        (true, true) => (Some(BAD), "WhatsApp: die letzte Nachricht kam nicht an, Details hier"),
+                        (true, false) => (Some(GOOD), "WhatsApp-Benachrichtigungen (verbunden)"),
+                        _ => (None, "WhatsApp-Benachrichtigungen einrichten"),
+                    };
+                    if Self::whatsapp_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
+                        // Opens the same page, at the WhatsApp card.
+                        self.show_notify = true;
+                        self.wa_focus = true;
                         self.show_help = false;
                         self.show_prices = false;
                         self.show_market = false;

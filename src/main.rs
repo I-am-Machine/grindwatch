@@ -266,7 +266,11 @@ fn main() {
         // Development builds can talk to a local test server instead.
         #[cfg(not(windows))]
         let api = std::env::var("GRINDWATCH_TELEGRAM_API").unwrap_or_else(|_| grindwatch::telegram::API.to_string());
-        let n = grindwatch::telegram::Notifier::spawn(cfg.telegram.clone(), &api, Box::new(move |t| grindwatch::config::save_telegram(&path, t)));
+        #[cfg(windows)]
+        let wa_api = grindwatch::whatsapp::API.to_string();
+        #[cfg(not(windows))]
+        let wa_api = std::env::var("GRINDWATCH_WHATSAPP_API").unwrap_or_else(|_| grindwatch::whatsapp::API.to_string());
+        let n = grindwatch::telegram::Notifier::spawn_with(cfg.telegram.clone(), &api, &wa_api, Box::new(move |t| grindwatch::config::save_telegram(&path, t)));
         n.set_log(data_dir().join("telegram-verlauf.csv"));
         n
     };

@@ -1,6 +1,6 @@
 # Grindwatch
 
-Farm-Monitor für **Ragnarok Zero Global**: EXP pro Stunde für jeden laufenden Client auf einen Blick: Zeit bis zum Level-Up, Kills, Zeny pro Stunde, Gewicht, Pots und ob der Autohunt läuft. Mehrere Clients gleichzeitig (erprobt mit 10). Auf Wunsch kommen Hinweise per Telegram aufs Handy.
+Farm-Monitor für **Ragnarok Zero Global**: EXP pro Stunde für jeden laufenden Client auf einen Blick: Zeit bis zum Level-Up, Kills, Zeny pro Stunde, Gewicht, Pots und ob der Autohunt läuft. Mehrere Clients gleichzeitig (erprobt mit 10). Auf Wunsch kommen Hinweise per Telegram oder WhatsApp aufs Handy.
 
 ## Nur Lesen, kein Eingriff ins Spiel
 
@@ -19,6 +19,10 @@ Im Spiel: Fenstermodus, das Charakterfenster offen (kleine Zeile oder großes �
 ## Benachrichtigungen per Telegram
 
 In Telegram bei **@BotFather** mit `/newbot` einen eigenen Bot anlegen und den Token, den BotFather schickt, im Tracker beim Papierflieger oben einfügen. Dann deinem Bot `/start` schicken und im Tracker auf **Verbinden** klicken; der Tracker führt dich Schritt für Schritt durch.
+
+## Benachrichtigungen per WhatsApp
+
+Geht über den kostenlosen Dienst CallMeBot (nur für den privaten Gebrauch, nur Text): die Nummer **+34 644 26 33 77** im Handy speichern und ihr in WhatsApp `I allow callmebot to send me messages` schicken. Die Antwort enthält deinen Key. Im Tracker beim Papierflieger unter **WhatsApp** deine eigene Nummer mit Ländervorwahl (`+49 …`) und den Key eintragen und auf **Verbinden** klicken; es kommt eine Testnachricht. Telegram und WhatsApp gehen auch gleichzeitig.
 
 ## Updates
 

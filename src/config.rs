@@ -177,6 +177,10 @@ pub struct TelegramConfig {
     pub bot_name: String,
     pub bot_username: String,
     pub chat_name: String,
+    /// WhatsApp through CallMeBot: the player's own number ("+49…") and the key CallMeBot sent.
+    /// The key is like a password (never in logs). Both set: messages go there too.
+    pub wa_phone: String,
+    pub wa_key: String,
     /// The game overlay (header button). Kept here with the other window settings, since this
     /// part of the file is what the window saves.
     pub overlay: OverlayConfig,
@@ -259,6 +263,8 @@ impl Default for TelegramConfig {
             bot_name: String::new(),
             bot_username: String::new(),
             chat_name: String::new(),
+            wa_phone: String::new(),
+            wa_key: String::new(),
             overlay: OverlayConfig::default(),
             calc: CalcConfig::default(),
             weight_55: true,
@@ -419,6 +425,8 @@ impl std::fmt::Debug for TelegramConfig {
             .field("token", &if self.token.is_empty() { "" } else { "<gesetzt>" })
             .field("chat_id", &self.chat_id.map(|_| "<gesetzt>"))
             .field("bot_username", &self.bot_username)
+            .field("wa_phone", &if self.wa_phone.is_empty() { "" } else { "<gesetzt>" })
+            .field("wa_key", &if self.wa_key.is_empty() { "" } else { "<gesetzt>" })
             .field("weight_55", &self.weight_55)
             .field("weight_66", &self.weight_66)
             .field("weight_low_pct", &self.weight_low_pct)
@@ -442,6 +450,16 @@ impl TelegramConfig {
     /// A token and a chat to write to.
     pub fn connected(&self) -> bool {
         !self.token.is_empty() && self.chat_id.is_some()
+    }
+
+    /// A WhatsApp number and its CallMeBot key.
+    pub fn wa_connected(&self) -> bool {
+        !self.wa_phone.is_empty() && !self.wa_key.is_empty()
+    }
+
+    /// Telegram or WhatsApp is set up: messages have somewhere to go.
+    pub fn any_channel(&self) -> bool {
+        self.connected() || self.wa_connected()
     }
 
     pub fn wants(&self, c: crate::notify::Category) -> bool {
