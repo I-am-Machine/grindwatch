@@ -326,8 +326,13 @@ const KNOWN: [(&str, PotKind, &str); 5] = [
     ("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364", PotKind::Other, "Fly Wing"),
 ];
 
+/// A known item is read within this of its signature (Cheese 2 to 24, the Blue Herb up to 52, the
+/// Fly Wing up to 42). `SAME_ITEM` is too wide for a name: an Orange Potion lies 378 from Cheese
+/// and another yellow food 240, and both would count as SP potions.
+const KNOWN_NEAR: u32 = 120;
+
 fn known(sig: &Sig) -> Option<&'static (&'static str, PotKind, &'static str)> {
-    KNOWN.iter().find(|(h, ..)| sig_from_hex(h).is_some_and(|k| distance(&k, sig) <= SAME_ITEM))
+    KNOWN.iter().filter_map(|k| Some((k, distance(&sig_from_hex(k.0)?, sig)))).filter(|x| x.1 <= KNOWN_NEAR).min_by_key(|x| x.1).map(|x| x.0)
 }
 
 /// The kind of a known item, if it is one. Elemental converters are no potions.
@@ -904,6 +909,20 @@ impl PotWatch {
         }
         out.sort_by(|a, b| b.uses.cmp(&a.uses));
         out
+    }
+
+    /// Known potions in the inventory (read lately, not loot) with their kind: a second SP item
+    /// set in the autopot waits until the first runs out (Blue Herbs behind Cheese), so its uses
+    /// cannot show it yet.
+    pub fn known_in_stock(&self, now: f64) -> Vec<(Sig, PotKind)> {
+        self.items
+            .iter()
+            .filter(|t| t.count > 0 && now - t.at <= 120.0 && !self.is_loot(t) && t.gains.is_empty())
+            .filter_map(|t| match known_kind(&t.sig) {
+                Some(k @ (PotKind::Sp | PotKind::Hp)) => Some((t.sig, k)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Items picked up while hunting lately and hardly used up: loot (Honey or Blue Herbs found
@@ -1767,6 +1786,33 @@ mod tests {
 
     fn is_item(s: &Sig, hex: &str) -> bool {
         distance(s, &sig(hex)) <= SAME_ITEM
+    }
+
+    #[test]
+    fn known_potions_waiting_behind_the_first_are_in_stock() {
+        let slot = |index, hex: &str, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        // As on the player's client: the autopot drinks Cheese, the Blue Herbs wait, an Orange
+        // Potion lies beside them (378 from Cheese: no Cheese, no known item at all).
+        let orange = "fffffffbf7f5fcfbfaffffffddc5b3dac4bbcdb9affdcd9beaa17a";
+        assert_eq!(known_name(&sig(orange)), None);
+        assert_eq!(known_name(&sig("fffffffffffffffffffaf4e9f3e4c0f3e2bde7cb98f7efb3eee0a7")), None);
+        assert_eq!(known_name(&sig("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e2b48f")), Some("Cheese"));
+        let mut inv = vec![slot(0, CHEESE, 160), slot(1, BLUE_HERB, 168), slot(2, orange, 2), slot(3, FLY_WING, 2)];
+        let mut w = PotWatch::default();
+        for k in 0..20 {
+            if k % 3 == 2 {
+                inv[0].count -= 1;
+            }
+            w.observe(k as f64 * 6.0, &inv, true);
+        }
+        let stock = w.known_in_stock(120.0);
+        let has = |hex: &str| stock.iter().any(|(s, k)| *k == PotKind::Sp && distance(s, &sig(hex)) <= KNOWN_NEAR);
+        assert!(has(CHEESE) && has(BLUE_HERB), "{stock:?}");
+        assert_eq!(stock.len(), 2, "{stock:?}");
+        // Blue Herbs picked up while hunting: loot, not in stock.
+        inv[1].count += 1;
+        w.observe(126.0, &inv, true);
+        assert!(!w.known_in_stock(126.0).iter().any(|(s, _)| distance(s, &sig(BLUE_HERB)) <= KNOWN_NEAR));
     }
 
     #[test]

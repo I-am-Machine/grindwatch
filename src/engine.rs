@@ -2800,6 +2800,16 @@ impl Engine {
                             added |= st.cfg.add_pot_item(&name, hp, &u.sig);
                         }
                     }
+                    // Known potions of a kind its autopot is seen to drink count with them, before
+                    // it takes them: the second SP item of the autopot (Blue Herbs behind Cheese)
+                    // waits until the first runs out. Not what was picked up while hunting.
+                    for (sig, kind) in c.pots.known_in_stock(now) {
+                        let hp = kind == grindwatch::pots::PotKind::Hp;
+                        let drinks = !st.cfg.pot_items(&name, hp).is_empty();
+                        if drinks && !st.cfg.pot_removed(&name, hp, &sig) && !grindwatch::pots::listed(st.cfg.pot_items(&name, hp), &sig) {
+                            added |= st.cfg.add_pot_item(&name, hp, &sig);
+                        }
+                    }
                     // A converter used up while hunting: the character's autohunt uses it. One use
                     // says so already, nothing else takes one away while hunting.
                     for (e, _, _, used) in c.pots.converters() {
