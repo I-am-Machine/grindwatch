@@ -118,15 +118,18 @@ impl Observation {
 // Item names
 
 /// The merchant's name in the title of a store window: "Merchant Shop - dashangren" (the
-/// client's vending window; OCR may make the hyphen a dash or drop the spaces). `None` for any
-/// other title.
+/// client's vending window; OCR may make the hyphen a dash, drop the spaces or read a speck in
+/// front as letters). `None` for any other title.
 pub fn merchant_in_title(title: &str) -> Option<String> {
     let t = title.trim();
     let lower = t.to_lowercase();
-    let prefixes = ["merchant shop", "merchantshop", "buying store", "buyingstore"];
-    let p = prefixes.iter().find(|p| lower.starts_with(*p))?;
-    // The prefix is ASCII, so its length in bytes is the same in `t`.
-    let rest = t.get(p.len()..)?;
+    // Where a prefix starts, at most a few characters in.
+    let (at, p) = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
+        .iter()
+        .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
+        .min_by_key(|x| x.0)?;
+    // Lower case keeps the byte positions of these ASCII words.
+    let rest = t.get(at + p.len()..)?;
     let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '='));
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
@@ -1128,6 +1131,8 @@ mod tests {
         assert_eq!(merchant_in_title("Merchant Shop—Annex").as_deref(), Some("Annex"));
         assert_eq!(merchant_in_title("merchant shop – Luna Moon ").as_deref(), Some("Luna Moon"));
         assert_eq!(merchant_in_title("MerchantShop-X_Y").as_deref(), Some("X_Y"));
+        assert_eq!(merchant_in_title("s- Merchant Shop— Seller_9").as_deref(), Some("Seller_9"), "a speck read in front");
+        assert_eq!(merchant_in_title("Best prices, Merchant Shop - X"), None, "only at the start");
         assert_eq!(merchant_in_title("Merchant Shop - "), None);
         assert_eq!(merchant_in_title("Cheap Hammers"), None);
         assert_eq!(merchant_in_title("Shop Items"), None);

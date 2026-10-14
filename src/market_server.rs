@@ -195,7 +195,7 @@ impl Db {
         // Trackers before 1.2.3 took the window's title "Merchant Shop - Name" for the store's
         // title: the name is the merchant.
         let mixed: Vec<(i64, String)> = conn
-            .prepare("SELECT id, shop FROM obs WHERE merchant = '' AND lower(shop) LIKE 'merchant shop%'")
+            .prepare("SELECT id, shop FROM obs WHERE merchant = '' AND (lower(shop) LIKE '%merchant%shop%' OR lower(shop) LIKE '%buying%store%')")
             .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()))
             .map_err(|e| e.to_string())?;
         for (id, shop) in mixed {
@@ -949,6 +949,7 @@ mod tests {
                  CREATE TABLE items (item_key TEXT PRIMARY KEY, item TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL);
                  INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, shop)
                     VALUES ('Andre Card', 'andre card', 0, 190000, 'sograt desert', 1, 0, 1, 'x', 'Merchant Shop—Annex'),
+                           ('Jur', 'jur', 0, 650000, 'prontera', 1, 0, 1, 'x', 's- Merchant Shop— Seller_9'),
                            ('Hammer', 'hammer', 0, 250000, 'prontera', 1, 0, 1, 'x', 'Cheap Hammers');
                  PRAGMA user_version = 2;",
             )
@@ -963,9 +964,9 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("Cheap Hammers".to_string(), "".to_string())]);
+        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("Cheap Hammers".to_string(), "".to_string()), ("".to_string(), "Seller_9".to_string())]);
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 2, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 3, "opening again changes nothing");
     }
 
     #[test]
