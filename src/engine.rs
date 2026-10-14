@@ -475,7 +475,7 @@ pub struct Shared {
     /// Client id whose measurement the UI asked to restart.
     pub reset: Option<isize>,
     /// The UI asked to delete everything recorded on this PC ("Alle Daten löschen"): the Zeny
-    /// total, every map's values and the items found.
+    /// total, every map's values, the items found and the kill totals of every character.
     pub reset_zeny_total: bool,
     /// The UI asked to forget everything logged on this map (Zeny and weight, all characters).
     pub reset_map: Option<String>,
@@ -1419,6 +1419,17 @@ impl Client {
         self.bar_session = 0;
     }
 
+    /// The kill totals since the recording started (own and party kills with their counting
+    /// time) start at 0: another character took over the client, or the player deleted all data.
+    fn reset_kill_totals(&mut self) {
+        self.kill_total = 0;
+        self.kill_total_secs = 0.0;
+        self.kill_clock = None;
+        self.party_total = 0;
+        self.party_total_secs = 0.0;
+        self.party_clock = None;
+    }
+
     /// Another map: who shares EXP is checked anew.
     fn new_map(&mut self, now: f64) {
         self.map_since = now;
@@ -1519,12 +1530,7 @@ impl Client {
         self.stuck_since = None;
         self.stats = Stats::new(level);
         self.restart_kills();
-        self.kill_total = 0;
-        self.kill_total_secs = 0.0;
-        self.kill_clock = None;
-        self.party_total = 0;
-        self.party_total_secs = 0.0;
-        self.party_clock = None;
+        self.reset_kill_totals();
         self.exp_log.clear();
         self.partners = None;
         self.kill_source = KillSource::Bars;
@@ -2213,14 +2219,25 @@ impl Engine {
                 next_enum = now + 2.0;
             }
             // "Alle Daten löschen": everything this PC recorded (Zeny, every map, weight, the own
-            // map values). The market's data on the server stays; it is not the player's.
+            // map values, the kill totals of every character). The market's data on the server
+            // stays; it is not the player's.
             if std::mem::take(&mut self.shared.lock().unwrap().reset_zeny_total) {
                 self.loot_log.reset_all();
                 self.weight_log.reset_all();
                 self.own_maps.reset_all();
+                // The clients hold their totals too and would write them back with the next
+                // tick: they start at 0 as well, and so do the kills and kills per hour of the
+                // running measurement.
+                self.kills_total.clear();
+                self.kills_total_dirty = false;
+                for c in self.clients.values_mut() {
+                    c.reset_kill_totals();
+                    c.restart_kills();
+                }
                 let _ = self.loot_log.save(&loot_log_path());
                 let _ = self.weight_log.save(&weight_log_path());
                 let _ = self.own_maps.save(&own_maps_path());
+                let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
             }
             let reset_map = self.shared.lock().unwrap().reset_map.take();
             if let Some(map) = reset_map {
