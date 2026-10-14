@@ -1024,6 +1024,8 @@ struct Shared {
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
+    /// One line per download of the program in `zugriffe` next to the database, without addresses.
+    access: Option<crate::accesslog::AccessLog>,
 }
 
 pub struct Server {
@@ -1046,6 +1048,7 @@ impl Server {
             conns: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
+            access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -1402,11 +1405,23 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(peer) = stream.peer_addr() else { return };
+    let mut seen = None;
     let resp = match read_request(&mut stream, shared.limits.max_body) {
-        Ok(req) => route(&req, client_ip(peer.ip(), &req), shared, Instant::now(), chrono::Utc::now().timestamp()),
+        Ok(req) => {
+            let ip = client_ip(peer.ip(), &req);
+            seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
+            route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp())
+        }
         Err(r) => r,
     };
-    let _ = write_response(&mut stream, &resp);
+    let sent = write_response(&mut stream, &resp).is_ok();
+    // Only the program's downloads are logged.
+    if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
+        if crate::accesslog::what(&method, &path) == "download" {
+            // A download broken off counts as status 499, not as a download.
+            log.record(ip, &method, &path, if sent { resp.status } else { 499 }, resp.body.len(), ua.as_deref());
+        }
+    }
     let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 

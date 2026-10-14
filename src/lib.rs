@@ -62,6 +62,7 @@ pub mod whatsapp;
 #[cfg(windows)]
 pub mod win;
 
+pub mod accesslog;
 pub mod autodetect;
 
 #[derive(Clone, Debug, PartialEq)]
