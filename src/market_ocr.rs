@@ -1557,7 +1557,7 @@ mod tests {
         let b = w.scan(&f, 15.0, &mut db, true, &mut ocr);
         assert!(!b.read && b.rows.is_empty() && b.capture.is_none());
         drop(ocr);
-        assert_eq!(reads, 1);
+        assert_eq!(reads, 2, "the window and its title bar, once");
     }
 
     #[test]
