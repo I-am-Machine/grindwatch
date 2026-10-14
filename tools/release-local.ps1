@@ -31,13 +31,41 @@ if ((Test-Path $offered) -and ([version]$Version -le [version](Get-Content $offe
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $last = git describe --tags --abbrev=0 --match 'v*' 2>$null
 $log = if ($last) { git log --no-merges --format='- %s' "$last..HEAD" } else { git log --no-merges --format='- %s' -n 20 }
-$toml = [IO.File]::ReadAllText("$repo\Cargo.toml")
-$toml = ([regex]'(?m)^version = ".*"').Replace($toml, "version = `"$Version`"", 1)
-[IO.File]::WriteAllText("$repo\Cargo.toml", $toml, $utf8)
-$lock = [IO.File]::ReadAllText("$repo\Cargo.lock")
-$lock = ([regex]'(name = "grindwatch"\r?\nversion = )"[^"]*"').Replace($lock, "`${1}`"$Version`"", 1)
-[IO.File]::WriteAllText("$repo\Cargo.lock", $lock, $utf8)
-git -c user.name=I-Am-Machine -c user.email=42501520+I-am-Machine@users.noreply.github.com commit -q -m "Version $Version" -- Cargo.toml Cargo.lock
+$setVersion = @{
+    'Cargo.toml' = { param($t) ([regex]'(?m)^version = ".*"').Replace($t, "version = `"$Version`"", 1) }
+    'Cargo.lock' = { param($t) ([regex]'(name = "grindwatch"\r?\nversion = )"[^"]*"').Replace($t, "`${1}`"$Version`"", 1) }
+}
+# Only the version line goes into the commit: the files as last committed with the new version,
+# through an index of its own. Other changes to them in this folder (a new dependency of another
+# session) stay uncommitted in the folder and in its index.
+$tmpIndex = Join-Path $env:TEMP "grindwatch-release-index"
+$env:GIT_INDEX_FILE = $tmpIndex
+git read-tree HEAD
+$blobs = @{}
+$old = @{}
+foreach ($f in $setVersion.Keys) {
+    # The blob as committed, byte for byte (through cmd: PowerShell would re-encode the text).
+    $tmp = Join-Path $env:TEMP "grindwatch-release-$f"
+    cmd /c "git cat-file -p HEAD:$f > `"$tmp`""
+    $old[$f] = (git rev-parse "HEAD:$f").Trim()
+    [IO.File]::WriteAllText($tmp, (& $setVersion[$f] ([IO.File]::ReadAllText($tmp))), $utf8)
+    $blobs[$f] = (git hash-object -w --no-filters $tmp).Trim()
+    git update-index --cacheinfo "100644,$($blobs[$f]),$f"
+}
+$tree = (git write-tree).Trim()
+Remove-Item Env:GIT_INDEX_FILE
+Remove-Item $tmpIndex -ErrorAction SilentlyContinue
+$commit = (git -c user.name=I-Am-Machine -c user.email=42501520+I-am-Machine@users.noreply.github.com commit-tree $tree -p HEAD -m "Version $Version").Trim()
+if (-not $commit) { throw "Versions-Commit fehlgeschlagen" }
+git update-ref -m "Version $Version" HEAD $commit
+# The folder gets the new version too, the rest of its changes stays; the folder's index takes
+# the new file where nothing else was staged for it.
+foreach ($f in $setVersion.Keys) {
+    [IO.File]::WriteAllText("$repo\$f", (& $setVersion[$f] ([IO.File]::ReadAllText("$repo\$f"))), $utf8)
+    $staged = ((git ls-files -s -- $f) -split '\s+')[1]
+    if ($staged -eq $old[$f]) { git update-index --cacheinfo "100644,$($blobs[$f]),$f" }
+}
+
 git tag -a "v$Version" -m "Version $Version" -f | Out-Null
 
 # 2. The build, from a clean copy of that commit: several sessions work in this folder, and a
