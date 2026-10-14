@@ -732,6 +732,48 @@ pub fn picked_for_ocr(crop: &Rgba, band: Rect) -> Rgba {
     out
 }
 
+/// Prices the game draws in colour (green from a million on, with a dark rim): the read for dark
+/// text loses their digits ("2,cm z"). The cell is drawn black on white: coloured and dark
+/// pixels become ink, the rest paper.
+pub fn colored_for_ocr(crop: &Rgba, r: Rect) -> Rgba {
+    let mut out = crop.crop(r.x as i32, r.y as i32, r.w, r.h);
+    for px in out.data.chunks_exact_mut(4) {
+        let (lo, hi) = (px[0].min(px[1]).min(px[2]), px[0].max(px[1]).max(px[2]));
+        let v = if hi - lo >= 120 || hi < 90 { 0 } else { 255 };
+        px.copy_from_slice(&[v, v, v, 255]);
+    }
+    out
+}
+
+/// Lines that look like a price cell ("… z") but give no price: most likely a coloured price.
+pub fn unread_prices(lines: &[TextLine]) -> Vec<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            let t = l.text.trim();
+            t.ends_with(['z', 'Z']) && t.chars().any(|c| c.is_ascii_digit()) && t.chars().filter(|c| c.is_alphabetic()).count() <= 4 && parse_price(t).is_none()
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Rows of the same piece in one store (item, price, cards and options alike) as one row with
+/// their pieces added up: the server keeps one row per offer and hour.
+pub fn merge_same(rows: Vec<StoreRow>) -> Vec<StoreRow> {
+    let mut out: Vec<StoreRow> = Vec::new();
+    for r in rows {
+        match out.iter_mut().find(|o| o.item == r.item && o.price == r.price && o.cards == r.cards && o.affixes == r.affixes) {
+            Some(o) => {
+                o.amount = Some(o.amount.unwrap_or(1).saturating_add(r.amount.unwrap_or(1)));
+                o.lines.extend(r.lines);
+            }
+            None => out.push(r),
+        }
+    }
+    out
+}
+
 /// The picked row when its name came out a little off ("are Wand"): the same as another row's
 /// item in the store, with its price. Added to the scan's rows.
 fn picked_row(lines: &[TextLine], band: &[usize], scan: &mut StoreScan) -> Option<usize> {
@@ -1007,6 +1049,24 @@ impl ShopWatch {
                     }
                 }
             }
+            // Coloured prices (a million and more): each such cell read once more on its own.
+            for i in unread_prices(&lines).into_iter().take(6) {
+                let l = &lines[i];
+                let (x0, y0) = ((l.x - 3.0).max(0.0) as u32, (l.y - 3.0).max(0.0) as u32);
+                let (x1, y1) = (((l.x + l.w + 3.0) as u32).min(crop.w), ((l.y + l.h + 3.0) as u32).min(crop.h));
+                if x1 < x0 + 8 || y1 < y0 + 6 {
+                    continue;
+                }
+                let pic = colored_for_ocr(&crop, Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+                let read = ocr(&pic);
+                if self.dev {
+                    out.dev.push((format!("{stamp}_preis_{x0}_{y0}"), pic, read.as_deref().map(lines_text).unwrap_or_default()));
+                }
+                let text = read.map(|v| v.iter().map(|t| t.text.trim().to_string()).collect::<Vec<_>>().join(" "));
+                if let Some(t) = text.filter(|t| parse_price(t).is_some()) {
+                    lines[i].text = t;
+                }
+            }
             let mut scan = parse_store(&lines, db);
             scan.selected = scan.rows.iter().position(|r| r.lines.iter().any(|i| band_lines.contains(i)));
             if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
@@ -1069,7 +1129,8 @@ impl ShopWatch {
                     s.pending.clear();
                     scan.rows.clone()
                 };
-                for r in fresh {
+                // The same piece several times in one store: one row with the number of pieces.
+                for r in merge_same(fresh) {
                     if !s.sent.contains(&(r.item.clone(), r.price)) {
                         s.sent.push((r.item.clone(), r.price));
                         out.rows.push(r);
@@ -1207,6 +1268,28 @@ pub fn tuning_picture(crop: &Rgba, lines: &[TextLine], scan: &StoreScan) -> (Rgb
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn green_prices_are_read_again() {
+        let l = |t: &str| TextLine { text: t.into(), x: 193.0, y: 317.0, w: 69.0, h: 12.0 };
+        let lines = vec![l("2,cm z"), l("400,000 z"), l("2,ff1) z"), l("Nordfeld Platinum He 400,000 Z"), l("Total : O Zeny")];
+        assert_eq!(unread_prices(&lines), vec![0, 2]);
+        // A green "2" with its dark rim on white: ink, the white stays paper.
+        let mut img = Rgba::new(4, 1);
+        img.data.copy_from_slice(&[0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 230, 230, 230, 255]);
+        let out = colored_for_ocr(&img, Rect { x: 0, y: 0, w: 4, h: 1 });
+        assert_eq!(out.data, vec![0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn the_same_piece_counts_as_pieces() {
+        let r = |item: &str, price: u64| StoreRow { item: item.into(), price, amount: None, lines: vec![], affixes: vec![], cards: vec![] };
+        let rows = vec![r("Guard's Boots", 400_000); 7].into_iter().chain([r("Nordfeld Platinum Helm", 550_000), r("Nordfeld Platinum Helm", 550_000), r("Nordfeld Platinum Helm", 400_000)]).collect();
+        let m = merge_same(rows);
+        let got: Vec<(&str, u64, Option<u32>)> = m.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert_eq!(got, vec![("Guard's Boots", 400_000, Some(7)), ("Nordfeld Platinum Helm", 550_000, Some(2)), ("Nordfeld Platinum Helm", 400_000, None)]);
+    }
+
 
     #[test]
     fn enchantments_by_name() {
