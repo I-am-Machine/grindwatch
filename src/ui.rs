@@ -931,21 +931,7 @@ impl App {
             p.rect_filled(r.expand(1.0), CornerRadius::same(5), if armed { Color32::from_rgba_unmultiplied(255, 196, 92, 40) } else { LINE });
         }
         let col = if armed { WARN } else if resp.hovered() { TEXT } else { MUTED };
-        let c = r.center();
-        let rad = 5.0;
-        // An open circle from the top right round to the top left, the arrow head at its start.
-        let pts: Vec<Pos2> = (0..=24)
-            .map(|i| {
-                let a = (-55.0 + i as f32 * 12.5_f32).to_radians();
-                Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin())
-            })
-            .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
-        let a = (-55.0_f32).to_radians();
-        let start = Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin());
-        let dir = Vec2::new(a.sin(), -a.cos());
-        let perp = Vec2::new(-dir.y, dir.x);
-        p.add(egui::Shape::convex_polygon(vec![start + dir * 3.0, start - dir * 1.2 + perp * 2.6, start - dir * 1.2 - perp * 2.6], col, Stroke::NONE));
+        reset_arrow(p, r.center(), col);
         resp
     }
 
@@ -1087,6 +1073,24 @@ fn run_when_at(from: f64, until: f64, next: bool, words: bool, clock: impl Fn(f6
         _ => (TEXT, LINE),
     };
     (text, fg, bg)
+}
+
+/// A circular arrow ("start over") around `c`, about 12 points across: an open circle from the
+/// top right round to the top left, the arrow head at its start.
+fn reset_arrow(p: &egui::Painter, c: Pos2, col: Color32) {
+    let rad = 5.0;
+    let pts: Vec<Pos2> = (0..=24)
+        .map(|i| {
+            let a = (-55.0 + i as f32 * 12.5_f32).to_radians();
+            Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+    let a = (-55.0_f32).to_radians();
+    let start = Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin());
+    let dir = Vec2::new(a.sin(), -a.cos());
+    let perp = Vec2::new(-dir.y, dir.x);
+    p.add(egui::Shape::convex_polygon(vec![start + dir * 3.0, start - dir * 1.2 + perp * 2.6, start - dir * 1.2 - perp * 2.6], col, Stroke::NONE));
 }
 
 impl App {
@@ -2692,7 +2696,7 @@ impl App {
         self.calc_card(ui, c);
         ui.add_space(12.0);
         if ui.add(egui::Button::new(RichText::new("Messung neu starten").font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
-            self.shared.lock().unwrap().reset = Some(c.id);
+            self.reset_char(c.id);
         }
     }
 

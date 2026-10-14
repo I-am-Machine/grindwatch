@@ -59,6 +59,12 @@ const PLAN_RUNS: usize = 2;
 const START_POS: Pos2 = Pos2::new(40.0, 80.0);
 /// A moved overlay is saved once it has stood still this long (the move itself is Windows').
 const SETTLE: Duration = Duration::from_millis(600);
+/// A click on the circular arrow beside a panel arms it; a second click within this time starts
+/// the character's measurement over.
+const RESET_CONFIRM: Duration = Duration::from_secs(10);
+/// After a measurement was started over, its panel repaints every change at once for this long:
+/// the engine restarts it with its next tick, and the panel shows "misst…" right after.
+const RESET_FRESH: Duration = Duration::from_secs(4);
 
 /// The overlay's state in the window (the settings themselves are saved in the config).
 #[derive(Default)]
@@ -88,6 +94,12 @@ pub(super) struct OverlayUi {
     /// A move with the cross of the small buttons, and the panels' place during it.
     moving: Option<Move>,
     drag: Option<(i32, i32)>,
+    /// The panel (game window id) whose circular arrow was clicked once and waits for the second
+    /// click (see `RESET_CONFIRM`).
+    reset_ask: Option<(isize, Instant)>,
+    /// The character (game window id) whose measurement was last started over, and when (see
+    /// `RESET_FRESH`).
+    reset_sent: Option<(isize, Instant)>,
     #[cfg(windows)]
     searched_buttons: Option<Instant>,
 }
@@ -132,6 +144,19 @@ impl Move {
 
 fn overview_handle_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("grindwatch_overlay_buttons")
+}
+
+/// The circular arrow beside the panel of game window `id` was clicked. The first click arms it
+/// (false); a second one within `RESET_CONFIRM` starts the measurement over (true). A click on
+/// another panel's arrow, or one that comes too late, arms that one instead.
+fn reset_confirmed(ask: &mut Option<(isize, Instant)>, id: isize, now: Instant) -> bool {
+    match ask.take() {
+        Some((armed, at)) if armed == id && now.duration_since(at) <= RESET_CONFIRM => true,
+        _ => {
+            *ask = Some((id, now));
+            false
+        }
+    }
 }
 
 /// Readies our own button windows (Windows): see `win::ready_button`. Their windows are found by
@@ -456,7 +481,7 @@ impl App {
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT))
-                .on_hover_text("Eigene Fenster über dem Spiel, sie greifen nicht ins Spiel ein. Daneben zwei kleine Knöpfe: das Auge blendet aus und ein, am Kreuz ziehst du es an eine andere Stelle.");
+                .on_hover_text("Eigene Fenster über dem Spiel, sie greifen nicht ins Spiel ein. Daneben kleine Knöpfe: das Auge blendet aus und ein, der Kreispfeil startet die Messung des Chars neu, am Kreuz ziehst du es an eine andere Stelle.");
             ui.add_space(4.0);
             if ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed() {
                 // Switched on: shown, also when it was folded away before.
@@ -486,7 +511,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     let choices = [
-                        ("Auf jedem Spielfenster", "Ein Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die zwei kleinen Knöpfe daneben. Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
+                        ("Auf jedem Spielfenster", "Ein Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die kleinen Knöpfe daneben (Ausblenden, Messung neu starten, Verschieben). Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
                         ("Übersicht in einem Fenster", "Ein Fenster mit allen Chars untereinander, frei verschiebbar."),
                         ("Beides", "Die Felder auf den Spielfenstern und die Übersicht."),
                     ];
@@ -652,7 +677,8 @@ impl App {
         let rect = self.overlay.overview_rect.unwrap_or_else(|| Rect::from_min_size(o.pos.map(Pos2::from).unwrap_or_else(|| first_place(ctx, width)), size));
         let monitor = ctx.input(|i| i.raw.viewports.get(&overlay_id()).and_then(|v| v.monitor_size).or(i.viewport().monitor_size));
         let at = handle::beside(rect, monitor.map_or(f32::INFINITY, |m| m.x));
-        let look = Look { hidden: o.hidden, opacity: o.opacity_pct.clamp(40, 100) as f32 / 100.0 };
+        // The overview is of all characters: no arrow to start one over.
+        let look = Look { hidden: o.hidden, opacity: o.opacity_pct.clamp(40, 100) as f32 / 100.0, reset: None };
         self.overlay.handle.show(ctx, overview_handle_id(), format!("{}Übersicht", handle::TITLE_PREFIX), at, true, look);
         #[cfg(windows)]
         if handles_ready(std::iter::once((format!("{}Übersicht", handle::TITLE_PREFIX), &mut self.overlay.handle)), &mut self.overlay.searched_buttons) {
@@ -738,11 +764,29 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Starts the measurement of the character on game window `id` over ("Messung neu starten"
+    /// in its view, or the circular arrow beside its panel): the engine restarts it with its
+    /// next tick, and its panel shows the fresh figures as soon as they come.
+    pub(super) fn reset_char(&mut self, id: isize) {
+        self.shared.lock().unwrap().reset = Some(id);
+        self.overlay.reset_sent = Some((id, Instant::now()));
+        self.overlay.reset_ask = None;
+    }
+
     /// What happened on the small buttons: the eye folds the overlay away or back, the cross
-    /// starts, follows and ends a move.
+    /// starts, follows and ends a move, the circular arrow starts the character over once it
+    /// was clicked twice.
     fn overlay_events(&mut self, ctx: &egui::Context, events: Vec<(Target, Event)>) {
         for (target, e) in events {
             match e {
+                Event::Reset => {
+                    if let Target::Panel(id) = target {
+                        if reset_confirmed(&mut self.overlay.reset_ask, id, Instant::now()) {
+                            self.reset_char(id);
+                        }
+                        ctx.request_repaint();
+                    }
+                }
                 Event::Toggle => {
                     self.overlay_move_end();
                     let mut s = self.notifier.state();
@@ -1284,6 +1328,23 @@ mod tests {
         // 270 points for the chips: 54 + 74 + 114 in the first row, the rest in the second.
         assert_eq!(b.rows, vec![0..3, 3..5]);
         assert_eq!(b.height, PLAN_TITLE_H + PLAN_GAP + PLAN_LINE_H + 2.0 * (CHIP_GAP + PLAN_LINE_H) + PLAN_BOTTOM + PLAN_GAP + 2.0 + PLAN_LINE_H);
+    }
+
+    #[test]
+    fn the_arrow_wants_a_second_click() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut ask = None;
+        assert!(!reset_confirmed(&mut ask, 7, t0));
+        assert_eq!(ask.map(|a| a.0), Some(7));
+        // Another panel's arrow: that one is armed instead, and its second click counts.
+        assert!(!reset_confirmed(&mut ask, 8, t0 + s(1)));
+        assert!(reset_confirmed(&mut ask, 8, t0 + s(5)));
+        assert_eq!(ask, None);
+        // Too late for the second click: armed anew.
+        assert!(!reset_confirmed(&mut ask, 7, t0));
+        assert!(!reset_confirmed(&mut ask, 7, t0 + RESET_CONFIRM + s(1)));
+        assert!(reset_confirmed(&mut ask, 7, t0 + RESET_CONFIRM + s(2)));
     }
 
     #[test]
