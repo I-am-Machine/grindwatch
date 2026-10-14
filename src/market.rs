@@ -101,6 +101,11 @@ pub struct Observation {
     /// game's shop search (store title, item, amount and price, but no merchant and no map).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    /// The item window of this piece was read: its options and enchants are known, also when
+    /// there are none. A piece of gear (`gear`) without this says nothing about its worth and
+    /// is not kept by the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
     /// Unix seconds.
     pub seen_at: i64,
 }
@@ -113,7 +118,7 @@ impl Observation {
     /// news: it goes out again).
     fn dedup_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,
@@ -123,7 +128,8 @@ impl Observation {
             self.merchant.as_deref().unwrap_or("").to_lowercase(),
             self.affixes.join("|").to_lowercase(),
             self.cards.join("|").to_lowercase(),
-            self.source
+            self.source,
+            self.checked
         )
     }
 }
@@ -1538,7 +1544,7 @@ mod tests {
     use super::*;
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, seen_at: t }
     }
 
     #[test]

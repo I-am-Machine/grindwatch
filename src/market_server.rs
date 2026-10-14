@@ -297,6 +297,42 @@ fn full_map_names(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// Gear kept from before 1.3.14 without its item window read: rows with options (the window
+/// was read for them) are marked so, the rest goes, once, with a copy of the database before
+/// (`markt-vor-ausruestung.sqlite`). A price of gear says nothing with its options unknown.
+fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let items: Vec<String> = conn
+        .prepare("SELECT DISTINCT item FROM obs WHERE checked = 0")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let gear: Vec<String> = items.into_iter().filter(|i| crate::gear::is_gear(i)).map(|i| i.to_lowercase()).collect();
+    if gear.is_empty() {
+        return Ok(());
+    }
+    let mut doomed = 0i64;
+    for key in &gear {
+        conn.execute("UPDATE obs SET checked = 1 WHERE item_key = ?1 AND checked = 0 AND affixes != ''", params![key]).map_err(|e| e.to_string())?;
+        doomed += conn.query_row("SELECT COUNT(*) FROM obs WHERE item_key = ?1 AND checked = 0", params![key], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
+    }
+    if doomed == 0 {
+        return Ok(());
+    }
+    let backup = path.with_file_name("markt-vor-ausruestung.sqlite");
+    if !backup.exists() {
+        conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+    }
+    for key in &gear {
+        conn.execute("DELETE FROM obs WHERE item_key = ?1 AND checked = 0", params![key]).map_err(|e| e.to_string())?;
+    }
+    conn.execute_batch(
+        "DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+         UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+             last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// A piece of map values as the server keeps it, or `None` when it cannot be right (no map, a
 /// bad key, impossible times or numbers). Values that are only implausible (more kills per hour
 /// than an autohunt makes, an item the item list does not know) are left out of it, the rest of
@@ -493,7 +529,8 @@ impl Db {
                 merchant TEXT NOT NULL DEFAULT '',
                 affixes TEXT NOT NULL DEFAULT '',
                 cards TEXT NOT NULL DEFAULT '',
-                source TEXT NOT NULL DEFAULT ''
+                source TEXT NOT NULL DEFAULT '',
+                checked INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -508,7 +545,7 @@ impl Db {
         // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards: the
         // columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -536,6 +573,7 @@ impl Db {
         .map_err(|e| e.to_string())?;
         clean_up(&conn, path)?;
         full_map_names(&conn)?;
+        gear_needs_window(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -802,6 +840,12 @@ impl Db {
                 continue;
             };
             let key = item.to_lowercase();
+            // A piece of gear may carry options or enchants only its item window shows: a price
+            // without the window read says nothing and is not kept, from the shop search either.
+            if crate::gear::is_gear(&item) && !o.checked {
+                rep.rejected += 1;
+                continue;
+            }
             let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
             // Trackers before 1.2.3 send the window's title "Merchant Shop - Name" as the store's.
             if merchant.is_empty() {
@@ -822,8 +866,8 @@ impl Db {
             let hour = o.seen_at.div_euclid(3600);
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                     params![
                         item,
                         key,
@@ -840,7 +884,8 @@ impl Db {
                         merchant,
                         affixes,
                         cards,
-                        source
+                        source,
+                        o.checked
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -848,7 +893,7 @@ impl Db {
                 // The same row again, now with more of the piece read (its options, then its
                 // enchants; the cards from the item window's title where the list cut the name):
                 // a fuller list replaces the one kept, a shorter one never does.
-                if !affixes.is_empty() || !cards.is_empty() {
+                if !affixes.is_empty() || !cards.is_empty() || o.checked {
                     let kept: Option<(i64, String, String)> = tx
                         .query_row(
                             "SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8",
@@ -859,9 +904,7 @@ impl Db {
                         .map_err(|e| e.to_string())?;
                     if let Some((id, old_affixes, old_cards)) = kept {
                         let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
-                        if a != old_affixes || c != old_cards {
-                            tx.execute("UPDATE obs SET affixes = ?1, cards = ?2 WHERE id = ?3", params![a, c, id]).map_err(|e| e.to_string())?;
-                        }
+                        tx.execute("UPDATE obs SET affixes = ?1, cards = ?2, checked = max(checked, ?3) WHERE id = ?4", params![a, c, o.checked, id]).map_err(|e| e.to_string())?;
                     }
                 }
                 rep.duplicates += 1;
@@ -1737,7 +1780,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -1783,10 +1826,11 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        // The hammer's merchant was never read: no offer, it goes.
-        assert_eq!(rows, [("".to_string(), "Annex".to_string()), ("".to_string(), "Seller_9".to_string())]);
+        // The hammer's merchant was never read: no offer, it goes. The Jur is gear whose options
+        // were never read (see `gear_needs_window`): it goes as well, the card stays.
+        assert_eq!(rows, [("".to_string(), "Annex".to_string())]);
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 2, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 1, "opening again changes nothing");
     }
 
     #[test]
@@ -2141,6 +2185,43 @@ mod tests {
         let offers = db.offers("Elunium", 7, "", now, 60).unwrap().unwrap();
         let found = offers.iter().find(|x| x.price == 95_000).unwrap();
         assert_eq!((found.shop.as_str(), found.merchant.as_str(), found.map.as_str(), found.source.as_str()), ("Dungeon Stuff", "", "", market::SEARCH));
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Gear without its item window read says nothing: not kept, from a store or the shop
+    /// search; a material needs no window. Gear kept from before without options goes once.
+    #[test]
+    fn gear_needs_its_item_window() {
+        let path = temp_db("gear");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let unchecked = |item: &str| Observation { checked: false, seen_at: now - 30, ..o(item, 100_000, StoreKind::Vending, 30) };
+        let rep = db.insert(INSTALL, &[unchecked("+7 Blade"), unchecked("Guard"), unchecked("[Costume] Angel's Veil"), unchecked("Elunium")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 3), "only the material");
+        let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Guard") };
+        assert_eq!(db.insert(INSTALL, &[hit], now).unwrap().rejected, 1, "the shop search shows no options either");
+        // The window read: kept, also with no options at all.
+        assert_eq!(db.insert(INSTALL, &[Observation { seen_at: now - 20, ..o("Guard", 100_000, StoreKind::Vending, 20) }], now).unwrap().accepted, 1);
+        let checked: i64 = db.conn.query_row("SELECT checked FROM obs WHERE item_key = 'guard'", [], |r| r.get(0)).unwrap();
+        assert_eq!(checked, 1);
+        // Rows of an older version: gear with options was read, gear without goes, a material stays.
+        for (item, affixes) in [("Blade", ""), ("Arc Wand", "MATK +23"), ("Jellopy", "")] {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, affixes)
+                     VALUES (?1, ?2, 0, 5000, 'prontera', ?3, ?4, ?3, ?5, 'Annex', ?6)",
+                    params![item, item.to_lowercase(), now - 100, (now - 100) / 3600, INSTALL, affixes],
+                )
+                .unwrap();
+            db.conn.execute("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)", params![item.to_lowercase(), item, now - 100]).unwrap();
+        }
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let kept: Vec<(String, i64)> = db.conn.prepare("SELECT item_key, checked FROM obs ORDER BY item_key").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(kept, [("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0)]);
+        assert!(path.with_file_name("markt-vor-ausruestung.sqlite").exists());
+        assert_eq!(db.item_name("blade").unwrap(), None, "left the item list");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

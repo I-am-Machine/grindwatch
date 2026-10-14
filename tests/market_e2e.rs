@@ -127,6 +127,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 affixes: r.affixes.clone(),
                 cards: r.cards.clone(),
                 source: String::new(),
+                checked: true,
                 seen_at: now - 5,
             })
         })

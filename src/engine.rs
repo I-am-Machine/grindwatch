@@ -3367,6 +3367,7 @@ impl Engine {
                     affixes: r.affixes,
                     cards: r.cards,
                     source: String::new(),
+                    checked: false,
                     seen_at: at,
                 })
                 .collect();

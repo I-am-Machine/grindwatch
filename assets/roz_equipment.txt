@@ -1,0 +1,1661 @@
+# Gear of the Ragnarok Zero client (tools/equipment.py): name, type
+Acolyte Gloves	Accessory
+Advanced Guild Arc Wand	One-Handed Staff
+Advanced Guild Boots	Shoes
+Advanced Guild Claymore	Two-Handed Sword
+Advanced Guild Cleaver	One-Handed Axe
+Advanced Guild Destruction Staff	Two-Handed Staff
+Advanced Guild Fist	Knuckle
+Advanced Guild Flamberge	Sword
+Advanced Guild Gladius	Dagger
+Advanced Guild Greaves	Shoes
+Advanced Guild Guitar	Instrument
+Advanced Guild Healing Staff	One-Handed Staff
+Advanced Guild Hunter Bow	Bow
+Advanced Guild Jamadhar	Katar
+Advanced Guild Lance	Two-Handed Spear
+Advanced Guild Lariat	Whip
+Advanced Guild Manteau	Garment
+Advanced Guild Morning Star	Mace
+Advanced Guild Muffler	Garment
+Advanced Guild Pike	One-Handed Spear
+Advanced Guild Plate Armor	Armor
+Advanced Guild Robe	Armor
+Advanced Guild Shoes	Shoes
+Advanced Guild Suit	Armor
+Advanced Guild Two-Handed Axe	Two-Handed Axe
+Adventurer's Suit	Armor
+Aerial	Headgear
+Alchemist Guild Chain	Mace
+Alice Wig	Headgear
+Ancient Cape	Garment
+Angel Wing	Headgear
+Angel's Kiss	Headgear
+Angel's Reincarnation	Shoes
+Angelic Cardigan	Garment
+Angelic Guard	Shield
+Angelic Protection	Armor
+Angled Glasses	Headgear
+Angry Snarl	Headgear
+Annoyed Mask	Headgear
+Antlers	Headgear
+Apple of Archer	Headgear
+Arbalest	Bow
+Arc Wand	One-Handed Staff
+Archeologist's Shoes	Shoes
+Armor	Armor
+Assassin Dagger	Dagger
+Assassin Guild Katar	Katar
+Axe	One-Handed Axe
+Baby Shark Bag	Garment
+Ballista	Bow
+Banana Hat	Headgear
+Bandana	Headgear
+Bard Guild Violin	Musical Instrument
+Basic Guild Arc Wand	One-Handed Staff
+Basic Guild Boots	Shoes
+Basic Guild Claymore	Two-Handed Sword
+Basic Guild Cleaver	One-Handed Axe
+Basic Guild Destruction Staff	Two-Handed Staff
+Basic Guild Fist	Knuckle
+Basic Guild Flamberge	Sword
+Basic Guild Gladius	Dagger
+Basic Guild Greaves	Shoes
+Basic Guild Guitar	Instrument
+Basic Guild Healing Staff	One-Handed Staff
+Basic Guild Hunter Bow	Bow
+Basic Guild Hypnotist's Staff	One-Handed Staff
+Basic Guild Jamadhar	Katar
+Basic Guild Lance	Two-Handed Spear
+Basic Guild Lariat	Whip
+Basic Guild Manteau	Garment
+Basic Guild Morning Star	Mace
+Basic Guild Muffler	Garment
+Basic Guild Pike	One-Handed Spear
+Basic Guild Plate Armor	Armor
+Basic Guild Robe	Armor
+Basic Guild Shoes	Shoes
+Basic Guild Suit	Armor
+Basic Guild Two-Handed Axe	Two-Handed Axe
+Bastard Sword	Two-Handed Sword
+Battle Axe	Two-Handed Axe
+Battle Hook	One-Handed Spear
+Bazerald	Dagger
+Beanie	Headgear
+Beginner New Cutter	Dagger
+Belt	Accessory
+Bible	Book
+Big Ribbon	Headgear
+Binoculars	Headgear
+Biretta	Headgear
+Black Witch Hat	Headgear
+Blacksmith Guild Axe	Two-Handed Axe
+Blade	Sword
+Blade Whip	Whip
+Bloody Axe	Two-Handed Axe
+Blue Fish	Headgear
+Blue Hairband	Headgear
+Bomb Wick	Headgear
+Bone Helm	Headgear
+Bongun Hat	Headgear
+Book	Book
+Book of Billows	Book
+Book of Gust of Wind	Book
+Book of Mother Earth	Book
+Book of the Apocalypse	Book
+Book of the Blazing Sun	Book
+Boots	Shoes
+Bow	Bow
+Bow Thimble	Accessory
+Broad Sword	Two-Handed Sword
+Broadsword	Two-Handed Sword
+Brooch	Accessory
+Buckler	Shield
+Bulb Band	Headgear
+Bunny Band	Headgear
+Buster	Two-Handed Axe
+Cake Hat	Headgear
+Candle	Headgear
+Cap	Headgear
+Chain	Mace
+Chain Mail	Armor
+Chef Hat	Headgear
+Chemeti Whip	Whip
+Cigarette	Headgear
+Circlet	Headgear
+Claw	Knuckle
+Claymore	Two-Handed Sword
+Cleaver	One-Handed Axe
+Clip	Accessory
+Cloak	Garment
+Clock Casket	Headgear
+Clock Tower Manager Headphones	Headgear
+Clown Nose	Headgear
+Club	Mace
+Coat	Armor
+Coif	Headgear
+Composite Bow	Bow
+Corsair	Helmet
+Costume Shiba Inu	Costume
+Costume Sparkler Fountain (Bound)	Costume
+Cotton Shirt	Armor
+Crescent Scythe	Two-Handed Spear
+Criatura Academy Hat	Headgear
+Cross Hat	Headgear
+Crossbow	Bow
+Crown	Headgear
+Crusader Knight Blade	Sword
+Crystal Pumps	Shoes
+Cursed Emerald Earring	Accessory
+Cute Blue Ribbon	Headgear
+Cute Green Ribbon	Headgear
+Cute Red Ribbon	Headgear
+Cute Ribbon	Headgear
+Cute White Ribbon	Headgear
+Cutlus	Sword
+Cutter	Dagger
+Dagger	Dagger
+Damascus	Dagger
+Dancer Guild Rope	Whip
+Decorative Mushroom	Headgear
+Diamond Ring	Accessory
+Dirk	Dagger
+Diver Goggles	Headgear
+Doctor Band	Headgear
+Double Ten Day Guardian Shield (Bound)	Costume
+Ear Muffs	Headgear
+Earring	Accessory
+Egg Shell	Headgear
+Electric Wire	Whip
+Encyclopedia	Book
+Erupting Flame Katar	Katar
+Evil Bone Wand	One-Handed Staff
+Evil Wing	Headgear
+Expedition Boots	Shoes
+Expedition Magic Ring	Accessory
+Expedition Manteau	Garment
+Expedition Muffler	Garment
+Expedition Ring	Accessory
+Expedition Shoes	Shoes
+Expedition's Armor	Armor
+Expedition's Robe	Armor
+Eye Patch	Headgear
+Falchion	Sword
+Fancy Flower	Headgear
+Fashionable Glasses	Headgear
+Feather Bonnet	Headgear
+Finger	Knuckle
+Fireblend	Sword
+Fist	Knuckle
+Flail	Mace
+Flamberge	Sword
+Flower Band	Headgear
+Flower Hairpin	Headgear
+Flower Ring	Accessory
+Formal Suit	Armor
+Fortune Sword	Dagger
+Frog Hat	Headgear
+Gakkung Bow	Bow
+Gangster Mask	Headgear
+Gas Mask	Headgear
+Geek Glasses	Headgear
+Gemmed Sallet	Headgear
+Gentleman's Staff	One-Handed Staff
+Ghost Bandana	Headgear
+Giant Band Aid	Headgear
+Gladius	Dagger
+Glaive	Two-Handed Spear
+Glasses	Headgear
+Glittering Jacket	Armor
+Glove	Accessory
+Goblin Leader Mask	Headgear
+Goblin Mask	Headgear
+Goggles	Headgear
+Golden Gear	Headgear
+Golden Mace	Mace
+Grampa Beard	Headgear
+Grand Circlet	Headgear
+Great Axe	Two-Handed Axe
+Great Bow	Bow
+Green Feeler	Headgear
+Grimtooth	Dagger
+Guard	Shield
+Guard's Boots	Shoes
+Guardian Knight's Sword	Sword
+Guild Parma	Shadow Equipment
+Guild Shield (Calm)	Shadow Equipment
+Guild Shield (Embrace)	Shadow Equipment
+Guild Shield (Passion)	Shadow Equipment
+Guild Shield (Wisdom)	Shadow Equipment
+Guisarme	Two-Handed Spear
+Guitar	Instrument
+Gumoongoh	Instrument
+Haedonggum	Sword
+Hair Band	Headgear
+Hair Brush	Headgear
+Halberd	Two-Handed Spear
+Hallberd	Two-Handed Spear
+Halo	Headgear
+Hammer	Two-Handed Axe
+Harp	Instrument
+Hat	Headgear
+Headset	Headgear
+Heart Hairpin	Headgear
+Hellfire	Two-Handed Spear
+Helm	Headgear
+High Heels	Shoes
+Hill Patrol Boots	Shoes
+Holy Robe	Armor
+Hood	Garment
+Hora	Knuckle
+Hot-blooded Headband	Headgear
+Hunter Bow	Bow
+Hunter Guild Gakkung Bow	Bow
+Indian Fillet	Headgear
+Iron Cain	Headgear
+Jack be Dandy	Headgear
+Jacket	Armor
+Jamadhar	Katar
+Javelin	One-Handed Spear
+Jewel Crown	Headgear
+Joker Claw	Knuckle
+Joker Jester	Headgear
+Jur	Katar
+Katana	Two-Handed Sword
+Katar	Katar
+Katar of Piercing Wind	Katar
+Katzbalger	Two-Handed Sword
+Khalitzburg Knight Armor	Armor
+Khalitzburg Knight Helm	Headgear
+Kitsune Mask	Headgear
+Kitty Band	Headgear
+Knife	Dagger
+Knight Claymore	Two-Handed Sword
+Knuckle Duster	Knuckle
+Knuckle Dusters	Knuckle
+Lance	Two-Handed Spear
+Light Epsilon	Two-Handed Axe
+Long Mace	Mace
+Lord's Clothes	Armor
+Lute	Instrument
+Mace	Mace
+Mage Coat	Armor
+Magician Hat	Headgear
+Magician's Gloves	Accessory
+Main Gauche	Dagger
+Majestic Goat	Headgear
+Mantle	Armor
+Marionette Doll	Headgear
+Mask	Headgear
+Masquerade	Headgear
+Matyr's Leash	Accessory
+Memory Book	Shield
+Mighty Staff	One-Handed Staff
+Mine Hat	Headgear
+Mini Propeller	Headgear
+Mirror Shield	Shield
+Model Training Hat	Headgear
+Monk Hat	Headgear
+Monocle	Headgear
+Moonlight Dagger	Dagger
+Morning Star	Mace
+Mr. Scream	Headgear
+Mr. Smile	Headgear
+Muffler	Garment
+Munak Hat	Headgear
+Muramasa	Two-Handed Sword
+Necklace	Accessory
+Ninja Suit	Armor
+Nordfeld Mantle	Armor
+Nordfeld Onyx Helm	Helm
+Nordfeld Platinum Helm	Helm
+Nordfeld Soldier's Armor	Armor
+Nordium Plate	Armor
+Novice Adventurer's Suit	Armor
+Novice Armlet	Accessory
+Novice Battle Axe	Two-Handed Axe
+Novice Composite Bow	Bow
+Novice Cutter	Dagger
+Novice Falchion	Sword
+Novice Mace	Mace
+Novice Main Gauche	Dagger
+Novice Rod	One-Handed Staff
+Nurse Cap	Headgear
+Nut Shell	Headgear
+Odin Church Bible	Book
+Odin Church Knuckle Duster	Knuckle
+Opera Masque	Headgear
+Opera Phantom Mask	Headgear
+Orc Archer Bow	Bow
+Orc Helm	Headgear
+Orc Hero Headdress	Headgear
+Orcish Axe	One-Handed Axe
+Orcish Sword	Sword
+Owl D. Stick	One-Handed Staff
+Oxygen Mask	Headgear
+Panda Hat	Headgear
+Pantie	Armor
+Partizan	Two-Handed Spear
+Ph.D Hat	Headgear
+Pike	One-Handed Spear
+Pipe	Headgear
+Pirate Bandana	Headgear
+Plate	Armor
+Pocket Watch Ornament	Headgear
+Poker Face	Headgear
+Pole Axe	One-Handed Spear
+Poo Poo Hat	Headgear
+Poring Hat	Headgear
+Poring Village Carrot	Headgear
+Poring Village Leek	Headgear
+Pretend Murdered	Headgear
+Prison Guard	Katar
+Prison Uniform	Armor
+Prisoner's Diary	Book
+Puente Robe	Armor
+Purple Glasses	Headgear
+Quadrille	Mace
+Queen's Whip	Whip
+Rabbit Pattern Shirt	Armor
+Raccoon Hat	Headgear
+Ragamuffin Manteau	Garment
+Rainbow Eggshell	Headgear
+Rante Whip	Whip
+Rapier	Sword
+Red Bandana	Headgear
+Red Oath Ring	Accessory
+Ribbon	Headgear
+Ring	Accessory
+Ring Pommel Saber	Sword
+Ring of Blue Oath	Accessory
+Rod	One-Handed Staff
+Rogue Guild Dagger	Dagger
+Romantic Flower	Headgear
+Romantic Gent	Headgear
+Romantic Leaf	Headgear
+Rope	Whip
+Rosary	Accessory
+Royal Knight Lance	Two-Handed Spear
+Royal Knight's Broadsword	Two-Handed Sword
+Rudra Bow	Bow
+Saber	Sword
+Safety Boots	Shoes
+Safety Helmet	Headgear
+Safety Ring	Accessory
+Sage Academy Tome of Magic	Book
+Sage's Diary	Book
+Saint's Robe	Armor
+Sakkat	Headgear
+Sandals	Shoes
+Scapulare	Armor
+Scimitar	Sword
+Scimiter	Sword
+Shackles	Shoes
+Shield	Shield
+Shimmering Opal Earrings	Accessory
+Shining Bastard Sword	Two-Handed Sword
+Shining Boots	Shoes
+Shining Buckler	Shield
+Shining Chain Mail	Armor
+Shining Clip	Accessory
+Shining Cloak	Garment
+Shining Formal Dress	Armor
+Shining Great Bow	Bow
+Shining Guard	Shield
+Shining Guisarme	Two-Handed Spear
+Shining Hammer	Two-Handed Axe
+Shining Hood	Garment
+Shining Long Coat	Armor
+Shining Metal Staff	Two-Handed Staff
+Shining Muffler	Garment
+Shining Ring Pommel Saber	Sword
+Shining Saint's Robe	Armor
+Shining Sandals	Shoes
+Shining Shield	Shield
+Shining Shoes	Shoes
+Shining Short Spear	One-Handed Spear
+Shining Smasher	Mace
+Shining Stiletto	Dagger
+Shining Thief Clothes	Armor
+Shining Tights	Armor
+Shining Wand	One-Handed Staff
+Shining Windhawk	One-Handed Axe
+Shoes	Shoes
+Short Spear	One-Handed Spear
+Silk Robe	Armor
+Silver Guard	Shield
+Silver Ring	Accessory
+Silver Robe	Armor
+Skull Ring	Accessory
+Slayer	Two-Handed Sword
+Small Ribbons	Headgear
+Smasher	Mace
+Smokie Leaf	Headgear
+Sombrero	Headgear
+Soul Staff	Two-Handed Staff
+Spear	One-Handed Spear
+Sphinx Hat	Headgear
+Spike	Mace
+Spiky Band	Headgear
+Staff	One-Handed Staff
+Staff of Blue Flame	Two-Handed Staff
+Star Dust Blade	Sword
+Stellar	Headgear
+Stiletto	Dagger
+Sting Hat	Headgear
+Stop Post	Headgear
+Straw Hat	Headgear
+Striped Hairband	Headgear
+Stunner	Mace
+Subjugation Team Boots	Shoes
+Subjugation Team's Armor	Armor
+Subjugation Team's Ring	Accessory
+Subjugation Team's Shoulder Belt	Garment
+Sucsamad	Dagger
+Summer Festival Bracelet	Accessory
+Sunflower	Headgear
+Sunglasses	Headgear
+Surprised Mask	Headgear
+Sweet Gent	Headgear
+Sword	Sword
+Sword Mace	Mace
+Tablet	Book
+Tail	Whip
+Taming Ring	Special Equipment
+Thief Clothes	Armor
+Thief Handcuffs	Accessory
+Tiara	Headgear
+Tights	Armor
+Town Sword	Sword
+Trident	Two-Handed Spear
+Tsurugi	Sword
+Tulip Hairpin	Headgear
+Two-Handed Axe	Two-Handed Axe
+Two-Handed Sword	Two-Handed Sword
+Undershirt	Garment
+Unicorn Horn	Headgear
+Violin	Instrument
+Waghnak	Knuckle
+Wand	One-Handed Staff
+Wand of Flame	One-Handed Staff
+Wand of Ice	One-Handed Staff
+Wand of Occult	One-Handed Staff
+Wanderer Outer	Garment
+Wanderer's Sakkat	Helmet
+War Axe	One-Handed Axe
+Wedding Dress	Armor
+Wedding Veil	Headgear
+Welding Mask	Headgear
+Western Grace	Headgear
+Whip	Whip
+Wild Rose Hat	Headgear
+Wire Whip	Whip
+Witch's Broom	One-Handed Staff
+Wizard Guild Staff	Two-Handed Staff
+Wizard Hat	Headgear
+Wooden Mail	Armor
+Zealotus Mask	Headgear
+Zorro Masque	Headgear
+Zweihander	Two-Handed Sword
+[Costume] 3D Glasses	Costume
+[Costume] 3D Glasses (Bound)	Costume
+[Costume] Above the Clouds	Costume
+[Costume] Above the Clouds (Bound)	Costume
+[Costume] Abyss Helm	Costume
+[Costume] Abyss Helm (Bound)	Costume
+[Costume] Accordion Bag	Costume
+[Costume] Accordion Bag (Bound)	Costume
+[Costume] Adventurer's Hat	Costume
+[Costume] Adventurer's Hat (Bound)	Costume
+[Costume] Alchemist's Square Bag	Costume
+[Costume] Alchemist's Square Bag (Bound)	Costume
+[Costume] Alien Sunglasses - Green	Costume
+[Costume] Alien Sunglasses - Green (Bound)	Costume
+[Costume] Alien Sunglasses - Red	Costume
+[Costume] Alien Sunglasses - Red (Bound)	Costume
+[Costume] Always Watching	Costume
+[Costume] Always Watching (Bound)	Costume
+[Costume] American Shorthair Cat	Costume
+[Costume] American Shorthair Cat (Bound)	Costume
+[Costume] Analyze Eye	Costume
+[Costume] Analyze Eye (Bound)	Costume
+[Costume] Ancient Resonance	Costume
+[Costume] Ancient Resonance (Bound)	Costume
+[Costume] Ancient Rune	Costume
+[Costume] Angel Spirit Guides	Costume
+[Costume] Angel Spirit Guides (Bound)	Costume
+[Costume] Angel Stairs	Costume
+[Costume] Angel Stairs (Bound)	Costume
+[Costume] Angel Wing	Costume
+[Costume] Angel Wing (Bound)	Costume
+[Costume] Angel Wing Ears	Costume
+[Costume] Angel Wing Ears (Bound)	Costume
+[Costume] Angel of Happiness	Costume
+[Costume] Angel of Happiness (Bound)	Costume
+[Costume] Angel's Mini Silk Hat	Costume
+[Costume] Angel's Mini Silk Hat (Bound)	Costume
+[Costume] Angel's Stole	Costume
+[Costume] Angel's Stole (Bound)	Costume
+[Costume] Angel's Veil	Costume
+[Costume] Angel's Veil (Bound)	Costume
+[Costume] Angeling Bread Hat	Costume
+[Costume] Angeling Bread Hat (Bound)	Costume
+[Costume] Angeling Hat	Costume
+[Costume] Angeling Hat (Bound)	Costume
+[Costume] Angry Fish	Costume
+[Costume] Angry Fish (Bound)	Costume
+[Costume] Annoyed Mask	Costume
+[Costume] Annoyed Mask (Bound)	Costume
+[Costume] Antler Gentleman Hat	Costume
+[Costume] Antler Gentleman Hat (Bound)	Costume
+[Costume] Antlers	Costume
+[Costume] Antlers (Bound)	Costume
+[Costume] Aqua Ten-Gallon Hat	Costume
+[Costume] Aqua Ten-Gallon Hat (Bound)	Costume
+[Costume] Archangel Wings	Costume
+[Costume] Archangel Wings (Bound)	Costume
+[Costume] Archangel's Wing Headband	Costume
+[Costume] Archangel's Wing Headband (Bound)	Costume
+[Costume] Assassin Mask	Costume
+[Costume] Assassin Mask (Bound)	Costume
+[Costume] Aura of Obsession	Costume
+[Costume] Aura of Obsession (Bound)	Costume
+[Costume] Aurora in the Clouds	Costume
+[Costume] Aurora in the Clouds (Bound)	Costume
+[Costume] Auspicious Cloud	Costume
+[Costume] Auspicious Cloud (Bound)	Costume
+[Costume] Autumn Evening	Costume
+[Costume] Autumn Evening (Bound)	Costume
+[Costume] Baby Dragon	Costume
+[Costume] Baby Dragon (Bound)	Costume
+[Costume] Baby Panda	Costume
+[Costume] Baby Panda (Bound)	Costume
+[Costume] Baby Penguin	Costume
+[Costume] Baby Penguin (Bound)	Costume
+[Costume] Baby Shark Bag	Costume
+[Costume] Baby Shark Bag (Bound)	Costume
+[Costume] Baby Shark Hood	Costume
+[Costume] Baby Shark Hood (Bound)	Costume
+[Costume] Baby Shark Mask	Costume
+[Costume] Baby Shark Mask (Bound)	Costume
+[Costume] Baby Shark Mini-Me	Costume
+[Costume] Baby Shark Mini-Me (Bound)	Costume
+[Costume] Baby Wolf In Mouth	Costume
+[Costume] Baby Wolf In Mouth (Bound)	Costume
+[Costume] Bamboo Hat	Costume
+[Costume] Bamboo Hat (Bound)	Costume
+[Costume] Bat Stole	Costume
+[Costume] Bat Stole (Bound)	Costume
+[Costume] Beach Ball	Costume
+[Costume] Beach Ball (Bound)	Costume
+[Costume] Bear Candy Cart	Costume
+[Costume] Bear Candy Cart (Bound)	Costume
+[Costume] Bear Head	Costume
+[Costume] Bear Head (Bound)	Costume
+[Costume] Binoculars	Costume
+[Costume] Binoculars (Bound)	Headgear
+[Costume] Black Cat	Costume
+[Costume] Black Cat (Bound)	Costume
+[Costume] Black Glasses	Costume
+[Costume] Black Glasses (Bound)	Costume
+[Costume] Black Hand of Fate	Costume
+[Costume] Black Hand of Fate (Bound)	Costume
+[Costume] Black Rabbit	Costume
+[Costume] Black Rabbit (Bound)	Costume
+[Costume] Black Rabbit Headband	Costume
+[Costume] Black Rabbit Headband (Bound)	Costume
+[Costume] Black Ribbon	Costume
+[Costume] Black Ribbon (Bound)	Costume
+[Costume] Black Shiba Inu	Costume
+[Costume] Black Shiba Inu (Bound)	Costume
+[Costume] Black Shiba Inu Hat	Costume
+[Costume] Black Shiba Inu Hat (Bound)	Costume
+[Costume] Black Wind Black Tiger	Costume
+[Costume] Black Wind Black Tiger (Bound)	Costume
+[Costume] Black Witch Hat with Earflaps	Costume
+[Costume] Black Witch Hat with Earflaps (Bound)	Costume
+[Costume] Blaze Wave	Costume
+[Costume] Blaze Wave (Bound)	Costume
+[Costume] Blessing of Angels	Costume
+[Costume] Blessing of Angels (Bound)	Costume
+[Costume] Blinking Eyes	Costume
+[Costume] Blinking Eyes (Bound)	Costume
+[Costume] Blood Sucker	Costume
+[Costume] Blood Sucker (Bound)	Costume
+[Costume] Blue Angeling Wing	Costume
+[Costume] Blue Angeling Wing (Bound)	Costume
+[Costume] Blue Brain Hat (Bound)	Costume
+[Costume] Blue Fish	Costume
+[Costume] Blue Fish (Bound)	Costume
+[Costume] Blue Hairband	Costume
+[Costume] Blue Hairband (Bound)	Costume
+[Costume] Blue Pencil Bite	Costume
+[Costume] Blue Pencil Bite (Bound)	Costume
+[Costume] Blue Poring Balloon	Costume
+[Costume] Blue Poring Balloon (Bound)	Costume
+[Costume] Blue Sunbed	Costume
+[Costume] Blue Sunbed (Bound)	Costume
+[Costume] Blush	Costume
+[Costume] Blush (Bound)	Costume
+[Costume] Bone Helm	Costume
+[Costume] Bone Helm (Bound)	Costume
+[Costume] Bongun Hat	Costume
+[Costume] Bongun Hat (Bound)	Costume
+[Costume] Book of Magic	Costume
+[Costume] Book of Magic (Bound)	Costume
+[Costume] Boozer's Bottle	Costume
+[Costume] Boozer's Bottle (Bound)	Costume
+[Costume] Bow on Back	Costume
+[Costume] Bow on Back (Bound)	Costume
+[Costume] Boyfriend Wanted	Costume
+[Costume] Boyfriend Wanted (Bound)	Costume
+[Costume] Braided Half Up - Black	Costume
+[Costume] Braided Half Up - Black (Bound)	Costume
+[Costume] Braided Half Up - Blue	Costume
+[Costume] Braided Half Up - Blue (Bound)	Costume
+[Costume] Braided Half Up - Red	Costume
+[Costume] Braided Half Up - Red (Bound)	Costume
+[Costume] Braided Half Up - White	Costume
+[Costume] Braided Half Up - White (Bound)	Costume
+[Costume] Braided Half Up - Yellow	Costume
+[Costume] Braided Half Up - Yellow (Bound)	Costume
+[Costume] Brazier	Costume
+[Costume] Brazier (Bound)	Costume
+[Costume] Brilliant Golden Wings	Costume
+[Costume] Brilliant Golden Wings (Bound)	Costume
+[Costume] Brown Cat Ear Headband	Costume
+[Costume] Brown Cat Ear Headband (Bound)	Costume
+[Costume] Brown Paper Bag Hat (Middle)	Costume
+[Costume] Brown Paper Bag Hat (Middle) (Bound)	Costume
+[Costume] Brown Tabby Cat	Costume
+[Costume] Brown Tabby Cat (Bound)	Costume
+[Costume] Bunny Band	Costume
+[Costume] Bunny Band (Bound)	Costume
+[Costume] Bunny Headdress	Costume
+[Costume] Bunny Headdress (Bound)	Costume
+[Costume] Butterfly Hairpin	Costume
+[Costume] Butterfly Hairpin (Bound)	Costume
+[Costume] Cake Hat	Costume
+[Costume] Cake Hat (Bound)	Costume
+[Costume] Captain's Pipe	Costume
+[Costume] Captain's Pipe (Bound)	Costume
+[Costume] Capybara	Costume
+[Costume] Capybara (Bound)	Costume
+[Costume] Cat Donut	Costume
+[Costume] Cat Donut (Bound)	Costume
+[Costume] Cat Ear Hat	Costume
+[Costume] Cat Ear Hat (Bound)	Costume
+[Costume] Cat Eyes	Costume
+[Costume] Cat Eyes (Bound)	Costume
+[Costume] Cat Long Straight Hair - Black	Costume
+[Costume] Cat Long Straight Hair - Black (Bound)	Costume
+[Costume] Cat Long Straight Hair - White	Costume
+[Costume] Cat Long Straight Hair - White (Bound)	Costume
+[Costume] Cat Straw Hat	Costume
+[Costume] Cat's Mouth	Costume
+[Costume] Cat's Mouth (Bound)	Costume
+[Costume] Celestial Circle	Costume
+[Costume] Celestial Circle (Bound)	Costume
+[Costume] Charlie Beard	Costume
+[Costume] Charlie Beard (Bound)	Costume
+[Costume] Cheese Stick	Costume
+[Costume] Cheese Stick (Bound)	Costume
+[Costume] Chewy Gelato	Costume
+[Costume] Chewy Gelato (Bound)	Costume
+[Costume] Chewy Low Twin	Costume
+[Costume] Chewy Low Twin (Bound)	Costume
+[Costume] Chick Hat	Costume
+[Costume] Chick Hat (Bound)	Costume
+[Costume] Chicken beak	Costume
+[Costume] Chicken beak (Bound)	Costume
+[Costume] Chignon Loop	Costume
+[Costume] Chignon Loop (Bound)	Costume
+[Costume] Chignon Princess Wave - Yellow	Costume
+[Costume] Chignon Princess Wave - Yellow (Bound)	Costume
+[Costume] Christmas Wreath	Costume
+[Costume] Christmas Wreath (Bound)	Costume
+[Costume] Cigarette	Costume
+[Costume] Cigarette (Bound)	Costume
+[Costume] Circlet	Costume
+[Costume] Circlet (Bound)	Costume
+[Costume] Classic Hat	Costume
+[Costume] Classic Hat (Bound)	Costume
+[Costume] Classic Ribbon	Costume
+[Costume] Classic Ribbon (Bound)	Costume
+[Costume] Claw Hairpin	Costume
+[Costume] Claw Hairpin (Bound)	Costume
+[Costume] Clock Tower Manager Headphones	Costume
+[Costume] Clutch Bouquet	Costume
+[Costume] Clutch Bouquet (Bound)	Costume
+[Costume] Coif	Costume
+[Costume] Coif (Bound)	Costume
+[Costume] Coiled Snake Hat	Costume
+[Costume] Coiled Snake Hat (Bound)	Costume
+[Costume] Coiled White Snake Hat	Costume
+[Costume] Coiled White Snake Hat (Bound)	Costume
+[Costume] Colorful Eggshell	Costume
+[Costume] Colorful Eggshell (Bound)	Costume
+[Costume] Consecrate Fides Aureola	Costume
+[Costume] Consecrate Fides Aureola (Bound)	Costume
+[Costume] Cookie Ribbon	Costume
+[Costume] Cookie Ribbon (Bound)	Costume
+[Costume] Corsair	Costume
+[Costume] Corsair (Bound)	Costume
+[Costume] Cosmic Connection	Costume
+[Costume] Cosmic Connection (Bound)	Costume
+[Costume] Counting Sheep	Costume
+[Costume] Counting Sheep (Bound)	Costume
+[Costume] Counting Sheep - Red	Costume
+[Costume] Counting Sheep - Red (Bound)	Costume
+[Costume] Countless Stars	Costume
+[Costume] Countless Stars (Bound)	Costume
+[Costume] Crimson Explosion Wave	Costume
+[Costume] Crimson Explosion Wave (Bound)	Costume
+[Costume] Cross Hat	Costume
+[Costume] Cross Hat (Bound)	Costume
+[Costume] Crown	Costume
+[Costume] Crown (Bound)	Costume
+[Costume] Cube Mask (Mid) (Bound)	Costume
+[Costume] Cube Mask (Middle)	Costume
+[Costume] Cute Green Ribbon	Costume
+[Costume] Cute Green Ribbon (Bound)	Costume
+[Costume] Cute Ribbon	Costume
+[Costume] Cute Ribbon (Bound)	Costume
+[Costume] Daddy Shark Bag	Costume
+[Costume] Daddy Shark Bag (Bound)	Costume
+[Costume] Daddy Shark Hood	Costume
+[Costume] Daddy Shark Hood (Bound)	Costume
+[Costume] Dango Twin Tails - Black	Costume
+[Costume] Dango Twin Tails - Red	Costume
+[Costume] Dango Twin Tails - Red (Bound)	Costume
+[Costume] Dark Knight Mask	Costume
+[Costume] Dark Knight Mask (Bound)	Costume
+[Costume] Dark Night Veil	Costume
+[Costume] Dark Night Veil (Bound)	Costume
+[Costume] Demon King's Eye	Costume
+[Costume] Demon King's Eye (Bound)	Costume
+[Costume] Detective's Cap	Costume
+[Costume] Detective's Cap (Bound)	Costume
+[Costume] Deviruchi Apron	Costume
+[Costume] Deviruchi Apron (Bound)	Costume
+[Costume] Deviruchi Balloon	Costume
+[Costume] Deviruchi Balloon (Bound)	Costume
+[Costume] Deviruchi Cap	Costume
+[Costume] Deviruchi Cap (Bound)	Costume
+[Costume] Deviruchi Headphones	Costume
+[Costume] Deviruchi Headphones (Bound)	Costume
+[Costume] Diabolic Headphones	Costume
+[Costume] Diabolic Headphones (Bound)	Costume
+[Costume] Diabolic Rock Guitar	Costume
+[Costume] Diabolic Rock Guitar (Bound)	Costume
+[Costume] Dimensional Portal	Costume
+[Costume] Dimensional Portal (Bound)	Costume
+[Costume] Divine Phoenix	Costume
+[Costume] Divine Phoenix (Bound)	Costume
+[Costume] Double Tenth Hat	Costume
+[Costume] Double Tenth Hat (Bound)	Costume
+[Costume] Double Tenth Scarf	Costume
+[Costume] Double Tenth Scarf (Bound)	Costume
+[Costume] Dragon Warrior Cloak	Costume
+[Costume] Dragon Warrior Cloak (Bound)	Costume
+[Costume] Dragon Warrior Hat	Costume
+[Costume] Dragon Warrior Hat (Bound)	Costume
+[Costume] Dreamy Rose Long	Costume
+[Costume] Dreamy Rose Long (Bound)	Costume
+[Costume] Dripping Venom	Costume
+[Costume] Dripping Venom (Bound)	Costume
+[Costume] Drooping Argiope	Costume
+[Costume] Drooping Argiope (Bound)	Costume
+[Costume] Drooping Cat	Costume
+[Costume] Drooping Cat (Bound)	Costume
+[Costume] Drooping Fei-chai	Costume
+[Costume] Drooping Fei-chai (Bound)	Costume
+[Costume] Drooping Gray Cat	Costume Gear
+[Costume] Drooping Gray Cat (Bound)	Costume Gear
+[Costume] Drooping Pink Dolphin	Costume
+[Costume] Drooping Pink Dolphin (Bound)	Costume
+[Costume] Drooping Po	Costume
+[Costume] Drooping Po (Bound)	Costume
+[Costume] Drooping Shifu	Costume
+[Costume] Drooping Shifu (Bound)	Costume
+[Costume] Drooping Tigress	Costume
+[Costume] Drooping Tigress (Bound)	Costume
+[Costume] Drooping Toothless	Costume
+[Costume] Drooping Toothless (Bound)	Costume
+[Costume] Drooping White Cat	Costume
+[Costume] Drooping White Cat (Bound)	Costume
+[Costume] Drooping Wild Rose	Costume
+[Costume] Drooping Wild Rose (Bound)	Costume
+[Costume] Drooping Zhen	Costume
+[Costume] Drooping Zhen (Bound)	Costume
+[Costume] Dwarf Beard	Costume
+[Costume] Dwarf Beard (Bound)	Costume
+[Costume] Ear Muffs	Costume
+[Costume] Ear Muffs (Bound)	Costume
+[Costume] Ear of Devils Wing	Costume
+[Costume] Ear of Devils Wing (Bound)	Costume
+[Costume] Eclipse Hat	Costume
+[Costume] Eclipse Hat (Bound)	Costume
+[Costume] Egg Picky Doll	Costume
+[Costume] Egg Picky Doll (Bound)	Costume
+[Costume] Elder Devil Horn	Costume
+[Costume] Elder Devil Horn (Bound)	Costume
+[Costume] Electro Two-Side Up Hair	Costume
+[Costume] Electro Two-Side Up Hair (Bound)	Costume
+[Costume] Elven Ears	Costume
+[Costume] Elven Ears (Bound)	Costume
+[Costume] Evil Druid Hat	Costume
+[Costume] Evil Druid Hat (Bound)	Costume
+[Costume] Evil Wing	Costume
+[Costume] Evil Wing (Bound)	Costume
+[Costume] Experimental Spirit	Costume
+[Costume] Experimental Spirit (Bound)	Costume
+[Costume] Eyepatch	Costume
+[Costume] Eyepatch (Bound)	Costume
+[Costume] Fairy Hot Air Balloon	Costume
+[Costume] Fairy Hot Air Balloon (Bound)	Costume
+[Costume] Fairy Long Hair - Light Pink	Costume
+[Costume] Fairy Long Hair - Light Pink (Bound)	Costume
+[Costume] Fairy Long Hair - Silver	Costume
+[Costume] Fairy Long Hair - Silver (Bound)	Costume
+[Costume] Fairy of Eden	Costume
+[Costume] Fairy of Eden (Bound)	Costume
+[Costume] Fallen Angel Beret	Costume
+[Costume] Fallen Angel Beret (Bound)	Costume
+[Costume] Fallen Angel's Blessing	Costume
+[Costume] Fallen Angel's Blessing (Bound)	Costume
+[Costume] Fancy Bicycle	Costume
+[Costume] Fancy Bicycle (Bound)	Costume
+[Costume] Fancy Flower	Costume
+[Costume] Fancy Flower (Bound)	Costume
+[Costume] Feather Bonnet	Costume
+[Costume] Feather Bonnet (Bound)	Costume
+[Costume] Fedora	Costume
+[Costume] Fedora (Bound)	Costume
+[Costume] Fiendish Eye	Costume
+[Costume] Fiendish Eye (Bound)	Costume
+[Costume] Fin Helm	Costume
+[Costume] Fin Helm (Bound)	Costume
+[Costume] Firinto Scarf	Costume
+[Costume] Firinto Scarf (Bound)	Costume
+[Costume] Fluffy Bunny Cape	Costume
+[Costume] Fluffy Bunny Cape (Bound)	Costume
+[Costume] Fluttering Angel Wings	Costume
+[Costume] Fluttering Angel Wings (Bound)	Costume
+[Costume] Fluttering Blossom	Costume
+[Costume] Fluttering Blossom (Bound)	Costume
+[Costume] Fluttering Fallen Angel Wings	Costume
+[Costume] Fluttering Fallen Angel Wings (Bound)	Costume
+[Costume] Fluttering Golden Angel Wings	Costume
+[Costume] Fluttering Golden Angel Wings (Bound)	Costume
+[Costume] Fluttering Red Angel Wings	Costume
+[Costume] Fluttering Red Angel Wings (Bound)	Costume
+[Costume] Fluttering Vermilion Wings	Costume
+[Costume] Fluttering Vermilion Wings (Bound)	Costume
+[Costume] Fluttering Wings of Nature	Costume
+[Costume] Fluttering Wings of Nature (Bound)	Costume
+[Costume] Fox Ears	Costume
+[Costume] Fox Ears (Bound)	Costume
+[Costume] Frog Prince Hat	Costume
+[Costume] Frog Prince Hat (Bound)	Costume
+[Costume] Full Moon	Costume
+[Costume] Full Moon (Bound)	Costume
+[Costume] Funeral Hat	Costume
+[Costume] Funeral Hat (Bound)	Costume
+[Costume] Gabriel's Wings	Costume
+[Costume] Gabriel's Wings (Bound)	Costume
+[Costume] Galapago Hat	Costume
+[Costume] Galapago Hat (Bound)	Costume
+[Costume] Garden of Eden	Costume
+[Costume] Garden of Eden (Bound)	Costume
+[Costume] Gas Mask	Costume
+[Costume] Gas Mask (Bound)	Costume
+[Costume] Gerhard Von Devi Bag	Costume
+[Costume] Gerhard Von Devi Bag (Bound)	Costume
+[Costume] Ghost Bandana	Costume
+[Costume] Ghost Bandana (Bound)	Costume
+[Costume] Ghoul Mask	Costume
+[Costume] Ghoul Mask (Bound)	Costume
+[Costume] Giant Black Cat	Costume
+[Costume] Giant Black Cat (Bound)	Costume
+[Costume] Giant Cat Bag	Costume
+[Costume] Giant Cat Bag (Bound)	Costume
+[Costume] Giant Golden Bell	CostumeDEF : 0
+[Costume] Giant Golden Bell (Bound)	CostumeDEF : 0
+[Costume] Giant Lollipop	Costume
+[Costume] Giant Lollipop (Bound)	Costume
+[Costume] Giant Scythe of Baphomet	Costume
+[Costume] Giant Scythe of Baphomet (Bound)	Costume
+[Costume] Giant Shark	Costume
+[Costume] Giant Shark (Bound)	Costume
+[Costume] Globe Hat	Costume
+[Costume] Globe Hat (Bound)	Costume
+[Costume] Gloomy Pumpkin Hat	Costume
+[Costume] Gloomy Pumpkin Hat (Bound)	Costume
+[Costume] Goblin Leader Mask	Costume
+[Costume] Goblin Leader Mask (Bound)	Costume
+[Costume] Gold Shower	Costume
+[Costume] Gold Shower (Bound)	Costume
+[Costume] Golden Bunny Hairband	Costume
+[Costume] Golden Bunny Hairband (Bound)	Costume
+[Costume] Golden Gear	Costume
+[Costume] Golden Gear (Bound)	Costume
+[Costume] Golden Majestic Goat	Costume
+[Costume] Golden Majestic Goat (Bound)	Costume
+[Costume] Goldfish Head Hat	Costume
+[Costume] Goldfish Head Hat (Bound)	Costume
+[Costume] Grampa Beard	Costume
+[Costume] Grampa Beard (Bound)	Costume
+[Costume] Grand Circlet	Costume
+[Costume] Grand Circlet (Bound)	Costume
+[Costume] Grandma Shark Bag	Costume
+[Costume] Grandma Shark Bag (Bound)	Costume
+[Costume] Grandma Shark Hood	Costume
+[Costume] Grandma Shark Hood (Bound)	Costume
+[Costume] Grandpa Shark Bag	Costume
+[Costume] Grandpa Shark Bag (Bound)	Costume
+[Costume] Grandpa Shark Hood	Costume
+[Costume] Grandpa Shark Hood (Bound)	Costume
+[Costume] Green Feeler	Costume
+[Costume] Green Feeler (Bound)	Costume
+[Costume] Green Frog Hood	Costume
+[Costume] Green Frog Hood (Bound)	Costume
+[Costume] Green Sunbed	Costume
+[Costume] Green Sunbed (Bound)	Costume
+[Costume] Guild Recruitment Hat	Costume
+[Costume] Guild Recruitment Hat (Bound)	Costume
+[Costume] Gularing Doll	Costume
+[Costume] Gularing Doll (Bound)	Costume
+[Costume] Hair Buns - Black	Costume
+[Costume] Hair Buns - Black (Bound)	Costume
+[Costume] Hair Buns - Brown	Costume
+[Costume] Hair Buns - Brown (Bound)	Costume
+[Costume] Hair Buns - Green	Costume
+[Costume] Hair Buns - Green (Bound)	Costume
+[Costume] Hair Buns - Purple	Costume
+[Costume] Hair Buns - Purple (Bound)	Costume
+[Costume] Hair Buns - Red	Costume
+[Costume] Hair Buns - Red (Bound)	Costume
+[Costume] Hair Buns - White	Costume
+[Costume] Hair Buns - White (Bound)	Costume
+[Costume] Hair Buns - Yellow	Costume
+[Costume] Hair Buns - Yellow (Bound)	Costume
+[Costume] Half-Braided Hair - Blonde	Costume
+[Costume] Half-Braided Hair - Blonde (Bound)	Costume
+[Costume] Half-Rim Glasses	Costume
+[Costume] Half-Rim Glasses (Bound)	Costume
+[Costume] Halloween Hat	Costume
+[Costume] Halloween Hat (Bound)	Costume
+[Costume] Happiness Wings	Costume
+[Costume] Happiness Wings (Bound)	Costume
+[Costume] Happy Balloon	Costume
+[Costume] Happy Balloon (Bound)	Costume
+[Costume] Happy Summer Ribbon	Costume
+[Costume] Happy Summer Ribbon (Bound)	Costume
+[Costume] Happy Summer Wig	Costume
+[Costume] Happy Summer Wig (Bound)	Costume
+[Costume] Happy Walking A-ji	Costume
+[Costume] Happy Walking A-ji (Bound)	Costume
+[Costume] Heart Angel	Costume
+[Costume] Heart Angel (Bound)	Costume
+[Costume] Heart Choco Bag	Costume
+[Costume] Heart Choco Bag (Bound)	Costume
+[Costume] Helm	Costume
+[Costume] Helm (Bound)	Costume
+[Costume] Hero Mask	Costume
+[Costume] Hero Mask (Bound)	Costume
+[Costume] Hill Shrine	Costume
+[Costume] Hill Shrine (Bound)	Costume
+[Costume] Holiday of the Specter	Costume
+[Costume] Holiday of the Specter (Bound)	Costume
+[Costume] Honey Dipper	Costume
+[Costume] Honey Dipper (Bound)	Costume
+[Costume] Honey Pancake	Costume
+[Costume] Honey Pancake (Bound)	Costume
+[Costume] Hugging Cat	Costume
+[Costume] Hugging Cat (Bound)	Costume
+[Costume] Husky Hat	Costume
+[Costume] Husky Hat (Bound)	Costume
+[Costume] Ice Cream Hat	Costume
+[Costume] Ice Cream Hat (Bound)	Costume
+[Costume] Ice Flake Hat	Costume
+[Costume] Ice Flake Hat (Bound)	Costume
+[Costume] Ice Wing Ears	Costume
+[Costume] Ice Wing Ears (Bound)	Costume
+[Costume] Idol Standing Mic	Costume
+[Costume] Idol Standing Mic (Bound)	Costume
+[Costume] Idol's Flower Stage	Costume
+[Costume] Idol's Flower Stage (Bound)	Costume
+[Costume] Injured Bandage Eyepatch	Costume
+[Costume] Injured Bandage Eyepatch (Bound)	Costume
+[Costume] Ink Painting - Day	Costume
+[Costume] Ink Painting - Day (Bound)	Costume
+[Costume] Ink Painting - Night	Costume
+[Costume] Ink Painting - Night (Bound)	Costume
+[Costume] Intake - Purple	Costume
+[Costume] Intake - Purple (Bound)	Costume
+[Costume] Intake - Red	Costume
+[Costume] Intake - Red (Bound)	Costume
+[Costume] Intake - White	Costume
+[Costume] Intake - White (Bound)	Costume
+[Costume] Intake - Yellow	Costume
+[Costume] Intake - Yellow (Bound)	Costume
+[Costume] Jack (Bound)	Costume
+[Costume] Jack be Dandy	Costume
+[Costume] Jack be Dandy (Bound)	Costume
+[Costume] Jakk	Costume
+[Costume] Jester Hat	Costume
+[Costume] Jester Hat (Bound)	Costume
+[Costume] Jewel Crown	Costume
+[Costume] Jewel Crown (Bound)	Costume
+[Costume] Jubil Clock Tower	Costume
+[Costume] Jubil Clock Tower (Bound)	Costume
+[Costume] Judge Hat	Costume
+[Costume] Judge Hat (Bound)	Costume
+[Costume] Kachua's Lucky Key	Costume
+[Costume] Kachua's Lucky Key (Bound)	Costume
+[Costume] Kasa Wing Feather	Costume
+[Costume] Kasa Wing Feather (Bound)	Costume
+[Costume] Katashiro Flying	Costume
+[Costume] Katashiro Flying (Bound)	Costume
+[Costume] Kettle Hat	Costume
+[Costume] Kettle Hat (Bound)	Costume
+[Costume] Khalitzburg Helm	Costume
+[Costume] Khalitzburg Helm (Bound)	Costume
+[Costume] King Strawberry	Costume
+[Costume] King Strawberry (Bound)	Costume
+[Costume] King's Crown	Costume
+[Costume] King's Crown (Bound)	Costume
+[Costume] Kitty Band	Costume
+[Costume] Kitty Band (Bound)	Costume
+[Costume] Kiwi's Peak	Costume
+[Costume] Kiwi's Peak (Bound)	Costume
+[Costume] Kumamon Doll	Costume
+[Costume] Kumamon Mask	Costume
+[Costume] Labrys	Costume
+[Costume] Labrys (Bound)	Costume
+[Costume] Large Hibiscus	Costume
+[Costume] Large Hibiscus (Bound)	Costume
+[Costume] Large Orange Ribbon Muffler	Costume
+[Costume] Large Orange Ribbon Muffler (Bound)	Costume
+[Costume] Large Orc Hero Helm	Costume
+[Costume] Large Orc Hero Helm (Bound)	Costume
+[Costume] Lazy Cat Luke	Costume
+[Costume] Lazy Cat Luke (Bound)	Costume
+[Costume] Liberty Fort	Costume
+[Costume] Liberty Fort (Bound)	Costume
+[Costume] Light Tower	Costume
+[Costume] Light Tower (Bound)	Costume
+[Costume] Lightning Cloud	Costume
+[Costume] Lincoln Beard	Costume
+[Costume] Lincoln Beard (Bound)	Costume
+[Costume] Little Angel Doll	Costume
+[Costume] Little Angel Doll (Bound)	Costume
+[Costume] Little Aquarium	Costume
+[Costume] Little Aquarium (Bound)	Costume
+[Costume] Little Chickling	Costume
+[Costume] Little Chickling (Bound)	Costume
+[Costume] Little Deviling	Costume
+[Costume] Little Deviling (Bound)	Costume
+[Costume] Little Mermaid	Costume
+[Costume] Little Mermaid (Bound)	Costume
+[Costume] Lolita Two Side Up	Costume
+[Costume] Lolita Two Side Up (Bound)	Costume
+[Costume] Long Haired Cat Ears	Costume
+[Costume] Long Haired Cat Ears (Bound)	Costume
+[Costume] Long Haired Cat Ears - Blue	Costume
+[Costume] Long Haired Cat Ears - Blue (Bound)	Costume
+[Costume] Long Ponytail - Black	Costume
+[Costume] Long Ponytail - Black (Bound)	Costume
+[Costume] Long Ponytail - Red	Costume
+[Costume] Long Ponytail - Red (Bound)	Costume
+[Costume] Long Ponytail - Yellow	Costume
+[Costume] Long Ponytail - Yellow (Bound)	Costume
+[Costume] Long Tongue	Costume
+[Costume] Long Tongue (Bound)	Costume
+[Costume] Low Ponytail - Black (Mid)	Costume
+[Costume] Low Ponytail - Black (Mid) (Bound)	Costume
+[Costume] Low Ponytail - Brown (Mid)	Costume
+[Costume] Low Ponytail - Brown (Mid) (Bound)	Costume
+[Costume] Low Ponytail - Purple (Mid)	Costume
+[Costume] Low Ponytail - Purple (Mid) (Bound)	Costume
+[Costume] Low Ponytail - White (Mid)	Costume
+[Costume] Low Ponytail - White (Mid) (Bound)	Costume
+[Costume] Lucky Clover	Costume
+[Costume] Lucky Clover (Bound)	Costume
+[Costume] Lucky Tights	Costume
+[Costume] Lucky Tights (Bound)	Costume
+[Costume] Lunatic on Shoulder	Costume
+[Costume] Lunatic on Shoulder (Bound)	Costume
+[Costume] Magic Celestial Globe	Costume
+[Costume] Magic Celestial Globe (Bound)	Costume
+[Costume] Magic Circle	Costume
+[Costume] Magic Circle (Bound)	Costume
+[Costume] Magnolia's Hat	Costume
+[Costume] Magnolia's Hat (Bound)	Costume
+[Costume] Majestic Goat	Costume
+[Costume] Majestic Goat (Bound)	Costume
+[Costume] Majoruros Horns	Costume
+[Costume] Majoruros Horns (Bound)	Costume
+[Costume] Master of Darkness	Costume
+[Costume] Master of Darkness (Bound)	Costume
+[Costume] Master of Earth	Costume
+[Costume] Master of Earth (Bound)	Costume
+[Costume] Master of Fire	Costume
+[Costume] Master of Flame (Bound)	Costume
+[Costume] Master of Light and Darkness	Costume
+[Costume] Master of Light and Darkness (Bound)	Costume
+[Costume] Master of Water	Costume
+[Costume] Master of Water (Bound)	Costume
+[Costume] Master of Wind	Costume
+[Costume] Master of Wind (Bound)	Costume
+[Costume] Melody Wings	Costume
+[Costume] Melody Wings (Bound)	Costume
+[Costume] Meow Jelly Backpack	Costume
+[Costume] Meow Jelly Backpack (Bound)	Costume
+[Costume] Mermaid Headphones	Costume
+[Costume] Mermaid Headphones (Bound)	Costume
+[Costume] Mermaid's Longing	Costume
+[Costume] Mermaid's Longing (Bound)	Costume
+[Costume] Messenger of God	Costume
+[Costume] Messenger of God (Bound)	Costume
+[Costume] Mini Propeller	Costume
+[Costume] Mini Propeller (Bound)	Costume
+[Costume] Mini Scout Drone	Costume
+[Costume] Mini Scout Drone (Bound)	Costume
+[Costume] Mini Toothless	Costume
+[Costume] Mini Toothless (Bound)	Costume
+[Costume] Mommy Shark Bag	Costume
+[Costume] Mommy Shark Bag (Bound)	Costume
+[Costume] Mommy Shark Hood	Costume
+[Costume] Mommy Shark Hood (Bound)	Costume
+[Costume] Monochrome Cap	Costume
+[Costume] Monochrome Cap (Bound)	Costume
+[Costume] Monochrome Ribbon Hat	Costume
+[Costume] Monochrome Ribbon Hat (Bound)	Costume
+[Costume] Monocle	Costume
+[Costume] Monocle (Bound)	Costume
+[Costume] Moon Herald's Winged Robe	Costume
+[Costume] Moon Herald's Winged Robe (Bound)	Costume
+[Costume] Moon and Stars	Costume
+[Costume] Moon and Stars (Bound)	Costume
+[Costume] Moonlight Bell	Costume
+[Costume] Moonlight Bell (Bound)	Costume
+[Costume] Mosaic	Costume
+[Costume] Mosaic (Bound)	Costume
+[Costume] Mr. Smile	Headgear
+[Costume] Mr. Smile (Bound)	Headgear
+[Costume] Munak Hat	Costume
+[Costume] Munak Hat (Bound)	Costume
+[Costume] Muramasa Blade	Costume
+[Costume] Muramasa Blade (Bound)	Costume
+[Costume] Mystery Wing	Costume
+[Costume] Mystery Wing (Bound)	Costume
+[Costume] Mystic Rose	Costume
+[Costume] Mystic Rose (Bound)	Costume
+[Costume] Necktie	Costume
+[Costume] Necktie (Bound)	Costume
+[Costume] Neti Heart Bubblegum	Costume
+[Costume] Neti Heart Bubblegum (Bound)	Costume
+[Costume] Nine Tails	Costume
+[Costume] Nine-Tailed Fox Tail (Bound)	Costume
+[Costume] Nordfeld Onyx Helm	Costume
+[Costume] Nordfeld Onyx Helm (Bound)	Costume
+[Costume] Nordfeld Platinum Helm	Costume
+[Costume] Nordfeld Platinum Helm (Bound)	Costume
+[Costume] Nyang Straw Hat (Bound)	Costume
+[Costume] Observer	Costume
+[Costume] Observer (Bound)	Costume
+[Costume] Ocean Color Long Hair	Costume
+[Costume] Ocean Color Long Hair (Bound)	Costume
+[Costume] Octopus Balloon	Costume
+[Costume] Octopus Balloon (Bound)	Costume
+[Costume] Oliver Wolf Hood	Costume
+[Costume] Oliver Wolf Hood (Bound)	Costume
+[Costume] One Eyed Glasses	Costume
+[Costume] One Eyed Glasses (Bound)	Costume
+[Costume] One-Eyed Jack	Costume
+[Costume] One-Eyed Jack (Bound)	Costume
+[Costume] Opera Masque	Costume
+[Costume] Opera Masque (Bound)	Costume
+[Costume] Orbiting Skull	Costume
+[Costume] Orbiting Skull (Bound)	Costume
+[Costume] Over Protector	Costume
+[Costume] Over Protector (Bound)	Costume
+[Costume] Pagdaya	Helmet
+[Costume] Pagdaya (Bound)	Helmet
+[Costume] Pale Moon Hat	Costume
+[Costume] Pale Moon Hat (Bound)	Costume
+[Costume] Panda Rabbit	Costume
+[Costume] Panda Rabbit (Bound)	Costume
+[Costume] Papa Shovel Hat	Costume
+[Costume] Papa Shovel Hat (Bound)	Costume
+[Costume] Party Hat	Costume
+[Costume] Party Hat (Bound)	Costume
+[Costume] Party Member Recruitment Hat	Costume
+[Costume] Party Member Recruitment Hat (Bound)	Costume
+[Costume] Peace Gate	Costume
+[Costume] Peace Gate (Bound)	Costume
+[Costume] Peco Peco Cap	Costume
+[Costume] Peco Peco Cap (Bound)	Costume
+[Costume] Penguin Cap	Costume
+[Costume] Penguin Cap (Bound)	Costume
+[Costume] Persica	Costume
+[Costume] Persica (Bound)	Costume
+[Costume] Ph.D Hat	Costume
+[Costume] Ph.D Hat (Bound)	Costume
+[Costume] Phen's Electric Guitar	Costume
+[Costume] Phen's Electric Guitar (Bound)	Costume
+[Costume] Phen's Eyes	Costume
+[Costume] Phen's Eyes (Bound)	Costume
+[Costume] Pig Nose	Costume
+[Costume] Pig Nose (Bound)	Costume
+[Costume] Pilot Fish	Costume
+[Costume] Pilot Fish (Bound)	Costume
+[Costume] Pink Rabbit Headband	Costume
+[Costume] Pink Rabbit Headband (Bound)	Costume
+[Costume] Pirate Bandana	Costume
+[Costume] Pirate Bandana (Bound)	Costume
+[Costume] Pocket Watch Ornament	Costume
+[Costume] Poker Face	Costume
+[Costume] Poker Face (Bound)	Costume
+[Costume] Polar Bear Cap	Costume
+[Costume] Ponytail Hair (Light Purple)	Costume
+[Costume] Ponytail Hair - Black	Costume
+[Costume] Ponytail Hair - Black (Bound)	Costume
+[Costume] Ponytail Hair - Light Purple (Bound)	Costume
+[Costume] Ponytail Hair - Red	Costume
+[Costume] Ponytail Hair - Red (Bound)	Costume
+[Costume] Poo Poo Hat	Costume
+[Costume] Poo Poo Hat (Bound)	Costume
+[Costume] Poporing Muffler	Costume
+[Costume] Poporing Muffler (Bound)	Costume
+[Costume] Popping Poring Aura	Costume
+[Costume] Popping Poring Aura (Bound)	Costume
+[Costume] Poring Beret	Costume
+[Costume] Poring Beret (Bound)	Costume
+[Costume] Poring Bubble Pipe	Costume
+[Costume] Poring Bubble Pipe (Bound)	Costume
+[Costume] Poring Family Celebration Balloon	Costume
+[Costume] Poring Family Celebration Balloon (Bound)	Costume
+[Costume] Poring Mascot	Costume
+[Costume] Poring Mascot (Bound)	Costume
+[Costume] Poring Pool	Costume
+[Costume] Poring Pool (Bound)	Costume
+[Costume] Poring Three-Color Dango (Bound)	Costume
+[Costume] Poring Tube	Costume
+[Costume] Poring Tube (Bound)	Costume
+[Costume] Poring Water Jar	Costume
+[Costume] Poring Water Jar (Bound)	Costume
+[Costume] Poring on Shoulder	Costume
+[Costume] Poring on Shoulder (Bound)	Costume
+[Costume] Power Release (Lower)	Costume
+[Costume] Power Release (Lower) (Bound)	Costume
+[Costume] Pretty Bear	Costume
+[Costume] Pretty Bear (Bound)	Costume
+[Costume] Protect Cloth	Costume
+[Costume] Protect Cloth (Bound)	Costume
+[Costume] Protect Cloth - Black	Costume
+[Costume] Protect Cloth - Black (Bound)	Costume
+[Costume] Protect Cloth - Red	Costume
+[Costume] Protect Cloth - Red (Bound)	Costume
+[Costume] Pumpkin Hat	Costume
+[Costume] Pumpkin Hat (Bound)	Costume
+[Costume] Pumpkin Poring Bag	Costume
+[Costume] Pumpkin Poring Bag (Bound)	Costume
+[Costume] Puppy Ear Hat	Costume
+[Costume] Puppy Ear Hat (Bound)	Costume
+[Costume] Puppy Hat	Costume
+[Costume] Puppy Hat (Bound)	Costume
+[Costume] Puppy Headband	Costume
+[Costume] Puppy Headband (Bound)	Costume
+[Costume] Puppy Headband - Brown	Costume
+[Costume] Puppy Headband - Brown (Bound)	Costume
+[Costume] Rabbit Butler	Costume
+[Costume] Rabbit Butler (Bound)	Costume
+[Costume] Rabbit Headdress	Costume
+[Costume] Rabbit Headdress (Bound)	Costume
+[Costume] Rabbit Ribbon	Costume
+[Costume] Rabbit Ribbon (Bound)	Costume
+[Costume] Rabbit Ribbon Twintail	Costume
+[Costume] Rabbit Ribbon Twintail (Bound)	Costume
+[Costume] Ragdoll	Costume
+[Costume] Ragdoll (Bound)	Costume
+[Costume] Rain Cloud	Costume
+[Costume] Rain Cloud (Bound)	Costume
+[Costume] Rainbow Veil	Costume
+[Costume] Rainbow Veil (Bound)	Costume
+[Costume] Rainbow Wing Ears	Costume
+[Costume] Rainbow Wing Ears (Bound)	Costume
+[Costume] Red Ribbon	Costume
+[Costume] Red Ribbon (Bound)	Costume
+[Costume] Red Wizard Hat	Costume
+[Costume] Red Wizard Hat (Bound)	Costume
+[Costume] Released Ground	Costume
+[Costume] Released Ground (Bound)	Costume
+[Costume] Ribbon	Costume
+[Costume] Ribbon (Bound)	Costume
+[Costume] Ribbon Hat	Costume
+[Costume] Ribbon Hat (Bound)	Costume
+[Costume] Robo Eye	Costume
+[Costume] Robo Eye (Bound)	Costume
+[Costume] Romantic Leaf	Costume
+[Costume] Romantic Leaf (Bound)	Costume
+[Costume] Rooster Comb	Costume
+[Costume] Rooster Comb (Bound)	Costume
+[Costume] Rose Gothic Ribbon	Costume
+[Costume] Rose Gothic Ribbon (Bound)	Costume
+[Costume] Rose Wave - Blonde	Costume
+[Costume] Rose Wave - Blonde (Bound)	Costume
+[Costume] Rose Wave - Blonde Pink	Costume
+[Costume] Rose Wave - Blonde Pink (Bound)	Costume
+[Costume] Rose Wave - Silver	Costume
+[Costume] Rose Wave - Silver (Bound)	Costume
+[Costume] Round Eyes	Costume
+[Costume] Round Eyes (Bound)	Costume
+[Costume] Rudra Wing (Bound)	Costume
+[Costume] Rudra Wings	Costume
+[Costume] Rune Helm	Costume
+[Costume] Rune Helm (Bound)	Costume
+[Costume] Sales Banner	Costume
+[Costume] Sales Banner (Bound)	Costume
+[Costume] Sandstone Monolith	Costume
+[Costume] Sandstone Monolith (Bound)	Costume
+[Costume] Savage Babe on Shoulder	Costume
+[Costume] Savage Babe on Shoulder (Bound)	Costume
+[Costume] Scales of Judgment	Costume
+[Costume] Scales of Judgment (Bound)	Costume
+[Costume] Scratching Cat	CostumeDEF : 0
+[Costume] Scratching Cat (Bound)	CostumeDEF : 0
+[Costume] Scuba Mask	Costume
+[Costume] Scuba Mask (Bound)	Costume
+[Costume] Sentimental Flower	Costume
+[Costume] Sentimental Flower (Bound)	Costume
+[Costume] Shadow Devil	Costume
+[Costume] Shadow Devil (Bound)	Costume
+[Costume] Shark Hat	Costume
+[Costume] Shark Hat (Bound)	Costume
+[Costume] Shaving Foam	Costume
+[Costume] Shaving Foam (Bound)	Costume
+[Costume] Shiba Inu (Bound)	Costume
+[Costume] Shiba Inu Tail	Costume
+[Costume] Shiba Inu Tail (Bound)	Costume
+[Costume] Shining Sun	Costume
+[Costume] Shining Sun (Bound)	Costume
+[Costume] Short Haired Cat Ears	Costume
+[Costume] Short Haired Cat Ears (Bound)	Costume
+[Costume] Short Haired Cat Ears - White	Costume
+[Costume] Short Haired Cat Ears - White (Bound)	Costume
+[Costume] Side Big Tail - Black	Costume
+[Costume] Side Big Tail - Black (Bound)	Costume
+[Costume] Side Big Tail - Brown	Costume
+[Costume] Side Big Tail - Brown (Bound)	Costume
+[Costume] Side Big Tail - Purple	Costume
+[Costume] Side Big Tail - Purple (Bound)	Costume
+[Costume] Side Big Tail - White	Costume
+[Costume] Side Big Tail - White (Bound)	Costume
+[Costume] Side Big Tail - Yellow	Costume
+[Costume] Side Big Tail - Yellow (Bound)	Costume
+[Costume] Singing Bird	Costume
+[Costume] Singing Bird (Bound)	Costume
+[Costume] Sitting Puppy - White	Costume
+[Costume] Sitting Puppy - White (Bound)	Costume
+[Costume] Sleeping Cat Hat	Costume
+[Costume] Sleeping Cat Hat (Bound)	Costume
+[Costume] Sleeping Eclipse Family	Costume
+[Costume] Sleeping Eclipse Family (Bound)	Costume
+[Costume] Slurp Slurp	Costume
+[Costume] Slurp Slurp (Bound)	Costume
+[Costume] Small Deviling Hat	Costume
+[Costume] Small Deviling Hat (Bound)	Costume
+[Costume] Smiling Eyes	Costume
+[Costume] Smiling Eyes (Bound)	Costume
+[Costume] Snack Party	Costume
+[Costume] Snack Party (Bound)	Costume
+[Costume] Snake Hat	Costume
+[Costume] Snake Hat (Bound)	Costume
+[Costume] Snow Rabbit Knit Hat	Costume
+[Costume] Snow Rabbit Knit Hat (Bound)	Costume
+[Costume] Snowman Hat	Costume
+[Costume] Snowman Hat (Bound)	Costume
+[Costume] Soldier Backpack	Costume
+[Costume] Soldier Backpack (Bound)	Costume
+[Costume] Sorcerer's Cloak	Costume
+[Costume] Sorcerer's Cloak (Bound)	Costume
+[Costume] Sorcerer's Hood	Costume
+[Costume] Sorcerer's Hood (Bound)	Costume
+[Costume] Soul's Blessing	Costume
+[Costume] Soul's Blessing (Bound)	Costume
+[Costume] Soulless Wing	Costume
+[Costume] Soulless Wing (Bound)	Costume
+[Costume] Sparkler Fountain	Costume
+[Costume] Spell Circuit	Costume
+[Costume] Spell Circuit (Bound)	Costume
+[Costume] Sphinx Helm	Costume
+[Costume] Sphinx Helm (Bound)	Costume
+[Costume] Spider Wings	Costume
+[Costume] Spider Wings (Bound)	Costume
+[Costume] Spiky Band	Costume
+[Costume] Spiky Band (Bound)	Costume
+[Costume] Spiky Hair - Green	Costume
+[Costume] Spiky Hair - Green (Bound)	Costume
+[Costume] Spiky Hair - White	Costume
+[Costume] Spiky Hair - White (Bound)	Costume
+[Costume] Spiky Hair - Yellow	Costume
+[Costume] Spiky Hair - Yellow (Bound)	Costume
+[Costume] Splashing Cat Shampoo Hat	Costume
+[Costume] Splashing Cat Shampoo Hat (Bound)	Costume
+[Costume] Splashing Hat	Costume
+[Costume] Splashing Hat (Bound)	Costume
+[Costume] Sprout Hat	Costume
+[Costume] Sprout Hat (Bound)	Costume
+[Costume] Star Eyepatch	Costume
+[Costume] Star Eyepatch (Bound)	Costume
+[Costume] Starfish Headband	Costume
+[Costume] Starfish Headband (Bound)	Costume
+[Costume] Starry Long Wave	Costume
+[Costume] Starry Long Wave (Bound)	Costume
+[Costume] Sting Hat	Costume
+[Costume] Sting Hat (Bound)	Costume
+[Costume] Sting's Silk Ribbon	Costume
+[Costume] Sting's Silk Ribbon (Bound)	Costume
+[Costume] Straight Long - Blonde	Costume
+[Costume] Straight Long - Blonde (Bound)	Costume
+[Costume] Straight Long - Blue	Costume
+[Costume] Straight Long - Blue (Bound)	Costume
+[Costume] Straight Long - Green	Costume
+[Costume] Straight Long - Green (Bound)	Costume
+[Costume] Straight Long - Jet Black	Costume
+[Costume] Straight Long - Jet Black (Bound)	Costume
+[Costume] Straight Long - Orange	Costume
+[Costume] Straight Long - Orange (Bound)	Costume
+[Costume] Straw Hat	Costume
+[Costume] Straw Hat (Bound)	Costume
+[Costume] Strong Hair - Black	Costume
+[Costume] Strong Hair - Black (Bound)	Costume
+[Costume] Strong Hair - Blue	Costume
+[Costume] Strong Hair - Blue (Bound)	Costume
+[Costume] Strong Hair - Red	Costume
+[Costume] Strong Hair - Red (Bound)	Costume
+[Costume] Strong Hair - White	Costume
+[Costume] Strong Hair - White (Bound)	Costume
+[Costume] Strong Hair - Yellow	Costume
+[Costume] Strong Hair - Yellow (Bound)	Costume
+[Costume] Student Cap	Costume
+[Costume] Student Cap (Bound)	Costume
+[Costume] Summer Beach	Costume
+[Costume] Summer Beach (Bound)	Costume
+[Costume] Summer Forest Vacation	Costume
+[Costume] Summer Forest Vacation (Bound)	Costume
+[Costume] Sun God's Hat	Costume
+[Costume] Sun God's Hat (Bound)	Costume
+[Costume] Sunglasses	Costume
+[Costume] Sunglasses (Bound)	Costume
+[Costume] Sunset Shrine	Costume
+[Costume] Sunset Shrine (Bound)	Costume
+[Costume] Surfboard	Costume
+[Costume] Surfboard (Bound)	Costume
+[Costume] Surprised Mask	Costume
+[Costume] Surprised Mask (Bound)	Costume
+[Costume] Sweet Candy	Costume
+[Costume] Sweet Chef Hat	Costume
+[Costume] Sweet Chef Hat (Bound)	Costume
+[Costume] Sweet Coronet	Costume
+[Costume] Sweet Coronet (Bound)	Costume
+[Costume] Swirling Flame	Costume
+[Costume] Swirling Flame (Bound)	Costume
+[Costume] Sword Master Crown	Costume
+[Costume] Sword Master Crown (Bound)	Costume
+[Costume] Sword Wing	Costume
+[Costume] Sword Wing (Bound)	Costume
+[Costume] Symbol of the Guide	Costume
+[Costume] Symbol of the Guide (Bound)	Costume
+[Costume] Tanghulu in Mouth	Costume
+[Costume] Tanghulu in Mouth (Bound)	Costume
+[Costume] Taurus Hat	Costume
+[Costume] Taurus Hat (Bound)	Costume
+[Costume] Tear	Costume
+[Costume] Tear (Bound)	Costume
+[Costume] Tear Drop	Costume
+[Costume] Tear Drop (Bound)	Costume
+[Costume] Teddy Bear Backpack	Costume
+[Costume] Teddy Bear Backpack (Bound)	Costume
+[Costume] Teddy Bear Balloon	Costume
+[Costume] Teddy Bear Balloon (Bound)	Costume
+[Costume] Teddy Bear Hat	Costume
+[Costume] Teddy Bear Hat (Bound)	Costume
+[Costume] Temari Candy Hair	Costume
+[Costume] Temari Candy Hair (Bound)	Costume
+[Costume] Thorn Scarf	Costume
+[Costume] Thorn Scarf (Bound)	Costume
+[Costume] Three-Braid Hair Ring	Costume
+[Costume] Three-Braid Hair Ring (Bound)	Costume
+[Costume] Thundercloud (Bound)	Costume
+[Costume] Tiara	Costume
+[Costume] Tiara (Bound)	Costume
+[Costume] Tiger	Costume
+[Costume] Tiger (Bound)	Costume
+[Costume] Tiger - Black	Costume
+[Costume] Tiger - Black (Bound)	Costume
+[Costume] Tiger - White	Costume
+[Costume] Tiger - White (Bound)	Costume
+[Costume] Tiger Muffler	Costume
+[Costume] Tiger Muffler (Bound)	Costume
+[Costume] Tilted Gothic Ribbon	Costume
+[Costume] Tilted Gothic Ribbon (Bound)	Costume
+[Costume] Tipsy Face	Costume
+[Costume] Tipsy Face (Bound)	Costume
+[Costume] Toothless Head	Costume
+[Costume] Toothless Head (Bound)	Costume
+[Costume] Toothless Hood	Costume
+[Costume] Toothless Hood (Bound)	Costume
+[Costume] Toothless Wings	Costume
+[Costume] Toothless Wings (Bound)	Costume
+[Costume] Trace of Battle	Costume
+[Costume] Trace of Battle (Bound)	Costume
+[Costume] Triangle Roof Hat	Costume
+[Costume] Triangle Roof Hat (Bound)	Costume
+[Costume] Twin Peaks	Costume
+[Costume] Twin Peaks (Bound)	Costume
+[Costume] Type-14 Rainbow Wings	Costume
+[Costume] Type-14 Rainbow Wings (Bound)	Costume
+[Costume] Valkyrie Curse Bright	Costume
+[Costume] Valkyrie Curse Bright (Bound)	Costume
+[Costume] Valkyrie's Wings	Costume
+[Costume] Valkyrie's Wings (Bound)	Costume
+[Costume] Vampire Hairband	Costume
+[Costume] Vampire Hairband (Bound)	Costume
+[Costume] Veil of Blessing	Costume
+[Costume] Veil of Blessing (Bound)	Costume
+[Costume] Vibrant Jeepney	Costume
+[Costume] Vibrant Jeepney (Bound)	Costume
+[Costume] Violet Starlight	Costume
+[Costume] Violet Starlight (Bound)	Costume
+[Costume] W Doll Hat	Costume
+[Costume] W Doll Hat (Bound)	Costume
+[Costume] Wall	Costume
+[Costume] Wall (Bound)	Costume
+[Costume] Wanderer's Sakkat	Costume
+[Costume] Wanderer's Sakkat (Bound)	Costume
+[Costume] Wave Perm Hair - Black	Costume
+[Costume] Wave Perm Hair - Black (Bound)	Costume
+[Costume] Wave Perm Hair - Blue	Costume
+[Costume] Wave Perm Hair - Blue (Bound)	Costume
+[Costume] Wave Perm Hair - Brown	Costume
+[Costume] Wave Perm Hair - Brown (Bound)	Costume
+[Costume] Wave Perm Hair - Green	Costume
+[Costume] Wave Perm Hair - Green (Bound)	Costume
+[Costume] Wave Perm Hair - Pink	Costume
+[Costume] Wave Perm Hair - Pink (Bound)	Costume
+[Costume] Wave Perm Hair - Purple	Costume
+[Costume] Wave Perm Hair - Purple (Bound)	Costume
+[Costume] Wave Perm Hair - Red	Costume
+[Costume] Wave Perm Hair - Red (Bound)	Costume
+[Costume] Wave Perm Hair - White	Costume
+[Costume] Wave Perm Hair - White (Bound)	Costume
+[Costume] Wave Perm Hair - Yellow	Costume
+[Costume] Wave Perm Hair - Yellow (Bound)	Costume
+[Costume] Welding Mask	Costume
+[Costume] Welding Mask (Bound)	Costume
+[Costume] Western Grace	Costume
+[Costume] Western Grace (Bound)	Costume
+[Costume] Whale Cap	Costume
+[Costume] Whale Cap (Bound)	Costume
+[Costume] Whisper Mask	Costume
+[Costume] Whisper Mask (Bound)	Costume
+[Costume] Whistle	Costume
+[Costume] Whistle (Bound)	Costume
+[Costume] White Bear Hat (Bound)	Costume
+[Costume] White Cat Ear Hat	Costume
+[Costume] White Cat Ear Hat (Bound)	Costume
+[Costume] White Cat Hood	Costume
+[Costume] White Cat Hood (Bound)	Costume
+[Costume] White Fox Ears	Costume
+[Costume] White Fox Ears (Bound)	Costume
+[Costume] White Kitten Ears	Costume
+[Costume] White Kitten Ears (Bound)	Costume
+[Costume] White Lily - Black Ribbon	Costume
+[Costume] White Lily - Black Ribbon (Bound)	Costume
+[Costume] White Nine Tails	Costume
+[Costume] White Nine-Tailed Fox Tail (Bound)	Costume
+[Costume] White Rabbit	Costume
+[Costume] White Rabbit (Bound)	Costume
+[Costume] White Rabbit Headband	Costume
+[Costume] White Rabbit Headband (Bound)	Costume
+[Costume] Wind of the Prairie	Costume
+[Costume] Wind of the Prairie (Bound)	Costume
+[Costume] Wing of Raguel	Costume
+[Costume] Wing of Raguel (Bound)	Costume
+[Costume] Wizard Hat	Costume
+[Costume] Wizard Hat (Bound)	Costume
+[Costume] Wolf Masquerade	Costume
+[Costume] Wolf Masquerade (Bound)	Costume
+[Costume] Yellow Hat	Costume
+[Costume] Yellow Hat (Bound)	Costume
+[Costume] Yellow Heart Hat	Costume
+[Costume] Yellow Heart Hat (Bound)	Costume
+[Costume] You of the Abyss	Costume
+[Costume] You of the Abyss (Bound)	Costume
+[Costume] Yoyo Hat	Costume
+[Costume] Yoyo Hat (Bound)	Costume
+[Costume] Zealotus Mask	Costume
+[Costume] Zealotus Mask (Bound)	Costume
+[Costume] Zombie Face	Costume
+[Costume] Zombie Face (Bound)	Costume
+★ Bastard Sword	Two-Handed Sword
+★ Book	Book
+★ Chain	Mace
+★ Crossbow	Bow
+★ Great Bow	Bow
+★ Guisarme	Two-Handed Spear
+★ Hammer	Two-Handed Axe
+★ Hora	Knuckle
+★ Jur	Katar
+★ Lute	Instrument
+★ Ring Pommel Saber	Sword
+★ Short Spear	One-Handed Spear
+★ Slayer	Two-Handed Sword
+★ Smasher	Mace
+★ Stiletto	Dagger
+★ Wand	One-Handed Staff
+★ Wire Whip	Whip
