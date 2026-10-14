@@ -592,6 +592,12 @@ pub struct App {
     pot_tex: HashMap<String, TextureHandle>,
     icon: Option<TextureHandle>,
     banner: Option<(String, Instant)>,
+    /// Since when the warning strip is in sight: it counts from the moment the window has the
+    /// focus, so a warning that came while it was minimized is still there when it is opened.
+    banner_from: Option<Instant>,
+    /// The latest warnings with their time ("14:32"), newest last, and whether their list is open.
+    alert_log: std::collections::VecDeque<(String, String)>,
+    show_alerts: bool,
     first: bool,
     start_minimized: bool,
     /// The price list is open (Zeny bag at the top).
@@ -696,6 +702,9 @@ impl App {
             pot_tex: HashMap::new(),
             icon,
             banner: None,
+            banner_from: None,
+            alert_log: std::collections::VecDeque::new(),
+            show_alerts: false,
             first: true,
             start_minimized,
             show_prices: false,
@@ -1486,6 +1495,42 @@ impl App {
             ),
             WARN,
         );
+    }
+
+    /// The latest warnings with their time, and the switch for the blinking taskbar button.
+    fn alerts_panel(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        egui::Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, CARD_EDGE)).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Letzte Warnungen").font(semi(14.0)).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                        self.show_alerts = false;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            if self.alert_log.is_empty() {
+                ui.label(RichText::new("Keine Warnungen seit dem Start.").font(reg(12.5)).color(MUTED));
+            }
+            for (at, text) in self.alert_log.iter().rev() {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new(at).font(reg(12.0)).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(TEXT)).wrap());
+                });
+            }
+            ui.add_space(6.0);
+            let mut flash = self.notifier.state().cfg.flash_taskbar;
+            if ui
+                .checkbox(&mut flash, RichText::new("Taskleiste blinkt bei einer Warnung").font(reg(12.5)).color(TEXT))
+                .on_hover_text("Das Symbol von Grindwatch in der Taskleiste blinkt, bis das Fenster geöffnet wird. Die Warnungen stehen trotzdem hier.")
+                .changed()
+            {
+                self.notifier.state().cfg.flash_taskbar = flash;
+                self.notifier.send(Cmd::Save);
+            }
+        });
     }
 
     /// Telegram notifications: guide, token, connection and what to send for whom.
@@ -3086,8 +3131,17 @@ impl eframe::App for App {
             (s.views.clone(), s.status.clone(), std::mem::take(&mut s.alerts), s.notices.clone())
         };
         if !alerts.is_empty() {
-            platform::alert(true, false);
+            let flash = self.notifier.state().cfg.flash_taskbar;
+            platform::alert(flash, false);
+            let at = chrono::Local::now().format("%H:%M").to_string();
+            for a in &alerts {
+                self.alert_log.push_back((at.clone(), a.clone()));
+            }
+            while self.alert_log.len() > 30 {
+                self.alert_log.pop_front();
+            }
             self.banner = Some((alerts.join("   "), Instant::now()));
+            self.banner_from = ctx.input(|i| i.focused).then(Instant::now);
         }
         if self.selected.map_or(false, |id| !views.iter().any(|v| v.id == id)) {
             self.selected = None;
@@ -3201,19 +3255,41 @@ impl eframe::App for App {
                 self.plan_panel(ui);
             }
             self.overlay_panel(ui);
-            if let Some((msg, t)) = &self.banner {
-                if t.elapsed() < Duration::from_secs(12) {
-                    ui.add_space(8.0);
-                    egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(255, 107, 94, 38)).corner_radius(8).inner_margin(8).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(msg).font(reg(13.0)).color(BAD));
+            // The warning strip: 20 s from the moment the window is in front, then it goes; the
+            // list at the bottom keeps the warnings.
+            if self.banner.is_some() && self.banner_from.is_none() && ui.ctx().input(|i| i.focused) {
+                self.banner_from = Some(Instant::now());
+            }
+            let banner_shown = self.banner_from.is_none_or(|t| t.elapsed() < Duration::from_secs(20));
+            if let (Some((msg, _)), true) = (&self.banner, banner_shown) {
+                ui.add_space(8.0);
+                let mut open = false;
+                egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(255, 107, 94, 38)).corner_radius(8).inner_margin(8).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(RichText::new(msg).font(reg(13.0)).color(BAD)).wrap());
+                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                            open = ui.add(egui::Button::new(RichText::new("Alle Warnungen").font(reg(12.0)).color(MUTED)).frame(false)).clicked();
+                        });
                     });
+                });
+                if open {
+                    self.show_alerts = true;
                 }
+            }
+            if self.show_alerts {
+                self.alerts_panel(ui);
             }
         });
         egui::Panel::bottom("bottom").frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 4, bottom: 6 })).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&status).font(reg(11.5)).color(MUTED));
+                if !self.alert_log.is_empty() {
+                    let label = RichText::new(format!("Warnungen ({})", self.alert_log.len())).font(reg(11.5)).color(BAD);
+                    if ui.add(egui::Button::new(label).frame(false)).on_hover_text("Die letzten Warnungen mit Uhrzeit").clicked() {
+                        self.show_alerts = !self.show_alerts;
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.update_footer(ui);
                 });
