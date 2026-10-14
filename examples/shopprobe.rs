@@ -50,18 +50,36 @@ fn read(ocr: &mut Box<dyn Ocr>, max_dim: u32, img: &Rgba) -> Vec<TextLine> {
 /// `--crops`: each picture is a window as the test mode saves it (`debug/markt-test/<stamp>_panel.png`),
 /// read as the watcher reads it (`read_window`); its lines go to `<out_dir>/<stamp>_panel.txt`
 /// in the test mode's format, for `panelparse`. To compare: `--raw` reads the picture as it is,
-/// `--ocr` the picture `panel_for_ocr` makes, both without the prices from the pixels.
+/// `--ocr` the picture `panel_for_ocr` makes, both without the prices from the pixels. At the end
+/// on stderr: how many windows needed a second OCR read (the title bar, see `read_window`), each
+/// read costs live time.
 fn crops(out_dir: &str, how: Option<String>, paths: impl Iterator<Item = String>) {
     let (mut ocr, max_dim) = engine();
+    let mut db = grindwatch::loot::Prices::embedded();
+    let (mut windows, mut reads, mut twice) = (0, 0, Vec::new());
     for path in paths {
         let crop = load_png_rgba(Path::new(&path)).unwrap();
+        let mut n = 0;
         let lines = match how.as_deref() {
             Some("--raw") => read(&mut ocr, max_dim, &crop),
             Some(_) => read(&mut ocr, max_dim, &panel_for_ocr(&crop, picked_band(&crop))),
-            None => read_window(&crop, &mut |img: &Rgba| Some(read(&mut ocr, max_dim, img))).map(|r| r.lines).unwrap_or_default(),
+            None => read_window(&crop, &mut db, &mut |img: &Rgba| {
+                n += 1;
+                Some(read(&mut ocr, max_dim, img))
+            })
+            .map(|r| r.lines)
+            .unwrap_or_default(),
         };
         let name = Path::new(&path).file_name().unwrap().to_string_lossy().replace(".png", ".txt");
+        windows += 1;
+        reads += n;
+        if n > 1 {
+            twice.push(name.replace("_panel.txt", ""));
+        }
         std::fs::write(Path::new(out_dir).join(name), lines_text(&lines)).unwrap();
+    }
+    if how.is_none() {
+        eprintln!("{windows} Fenster, {reads} OCR-Lesungen, Titelleiste extra gelesen bei {}: {}", twice.len(), twice.join(" "));
     }
 }
 
@@ -69,11 +87,13 @@ fn main() {
     let mut args = std::env::args().skip(1).peekable();
     let out_dir = args.next().expect("usage: shopprobe <out_dir> [--cells | --crops [--raw | --ocr]] <frame.png>...");
     std::fs::create_dir_all(&out_dir).unwrap();
-    // `--cells`: the prices each picture shows, read from its pixels as the watcher does.
+    // `--cells`: the prices each picture shows, read from its pixels as the watcher does: x, y, width,
+    // value and the stack count over the row's icon (null where none is read).
     if args.next_if_eq("--cells").is_some() {
         for path in args {
             let crop = load_png_rgba(Path::new(&path)).unwrap();
-            let cells: Vec<_> = grindwatch::market_ocr::price_cells(&panel_for_ocr(&crop, picked_band(&crop))).iter().map(|c| serde_json::json!([c.rect.x, c.rect.y, c.rect.w, c.value])).collect();
+            let pic = panel_for_ocr(&crop, picked_band(&crop));
+            let cells: Vec<_> = grindwatch::market_ocr::price_cells(&pic).iter().map(|c| serde_json::json!([c.rect.x, c.rect.y, c.rect.w, c.value, grindwatch::market_ocr::icon_count(&crop, c)])).collect();
             println!("{}", serde_json::json!({ "file": Path::new(&path).file_name().unwrap().to_string_lossy(), "cells": cells }));
         }
         return;

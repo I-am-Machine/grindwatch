@@ -78,6 +78,22 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
     let rows: Vec<(&str, u64)> = a.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
     assert!(rows.contains(&("Arc Wand", 2_599_999)), "the picked row is there: {rows:?}");
     assert_eq!(rows.iter().filter(|r| r.0 == "Arc Wand").count(), 4, "{rows:?}");
+    // The pieces each row offers: the counts over the icons, read from the pixels (the OCR's
+    // lines have none), two Arc Wands of one price as one row of two.
+    let pieces: Vec<(&str, u64, Option<u32>)> = a.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+    assert_eq!(
+        pieces,
+        [
+            ("Arc Wand", 2_899_999, Some(1)),
+            ("Arc Wand", 2_599_999, Some(1)),
+            ("Isis Card", 189_999, Some(43)),
+            ("Driller Card", 148_888, Some(20)),
+            ("Mummy Card", 144_999, Some(9)),
+            ("Matyr Card", 148_888, Some(3)),
+            ("Arc Wand", 189_999, Some(2)),
+            ("Arc Wand", 229_999, Some(1)),
+        ]
+    );
     assert!(a.notes.iter().any(|n| n.contains("markiert: Arc Wand für 2.599.999 z")), "{:?}", a.notes);
 
     // Second scan: the store unchanged, the item window read; its options go with the picked row.

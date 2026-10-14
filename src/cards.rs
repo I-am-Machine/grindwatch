@@ -43,9 +43,24 @@ fn words() -> &'static Words {
     })
 }
 
-/// Lower case, single spaces, without signs OCR adds or drops.
+/// Lower case, single spaces, without signs OCR adds or drops, and with the letters it mixes up
+/// as one ("Fatal BouIder": l and I, i and 1; "rn" and "m"). No two card words of the game fall
+/// together so.
 fn norm(s: &str) -> String {
-    s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    s.split_whitespace()
+        .map(|w| {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase().replace("rn", "m");
+            w.chars()
+                .map(|c| match c {
+                    'i' | '1' | '|' => 'l',
+                    '0' => 'o',
+                    c => c,
+                })
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A card as stored with the piece: its name, or, where the word stands for several cards
@@ -66,7 +81,7 @@ pub fn split(name: &str) -> (Vec<String>, String) {
     // Before the item: [Double|Triple|Quadruple] word(s), again and again.
     loop {
         let mut at = from;
-        let times = TIMES.iter().find(|(t, _)| low.get(at).is_some_and(|w| w == t)).map(|(_, n)| *n);
+        let times = TIMES.iter().find(|(t, _)| low.get(at).is_some_and(|w| *w == norm(t))).map(|(_, n)| *n);
         if times.is_some() {
             at += 1;
         }
@@ -92,7 +107,7 @@ pub fn split(name: &str) -> (Vec<String>, String) {
             }
             let start = to - n;
             let text = low[start..to].join(" ");
-            let times = TIMES.iter().find(|(t, _)| low[start..to].get(1).is_some_and(|w| w == t)).map(|(_, k)| *k);
+            let times = TIMES.iter().find(|(t, _)| low[start..to].get(1).is_some_and(|w| *w == norm(t))).map(|(_, k)| *k);
             let key = match times {
                 // "of Double Champion"
                 Some(_) => format!("of {}", low[start + 2..to].join(" ")),
@@ -107,6 +122,35 @@ pub fn split(name: &str) -> (Vec<String>, String) {
         to = start;
     }
     (cards, orig[from..to].join(" "))
+}
+
+/// Most cards a card word cut short may stand for ("of Nord": six).
+const MAX_CUT_CARDS: usize = 6;
+
+/// [`split`] for a name the window cut short ("+7 Nordfeld Platinum Helm of Nord..."): its last
+/// card word may be cut too, "of" and a word of three letters or more; it stands for every card
+/// whose word starts so ("of Nord": Boulder Dwarf Siege Trooper, Cannon Boulder Dwarf, … Card),
+/// as a word that names several cards does (see [`card_text`]). Returns also whether such a word
+/// was cut: the item's name before it is then whole.
+pub fn split_cut(name: &str) -> (Vec<String>, String, bool) {
+    let w = words();
+    let orig: Vec<&str> = name.split_whitespace().collect();
+    let low: Vec<String> = orig.iter().map(|x| norm(x)).collect();
+    if let Some(start) = (1..orig.len().saturating_sub(1)).rev().find(|&i| low[i] == "of") {
+        let tail = low[start..].join(" ");
+        if low[start + 1..].iter().map(|w| w.chars().count()).sum::<usize>() >= 3 {
+            let mut cards: Vec<&str> = w.post.iter().filter(|(k, _)| k.starts_with(&tail) && **k != tail).flat_map(|(_, c)| c.iter().copied()).collect();
+            cards.sort_unstable();
+            cards.dedup();
+            if (1..=MAX_CUT_CARDS).contains(&cards.len()) {
+                let (mut before, item) = split(&orig[..start].join(" "));
+                before.push(card_text(&cards));
+                return (before, item, true);
+            }
+        }
+    }
+    let (cards, item) = split(name);
+    (cards, item, false)
 }
 
 /// Whether `text` is a card word of a piece's name, before or after the item.
@@ -133,5 +177,44 @@ mod tests {
         assert_eq!(split("Gakkung Bow"), (vec![], "Gakkung Bow".to_string()));
         assert_eq!(split("Bloody"), (vec![], "Bloody".to_string()));
         assert!(is_card_word("Kingbird") && is_card_word("of Champion") && !is_card_word("Gakkung"));
+    }
+
+    #[test]
+    fn a_card_word_cut_short() {
+        // 8569_panel.png: "+7 Nordfeld Platinum Helm of Nord...": one of the six "of Nord" cards.
+        let (cards, item, cut) = split_cut("Nordfeld Platinum Helm of Nord");
+        assert_eq!((item.as_str(), cut, cards.len()), ("Nordfeld Platinum Helm", true, 1));
+        assert_eq!(cards[0].split(" / ").count(), 6);
+        assert!(cards[0].contains("Cannon Boulder Dwarf Card") && cards[0].contains("Nordium Golem Card"));
+        // With the cards in front of the item as well.
+        let (cards, item, _) = split_cut("Bloody Blade of Nord");
+        assert_eq!((cards.len(), item.as_str()), (2, "Blade"));
+        assert_eq!(cards[0], "Hydra Card");
+        // A whole card word, none, or too little of one: as `split` takes it.
+        assert_eq!(split_cut("Blade of Champion"), (vec!["Roda Frog Card".to_string()], "Blade".to_string(), false));
+        assert_eq!(split_cut("Gakkung B"), (vec![], "Gakkung B".to_string(), false));
+        assert_eq!(split_cut("Helm of N").2, false);
+        assert_eq!(split_cut("Helm of Qwx").2, false);
+    }
+
+    #[test]
+    fn card_words_with_slips_of_the_ocr() {
+        // 3913_panel.png: "+7 Triple Fatal Bou" over "Ider Gladius", an I for the l.
+        let captain = || "Boulder Dwarf Captain Card".to_string();
+        assert_eq!(split("Triple Fatal BouIder Gladius"), (vec![captain(), captain(), captain()], "Gladius".to_string()));
+        assert_eq!(split("Doub1e Kingbird Gakkung Bow").0.len(), 2);
+        assert_eq!(split("Blade of Charnpion"), (vec!["Roda Frog Card".to_string()], "Blade".to_string()));
+        // No two card words of the game fall together so.
+        let mut seen = std::collections::HashMap::new();
+        for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 3 {
+                continue;
+            }
+            let k = (norm(f[0]), f[2].trim());
+            if let Some(other) = seen.insert(k.clone(), f[0].to_lowercase()) {
+                assert_eq!(other, f[0].to_lowercase(), "{k:?}");
+            }
+        }
     }
 }

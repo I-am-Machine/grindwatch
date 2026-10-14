@@ -135,6 +135,19 @@ impl Observation {
 /// client's vending window; OCR may make the hyphen a dash, drop the spaces or read a speck in
 /// front as letters). `None` for any other title.
 pub fn merchant_in_title(title: &str) -> Option<String> {
+    title_and_merchant(title).map(|(_, name)| name)
+}
+
+/// Whether a line is the title of another player's vending window, "Merchant Shop - <name>" (see
+/// [`merchant_in_title`]): only that window has it. The player's own is "My Vending Shop", an
+/// NPC's "Shop Items".
+pub fn vending_title(title: &str) -> bool {
+    title_and_merchant(title).is_some_and(|(vending, _)| vending)
+}
+
+/// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
+/// than a buying store's.
+fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     let t = title.trim();
     let lower = t.to_lowercase();
     // Where a prefix starts, at most a few characters in.
@@ -143,14 +156,14 @@ pub fn merchant_in_title(title: &str) -> Option<String> {
         .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
         .min_by_key(|x| x.0);
     // Lower case keeps the byte positions of these ASCII words.
-    let rest = match found {
-        Some((at, p)) => t.get(at + p.len()..)?,
-        None => t.get(garbled_shop_prefix(t)?..)?,
+    let (vending, rest) = match found {
+        Some((at, p)) => (p.starts_with("merchant"), t.get(at + p.len()..)?),
+        None => (true, t.get(garbled_shop_prefix(t)?..)?),
     };
     let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '='));
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
-    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some(name)
+    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((vending, name))
 }
 
 /// Where the dash after "Merchant Shop" ends when the OCR read the words a letter or two off
@@ -183,8 +196,17 @@ pub fn split_refine(name: &str) -> (Option<u8>, &str) {
     (None, t)
 }
 
-/// Drops the slots ("Blade [4]" → "Blade"); the item has them anyway.
+/// Drops the slots ("Blade [4]" → "Blade"); the item has them anyway. A word in brackets in front
+/// is part of the name ("[Costume] Kumamon Doll", "[Event] …"): the game has the costume of many
+/// a piece ("[Costume] Nordfeld Platinum Helm" is no Nordfeld Platinum Helm).
 fn strip_slots(s: &str) -> String {
+    let t = s.trim_start();
+    if let Some(end) = t.strip_prefix('[').and_then(|r| r.find(']')).map(|i| i + 2) {
+        let word = &t[1..end - 1];
+        if word.chars().any(char::is_alphabetic) && !word.chars().any(|c| c.is_ascii_digit()) {
+            return format!("[{}] {}", word.trim(), strip_slots(&t[end..])).trim().to_string();
+        }
+    }
     let mut out = String::new();
     let mut depth = 0;
     for c in s.chars() {
@@ -303,6 +325,16 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
 /// "+9 Gakkung Bow" with two Archer Skeleton Cards). A name the window cut short ("+9 Double
 /// Kingbird Gakkung B...") is the one item whose name starts that way.
 pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
+    piece(raw, db, false)
+}
+
+/// [`market_piece`] for the name of a store's row, which may also have lost a thin letter
+/// ("Muffer": Muffler, see `Prices::game_item_thin`).
+pub fn market_piece_in_row(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
+    piece(raw, db, true)
+}
+
+fn piece(raw: &str, db: &mut Prices, thin: bool) -> Option<(String, Vec<String>)> {
     let (refine, base) = refine_and_base(raw);
     // "Gakkung B...", "Gakkung B…", OCR also ".." or ". . .".
     let cut = base.trim_end().trim_end_matches(['.', '…', ' ']);
@@ -321,17 +353,23 @@ pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)>
         if cut_short {
             db.game_item_starting(name)
         } else {
-            db.game_item(name).or_else(|| if stub { db.game_item_starting(name) } else { None })
+            db.game_item(name).or_else(|| if stub { db.game_item_starting(name) } else { None }).or_else(|| if thin { db.game_item_thin(name) } else { None })
         }
     };
     if let Some(name) = item(db, &base) {
         return Some((with_refine(refine, &name), Vec::new()));
     }
-    let (cards, rest) = crate::cards::split(&base);
+    // A name cut short in its last card word ("Helm of Nord..."): the item before it is whole.
+    let (cards, rest, card_cut) = if cut_short {
+        crate::cards::split_cut(&base)
+    } else {
+        let (cards, rest) = crate::cards::split(&base);
+        (cards, rest, false)
+    };
     if cards.is_empty() {
         return None;
     }
-    let name = item(db, &rest)?;
+    let name = if card_cut { db.game_item(&rest) } else { item(db, &rest) }?;
     Some((with_refine(refine, &name), cards))
 }
 
@@ -1528,6 +1566,69 @@ mod tests {
         assert_eq!(merchant_in_title("Merc ant"), None);
         assert_eq!(merchant_in_title("op an2Merc -"), None);
         assert_eq!(merchant_in_title("[Wanderer Merchant]"), None);
+    }
+
+    #[test]
+    fn the_vending_windows_title() {
+        assert!(vending_title("Merchant Shop - Bandito"));
+        assert!(vending_title("e— Merchant Shop— Merchant-Seller"));
+        assert!(vending_title("Merchant op—Bandito"), "a letter or two off");
+        assert!(!vending_title("Buying Store - Bandito"), "a buying store's");
+        for other in ["My Vending Shop", "Shop Items", "Merchant's Essence Lv, 1", "Merc ant", "Merchant Shop - "] {
+            assert!(!vending_title(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn costumes_and_other_names_in_brackets() {
+        let mut db = Prices::embedded();
+        // The word in brackets in front is part of the name: a costume is no piece of gear.
+        assert_eq!(market_item("[Costume] Kumamon Doll", &mut db), Some("[Costume] Kumamon Doll".into()));
+        assert_eq!(market_item("[Costume] Nordfeld Platinum Helm", &mut db), Some("[Costume] Nordfeld Platinum Helm".into()));
+        assert_eq!(market_item("Nordfeld Platinum Helm [1]", &mut db), Some("Nordfeld Platinum Helm".into()));
+        // As Windows OCR read them (17916_panel.png): "rn" for "m", the second line joined.
+        assert_eq!(market_item("[Costurne] Ternari Candy Hair", &mut db), Some("Costume Temari Candy Hair".into()), "the NPC table's spelling of it");
+        assert_eq!(market_item("[Costurne] Fluffi Bunny Cape", &mut db), Some("[Costume] Fluffy Bunny Cape".into()));
+        // Slots stay out of the name, wherever they are.
+        assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
+        assert_eq!(market_item("[4] Blade", &mut db), Some("Blade".into()));
+        assert_eq!(canonical_item("[Costume] Kumamon Doll", &db), Some("[Costume] Kumamon Doll".into()));
+    }
+
+    #[test]
+    fn a_name_cut_short_in_its_card_word() {
+        let mut db = Prices::embedded();
+        // 8569_panel.png: the item whole, its card one of six.
+        let (item, cards) = market_piece("+7 Nordfeld Platinum Helm of Nord...", &mut db).unwrap();
+        assert_eq!((item.as_str(), cards.len()), ("+7 Nordfeld Platinum Helm", 1));
+        assert_eq!(canonical_cards(&cards, &db), Some(cards.clone()), "cards of the game, one of them");
+        // Not cut short: "of Nord" is no card word.
+        assert_eq!(market_piece("+7 Nordfeld Platinum Helm of Nord", &mut db), None);
+        // Cut in the item's name after the cards: the one item it starts.
+        let (item, cards) = market_piece("+9 Double Kingbird Gakkung B...", &mut db).unwrap();
+        assert_eq!((item.as_str(), cards.len()), ("+9 Gakkung Bow", 2));
+    }
+
+    #[test]
+    fn a_rows_name_that_lost_a_thin_letter() {
+        let mut db = Prices::embedded();
+        // 8501_panel.png: "Muffer" for Muffler, twice.
+        assert_eq!(market_piece_in_row("Muffer", &mut db), Some(("Muffler".into(), vec![])));
+        assert_eq!(market_piece_in_row("+7 Muffer", &mut db), Some(("+7 Muffler".into(), vec![])));
+        // Not for an item window's title (its options are read with it), nor short names.
+        assert_eq!(market_piece("Muffer", &mut db), None);
+        assert_eq!(market_piece_in_row("Bade", &mut db), None);
+        assert_eq!(market_piece_in_row("Qwxzy Gizmo", &mut db), None);
+    }
+
+    #[test]
+    fn a_look_alike_inside_a_letter_pair_the_ocr_merges() {
+        let mut db = Prices::embedded();
+        // The "l" of "Mantle" read as an I or a 1: the "tl" that may be an "h" read wrong (see
+        // `loot::merged`) does not keep the piece from its name.
+        assert_eq!(market_piece("Nordfeld MantIe", &mut db), Some(("Nordfeld Mantle".into(), vec![])));
+        assert_eq!(market_piece("+7 Nordfeld MantIe", &mut db), Some(("+7 Nordfeld Mantle".into(), vec![])));
+        assert_eq!(market_piece_in_row("+7 Nordfeld Mant1e", &mut db), Some(("+7 Nordfeld Mantle".into(), vec![])));
     }
 
     #[test]

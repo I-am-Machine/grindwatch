@@ -31,9 +31,77 @@ fn loose(k: &str) -> String {
         .collect()
 }
 
+/// `loose` with two letters merged where the OCR read them for one: "rn" for an "m"
+/// ("[Costurne] Ternari Candy Hair", 17916_panel.png) and "tl" for an "h" ("Hair Brustl",
+/// 20418_panel.png). After the look-alikes, so that a "tl" whose "l" came as an "I" or a "1"
+/// ("Empty BottIe") merges just like the true name's. It brings names together that are not the
+/// same ("Bottle" and "Bohe"), so it only comes after `loose` (see [`fuzzy`]).
+fn merged(k: &str) -> String {
+    loose(k).replace("rn", "m").replace("tl", "h")
+}
+
+/// An item [`closest`] found.
+struct Near<V> {
+    item: V,
+    /// How alike its key and the OCR'd one are, 1.0: the same.
+    alike: f64,
+    /// Another item is as close.
+    tied: bool,
+}
+
+/// The item of `names` (by key) whose key is closest to the OCR'd key `k`, both folded by `fold`:
+/// at least [`MIN_SIMILARITY`] alike and at most two letters longer or shorter (the same key twice
+/// is one item).
+fn closest<'a, V>(k: &str, names: impl Iterator<Item = (&'a str, V)>, fold: fn(&str) -> String) -> Option<Near<V>> {
+    let fk = fold(k);
+    let mut best: Option<(&str, Near<V>)> = None;
+    for (other, item) in names {
+        if other.len().abs_diff(k.len()) > 2 {
+            continue;
+        }
+        let alike = strsim::normalized_levenshtein(&fk, &fold(other));
+        if alike < MIN_SIMILARITY {
+            continue;
+        }
+        match &mut best {
+            Some((bk, b)) if alike < b.alike || (alike == b.alike && *bk == other) => {}
+            Some((_, b)) if alike == b.alike => b.tied = true,
+            _ => best = Some((other, Near { item, alike, tied: false })),
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
+/// The item of `names` (made anew for each look) an OCR'd key `k` that is no item's key names:
+/// the one it is with the look-alikes merged ([`loose`]); else the one it is with the letter pairs
+/// merged as well ([`merged`]: "Helm of Faittl (Summoner)" is Helm of Faith (Summoner), not
+/// Helm of Faith II (Summoner) two letters off); else the closest with the look-alikes merged;
+/// else the closest with the letter pairs merged as well. Never where another item is as close:
+/// which of them it is would be chance ("BIue 1 Card": Blue 1 Card or Blue I Card).
+fn fuzzy<'a, V, I: Iterator<Item = (&'a str, V)>>(k: &str, names: impl Fn() -> I) -> Option<V> {
+    let one = |n: Near<V>| (!n.tied).then_some(n.item);
+    let near = closest(k, names(), loose);
+    if near.as_ref().is_some_and(|n| n.alike == 1.0) {
+        return near.and_then(one);
+    }
+    match (near, closest(k, names(), merged)) {
+        (_, Some(m)) if m.alike == 1.0 && !m.tied => Some(m.item),
+        (Some(n), _) => one(n),
+        (None, m) => m.and_then(one),
+    }
+}
+
+/// The OCR drops a thin letter now and then ("Muffer" for Muffler), which in a short name is more
+/// than the fuzzy match allows: the keys `k` is with one "l" or "i" put in.
+fn with_a_thin_letter(k: &str) -> impl Iterator<Item = String> + '_ {
+    (0..=k.len()).filter(|&i| k.is_char_boundary(i)).flat_map(move |i| ['l', 'i'].map(|c| format!("{}{}{}", &k[..i], c, &k[i..])))
+}
+
 pub struct Prices {
     by_key: HashMap<String, (String, u32)>,
     cache: HashMap<String, Option<(String, u32)>>,
+    /// `game_item`'s fuzzy matches, by key.
+    game_cache: HashMap<String, Option<String>>,
 }
 
 impl Prices {
@@ -45,7 +113,7 @@ impl Prices {
                 Some((key(name), (name.to_string(), sell.trim().parse().ok()?)))
             })
             .collect();
-        Self { by_key, cache: HashMap::new() }
+        Self { by_key, cache: HashMap::new(), game_cache: HashMap::new() }
     }
 
     /// The known item spelled `name` (case, spaces and signs aside) and its NPC sell price; no
@@ -54,7 +122,7 @@ impl Prices {
         self.by_key.get(&key(name)).cloned()
     }
 
-    /// The known item an OCR'd name refers to and its NPC sell price.
+    /// The known item an OCR'd name refers to and its NPC sell price (see [`fuzzy`]).
     pub fn lookup(&mut self, name: &str) -> Option<(String, u32)> {
         let k = key(name);
         if k.len() < 3 {
@@ -63,16 +131,7 @@ impl Prices {
         if let Some(hit) = self.cache.get(&k) {
             return hit.clone();
         }
-        let hit = self.by_key.get(&k).cloned().or_else(|| {
-            let lk = loose(&k);
-            self.by_key
-                .iter()
-                .filter(|(other, _)| other.len().abs_diff(k.len()) <= 2)
-                .map(|(other, v)| (strsim::normalized_levenshtein(&lk, &loose(other)), v))
-                .filter(|(s, _)| *s >= MIN_SIMILARITY)
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, v)| v.clone())
-        });
+        let hit = self.by_key.get(&k).or_else(|| fuzzy(&k, || self.by_key.iter().map(|(o, v)| (o.as_str(), v)))).cloned();
         self.cache.insert(k, hit.clone());
         hit
     }
@@ -80,25 +139,47 @@ impl Prices {
     /// An item of Ragnarok Zero an OCR'd name refers to: the NPC price table first, else the item
     /// names of the game client (`assets/roz_items.txt`), which also hold the game's own gear
     /// ("Hill Patrol Boots") the table lacks. Only the name; no price comes with it.
+    ///
+    /// The name exactly (signs aside) in either list comes first. Else the closest name of both
+    /// (see [`fuzzy`]), and only where no other item is as close: names of the game that differ in
+    /// a digit or a letter ("Armor +7 Refinement Guarantee Ticket", "Armor +8 …") are all as far
+    /// from an OCR slip in that place ("Armor +B …"), and none of them is the one.
     pub fn game_item(&mut self, name: &str) -> Option<String> {
-        if let Some((n, _)) = self.lookup(name) {
-            return Some(n);
-        }
         let k = key(name);
         if k.len() < 3 {
             return None;
         }
+        if let Some((n, _)) = self.by_key.get(&k) {
+            return Some(n.clone());
+        }
         if let Some(n) = game_names().get(&k) {
             return Some(n.to_string());
         }
-        let lk = loose(&k);
-        game_names()
-            .iter()
-            .filter(|(other, _)| other.len().abs_diff(k.len()) <= 2)
-            .map(|(other, n)| (strsim::normalized_levenshtein(&lk, &loose(other)), n))
-            .filter(|(s, _)| *s >= MIN_SIMILARITY)
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, n)| n.to_string())
+        if let Some(hit) = self.game_cache.get(&k) {
+            return hit.clone();
+        }
+        let names = || self.by_key.iter().map(|(o, (n, _))| (o.as_str(), n.as_str())).chain(game_names().iter().map(|(o, n)| (o.as_str(), *n)));
+        let hit = fuzzy(&k, names).map(str::to_string);
+        self.game_cache.insert(k, hit.clone());
+        hit
+    }
+
+    /// The one item of the game an OCR'd name is with a thin letter it lost put back ("Muffer":
+    /// Muffler); for names of five letters and more, which `game_item` did not find.
+    pub fn game_item_thin(&self, name: &str) -> Option<String> {
+        let k = key(name);
+        if k.len() < 5 {
+            return None;
+        }
+        let mut hits: Vec<String> = with_a_thin_letter(&k)
+            .filter_map(|t| self.by_key.get(&t).map(|(n, _)| n.clone()).or_else(|| game_names().get(&t).map(|n| n.to_string())))
+            .collect();
+        hits.sort_by_key(|n| key(n));
+        hits.dedup_by_key(|n| key(n));
+        match hits.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
     }
 
     /// The one item of the game whose name starts with `start` (a name a window cut short,
@@ -108,7 +189,11 @@ impl Prices {
         if k.len() < 4 {
             return None;
         }
-        let mut hits: Vec<&str> = game_names().iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, n)| *n).collect();
+        // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
+        // start without one is none of these (the key leaves signs out).
+        let signed = |n: &str| n.starts_with(|c: char| !c.is_alphanumeric() && c != '[' && c != '+');
+        let start_signed = signed(start.trim_start());
+        let mut hits: Vec<&str> = game_names().iter().filter(|(other, n)| other.starts_with(&k) && (start_signed || !signed(n))).map(|(_, n)| *n).collect();
         hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
@@ -377,6 +462,109 @@ mod tests {
         assert_eq!(p.lookup("Monsters Feed"), Some(("Monster's Feed".into(), 30)));
         assert_eq!(p.lookup("Jel1opy").map(|x| x.0), Some("Jellopy".into()));
         assert_eq!(p.lookup("Qwxzy Bananarama"), None);
+    }
+
+    #[test]
+    fn names_with_slips_of_the_ocr() {
+        let mut p = Prices::embedded();
+        // "rn" read for "m" (17916_panel.png).
+        // The NPC table spells this costume without brackets; the same item (the same key).
+        assert_eq!(p.game_item("[Costurne] Ternari Candy Hair").as_deref(), Some("Costume Temari Candy Hair"));
+        // A thin letter lost: only the one item it gives, only for names of five letters and more.
+        assert_eq!(p.game_item("Muffer"), None, "too far for the fuzzy match");
+        assert_eq!(p.game_item_thin("Muffer").as_deref(), Some("Muffler"));
+        assert_eq!(p.game_item_thin("Bade"), None);
+        assert_eq!(p.game_item_thin("Qwxzyz"), None);
+        assert_eq!(with_a_thin_letter("ab").collect::<Vec<_>>(), ["lab", "iab", "alb", "aib", "abl", "abi"]);
+        // "tl" read for "h" (20418_panel.png).
+        assert_eq!(p.game_item("Hair Brustl").as_deref(), Some("Hair Brush"));
+        // The letter pairs merge only these names of the game that the look-alikes keep apart.
+        // An OCR'd name that is two of them names neither.
+        let mut by_merged: HashMap<String, Vec<&String>> = HashMap::new();
+        for k in game_names().keys().chain(p.by_key.keys()) {
+            by_merged.entry(merged(k)).or_default().push(k);
+        }
+        let mut together: Vec<Vec<&str>> = by_merged
+            .values()
+            .filter(|ks| ks.iter().any(|k| loose(k) != loose(ks[0])))
+            .map(|ks| {
+                let mut ks: Vec<&str> = ks.iter().map(|k| k.as_str()).collect();
+                ks.sort_unstable();
+                ks.dedup();
+                ks
+            })
+            .collect();
+        together.sort();
+        assert_eq!(together, TOGETHER);
+    }
+
+    /// The names of the game [`merged`] makes one (see `names_with_slips_of_the_ocr`).
+    const TOGETHER: &[&[&str]] = &[&["yam", "yarn"]];
+
+    #[test]
+    fn look_alikes_inside_the_letter_pairs() {
+        let mut p = Prices::embedded();
+        // The "l" of a "tl" read as an I or a 1: the item, the "tl" being no "h" read wrong.
+        for (read, item) in [("Empty BottIe", "Empty Bottle"), ("Empty Bott1e", "Empty Bottle"), ("Acid BottIe", "Acid Bottle"), ("Bott1e Grenade", "Bottle Grenade"), ("Mant1e", "Mantle")] {
+            assert_eq!(p.lookup(read).map(|x| x.0).as_deref(), Some(item), "{read}");
+        }
+        assert_eq!(p.game_item("Nordfeld MantIe").as_deref(), Some("Nordfeld Mantle"));
+        // So for every item of the price table with a "tl" (none of them lost).
+        let names: Vec<String> = p.by_key.values().map(|v| v.0.clone()).filter(|n| n.contains("tl")).collect();
+        assert!(names.len() > 300, "{}", names.len());
+        for (i, n) in names.iter().enumerate() {
+            let read = n.replacen("tl", if i % 2 == 0 { "tI" } else { "t1" }, 1);
+            assert_eq!(p.lookup(&read).map(|x| key(&x.0)), Some(key(n)), "{read}");
+        }
+    }
+
+    #[test]
+    fn a_merged_letter_pair_before_a_letter_more_or_less() {
+        let mut p = Prices::embedded();
+        // With the "h" read as "tl" the name is Helm of Faith's: Helm of Faith II, a letter off
+        // with the look-alikes merged ("tl" for "I", "I" left over), is not the one.
+        assert_eq!(p.lookup("Helm of Faittl (Summoner)").map(|x| x.0).as_deref(), Some("Helm of Faith (Summoner)"));
+        assert_eq!(p.game_item("Helm of Faittl (Summoner)").as_deref(), Some("Helm of Faith (Summoner)"));
+        // "rn" read for "m": Capricorn Diadem, not Capricon Diadem.
+        assert_eq!(p.lookup("Capricom Diadem").map(|x| x.0).as_deref(), Some("Capricorn Diadem"));
+    }
+
+    #[test]
+    fn a_name_as_close_to_two_items_names_neither() {
+        let mut p = Prices::embedded();
+        // "I" and "1" look alike: the table has both Blue 1 Card and Blue I Card. Spelled right,
+        // each is itself; read with a slip that leaves both as close, neither (which one the
+        // lookup took was the order of a hash map, run by run).
+        assert_eq!(p.lookup("Blue 1 Card").map(|x| x.0).as_deref(), Some("Blue 1 Card"));
+        assert_eq!(p.lookup("Blue I Card").map(|x| x.0).as_deref(), Some("Blue I Card"));
+        assert_eq!(p.lookup("BIue 1 Card"), None);
+        assert_eq!(p.lookup("Lucky Silvervlne Fruit Box III(10)"), None, "III(10) or II(110)");
+        assert_eq!(p.game_item("BIue 1 Card"), None);
+        // One item that close: that one.
+        assert_eq!(p.lookup("Jel1opy").map(|x| x.0).as_deref(), Some("Jellopy"));
+    }
+
+    #[test]
+    fn a_slip_as_close_to_two_items_names_neither() {
+        let mut p = Prices::embedded();
+        assert_eq!(p.game_item("Armor +8 Refinement Guarantee Ticket").as_deref(), Some("Armor +8 Refinement Guarantee Ticket"));
+        // "+B": as far from +5, +6, … +9 (and +18): none of them.
+        assert_eq!(p.game_item("Armor +B Refinement Guarantee Ticket"), None);
+        assert_eq!(p.game_item("Armor +B Refinement Guarantee Ticket"), None, "the same from the cache");
+        // One slip, one item that close: that one.
+        assert_eq!(p.game_item("Nordfeld Soldier's Arrnor").as_deref(), Some("Nordfeld Soldier's Armor"));
+        assert_eq!(p.game_item("Hill Patrol Boats").as_deref(), Some("Hill Patrol Boots"));
+    }
+
+    #[test]
+    fn names_cut_short_and_the_star_in_front() {
+        let mut p = Prices::embedded();
+        // 8569_panel.png: "+7 Double Bloody Fatal Boulder Stil...": the game's "★ Stiletto Forging
+        // Token" would show its star in front.
+        assert_eq!(p.game_item_starting("Stil").as_deref(), Some("Stiletto"));
+        assert_eq!(p.game_item_starting("Chai"), None, "Chain or Chain Mail");
+        assert_eq!(p.game_item_starting("★ Stiletto Forg").as_deref(), Some("★ Stiletto Forging Token"));
+        assert_eq!(p.game_item_starting("Nordfeld Mant").as_deref(), Some("Nordfeld Mantle"));
     }
 
     #[test]
