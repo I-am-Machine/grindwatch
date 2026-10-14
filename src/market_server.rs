@@ -878,7 +878,7 @@ impl Db {
 
     /// Items with prices that match `q`, the most relevant first (see `itemsearch`: the whole
     /// name, its start, a word's start, inside it, one typo), so "elu" finds Elunium, Rough Elunium
-    /// and Enriched Elunium. An empty `q` gives the most seen items.
+    /// and Enriched Elunium. An empty `q` gives the items seen last.
     pub fn search(&self, q: &str, limit: usize) -> Result<Vec<ItemHit>, String> {
         let q = q.trim().to_lowercase();
         if !q.is_empty() {
@@ -897,11 +897,11 @@ impl Db {
             .conn
             .prepare(
                 "SELECT item, count, last_seen FROM items WHERE item_key LIKE ?1 ESCAPE '\\'
-                 ORDER BY (item_key LIKE ?2 ESCAPE '\\') DESC, count DESC, item_key LIMIT ?3",
+                 ORDER BY last_seen DESC, count DESC, item_key LIMIT ?2",
             )
             .map_err(|e| e.to_string())?;
         let hits = st
-            .query_map(params![format!("%{}%", esc), format!("{}%", esc), limit as i64], |r| {
+            .query_map(params![format!("%{}%", esc), limit as i64], |r| {
                 Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, price: None, buying: false })
             })
             .map_err(|e| e.to_string())?

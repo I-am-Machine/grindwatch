@@ -193,7 +193,7 @@ pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
     if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
         return None;
     }
-    let (name, _) = db.lookup(&base)?;
+    let name = db.game_item(&base)?;
     Some(with_refine(refine, &name))
 }
 
@@ -214,7 +214,7 @@ pub fn canonical_item(name: &str, db: &Prices) -> Option<String> {
     if refine.is_some_and(|r| r > 20) || rest.chars().filter(|c| c.is_alphabetic()).count() < 3 {
         return None;
     }
-    let (base, _) = db.exact(rest)?;
+    let base = db.exact_game_item(rest)?;
     Some(with_refine(refine, &base))
 }
 

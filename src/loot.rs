@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../assets/npc_sell.tsv");
+/// Every item name of the Ragnarok Zero client (from its item info, one per line).
+const GAME_ITEMS: &str = include_str!("../assets/roz_items.txt");
 /// Similarity needed to map an OCR'd item name onto a known one.
 const MIN_SIMILARITY: f64 = 0.9;
 
@@ -74,6 +76,41 @@ impl Prices {
         self.cache.insert(k, hit.clone());
         hit
     }
+
+    /// An item of Ragnarok Zero an OCR'd name refers to: the NPC price table first, else the item
+    /// names of the game client (`assets/roz_items.txt`), which also hold the game's own gear
+    /// ("Hill Patrol Boots") the table lacks. Only the name; no price comes with it.
+    pub fn game_item(&mut self, name: &str) -> Option<String> {
+        if let Some((n, _)) = self.lookup(name) {
+            return Some(n);
+        }
+        let k = key(name);
+        if k.len() < 3 {
+            return None;
+        }
+        if let Some(n) = game_names().get(&k) {
+            return Some(n.to_string());
+        }
+        let lk = loose(&k);
+        game_names()
+            .iter()
+            .filter(|(other, _)| other.len().abs_diff(k.len()) <= 2)
+            .map(|(other, n)| (strsim::normalized_levenshtein(&lk, &loose(other)), n))
+            .filter(|(s, _)| *s >= MIN_SIMILARITY)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, n)| n.to_string())
+    }
+
+    /// `exact` for any item of the game: the table, else the client's item names.
+    pub fn exact_game_item(&self, name: &str) -> Option<String> {
+        self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
+    }
+}
+
+/// The item names of the game client, by `key`.
+fn game_names() -> &'static HashMap<String, &'static str> {
+    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| GAME_ITEMS.lines().map(str::trim).filter(|n| key(n).len() >= 3).map(|n| (key(n), n)).collect())
 }
 
 fn pickup_re() -> &'static Regex {

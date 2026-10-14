@@ -20,6 +20,8 @@ const ASK_EVERY: Duration = Duration::from_secs(60);
 /// item is refreshed this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
+/// The list of items seen (no search typed) is asked again this often.
+const LIST_EVERY: Duration = Duration::from_secs(30);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
@@ -140,6 +142,12 @@ fn ago(at: i64) -> String {
         s if s < 129_600 => format!("vor {} Std.", (s + 1800) / 3600),
         s => format!("vor {} Tagen", (s + 43_200) / 86_400),
     }
+}
+
+/// "14.10. 12:22", from Unix seconds, in this PC's time.
+fn seen_when(at: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(at, 0).single().map_or_else(|| "–".into(), |t| t.format("%d.%m. %H:%M").to_string())
 }
 
 /// "2026-10-13" → "13.10."
@@ -797,8 +805,11 @@ impl App {
             matches!(st.search.result, Some(Err(_))) && !st.search.busy
         };
         // Asked again by itself: the text changed, a server turned up, or the last try failed.
+        // The list without a search shows what was seen last, so it is asked again now and then.
+        let stale = q.is_empty() && !by_affix && self.market.sent_at.is_none_or(|t| t.elapsed() >= LIST_EVERY);
         let again = self.market.sent_query.as_deref() != Some(key.as_str())
             || (server && !self.market.sent_with_server)
+            || stale
             || (failed && self.market.sent_at.is_none_or(|t| t.elapsed() >= RETRY_EVERY));
         if paused && again {
             self.market.sent_query = Some(key.clone());
@@ -808,6 +819,8 @@ impl App {
         }
         if !paused {
             ui.ctx().request_repaint_after(TYPE_PAUSE);
+        } else if q.is_empty() && !by_affix {
+            ui.ctx().request_repaint_after(LIST_EVERY);
         } else if failed {
             ui.ctx().request_repaint_after(RETRY_EVERY);
         }
@@ -829,11 +842,14 @@ impl App {
             }
             Some(Ok(hits)) if hits.is_empty() => muted(ui, "Kein Item mit Preisen gefunden."),
             Some(Ok(hits)) => {
+                // Without a search: what was seen last first. A search keeps the server's ranking.
+                let mut hits: Vec<_> = hits.iter().collect();
                 if q.is_empty() {
-                    ui.label(RichText::new("Meistgehandelt").font(semi(11.5)).color(MUTED));
+                    hits.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+                    ui.label(RichText::new("Zuletzt gesehen").font(semi(11.5)).color(MUTED));
                     ui.add_space(2.0);
                 }
-                for h in hits.iter().take(if self.market.selected.is_some() { 5 } else { 12 }) {
+                for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
                     let selected = self.market.selected.as_deref() == Some(h.item.as_str());
                     let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
                     let p = ui.painter();
@@ -841,13 +857,13 @@ impl App {
                         p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
                     }
                     p.text(Pos2::new(r.left() + 10.0, r.center().y - 8.0), Align2::LEFT_CENTER, &h.item, reg(13.5), TEXT);
-                    let info = format!("{} {} · zuletzt {}", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, ago(h.last_seen));
+                    let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, seen_when(h.last_seen), ago(h.last_seen));
                     p.text(Pos2::new(r.left() + 10.0, r.center().y + 9.0), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
                     // What it goes for: sellers' median, or buyers' when nobody sells it.
                     let right = Pos2::new(r.right() - 12.0, r.center().y);
                     match h.price {
                         Some(v) => {
-                            p.text(right, Align2::RIGHT_CENTER, zeny_short(v as f64), semi(14.0), if h.buying { JOB } else { BASE });
+                            p.text(right, Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), if h.buying { JOB } else { BASE });
                         }
                         None => {
                             p.text(right, Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
@@ -961,76 +977,72 @@ impl App {
                     ui.label(RichText::new(e).font(reg(12.0)).color(MUTED));
                 }
                 Some(Ok(d)) => {
-                    Self::market_prices(ui, d);
+                    ui.add_space(8.0);
                     Self::offers_list(ui, &d.offers, &mut self.market.all_offers);
+                    ui.add_space(14.0);
+                    Self::market_prices(ui, d);
                 }
             }
         });
     }
 
-    /// The stores the item was seen in lately, newest first: the store's title, kind, map,
-    /// amount, when, and the price.
+    /// Every price the item was seen at lately, newest first, as a table: the exact price, who
+    /// sells or buys (and the store's title), the map, the day and time, and the piece's options
+    /// under the merchant.
     fn offers_list(ui: &mut egui::Ui, offers: &[Offer], all: &mut bool) {
-        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Händler").font(semi(13.5)).color(TEXT));
+            ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
             ui.label(RichText::new("letzte 7 Tage, neueste zuerst").font(reg(11.5)).color(MUTED));
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         if offers.is_empty() {
             ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
             return;
         }
         let shown = if *all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
-        for (i, o) in offers[..shown].iter().enumerate() {
-            let height = if o.affixes.is_empty() { 40.0 } else { 56.0 };
-            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-            let p = ui.painter();
-            if i > 0 {
-                p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, LINE));
+        let head = |ui: &mut egui::Ui, t: &str| {
+            ui.label(RichText::new(t).font(semi(11.0)).color(MUTED));
+        };
+        egui::Grid::new("market_offers").num_columns(4).striped(true).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
+            head(ui, "Preis");
+            head(ui, "Händler · Shop");
+            head(ui, "Map");
+            head(ui, "Gesehen");
+            ui.end_row();
+            for o in &offers[..shown] {
+                let selling = o.kind == StoreKind::Vending;
+                let color = if selling { BASE } else { JOB };
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color));
+                    let mut sub = if selling { "verkauft" } else { "kauft an" }.to_string();
+                    if let Some(a) = o.amount.filter(|a| *a > 1) {
+                        sub.push_str(&format!(" · {} Stk.", fmt_int(a as u64)));
+                    }
+                    ui.label(RichText::new(sub).font(reg(10.5)).color(MUTED));
+                });
+                ui.vertical(|ui| {
+                    ui.set_max_width(260.0);
+                    let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
+                    match merchant {
+                        "" => ui.label(RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED)),
+                        m => ui.label(RichText::new(m).font(semi(13.0)).color(TEXT)),
+                    };
+                    if !shop.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(format!("„{}“", shop)).font(reg(11.0)).color(MUTED)).wrap());
+                    }
+                    for a in &o.affixes {
+                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                    }
+                });
+                let map = if o.map.trim().is_empty() { "–".to_string() } else { map_name(&o.map) };
+                ui.label(RichText::new(map).font(reg(12.0)).color(TEXT));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT));
+                    ui.label(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED));
+                });
+                ui.end_row();
             }
-            let selling = o.kind == StoreKind::Vending;
-            let color = if selling { BASE } else { JOB };
-            let price = zeny_short(o.price as f64);
-            // The name gets the room the price leaves.
-            let room = ((r.width() - 30.0 - price.chars().count() as f32 * 9.0) / 7.2).max(8.0) as usize;
-            let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
-            let (who, who_color) = match (merchant, shop) {
-                ("", "") => ("Händler unbekannt".to_string(), MUTED),
-                ("", s) => (cut(s, room), TEXT),
-                (m, _) => (cut(m, room), TEXT),
-            };
-            let line1 = r.top() + 12.0;
-            p.circle_filled(Pos2::new(r.left() + 5.0, line1), 3.0, color);
-            p.text(Pos2::new(r.left() + 15.0, line1), Align2::LEFT_CENTER, who, reg(13.0), who_color);
-            let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
-            if !merchant.is_empty() && !shop.is_empty() {
-                parts.push(format!("„{}“", cut(shop, 28)));
-            }
-            if !o.map.trim().is_empty() {
-                parts.push(map_name(&o.map));
-            }
-            if let Some(a) = o.amount.filter(|a| *a > 0) {
-                parts.push(format!("{} Stk.", fmt_int(a as u64)));
-            }
-            parts.push(ago(o.seen_at));
-            p.text(Pos2::new(r.left() + 15.0, line1 + 17.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
-            if !o.affixes.is_empty() {
-                let text = cut(&o.affixes.join(" · "), ((r.width() - 30.0) / 6.4) as usize);
-                p.text(Pos2::new(r.left() + 15.0, line1 + 33.0), Align2::LEFT_CENTER, text, reg(11.0), AFFIX);
-            }
-            p.text(Pos2::new(r.right() - 2.0, line1 + 8.0), Align2::RIGHT_CENTER, price, semi(13.5), color);
-            let mut tip = Vec::new();
-            if merchant.chars().count() > room || !shop.is_empty() {
-                tip.push([merchant, shop].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" · "));
-            }
-            if !o.affixes.is_empty() {
-                tip.push(o.affixes.join("\n"));
-            }
-            if !tip.is_empty() {
-                row.on_hover_text(tip.join("\n\n"));
-            }
-        }
+        });
         if offers.len() > OFFERS_SHOWN {
             let text = if *all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
             if ui.add(egui::Button::new(RichText::new(text).font(reg(12.0)).color(MUTED)).frame(false)).clicked() {
@@ -1040,11 +1052,14 @@ impl App {
     }
 
     fn market_prices(ui: &mut egui::Ui, d: &ItemDetail) {
-        ui.add_space(4.0);
         ui.columns(2, |cols| {
             Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler verkaufen", &d.prices.vending, BASE);
             Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB);
         });
+        // A line needs prices on two days at least; one dot in an empty chart says nothing.
+        if d.history.iter().filter(|h| h.vending.is_some() || h.buying.is_some()).count() < 2 {
+            return;
+        }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Tagesmedian, 30 Tage").font(reg(12.0)).color(MUTED));
@@ -1065,11 +1080,10 @@ impl App {
             }
             return;
         };
-        ui.label(RichText::new(zeny_short(week.median as f64)).font(semi(18.0)).color(TEXT))
-            .on_hover_text(format!("Median der letzten 7 Tage: {} z", fmt_int(week.median)));
+        ui.label(RichText::new(format!("{} z", fmt_int(week.median))).font(semi(17.0)).color(TEXT)).on_hover_text("Median der letzten 7 Tage");
         let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
         let line = |ui: &mut egui::Ui, label: &str, s: &market::Stats| {
-            ui.label(RichText::new(format!("{}: {} · {}", label, zeny_short(s.median as f64), count(s.count))).font(reg(11.5)).color(MUTED))
+            ui.label(RichText::new(format!("{}: {} z · {}", label, fmt_int(s.median), count(s.count))).font(reg(11.5)).color(MUTED))
                 .on_hover_text(format!("Median {} z, niedrigster {} z, höchster {} z (ohne Ausreißer über dem Zehnfachen)", fmt_int(s.median), fmt_int(s.min), fmt_int(s.max)));
         };
         match &k.day {
@@ -1080,7 +1094,7 @@ impl App {
         }
         line(ui, "7 Tage", week);
         if week.min != week.max {
-            ui.label(RichText::new(format!("{} bis {}", zeny_short(week.min as f64), zeny_short(week.max as f64))).font(reg(11.5)).color(MUTED))
+            ui.label(RichText::new(format!("{} bis {} z", fmt_int(week.min), fmt_int(week.max))).font(reg(11.5)).color(MUTED))
                 .on_hover_text("Niedrigster und höchster Preis der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen)");
         }
         if let Some(t) = k.last_seen {

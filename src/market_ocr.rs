@@ -774,9 +774,15 @@ pub struct ItemInfo {
 /// Lines of the description that only item windows have.
 const INFO_WORDS: &[&str] = &["type", "weight", "required level", "equippable by", "weapon level", "armor level", "slot", "gewicht", "typ"];
 
+/// How far left of the item's name the boxes of its options start (about 80 px).
+const AFFIX_LEFT: std::ops::Range<f32> = 30.0..110.0;
+
 /// An item window (opened on a row of a store): the item's name at the top, right of its
-/// picture, the description below it, and under the window the boxes with the piece's random
-/// options ("MATK +23", "Variable Casting Time -10%"), which stand further left than the text.
+/// picture, the description below it in the same column ("Type : Bow", "Weight : 110"), and
+/// under the window the boxes with the piece's random options ("MATK +23", "Variable Casting
+/// Time -10%"), which stand further left than the text. The panel read may hold other windows
+/// (the inventory, the store, a second item window to compare): the name is the topmost item in
+/// the column of the "Type" line, the options are those left of that column.
 pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
     let marked = lines.iter().filter(|l| {
         let f = fold(&l.text);
@@ -785,15 +791,18 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
     if marked.count() == 0 {
         return None;
     }
-    let top = lines.iter().map(|l| l.y).fold(f32::MAX, f32::min);
-    let (name, item) = lines
-        .iter()
-        .filter(|l| l.y <= top + 24.0)
-        .filter_map(|l| market_item(&clean_name(&l.text), db).map(|i| (l, i)))
-        .min_by(|a, b| a.0.x.total_cmp(&b.0.x))?;
+    let mut types: Vec<&TextLine> = lines.iter().filter(|l| fold(&l.text).starts_with("type ")).collect();
+    types.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let (name, item) = types.iter().find_map(|t| {
+        lines
+            .iter()
+            .filter(|l| (l.x - t.x).abs() <= 12.0 && l.y < t.y && l.y > t.y - 420.0)
+            .filter_map(|l| market_item(&clean_name(&l.text), db).map(|i| (l, i)))
+            .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
+    })?;
     let mut affixes: Vec<(f32, String)> = lines
         .iter()
-        .filter(|l| l.y > name.y + 80.0 && l.x + 30.0 < name.x)
+        .filter(|l| l.y > name.y + 80.0 && l.y < name.y + 700.0 && AFFIX_LEFT.contains(&(name.x - l.x)))
         .map(|l| (l.y, l.text.split_whitespace().collect::<Vec<_>>().join(" ")))
         .filter(|(_, t)| t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| matches!(c, '+' | '-' | '%' | '−')) && t.chars().filter(|c| c.is_alphabetic()).count() >= 2)
         .map(|(y, t)| (y, t.chars().filter(|c| !c.is_control()).take(60).collect()))
@@ -1377,6 +1386,41 @@ mod tests {
         let store = real(&[(205.0, 93.0, 12.0, "510,000 z"), (76.0, 96.0, 10.0, "Hydra Card"), (296.0, 226.0, 12.0, "Buying Items")]);
         assert_eq!(parse_item_info(&store, &mut db), None);
         assert!(same_piece("+7 Arc Wand", "Arc Wand") && !same_piece("Arc Wand", "Wand"));
+    }
+
+    /// Item windows as Windows OCR read them on the user's PC, inside a panel with other windows
+    /// above and beside them: the name is not the topmost line of the panel.
+    #[test]
+    fn the_options_of_an_item_window_among_other_windows() {
+        let mut db = Prices::embedded();
+        let muffler = real(&[
+            (79.0, 27.0, 10.0, "NEUTRAL JURS"),
+            (168.0, 62.0, 11.0, "+7 Muffler"),
+            (172.0, 85.0, 11.0, "Thick scarf worn to cover"),
+            (11.0, 126.0, 10.0, "GEAR"),
+            (172.0, 141.0, 12.0, "Type : Garment"),
+            (172.0, 177.0, 13.0, "Weight :"),
+            (10.0, 227.0, 11.0, "+7 Refineme"),
+            (172.0, 215.0, 13.0, "Equippable by : All -lobs"),
+            (90.0, 312.0, 10.0, "MHP +227"),
+            (90.0, 341.0, 10.0, "FLEE +11"),
+            (90.0, 370.0, 13.0, "Damage Taken from Demi-Human Monsters -7"),
+            (126.0, 438.0, 20.0, "(E) Shopi Shopa"),
+        ]);
+        let info = parse_item_info(&muffler, &mut db).expect("the muffler's item window");
+        assert_eq!(info.affixes, ["MHP +227", "FLEE +11", "Damage Taken from Demi-Human Monsters -7"]);
+        // Two item windows side by side (comparing): the left one, with only its own options.
+        let boots = real(&[
+            (199.0, 20.0, 12.0, "O Inventory"),
+            (100.0, 106.0, 11.0, "Hill Patrol Boots"),
+            (380.0, 106.0, 11.0, "Hill Patrol Boots"),
+            (104.0, 298.0, 12.0, "Type : Shoes"),
+            (384.0, 298.0, 13.0, "Type : Shoes"),
+            (22.0, 457.0, 10.0, "FLEE +13"),
+            (302.0, 457.0, 13.0, "Item Healing Received +7%"),
+        ]);
+        let info = parse_item_info(&boots, &mut db).expect("the left item window");
+        assert_eq!(info.affixes, ["FLEE +13"]);
     }
 
     #[test]
