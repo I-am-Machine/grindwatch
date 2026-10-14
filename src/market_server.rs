@@ -362,6 +362,17 @@ const SEARCH_AND_STORE: &str = "search+store";
 /// How far back a hit of the shop search and an opened store are taken for the same store.
 const LINK_SECS: i64 = 24 * 3600;
 
+/// Of a list kept (`AFFIX_SEP` between) and one sent again for the same row, the one to keep:
+/// the new one when it has more entries or holds every entry of the old one, else the old one.
+fn fuller(old: &str, new: &str) -> String {
+    let (o, n) = (split_list(old), split_list(new));
+    if n.len() > o.len() || (!n.is_empty() && o.iter().all(|x| n.contains(x))) {
+        new.to_string()
+    } else {
+        old.to_string()
+    }
+}
+
 /// Of two option lists, the one that says more.
 fn longer(a: &str, b: &str) -> String {
     if b.len() > a.len() { b.to_string() } else { a.to_string() }
@@ -834,21 +845,24 @@ impl Db {
                 )
                 .map_err(|e| e.to_string())?;
             if n == 0 {
-                // The same row again, now with the options of the piece read: they go with it.
-                if !affixes.is_empty() {
-                    tx.execute(
-                        "UPDATE obs SET affixes = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND affixes = ''",
-                        params![affixes, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-                // The cards from the item window's title, where the store's list cut the name.
-                if !cards.is_empty() {
-                    tx.execute(
-                        "UPDATE obs SET cards = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND cards = ''",
-                        params![cards, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
-                    )
-                    .map_err(|e| e.to_string())?;
+                // The same row again, now with more of the piece read (its options, then its
+                // enchants; the cards from the item window's title where the list cut the name):
+                // a fuller list replaces the one kept, a shorter one never does.
+                if !affixes.is_empty() || !cards.is_empty() {
+                    let kept: Option<(i64, String, String)> = tx
+                        .query_row(
+                            "SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8",
+                            params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?;
+                    if let Some((id, old_affixes, old_cards)) = kept {
+                        let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
+                        if a != old_affixes || c != old_cards {
+                            tx.execute("UPDATE obs SET affixes = ?1, cards = ?2 WHERE id = ?3", params![a, c, id]).map_err(|e| e.to_string())?;
+                        }
+                    }
                 }
                 rep.duplicates += 1;
                 continue;
@@ -2129,6 +2143,27 @@ mod tests {
         assert_eq!((found.shop.as_str(), found.merchant.as_str(), found.map.as_str(), found.source.as_str()), ("Dungeon Stuff", "", "", market::SEARCH));
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Options sent again for the same row: the fuller list stays, whatever comes first.
+    #[test]
+    fn options_sent_again_fill_up() {
+        let path = temp_db("fuller");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let row = |affixes: &[&str]| Observation { affixes: affixes.iter().map(|a| a.to_string()).collect(), seen_at: now - 30, ..o("Guard", 400_000, StoreKind::Vending, 30) };
+        let kept = |db: &Db| -> String { db.conn.query_row("SELECT affixes FROM obs", [], |r| r.get(0)).unwrap() };
+        let long = ["DEF +15", "MDEF +2", "Swordsman's Essence Lv.1"];
+        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
+        assert_eq!(db.insert(INSTALL, &[row(&long)], now).unwrap().duplicates, 1);
+        assert_eq!(kept(&db), long.join(AFFIX_SEP), "the enchant came later");
+        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
+        assert_eq!(kept(&db), long.join(AFFIX_SEP), "a shorter list never replaces");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        assert_eq!(fuller("A | B", "B | A | C"), "B | A | C");
+        assert_eq!(fuller("A | B", "C"), "A | B");
+        assert_eq!(fuller("", "C"), "C");
     }
 
     /// The same store from the shop search and opened in the game becomes one: whichever comes
