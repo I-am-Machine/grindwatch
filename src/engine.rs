@@ -46,6 +46,8 @@ const TICK: Duration = Duration::from_millis(750);
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
 const SCAN_MIN_GAP: f64 = 4.0;
+/// How often the game window in front is looked at for stores (see `Engine::market_front`).
+const MARKET_FRONT_GAP: f64 = 1.5;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -855,6 +857,8 @@ struct Client {
     switch: Option<Pending>,
     next_header: f64,
     last_scan: f64,
+    /// When the window was last looked at for stores while in front.
+    market_front_at: f64,
     /// Every chat window of the client, each with its own line memory (see `grindwatch::chatwins`).
     chats: ChatWins,
     map: Option<String>,
@@ -1118,6 +1122,7 @@ impl Client {
             switch: None,
             next_header: 0.0,
             last_scan: -1e9,
+            market_front_at: -1e9,
             chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
@@ -2229,6 +2234,7 @@ impl Engine {
                 }
             }
             self.full_scan(now);
+            self.market_front(now);
             self.ocr_left = OCR_PER_TICK;
             // Rotate the starting client so the OCR budget is shared fairly.
             let mut ids = self.order.clone();
@@ -2598,6 +2604,24 @@ impl Engine {
                 return;
             }
         }
+    }
+
+    /// The game window the player works in is looked at for stores far more often than the full
+    /// scan comes round (with many clients every few seconds): a store opened for a moment is
+    /// read too. Only the market part, and its OCR only when a window's pixels changed.
+    fn market_front(&mut self, now: f64) {
+        let Some(id) = platform::foreground().filter(|id| self.clients.contains_key(id)) else { return };
+        let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= MARKET_FRONT_GAP && now - c.market_front_at >= MARKET_FRONT_GAP);
+        if !due {
+            return;
+        }
+        let Some(w) = self.win(id) else { return };
+        let Some(frame) = self.grab(id, 0, 0, w.w, w.h) else { return };
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.market_front_at = now;
+        }
+        let dur = self.market_scan(id, &frame, now);
+        perf::add(Stage::OcrMap, dur);
     }
 
     fn scan_client(&mut self, id: isize, now: f64) {

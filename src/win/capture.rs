@@ -137,6 +137,12 @@ pub struct ClientArea {
     pub minimized: bool,
 }
 
+/// The window in front (the one the player works in). Read-only.
+pub fn foreground() -> Option<isize> {
+    let h = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    (!h.0.is_null()).then_some(h.0 as isize)
+}
+
 /// Where the client area of the game window `hwnd` lies right now; `None` once it is gone.
 /// Read-only: these calls only ask the window manager, nothing is sent to the game window.
 pub fn client_area(hwnd: isize) -> Option<ClientArea> {

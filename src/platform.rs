@@ -100,6 +100,18 @@ pub struct ClientArea {
     pub minimized: bool,
 }
 
+/// The window in front, if any (only asks the window manager).
+pub fn foreground() -> Option<isize> {
+    #[cfg(windows)]
+    {
+        grindwatch::win::capture::foreground()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Where the client area of a game window (`GameWin::id`) lies right now; `None` once it is gone.
 /// Only reads the window's position (see `grindwatch::win::capture::client_area`). Without Windows,
 /// the test windows of `GRINDWATCH_FAKE_WINDOWS` are laid out on a grid, see `fake_area`.
