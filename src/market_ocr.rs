@@ -31,7 +31,7 @@
 
 use crate::imageops::Rgba;
 use crate::loot::Prices;
-use crate::market::{market_item, merchant_in_title, split_refine, StoreKind, MAX_AMOUNT, MAX_PRICE};
+use crate::market::{market_piece, merchant_in_title, split_refine, StoreKind, MAX_AMOUNT, MAX_PRICE};
 use crate::TextLine;
 
 // ---------------------------------------------------------------------------------------
@@ -423,6 +423,8 @@ pub struct StoreRow {
     pub lines: Vec<usize>,
     /// Random options of the piece, from its item window.
     pub affixes: Vec<String>,
+    /// The cards in the piece, from its name (see `market::market_piece`).
+    pub cards: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -582,10 +584,10 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
             continue;
         }
         scan.priced += 1;
-        let Some(item) = market_item(&name, db) else { continue };
+        let Some((item, cards)) = market_piece(&name, db) else { continue };
         let amount = amount_tok.map(|(_, n)| n.value as u32);
         scan.keep.extend(row_lines.iter().copied());
-        scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new() });
+        scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new(), cards });
     }
     for (i, l) in lines.iter().enumerate() {
         if ui_line(&l.text) && !used_as_name.contains(&i) && !scan.keep.contains(&i) {
@@ -739,15 +741,19 @@ fn picked_row(lines: &[TextLine], band: &[usize], scan: &mut StoreScan) -> Optio
     if !(1..=MAX_PRICE).contains(&p.value) {
         return None;
     }
-    let name = fold(&clean_name(&text[..nums.iter().map(|n| n.start).min().unwrap_or(text.len())]));
-    let item = scan
+    let raw = clean_name(&text[..nums.iter().map(|n| n.start).min().unwrap_or(text.len())]);
+    // The rows hold the item without its cards; so is the name compared.
+    let (refine, rest) = split_refine(&raw);
+    let bare = crate::cards::split(rest).1;
+    let name = fold(&format!("{}{}", refine.filter(|r| *r > 0).map(|r| format!("+{} ", r)).unwrap_or_default(), bare));
+    let (item, cards) = scan
         .rows
         .iter()
-        .map(|r| (strsim::normalized_levenshtein(&fold(&r.item), &name), r.item.clone()))
-        .filter(|(sim, _)| *sim >= 0.75)
-        .max_by(|a, b| a.0.total_cmp(&b.0))?
-        .1;
-    scan.rows.push(StoreRow { item, price: p.value, amount: None, lines: band.to_vec(), affixes: Vec::new() });
+        .map(|r| (strsim::normalized_levenshtein(&fold(&r.item), &name), r.item.clone(), r.cards.clone()))
+        .filter(|(sim, _, _)| *sim >= 0.75)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i, c)| (i, c))?;
+    scan.rows.push(StoreRow { item, price: p.value, amount: None, lines: band.to_vec(), affixes: Vec::new(), cards });
     Some(scan.rows.len() - 1)
 }
 
@@ -769,6 +775,8 @@ pub struct ItemInfo {
     /// The market name, as the store's row has it.
     pub item: String,
     pub affixes: Vec<String>,
+    /// The cards named in its title.
+    pub cards: Vec<String>,
 }
 
 /// Lines of the description that only item windows have.
@@ -797,7 +805,7 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
         lines
             .iter()
             .filter(|l| (l.x - t.x).abs() <= 12.0 && l.y < t.y && l.y > t.y - 420.0)
-            .filter_map(|l| market_item(&clean_name(&l.text), db).map(|i| (l, i)))
+            .filter_map(|l| market_piece(&clean_name(&l.text), db).map(|i| (l, i)))
             .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
     })?;
     let mut affixes: Vec<(f32, String)> = lines
@@ -808,7 +816,8 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
         .map(|(y, t)| (y, t.chars().filter(|c| !c.is_control()).take(60).collect()))
         .collect();
     affixes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Some(ItemInfo { item, affixes: affixes.into_iter().map(|a| a.1).take(6).collect() })
+    let (item, cards) = item;
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(6).collect() })
 }
 
 /// Whether a row of the store is the piece an item window shows (refine aside).
@@ -1072,6 +1081,10 @@ impl ShopWatch {
                 if let Some(mut row) = row.filter(|r| !s.affixed.contains(&(r.item.clone(), r.price))) {
                     s.affixed.push((row.item.clone(), row.price));
                     row.affixes = info.affixes;
+                    // A name cut short in the store's list: the cards from the item window's title.
+                    if row.cards.is_empty() {
+                        row.cards = info.cards;
+                    }
                     out.rows.push(row);
                     out.kind = Some(s.kind);
                     out.shop = s.title.clone();
@@ -1393,6 +1406,24 @@ mod tests {
     #[test]
     fn the_options_of_an_item_window_among_other_windows() {
         let mut db = Prices::embedded();
+        // The bow of the user's PC: two cards in the name, which the window cuts short.
+        let bow = real(&[
+            (180.0, 0.0, 7.0, "L.'ldl y"),
+            (343.0, 43.0, 11.0, "Gakkunds Discou..."),
+            (145.0, 91.0, 11.0, "Gacha"),
+            (168.0, 126.0, 13.0, "+9 Double Kingbird Gakkung B..."),
+            (11.0, 141.0, 10.0, "Fire Convertf"),
+            (172.0, 149.0, 13.0, "Composite bow modeled"),
+            (172.0, 242.0, 12.0, "Type : Bow"),
+            (172.0, 260.0, 10.0, "ATK : 100"),
+            (172.0, 278.0, 13.0, "Weight :"),
+            (10.0, 291.0, 11.0, "Books 7%"),
+            (172.0, 335.0, 13.0, "Equippable by : Thief, Archer"),
+            (90.0, 430.0, 10.0, "ATK +29"),
+            (90.0, 459.0, 10.0, "FLEE +15"),
+        ]);
+        let info = parse_item_info(&bow, &mut db).expect("the bow's item window");
+        assert_eq!((info.item.as_str(), info.cards.len(), info.affixes.clone()), ("+9 Gakkung Bow", 2, vec!["ATK +29".to_string(), "FLEE +15".to_string()]));
         let muffler = real(&[
             (79.0, 27.0, 10.0, "NEUTRAL JURS"),
             (168.0, 62.0, 11.0, "+7 Muffler"),

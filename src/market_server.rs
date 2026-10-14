@@ -307,6 +307,11 @@ fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Ve
     (q.secs() >= 1.0).then_some((q, map, found))
 }
 
+/// A list kept as one text (`AFFIX_SEP` between), as a list.
+fn split_list(text: &str) -> Vec<String> {
+    text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
+}
+
 /// The options of a piece as one text: at most 6, each at most 60 characters.
 fn affix_text(affixes: &[String]) -> String {
     affixes
@@ -341,7 +346,8 @@ impl Db {
                 install TEXT NOT NULL,
                 shop TEXT NOT NULL DEFAULT '',
                 merchant TEXT NOT NULL DEFAULT '',
-                affixes TEXT NOT NULL DEFAULT ''
+                affixes TEXT NOT NULL DEFAULT '',
+                cards TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -353,9 +359,10 @@ impl Db {
             ",
         )
         .map_err(|e| e.to_string())?;
-        // Version 1 had no store titles, version 2 no merchants and options: the columns come in.
+        // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards: the
+        // columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -640,6 +647,8 @@ impl Db {
                 let server = label(o.server.as_deref(), 30)?;
                 ok.then_some((item, map, server))
             })();
+            // Cards that are no cards of the game are left out, the price stays.
+            let cards = market::canonical_cards(&o.cards, &self.items).unwrap_or_default().join(AFFIX_SEP);
             let Some((item, map, server)) = valid else {
                 rep.rejected += 1;
                 continue;
@@ -661,8 +670,8 @@ impl Db {
             let hour = o.seen_at.div_euclid(3600);
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                     params![
                         item,
                         key,
@@ -677,7 +686,8 @@ impl Db {
                         install,
                         shop,
                         merchant,
-                        affixes
+                        affixes,
+                        cards
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -687,6 +697,14 @@ impl Db {
                     tx.execute(
                         "UPDATE obs SET affixes = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND affixes = ''",
                         params![affixes, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                // The cards from the item window's title, where the store's list cut the name.
+                if !cards.is_empty() {
+                    tx.execute(
+                        "UPDATE obs SET cards = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND cards = ''",
+                        params![cards, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
                     )
                     .map_err(|e| e.to_string())?;
                 }
@@ -749,7 +767,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes FROM obs
+                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards FROM obs
                  WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                  ORDER BY seen_at DESC LIMIT 20000",
             )
@@ -766,32 +784,37 @@ impl Db {
                     r.get::<_, String>(5)?,
                     r.get::<_, i64>(6)?,
                     r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (shop, merchant, kind, price, amount, map, seen_at, affixes) in rows {
+        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards) in rows {
+            let cards = split_list(&cards);
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
             let price = price.max(0) as u64;
             let affixes: Vec<String> = affixes.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect();
             // Newest first: the first row of a store is its last sighting.
-            if let Some(o) = out.iter_mut().find(|o| o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
+            if let Some(o) = out.iter_mut().find(|o| o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map && (o.cards == cards || o.cards.is_empty() || cards.is_empty())) {
                 if o.affixes.is_empty() && !affixes.is_empty() {
                     o.affixes = affixes;
+                }
+                if o.cards.is_empty() && !cards.is_empty() {
+                    o.cards = cards;
                 }
                 continue;
             }
             if out.len() >= limit {
                 continue;
             }
-            out.push(market::Offer { item: String::new(), shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            out.push(market::Offer { item: String::new(), shop, merchant, affixes, cards, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
         }
         Ok(Some(out))
     }
 
-    /// Pieces of any item whose options contain every word of `q` (case aside), newest first: one
-    /// row per item, merchant, store, kind, price and map.
+    /// Pieces of any item whose options or cards contain every word of `q` (case aside, "matk",
+    /// "hydra"), newest first: one row per item, merchant, store, kind, price and map.
     pub fn affix_search(&self, q: &str, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
         // Without words: the newest pieces with any options.
@@ -800,8 +823,8 @@ impl Db {
         let mut st = self
             .conn
             .prepare(
-                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes FROM obs
-                 WHERE affixes != '' AND lower(affixes) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
+                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards FROM obs
+                 WHERE (affixes != '' OR cards != '') AND lower(affixes || ' ' || cards) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                    AND item_key LIKE ?4 ESCAPE '\\'
                  ORDER BY seen_at DESC LIMIT 5000",
             )
@@ -819,13 +842,14 @@ impl Db {
                     r.get::<_, String>(6)?,
                     r.get::<_, i64>(7)?,
                     r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes) in rows {
-            let lower = affixes.to_lowercase();
+        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards) in rows {
+            let lower = format!("{} {}", affixes, cards).to_lowercase();
             if !words.iter().all(|w| lower.contains(w.as_str())) {
                 continue;
             }
@@ -834,8 +858,8 @@ impl Db {
             if out.iter().any(|o| o.item == item && o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
                 continue;
             }
-            let affixes = affixes.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect();
-            out.push(market::Offer { item, shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            let (affixes, cards) = (split_list(&affixes), split_list(&cards));
+            out.push(market::Offer { item, shop, merchant, affixes, cards, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
             if out.len() >= limit {
                 break;
             }
@@ -1536,7 +1560,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -1718,13 +1742,24 @@ mod tests {
         assert_eq!(both("staff", "variable"), Vec::<String>::new(), "the options of another item");
         assert_eq!(both("arc wand", ""), ["Arc Wand"], "all pieces of the item with options");
         assert_eq!(both("%", "matk"), Vec::<String>::new(), "no pattern from the name");
+        // A piece with cards: kept with the item, found by a card's name, also with options.
+        let skel = "Archer Skeleton Card".to_string();
+        let bow = Observation { merchant: Some("Bow_Shop".into()), cards: vec![skel.clone(), skel.clone(), "Elunium".into()], seen_at: now - 5, ..o("+9 Gakkung Bow", 1_500_000, StoreKind::Vending, 5) };
+        assert_eq!(db.insert(INSTALL, &[bow.clone()], now).unwrap().accepted, 1, "no card among them: the cards go, the price stays");
+        let bow = Observation { cards: vec![skel.clone(), skel.clone()], affixes: vec!["ATK +29".into()], ..bow };
+        assert_eq!(db.insert(INSTALL, &[bow], now).unwrap().duplicates, 1);
+        let offers = db.offers("+9 Gakkung Bow", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!((offers[0].cards.clone(), offers[0].affixes.clone()), (vec![skel.clone(), skel.clone()], vec!["ATK +29".to_string()]), "cards and options go with the row");
+        let hits = db.affix_search("skeleton", "", 30, "", now, 60).unwrap();
+        assert_eq!(hits.iter().map(|o| (o.item.as_str(), o.price)).collect::<Vec<_>>(), [("+9 Gakkung Bow", 1_500_000)]);
+        assert_eq!(db.affix_search("archer atk", "gakkung", 30, "", now, 60).unwrap().len(), 1);
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), merchant: None, seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();
         let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
         assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 9, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 10, "opening again changes nothing");
     }
 
     #[test]

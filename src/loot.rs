@@ -101,6 +101,23 @@ impl Prices {
             .map(|(_, n)| n.to_string())
     }
 
+    /// The one item of the game whose name starts with `start` (a name a window cut short,
+    /// "Gakkung B"); `None` when none or several do.
+    pub fn game_item_starting(&mut self, start: &str) -> Option<String> {
+        let k = key(start);
+        if k.len() < 4 {
+            return None;
+        }
+        let mut hits: Vec<&str> = game_names().iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, n)| *n).collect();
+        hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
+        hits.sort_by_key(|n| key(n));
+        hits.dedup_by_key(|n| key(n));
+        match hits.as_slice() {
+            [one] => Some(one.to_string()),
+            _ => None,
+        }
+    }
+
     /// `exact` for any item of the game: the table, else the client's item names.
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
         self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))

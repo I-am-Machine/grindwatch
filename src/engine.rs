@@ -3189,6 +3189,7 @@ impl Engine {
                     shop: shop.clone(),
                     merchant: merchant.clone(),
                     affixes: r.affixes,
+                    cards: r.cards,
                     seen_at: at,
                 })
                 .collect();

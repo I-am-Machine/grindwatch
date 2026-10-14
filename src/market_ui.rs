@@ -185,6 +185,20 @@ fn cut(text: &str, max: usize) -> String {
 
 /// The random options of a piece.
 const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
+/// The cards in a piece.
+const CARD: Color32 = Color32::from_rgb(238, 196, 120);
+
+/// The cards of a piece, the same one counted: "2× Archer Skeleton Card".
+fn card_lines(cards: &[String]) -> Vec<String> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for c in cards {
+        match out.iter_mut().find(|(n, _)| n == c) {
+            Some((_, k)) => *k += 1,
+            None => out.push((c.clone(), 1)),
+        }
+    }
+    out.into_iter().map(|(c, k)| if k > 1 { format!("{}× {}", k, c) } else { c }).collect()
+}
 
 /// Pieces listed for a search by options.
 const OFFERS_LIMIT_SHOWN: usize = 30;
@@ -775,7 +789,7 @@ impl App {
                 self.market.focused = true;
                 edit.request_focus();
             }
-            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix, z. B. MATK", full - item_w - 8.0, true);
+            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix oder Karte, z. B. MATK", full - item_w - 8.0, true);
             changed |= c;
         });
         if changed {
@@ -891,11 +905,11 @@ impl App {
             None if st.affix_search.busy || st.affix_search.key != key => return muted(ui, "Suche…"),
             None => return muted(ui, "Verbinde mit dem Markt…"),
             Some(Err(_)) => return muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
-            Some(Ok(h)) if h.is_empty() && item.is_empty() => return muted(ui, "Kein Stück mit diesen Affixen gesehen. Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."),
-            Some(Ok(h)) if h.is_empty() => return muted(ui, &format!("Kein {} mit diesen Affixen gesehen.", item)),
+            Some(Ok(h)) if h.is_empty() && item.is_empty() => return muted(ui, "Kein Stück mit diesen Affixen oder Karten gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."),
+            Some(Ok(h)) if h.is_empty() => return muted(ui, &format!("Kein {} mit diesen Affixen oder Karten gesehen.", item)),
             Some(Ok(h)) => h,
         };
-        ui.label(RichText::new(format!("{} {} mit diesen Affixen", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
+        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
         ui.add_space(2.0);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
@@ -910,8 +924,11 @@ impl App {
             let top = r.top() + 12.0;
             p.text(Pos2::new(r.left() + 10.0, top), Align2::LEFT_CENTER, cut(&o.item, room), reg(13.5), TEXT);
             p.text(Pos2::new(r.right() - 12.0, top), Align2::RIGHT_CENTER, price, semi(14.0), color);
-            let affixes = cut(&o.affixes.join(" · "), ((r.width() - 24.0) / 6.4) as usize);
-            p.text(Pos2::new(r.left() + 10.0, top + 17.0), Align2::LEFT_CENTER, affixes, reg(11.0), AFFIX);
+            let (text, color) = match (card_lines(&o.cards), o.affixes.is_empty()) {
+                (c, true) if !c.is_empty() => (c.join(" · "), CARD),
+                (c, _) => (c.into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join(" · "), AFFIX),
+            };
+            p.text(Pos2::new(r.left() + 10.0, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 24.0) / 6.4) as usize), reg(11.0), color);
             let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
             match (o.merchant.trim(), o.shop.trim()) {
                 ("", "") => {}
@@ -923,7 +940,7 @@ impl App {
             }
             parts.push(ago(o.seen_at));
             p.text(Pos2::new(r.left() + 10.0, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
-            let row = row.on_hover_text(o.affixes.join("\n"));
+            let row = row.on_hover_text(card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.market.selected = Some(o.item.clone());
                 self.market.detail_at = Some(Instant::now());
@@ -1029,6 +1046,9 @@ impl App {
                     };
                     if !shop.is_empty() {
                         ui.add(egui::Label::new(RichText::new(format!("„{}“", shop)).font(reg(11.0)).color(MUTED)).wrap());
+                    }
+                    for c in card_lines(&o.cards) {
+                        ui.label(RichText::new(c).font(reg(11.5)).color(CARD));
                     }
                     for a in &o.affixes {
                         ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));

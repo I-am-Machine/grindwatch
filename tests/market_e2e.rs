@@ -108,6 +108,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 shop: o.shop.clone(),
                 merchant: o.merchant.clone(),
                 affixes: r.affixes.clone(),
+                cards: r.cards.clone(),
                 seen_at: now - 5,
             })
         })

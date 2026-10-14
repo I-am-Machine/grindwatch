@@ -1,0 +1,137 @@
+//! The cards in an item's name. The game names a piece with cards after them: a word before the
+//! item for most cards ("Bloody Blade": a Hydra Card), "of …" after it for others ("Blade of
+//! Champion"), and "Double", "Triple" or "Quadruple" for the same card more than once ("Double
+//! Kingbird Gakkung Bow": two Archer Skeleton Cards). The words come from the client's
+//! `cardprefixnametable_enus.txt` and `cardpostfixnametable.txt` (`assets/roz_cards.tsv`).
+//!
+//! `split` takes such a name apart into the item and its cards, so a store row of a piece with
+//! cards counts as that item, and its cards can be searched like its random options.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+const TABLE: &str = include_str!("../assets/roz_cards.tsv");
+
+/// How often the same card is in the piece, by the word before its name.
+const TIMES: &[(&str, u8)] = &[("double", 2), ("triple", 3), ("quadruple", 4)];
+
+struct Words {
+    /// Lower-case word(s) before the item → the card(s) it may stand for.
+    pre: HashMap<String, Vec<&'static str>>,
+    /// Lower-case "of …" after the item → the card(s).
+    post: HashMap<String, Vec<&'static str>>,
+    /// Most words a name part has.
+    longest: usize,
+}
+
+fn words() -> &'static Words {
+    static W: OnceLock<Words> = OnceLock::new();
+    W.get_or_init(|| {
+        let mut w = Words { pre: HashMap::new(), post: HashMap::new(), longest: 1 };
+        for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = line.split('\t');
+            let (Some(text), Some(card), Some(kind)) = (f.next(), f.next(), f.next()) else { continue };
+            let key = norm(text);
+            w.longest = w.longest.max(key.split(' ').count());
+            let map = if kind.trim() == "post" { &mut w.post } else { &mut w.pre };
+            let cards = map.entry(key).or_default();
+            if !cards.contains(&card) {
+                cards.push(card);
+            }
+        }
+        w
+    })
+}
+
+/// Lower case, single spaces, without signs OCR adds or drops.
+fn norm(s: &str) -> String {
+    s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A card as stored with the piece: its name, or, where the word stands for several cards
+/// ("Lucky": Poring or Lunatic), all of them.
+fn card_text(cards: &[&str]) -> String {
+    cards.join(" / ")
+}
+
+/// The cards named in `name` (no refine, no slots) and what is left of it, the item's name, in
+/// its own spelling. Without known card words: no cards, the whole name. Words that could be
+/// either are taken as cards only while something is left for the item.
+pub fn split(name: &str) -> (Vec<String>, String) {
+    let w = words();
+    let orig: Vec<&str> = name.split_whitespace().collect();
+    let low: Vec<String> = orig.iter().map(|x| norm(x)).collect();
+    let mut cards = Vec::new();
+    let (mut from, mut to) = (0, orig.len());
+    // Before the item: [Double|Triple|Quadruple] word(s), again and again.
+    loop {
+        let mut at = from;
+        let times = TIMES.iter().find(|(t, _)| low.get(at).is_some_and(|w| w == t)).map(|(_, n)| *n);
+        if times.is_some() {
+            at += 1;
+        }
+        let found = (1..=w.longest).rev().find_map(|n| {
+            let end = at + n;
+            // At least one word must stay for the item.
+            if end >= to {
+                return None;
+            }
+            w.pre.get(&low[at..end].join(" ")).map(|c| (end, c))
+        });
+        let Some((end, c)) = found else { break };
+        for _ in 0..times.unwrap_or(1) {
+            cards.push(card_text(c));
+        }
+        from = end;
+    }
+    // After the item: "of …", the longest first.
+    loop {
+        let found = (2..=w.longest + 1).rev().find_map(|n| {
+            if to < from + 1 + n {
+                return None;
+            }
+            let start = to - n;
+            let text = low[start..to].join(" ");
+            let times = TIMES.iter().find(|(t, _)| low[start..to].get(1).is_some_and(|w| w == t)).map(|(_, k)| *k);
+            let key = match times {
+                // "of Double Champion"
+                Some(_) => format!("of {}", low[start + 2..to].join(" ")),
+                None => text,
+            };
+            w.post.get(&key).map(|c| (start, c, times.unwrap_or(1)))
+        });
+        let Some((start, c, times)) = found else { break };
+        for _ in 0..times {
+            cards.push(card_text(c));
+        }
+        to = start;
+    }
+    (cards, orig[from..to].join(" "))
+}
+
+/// Whether `text` is a card word of a piece's name, before or after the item.
+pub fn is_card_word(text: &str) -> bool {
+    let k = norm(text);
+    words().pre.contains_key(&k) || words().post.contains_key(&k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_in_names() {
+        assert_eq!(split("Double Kingbird Gakkung Bow"), (vec!["Archer Skeleton Card".to_string(), "Archer Skeleton Card".to_string()], "Gakkung Bow".to_string()));
+        assert_eq!(split("Bloody Blade"), (vec!["Hydra Card".to_string()], "Blade".to_string()));
+        assert_eq!(split("Blade of Champion"), (vec!["Roda Frog Card".to_string()], "Blade".to_string()));
+        let (c, item) = split("Bloody Kingbird Blade of Champion");
+        assert_eq!((c.len(), item.as_str()), (3, "Blade"));
+        assert!(c.contains(&"Hydra Card".to_string()) && c.contains(&"Roda Frog Card".to_string()));
+        // Several cards share a word: all of them, so a search for either finds the piece.
+        assert!(split("Lucky Sandals").0[0].contains("Poring Card"));
+        // No card words: the whole name; a card word alone is no piece with a card.
+        assert_eq!(split("Gakkung Bow"), (vec![], "Gakkung Bow".to_string()));
+        assert_eq!(split("Bloody"), (vec![], "Bloody".to_string()));
+        assert!(is_card_word("Kingbird") && is_card_word("of Champion") && !is_card_word("Gakkung"));
+    }
+}

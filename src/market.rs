@@ -93,6 +93,10 @@ pub struct Observation {
     /// Random options of this piece of gear, as its item window lists them ("MATK +23").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub affixes: Vec<String>,
+    /// The cards in the piece, from its name ("Double Kingbird Gakkung Bow": two Archer Skeleton
+    /// Cards, see `cards`); `item` is then the item without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
     /// Unix seconds.
     pub seen_at: i64,
 }
@@ -102,7 +106,7 @@ impl Observation {
     /// news: it goes out again).
     fn dedup_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,
@@ -110,7 +114,8 @@ impl Observation {
             self.server.as_deref().unwrap_or("").to_lowercase(),
             self.shop.as_deref().unwrap_or("").to_lowercase(),
             self.merchant.as_deref().unwrap_or("").to_lowercase(),
-            self.affixes.join("|").to_lowercase()
+            self.affixes.join("|").to_lowercase(),
+            self.cards.join("|").to_lowercase()
         )
     }
 }
@@ -171,10 +176,16 @@ fn strip_slots(s: &str) -> String {
 
 /// The market name of an item read in a store window: the known item the OCR'd name stands for
 /// (slips mended, slots dropped) with the refine in front, "+7 Blade". `None` for anything that is
-/// no item of the game: OCR crumbs and anything else must not get into the shared prices. An item
-/// with cards shows a longer name ("Bloody Blade"); it is another thing on the market and its
-/// name is no known item either, so it is left out as well.
+/// no item of the game: OCR crumbs and anything else must not get into the shared prices. The
+/// cards of a piece with cards ("Bloody Blade") are left out; `market_piece` keeps them.
 pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
+    market_piece(raw, db).map(|(item, _)| item)
+}
+
+/// `market_item` and the cards named in the piece's name ("+9 Double Kingbird Gakkung Bow":
+/// "+9 Gakkung Bow" with two Archer Skeleton Cards). A name the window cut short ("+9 Double
+/// Kingbird Gakkung B...") is the one item whose name starts that way.
+pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)> {
     let t = raw.trim().replace('＋', "+");
     // OCR reads "+7Blade" now and then.
     let t = match t.strip_prefix('+') {
@@ -190,11 +201,47 @@ pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
     };
     let (refine, rest) = split_refine(&t);
     let base = strip_slots(rest);
+    // "Gakkung B...", "Gakkung B…", OCR also ".." or ". . .".
+    let cut = base.trim_end().trim_end_matches(['.', '…', ' ']);
+    let cut_short = cut.len() + 2 <= base.trim_end().len() || base.trim_end().ends_with('…');
+    let base = if cut_short { cut.to_string() } else { base };
     if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
         return None;
     }
-    let name = db.game_item(&base)?;
-    Some(with_refine(refine, &name))
+    // Cut short, or ending in a bit of a word (the dots may be lost in the cleaning): the one
+    // item whose name starts that way.
+    let item = |db: &mut Prices, name: &str| {
+        let stub = name.split_whitespace().count() >= 2 && name.split_whitespace().last().is_some_and(|w| w.chars().count() <= 3);
+        if cut_short {
+            db.game_item_starting(name)
+        } else {
+            db.game_item(name).or_else(|| if stub { db.game_item_starting(name) } else { None })
+        }
+    };
+    if let Some(name) = item(db, &base) {
+        return Some((with_refine(refine, &name), Vec::new()));
+    }
+    let (cards, rest) = crate::cards::split(&base);
+    if cards.is_empty() {
+        return None;
+    }
+    let name = item(db, &rest)?;
+    Some((with_refine(refine, &name), cards))
+}
+
+/// The cards an upload names: each a card of the game (or several a card word may stand for,
+/// "Poring Card / Lunatic Card"), at most four.
+pub fn canonical_cards(cards: &[String], db: &Prices) -> Option<Vec<String>> {
+    if cards.len() > 4 {
+        return None;
+    }
+    cards
+        .iter()
+        .map(|c| {
+            let parts: Option<Vec<String>> = c.split(" / ").map(|p| db.exact_game_item(p).filter(|n| n.ends_with(" Card"))).collect();
+            parts.map(|p| p.join(" / "))
+        })
+        .collect()
 }
 
 fn with_refine(refine: Option<u8>, name: &str) -> String {
@@ -509,6 +556,9 @@ pub struct Offer {
     pub merchant: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub affixes: Vec<String>,
+    /// The cards in the piece (see `Observation::cards`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
     pub kind: StoreKind,
     pub price: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1304,7 +1354,7 @@ mod tests {
     use super::*;
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), seen_at: t }
     }
 
     #[test]
@@ -1330,7 +1380,15 @@ mod tests {
         assert_eq!(market_item("+0 Blade", &mut db), Some("Blade".into()));
         assert_eq!(market_item("Poring Card", &mut db), Some("Poring Card".into()));
         assert_eq!(market_item("S> Elu billig", &mut db), None);
-        assert_eq!(market_item("Bloody Hunting Blade of Counter", &mut db), None);
+        // Pieces with cards: the item, the cards apart; a name the window cut short.
+        assert_eq!(market_item("Bloody Blade", &mut db), Some("Blade".into()));
+        let skel = || "Archer Skeleton Card".to_string();
+        assert_eq!(market_piece("+9 Double Kingbird Gakkung Bow", &mut db), Some(("+9 Gakkung Bow".into(), vec![skel(), skel()])));
+        assert_eq!(market_piece("+9 Double Kingbird Gakkung B...", &mut db), Some(("+9 Gakkung Bow".into(), vec![skel(), skel()])));
+        assert_eq!(market_piece("Gakkung B…", &mut db), Some(("Gakkung Bow".into(), vec![])));
+        assert_eq!(market_piece("Kingbird Nichtda", &mut db), None, "card words alone make no item");
+        assert_eq!(canonical_cards(&[skel(), "Poring Card / Lunatic Card".into()], &db), Some(vec![skel(), "Poring Card / Lunatic Card".into()]));
+        assert_eq!(canonical_cards(&["Elunium".into()], &db), None, "no card");
         assert_eq!(market_item("+77 Blade", &mut db), None);
         assert_eq!(market_item("|||", &mut db), None);
         // The server takes exact names only.
