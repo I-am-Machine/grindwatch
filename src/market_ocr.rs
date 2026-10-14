@@ -26,7 +26,10 @@
 //!   white for the read ([`picked_band`]).
 //! - An item window opened on a row (picture, name and description, and below it boxes with the
 //!   piece's random options) adds those options to the picked row, or to the only row of that
-//!   item ([`parse_item_info`]).
+//!   piece, the same item with the same refine ([`parse_item_info`]). The window of the piece the
+//!   character wears, opened beside it to compare, is left out (it is blue), and the option
+//!   boxes are read a second time on their own ([`read_window`]). An enchantment's window opened
+//!   from a slot of that item window adds the enchantment ([`parse_enchant_window`]).
 //!
 //! When something looks like a store, the engine saves one picture of it now and then
 //! (`debug/shop_<time>.png` with the read lines) to tune this with. Only rows of known items and
@@ -1020,13 +1023,19 @@ pub struct WindowRead {
 }
 
 /// Reads a store window once through `ocr`: the picture [`panel_for_ocr`] makes of it, with the
-/// prices from its pixels put in ([`with_pixel_prices`]).
+/// prices from its pixels put in ([`with_pixel_prices`]). The lines of the window of the piece
+/// the character wears (opened to compare, see [`EQUIPPED`]) are left out: that piece is no
+/// offer. Where an item window is open, its option boxes are read once more on their own
+/// ([`read_option_boxes`]).
 pub fn read_window(crop: &Rgba, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
     let band = picked_band(crop);
     let pic = panel_for_ocr(crop, band);
     let mut lines = ocr(&pic)?;
     let prices = price_cells(&pic);
     with_pixel_prices(&mut lines, &prices);
+    let equipped = equipped_areas(crop);
+    lines.retain(|l| !on_equipped(crop, &equipped, l));
+    read_option_boxes(crop, &mut lines, ocr);
     Some(WindowRead { lines, band, prices })
 }
 
@@ -1204,15 +1213,83 @@ fn type_line(text: &str) -> bool {
     f.starts_with("type ") || f.starts_with("typ ") || (matches!(f.as_str(), "type" | "typ") && text.contains(':'))
 }
 
+/// The value of a "Type" line, folded ("bow", "card"): after its colon, or the line right of a
+/// "Type :" read apart, on its row.
+fn type_value(lines: &[TextLine], t: &TextLine) -> String {
+    let f = fold(&t.text);
+    let v = f.strip_prefix("type").or_else(|| f.strip_prefix("typ")).unwrap_or("").trim();
+    if !v.is_empty() {
+        return v.to_string();
+    }
+    let cy = t.y + t.h / 2.0;
+    lines
+        .iter()
+        .filter(|l| l.x > t.x + t.w - 2.0 && l.x < t.x + t.w + 60.0 && (l.y + l.h / 2.0 - cy).abs() <= 6.0)
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .map(|l| fold(&l.text))
+        .unwrap_or_default()
+}
+
+/// The "Type" lines of item windows in a read, the rightmost first. A card's description
+/// ("Type : Card", 39662_panel.png) is no item window: a card has no options of its own.
+fn item_types(lines: &[TextLine]) -> Vec<&TextLine> {
+    let mut types: Vec<&TextLine> = lines.iter().filter(|l| type_line(&l.text) && !matches!(type_value(lines, l).as_str(), "card" | "karte")).collect();
+    types.sort_by(|a, b| b.x.total_cmp(&a.x));
+    types
+}
+
 /// How far left of the item's name the boxes of its options start (about 80 px).
 const AFFIX_LEFT: std::ops::Range<f32> = 30.0..110.0;
+/// The client draws an item window's title 4 px left of its description (the "Type" line): a
+/// line that far left of it above it may be the title, the description's own lines are not.
+const TITLE_DX: std::ops::RangeInclusive<f32> = -12.0..=-1.0;
+/// A title this wide may have been cut short by the window ("+9 Double Kingbird Gakkung B...")
+/// with its dots lost by the OCR: whole titles of the captures are up to 150 px wide, the cut
+/// ones 155 px and more ("[Costume] Monochrome Cap" of "[Costume] Monochrome Cap (...").
+const TITLE_CUT_W: f32 = 140.0;
+
+/// The piece an item window's title names: an item of the game (with refine and cards), a
+/// forged or brewed one ("Lisel_HexesGladius"), or an item read one letter off. A title as wide
+/// as a cut one is only the item whose name starts so when no other one does.
+fn title_piece(l: &TextLine, db: &mut Prices) -> Option<(String, Vec<String>, Option<crate::market::Crafted>)> {
+    let n = clean_name(&l.text);
+    let wide = l.w >= TITLE_CUT_W;
+    // A tag in brackets in front ("[Costume] Nordfeld Platinum Helm", 28995_panel.png) is part of
+    // the name (`market_piece` takes brackets for slots and would make it the plain helm): the
+    // item named so exactly, or, as wide as a cut title, the one whose name starts so.
+    if n.starts_with('[') {
+        let item = if wide { db.game_item_starting(&n) } else { db.exact_game_item(&n) };
+        return item.map(|i| (i, Vec::new(), None));
+    }
+    let plain = if wide {
+        market_piece(&format!("{n}..."), db).or_else(|| {
+            market_piece(&n, db).filter(|(item, _)| {
+                let base = split_refine(item).1;
+                db.game_item_starting(base).is_some_and(|x| fold(&x) == fold(base))
+            })
+        })
+    } else {
+        market_piece(&n, db)
+    };
+    if let Some((item, cards)) = plain {
+        return Some((item, cards, None));
+    }
+    if let Some(c) = crate::market::crafted_piece(&n, db) {
+        return Some((c.item.clone(), Vec::new(), Some(c)));
+    }
+    if wide {
+        return None;
+    }
+    crate::market::item_one_slip(&n, db).map(|item| (item, Vec::new(), None))
+}
 
 /// An item window (opened on a row of a store): the item's name at the top, right of its
-/// picture, the description below it in the same column ("Type : Bow", "Weight : 110"), and
-/// under the window the boxes with the piece's random options ("MATK +23", "Variable Casting
-/// Time -10%"), which stand further left than the text. The panel read may hold other windows
-/// (the inventory, the store, a second item window to compare): the name is the topmost item in
-/// the column of the "Type" line, the options are those left of that column.
+/// picture, the description below it ("Type : Bow", "Weight : 110"), and under the window the
+/// boxes with the piece's random options ("MATK +23", "Variable Casting Time -10%"), which stand
+/// further left than the text. The panel read may hold other windows (the inventory, the store,
+/// the window of the piece the character wears, opened left of it to compare): the window is the
+/// rightmost one with a "Type" line, its name the topmost item in its title's column, the options
+/// those of the boxes left of that column (see [`piece_options`]).
 pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
     let marked = lines.iter().filter(|l| {
         let f = fold(&l.text);
@@ -1221,70 +1298,484 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
     if marked.count() == 0 {
         return None;
     }
-    let mut types: Vec<&TextLine> = lines.iter().filter(|l| type_line(&l.text)).collect();
-    types.sort_by(|a, b| a.x.total_cmp(&b.x));
-    // The title: an item of the game, or a forged or brewed one ("Lisel_HexesGladius").
-    let (name, (item, cards, crafted)) = types.iter().find_map(|t| {
-        lines
-            .iter()
-            .filter(|l| (l.x - t.x).abs() <= 12.0 && l.y < t.y && l.y > t.y - 420.0)
-            .filter_map(|l| {
-                let n = clean_name(&l.text);
-                match market_piece(&n, db) {
-                    Some((item, cards)) => Some((l, (item, cards, None))),
-                    None => crate::market::crafted_piece(&n, db).map(|c| (l, (c.item.clone(), Vec::new(), Some(c)))),
-                }
-            })
-            .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
-    })?;
-    let mut affixes: Vec<(f32, String)> = lines
+    // Only the rightmost window: a title it does not show is no reason to take the one beside it
+    // (the comparison's, the character's own piece).
+    let t = *item_types(lines).first()?;
+    let (name, (item, cards, crafted)) = lines
         .iter()
-        .filter(|l| l.y > name.y + 80.0 && l.y < name.y + 700.0 && AFFIX_LEFT.contains(&(name.x - l.x)))
-        .map(|l| (l.y, l.text.split_whitespace().collect::<Vec<_>>().join(" ")))
-        .filter(|(_, t)| t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| matches!(c, '+' | '-' | '%' | '−')) && t.chars().filter(|c| c.is_alphabetic()).count() >= 2)
-        .map(|(y, t)| (y, t.chars().filter(|c| !c.is_control()).take(60).collect()))
-        .collect();
-    // Enchantments in the slots: named ones ("Fighting Spirit Lv.4") have no sign of a number
-    // option, so they are taken by their name, anywhere below the item's name.
-    for l in lines.iter().filter(|l| l.y > name.y + 20.0 && l.y < name.y + 700.0) {
-        if let Some(e) = enchant(&l.text) {
-            if !affixes.iter().any(|(_, a)| fold(a) == fold(e)) {
-                affixes.push((l.y, e.to_string()));
-            }
+        .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
+        .filter_map(|l| title_piece(l, db).map(|p| (l, p)))
+        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))?;
+    let affixes = piece_options(lines, name);
+    let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), maker, stars, element })
+}
+
+/// The options of the piece whose item window has the title `name`: the lines that start in the
+/// column of its boxes ([`AFFIX_LEFT`] left of the title) with the rest of their row, each box's
+/// rows joined (see [`join_option`]): boxes stand 29 px apart, the rows of a box 15 px.
+fn piece_options(lines: &[TextLine], name: &TextLine) -> Vec<String> {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let mut starts: Vec<&TextLine> = lines.iter().filter(|l| l.y > name.y + 80.0 && l.y < name.y + 700.0 && AFFIX_LEFT.contains(&(name.x - l.x))).collect();
+    // The leftmost of a row first: the row is it and what stands right of it.
+    starts.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let mut rows: Vec<Vec<&TextLine>> = Vec::new();
+    for s in &starts {
+        if rows.iter().any(|r| r.iter().any(|l| std::ptr::eq(*l, *s))) {
+            continue;
+        }
+        // The rest of its row, up to the box's right end (the window is 273 px wide).
+        let mut row: Vec<&TextLine> = lines.iter().filter(|l| (cy(l) - cy(s)).abs() <= 5.0 && l.x >= s.x && l.x < s.x + 250.0).collect();
+        row.sort_by(|a, b| a.x.total_cmp(&b.x));
+        rows.push(row);
+    }
+    rows.sort_by(|a, b| cy(a[0]).total_cmp(&cy(b[0])));
+    // The boxes: rows 15 px apart go together. (top, one row of text only, the option)
+    let mut boxes: Vec<(f32, bool, Option<String>)> = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let mut j = i + 1;
+        while j < rows.len() && cy(rows[j][0]) - cy(rows[j - 1][0]) <= 20.0 {
+            j += 1;
+        }
+        // A line as tall as two rows is a box's whole text (see `read_option_boxes`).
+        let single = j - i == 1 && rows[i].iter().all(|l| l.h < 20.0);
+        boxes.push((rows[i][0].y, single, join_option(&rows[i..j])));
+        i = j;
+    }
+    let mut out = Vec::new();
+    for (k, (y, single, o)) in boxes.iter().enumerate() {
+        // One row read, but the next option 44 px further down, not 29: this box has two rows
+        // and the second was lost ("Magical Damage Taken from Earth Enemies -1" of "-10%", 4622).
+        let lost_row = *single && boxes.get(k + 1).is_some_and(|next| next.2.is_some() && (38.0..=50.0).contains(&(next.0 - y)));
+        if let Some(o) = o.as_ref().filter(|o| !lost_row && !out.contains(*o)) {
+            out.push(o.clone());
         }
     }
-    affixes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().map(|a| a.1).take(10).collect(), maker, stars, element })
+    out
+}
+
+/// The text of one option box from its rows of OCR lines (each row left to right): `None` when
+/// it is no option for sure. The pieces of a row the OCR split at a gap go together with a
+/// space. A long option wraps where the box ends, also inside its value: "Physical Damage Taken
+/// from Neutral Enemies" and "-8%" (19143_panel.png), "Magical Damage Taken from Earth Enemies
+/// -1" and "0%" (4622_panel.png); a word broken over two rows cannot be told from two words and
+/// makes none. The OCR reads "%" as "0/0" ("MSP +50/0" is MSP +5%). What is left must have the
+/// shape of an option ("MHP +307", "ASPD +14% (After Attack Delay Reduction)") or be an
+/// enchantment's name ([`enchant`]), and an option in percent must show its "%" (see
+/// [`PERCENT_ONLY`]).
+fn join_option(rows: &[Vec<&TextLine>]) -> Option<String> {
+    option_text(rows).filter(|t| t.contains('%') || !PERCENT_ONLY.iter().any(|w| t.contains(w)))
+}
+
+/// Words of the random options that are always in percent: the damage to and taken from a race
+/// or an element ("Damage Taken from Demon Monsters -3%", "Physical Damage to Angel Monsters
+/// +5%"), "HP Recovery Rate", "SP Recovery Rate" and "Item Healing Received" (every such option
+/// of the captures has its "%"). Without it the read lost it ("-7" of "-7%" wrapped to a row of
+/// its own, 14248_panel.png), and the number alone is no such option.
+const PERCENT_ONLY: &[&str] = &["Damage", "Recovery Rate", "Healing Received"];
+
+/// [`join_option`] before the check of the "%": what a read of a box says, to be compared with
+/// another read of it ([`read_option_boxes`]).
+fn option_text(rows: &[Vec<&TextLine>]) -> Option<String> {
+    let mut text = String::new();
+    for row in rows {
+        let line = row_text(row);
+        if line.is_empty() {
+            continue;
+        }
+        if text.is_empty() {
+            text = line;
+            continue;
+        }
+        let (a, b) = (text.chars().last()?, line.chars().next()?);
+        if (b.is_ascii_digit() || b == '%') && (a.is_ascii_digit() || matches!(a, '+' | '-')) {
+            text.push_str(&line);
+        } else if matches!(b, '+' | '-' | '(') && (a.is_alphanumeric() || matches!(a, '%' | ')')) {
+            text.push(' ');
+            text.push_str(&line);
+        } else {
+            return None;
+        }
+    }
+    static PERCENT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let percent = PERCENT.get_or_init(|| regex::Regex::new(r"([+-][0-9]+)0/0\b").unwrap());
+    let text = percent.replace_all(&text, "${1}%").into_owned();
+    // A sentence of a description ("ATK +2.") is no option.
+    if text.chars().count() > 60 || text.chars().any(char::is_control) || text.ends_with(['.', ',', ':']) {
+        return None;
+    }
+    static SHAPE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let shape = SHAPE.get_or_init(|| regex::Regex::new(r"^[A-Za-z][A-Za-z'./ -]*[A-Za-z)] [+-][0-9]{1,5}%?(?: \([A-Za-z][A-Za-z ]*\))?$").unwrap());
+    if shape.is_match(&text) {
+        Some(text)
+    } else {
+        enchant(&text).map(String::from)
+    }
+}
+
+/// The text of a row of OCR lines (left to right): the pieces the OCR split at a gap go together
+/// with a space.
+fn row_text(row: &[&TextLine]) -> String {
+    let mut line = String::new();
+    let mut end: Option<f32> = None;
+    for l in row {
+        let t = l.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.is_empty() {
+            continue;
+        }
+        if end.is_some_and(|e| l.x - e >= 2.0) {
+            line.push(' ');
+        }
+        line.push_str(&t);
+        end = Some(l.x + l.w);
+    }
+    line.replace(['−', '–', '—'], "-")
 }
 
 /// The enchantments of the game client (`assets/roz_enchants.txt`, from `tools/enchants.py`).
 const ENCHANTS: &str = include_str!("../assets/roz_enchants.txt");
 
-/// The enchantment a line of an item window names, in the game's spelling: the same letters and
-/// digits, or one OCR slip in a long name.
+/// The enchantment a line names, in the game's spelling: the same letters, digits and signs
+/// ("DEF : 15" of a description is no "DEF +15"), or one OCR slip in a long name.
 pub fn enchant(text: &str) -> Option<&'static str> {
-    static LIST: std::sync::OnceLock<Vec<(String, &'static str)>> = std::sync::OnceLock::new();
-    let list = LIST.get_or_init(|| ENCHANTS.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| (fold(l), l.trim())).collect());
-    let f = fold(text);
+    static LIST: std::sync::OnceLock<Vec<(String, String, &'static str)>> = std::sync::OnceLock::new();
+    let signs = |s: &str| s.chars().filter(|c| matches!(c, '+' | '-' | '%' | ':')).collect::<String>();
+    let list = LIST.get_or_init(|| ENCHANTS.lines().map(str::trim).filter(|l| !l.starts_with('#') && !l.is_empty()).map(|l| (fold(l), signs(l), l)).collect());
+    let (f, s) = (fold(text), signs(text));
     if f.len() < 4 {
         return None;
     }
-    if let Some((_, e)) = list.iter().find(|(k, _)| *k == f) {
+    if let Some((_, _, e)) = list.iter().find(|(k, ks, _)| *k == f && *ks == s) {
         return Some(e);
     }
     // Only named ones: "STR +3" and the like differ in one digit from their neighbours.
     list.iter()
-        .filter(|(k, _)| k.len() >= 10 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
-        .map(|(k, e)| (strsim::levenshtein(k, &f), *e))
+        .filter(|(k, ks, _)| *ks == s && k.len() >= 10 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
+        .map(|(k, _, e)| (strsim::levenshtein(k, &f), *e))
         .filter(|(d, _)| *d <= 1)
         .min_by_key(|(d, _)| *d)
         .map(|(_, e)| e)
 }
 
-/// Whether a row of the store is the piece an item window shows (refine aside).
+/// An enchantment's description window, opened from a slot of an item window: its name at the
+/// top right of its picture ("Merchant's Essence Lv.1"), its description below it as an item
+/// window has them (the first line 23 px under the name, 4 px further right, the next ones 19 px
+/// apart), but no "Type" line (10001 and 4257_panel.png). Returns the enchantment as the game
+/// spells it. A line of another window that is an enchantment's name too ("Critical" of the
+/// status window, "Status Point" 13 px under it) has no such description under it.
+pub fn parse_enchant_window(lines: &[TextLine]) -> Option<&'static str> {
+    lines.iter().find_map(|t| {
+        let e = enchant(&t.text)?;
+        let mut col: Vec<&TextLine> = lines.iter().filter(|l| l.y > t.y + 5.0 && l.y < t.y + 320.0 && (2.0..=6.0).contains(&(l.x - t.x))).collect();
+        col.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let opens = col.first().is_some_and(|f| (19.0..=27.0).contains(&(f.y - t.y)));
+        let goes_on = col.get(1).is_some_and(|s| (14.0..=24.0).contains(&(s.y - col[0].y)));
+        (opens && goes_on && !col.iter().any(|l| type_line(&l.text))).then_some(e)
+    })
+}
+
+/// Whether a row of the store is the piece an item window shows: the same item with the same
+/// refine. The store's list shows a piece's refine as the window's title does ("+7 Nordfeld
+/// Mantle", 18955_panel.png), so a row without one is a piece of +0, and the window of a +7 one
+/// is another piece, whose row was not read.
 fn same_piece(row: &str, info: &str) -> bool {
-    fold(split_refine(row).1) == fold(split_refine(info).1)
+    let ((r1, b1), (r2, b2)) = (split_refine(row), split_refine(info));
+    fold(b1) == fold(b2) && r1.unwrap_or(0) == r2.unwrap_or(0)
+}
+
+/// The row of the store the item window shows: the picked one when it is that piece, else the
+/// only row of that piece.
+fn tied_row(s: &Session, info: &ItemInfo) -> Option<StoreRow> {
+    s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
+        let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();
+        (same.len() == 1).then(|| same[0].clone())
+    })
+}
+
+/// The store row the item window of a piece shows, as it goes out with the window: the
+/// window's options, and the cards of the title where the store's list cut the name. The row
+/// keeps its name: the server knows it by that (see [`same_piece`]).
+fn with_window(mut row: StoreRow, info: &ItemInfo) -> StoreRow {
+    row.affixes = info.affixes.clone();
+    if row.cards.is_empty() {
+        row.cards = info.cards.clone();
+    }
+    row
+}
+
+// ---------------------------------------------------------------------------------------
+// The window of the equipped piece and the option boxes, from the pixels
+
+/// The client draws the window of the piece the character wears (opened left of an item window
+/// to compare, "Equipped" written in its title bar) and its option boxes on this light blue; the
+/// item window of the piece on offer is white (28859, 36695 and 39865_panel.png). The Shop Search
+/// draws its highlighted row in the same blue (3816 and 3885_panel.png): only the blue of such a
+/// window counts ([`equipped_areas`]).
+const EQUIPPED: [u8; 3] = [198, 222, 247];
+
+fn equipped_blue(p: [u8; 4]) -> bool {
+    (0..3).all(|i| (p[i] as i32 - EQUIPPED[i] as i32).abs() <= 6)
+}
+
+/// A patch of that blue this wide and high is the body of an equipped piece's window (273 px
+/// wide, the description a few hundred px high); the Shop Search's highlighted row is 25 px
+/// high, an option box at most 36 px.
+const EQUIPPED_MIN: (usize, usize) = (150, 100);
+
+/// The windows of pieces the character wears in a picture: each a patch of [`EQUIPPED`] blue of
+/// at least [`EQUIPPED_MIN`], all its pixels joined side by side (the text and the picture are
+/// holes in it), down to the end of the option boxes stacked under it (rows that are that blue
+/// over nine tenths of the window's width, at most 15 px apart). In the captures exactly the 17
+/// windows of equipped pieces are such patches.
+fn equipped_areas(crop: &Rgba) -> Vec<Rect> {
+    let (w, h) = (crop.w as usize, crop.h as usize);
+    let blue: Vec<bool> = crop.data.chunks_exact(4).map(|p| equipped_blue([p[0], p[1], p[2], p[3]])).collect();
+    let mut seen = vec![false; w * h];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut out = Vec::new();
+    for start in 0..w * h {
+        if !blue[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+            let next = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
+            for j in next.into_iter().flatten() {
+                if blue[j] && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        let width = x1 + 1 - x0;
+        if width < EQUIPPED_MIN.0 || y1 + 1 - y0 < EQUIPPED_MIN.1 {
+            continue;
+        }
+        let covered = |y: usize| (x0..=x1).filter(|&x| blue[y * w + x]).count() * 10 >= width * 9;
+        let mut bottom = y1;
+        let mut y = y1 + 1;
+        while y < h && y - bottom <= 15 {
+            if covered(y) {
+                bottom = y;
+            }
+            y += 1;
+        }
+        out.push(Rect { x: x0 as u32, y: y0 as u32, w: width as u32, h: (bottom + 1 - y0) as u32 });
+    }
+    out
+}
+
+/// Whether an OCR line stands on the blue of an equipped piece's window: in one of its
+/// `areas` ([`equipped_areas`]), and a good part of its box (what is no text) is that blue.
+fn on_equipped(crop: &Rgba, areas: &[Rect], l: &TextLine) -> bool {
+    let (cx, cy) = (l.x + l.w / 2.0, l.y + l.h / 2.0);
+    if !areas.iter().any(|a| cx >= a.x as f32 && cx < (a.x + a.w) as f32 && cy >= a.y as f32 && cy < (a.y + a.h) as f32) {
+        return false;
+    }
+    let (x0, y0) = (l.x.max(0.0) as u32, l.y.max(0.0) as u32);
+    let (x1, y1) = (((l.x + l.w).max(0.0) as u32).min(crop.w), ((l.y + l.h).max(0.0) as u32).min(crop.h));
+    let (mut blue, mut n) = (0u32, 0u32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = crop.px(x, y);
+            n += 1;
+            blue += equipped_blue(p) as u32;
+        }
+    }
+    n > 0 && blue * 10 >= n * 3
+}
+
+/// The light grey frame of an item window and of the boxes under it (options, slots).
+const BOX_BORDER: [u8; 3] = [198, 198, 198];
+/// An item window is 273 px wide; its boxes' top and bottom borders run over 267 px of it.
+const BOX_MIN_W: u32 = 200;
+/// The inside of an option box starts this far left of the item window's description.
+const BOX_DX: f32 = 90.0;
+
+/// Boxes of that frame a few text rows high (option boxes: one row 21 px inside, two rows 36 px;
+/// the slots' box), from their top and bottom border rows; the inside, without the frame.
+fn small_boxes(crop: &Rgba) -> Vec<Rect> {
+    let grey = |x: u32, y: u32| {
+        let p = crop.px(x, y);
+        (0..3).map(|i| (p[i] as i32 - BOX_BORDER[i] as i32).abs()).sum::<i32>() <= 30
+    };
+    let mut borders: Vec<(u32, u32, u32)> = Vec::new();
+    for y in 0..crop.h {
+        let mut x = 0;
+        while x < crop.w {
+            if !grey(x, y) {
+                x += 1;
+                continue;
+            }
+            let s = x;
+            while x < crop.w && grey(x, y) {
+                x += 1;
+            }
+            if x - s >= BOX_MIN_W {
+                borders.push((y, s, x - 1));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, &(y, x0, x1)) in borders.iter().enumerate() {
+        // Closed by the next border row with the same ends (the corners are rounded: the side
+        // borders stand 2 px further out).
+        if let Some(&(y2, _, _)) = borders[i + 1..].iter().find(|b| b.1.abs_diff(x0) <= 2 && b.2.abs_diff(x1) <= 2) {
+            let h = y2 - y - 1;
+            if (14..=60).contains(&h) {
+                let bx = x0.saturating_sub(2);
+                out.push(Rect { x: bx, y: y + 1, w: (x1 + 2).min(crop.w - 1) - bx + 1, h });
+            }
+        }
+    }
+    out
+}
+
+/// The OCR misses an option box now and then (19143_panel.png: "MHP +307" next to the status
+/// window) or garbles one: the boxes of the item window on offer (the rightmost, see
+/// [`parse_item_info`]) are read once more, on their own (everything around them white), and
+/// each box's text is what the reads agree on: both the same, or one an option for sure and the
+/// other nothing; a box whose reads differ, or that shows more rows than were read (an option
+/// wrapped over two rows, its second row lost), gives none. The box's lines of the first read
+/// make way for one line with that text.
+fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) {
+    let Some(t) = item_types(lines).first().map(|t| (*t).clone()) else { return };
+    let mut boxes: Vec<Rect> = small_boxes(crop).into_iter().filter(|b| b.y as f32 > t.y && b.y as f32 <= t.y + 400.0 && (t.x - b.x as f32 - BOX_DX).abs() <= 10.0).collect();
+    boxes.sort_by_key(|b| b.y);
+    // The boxes one under the other from the first: 9 px between them.
+    let mut stack: Vec<Rect> = Vec::new();
+    for b in boxes {
+        if stack.last().is_none_or(|p| b.y <= p.y + p.h + 14 && b.y > p.y + p.h) {
+            stack.push(b);
+        } else {
+            break;
+        }
+    }
+    if stack.is_empty() {
+        return;
+    }
+    const MARGIN: (u32, u32) = BOX_MARGIN;
+    let x0 = stack.iter().map(|b| b.x).min().unwrap_or(0);
+    let x1 = stack.iter().map(|b| b.x + b.w).max().unwrap_or(0);
+    let (y0, y1) = (stack[0].y, stack[stack.len() - 1].y + stack[stack.len() - 1].h);
+    let mut pic = Rgba::new(x1 - x0 + 2 * MARGIN.0, y1 - y0 + 2 * MARGIN.1);
+    pic.data.fill(255);
+    for b in &stack {
+        for y in b.y..b.y + b.h {
+            for x in b.x..b.x + b.w {
+                let (i, j) = ((((y - y0 + MARGIN.1) * pic.w + x - x0 + MARGIN.0) * 4) as usize, ((y * crop.w + x) * 4) as usize);
+                pic.data[i..i + 4].copy_from_slice(&crop.data[j..j + 4]);
+            }
+        }
+    }
+    let shift = |l: TextLine| TextLine { x: l.x + x0 as f32 - MARGIN.0 as f32, y: l.y + y0 as f32 - MARGIN.1 as f32, ..l };
+    let again: Vec<TextLine> = ocr(&pic).unwrap_or_default().into_iter().map(shift).collect();
+    let inside = |l: &TextLine, b: &Rect| {
+        let (cx, cy) = (l.x + l.w / 2.0, l.y + l.h / 2.0);
+        cx >= b.x as f32 && cx <= (b.x + b.w) as f32 && cy >= b.y as f32 && cy <= (b.y + b.h) as f32
+    };
+    let mut decided = Vec::new();
+    for b in &stack {
+        let rows_in = |read: &[TextLine]| -> Vec<Vec<TextLine>> {
+            let mut pieces: Vec<&TextLine> = read.iter().filter(|l| inside(l, b) && !l.text.trim().is_empty()).collect();
+            pieces.sort_by(|a, b| (a.y + a.h / 2.0).total_cmp(&(b.y + b.h / 2.0)));
+            let mut rows: Vec<Vec<TextLine>> = Vec::new();
+            for p in pieces {
+                match rows.last_mut().filter(|r| ((r[0].y + r[0].h / 2.0) - (p.y + p.h / 2.0)).abs() <= 5.0) {
+                    Some(r) => r.push(p.clone()),
+                    None => rows.push(vec![p.clone()]),
+                }
+            }
+            for r in &mut rows {
+                r.sort_by(|a, b| a.x.total_cmp(&b.x));
+            }
+            rows
+        };
+        // One row 21 px inside, two rows 36 px.
+        let expected = ((b.h + 8) / 15) as usize;
+        // (A read that lost the "%" of an option in percent still differs from one that has it:
+        // `join_option` drops what is decided without it.)
+        let text = |rows: &[Vec<TextLine>]| -> Option<String> {
+            let refs: Vec<Vec<&TextLine>> = rows.iter().map(|r| r.iter().collect()).collect();
+            (!rows.is_empty() && rows.len() == expected).then(|| option_text(&refs)).flatten()
+        };
+        let (first, second) = (rows_in(lines), rows_in(&again));
+        let mut pick = match (text(&first), text(&second)) {
+            (Some(a), Some(b)) => (a == b).then_some(a),
+            (a, b) => a.or(b),
+        };
+        // Two rows, the second lost by both reads (a lone "0%" or "%" is hard for the OCR): read
+        // once more as one row, the second row's text drawn right after the first's ("-1" and
+        // "0%" as "-10%", 4622_panel.png). What it reads must start with the first row as read.
+        let one_row = |rows: &[Vec<TextLine>]| (rows.len() == 1).then(|| row_text(&rows[0].iter().collect::<Vec<_>>()));
+        let head = match (one_row(&first), one_row(&second), first.is_empty(), second.is_empty()) {
+            (Some(a), Some(b), _, _) => (a == b).then_some(a),
+            (Some(a), None, _, true) | (None, Some(a), true, _) => Some(a),
+            _ => None,
+        };
+        if let (None, 2, Some(head)) = (&pick, expected, head) {
+            let whole = box_as_one_row(crop, b).and_then(|p| ocr(&p)).map(|mut ls| {
+                ls.sort_by(|a, b| a.x.total_cmp(&b.x));
+                ls.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")
+            });
+            // The head's signs one by one, spaces aside; the rest is the second row.
+            let rest = whole.and_then(|w| {
+                let mut chars = w.chars().filter(|c| !c.is_whitespace());
+                head.chars().filter(|c| !c.is_whitespace()).all(|c| chars.next() == Some(c)).then(|| chars.collect::<String>())
+            });
+            if let Some(rest) = rest.filter(|r| !r.is_empty()) {
+                let row = |t: &str| TextLine { text: t.to_string(), x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+                let (a, z) = (row(&head), row(&rest));
+                pick = join_option(&[vec![&a], vec![&z]]);
+            }
+        }
+        if let Some(o) = pick {
+            // Over the box's rows of text (two rows: 28 px high).
+            decided.push(TextLine { w: 7.0 * o.chars().count() as f32, text: o, x: b.x as f32 + 8.0, y: b.y as f32 + 4.0, h: b.h as f32 - 8.0 });
+        }
+    }
+    lines.retain(|l| !stack.iter().any(|b| inside(l, b)));
+    lines.extend(decided);
+}
+
+/// White around the pictures of option boxes for the OCR: where the boxes' frames stand, and a
+/// margin (the OCR loses a box's text close to the picture's edge).
+const BOX_MARGIN: (u32, u32) = (15, 14);
+
+/// A two-row option box (`b`, its inside) as one row for the OCR: the ink of its second row
+/// (16 px under the first) drawn right after that of its first, on white.
+fn box_as_one_row(crop: &Rgba, b: &Rect) -> Option<Rgba> {
+    let dark = |x: u32, y: u32| {
+        let p = crop.px(x, y);
+        p[0].max(p[1]).max(p[2]) < 120
+    };
+    let band = |top: u32| -> Option<(u32, u32)> {
+        let cols: Vec<u32> = (b.x..b.x + b.w).filter(|&x| (top..top + 16).any(|y| y < b.y + b.h && dark(x, y))).collect();
+        Some((*cols.first()?, *cols.last()?))
+    };
+    let (_, e1) = band(b.y + 1)?;
+    let (s2, e2) = band(b.y + 16)?;
+    let (w1, w2) = (e1 + 1 - b.x, e2 + 1 - s2);
+    let (mx, my) = BOX_MARGIN;
+    let mut pic = Rgba::new(w1 + w2 + 2 * mx, 16 + 2 * my);
+    pic.data.fill(255);
+    for (from_x, from_y, w, to_x) in [(b.x, b.y + 1, w1, mx), (s2, b.y + 16, w2, mx + w1)] {
+        for dy in 0..16 {
+            for dx in 0..w {
+                let (sx, sy) = (from_x + dx, from_y + dy);
+                if sy < b.y + b.h {
+                    let (i, j) = ((((my + dy) * pic.w + to_x + dx) * 4) as usize, ((sy * crop.w + sx) * 4) as usize);
+                    pic.data[i..i + 4].copy_from_slice(&crop.data[j..j + 4]);
+                }
+            }
+        }
+    }
+    Some(pic)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1317,7 +1808,17 @@ struct Session {
     picked: Option<StoreRow>,
     /// Rows whose options went out.
     affixed: Vec<(String, u64)>,
+    /// The row the last item window read showed (as it went out with the window) and when; `None`
+    /// once an item window showed a piece that is no row of the store. An enchantment's window
+    /// opened from that item window's slot goes with it.
+    last_piece: Option<(StoreRow, f64)>,
+    /// Enchantments that went out with a row: item, price, enchantment.
+    enchanted: Vec<(String, u64, String)>,
 }
+
+/// An enchantment's window goes with the piece of the item window read last only this soon after
+/// it: later, another window may have opened it.
+const ENCHANT_SECS: f64 = 60.0;
 
 /// The same window as before: a cursor on its edge or a highlighted row moves the panel's edge
 /// by a cell or two, which is no new window.
@@ -1475,6 +1976,8 @@ impl ShopWatch {
                         rows: Vec::new(),
                         picked: None,
                         affixed: Vec::new(),
+                        last_piece: None,
+                        enchanted: Vec::new(),
                     },
                 };
                 let mut s = Session { fp, key: area, ..s };
@@ -1515,19 +2018,21 @@ impl ShopWatch {
                 ));
                 self.session = Some(s);
             }
-            // An item window over a store: the options of the piece go with its row, the picked
-            // one, or the only row of that item. A forged or brewed piece's go with none: the
-            // store's rows are plain pieces (a forged Gladius is no "Gladius [3]").
+            // An item window over a store: its piece is the picked row, or the only row of that
+            // piece (the same item with the same refine), which goes out again with the window's
+            // options and cards. A forged or brewed piece is no row: the store's rows are plain
+            // pieces (a forged Gladius is no "Gladius [3]").
             if let Some(i) = &info {
-                let to = match (&self.session, i.affixes.is_empty()) {
-                    (_, true) => "ohne Affixe".to_string(),
+                let row = self.session.as_ref().filter(|_| i.maker.is_none()).and_then(|s| tied_row(s, i));
+                let to = match (&self.session, &row) {
                     _ if i.maker.is_some() => "hergestellt, keiner Zeile zugeordnet".to_string(),
-                    (None, false) => "kein Shop offen, nicht zugeordnet".to_string(),
-                    (Some(s), false) => {
+                    (None, _) => "kein Shop offen, nicht zugeordnet".to_string(),
+                    (Some(_), Some(_)) if i.affixes.is_empty() => "ohne Affixe".to_string(),
+                    (Some(s), Some(r)) if s.picked.as_ref().is_some_and(|p| p.item == r.item && p.price == r.price) => format!("an die markierte Zeile ({} z)", zeny(r.price)),
+                    (Some(_), Some(_)) => "an die einzige Zeile dieses Items".to_string(),
+                    (Some(s), None) => {
                         let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
                         match &s.picked {
-                            Some(r) if same_piece(&r.item, &i.item) => format!("an die markierte Zeile ({} z)", zeny(r.price)),
-                            _ if same == 1 => "an die einzige Zeile dieses Items".to_string(),
                             Some(r) => format!("nicht zugeordnet: markiert ist {}, {} Zeilen {}", r.item, same, i.item),
                             None => format!("nicht zugeordnet: keine Zeile markiert, {} Zeilen {}", same, i.item),
                         }
@@ -1538,23 +2043,43 @@ impl ShopWatch {
                     format!(" (hergestellt von {m}{}{})", if words.is_empty() { "" } else { ", " }, words.join(", "))
                 });
                 out.notes.push(format!("Item-Fenster: {}{}, Affixe: {}, {}", i.item, made.unwrap_or_default(), if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
-            }
-            if let (Some(info), Some(s)) = (info.filter(|i| !i.affixes.is_empty() && i.maker.is_none()), self.session.as_mut()) {
-                let row = s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
-                    let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();
-                    (same.len() == 1).then(|| same[0].clone())
-                });
-                if let Some(mut row) = row.filter(|r| !s.affixed.contains(&(r.item.clone(), r.price))) {
-                    s.affixed.push((row.item.clone(), row.price));
-                    row.affixes = info.affixes;
-                    // A name cut short in the store's list: the cards from the item window's title.
-                    if row.cards.is_empty() {
-                        row.cards = info.cards;
+                if let Some(s) = self.session.as_mut() {
+                    s.last_piece = row.as_ref().map(|r| (with_window(r.clone(), i), now));
+                    if let Some(r) = row.filter(|r| !i.affixes.is_empty() && !s.affixed.contains(&(r.item.clone(), r.price))) {
+                        s.affixed.push((r.item.clone(), r.price));
+                        out.rows.push(with_window(r, i));
+                        out.kind = Some(s.kind);
+                        out.shop = s.title.clone();
+                        out.merchant = s.merchant.clone();
                     }
-                    out.rows.push(row);
-                    out.kind = Some(s.kind);
-                    out.shop = s.title.clone();
-                    out.merchant = s.merchant.clone();
+                }
+            } else if let Some(s) = self.session.as_mut().filter(|_| !item_types(&lines).is_empty()) {
+                // An item window whose piece was not read: what opens from it is not the last one's.
+                s.last_piece = None;
+            }
+            // An enchantment's window (opened from a slot of an item window): the enchantment goes
+            // with the piece of the item window read last, while that is recent; never by a guess.
+            if let Some(e) = parse_enchant_window(&lines) {
+                let piece = self.session.as_ref().and_then(|s| s.last_piece.clone()).filter(|(_, at)| now - at <= ENCHANT_SECS);
+                let to = match (&self.session, &piece) {
+                    (None, _) => "kein Shop offen, nicht zugeordnet".to_string(),
+                    (Some(_), None) => "nicht zugeordnet: kein Item-Fenster einer Zeile davor".to_string(),
+                    (Some(_), Some((r, _))) => format!("an {} ({} z)", r.item, zeny(r.price)),
+                };
+                out.notes.push(format!("Enchant-Fenster: {e}, {to}"));
+                if let (Some(s), Some((mut row, at))) = (self.session.as_mut(), piece) {
+                    if !s.enchanted.contains(&(row.item.clone(), row.price, e.to_string())) {
+                        s.enchanted.push((row.item.clone(), row.price, e.to_string()));
+                        if !row.affixes.iter().any(|a| a == e) {
+                            row.affixes.push(e.to_string());
+                        }
+                        // The piece keeps it: the enchantment of another slot adds to it.
+                        s.last_piece = Some((row.clone(), at));
+                        out.rows.push(row);
+                        out.kind = Some(s.kind);
+                        out.shop = s.title.clone();
+                        out.merchant = s.merchant.clone();
+                    }
                 }
             }
             if capture && scan.store_like() {
@@ -1945,6 +2470,11 @@ mod tests {
         assert_eq!(enchant("STR +8"), Some("STR +8"));
         assert_eq!(enchant("Weight : 120"), None);
         assert_eq!(enchant("Gakkung Bow"), None);
+        // The signs count: a description's "DEF : 15" (36695_panel.png) is no "DEF +15".
+        assert_eq!(enchant("DEF +15"), Some("DEF +15"));
+        assert_eq!(enchant("DEF : 15"), None);
+        assert_eq!(enchant("DEF 15"), None);
+        assert_eq!(enchant("Merchant's Essence Lv, 1"), Some("Merchant's Essence Lv.1"));
     }
 
     use super::*;
@@ -2414,7 +2944,9 @@ mod tests {
         // A store window or any other panel is no item window.
         let store = real(&[(205.0, 93.0, 12.0, "510,000 z"), (76.0, 96.0, 10.0, "Hydra Card"), (296.0, 226.0, 12.0, "Buying Items")]);
         assert_eq!(parse_item_info(&store, &mut db), None);
-        assert!(same_piece("+7 Arc Wand", "Arc Wand") && !same_piece("Arc Wand", "Wand"));
+        assert!(same_piece("+7 Arc Wand", "+7 Arc Wand") && !same_piece("Arc Wand", "Wand"));
+        // A row of another refine is another piece (see `an_item_window_goes_with_the_row_of_its_refine`).
+        assert!(!same_piece("+7 Arc Wand", "Arc Wand"));
     }
 
     /// Item windows as Windows OCR read them on the user's PC, inside a panel with other windows
@@ -2455,8 +2987,12 @@ mod tests {
             (126.0, 438.0, 20.0, "(E) Shopi Shopa"),
         ]);
         let info = parse_item_info(&muffler, &mut db).expect("the muffler's item window");
-        assert_eq!(info.affixes, ["MHP +227", "FLEE +11", "Damage Taken from Demi-Human Monsters -7"]);
-        // Two item windows side by side (comparing): the left one, with only its own options.
+        // The third box shows "Damage Taken from Demi-Human Monsters -7" and, wrapped to a second
+        // row, "%" (14248_panel.png), which the read lost: a damage option without "%" is none
+        // (see also `a_wrapped_option_whose_second_row_was_lost_is_none`).
+        assert_eq!(info.affixes, ["MHP +227", "FLEE +11"]);
+        // Two item windows side by side: the left one is the piece the character wears, opened to
+        // compare (blue, "Equipped"); the piece on offer is the right one, with only its options.
         let boots = real(&[
             (199.0, 20.0, 12.0, "O Inventory"),
             (100.0, 106.0, 11.0, "Hill Patrol Boots"),
@@ -2466,8 +3002,12 @@ mod tests {
             (22.0, 457.0, 10.0, "FLEE +13"),
             (302.0, 457.0, 13.0, "Item Healing Received +7%"),
         ]);
-        let info = parse_item_info(&boots, &mut db).expect("the left item window");
-        assert_eq!(info.affixes, ["FLEE +13"]);
+        let info = parse_item_info(&boots, &mut db).expect("the right item window");
+        assert_eq!(info.affixes, ["Item Healing Received +7%"]);
+        // Its title not read: no fall back to the piece beside it.
+        let mut untitled = boots.clone();
+        untitled[2].text = "Hlll Patrol Bcots Xq".into();
+        assert_eq!(parse_item_info(&untitled, &mut db), None);
     }
 
     /// 2643_panel.txt of a market walk: the item window of a forged Gladius, its maker's name
@@ -2826,5 +3366,407 @@ mod tests {
         assert!(!dark(70), "unread text painted over");
         assert!(!text.contains("Hans"), "{}", text);
         assert!(text.contains("1 weitere Zeilen ausgeblendet"), "{}", text);
+    }
+
+    /// A capture of the market walk (`fixtures/market/<stem>_panel.png`) and the lines the
+    /// tracker's OCR gave for it (`<stem>_panel.txt`, "x y w h | text").
+    fn capture(stem: &str) -> (Rgba, Vec<TextLine>) {
+        let dir = crate::testdata::path().join("market");
+        let img = crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap();
+        let text = std::fs::read_to_string(dir.join(format!("{stem}_panel.txt"))).unwrap();
+        let lines = text
+            .lines()
+            .filter_map(|l| {
+                let (pos, t) = l.split_once(" | ")?;
+                let n: Vec<f32> = pos.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 4).then(|| TextLine { text: t.to_string(), x: n[0], y: n[1], w: n[2], h: n[3] })
+            })
+            .collect();
+        (img, lines)
+    }
+
+    #[test]
+    fn the_window_of_the_equipped_piece_is_left_out() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 36695_panel.png: the character's Nordium Plate (blue, "Equipped") left of the
+        // Nordfeld Soldier's Armor on offer. Its lines, options and all, are no part of the read.
+        let (img, mut lines) = capture("36695");
+        // The window below its title bar and its three boxes (two options, the slots).
+        let areas = equipped_areas(&img);
+        assert_eq!(areas, [Rect { x: 9, y: 44, w: 272, h: 420 }]);
+        lines.retain(|l| !on_equipped(&img, &areas, l));
+        // Of the left window only what stands on its title bar's white is left.
+        assert!(!lines.iter().any(|l| l.x < 285.0 && l.y > 45.0), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.text == "MHP +217" || l.text == "FLEE +13" || l.text.starts_with("Plate Armor imbued")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.text == "MSP +40/0") && lines.iter().any(|l| l.text == "Type : Armor"));
+        let info = parse_item_info(&lines, &mut db).expect("the armor on offer");
+        assert_eq!(info.item, "Nordfeld Soldier's Armor");
+        assert_eq!(info.affixes, ["MSP +4%", "SP Recovery Rate +45%", "Damage Taken from Brute Monsters -3%"]);
+        // 39865_panel.png: the equipped piece's window alone is no item window on offer.
+        let (img, mut lines) = capture("39865");
+        let areas = equipped_areas(&img);
+        assert_eq!(areas, [Rect { x: 26, y: 44, w: 272, h: 420 }]);
+        lines.retain(|l| !on_equipped(&img, &areas, l));
+        assert_eq!(parse_item_info(&lines, &mut db), None, "{lines:?}");
+        // A store window (21550_panel.png) loses nothing.
+        let (img, lines) = capture("21550");
+        assert!(equipped_areas(&img).is_empty());
+        assert!(!lines.iter().any(|l| on_equipped(&img, &[Rect { x: 0, y: 0, w: img.w, h: img.h }], l)));
+    }
+
+    #[test]
+    fn the_shop_searchs_highlighted_row_is_no_equipped_window() {
+        crate::skip_without_fixtures!();
+        // 3816 and 3885_panel.png: the Shop Search draws its highlighted row (y 447 to 471) in
+        // the blue of an equipped piece's window. The read of the window keeps all of it, the
+        // price from the pixels too.
+        for stem in ["3816", "3885"] {
+            let (img, lines) = capture(stem);
+            assert!(equipped_areas(&img).is_empty(), "{stem}");
+            let first = std::cell::Cell::new(true);
+            let mut ocr = |_: &Rgba| Some(if first.replace(false) { lines.clone() } else { Vec::new() });
+            let read = read_window(&img, &mut ocr).expect("a read");
+            let row = |ls: &[TextLine]| ls.iter().filter(|l| (447.0..=471.0).contains(&(l.y + l.h / 2.0)) && l.x > 430.0).map(|l| l.text.clone()).collect::<Vec<_>>();
+            let kept = row(&read.lines);
+            assert!(row(&lines).iter().all(|t| kept.contains(t)), "{stem}: {kept:?}");
+            assert!(kept.iter().any(|t| t == "19,999,999 z"), "{stem}: {kept:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_window_of_the_blue_is_an_equipped_piece() {
+        // A picture with an equipped piece's window (its body with a hole of text, two option
+        // boxes under it) and a row of the same blue elsewhere, as the Shop Search highlights one.
+        fn fill(img: &mut Rgba, x0: u32, y0: u32, w: u32, h: u32, c: [u8; 3]) {
+            for y in y0..y0 + h {
+                for x in x0..x0 + w {
+                    let i = ((y * img.w + x) * 4) as usize;
+                    img.data[i..i + 3].copy_from_slice(&c);
+                }
+            }
+        }
+        let mut img = Rgba::new(900, 500);
+        img.data.fill(255);
+        fill(&mut img, 10, 40, 272, 300, EQUIPPED);
+        fill(&mut img, 100, 60, 120, 12, [0, 0, 0]);
+        fill(&mut img, 10, 349, 272, 21, EQUIPPED);
+        fill(&mut img, 10, 378, 272, 21, EQUIPPED);
+        fill(&mut img, 440, 447, 430, 25, EQUIPPED);
+        let areas = equipped_areas(&img);
+        assert_eq!(areas, [Rect { x: 10, y: 40, w: 272, h: 359 }]);
+        let line = |x: f32, y: f32| TextLine { text: "MHP +217".into(), x, y, w: 56.0, h: 12.0 };
+        assert!(on_equipped(&img, &areas, &line(20.0, 353.0)), "an option box of the window");
+        assert!(on_equipped(&img, &areas, &line(20.0, 382.0)), "the second box");
+        assert!(!on_equipped(&img, &areas, &line(500.0, 453.0)), "the highlighted row");
+        assert!(!on_equipped(&img, &areas, &line(20.0, 420.0)), "white under the boxes");
+        // A box further down than 15 px from the last is no part of it.
+        fill(&mut img, 10, 420, 272, 21, EQUIPPED);
+        assert_eq!(equipped_areas(&img), areas);
+    }
+
+    #[test]
+    fn the_option_boxes_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 19143_panel.png: three option boxes (the second two rows high) and the slots' box under
+        // the window of a +7 Nordium Plate; the window itself is no small box.
+        let (img, lines) = capture("19143");
+        let boxes = small_boxes(&img);
+        let at = |y: u32, h: u32| Rect { x: 130, y, w: 272, h };
+        assert_eq!(boxes, [at(437, 21), at(466, 36), at(510, 21), at(539, 21)]);
+        // The window's read missed "MHP +307"; the read of the boxes alone (in the picture made of
+        // them: 15 px of white left of them, 14 px above) has it.
+        let mut reads = 0;
+        let mut again = |pic: &Rgba| {
+            reads += 1;
+            assert_eq!((pic.w, pic.h), (302, 151));
+            let l = |x: f32, y: f32, t: &str| TextLine { text: t.into(), x: x - 130.0 + 15.0, y: y - 437.0 + 14.0, w: 7.0 * t.len() as f32, h: 12.0 };
+            Some(vec![l(138.0, 440.0, "MHP +307"), l(138.0, 469.0, "Physical Damage Taken from Neutral Enemies"), l(138.0, 484.0, "-8%"), l(138.0, 513.0, "Damage Taken from Formless Monsters -3%")])
+        };
+        let mut read = lines.clone();
+        read_option_boxes(&img, &mut read, &mut again);
+        assert_eq!(reads, 1, "one read more, for all boxes");
+        let info = parse_item_info(&read, &mut db).expect("the plate's item window");
+        assert_eq!(info.item, "+7 Nordium Plate");
+        assert_eq!(info.affixes, ["MHP +307", "Physical Damage Taken from Neutral Enemies -8%", "Damage Taken from Formless Monsters -3%"]);
+        // Two reads that differ: neither is sure, the box gives no option.
+        let mut differ = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Formless Monsters -8%".into(), x: 23.0, y: 90.0, w: 240.0, h: 12.0 }]);
+        let mut read = lines.clone();
+        read_option_boxes(&img, &mut read, &mut differ);
+        assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["Physical Damage Taken from Neutral Enemies -8%"]);
+        // A read that lost the "%" differs from one that has it: no option either (a read without
+        // the "%" counts as a read, not as nothing).
+        let mut lost = |_: &Rgba| {
+            let l = |y: f32, t: &str| TextLine { text: t.into(), x: 23.0, y: y - 437.0 + 14.0, w: 7.0 * t.len() as f32, h: 12.0 };
+            Some(vec![l(440.0, "MHP +307"), l(469.0, "Physical Damage Taken from Neutral Enemies"), l(484.0, "-8"), l(513.0, "Damage Taken from Formless Monsters -3%")])
+        };
+        let mut read = lines.clone();
+        read_option_boxes(&img, &mut read, &mut lost);
+        assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["MHP +307", "Damage Taken from Formless Monsters -3%"]);
+        // Both reads without it: the option as read is no option.
+        let mut lost_twice = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Formless Monsters -3".into(), x: 23.0, y: 90.0, w: 240.0, h: 12.0 }]);
+        let mut read: Vec<TextLine> = lines.iter().map(|l| TextLine { text: l.text.replace("Monsters -3%", "Monsters -3"), ..l.clone() }).collect();
+        assert!(read.iter().any(|l| l.text.ends_with("Formless Monsters -3")), "{read:?}");
+        read_option_boxes(&img, &mut read, &mut lost_twice);
+        assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["Physical Damage Taken from Neutral Enemies -8%"]);
+        // No item window, no read more.
+        let mut none = |_: &Rgba| -> Option<Vec<TextLine>> { panic!("no item window here") };
+        let (store, mut l) = capture("21550");
+        read_option_boxes(&store, &mut l, &mut none);
+    }
+
+    #[test]
+    fn a_wrapped_option_whose_second_row_was_lost_is_none() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 14248_panel.png: "Damage Taken from Demi-Human Monsters -7" and, on a second row of its
+        // box, "%": both reads lost the "%". The box is two rows high, the text one: no option.
+        let (img, lines) = capture("14248");
+        let mut same = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Demi-Human Monsters -7".into(), x: 23.0, y: 74.0, w: 252.0, h: 13.0 }]);
+        let mut read = lines.clone();
+        read_option_boxes(&img, &mut read, &mut same);
+        let info = parse_item_info(&read, &mut db).expect("the muffler's item window");
+        assert_eq!(info.item, "+7 Muffler", "its title read \"+7 Muffer\"");
+        assert_eq!(info.affixes, ["MHP +227", "FLEE +11"]);
+    }
+
+    #[test]
+    fn a_two_row_box_read_as_one_row() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 4622_panel.png: "Magical Damage Taken from Earth Enemies -1" over "0%"; both reads lost
+        // the "0%". The box once more as one row (16 px high in its picture) gives "-10%".
+        let (img, lines) = capture("4622");
+        let mut read = |whole: &'static str| {
+            let mut pictures = Vec::new();
+            let mut read = lines.clone();
+            read_option_boxes(&img, &mut read, &mut |pic: &Rgba| {
+                pictures.push((pic.w, pic.h));
+                Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 15.0, y: 17.0, w: 268.0, h: 13.0 }] } else { Vec::new() })
+            });
+            let info = parse_item_info(&read, &mut db).expect("the mantle's item window");
+            (info.affixes, pictures)
+        };
+        let (affixes, pictures) = read("Magical Damage Taken from Earth Enemies -10%");
+        assert_eq!(affixes, ["MHP +3%", "Magical Damage Taken from Earth Enemies -10%", "MHP +230"]);
+        assert_eq!(pictures.len(), 2, "the boxes, then the one box as one row: {pictures:?}");
+        assert!(pictures[1].0 > 280 && pictures[1].0 < 320, "the two rows' text side by side: {pictures:?}");
+        // What does not start with the first row as read, or has no option's shape, gives none.
+        for whole in ["Magical Damage Taken from Earth Enemies -73/0", "Magical Damage Taken from Water Enemies -10%", "Magical Damage Taken from Earth Enemies -1"] {
+            assert_eq!(read(whole).0, ["MHP +3%", "MHP +230"], "{whole}");
+        }
+    }
+
+    #[test]
+    fn options_over_two_rows_split_and_with_their_percent_misread() {
+        let join = |r: &[&[(f32, &str)]]| {
+            let rows: Vec<Vec<TextLine>> = r.iter().enumerate().map(|(i, row)| row.iter().map(|&(x, t)| TextLine { text: t.into(), x, y: 15.0 * i as f32, w: 6.0 * t.len() as f32, h: 12.0 }).collect()).collect();
+            let refs: Vec<Vec<&TextLine>> = rows.iter().map(|r| r.iter().collect()).collect();
+            join_option(&refs)
+        };
+        // Wrapped before the value (19143), inside it (4622), split at a gap on one row (20350).
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Neutral Enemies")], &[(0.0, "-8%")]]).as_deref(), Some("Physical Damage Taken from Neutral Enemies -8%"));
+        assert_eq!(join(&[&[(0.0, "Magical Damage Taken from Earth Enemies -1")], &[(0.0, "0%")]]).as_deref(), Some("Magical Damage Taken from Earth Enemies -10%"));
+        assert_eq!(join(&[&[(0.0, "Damage Taken from Angel Monsters"), (203.0, "-7%")]]).as_deref(), Some("Damage Taken from Angel Monsters -7%"));
+        // "%" read as "0/0" (28859, 36695): MSP +5%, SP Recovery Rate +39%.
+        assert_eq!(join(&[&[(0.0, "MSP +50/0")]]).as_deref(), Some("MSP +5%"));
+        assert_eq!(join(&[&[(0.0, "SP Recovery Rate +390/0")]]).as_deref(), Some("SP Recovery Rate +39%"));
+        assert_eq!(join(&[&[(0.0, "ASPD +14% (After Attack Delay Reduction)")]]).as_deref(), Some("ASPD +14% (After Attack Delay Reduction)"));
+        // Named enchantments in a box, as the game spells them.
+        assert_eq!(join(&[&[(0.0, "Fighting Spirlt Lv.4")]]).as_deref(), Some("Fighting Spirit Lv.4"));
+        // No options for sure: a word broken over two rows, half a read, a description's line.
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Neutral Ene")], &[(0.0, "mies -8%")]]), None);
+        assert_eq!(join(&[&[(0.0, "MSP")]]), None);
+        assert_eq!(join(&[&[(0.0, "+40/0")]]), None);
+        assert_eq!(join(&[&[(0.0, "ATK +2.")]]), None);
+        assert_eq!(join(&[&[(0.0, "DEF : 15")]]), None);
+        assert_eq!(join(&[&[(0.0, "MHP +2l9")]]), None);
+        // An option in percent without its "%": the read lost it (14248: "-7" and, on a second
+        // row, "%"). Options that may be either keep the number as read.
+        assert_eq!(join(&[&[(0.0, "Damage Taken from Demi-Human Monsters -7")]]), None);
+        assert_eq!(join(&[&[(0.0, "Damage Taken from Demi-Human Monsters -7")], &[(0.0, "%")]]).as_deref(), Some("Damage Taken from Demi-Human Monsters -7%"));
+        assert_eq!(join(&[&[(0.0, "Physical Damage to Angel Monsters +5")]]), None);
+        assert_eq!(join(&[&[(0.0, "SP Recovery Rate +39")]]), None);
+        assert_eq!(join(&[&[(0.0, "Item Healing Received +7")]]), None);
+        assert_eq!(join(&[&[(0.0, "MHP +230")]]).as_deref(), Some("MHP +230"));
+        assert_eq!(join(&[&[(0.0, "MSP +40")]]).as_deref(), Some("MSP +40"));
+        assert_eq!(join(&[&[(0.0, "ASPD +1")]]).as_deref(), Some("ASPD +1"));
+        // In an item window: a row split in two, both pieces in the column of the boxes, the
+        // right one first in the read.
+        let mut db = Prices::embedded();
+        let mut lines = real(&[(168.0, 46.0, 11.0, "Hill Patrol Boots"), (172.0, 143.0, 12.0, "Type : Shoes"), (122.0, 368.0, 10.0, "+219"), (90.0, 368.0, 10.0, "MHP")]);
+        lines[3].w = 24.0;
+        assert_eq!(parse_item_info(&lines, &mut db).unwrap().affixes, ["MHP +219"]);
+    }
+
+    #[test]
+    fn titles_cut_short_tagged_or_one_letter_off() {
+        let mut db = Prices::embedded();
+        let mut item = |t: &str, w: f32| title_piece(&TextLine { text: t.into(), x: 168.0, y: 126.0, w, h: 13.0 }, &mut db).map(|p| p.0);
+        // 12084_panel.png: "+9 Double Kingbird Gakkung B..." with the "B..." lost, 155 px wide.
+        assert_eq!(item("+9 Double Kingbird Gakkung", 155.0).as_deref(), Some("+9 Gakkung Bow"));
+        // 28995 and 4541_panel.png: costumes cut short, two items each start so (the "(Bound)"
+        // ones); the plain helm and cap are other items.
+        assert_eq!(item("[Costume] Nordfeld Platinum", 157.0), None);
+        assert_eq!(item("[Costume] Monochrome Cap", 156.0), None);
+        assert_eq!(item("[Costume] Monochrome Cap", 120.0).as_deref(), Some("Costume Monochrome Cap"), "as the price table spells it");
+        // 14248_panel.png: "+7 Muffer".
+        assert_eq!(item("+7 Muffer", 56.0).as_deref(), Some("+7 Muffler"));
+        assert_eq!(item("Nordfeld Soldier's Armor", 131.0).as_deref(), Some("Nordfeld Soldier's Armor"));
+        assert_eq!(item("+7 Nordfeld Soldier's Armor", 150.0).as_deref(), Some("+7 Nordfeld Soldier's Armor"));
+    }
+
+    #[test]
+    fn a_cards_window_is_no_item_window() {
+        let mut db = Prices::embedded();
+        // 39662_panel.png: a card's description has a "Type : Card" line and stat lines like options.
+        let card = real(&[
+            (88.0, 30.0, 13.0, "Novice Poring Card"),
+            (92.0, 53.0, 10.0, "LUK +1."),
+            (92.0, 71.0, 13.0, "When equipped With Criatura"),
+            (92.0, 145.0, 13.0, "Type : Card"),
+            (92.0, 164.0, 13.0, "Equipped on : Helrnet"),
+            (92.0, 183.0, 13.0, "Weight :"),
+        ]);
+        assert_eq!(parse_item_info(&card, &mut db), None);
+        let mut apart = card.clone();
+        apart[3] = TextLine { text: "Type :".into(), x: 92.0, y: 145.0, w: 40.0, h: 13.0 };
+        apart.push(TextLine { text: "Card".into(), x: 135.0, y: 145.0, w: 28.0, h: 13.0 });
+        assert_eq!(parse_item_info(&apart, &mut db), None);
+    }
+
+    #[test]
+    fn enchantment_windows() {
+        // 10001_panel.png: beside the Shop Search, as the OCR read it (shop names replaced).
+        let lines = real(&[
+            (368.0, 17.0, 13.0, "O Shop Search"),
+            (419.0, 173.0, 10.0, "Shop A"),
+            (184.0, 186.0, 11.0, "Merchant's Essence Lv. 1"),
+            (188.0, 209.0, 13.0, "For every 1 level of Discount,"),
+            (188.0, 228.0, 10.0, "ATK +2."),
+            (188.0, 246.0, 13.0, "For every 2 levels of"),
+        ]);
+        assert_eq!(parse_enchant_window(&lines), Some("Merchant's Essence Lv.1"));
+        // 19926_panel.png: "Lv, 1", a description of two rows.
+        let lines = real(&[(370.0, 266.0, 11.0, "Swordsman's Essence Lv, 1"), (374.0, 289.0, 13.0, "Reduces SP cost of Magnum"), (374.0, 308.0, 13.0, "Break by 10.")]);
+        assert_eq!(parse_enchant_window(&lines), Some("Swordsman's Essence Lv.1"));
+        // An enchantment's name in another window: "Critical" of the status window (1091),
+        // an option box, an item window's title (it has a "Type" line), a shop's name in the
+        // Shop Search's list with the next shop's name under it (3755, shop names replaced: a
+        // player may name a shop like an enchantment).
+        let status = real(&[(107.0, 72.0, 9.0, "Critical"), (108.0, 85.0, 9.0, "Status Point"), (108.0, 101.0, 9.0, "Guild")]);
+        assert_eq!(parse_enchant_window(&status), None);
+        let boxes = real(&[(90.0, 312.0, 10.0, "STR +3"), (90.0, 341.0, 10.0, "FLEE +11")]);
+        assert_eq!(parse_enchant_window(&boxes), None);
+        let item = real(&[(168.0, 46.0, 11.0, "Fighting Spirit Lv.4"), (172.0, 69.0, 13.0, "An enchantment that"), (172.0, 88.0, 13.0, "raises the ATK"), (172.0, 143.0, 12.0, "Type : Card")]);
+        assert_eq!(parse_enchant_window(&item), None);
+        let shop = real(&[(419.0, 348.0, 11.0, "Archer's Essence Lv.1"), (419.0, 373.0, 11.0, "Shop B")]);
+        assert_eq!(enchant(&shop[0].text), Some("Archer's Essence Lv.1"));
+        assert_eq!(parse_enchant_window(&shop), None);
+    }
+
+    /// An OCR that gives `reads` one after the other, one per picture read.
+    fn reads_in_turn(reads: Vec<Vec<TextLine>>) -> impl FnMut(&Rgba) -> Option<Vec<TextLine>> {
+        let reads = std::cell::RefCell::new(reads);
+        move |_: &Rgba| Some(reads.borrow_mut().remove(0))
+    }
+
+    /// A store with a Nordfeld Soldier's Armor as its list shows it (`armor`, the refine in front
+    /// as the client draws it: "+7 Nordfeld Soldier's Armor") and an Elunium.
+    fn armor_store(armor: &str) -> Vec<TextLine> {
+        window(&[&[("Merchant Shop - Bandito", 20.0)], &[(armor, 20.0), ("1,150,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]])
+    }
+
+    /// The item window of a piece: its title, a description and the boxes of its options.
+    fn piece_window(title: &str, options: &[&str]) -> Vec<TextLine> {
+        let mut l = real(&[(168.0, 46.0, 11.0, title), (172.0, 69.0, 13.0, "Armor for Soldiers made by a"), (172.0, 143.0, 12.0, "Type : Armor"), (172.0, 179.0, 13.0, "Weight :")]);
+        l.extend(options.iter().enumerate().map(|(i, o)| TextLine { text: o.to_string(), x: 90.0, y: 368.0 + 29.0 * i as f32, w: 7.0 * o.len() as f32, h: 10.0 }));
+        l
+    }
+
+    fn essence_window() -> Vec<TextLine> {
+        real(&[(370.0, 290.0, 11.0, "Merchant's Essence Lv. 1"), (374.0, 313.0, 13.0, "For every 1 level of Discount,"), (374.0, 332.0, 10.0, "ATK +2."), (374.0, 350.0, 13.0, "For every 2 levels of")])
+    }
+
+    #[test]
+    fn an_item_window_goes_with_the_row_of_its_refine() {
+        let mut db = Prices::embedded();
+        const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
+        let title = real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]);
+        let mut ocr = reads_in_turn(vec![armor_store(ARMOR), title, piece_window(ARMOR, &["MSP +48", "FLEE +9"]), piece_window(ARMOR, &["MSP +48", "FLEE +9"])]);
+        let mut w = ShopWatch::default();
+        let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        assert!(a.rows.iter().any(|r| r.item == ARMOR), "{:?}", a.rows);
+        // The window of that piece: its row once more, under the same name, with the options.
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        let got: Vec<(&str, u64, Vec<String>)> = b.rows.iter().map(|r| (r.item.as_str(), r.price, r.affixes.clone())).collect();
+        assert_eq!(got, [(ARMOR, 1_150_000, vec!["MSP +48".to_string(), "FLEE +9".to_string()])]);
+        assert_eq!(b.merchant.as_deref(), Some("Bandito"));
+        // Once only.
+        let c = w.scan(&frame_with_window(200, 100, 320, 200), 12.0, &mut db, false, &mut ocr);
+        assert!(c.rows.is_empty(), "{:?}", c.rows);
+        // The window of a +7 armor over a store whose list shows one of +0 or +4, and of a +0
+        // armor over one of +7: another piece of the store, whose row was not read. Its options
+        // go with no row, and no row gets another refine.
+        for (row, piece) in [("Nordfeld Soldier's Armor", ARMOR), ("+4 Nordfeld Soldier's Armor", ARMOR), (ARMOR, "Nordfeld Soldier's Armor")] {
+            let mut ocr = reads_in_turn(vec![armor_store(row), Vec::new(), piece_window(piece, &["MSP +48"])]);
+            let mut w = ShopWatch::default();
+            let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+            assert!(a.rows.iter().any(|r| r.item == row), "{row}: {:?}", a.rows);
+            let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+            assert!(b.rows.is_empty(), "{row}: {:?}", b.rows);
+            assert!(b.notes.iter().any(|n| n.ends_with(&format!("nicht zugeordnet: keine Zeile markiert, 0 Zeilen {piece}"))), "{row}: {:?}", b.notes);
+        }
+        // The same piece: the same item with the same refine; none shown is +0.
+        assert!(same_piece(ARMOR, ARMOR) && same_piece("Nordfeld Soldier's Armor", "+0 Nordfeld Soldier's Armor"));
+        assert!(!same_piece("Nordfeld Soldier's Armor", ARMOR) && !same_piece(ARMOR, "Nordfeld Soldier's Armor"));
+        assert!(!same_piece("+5 Nordfeld Soldier's Armor", ARMOR));
+    }
+
+    #[test]
+    fn an_enchantments_window_goes_with_the_piece_of_the_item_window() {
+        let mut db = Prices::embedded();
+        let essence = "Merchant's Essence Lv.1".to_string();
+        // The store, the window of its armor, then the enchantment's window opened from its slot.
+        let mut ocr = reads_in_turn(vec![armor_store("+7 Nordfeld Soldier's Armor"), Vec::new(), piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"]), essence_window(), essence_window()]);
+        let mut w = ShopWatch::default();
+        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        assert_eq!(b.rows.len(), 1);
+        let c = w.scan(&frame_with_window(200, 100, 320, 200), 15.0, &mut db, false, &mut ocr);
+        let got: Vec<(&str, u64, Vec<String>)> = c.rows.iter().map(|r| (r.item.as_str(), r.price, r.affixes.clone())).collect();
+        assert_eq!(got, [("+7 Nordfeld Soldier's Armor", 1_150_000, vec!["MSP +48".to_string(), essence.clone()])]);
+        assert!(c.notes.iter().any(|n| n.contains("Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld Soldier's Armor")), "{:?}", c.notes);
+        // The same again: nothing new.
+        let d = w.scan(&frame_with_window(200, 100, 320, 210), 16.0, &mut db, false, &mut ocr);
+        assert!(d.rows.is_empty(), "{:?}", d.rows);
+
+        // Never by a guess: no item window before it, one too long ago, the last one's title not
+        // read, or its piece no row of the store (another item, or the same of another refine).
+        let mut unread = piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"]);
+        unread[0].text = "Xqzt Wvbr".into();
+        // (A window read as none of the market's is read again after `RECHECK_SECS` only.)
+        let cases = [
+            ("+7 Nordfeld Soldier's Armor", None, 1.0),
+            ("+7 Nordfeld Soldier's Armor", Some(piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"])), ENCHANT_SECS + 5.0),
+            ("+7 Nordfeld Soldier's Armor", Some(unread), RECHECK_SECS + 1.0),
+            ("+7 Nordfeld Soldier's Armor", Some(piece_window("Hill Patrol Boots", &["FLEE +13"])), 1.0),
+            ("Nordfeld Soldier's Armor", Some(piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"])), 1.0),
+        ];
+        for (armor, before, gap) in cases {
+            let mut reads = vec![armor_store(armor), Vec::new()];
+            reads.extend(before.clone());
+            reads.push(essence_window());
+            let mut ocr = reads_in_turn(reads);
+            let mut w = ShopWatch::default();
+            w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+            if before.is_some() {
+                w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+            }
+            let e = w.scan(&frame_with_window(200, 100, 320, 200), 11.0 + gap, &mut db, false, &mut ocr);
+            assert!(!e.rows.iter().any(|r| r.affixes.contains(&essence)), "{before:?}: {:?}", e.rows);
+            assert!(e.notes.iter().any(|n| n.starts_with("Enchant-Fenster: Merchant's Essence Lv.1, nicht zugeordnet")), "{:?}", e.notes);
+        }
     }
 }

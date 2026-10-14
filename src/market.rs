@@ -327,6 +327,43 @@ pub fn market_piece(raw: &str, db: &mut Prices) -> Option<(String, Vec<String>)>
     Some((with_refine(refine, &name), cards))
 }
 
+/// The item a name stands for that the OCR read one letter off where the name is too short for
+/// the loose match of `market_piece` ("+7 Muffer" for "+7 Muffler": an item window draws the "fl"
+/// tight): the one item of the game a single letter added, dropped or changed away from it, with
+/// the refine in front. For an item window's title only (its "Type" line says it is an item);
+/// names of six letters and more, no cards, and only when no other item is as close.
+pub fn item_one_slip(raw: &str, db: &mut Prices) -> Option<String> {
+    let (refine, base) = refine_and_base(raw);
+    if refine.is_some_and(|r| r > 20) || raw.contains(['[', '(', ')', ']']) {
+        return None;
+    }
+    let k: Vec<char> = base.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if k.len() < 6 || !k.iter().all(|c| c.is_ascii_alphanumeric()) || db.exact_game_item(&base).is_some() {
+        return None;
+    }
+    const SIGNS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut variants: Vec<String> = Vec::new();
+    for i in 0..=k.len() {
+        for c in SIGNS.chars() {
+            // Added before position i, and position i changed.
+            variants.push(k[..i].iter().chain(std::iter::once(&c)).chain(k[i..].iter()).collect());
+            if i < k.len() && k[i] != c {
+                variants.push(k[..i].iter().chain(std::iter::once(&c)).chain(k[i + 1..].iter()).collect());
+            }
+        }
+        if i < k.len() {
+            variants.push(k[..i].iter().chain(k[i + 1..].iter()).collect());
+        }
+    }
+    let mut hits: Vec<String> = variants.iter().filter_map(|v| db.exact_game_item(v)).collect();
+    hits.sort_by_key(|n| n.to_lowercase());
+    hits.dedup_by_key(|n| n.to_lowercase());
+    match hits.as_slice() {
+        [one] => Some(with_refine(refine, one)),
+        _ => None,
+    }
+}
+
 /// The cards an upload names: each a card of the game (or several a card word may stand for,
 /// "Poring Card / Lunatic Card"), at most four.
 pub fn canonical_cards(cards: &[String], db: &Prices) -> Option<Vec<String>> {
@@ -1543,6 +1580,23 @@ mod tests {
         assert_eq!(canonical_item("+7 Blade", &db), Some("+7 Blade".into()));
         assert_eq!(canonical_item("Elunlum", &db), None);
         assert_eq!(canonical_item("DROP TABLE obs", &db), None);
+    }
+
+    #[test]
+    fn an_item_windows_title_one_letter_off() {
+        let mut db = Prices::embedded();
+        // 14248_panel.png: "+7 Muffler" read as "+7 Muffer"; too short for the loose match.
+        assert_eq!(market_piece("+7 Muffer", &mut db), None);
+        assert_eq!(item_one_slip("+7 Muffer", &mut db), Some("+7 Muffler".into()));
+        assert_eq!(item_one_slip("Mufflerr", &mut db), Some("Muffler".into()));
+        // An item itself, short names, cards or brackets: nothing to mend.
+        assert_eq!(item_one_slip("Muffler", &mut db), None);
+        assert_eq!(item_one_slip("Bladf", &mut db), None, "five letters");
+        assert_eq!(item_one_slip("[Costume] Muffer", &mut db), None);
+        // Two items one letter away ("Garlet" and "Garnet"): no guess; nothing near: none.
+        assert_eq!(item_one_slip("Garqet", &mut db), None);
+        assert_eq!(item_one_slip("Garlet", &mut db), None, "an item as read");
+        assert_eq!(item_one_slip("Qwxzyvb", &mut db), None);
     }
 
     #[test]
