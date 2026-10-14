@@ -280,6 +280,29 @@ impl OwnMaps {
     pub fn reset_all(&mut self) {
         self.maps.clear();
     }
+
+    /// Gives maps their full names (see `LootLog::rename_maps`), adding up each character's
+    /// totals under both. Returns whether anything changed.
+    pub fn rename_maps(&mut self, full: impl Fn(&str) -> Option<String>) -> bool {
+        let mut changed = false;
+        let names: Vec<String> = self.maps.keys().cloned().collect();
+        for old in names {
+            let Some(new) = full(&old).filter(|n| *n != old) else { continue };
+            let from = self.maps.remove(&old).unwrap_or_default();
+            let into = self.maps.entry(new).or_default();
+            for (char, f) in from {
+                let t = into.entry(char).or_default();
+                t.exp_secs += f.exp_secs;
+                t.base_exp += f.base_exp;
+                t.kill_secs += f.kill_secs;
+                t.kills += f.kills;
+                t.level = t.level.or(f.level);
+                t.last = t.last.max(f.last);
+            }
+            changed = true;
+        }
+        changed
+    }
 }
 
 // ---------------------------------------------------------------------------------------

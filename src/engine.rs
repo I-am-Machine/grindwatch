@@ -864,6 +864,12 @@ struct Client {
     map_fresh: bool,
     /// The map whose minimap was learnt on this visit.
     minimap_learnt: Option<String>,
+    /// Where the name box under the minimap was last found, for this size of the picture: in a
+    /// crowded market the merchants' signs cover its frame, but the box stays in its place.
+    label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
+    /// `map` came from the minimap's picture, not from its name: good enough for hunting maps,
+    /// but two maps may look alike (Sograt Desert and Prontera Market Street did).
+    map_by_minimap: bool,
     autohunt: Option<AutoHunt>,
     loading: bool,
     minimized: bool,
@@ -1115,6 +1121,8 @@ impl Client {
             map_reads: VecDeque::new(),
             map_fresh: false,
             minimap_learnt: None,
+            label_at: None,
+            map_by_minimap: false,
             autohunt: None,
             loading: false,
             minimized: false,
@@ -1576,6 +1584,15 @@ fn same_map(a: &str, b: &str) -> bool {
 
 /// The spelling already in use for a map (by another client or in the logs), so one map never
 /// splits into several.
+/// A minimap is learnt once its map has stood this long (seconds): right after a warp the name
+/// box shows the new map while the minimap may still show the old one.
+const MINIMAP_LEARN_AFTER: f64 = 5.0;
+
+/// The map of the minimap at `at` by its picture, if it is known and no other map looks alike.
+fn by_minimap_at(frame: &Rgba, at: Option<(u32, u32)>, book: &grindwatch::minimap::MapBook) -> Option<String> {
+    at.and_then(|a| grindwatch::minimap::print(frame, a)).and_then(|p| book.lookup(&p).map(str::to_string))
+}
+
 fn canonical_map(name: String, known: &[String]) -> String {
     known.iter().find(|k| same_map(k, &name)).cloned().unwrap_or(name)
 }
@@ -1632,10 +1649,39 @@ fn map_book_path() -> PathBuf {
     data_dir().join("minimaps.json")
 }
 
-/// The maps learnt on this PC and those shipped with the program.
+/// A log of this PC with the maps under their full names (`mapnames::canonical`: earlier
+/// versions kept the name box's text, "Northern Cave Lu"), saved again when that changed it; the
+/// file before stays beside it (`….vor-mapnamen`).
+fn full_map_names<T>(mut log: T, path: &std::path::Path, rename: impl FnOnce(&mut T) -> bool, save: impl FnOnce(&T, &std::path::Path) -> std::io::Result<()>) -> T {
+    if rename(&mut log) && path.exists() {
+        let mut keep = path.as_os_str().to_owned();
+        keep.push(".vor-mapnamen");
+        let keep = PathBuf::from(keep);
+        if !keep.exists() {
+            let _ = std::fs::copy(path, &keep);
+        }
+        let _ = save(&log, path);
+    }
+    log
+}
+
+/// The maps learnt on this PC and those shipped with the program, put right (see
+/// `MapBook::tidy`): pictures learnt under a wrong name go, the file is saved again without them
+/// (the one before stays as `minimaps-vor-bereinigung.json`).
 fn load_map_book() -> grindwatch::minimap::MapBook {
-    let mut book: grindwatch::minimap::MapBook = grindwatch::config::load_json_or_keep(&map_book_path());
+    let path = map_book_path();
+    let mut book: grindwatch::minimap::MapBook = grindwatch::config::load_json_or_keep(&path);
+    let before = book.clone();
+    book.tidy();
     book.merge(&grindwatch::minimap::MapBook::shipped());
+    book.tidy();
+    if book != before && path.exists() {
+        let keep = path.with_file_name("minimaps-vor-bereinigung.json");
+        if !keep.exists() {
+            let _ = std::fs::copy(&path, keep);
+        }
+        let _ = grindwatch::config::save_json(&path, &book);
+    }
     book
 }
 
@@ -2098,9 +2144,9 @@ impl Engine {
             avatar_ver: 1,
             alerts: Vec::new(),
             ocr_left: OCR_PER_TICK,
-            weight_log: WeightLog::load(&weight_log_path()),
+            weight_log: full_map_names(WeightLog::load(&weight_log_path()), &weight_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             weight_log_dirty: false,
-            loot_log: load_loot_log(),
+            loot_log: full_map_names(load_loot_log(), &loot_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             loot_log_dirty: false,
             map_book: load_map_book(),
             map_book_dirty: false,
@@ -2108,7 +2154,7 @@ impl Engine {
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
             map_values: Default::default(),
-            own_maps: grindwatch::mapshare::OwnMaps::load(&own_maps_path()),
+            own_maps: full_map_names(grindwatch::mapshare::OwnMaps::load(&own_maps_path()), &own_maps_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             own_maps_dirty: false,
             next_share: 0.0,
             burst: None,
@@ -2596,7 +2642,15 @@ impl Engine {
         let (known_fp, map_known) = self.clients.get(&id).map_or((None, false), |c| (c.map_fp, c.map.is_some() && c.map_reads.len() >= 3));
         let mut map_fp = known_fp;
         let mut ocr_dur = Duration::ZERO;
-        let label = if loading || confirming { None } else { hud::map_label_box(&frame) };
+        let found_box = if loading || confirming { None } else { hud::map_label_box(&frame) };
+        let size = (frame.w, frame.h);
+        // Not found (the frame covered): the place it had in a picture of this size, read only
+        // when the text there is a map of the game.
+        let remembered = match (found_box, loading || confirming) {
+            (None, false) => self.clients.get(&id).and_then(|c| c.label_at).filter(|(sz, _)| *sz == size).map(|(_, r)| r),
+            _ => None,
+        };
+        let label = found_box.or(remembered);
         // Without the name box (the classic look): the map by its minimap, if it is known.
         let minimap = grindwatch::minimap::find(&frame);
         let by_minimap = match (label, loading || confirming) {
@@ -2619,9 +2673,20 @@ impl Engine {
                 let lines = self.ocr_lines(&crop, scale, None);
                 ocr_dur = t.elapsed();
                 perf::add(Stage::OcrMap, ocr_dur);
-                hud::clean_map_name(&lines?.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "))
+                let read = hud::clean_map_name(&lines?.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "))?;
+                // The map's full name ("Prontera Market S" is cut, "Wrontera" misread); from the
+                // remembered place only what surely is a map's name.
+                match grindwatch::mapnames::canonical(&read) {
+                    Some(full) => Some(full),
+                    None if remembered.is_none() => Some(read),
+                    None => None,
+                }
             })
         };
+        // The remembered place held nothing readable: the minimap's picture, as without the box.
+        let read_box = map.is_some();
+        let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
+        let from_minimap = map.is_some() && (label.is_none() || !read_box);
         let frozen = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now()).is_some();
         // A frozen picture is read again at every scan until the "connection lost" box is found:
         // it may come up only after the picture stopped, and a read can fail. A lobby screen may
@@ -2650,6 +2715,9 @@ impl Engine {
         };
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.map_fp = map_fp;
+        if let Some(r) = found_box {
+            c.label_at = Some((size, r));
+        }
         if !frozen {
             c.disconnected = None;
         } else if lost.is_some() {
@@ -2732,13 +2800,25 @@ impl Engine {
             }
         }
         if let Some(m) = map {
+            // Another map than the one shown: a warp whose loading screen fell between two scans
+            // (with many clients each is looked at only every few seconds). Store prices wait
+            // until the new map is confirmed.
+            if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m)) {
+                c.map_fresh = false;
+            }
             c.map_reads.push_back(m);
             while c.map_reads.len() > 9 {
                 c.map_reads.pop_front();
             }
-            // A name has to be read twice before it is shown or logged (single OCR slips).
-            let best = majority(&c.map_reads);
+            // A name has to be read twice before it is shown or logged (single OCR slips); two
+            // reads in a row of the same new map win over older reads of the one before.
+            let last_two = c.map_reads.iter().rev().take(2).collect::<Vec<_>>();
+            let best = match last_two.as_slice() {
+                [a, b] if a == b => Some((*a).clone()),
+                _ => majority(&c.map_reads),
+            };
             if best.as_ref().map_or(false, |b| c.map_reads.iter().filter(|m| *m == b).count() >= 2) {
+                c.map_by_minimap = from_minimap;
                 let best = best.map(|b| canonical_map(b, &known_maps));
                 // Zeny/h and the kill score belong to the map: another map starts a new
                 // measurement (the totals stay).
@@ -2758,14 +2838,16 @@ impl Engine {
                         None => w.set_map(b),
                     }
                 }
+                // Fresh only while the newest read shows it too: a read of another map keeps
+                // store prices waiting, though older reads still hold the old map.
+                c.map_fresh = c.map_reads.back().zip(best.as_ref()).is_some_and(|(r, b)| same_map(r, b) || grindwatch::mapnames::canonical(r).is_some_and(|f| same_map(&f, b)));
                 c.map = best;
                 c.map_at = now;
-                c.map_fresh = true;
             }
         }
         // A map whose name box was read: its minimap is learnt, for the classic look (once per
         // visit and map).
-        if let (Some(m), Some(at), true) = (c.map.clone(), minimap, label.is_some()) {
+        if let (Some(m), Some(at), true) = (c.map.clone(), minimap, found_box.is_some() && !c.map_by_minimap && c.map_fresh && now - c.map_since >= MINIMAP_LEARN_AFTER) {
             if c.minimap_learnt.as_deref() != Some(m.as_str()) && c.map_reads.iter().filter(|r| same_map(r, &m)).count() >= 3 {
                 c.minimap_learnt = Some(m.clone());
                 if let Some(p) = grindwatch::minimap::print(&frame, at) {
@@ -3139,7 +3221,8 @@ impl Engine {
             return Duration::ZERO;
         }
         // Only a map read since the last warp or relog: a stale one put prices on the old farm map.
-        let map = c.map.clone().filter(|_| c.map_fresh);
+        // Stores stand in towns: a map known only by its minimap's picture counts when it is one.
+        let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m)));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;

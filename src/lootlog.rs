@@ -139,6 +139,27 @@ impl LootLog {
         self.totals_since = Some(chrono::Local::now().format(SINCE_FORMAT).to_string());
     }
 
+    /// Gives maps their full names (`full`: the full name of a map's name, `None` to keep it),
+    /// adding up what was logged under both. Returns whether anything changed.
+    pub fn rename_maps(&mut self, full: impl Fn(&str) -> Option<String>) -> bool {
+        let mut changed = false;
+        let mut fix = |m: &mut BTreeMap<String, MapLoot>| {
+            let names: Vec<String> = m.keys().cloned().collect();
+            for old in names {
+                if let Some(new) = full(&old).filter(|n| *n != old) {
+                    let from = m.remove(&old).unwrap_or_default();
+                    merge(m.entry(new).or_default(), &from);
+                    changed = true;
+                }
+            }
+        };
+        fix(&mut self.maps);
+        for maps in self.chars.values_mut() {
+            fix(maps);
+        }
+        changed
+    }
+
     /// Forgets everything logged, on every map and in the Zeny total ("Alle Daten löschen"):
     /// the recording starts anew now.
     pub fn reset_all(&mut self) {

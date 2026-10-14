@@ -130,8 +130,17 @@ fn kind_code(k: StoreKind) -> i64 {
 /// A map or server label as kept: trimmed, lower case, harmless characters only.
 fn label(s: Option<&str>, max: usize) -> Option<String> {
     let t = s.unwrap_or("").trim().to_lowercase();
-    let ok = t.chars().count() <= max && t.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '\''));
+    let ok = t.chars().count() <= max && t.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '\'' | ','));
     ok.then_some(t)
+}
+
+/// A map as kept: its full name where the tracker sent a cut or misread one ("Prontera Market S"
+/// from the name box), see `mapnames::canonical`; else as `label` keeps it.
+fn map_label(s: Option<&str>) -> Option<String> {
+    match s.and_then(crate::mapnames::canonical) {
+        Some(full) => Some(full.to_lowercase()),
+        None => label(s, 40),
+    }
 }
 
 /// A store title as kept: printable characters, single spaces, at most 80 characters. Titles
@@ -262,14 +271,41 @@ fn clean_up(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
     conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())
 }
 
+/// Prices and map values stored under a map's cut or misread name ("prontera market s",
+/// "wrontera market", "northern cave lu") go under its full name, as trackers from 1.3.11 send it.
+/// Runs at every start; what is right already stays as it is.
+fn full_map_names(conn: &Connection) -> Result<(), String> {
+    let names = |sql: &str| -> Result<Vec<String>, String> {
+        conn.prepare(sql).and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect())).map_err(|e| e.to_string())
+    };
+    for old in names("SELECT DISTINCT map FROM obs WHERE map != ''")? {
+        if let Some(new) = crate::mapnames::canonical(&old).map(|f| f.to_lowercase()).filter(|n| *n != old) {
+            // A row that is there under both names already stays once.
+            conn.execute("UPDATE OR IGNORE obs SET map = ?1 WHERE map = ?2", params![new, old]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM obs WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+        }
+    }
+    let has_hunts = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'hunts'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
+    if has_hunts {
+        for old in names("SELECT DISTINCT map FROM hunts")? {
+            if let Some(new) = crate::mapnames::canonical(&old).filter(|n| *n != old) {
+                conn.execute("UPDATE OR IGNORE hunts SET map = ?1, map_key = ?2 WHERE map = ?3", params![new, new.to_lowercase(), old]).map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM hunts WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A piece of map values as the server keeps it, or `None` when it cannot be right (no map, a
 /// bad key, impossible times or numbers). Values that are only implausible (more kills per hour
 /// than an autohunt makes, an item the item list does not know) are left out of it, the rest of
 /// the piece stays. Returns the map as kept and the items with amount and NPC value.
 fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Vec<(String, u64, u64)>)> {
-    let map = label(Some(&p.map), 40).filter(|m| !m.is_empty())?;
-    // The map as it was sent (names are shown), but only harmless characters.
-    let shown: String = p.map.split_whitespace().collect::<Vec<_>>().join(" ");
+    let map = map_label(Some(&p.map)).filter(|m| !m.is_empty())?;
+    // The map as the game names it, else as it was sent (names are shown), but only harmless
+    // characters.
+    let shown: String = crate::mapnames::canonical(&p.map).unwrap_or_else(|| p.map.split_whitespace().collect::<Vec<_>>().join(" "));
     let map = if shown.to_lowercase() == map { shown } else { map };
     if !mapshare::valid_char_key(&p.char_key) || p.to < p.from || p.to - p.from > mapshare::MAX_PIECE_SPAN || p.to > now + 600 || p.from < now - mapshare::MAX_AGE_SECS {
         return None;
@@ -390,6 +426,7 @@ impl Db {
         )
         .map_err(|e| e.to_string())?;
         clean_up(&conn, path)?;
+        full_map_names(&conn)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -644,7 +681,7 @@ impl Db {
                     && o.amount.is_none_or(|a| (1..=market::MAX_AMOUNT).contains(&a))
                     && o.seen_at >= now - market::MAX_AGE_SECS
                     && o.seen_at <= now + 600;
-                let map = label(o.map.as_deref(), 40)?;
+                let map = map_label(o.map.as_deref())?;
                 let server = label(o.server.as_deref(), 30)?;
                 ok.then_some((item, map, server))
             })();
@@ -1947,6 +1984,27 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Maps under their full names: sent cut or misread, and stored so by an older version.
+    #[test]
+    fn maps_under_their_full_names() {
+        let path = temp_db("mapnames");
+        let now = chrono::Utc::now().timestamp();
+        {
+            let mut db = Db::open(&path).unwrap();
+            let at = |map: &str, price: u64| Observation { map: Some(map.into()), seen_at: now - 60, ..o("Elunium", price, StoreKind::Vending, 60) };
+            assert_eq!(db.insert(INSTALL, &[at("Wrontera Market", 100_000), at("Prontera Market S", 110_000), at("Morroc the Deser", 120_000)], now).unwrap().accepted, 3);
+            let maps: Vec<String> = db.conn.prepare("SELECT DISTINCT map FROM obs ORDER BY map").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+            assert_eq!(maps, ["morroc, the desert city", "prontera market street"]);
+            // As an older version kept it.
+            db.conn.execute("UPDATE obs SET map = 'northern cave lu' WHERE price = 120000", []).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let maps: Vec<String> = db.conn.prepare("SELECT DISTINCT map FROM obs ORDER BY map").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(maps, ["northern cave luanda", "prontera market street"]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

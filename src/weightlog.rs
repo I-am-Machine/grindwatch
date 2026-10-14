@@ -87,6 +87,29 @@ impl WeightLog {
     }
 
     /// Forgets the weight gain logged on `map` (all characters).
+    /// Gives maps their full names (see `LootLog::rename_maps`), adding up what was logged under
+    /// both. Returns whether anything changed.
+    pub fn rename_maps(&mut self, full: impl Fn(&str) -> Option<String>) -> bool {
+        let mut changed = false;
+        let mut fix = |m: &mut BTreeMap<String, MapStat>| {
+            let names: Vec<String> = m.keys().cloned().collect();
+            for old in names {
+                if let Some(new) = full(&old).filter(|n| *n != old) {
+                    let from = m.remove(&old).unwrap_or_default();
+                    let t = m.entry(new).or_default();
+                    t.secs += from.secs;
+                    t.gain += from.gain;
+                    changed = true;
+                }
+            }
+        };
+        fix(&mut self.maps);
+        for maps in self.chars.values_mut() {
+            fix(maps);
+        }
+        changed
+    }
+
     /// Forgets every map's weight values; the characters' storage bases stay (they are how the
     /// inventory is packed, not data of a hunt).
     pub fn reset_all(&mut self) {

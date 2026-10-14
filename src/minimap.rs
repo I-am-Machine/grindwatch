@@ -162,12 +162,51 @@ impl MapBook {
             return false;
         }
         // Another map with this shape: the same map under another read of its name, or two maps
-        // too alike to tell apart; neither is learnt.
-        if self.maps.iter().any(|(n, h)| n != name && unhex(h).is_some_and(|q| distance(&q, p) <= SAME_MAP)) {
+        // too alike to tell apart; neither is learnt. With room to spare: a minimap learnt under
+        // the wrong name puts prices and hunts on a wrong map.
+        if self.maps.iter().any(|(n, h)| n != name && unhex(h).is_some_and(|q| distance(&q, p) <= 2 * SAME_MAP)) {
             return false;
         }
         self.maps.push((name.to_string(), hex(p)));
         true
+    }
+
+    /// Puts the book right: names to the maps' full names (`mapnames::canonical`, "Prontera Market
+    /// S" learnt from the cut name box), and out with every picture that lies closer to another
+    /// map's than to its own map's other ones (learnt under the wrong name, as when the name box
+    /// showed the new map while the minimap still showed the old one), or, the only one of its
+    /// map, within twice `SAME_MAP` of another map. Returns how many went.
+    pub fn tidy(&mut self) -> usize {
+        for (n, _) in self.maps.iter_mut() {
+            if let Some(full) = crate::mapnames::canonical(n) {
+                *n = full;
+            }
+        }
+        let before = self.maps.len();
+        self.maps.retain(|(_, h)| unhex(h).is_some());
+        // One at a time: a wrong picture makes the right ones of the map it shows look wrong as
+        // well. Of the suspects, the one with the fewest pictures of its own map around it goes
+        // first; then everything is looked at again.
+        loop {
+            let prints: Vec<(&str, Print)> = self.maps.iter().filter_map(|(n, h)| Some((n.as_str(), unhex(h)?))).collect();
+            let near = |i: usize, own: bool| -> Vec<u32> {
+                prints.iter().enumerate().filter(|(j, (m, _))| *j != i && (*m == prints[i].0) == own).map(|(_, (_, q))| distance(q, &prints[i].1)).collect()
+            };
+            let suspect = (0..prints.len())
+                .filter(|&i| match (near(i, true).into_iter().min(), near(i, false).into_iter().min()) {
+                    (_, None) => false,
+                    (Some(own), Some(other)) => other < own,
+                    (None, Some(other)) => other <= 2 * SAME_MAP,
+                })
+                .min_by_key(|&i| (near(i, true).into_iter().filter(|d| *d <= 2 * SAME_MAP).count(), std::cmp::Reverse(i)));
+            match suspect {
+                Some(i) => {
+                    self.maps.remove(i);
+                }
+                None => break,
+            }
+        }
+        before - self.maps.len()
     }
 
     /// The map of this minimap: the closest known one, when it is close and no other map is.
@@ -238,5 +277,26 @@ mod tests {
         // No minimap, no map.
         assert_eq!(find(&Rgba::new(800, 600)), None);
         assert_eq!(MapBook::default().lookup(&prints[0]), None);
+    }
+
+    /// A picture learnt under a wrong name goes, names get their full form, the rest stays.
+    #[test]
+    fn tidy_drops_pictures_of_another_map() {
+        // Prints made up: a value per cell; two maps far apart, a third close to the first.
+        let print = |v: u8| -> Print { vec![v; GRID * GRID] };
+        let mut book = MapBook::default();
+        let add = |b: &mut MapBook, n: &str, v: u8| b.maps.push((n.to_string(), hex(&print(v))));
+        add(&mut book, "Sograt Desert", 10);
+        add(&mut book, "Sograt Desert", 12);
+        add(&mut book, "Prontera Market S", 60);
+        add(&mut book, "Prontera Market S", 11); // learnt while the minimap still showed Sograt
+        add(&mut book, "Northern Cave Lu", 120);
+        assert_eq!(book.tidy(), 1);
+        let names: Vec<&str> = book.maps.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Sograt Desert", "Sograt Desert", "Prontera Market Street", "Northern Cave Luanda"]);
+        assert_eq!(book.lookup(&print(11)), Some("Sograt Desert"));
+        assert_eq!(book.tidy(), 0, "nothing more to do");
+        // Learning keeps room: a picture this close to another map is not learnt.
+        assert!(!book.learn("Prontera Market Street", &print(14)));
     }
 }
