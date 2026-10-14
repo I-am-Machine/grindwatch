@@ -3273,13 +3273,17 @@ impl Engine {
         // Stores stand in towns: a map known only by its minimap's picture counts when it is one.
         let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m)));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
+        // The client's market reading ran before this scan (the test mode's record notes it).
+        let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
-        // Test mode for the market reading (`debug/markt-test.flag`): every picture read and the
-        // lines the OCR gave go to `debug/markt-test/`. Looked for every few seconds only.
+        // Test mode for the market reading (`debug/markt-test.flag`): the scans are recorded as a
+        // walk to replay in `debug/markt-test/` (`grindwatch::marketrec`, `examples/walkreplay.rs`).
+        // Looked for every few seconds only.
         if self.market_test.1.is_none_or(|t: f64| now - t >= 5.0) {
             self.market_test = (data_dir().join("debug").join("markt-test.flag").exists(), Some(now));
         }
+        let begins = self.market_test.0 && !watch.dev;
         watch.dev = self.market_test.0;
         let ocr = &mut self.ocr;
         let mut spent = Duration::ZERO;
@@ -3292,12 +3296,34 @@ impl Engine {
             spent += t.elapsed();
             lines
         };
-        let mut out = watch.scan(frame, now, &mut self.prices, capture, &mut read);
+        let (mut out, dev_scan) = grindwatch::marketrec::scan(&mut watch, frame, now, &mut self.prices, capture, &mut read);
         self.shops.insert(id, watch);
         // What the market reading saw and decided, for checking it (`debug/markt-protokoll.txt`).
         let notes = std::mem::take(&mut out.notes);
         let dev = std::mem::take(&mut out.dev);
-        if !notes.is_empty() || !dev.is_empty() {
+        // Test mode: the scan as part of a recorded walk (`grindwatch::marketrec`, replayed by
+        // `examples/walkreplay.rs`): the pictures read, where every panel was, the OCR's lines
+        // and what came of it. Kept when it read or handed on something, began the client's
+        // recording or saw other panels (`Recorder::record`).
+        let rec = dev_scan.and_then(|scan| {
+            static REC: Mutex<grindwatch::marketrec::Recorder> = Mutex::new(grindwatch::marketrec::Recorder::new());
+            let mut recorder = REC.lock().unwrap_or_else(|e| e.into_inner());
+            if begins {
+                recorder.begin(id, known);
+            }
+            let info = grindwatch::marketrec::ScanInfo {
+                client: id,
+                slot: self.order.iter().position(|o| *o == id).unwrap_or(self.order.len()),
+                char: self.clients.get(&id).and_then(|c| c.name.clone()),
+                map: map.clone(),
+                run: self.wall0.format("%Y-%m-%d %H:%M:%S").to_string(),
+                wall: chrono::Local::now(),
+                tick: now,
+            };
+            let live = grindwatch::marketrec::Live::of(&out, &notes);
+            recorder.record(info, scan, dev, live)
+        });
+        if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
             let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
             let map_label = map.clone().unwrap_or_default();
@@ -3317,13 +3343,8 @@ impl Engine {
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
                     let _ = f.write_all(text.as_bytes());
                 }
-                if !dev.is_empty() {
-                    let tdir = dir.join("markt-test");
-                    let _ = std::fs::create_dir_all(&tdir);
-                    for (name, img, lines) in dev {
-                        let _ = save_png_rgba(&tdir.join(format!("{name}.png")), &img);
-                        let _ = std::fs::write(tdir.join(format!("{name}.txt")), lines);
-                    }
+                if let Some(rec) = rec {
+                    let _ = rec.write(&dir.join("markt-test"));
                 }
             });
         }

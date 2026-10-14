@@ -1,0 +1,1167 @@
+//! The market reading's test mode (`debug/markt-test.flag`) as a recording of a walk through the
+//! stores, and its replay (`examples/walkreplay.rs`): which item window went with which row,
+//! which enchantment with which piece, which row was picked, measured again on what the client
+//! really showed, as often as the reading changes.
+//!
+//! The market reading itself (`ShopWatch::scan`) is not touched: [`scan`] runs it as the tracker
+//! does and, in the test mode (`ShopWatch::dev`), notes what it looked at: the light panels of the
+//! frame (found again here, as the reading finds them), the area read and every OCR call with
+//! the lines it gave.
+//!
+//! In the test mode, a scan of a client keeps `<stem>_meta.json` in `debug/markt-test/` when it
+//! read a panel, handed rows on, noted something, began the client's recording or saw other
+//! panels (other places or fingerprints) than the client's last record: the client, its
+//! character and map, the frame's size, the tick, every light panel of the frame (the area read,
+//! the panel, the area's fingerprint and every bit of it as a number), the area read in this scan,
+//! every OCR call with the lines exactly as they came, and what the tracker made of the scan. A
+//! scan that read a panel keeps its picture too (`<stem>_panel.png`, its parsed lines in
+//! `<stem>_panel.txt` for `examples/panelparse.rs`) and the merchant's title bar
+//! (`<stem>_titel.png`): the market reading names them "<stamp>_panel" and "<stamp>_titel" in
+//! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". No full frame is kept: the replay
+//! builds each scan's frame from the panels' pictures ([`rebuild`]). The first record of a
+//! resumed recording (see below) keeps the pictures of its other windows too
+//! (`<stem>_fenster<n>.png`).
+//!
+//! The stem is the scan's time of day and the client's place among the clients' windows:
+//! "1014-2140123-w0" is 14 October, 21:40:12.3, the first window. No two records share a stem: a
+//! stem given already (two scans in the same tenth of a second) or on disk (the clock set back,
+//! as at the end of summer time) gets "-2", "-3", ... ([`Recorder`], [`ScanRecord::write`]).
+//!
+//! What the replay cannot know, and how it shows it ([`Step`]):
+//! - The exact pixels of a panel are kept when it is read. A panel not read in a scan is pasted
+//!   from a picture of the same fingerprint (all the market reading compares of a panel not read):
+//!   when its low bits were others live, the step counts it in `approx`. Every rebuilt frame is
+//!   checked to show the recorded panels in the same places with the same fingerprints
+//!   (`Step::rebuilt`).
+//! - The replay starts each run and client with an empty `ShopWatch`. A client whose recording
+//!   began while the tracker had been reading its windows (the test mode turned on while it ran:
+//!   [`Meta::resumed`]) may come out other than live in its first scans, as live knew windows and
+//!   rows from before: the replay reads the windows of the first scan (their pictures are kept)
+//!   and hands rows on that live had handed on before. Those scans are `Step::warmup` until the
+//!   first one that reads a store and comes out as live. Starting the tracker with the flag in
+//!   place has none.
+//! - The market reading notes no picked row of the Shop Search window (it keeps that window out
+//!   of the stores): the replay shows all it notes, nothing more.
+
+use crate::imageops::{load_png_rgba, save_png_rgba, Rgba};
+use crate::loot::Prices;
+use crate::market_ocr::{find_panels, read_area, Outcome, Rect, ShopWatch, StoreRow};
+use crate::TextLine;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+/// The end of a record's file name.
+pub const META: &str = "_meta.json";
+
+// ---------------------------------------------------------------------------------------
+// What a scan looked at
+
+/// What one scan of `ShopWatch::scan` looked at, kept in its test mode ([`scan`]).
+#[derive(Clone, Debug, Default)]
+pub struct DevScan {
+    /// The frame's size.
+    pub frame: (u32, u32),
+    /// The light panels of the frame in the order the market reading looks at them.
+    pub panels: Vec<DevPanel>,
+    /// The picture of each panel's area (kept on disk only when a recording resumes: see
+    /// [`Recorder::record`]).
+    pub crops: Vec<Rgba>,
+    /// The area read by OCR in this scan, if one was: its picture is the "_panel" of
+    /// `Outcome::dev`.
+    pub read: Option<Rect>,
+    /// Every OCR call of the scan in order, with the lines exactly as they came.
+    pub ocr: Vec<DevOcr>,
+}
+
+/// A light panel of a frame as the market reading looks at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DevPanel {
+    /// The area read (where its picture goes in the frame).
+    pub area: Rect,
+    /// The panel itself.
+    pub rect: Rect,
+    /// The fingerprint of the area's pixels (`Rgba::fingerprint`: the market reading's "same
+    /// pixels", without the low bits).
+    pub fp: u64,
+    /// Every bit of the area's pixels ([`exact`]).
+    pub exact: u64,
+}
+
+/// One OCR call of a scan in the test mode: the picture's size and fingerprint and the lines
+/// it gave (`None`: the OCR failed).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DevOcr {
+    pub w: u32,
+    pub h: u32,
+    pub fp: u64,
+    pub lines: Option<Vec<TextLine>>,
+}
+
+/// Every bit of a picture (and its size) as one number, the same in every build (FNV-1a):
+/// `Rgba::fingerprint` leaves out the low three bits of each colour.
+pub fn exact(img: &Rgba) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in img.w.to_le_bytes().iter().chain(&img.h.to_le_bytes()).chain(&img.data) {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// The light panels of a frame in the order the market reading looks at them (`find_panels`,
+/// `read_area`), with the fingerprint and the exact pixels of each area.
+pub fn panels(frame: &Rgba) -> Vec<DevPanel> {
+    panels_with_crops(frame).0
+}
+
+/// [`panels`] and the picture of each one's area.
+fn panels_with_crops(frame: &Rgba) -> (Vec<DevPanel>, Vec<Rgba>) {
+    find_panels(frame)
+        .iter()
+        .filter_map(|p| {
+            let area = read_area(frame, p)?;
+            let crop = frame.crop(area.x as i32, area.y as i32, area.w, area.h);
+            Some((DevPanel { area, rect: p.rect, fp: crop.fingerprint(), exact: exact(&crop) }, crop))
+        })
+        .unzip()
+}
+
+/// `ShopWatch::scan` as the tracker runs it; in the test mode (`ShopWatch::dev`) also what the
+/// scan looked at. The outcome is the market reading's own: the OCR calls go through unchanged.
+pub fn scan(watch: &mut ShopWatch, frame: &Rgba, now: f64, db: &mut Prices, capture: bool, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> (Outcome, Option<DevScan>) {
+    if !watch.dev {
+        return (watch.scan(frame, now, db, capture, ocr), None);
+    }
+    let mut calls = Vec::new();
+    let out = watch.scan(frame, now, db, capture, &mut |img: &Rgba| {
+        let lines = ocr(img);
+        calls.push(DevOcr { w: img.w, h: img.h, fp: img.fingerprint(), lines: lines.clone() });
+        lines
+    });
+    let (panels, crops) = panels_with_crops(frame);
+    // The area read is where the picture read lies, every bit of it (the reading reads at most
+    // one panel a scan). Two panels of the very same pixels: the first, the same picture.
+    let read = out.dev.iter().find(|(n, _, _)| n.ends_with("_panel")).and_then(|(_, pic, _)| {
+        let e = exact(pic);
+        panels.iter().find(|p| (p.area.w, p.area.h) == (pic.w, pic.h) && p.exact == e).map(|p| p.area)
+    });
+    (out, Some(DevScan { frame: (frame.w, frame.h), panels, crops, read, ocr: calls }))
+}
+
+// ---------------------------------------------------------------------------------------
+// The record
+
+/// `<stem>_meta.json`: one scan of one client in the test mode.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meta {
+    /// The client's window (its handle) and its place among the clients' windows.
+    pub client: i64,
+    pub slot: usize,
+    /// The character, as the header last read it.
+    pub char: Option<String>,
+    /// The map the prices go with (one read since the last warp), if any.
+    pub map: Option<String>,
+    /// When the tracker started ("2026-10-14 21:38:02"): the ticks of one run go together.
+    pub run: String,
+    /// The scan's date and time of day.
+    pub wall: String,
+    /// The scan's time in seconds since the tracker started, as the market reading got it.
+    pub tick: f64,
+    /// The client's recording began with this scan while its market reading had been running
+    /// (the test mode turned on while the tracker ran): it knew windows and rows from before,
+    /// which the replay does not.
+    pub resumed: bool,
+    /// The frame's width and height.
+    pub frame: [u32; 2],
+    /// The light panels of the frame in the order looked at.
+    pub panels: Vec<MetaPanel>,
+    /// The area read by OCR in this scan ([x, y, w, h] in the frame), if one was.
+    pub read: Option<[u32; 4]>,
+    /// The pictures of this scan's read: "<stem>_panel.png", "<stem>_titel.png".
+    pub files: Vec<String>,
+    /// Every OCR call of the scan in order.
+    pub ocr: Vec<MetaOcr>,
+    /// What the tracker made of the scan.
+    pub live: Live,
+}
+
+/// A light panel of a recorded frame.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetaPanel {
+    /// The area read ([x, y, w, h] in the frame): where its picture goes.
+    pub area: [u32; 4],
+    /// The panel itself.
+    pub rect: [u32; 4],
+    /// The fingerprint of the area's pixels (`Rgba::fingerprint`, hex).
+    pub fp: String,
+    /// Every bit of the area's pixels ([`exact`], hex; empty in records made before).
+    pub exact: String,
+    /// This record's picture of the area, if it keeps one: "<stem>_panel.png" for the area read,
+    /// "<stem>_fenster<n>.png" for the other windows of a resumed recording's first scan (empty
+    /// in records made before: the area read's picture is the "_panel.png" of `Meta::files`).
+    pub pic: String,
+}
+
+impl MetaPanel {
+    pub fn of(p: &DevPanel) -> Self {
+        MetaPanel { area: arr(p.area), rect: arr(p.rect), fp: hex(p.fp), exact: hex(p.exact), pic: String::new() }
+    }
+
+    /// The same place and fingerprint (the exact pixels aside).
+    pub fn same_place(&self, o: &MetaPanel) -> bool {
+        (self.area, self.rect, &self.fp) == (o.area, o.rect, &o.fp)
+    }
+}
+
+/// One OCR call of a recorded scan: the picture's width and height and fingerprint (hex), and
+/// the lines it gave as [x, y, w, h, text] in the picture's pixels (`None`: the OCR failed).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MetaOcr {
+    pub size: [u32; 2],
+    pub fp: String,
+    pub lines: Option<Vec<(f32, f32, f32, f32, String)>>,
+}
+
+impl MetaOcr {
+    pub fn of(o: &DevOcr) -> Self {
+        let lines = o.lines.as_ref().map(|ls| ls.iter().map(|l| (l.x, l.y, l.w, l.h, l.text.clone())).collect());
+        MetaOcr { size: [o.w, o.h], fp: hex(o.fp), lines }
+    }
+
+    pub fn lines(&self) -> Option<Vec<TextLine>> {
+        self.lines.as_ref().map(|ls| ls.iter().map(|(x, y, w, h, t)| TextLine { text: t.clone(), x: *x, y: *y, w: *w, h: *h }).collect())
+    }
+}
+
+/// What the market reading made of a scan: the store, the rows it handed on, its notes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Live {
+    pub kind: Option<String>,
+    pub shop: Option<String>,
+    pub merchant: Option<String>,
+    pub rows: Vec<LiveRow>,
+    pub notes: Vec<String>,
+}
+
+/// A row handed on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveRow {
+    pub item: String,
+    pub price: u64,
+    pub amount: Option<u32>,
+    pub cards: Vec<String>,
+    pub affixes: Vec<String>,
+}
+
+impl LiveRow {
+    pub fn of(r: &StoreRow) -> Self {
+        LiveRow { item: r.item.clone(), price: r.price, amount: r.amount, cards: r.cards.clone(), affixes: r.affixes.clone() }
+    }
+}
+
+impl Live {
+    /// `notes`: the outcome's notes (the tracker takes them out before).
+    pub fn of(out: &Outcome, notes: &[String]) -> Self {
+        Live {
+            kind: out.kind.map(|k| k.word().to_string()),
+            shop: out.shop.clone(),
+            merchant: out.merchant.clone(),
+            rows: out.rows.iter().map(LiveRow::of).collect(),
+            notes: notes.to_vec(),
+        }
+    }
+}
+
+fn hex(fp: u64) -> String {
+    format!("{fp:016x}")
+}
+
+/// A fingerprint as the records write it.
+pub fn parse_fp(s: &str) -> Option<u64> {
+    u64::from_str_radix(s, 16).ok()
+}
+
+fn arr(r: Rect) -> [u32; 4] {
+    [r.x, r.y, r.w, r.h]
+}
+
+// ---------------------------------------------------------------------------------------
+// Recording
+
+/// Who and when for the record of a scan.
+#[derive(Clone, Debug)]
+pub struct ScanInfo {
+    pub client: isize,
+    /// The client's place among the clients' windows (one past the last when it has none).
+    pub slot: usize,
+    pub char: Option<String>,
+    pub map: Option<String>,
+    /// When the tracker started.
+    pub run: String,
+    pub wall: chrono::DateTime<chrono::Local>,
+    pub tick: f64,
+}
+
+/// The files of one scan's record, written by [`ScanRecord::write`].
+#[derive(Clone, Debug)]
+pub struct ScanRecord {
+    pub stem: String,
+    pub meta: Meta,
+    /// The pictures read and their parsed lines (file name without ".png", "<stem>_...").
+    pub pictures: Vec<(String, Rgba, String)>,
+    /// The pictures of windows not read, kept when a recording resumes (file name without
+    /// ".png").
+    pub windows: Vec<(String, Rgba)>,
+}
+
+impl ScanRecord {
+    /// Writes the pictures, their lines and `<stem>_meta.json` to `dir`, under the next free
+    /// stem ("<stem>-2", ...) when a record of the stem is there already: nothing recorded is
+    /// overwritten. Returns the stem written.
+    pub fn write(&self, dir: &Path) -> Result<String, String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut stem = self.stem.clone();
+        let mut n = 1;
+        while dir.join(format!("{stem}{META}")).exists() {
+            n += 1;
+            stem = format!("{}-{n}", self.stem);
+        }
+        let name = |f: &str| format!("{stem}{}", f.strip_prefix(self.stem.as_str()).unwrap_or(f));
+        for (pic, img, lines) in &self.pictures {
+            save_png_rgba(&dir.join(format!("{}.png", name(pic))), img)?;
+            std::fs::write(dir.join(format!("{}.txt", name(pic))), lines).map_err(|e| e.to_string())?;
+        }
+        for (pic, img) in &self.windows {
+            save_png_rgba(&dir.join(format!("{}.png", name(pic))), img)?;
+        }
+        let panels = self.meta.panels.iter().map(|p| MetaPanel { pic: if p.pic.is_empty() { String::new() } else { name(&p.pic) }, ..p.clone() }).collect();
+        let meta = Meta { files: self.meta.files.iter().map(|f| name(f)).collect(), panels, ..self.meta.clone() };
+        let json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("{stem}{META}")), json).map_err(|e| e.to_string())?;
+        Ok(stem)
+    }
+}
+
+/// The panels of a scan's frame (places and fingerprints, as the market reading tells panels
+/// apart) as one number: a record is kept when it changes.
+pub fn signature(scan: &DevScan) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    scan.frame.hash(&mut h);
+    for p in &scan.panels {
+        (p.area, p.rect, p.fp).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The stem of a scan's files: time of day to the tenth and the client's place.
+pub fn stem(info: &ScanInfo) -> String {
+    format!("{}{}-w{}", info.wall.format("%m%d-%H%M%S"), info.wall.timestamp_subsec_millis() / 100, info.slot)
+}
+
+/// The records of the test mode, for all clients: what each client's last record showed, whose
+/// recording began, the stems given.
+#[derive(Debug, Default)]
+pub struct Recorder {
+    /// Per client: the [`signature`] of its last record.
+    last: Vec<(isize, u64)>,
+    /// Clients whose recording began, until their next record: whether it resumed (see
+    /// [`Meta::resumed`]).
+    begun: Vec<(isize, bool)>,
+    /// The last stems given (records in flight are not on disk yet).
+    stems: VecDeque<String>,
+}
+
+/// How many stems the [`Recorder`] remembers: more than the records of one tenth of a second.
+const STEMS: usize = 64;
+
+impl Recorder {
+    pub const fn new() -> Self {
+        Recorder { last: Vec::new(), begun: Vec::new(), stems: VecDeque::new() }
+    }
+
+    /// The recording of `client` begins with its next scan (the test mode turned on, or the
+    /// client's first scan in it), which is kept whatever it shows. `resumed`: the client's market
+    /// reading had been running before.
+    pub fn begin(&mut self, client: isize, resumed: bool) {
+        self.last.retain(|(c, _)| *c != client);
+        self.begun.retain(|(c, _)| *c != client);
+        self.begun.push((client, resumed));
+    }
+
+    /// The record of a scan (`scan` and `dev` from [`scan`] and its `Outcome`, `live` what it
+    /// handed on), when it is worth keeping: it read a panel, handed rows on or noted something,
+    /// began the client's recording, or the frame's panels are not those of the client's last
+    /// record. (A scan whose OCR call failed changed nothing: the reading tries again.) The first
+    /// record of a resumed recording keeps the pictures of all its windows: live may know them
+    /// from before, unchanged, and read none of them again.
+    pub fn record(&mut self, info: ScanInfo, scan: DevScan, dev: Vec<(String, Rgba, String)>, live: Live) -> Option<ScanRecord> {
+        let sig = signature(&scan);
+        let at = self.last.iter().position(|(c, _)| *c == info.client);
+        let changed = at.is_none_or(|i| self.last[i].1 != sig);
+        if scan.read.is_none() && dev.is_empty() && live.rows.is_empty() && live.notes.is_empty() && !changed {
+            return None;
+        }
+        match at {
+            Some(i) => self.last[i].1 = sig,
+            None => self.last.push((info.client, sig)),
+        }
+        let resumed = self.begun.iter().position(|(c, _)| *c == info.client).is_some_and(|i| self.begun.remove(i).1);
+        let stem = self.free_stem(stem(&info));
+        // "<stamp>_panel" of the market reading: "<stem>_panel".
+        let pictures: Vec<(String, Rgba, String)> = dev
+            .into_iter()
+            .map(|(name, img, lines)| {
+                let what = name.split_once('_').map_or(name.as_str(), |(_, w)| w).to_string();
+                (format!("{stem}_{what}"), img, lines)
+            })
+            .collect();
+        let mut panels: Vec<MetaPanel> = scan.panels.iter().map(MetaPanel::of).collect();
+        if let Some(i) = scan.read.and_then(|r| scan.panels.iter().position(|p| p.area == r)).filter(|_| pictures.iter().any(|(n, _, _)| n.ends_with("_panel"))) {
+            panels[i].pic = format!("{stem}_panel.png");
+        }
+        let mut windows = Vec::new();
+        if resumed {
+            for (n, (p, crop)) in panels.iter_mut().zip(scan.crops).enumerate() {
+                if p.pic.is_empty() {
+                    let name = format!("{stem}_fenster{}", n + 1);
+                    p.pic = format!("{name}.png");
+                    windows.push((name, crop));
+                }
+            }
+        }
+        let meta = Meta {
+            client: info.client as i64,
+            slot: info.slot,
+            char: info.char,
+            map: info.map,
+            run: info.run,
+            wall: info.wall.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+            tick: info.tick,
+            resumed,
+            frame: [scan.frame.0, scan.frame.1],
+            panels,
+            read: scan.read.map(arr),
+            files: pictures.iter().map(|(n, _, _)| format!("{n}.png")).collect(),
+            ocr: scan.ocr.iter().map(MetaOcr::of).collect(),
+            live,
+        };
+        Some(ScanRecord { stem, meta, pictures, windows })
+    }
+
+    /// `stem`, or "<stem>-2", "<stem>-3", ... when it was given lately.
+    fn free_stem(&mut self, stem: String) -> String {
+        let mut s = stem.clone();
+        let mut n = 1;
+        while self.stems.contains(&s) {
+            n += 1;
+            s = format!("{stem}-{n}");
+        }
+        self.stems.push_back(s.clone());
+        if self.stems.len() > STEMS {
+            self.stems.pop_front();
+        }
+        s
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Replay
+
+/// A record read back.
+#[derive(Clone, Debug)]
+pub struct RecScan {
+    pub stem: String,
+    pub meta: Meta,
+}
+
+/// The records in `dir`, in the order they were made: per run by tick, the clients in turn.
+pub fn load(dir: &Path) -> Result<Vec<RecScan>, String> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(META) else { continue };
+        let Some(meta) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str::<Meta>(&t).ok()) else { continue };
+        out.push(RecScan { stem: stem.to_string(), meta });
+    }
+    out.sort_by(|a, b| a.meta.run.cmp(&b.meta.run).then(a.meta.tick.total_cmp(&b.meta.tick)).then(a.meta.slot.cmp(&b.meta.slot)).then(a.stem.cmp(&b.stem)));
+    Ok(out)
+}
+
+/// The colour of a rebuilt frame where no panel's picture is: neither light nor ink to
+/// `find_panels`, so a cell at the edge of a picture is no panel's, as the game world there was
+/// none's, and every panel pasted is found where it was, with the same area and pixels.
+pub const BLANK: [u8; 4] = [128, 128, 128, 255];
+
+/// The frame of a recorded scan: [`BLANK`] with the pictures of its panels where they were
+/// (`pics`: the picture of each of `meta.panels`, if there is one of its size). Also returns
+/// how many panels had no picture.
+pub fn rebuild(meta: &Meta, pics: &[Option<&Rgba>]) -> (Rgba, usize) {
+    let [w, h] = meta.frame;
+    let mut f = Rgba::new(w, h);
+    for px in f.data.chunks_exact_mut(4) {
+        px.copy_from_slice(&BLANK);
+    }
+    let mut missing = 0;
+    for (i, p) in meta.panels.iter().enumerate() {
+        let [x0, y0, pw, ph] = p.area;
+        let Some(img) = pics.get(i).copied().flatten().filter(|c| (c.w, c.h) == (pw, ph)) else {
+            missing += 1;
+            continue;
+        };
+        let cols = pw.min(w.saturating_sub(x0)) as usize;
+        for y in 0..ph.min(h.saturating_sub(y0)) {
+            let (i, j) = ((((y0 + y) * w + x0) * 4) as usize, ((y * pw) * 4) as usize);
+            f.data[i..i + 4 * cols].copy_from_slice(&img.data[j..j + 4 * cols]);
+        }
+    }
+    (f, missing)
+}
+
+/// How the OCR calls of a replayed scan were answered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Served {
+    /// With the lines the same picture gave in this scan live.
+    pub recorded: usize,
+    /// With the lines the same picture gave in another scan.
+    pub elsewhere: usize,
+    /// By the fallback: no lines were recorded for the picture.
+    pub fallback: usize,
+}
+
+/// One scan replayed.
+pub struct Step<'a> {
+    pub scan: &'a RecScan,
+    /// The rebuilt frame.
+    pub frame: Rgba,
+    /// What the market reading made of it.
+    pub out: Outcome,
+    /// Panels of the scan whose picture is not in the recording (they were not read with these
+    /// pixels: not due, or another panel was read in that scan).
+    pub missing: usize,
+    /// Panels pasted from a picture of the same fingerprint whose low bits were others live
+    /// (their exact pixels were not read, so not kept).
+    pub approx: usize,
+    /// The rebuilt frame shows the recorded panels: the same places and fingerprints.
+    pub rebuilt: bool,
+    pub served: Served,
+    /// The scan comes before the replay of a resumed recording caught up with live (see
+    /// [`Meta::resumed`]): live knew windows and rows from before the recording, so a difference
+    /// may come from there.
+    pub warmup: bool,
+}
+
+impl Step<'_> {
+    /// The replay's outcome as the record keeps the live one.
+    pub fn replayed(&self) -> Live {
+        Live::of(&self.out, &self.out.notes)
+    }
+
+    /// The replay made of the scan what the tracker made of it live: it read a panel when live
+    /// did, and handed on and noted the same.
+    pub fn same_as_live(&self) -> bool {
+        self.out.read == self.scan.meta.read.is_some() && self.replayed() == self.scan.meta.live
+    }
+}
+
+/// Replays `scans` (from [`load`] of `dir`) in order through one `ShopWatch` per run and client,
+/// each on its rebuilt frame at its tick. A panel gets the picture of its exact pixels when the
+/// recording has one, else one of the same fingerprint (`Step::approx`). An OCR call gets the
+/// lines the same picture (size and fingerprint) gave in that scan, else in any scan of the
+/// recording, else from `fallback` (Windows OCR, or nothing). `each` gets every scan's outcome.
+pub fn replay(dir: &Path, scans: &[RecScan], db: &mut Prices, fallback: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>, each: &mut dyn FnMut(Step)) {
+    // The pictures: every panel's a record keeps (the area read, the windows of a resumed
+    // recording's first scan), by its exact pixels and by its fingerprint with the scan's place
+    // in the walk.
+    let mut by_exact: HashMap<u64, PathBuf> = HashMap::new();
+    let mut by_fp: HashMap<u64, Vec<(usize, PathBuf)>> = HashMap::new();
+    for (i, s) in scans.iter().enumerate() {
+        for p in &s.meta.panels {
+            let file = if !p.pic.is_empty() {
+                Some(p.pic.as_str())
+            } else if s.meta.read == Some(p.area) {
+                // A record made before `MetaPanel::pic`.
+                s.meta.files.iter().find(|f| f.ends_with("_panel.png")).map(|f| f.as_str())
+            } else {
+                None
+            };
+            let Some(f) = file else { continue };
+            if let Some(e) = parse_fp(&p.exact) {
+                by_exact.entry(e).or_insert_with(|| dir.join(f));
+            }
+            if let Some(fp) = parse_fp(&p.fp) {
+                by_fp.entry(fp).or_default().push((i, dir.join(f)));
+            }
+        }
+    }
+    // Every OCR call's lines by picture.
+    let mut anywhere: HashMap<(u32, u32, u64), Option<Vec<TextLine>>> = HashMap::new();
+    for s in scans {
+        for o in &s.meta.ocr {
+            if let Some(fp) = parse_fp(&o.fp) {
+                anywhere.entry((o.size[0], o.size[1], fp)).or_insert_with(|| o.lines());
+            }
+        }
+    }
+    let mut watches: HashMap<(String, i64), ShopWatch> = HashMap::new();
+    // Run and client of a resumed recording, until the replay caught up with live.
+    let mut warm: HashMap<(String, i64), bool> = HashMap::new();
+    // The pictures of the last scan's panels (fingerprint, exact pixels, picture): most stay from
+    // one scan to the next.
+    let mut kept: Vec<(u64, u64, Rgba)> = Vec::new();
+    for (i, s) in scans.iter().enumerate() {
+        let mut approx = 0;
+        let pics: Vec<Option<Rgba>> = s
+            .meta
+            .panels
+            .iter()
+            .map(|p| {
+                let fp = parse_fp(&p.fp)?;
+                let want = parse_fp(&p.exact);
+                if let Some(e) = want {
+                    let img = kept.iter().find(|k| k.1 == e).map(|k| k.2.clone()).or_else(|| by_exact.get(&e).and_then(|f| load_png_rgba(f).ok()).filter(|img| exact(img) == e));
+                    if img.is_some() {
+                        return img;
+                    }
+                }
+                // The same fingerprint: the picture of the last scan, else the one read last
+                // before this scan, else the first after.
+                let img = kept.iter().find(|k| k.0 == fp).map(|k| k.2.clone()).or_else(|| {
+                    let files = by_fp.get(&fp)?;
+                    let before = files.iter().rev().filter(|(j, _)| *j <= i);
+                    let after = files.iter().filter(|(j, _)| *j > i);
+                    before.chain(after).filter_map(|(_, f)| load_png_rgba(f).ok()).find(|img| img.fingerprint() == fp)
+                })?;
+                if want.is_some_and(|e| exact(&img) != e) {
+                    approx += 1;
+                }
+                Some(img)
+            })
+            .collect();
+        let (frame, missing) = rebuild(&s.meta, &pics.iter().map(|p| p.as_ref()).collect::<Vec<_>>());
+        let found: Vec<MetaPanel> = panels(&frame).iter().map(MetaPanel::of).collect();
+        let rebuilt = found.len() == s.meta.panels.len() && found.iter().zip(&s.meta.panels).all(|(a, b)| a.same_place(b));
+        kept = s
+            .meta
+            .panels
+            .iter()
+            .zip(pics)
+            .filter_map(|(p, img)| {
+                let img = img?;
+                Some((parse_fp(&p.fp)?, exact(&img), img))
+            })
+            .collect();
+        let mut here: HashMap<(u32, u32, u64), VecDeque<Option<Vec<TextLine>>>> = HashMap::new();
+        for o in &s.meta.ocr {
+            if let Some(fp) = parse_fp(&o.fp) {
+                here.entry((o.size[0], o.size[1], fp)).or_default().push_back(o.lines());
+            }
+        }
+        let key = (s.meta.run.clone(), s.meta.client);
+        if s.meta.resumed {
+            warm.insert(key.clone(), true);
+        }
+        let warmup = warm.get(&key).copied().unwrap_or(false);
+        let mut served = Served::default();
+        let watch = watches.entry(key.clone()).or_default();
+        let out = {
+            let mut ocr = |img: &Rgba| {
+                let key = (img.w, img.h, img.fingerprint());
+                if let Some(lines) = here.get_mut(&key).and_then(|q| q.pop_front()) {
+                    served.recorded += 1;
+                    return lines;
+                }
+                if let Some(lines) = anywhere.get(&key) {
+                    served.elsewhere += 1;
+                    return lines.clone();
+                }
+                served.fallback += 1;
+                fallback(img)
+            };
+            watch.scan(&frame, s.meta.tick, db, false, &mut ocr)
+        };
+        let step = Step { scan: s, frame, out, missing, approx, rebuilt, served, warmup };
+        // Caught up: a store read as live read it (its rows handed on as live handed them on).
+        if warmup && step.out.read && step.out.kind.is_some() && step.same_as_live() {
+            warm.insert(key, false);
+        }
+        each(step);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(t: &str, x: f32, y: f32) -> TextLine {
+        TextLine { text: t.into(), x, y, w: 7.0 * t.chars().count() as f32, h: 12.0 }
+    }
+
+    fn rows(rows: &[&[(&str, f32)]]) -> Vec<TextLine> {
+        rows.iter().enumerate().flat_map(|(r, ls)| ls.iter().map(move |(t, x)| line(t, *x, 40.0 + 20.0 * r as f32))).collect()
+    }
+
+    /// Game world: no light panel anywhere.
+    fn world() -> Rgba {
+        let mut f = Rgba::new(800, 600);
+        for (i, px) in f.data.chunks_mut(4).enumerate() {
+            let v = 40 + (i * 7 % 23) as u8;
+            px.copy_from_slice(&[v, v + 5, v / 2, 255]);
+        }
+        f
+    }
+
+    /// A window of the client's look (title bar, white body, rows of black strokes) at
+    /// (x0, y0), `w` x `h`, over `f`.
+    fn window(f: &mut Rgba, x0: u32, y0: u32, w: u32, h: u32) {
+        let grad: [[u8; 3]; 14] = [
+            [173, 189, 222], [206, 214, 239], [181, 198, 231], [181, 198, 239], [156, 173, 222], [165, 189, 231], [156, 181, 231], [189, 206, 247], [173, 198, 247],
+            [206, 222, 255], [189, 222, 247], [222, 247, 255], [198, 222, 247], [214, 239, 255],
+        ];
+        let fw = f.w;
+        let mut set = |x: u32, y: u32, c: [u8; 3]| {
+            let i = ((y * fw + x) * 4) as usize;
+            f.data[i..i + 3].copy_from_slice(&c);
+        };
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let dy = y - y0;
+                set(x, y, if dy < 14 { grad[dy as usize] } else if dy == 14 { [0, 0, 0] } else { [255, 255, 255] });
+            }
+        }
+        for r in 0..(h - 40) / 22 {
+            let y = y0 + 30 + r * 22;
+            for x in (x0 + 20..x0 + w - 30).filter(|x| x % 7 < 3) {
+                for yy in y..y + 9 {
+                    set(x, yy, [0, 0, 0]);
+                }
+            }
+        }
+    }
+
+    fn frame(windows: &[(u32, u32, u32, u32)]) -> Rgba {
+        let mut f = world();
+        for &(x, y, w, h) in windows {
+            window(&mut f, x, y, w, h);
+        }
+        f
+    }
+
+    /// `f` with one white pixel of the window at (x0, y0) a little less white: other low bits,
+    /// the same fingerprint.
+    fn low_bits(mut f: Rgba, x0: u32, y0: u32) -> Rgba {
+        let i = (((y0 + 20) * f.w + x0 + 5) * 4) as usize;
+        assert_eq!(&f.data[i..i + 3], &[255, 255, 255]);
+        f.data[i..i + 3].copy_from_slice(&[250, 249, 251]);
+        f
+    }
+
+    const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
+    const ESSENCE: &str = "Merchant's Essence Lv.1";
+
+    /// The OCR of the walk: what each window shows, by the window's height (the pictures the
+    /// market reading makes of a window keep its size).
+    fn fake_ocr(img: &Rgba) -> Option<Vec<TextLine>> {
+        let store = rows(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let piece = vec![
+            TextLine { text: ARMOR.into(), x: 168.0, y: 46.0, w: 190.0, h: 11.0 },
+            TextLine { text: "Armor for Soldiers made by a".into(), x: 172.0, y: 69.0, w: 190.0, h: 13.0 },
+            TextLine { text: "Type : Armor".into(), x: 172.0, y: 143.0, w: 84.0, h: 12.0 },
+            TextLine { text: "Weight :".into(), x: 172.0, y: 179.0, w: 56.0, h: 13.0 },
+            TextLine { text: "MSP +48".into(), x: 90.0, y: 368.0, w: 49.0, h: 10.0 },
+        ];
+        let essence = vec![
+            TextLine { text: "Merchant's Essence Lv. 1".into(), x: 370.0, y: 290.0, w: 168.0, h: 11.0 },
+            TextLine { text: "For every 1 level of Discount,".into(), x: 374.0, y: 313.0, w: 210.0, h: 13.0 },
+            TextLine { text: "ATK +2.".into(), x: 374.0, y: 332.0, w: 49.0, h: 10.0 },
+        ];
+        // The title bar alone (`title_for_ocr`): low.
+        if img.h < 60 {
+            return Some(vec![TextLine { text: "Merchant Shop - Bandito".into(), x: 15.0, y: 2.0, w: 160.0, h: 13.0 }]);
+        }
+        match img.h {
+            h if h < 230 => Some(store),
+            h if h < 310 => Some(piece),
+            _ => Some(essence),
+        }
+    }
+
+    fn info(slot: usize, tick: f64) -> ScanInfo {
+        let wall = chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap().with_timezone(&chrono::Local) + chrono::Duration::milliseconds((tick * 1000.0) as i64);
+        ScanInfo { client: 100 + slot as isize, slot, char: Some("Tester".into()), map: Some("prontera".into()), run: "2026-10-14 21:00:00".into(), wall, tick }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("grindwatch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn dev_watch() -> ShopWatch {
+        let mut w = ShopWatch::default();
+        w.dev = true;
+        w
+    }
+
+    /// One scan as the tracker makes it in the test mode: the outcome, and its record if kept
+    /// (written to `dir`).
+    fn live_scan(w: &mut ShopWatch, rec: &mut Recorder, dir: &Path, slot: usize, tick: f64, f: &Rgba, db: &mut Prices) -> Live {
+        let (mut out, dev_scan) = scan(w, f, tick, db, false, &mut fake_ocr);
+        let notes = std::mem::take(&mut out.notes);
+        let dev = std::mem::take(&mut out.dev);
+        let live = Live::of(&out, &notes);
+        if let Some(r) = dev_scan.and_then(|s| rec.record(info(slot, tick), s, dev, live.clone())) {
+            r.write(dir).unwrap();
+        }
+        live
+    }
+
+    struct Seen {
+        tick: f64,
+        same: bool,
+        replayed: Live,
+        served: Served,
+        missing: usize,
+        approx: usize,
+        rebuilt: bool,
+        warmup: bool,
+        frame: Rgba,
+    }
+
+    fn replay_all(dir: &Path, db: &mut Prices, fallback: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Vec<Seen> {
+        let scans = load(dir).unwrap();
+        let mut seen = Vec::new();
+        replay(dir, &scans, db, fallback, &mut |st| {
+            seen.push(Seen {
+                tick: st.scan.meta.tick,
+                same: st.same_as_live(),
+                replayed: st.replayed(),
+                served: st.served,
+                missing: st.missing,
+                approx: st.approx,
+                rebuilt: st.rebuilt,
+                warmup: st.warmup,
+                frame: st.frame,
+            })
+        });
+        seen
+    }
+
+    #[test]
+    fn a_walk_replays_as_it_went_live() {
+        let dir = temp_dir("walkrec");
+        let mut db = Prices::embedded();
+        // The store opens, the window of its armor (the store's window grows: other pixels), the
+        // enchantment's window from its slot, the same frame again, all closed, still closed;
+        // a second client with the store alone in between.
+        let walk: Vec<(usize, f64, Rgba)> = vec![
+            (0, 10.0, frame(&[(200, 100, 320, 180)])),
+            (1, 10.5, frame(&[(40, 40, 320, 180)])),
+            (0, 11.5, frame(&[(200, 100, 320, 260)])),
+            (0, 15.0, frame(&[(200, 100, 320, 340)])),
+            (0, 16.5, frame(&[(200, 100, 320, 340)])),
+            (0, 20.0, world()),
+            (0, 21.5, world()),
+        ];
+        let mut watches: HashMap<usize, ShopWatch> = HashMap::new();
+        let mut rec = Recorder::new();
+        let mut lives = Vec::new();
+        for (slot, tick, f) in &walk {
+            let w = watches.entry(*slot).or_insert_with(|| {
+                rec.begin(100 + *slot as isize, false);
+                dev_watch()
+            });
+            lives.push(live_scan(w, &mut rec, &dir, *slot, *tick, f, &mut db));
+        }
+        // The live walk itself: the armor's options and the enchantment went with its row.
+        let rows: Vec<&LiveRow> = lives.iter().flat_map(|l| l.rows.iter()).filter(|r| r.item == ARMOR).collect();
+        assert!(rows.iter().any(|r| r.affixes == ["MSP +48", ESSENCE]), "{rows:?}");
+
+        // Unchanged frames keep no record (16.5 and 21.5); the closed windows do.
+        let scans = load(&dir).unwrap();
+        let ticks: Vec<f64> = scans.iter().map(|s| s.meta.tick).collect();
+        assert_eq!(ticks, [10.0, 10.5, 11.5, 15.0, 20.0]);
+        assert!(scans[4].meta.panels.is_empty() && scans[4].meta.read.is_none());
+        assert_eq!(scans[0].meta.read, Some(scans[0].meta.panels[0].area));
+        assert!(scans.iter().all(|s| !s.meta.resumed));
+        assert_eq!(scans[0].meta.files, [format!("{}_panel.png", scans[0].stem), format!("{}_titel.png", scans[0].stem)]);
+        assert!(scans[0].stem.ends_with("-w0") && scans[1].stem.ends_with("-w1"), "{}", scans[0].stem);
+        assert!(dir.join(format!("{}_panel.txt", scans[0].stem)).exists());
+
+        // Each rebuilt frame shows the panels where they were, with every bit of their pixels.
+        for s in &scans {
+            let pics: HashMap<String, Rgba> = s
+                .meta
+                .files
+                .iter()
+                .filter(|f| f.ends_with("_panel.png"))
+                .map(|f| load_png_rgba(&dir.join(f)).unwrap())
+                .map(|i| (hex(exact(&i)), i))
+                .collect();
+            let (f, missing) = rebuild(&s.meta, &s.meta.panels.iter().map(|p| pics.get(&p.exact)).collect::<Vec<_>>());
+            if s.meta.read.is_some() {
+                assert_eq!(missing, 0);
+                let found: Vec<MetaPanel> = panels(&f).iter().map(MetaPanel::of).collect();
+                let bits = |ps: &[MetaPanel]| ps.iter().map(|p| (p.area, p.rect, p.fp.clone(), p.exact.clone())).collect::<Vec<_>>();
+                assert_eq!(bits(&found), bits(&s.meta.panels), "{}", s.stem);
+            }
+        }
+
+        // The replay makes of every scan what the tracker made of it, from the recorded lines
+        // and pictures alone.
+        let mut fallbacks = 0;
+        let seen = replay_all(&dir, &mut db, &mut |_| {
+            fallbacks += 1;
+            None
+        });
+        assert_eq!(fallbacks, 0);
+        for s in &seen {
+            assert!(s.same, "{}: {:?}", s.tick, s.replayed);
+            assert_eq!((s.served.elsewhere, s.served.fallback, s.missing, s.approx, s.rebuilt, s.warmup), (0, 0, 0, 0, true, false), "{}", s.tick);
+        }
+        let enchanted: Vec<&LiveRow> = seen.iter().flat_map(|s| s.replayed.rows.iter()).filter(|r| r.affixes.iter().any(|a| a == ESSENCE)).collect();
+        assert_eq!(enchanted.len(), 1);
+        assert_eq!((enchanted[0].item.as_str(), enchanted[0].price), (ARMOR, 1_150_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_recording_leaves_the_market_reading_as_it_is() {
+        let mut db = Prices::embedded();
+        let walk = [(10.0, frame(&[(200, 100, 320, 180)])), (11.5, frame(&[(200, 100, 320, 260)])), (15.0, frame(&[(200, 100, 320, 340)])), (20.0, world())];
+        let (mut plain, mut rec) = (ShopWatch::default(), dev_watch());
+        for (tick, f) in &walk {
+            let mut calls = 0;
+            let a = plain.scan(f, *tick, &mut db, false, &mut |img: &Rgba| {
+                calls += 1;
+                fake_ocr(img)
+            });
+            let (b, d) = scan(&mut rec, f, *tick, &mut db, false, &mut fake_ocr);
+            assert_eq!(Live::of(&a, &a.notes), Live::of(&b, &b.notes), "{tick}");
+            assert_eq!(a.read, b.read);
+            let d = d.unwrap();
+            assert_eq!(d.ocr.len(), calls, "{tick}");
+            assert_eq!(d.panels, panels(f));
+            assert_eq!(d.read.is_some(), b.read);
+        }
+        // Outside the test mode: the scan alone.
+        let mut off = ShopWatch::default();
+        assert!(scan(&mut off, &walk[0].1, 10.0, &mut db, false, &mut fake_ocr).1.is_none());
+    }
+
+    #[test]
+    fn without_recorded_lines_the_fallback_reads() {
+        let dir = temp_dir("walkrec-fallback");
+        let mut db = Prices::embedded();
+        let f = frame(&[(200, 100, 320, 180)]);
+        let mut w = dev_watch();
+        let (mut out, d) = scan(&mut w, &f, 10.0, &mut db, false, &mut fake_ocr);
+        let notes = std::mem::take(&mut out.notes);
+        let dev = std::mem::take(&mut out.dev);
+        let live = Live::of(&out, &notes);
+        let mut r = Recorder::new().record(info(0, 10.0), d.unwrap(), dev, live).unwrap();
+        // A record without the OCR's lines (written by hand, say).
+        r.meta.ocr.clear();
+        r.write(&dir).unwrap();
+        let mut calls = 0;
+        let seen = replay_all(&dir, &mut db, &mut |img| {
+            calls += 1;
+            fake_ocr(img)
+        });
+        assert_eq!(seen.iter().map(|s| (s.same, s.served.fallback)).collect::<Vec<_>>(), [(true, 2)], "the window and its title");
+        assert_eq!(calls, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stems_name_the_time_and_the_client() {
+        use chrono::TimeZone;
+        let wall = chrono::Local.with_ymd_and_hms(2026, 10, 14, 21, 40, 12).unwrap() + chrono::Duration::milliseconds(345);
+        assert_eq!(stem(&ScanInfo { wall, ..info(2, 1.0) }), "1014-2140123-w2");
+    }
+
+    #[test]
+    fn no_record_overwrites_another() {
+        let dir = temp_dir("walkrec-stems");
+        let mut db = Prices::embedded();
+        let mut rec = Recorder::new();
+        // Two clients without a window of their own (the same place) in the same tenth of a
+        // second, then the clock set back over the first record.
+        let f = frame(&[(200, 100, 320, 180)]);
+        let mut stems = Vec::new();
+        for (n, (client, ms)) in [(7, 0), (8, 40), (7, 0)].into_iter().enumerate() {
+            if n == 2 {
+                // Records given out long ago are known on disk only.
+                rec.stems.clear();
+            }
+            let mut w = dev_watch();
+            let (mut out, d) = scan(&mut w, &f, 10.0, &mut db, false, &mut fake_ocr);
+            let dev = std::mem::take(&mut out.dev);
+            let live = Live::of(&out, &out.notes);
+            let i = ScanInfo { client, wall: info(3, 10.0).wall + chrono::Duration::milliseconds(ms), ..info(3, 10.0) };
+            let r = rec.record(i, d.unwrap(), dev, live).unwrap();
+            stems.push((r.stem.clone(), r.write(&dir).unwrap()));
+        }
+        let base = stems[0].0.clone();
+        assert_eq!(stems[0], (base.clone(), base.clone()));
+        assert_eq!(stems[1], (format!("{base}-2"), format!("{base}-2")));
+        assert_eq!(stems[2], (base.clone(), format!("{base}-3")));
+        let scans = load(&dir).unwrap();
+        let mut written: Vec<&str> = scans.iter().map(|s| s.stem.as_str()).collect();
+        written.sort();
+        assert_eq!(written, [base.clone(), format!("{base}-2"), format!("{base}-3")]);
+        // Each record names its own pictures, all of them there.
+        for s in &scans {
+            assert_eq!(s.meta.files[0], format!("{}_panel.png", s.stem));
+            assert!(s.meta.files.iter().all(|f| dir.join(f).exists()), "{:?}", s.meta.files);
+            assert!(dir.join(format!("{}_panel.txt", s.stem)).exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_gone_from_the_recording_leaves_its_panel_out() {
+        let dir = temp_dir("walkrec-gone");
+        let mut db = Prices::embedded();
+        let mut w = dev_watch();
+        let mut rec = Recorder::new();
+        for (tick, f) in [(10.0, frame(&[(200, 100, 320, 180)])), (11.0, frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]))] {
+            live_scan(&mut w, &mut rec, &dir, 0, tick, &f, &mut db);
+        }
+        let scans = load(&dir).unwrap();
+        assert_eq!(scans[1].meta.panels.len(), 2);
+        // The second window's picture deleted: the first stays as it was, the second is missing.
+        std::fs::remove_file(dir.join(format!("{}_panel.png", scans[1].stem))).unwrap();
+        let seen = replay_all(&dir, &mut db, &mut |_| None);
+        let got: Vec<(usize, bool, bool)> = seen.iter().map(|s| (s.missing, s.rebuilt, s.same)).collect();
+        assert_eq!(got, [(0, true, true), (1, false, false)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_window_read_again_is_pasted_with_its_own_pixels() {
+        let dir = temp_dir("walkrec-exact");
+        let mut db = Prices::embedded();
+        let mut w = dev_watch();
+        let mut rec = Recorder::new();
+        // The store read; a second window beside it a while later (the store as it was, not read
+        // again); ten minutes after its read the store alone with one pixel of other low bits
+        // (the same fingerprint), read again: the reading forgot it.
+        let first = frame(&[(200, 100, 320, 180)]);
+        let beside = frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]);
+        let again = low_bits(first.clone(), 200, 100);
+        for (tick, f) in [(10.0, &first), (300.0, &beside), (700.0, &again)] {
+            live_scan(&mut w, &mut rec, &dir, 0, tick, f, &mut db);
+        }
+        let scans = load(&dir).unwrap();
+        assert_eq!(scans.iter().map(|s| s.meta.read).collect::<Vec<_>>(), [Some(scans[0].meta.panels[0].area), Some(scans[1].meta.panels[1].area), Some(scans[0].meta.panels[0].area)]);
+        assert_eq!(scans[0].meta.panels[0].fp, scans[2].meta.panels[0].fp);
+        assert_ne!(scans[0].meta.panels[0].exact, scans[2].meta.panels[0].exact);
+        let seen = replay_all(&dir, &mut db, &mut |_| None);
+        let [x, y, pw, ph] = scans[2].meta.panels[0].area;
+        let own = load_png_rgba(&dir.join(format!("{}_panel.png", scans[2].stem))).unwrap();
+        assert_eq!(seen[2].frame.crop(x as i32, y as i32, pw, ph).data, own.data);
+        assert!(seen.iter().all(|s| s.same && s.rebuilt && s.approx == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_window_not_read_with_other_low_bits_counts_as_approximate() {
+        let dir = temp_dir("walkrec-approx");
+        let mut db = Prices::embedded();
+        let mut w = dev_watch();
+        let mut rec = Recorder::new();
+        // The store read; then the same store with one pixel of other low bits (not read: the
+        // same to the reading) and a second window read beside it.
+        let first = frame(&[(200, 100, 320, 180)]);
+        let next = low_bits(frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]), 200, 100);
+        for (tick, f) in [(10.0, &first), (11.0, &next)] {
+            live_scan(&mut w, &mut rec, &dir, 0, tick, f, &mut db);
+        }
+        let seen = replay_all(&dir, &mut db, &mut |_| None);
+        let got: Vec<(usize, usize, bool, bool)> = seen.iter().map(|s| (s.missing, s.approx, s.rebuilt, s.same)).collect();
+        assert_eq!(got, [(0, 0, true, true), (0, 1, true, true)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recording_begun_mid_session_is_marked_until_it_caught_up() {
+        let dir = temp_dir("walkrec-resumed");
+        let mut db = Prices::embedded();
+        let mut rec = Recorder::new();
+        // The store read and its rows handed on before the test mode; then the test mode on with
+        // the store still open (live: nothing new), another store elsewhere, all closed.
+        let mut w = ShopWatch::default();
+        let store = frame(&[(200, 100, 320, 180)]);
+        assert!(scan(&mut w, &store, 10.0, &mut db, false, &mut fake_ocr).1.is_none());
+        w.dev = true;
+        rec.begin(100, true);
+        let walk = [(20.0, store.clone()), (30.0, frame(&[(40, 40, 320, 180)])), (40.0, world())];
+        let lives: Vec<Live> = walk.iter().map(|(tick, f)| live_scan(&mut w, &mut rec, &dir, 0, *tick, f, &mut db)).collect();
+        assert!(lives[0].rows.is_empty() && lives[1].rows.len() == 2, "{lives:?}");
+        let scans = load(&dir).unwrap();
+        assert_eq!(scans.iter().map(|s| s.meta.resumed).collect::<Vec<_>>(), [true, false, false]);
+        // The first record keeps the picture of the store live did not read again.
+        assert!(scans[0].meta.read.is_none());
+        assert_eq!(scans[0].meta.panels[0].pic, format!("{}_fenster1.png", scans[0].stem));
+        assert!(dir.join(&scans[0].meta.panels[0].pic).exists());
+        assert!(scans[1].meta.panels[0].pic.ends_with("_panel.png") && scans[1].meta.files[0] == scans[1].meta.panels[0].pic);
+        // The OCR of the walk for what live did not read.
+        let seen = replay_all(&dir, &mut db, &mut fake_ocr);
+        // The replay reads the store live knew already and hands its rows on: other than live,
+        // in the warm-up; the next store comes out as live and ends it.
+        let got: Vec<(f64, bool, bool, usize, bool)> = seen.iter().map(|s| (s.tick, s.same, s.warmup, s.missing, s.rebuilt)).collect();
+        assert_eq!(got, [(20.0, false, true, 0, true), (30.0, true, true, 0, true), (40.0, true, false, 0, true)]);
+        assert_eq!(seen[0].replayed.rows.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_keep_the_ocr_lines_exactly() {
+        let o = DevOcr { w: 3, h: 4, fp: u64::MAX - 5, lines: Some(vec![TextLine { text: "Elunium 1,150,000 z".into(), x: 12.333_333, y: -0.1, w: 1e-7, h: 1234.567_9 }]) };
+        let m = MetaOcr::of(&o);
+        let back: MetaOcr = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.lines(), o.lines);
+        assert_eq!(parse_fp(&back.fp), Some(o.fp));
+        assert_eq!(MetaOcr::of(&DevOcr { lines: None, ..o }).lines(), None);
+    }
+
+    #[test]
+    fn exact_sees_every_bit_and_records_before_it_still_load() {
+        let a = frame(&[(200, 100, 320, 180)]);
+        let b = low_bits(a.clone(), 200, 100);
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert_ne!(exact(&a), exact(&b));
+        assert_eq!(exact(&a), exact(&a.clone()));
+        // A record of the first version (no exact pixels, no "resumed") reads as before.
+        let old = r#"{"client":5,"slot":0,"run":"r","wall":"w","tick":1.5,"frame":[10,10],"panels":[{"area":[1,2,3,4],"rect":[0,0,5,6],"fp":"00000000000000ff"}],"read":null,"files":[],"ocr":[],"live":{}}"#;
+        let m: Meta = serde_json::from_str(old).unwrap();
+        assert_eq!((m.panels[0].exact.as_str(), m.resumed, parse_fp(&m.panels[0].fp)), ("", false, Some(255)));
+    }
+
+    #[test]
+    fn rebuilt_client_frames_show_the_same_panels() {
+        crate::skip_without_fixtures!();
+        for name in ["shop_frame_affixes.png", "shop_vending_picked.png"] {
+            let f = load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            let found = panels(&f);
+            assert!(!found.is_empty(), "{name}");
+            let meta = Meta { frame: [f.w, f.h], panels: found.iter().map(MetaPanel::of).collect(), ..Default::default() };
+            let pics: Vec<Rgba> = found.iter().map(|p| f.crop(p.area.x as i32, p.area.y as i32, p.area.w, p.area.h)).collect();
+            let (g, missing) = rebuild(&meta, &pics.iter().map(Some).collect::<Vec<_>>());
+            assert_eq!(missing, 0);
+            assert_eq!(panels(&g), found, "{name}");
+            // One panel's picture alone: that panel, as it was.
+            for (p, pic) in meta.panels.iter().zip(&pics) {
+                let one = Meta { panels: vec![p.clone()], ..meta.clone() };
+                let (g, _) = rebuild(&one, &[Some(pic)]);
+                assert_eq!(panels(&g).iter().map(MetaPanel::of).collect::<Vec<_>>(), one.panels, "{name}");
+            }
+        }
+    }
+}
