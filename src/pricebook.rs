@@ -15,20 +15,38 @@ pub struct PriceBook {
     pub custom: BTreeMap<String, u32>,
     /// The loot is sold to the NPC by a merchant with Overcharge: NPC prices +24 %.
     pub overcharge: bool,
-    /// Items without an own price count at their market price where one is known ("Marktpreis
-    /// verwenden", off by default).
+    /// Items without an own price count at their market price where one is known ("Marktpreise
+    /// verwenden").
     pub use_market: bool,
     /// Market prices per item (median of the vending shops of the last 7 days), filled by the
     /// window from the market server; not saved here.
     pub market: BTreeMap<String, u32>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Default)]
+/// The defaults of `NpcSale` as of now: 2 since 1.3.8, Overcharge and market prices on (most
+/// players sell through a merchant with Overcharge, and the market says best what the loot is
+/// worth). A file of an earlier version gets them once; what the player sets afterwards stays.
+const SALE_DEFAULTS: u32 = 2;
+
+#[derive(serde::Serialize, serde::Deserialize)]
 struct NpcSale {
-    #[serde(default)]
+    #[serde(default = "on")]
     overcharge: bool,
-    #[serde(default)]
+    #[serde(default = "on")]
     market: bool,
+    /// Which defaults the file has seen (none: before 1.3.8).
+    #[serde(default)]
+    defaults: u32,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for NpcSale {
+    fn default() -> Self {
+        Self { overcharge: true, market: true, defaults: SALE_DEFAULTS }
+    }
 }
 
 impl PriceBook {
@@ -38,7 +56,12 @@ impl PriceBook {
     }
 
     pub fn load(path: &Path) -> Self {
-        let sale: NpcSale = crate::config::load_json_or_keep(&Self::sale_path(path));
+        let sale_path = Self::sale_path(path);
+        let mut sale: NpcSale = crate::config::load_json_or_keep(&sale_path);
+        if sale.defaults < SALE_DEFAULTS {
+            sale = NpcSale::default();
+            let _ = crate::config::save_json(&sale_path, &sale);
+        }
         Self { custom: crate::config::load_json_or_keep(path), overcharge: sale.overcharge, use_market: sale.market, market: BTreeMap::new() }
     }
 
@@ -49,7 +72,7 @@ impl PriceBook {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(&self.custom).unwrap_or_default())?;
         std::fs::rename(tmp, path)?;
-        crate::config::save_json(&Self::sale_path(path), &NpcSale { overcharge: self.overcharge, market: self.use_market })
+        crate::config::save_json(&Self::sale_path(path), &NpcSale { overcharge: self.overcharge, market: self.use_market, defaults: SALE_DEFAULTS })
     }
 
     /// NPC value with Overcharge if it is on.
@@ -152,6 +175,28 @@ mod tests {
         b.use_market = true;
         b.save(&path).unwrap();
         assert_eq!(PriceBook::load(&path), b);
+        // Switched off by the player: stays off.
+        b.overcharge = false;
+        b.use_market = false;
+        b.save(&path).unwrap();
+        assert_eq!(PriceBook::load(&path), b);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn overcharge_and_market_prices_by_default() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_prices_defaults_{}", std::process::id()));
+        let path = dir.join("item-preise.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        // A new installation.
+        let b = PriceBook::load(&path);
+        assert!(b.overcharge && b.use_market);
+        // A file of an earlier version with both off: on once.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("npc-verkauf.json"), r#"{"overcharge": false, "market": false}"#).unwrap();
+        let b = PriceBook::load(&path);
+        assert!(b.overcharge && b.use_market);
+        assert!(std::fs::read_to_string(dir.join("npc-verkauf.json")).unwrap().contains("\"defaults\": 2"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
