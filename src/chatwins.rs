@@ -14,10 +14,17 @@
 //! four lines in a few seconds); one with pickups only now and then, and only its newest lines; a
 //! window with neither is looked at every `QUIET_EVERY` seconds. An unchanged picture needs no
 //! new OCR (see `want_ocr`).
+//!
+//! RO Zero's EXP lines name no monster and no time: killing the same monster again and again
+//! without anything else in between fills the window with one kill's lines, and from then on
+//! another such kill leaves its picture as it is (a solo hunt of one monster without loot, or
+//! the same pickup after each kill). No line memory can see those kills. While the window shows
+//! nothing but such repeats, the monsters the kill thread sees dying stand in for them, each
+//! with that kill's EXP, marked as estimated (see `ChatWins::mob_kills`).
 
 use crate::character::vote;
 use crate::chatbox::{line_slots, READ_SLOTS, READ_W};
-use crate::lines::{LineTracker, UpdateOut};
+use crate::lines::{Finalized, LineTracker, Picture, UpdateOut};
 use crate::loot;
 use crate::parser::ExpParser;
 use std::collections::VecDeque;
@@ -62,6 +69,34 @@ pub const ITEM_SLOTS: u32 = 6;
 /// times as many as the window counting now (and two more).
 const SWITCH_MIN: usize = 4;
 const SWITCH_SHARE: f64 = 1.1;
+/// Seconds a monster's death waits for the EXP lines of its kill. Lines and death come
+/// together, but the window is read every 0.7 or 2 s, later when the OCR has much to do, and
+/// the kill thread may see the dying bar a moment before or after the lines show (in a
+/// recording of the old engine, reading every 2 s, a solo hunter's lines were first read up to
+/// 7 s after its monster was seen dying). A death whose lines did not show by then, where the
+/// window showed nothing but repeats of one kill when first looked at after it, was one more
+/// such kill. What can still count too much: a monster dying that gives no EXP (another
+/// player's kill), a kill whose lines show later than that (they take the next death to come
+/// instead, see `CREDIT_SECS`), lines that come in but are not taken for a kill at first sight
+/// (base and job line both garbled), and a window frozen on repeats (the chat scrolled up, EXP
+/// messages switched off) while other monsters die; `character` caps the estimates against
+/// the EXP bar.
+pub const REPEAT_HOLD: f64 = 10.0;
+/// Seconds a kill whose lines showed while no death waited takes the next death to come: the
+/// kill thread saw the dying monster later than the lines were read.
+const CREDIT_SECS: f64 = 4.0;
+/// Seconds after a death before a look at the window tells whether it could show its kill:
+/// the kill thread may see the dying bar a moment before the lines are drawn.
+const LINES_LAG: f64 = 1.0;
+/// Seconds after its hold a death is dropped when the window was not looked at since (the
+/// client minimized, the OCR busy elsewhere): what it showed then is not known.
+const STALE_SECS: f64 = 30.0;
+/// EXP lines a window remembers for telling a fragment of one at first sight (`kills_in`).
+const KNOWN_LINES: usize = 8;
+/// Lines of one kill at most that a window may show again and again (base EXP, job EXP, a
+/// pickup); a unit of several kills (two monsters in turn, a pickup after every other kill)
+/// twice that, and only where the window shows it twice in full.
+const UNIT_MAX: usize = 4;
 
 /// What a window shows, as far as its reads tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +133,8 @@ struct Read {
     raw: Vec<String>,
     out: UpdateOut,
     kinds: Vec<LineKind>,
+    /// Kills whose lines it showed first (see `kills_in`).
+    kills: usize,
 }
 
 pub struct ChatWin {
@@ -113,6 +150,11 @@ pub struct ChatWin {
     fp: Option<u64>,
     fp_reads: u32,
     fp_at: f64,
+    /// When a fingerprint was last taken (read through the OCR or not): what `unit` and `moved`
+    /// tell is known up to then.
+    checked: f64,
+    /// Fingerprint of the picture last read into the line memory.
+    taken_fp: Option<u64>,
     turn: usize,
     /// Last read that showed an EXP line or a pickup.
     exp_seen: Option<f64>,
@@ -124,6 +166,16 @@ pub struct ChatWin {
     read: Option<Read>,
     /// OCR reads of this window.
     pub ocr_reads: u64,
+    /// The OCR lines of the last read.
+    raw: Vec<String>,
+    /// The lines of each kill of the unit the last read showed nothing but repeats of, so
+    /// another such unit cannot be seen (see `repeat_unit`); whether the picture changed since;
+    /// and which of its kills the next death not to be seen stands for (they come in turn).
+    unit: Option<Vec<Vec<String>>>,
+    moved: bool,
+    next_kill: usize,
+    /// EXP lines read lately, the newest last (see `kills_in`).
+    known: VecDeque<String>,
 }
 
 impl ChatWin {
@@ -139,6 +191,8 @@ impl ChatWin {
             fp: None,
             fp_reads: 0,
             fp_at: f64::NEG_INFINITY,
+            checked: f64::NEG_INFINITY,
+            taken_fp: None,
             turn: 0,
             exp_seen: None,
             items_seen: None,
@@ -147,7 +201,17 @@ impl ChatWin {
             last_read: None,
             read: None,
             ocr_reads: 0,
+            raw: Vec::new(),
+            unit: None,
+            moved: false,
+            next_kill: 0,
+            known: VecDeque::new(),
         }
+    }
+
+    /// Whether the window shows nothing but repeats of one kill (as far as it was looked at).
+    pub fn repeating(&self) -> bool {
+        self.unit.is_some() && !self.moved
     }
 
     pub fn kind(&self, now: f64) -> Kind {
@@ -211,7 +275,9 @@ struct Source {
 #[derive(Debug, Default)]
 pub struct ChatTick {
     /// The EXP window's read: its OCR lines, and what its line memory made of them (finalized
-    /// lines only from where its count starts).
+    /// lines only from where its count starts), with the repeats of a kill it could not show
+    /// (`UpdateOut::estimated`); in a tick without a read but with such repeats, its last lines
+    /// and the repeats alone.
     pub exp: Option<(Vec<String>, UpdateOut)>,
     /// Pickups finalized in the pickup window.
     pub items: Vec<(String, u32)>,
@@ -228,6 +294,25 @@ pub struct ChatWins {
     pub scans_failed: u32,
     exp_src: Option<Source>,
     item_src: Option<Source>,
+    /// The kill thread's count of monsters seen dying on the client's window, as last given.
+    mobs: Option<u64>,
+    /// Deaths counted lately whose kills' lines have not shown, oldest first. Each waits
+    /// `REPEAT_HOLD` seconds for them.
+    deaths: VecDeque<Death>,
+    /// Kills whose lines showed while no death waited, when: each takes the next death to come
+    /// within `CREDIT_SECS`.
+    credits: VecDeque<f64>,
+}
+
+/// A monster the kill thread saw dying, waiting for the EXP lines of its kill.
+#[derive(Clone, Debug)]
+struct Death {
+    at: f64,
+    /// Whether the window was looked at since its kill's lines would show (`LINES_LAG`), and
+    /// the lines of the kill it showed nothing but repeats of then: its kill may have been one
+    /// more of those.
+    looked: bool,
+    unit: Option<Vec<String>>,
 }
 
 fn same(a: Rect, b: Rect) -> bool {
@@ -236,6 +321,50 @@ fn same(a: Rect, b: Rect) -> bool {
 
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.0 < b.0 + b.2 as i32 && b.0 < a.0 + a.2 as i32 && a.1 < b.1 + b.3 as i32 && b.1 < a.1 + a.3 as i32
+}
+
+/// A line with base EXP, as the battle log prints one per kill.
+fn base_line(parser: &ExpParser, l: &str) -> bool {
+    parser.parse(l).is_some_and(|g| g.base > 0) && !parser.is_ignored(l)
+}
+
+/// Kills among new lines: one per base EXP line, and one per job EXP line without a base EXP
+/// line right above it (the base line of a kill missed or misread at first sight; the game
+/// prints both together). A line read cut short or with a word lost at first sight counts as
+/// the EXP line of `known` (lines the window showed lately) it is a fragment of: a kill whose
+/// lines are not taken for one would leave its death to be estimated, and count twice once its
+/// lines are read in full.
+fn kills_in(lines: &[String], parser: &ExpParser, known: &VecDeque<String>) -> usize {
+    let mut kills = 0;
+    let mut after_base = false;
+    for l in lines {
+        let g = parser.parse(l).filter(|_| !parser.is_ignored(l)).or_else(|| known.iter().find(|k| crate::lines::fragment_of(l, k)).and_then(|k| parser.parse(k)));
+        if g.is_some_and(|g| g.base > 0 || !after_base) {
+            kills += 1;
+        }
+        after_base = g.is_some_and(|g| g.base > 0);
+    }
+    kills
+}
+
+/// The lines of each kill of the unit the window's last frame shows nothing but repeats of: the
+/// frame repeats itself with a short period (`LineTracker::repeat`) that holds one base EXP line
+/// (one kill), or several where the frame shows the period twice in full. A kill of the same
+/// monster (with the same pickup, if any), or the same kills in the same order, add the same
+/// lines and leave such a picture unchanged. Each kill runs from its base EXP line to the next
+/// one; lines above the first one came after the last kill of the unit before.
+fn repeat_unit(lines: &LineTracker, parser: &ExpParser) -> Option<Vec<Vec<String>>> {
+    (1..=2 * UNIT_MAX).find_map(|p| {
+        let unit = lines.repeat(p)?;
+        let starts: Vec<usize> = (0..unit.len()).filter(|&i| base_line(parser, &unit[i])).collect();
+        let (&first, &last) = (starts.first()?, starts.last()?);
+        if (starts.len() == 1 && p > UNIT_MAX) || (starts.len() > 1 && lines.frame_lines() < 2 * p) {
+            return None;
+        }
+        let mut kills: Vec<Vec<String>> = starts.windows(2).map(|w| unit[w[0]..w[1]].to_vec()).collect();
+        kills.push(unit[last..].iter().chain(&unit[..first]).cloned().collect());
+        Some(kills)
+    })
 }
 
 /// The window to count from: the counting one while it is there, unless another had clearly more
@@ -318,6 +447,42 @@ impl ChatWins {
         self.wins.iter().filter_map(|w| w.exp_seen).max_by(f64::total_cmp)
     }
 
+    /// The window repeated kills are looked for in: the one EXP counts from; while none does
+    /// (or it is gone), the first one with EXP lines that shows nothing but repeats of one kill
+    /// (a window that only ever showed such repeats never had a line to count).
+    fn repeat_window(&self, now: f64) -> Option<usize> {
+        self.exp_src
+            .and_then(|s| self.wins.iter().position(|w| w.id == s.id))
+            .or_else(|| self.wins.iter().position(|w| w.unit.is_some() && w.kind(now) == Kind::Exp))
+    }
+
+    /// Takes the kill thread's count of monsters seen dying on the client's window
+    /// (`killwatch::WinKills::died`, `None` while it has none), once per tick before the windows
+    /// are read. Not the count of monsters hit: a monster hit and left alive, or one that dies
+    /// only after a long fight, would stand for a kill too early or for none at all. Each new
+    /// death waits for the EXP lines of its kill: the lines of each new kill the window EXP
+    /// counts from shows take one death off. A death left after `REPEAT_HOLD` seconds, when the
+    /// window was looked at again after that, was most likely one more kill the window could
+    /// not show if the window showed nothing but repeats of one kill when first looked at after
+    /// it: `settle` hands it out as that kill's lines again, estimated. Kills whose lines do
+    /// show (another monster, a pickup after it) count from their lines only; deaths whose
+    /// lines were missed add nothing while the window shows other lines.
+    pub fn mob_kills(&mut self, now: f64, died: Option<u64>) {
+        let new = match (died, self.mobs) {
+            (Some(t), Some(seen)) => t.saturating_sub(seen),
+            _ => 0,
+        };
+        if died.is_some() {
+            self.mobs = died;
+        }
+        self.credits.retain(|t| now - t <= CREDIT_SECS);
+        for _ in 0..new {
+            if self.credits.pop_front().is_none() {
+                self.deaths.push_back(Death { at: now, looked: false, unit: None });
+            }
+        }
+    }
+
     /// Windows due for a read, the counting ones first.
     pub fn due(&self, now: f64) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.wins.len()).filter(|&i| now >= self.wins[i].next_read).collect();
@@ -353,6 +518,7 @@ impl ChatWins {
     /// to one reading per scale.
     pub fn want_ocr(&mut self, i: usize, fp: u64, now: f64) -> Option<u32> {
         let w = &mut self.wins[i];
+        w.checked = now;
         if w.fp == Some(fp) {
             if w.fp_reads >= MAX_READS || now - w.fp_at < w.reread(now) {
                 return None;
@@ -361,6 +527,8 @@ impl ChatWins {
         } else {
             w.fp = Some(fp);
             w.fp_reads = 1;
+            // Something changed: whether it still shows only repeats, its read tells.
+            w.moved = true;
         }
         w.fp_at = now;
         let scale = SCALES[w.turn % SCALES.len()];
@@ -379,7 +547,26 @@ impl ChatWins {
         if raw.iter().any(|l| loot::parse_pickup(l).is_some()) {
             w.items_seen = Some(now);
         }
-        let out = w.lines.update(&raw, now);
+        // The same pixels as the last read: the same lines read again; other pixels: news.
+        let picture = if w.fp.is_some() && w.taken_fp == w.fp { Picture::Same } else { Picture::Changed };
+        w.taken_fp = w.fp;
+        let out = w.lines.read(&raw, now, picture);
+        let unit = repeat_unit(&w.lines, parser);
+        if unit != w.unit {
+            w.next_kill = 0;
+        }
+        w.unit = unit;
+        w.moved = false;
+        w.raw = raw.clone();
+        let kills = kills_in(&out.fresh, parser, &w.known);
+        for l in raw.iter().filter(|l| parser.parse(l).is_some() && !parser.is_ignored(l)) {
+            if !w.known.contains(l) {
+                w.known.push_back(l.clone());
+                if w.known.len() > KNOWN_LINES {
+                    w.known.pop_front();
+                }
+            }
+        }
         let kinds: Vec<LineKind> = out
             .finalized
             .iter()
@@ -400,16 +587,25 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds });
+        w.read = Some(Read { raw, out, kinds, kills });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
     pub fn settle(&mut self, now: f64) -> ChatTick {
         self.exp_src = choose(&self.wins, self.exp_src, now, |w| w.counts(now).0);
         self.item_src = choose(&self.wins, self.item_src, now, |w| w.counts(now).1);
+        // Kills whose lines showed this tick: in the window repeats are looked for in; without
+        // one, in the window that showed most (windows with battle messages show the same kills).
+        let counting = self.repeat_window(now).map(|i| self.wins[i].id);
+        let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k }) = w.read.take() else { continue };
+            kills = match counting {
+                Some(id) if id == w.id => k,
+                Some(_) => kills,
+                None => kills.max(k),
+            };
             tick.read = true;
             if let Some(src) = self.item_src.as_mut().filter(|s| s.id == w.id) {
                 src.last_read = w.last_read;
@@ -425,7 +621,73 @@ impl ChatWins {
                 tick.exp = Some((raw, out));
             }
         }
+        self.settle_deaths(now, kills, &mut tick);
         tick
+    }
+
+    /// Takes `kills` whose lines showed this tick off the waiting deaths (see `mob_kills`), and
+    /// hands out the deaths that waited `REPEAT_HOLD` seconds, once the window EXP counts from
+    /// was looked at after that, if the first look at it after the death's lines would show
+    /// found nothing but repeats of one kill (or of a few in turn): each one more such kill,
+    /// estimated. They come with the read of that window; without one this tick, with its last
+    /// lines. A window that only ever showed repeats counts EXP from then on.
+    fn settle_deaths(&mut self, now: f64, kills: usize, tick: &mut ChatTick) {
+        // A kill's lines take the newest death of the last `CREDIT_SECS` that no look found the
+        // window repeating after (its own: the lines show with the death, so a look after it
+        // sees them), else the next to come. A death a look found the window repeating after is
+        // one more kill it could not show, though another monster's lines may come after it;
+        // an older one is another kill's.
+        for _ in 0..kills {
+            match self.deaths.iter().rposition(|d| d.unit.is_none() && now - d.at <= CREDIT_SECS) {
+                Some(k) => {
+                    self.deaths.remove(k);
+                }
+                None => self.credits.push_back(now),
+            }
+        }
+        let win = self.repeat_window(now);
+        // What the first look after a death's lines would show found: whether the window could
+        // not show its kill. Not what it shows later: a pickup after a kill the window could not
+        // show changes its picture, and the next kills show again; and a picture that repeats
+        // only later tells nothing about that kill.
+        if let Some(w) = win.map(|i| &mut self.wins[i]) {
+            let repeating = w.repeating();
+            let kills = w.unit.as_deref().unwrap_or_default();
+            for d in self.deaths.iter_mut().filter(|d| !d.looked && w.checked >= d.at + LINES_LAG) {
+                d.looked = true;
+                if repeating && !kills.is_empty() {
+                    d.unit = Some(kills[w.next_kill % kills.len()].clone());
+                    w.next_kill += 1;
+                }
+            }
+        }
+        let mut kills = Vec::new();
+        while let Some(d) = self.deaths.front() {
+            let looked = win.is_some_and(|i| self.wins[i].checked >= d.at + REPEAT_HOLD);
+            if !looked && now - d.at < REPEAT_HOLD + STALE_SECS {
+                break;
+            }
+            let d = self.deaths.pop_front().expect("front");
+            if looked {
+                kills.extend(d.unit.map(|u| (d.at, u)));
+            }
+        }
+        if kills.is_empty() {
+            return;
+        }
+        let Some(i) = win else { return };
+        let w = &mut self.wins[i];
+        // Kills come in: the window delivers EXP, although its picture stands still.
+        w.exp_seen = Some(now);
+        if self.exp_src.map_or(true, |s| s.id != w.id) {
+            let from = self.exp_src.and_then(|s| s.last_read).map_or(f64::NEG_INFINITY, |t| t + w.every(now));
+            self.exp_src = Some(Source { id: w.id, from, last_read: w.last_read });
+        }
+        let estimated = kills.into_iter().flat_map(|(at, unit)| unit.into_iter().map(move |l| Finalized { id: 0, readings: vec![l], first_seen: at }));
+        match &mut tick.exp {
+            Some((_, out)) => out.estimated.extend(estimated),
+            None => tick.exp = Some((w.raw.clone(), UpdateOut { estimated: estimated.collect(), ..UpdateOut::default() })),
+        }
     }
 
     /// The windows for the debug dump.
@@ -441,10 +703,12 @@ impl ChatWins {
             .iter()
             .map(|w| {
                 let (e, i) = w.counts(now);
-                format!("{:?} {:?}{} exp={} items={} ocr={}", w.rect, w.kind(now), role(w), e, i, w.ocr_reads)
+                let rep = if w.repeating() { " Wiederholung" } else { "" };
+                format!("{:?} {:?}{}{} exp={} items={} ocr={}", w.rect, w.kind(now), role(w), rep, e, i, w.ocr_reads)
             })
             .collect();
-        format!("[{}]", parts.join("; "))
+        let waiting = self.deaths.iter().filter(|d| d.unit.is_some()).count();
+        format!("[{}] Monster gestorben={:?} wartend={}/{} vorgemerkt={}", parts.join("; "), self.mobs, waiting, self.deaths.len(), self.credits.len())
     }
 }
 
@@ -724,5 +988,224 @@ mod tests {
             total += base(&tick(&mut cw, &s, now, &p).0, &p);
         }
         assert_eq!(total, 837);
+    }
+
+    /// What happens in a window: a monster seen dying, a kill's two lines, another line, a game
+    /// window over the chat (the OCR reads its text instead) or none.
+    enum Ev {
+        Death,
+        Kill(u64),
+        Line(&'static str),
+        Cover(Option<&'static [&'static str]>),
+    }
+
+    /// A game client: its screen, the kill thread's count of monsters seen dying, the time.
+    struct Game {
+        s: Screen,
+        died: u64,
+        now: f64,
+        cover: Option<&'static [&'static str]>,
+    }
+
+    impl Game {
+        fn new(died: u64) -> Self {
+            Self { s: Screen::default(), died, now: 0.0, cover: None }
+        }
+
+        /// Plays `events` (seconds from now) in window `r`, the engine ticking every 0.75 s with
+        /// the count of deaths handed over first, for `secs` seconds. Returns the base EXP read
+        /// and estimated, and the job EXP estimated.
+        fn play(&mut self, cw: &mut ChatWins, r: Rect, events: &[(f64, Ev)], secs: f64, p: &ExpParser) -> (u64, u64, u64) {
+            let (t0, mut next, mut read, mut est, mut est_job) = (self.now, 0, 0, 0, 0);
+            while self.now < t0 + secs {
+                self.now += 0.75;
+                while next < events.len() && t0 + events[next].0 <= self.now {
+                    match events[next].1 {
+                        Ev::Death => self.died += 1,
+                        Ev::Kill(b) => kill(&mut self.s, r, b),
+                        Ev::Line(l) => self.s.push(r, l),
+                        Ev::Cover(c) => self.cover = c,
+                    }
+                    next += 1;
+                }
+                cw.mob_kills(self.now, Some(self.died));
+                for i in cw.due(self.now) {
+                    let plan = cw.plan(i, self.now);
+                    let lines = match self.cover {
+                        Some(c) => c.iter().map(|l| l.to_string()).collect(),
+                        None => self.s.shown(plan.rect, plan.slots),
+                    };
+                    if cw.want_ocr(i, hash(&lines), self.now).is_some() {
+                        cw.take(i, self.now, lines, p);
+                    }
+                }
+                let t = cw.settle(self.now);
+                read += base(&t, p);
+                for g in t.exp.iter().flat_map(|(_, out)| out.estimated.iter().filter_map(|f| vote(p, &f.readings))) {
+                    est += g.base;
+                    est_job += g.job;
+                }
+            }
+            (read, est, est_job)
+        }
+    }
+
+    /// A battle log of five lines that already shows nothing but one kill again and again.
+    fn repeating_log(p: &ExpParser) -> (Game, ChatWins) {
+        let mut g = Game::new(40);
+        for _ in 0..3 {
+            kill(&mut g.s, LOG, 1056);
+        }
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[LOG], |_| None);
+        assert_eq!(g.play(&mut cw, LOG, &[], 10.0, p), (0, 0, 0));
+        assert!(cw.wins[0].repeating());
+        (g, cw)
+    }
+
+    #[test]
+    fn kills_the_window_cannot_show_count_from_the_deaths() {
+        // Grindwatch started in the middle of a hunt of one monster without loot: no kill ever
+        // changes the picture, the window never had a line to count.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let events: Vec<(f64, Ev)> = (0..10).flat_map(|k| [(k as f64 * 4.0 + 1.5, Ev::Kill(1056)), (k as f64 * 4.0 + 1.8, Ev::Death)]).collect();
+        let (read, est, job) = g.play(&mut cw, LOG, &events, 60.0, &p);
+        assert_eq!((read, est, job), (0, 10 * 1056, 10 * 211));
+        assert_eq!(cw.exp_window().map(|w| w.rect), Some(LOG), "zählt jetzt aus diesem Fenster");
+        assert!(cw.exp_seen().is_some_and(|t| g.now - t < 15.0), "liefert EXP, obwohl das Bild steht");
+    }
+
+    #[test]
+    fn a_kill_that_shows_counts_once() {
+        // One more of the same kill (not to be seen), then another monster and the first one
+        // again (both seen): only the first is estimated. The kill thread sees the second
+        // death a moment after its lines were read, the third one long before.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let events = [(1.5, Ev::Kill(1056)), (1.8, Ev::Death), (6.5, Ev::Kill(2099)), (9.5, Ev::Death), (10.0, Ev::Death), (14.0, Ev::Kill(1056))];
+        let (read, est, _) = g.play(&mut cw, LOG, &events, 40.0, &p);
+        assert_eq!((read, est), (2099 + 1056, 1056));
+        assert!(!cw.wins[0].repeating());
+    }
+
+    #[test]
+    fn a_pickup_after_a_repeat_counts_once() {
+        // The repeat cannot be seen, the pickup after it changes the picture: the next kill
+        // shows, and only the repeat is estimated.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let events = [(1.5, Ev::Kill(1056)), (1.6, Ev::Death), (2.5, Ev::Line("You got Jellopy (1).")), (7.5, Ev::Kill(1056)), (8.0, Ev::Death)];
+        let (read, est, _) = g.play(&mut cw, LOG, &events, 40.0, &p);
+        assert_eq!((read, est), (1056, 1056));
+    }
+
+    #[test]
+    fn deaths_add_nothing_while_kills_show() {
+        // Kills of different monsters, the kill thread seeing each death a moment before or
+        // after its lines show, and now and then a monster dying that gave no EXP line (another
+        // player's): the lines count, the deaths add nothing.
+        let p = parser();
+        let mut g = Game::new(0);
+        kill(&mut g.s, LOG, 100);
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[LOG], |_| None);
+        g.play(&mut cw, LOG, &[], 5.0, &p);
+        let vals = [5970, 5917, 2099, 837, 3449];
+        let mut events = Vec::new();
+        for k in 0..40 {
+            let t = k as f64 * 4.0;
+            events.push((t + 1.5, Ev::Kill(vals[k % vals.len()])));
+            events.push((t + [0.2, 1.4, 2.4][k % 3], Ev::Death));
+            if k % 7 == 3 {
+                events.push((t + 3.0, Ev::Death));
+            }
+        }
+        events.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (read, est, _) = g.play(&mut cw, LOG, &events, 180.0, &p);
+        assert_eq!((read, est), ((0..40).map(|k| vals[k % vals.len()]).sum(), 0));
+    }
+
+    #[test]
+    fn a_long_fight_after_a_repeat_counts_once() {
+        // Another monster dies after a fight of 15 s, its lines show with its death: read, not
+        // estimated, and nothing else either.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let events = [(15.0, Ev::Kill(2099)), (15.3, Ev::Death)];
+        assert_eq!(g.play(&mut cw, LOG, &events, 40.0, &p), (2099, 0, 0));
+    }
+
+    #[test]
+    fn a_window_over_the_chat_hides_no_kills_to_estimate() {
+        // The inventory over the battle log while two other monsters die: its reading fits
+        // nowhere, so the window shows no repeat, and the kills count from their lines once it
+        // is gone.
+        const INVENTORY: &[&str] = &["Inventory", "Item Etc Equip", "Jellopy 12", "Fluff 3", "Weight 1200 / 4300"];
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let events = [(1.0, Ev::Cover(Some(INVENTORY))), (4.0, Ev::Kill(2099)), (4.2, Ev::Death), (9.0, Ev::Kill(2099)), (9.2, Ev::Death), (18.0, Ev::Cover(None))];
+        assert_eq!(g.play(&mut cw, LOG, &events, 40.0, &p), (2 * 2099, 0, 0));
+    }
+
+    #[test]
+    fn deaths_while_the_window_is_not_looked_at_are_dropped() {
+        // The engine stops reading the window (the client minimized) while monsters die: what
+        // the window showed then is not known, nothing is estimated.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        g.died += 3;
+        cw.mob_kills(g.now + 0.75, Some(g.died));
+        cw.settle(g.now + 0.75);
+        assert!(cw.settle(g.now + 60.0).exp.is_none());
+        assert_eq!(g.play(&mut cw, LOG, &[], 30.0, &p), (0, 0, 0));
+    }
+
+    #[test]
+    fn standing_still_by_a_repeating_window_adds_nothing() {
+        // Half an hour away from the keyboard: the picture stays, no monster dies.
+        let p = parser();
+        let (mut g, mut cw) = repeating_log(&p);
+        let seen = cw.exp_seen();
+        assert_eq!(g.play(&mut cw, LOG, &[], 1800.0, &p), (0, 0, 0));
+        assert_eq!(cw.exp_seen(), seen, "keine EXP mehr gesehen");
+    }
+
+    #[test]
+    fn two_monsters_in_turn_are_estimated_in_turn() {
+        // The chat (ten lines read) shows two monsters killed in turn, five times each: another
+        // pair between two reads leaves it as it is. Each death passes for the next kill of the
+        // pair.
+        let p = parser();
+        let mut g = Game::new(0);
+        for _ in 0..5 {
+            kill(&mut g.s, CHAT, 2099);
+            kill(&mut g.s, CHAT, 1056);
+        }
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[CHAT], |_| None);
+        assert_eq!(g.play(&mut cw, CHAT, &[], 20.0, &p), (0, 0, 0));
+        assert!(cw.wins[0].repeating());
+        let events: Vec<(f64, Ev)> = (0..4)
+            .flat_map(|k| {
+                let t = k as f64 * 8.0;
+                [(t + 1.5, Ev::Kill(2099)), (t + 1.5, Ev::Kill(1056)), (t + 1.6, Ev::Death), (t + 1.6, Ev::Death)]
+            })
+            .collect();
+        let (read, est, _) = g.play(&mut cw, CHAT, &events, 60.0, &p);
+        assert_eq!((read, est), (0, 4 * (2099 + 1056)));
+    }
+
+    #[test]
+    fn a_kill_read_cut_short_at_first_sight_is_a_kill() {
+        // Its lines first read with something over them: fragments of lines the window showed.
+        let p = parser();
+        let known: VecDeque<String> = ["2099' EXP received", "'399' Job EXP received", "1056' EXP received", "'211' Job EXP received"].iter().map(|l| l.to_string()).collect();
+        let lines = |v: &[&str]| v.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(kills_in(&lines(&["2099' E", "'399' Job EXP received"]), &p, &known), 1);
+        assert_eq!(kills_in(&lines(&["1056", "'211' J"]), &p, &known), 1);
+        assert_eq!(kills_in(&lines(&["1056' received", "'211' Job received"]), &p, &known), 1);
+        assert_eq!(kills_in(&lines(&["Weight 10 / Price 2,000z", "You got Jellopy (1)."]), &p, &known), 0);
+        assert_eq!(kills_in(&lines(&["837' E"]), &p, &known), 0, "keine bekannte Zeile");
     }
 }

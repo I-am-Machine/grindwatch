@@ -57,6 +57,53 @@ fn same(a: &Line, b: &Line) -> bool {
     a.digits == b.digits && letters_similar(a, b, 0.8)
 }
 
+/// `a` shows less of `b` and nothing else: its words are some of `b`'s in their order (the last
+/// one maybe cut short) and its digits a run of `b`'s. What is left of a line partly covered (a
+/// damage number, the edge of a tooltip) or cut off by the OCR: "1056' E", "You got", "(1).".
+fn part_of(a: &Line, b: &Line) -> bool {
+    if a.letters.len() + a.digits.len() >= b.letters.len() + b.digits.len() || !b.digits.contains(a.digits.as_str()) {
+        return false;
+    }
+    let mut words = b.letters.split(' ');
+    let theirs: Vec<&str> = a.letters.split(' ').filter(|w| !w.is_empty()).collect();
+    theirs.iter().enumerate().all(|(i, w)| if i + 1 == theirs.len() { words.any(|o| o.starts_with(w)) } else { words.any(|o| o == *w) })
+}
+
+/// Whether reading `part` is a fragment of line `line` (see `part_of`): "1056' E" of
+/// "1056' EXP received".
+pub fn fragment_of(part: &str, line: &str) -> bool {
+    part_of(&Line::new(part.trim()), &Line::new(line.trim()))
+}
+
+/// One of two readings is a fragment of the other (`part_of`). Like an unreadable line it tells
+/// nothing about which line is there: as a contradiction it would let a shift by one kill tie
+/// with the lines in place in a frame of one repeated kill, and the fragment would count as a
+/// new kill.
+fn fragment(a: &Line, b: &Line) -> bool {
+    part_of(a, b) || part_of(b, a)
+}
+
+/// Reading `r` backs line `l`: the same line, or a fragment of it.
+fn backs(r: &Line, l: &Line) -> bool {
+    same(r, l) || part_of(r, l)
+}
+
+/// Two different messages of one kind: they start with the same two words and go on
+/// differently ("You got Jellopy (1)." and "You got Fluff (1)."). An OCR slip changes a letter
+/// or a digit, an overlay leaves a fragment or foreign text; neither turns one pickup into
+/// another.
+fn kin(a: &Line, b: &Line) -> bool {
+    let head = |l: &Line| -> Option<(String, String)> {
+        let mut w = l.letters.split(' ');
+        Some((w.next()?.to_string(), w.next()?.to_string()))
+    };
+    head(a).is_some_and(|h| head(b) == Some(h)) && !letters_similar(a, b, 0.8)
+}
+
+/// Lines of one kill at most (base EXP, job EXP, a pickup): how far up from the newest line
+/// another message of the same kind (`kin`) in place means new lines came in.
+const KILL_LINES: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Alignment {
     o: i64,
@@ -64,47 +111,99 @@ struct Alignment {
     j1: usize,
     score: f64,
     strict: usize,
-    /// Pairs that contradict this alignment.
+    /// Pairs that contradict this alignment, and the first line of the reading among them.
     bad: usize,
+    bad_from: usize,
     overlap: usize,
+    /// Lines of the reading (the first 64) that match the previous frame (or are a fragment of
+    /// a line of it), that contradict a line of it two readings or more back, and that contradict
+    /// it with another message of the same kind (`kin`) among the newest `KILL_LINES`, in this
+    /// alignment.
+    ok_at: u64,
+    firm_bad_at: u64,
+    kin_at: u64,
 }
 
 impl Alignment {
-    /// Higher score wins. On a tie between two solid overlaps the one with fewer contradictions
-    /// wins, because repeated values let a wrong shift buy its mismatches back with extra matches;
-    /// otherwise the larger overlap (fewer new lines) wins.
-    fn beats(&self, other: &Alignment) -> bool {
-        if (self.score - other.score).abs() > 1e-9 {
-            return self.score > other.score;
+    /// The score against `other`: each contradiction with a line read so twice or more that
+    /// `other`, shifted by at most one kill's lines against it, explains (it matches that line
+    /// of the reading with a line of the previous frame, or finds it a fragment of one), and
+    /// each one between two messages of the same kind near the newest line, costs two more. A
+    /// misread does not turn a line into exactly the one a few lines further down, nor one
+    /// pickup into another: in a frame that repeats one kill with its pickup, the next kill with
+    /// another pickup changes only its newest line, and the lines in place would fit better than
+    /// a shift by one kill (one more match, but three fewer lines to match). Fragments, foreign
+    /// text and digit slips are neither, so an overlay never makes a shift win this way; a line
+    /// of the previous frame read only once may itself be such a misread; and further away, a
+    /// frame that repeats matches almost any line somewhere, the same tooltip over two lines too.
+    fn against(&self, other: &Alignment) -> f64 {
+        let explained = if self.o.abs_diff(other.o) <= KILL_LINES as u64 { self.firm_bad_at & other.ok_at } else { 0 };
+        self.score - 2.0 * (explained | self.kin_at).count_ones() as f64
+    }
+
+    /// Higher score (`against` each other) wins. On a tie between two overlaps of `solid` lines
+    /// or more the one with fewer contradictions wins, because repeated values let a wrong shift
+    /// buy its mismatches back with extra matches; unless the other one keeps more lines in
+    /// place and all its contradictions lie below the lines the first keeps, where that one sees
+    /// new lines: then they are misreads (an overlay over the newest lines), not new lines that
+    /// happen to repeat the ones they replace. Otherwise the larger overlap (fewer new lines)
+    /// wins.
+    fn beats(&self, other: &Alignment, solid: usize) -> bool {
+        let (a, b) = (self.against(other), other.against(self));
+        if (a - b).abs() > 1e-9 {
+            return a > b;
         }
-        if self.overlap.min(other.overlap) >= 3 && self.bad != other.bad {
-            return self.bad < other.bad;
+        if self.overlap.min(other.overlap) >= solid && self.bad != other.bad {
+            let (few, many) = if self.bad < other.bad { (self, other) } else { (other, self) };
+            let misread = many.j1 > few.j1 && many.bad_from > few.j1;
+            return (self.bad < other.bad) != misread;
         }
         self.overlap > other.overlap
     }
 }
 
-fn align(prev: &[Line], curr: &[Line], relaxed: bool) -> Option<Alignment> {
+/// What is known about the picture a reading was taken of, against the one read before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture {
+    Unknown,
+    /// The same pixels: the same lines, read again.
+    Same,
+    /// Other pixels: something on screen changed.
+    Changed,
+}
+
+/// Every shift `curr` can have against `prev` (`n` and `m` lines): from all of `curr` below
+/// `prev` to all of it above.
+fn shifts(n: usize, m: usize) -> std::ops::Range<i64> {
+    n as i64 - m as i64..n as i64
+}
+
+/// The best of the `shifts` tried (see `LineTracker::read` for which); `solid` as in
+/// `Alignment::beats`; `firm` tells which lines of `prev` two readings or more back (none
+/// where it is shorter).
+fn align(prev: &[Line], curr: &[Line], relaxed: bool, shifts: std::ops::Range<i64>, solid: usize, firm: &[bool]) -> Option<Alignment> {
     let n = prev.len() as i64;
     let m = curr.len() as i64;
     if n == 0 || m == 0 {
         return None;
     }
     let mut best: Option<Alignment> = None;
-    for o in (n - m)..n {
+    for o in shifts {
         let j0 = 0.max(-o);
         let j1 = (m - 1).min(n - 1 - o);
         if j1 < j0 {
             continue;
         }
         let (mut score, mut strict, mut loose, mut bad, mut overlap) = (0.0f64, 0usize, 0usize, 0usize, 0usize);
+        let (mut bad_from, mut ok_at, mut frag_at, mut firm_bad_at, mut kin_at) = (usize::MAX, 0u64, 0u64, 0u64, 0u64);
+        let bit = |j: i64| if j < 64 { 1u64 << j } else { 0 };
         for j in j0..=j1 {
             let (p, c) = (&prev[(j + o) as usize], &curr[j as usize]);
             if p.is_blank() || c.is_blank() {
                 continue;
             }
-            overlap += 1;
             if relaxed {
+                overlap += 1;
                 if p.digits == c.digits && letters_similar(p, c, 0.75) {
                     loose += 1;
                     score += 1.0;
@@ -114,11 +213,26 @@ fn align(prev: &[Line], curr: &[Line], relaxed: bool) -> Option<Alignment> {
                 }
                 continue;
             }
+            let firm = firm.get((j + o) as usize).copied().unwrap_or(false);
             if same(p, c) {
+                overlap += 1;
                 strict += 1;
                 score += 1.0;
+                ok_at |= bit(j);
+            } else if fragment(p, c) {
+                // No evidence for this alignment, but enough to explain another one's
+                // contradiction there (see `Alignment::against`).
+                frag_at |= bit(j);
             } else {
+                overlap += 1;
                 bad += 1;
+                bad_from = bad_from.min(j as usize);
+                if firm {
+                    firm_bad_at |= bit(j);
+                }
+                if j + KILL_LINES as i64 >= m && kin(p, c) {
+                    kin_at |= bit(j);
+                }
                 score -= 1.0;
             }
         }
@@ -134,8 +248,8 @@ fn align(prev: &[Line], curr: &[Line], relaxed: bool) -> Option<Alignment> {
         if !accepted {
             continue;
         }
-        let cand = Alignment { o, j0: j0 as usize, j1: j1 as usize, score, strict: strict.max(loose), bad, overlap };
-        let better = best.map_or(true, |b| cand.beats(&b));
+        let cand = Alignment { o, j0: j0 as usize, j1: j1 as usize, score, strict: strict.max(loose), bad, bad_from, overlap, ok_at: ok_at | frag_at, firm_bad_at, kin_at };
+        let better = best.map_or(true, |b| cand.beats(&b, solid));
         if better {
             best = Some(cand);
         }
@@ -154,6 +268,10 @@ pub struct Finalized {
 pub struct UpdateOut {
     pub fresh: Vec<String>,
     pub finalized: Vec<Finalized>,
+    /// Lines no alignment can see: repeats of lines on screen that were added again while the
+    /// picture stayed the same, known from elsewhere (one entry per line, its consensus text as
+    /// the only reading). Never filled by the tracker itself, see `chatwins::ChatWins::mob_kills`.
+    pub estimated: Vec<Finalized>,
 }
 
 /// Readings remembered per line for its consensus text.
@@ -179,17 +297,31 @@ impl Slot {
         }
     }
 
-    /// The reading whose digits recur most (earliest on ties), so one misread does not become
-    /// what the next frame is aligned against.
+    /// The reading that recurs most (earliest on ties), so one misread does not become what the
+    /// next frame is aligned against. Readings count as the same line by their digits and
+    /// similar letters: pickups like "You got Apple (1)." and "You got Fluff (1)." share their
+    /// digits, and the one read more often is the one there. A fragment backs the line it is
+    /// part of: a new line read first with something over it is the whole line once read so.
+    /// Two of the last three readings outvote the older ones: a line does not change in place,
+    /// so they show what the slot holds, and a slot taken for another line it was read as many
+    /// times before (a kill missed under a garbled reading) does not stay that line, read again
+    /// only a few times while the picture stands still.
     fn line(&self) -> &Line {
-        let count = |l: &Line| self.seen.iter().filter(|o| o.digits == l.digits).count();
-        let mut best = &self.seen[0];
-        for l in &self.seen[1..] {
-            if count(l) > count(best) {
-                best = l;
-            }
+        fn best(seen: &[Line]) -> (&Line, usize) {
+            let count = |l: &Line| seen.iter().filter(|o| backs(o, l)).count();
+            seen[1..].iter().fold((&seen[0], count(&seen[0])), |b, l| if count(l) > b.1 { (l, count(l)) } else { b })
         }
-        best
+        let n = self.seen.len();
+        match best(&self.seen[n.saturating_sub(3)..]) {
+            (l, c) if n >= 3 && c >= 2 => l,
+            _ => best(&self.seen).0,
+        }
+    }
+
+    /// Whether two readings or more back `line`: not one garbled reading taken for the line.
+    fn firm(&self) -> bool {
+        let l = self.line();
+        self.seen.iter().filter(|o| backs(o, l)).count() >= 2
     }
 }
 
@@ -201,6 +333,9 @@ struct Open {
 
 pub struct LineTracker {
     prev: Vec<Slot>,
+    /// Slots of the reading `prev` came from: more than `prev` has lines when empty slots were
+    /// left below them (a chat not full yet).
+    prev_raw: usize,
     open: HashMap<u64, Open>,
     next_id: u64,
     pending: Option<Vec<Line>>,
@@ -219,6 +354,7 @@ impl LineTracker {
     pub fn new(k_readings: usize) -> Self {
         Self {
             prev: Vec::new(),
+            prev_raw: 0,
             open: HashMap::new(),
             next_id: 1,
             pending: None,
@@ -230,6 +366,44 @@ impl LineTracker {
 
     pub fn has_baseline(&self) -> bool {
         !self.prev.is_empty()
+    }
+
+    /// Lines of the last frame.
+    pub fn frame_lines(&self) -> usize {
+        self.prev.len()
+    }
+
+    /// The last `p` lines of the last frame if it fills every slot read (no empty slot below
+    /// its lines) and repeats itself with period `p`: each of them is also what the slots `p`,
+    /// `2p`, ... above it show. Another `p` lines like those would leave such a frame
+    /// unchanged, so no alignment can see them (see `periodic_box_never_overcounts`). The line
+    /// read most often in the slots `p` apart is what they show if each of them was read so at
+    /// least once: an unchanged picture is read only a few times, and the same misread twice in
+    /// a slot read first shortly before must not hide the repeat for as long as the picture
+    /// stands still. An unreadable slot fits any line. Nothing while the last reading did not
+    /// fit the frame (a window over the chat): what it shows now is not known.
+    pub fn repeat(&self, p: usize) -> Option<Vec<String>> {
+        let n = self.prev.len();
+        if n == 0 || n != self.prev_raw || p == 0 || p > n || self.pending.is_some() {
+            return None;
+        }
+        let read = |s: &'_ Slot| -> Vec<Line> { s.seen.iter().filter(|l| !l.is_blank()).cloned().collect() };
+        let mut unit = Vec::with_capacity(p);
+        for c in n - p..n {
+            let class: Vec<Vec<Line>> = (0..=c / p).map(|k| read(&self.prev[c - k * p])).collect();
+            let all: Vec<&Line> = class.iter().flatten().collect();
+            // The line read most often in these slots (the earliest on a tie).
+            let support = |l: &Line| all.iter().filter(|o| backs(o, l)).count();
+            let Some(line) = all.iter().copied().fold(None, |best: Option<&Line>, l| if best.map_or(true, |b| support(l) > support(b)) { Some(l) } else { best }) else {
+                unit.push(String::new());
+                continue;
+            };
+            if !class.iter().all(|r| r.is_empty() || r.iter().any(|o| backs(o, line))) {
+                return None;
+            }
+            unit.push(line.raw.clone());
+        }
+        Some(unit)
     }
 
     fn new_id(&mut self) -> u64 {
@@ -253,7 +427,8 @@ impl LineTracker {
                     kept[pi] = true;
                     let mut slot = base[pi].clone();
                     // A blank keeps what was read there before; it still anchors the next alignment.
-                    if !line.is_blank() {
+                    // So does a fragment of it (not a reading without the stray text another one had).
+                    if !line.is_blank() && (same(&line, slot.line()) || !part_of(&line, slot.line())) {
                         if let Some(o) = self.open.get_mut(&slot.id) {
                             o.readings.push(line.raw.clone());
                         }
@@ -285,7 +460,19 @@ impl LineTracker {
     /// reading's length are dropped: they may be empty slots of a chat that is not full yet, while
     /// lines never vanish from the bottom, so those within it are unreadable lines.
     pub fn update<S: AsRef<str>>(&mut self, curr_raw: &[S], now: f64) -> UpdateOut {
+        self.read(curr_raw, now, Picture::Unknown)
+    }
+
+    /// Like `update`, knowing whether the picture changed since the last reading. The same
+    /// pixels show the same lines read again: they are tried in place only (a frame of one
+    /// repeated kill read once with a slip near its bottom aligns as well shifted by one kill,
+    /// and the slip would count as a new kill). Other pixels mean something came in, or passed
+    /// over the window: on a tie a shift without contradictions beats lines in place with one
+    /// (a slip in the first reading after a kill must not hide the kill), unless the lines in
+    /// place differ only where the shift sees new lines (`Alignment::beats`).
+    pub fn read<S: AsRef<str>>(&mut self, curr_raw: &[S], now: f64, picture: Picture) -> UpdateOut {
         let mut out = UpdateOut::default();
+        let raw = curr_raw.len();
         let mut curr: Vec<Line> = curr_raw.iter().map(|s| Line::new(s.as_ref().trim())).collect();
         while curr.len() > self.prev.len() && curr.last().map_or(false, Line::is_blank) {
             curr.pop();
@@ -295,24 +482,41 @@ impl LineTracker {
         }
         if self.prev.is_empty() {
             self.prev = curr.into_iter().map(|line| Slot::new(self.new_id(), line)).collect();
+            self.prev_raw = raw;
             self.pending = None;
             return out;
         }
+        // Empty slots below the last frame's lines: the chat was not full, so its first line was
+        // the top one read, and nothing can come in above it (a bigger part read would show
+        // older lines there, so only for as many slots or fewer). Otherwise a chat of one
+        // repeated kill growing by another one aligns as well or better with the new lines put
+        // above the old ones, and nothing is counted.
+        let top_fixed = self.prev.len() < self.prev_raw && raw <= self.prev_raw;
+        let (n, m) = (self.prev.len(), curr.len());
+        let tried = match (picture, top_fixed) {
+            (Picture::Same, _) => 0..1,
+            (_, true) => shifts(n, m).start.max(0)..n as i64,
+            (_, false) => shifts(n, m),
+        };
+        let solid = if picture == Picture::Changed { 2 } else { 3 };
         let prev_lines: Vec<Line> = self.prev.iter().map(|s| s.line().clone()).collect();
-        if let Some(a) = align(&prev_lines, &curr, false) {
+        let firm: Vec<bool> = self.prev.iter().map(Slot::firm).collect();
+        if let Some(a) = align(&prev_lines, &curr, false, tried, solid, &firm) {
             if self.pending.take().is_some() {
                 self.dropped_glitches += 1;
             }
             let base = std::mem::take(&mut self.prev);
             self.prev = self.slots_from(&base, curr, Some(a), now, &mut out);
+            self.prev_raw = raw;
         } else if let Some(pend) = self.pending.take() {
-            match align(&pend, &curr, false) {
+            match align(&pend, &curr, false, shifts(pend.len(), curr.len()), 3, &[]) {
                 Some(a2) if a2.strict == a2.overlap && (a2.overlap >= 2 || pend.len() == 1) => {
                     self.resyncs += 1;
-                    let r = align(&prev_lines, &pend, true);
+                    let r = align(&prev_lines, &pend, true, shifts(prev_lines.len(), pend.len()), 3, &firm);
                     let base = std::mem::take(&mut self.prev);
                     let mid = self.slots_from(&base, pend, r, now, &mut out);
                     self.prev = self.slots_from(&mid, curr, Some(a2), now, &mut out);
+                    self.prev_raw = raw;
                 }
                 _ => self.pending = Some(curr),
             }
@@ -632,6 +836,147 @@ mod tests {
         }
         let next: Vec<&str> = full[2..].iter().copied().chain([A, AJ]).collect();
         assert_eq!(new_lines(&mut t, &next), vec![A, AJ]);
+    }
+
+    /// Slots as `chatbox::slot_lines` returns them: `lines`, then empty slots up to `slots`.
+    fn slots(lines: &[&'static str], slots: usize) -> Vec<&'static str> {
+        let mut v = lines.to_vec();
+        v.resize(slots, "");
+        v
+    }
+
+    #[test]
+    fn a_chat_not_full_grows_at_the_bottom() {
+        // Empty at login, then the same kill again and again: each one comes in below the last.
+        let mut t = k1();
+        new_lines(&mut t, &slots(&[B, BJ], 16));
+        assert_eq!(new_lines(&mut t, &slots(&[B, BJ, B, BJ], 16)), vec![B, BJ]);
+        assert_eq!(new_lines(&mut t, &slots(&[B, BJ, B, BJ, B, BJ], 16)), vec![B, BJ]);
+        assert_eq!(t.repeat(2), None, "noch nicht voll: der nächste Kill ist zu sehen");
+        // A battle log of five lines fills up: the third kill pushes its first line out.
+        let mut t = k1();
+        new_lines(&mut t, &slots(&[B, BJ], 5));
+        assert_eq!(new_lines(&mut t, &slots(&[B, BJ, B, BJ], 5)), vec![B, BJ]);
+        assert_eq!(new_lines(&mut t, &[BJ, B, BJ, B, BJ]), vec![B, BJ]);
+        assert_eq!(t.repeat(2), Some(vec![B.to_string(), BJ.to_string()]));
+        assert!(new_lines(&mut t, &[BJ, B, BJ, B, BJ]).is_empty());
+    }
+
+    #[test]
+    fn a_bigger_part_read_shows_old_lines_above() {
+        // Six slots read, the newest one unreadable; then ten: the four above are old ones.
+        let mut t = k1();
+        new_lines(&mut t, &["a1 line", "a2 line", "a3 line", "a4 line", "a5 line", ""]);
+        let n = new_lines(&mut t, &["z1 line", "z2 line", "z3 line", "z4 line", "a1 line", "a2 line", "a3 line", "a4 line", "a5 line", "a6 line"]);
+        assert_eq!(n, vec!["a6 line"]);
+    }
+
+    /// How a line looks when something passes over the chat while it is read: its first seven
+    /// characters, a word lost, foreign text (a tooltip), its digits only, a digit off.
+    fn garbled(l: &str) -> Vec<String> {
+        let digits: String = l.chars().filter(char::is_ascii_digit).collect();
+        let slip: String = l.chars().map(|c| if c == '8' { '9' } else { c }).collect();
+        let slip = if slip == l { l.replacen('1', "7", 1) } else { slip };
+        vec![l.chars().take(7).collect(), l.replacen("EXP ", "", 1).replacen("got ", "", 1), "Weight 10 / Price 2,000z".into(), digits, slip]
+    }
+
+    #[test]
+    fn a_line_garbled_in_a_repeating_frame_is_no_kill() {
+        // The picture changed (a damage number over the battle log) without new lines, and one
+        // line of a frame of one repeated kill reads differently: the frame stays where it is
+        // (a shift by one kill fits as well), nothing new comes of it.
+        let x = "You got Jellopy (1).";
+        for frame in [[BJ, x, B, BJ, x], [BJ, B, BJ, B, BJ]] {
+            for j in 0..frame.len() {
+                for g in garbled(frame[j]) {
+                    let mut t = k1();
+                    t.read(&frame, 0.0, Picture::Unknown);
+                    t.read(&frame, 1.0, Picture::Same);
+                    let mut read = frame;
+                    read[j] = &g;
+                    let o = t.read(&read, 2.0, Picture::Changed);
+                    assert!(o.fresh.is_empty(), "{frame:?}, Zeile {j} als {g:?}: {:?}", o.fresh);
+                    assert!(t.read(&frame, 3.0, Picture::Changed).fresh.is_empty(), "{frame:?}, Zeile {j} als {g:?}, danach");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_kill_scrolling_a_pickup_out_still_counts() {
+        // Two kills of one monster below a pickup, then a third: the pickup goes out at the top,
+        // and the frame is the same kill again and again. The lines in place differ only at the
+        // top, which the shift by one kill explains: one kill came in.
+        let x = "You got Jellopy (1).";
+        let mut t = k1();
+        new_lines(&mut t, &[x, B, BJ, B, BJ]);
+        assert_eq!(t.read(&[BJ, B, BJ, B, BJ], 1.0, Picture::Changed).fresh, vec![B, BJ]);
+        // Another monster's job line goes out at the top.
+        let mut t = k1();
+        new_lines(&mut t, &[AJ, B, BJ, B, BJ]);
+        assert_eq!(t.read(&[BJ, B, BJ, B, BJ], 1.0, Picture::Changed).fresh, vec![B, BJ]);
+    }
+
+    #[test]
+    fn another_pickup_in_place_is_the_next_kill() {
+        // The same kill with the same pickup twice, then once more with another pickup, read
+        // after both came in: only the last line differs from before, but it is three new lines.
+        let (x, y) = ("You got Jellopy (1).", "You got Empty Bottle (1).");
+        let mut t = k1();
+        new_lines(&mut t, &[BJ, x, B, BJ, x]);
+        assert_eq!(t.read(&[BJ, x, B, BJ, y], 1.0, Picture::Changed).fresh, vec![B, BJ, y]);
+        // Ten lines read of a bigger chat, the frame repeating the same pickup.
+        let mut t = k1();
+        new_lines(&mut t, &[x, B, BJ, x, B, BJ, x, B, BJ, x]);
+        assert_eq!(t.read(&[x, B, BJ, x, B, BJ, x, B, BJ, y], 1.0, Picture::Changed).fresh, vec![B, BJ, y]);
+        // Ten lines, another pickup further up, where the shift reads it.
+        let mut t = k1();
+        new_lines(&mut t, &[x, B, BJ, x, B, BJ, y, B, BJ, x]);
+        assert_eq!(new_lines(&mut t, &[x, B, BJ, y, B, BJ, x, B, BJ, y]), vec![B, BJ, y]);
+        // A digit misread in place stays a misread.
+        let mut t = k1();
+        new_lines(&mut t, &[BJ, x, B, BJ, x]);
+        assert!(new_lines(&mut t, &[BJ, x, B, BJ, "You got Jellopy (7)."]).is_empty());
+    }
+
+    #[test]
+    fn a_window_over_the_chat_is_no_repeat() {
+        // A frame of one repeated kill, then the inventory over the chat: the reading fits
+        // nowhere, and while it does not, the window shows no repeat.
+        let mut t = k1();
+        new_lines(&mut t, &[BJ, B, BJ, B, BJ]);
+        assert!(t.repeat(2).is_some());
+        assert!(new_lines(&mut t, &["Inventory", "Item Etc Equip", "Jellopy 12", "Fluff 3", "Weight 1200 / 4300"]).is_empty());
+        assert_eq!(t.repeat(2), None);
+        new_lines(&mut t, &[BJ, B, BJ, B, BJ]);
+        assert!(t.repeat(2).is_some());
+    }
+
+    #[test]
+    fn a_repeating_frame_and_its_period() {
+        let mut t = k1();
+        let x = "You got Jellopy (1).";
+        let unit = |v: &[&str]| Some(v.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        new_lines(&mut t, &[BJ, x, B, BJ, x]);
+        assert_eq!((t.repeat(1), t.repeat(2), t.repeat(3)), (None, None, unit(&[B, BJ, x])));
+        // An unreadable line fits any.
+        let mut t = k1();
+        new_lines(&mut t, &[B, BJ, "", BJ, B, BJ]);
+        assert_eq!(t.repeat(2), unit(&[B, BJ]));
+        let mut t = k1();
+        new_lines(&mut t, &[A, AJ, B, BJ, B, BJ]);
+        assert_eq!(t.repeat(2), None);
+        // The first reading of a slot misread, the second right: still a repeat (by the other
+        // slots' readings), of the right line.
+        let mut t = k1();
+        new_lines(&mut t, &[BJ, "1057' EXP received", BJ, B, BJ]);
+        new_lines(&mut t, &[BJ, B, BJ, B, BJ]);
+        assert_eq!(t.repeat(2), unit(&[B, BJ]));
+        // A slot that reads another line most of the time is no repeat.
+        let mut t = k1();
+        new_lines(&mut t, &[BJ, A, BJ, B, BJ]);
+        new_lines(&mut t, &[BJ, A, BJ, B, BJ]);
+        assert_eq!(t.repeat(2), None);
     }
 
     #[test]

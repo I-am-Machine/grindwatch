@@ -4,18 +4,29 @@
 //! a pixel every few minutes. The fill between two pixel steps is unknown, but from one step to
 //! the next exactly one pixel's worth of EXP was gained. The rate is therefore measured between
 //! the first and the last step seen: (pixels between them) x (EXP per pixel) / (time between them).
+//!
+//! The bar comes from the EXP strip, or from the Basic Information window on ticks the strip
+//! cannot be read (a tooltip over it): two lengths of the same bar. Each length keeps its own
+//! steps, so a reading of the other one in between does not start the count over.
 
 use std::collections::VecDeque;
 
 /// Steps needed before a rate is given (two full intervals).
 pub const NEEDED: usize = 3;
+/// One full interval this long is enough for a first rate: a pixel that takes minutes is
+/// dozens of kills or more, so it measures the rate about as well as two shorter ones, and at
+/// high levels a second one takes as long again.
+const ONE_STEP_SECS: f64 = 300.0;
 /// Steps kept: the estimate follows changes in hunting speed.
 const KEEP: usize = 12;
 /// A drop of more than this many pixels is a level-up (the bar starts over).
 const LEVEL_UP_DROP: u32 = 20;
+/// Bar lengths followed at once.
+const LENGTHS: usize = 3;
 
+/// The steps of one bar length.
 #[derive(Debug, Clone, Default)]
-pub struct BarSteps {
+struct Track {
     len: u32,
     last: Option<u32>,
     /// A changed pixel count must be read twice before it counts (one-frame glitches).
@@ -25,28 +36,24 @@ pub struct BarSteps {
     steps: VecDeque<(f64, u32)>,
 }
 
-impl BarSteps {
-    pub fn reset(&mut self) {
-        *self = BarSteps::default();
+impl Track {
+    fn new(len: u32) -> Self {
+        Self { len, ..Self::default() }
     }
 
-    /// Feeds one reading of the filled pixels of a bar `len` pixels long.
-    pub fn update(&mut self, now: f64, filled: u32, len: u32) {
-        if len != self.len {
-            self.reset();
-            self.len = len;
-        }
+    /// Feeds one reading; true on a level-up (the bar dropped and starts over).
+    fn update(&mut self, now: f64, filled: u32) -> bool {
         let Some(last) = self.last else {
             self.last = Some(filled);
-            return;
+            return false;
         };
         if filled == last {
             self.pending = None;
-            return;
+            return false;
         }
         if self.pending != Some(filled) {
             self.pending = Some(filled);
-            return;
+            return false;
         }
         self.pending = None;
         if filled > last && filled - last < LEVEL_UP_DROP {
@@ -56,27 +63,116 @@ impl BarSteps {
                 self.steps.pop_front();
             }
             self.last = Some(filled);
+        } else if filled >= last + LEVEL_UP_DROP {
+            // Too far up for the steps since: this length was not read for a long time (the
+            // other one was), or it was misread before. Its steps start over from here; kept
+            // as they were, the length would stay stuck below until the next level-up.
+            *self = Track::new(self.len);
+            self.last = Some(filled);
         } else if filled + LEVEL_UP_DROP < last {
             // Level-up: the pixel value of EXP changes, start over.
-            let len = self.len;
-            self.reset();
-            self.len = len;
+            *self = Track::new(self.len);
             self.last = Some(filled);
+            return true;
         }
         // A pixel less is a misread or a death penalty; it is not counted as gain.
+        false
     }
 
+    /// Whether the steps are enough for a rate.
+    fn enough(&self) -> bool {
+        match (self.steps.front(), self.steps.back()) {
+            (Some(a), Some(b)) => self.steps.len() >= NEEDED || (self.steps.len() == 2 && b.0 - a.0 >= ONE_STEP_SECS),
+            _ => false,
+        }
+    }
+
+    /// Seconds per pixel between the first and the last step, and when the last one was.
+    fn pace(&self) -> Option<(f64, f64)> {
+        let (&(t0, c0), &(t1, c1)) = (self.steps.front()?, self.steps.back()?);
+        (c1 > c0 && t1 > t0).then(|| ((t1 - t0) / (c1 - c0) as f64, t1))
+    }
+
+    /// Enough steps, the last one not longer ago than `STALE_PACES` times the usual time per
+    /// pixel: a length not read lately says nothing about the rate now.
+    fn current(&self, now: f64) -> bool {
+        self.enough() && self.pace().is_some_and(|(per_px, t1)| now - t1 <= STALE_PACES * per_px)
+    }
+}
+
+/// A length whose last step lies this many times its usual time per pixel back is not used
+/// in place of the one read now.
+const STALE_PACES: f64 = 3.0;
+
+#[derive(Debug, Clone, Default)]
+pub struct BarSteps {
+    /// Length of the bar fed last: what `per_hour`'s EXP per pixel is about.
+    len: u32,
+    /// One per bar length seen lately, the one fed last at the end.
+    tracks: Vec<Track>,
+}
+
+impl BarSteps {
+    pub fn reset(&mut self) {
+        *self = BarSteps::default();
+    }
+
+    /// Feeds one reading of the filled pixels of a bar `len` pixels long.
+    pub fn update(&mut self, now: f64, filled: u32, len: u32) {
+        self.len = len;
+        let i = match self.tracks.iter().position(|t| t.len == len) {
+            Some(i) => i,
+            None => {
+                if self.tracks.len() >= LENGTHS {
+                    self.tracks.remove(0);
+                }
+                self.tracks.push(Track::new(len));
+                self.tracks.len() - 1
+            }
+        };
+        let track = self.tracks.remove(i);
+        self.tracks.push(track);
+        if self.tracks.last_mut().is_some_and(|t| t.update(now, filled)) {
+            // A level-up seen on one length: the others' steps were worth the old level's EXP.
+            let n = self.tracks.len();
+            for t in &mut self.tracks[..n - 1] {
+                *t = Track::new(t.len);
+            }
+        }
+    }
+
+    /// Steps of the bar length fed last.
     pub fn count(&self) -> usize {
-        self.steps.len()
+        self.tracks.last().map_or(0, |t| t.steps.len())
     }
 
-    /// Base EXP per hour, once `NEEDED` steps were seen. A pause longer than the usual time per
-    /// pixel lowers the estimate, so a character that stops hunting does not keep its old rate.
+    /// Like `rate`, with the EXP of one pixel of the length fed last.
     pub fn per_hour(&self, exp_per_px: f64, now: f64) -> Option<f64> {
-        if self.steps.len() < NEEDED || exp_per_px <= 0.0 {
+        self.rate(exp_per_px * self.len as f64, now)
+    }
+
+    /// Base EXP per hour from the steps, `exp_per_bar` the EXP of the whole bar (the level's
+    /// EXP to the next one): once `NEEDED` steps were seen on one bar length (or two a long
+    /// time apart). From a length that stepped lately (`Track::current`): the strip read again
+    /// after half an hour of the Basic Information window has no steps yet, the window's still
+    /// tell the rate for a while, but not for long. A pause longer than the usual time per
+    /// pixel lowers the estimate, so a character that stops hunting does not keep its old
+    /// rate.
+    pub fn rate(&self, exp_per_bar: f64, now: f64) -> Option<f64> {
+        if exp_per_bar <= 0.0 || self.len == 0 {
             return None;
         }
-        let (&(t0, c0), &(t1, c1)) = (self.steps.front()?, self.steps.back()?);
+        // Of the lengths stepping lately the one with the most steps (the strip, read every
+        // tick), the one fed last on a tie; without one, the one fed last.
+        let fed = |t: &Track| t.len == self.len;
+        let t = self
+            .tracks
+            .iter()
+            .filter(|t| t.current(now))
+            .max_by_key(|t| (t.steps.len(), fed(t)))
+            .or_else(|| self.tracks.iter().find(|t| fed(t) && t.enough()))?;
+        let exp_per_px = exp_per_bar / t.len.max(1) as f64;
+        let (&(t0, c0), &(t1, c1)) = (t.steps.front()?, t.steps.back()?);
         let (px, dt) = ((c1 - c0) as f64, t1 - t0);
         if px <= 0.0 || dt <= 0.0 {
             return None;
@@ -116,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn one_long_interval_is_enough() {
+        // Lv 66 at 6 Mio/h: the second step comes about 8 minutes after the first, and with it
+        // a first rate, without waiting another 8 minutes for the third.
+        let exp_per_px = 329_121_800.0 / 421.0;
+        let px_per_min = 6_000_000.0 / exp_per_px / 60.0;
+        let mut b = BarSteps::default();
+        let t = run(&mut b, 0.0, 14.0, 100.3, px_per_min);
+        assert_eq!(b.count(), 2);
+        let r = b.per_hour(exp_per_px, t).expect("ein langes Intervall");
+        assert!((r - 6_000_000.0).abs() / 6_000_000.0 < 0.12, "{}", r);
+        // Two steps a minute apart (a low level) wait for the third.
+        let mut b = BarSteps::default();
+        for (t, px) in [(0.0, 10), (60.0, 11), (65.0, 11), (120.0, 12), (125.0, 12)] {
+            b.update(t, px, 421);
+        }
+        assert_eq!((b.count(), b.per_hour(1000.0, 125.0)), (2, None));
+    }
+
+    #[test]
     fn glitches_level_up_and_stall() {
         let mut b = BarSteps::default();
         b.update(0.0, 100, 421);
@@ -133,5 +248,70 @@ mod tests {
         b.update(200.0, 2, 421);
         b.update(205.0, 2, 421);
         assert_eq!(b.count(), 0);
+    }
+
+    #[test]
+    fn the_other_bar_in_between_does_not_start_over() {
+        // The strip (421 px) and, on ticks a tooltip covers it, the Basic Information window
+        // (1000 px) show the same bar.
+        let mut b = BarSteps::default();
+        let mut t = 0.0;
+        let mut feed = |b: &mut BarSteps, frac: f64| {
+            b.update(t, (frac * 421.0).floor() as u32, 421);
+            if (t / 5.0) as u64 % 7 == 3 {
+                b.update(t + 1.0, (frac * 1000.0).floor() as u32, 1000);
+            }
+            t += 5.0;
+        };
+        let mut frac = 0.30;
+        while frac < 0.31 {
+            feed(&mut b, frac);
+            frac += 0.0001;
+        }
+        b.update(t, (frac * 421.0).floor() as u32, 421);
+        assert!(b.count() >= 3, "{}", b.count());
+        // 0.0001 of the bar per 5 s: 1000 EXP per strip pixel is 421.000 per bar, 30.312 per hour.
+        let r = b.per_hour(1000.0, t).expect("Rate");
+        assert!((r - 30_312.0).abs() / 30_312.0 < 0.1, "{r}");
+        // From the window's length, the strip's steps are scaled to its pixels.
+        b.update(t + 1.0, (frac * 1000.0).floor() as u32, 1000);
+        let r2 = b.per_hour(421.0, t + 1.0).expect("Rate");
+        assert!((r2 - r).abs() / r < 0.1, "{r2} {r}");
+        // A level-up on one length starts both over.
+        b.update(t + 2.0, 5, 1000);
+        b.update(t + 3.0, 5, 1000);
+        b.update(t + 4.0, 2, 421);
+        assert_eq!(b.count(), 0);
+        assert_eq!(b.per_hour(1000.0, t + 4.0), None);
+    }
+
+    #[test]
+    fn a_length_back_after_a_long_time_starts_over() {
+        // 1 px of the strip (421 px, 1000 EXP each) a minute: 60.000 EXP/h. Ten minutes of the
+        // strip, half an hour of the Basic Information window only (1000 px), half an hour of
+        // the strip again: its steps start over where it is now, the rate stays right.
+        let per_bar = 421_000.0;
+        let mut b = BarSteps::default();
+        let (mut t, mut frac) = (0.0, 0.10f64);
+        let per_s = 1.0 / 421.0 / 60.0;
+        let mut rates = Vec::new();
+        for (until, len) in [(600.0, 421u32), (2400.0, 1000), (4200.0, 421)] {
+            while t < until {
+                b.update(t, (frac * len as f64).floor() as u32, len);
+                t += 5.0;
+                frac += per_s * 5.0;
+                if let Some(r) = b.rate(per_bar, t) {
+                    rates.push((t, r));
+                }
+            }
+            let r = b.rate(per_bar, t).expect("Rate");
+            eprintln!("bis {until} s ({len} px): {r:.0} EXP/h");
+            assert!((r - 60_000.0).abs() / 60_000.0 < 0.12, "bis {until} s: {r}");
+        }
+        // While the strip has no steps yet after its return, the window's last ones still give
+        // the rate, until they are long ago.
+        assert!(rates.iter().all(|(_, r)| (r - 60_000.0).abs() / 60_000.0 < 0.3), "{rates:?}");
+        // The rate of one pixel's EXP for the length fed last is the same.
+        assert_eq!(b.per_hour(per_bar / 421.0, t), b.rate(per_bar, t));
     }
 }

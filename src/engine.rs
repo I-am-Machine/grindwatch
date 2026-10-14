@@ -1075,6 +1075,8 @@ struct KillInput<'a> {
     /// windows cover.
     bar_total: Option<u64>,
     cover: f32,
+    /// Kills estimated in this tick (repeats the battle log could not show, see `chatwins`).
+    est: u64,
 }
 
 /// Another name read in a client's header, and its reads so far.
@@ -1458,7 +1460,7 @@ impl Client {
             self.kills_since.get_or_insert(now);
         }
         // The character's own kills: its EXP messages only while it shares them with nobody.
-        let new = if self.kill_source == KillSource::OwnExp { exp_new } else { bar_new };
+        let new = if self.kill_source == KillSource::OwnExp { exp_new + k.est } else { bar_new };
         // Counting time behind the totals: while kills are counted (short gaps only).
         let tick = |clock: &mut Option<f64>, secs: &mut f64, on: bool| {
             if let (Some(t), true) = (*clock, on) {
@@ -3679,6 +3681,12 @@ impl Engine {
             return;
         }
         self.equip_probe(id);
+        // Monsters seen dying on this window: while the battle log only repeats one EXP pair,
+        // they stand for the kills it cannot show (settled inside read_chats).
+        let mobs_died = self.kills.lock().unwrap().wins.get(&id).map(|w| w.died);
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.chats.mob_kills(now, mobs_died);
+        }
         let chat = self.read_chats(id, now);
         // Alone on its map (among the clients here), a character shares EXP with nobody.
         let solo = self.clients.get(&id).and_then(|c| c.map.clone()).map_or(false, |m| {
@@ -3771,7 +3779,8 @@ impl Engine {
         // Base EXP messages finalized in this tick: one per monster killed (with the time each
         // was first read, and its base EXP).
         let exp_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_exp.clone() } else { Vec::new() };
-        let exp_works = st.rt.session.lines > 0;
+        let exp_works = st.rt.session.lines > st.rt.session.est_lines;
+        let est_kills = if exp_tick { st.rt.last_estimated.len() as u64 } else { 0 };
         // The bar against the lines: EXP of one bar pixel at this level.
         let px_exp = st.bars.and_then(|b| need(table, st.level).map(|n| n as f64 / b.len.max(1) as f64));
         st.compare_bar(now, bar_before, px_exp, c.chats.exp_window().map(|w| w.slots()), self.cfg.tolerance_pct);
@@ -3939,12 +3948,14 @@ impl Engine {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
             self.events.extend(w.progress(now, gained || looted, !c.minimized));
         }
-        c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, bar_total, cover });
+        c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
         // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map.
         if let (Some(name), Some(map)) = (&c.name, &c.map) {
             let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
             let st = &c.stats;
-            let exact = st.rt.session.lines > 0 && exp_delivering(c.chats.exp_seen(), st.bar_moved_at, now);
+            let exact = st.rt.session.lines > st.rt.session.est_lines
+                && st.rt.session.estimated_share(600.0).map_or(true, |x| x < 0.5)
+                && exp_delivering(c.chats.exp_seen(), st.bar_moved_at, now);
             let party = c.partners.as_ref().is_some_and(|p| !p.is_empty());
             self.map_values.progress(name, map, now, chrono::Utc::now().timestamp(), hunting, exact.then(|| st.base_total()), c.kill_total, c.kill_total_secs, c.level, party);
         }
@@ -4081,7 +4092,7 @@ impl Engine {
         let base_per_h = if lines_live {
             st.chat_rate(now)
         } else {
-            px_per_exp.and_then(|k| st.steps.per_hour(1.0 / k, now))
+            need_lv.and_then(|n| st.steps.rate(n as f64, now))
         };
         let job_pct_per_h = (enough && st.job.settled.is_some()).then(|| st.job.gained / s.active_secs * 3600.0);
         let base_frac = st.bars.and_then(|b| b.base);
@@ -4195,7 +4206,7 @@ impl Engine {
             && !st.loot_ever
             && !items_known
             && st.chat_since.map_or(false, |t| now - t >= 600.0)
-            && (picked_up || s.lines >= 160);
+            && (picked_up || s.lines - s.est_lines >= 160);
         let hints: Vec<ChatHint> = hint.into_iter().chain(no_items.then_some(ChatHint::NoItems)).collect();
         let mut setting_hints: Vec<(String, String, String)> = hints.iter().map(|h| (h.short().to_string(), h.texts().0, h.texts().1)).collect();
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
@@ -4333,7 +4344,7 @@ impl Engine {
             base_per_h,
             rate_from_chat: lines_live,
             rate_scaled: lines_live && st.factor > 1.0,
-            rate_estimated: !lines_live && base_per_h.is_some(),
+            rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
             zeny_per_h: zeny_live.or(zeny_hist.map(|h| h.0)),
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
@@ -5104,7 +5115,7 @@ mod tests {
                 bars += 1;
             }
             let exp: Vec<(f64, u64)> = if s % exp_every == 0 { vec![(now - 1.0, 2370)] } else { Vec::new() };
-            c.count_kills(now, KillInput { solo, exp_works: s >= exp_every, exp: &exp, bar_total: Some(bars), cover });
+            c.count_kills(now, KillInput { solo, exp_works: s >= exp_every, exp: &exp, est: 0, bar_total: Some(bars), cover });
         }
         c
     }
@@ -5478,7 +5489,7 @@ mod tests {
             for k in 0..reads {
                 let now = from + k as f64 * 8.0;
                 c.loot_watch.weight(now, 1500);
-                c.count_kills(now, KillInput { solo: true, exp_works: true, exp: &[(now - 3.0, 900), (now - 1.0, 900)], bar_total: None, cover: 0.0 });
+                c.count_kills(now, KillInput { solo: true, exp_works: true, exp: &[(now - 3.0, 900), (now - 1.0, 900)], est: 0, bar_total: None, cover: 0.0 });
             }
         };
         let mut c = hunting("JustAutoHunt");

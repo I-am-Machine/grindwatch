@@ -5,7 +5,7 @@
 use crate::grabber::Grabber;
 use grindwatch::config::data_dir;
 use grindwatch::imageops::{save_png_rgba, Rgba};
-use grindwatch::mobbars::{find_bars, ui_cover, KillTracker};
+use grindwatch::mobbars::{find_bars, ui_cover, KillTracker, Track};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,12 +26,19 @@ const SCAN: (u32, u32) = (1280, 960);
 /// Looks over which the share of the fight zone under game windows is taken (the median: a
 /// window stays, a damage number passes).
 const COVER_LOOKS: usize = 9;
+/// A bar filled this little or less is a dying monster's (`mobbars` takes it for empty).
+const DYING: f32 = 0.02;
+/// Monsters seen dying that are remembered, so each counts once (a dying monster's bar shows
+/// for 1 to 3 s).
+const DEATHS_KEPT: usize = 64;
 
 /// What the kill thread sees on one client window.
 #[derive(Clone, Debug)]
 pub struct WinKills {
     /// Monsters hit so far (each counted once).
     pub total: u64,
+    /// Of these, the ones seen dying (see `Deaths`).
+    pub died: u64,
     pub visible: usize,
     /// Share of the fight zone around the character that game windows cover (median of the last
     /// looks): bars there cannot be seen.
@@ -61,6 +68,36 @@ impl Probe {
 
     pub fn ms(&self, at: Instant) -> u128 {
         at.saturating_duration_since(self.start).as_millis()
+    }
+}
+
+/// Counts the monsters seen dying: a bar followed until it shows empty, or seen empty first
+/// (`KillTracker` keeps one track per monster, also while it dies, so each counts once). A
+/// monster hit and left alive, or one that dies only after a long fight, is no death until it
+/// dies; one dying from its first hit shows no bar at all, and a dying bar a window covers is
+/// missed. In a recording of two characters hunting alone (3 minutes), 28 of 29 and 22 of 23
+/// monsters killed were seen dying.
+#[derive(Clone, Debug, Default)]
+pub struct Deaths {
+    seen: VecDeque<u64>,
+    pub total: u64,
+}
+
+impl Deaths {
+    /// Takes the tracks after a look; returns how many monsters were seen dying for the first time.
+    pub fn update(&mut self, tracks: &[Track]) -> u64 {
+        let mut new = 0;
+        for t in tracks.iter().filter(|t| t.fill <= DYING) {
+            if !self.seen.contains(&t.id) {
+                self.seen.push_back(t.id);
+                if self.seen.len() > DEATHS_KEPT {
+                    self.seen.pop_front();
+                }
+                new += 1;
+            }
+        }
+        self.total += new;
+        new
     }
 }
 
@@ -102,6 +139,7 @@ fn frame_writer() -> SyncSender<(std::path::PathBuf, Rgba)> {
 fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBool>) {
     let t0 = Instant::now();
     let mut trackers: HashMap<isize, KillTracker> = HashMap::new();
+    let mut deaths: HashMap<isize, Deaths> = HashMap::new();
     let mut wins = Vec::new();
     let mut next_enum = Instant::now();
     let mut writer: Option<SyncSender<(std::path::PathBuf, Rgba)>> = None;
@@ -114,6 +152,7 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
         if round >= next_enum {
             wins = grabber.windows();
             trackers.retain(|id, _| wins.iter().any(|w| w.id == *id));
+            deaths.retain(|id, _| wins.iter().any(|w| w.id == *id));
             due.retain(|id, _| wins.iter().any(|w| w.id == *id));
             covers.retain(|id, _| wins.iter().any(|w| w.id == *id));
             shared.lock().unwrap().wins.retain(|id, _| wins.iter().any(|w| w.id == *id));
@@ -163,6 +202,7 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let t = g0.duration_since(t0).as_secs_f64();
             let tracker = trackers.entry(w.id).or_default();
             let born = tracker.update(t, &bars);
+            let died = deaths.entry(w.id).or_default().update(&tracker.tracks);
             due.insert(w.id, g0 + if tracker.busy(t, BUSY_SECS) { FAST } else { SLOW });
             let recent = covers.entry(w.id).or_default();
             recent.push_back(cover);
@@ -174,10 +214,11 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let cover_now = sorted[sorted.len() / 2];
             {
                 let mut s = shared.lock().unwrap();
-                let wk = s.wins.entry(w.id).or_insert_with(|| WinKills { total: 0, visible: 0, cover: 0.0, still_since: None });
+                let wk = s.wins.entry(w.id).or_insert_with(|| WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: None });
                 let last = looks.insert(w.id, look);
                 wk.still_since = if last == Some(look) { wk.still_since.or(Some(g0)) } else { None };
                 wk.total += born.len() as u64;
+                wk.died += died;
                 wk.visible = bars.len();
                 wk.cover = cover_now;
             }
@@ -187,7 +228,7 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
                 .map(|b| format!("{},{},{:.0},{:.0},{:.0}", b.x as i32 + sx, b.y as i32 + sy, b.fill * 100.0, b.fill_max * 100.0, b.score * 100.0))
                 .collect();
             // Monsters first seen dying are marked with a "d".
-            let dying = |id: &u64| tracker.tracks.iter().any(|t| t.id == *id && t.fill <= 0.02);
+            let dying = |id: &u64| tracker.tracks.iter().any(|t| t.id == *id && t.fill <= DYING);
             append(
                 "killprobe.csv",
                 &format!(
@@ -216,5 +257,49 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
         let next = due.values().min().copied().unwrap_or(round + SLOW);
         let left = if only.is_some() { Duration::from_millis(1) } else { next.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(5), Duration::from_millis(50)) };
         std::thread::sleep(left);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grindwatch::killreplay;
+    use grindwatch::killshare::KillSource;
+    use std::collections::BTreeMap;
+
+    fn track(id: u64, fill: f32) -> Track {
+        Track { id, x: 100.0, y: 100.0, fill, first: 0.0, last: 0.0 }
+    }
+
+    #[test]
+    fn each_monster_dies_once() {
+        // Hit (filled), dying (empty) for several looks, gone; one seen only dying; one left alive.
+        let mut d = Deaths::default();
+        assert_eq!(d.update(&[track(1, 0.8), track(2, 0.5)]), 0);
+        assert_eq!(d.update(&[track(1, 0.0), track(2, 0.4)]), 1);
+        assert_eq!(d.update(&[track(1, 0.0), track(3, 0.01)]), 1);
+        assert_eq!(d.update(&[track(3, 0.0)]), 0);
+        assert_eq!(d.update(&[]), 0);
+        assert_eq!(d.total, 2);
+    }
+
+    #[test]
+    fn deaths_of_a_recording_match_the_kills() {
+        // Every character the recording shows hunting alone (its EXP messages are its kills): the
+        // monsters seen dying are its kills, a few missed (dying bars covered), none invented.
+        grindwatch::skip_without_fixtures!();
+        let rec = killreplay::load(&grindwatch::testdata::path().join("killprobe_brutalus")).unwrap();
+        let rows = killreplay::replay(&rec, &BTreeMap::new());
+        let alone: Vec<_> = rows.iter().filter(|r| r.source == KillSource::OwnExp && rec.samples.contains_key(&r.id)).collect();
+        assert!(!alone.is_empty());
+        for r in alone {
+            let (mut k, mut d) = (KillTracker::default(), Deaths::default());
+            for (t, bars) in &rec.samples[&r.id] {
+                k.update(*t, bars);
+                d.update(&k.tracks);
+            }
+            eprintln!("allein: {} Kills (EXP-Meldungen), {} Monster getroffen, {} sterben gesehen", r.exp_kills, k.kills, d.total);
+            assert!(d.total <= r.exp_kills && d.total * 10 >= r.exp_kills * 9, "{} von {}", d.total, r.exp_kills);
+        }
     }
 }

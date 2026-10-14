@@ -19,6 +19,13 @@ pub struct Session {
     pub events: Vec<(f64, u64, u64)>,
     pub last_event: Option<f64>,
     pub started_at: Option<f64>,
+    /// Of `base`, `job` and `lines`, what was estimated instead of read: kills the battle log
+    /// could only show as a repeat of lines already on screen (see `chatwins`), and (active
+    /// seconds, base EXP) of each such line.
+    pub est_base: u64,
+    pub est_job: u64,
+    pub est_lines: u64,
+    pub est_events: Vec<(f64, u64)>,
 }
 
 impl Default for Session {
@@ -33,6 +40,10 @@ impl Default for Session {
             events: Vec::new(),
             last_event: None,
             started_at: None,
+            est_base: 0,
+            est_job: 0,
+            est_lines: 0,
+            est_events: Vec::new(),
         }
     }
 }
@@ -77,6 +88,28 @@ impl Session {
         self.last_event = Some(now);
         self.events.push((self.active_secs, g.base, g.job));
         true
+    }
+
+    /// Like `add`, for a line estimated instead of read; it counts like a read one and is kept
+    /// apart in the `est_` totals.
+    pub fn add_estimated(&mut self, now: f64, g: ExpGain) -> bool {
+        if !self.add(now, g) {
+            return false;
+        }
+        self.est_base += g.base;
+        self.est_job += g.job;
+        self.est_lines += 1;
+        self.est_events.push((self.active_secs, g.base));
+        true
+    }
+
+    /// Share of the base EXP of the last `window` active seconds that was estimated (`None`
+    /// without any).
+    pub fn estimated_share(&self, window: f64) -> Option<f64> {
+        let from = self.active_secs - window;
+        let all: u64 = self.events.iter().filter(|e| e.0 >= from).map(|e| e.1).sum();
+        let est: u64 = self.est_events.iter().filter(|e| e.0 >= from).map(|e| e.1).sum();
+        (all > 0).then(|| est as f64 / all as f64)
     }
 
     pub fn wake(&mut self, now: f64) {
@@ -207,6 +240,28 @@ mod tests {
         s.pause();
         s.wake(30.0);
         assert_eq!(s.state, State::Paused);
+    }
+
+    #[test]
+    fn estimated_lines_count_and_stay_apart() {
+        let mut s = Session::default();
+        s.start(0.0);
+        for t in 1..=10 {
+            s.tick(t as f64 * 60.0, 0.0);
+            if t <= 5 {
+                s.add(t as f64 * 60.0, g(1000, 200));
+            } else {
+                s.add_estimated(t as f64 * 60.0, g(1000, 200));
+            }
+        }
+        assert_eq!((s.base, s.job, s.lines), (10_000, 2_000, 10));
+        assert_eq!((s.est_base, s.est_job, s.est_lines), (5_000, 1_000, 5));
+        assert_eq!(s.estimated_share(250.0), Some(1.0));
+        assert_eq!(s.estimated_share(600.0), Some(0.5));
+        s.pause();
+        assert!(!s.add_estimated(700.0, g(1000, 200)));
+        assert_eq!((s.base, s.est_base), (10_000, 5_000));
+        assert_eq!(Session::default().estimated_share(600.0), None);
     }
 
     #[test]

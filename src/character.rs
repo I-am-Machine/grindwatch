@@ -78,6 +78,9 @@ pub struct CharRuntime {
     pub last_finalized: Vec<(Vec<String>, Option<ExpGain>)>,
     /// Of these, the base EXP messages: when each was first read, and its base EXP.
     pub last_exp: Vec<(f64, u64)>,
+    /// Base EXP lines estimated in the last read (kills the window could only show as a repeat,
+    /// see `chatwins`): when the monster's HP bar was counted, and the base EXP.
+    pub last_estimated: Vec<(f64, u64)>,
     pub hunt: HuntMonitor,
     pub bar_epoch: (f64, f64),
 }
@@ -138,6 +141,31 @@ impl CharRuntime {
                         self.recent.push_front((f.readings[0].clone(), g));
                         self.recent.truncate(15);
                     }
+                }
+            }
+            // Repeats of a kill the window could not show: the same voting, counted as estimated,
+            // as far as the bar has room for them.
+            self.last_estimated.clear();
+            let mut room = self.estimate_room(table, *level);
+            // A kill the bar has no room for goes with its job EXP line.
+            let mut refused = false;
+            for f in out.estimated {
+                let Some(g) = vote(parser, &f.readings).filter(|g| !self.implausible(g)) else { continue };
+                if g.base > 0 {
+                    refused = room.is_some_and(|r| g.base as f64 > r);
+                }
+                if refused {
+                    continue;
+                }
+                if let Some(r) = &mut room {
+                    *r -= g.base as f64;
+                }
+                if g.base > 0 {
+                    self.last_estimated.push((f.first_seen, g.base));
+                }
+                if self.session.add_estimated(inp.now, g) {
+                    self.recent.push_front((format!("≈ {}", f.readings[0]), g));
+                    self.recent.truncate(15);
                 }
             }
         }
@@ -225,6 +253,18 @@ impl CharRuntime {
 
     pub fn log_base_since_bar(&self) -> f64 {
         (self.session.base as f64 - self.bar_epoch.0).max(0.0)
+    }
+
+    /// Base EXP that estimated lines may still add (`None`: no bar or no table for the level, no
+    /// limit): what counted since the bar's baseline, read and estimated, stays within what the
+    /// bar gained and two pixels more (one for each end of the bar's reading). Estimates stand
+    /// for kills the battle log could not show, so the bar must have room for them; a window
+    /// frozen on old lines (the chat scrolled up, EXP messages switched off) while other
+    /// monsters die adds no more than that.
+    pub fn estimate_room(&self, table: &ExpTable, level: u32) -> Option<f64> {
+        self.bar.settled?;
+        let px = need(table, level)? as f64 / self.bar.width.max(1) as f64;
+        Some(self.bar.gained + 2.0 * px - self.log_base_since_bar())
     }
 
     pub fn verdict(&self, table: &ExpTable, level: u32, tolerance_pct: f64) -> Verdict {
@@ -634,6 +674,68 @@ mod tests {
             }
             assert_eq!((c.session.base, c.session.job), (hunt.base, hunt.job), "seed {seed}");
             assert_eq!(c.session.lines, 800, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn estimated_lines_count_apart() {
+        // Repeats of a kill the battle log could not show, as `ChatWins::settle` hands them out
+        // (the window's lines unchanged): they count, voted like read lines, marked estimated.
+        let table = default_base_table();
+        let parser = ExpParser::new(&ParserConfig::default()).unwrap();
+        let mut c = CharRuntime::default();
+        let mut level = 60u32;
+        let shown = lines(&["1056' EXP received", "'211' Job EXP received", "1056' EXP received", "'211' Job EXP received"]);
+        for k in 0..400 {
+            let now = k as f64;
+            let estimated = if k % 4 == 0 {
+                shown[2..].iter().map(|l| crate::lines::Finalized { id: 0, readings: vec![l.clone()], first_seen: now - 10.0 }).collect()
+            } else {
+                Vec::new()
+            };
+            c.tick_chat(now, Some((&shown[..], UpdateOut { estimated, ..UpdateOut::default() })), None, &parser, &table, 0.0, &mut level, &HuntConfig::default());
+            if k % 4 == 0 {
+                assert_eq!(c.last_estimated, vec![(now - 10.0, 1056)]);
+                assert!(c.last_exp.is_empty());
+            }
+        }
+        let s = &c.session;
+        assert_eq!((s.base, s.job, s.lines), (100 * 1056, 100 * 211, 200));
+        assert_eq!((s.est_base, s.est_job, s.est_lines), (s.base, s.job, s.lines));
+        assert_eq!(c.hunt.status(&HuntConfig::default()), crate::hunt::HuntStatus::Ok, "EXP kommt an");
+    }
+
+    #[test]
+    fn estimates_stay_within_the_bar() {
+        // The battle log froze on one kill's lines (the chat scrolled up) while monsters worth
+        // 300 EXP die, each handed out as that kill again: no more is estimated than the bar
+        // gained and two pixels more. With the bar keeping up, every estimate counts.
+        let table = default_base_table();
+        let parser = ExpParser::new(&ParserConfig::default()).unwrap();
+        let n = need(&table, 60).unwrap() as f64;
+        let px = n / 421.0;
+        let shown = lines(&["1056' EXP received", "'211' Job EXP received", "1056' EXP received", "'211' Job EXP received"]);
+        for (per_kill, kills) in [(300.0, 2000), (1056.0, 600)] {
+            let mut c = CharRuntime::default();
+            let mut level = 60u32;
+            let mut frac = 0.2;
+            for k in 0..kills + 2 {
+                let now = k as f64 * 3.0;
+                let estimated = if k >= 2 { shown[2..].iter().map(|l| crate::lines::Finalized { id: 0, readings: vec![l.clone()], first_seen: now }).collect() } else { Vec::new() };
+                if k >= 2 {
+                    frac += per_kill / n;
+                }
+                let bar = (frac * 421.0).floor() / 421.0;
+                c.tick_chat(now, Some((&shown[..], UpdateOut { estimated, ..UpdateOut::default() })), Some((bar, 421)), &parser, &table, 300.0, &mut level, &HuntConfig::default());
+            }
+            let (est, truth) = (c.session.est_base as f64, per_kill * kills as f64);
+            if per_kill < 1056.0 {
+                assert!(est <= truth + 2.0 * px + 1056.0 && est > truth, "{est} bei {truth}");
+            } else {
+                assert_eq!(est, truth);
+            }
+            // A kill left out goes with its job EXP.
+            assert_eq!(c.session.est_job * 1056, c.session.est_base * 211);
         }
     }
 
