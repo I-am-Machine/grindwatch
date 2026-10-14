@@ -22,7 +22,7 @@ In Telegram bei **@BotFather** mit `/newbot` einen eigenen Bot anlegen und den T
 
 ## Benachrichtigungen per WhatsApp
 
-Geht über den kostenlosen Dienst CallMeBot (nur für den privaten Gebrauch, nur Text): die Nummer **+34 644 26 33 77** im Handy speichern und ihr in WhatsApp `I allow callmebot to send me messages` schicken. Die Antwort enthält deinen Key. Im Tracker beim Papierflieger unter **WhatsApp** deine eigene Nummer mit Ländervorwahl (`+49 …`) und den Key eintragen und auf **Verbinden** klicken; es kommt eine Testnachricht. Telegram und WhatsApp gehen auch gleichzeitig.
+Geht über den kostenlosen Dienst CallMeBot (nur für den privaten Gebrauch, nur Text): die Nummer **+34 644 26 33 77** im Handy speichern und ihr in WhatsApp `I allow callmebot to send me messages` schicken. Die Antwort enthält deinen Key. Im Tracker bei der grünen WhatsApp-Sprechblase oben (neben dem Papierflieger) deine eigene Nummer mit Ländervorwahl (`+49 …`) und den Key eintragen und auf **Verbinden** klicken; es kommt eine Testnachricht. Telegram und WhatsApp gehen auch gleichzeitig.
 
 ## Updates
 
