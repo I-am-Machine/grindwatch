@@ -625,7 +625,8 @@ mod tests {
         let cfg = AppConfig::load(&dir.join("config.json"));
         assert_eq!(cfg.telegram.muted, vec!["StilleFischer".to_string()]);
         assert!(!cfg.telegram.is_muted("JustAutoHunt"));
-        assert_eq!(cfg.telegram.sp_pot_items.keys().collect::<Vec<_>>(), ["I-Loot-Everything", "JustSage"]);
+        // The potions learnt with the old rules are learnt anew once (`migrate_pot_rules`).
+        assert!(cfg.telegram.sp_pot_items.is_empty(), "{:?}", cfg.telegram.sp_pot_items);
 
         // Calculator: the misread's data fills the real name.
         let calc: BTreeMap<String, CharData> = read_json(&dir.join("rechner-chars.json")).unwrap();
