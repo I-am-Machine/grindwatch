@@ -631,6 +631,8 @@ pub struct App {
     market: market_ui::MarketUi,
     /// The reset button of this map was clicked once and waits for the confirmation.
     map_reset_ask: Option<(String, Instant)>,
+    /// "Messung neu starten" of this client was clicked once and waits for the second click.
+    char_reset_ask: Option<(isize, Instant)>,
     /// "Entfernen" was clicked at this character name and waits for the confirmation.
     name_remove_ask: Option<(String, Instant)>,
     /// Updates: the check in the background and their place in the window.
@@ -720,6 +722,7 @@ impl App {
             show_plan: false,
             zeny_reset_ask: None,
             map_reset_ask: None,
+            char_reset_ask: None,
             name_remove_ask: None,
             update: update_ui::UpdateUi::new(&cc.egui_ctx),
             show_market: false,
@@ -932,6 +935,29 @@ impl App {
         }
         let col = if armed { WARN } else if resp.hovered() { TEXT } else { MUTED };
         reset_arrow(p, r.center(), col);
+        resp
+    }
+
+    /// The button under a character's details that starts its measurement over: the circular
+    /// arrow and the label in a framed button. `armed` after the first click: in warning colour,
+    /// asking for the second one (like the arrow beside the overlay).
+    fn restart_button(ui: &mut egui::Ui, armed: bool) -> egui::Response {
+        let text = if armed { "Nochmal klicken: Messung neu starten" } else { "Messung neu starten" };
+        let galley = ui.painter().layout_no_wrap(text.to_string(), semi(12.5), Color32::PLACEHOLDER);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(34.0 + galley.size().x + 12.0, 28.0), Sense::click());
+        let (fill, edge, arrow, label) = if armed {
+            (Color32::from_rgba_unmultiplied(255, 196, 92, 40), WARN.gamma_multiply(0.7), WARN, WARN)
+        } else if resp.hovered() {
+            (LINE, MUTED.gamma_multiply(0.6), TEXT, TEXT)
+        } else {
+            (SURFACE, LINE, MUTED, TEXT)
+        };
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            p.rect(r, CornerRadius::same(7), fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+            reset_arrow(p, Pos2::new(r.left() + 17.0, r.center().y), arrow);
+            p.galley(Pos2::new(r.left() + 34.0, r.center().y - galley.size().y / 2.0), galley, label);
+        }
         resp
     }
 
@@ -1982,13 +2008,13 @@ impl App {
                     .stroke(Stroke::new(1.0, BAD.gamma_multiply(0.6)));
                 if ui
                     .add(danger)
-                    .on_hover_text("Löscht alles, was dieser PC aufgezeichnet hat: Gesamt-Zeny, die Werte aller Maps und die gefundenen Items. Deine eigenen Preise, die Einstellungen und die Marktdaten bleiben.")
+                    .on_hover_text("Löscht alles, was dieser PC aufgezeichnet hat: Gesamt-Zeny, Kills, Kills/h und Gesamt-Kills aller Chars, die Werte aller Maps und die gefundenen Items. Deine eigenen Preise, die Einstellungen und die Marktdaten bleiben.")
                     .clicked()
                 {
                     self.zeny_reset_ask = Some(Instant::now());
                 }
             } else {
-                ui.label(RichText::new("⚠ Wirklich alle deine Daten auf diesem PC löschen?").font(reg(12.0)).color(BAD));
+                ui.label(RichText::new("⚠ Wirklich alle deine Daten auf diesem PC löschen? Auch Kills, Kills/h und Gesamt-Kills aller Chars fangen bei 0 an.").font(reg(12.0)).color(BAD));
                 if ui.add(small("Ja, alles löschen", BAD)).clicked() {
                     // Shown at once; the engine forgets the same with its next update.
                     let mut s = self.shared.lock().unwrap();
@@ -2695,8 +2721,22 @@ impl App {
         ui.add_space(12.0);
         self.calc_card(ui, c);
         ui.add_space(12.0);
-        if ui.add(egui::Button::new(RichText::new("Messung neu starten").font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
-            self.reset_char(c.id);
+        // Starts the character's measurement over once clicked twice within 10 seconds (like the
+        // circular arrow beside the overlay): the first click arms the button.
+        if self.char_reset_ask.map_or(false, |(_, t)| t.elapsed() > Duration::from_secs(10)) {
+            self.char_reset_ask = None;
+        }
+        let armed = self.char_reset_ask.map_or(false, |(id, _)| id == c.id);
+        if Self::restart_button(ui, armed)
+            .on_hover_text("Startet die Messung dieses Chars neu: Kills, Kills/h und Zeny/h zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
+            .clicked()
+        {
+            if armed {
+                self.char_reset_ask = None;
+                self.reset_char(c.id);
+            } else {
+                self.char_reset_ask = Some((c.id, Instant::now()));
+            }
         }
     }
 
