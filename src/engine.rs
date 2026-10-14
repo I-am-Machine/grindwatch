@@ -3824,6 +3824,11 @@ impl Engine {
                 let credit = st.rt.session.crediting();
                 st.job.update(j, b.len, credit, &self.ptable, &mut st.job_level);
             }
+            // The end of the Base fill under a cover (the chat window): the bar is at least as
+            // full as read last, so a much lower reading later is the next level.
+            if b.base.is_none() {
+                st.rt.bar.hidden = true;
+            }
             st.bars = Some(b);
         }
         let gain_before = st.rt.hunt.last_gain;

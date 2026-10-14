@@ -169,6 +169,16 @@ struct LevelUndo {
 const UNDO_NEAR: f64 = 0.05;
 /// ... and at least this much higher than the fill after the level-up.
 const UNDO_RISE: f64 = 0.2;
+/// A fill this much below the one before is the next level, once the level is known to be at
+/// least the fill before (the end of the fill was under a cover): a death takes off a hundredth
+/// at most, and a bar that only read short comes back up and is undone.
+const HIDDEN_DROP: f64 = 0.3;
+/// Updates the header's level has to stay one above the levels seen before it counts as a
+/// level-up the bar missed (about 15 s: a misread header flips back sooner).
+const HEADER_HOLD: u32 = 20;
+/// A drop this many updates before such a header level-up was the fill falling to the new
+/// level (the header follows the bar by half a minute or so).
+const DROP_RECENT: u32 = 120;
 
 #[derive(Debug, Clone, Default)]
 pub struct BarTracker {
@@ -186,6 +196,24 @@ pub struct BarTracker {
     undo: Option<LevelUndo>,
     /// Level-ups taken back because the bar came straight back up.
     pub false_levelups: u32,
+    /// The end of the fill lay under a cover since the last reading (the chat window over the
+    /// left part of the bar): the bar is at least as full as read last, so a reading far below
+    /// it is the next level, however low the last one was. Set by the caller, cleared by the
+    /// next settled reading.
+    pub hidden: bool,
+    /// The highest level the updates were given or the bar reached itself. The header one above
+    /// it for `HEADER_HOLD` updates is a level-up the bar did not show (the fill end covered or
+    /// the strip unreadable then): the rest of the old level is credited after the fact. The
+    /// header's old level after the bar's own level-up is lag, not a correction.
+    max_level: Option<u32>,
+    /// The header's level one above `max_level`, and the updates it held for.
+    raised: Option<(u32, u32)>,
+    /// The last drop booked (the EXP taken off, updates since): a header level-up right after
+    /// it was that drop, which is then taken back.
+    last_drop: Option<(f64, u32)>,
+    /// After a header level-up with no drop before it: the next settled reading is the new
+    /// level's fill, counted from zero, not a change of the old one.
+    fresh_level: bool,
 }
 
 impl BarTracker {
@@ -199,6 +227,7 @@ impl BarTracker {
         self.levelups = 0;
         self.missing_level = None;
         self.undo = None;
+        self.last_drop = None;
     }
 
     pub fn forget(&mut self) {
@@ -206,11 +235,91 @@ impl BarTracker {
         self.candidate = None;
         self.peak = None;
         self.undo = None;
+        self.hidden = false;
+        self.fresh_level = false;
+        self.last_drop = None;
+    }
+
+    /// Books `frac` of `level` as gained; without a table for the level, notes the level.
+    fn book(&mut self, frac: f64, credit: bool, table: &ExpTable, level: u32) -> BarEvent {
+        match need(table, level) {
+            Some(n) => {
+                let g = frac.max(0.0) * n as f64;
+                if credit {
+                    self.gained += g;
+                }
+                BarEvent::Gain(g)
+            }
+            None => {
+                if credit {
+                    self.missing_level = Some(level);
+                }
+                BarEvent::NoTable(level)
+            }
+        }
+    }
+
+    /// The header reports a level the bar did not show: the rest of the old level above its
+    /// highest fill was gained unseen. A drop booked shortly before was the fill falling to the
+    /// new level's, so it is taken back and the fill now stands at the new level. Without one
+    /// the fill read last may still be the old level's: the next settled reading is the new
+    /// level's.
+    fn header_levelup(&mut self, credit: bool, table: &ExpTable, old: u32, new: u32) {
+        let Some(settled) = self.settled else { return };
+        let from = self.peak.unwrap_or(settled).max(settled);
+        let drop = self.last_drop.take().filter(|d| d.1 <= DROP_RECENT);
+        self.undo = None;
+        self.candidate = None;
+        if credit {
+            self.levelups += 1;
+            match need(table, old) {
+                Some(a) => self.gained += (1.0 - from).max(0.0) * a as f64,
+                None => self.missing_level = Some(old),
+            }
+            if let Some((l, _)) = drop {
+                self.lost = (self.lost - l).max(0.0);
+            }
+        }
+        if drop.is_some() {
+            self.peak = Some(settled);
+            self.book(settled, credit, table, new);
+        } else {
+            self.settled = None;
+            self.peak = None;
+            self.fresh_level = true;
+        }
     }
 
     pub fn update(&mut self, f: f64, width: u32, credit: bool, table: &ExpTable, level: &mut u32) -> BarEvent {
         if self.width != width {
             self.width = width;
+        }
+        if let Some(d) = &mut self.last_drop {
+            d.1 += 1;
+        }
+        // The header's level against the levels seen: one above them, held long enough, is a
+        // level-up the bar missed; further above (a new character) is taken as it is; below is
+        // the header lagging behind the bar's own level-up.
+        let max = self.max_level.unwrap_or(*level);
+        if *level == max + 1 {
+            let held = match self.raised {
+                Some((l, n)) if l == *level => n + 1,
+                _ => 1,
+            };
+            self.raised = Some((*level, held));
+            if held >= HEADER_HOLD {
+                self.raised = None;
+                self.max_level = Some(*level);
+                self.header_levelup(credit, table, max, *level);
+            }
+        } else {
+            self.raised = None;
+            if *level > max {
+                self.max_level = Some(*level);
+            }
+        }
+        if self.max_level.is_none() {
+            self.max_level = Some(*level);
         }
         let noise = self.noise();
         let Some(settled) = self.settled else {
@@ -219,6 +328,11 @@ impl BarTracker {
                     self.settled = Some(f);
                     self.peak = Some(f);
                     self.candidate = None;
+                    self.hidden = false;
+                    if std::mem::take(&mut self.fresh_level) {
+                        // The fill of the level the header reported: gained since the level-up.
+                        return self.book(f, credit, table, *level);
+                    }
                     return BarEvent::Baseline;
                 }
                 _ => {
@@ -229,6 +343,7 @@ impl BarTracker {
         };
         if (f - settled).abs() <= noise {
             self.candidate = None;
+            self.hidden = false;
             return BarEvent::None;
         }
         match self.candidate {
@@ -240,6 +355,7 @@ impl BarTracker {
         }
         self.candidate = None;
         self.settled = Some(f);
+        let hidden = std::mem::take(&mut self.hidden);
         let delta = f - settled;
         if delta > 0.0 {
             // Straight back up to where it was before a level-up: that level-up was a misread.
@@ -248,38 +364,32 @@ impl BarTracker {
                 self.levelups = u.levelups;
                 self.missing_level = u.missing_level;
                 *level = u.level;
+                self.max_level = Some(u.level);
+                self.raised = None;
                 self.peak = Some(u.peak);
                 self.false_levelups += 1;
             }
             // Only what lies above the highest fill of this level is new EXP.
             let peak = self.peak.unwrap_or(settled).max(settled);
             self.peak = Some(peak.max(f));
-            match need(table, *level) {
-                Some(n) => {
-                    let g = (f - peak).max(0.0) * n as f64;
-                    if credit {
-                        self.gained += g;
-                    }
-                    BarEvent::Gain(g)
-                }
-                None => {
-                    if credit {
-                        self.missing_level = Some(*level);
-                    }
-                    BarEvent::NoTable(*level)
-                }
-            }
-        } else if delta < -0.5 || (settled >= 0.6 && f < settled - 0.3) {
+            self.book(f - peak, credit, table, *level)
+        } else if delta < -0.5 || (settled >= 0.6 && f < settled - 0.3) || (hidden && f < settled - HIDDEN_DROP) {
             if self.undo.is_none() {
                 let peak = self.peak.unwrap_or(settled).max(settled);
                 self.undo = Some(LevelUndo { settled, peak, gained: self.gained, levelups: self.levelups, missing_level: self.missing_level, level: *level });
             }
-            let a = need(table, *level);
+            // The header may show the new level already (the strip was unreadable for a while):
+            // then this is that level-up, not one more.
+            if self.raised.take().is_none() {
+                *level += 1;
+            }
+            self.max_level = Some(*level);
+            let a = need(table, *level - 1);
             // The rest of the old level counts from its highest fill.
             let from = self.peak.unwrap_or(settled).max(settled);
-            *level += 1;
             let b = need(table, *level);
             self.peak = Some(f);
+            self.last_drop = None;
             if credit {
                 self.levelups += 1;
                 match (a, b) {
@@ -293,6 +403,7 @@ impl BarTracker {
             if credit {
                 self.lost += l;
             }
+            self.last_drop = Some((if credit { l } else { 0.0 }, 0));
             BarEvent::Drop(l)
         }
     }
@@ -495,5 +606,159 @@ mod tests {
         bt.update(0.4, 200, true, &t, &mut lvl);
         assert_eq!(bt.update(0.4, 200, true, &t, &mut lvl), BarEvent::NoTable(40));
         assert_eq!(bt.missing_level, Some(40));
+    }
+
+    #[test]
+    fn a_level_up_under_a_wide_cover_counts() {
+        // A chat window over the bar from 45 % on: the fill end goes under it, and the next
+        // reading is the new level near empty. Taken as a drop, that swallowed the rest of the
+        // level and the new level's gains up to 45 %.
+        let t = default_base_table();
+        let (n66, n67) = (need(&t, 66).unwrap() as f64, need(&t, 67).unwrap() as f64);
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.40, 0.40, 0.45, 0.45] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        bt.hidden = true;
+        assert_eq!(bt.update(0.02, 421, true, &t, &mut lvl), BarEvent::None);
+        assert_eq!(bt.update(0.02, 421, true, &t, &mut lvl), BarEvent::LevelUp);
+        assert_eq!((lvl, bt.levelups), (67, 1));
+        let expect = 0.05 * n66 + 0.55 * n66 + 0.02 * n67;
+        assert!((bt.gained - expect).abs() < 1.0, "{} vs {}", bt.gained, expect);
+        assert!(!bt.hidden);
+        // Without the cover the same drop stays a drop.
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.45, 0.45, 0.02, 0.02] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        assert_eq!((lvl, bt.levelups), (66, 0));
+        assert!((bt.lost - 0.43 * n66).abs() < 1.0, "{}", bt.lost);
+        // A reading at the same fill after the cover clears the flag.
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        bt.update(0.45, 421, true, &t, &mut lvl);
+        bt.update(0.45, 421, true, &t, &mut lvl);
+        bt.hidden = true;
+        bt.update(0.45, 421, true, &t, &mut lvl);
+        assert!(!bt.hidden);
+    }
+
+    #[test]
+    fn a_level_up_the_header_reports_after_a_drop_is_booked() {
+        // The strip was unreadable at the level-up: the bar then read 2 % against 45 % before
+        // (a drop); half a minute later the header shows the new level.
+        let t = default_base_table();
+        let (n66, n67) = (need(&t, 66).unwrap() as f64, need(&t, 67).unwrap() as f64);
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.45, 0.45, 0.02, 0.02] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        assert_eq!(lvl, 66);
+        assert!(bt.lost > 0.0);
+        let mut hdr = 67u32;
+        for _ in 0..HEADER_HOLD - 1 {
+            assert_eq!(bt.update(0.02, 421, true, &t, &mut hdr), BarEvent::None);
+        }
+        assert_eq!(bt.levelups, 0);
+        bt.update(0.02, 421, true, &t, &mut hdr);
+        assert_eq!((hdr, bt.levelups), (67, 1));
+        let expect = 0.55 * n66 + 0.02 * n67;
+        assert!((bt.gained - expect).abs() < 1.0, "{} vs {}", bt.gained, expect);
+        assert_eq!(bt.lost, 0.0);
+        // Gains at the new level count from here.
+        bt.update(0.03, 421, true, &t, &mut hdr);
+        bt.update(0.03, 421, true, &t, &mut hdr);
+        assert!((bt.gained - (expect + 0.01 * n67)).abs() < 1.0, "{}", bt.gained);
+    }
+
+    #[test]
+    fn a_level_up_the_header_reports_with_a_stale_bar_starts_the_new_level() {
+        // The strip was unreadable for an hour around the level-up; the fill reads 40 % before
+        // and after. The header's new level: the rest of the old level, and the fill now is the
+        // new level's.
+        let t = default_base_table();
+        let (n66, n67) = (need(&t, 66).unwrap() as f64, need(&t, 67).unwrap() as f64);
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        bt.update(0.40, 421, true, &t, &mut lvl);
+        bt.update(0.40, 421, true, &t, &mut lvl);
+        let mut hdr = 67u32;
+        for _ in 0..HEADER_HOLD {
+            bt.update(0.40, 421, true, &t, &mut hdr);
+        }
+        assert_eq!(bt.levelups, 1);
+        assert!((bt.gained - 0.60 * n66).abs() < 1.0, "{}", bt.gained);
+        // The next settled reading is the new level's fill, counted from zero.
+        assert_eq!(bt.update(0.41, 421, true, &t, &mut hdr), BarEvent::None);
+        assert!(matches!(bt.update(0.41, 421, true, &t, &mut hdr), BarEvent::Gain(_)));
+        assert!((bt.gained - (0.60 * n66 + 0.41 * n67)).abs() < 1.0, "{}", bt.gained);
+        bt.update(0.42, 421, true, &t, &mut hdr);
+        bt.update(0.42, 421, true, &t, &mut hdr);
+        assert!((bt.gained - (0.60 * n66 + 0.42 * n67)).abs() < 1.0, "{}", bt.gained);
+    }
+
+    #[test]
+    fn the_header_lagging_behind_the_bars_level_up_adds_nothing() {
+        let t = default_base_table();
+        let (n66, n67) = (need(&t, 66).unwrap() as f64, need(&t, 67).unwrap() as f64);
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        for f in [0.95, 0.95, 0.02, 0.02] {
+            bt.update(f, 421, true, &t, &mut lvl);
+        }
+        assert_eq!((lvl, bt.levelups), (67, 1));
+        let expect = 0.05 * n66 + 0.02 * n67;
+        // The header still says 66 for half a minute, then 67: no second level-up.
+        for _ in 0..40 {
+            let mut hdr = 66u32;
+            bt.update(0.02, 421, true, &t, &mut hdr);
+            assert_eq!(hdr, 66);
+        }
+        for _ in 0..2 * HEADER_HOLD {
+            let mut hdr = 67u32;
+            bt.update(0.02, 421, true, &t, &mut hdr);
+        }
+        assert_eq!(bt.levelups, 1);
+        assert!((bt.gained - expect).abs() < 1.0, "{} vs {}", bt.gained, expect);
+        // The header shows the new level before the bar's drop (the strip was unreadable for a
+        // while): the drop is that level-up, not one more.
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        bt.update(0.95, 421, true, &t, &mut lvl);
+        bt.update(0.95, 421, true, &t, &mut lvl);
+        let mut hdr = 67u32;
+        bt.update(0.02, 421, true, &t, &mut hdr);
+        bt.update(0.02, 421, true, &t, &mut hdr);
+        assert_eq!((hdr, bt.levelups), (67, 1));
+        assert!((bt.gained - expect).abs() < 1.0, "{}", bt.gained);
+    }
+
+    #[test]
+    fn a_header_level_that_flips_back_is_no_level_up() {
+        let t = default_base_table();
+        let mut bt = BarTracker::default();
+        let mut lvl = 66u32;
+        bt.update(0.40, 421, true, &t, &mut lvl);
+        bt.update(0.40, 421, true, &t, &mut lvl);
+        for _ in 0..HEADER_HOLD - 1 {
+            let mut hdr = 67u32;
+            bt.update(0.40, 421, true, &t, &mut hdr);
+        }
+        let mut hdr = 66u32;
+        bt.update(0.40, 421, true, &t, &mut hdr);
+        for _ in 0..HEADER_HOLD - 1 {
+            let mut hdr = 67u32;
+            bt.update(0.40, 421, true, &t, &mut hdr);
+        }
+        assert_eq!((bt.levelups, bt.gained), (0, 0.0));
+        // A new character two levels up (the engine starts a new tracker, but even so).
+        let mut hdr = 68u32;
+        for _ in 0..2 * HEADER_HOLD {
+            bt.update(0.40, 421, true, &t, &mut hdr);
+        }
+        assert_eq!((bt.levelups, bt.gained), (0, 0.0));
     }
 }
