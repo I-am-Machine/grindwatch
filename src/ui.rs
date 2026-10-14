@@ -39,7 +39,7 @@ const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
 const PORTRAIT_HOW: &str = "Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.";
 /// Width the buttons and the character list on the right of the header take, with some space.
-const HEADER_RIGHT: f32 = 376.0;
+const HEADER_RIGHT: f32 = 440.0;
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
@@ -979,22 +979,19 @@ impl App {
         p.line_segment([v(0.6, -4.6), v(2.0, -1.6)], Stroke::new(1.3, ribbon));
     }
 
-    fn bell_chip_width(ui: &egui::Ui, times: Option<&str>) -> f32 {
-        times.map_or(24.0, |t| 27.0 + ui.painter().layout_no_wrap(t.to_string(), reg(12.0), TEXT).size().x)
-    }
-
-    /// The storage plan in the header: a small bell (our own drawing) and the deadline of the
-    /// next run; red when it is due within 15 minutes.
-    fn bell_chip(ui: &mut egui::Ui, active: bool, urgent: bool, times: Option<&str>) -> egui::Response {
-        let font = reg(12.0);
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(Self::bell_chip_width(ui, times), 24.0), Sense::click());
+    /// The storage plan in the header, one of the buttons on the right: the bell (our own
+    /// drawing), red with a dot when the next run is due within 15 minutes; the deadline is in
+    /// the tooltip.
+    fn bell_button(ui: &mut egui::Ui, active: bool, urgent: bool) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
         let p = ui.painter();
         if resp.hovered() || active {
             p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
         }
-        Self::paint_bell(p, Pos2::new(r.left() + 11.5, r.center().y + 2.0), if urgent { BAD } else { BASE });
-        if let Some(t) = times {
-            p.text(Pos2::new(r.left() + 21.0, r.center().y), egui::Align2::LEFT_CENTER, t, font, if urgent { BAD } else { TEXT });
+        Self::paint_bell(p, Pos2::new(r.center().x, r.center().y + 2.0), if urgent { BAD } else { BASE });
+        if urgent {
+            p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, BAD);
+            p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, Stroke::new(1.5, BG));
         }
         resp
     }
@@ -3123,36 +3120,28 @@ impl eframe::App for App {
         egui::Panel::top("top").frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 6 })).show(ui, |ui| {
             ui.horizontal(|ui| {
                 // In a narrow window the buttons and the character list need the room of the title.
-                let update_w = self.update_chip_width(ui);
-                // The title needs about 190 px next to the bell and the buttons on the right.
-                let narrow = ui.available_width() < HEADER_RIGHT + 190.0 + update_w;
+                // The title needs about 190 px next to the buttons on the right.
+                let narrow = ui.available_width() < HEADER_RIGHT + 190.0;
                 if let Some(i) = &self.icon {
                     ui.add(egui::Image::new((i.id(), Vec2::splat(22.0))));
                 }
                 if !narrow {
                     ui.label(RichText::new("Grindwatch").font(semi(15.0)).color(TEXT));
                 }
-                // The storage plan, right by the name: a bell with the deadline of the next run; a
-                // click opens the plan and its settings (night, time away, WoE).
+                // The storage plan: the deadline of the next run, for the bell among the buttons.
                 let next = {
                     let s = self.shared.lock().unwrap();
                     let elapsed = s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
                     s.plan.first().map(|r| (r.until - elapsed, r.inventories()))
                 };
                 let when = next.map(|(u, _)| if u <= 60.0 { "jetzt".to_string() } else { (chrono::Local::now() + chrono::Duration::seconds(u as i64)).format("%H:%M").to_string() });
-                // The time only when it fits next to the buttons on the right.
-                let room = ui.available_width() - HEADER_RIGHT - update_w;
-                let times = when.as_deref().filter(|t| !narrow && Self::bell_chip_width(ui, Some(t)) <= room);
                 let what = next.map_or("Inventare", |n| n.1);
-                let tip = match &when {
+                let bell_tip = match &when {
                     Some(t) if t == "jetzt" => format!("Storage Plan: jetzt {} entleeren. Klicken für den Plan und die Zeiten.", what),
                     Some(t) => format!("Storage Plan: {} entleeren bis {}. Klicken für den Plan und die Zeiten.", what, t),
                     None => "Storage Plan: in den nächsten 24 Stunden kein Entleeren nötig. Klicken für die Zeiten.".to_string(),
                 };
                 let urgent = next.is_some_and(|(u, _)| u <= 900.0);
-                if Self::bell_chip(ui, self.show_plan, urgent, times).on_hover_text(tip).clicked() {
-                    self.show_plan = !self.show_plan;
-                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let current = self.selected.and_then(|id| views.iter().find(|v| v.id == id)).map_or(ALL.to_string(), |v| v.name.clone());
                     let mut sel = self.selected;
@@ -3212,7 +3201,11 @@ impl eframe::App for App {
                         self.show_market = false;
                     }
                     self.overlay_button(ui);
-                    self.update_chip(ui);
+                    // The storage plan and the update, in the same row as every other button.
+                    if Self::bell_button(ui, self.show_plan, urgent).on_hover_text(bell_tip).clicked() {
+                        self.show_plan = !self.show_plan;
+                    }
+                    self.update_button(ui);
                 });
             });
             self.update_panel(ui);
