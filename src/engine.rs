@@ -855,6 +855,8 @@ struct Client {
     chats: ChatWins,
     map: Option<String>,
     map_reads: VecDeque<String>,
+    /// The map whose minimap was learnt on this visit.
+    minimap_learnt: Option<String>,
     autohunt: Option<AutoHunt>,
     loading: bool,
     minimized: bool,
@@ -1104,6 +1106,7 @@ impl Client {
             chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
+            minimap_learnt: None,
             autohunt: None,
             loading: false,
             minimized: false,
@@ -1610,6 +1613,17 @@ fn weight_log_path() -> PathBuf {
     data_dir().join("gewicht-maps.json")
 }
 
+fn map_book_path() -> PathBuf {
+    data_dir().join("minimaps.json")
+}
+
+/// The maps learnt on this PC and those shipped with the program.
+fn load_map_book() -> grindwatch::minimap::MapBook {
+    let mut book: grindwatch::minimap::MapBook = grindwatch::config::load_json_or_keep(&map_book_path());
+    book.merge(&grindwatch::minimap::MapBook::shipped());
+    book
+}
+
 fn loot_log_path() -> PathBuf {
     data_dir().join("loot-maps.json")
 }
@@ -1912,6 +1926,9 @@ struct Engine {
     weight_log_dirty: bool,
     loot_log: LootLog,
     loot_log_dirty: bool,
+    /// Maps known by their minimap (see `grindwatch::minimap`), and whether it changed.
+    map_book: grindwatch::minimap::MapBook,
+    map_book_dirty: bool,
     /// The player's own item prices, copied from the UI.
     book: PriceBook,
     /// All kills per character since the recording started, kept across restarts.
@@ -1999,6 +2016,8 @@ impl Engine {
             weight_log_dirty: false,
             loot_log: load_loot_log(),
             loot_log_dirty: false,
+            map_book: load_map_book(),
+            map_book_dirty: false,
             book: PriceBook::load(&prices_path()),
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
@@ -2083,8 +2102,11 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
+                if std::mem::take(&mut self.map_book_dirty) {
+                    let _ = grindwatch::config::save_json(&map_book_path(), &self.map_book);
+                }
                 if std::mem::take(&mut self.weight_log_dirty) {
                     let _ = self.weight_log.save(&weight_log_path());
                 }
@@ -2449,10 +2471,19 @@ impl Engine {
         let (known_fp, map_known) = self.clients.get(&id).map_or((None, false), |c| (c.map_fp, c.map.is_some() && c.map_reads.len() >= 3));
         let mut map_fp = known_fp;
         let mut ocr_dur = Duration::ZERO;
+        let label = if loading || confirming { None } else { hud::map_label_box(&frame) };
+        // Without the name box (the classic look): the map by its minimap, if it is known.
+        let minimap = grindwatch::minimap::find(&frame);
+        let by_minimap = match (label, loading || confirming) {
+            (None, false) => minimap.and_then(|at| grindwatch::minimap::print(&frame, at)).and_then(|p| self.map_book.lookup(&p).map(str::to_string)),
+            _ => None,
+        };
         let map = if loading || confirming {
             None
+        } else if label.is_none() {
+            by_minimap
         } else {
-            hud::map_label_box(&frame).and_then(|(x, y, bw, bh)| {
+            label.and_then(|(x, y, bw, bh)| {
                 let crop = frame.crop(x, y, bw, bh);
                 let fp = crop.fingerprint();
                 if map_known && known_fp == Some(fp) {
@@ -2569,7 +2600,7 @@ impl Engine {
                 self.events.extend(w.autohunt(now, state));
             }
         }
-        if let Some(sig) = hud::position_signature(&frame) {
+        if let Some(sig) = hud::position_signature(&frame).or_else(|| minimap.and_then(|at| grindwatch::minimap::position_signature(&frame, at))) {
             if c.position.map_or(true, |p| p.0 != sig) {
                 c.position = Some((sig, now));
             }
@@ -2603,6 +2634,16 @@ impl Engine {
                 }
                 c.map = best;
                 c.map_at = now;
+            }
+        }
+        // A map whose name box was read: its minimap is learnt, for the classic look (once per
+        // visit and map).
+        if let (Some(m), Some(at), true) = (c.map.clone(), minimap, label.is_some()) {
+            if c.minimap_learnt.as_deref() != Some(m.as_str()) && c.map_reads.iter().filter(|r| same_map(r, &m)).count() >= 3 {
+                c.minimap_learnt = Some(m.clone());
+                if let Some(p) = grindwatch::minimap::print(&frame, at) {
+                    self.map_book_dirty |= self.map_book.learn(&m, &p);
+                }
             }
         }
         // Every chat window, each with its own line memory: a new one (or one that moved) only

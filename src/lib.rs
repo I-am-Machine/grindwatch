@@ -27,6 +27,7 @@ pub mod lobby;
 pub mod loot;
 pub mod legacy;
 pub mod lootlog;
+pub mod minimap;
 pub mod market;
 pub mod market_net;
 pub mod market_ocr;
