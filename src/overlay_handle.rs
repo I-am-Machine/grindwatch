@@ -1,5 +1,7 @@
-//! The two small buttons beside an overlay window: an eye that folds the overlay away and
-//! brings it back, and a cross to drag it to another place.
+//! The small buttons beside an overlay window: an eye that folds the overlay away and brings it
+//! back, a cross to drag it to another place, and beside a panel on a game window a circular
+//! arrow that starts the character's measurement over (`Look::reset`; the main window asks for a
+//! second click and shows a tip under it, see `client_overlay.rs`).
 //!
 //! The panels on the game windows (and usually the overview) let every click through to the
 //! game, so they cannot have buttons of their own. The buttons are a tiny window of the tracker's
@@ -11,13 +13,19 @@
 //! captures the mouse for the window the button was pressed on, so the release comes back here
 //! even when the pointer left the strip on the way.
 
-use super::{BG, JOB, LINE, MUTED, TEXT};
+use super::super::reset_arrow;
+use super::{BG, JOB, LINE, MUTED, TEXT, WARN};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The strip in points: the eye above the cross.
-pub(super) const SIZE: Vec2 = Vec2::new(22.0, 42.0);
+/// The strip's width in points; its height holds the eye above the cross, with the circular arrow
+/// between them on a panel's strip (the overview's has none).
+pub(super) const WIDTH: f32 = 22.0;
+pub(super) fn size(with_reset: bool) -> Vec2 {
+    let buttons = if with_reset { 3.0 } else { 2.0 };
+    Vec2::new(WIDTH, buttons * (BTN + INSET) + INSET)
+}
 /// Gap between the strip and the window it belongs to, in points.
 pub(super) const GAP: f32 = 3.0;
 const BTN: f32 = 18.0;
@@ -38,6 +46,9 @@ pub(super) enum Event {
     MoveTo((f32, f32)),
     /// The button was let go.
     MoveEnd,
+    /// The circular arrow was clicked: start the character's measurement over (the main window
+    /// asks for a second click first).
+    Reset,
 }
 
 /// Shared between the main window and the strip's window.
@@ -45,6 +56,8 @@ pub(super) enum Event {
 struct Shared {
     events: Mutex<Vec<Event>>,
     moving: AtomicBool,
+    /// The mouse is on the circular arrow (the main window shows its tip).
+    reset_hover: AtomicBool,
 }
 
 impl Shared {
@@ -64,6 +77,8 @@ pub(super) struct Look {
     /// The overlay is folded away: the eye then shows it again.
     pub hidden: bool,
     pub opacity: f32,
+    /// The strip has the circular arrow (a panel's), and whether it waits for the second click.
+    pub reset: Option<bool>,
 }
 
 /// One strip in the main window.
@@ -95,6 +110,11 @@ impl Handle {
         self.shared.moving.store(false, Ordering::Relaxed);
     }
 
+    /// The mouse is on the circular arrow.
+    pub fn reset_hovered(&self) -> bool {
+        self.shared.reset_hover.load(Ordering::Relaxed)
+    }
+
     /// Shows the strip at `pos` (points of its monitor), or keeps its window hidden.
     pub fn show(&mut self, ctx: &egui::Context, vid: egui::ViewportId, title: String, pos: Pos2, visible: bool, look: Look) {
         let builder = egui::ViewportBuilder::default()
@@ -107,7 +127,7 @@ impl Handle {
             // Takes clicks, never the focus: the game client keeps it.
             .with_active(false)
             .with_position(pos)
-            .with_inner_size(SIZE)
+            .with_inner_size(size(look.reset.is_some()))
             .with_visible(visible);
         let shared = self.shared.clone();
         ctx.show_viewport_deferred(vid, builder, move |ui, _| paint(ui, &shared, look));
@@ -133,7 +153,7 @@ impl Handle {
 /// left where the right side would leave `right_limit`.
 pub(super) fn beside(rect: Rect, right_limit: f32) -> Pos2 {
     let right = rect.right() + GAP;
-    let x = if right + SIZE.x <= right_limit { right } else { rect.left() - GAP - SIZE.x };
+    let x = if right + WIDTH <= right_limit { right } else { rect.left() - GAP - WIDTH };
     Pos2::new(x, rect.top() + 2.0)
 }
 
@@ -147,9 +167,12 @@ fn paint(ui: &mut egui::Ui, shared: &Shared, look: Look) {
     p.rect(rect, CornerRadius::same(7), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 236), Stroke::new(1.0, LINE), StrokeKind::Inside);
     let eye = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + INSET + BTN / 2.0), Vec2::splat(BTN));
     let cross = Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - INSET - BTN / 2.0), Vec2::splat(BTN));
+    // The circular arrow between them, on a panel's strip.
+    let reset = look.reset.map(|armed| (Rect::from_center_size(Pos2::new(rect.center().x, eye.center().y + BTN + INSET), Vec2::splat(BTN)), armed));
     let t = ui.interact(eye, ui.id().with("overlay_eye"), Sense::click());
     let m = ui.interact(cross, ui.id().with("overlay_move"), Sense::click_and_drag());
     let moving = shared.moving.load(Ordering::Relaxed);
+    let mut told = false;
 
     let eye_behind = if t.hovered() { LINE } else { BG };
     if t.hovered() {
@@ -164,8 +187,29 @@ fn paint(ui: &mut egui::Ui, shared: &Shared, look: Look) {
         ctx.set_cursor_icon(if moving { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Move });
     }
     move_icon(&p, cross.center(), if m.hovered() || moving { TEXT } else { MUTED });
+    if let Some((r, armed)) = reset {
+        let a = ui.interact(r, ui.id().with("overlay_reset"), Sense::click());
+        let hovered = a.hovered();
+        // The main window shows the tip under the arrow while the mouse is on it.
+        if shared.reset_hover.swap(hovered, Ordering::Relaxed) != hovered {
+            told = true;
+        }
+        // Armed, waiting for the second click: in the warning colour on a tinted ground.
+        if armed {
+            p.rect_filled(r, CornerRadius::same(5), Color32::from_rgba_unmultiplied(255, 196, 92, 40));
+        } else if hovered {
+            p.rect_filled(r, CornerRadius::same(5), LINE);
+        }
+        if hovered {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        reset_arrow(&p, r.center(), if armed { WARN } else if hovered { TEXT } else { MUTED });
+        if a.clicked() {
+            shared.push(Event::Reset);
+            told = true;
+        }
+    }
 
-    let mut told = false;
     if t.clicked() {
         shared.push(Event::Toggle);
         told = true;
@@ -235,7 +279,13 @@ mod tests {
         let r = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 47.0));
         assert_eq!(beside(r, 1920.0), Pos2::new(400.0 + GAP, 52.0));
         // No room on the right: on the left.
-        assert_eq!(beside(r, 410.0), Pos2::new(100.0 - GAP - SIZE.x, 52.0));
+        assert_eq!(beside(r, 410.0), Pos2::new(100.0 - GAP - WIDTH, 52.0));
+    }
+
+    #[test]
+    fn a_panel_strip_has_room_for_the_arrow() {
+        assert_eq!(size(false), Vec2::new(22.0, 42.0));
+        assert_eq!(size(true), Vec2::new(22.0, 62.0));
     }
 
     #[test]

@@ -20,12 +20,15 @@
 //! of them), so ten panels stay cheap. A small watcher thread polls the game windows' places and
 //! wakes the main window only when one moved, was minimized or got covered.
 //!
-//! Beside each panel sit its two small buttons (see `overlay_handle.rs`): the eye folds all
-//! panels away and back, the cross drags them to another place, the same in every game window.
+//! Beside each panel sit its small buttons (see `overlay_handle.rs`): the eye folds all panels
+//! away and back, the cross drags them to another place, the same in every game window, and the
+//! circular arrow starts the character's measurement over, like "Messung neu starten" in its
+//! view. A second click within `RESET_CONFIRM` confirms it; until then the arrow is lit, and a
+//! tip of ours under it (the calculator button's tip window) says what the click does.
 
 use super::super::{run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -41,8 +44,9 @@ use std::time::{Duration, Instant};
 /// Window title of a panel, followed by the game window's id. Our own windows are found by it
 /// (Windows), see `super::win`.
 pub(super) const TITLE_PREFIX: &str = "Grindwatch Overlay · ";
-/// Window titles of a calculator button (followed by the game window's id) and of its tip. They
-/// start like a panel's, so one search finds them all.
+/// Window titles of a calculator button (followed by the game window's id) and of the tip under
+/// the calculator button or the circular arrow the mouse is on. They start like a panel's, so one
+/// search finds them all.
 const BUTTON_TITLE: &str = "Grindwatch Overlay · Rechner · ";
 const TIP_TITLE: &str = "Grindwatch Overlay · Rechner-Tipp";
 /// A hidden window of ours that exists while the panels are on (see `keeper`).
@@ -102,6 +106,10 @@ const BUTTON_H: f32 = 22.0;
 const BUTTON_GAP: i32 = 4;
 const BUTTON_LABEL: &str = "Rechner";
 const TIP_TEXT: &str = "Diesen Char im Landgris-Rechner öffnen";
+/// The tips of the circular arrow beside a panel: before the first click, and while it waits for
+/// the second.
+const RESET_TIP: &str = "Messung dieses Chars neu starten (zweimal klicken)";
+const RESET_TIP_ARMED: &str = "Nochmal klicken, dann beginnt die Messung neu";
 const F_TIP: f32 = 12.0;
 const TIP_PAD: f32 = 8.0;
 const TIP_H: f32 = 22.0;
@@ -627,13 +635,13 @@ fn calc_button(ui: &mut egui::Ui, id: isize, opacity: f32, events: &ButtonEvents
     }
 }
 
-/// The tip of the calculator buttons: what a click does, on a dark tile.
-fn paint_tip(ui: &mut egui::Ui, opacity: f32) {
+/// The tip under a calculator button or a circular arrow: what a click does, on a dark tile.
+fn paint_tip(ui: &mut egui::Ui, opacity: f32, tip: &str) {
     ui.multiply_opacity(opacity);
     let rect = ui.max_rect().shrink(0.5);
     let p = ui.painter();
     p.rect(rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 245), Stroke::new(1.0, LINE), StrokeKind::Inside);
-    text(p, Pos2::new(rect.left() + TIP_PAD, rect.center().y), Align2::LEFT_CENTER, TIP_TEXT, reg(F_TIP), TEXT, rect.width() - 2.0 * TIP_PAD);
+    text(p, Pos2::new(rect.left() + TIP_PAD, rect.center().y), Align2::LEFT_CENTER, tip, reg(F_TIP), TEXT, rect.width() - 2.0 * TIP_PAD);
 }
 
 /// Where the panels sit in the game windows: at one of the fixed places, or where they were
@@ -699,9 +707,10 @@ fn equip_button_place(a: ClientArea, win: (i32, i32, i32, i32), button: (u32, u3
     (a.x + x.min(aw - bw).max(0), a.y + y.min(ah - bh).max(0))
 }
 
-/// Top left corner of the button's tip (`tip` screen pixels): below the button at `at` (screen),
-/// reaching away from the equipment window `win`, or above the button where there is no room
-/// below. Inside the client area, as far as it is large enough.
+/// Top left corner of the tip (`tip` screen pixels) of a button of `button` pixels at `at`
+/// (screen): below it, reaching away from the window `win` it belongs to (client pixels: the
+/// equipment window of a calculator button, the panel of its strip of small buttons), or above
+/// the button where there is no room below. Inside the client area, as far as it is large enough.
 fn tip_place(a: ClientArea, win: (i32, i32, i32, i32), at: (i32, i32), button: (u32, u32), tip: (u32, u32)) -> (i32, i32) {
     let (aw, ah, bw, bh, tw, th) = (a.w as i32, a.h as i32, button.0 as i32, button.1 as i32, tip.0 as i32, tip.1 as i32);
     let (bx, by) = (at.0 - a.x, at.1 - a.y);
@@ -909,7 +918,7 @@ struct Shown {
     button_painted: Option<f32>,
     /// Where the button's tip goes (points of the tip's monitor), placed with the button.
     tip: Option<Pos2>,
-    /// The panel's two small buttons beside it.
+    /// The panel's small buttons beside it.
     handle: Handle,
 }
 
@@ -921,10 +930,12 @@ pub(super) struct ClientOverlays {
     /// Clicks on the calculator buttons and the one the mouse is on, handed over from their
     /// windows.
     events: Arc<ButtonEvents>,
-    /// The tip under the button the mouse is on (one for all of them), and the opacity it was
-    /// last painted with.
+    /// The tip under the calculator button or circular arrow the mouse is on (one for all of
+    /// them), its text (kept while it is hidden, so its window keeps its size), and the opacity
+    /// and text it was last painted with.
     tip: OwnWindow,
-    tip_painted: Option<f32>,
+    tip_text: &'static str,
+    tip_painted: Option<(f32, &'static str)>,
     #[cfg(windows)]
     searched: Option<Instant>,
     #[cfg(windows)]
@@ -938,6 +949,7 @@ impl ClientOverlays {
             shown: HashMap::new(),
             events: Arc::new(ButtonEvents::default()),
             tip: OwnWindow::default(),
+            tip_text: TIP_TEXT,
             tip_painted: None,
             #[cfg(windows)]
             searched: None,
@@ -1062,7 +1074,8 @@ impl App {
     /// The panels on the game windows while they are switched on, and the calculator button at
     /// every open equipment window while the overlay is on (whatever kind). Called every frame
     /// of the main window, which the engine and the watcher wake when something changed.
-    /// Returns what happened on the panels' small buttons since the last frame.
+    /// Returns what happened on the panels' small buttons since the last frame (the circular
+    /// arrow's second click is decided by `overlay_events`).
     pub(super) fn client_overlays(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, plan_show: bool) -> Vec<(Target, Event)> {
         let panels_on = o.on && o.per_client;
         let buttons_on = o.on && o.calc_button;
@@ -1100,35 +1113,45 @@ impl App {
         let main_ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0) * ctx.zoom_factor();
         let ppp = |vid: egui::ViewportId| ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.native_pixels_per_point)).map_or(main_ppp, |p| p * ctx.zoom_factor());
         let px = |v: f32, k: f32| (v * k).ceil() as u32;
-        let tip_size = Vec2::new((ctx.fonts_mut(|f| f.layout_no_wrap(TIP_TEXT.to_string(), reg(F_TIP), TEXT).size().x) + 2.0 * TIP_PAD).ceil(), TIP_H);
+        let tip_size = |tip: &str| Vec2::new((ctx.fonts_mut(|f| f.layout_no_wrap(tip.to_string(), reg(F_TIP), TEXT).size().x) + 2.0 * TIP_PAD).ceil(), TIP_H);
+        let calc_tip = tip_size(TIP_TEXT);
         let tk = ppp(tip_viewport_id());
+        // An armed circular arrow stands down once its second click stays away too long.
+        if self.overlay.reset_ask.is_some_and(|(_, t)| t.elapsed() > RESET_CONFIRM) {
+            self.overlay.reset_ask = None;
+        }
+        if let Some((_, t)) = self.overlay.reset_ask {
+            ctx.request_repaint_after(RESET_CONFIRM.saturating_sub(t.elapsed()) + Duration::from_millis(50));
+        }
         // A panel being dragged: its place right now, else the saved one.
         let at = match self.overlay.drag.or(o.offset.map(|[x, y]| (x, y))) {
             Some((x, y)) => Place::Free(x, y),
             None => Place::Anchor(o.anchor),
         };
-        let asks = entries
+        let asks: Vec<Ask> = entries
             .iter()
             .map(|(id, _, panel, equip)| {
                 let (k, bk, kh) = (ppp(viewport_id(*id)), ppp(button_viewport_id(*id)), ppp(handle_id(*id)));
+                let strip = handle::size(true);
                 Ask {
                     id: *id,
                     sizes: panel.as_ref().map(|p| Sizes {
                         panel: (px(p.size().x, k), px(p.size().y, k)),
-                        handle: (px(handle::SIZE.x, kh), px(handle::SIZE.y, kh)),
+                        handle: (px(strip.x, kh), px(strip.y, kh)),
                         gap: (handle::GAP * k).round() as i32,
                         // Level with the panel's top: the figures sit there.
                         dy: 0,
                     }),
-                    button: equip.map(|win| ButtonAsk { size: (px(BUTTON_W, bk), px(BUTTON_H, bk)), tip: (px(tip_size.x, tk), px(tip_size.y, tk)), win }),
+                    button: equip.map(|win| ButtonAsk { size: (px(BUTTON_W, bk), px(BUTTON_H, bk)), tip: (px(calc_tip.x, tk), px(calc_tip.y, tk)), win }),
                 }
             })
             .collect();
-        clients.watcher.ask(Request { at, panels: asks });
+        clients.watcher.ask(Request { at, panels: asks.clone() });
         let spots = clients.watcher.spots();
         clients.shown.retain(|id, _| spots.contains_key(id) && entries.iter().any(|e| e.0 == *id));
-        let look = Look { hidden: o.hidden, opacity };
         let mut events = Vec::new();
+        // The tip under the circular arrow the mouse is on, and its text.
+        let mut strip_tip: Option<(Pos2, &'static str)> = None;
         for (id, _, panel, equip) in entries {
             // Not looked at yet, or the game window is gone: no window (yet).
             let Some(spot) = spots.get(&id).copied() else { continue };
@@ -1136,11 +1159,14 @@ impl App {
             let at = |p: (i32, i32), k: f32| Pos2::new(p.0 as f32 / k, p.1 as f32 / k);
             match panel {
                 Some(panel) => {
-                    // The two small buttons: while the panel may be seen, and while the panels
-                    // are folded away (then they are all that is left, to bring them back).
+                    // The small buttons: while the panel may be seen, and while the panels are
+                    // folded away (then they are all that is left, to bring them back). The
+                    // circular arrow lit while it waits for its second click.
                     let wanted = !o.only_warnings || !panel.warnings.is_empty();
                     let kh = ppp(handle_id(id));
                     let title = format!("{}{:x}", handle::TITLE_PREFIX, id);
+                    let armed = self.overlay.reset_ask.is_some_and(|(a, _)| a == id);
+                    let look = Look { hidden: o.hidden, opacity, reset: Some(armed) };
                     if spot.handle_show {
                         let hpos = at(spot.handle, kh);
                         st.handle.show(ctx, handle_id(id), title, hpos, o.hidden || (wanted && spot.show), look);
@@ -1153,7 +1179,22 @@ impl App {
                         st.handle.stop_moving();
                         events.push((Target::Panel(id), Event::MoveEnd));
                     }
-                    Self::show_panel(ctx, st, id, panel, &spot, o.only_warnings, o.hidden, ppp(viewport_id(id)));
+                    // The tip under the arrow while the mouse is on it: below the strip, reaching
+                    // away from the panel.
+                    if st.handle.visible && st.handle.reset_hovered() {
+                        if let Some(s) = asks.iter().find(|a| a.id == id).and_then(|a| a.sizes) {
+                            let tip = if armed { RESET_TIP_ARMED } else { RESET_TIP };
+                            let size = tip_size(tip);
+                            let a = spot.area;
+                            let panel_win = (spot.pos.0 - a.x, spot.pos.1 - a.y, s.panel.0 as i32, s.panel.1 as i32);
+                            let p = tip_place(a, panel_win, spot.handle, s.handle, (px(size.x, tk), px(size.y, tk)));
+                            strip_tip = Some((at(p, tk), tip));
+                        }
+                    }
+                    // Just started over: its fresh figures show at once, not with the next
+                    // `VALUES_EVERY`.
+                    let fresh = self.overlay.reset_sent.is_some_and(|(r, t)| r == id && t.elapsed() <= RESET_FRESH);
+                    Self::show_panel(ctx, st, id, panel, &spot, o.only_warnings, o.hidden, ppp(viewport_id(id)), fresh);
                 }
                 None => {
                     // The panels are off: its window closes with this frame.
@@ -1191,20 +1232,24 @@ impl App {
                 }
             }
         }
-        // The tip under the button the mouse is on.
+        // The tip under the calculator button or the circular arrow the mouse is on (one window
+        // for all of them; its text changes with what it is under).
         let hovered = *clients.events.hover.lock().unwrap();
-        let tip_at = hovered.and_then(|id| clients.shown.get(&id).filter(|s| s.button.visible)?.tip);
-        if tip_at.is_some() {
-            clients.tip.pos = tip_at;
+        let calc_at = hovered.and_then(|id| clients.shown.get(&id).filter(|s| s.button.visible)?.tip);
+        let tip = calc_at.map(|p| (p, TIP_TEXT)).or(strip_tip);
+        if let Some((pos, text)) = tip {
+            clients.tip.pos = Some(pos);
+            clients.tip_text = text;
         }
-        match clients.tip.pos.filter(|_| buttons_on) {
+        match clients.tip.pos {
             Some(pos) => {
-                let visible = tip_at.is_some();
+                let visible = tip.is_some();
+                let tip_text = clients.tip_text;
                 let vid = tip_viewport_id();
-                ctx.show_viewport_deferred(vid, own_window(TIP_TITLE.to_string(), pos, tip_size, visible, true), move |ui, _| paint_tip(ui, opacity));
-                if visible && (!clients.tip.visible || clients.tip_painted != Some(opacity)) {
+                ctx.show_viewport_deferred(vid, own_window(TIP_TITLE.to_string(), pos, tip_size(tip_text), visible, true), move |ui, _| paint_tip(ui, opacity, tip_text));
+                if visible && (!clients.tip.visible || clients.tip_painted != Some((opacity, tip_text))) {
                     ctx.request_repaint_of(vid);
-                    clients.tip_painted = Some(opacity);
+                    clients.tip_painted = Some((opacity, tip_text));
                 }
                 clients.tip.open = true;
                 clients.tip.visible = visible;
@@ -1235,8 +1280,10 @@ impl App {
     }
 
     /// One game window's panel: its window, placed at `spot` (`k` screen pixels per point of its
-    /// monitor), repainted when its content calls for it.
-    fn show_panel(ctx: &egui::Context, st: &mut Shown, id: isize, panel: Panel, spot: &Spot, only_warnings: bool, hidden: bool, k: f32) {
+    /// monitor), repainted when its content calls for it; `fresh`: every change at once (the
+    /// measurement was just started over).
+    #[allow(clippy::too_many_arguments)]
+    fn show_panel(ctx: &egui::Context, st: &mut Shown, id: isize, panel: Panel, spot: &Spot, only_warnings: bool, hidden: bool, k: f32, fresh: bool) {
         if spot.show {
             st.win.pos = Some(Pos2::new(spot.pos.0 as f32 / k, spot.pos.1 as f32 / k));
         }
@@ -1250,12 +1297,12 @@ impl App {
         let draw = panel.clone();
         ctx.show_viewport_deferred(vid, builder, move |ui, _| paint(ui, &draw));
         // Repainted when it comes into view and when a warning or its size changed; rates and
-        // counts now and then (see `VALUES_EVERY`).
+        // counts now and then (see `VALUES_EVERY`), at once right after a restart.
         let due = match &st.painted {
             _ if !st.win.visible => true,
             None => true,
             Some((old, _)) if **old == *panel => false,
-            Some((old, at)) if !old.urgent_change(&panel) => at.elapsed() >= VALUES_EVERY,
+            Some((old, at)) if !fresh && !old.urgent_change(&panel) => at.elapsed() >= VALUES_EVERY,
             Some(_) => true,
         };
         if visible && due {
@@ -1343,14 +1390,32 @@ mod tests {
     #[test]
     fn buttons_beside_the_panel() {
         let a = area(100, 50, 1920, 1440);
-        let s = Sizes { panel: (304, 120), handle: (22, 42), gap: 3, dy: 0 };
+        let s = Sizes { panel: (304, 120), handle: (22, 62), gap: 3, dy: 0 };
         // Right of the panel, level with its top.
         assert_eq!(handle_place(a, (900, 56), s), (900 + 304 + 3, 56));
         // At the right edge of the game window: left of the panel.
         let right = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
         assert_eq!(handle_place(a, right, s), (right.0 - 3 - 22, right.1));
         // Never outside the game window, also at its bottom edge.
-        assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 42);
+        assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 62);
+    }
+
+    #[test]
+    fn tip_under_the_arrow_beside_the_panel() {
+        let a = area(100, 50, 1920, 1440);
+        let s = Sizes { panel: (304, 120), handle: (22, 62), gap: 3, dy: 0 };
+        let tip = (260, 22);
+        // The strip right of the panel: the tip below the strip, reaching right.
+        let pos = (900, 56);
+        let strip = handle_place(a, pos, s);
+        let win = (pos.0 - a.x, pos.1 - a.y, 304, 120);
+        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0, strip.1 + 62 + TIP_GAP));
+        // At the right edge the strip stands left of the panel: the tip reaches left, away from it.
+        let pos = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
+        let strip = handle_place(a, pos, s);
+        assert_eq!(strip, (pos.0 - 3 - 22, pos.1));
+        let win = (pos.0 - a.x, pos.1 - a.y, 304, 120);
+        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0 + 22 - 260, strip.1 + 62 + TIP_GAP));
     }
 
     #[test]
