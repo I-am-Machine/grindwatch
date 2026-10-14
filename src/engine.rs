@@ -1952,6 +1952,8 @@ struct Engine {
     /// pictures of them saved in this run (with the last time).
     shops: HashMap<isize, grindwatch::market_ocr::ShopWatch>,
     shop_saves: (usize, f64),
+    /// Test mode of the market reading is on, and when that was last looked at.
+    market_test: (bool, Option<f64>),
 }
 
 /// Pictures of a character select saved per run, for tuning the lobby detection.
@@ -2019,6 +2021,7 @@ impl Engine {
             status_saves: (0, -1e9),
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
+            market_test: (false, None),
         }
     }
 
@@ -2965,8 +2968,15 @@ impl Engine {
             return Duration::ZERO;
         }
         let map = c.map.clone();
+        let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
+        // Test mode for the market reading (`debug/markt-test.flag`): every picture read and the
+        // lines the OCR gave go to `debug/markt-test/`. Looked for every few seconds only.
+        if self.market_test.1.is_none_or(|t: f64| now - t >= 5.0) {
+            self.market_test = (data_dir().join("debug").join("markt-test.flag").exists(), Some(now));
+        }
+        watch.dev = self.market_test.0;
         let ocr = &mut self.ocr;
         let mut spent = Duration::ZERO;
         // Dark text on the windows' white.
@@ -2978,8 +2988,41 @@ impl Engine {
             spent += t.elapsed();
             lines
         };
-        let out = watch.scan(frame, now, &mut self.prices, capture, &mut read);
+        let mut out = watch.scan(frame, now, &mut self.prices, capture, &mut read);
         self.shops.insert(id, watch);
+        // What the market reading saw and decided, for checking it (`debug/markt-protokoll.txt`).
+        let notes = std::mem::take(&mut out.notes);
+        let dev = std::mem::take(&mut out.dev);
+        if !notes.is_empty() || !dev.is_empty() {
+            let dir = data_dir().join("debug");
+            let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
+            let map_label = map.clone().unwrap_or_default();
+            std::thread::spawn(move || {
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join("markt-protokoll.txt");
+                // Kept small: past 256 KB the older half goes.
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+                    if let Ok(old) = std::fs::read_to_string(&path) {
+                        let cut = old.len() / 2;
+                        let from = old[cut..].find('\n').map_or(old.len(), |i| cut + i + 1);
+                        let _ = std::fs::write(&path, &old[from..]);
+                    }
+                }
+                let text: String = notes.iter().map(|n| format!("{stamp}  {who} ({map_label})  {n}\r\n")).collect();
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                    let _ = f.write_all(text.as_bytes());
+                }
+                if !dev.is_empty() {
+                    let tdir = dir.join("markt-test");
+                    let _ = std::fs::create_dir_all(&tdir);
+                    for (name, img, lines) in dev {
+                        let _ = save_png_rgba(&tdir.join(format!("{name}.png")), &img);
+                        let _ = std::fs::write(tdir.join(format!("{name}.txt")), lines);
+                    }
+                }
+            });
+        }
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();

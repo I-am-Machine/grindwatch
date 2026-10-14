@@ -15,8 +15,8 @@
 //! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map, last seen, options of the piece), newest first.
-//! - `GET /api/v1/affixes?q=matk demon&days=30`: pieces whose options contain all the words,
-//!   newest first, with their item and store.
+//! - `GET /api/v1/affixes?q=matk demon&days=30`: pieces whose options contain all the words
+//!   (without words: all pieces with options), newest first, with their item and store.
 //! - `GET /api/v1/health`.
 //! All take an optional `server=` (the server label of the prices).
 //!
@@ -383,7 +383,8 @@ impl Db {
     /// row per item, merchant, store, kind, price and map.
     pub fn affix_search(&self, q: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
-        let Some(first) = words.first() else { return Ok(Vec::new()) };
+        // Without words: the newest pieces with any options.
+        let first = words.first().cloned().unwrap_or_default();
         let esc: String = first.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
         let mut st = self
             .conn
@@ -1105,7 +1106,8 @@ mod tests {
         assert_eq!(found("matk"), [("Staff".to_string(), 99_000), ("Arc Wand".to_string(), 2_599_999)], "newest first");
         assert_eq!(found("demon matk"), [("Staff".to_string(), 99_000)]);
         assert_eq!(found("Variable casting"), [("Arc Wand".to_string(), 2_599_999)]);
-        assert!(found("hit +").is_empty() && found("").is_empty() && found("100%_").is_empty());
+        assert!(found("hit +").is_empty() && found("100%_").is_empty());
+        assert_eq!(found("").len(), 2, "without words: every piece with options");
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();

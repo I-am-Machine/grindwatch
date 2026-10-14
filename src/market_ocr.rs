@@ -751,6 +751,18 @@ fn picked_row(lines: &[TextLine], band: &[usize], scan: &mut StoreScan) -> Optio
     Some(scan.rows.len() - 1)
 }
 
+/// The title bar of a store window as black text on white for the OCR: the client draws the
+/// title black (with a white edge) on a blue gradient, which thins the letters for the OCR
+/// ("Merc ant Shop"). Everything above `bottom` of the crop, the rows below are left out.
+pub fn title_for_ocr(crop: &Rgba, bottom: u32) -> Rgba {
+    let mut out = crop.crop(0, 0, crop.w, bottom.min(crop.h).max(1));
+    for px in out.data.chunks_exact_mut(4) {
+        let v = if px[0].max(px[1]).max(px[2]) < 70 { 0 } else { 255 };
+        px.copy_from_slice(&[v, v, v, 255]);
+    }
+    out
+}
+
 /// What an item window shows of the piece: its name and its random options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemInfo {
@@ -854,6 +866,28 @@ pub struct Outcome {
     pub capture: Option<(Rgba, String)>,
     /// An OCR read was made.
     pub read: bool,
+    /// What was read and decided, one line each, for `debug/markt-protokoll.txt`.
+    pub notes: Vec<String>,
+    /// With `ShopWatch::dev`: every picture read and the lines the OCR gave (name, picture,
+    /// lines), to build tests from.
+    pub dev: Vec<(String, Rgba, String)>,
+}
+
+/// The lines of an OCR read as text: position, size and text per line.
+pub fn lines_text(lines: &[TextLine]) -> String {
+    lines.iter().map(|l| format!("{:.0} {:.0} {:.0} {:.0} | {}\n", l.x, l.y, l.w, l.h, l.text)).collect()
+}
+
+fn zeny(v: u64) -> String {
+    let s = v.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Store windows of one client over time: which panels were read, and the store being looked at.
@@ -863,6 +897,8 @@ pub struct ShopWatch {
     session: Option<Session>,
     /// What the last tuning picture showed (the same store is not saved twice).
     last_capture: Option<u64>,
+    /// Keep every picture read and its lines in `Outcome::dev` (tests from real reads).
+    pub dev: bool,
 }
 
 impl ShopWatch {
@@ -895,12 +931,21 @@ impl ShopWatch {
             }
             let Some(mut lines) = ocr(&crop) else { continue };
             out.read = true;
+            let stamp = format!("{:.0}", now * 10.0);
+            if self.dev {
+                out.dev.push((format!("{stamp}_panel"), crop.clone(), lines_text(&lines)));
+            }
             // The picked row is white on blue, which the read for dark text misses: it is read
             // on its own and takes the place of what was read there.
             let band = picked_band(&crop);
             let mut band_lines: Vec<usize> = Vec::new();
             if let Some(b) = band {
-                if let Some(picked) = ocr(&picked_for_ocr(&crop, b)) {
+                let pic = picked_for_ocr(&crop, b);
+                let read = ocr(&pic);
+                if self.dev {
+                    out.dev.push((format!("{stamp}_markiert_{}_{}", b.x, b.y), pic, read.as_deref().map(lines_text).unwrap_or_default()));
+                }
+                if let Some(picked) = read {
                     lines.retain(|l| {
                         let cy = l.y + l.h / 2.0;
                         !(cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32)
@@ -916,6 +961,21 @@ impl ShopWatch {
             if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
                 scan.selected = picked_row(&lines, &band_lines, &mut scan);
             }
+            // The merchant from the title bar, read on its own: the gradient behind it costs the
+            // OCR letters in the read of the whole window.
+            if scan.usable() && !scan.own && !scan.npc {
+                let top = scan.rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+                if top > 14.0 && top < crop.h as f32 {
+                    let pic = title_for_ocr(&crop, (top - 2.0) as u32);
+                    let read = ocr(&pic);
+                    if self.dev {
+                        out.dev.push((format!("{stamp}_titel"), pic, read.as_deref().map(lines_text).unwrap_or_default()));
+                    }
+                    if let Some(m) = read.iter().flatten().filter_map(|l| merchant_in_title(&l.text).map(|m| (l.y, m))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1) {
+                        scan.merchant = Some(m);
+                    }
+                }
+            }
             let info = if scan.usable() { None } else { parse_item_info(&lines, db) };
             let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() || info.is_some() };
             match li {
@@ -924,7 +984,8 @@ impl ShopWatch {
             }
             if let Some(kind) = scan.kind.filter(|_| scan.usable()) {
                 let s = match self.session.take() {
-                    Some(s) if same_place(&s.key, &area) && s.kind == kind => s,
+                    // Another merchant's store in the same place is another store.
+                    Some(s) if same_place(&s.key, &area) && s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant) => s,
                     _ => Session {
                         key: area,
                         kind,
@@ -940,9 +1001,8 @@ impl ShopWatch {
                     },
                 };
                 let mut s = Session { fp, key: area, ..s };
-                if scan.merchant.is_some() {
-                    s.merchant = scan.merchant.clone();
-                }
+                // Only what this read showed: a merchant not read is none rather than the last.
+                s.merchant = scan.merchant.clone();
                 if scan.title.is_some() {
                     s.title = scan.title.clone();
                 }
@@ -967,10 +1027,34 @@ impl ShopWatch {
                 out.kind = Some(kind);
                 out.shop = s.title.clone();
                 out.merchant = s.merchant.clone();
+                out.notes.push(format!(
+                    "{}: Händler {}, {} Zeilen, {} neu{}",
+                    if kind == StoreKind::Vending { "Verkaufsstand" } else { "Kauf-Shop" },
+                    s.merchant.as_deref().unwrap_or("nicht gelesen"),
+                    scan.rows.len(),
+                    out.rows.len(),
+                    s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default()
+                ));
                 self.session = Some(s);
             }
             // An item window over a store: the options of the piece go with its row, the picked
             // one, or the only row of that item.
+            if let Some(i) = &info {
+                let to = match (&self.session, i.affixes.is_empty()) {
+                    (_, true) => "ohne Affixe".to_string(),
+                    (None, false) => "kein Shop offen, nicht zugeordnet".to_string(),
+                    (Some(s), false) => {
+                        let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
+                        match &s.picked {
+                            Some(r) if same_piece(&r.item, &i.item) => format!("an die markierte Zeile ({} z)", zeny(r.price)),
+                            _ if same == 1 => "an die einzige Zeile dieses Items".to_string(),
+                            Some(r) => format!("nicht zugeordnet: markiert ist {}, {} Zeilen {}", r.item, same, i.item),
+                            None => format!("nicht zugeordnet: keine Zeile markiert, {} Zeilen {}", same, i.item),
+                        }
+                    }
+                };
+                out.notes.push(format!("Item-Fenster: {}, Affixe: {}, {}", i.item, if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
+            }
             if let (Some(info), Some(s)) = (info.filter(|i| !i.affixes.is_empty()), self.session.as_mut()) {
                 let row = s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
                     let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();

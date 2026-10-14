@@ -561,6 +561,8 @@ pub enum Cmd {
     Observe(Vec<Observation>),
     Config(MarketConfig),
     Search(String),
+    /// Pieces whose options contain the words.
+    AffixSearch(String),
     Detail(String),
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
@@ -770,6 +772,7 @@ impl Worker {
                 }
             }
             Cmd::Search(q) => self.query_search(q),
+            Cmd::AffixSearch(q) => self.query_affixes(q),
             Cmd::Detail(item) => self.query_detail(item),
             Cmd::Batch(items) => self.query_batch(items),
             Cmd::Flush => self.next_upload = Instant::now(),
@@ -905,18 +908,19 @@ impl Worker {
 
     fn query_search(&self, q: String) {
         let text = q.trim().to_string();
-        let words = text.clone();
-        self.ask(q.clone(), |s| &mut s.search, move |url| {
+        self.ask(q, |s| &mut s.search, move |url| {
             let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}", url, enc(&text)))?;
             Ok(v.items)
         });
-        // The same text among the options of the pieces ("MATK", "Demon"); servers before 1.2.5
-        // do not know this, then there are none.
+    }
+
+    /// Pieces whose options contain the words ("MATK", "Demon"); without words the newest pieces
+    /// with options.
+    fn query_affixes(&self, q: String) {
+        let words = q.trim().to_string();
         self.ask(q, |s| &mut s.affix_search, move |url| {
-            if words.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
-                return Ok(Vec::new());
-            }
-            Ok(get_json::<OffersReply>(&format!("{}/api/v1/affixes?q={}&days=30", url, enc(&words))).map_or_else(|_| Vec::new(), |r| r.offers))
+            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&days=30", url, enc(&words)))?;
+            Ok(v.offers)
         });
     }
 
@@ -1091,6 +1095,11 @@ pub fn set_config(cfg: MarketConfig) {
         h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg = cfg.clone();
         let _ = h.tx.send(Cmd::Config(cfg));
     }
+}
+
+/// The search by options of the pieces.
+pub fn affix_search(q: &str) {
+    send(Cmd::AffixSearch(q.to_string()));
 }
 
 pub fn search(q: &str) {
