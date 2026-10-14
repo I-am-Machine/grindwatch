@@ -7398,6 +7398,83 @@ mod tests {
         assert!(b.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Nordfeld Soldier's Armor (950.000 z)".to_string()), "{:?}", b.notes);
         assert!(look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 12.0).rows.is_empty());
     }
+    /// Ported scenario: the item window is the larger panel, so when the store and the window
+    /// of a piece open within one scan, the window is read first, with no store to go with. The
+    /// store, read a scan later, must take it.
+    #[test]
+    fn ported_an_item_window_read_before_its_store_goes_with_the_row() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let win = (ITEM, item_window(ARMOR, &["MSP +48", "FLEE +9"]));
+        let a = look_at(&mut w, &mut db, &[win.clone()], None, 10.0);
+        assert!(a.rows.is_empty(), "{:?}", a.rows);
+        assert!(a.notes.iter().any(|n| n.contains("kein Shop offen")), "{:?}", a.notes);
+        let (mut all, mut notes) = (Vec::new(), Vec::new());
+        for t in [12.0, 14.0, 16.0, 18.0] {
+            let o = look_at(&mut w, &mut db, &[(STORE, gear_store()), win.clone()], None, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        // The window closed: the piece goes out with what the window showed.
+        let o = look_at(&mut w, &mut db, &[(STORE, gear_store())], None, 20.0);
+        all.extend(got(&o));
+        notes.extend(o.notes);
+        let armor: Vec<_> = all.iter().filter(|r| r.0 == ARMOR).collect();
+        assert_eq!(armor, [&(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9"]))], "{all:?}\n{notes:#?}");
+    }
+
+    /// Ported scenario: two rows of the piece at one price (as 6 "Subjugation Team's Armor" of
+    /// 200,000 z in a real store). The store is read before any click; then the row is picked
+    /// and its window opens within the same scan.
+    #[test]
+    fn ported_an_item_window_waits_for_its_row_to_be_picked() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = || window(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let win = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        let a = look_at(&mut w, &mut db, &[(STORE, store())], None, 10.0);
+        assert!(a.rows.is_empty(), "{:?}", a.rows);
+        let (mut all, mut notes) = (Vec::new(), Vec::new());
+        for t in [12.0, 14.0, 16.0, 18.0] {
+            let o = look_at(&mut w, &mut db, &[(STORE, store()), win.clone()], BOOTS_PICKED, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        // The window closed: the piece goes out with what the window showed.
+        let o = look_at(&mut w, &mut db, &[(STORE, store())], BOOTS_PICKED, 20.0);
+        all.extend(got(&o));
+        notes.extend(o.notes);
+        assert_eq!(all, [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], "{notes:#?}");
+    }
+
+    /// Ported scenario as the captures showed it: the window read while no row is picked
+    /// (the store read before, the click and the window in one scan, the window the larger
+    /// panel), the store with the band read after.
+    #[test]
+    #[ignore = "offen (1.3.15): das Fenster wird nach der Markierung zwar erneut gelesen, die Markierung gilt dann aber nicht als frisch"]
+    fn ported_an_item_window_read_before_the_pick_is_seen() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = || window(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let win = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        let a = look_at(&mut w, &mut db, &[(STORE, store())], None, 10.0);
+        assert!(a.rows.is_empty(), "{:?}", a.rows);
+        let (mut all, mut notes) = (Vec::new(), Vec::new());
+        let o = look_at(&mut w, &mut db, &[(STORE, store()), win.clone()], None, 12.0);
+        all.extend(got(&o));
+        notes.extend(o.notes);
+        for t in [14.0, 16.0, 18.0, 20.0] {
+            let o = look_at(&mut w, &mut db, &[(STORE, store()), win.clone()], BOOTS_PICKED, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        // The window closed: the piece goes out with what the window showed.
+        let o = look_at(&mut w, &mut db, &[(STORE, store())], BOOTS_PICKED, 22.0);
+        all.extend(got(&o));
+        notes.extend(o.notes);
+        assert_eq!(all, [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], "{notes:#?}");
+    }
+
 }
 
 #[cfg(test)]
