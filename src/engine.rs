@@ -1972,10 +1972,11 @@ fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnM
 
 /// The fullest inventory first (weight share in whole percent, so two close ones keep their
 /// place), then the characters whose weight is not known, then those whose name is still being
-/// read; the name breaks ties.
+/// read; the name breaks ties. In pots mode the weight once the autopot's potions are drunk
+/// counts (`loot_weight`): they never fill the inventory.
 fn sort_by_weight(views: &mut [CharView]) {
     views.sort_by_key(|v| {
-        let pct = v.weight.filter(|w| w.1 > 0).map(|(cur, max, _)| (cur as u64 * 100 / max as u64) as u32);
+        let pct = v.weight.filter(|w| w.1 > 0).map(|(cur, max, _)| (v.loot_weight.unwrap_or(cur) as u64 * 100 / max as u64) as u32);
         (v.name.starts_with("Name wird"), std::cmp::Reverse(pct), v.name.to_lowercase())
     });
 }
@@ -5078,6 +5079,11 @@ mod tests {
         sort_by_weight(&mut views);
         let names: Vec<&str> = views.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["Bert", "Zora", "OnlySage", "Anna", "Holycashcow", "Khabib", "Name wird gelesen"]);
+        // Pots mode: 90 % with the potions, 22 % once they are drunk: placed by the 22 %.
+        let mut views = vec![v("Anna", Some((1000, 5000, 0.0))), v("Bert", Some((4000, 5000, 0.0))), CharView { loot_weight: Some(1100), ..v("Potter", Some((4500, 5000, 0.0))) }];
+        sort_by_weight(&mut views);
+        let names: Vec<&str> = views.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["Bert", "Potter", "Anna"]);
     }
 
     #[test]
