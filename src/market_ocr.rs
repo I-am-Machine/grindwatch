@@ -3788,9 +3788,12 @@ impl ShopWatch {
             }
             // An item window read before its store was (the larger window is read first) had no
             // row to go with: it is read again. So is one read while no row was picked yet.
+            // Such a window counts as appeared beside the rows as this read shows them (with
+            // the pick): the picked row tells its piece when it is read again.
             if new_session || self.session.as_ref().is_some_and(|s| s.picked_piece.is_some()) {
                 for l in self.looks.iter_mut().filter(|l| l.item.is_some_and(|(piece, _)| piece.is_none())) {
                     l.fp = 0;
+                    l.sight = fp_now;
                 }
             }
         }
