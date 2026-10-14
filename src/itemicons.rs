@@ -414,6 +414,21 @@ pub fn hint_window(id: isize) {
 #[cfg(not(windows))]
 pub fn hint_window(_id: isize) {}
 
+/// The folders the game client may be in, best first: the one `GRINDWATCH_GRF` points into, the
+/// one a game window runs from, where RO Zero Global installs itself. Not checked: for readers
+/// of other files of the client (`itemdesc`), who look for their own file in each.
+pub fn game_dirs() -> Vec<PathBuf> {
+    let window = store().lock().unwrap_or_else(|e| e.into_inner()).game_dir.clone();
+    let env = std::env::var_os("GRINDWATCH_GRF").and_then(|p| PathBuf::from(p).parent().map(Path::to_path_buf));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for d in [env, window, Some(PathBuf::from(DEFAULT_DIR))].into_iter().flatten() {
+        if !d.as_os_str().is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
 fn grf_path(game_dir: Option<&Path>) -> Option<PathBuf> {
     let candidates = [std::env::var_os("GRINDWATCH_GRF").map(PathBuf::from), game_dir.map(|d| d.join("data.grf")), Some(Path::new(DEFAULT_DIR).join("data.grf"))];
     candidates.into_iter().flatten().find(|p| p.is_file())

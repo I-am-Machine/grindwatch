@@ -89,6 +89,7 @@ Agate
 Agi Up Potion
 Agi Up Potion 10ea Box
 Ahura Mazdah
+Al Noma's Relic Box
 Alarm Card
 Alchemist Essence II Lv.1
 Alchemist Essence II Lv.2
@@ -334,6 +335,7 @@ Blacksmith's Essence Lv.2
 Blade
 Blade Whip
 Blade of Darkness
+Blessing of Exorcism
 Blessing of Yggdrasil
 Blessing of Yggdrasil - 3 Days
 Blessing of Yggdrasil - 7 Days
@@ -401,6 +403,7 @@ Bouncing Toothless Footprint (Garment)
 Bouquet
 Bow
 Bow Thimble
+Box of 10 Crimson Scrolls
 Box of Grudge
 Box of Panting
 Box of Storm
@@ -427,6 +430,8 @@ Bulk Buyer Shop License
 Bunny Band
 Burning Package I
 Burning Package II
+Burning Package III
+Burning Package IV
 Buster
 Butterfly Wing
 CRI Stone (Upper)
@@ -530,6 +535,8 @@ Cornutus Card
 Correlation Between Magic and Power
 Corsair
 Costume Binding Injector
+Costume Change Ticket
+Costume Change Ticket Box
 Costume Enchant Stone (Garment) Box
 Costume Enchant Stone (Garment) Box A
 Costume Enchant Stone (Lower) Box
@@ -559,6 +566,8 @@ Creamy Fear Card
 Crescent Scythe
 Criatura Academy Hat
 Crimson Jellostone
+Crimson Scroll
+Crimson Scroll Box
 Crit Lv.1
 Critical
 Critical (Garment)
@@ -780,8 +789,10 @@ Familiar Sample
 Fancy Coral Reef
 Fancy Flower
 Fang
+Fashion Connoisseur Pack
 Fashion Wig
 Fashionable Glasses
+Fashionista Pack
 Fate Package
 Fatty Chubby Earthworm
 Feather
@@ -997,6 +1008,10 @@ Guild Flame (Red)
 Guild Flame (Yellow)
 Guild Medal
 Guild Parma
+Guild Shield (Calm)
+Guild Shield (Embrace)
+Guild Shield (Passion)
+Guild Shield (Wisdom)
 Guisarme
 Guitar
 Gullinbursti Card
@@ -1016,8 +1031,6 @@ HD Oridecon 10ea Box
 HD Oridecon Package
 HIT +1
 HIT Stone (Lower)
-HP +100
-HP +200
 HP Stone (Lower)
 HP Stone (Middle)
 Haedonggum
@@ -1201,6 +1214,10 @@ Knight's Essence Lv.2
 Knuckle Duster
 Knuckle Dusters
 Kukre Card
+Kumamon Growth Package
+Kumamon Refinement Package
+Kumamoto Tomato
+Kumamoto Watermelon
 Kung Fu Panda Collaboration Card
 Kung Fu Panda Costume Package I
 Kung Fu Panda Costume Package II
@@ -1319,6 +1336,8 @@ MDEF +2
 MDEF +4
 MDEF Stone (Lower)
 MHP +1%
+MHP +100
+MHP +200
 MHP +300
 MHP +400
 MHP +50
@@ -1670,6 +1689,7 @@ Pork
 Pot
 Potion Creation Guide
 Powder of Butterfly
+Power of Amon Ra
 Premium Buff Box
 Premium Buff Package
 Premium Butterfly Wing
@@ -1719,6 +1739,7 @@ Purchase Part Timer - 1 Day (Normal)
 Purchase Part Timer - 3 Days (Beginner)
 Purchase Part Timer - 3 Days (Expert)
 Purchase Part Timer - 3 Days (Normal)
+Purified Relic Box
 Purple Glasses
 Purple Star Footprint
 Purple Star Footprint (Garment)
@@ -2454,9 +2475,15 @@ Zombie Master Card
 Zombie Prisoner Card
 Zorro Masque
 Zweihander
+[Amon Ra] Doll Reward (High Grade)
+[Amon Ra] Doll Reward (Low Grade)
+[Amon Ra] Doll Reward (Mid Grade)
 [Amon Ra] Energy Fragment
 [Amon Ra] Subjugation Reward Box (Deluxe)
 [Amon Ra] Subjugation Reward Box (Standard)
+[Baphomet] Doll Reward (High Grade)
+[Baphomet] Doll Reward (Low Grade)
+[Baphomet] Doll Reward (Mid Grade)
 [Baphomet] Energy Fragment
 [Baphomet] Subjugation Reward Box (Deluxe)
 [Baphomet] Subjugation Reward Box (Standard)
@@ -2470,6 +2497,8 @@ Zweihander
 [Costume] Accordion Bag (Bound)
 [Costume] Adventurer's Hat
 [Costume] Adventurer's Hat (Bound)
+[Costume] Alchemist's Square Bag
+[Costume] Alchemist's Square Bag (Bound)
 [Costume] Alien Sunglasses - Green
 [Costume] Alien Sunglasses - Green (Bound)
 [Costume] Alien Sunglasses - Red
@@ -2534,9 +2563,13 @@ Zweihander
 [Costume] Baby Penguin
 [Costume] Baby Penguin (Bound)
 [Costume] Baby Shark Bag
+[Costume] Baby Shark Bag (Bound)
 [Costume] Baby Shark Hood
+[Costume] Baby Shark Hood (Bound)
 [Costume] Baby Shark Mask
+[Costume] Baby Shark Mask (Bound)
 [Costume] Baby Shark Mini-Me
+[Costume] Baby Shark Mini-Me (Bound)
 [Costume] Baby Wolf In Mouth
 [Costume] Baby Wolf In Mouth (Bound)
 [Costume] Bamboo Hat
@@ -2693,6 +2726,8 @@ Zweihander
 [Costume] Coiled White Snake Hat (Bound)
 [Costume] Colorful Eggshell
 [Costume] Colorful Eggshell (Bound)
+[Costume] Consecrate Fides Aureola
+[Costume] Consecrate Fides Aureola (Bound)
 [Costume] Cookie Ribbon
 [Costume] Cookie Ribbon (Bound)
 [Costume] Corsair
@@ -2718,7 +2753,9 @@ Zweihander
 [Costume] Cute Ribbon
 [Costume] Cute Ribbon (Bound)
 [Costume] Daddy Shark Bag
+[Costume] Daddy Shark Bag (Bound)
 [Costume] Daddy Shark Hood
+[Costume] Daddy Shark Hood (Bound)
 [Costume] Dango Twin Tails - Black
 [Costume] Dango Twin Tails - Red
 [Costume] Dango Twin Tails - Red (Bound)
@@ -2842,6 +2879,12 @@ Zweihander
 [Costume] Fluttering Fallen Angel Wings (Bound)
 [Costume] Fluttering Golden Angel Wings
 [Costume] Fluttering Golden Angel Wings (Bound)
+[Costume] Fluttering Red Angel Wings
+[Costume] Fluttering Red Angel Wings (Bound)
+[Costume] Fluttering Vermilion Wings
+[Costume] Fluttering Vermilion Wings (Bound)
+[Costume] Fluttering Wings of Nature
+[Costume] Fluttering Wings of Nature (Bound)
 [Costume] Fox Ears
 [Costume] Fox Ears (Bound)
 [Costume] Frog Prince Hat
@@ -2888,6 +2931,8 @@ Zweihander
 [Costume] Golden Bunny Hairband (Bound)
 [Costume] Golden Gear
 [Costume] Golden Gear (Bound)
+[Costume] Golden Majestic Goat
+[Costume] Golden Majestic Goat (Bound)
 [Costume] Goldfish Head Hat
 [Costume] Goldfish Head Hat (Bound)
 [Costume] Grampa Beard
@@ -2895,9 +2940,13 @@ Zweihander
 [Costume] Grand Circlet
 [Costume] Grand Circlet (Bound)
 [Costume] Grandma Shark Bag
+[Costume] Grandma Shark Bag (Bound)
 [Costume] Grandma Shark Hood
+[Costume] Grandma Shark Hood (Bound)
 [Costume] Grandpa Shark Bag
+[Costume] Grandpa Shark Bag (Bound)
 [Costume] Grandpa Shark Hood
+[Costume] Grandpa Shark Hood (Bound)
 [Costume] Green Feeler
 [Costume] Green Feeler (Bound)
 [Costume] Green Frog Hood
@@ -3012,6 +3061,8 @@ Zweihander
 [Costume] Kitty Band (Bound)
 [Costume] Kiwi's Peak
 [Costume] Kiwi's Peak (Bound)
+[Costume] Kumamon Doll
+[Costume] Kumamon Mask
 [Costume] Labrys
 [Costume] Labrys (Bound)
 [Costume] Large Hibiscus
@@ -3106,7 +3157,9 @@ Zweihander
 [Costume] Mini Toothless
 [Costume] Mini Toothless (Bound)
 [Costume] Mommy Shark Bag
+[Costume] Mommy Shark Bag (Bound)
 [Costume] Mommy Shark Hood
+[Costume] Mommy Shark Hood (Bound)
 [Costume] Monochrome Cap
 [Costume] Monochrome Cap (Bound)
 [Costume] Monochrome Ribbon Hat
@@ -3156,6 +3209,8 @@ Zweihander
 [Costume] One-Eyed Jack (Bound)
 [Costume] Opera Masque
 [Costume] Opera Masque (Bound)
+[Costume] Orbiting Skull
+[Costume] Orbiting Skull (Bound)
 [Costume] Over Protector
 [Costume] Over Protector (Bound)
 [Costume] Pagdaya
@@ -3187,6 +3242,7 @@ Zweihander
 [Costume] Pig Nose
 [Costume] Pig Nose (Bound)
 [Costume] Pilot Fish
+[Costume] Pilot Fish (Bound)
 [Costume] Pink Rabbit Headband
 [Costume] Pink Rabbit Headband (Bound)
 [Costume] Pirate Bandana
@@ -3226,6 +3282,7 @@ Zweihander
 [Costume] Poring on Shoulder (Bound)
 [Costume] Power Release (Lower)
 [Costume] Power Release (Lower) (Bound)
+[Costume] Premium Costume Box II
 [Costume] Pretty Bear
 [Costume] Pretty Bear (Bound)
 [Costume] Protect Cloth
@@ -3262,6 +3319,8 @@ Zweihander
 [Costume] Rainbow Veil (Bound)
 [Costume] Rainbow Wing Ears
 [Costume] Rainbow Wing Ears (Bound)
+[Costume] Red Ribbon
+[Costume] Red Ribbon (Bound)
 [Costume] Red Wizard Hat
 [Costume] Red Wizard Hat (Bound)
 [Costume] Released Ground
@@ -3353,11 +3412,16 @@ Zweihander
 [Costume] Snowman Hat (Bound)
 [Costume] Soldier Backpack
 [Costume] Soldier Backpack (Bound)
+[Costume] Sorcerer's Cloak
+[Costume] Sorcerer's Cloak (Bound)
+[Costume] Sorcerer's Hood
+[Costume] Sorcerer's Hood (Bound)
 [Costume] Soul's Blessing
 [Costume] Soul's Blessing (Bound)
 [Costume] Soulless Wing
 [Costume] Soulless Wing (Bound)
 [Costume] Sparkler Fountain
+[Costume] Special Costume Box II
 [Costume] Spell Circuit
 [Costume] Spell Circuit (Bound)
 [Costume] Sphinx Helm
@@ -3563,6 +3627,8 @@ Zweihander
 [Costume] Yellow Hat (Bound)
 [Costume] Yellow Heart Hat
 [Costume] Yellow Heart Hat (Bound)
+[Costume] You of the Abyss
+[Costume] You of the Abyss (Bound)
 [Costume] Yoyo Hat
 [Costume] Yoyo Hat (Bound)
 [Costume] Zealotus Mask
@@ -3608,6 +3674,7 @@ Zweihander
 [Event] Account Death Penalty Buff
 [Event] Account Death Penalty Buff - 7 Days
 [Event] Account Drop Rate Buff
+[Event] Account Drop Rate Buff - 5 Days
 [Event] Account Drop Rate Buff - 7 Days
 [Event] Account EXP Buff
 [Event] Account EXP Buff - 3 Days
@@ -3631,6 +3698,7 @@ Zweihander
 [Event] Boarding Halter Box - 7 Days
 [Event] Bubble Gum
 [Event] Butterfly Wing
+[Event] Calm Guild Ticket
 [Event] Challenge Drink
 [Event] Community 100,000 Reward Box
 [Event] Community 30,000 Reward Box
@@ -3642,6 +3710,7 @@ Zweihander
 [Event] Daily Login 15-Day Box
 [Event] Daily Login 3-Day Box
 [Event] Daily Login 5-Day Box
+[Event] Embrace Guild Ticket
 [Event] Enhancement Drink Box
 [Event] Enriched Abrasive
 [Event] Find the GM Reward Box
@@ -3657,6 +3726,7 @@ Zweihander
 [Event] Guild Level 10 Achievement Reward
 [Event] Guild Level 15 Achievement Reward
 [Event] Guild Level 5 Achievement Reward
+[Event] Guild Ticket Box
 [Event] Gym Membership Card
 [Event] HD Bradium
 [Event] HD Carnium
@@ -3705,6 +3775,7 @@ Zweihander
 [Event] Mental Recovery Box
 [Event] Mimir's Well
 [Event] Orange Potion 20ea Box
+[Event] Passion Guild Ticket
 [Event] Pre-Registration Cumulative Reward
 [Event] Pre-Registration Gift Box
 [Event] Premium Course Meal
@@ -3712,6 +3783,8 @@ Zweihander
 [Event] Purchase Reward Box (Potion)
 [Event] Purchase Reward Box (Revival)
 [Event] RHCP Starter Bundle
+[Event] RHCP Task Reward
+[Event] RHCP Viewer Reward
 [Event] Red Potion 20ea Box
 [Event] Referral Reward Box
 [Event] Reward Package I
@@ -3746,17 +3819,21 @@ Zweihander
 [Event] Weapon +8 Refine Reward Box
 [Event] Weapon +9 Refine Reward Box
 [Event] White Potion 20ea Box
+[Event] Wisdom Guild Ticket
 [Event] Yellow Potion 20ea Box
 [GetPoring] Baby Deviruchi Device
+[GetPoring] Banarina Device
 [GetPoring] Baphoring Jr. Device
 [GetPoring] Kapparing Device
 [GetPoring] Kiwiring Device
+[GetPoring] Loli Ruring Device
 [GetPoring] Nutsring Device
 [GetPoring] Onigiring Device
 [GetPoring] Parfait Nyang Device
 [GetPoring] Pecoring Device
 [GetPoring] Poodle Poring Device
 [GetPoring] Snowring Device
+[GetPoring] Sporeing Device
 [GetPoring] Takoring Device
 [GetPoring] Trapring Device
 [GetPoring] UFOring Device
@@ -3820,6 +3897,13 @@ Zweihander
 [Quest] Life Insurance
 [Quest] Premium Course Meal
 [Quest] Slightly Worn Poring Doll
+[RO Lite] Event Box I
+[RO Lite] Event Box II
+[RO Lite] Event Box III
+[RO Lite] Event Box IV
+[RO Lite] Event Box V
+[RO Lite] Event Box VI
+[RO Lite] Event Box VII
 [Scroll] Small Life Potion
 [Tao Gunka] Energy Fragment
 [Tao Gunka] Subjugation Reward Box (Deluxe)

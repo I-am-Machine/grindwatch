@@ -97,8 +97,6 @@ Force: Sonic Blow Lv.1
 Force: Storm Gust Lv.1
 Force: Waterball Lv.1
 HIT +1
-HP +100
-HP +200
 Hunter Essence II Lv.1
 Hunter Essence II Lv.2
 Hunter Essence Lv.1
@@ -143,6 +141,8 @@ MDEF +4
 Merchant's Essence Lv.1
 Merchant's Essence Lv.2
 MHP +1%
+MHP +100
+MHP +200
 MHP +300
 MHP +400
 MHP +50

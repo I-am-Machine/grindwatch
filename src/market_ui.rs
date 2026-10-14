@@ -4,9 +4,10 @@
 //! the server is found through the download page. Also keeps the market prices of the price list
 //! up to date.
 
-use super::{duration_short, fmt_compact, fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SURFACE, TEXT, WARN};
+use super::{duration_short, fmt_compact, fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::funnel::FunnelState;
+use grindwatch::itemdesc::{self, Tone};
 use grindwatch::mapshare::{MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
 use std::time::{Duration, Instant};
@@ -46,6 +47,17 @@ pub(super) struct MarketUi {
     detail_at: Option<Instant>,
     /// All stores of the open item are listed, not only the latest.
     all_offers: bool,
+    /// The piece opened from the offers (or a search by options): its card shows it like the
+    /// game's item window. Kept as clicked, so it still shows when a refresh no longer lists it.
+    piece: Option<Offer>,
+    /// The piece card was just opened and is scrolled into view on its next frame.
+    piece_scroll: bool,
+    /// Card and enchantment descriptions unfolded in the piece card, by name.
+    open_desc: std::collections::HashSet<String>,
+    /// The item's own description is shown in its detail.
+    item_desc_open: bool,
+    /// The description shown, by name (lower case), for names the client has several for.
+    desc_variant: std::collections::HashMap<String, usize>,
     /// The search field got the focus since the page was opened.
     focused: bool,
     /// The market thread's state as last copied, and its version.
@@ -190,17 +202,55 @@ fn cut(text: &str, max: usize) -> String {
 const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 /// The cards in a piece.
 const CARD: Color32 = Color32::from_rgb(238, 196, 120);
+/// The enchantments of a piece (affixes named like one of the game's, see `itemdesc::is_enchant`).
+const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
+
+/// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
+fn card_counts(cards: &[String]) -> Vec<(&str, usize)> {
+    let mut out: Vec<(&str, usize)> = Vec::new();
+    for c in cards {
+        match out.iter_mut().find(|(n, _)| *n == c) {
+            Some((_, k)) => *k += 1,
+            None => out.push((c, 1)),
+        }
+    }
+    out
+}
+
+/// "2× Archer Skeleton Card"
+fn card_line(card: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{}× {}", count, card)
+    } else {
+        card.to_string()
+    }
+}
 
 /// The cards of a piece, the same one counted: "2× Archer Skeleton Card".
 fn card_lines(cards: &[String]) -> Vec<String> {
-    let mut out: Vec<(String, usize)> = Vec::new();
-    for c in cards {
-        match out.iter_mut().find(|(n, _)| n == c) {
-            Some((_, k)) => *k += 1,
-            None => out.push((c.clone(), 1)),
-        }
+    card_counts(cards).into_iter().map(|(c, k)| card_line(c, k)).collect()
+}
+
+/// Whether two offers are the same piece: the same store, kind, price and map. The time seen is
+/// left out, a refresh moves it on rows merged from several sightings.
+fn same_store(a: &Offer, b: &Offer) -> bool {
+    a.merchant == b.merchant && a.shop == b.shop && a.kind == b.kind && a.price == b.price && a.map == b.map
+}
+
+/// Where the piece is in a list of offers: with the same cards, else the same store.
+fn piece_at(piece: &Offer, offers: &[Offer]) -> Option<usize> {
+    offers.iter().position(|o| same_store(piece, o) && o.cards == piece.cards).or_else(|| offers.iter().position(|o| same_store(piece, o)))
+}
+
+/// A colour of the game's item window on this dark one, by its role (see `itemdesc::tone`).
+fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
+    match itemdesc::tone(c) {
+        Tone::Text => TEXT,
+        Tone::Muted => MUTED,
+        Tone::Blue => SP,
+        Tone::Red => BAD,
+        Tone::Green => GOOD,
     }
-    out.into_iter().map(|(c, k)| if k > 1 { format!("{}× {}", k, c) } else { c }).collect()
 }
 
 /// Pieces listed for a search by options.
@@ -869,6 +919,7 @@ impl App {
                         self.market.selected = Some(h.item.clone());
                         self.market.detail_at = Some(Instant::now());
                         self.market.all_offers = false;
+                        self.market.piece = None;
                         market::detail(&h.item);
                     }
                 }
@@ -925,11 +976,16 @@ impl App {
             }
             parts.push(ago(o.seen_at));
             p.text(Pos2::new(x, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
-            let row = row.on_hover_text(card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join("\n"));
+            let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
+            tip.push("Klick zeigt das Stück mit allen Beschreibungen.".into());
+            let row = row.on_hover_text(tip.join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.market.selected = Some(o.item.clone());
                 self.market.detail_at = Some(Instant::now());
                 self.market.all_offers = false;
+                // The detail opens with this piece's card.
+                self.market.piece = Some(o.clone());
+                self.market.piece_scroll = true;
                 market::detail(&o.item);
             }
         }
@@ -955,6 +1011,12 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
                         self.market.selected = None;
+                        self.market.piece = None;
+                    }
+                    let open = self.market.item_desc_open;
+                    let label = RichText::new("Beschreibung").font(reg(12.5)).color(if open { TEXT } else { MUTED });
+                    if ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
+                        self.market.item_desc_open = !open;
                     }
                 });
             });
@@ -962,6 +1024,14 @@ impl App {
             static NPC: std::sync::OnceLock<grindwatch::loot::Prices> = std::sync::OnceLock::new();
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
                 ui.label(RichText::new(format!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
+            }
+            // The item's text from the game, also when nobody offers it.
+            if self.market.item_desc_open {
+                ui.add_space(6.0);
+                egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.description(ui, item);
+                });
             }
             // The last answer stays while a refresh runs.
             match detail.and_then(|d| d.result.as_ref()) {
@@ -984,7 +1054,13 @@ impl App {
                 }
                 Some(Ok(d)) => {
                     ui.add_space(8.0);
-                    Self::offers_list(ui, &d.offers, &mut self.market.all_offers);
+                    self.offers_list(ui, &d.offers);
+                    // The piece opened: as listed now, else as it was clicked.
+                    let piece = self.market.piece.as_ref().map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
+                    if let Some(piece) = piece {
+                        ui.add_space(10.0);
+                        self.piece_card(ui, item, &piece);
+                    }
                     ui.add_space(14.0);
                     Self::market_prices(ui, d);
                 }
@@ -993,9 +1069,10 @@ impl App {
     }
 
     /// Every price the item was seen at lately, newest first, as a table: the exact price, who
-    /// sells or buys (and the store's title), the map, the day and time, and the piece's options
-    /// under the merchant.
-    fn offers_list(ui: &mut egui::Ui, offers: &[Offer], all: &mut bool) {
+    /// sells or buys (and the store's title), the map, the day and time, and the piece's cards,
+    /// enchantments and options under the merchant (descriptions on hover). A click on the
+    /// merchant or "Details" opens the piece's card below the table.
+    fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer]) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
             ui.label(RichText::new("letzte 7 Tage, neueste zuerst").font(reg(11.5)).color(MUTED));
@@ -1005,20 +1082,33 @@ impl App {
             ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
             return;
         }
-        let shown = if *all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
+        let all = self.market.all_offers;
+        let shown = if all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
+        let open = self.market.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
+        let mut clicked = None;
         let head = |ui: &mut egui::Ui, t: &str| {
             ui.label(RichText::new(t).font(semi(11.0)).color(MUTED));
         };
-        egui::Grid::new("market_offers").num_columns(4).striped(true).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
+        // Striped, the open piece's row (the header is row 0) stands out.
+        let rows = move |row: usize, style: &egui::Style| match row {
+            r if open.is_some_and(|i| i + 1 == r) => Some(LINE),
+            r if r % 2 == 1 => Some(style.visuals.faint_bg_color),
+            _ => None,
+        };
+        egui::Grid::new("market_offers").num_columns(4).with_row_color(rows).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
             head(ui, "Preis");
             head(ui, "Händler · Shop");
             head(ui, "Map");
             head(ui, "Gesehen");
             ui.end_row();
-            for o in &offers[..shown] {
+            for (i, o) in offers[..shown].iter().enumerate() {
                 let selling = o.kind == StoreKind::Vending;
                 let color = if selling { BASE } else { JOB };
-                ui.vertical(|ui| {
+                let is_open = open == Some(i);
+                // Price, map and time open the piece too (the merchant's cell has its own links,
+                // and the tooltips of its cards and enchantments).
+                let opens = |r: egui::Response| r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                let price = ui.vertical(|ui| {
                     ui.label(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color));
                     let mut sub = if selling { "verkauft" } else { "kauft an" }.to_string();
                     if let Some(a) = o.amount.filter(|a| *a > 1) {
@@ -1026,36 +1116,274 @@ impl App {
                     }
                     ui.label(RichText::new(sub).font(reg(10.5)).color(MUTED));
                 });
+                if opens(price.response) {
+                    clicked = Some(i);
+                }
                 ui.vertical(|ui| {
                     ui.set_max_width(260.0);
                     let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
-                    match merchant {
-                        "" => ui.label(RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED)),
-                        m => ui.label(RichText::new(m).font(semi(13.0)).color(TEXT)),
+                    let name = match merchant {
+                        "" => RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED),
+                        m => RichText::new(m).font(semi(13.0)).color(TEXT),
                     };
+                    let name = ui.add(egui::Label::new(name).sense(Sense::click()));
+                    if name.on_hover_text("Stück ansehen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(i);
+                    }
                     if !shop.is_empty() {
                         ui.add(egui::Label::new(RichText::new(format!("„{}“", shop)).font(reg(11.0)).color(MUTED)).wrap());
                     }
-                    for c in card_lines(&o.cards) {
-                        ui.label(RichText::new(c).font(reg(11.5)).color(CARD));
+                    for (c, k) in card_counts(&o.cards) {
+                        ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| Self::desc_tooltip(ui, c));
                     }
                     for a in &o.affixes {
-                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                        if itemdesc::is_enchant(a) {
+                            ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| Self::desc_tooltip(ui, a));
+                        } else {
+                            ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                        }
+                    }
+                    let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
+                    if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(i);
                     }
                 });
                 let map = if o.map.trim().is_empty() { "–".to_string() } else { map_name(&o.map) };
-                ui.label(RichText::new(map).font(reg(12.0)).color(TEXT));
-                ui.vertical(|ui| {
+                let map = ui.label(RichText::new(map).font(reg(12.0)).color(TEXT));
+                let seen = ui.vertical(|ui| {
                     ui.label(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT));
                     ui.label(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED));
                 });
+                if opens(map) | opens(seen.response) {
+                    clicked = Some(i);
+                }
                 ui.end_row();
             }
         });
+        if let Some(i) = clicked {
+            if open == Some(i) {
+                self.market.piece = None;
+            } else {
+                self.market.piece = Some(offers[i].clone());
+                self.market.piece_scroll = true;
+            }
+        }
         if offers.len() > OFFERS_SHOWN {
-            let text = if *all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
+            let text = if all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
             if ui.add(egui::Button::new(RichText::new(text).font(reg(12.0)).color(MUTED)).frame(false)).clicked() {
-                *all = !*all;
+                self.market.all_offers = !all;
+            }
+        }
+    }
+
+    /// A piece of the offers like the game's item window: picture, name with refine (and slots),
+    /// a row of its slots with the cards and enchantments (their descriptions on hover, unfolded
+    /// below on a click), the random options, and the item's own description.
+    fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer) {
+        let tex = self.item_icon(ui.ctx(), item);
+        let info = itemdesc::get(item);
+        let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0);
+        let shown = egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                // The client's 24 px picture, doubled without smoothing.
+                if let Some(id) = tex {
+                    ui.add(egui::Image::new((id, Vec2::splat(48.0))));
+                    ui.add_space(4.0);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                        self.market.piece = None;
+                    }
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        let title = match slots {
+                            Some(s) => format!("{} [{}]", item, s),
+                            None => item.to_string(),
+                        };
+                        ui.add(egui::Label::new(RichText::new(title).font(semi(15.0)).color(TEXT)).wrap());
+                        let selling = o.kind == StoreKind::Vending;
+                        let mut job = egui::text::LayoutJob::default();
+                        let muted = egui::TextFormat { font_id: reg(11.5), color: MUTED, ..Default::default() };
+                        job.append(if selling { "Verkauf " } else { "Ankauf " }, 0.0, muted.clone());
+                        job.append(&format!("{} z", fmt_int(o.price)), 0.0, egui::TextFormat { font_id: semi(11.5), color: if selling { BASE } else { JOB }, ..Default::default() });
+                        let mut rest = Vec::new();
+                        match (o.merchant.trim(), o.shop.trim()) {
+                            ("", "") => {}
+                            ("", s) => rest.push(format!("„{}“", s)),
+                            (m, _) => rest.push(m.to_string()),
+                        }
+                        if !o.map.trim().is_empty() {
+                            rest.push(map_name(&o.map));
+                        }
+                        rest.push(ago(o.seen_at));
+                        job.append(&format!(" · {}", rest.join(" · ")), 0.0, muted);
+                        ui.add(egui::Label::new(job).wrap());
+                    });
+                });
+            });
+            // The slots: cards, then enchantments, then what is free (when the client knows how
+            // many the item has).
+            let enchants: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| itemdesc::is_enchant(a)).collect();
+            let options: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| !itemdesc::is_enchant(a)).collect();
+            let free = slots.map_or(0, |s| (s as usize).saturating_sub(o.cards.len()));
+            let mut unfold: Vec<(&str, Color32)> = Vec::new();
+            if !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for c in &o.cards {
+                        // "Poring Card / Lunatic Card": the name of the item fits either.
+                        let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
+                        for (i, n) in either.iter().enumerate() {
+                            if i > 0 {
+                                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED))
+                                    .on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+                            }
+                            if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
+                                unfold.push((*n, CARD));
+                            }
+                        }
+                    }
+                    for e in &enchants {
+                        if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| u == e) {
+                            unfold.push((*e, ENCHANT));
+                        }
+                    }
+                    for _ in 0..free {
+                        Self::chip(ui, "leer", MUTED, false).on_hover_text("Freier Kartenslot");
+                    }
+                });
+            }
+            for (name, colour) in unfold {
+                ui.add_space(8.0);
+                ui.label(RichText::new(name).font(semi(12.5)).color(colour));
+                self.description(ui, name);
+            }
+            if !options.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Affixe").font(semi(12.0)).color(MUTED));
+                for a in options {
+                    ui.label(RichText::new(a).font(reg(12.0)).color(AFFIX));
+                }
+            }
+            ui.add_space(8.0);
+            Self::rule(ui);
+            ui.label(RichText::new("Beschreibung").font(semi(12.0)).color(MUTED));
+            ui.add_space(2.0);
+            self.description(ui, item);
+        });
+        if std::mem::take(&mut self.market.piece_scroll) {
+            ui.scroll_to_rect(shown.response.rect, None);
+        }
+    }
+
+    /// A rounded chip with a name in its colour, filled while `on`.
+    fn chip(ui: &mut egui::Ui, text: &str, color: Color32, on: bool) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(text.to_string(), reg(12.0), color);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
+        let p = ui.painter();
+        let fill = if on {
+            color.gamma_multiply(0.22)
+        } else if resp.hovered() {
+            SURFACE
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect_filled(r, CornerRadius::same(12), fill);
+        p.rect_stroke(r, CornerRadius::same(12), Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+        p.galley(r.center() - galley.size() / 2.0, galley, color);
+        resp
+    }
+
+    /// A card or enchantment of the piece as a chip: its description on hover, unfolded below the
+    /// slots on a click. Returns whether it is unfolded.
+    fn desc_chip(&mut self, ui: &mut egui::Ui, name: &str, color: Color32) -> bool {
+        let on = self.market.open_desc.contains(name);
+        let resp = Self::chip(ui, name, color, on).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = if on { resp } else { resp.on_hover_ui(|ui| Self::desc_tooltip(ui, name)) };
+        if resp.clicked() {
+            if on {
+                self.market.open_desc.remove(name);
+            } else {
+                self.market.open_desc.insert(name.to_string());
+            }
+            return !on;
+        }
+        on
+    }
+
+    /// A thin line across: the game's rule of dashes.
+    fn rule(ui: &mut egui::Ui) {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 9.0), Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, LINE));
+    }
+
+    /// A description as the game's item window shows it: its colours by their role on this dark
+    /// window, a line of dashes as a thin rule, an empty line as a small gap.
+    fn desc_block(ui: &mut egui::Ui, lines: &[String]) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let mut colour = None;
+            for line in lines {
+                let (spans, end) = itemdesc::spans(line, colour);
+                colour = end;
+                if itemdesc::is_rule(line) {
+                    Self::rule(ui);
+                    continue;
+                }
+                if spans.iter().all(|(_, t)| t.trim().is_empty()) {
+                    ui.add_space(6.0);
+                    continue;
+                }
+                let mut job = egui::text::LayoutJob::default();
+                for (c, t) in spans {
+                    job.append(t, 0.0, egui::TextFormat { font_id: reg(12.0), color: game_colour(c), ..Default::default() });
+                }
+                ui.add(egui::Label::new(job).wrap());
+            }
+        });
+    }
+
+    /// Why there is no description: still being read, no game on this PC, or none in the game.
+    fn no_description(ui: &mut egui::Ui) {
+        let text = if itemdesc::pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
+            "Lade Beschreibung…"
+        } else if itemdesc::missing() {
+            "Keine Beschreibung: Grindwatch liest sie aus dem Spielclient, der auf diesem PC nicht gefunden wurde."
+        } else {
+            "Keine Beschreibung im Spiel."
+        };
+        ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(MUTED)).wrap());
+    }
+
+    /// The description of a card or enchantment in a tooltip: its name and its (first) text.
+    fn desc_tooltip(ui: &mut egui::Ui, name: &str) {
+        ui.set_max_width(320.0);
+        ui.label(RichText::new(name).font(semi(12.5)).color(TEXT));
+        ui.add_space(2.0);
+        match itemdesc::get(name).filter(|i| !i.texts.is_empty()) {
+            Some(item) => Self::desc_block(ui, &item.texts[0].lines),
+            None => Self::no_description(ui),
+        }
+    }
+
+    /// The description of an item and, for names the client has several texts for (Sword with 3
+    /// or 4 slots), a switch between them.
+    fn description(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(item) = itemdesc::get(name).filter(|i| !i.texts.is_empty()) else {
+            return Self::no_description(ui);
+        };
+        let n = item.texts.len();
+        let key = item.name.to_lowercase();
+        let at = self.market.desc_variant.get(&key).copied().unwrap_or(0).min(n - 1);
+        Self::desc_block(ui, &item.texts[at].lines);
+        if n > 1 {
+            ui.add_space(2.0);
+            let label = RichText::new(format!("Variante {} von {} ›", at + 1, n)).font(reg(11.5)).color(MUTED);
+            let tip = "Das Spiel hat für diesen Namen mehrere Beschreibungen, etwa für verschiedene Slots. Welche das Stück hat, zeigt das Item-Fenster im Spiel.";
+            if ui.add(egui::Button::new(label).frame(false)).on_hover_text(tip).clicked() {
+                self.market.desc_variant.insert(key, (at + 1) % n);
             }
         }
     }
@@ -1200,5 +1528,74 @@ impl App {
     /// One quiet line about sharing: the shops opened in the game always go to the market.
     fn share_footer(ui: &mut egui::Ui) {
         ui.label(RichText::new("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.").font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(merchant: &str, price: u64, cards: &[&str], seen_at: i64) -> Offer {
+        Offer {
+            item: String::new(),
+            shop: "Cheap Stuff".into(),
+            merchant: merchant.into(),
+            affixes: Vec::new(),
+            cards: cards.iter().map(|c| c.to_string()).collect(),
+            kind: StoreKind::Vending,
+            price,
+            amount: None,
+            map: "prontera".into(),
+            seen_at,
+        }
+    }
+
+    #[test]
+    fn the_open_piece_in_a_refreshed_list() {
+        let offers = vec![offer("Merchant-Seller", 500, &[], 10), offer("Merchant-Seller", 900, &[], 10), offer("Merchant-Seller", 900, &["Hydra Card"], 10)];
+        // Seen again later: the time moved, it is the same piece.
+        assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Hydra Card"], 99), &offers), Some(2));
+        assert_eq!(piece_at(&offer("Merchant-Seller", 900, &[], 99), &offers), Some(1));
+        // From the search by options with other cards (a card word that fits several): the same
+        // store and price.
+        assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
+        assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
+        assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    /// With the game installed: every description of the client draws with the app's fonts (no
+    /// sign falls back to the empty box), and the piece card's parts draw without trouble.
+    #[test]
+    fn descriptions_draw_with_the_app_fonts() {
+        let Some(d) = grindwatch::itemicons::game_dirs().iter().find_map(|dir| itemdesc::Descriptions::read(dir)) else { return };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::font_definitions());
+        let mut missing = std::collections::BTreeSet::new();
+        let mut height = 0.0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // The check itself: the game's "─" is in none of the fonts (`itemdesc` makes it "-").
+            assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '─')));
+            for item in d.items() {
+                for t in &item.texts {
+                    for l in &t.lines {
+                        for c in itemdesc::plain(l).chars() {
+                            if !ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), c)) {
+                                missing.insert(c);
+                            }
+                        }
+                    }
+                }
+            }
+            for name in ["Hydra Card", "Fighting Spirit Lv.4", "Blade"] {
+                let item = d.get(name).unwrap();
+                let top = ui.cursor().top();
+                App::desc_block(ui, &item.texts[0].lines);
+                height += ui.cursor().top() - top;
+            }
+            App::chip(ui, "Hydra Card", CARD, true);
+            App::rule(ui);
+        });
+        assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
+        assert!(height > 100.0, "{}", height);
     }
 }
