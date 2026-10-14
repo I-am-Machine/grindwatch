@@ -343,6 +343,103 @@ fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Ve
     (q.secs() >= 1.0).then_some((q, map, found))
 }
 
+/// A row just stored, for linking hits of the shop search with stores opened in the game.
+struct Inserted {
+    id: i64,
+    key: String,
+    price: i64,
+    kind: i64,
+    server: String,
+    shop: String,
+    merchant: String,
+    map: String,
+    affixes: String,
+    search: bool,
+}
+
+/// `source` of a row known from the shop search and from the store opened in the game.
+const SEARCH_AND_STORE: &str = "search+store";
+/// How far back a hit of the shop search and an opened store are taken for the same store.
+const LINK_SECS: i64 = 24 * 3600;
+
+/// Of two option lists, the one that says more.
+fn longer(a: &str, b: &str) -> String {
+    if b.len() > a.len() { b.to_string() } else { a.to_string() }
+}
+
+/// The same store seen both ways: the shop search shows its title but no merchant and no map, the
+/// store opened in the game its merchant and map but no title. Rows just stored (`inserted`) of
+/// the one kind are matched against rows of the last `LINK_SECS` of the other kind, by item and
+/// price: the one store (title, or merchant and map) whose rows all lie among the others and share
+/// at least two of them, or one with the same options, gets what it lacked, and the rows just
+/// stored for it go again. Two stores that fit, or none: nothing is linked. Returns how many rows
+/// just stored went.
+fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], now: i64) -> Result<u32, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let since = now - LINK_SECS;
+    let mut gone = 0u32;
+    // One store per upload group: by title for search hits, by merchant and map for opened stores.
+    let mut groups: BTreeMap<(bool, String, String, String, i64), Vec<&Inserted>> = BTreeMap::new();
+    for r in inserted {
+        let (a, b) = if r.search { (r.shop.clone(), String::new()) } else { (r.merchant.clone(), r.map.clone()) };
+        groups.entry((r.search, a, b, r.server.clone(), r.kind)).or_default().push(r);
+    }
+    for ((search, _, _, server, kind), rows) in groups {
+        let mine: BTreeMap<(String, i64), &Inserted> = rows.iter().map(|r| ((r.key.clone(), r.price), *r)).collect();
+        // The other kind's rows, by their store: (id, item, price, options).
+        let sql = if search {
+            "SELECT id, merchant || '|' || map, item_key, price, affixes FROM obs
+             WHERE source = '' AND shop = '' AND merchant != '' AND server = ?1 AND kind = ?2 AND seen_at >= ?3"
+        } else {
+            "SELECT id, shop, item_key, price, affixes FROM obs
+             WHERE source = 'search' AND merchant = '' AND shop != '' AND server = ?1 AND kind = ?2 AND seen_at >= ?3"
+        };
+        let mut stores: BTreeMap<String, Vec<(i64, String, i64, String)>> = BTreeMap::new();
+        let mut st = tx.prepare(sql).map_err(|e| e.to_string())?;
+        let found = st
+            .query_map(params![server, kind, since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))
+            .map_err(|e| e.to_string())?;
+        for f in found.filter_map(Result::ok) {
+            stores.entry(f.1).or_default().push((f.0, f.2, f.3, f.4));
+        }
+        drop(st);
+        // Which of them fit: for an opened store, a title whose rows all are in it; for a search
+        // hit, a merchant whose rows hold all of the hit's.
+        let fits: Vec<&String> = stores
+            .iter()
+            .filter(|(_, theirs)| {
+                let pairs: BTreeSet<(String, i64)> = theirs.iter().map(|t| (t.1.clone(), t.2)).collect();
+                let shared: Vec<&(String, i64)> = if search { mine.keys().filter(|k| pairs.contains(*k)).collect() } else { pairs.iter().filter(|k| mine.contains_key(*k)).collect() };
+                let covered = if search { shared.len() == mine.len() } else { shared.len() == pairs.len() };
+                let same_options = || {
+                    shared.len() == 1 && theirs.iter().any(|t| (t.1.clone(), t.2) == *shared[0] && !t.3.is_empty() && mine.get(shared[0]).is_some_and(|m| m.affixes == t.3))
+                };
+                covered && (shared.len() >= 2 || same_options())
+            })
+            .map(|(k, _)| k)
+            .collect();
+        let [store] = fits.as_slice() else { continue };
+        for (id, key, price, affixes) in &stores[*store] {
+            let Some(m) = mine.get(&(key.clone(), *price)) else { continue };
+            let options = longer(affixes, &m.affixes);
+            if search {
+                tx.execute("UPDATE OR IGNORE obs SET shop = ?1, source = ?2, affixes = ?3 WHERE id = ?4", params![m.shop, SEARCH_AND_STORE, options, id])
+            } else {
+                tx.execute("UPDATE OR IGNORE obs SET merchant = ?1, map = ?2, source = ?3, affixes = ?4 WHERE id = ?5", params![m.merchant, m.map, SEARCH_AND_STORE, options, id])
+            }
+            .map_err(|e| e.to_string())?;
+        }
+        // The rows just stored for that store were the same pieces: they go.
+        let linked: BTreeSet<(String, i64)> = stores[*store].iter().map(|t| (t.1.clone(), t.2)).collect();
+        for r in rows.iter().filter(|r| linked.contains(&(r.key.clone(), r.price))) {
+            tx.execute("DELETE FROM obs WHERE id = ?1", params![r.id]).map_err(|e| e.to_string())?;
+            tx.execute("UPDATE items SET count = max(count - 1, 0) WHERE item_key = ?1", params![r.key]).map_err(|e| e.to_string())?;
+            gone += 1;
+        }
+    }
+    Ok(gone)
+}
+
 /// A list kept as one text (`AFFIX_SEP` between), as a list.
 fn split_list(text: &str) -> Vec<String> {
     text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
@@ -675,6 +772,7 @@ impl Db {
     pub fn insert(&mut self, install: &str, obs: &[Observation], now: i64) -> Result<UploadReply, String> {
         let mut rep = UploadReply::default();
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut inserted: Vec<Inserted> = Vec::new();
         for o in obs {
             let valid = (|| {
                 let item = canonical_item(&o.item, &self.items)?;
@@ -756,6 +854,7 @@ impl Db {
                 continue;
             }
             rep.accepted += 1;
+            inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search });
             tx.execute(
                 "INSERT INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)
                  ON CONFLICT(item_key) DO UPDATE SET count = count + 1, last_seen = max(last_seen, excluded.last_seen)",
@@ -763,6 +862,9 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
+        let merged = link_search_and_store(&tx, &inserted, now)?;
+        rep.accepted -= merged;
+        rep.duplicates += merged;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rep)
     }
@@ -2027,6 +2129,60 @@ mod tests {
         assert_eq!((found.shop.as_str(), found.merchant.as_str(), found.map.as_str(), found.source.as_str()), ("Dungeon Stuff", "", "", market::SEARCH));
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The same store from the shop search and opened in the game becomes one: whichever comes
+    /// first, the other fills in what it lacked; two stores that fit link nothing.
+    #[test]
+    fn shop_search_and_opened_store_become_one() {
+        let now = chrono::Utc::now().timestamp();
+        let hit = |shop: &str, item: &str, price: u64| Observation { shop: Some(shop.into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 300, ..o(item, price, StoreKind::Vending, 300) };
+        let opened = |merchant: &str, item: &str, price: u64| Observation { shop: None, merchant: Some(merchant.into()), map: Some("Prontera Market Street".into()), seen_at: now - 60, ..o(item, price, StoreKind::Vending, 60) };
+        let rows = |db: &Db| -> Vec<(String, String, String, String, i64)> {
+            db.conn
+                .prepare("SELECT item_key, shop, merchant, source, price FROM obs ORDER BY item_key, price")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        // The search first, then the store opened: the hits get merchant and map, nothing twice.
+        let path = temp_db("link1");
+        let mut db = Db::open(&path).unwrap();
+        db.insert(INSTALL, &[hit("Dungeon Stuff", "Elunium", 95_000), hit("Dungeon Stuff", "Oridecon", 80_000)], now).unwrap();
+        let rep = db.insert(INSTALL, &[opened("Seller_1", "Elunium", 95_000), opened("Seller_1", "Oridecon", 80_000), opened("Seller_1", "Jellopy", 10)], now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (1, 2), "only the Jellopy is new");
+        let r = rows(&db);
+        assert_eq!(r.len(), 3);
+        assert!(r.iter().filter(|x| x.0 != "jellopy").all(|x| x.1 == "Dungeon Stuff" && x.2 == "Seller_1" && x.3 == SEARCH_AND_STORE), "{r:?}");
+        drop(db);
+        // The store first, then the search: the store's rows get the title.
+        let path2 = temp_db("link2");
+        let mut db = Db::open(&path2).unwrap();
+        db.insert(INSTALL, &[opened("Seller_1", "Elunium", 95_000), opened("Seller_1", "Oridecon", 80_000), opened("Seller_1", "Jellopy", 10)], now).unwrap();
+        let rep = db.insert(INSTALL, &[hit("Dungeon Stuff", "Elunium", 95_000), hit("Dungeon Stuff", "Oridecon", 80_000)], now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (0, 2));
+        let r = rows(&db);
+        assert_eq!(r.len(), 3);
+        assert!(r.iter().filter(|x| x.0 != "jellopy").all(|x| x.1 == "Dungeon Stuff" && x.2 == "Seller_1"), "{r:?}");
+        drop(db);
+        // Two titles with the same rows: which one is the opened store cannot be told.
+        let path3 = temp_db("link3");
+        let mut db = Db::open(&path3).unwrap();
+        db.insert(INSTALL, &[hit("Shop A", "Elunium", 95_000), hit("Shop A", "Oridecon", 80_000), hit("Shop B", "Elunium", 95_000), hit("Shop B", "Oridecon", 80_000)], now).unwrap();
+        assert_eq!(db.insert(INSTALL, &[opened("Seller_1", "Elunium", 95_000), opened("Seller_1", "Oridecon", 80_000)], now).unwrap().accepted, 2, "ambiguous: kept apart");
+        drop(db);
+        // One row in common only (the same price in two stores): no link.
+        let path4 = temp_db("link4");
+        let mut db = Db::open(&path4).unwrap();
+        db.insert(INSTALL, &[hit("Shop A", "Elunium", 95_000)], now).unwrap();
+        assert_eq!(db.insert(INSTALL, &[opened("Seller_2", "Elunium", 95_000), opened("Seller_2", "Oridecon", 70_000)], now).unwrap().accepted, 2);
+        assert!(rows(&db).iter().any(|x| x.1 == "Shop A" && x.2.is_empty()), "the hit stays a hit");
+        drop(db);
+        for p in [path, path2, path3, path4] {
+            let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        }
     }
 
     /// Maps under their full names: sent cut or misread, and stored so by an older version.
