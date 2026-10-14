@@ -1906,12 +1906,14 @@ fn same_piece(row: &str, info: &str) -> bool {
     fold(b1) == fold(b2) && r1.unwrap_or(0) == r2.unwrap_or(0)
 }
 
-/// The row of the store the item window shows: the picked one when it is that piece, else the
-/// only row of that piece.
-fn tied_row(s: &Session, info: &ItemInfo) -> Option<StoreRow> {
-    s.picked.clone().filter(|r| same_piece(&r.item, &info.item)).or_else(|| {
+/// The row of the store the item window shows, of the rows that are no pieces of equipment (those
+/// are [`window_piece`]'s): the picked one when it is that piece and the store's rows still show
+/// what was read (`fresh`), else the only row of that piece.
+fn tied_row(s: &Session, info: &ItemInfo, fresh: bool) -> Option<StoreRow> {
+    let plain = |r: &StoreRow| !s.pieces.iter().any(|p| p.crafted.is_none() && p.row.item == r.item && p.row.price == r.price);
+    s.picked.clone().filter(|r| fresh && same_piece(&r.item, &info.item) && plain(r)).or_else(|| {
         let same: Vec<&StoreRow> = s.rows.iter().filter(|r| same_piece(&r.item, &info.item)).collect();
-        (same.len() == 1).then(|| same[0].clone())
+        (same.len() == 1 && plain(same[0])).then(|| same[0].clone())
     })
 }
 
@@ -2210,6 +2212,27 @@ struct Look {
     fp: u64,
     at: f64,
     store: bool,
+    /// The windows the read showed (a store's rows, an item window, an enchantment's window)
+    /// without the world around them, in the frame, and their fingerprint (see [`parts_fp`]):
+    /// while it stays, the windows show what was read, whatever moves around them.
+    content: Vec<Rect>,
+    content_fp: Option<u64>,
+    /// An item window: the piece of the store it showed (`None`: none of them) and, when the
+    /// picked row told it, the fingerprint of the store's rows then (it holds while they stay).
+    item: Option<(Option<u64>, Option<u64>)>,
+    /// An enchantment's window: the enchantment, and whether its piece is decided.
+    enchant: Option<(&'static str, bool)>,
+    /// The item window's own pixels in the frame and their fingerprint (see [`item_part`]): while
+    /// they stay, the window shows the piece it was matched to, whatever the picked row does since.
+    item_parts: Vec<Rect>,
+    item_fp: Option<u64>,
+    /// What the item window showed, and the row of the store it went with when that is no piece
+    /// of equipment (see [`tied_row`]).
+    info: Option<ItemInfo>,
+    tied: Option<(String, u64)>,
+    /// The fingerprint of the store's rows when the item window appeared or last changed (see
+    /// [`ShopWatch::sights`]): the picked row tells its piece only while they still show that.
+    sight: Option<u64>,
 }
 
 /// The store window being looked at: what was handed on already, and (for the player's own
@@ -2230,17 +2253,91 @@ struct Session {
     picked: Option<StoreRow>,
     /// Rows whose options went out.
     affixed: Vec<(String, u64)>,
-    /// The row the last item window read showed (as it went out with the window) and when; `None`
-    /// once an item window showed a piece that is no row of the store. An enchantment's window
-    /// opened from that item window's slot goes with it.
-    last_piece: Option<(StoreRow, f64)>,
-    /// Enchantments that went out with a row: item, price, enchantment.
-    enchanted: Vec<(String, u64, String)>,
+    /// The pieces of equipment the store's rows showed, crafted ones too (see [`Piece`]): held
+    /// until their item window is read and matched to them. Those never matched go nowhere.
+    pieces: Vec<Piece>,
+    /// The piece of the picked row in the store's last read.
+    picked_piece: Option<u64>,
+    /// The store's rows in the frame and their fingerprint at its last read (see [`parts_fp`]):
+    /// while they show the same, so does the picked row.
+    content: Vec<Rect>,
+    content_fp: Option<u64>,
+    /// Items whose rows showed their slots ("Blade [3]"): pieces of equipment where the client's
+    /// descriptions are not known.
+    slotted: Vec<String>,
+    /// Scans in a row without the store's window.
+    gone: u32,
+    /// When a frame showed the store's window last.
+    seen_at: f64,
+    /// The last store read while the client's descriptions were still being read, when it had
+    /// rows they have to tell (a bare "Nordfeld Soldier's Armor" may be a piece of equipment):
+    /// its rows and which of them count, taken once the descriptions are there.
+    undecided: Vec<(StoreRow, bool)>,
+    /// Rows of this store that waited for an outcome of their own (another store's pieces went
+    /// out in the same scan): its title and merchant with each.
+    carry: Vec<(Option<String>, Option<String>, StoreRow)>,
 }
 
-/// An enchantment's window goes with the piece of the item window read last only this soon after
-/// it: later, another window may have opened it.
-const ENCHANT_SECS: f64 = 60.0;
+/// A piece of equipment in a store: a row of an item that can carry random options or
+/// enchantments ([`is_equipment`]), or a forged or brewed one ([`crafted_rows`]). It goes out
+/// only once its item window was read and matched to it, with what that window showed.
+#[derive(Clone, Debug)]
+struct Piece {
+    id: u64,
+    /// Its row as the store's last read showed it; a crafted piece's as the plain item.
+    row: StoreRow,
+    /// Its place among the store's rows of the same item and price, top to bottom.
+    nth: usize,
+    /// A forged or brewed piece: who made it, its star crumbs and element.
+    crafted: Option<crate::market::Crafted>,
+    /// The options and the cards its item window showed, once matched.
+    window: Option<(Vec<String>, Vec<String>)>,
+    /// The enchantments of its slots, from their windows (exact names).
+    enchants: Vec<String>,
+    /// The affixes it went out with last.
+    sent: Option<Vec<String>>,
+    /// When its item window was matched to it or it got an enchantment, last.
+    news_at: f64,
+    /// The store's title and merchant as the last read that showed its row had them.
+    shop: Option<String>,
+    merchant: Option<String>,
+}
+
+/// What an enchantment's window may belong to: a piece of the store, a window of something else
+/// (an item window of no row, a picked row that is no piece of equipment), or a window that
+/// changed since it was read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cand {
+    Piece(u64),
+    Other,
+    Unknown,
+}
+
+/// An enchantment's window whose piece waits for the windows around it to be read again.
+#[derive(Clone, Debug)]
+struct Waiting {
+    key: Rect,
+    region: Vec<Rect>,
+    region_fp: Option<u64>,
+    enchant: &'static str,
+    since: f64,
+}
+
+/// An enchantment's window waits this long at most for the windows around it to be read.
+const ENCHANT_WAIT_SECS: f64 = 15.0;
+/// A piece matched to its item window goes out once that window is closed (or shows another
+/// piece): until then the windows of its enchantments may still be opened from its slots, and
+/// the server keeps the affixes an offer came with first in its hour. While the window stays
+/// open, it goes out this long after its last news (its window matched, an enchantment).
+const HOLD_SECS: f64 = 60.0;
+/// Pieces go out after their store's window is gone only when a frame showed the store this
+/// recently, and in the first scan without it: a warp in between would put them on the next map.
+const RELEASE_GAP_SECS: f64 = 8.0;
+/// The store's session ends after this many scans in a row without its window.
+const GONE_SCANS: u32 = 2;
+/// The least a panel holding an item window measures: its description column is 273 px wide,
+/// its title, description, "Type" and "Weight" lines stand over 150 px high.
+const ITEM_WINDOW_MIN: (u32, u32) = (260, 150);
 
 /// The same window as before: a cursor on its edge or a highlighted row moves the panel's edge
 /// by a cell or two, which is no new window.
@@ -2252,6 +2349,435 @@ fn same_place(a: &Rect, b: &Rect) -> bool {
 /// A panel with changed pixels is read again after this long, unless it was a store (read at
 /// once: the list scrolled, or another store opened in the same place).
 const RECHECK_SECS: f64 = 12.0;
+
+/// Whether a panel's area `a` holds most of the window part `r` (half of it or more).
+fn covers(a: &Rect, r: &Rect) -> bool {
+    let w = (a.x + a.w).min(r.x + r.w).saturating_sub(a.x.max(r.x)) as u64;
+    let h = (a.y + a.h).min(r.y + r.h).saturating_sub(a.y.max(r.y)) as u64;
+    w * h * 2 >= r.w as u64 * r.h as u64
+}
+
+/// The fingerprint of a part of the frame (`None` where it is no part of it).
+fn region_fp(frame: &Rgba, r: &Rect) -> Option<u64> {
+    (r.w > 0 && r.h > 0 && r.x + r.w <= frame.w && r.y + r.h <= frame.h).then(|| frame.crop(r.x as i32, r.y as i32, r.w, r.h).fingerprint())
+}
+
+/// The fingerprint of parts of the frame as one: `None` without parts, or where one is no part
+/// of the frame.
+fn parts_fp(frame: &Rgba, parts: &[Rect]) -> Option<u64> {
+    if parts.is_empty() {
+        return None;
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for r in parts {
+        h = (h ^ region_fp(frame, r)?).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(h)
+}
+
+/// The box around parts of the frame.
+fn parts_box(parts: &[Rect]) -> Option<Rect> {
+    let x0 = parts.iter().map(|r| r.x).min()?;
+    let y0 = parts.iter().map(|r| r.y).min()?;
+    let x1 = parts.iter().map(|r| r.x + r.w).max()?;
+    let y1 = parts.iter().map(|r| r.y + r.h).max()?;
+    Some(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+}
+
+/// The part of a window read in `area` (of the frame) from `x0, y0` to `x1, y1` (in the read's
+/// pixels), kept inside the area, in the frame.
+fn frame_part(area: &Rect, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Rect> {
+    let (x0, y0) = (x0.max(0.0) as u32, y0.max(0.0) as u32);
+    let (x1, y1) = ((x1.max(0.0) as u32).min(area.w), (y1.max(0.0) as u32).min(area.h));
+    (x1 > x0 && y1 > y0).then(|| Rect { x: area.x + x0, y: area.y + y0, w: x1 - x0, h: y1 - y0 })
+}
+
+/// A store's rows in a read, each the box of its lines (the picked row's blue is behind them):
+/// the window's own pixels, nothing of the world beside it.
+fn rows_part(lines: &[TextLine], rows: &[&[usize]], area: &Rect) -> Vec<Rect> {
+    rows.iter()
+        .filter_map(|idx| {
+            let ls: Vec<&TextLine> = idx.iter().filter_map(|&i| lines.get(i)).collect();
+            let x0 = ls.iter().map(|l| l.x).fold(f32::MAX, f32::min);
+            let y0 = ls.iter().map(|l| l.y).fold(f32::MAX, f32::min);
+            let x1 = ls.iter().map(|l| l.x + l.w).fold(f32::MIN, f32::max);
+            let y1 = ls.iter().map(|l| l.y + l.h).fold(f32::MIN, f32::max);
+            (!ls.is_empty()).then(|| frame_part(area, x0 - 2.0, y0 - 2.0, x1 + 2.0, y1 + 2.0)).flatten()
+        })
+        .collect()
+}
+
+/// The lines of a window's column next to `t` (from `x0` to `x1`), above it (`up`) or below it,
+/// as long as they follow each other (a description's lines stand 19 px apart, an empty line
+/// between them 38 px): the window's text and nothing of the world above or below it.
+fn column_end(lines: &[TextLine], t: &TextLine, x0: f32, x1: f32, up: bool) -> f32 {
+    let mut col: Vec<&TextLine> = lines.iter().filter(|l| l.x >= x0 && l.x < x1 && if up { l.y < t.y } else { l.y > t.y }).collect();
+    col.sort_by(|a, b| if up { b.y.total_cmp(&a.y) } else { a.y.total_cmp(&b.y) });
+    let mut end = if up { t.y } else { t.y + t.h };
+    for l in col {
+        let gap = if up { end - (l.y + l.h) } else { l.y - end };
+        if gap > 45.0 {
+            break;
+        }
+        end = if up { end.min(l.y) } else { end.max(l.y + l.h) };
+    }
+    end
+}
+
+/// An item window in a read (the rightmost, see [`parse_item_info`]): the column of its title
+/// and description (the window is 273 px wide, its "Type" line 91 px from its left end), and
+/// the boxes under it (options and slots: an enchantment's icon in a slot is all that tells two
+/// pieces of the same item apart). Only the window's own pixels: the world shows between them.
+fn item_part(crop: &Rgba, lines: &[TextLine], area: &Rect) -> Vec<Rect> {
+    let Some(t) = item_types(lines).first().copied() else { return Vec::new() };
+    let top = column_end(lines, t, t.x - 12.0, t.x + 182.0, true);
+    let bottom = column_end(lines, t, t.x - 12.0, t.x + 182.0, false);
+    let mut parts: Vec<Rect> = frame_part(area, t.x - 8.0, top - 3.0, t.x + 178.0, bottom + 3.0).into_iter().collect();
+    let mut boxes: Vec<Rect> = small_boxes(crop).into_iter().filter(|b| b.y as f32 > t.y && b.y as f32 <= t.y + 400.0 && (t.x - b.x as f32 - BOX_DX).abs() <= 10.0).collect();
+    boxes.sort_by_key(|b| b.y);
+    let mut last: Option<Rect> = None;
+    for b in boxes {
+        if last.is_none_or(|p| b.y <= p.y + p.h + 14 && b.y > p.y + p.h) {
+            parts.extend(frame_part(area, b.x as f32, b.y as f32, (b.x + b.w) as f32, (b.y + b.h) as f32));
+            last = Some(b);
+        }
+    }
+    parts
+}
+
+/// An enchantment's window in a read (see [`parse_enchant_window`]): its name and description.
+fn enchant_part(lines: &[TextLine], e: &str, area: &Rect) -> Option<Rect> {
+    let t = lines.iter().find(|t| enchant(&t.text) == Some(e))?;
+    let bottom = column_end(lines, t, t.x + 2.0, t.x + 7.0, false);
+    frame_part(area, t.x - 4.0, t.y - 3.0, t.x + 178.0, bottom + 3.0)
+}
+
+/// An item's row of a store is a piece that can carry random options or enchantments: as the
+/// client's description says (`equipment`; `None`: `itemdesc::equipment`), and for an item it
+/// does not describe, a piece with a refine, with cards or with its slots shown.
+fn is_equipment(equipment: Option<fn(&str) -> Option<bool>>, slotted: &[String], r: &StoreRow) -> bool {
+    let known = match equipment {
+        Some(f) => f(&r.item),
+        None => crate::itemdesc::equipment(&r.item),
+    };
+    known.unwrap_or_else(|| split_refine(&r.item).0.is_some() || !r.cards.is_empty() || slotted.contains(&r.item))
+}
+
+/// [`is_equipment`], but `None` while the client's descriptions are still being read (`ready`
+/// false) for a row that a refine, cards or slots do not tell: right after the start a bare
+/// "Nordfeld Soldier's Armor" is no other item's row.
+fn equipment_now(equipment: Option<fn(&str) -> Option<bool>>, ready: bool, slotted: &[String], r: &StoreRow) -> Option<bool> {
+    let shown = split_refine(&r.item).0.is_some() || !r.cards.is_empty() || slotted.contains(&r.item);
+    if !ready && !shown && equipment.map_or_else(|| crate::itemdesc::equipment(&r.item), |f| f(&r.item)).is_none() {
+        return None;
+    }
+    Some(is_equipment(equipment, slotted, r))
+}
+
+/// The slots of a row as the store shows them ("Blade [3]").
+fn shows_slots(lines: &[TextLine], r: &StoreRow) -> bool {
+    static SLOTS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let slots = SLOTS.get_or_init(|| regex::Regex::new(r"\[\s*[0-9]\s*\]").unwrap());
+    r.lines.iter().filter_map(|&i| lines.get(i)).any(|l| slots.is_match(&l.text))
+}
+
+/// Rows of forged or brewed pieces in a store's read ([`crate::market::crafted_piece`]): the
+/// maker's name glued to the item's ("BanditosGladius"), no item of the game, which
+/// [`parse_store`] leaves out. The window wraps a long name onto a second line ("Very Very Very
+/// Str" over "ongBanditosFinger", as in 4257_panel.png), joined without a space. Each as the plain piece's row
+/// ("Finger", the refine in front) with what was crafted; never beside a Shop Search, whose
+/// rows are other stores' offers.
+fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Vec<(StoreRow, crate::market::Crafted)> {
+    if search_area(lines).is_some() || lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
+        return Vec::new();
+    }
+    let taken: Vec<usize> = scan.rows.iter().flat_map(|r| r.lines.iter().copied()).collect();
+    let rows = visual_rows(lines);
+    let is_price = |n: &Num| (n.unit || n.price_label || (n.grouped && n.value >= 1000)) && !n.amount && !n.amount_label;
+    let text_of = |row: &[usize]| mend_digits(&row.iter().map(|&i| lines[i].text.trim()).collect::<Vec<_>>().join("  "));
+    let mut out = Vec::new();
+    let mut used: Vec<usize> = Vec::new();
+    for (ri, row) in rows.iter().enumerate() {
+        if row.iter().any(|i| taken.contains(i) || used.contains(i)) {
+            continue;
+        }
+        let text = text_of(row);
+        let nums = numbers(&text);
+        let Some(price) = nums.iter().find(|n| is_price(n)).map(|n| n.value).filter(|v| (1..=MAX_PRICE).contains(v)) else { continue };
+        // The name as `parse_store` takes it: an icon's count in front is none of it.
+        let first = text.find(char::is_alphabetic).unwrap_or(text.len());
+        let lead = nums.iter().take_while(|n| n.end <= first && !is_price(n) && !n.price_label && !n.amount_label).count();
+        let start = if lead > 0 { nums[lead - 1].end } else { 0 };
+        let end = nums[lead..].iter().map(|n| n.start).min().unwrap_or(text.len());
+        let name = clean_name(&text[start..end]);
+        if name.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+            continue;
+        }
+        // The rest of a wrapped name: the next row, close under it and as far left (an icon's
+        // count in front aside), with no price of its own.
+        let left = row.iter().map(|&i| lines[i].x).fold(f32::MAX, f32::min);
+        let top = row.iter().map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+        let h = row.iter().map(|&i| lines[i].h).fold(0.0, f32::max);
+        let rest = rows.get(ri + 1).filter(|next| {
+            let nx = next.iter().map(|&i| lines[i].x).fold(f32::MAX, f32::min);
+            let ny = next.iter().map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+            !next.iter().any(|i| taken.contains(i)) && ny > top && ny - top <= 1.8 * h && (nx - left).abs() <= 24.0 && !numbers(&text_of(next)).iter().any(&is_price)
+        });
+        let joined = rest.map(|next| {
+            let t = text_of(next);
+            format!("{}{}", name, clean_name(t.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ')' | ' ' | '|'))))
+        });
+        let found = joined.as_deref().and_then(|j| crate::market::crafted_piece(j, db)).map(|c| (c, true)).or_else(|| crate::market::crafted_piece(&name, db).map(|c| (c, false)));
+        let Some((c, two)) = found else { continue };
+        let mut row_lines = row.clone();
+        if two {
+            row_lines.extend(rows[ri + 1].iter().copied());
+        }
+        used.extend(row_lines.iter().copied());
+        out.push((StoreRow { item: c.item.clone(), price, amount: None, lines: row_lines, affixes: Vec::new(), cards: Vec::new() }, c));
+    }
+    out
+}
+
+/// What a piece goes out as: its row with what was crafted ("Hergestellt von <Maker>", the star
+/// crumbs, the element), the options of its item window and its enchantments, and the cards of
+/// the window's title where the row had none.
+fn piece_row(p: &Piece) -> StoreRow {
+    let mut row = p.row.clone();
+    let mut affixes: Vec<String> = Vec::new();
+    if let Some(c) = &p.crafted {
+        affixes.push(format!("Hergestellt von {}", c.maker));
+        affixes.extend(c.stars.iter().chain(c.element.iter()).cloned());
+    }
+    if let Some((options, cards)) = &p.window {
+        affixes.extend(options.iter().cloned());
+        if row.cards.is_empty() {
+            row.cards = cards.clone();
+        }
+    }
+    for e in &p.enchants {
+        if !affixes.contains(e) {
+            affixes.push(e.clone());
+        }
+    }
+    row.affixes = affixes;
+    row
+}
+
+/// A piece whose item window was matched goes out (with the title and merchant of its store's
+/// reads), and again whenever what it shows grew (an enchantment more after it went out: the
+/// server takes that only in a later hour). The caller decides when ([`ShopWatch::settle_out`]).
+/// Returns whether it went out.
+fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| p.window.is_some()) else { return false };
+    let row = piece_row(p);
+    if p.sent.as_ref() == Some(&row.affixes) {
+        return false;
+    }
+    let again = p.sent.is_some();
+    p.sent = Some(row.affixes.clone());
+    out.notes.push(format!(
+        "{}: {} ({} z), Affixe: {}",
+        if again { "erneut gesendet" } else { "freigegeben" },
+        row.item,
+        zeny(row.price),
+        if row.affixes.is_empty() { "-".to_string() } else { row.affixes.join(" | ") }
+    ));
+    out.rows.push(row);
+    out.kind = Some(s.kind);
+    out.shop = p.shop.clone();
+    out.merchant = p.merchant.clone();
+    true
+}
+
+/// Whether a session's pieces may still go out: a frame showed its store a moment ago (see
+/// [`RELEASE_GAP_SECS`]) and this is at most the first scan without it.
+fn releasable(s: &Session, now: f64) -> bool {
+    s.gone <= 1 && now - s.seen_at <= RELEASE_GAP_SECS
+}
+
+/// A store's session ends (its window gone, or another store's read): its pieces never matched
+/// to an item window go nowhere; those matched and not out yet, and its rows that waited, go
+/// out now (returned with the store's kind, title and merchant) when the store was there a
+/// moment ago, else nowhere.
+#[allow(clippy::type_complexity)]
+fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, Option<String>, Option<String>, StoreRow)> {
+    let held: Vec<String> = s.pieces.iter().filter(|p| p.window.is_none()).map(|p| format!("{} ({} z)", p.row.item, zeny(p.row.price))).collect();
+    if !held.is_empty() {
+        out.notes.push(format!("verworfen: {} Ausrüstung ohne Itemfenster: {}", held.len(), held.join(", ")));
+    }
+    if !s.undecided.is_empty() {
+        out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
+    }
+    let mut parting = Vec::new();
+    let due: Vec<u64> = s.pieces.iter().filter(|p| p.window.is_some() && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
+    if releasable(&s, now) {
+        for (shop, merchant, r) in std::mem::take(&mut s.carry) {
+            parting.push((s.kind, shop, merchant, r));
+        }
+        for id in due {
+            let mut one = Outcome::default();
+            if hand_piece(&mut s, id, &mut one) {
+                out.notes.extend(one.notes);
+                parting.extend(one.rows.into_iter().map(|r| (s.kind, one.shop.clone(), one.merchant.clone(), r)));
+            }
+        }
+    } else {
+        let lost: Vec<String> = s
+            .pieces
+            .iter()
+            .filter(|p| due.contains(&p.id))
+            .map(|p| format!("{} ({} z)", p.row.item, zeny(p.row.price)))
+            .chain(s.carry.iter().map(|(_, _, r)| format!("{} ({} z)", r.item, zeny(r.price))))
+            .collect();
+        if !lost.is_empty() {
+            out.notes.push(format!("verworfen: {} Zeilen, der Laden ist nicht mehr zu sehen: {}", lost.len(), lost.join(", ")));
+        }
+    }
+    parting
+}
+
+/// A row of a piece of the store, or a crafted one, into the session's pieces: the one it was
+/// already (the same item, price and place among those, the same maker), else a new piece,
+/// held. Returns its id.
+fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::market::Crafted>, next: &mut u64, out: &mut Outcome) -> u64 {
+    let maker = |c: &Option<crate::market::Crafted>| c.as_ref().map(|c| maker_key(&c.maker));
+    // The store as the last read that showed the row had it: a merchant that read did not read
+    // is none (the session may go on for another store in the same place).
+    let (shop, merchant) = (s.title.clone(), s.merchant.clone());
+    if let Some(p) = s.pieces.iter_mut().find(|p| p.row.item == r.item && p.row.price == r.price && p.nth == nth && maker(&p.crafted) == maker(&crafted)) {
+        p.row.lines = r.lines;
+        p.row.amount = r.amount.or(p.row.amount);
+        if p.row.cards.is_empty() {
+            p.row.cards = r.cards;
+        }
+        (p.shop, p.merchant) = (shop, merchant);
+        return p.id;
+    }
+    *next += 1;
+    out.notes.push(format!(
+        "zurückgehalten: Ausrüstung ohne Itemfenster: {}{} ({} z)",
+        r.item,
+        if crafted.is_some() { " (hergestellt)" } else { "" },
+        zeny(r.price)
+    ));
+    s.pieces.push(Piece { id: *next, row: r, nth, crafted, window: None, enchants: Vec::new(), sent: None, news_at: 0.0, shop, merchant });
+    *next
+}
+
+/// A maker's name for comparing: letters and digits, lower case.
+fn maker_key(m: &str) -> String {
+    m.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A store read's rows into the session (`fresh`: which of `rows` count now; the player's own
+/// store's wait for a second look): rows of pieces of equipment ([`is_equipment`], vending
+/// stores only) and the crafted rows become the session's pieces, held until their item window
+/// is matched; the other rows go out once, the same piece several times as one row with the
+/// number of pieces. While the client's descriptions are being read (`ready` false), a row they
+/// have to tell goes nowhere yet: the read waits in the session ([`Session::undecided`]).
+/// Returns the piece of each row of `rows` and of each crafted row.
+#[allow(clippy::too_many_arguments)]
+fn take_rows(s: &mut Session, eq: Option<fn(&str) -> Option<bool>>, ready: bool, rows: &[StoreRow], fresh: &[bool], crafted: &[(StoreRow, crate::market::Crafted)], next: &mut u64, out: &mut Outcome) -> (Vec<Option<u64>>, Vec<u64>) {
+    let mut plain = Vec::new();
+    let mut ids = Vec::new();
+    let mut undecided = Vec::new();
+    for (k, r) in rows.iter().enumerate() {
+        let equipment = if s.kind == StoreKind::Vending { equipment_now(eq, ready, &s.slotted, r) } else { Some(false) };
+        if equipment.is_none() {
+            if fresh[k] {
+                undecided.push(format!("{} ({} z)", r.item, zeny(r.price)));
+            }
+            ids.push(None);
+            continue;
+        }
+        if equipment == Some(false) {
+            if fresh[k] {
+                plain.push(r.clone());
+            }
+            ids.push(None);
+            continue;
+        }
+        let nth = rows[..k].iter().filter(|o| o.item == r.item && o.price == r.price).count();
+        ids.push(if fresh[k] {
+            Some(add_piece(s, r.clone(), nth, None, next, out))
+        } else {
+            s.pieces.iter().find(|p| p.crafted.is_none() && p.row.item == r.item && p.row.price == r.price && p.nth == nth).map(|p| p.id)
+        });
+    }
+    for r in merge_same(plain) {
+        if !s.sent.contains(&(r.item.clone(), r.price)) {
+            s.sent.push((r.item.clone(), r.price));
+            out.rows.push(r);
+        }
+    }
+    let mut crafted_ids = Vec::new();
+    for (k, (r, c)) in crafted.iter().enumerate() {
+        let nth = crafted[..k].iter().filter(|(o, oc)| o.item == r.item && o.price == r.price && maker_key(&oc.maker) == maker_key(&c.maker)).count();
+        crafted_ids.push(add_piece(s, r.clone(), nth, Some(c.clone()), next, out));
+    }
+    // The read waits for the descriptions as a whole (rows and pieces already taken are not
+    // taken twice); a later read of the store takes its place.
+    if undecided.is_empty() {
+        s.undecided.clear();
+    } else {
+        out.notes.push(format!("zurückgehalten: Itembeschreibungen noch nicht gelesen: {}", undecided.join(", ")));
+        s.undecided = rows.iter().cloned().zip(fresh.iter().copied()).collect();
+    }
+    (ids, crafted_ids)
+}
+
+/// The piece of the session an item window shows: the picked row's, when it is that piece and
+/// the store's rows still show what was read (`fresh`), else the only piece of the store that
+/// is: the same item with the same refine; a forged or brewed one by the same maker with the
+/// same stars and element, a plain one no crafted one (see [`same_piece`]). With whether the
+/// picked row told it.
+fn window_piece(s: &Session, info: &ItemInfo, fresh: bool) -> Option<(u64, bool)> {
+    let crafted_same = |p: &Piece| match (&p.crafted, &info.maker) {
+        (None, None) => true,
+        (Some(c), Some(m)) => maker_key(&c.maker) == maker_key(m) && c.stars == info.stars && c.element == info.element,
+        _ => false,
+    };
+    let cands: Vec<&Piece> = s.pieces.iter().filter(|p| same_piece(&p.row.item, &info.item) && crafted_same(p)).collect();
+    if let Some(id) = s.picked_piece.filter(|id| fresh && cands.iter().any(|p| p.id == *id)) {
+        return Some((id, true));
+    }
+    match cands.as_slice() {
+        [one] => Some((one.id, false)),
+        _ => None,
+    }
+}
+
+/// An item window matched to piece `id`: the window's options and cards go with it (a fuller
+/// read of them replaces a shorter one; one that differs otherwise is another piece's and
+/// changes nothing), and a crafted piece's maker, stars and element as its title names them.
+/// The piece goes out once the window is closed (see [`ShopWatch::settle_out`]): the
+/// enchantments of its slots may still come. Returns what happened, for the notes.
+fn window_to_piece(s: &mut Session, id: u64, info: &ItemInfo, now: f64) -> &'static str {
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id) else { return "" };
+    let (before, first) = (piece_row(p).affixes, p.window.is_none());
+    match &p.window {
+        Some((old, _)) if info.affixes.iter().all(|a| old.contains(a)) => {}
+        Some((old, _)) if !old.iter().all(|o| info.affixes.contains(o)) => return ", widerspricht dem ersten Itemfenster dieses Stücks, nicht übernommen",
+        _ => p.window = Some((info.affixes.clone(), info.cards.clone())),
+    }
+    if let (Some(c), Some(m)) = (p.crafted.as_mut(), info.maker.as_ref()) {
+        c.maker = m.clone();
+        c.stars = info.stars.clone();
+        c.element = info.element.clone();
+    }
+    let news = first || piece_row(p).affixes != before;
+    if !news {
+        return "";
+    }
+    p.news_at = now;
+    if p.sent.as_ref() == Some(&piece_row(p).affixes) {
+        ""
+    } else {
+        ", geht raus, wenn das Itemfenster zu ist"
+    }
+}
+
 /// The player's own store counts once the same prices were seen this far apart: while a price
 /// is being typed, it changes.
 const CONFIRM_SECS: f64 = 2.0;
@@ -2302,90 +2828,342 @@ pub struct ShopWatch {
     last_capture: Option<u64>,
     /// Keep every picture read and its lines in `Outcome::dev` (tests from real reads).
     pub dev: bool,
+    /// Whether an item is a piece of equipment, which goes out only with its item window
+    /// (`Some(true)`), or none (`Some(false)`), or not known (`None`: refine, cards and slots
+    /// shown tell). `None` here: the client's descriptions (`itemdesc::equipment`).
+    pub equipment: Option<fn(&str) -> Option<bool>>,
+    /// The client's descriptions were asked for (they are read in the background).
+    asked: bool,
+    /// The id of the last piece (see [`Piece`]).
+    next_piece: u64,
+    /// Enchantments' windows waiting for the windows around them to be read again.
+    waiting: Vec<Waiting>,
+    /// Panels that appeared, or whose item window changed, since they were read: where, when,
+    /// and the fingerprint of the store's rows then when the frame showed them as read (else
+    /// `None`; a read of the store in the same scan tells them). An item window goes with the
+    /// picked row only when the store's rows still show what they showed when it appeared.
+    sights: Vec<(Rect, f64, Option<u64>)>,
+    /// The rows of a store whose session ended in this scan: they go out in this scan or never
+    /// (see [`end_session`]).
+    #[allow(clippy::type_complexity)]
+    parting: Vec<(StoreKind, Option<String>, Option<String>, StoreRow)>,
+    /// Whether the client's descriptions are still being read (`None`: as `itemdesc` says, or
+    /// never with `equipment` given).
+    pub(crate) loading: Option<fn() -> bool>,
 }
 
 impl ShopWatch {
     /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
     /// returns lines in its pixels). `capture`: a tuning picture may be made.
+    ///
+    /// Of the panels to read, a window that changed itself (a store's rows, an item window) comes
+    /// first, then a new one, then windows of a store or an item whose surroundings moved, then
+    /// others now and then; of the same rank, the one read longest ago: a busy market around one
+    /// window starves none of the others. Read in this order, a store's picked row is read
+    /// before the item window opened from it, an item window before the enchantment's window
+    /// opened from its slot.
     pub fn scan(&mut self, frame: &Rgba, now: f64, db: &mut Prices, capture: bool, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Outcome {
         let mut out = Outcome::default();
+        // Which rows are equipment comes from the client's descriptions, read in the background:
+        // asked for at the first look, they are there when a store opens.
+        if self.equipment.is_none() && !self.asked {
+            self.asked = true;
+            let _ = crate::itemdesc::get("Elunium");
+        }
         self.looks.retain(|l| now - l.at < 600.0);
-        for p in find_panels(frame) {
-            let Some(area) = read_area(frame, &p) else { continue };
-            let crop = frame.crop(area.x as i32, area.y as i32, area.w, area.h);
-            let fp = crop.fingerprint();
-            let li = self.looks.iter().position(|l| same_place(&l.key, &area));
-            if li.is_some_and(|i| self.looks[i].fp == fp) {
+        let eq = self.equipment;
+        let panels: Vec<(Rect, Rgba, u64)> = find_panels(frame)
+            .iter()
+            .filter_map(|p| read_area(frame, p))
+            .map(|a| {
+                let crop = frame.crop(a.x as i32, a.y as i32, a.w, a.h);
+                let fp = crop.fingerprint();
+                (a, crop, fp)
+            })
+            .collect();
+        // A window of a store or an item gone (closed) is read again when it opens again.
+        self.looks.retain(|l| !l.store || panels.iter().any(|(a, _, _)| same_place(a, &l.key)));
+        // The store's window gone (closed): its session ends after a second scan without it.
+        let gone = self.session.as_mut().is_some_and(|s| {
+            let at = parts_box(&s.content).unwrap_or(s.key);
+            s.gone = if panels.iter().any(|(a, _, _)| covers(a, &at)) { 0 } else { s.gone + 1 };
+            s.gone >= GONE_SCANS
+        });
+        if gone {
+            if let Some(s) = self.session.take() {
+                let parting = end_session(s, now, &mut out);
+                self.parting.extend(parting);
+            }
+        }
+        // The store's rows as they were read, when the frame shows them so: the store is there
+        // (its pieces may go out), and so is its picked row for a window appearing now.
+        let store_fp = self.session.as_ref().and_then(|s| s.content_fp.filter(|v| parts_fp(frame, &s.content) == Some(*v)));
+        if let Some(s) = self.session.as_mut().filter(|_| store_fp.is_some()) {
+            s.seen_at = now;
+        }
+        self.sights.retain(|x| panels.iter().any(|(a, _, _)| same_place(a, &x.0)));
+        for (area, _, fp) in &panels {
+            let l = self.looks.iter().find(|l| same_place(&l.key, area));
+            let changed = match l {
+                None => true,
+                Some(l) if l.item_fp.is_some() => parts_fp(frame, &l.item_parts) != l.item_fp,
+                Some(l) => l.fp != *fp,
+            };
+            match (changed, self.sights.iter().position(|x| same_place(&x.0, area))) {
+                (true, None) => self.sights.push((*area, now, store_fp)),
+                (false, Some(k)) => {
+                    self.sights.remove(k);
+                }
+                _ => {}
+            }
+        }
+        let ready = self.described();
+        let mut due: Vec<(u8, f64, usize, Option<usize>)> = Vec::new();
+        for (k, (area, _, fp)) in panels.iter().enumerate() {
+            let li = self.looks.iter().position(|l| same_place(&l.key, area));
+            let Some(i) = li else {
+                due.push((1, f64::MIN, k, None));
+                continue;
+            };
+            let l = &self.looks[i];
+            if l.fp == *fp {
                 // Unchanged pixels: the same text. The player's own store gets its second look.
-                if let Some(s) = self.session.as_mut().filter(|s| same_place(&s.key, &area) && s.fp == fp && now - s.at >= CONFIRM_SECS) {
-                    for r in std::mem::take(&mut s.pending) {
-                        if !s.sent.contains(&(r.item.clone(), r.price)) {
-                            s.sent.push((r.item.clone(), r.price));
-                            out.rows.push(r);
-                        }
-                    }
+                if let Some(s) = self.session.as_mut().filter(|s| same_place(&s.key, area) && s.fp == *fp && now - s.at >= CONFIRM_SECS) {
+                    let pending = std::mem::take(&mut s.pending);
+                    let fresh = vec![true; pending.len()];
+                    take_rows(s, eq, ready, &pending, &fresh, &[], &mut self.next_piece, &mut out);
                     out.kind = Some(s.kind);
                 }
                 continue;
             }
-            let due = li.is_none_or(|i| self.looks[i].store || now - self.looks[i].at >= RECHECK_SECS);
-            if !due || out.read {
+            let same = l.content_fp.is_some() && parts_fp(frame, &l.content) == l.content_fp;
+            let rank = match (l.store, same) {
+                (true, false) if l.content_fp.is_some() => 0,
+                (true, _) => 2,
+                (false, _) if now - l.at >= RECHECK_SECS => 3,
+                _ => continue,
+            };
+            due.push((rank, l.at, k, Some(i)));
+        }
+        due.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for &(_, _, k, li) in &due {
+            let (area, crop, fp) = (&panels[k].0, &panels[k].1, panels[k].2);
+            // One read for every row, the picked one too, the prices from the pixels put in (see
+            // `read_window`). The fingerprint and the pictures kept for tests and tuning stay the
+            // window as it is; the lines kept for tests are those parsed (`examples/panelparse`).
+            let Some(WindowRead { lines, band, prices, title }) = read_window(crop, db, ocr) else { continue };
+            out.read = true;
+            self.read_panel(frame, &panels, *area, crop, fp, li, lines, band, &prices, title, now, db, capture, ocr, &mut out);
+            break;
+        }
+        // Enchantments' windows waiting for the windows around them: decided once those were read.
+        for w in std::mem::take(&mut self.waiting) {
+            if w.since == now {
+                self.waiting.push(w);
                 continue;
             }
-            // The client's item descriptions name item windows whose title does not
-            // (`piece_by_description`): read in the background from the first window read on,
-            // never waited for here.
-            let described = crate::itemdesc::all_descriptions(std::time::Duration::ZERO).is_some();
-            // One read for every row, the picked one too, the prices and counts from the pixels
-            // and the merchant from the title bar read on its own put in (see `read_window`). The
-            // fingerprint and the pictures kept for tests and tuning stay the window as it is; the
-            // lines kept for tests are those parsed (`examples/panelparse`).
-            let Some(WindowRead { lines, band, prices, title }) = read_window(&crop, db, ocr) else { continue };
-            out.read = true;
-            let stamp = format!("{:.0}", now * 10.0);
-            if self.dev {
-                out.dev.push((format!("{stamp}_panel"), crop.clone(), lines_text(&lines)));
-                if let Some((pic, read)) = title {
-                    out.dev.push((format!("{stamp}_titel"), pic, lines_text(&read)));
+            if w.region_fp.is_none() || parts_fp(frame, &w.region) != w.region_fp {
+                out.notes.push(format!("Enchant-Fenster: {}, Warten beendet: zu oder verdeckt, bevor die Fenster daneben gelesen waren", w.enchant));
+                continue;
+            }
+            let cands = self.enchant_candidates(frame, &panels, None, None, false);
+            if self.settle_enchant(w.enchant, cands, now - w.since, now, &mut out) {
+                if let Some(l) = self.looks.iter_mut().find(|l| same_place(&l.key, &w.key)) {
+                    l.enchant = Some((w.enchant, true));
                 }
+            } else {
+                self.waiting.push(w);
             }
-            let band_lines: Vec<usize> = band
-                .map(|b| {
-                    (0..lines.len())
-                        .filter(|&i| {
-                            let l = &lines[i];
-                            let cy = l.y + l.h / 2.0;
-                            cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut scan = parse_store(&lines, db);
-            scan.selected = scan.rows.iter().position(|r| r.lines.iter().any(|i| band_lines.contains(i)));
-            if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
-                scan.selected = picked_row(&lines, &band_lines, &mut scan);
+        }
+        self.settle_out(&panels, ready, now, &mut out);
+        out
+    }
+
+    /// Whether the client's descriptions were read (see [`ShopWatch::loading`]).
+    fn described(&self) -> bool {
+        match (self.loading, self.equipment) {
+            (Some(f), _) => !f(),
+            (None, Some(_)) => true,
+            (None, None) => crate::itemdesc::ready(),
+        }
+    }
+
+    /// What goes out at the end of a scan besides the rows the reads handed on: the pieces of an
+    /// ended store's session (now or never), the rows of a store read before the client's
+    /// descriptions were there (once they are), and the pieces whose item window closed, showed
+    /// another piece or stayed open [`HOLD_SECS`] without news (all while the store is there, or
+    /// in the first scan without it, see [`releasable`]). One store per outcome: rows of the
+    /// store being looked at wait for a later scan when another one's go out.
+    fn settle_out(&mut self, panels: &[(Rect, Rgba, u64)], ready: bool, now: f64, out: &mut Outcome) {
+        let eq = self.equipment;
+        // The rows of an ended session first: they cannot wait. The current store's rows of
+        // this scan wait for the next one.
+        let parting = std::mem::take(&mut self.parting);
+        if let Some((kind, shop, merchant, _)) = parting.first().cloned() {
+            let rows = std::mem::take(&mut out.rows);
+            match self.session.as_mut() {
+                Some(s) => s.carry.extend(rows.into_iter().map(|r| (out.shop.clone(), out.merchant.clone(), r))),
+                None if !rows.is_empty() => out.notes.push(format!("verworfen: {} Zeilen ohne Laden", rows.len())),
+                None => {}
             }
-            // Another player's vending window: the amounts are the counts over the icons (those
-            // `read_window` did not put in at the row's height).
-            if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc && scan.words.contains(&CART_WORDS[0]) {
-                fill_icon_counts(&crop, &lines, &prices, &mut scan);
+            let (one, other): (Vec<_>, Vec<_>) = parting.into_iter().partition(|(k, sh, m, _)| *k == kind && *sh == shop && *m == merchant);
+            if !other.is_empty() {
+                out.notes.push(format!("verworfen: {} Zeilen eines anderen Händlers desselben Ladens", other.len()));
             }
-            let info = if scan.usable() { None } else { parse_item_info(&lines, db) };
-            let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() || info.is_some() };
-            // An item window its description would name, read before the client's descriptions
-            // were there: read again on the next scan (its pixels not kept as read), unless the
-            // client turned out to be missing.
-            let unnamed = !described && info.is_none() && !scan.usable() && !crate::itemdesc::missing() && item_types(&lines).first().is_some_and(|t| cut_title(&lines, t).is_some());
-            let look = if unnamed { Look { fp: 0, store: true, ..look } } else { look };
-            match li {
-                Some(i) => self.looks[i] = look,
-                None => self.looks.push(look),
+            out.rows = one.into_iter().map(|x| x.3).collect();
+            (out.kind, out.shop, out.merchant) = (Some(kind), shop, merchant);
+            return;
+        }
+        let held: Vec<u64> = self
+            .looks
+            .iter()
+            .filter(|l| panels.iter().any(|(a, _, _)| same_place(a, &l.key)))
+            .filter_map(|l| match l.item {
+                Some((Some(id), _)) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let Some(s) = self.session.as_mut().filter(|s| releasable(s, now)) else { return };
+        // A read of the store before the descriptions were there.
+        if ready && !s.undecided.is_empty() && s.gone == 0 {
+            let (rows, fresh): (Vec<StoreRow>, Vec<bool>) = std::mem::take(&mut s.undecided).into_iter().unzip();
+            let before = out.rows.len();
+            take_rows(s, eq, true, &rows, &fresh, &[], &mut self.next_piece, out);
+            if out.rows.len() > before && before == 0 {
+                (out.kind, out.shop, out.merchant) = (Some(s.kind), s.title.clone(), s.merchant.clone());
             }
-            if let Some(kind) = scan.kind.filter(|_| scan.usable()) {
-                let s = match self.session.take() {
-                    // Another merchant's store in the same place is another store.
-                    Some(s) if same_place(&s.key, &area) && s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant) => s,
-                    _ => Session {
+        }
+        // Into this outcome: the rows of the store it holds already, else of the first that waits.
+        let kind = s.kind;
+        let group = |out: &Outcome, shop: &Option<String>, merchant: &Option<String>| out.rows.is_empty() || (out.kind == Some(kind) && out.shop == *shop && out.merchant == *merchant);
+        for (shop, merchant, r) in std::mem::take(&mut s.carry) {
+            if group(out, &shop, &merchant) {
+                out.rows.push(r);
+                (out.kind, out.shop, out.merchant) = (Some(kind), shop, merchant);
+            } else {
+                s.carry.push((shop, merchant, r));
+            }
+        }
+        let due: Vec<u64> = s
+            .pieces
+            .iter()
+            .filter(|p| p.window.is_some() && p.sent.as_ref() != Some(&piece_row(p).affixes))
+            .filter(|p| !held.contains(&p.id) || now - p.news_at >= HOLD_SECS || s.gone > 0)
+            .map(|p| p.id)
+            .collect();
+        for id in due {
+            let fits = s.pieces.iter().find(|p| p.id == id).is_some_and(|p| group(out, &p.shop, &p.merchant));
+            if fits {
+                hand_piece(s, id, out);
+            }
+        }
+    }
+
+    /// The read of one panel (see [`ShopWatch::scan`]): a store's rows, an item window, an
+    /// enchantment's window.
+    #[allow(clippy::too_many_arguments)]
+    fn read_panel(
+        &mut self,
+        frame: &Rgba,
+        panels: &[(Rect, Rgba, u64)],
+        area: Rect,
+        crop: &Rgba,
+        fp: u64,
+        li: Option<usize>,
+        lines: Vec<TextLine>,
+        band: Option<Rect>,
+        prices: &[PriceCell],
+        title: Option<(Rgba, Vec<TextLine>)>,
+        now: f64,
+        db: &mut Prices,
+        capture: bool,
+        _ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>,
+        out: &mut Outcome,
+    ) {
+        let eq = self.equipment;
+        let ready = self.described();
+        // When this window appeared or changed, and the store's rows then (see `sights`): this
+        // read takes it.
+        let mut sight = self.sights.iter().position(|x| same_place(&x.0, &area)).map(|k| self.sights.remove(k)).map(|x| (x.1, x.2));
+        let stamp = format!("{:.0}", now * 10.0);
+        if self.dev {
+            out.dev.push((format!("{stamp}_panel"), crop.clone(), lines_text(&lines)));
+            if let Some((pic, read)) = &title {
+                out.dev.push((format!("{stamp}_titel"), pic.clone(), lines_text(read)));
+            }
+        }
+        let band_lines: Vec<usize> = band
+            .map(|b| {
+                (0..lines.len())
+                    .filter(|&i| {
+                        let l = &lines[i];
+                        let cy = l.y + l.h / 2.0;
+                        cy >= b.y as f32 && cy <= (b.y + b.h) as f32 && l.x + l.w > b.x as f32 && l.x < (b.x + b.w) as f32
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut scan = parse_store(&lines, db);
+        scan.selected = scan.rows.iter().position(|r| r.lines.iter().any(|i| band_lines.contains(i)));
+        if scan.selected.is_none() && !band_lines.is_empty() && scan.usable() {
+            scan.selected = picked_row(&lines, &band_lines, &mut scan);
+        }
+        // Forged and brewed pieces, which are no rows of `parse_store`: a store of only such
+        // pieces is a store too.
+        let mut crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&lines, &scan, db) } else { Vec::new() };
+        let store = scan.usable() || (scan.kind.is_some() && !scan.npc && !crafted.is_empty());
+        // Another player's vending window: the amounts are the counts over the icons.
+        if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc && scan.words.contains(&CART_WORDS[0]) {
+            fill_icon_counts(crop, &lines, prices, &mut scan);
+            let mut made = StoreScan { rows: crafted.iter().map(|c| c.0.clone()).collect(), ..Default::default() };
+            fill_icon_counts(crop, &lines, prices, &mut made);
+            for (c, r) in crafted.iter_mut().zip(made.rows) {
+                c.0.amount = r.amount;
+            }
+        }
+        // The merchant stands in the lines already: `read_window` read the title bar on its own
+        // (the gradient behind it costs the OCR letters in the read of the whole window).
+        // An item window and an enchantment's window, also over a store (one panel).
+        let info = parse_item_info(&lines, db);
+        let enchanted = parse_enchant_window(&lines);
+        let mut content: Vec<Rect> = Vec::new();
+        let mut store_now = false;
+        // A read over the store's rows that no longer show what was read, and no store of them
+        // in it nor a window over them (an item window may hide them): the store is not there as
+        // it was (another one opened in its place, its rows not read). Its session ends; nothing
+        // more goes with its rows.
+        let gone = !store
+            && info.is_none()
+            && enchanted.is_none()
+            && item_types(&lines).is_empty()
+            && self.session.as_ref().is_some_and(|s| parts_box(&s.content).is_some_and(|b| covers(&area, &b)) && (s.content_fp.is_none() || parts_fp(frame, &s.content) != s.content_fp));
+        if gone {
+            if let Some(s) = self.session.take() {
+                let parting = end_session(s, now, out);
+                self.parting.extend(parting);
+            }
+        }
+        if let Some(kind) = scan.kind.filter(|_| store) {
+            store_now = true;
+            let old = self.session.take();
+            let mut new_session = false;
+            // The same store: the same merchant (also moved), or one not read in the same place
+            // with rows it showed before. Another merchant's store in the same place is another
+            // store, and so is one there with none of the rows of the last.
+            let same_store = |s: &Session| {
+                let named = s.merchant.is_some() && s.merchant == scan.merchant;
+                let shares = s.rows.is_empty() || scan.rows.iter().any(|r| s.rows.iter().any(|o| o.item == r.item && o.price == r.price));
+                s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant) && (named || (same_place(&s.key, &area) && shares))
+            };
+            let mut s = match old {
+                Some(s) if same_store(&s) => s,
+                other => {
+                    if let Some(o) = other {
+                        let parting = end_session(o, now, out);
+                        self.parting.extend(parting);
+                    }
+                    new_session = true;
+                    Session {
                         key: area,
                         kind,
                         sent: Vec::new(),
@@ -2397,129 +3175,348 @@ impl ShopWatch {
                         rows: Vec::new(),
                         picked: None,
                         affixed: Vec::new(),
-                        last_piece: None,
-                        enchanted: Vec::new(),
-                    },
-                };
-                let mut s = Session { fp, key: area, ..s };
-                // Only what this read showed: a merchant not read is none rather than the last.
-                s.merchant = scan.merchant.clone();
-                if scan.title.is_some() {
-                    s.title = scan.title.clone();
-                }
-                s.rows = scan.rows.clone();
-                s.picked = scan.selected.map(|i| scan.rows[i].clone());
-                let fresh: Vec<StoreRow> = if scan.own {
-                    // Prices that stayed since the last read count; the rest waits.
-                    let stayed = scan.rows.iter().filter(|r| s.pending.iter().any(|p| p.item == r.item && p.price == r.price) && now - s.at >= CONFIRM_SECS).cloned().collect();
-                    s.pending = scan.rows.clone();
-                    s.at = now;
-                    stayed
-                } else {
-                    s.pending.clear();
-                    scan.rows.clone()
-                };
-                // The same piece several times in one store: one row with the number of pieces.
-                for r in merge_same(fresh) {
-                    if !s.sent.contains(&(r.item.clone(), r.price)) {
-                        s.sent.push((r.item.clone(), r.price));
-                        out.rows.push(r);
+                        pieces: Vec::new(),
+                        picked_piece: None,
+                        content: Vec::new(),
+                        content_fp: None,
+                        slotted: Vec::new(),
+                        gone: 0,
+                        seen_at: now,
+                        undecided: Vec::new(),
+                        carry: Vec::new(),
                     }
                 }
-                out.kind = Some(kind);
-                out.shop = s.title.clone();
-                out.merchant = s.merchant.clone();
-                out.notes.push(format!(
-                    "{}: Händler {}, {} Zeilen, {} neu{}",
-                    if kind == StoreKind::Vending { "Verkaufsstand" } else { "Kauf-Shop" },
-                    s.merchant.as_deref().unwrap_or("nicht gelesen"),
-                    scan.rows.len(),
-                    out.rows.len(),
-                    s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default()
-                ));
-                self.session = Some(s);
+            };
+            s.fp = fp;
+            s.key = area;
+            s.gone = 0;
+            s.seen_at = now;
+            // Only what this read showed: a merchant not read is none rather than the last.
+            s.merchant = scan.merchant.clone();
+            if scan.title.is_some() {
+                s.title = scan.title.clone();
             }
-            // An item window over a store: its piece is the picked row, or the only row of that
-            // piece (the same item with the same refine), which goes out again with the window's
-            // options and cards. A forged or brewed piece is no row: the store's rows are plain
-            // pieces (a forged Gladius is no "Gladius [3]").
-            if let Some(i) = &info {
-                let row = self.session.as_ref().filter(|_| i.maker.is_none()).and_then(|s| tied_row(s, i));
-                let to = match (&self.session, &row) {
-                    _ if i.maker.is_some() => "hergestellt, keiner Zeile zugeordnet".to_string(),
-                    (None, _) => "kein Shop offen, nicht zugeordnet".to_string(),
-                    (Some(_), Some(_)) if i.affixes.is_empty() => "ohne Affixe".to_string(),
-                    (Some(s), Some(r)) if s.picked.as_ref().is_some_and(|p| p.item == r.item && p.price == r.price) => format!("an die markierte Zeile ({} z)", zeny(r.price)),
-                    (Some(_), Some(_)) => "an die einzige Zeile dieses Items".to_string(),
-                    (Some(s), None) => {
-                        let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
-                        match &s.picked {
-                            Some(r) => format!("nicht zugeordnet: markiert ist {}, {} Zeilen {}", r.item, same, i.item),
-                            None => format!("nicht zugeordnet: keine Zeile markiert, {} Zeilen {}", same, i.item),
-                        }
-                    }
-                };
-                let made = i.maker.as_ref().map(|m| {
-                    let words: Vec<&str> = [i.stars.as_deref(), i.element.as_deref()].into_iter().flatten().collect();
-                    format!(" (hergestellt von {m}{}{})", if words.is_empty() { "" } else { ", " }, words.join(", "))
-                });
-                out.notes.push(format!("Item-Fenster: {}{}, Affixe: {}, {}", i.item, made.unwrap_or_default(), if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
-                if let Some(s) = self.session.as_mut() {
-                    s.last_piece = row.as_ref().map(|r| (with_window(r.clone(), i), now));
-                    if let Some(r) = row.filter(|r| !i.affixes.is_empty() && !s.affixed.contains(&(r.item.clone(), r.price))) {
-                        s.affixed.push((r.item.clone(), r.price));
-                        out.rows.push(with_window(r, i));
-                        out.kind = Some(s.kind);
-                        out.shop = s.title.clone();
-                        out.merchant = s.merchant.clone();
-                    }
-                }
-            } else if let Some(s) = self.session.as_mut().filter(|_| !item_types(&lines).is_empty()) {
-                // An item window whose piece was not read: what opens from it is not the last one's.
-                s.last_piece = None;
-            }
-            // An enchantment's window (opened from a slot of an item window): the enchantment goes
-            // with the piece of the item window read last, while that is recent; never by a guess.
-            if let Some(e) = parse_enchant_window(&lines) {
-                let piece = self.session.as_ref().and_then(|s| s.last_piece.clone()).filter(|(_, at)| now - at <= ENCHANT_SECS);
-                let to = match (&self.session, &piece) {
-                    (None, _) => "kein Shop offen, nicht zugeordnet".to_string(),
-                    (Some(_), None) => "nicht zugeordnet: kein Item-Fenster einer Zeile davor".to_string(),
-                    (Some(_), Some((r, _))) => format!("an {} ({} z)", r.item, zeny(r.price)),
-                };
-                out.notes.push(format!("Enchant-Fenster: {e}, {to}"));
-                if let (Some(s), Some((mut row, at))) = (self.session.as_mut(), piece) {
-                    if !s.enchanted.contains(&(row.item.clone(), row.price, e.to_string())) {
-                        s.enchanted.push((row.item.clone(), row.price, e.to_string()));
-                        if !row.affixes.iter().any(|a| a == e) {
-                            row.affixes.push(e.to_string());
-                        }
-                        // The piece keeps it: the enchantment of another slot adds to it.
-                        s.last_piece = Some((row.clone(), at));
-                        out.rows.push(row);
-                        out.kind = Some(s.kind);
-                        out.shop = s.title.clone();
-                        out.merchant = s.merchant.clone();
-                    }
+            s.rows = scan.rows.clone();
+            s.picked = scan.selected.map(|i| scan.rows[i].clone());
+            for r in &scan.rows {
+                if shows_slots(&lines, r) && !s.slotted.contains(&r.item) {
+                    s.slotted.push(r.item.clone());
                 }
             }
-            if capture && scan.store_like() {
-                let sig = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    for r in &scan.rows {
-                        (&r.item, r.price).hash(&mut h);
-                    }
-                    (scan.priced, scan.kind.map(|k| k.word())).hash(&mut h);
-                    h.finish()
-                };
-                if self.last_capture != Some(sig) {
-                    self.last_capture = Some(sig);
-                    out.capture = Some(tuning_picture(&crop, &lines, &scan));
+            let fresh: Vec<bool> = if scan.own {
+                // Prices that stayed since the last read count; the rest waits.
+                let stayed = scan.rows.iter().map(|r| s.pending.iter().any(|p| p.item == r.item && p.price == r.price) && now - s.at >= CONFIRM_SECS).collect();
+                s.pending = scan.rows.clone();
+                s.at = now;
+                stayed
+            } else {
+                s.pending.clear();
+                vec![true; scan.rows.len()]
+            };
+            let before = out.rows.len();
+            let (ids, crafted_ids) = take_rows(&mut s, eq, ready, &scan.rows, &fresh, &crafted, &mut self.next_piece, out);
+            s.picked_piece = scan
+                .selected
+                .and_then(|i| ids.get(i).copied().flatten())
+                .or_else(|| crafted.iter().zip(&crafted_ids).find(|(c, _)| c.0.lines.iter().any(|i| band_lines.contains(i))).map(|(_, id)| *id));
+            let row_lines: Vec<&[usize]> = scan.rows.iter().map(|r| &r.lines[..]).chain(crafted.iter().map(|c| &c.0.lines[..])).collect();
+            s.content = rows_part(&lines, &row_lines, &area);
+            s.content_fp = parts_fp(frame, &s.content);
+            content.extend(s.content.iter().copied());
+            out.kind = Some(kind);
+            out.shop = s.title.clone();
+            out.merchant = s.merchant.clone();
+            let held = s.pieces.iter().filter(|p| p.window.is_none()).count();
+            out.notes.push(format!(
+                "{}: Händler {}, {} Zeilen, {} neu{}{}",
+                if kind == StoreKind::Vending { "Verkaufsstand" } else { "Kauf-Shop" },
+                s.merchant.as_deref().unwrap_or("nicht gelesen"),
+                scan.rows.len() + crafted.len(),
+                out.rows.len() - before,
+                if held > 0 { format!(", {held} Ausrüstung zurückgehalten") } else { String::new() },
+                s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default()
+            ));
+            self.session = Some(s);
+            // The windows that appeared or changed in this frame did so beside the rows as this
+            // read shows them.
+            let fp_now = self.session.as_ref().and_then(|s| s.content_fp);
+            for x in self.sights.iter_mut().filter(|x| x.1 == now) {
+                x.2 = fp_now;
+            }
+            if let Some(x) = sight.as_mut().filter(|x| x.0 == now) {
+                x.1 = fp_now;
+            }
+            // An item window read before its store was (the larger window is read first) had no
+            // row to go with: it is read again.
+            if new_session {
+                for l in self.looks.iter_mut().filter(|l| l.item.is_some_and(|(piece, _)| piece.is_none())) {
+                    l.fp = 0;
                 }
             }
         }
-        out
+        // An item window over a store: its piece is the picked row, or the only row of that
+        // piece (the same item with the same refine). A piece of equipment goes out with the
+        // window's options and cards once the window is closed; another row goes out again with
+        // the window's options.
+        let mut item_look = None;
+        let mut item_parts: Vec<Rect> = Vec::new();
+        let mut look_tied = None;
+        let mut look_sight = sight.and_then(|x| x.1);
+        if let Some(i) = &info {
+            item_parts = item_part(crop, &lines, &area);
+            // The read before at this place, and whether the item window's own pixels stayed
+            // since: then it is the window of the piece it went with then, whatever the picked
+            // row did since.
+            let prev = li.map(|k| self.looks[k].clone());
+            let same = prev.as_ref().is_some_and(|l| l.item_fp.is_some() && parts_fp(frame, &l.item_parts) == l.item_fp);
+            // A window that shows what the one read there before showed (the same title, the
+            // same options or some of them) may be that window, covered by the cursor or drawn
+            // anew: it appeared when that one did.
+            let alike = prev.as_ref().and_then(|l| l.info.as_ref()).is_some_and(|old| old.item == i.item && (old.affixes.iter().all(|a| i.affixes.contains(a)) || i.affixes.iter().all(|a| old.affixes.contains(a))));
+            if same || alike {
+                look_sight = prev.as_ref().and_then(|l| l.sight);
+            }
+            let store_fp = self.session.as_ref().and_then(|s| s.content_fp);
+            let fresh = store_now || self.session.as_ref().is_some_and(|s| s.content_fp.is_some() && parts_fp(frame, &s.content) == s.content_fp);
+            // The picked row tells the piece while the store's rows show what they showed when
+            // the window appeared (a later pick is another row's).
+            let by_pick = fresh && look_sight.is_some() && look_sight == store_fp;
+            let kept = prev.as_ref().filter(|_| same).and_then(|l| match l.item {
+                Some((Some(id), by)) if self.session.as_ref().is_some_and(|s| s.pieces.iter().any(|p| p.id == id)) => Some((id, by)),
+                _ => None,
+            });
+            let kept_tied = prev.as_ref().filter(|_| same).and_then(|l| l.tied.clone()).filter(|t| self.session.as_ref().is_some_and(|s| s.affixed.contains(t)));
+            let piece = match kept {
+                Some((id, by)) => Some((id, by.is_some())),
+                None => self.session.as_ref().and_then(|s| window_piece(s, i, by_pick)),
+            };
+            let row = if piece.is_none() && i.maker.is_none() && kept_tied.is_none() { self.session.as_ref().and_then(|s| tied_row(s, i, by_pick)) } else { None };
+            let made = i.maker.as_ref().map(|m| {
+                let words: Vec<&str> = [i.stars.as_deref(), i.element.as_deref()].into_iter().flatten().collect();
+                format!(" (hergestellt von {m}{}{})", if words.is_empty() { "" } else { ", " }, words.join(", "))
+            });
+            let to = match (self.session.as_mut(), piece, &row) {
+                (None, _, _) => "kein Shop offen, nicht zugeordnet".to_string(),
+                (Some(s), Some((id, by_pick)), _) => {
+                    let p = s.pieces.iter().find(|p| p.id == id).map(|p| (p.row.item.clone(), p.row.price)).unwrap_or_default();
+                    let what = window_to_piece(s, id, i, now);
+                    item_look = Some((
+                        Some(id),
+                        match kept {
+                            Some((_, by)) => by,
+                            None if by_pick => Some(s.content_fp.unwrap_or(0)),
+                            None => None,
+                        },
+                    ));
+                    if kept.is_some() {
+                        format!("dasselbe Fenster wie zuvor, bei {} ({} z){what}", p.0, zeny(p.1))
+                    } else if by_pick {
+                        format!("an die markierte Zeile {} ({} z){what}", p.0, zeny(p.1))
+                    } else {
+                        format!("an die einzige Zeile dieses Items ({} z){what}", zeny(p.1))
+                    }
+                }
+                (Some(_), None, None) if kept_tied.is_some() => {
+                    look_tied = kept_tied.clone();
+                    let (item, price) = kept_tied.clone().unwrap_or_default();
+                    format!("dasselbe Fenster wie zuvor, bei {item} ({} z)", zeny(price))
+                }
+                (Some(_), None, _) if i.maker.is_some() => "hergestellt, keiner Zeile zugeordnet".to_string(),
+                (Some(_), None, Some(_)) if i.affixes.is_empty() => "ohne Affixe".to_string(),
+                (Some(s), None, Some(r)) => {
+                    let to = if s.picked.as_ref().is_some_and(|p| by_pick && p.item == r.item && p.price == r.price) {
+                        format!("an die markierte Zeile ({} z)", zeny(r.price))
+                    } else {
+                        "an die einzige Zeile dieses Items".to_string()
+                    };
+                    if !s.affixed.contains(&(r.item.clone(), r.price)) {
+                        s.affixed.push((r.item.clone(), r.price));
+                        out.rows.push(with_window(r.clone(), i));
+                        out.kind = Some(s.kind);
+                        out.shop = s.title.clone();
+                        out.merchant = s.merchant.clone();
+                    }
+                    look_tied = Some((r.item.clone(), r.price));
+                    to
+                }
+                (Some(s), None, None) => {
+                    let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
+                    match s.picked.as_ref().filter(|_| by_pick) {
+                        Some(r) => format!("nicht zugeordnet: markiert ist {}, {} Zeilen {}", r.item, same, i.item),
+                        None => format!("nicht zugeordnet: keine Zeile markiert, {} Zeilen {}", same, i.item),
+                    }
+                }
+            };
+            if item_look.is_none() {
+                item_look = Some((None, None));
+            }
+            out.notes.push(format!("Item-Fenster: {}{}, Affixe: {}, {}", i.item, made.unwrap_or_default(), if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
+            content.extend(item_parts.iter().copied());
+        } else if !item_types(&lines).is_empty() {
+            // An item window whose piece was not read: what opens from it is no known piece's.
+            item_look = Some((None, None));
+            item_parts = item_part(crop, &lines, &area);
+            content.extend(item_parts.iter().copied());
+        }
+        // An enchantment's window (opened from a slot of an item window): the enchantment goes
+        // with the piece whose item window is open with it, or with the picked row, when that is
+        // the only one; never by a guess. A window seen before is decided once.
+        let mut enchant_look = None;
+        if let Some(e) = enchanted {
+            let region: Vec<Rect> = enchant_part(&lines, e, &area).into_iter().collect();
+            content.extend(region.iter().copied());
+            let before = li.and_then(|i| self.looks[i].enchant).filter(|(b, _)| *b == e);
+            let waits = self.waiting.iter().any(|w| same_place(&w.key, &area) && w.enchant == e);
+            if let Some(b) = before.filter(|(_, decided)| *decided || waits) {
+                enchant_look = Some(b);
+            } else {
+                let own = item_look.map(|(piece, _)| match piece {
+                    Some(id) if self.session.as_ref().is_some_and(|s| s.pieces.iter().any(|p| p.id == id)) => Cand::Piece(id),
+                    _ => Cand::Other,
+                });
+                let cands = self.enchant_candidates(frame, panels, Some(area), own, store_now);
+                // This read decides it: a wait for the same window ends.
+                self.waiting.retain(|w| w.enchant != e);
+                let decided = self.settle_enchant(e, cands, 0.0, now, out);
+                if !decided {
+                    let region_fp = parts_fp(frame, &region);
+                    self.waiting.push(Waiting { key: area, region, region_fp, enchant: e, since: now });
+                }
+                enchant_look = Some((e, decided));
+            }
+        }
+        // An item window its description would name, read before the client's descriptions
+        // were there: read again on the next scan (its pixels not kept as read), unless the
+        // client turned out to be missing.
+        let unnamed = !ready && info.is_none() && !store && !crate::itemdesc::missing() && item_types(&lines).first().is_some_and(|t| cut_title(&lines, t).is_some());
+        let look = Look {
+            key: area,
+            fp: if unnamed { 0 } else { fp },
+            at: now,
+            store: unnamed || store || scan.store_like() || info.is_some() || enchanted.is_some(),
+            content_fp: parts_fp(frame, &content),
+            content,
+            item: item_look,
+            enchant: enchant_look,
+            item_fp: parts_fp(frame, &item_parts),
+            item_parts,
+            info: info.clone(),
+            tied: look_tied,
+            sight: look_sight,
+        };
+        match li {
+            Some(i) => self.looks[i] = look,
+            None => self.looks.push(look),
+        }
+        if capture && scan.store_like() {
+            let sig = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for r in &scan.rows {
+                    (&r.item, r.price).hash(&mut h);
+                }
+                (scan.priced, scan.kind.map(|k| k.word())).hash(&mut h);
+                h.finish()
+            };
+            if self.last_capture != Some(sig) {
+                self.last_capture = Some(sig);
+                out.capture = Some(tuning_picture(crop, &lines, &scan));
+            }
+        }
+    }
+
+    /// What an enchantment's window may belong to (see [`Cand`]): the item window read with it
+    /// (`own`), every other item window open now (an unchanged one: its piece, unless the picked
+    /// row told it and the store's rows changed since; a changed one: not known), and the
+    /// picked row of the store (when its rows show what was read: its piece, or another row; else
+    /// not known). `here`: the panel being read, whose look is the read before.
+    fn enchant_candidates(&self, frame: &Rgba, panels: &[(Rect, Rgba, u64)], here: Option<Rect>, own: Option<Cand>, store_now: bool) -> Vec<Cand> {
+        let s = self.session.as_ref();
+        let store_fp = s.and_then(|s| parts_fp(frame, &s.content));
+        let piece = |id: Option<u64>| match id {
+            Some(id) if s.is_some_and(|s| s.pieces.iter().any(|p| p.id == id)) => Cand::Piece(id),
+            _ => Cand::Other,
+        };
+        let mut c: Vec<Cand> = own.into_iter().collect();
+        for l in self.looks.iter().filter(|l| here.is_none_or(|h| !same_place(&l.key, &h))) {
+            let Some((id, by_pick)) = l.item else { continue };
+            // Closed: no window there any more.
+            if !panels.iter().any(|(a, _, _)| same_place(a, &l.key)) {
+                continue;
+            }
+            let same = l.content_fp.is_some() && parts_fp(frame, &l.content) == l.content_fp;
+            let holds = by_pick.is_none_or(|v| store_fp == Some(v));
+            c.push(if same && holds { piece(id) } else { Cand::Unknown });
+        }
+        // A window not read yet (it appeared in the same scan as the enchantment's, or the read
+        // went to another one) as large as an item window may be the one it was opened from:
+        // not known until read.
+        let unread = |a: &Rect| a.w >= ITEM_WINDOW_MIN.0 && a.h >= ITEM_WINDOW_MIN.1 && here.is_none_or(|h| !same_place(a, &h)) && !self.looks.iter().any(|l| same_place(&l.key, a));
+        if panels.iter().any(|(a, _, _)| unread(a)) {
+            c.push(Cand::Unknown);
+        }
+        if let Some(s) = s.filter(|s| s.gone == 0) {
+            let fresh = store_now || (s.content_fp.is_some() && store_fp == s.content_fp);
+            c.extend(match (fresh, s.picked_piece, &s.picked) {
+                (false, _, _) => Some(Cand::Unknown),
+                (true, Some(id), _) => Some(piece(Some(id))),
+                (true, None, Some(_)) => Some(Cand::Other),
+                (true, None, None) => None,
+            });
+        }
+        c
+    }
+
+    /// Decides an enchantment's window from what it may belong to: exactly one piece of the store
+    /// and nothing else gets the enchantment (once; it goes out with the piece when its item
+    /// window is closed, a piece that went out already goes out again with all of them). A
+    /// window not known waits up to [`ENCHANT_WAIT_SECS`] (`waited` so far). Returns whether it
+    /// is decided.
+    fn settle_enchant(&mut self, e: &'static str, cands: Vec<Cand>, waited: f64, now: f64, out: &mut Outcome) -> bool {
+        let mut distinct: Vec<Cand> = Vec::new();
+        for c in cands {
+            if c == Cand::Other || !distinct.contains(&c) {
+                distinct.push(c);
+            }
+        }
+        let to = if distinct.contains(&Cand::Unknown) {
+            if waited < ENCHANT_WAIT_SECS {
+                return false;
+            }
+            "nicht zugeordnet: die Fenster dazu wurden nicht wieder gelesen".to_string()
+        } else {
+            match (self.session.as_mut(), distinct.as_slice()) {
+                (None, _) => "kein Shop offen, nicht zugeordnet".to_string(),
+                (Some(s), [Cand::Piece(id)]) => {
+                    let id = *id;
+                    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id) else { return true };
+                    let new = !p.enchants.iter().any(|x| x == e);
+                    if new {
+                        p.enchants.push(e.to_string());
+                        p.news_at = now;
+                    }
+                    let (item, price) = (p.row.item.clone(), p.row.price);
+                    format!(
+                        "an {item} ({} z){}",
+                        zeny(price),
+                        if p.window.is_none() {
+                            ", bleibt zurückgehalten bis zum Itemfenster"
+                        } else if !new {
+                            ""
+                        } else if p.sent.is_some() {
+                            ", geht mit allen Enchants erneut raus"
+                        } else {
+                            ", geht mit dem Stück raus, wenn sein Itemfenster zu ist"
+                        }
+                    )
+                }
+                (Some(_), []) => "nicht zugeordnet: kein Item-Fenster einer Zeile und keine markierte Zeile".to_string(),
+                (Some(_), [Cand::Other]) => "nicht zugeordnet: kein Stück Ausrüstung des Shops".to_string(),
+                (Some(_), many) => format!("nicht zugeordnet: {} mögliche Stücke", many.len()),
+            }
+        };
+        out.notes.push(format!("Enchant-Fenster: {e}, {to}"));
+        true
     }
 }
 
@@ -3483,22 +4480,6 @@ mod tests {
     }
 
     #[test]
-    fn a_forged_pieces_options_go_with_no_plain_row() {
-        let mut db = Prices::embedded();
-        // A store with one plain Gladius, then the item window of a forged one: its options are
-        // no options of that Gladius.
-        let store = window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Gladius", 20.0), ("1,950,000 z", 200.0)], &[("Buying Items", 250.0)]]);
-        let reads = std::cell::RefCell::new(vec![store.clone(), real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]), forged_gladius_window()]);
-        let mut ocr = |_: &Rgba| Some(reads.borrow_mut().remove(0));
-        let mut w = ShopWatch::default();
-        let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
-        assert_eq!(a.rows.len(), 1);
-        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
-        assert!(b.rows.is_empty(), "{:?}", b.rows);
-        assert!(b.notes.iter().any(|n| n.contains("Gladius (hergestellt von Lisel_Hexe)") && n.contains("keiner Zeile zugeordnet")), "{:?}", b.notes);
-    }
-
-    #[test]
     fn the_shop_searchs_type_is_no_item_window() {
         let mut db = Prices::embedded();
         // 3755_panel.txt: the Shop Search's column head "Type", an item above it in its column.
@@ -4114,7 +5095,8 @@ mod tests {
             reads += 1;
             Some(lines.clone())
         };
-        let mut w = ShopWatch::default();
+        // The client's descriptions read (see `the_rows_wait_for_the_clients_descriptions`).
+        let mut w = ShopWatch { loading: Some(|| false), ..Default::default() };
         let a = w.scan(&f, 10.0, &mut db, true, &mut ocr);
         assert_eq!(a.kind, Some(StoreKind::Vending));
         assert_eq!(a.rows.len(), 1);
@@ -4155,7 +5137,7 @@ mod tests {
         let f = frame_with_window(200, 100, 320, 180);
         let lines = window(&[&[("Vending", 20.0)], &[("Shop Name", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)]]);
         let mut ocr = |_: &Rgba| Some(lines.clone());
-        let mut w = ShopWatch::default();
+        let mut w = ShopWatch { loading: Some(|| false), ..Default::default() };
         let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
         assert!(a.read && a.rows.is_empty(), "the price may still be typed");
         let b = w.scan(&f, 14.0, &mut db, false, &mut ocr);
@@ -4636,35 +5618,211 @@ mod tests {
         l
     }
 
-    fn essence_window() -> Vec<TextLine> {
-        real(&[(370.0, 290.0, 11.0, "Merchant's Essence Lv. 1"), (374.0, 313.0, 13.0, "For every 1 level of Discount,"), (374.0, 332.0, 10.0, "ATK +2."), (374.0, 350.0, 13.0, "For every 2 levels of")])
+    /// Which items are pieces of equipment (as the client's descriptions would say), for the
+    /// tests of the watch: armour, shoes, weapons, accessories are; cards, ores, boxes are not.
+    fn kinds(item: &str) -> Option<bool> {
+        let base = split_refine(item).1;
+        if ["Armor", "Plate", "Shoes", "Boots", "Mantle", "Helm", "Gladius", "Finger", "Ring", "Bow", "Muffler"].iter().any(|w| base.contains(w)) {
+            Some(true)
+        } else if ["Card", "Box", "Ore", "Elunium", "Egg", "Stone"].iter().any(|w| base.contains(w)) {
+            Some(false)
+        } else {
+            None
+        }
     }
+
+    /// A watch that knows the pieces of equipment by [`kinds`].
+    fn watch() -> ShopWatch {
+        ShopWatch { equipment: Some(kinds), ..Default::default() }
+    }
+
+    /// Draws a window of the client's look (see `frame_with_window`) into `f`: title bar, white
+    /// body, rows of black strokes inside it.
+    fn draw_window(f: &mut Rgba, (x0, y0, w, h): (u32, u32, u32, u32)) {
+        let grad: [[u8; 3]; 14] = [
+            [173, 189, 222], [206, 214, 239], [181, 198, 231], [181, 198, 239], [156, 173, 222], [165, 189, 231], [156, 181, 231], [189, 206, 247], [173, 198, 247],
+            [206, 222, 255], [189, 222, 247], [222, 247, 255], [198, 222, 247], [214, 239, 255],
+        ];
+        let fw = f.w;
+        let mut set = |x: u32, y: u32, c: [u8; 3]| {
+            let i = ((y * fw + x) * 4) as usize;
+            f.data[i..i + 3].copy_from_slice(&c);
+        };
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let dy = y - y0;
+                set(x, y, if dy < 14 { grad[dy as usize] } else if dy == 14 { [0, 0, 0] } else { [255, 255, 255] });
+            }
+        }
+        let mut y = y0 + 30;
+        while y + 9 < y0 + h {
+            for x in (x0 + 20..x0 + w - 30).filter(|x| x % 7 < 3) {
+                for yy in y..y + 9 {
+                    set(x, yy, [0, 0, 0]);
+                }
+            }
+            y += 22;
+        }
+    }
+
+    /// The game world (1200 x 720) with windows of the client's look at `wins` (x, y, width,
+    /// height), the picked row's blue over the band `picked` (x, y, width), a grey speck `speck`
+    /// in each window's lower left corner (a different one: the world moved around it).
+    fn frame_with_windows(wins: &[(u32, u32, u32, u32)], picked: Option<(u32, u32, u32)>, speck: u8) -> Rgba {
+        let mut f = Rgba::new(1200, 720);
+        for (i, px) in f.data.chunks_mut(4).enumerate() {
+            let v = 40 + (i * 7 % 23) as u8;
+            px.copy_from_slice(&[v, v + 5, v / 2, 255]);
+        }
+        for &win in wins {
+            draw_window(&mut f, win);
+            let i = (((win.1 + win.3 - 5) * f.w + win.0 + 5) * 4) as usize;
+            f.data[i..i + 3].copy_from_slice(&[speck, speck, speck]);
+        }
+        if let Some((x0, y0, w)) = picked {
+            for y in y0..y0 + 20 {
+                for x in x0..x0 + w {
+                    let i = ((y * f.w + x) * 4) as usize;
+                    f.data[i..i + 3].copy_from_slice(&PICKED);
+                }
+            }
+        }
+        f
+    }
+
+    /// An OCR for a picture of windows: the lines of each window (`reads`: a point inside it and
+    /// its lines, in the pixels of the panel read) for the panel found there; any other picture (a
+    /// title bar) reads as nothing.
+    fn reads_of(frame: &Rgba, reads: Vec<((u32, u32), Vec<TextLine>)>) -> impl FnMut(&Rgba) -> Option<Vec<TextLine>> {
+        let areas: Vec<Rect> = find_panels(frame).iter().filter_map(|p| read_area(frame, p)).collect();
+        let by_size: Vec<((u32, u32), Vec<TextLine>)> = reads
+            .into_iter()
+            .map(|((x, y), lines)| {
+                let a = areas.iter().find(|a| x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h).unwrap_or_else(|| panic!("no panel at {x}, {y}: {areas:?}"));
+                ((a.w, a.h), lines)
+            })
+            .collect();
+        move |pic: &Rgba| Some(by_size.iter().find(|(s, _)| *s == (pic.w, pic.h)).map(|(_, l)| l.clone()).unwrap_or_default())
+    }
+
+    /// A window (x, y, width, height) and what the OCR reads in it.
+    type Win = ((u32, u32, u32, u32), Vec<TextLine>);
+    type Wins = [Win];
+
+    /// One scan of the watch over windows (see [`frame_of`]) and their reads.
+    fn look_at(w: &mut ShopWatch, db: &mut Prices, wins: &Wins, picked: Option<(u32, u32, u32)>, now: f64) -> Outcome {
+        look_at_moved(w, db, wins, picked, 90, now)
+    }
+
+    /// [`look_at`] with the world around the windows as `speck` draws it (see
+    /// [`frame_with_windows`]).
+    fn look_at_moved(w: &mut ShopWatch, db: &mut Prices, wins: &Wins, picked: Option<(u32, u32, u32)>, speck: u8, now: f64) -> Outcome {
+        let f = frame_of(wins, picked, speck);
+        let mut ocr = reads_of(&f, wins.iter().map(|(win, l)| ((win.0 + 40, win.1 + 40), l.clone())).collect());
+        w.scan(&f, now, db, false, &mut ocr)
+    }
+
+    /// [`frame_with_windows`] with a mark of each line's text where it stands in its window: a
+    /// window showing other text has other pixels, as in the client.
+    fn frame_of(wins: &Wins, picked: Option<(u32, u32, u32)>, speck: u8) -> Rgba {
+        let mut f = frame_with_windows(&wins.iter().map(|x| x.0).collect::<Vec<_>>(), None, speck);
+        for ((x0, y0, w, h), lines) in wins {
+            for l in lines {
+                let sum: u32 = l.text.bytes().map(u32::from).sum();
+                let (x, y) = (x0 + l.x.max(0.0) as u32, y0 + l.y.max(0.0) as u32 + 3);
+                for dx in 0..2 + sum % 37 {
+                    if x + dx + 2 < x0 + w && y + 2 < y0 + h {
+                        let i = ((y * f.w + x + dx) * 4) as usize;
+                        f.data[i..i + 3].copy_from_slice(&[(sum % 97) as u8, 20, 20]);
+                    }
+                }
+            }
+        }
+        if let Some((x0, y0, w)) = picked {
+            for y in y0..y0 + 20 {
+                for x in x0..x0 + w {
+                    let i = ((y * f.w + x) * 4) as usize;
+                    f.data[i..i + 3].copy_from_slice(&PICKED);
+                }
+            }
+        }
+        f
+    }
+
+    /// The rows handed on: item, price, affixes.
+    fn got(o: &Outcome) -> Vec<(String, u64, Vec<String>)> {
+        o.rows.iter().map(|r| (r.item.clone(), r.price, r.affixes.clone())).collect()
+    }
+
+    fn strings(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// The item window of a piece, as `piece_window`, in a window of its own (360 x 460).
+    fn item_window(title: &str, options: &[&str]) -> Vec<TextLine> {
+        piece_window(title, options)
+    }
+
+    /// An enchantment's window in a window of its own (330 x 130).
+    fn enchant_window(name: &str) -> Vec<TextLine> {
+        real(&[(100.0, 22.0, 11.0, name), (104.0, 45.0, 13.0, "For every 1 level of Discount,"), (104.0, 64.0, 10.0, "ATK +2."), (104.0, 82.0, 13.0, "For every 2 levels of")])
+    }
+
+    /// A store of an armor, boots and an Elunium.
+    fn gear_store() -> Vec<TextLine> {
+        window(&[
+            &[("Merchant Shop - Bandito", 20.0)],
+            &[("+7 Nordfeld Soldier's Armor", 20.0), ("1,150,000 z", 200.0)],
+            &[("Hill Patrol Boots", 20.0), ("420,000 z", 200.0)],
+            &[("Elunium", 20.0), ("80,000 z", 200.0)],
+            &[("Buying Items", 250.0)],
+        ])
+    }
+
+    const STORE: (u32, u32, u32, u32) = (20, 40, 330, 200);
+    const ITEM: (u32, u32, u32, u32) = (380, 30, 360, 460);
+    const ITEM2: (u32, u32, u32, u32) = (770, 30, 360, 460);
+    const ENCHANT: (u32, u32, u32, u32) = (770, 520, 330, 130);
+    const ENCHANT2: (u32, u32, u32, u32) = (20, 300, 330, 130);
+    /// The blue of the store's armor row (its second row of text, see `window`).
+    const ARMOR_PICKED: Option<(u32, u32, u32)> = Some((STORE.0 + 30, STORE.1 + 57, 270));
+    /// The blue of the store's boots row.
+    const BOOTS_PICKED: Option<(u32, u32, u32)> = Some((STORE.0 + 30, STORE.1 + 77, 270));
+    const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
+    const ESSENCE: &str = "Merchant's Essence Lv.1";
 
     #[test]
     fn an_item_window_goes_with_the_row_of_its_refine() {
         let mut db = Prices::embedded();
-        const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
         let title = real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]);
         let mut ocr = reads_in_turn(vec![armor_store(ARMOR), title, piece_window(ARMOR, &["MSP +48", "FLEE +9"]), piece_window(ARMOR, &["MSP +48", "FLEE +9"])]);
-        let mut w = ShopWatch::default();
+        let mut w = watch();
+        // The armor waits for its item window; the Elunium goes out at once.
         let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
-        assert!(a.rows.iter().any(|r| r.item == ARMOR), "{:?}", a.rows);
-        // The window of that piece: its row once more, under the same name, with the options.
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())]);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: +7 Nordfeld Soldier's Armor (1.150.000 z)".to_string()), "{:?}", a.notes);
+        // The window of that piece: its row, under its name, with the options, once the window
+        // is closed (the enchantments of its slots may still come).
         let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
-        let got: Vec<(&str, u64, Vec<String>)> = b.rows.iter().map(|r| (r.item.as_str(), r.price, r.affixes.clone())).collect();
-        assert_eq!(got, [(ARMOR, 1_150_000, vec!["MSP +48".to_string(), "FLEE +9".to_string()])]);
-        assert_eq!(b.merchant.as_deref(), Some("Bandito"));
-        // Once only.
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        assert!(b.notes.iter().any(|n| n.ends_with("an die einzige Zeile dieses Items (1.150.000 z), geht raus, wenn das Itemfenster zu ist")), "{:?}", b.notes);
         let c = w.scan(&frame_with_window(200, 100, 320, 200), 12.0, &mut db, false, &mut ocr);
         assert!(c.rows.is_empty(), "{:?}", c.rows);
+        let d = w.scan(&world(), 13.0, &mut db, false, &mut ocr);
+        assert_eq!(got(&d), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9"]))]);
+        assert_eq!(d.merchant.as_deref(), Some("Bandito"));
+        assert!(d.notes.contains(&"freigegeben: +7 Nordfeld Soldier's Armor (1.150.000 z), Affixe: MSP +48 | FLEE +9".to_string()), "{:?}", d.notes);
+        // Once only.
+        let e = w.scan(&world(), 14.0, &mut db, false, &mut ocr);
+        assert!(e.rows.is_empty(), "{:?}", e.rows);
         // The window of a +7 armor over a store whose list shows one of +0 or +4, and of a +0
         // armor over one of +7: another piece of the store, whose row was not read. Its options
-        // go with no row, and no row gets another refine.
+        // go with no row, no row gets another refine, and the store's armor stays held.
         for (row, piece) in [("Nordfeld Soldier's Armor", ARMOR), ("+4 Nordfeld Soldier's Armor", ARMOR), (ARMOR, "Nordfeld Soldier's Armor")] {
             let mut ocr = reads_in_turn(vec![armor_store(row), Vec::new(), piece_window(piece, &["MSP +48"])]);
-            let mut w = ShopWatch::default();
+            let mut w = watch();
             let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
-            assert!(a.rows.iter().any(|r| r.item == row), "{row}: {:?}", a.rows);
+            assert!(!a.rows.iter().any(|r| r.item == row), "{row}: {:?}", a.rows);
             let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
             assert!(b.rows.is_empty(), "{row}: {:?}", b.rows);
             assert!(b.notes.iter().any(|n| n.ends_with(&format!("nicht zugeordnet: keine Zeile markiert, 0 Zeilen {piece}"))), "{row}: {:?}", b.notes);
@@ -4676,48 +5834,645 @@ mod tests {
     }
 
     #[test]
+    fn equipment_is_held_by_what_the_client_says_or_by_refine_cards_and_slots() {
+        let row = |item: &str, cards: &[&str]| StoreRow { item: item.into(), price: 1, amount: None, lines: Vec::new(), affixes: Vec::new(), cards: strings(cards) };
+        let none: fn(&str) -> Option<bool> = |_| None;
+        // The description decides.
+        assert!(is_equipment(Some(kinds), &[], &row("Hill Patrol Boots", &[])));
+        assert!(!is_equipment(Some(kinds), &[], &row("Old Blue Box", &[])));
+        // Not described: a refine, cards in the name, slots shown make it a piece of equipment.
+        assert!(!is_equipment(Some(none), &[], &row("Qwx Thing", &[])));
+        assert!(is_equipment(Some(none), &[], &row("+7 Qwx Thing", &[])));
+        assert!(is_equipment(Some(none), &[], &row("Qwx Thing", &["Hydra Card"])));
+        assert!(is_equipment(Some(none), &["Qwx Thing".to_string()], &row("Qwx Thing", &[])));
+        let lines = real(&[(76.0, 111.0, 13.0, "Qwx Thing [1]"), (205.0, 109.0, 12.0, "1,000 z")]);
+        assert!(shows_slots(&lines, &StoreRow { lines: vec![0, 1], ..row("Qwx Thing", &[]) }));
+        assert!(!shows_slots(&lines, &StoreRow { lines: vec![1], ..row("Qwx Thing", &[]) }));
+        // A buying store's rows are no pieces: they go out at once.
+        let buying = window(&[&[("Buying Store", 20.0)], &[("+7 Nordfeld Soldier's Armor", 20.0), ("5 ea", 180.0), ("1,150,000 z", 240.0)], &[("Sell", 150.0)]]);
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut |_: &Rgba| Some(buying.clone()));
+        assert_eq!((a.kind, got(&a)), (Some(StoreKind::Buying), vec![(ARMOR.to_string(), 1_150_000, Vec::new())]));
+    }
+
+    #[test]
     fn an_enchantments_window_goes_with_the_piece_of_the_item_window() {
         let mut db = Prices::embedded();
-        let essence = "Merchant's Essence Lv.1".to_string();
-        // The store, the window of its armor, then the enchantment's window opened from its slot.
-        let mut ocr = reads_in_turn(vec![armor_store("+7 Nordfeld Soldier's Armor"), Vec::new(), piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"]), essence_window(), essence_window()]);
-        let mut w = ShopWatch::default();
-        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
-        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
-        assert_eq!(b.rows.len(), 1);
-        let c = w.scan(&frame_with_window(200, 100, 320, 200), 15.0, &mut db, false, &mut ocr);
-        let got: Vec<(&str, u64, Vec<String>)> = c.rows.iter().map(|r| (r.item.as_str(), r.price, r.affixes.clone())).collect();
-        assert_eq!(got, [("+7 Nordfeld Soldier's Armor", 1_150_000, vec!["MSP +48".to_string(), essence.clone()])]);
-        assert!(c.notes.iter().any(|n| n.contains("Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld Soldier's Armor")), "{:?}", c.notes);
-        // The same again: nothing new.
-        let d = w.scan(&frame_with_window(200, 100, 320, 210), 16.0, &mut db, false, &mut ocr);
-        assert!(d.rows.is_empty(), "{:?}", d.rows);
+        let mut w = watch();
+        let store = (STORE, armor_store(ARMOR));
+        let item = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())]);
+        // Its item window: the armor waits while it is open.
+        let b = look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        // The enchantment's window opened from its slot, the item window still open: the armor
+        // keeps it for when it goes out.
+        let c = look_at(&mut w, &mut db, &[store.clone(), item.clone(), (ENCHANT, enchant_window("Merchant's Essence Lv. 1"))], None, 12.0);
+        assert!(c.rows.is_empty(), "{:?}", c.rows);
+        assert!(c.notes.contains(&"Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld Soldier's Armor (1.150.000 z), geht mit dem Stück raus, wenn sein Itemfenster zu ist".to_string()), "{:?}", c.notes);
+        // The same again, and once more with the world moved around it: nothing new.
+        assert!(look_at(&mut w, &mut db, &[store.clone(), item.clone(), (ENCHANT, enchant_window("Merchant's Essence Lv. 1"))], None, 13.0).rows.is_empty());
+        let d = look_at_moved(&mut w, &mut db, &[store.clone(), item.clone(), (ENCHANT, enchant_window("Merchant's Essence Lv. 1"))], None, 200, 14.0);
+        assert!(d.read && d.rows.is_empty(), "{:?}", d.rows);
+        // Another slot's enchantment, the first one's window closed.
+        let e = look_at(&mut w, &mut db, &[store.clone(), item.clone(), (ENCHANT2, enchant_window("Swordsman's Essence Lv.1"))], None, 15.0);
+        assert!(e.rows.is_empty(), "{:?}", e.rows);
+        // The item window closed: the armor goes out once, with its options and all of its
+        // enchantments (the server keeps what an offer came with first in its hour).
+        let all = strings(&["MSP +48", ESSENCE, "Swordsman's Essence Lv.1"]);
+        let g = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 16.0);
+        assert_eq!(got(&g), [(ARMOR.to_string(), 1_150_000, all.clone())]);
+        assert_eq!(g.merchant.as_deref(), Some("Bandito"));
+        assert!(look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 17.0).rows.is_empty());
+        // Opened again and another enchantment's window, both in one scan (one is read per
+        // scan: the enchantment waits for the item window): once more with all of them, when
+        // the window is closed again.
+        let wins = [store.clone(), item.clone(), (ENCHANT, enchant_window("Archer's Essence Lv.1"))];
+        let mut h = look_at(&mut w, &mut db, &wins, None, 18.0);
+        h.notes.extend(look_at(&mut w, &mut db, &wins, None, 18.5).notes);
+        assert!(h.rows.is_empty() && h.notes.contains(&"Enchant-Fenster: Archer's Essence Lv.1, an +7 Nordfeld Soldier's Armor (1.150.000 z), geht mit allen Enchants erneut raus".to_string()), "{:?}", h.notes);
+        let k = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 19.0);
+        let mut more = all.clone();
+        more.push("Archer's Essence Lv.1".into());
+        assert_eq!(got(&k), [(ARMOR.to_string(), 1_150_000, more)]);
+        assert!(k.notes.iter().any(|n| n.starts_with("erneut gesendet: +7 Nordfeld Soldier's Armor")), "{:?}", k.notes);
+    }
 
-        // Never by a guess: no item window before it, one too long ago, the last one's title not
-        // read, or its piece no row of the store (another item, or the same of another refine).
-        let mut unread = piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"]);
-        unread[0].text = "Xqzt Wvbr".into();
-        // (A window read as none of the market's is read again after `RECHECK_SECS` only.)
-        let cases = [
-            ("+7 Nordfeld Soldier's Armor", None, 1.0),
-            ("+7 Nordfeld Soldier's Armor", Some(piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"])), ENCHANT_SECS + 5.0),
-            ("+7 Nordfeld Soldier's Armor", Some(unread), RECHECK_SECS + 1.0),
-            ("+7 Nordfeld Soldier's Armor", Some(piece_window("Hill Patrol Boots", &["FLEE +13"])), 1.0),
-            ("Nordfeld Soldier's Armor", Some(piece_window("+7 Nordfeld Soldier's Armor", &["MSP +48"])), 1.0),
+    #[test]
+    fn a_piece_waits_for_its_window_only_while_the_store_is_there() {
+        let mut db = Prices::embedded();
+        let store = (STORE, armor_store(ARMOR));
+        let item = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        // The store closed while the item window stays open: the armor goes out in the first
+        // scan without the store (still on its map), with what it has.
+        let mut w = watch();
+        look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0);
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&item), None, 12.0);
+        assert_eq!(got(&a), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))]);
+        // The same, with no scan for a while (a warp, hunting): never on another map.
+        let mut w = watch();
+        look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0);
+        let b = look_at(&mut w, &mut db, std::slice::from_ref(&item), None, 40.0);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        let c = look_at(&mut w, &mut db, std::slice::from_ref(&item), None, 41.0);
+        assert!(c.rows.is_empty() && c.notes.iter().any(|n| n.starts_with("verworfen: 1 Zeilen, der Laden ist nicht mehr zu sehen: +7 Nordfeld Soldier's Armor")), "{:?}", c.notes);
+        // The window left open: the armor goes out a while after its last news.
+        let mut w = watch();
+        look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0);
+        assert!(look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0 + HOLD_SECS - 1.0).rows.is_empty());
+        let d = look_at(&mut w, &mut db, &[store.clone(), item.clone()], None, 11.0 + HOLD_SECS);
+        assert_eq!(got(&d), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))]);
+    }
+
+    #[test]
+    fn another_stores_rows_wait_while_the_last_ones_pieces_go_out() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let item = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR)), item.clone()], None, 11.0);
+        // Another merchant's store opens in its place, the armor's window still open: the armor
+        // goes out with its merchant now, the other store's rows in the next scan with theirs.
+        let other = window(&[&[("Merchant Shop - Wanderer", 20.0)], &[("Mithril Ore", 20.0), ("698,999 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let a = look_at(&mut w, &mut db, &[(STORE, other.clone()), item.clone()], None, 12.0);
+        assert_eq!((got(&a), a.merchant.as_deref()), (vec![(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], Some("Bandito")));
+        let b = look_at(&mut w, &mut db, &[(STORE, other.clone()), item.clone()], None, 13.0);
+        assert_eq!((got(&b), b.merchant.as_deref()), (vec![("Mithril Ore".to_string(), 698_999, Vec::new())], Some("Wanderer")));
+        assert!(look_at(&mut w, &mut db, &[(STORE, other), item], None, 14.0).rows.is_empty());
+    }
+
+    #[test]
+    fn an_enchantments_window_never_goes_by_a_guess() {
+        let mut db = Prices::embedded();
+        let essence = |e: &Outcome| (e.rows.iter().any(|r| r.affixes.iter().any(|a| a == ESSENCE)), e.notes.iter().find(|n| n.starts_with("Enchant-Fenster")).cloned().unwrap_or_default());
+        let unread = {
+            let mut l = item_window(ARMOR, &["MSP +48"]);
+            l[0].text = "Xqzt Wvbr".into();
+            l
+        };
+        // What happens (the frames one after the other, the picked row) and why it is no piece's.
+        type Case = (&'static str, Vec<Vec<Win>>, Option<(u32, u32, u32)>, &'static str);
+        let cases: Vec<Case> = vec![
+            // No item window, no picked row.
+            ("nothing", vec![vec![(STORE, gear_store())], vec![(STORE, gear_store()), (ENCHANT, enchant_window(ESSENCE))]], None, "kein Item-Fenster einer Zeile und keine markierte Zeile"),
+            // Two item windows of two pieces open.
+            (
+                "two windows",
+                vec![
+                    vec![(STORE, gear_store())],
+                    vec![(STORE, gear_store()), (ITEM, item_window(ARMOR, &["MSP +48"]))],
+                    vec![(STORE, gear_store()), (ITEM, item_window(ARMOR, &["MSP +48"])), (ITEM2, item_window("Hill Patrol Boots", &["FLEE +13"]))],
+                    vec![(STORE, gear_store()), (ITEM, item_window(ARMOR, &["MSP +48"])), (ITEM2, item_window("Hill Patrol Boots", &["FLEE +13"])), (ENCHANT2, enchant_window(ESSENCE))],
+                ],
+                None,
+                "2 mögliche Stücke",
+            ),
+            // The picked row another piece than the item window's.
+            (
+                "picked another",
+                vec![vec![(STORE, gear_store())], vec![(STORE, gear_store()), (ITEM, item_window(ARMOR, &["MSP +48"]))], vec![(STORE, gear_store()), (ITEM, item_window(ARMOR, &["MSP +48"])), (ENCHANT, enchant_window(ESSENCE))]],
+                BOOTS_PICKED,
+                "2 mögliche Stücke",
+            ),
+            // The item window of a piece that is no row of the store, or whose title was not read.
+            (
+                "no row",
+                vec![vec![(STORE, armor_store(ARMOR))], vec![(STORE, armor_store(ARMOR)), (ITEM, item_window("Hill Patrol Boots", &["FLEE +13"]))], vec![(STORE, armor_store(ARMOR)), (ITEM, item_window("Hill Patrol Boots", &["FLEE +13"])), (ENCHANT, enchant_window(ESSENCE))]],
+                None,
+                "kein Stück Ausrüstung des Shops",
+            ),
+            (
+                "unread title",
+                vec![vec![(STORE, armor_store(ARMOR))], vec![(STORE, armor_store(ARMOR)), (ITEM, unread.clone())], vec![(STORE, armor_store(ARMOR)), (ITEM, unread.clone()), (ENCHANT, enchant_window(ESSENCE))]],
+                None,
+                "kein Stück Ausrüstung des Shops",
+            ),
+            // The item window closed before the enchantment's was read.
+            (
+                "closed",
+                vec![vec![(STORE, armor_store(ARMOR))], vec![(STORE, armor_store(ARMOR)), (ITEM, item_window(ARMOR, &["MSP +48"]))], vec![(STORE, armor_store(ARMOR)), (ENCHANT, enchant_window(ESSENCE))]],
+                None,
+                "kein Item-Fenster einer Zeile und keine markierte Zeile",
+            ),
+            // No store open.
+            ("no store", vec![vec![(ITEM, item_window(ARMOR, &["MSP +48"]))], vec![(ITEM, item_window(ARMOR, &["MSP +48"])), (ENCHANT, enchant_window(ESSENCE))]], None, "kein Shop offen"),
         ];
-        for (armor, before, gap) in cases {
-            let mut reads = vec![armor_store(armor), Vec::new()];
-            reads.extend(before.clone());
-            reads.push(essence_window());
-            let mut ocr = reads_in_turn(reads);
-            let mut w = ShopWatch::default();
-            w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
-            if before.is_some() {
-                w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        for (what, frames, picked, why) in cases {
+            let mut w = watch();
+            let mut last = Outcome::default();
+            for (k, wins) in frames.iter().enumerate() {
+                last = look_at(&mut w, &mut db, wins, picked, 10.0 + k as f64);
             }
-            let e = w.scan(&frame_with_window(200, 100, 320, 200), 11.0 + gap, &mut db, false, &mut ocr);
-            assert!(!e.rows.iter().any(|r| r.affixes.contains(&essence)), "{before:?}: {:?}", e.rows);
-            assert!(e.notes.iter().any(|n| n.starts_with("Enchant-Fenster: Merchant's Essence Lv.1, nicht zugeordnet")), "{:?}", e.notes);
+            let (given, note) = essence(&last);
+            assert!(!given, "{what}: {:?}", last.rows);
+            assert!(note.contains(why), "{what}: {:?}", last.notes);
         }
+    }
+
+    #[test]
+    fn an_enchantment_of_the_picked_row_waits_with_it_for_its_item_window() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = (STORE, gear_store());
+        // The armor's row picked: armor and boots held, the Elunium out.
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), ARMOR_PICKED, 10.0);
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())]);
+        assert!(a.notes.iter().any(|n| n.contains("2 Ausrüstung zurückgehalten, markiert: +7 Nordfeld Soldier's Armor für 1.150.000 z")), "{:?}", a.notes);
+        // An enchantment's window and no item window: the picked row's piece keeps it, held.
+        let b = look_at(&mut w, &mut db, &[store.clone(), (ENCHANT, enchant_window(ESSENCE))], ARMOR_PICKED, 11.0);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        assert!(b.notes.contains(&"Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld Soldier's Armor (1.150.000 z), bleibt zurückgehalten bis zum Itemfenster".to_string()), "{:?}", b.notes);
+        // Its item window: the armor goes with it, out once the window is closed.
+        let c = look_at(&mut w, &mut db, &[store.clone(), (ENCHANT, enchant_window(ESSENCE)), (ITEM, item_window(ARMOR, &["MSP +48", "FLEE +9"]))], ARMOR_PICKED, 12.0);
+        assert!(c.rows.is_empty(), "{:?}", c.rows);
+        assert!(c.notes.iter().any(|n| n.contains("an die markierte Zeile +7 Nordfeld Soldier's Armor (1.150.000 z), geht raus, wenn das Itemfenster zu ist")), "{:?}", c.notes);
+        // The store closed with it: in the first scan without them the armor goes out with its
+        // options and the enchantment; the boots, never matched to a window, go nowhere.
+        let d = look_at(&mut w, &mut db, &[], None, 13.0);
+        assert_eq!(got(&d), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9", ESSENCE]))]);
+        assert_eq!(d.notes, ["freigegeben: +7 Nordfeld Soldier's Armor (1.150.000 z), Affixe: MSP +48 | FLEE +9 | Merchant's Essence Lv.1"]);
+        let e = look_at(&mut w, &mut db, &[], None, 14.0);
+        assert_eq!(e.notes, ["verworfen: 1 Ausrüstung ohne Itemfenster: Hill Patrol Boots (420.000 z)"]);
+        assert!(e.rows.is_empty());
+        let f = look_at(&mut w, &mut db, &[(ITEM, item_window("Hill Patrol Boots", &["FLEE +13"]))], None, 15.0);
+        assert!(f.rows.is_empty() && f.notes.iter().any(|n| n.ends_with("kein Shop offen, nicht zugeordnet")), "{:?}", f.notes);
+    }
+
+    #[test]
+    fn a_picked_row_counts_while_the_store_shows_it() {
+        let mut db = Prices::embedded();
+        // Two armors of the same refine at the same price: only the picked row tells them apart.
+        let store = window(&[
+            &[("Merchant Shop - Bandito", 20.0)],
+            &[(ARMOR, 20.0), ("1,150,000 z", 200.0)],
+            &[(ARMOR, 20.0), ("1,150,000 z", 200.0)],
+            &[("Buying Items", 250.0)],
+        ]);
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, store.clone())], ARMOR_PICKED, 10.0);
+        let a = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(ARMOR, &["MSP +48"]))], ARMOR_PICKED, 11.0);
+        assert!(a.rows.is_empty() && a.notes.iter().any(|n| n.contains("an die markierte Zeile +7 Nordfeld Soldier's Armor (1.150.000 z)")), "{:?}", a.notes);
+        // The other row picked and its window opened at once, the first one's closed: the store
+        // is read first (the first armor goes out, its window gone), then the window goes with
+        // the new pick.
+        let b = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM2, item_window(ARMOR, &["FLEE +9"]))], BOOTS_PICKED, 12.0);
+        assert!(b.notes.iter().any(|n| n.starts_with("Verkaufsstand")), "{:?}", b.notes);
+        assert_eq!(got(&b), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))]);
+        let c = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM2, item_window(ARMOR, &["FLEE +9"]))], BOOTS_PICKED, 13.0);
+        assert!(c.rows.is_empty() && c.notes.iter().any(|n| n.contains("an die markierte Zeile +7 Nordfeld Soldier's Armor (1.150.000 z)")), "{:?}", c.notes);
+        let c = look_at(&mut w, &mut db, &[(STORE, store.clone())], BOOTS_PICKED, 14.0);
+        assert_eq!(got(&c), [(ARMOR.to_string(), 1_150_000, strings(&["FLEE +9"]))]);
+        // No row picked: neither of the two.
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        let d = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 11.0);
+        assert!(d.rows.is_empty() && d.notes.iter().any(|n| n.ends_with(&format!("nicht zugeordnet: keine Zeile markiert, 2 Zeilen {ARMOR}"))), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn another_store_in_the_same_place_is_another_session() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        // The next store opens where the last one was, its merchant not read and none of its rows
+        // the last one's: the armor of the last one goes nowhere, and its window finds no row.
+        let other = window(&[&[("Hill Patrol Boots", 20.0), ("420,000 z", 200.0)], &[("Mithril Ore", 20.0), ("698,999 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let a = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other.clone())], None, 11.0);
+        assert_eq!(a.notes.first().map(String::as_str), Some("verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld Soldier's Armor (1.150.000 z)"), "{:?}", a.notes);
+        assert_eq!(got(&a), [("Mithril Ore".to_string(), 698_999, Vec::new())]);
+        let b = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 12.0);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        // The next store's rows not read at all (other pixels where the last one's rows were): the
+        // last one's session ends there, and the armor's window goes with nothing.
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        let unread = window(&[&[("Qwx Thing", 20.0), ("420,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let c = look_at(&mut w, &mut db, &[(STORE, unread.clone())], ARMOR_PICKED, 11.0);
+        assert_eq!(c.notes, ["verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld Soldier's Armor (1.150.000 z)"]);
+        let d = look_at(&mut w, &mut db, &[(STORE, unread), (ITEM, item_window(ARMOR, &["MSP +48"]))], ARMOR_PICKED, 12.0);
+        assert!(d.rows.is_empty() && d.notes.iter().any(|n| n.ends_with("kein Shop offen, nicht zugeordnet")), "{:?}", d.notes);
+        // The same merchant's store, moved: the same session.
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        let c = look_at(&mut w, &mut db, &[(ENCHANT2, armor_store(ARMOR))], None, 11.0);
+        assert!(c.rows.is_empty() && !c.notes.iter().any(|n| n.starts_with("verworfen") || n.starts_with("zurückgehalten")), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn windows_take_turns_in_a_busy_market() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let reads = |speck: u8| {
+            let f = frame_with_windows(&[STORE, ITEM], None, speck);
+            let ocr = reads_of(&f, vec![((STORE.0 + 40, STORE.1 + 40), armor_store(ARMOR)), ((ITEM.0 + 40, ITEM.1 + 40), item_window(ARMOR, &["MSP +48"]))]);
+            (f, ocr)
+        };
+        // The world moves around both windows on every scan: they are read in turn, not the
+        // larger one only. The item window, read before the store (the larger one first), is
+        // read again once the store was: then it goes with its piece, which waits while the
+        // window is open.
+        let mut order = String::new();
+        let mut out = Vec::new();
+        for k in 0..6 {
+            let (f, mut ocr) = reads(60 + 20 * k as u8);
+            let o = w.scan(&f, 10.0 + k as f64, &mut db, false, &mut ocr);
+            order.push(if o.notes.iter().any(|n| n.starts_with("Verkaufsstand")) { 's' } else if o.notes.iter().any(|n| n.starts_with("Item-Fenster")) { 'i' } else { '-' });
+            out.extend(got(&o));
+        }
+        assert_eq!(order, "isisis");
+        assert_eq!(out, [("Elunium".to_string(), 80_000, Vec::new())]);
+        // A new window comes before a window whose surroundings moved.
+        let f = frame_with_windows(&[STORE, ITEM, ENCHANT], None, 60);
+        let mut ocr = reads_of(&f, vec![((STORE.0 + 40, STORE.1 + 40), armor_store(ARMOR)), ((ITEM.0 + 40, ITEM.1 + 40), item_window(ARMOR, &["MSP +48"])), ((ENCHANT.0 + 40, ENCHANT.1 + 40), enchant_window(ESSENCE))]);
+        let o = w.scan(&f, 20.0, &mut db, false, &mut ocr);
+        assert!(o.notes.iter().any(|n| n.starts_with("Enchant-Fenster")), "{:?}", o.notes);
+        // The item window closed: the armor with its options and the enchantment.
+        let o = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 21.0);
+        assert_eq!(got(&o), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", ESSENCE]))]);
+    }
+
+    /// A store of forged pieces by "Bandito": a forged Gladius, a Finger with star crumbs whose name
+    /// the window wraps, a plain Gladius and an Elunium.
+    fn forge_store() -> Vec<TextLine> {
+        real(&[
+            (16.0, 22.0, 13.0, "Merchant Shop - Bandito"),
+            (76.0, 45.0, 11.0, "BanditosGladius"),
+            (193.0, 43.0, 12.0, "6,000,000 z"),
+            (76.0, 72.0, 12.0, "Very Very Very Str"),
+            (193.0, 72.0, 12.0, "3,999,999 z"),
+            (59.0, 83.0, 14.0, "1 ongBanditosFinger"),
+            (76.0, 106.0, 11.0, "Gladius"),
+            (193.0, 104.0, 12.0, "1,950,000 z"),
+            (76.0, 130.0, 11.0, "Elunium"),
+            (205.0, 128.0, 12.0, "80,000 z"),
+            (230.0, 160.0, 12.0, "Buying Items"),
+        ])
+    }
+
+    /// The item window of a forged piece titled `title` (see `forged_gladius_window`).
+    fn forged_window(title: &str) -> Vec<TextLine> {
+        let mut l = forged_gladius_window();
+        l[0].text = title.into();
+        l
+    }
+
+    #[test]
+    fn a_forged_piece_goes_out_as_the_plain_item_with_its_maker() {
+        let mut db = Prices::embedded();
+        let crafted = crafted_rows(&forge_store(), &parse_store(&forge_store(), &mut db), &mut db);
+        let names: Vec<(String, u64, String, Option<String>)> = crafted.iter().map(|(r, c)| (r.item.clone(), r.price, c.maker.clone(), c.stars.clone())).collect();
+        assert_eq!(names, [("Gladius".to_string(), 6_000_000, "Bandito".to_string(), None), ("Finger".to_string(), 3_999_999, "Bandito".to_string(), Some("Very Very Very Strong".to_string()))]);
+        let big = (380, 30, 420, 460);
+        let mut w = watch();
+        let store = (STORE, forge_store());
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())]);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Gladius (hergestellt) (6.000.000 z)".to_string()), "{:?}", a.notes);
+        let options = ["HIT +23", "ASPD +14% (After Attack Delay Reduction)", "Physical Damage to Angel Monsters +5%"];
+        // Its item window: the plain Gladius with who made it, never the plain row's; out when
+        // the window shows another piece (each window takes the place of the one before).
+        let b = look_at(&mut w, &mut db, &[store.clone(), (big, forged_window("BanditosGladius"))], None, 11.0);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        // The Finger, with its star crumbs.
+        let c = look_at(&mut w, &mut db, &[store.clone(), ((big.0, big.1, big.2, big.3 + 10), forged_window("Very Very Very StrongBanditosFinger"))], None, 12.0);
+        let mut want = vec!["Hergestellt von Bandito".to_string()];
+        want.extend(strings(&options));
+        assert_eq!(got(&c), [("Gladius".to_string(), 6_000_000, want)]);
+        // Another maker's Gladius: no row. The plain one's window: the plain row.
+        let d = look_at(&mut w, &mut db, &[store.clone(), ((big.0, big.1, big.2, big.3 + 20), forged_window("WanderersGladius"))], None, 13.0);
+        assert!(d.notes.iter().any(|n| n.ends_with("hergestellt, keiner Zeile zugeordnet")), "{:?}", d.notes);
+        let mut want = strings(&["Hergestellt von Bandito", "Very Very Very Strong"]);
+        want.extend(strings(&options));
+        assert_eq!(got(&d), [("Finger".to_string(), 3_999_999, want)]);
+        let e = look_at(&mut w, &mut db, &[store.clone(), ((big.0, big.1, big.2, big.3 + 30), forged_window("Gladius [3]"))], None, 14.0);
+        assert!(e.rows.is_empty(), "{:?}", e.rows);
+        let f = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 15.0);
+        assert_eq!(got(&f), [("Gladius".to_string(), 1_950_000, strings(&options))]);
+    }
+
+    #[test]
+    fn a_forged_pieces_options_go_with_no_plain_row() {
+        let mut db = Prices::embedded();
+        // A store with one plain Gladius (held), then the item window of a forged one: its options
+        // are no options of that Gladius.
+        let store = window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Gladius", 20.0), ("1,950,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let reads = std::cell::RefCell::new(vec![store.clone(), real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]), forged_gladius_window()]);
+        let mut ocr = |_: &Rgba| Some(reads.borrow_mut().remove(0));
+        let mut w = watch();
+        let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        assert!(a.rows.is_empty() && a.notes.iter().any(|n| n.starts_with("zurückgehalten: Ausrüstung ohne Itemfenster: Gladius")), "{:?}", a.notes);
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        let maker = parse_item_info(&forged_gladius_window(), &mut db).and_then(|i| i.maker).unwrap();
+        assert!(b.notes.iter().any(|n| n.contains(&format!("Gladius (hergestellt von {maker})")) && n.contains("keiner Zeile zugeordnet")), "{:?}", b.notes);
+    }
+
+    /// The game world (1600 x 800) with real captures (`fixtures/market/<stem>_panel.png`) at
+    /// their places, and an OCR that reads each as the tracker read it (its `_panel.txt`, moved to
+    /// where the panel found over it starts); any other picture (a title bar, option boxes)
+    /// reads as nothing.
+    fn scene(shots: &[(&str, u32, u32)]) -> (Rgba, impl FnMut(&Rgba) -> Option<Vec<TextLine>>) {
+        scene_of(shots.iter().map(|&(stem, x, y)| (capture(stem), x, y)).collect())
+    }
+
+    /// [`scene`] of captures and their lines as given.
+    fn scene_of(shots: Vec<((Rgba, Vec<TextLine>), u32, u32)>) -> (Rgba, impl FnMut(&Rgba) -> Option<Vec<TextLine>>) {
+        let mut f = Rgba::new(1600, 800);
+        for (i, px) in f.data.chunks_mut(4).enumerate() {
+            let v = 40 + (i * 7 % 23) as u8;
+            px.copy_from_slice(&[v, v + 5, v / 2, 255]);
+        }
+        let mut placed = Vec::new();
+        for ((img, lines), x, y) in shots {
+            for yy in 0..img.h.min(f.h - y) {
+                for xx in 0..img.w.min(f.w - x) {
+                    let (i, j) = ((((y + yy) * f.w + x + xx) * 4) as usize, ((yy * img.w + xx) * 4) as usize);
+                    f.data[i..i + 4].copy_from_slice(&img.data[j..j + 4]);
+                }
+            }
+            placed.push((Rect { x, y, w: img.w, h: img.h }, lines));
+        }
+        let areas: Vec<Rect> = find_panels(&f).iter().filter_map(|p| read_area(&f, p)).collect();
+        let over = |a: &Rect, r: &Rect| {
+            let w = (a.x + a.w).min(r.x + r.w).saturating_sub(a.x.max(r.x)) as u64;
+            w * (a.y + a.h).min(r.y + r.h).saturating_sub(a.y.max(r.y)) as u64
+        };
+        let mut reads: Vec<((u32, u32), Vec<TextLine>)> = Vec::new();
+        for (r, lines) in &placed {
+            // The panel the capture is most of.
+            let Some(a) = areas.iter().max_by_key(|a| over(a, r)).filter(|a| over(a, r) > 0) else { continue };
+            assert!(!reads.iter().any(|(s, _)| *s == (a.w, a.h)), "two panels of {:?}", (a.w, a.h));
+            let (dx, dy) = (r.x as f32 - a.x as f32, r.y as f32 - a.y as f32);
+            reads.push(((a.w, a.h), lines.iter().map(|l| TextLine { x: l.x + dx, y: l.y + dy, ..l.clone() }).collect()));
+        }
+        (f, move |pic: &Rgba| Some(reads.iter().find(|(s, _)| *s == (pic.w, pic.h)).map(|(_, l)| l.clone()).unwrap_or_default()))
+    }
+
+    #[test]
+    fn a_real_store_and_the_item_windows_of_its_pieces() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 18955: a store of a +7 Nordfeld Soldier's Armor, a +7 Nordium Plate and an Old Blue Box;
+        // 19022 and 19143: the item windows of the two pieces, opened beside it.
+        let (_, store_lines) = capture("18955");
+        let merchant = parse_store(&store_lines, &mut db).merchant;
+        let window_of = |stem: &str, db: &mut Prices| parse_item_info(&capture(stem).1, db).unwrap();
+        let (armor, plate) = (window_of("19022", &mut db), window_of("19143", &mut db));
+        let mut w = watch();
+        let (f, mut ocr) = scene(&[("18955", 10, 10)]);
+        let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
+        assert!(a.rows.iter().all(|r| kinds(&r.item) != Some(true)), "{:?}", a.rows);
+        assert!(a.rows.iter().any(|r| r.item == "Old Blue Box"), "{:?}", a.rows);
+        for piece in ["+7 Nordfeld Soldier's Armor (12.999.999 z)", "+7 Nordium Plate (32.999.999 z)"] {
+            assert!(a.notes.contains(&format!("zurückgehalten: Ausrüstung ohne Itemfenster: {piece}")), "{piece}: {:?}", a.notes);
+        }
+        let (f, mut ocr) = scene(&[("18955", 10, 10), ("19022", 660, 10)]);
+        let b = w.scan(&f, 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        assert_eq!(armor.affixes, ["MSP +48", "FLEE +9"]);
+        // The plate's window in its place: the armor goes out, the plate waits.
+        let (f, mut ocr) = scene(&[("18955", 10, 10), ("19143", 660, 10)]);
+        let c = w.scan(&f, 12.0, &mut db, false, &mut ocr);
+        assert_eq!(got(&c), [(armor.item.clone(), 12_999_999, armor.affixes.clone())]);
+        assert_eq!(c.merchant, merchant);
+        // An enchantment's window (10061) opened beside the plate's window: the plate's, out
+        // with it once its window is closed.
+        let (f, mut ocr) = scene(&[("18955", 10, 10), ("19143", 660, 10), ("10061", 10, 480)]);
+        let d = w.scan(&f, 13.0, &mut db, false, &mut ocr);
+        assert!(d.rows.is_empty(), "{:?}", d.rows);
+        let (f, mut ocr) = scene(&[("18955", 10, 10)]);
+        let e = w.scan(&f, 14.0, &mut db, false, &mut ocr);
+        let mut want = plate.affixes.clone();
+        want.push(ESSENCE.to_string());
+        assert_eq!(got(&e), [(plate.item.clone(), 32_999_999, want)]);
+    }
+
+    #[test]
+    fn a_real_enchantments_window_beside_the_picked_row() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 19926: a vending window, its one row (a +9 Subjugation Team's Armor for 14,000,000 z,
+        // the name wrapped over two lines) picked, and a Swordsman's Essence's window opened over
+        // its purchase list. The row as a read of wrapped names gives it.
+        let (img, mut lines) = capture("19926");
+        lines.retain(|l| !(l.y > 115.0 && l.y < 140.0 && l.x < 300.0));
+        lines.push(TextLine { text: "+9 Subjugation Team's Armor".into(), x: 76.0, y: 121.0, w: 170.0, h: 13.0 });
+        lines.push(TextLine { text: "14,000,000 z".into(), x: 184.0, y: 121.0, w: 76.0, h: 13.0 });
+        // The title of the purchase list, under the enchantment's window here, as a read of the
+        // store before that window opened has it: what tells a vending window.
+        lines.push(TextLine { text: "Buying Items".into(), x: 294.0, y: 242.0, w: 66.0, h: 13.0 });
+        let mut w = watch();
+        let (f, mut ocr) = scene_of(vec![((img.clone(), lines.clone()), 10, 10)]);
+        let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
+        assert!(a.rows.is_empty(), "{:?}", a.rows);
+        assert!(a.notes.iter().any(|n| n.contains("markiert: +9 Subjugation Team's Armor für 14.000.000 z")), "{:?}", a.notes);
+        assert!(a.notes.contains(&"Enchant-Fenster: Swordsman's Essence Lv.1, an +9 Subjugation Team's Armor (14.000.000 z), bleibt zurückgehalten bis zum Itemfenster".to_string()), "{:?}", a.notes);
+        // The same again: nothing more.
+        let b = w.scan(&f, 11.0, &mut db, false, &mut ocr);
+        assert!(!b.notes.iter().any(|n| n.starts_with("Enchant-Fenster")), "{:?}", b.notes);
+        // The armor's item window: the armor with the enchantment, once the window is closed.
+        let (f, mut ocr) = scene_of(vec![((img.clone(), lines.clone()), 10, 10), ((frame_with_windows(&[(0, 0, 360, 460)], None, 90).crop(0, 0, 400, 500), item_window("+9 Subjugation Team's Armor", &["MHP +200"])), 700, 10)]);
+        let c = w.scan(&f, 12.0, &mut db, false, &mut ocr);
+        assert!(c.rows.is_empty() && c.notes.iter().any(|n| n.contains("an die markierte Zeile +9 Subjugation Team's Armor (14.000.000 z)")), "{:?}", c.notes);
+        let (f, mut ocr) = scene_of(vec![((img, lines), 10, 10)]);
+        let d = w.scan(&f, 13.0, &mut db, false, &mut ocr);
+        assert_eq!(got(&d), [("+9 Subjugation Team's Armor".to_string(), 14_000_000, strings(&["MHP +200", "Swordsman's Essence Lv.1"]))]);
+    }
+
+    #[test]
+    fn a_real_forged_piece_and_its_item_window() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // 2582: a store with a forged Gladius ("<maker>sGladius") for 6,000,000 z; 2643: its item
+        // window. The maker comes from the capture (a player's name stays out of the code).
+        let info = parse_item_info(&capture("2643").1, &mut db).unwrap();
+        let maker = info.maker.clone().expect("a forged piece");
+        let mut w = watch();
+        let (f, mut ocr) = scene(&[("2582", 10, 10)]);
+        let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Gladius (hergestellt) (6.000.000 z)".to_string()), "{:?}", a.notes);
+        let (f, mut ocr) = scene(&[("2582", 10, 10), ("2643", 620, 10)]);
+        let b = w.scan(&f, 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        let (f, mut ocr) = scene(&[("2582", 10, 10)]);
+        let c = w.scan(&f, 12.0, &mut db, false, &mut ocr);
+        let mut want = vec![format!("Hergestellt von {maker}")];
+        want.extend(info.affixes.clone());
+        assert_eq!(got(&c), [("Gladius".to_string(), 6_000_000, want)]);
+    }
+
+    /// A store of two pieces of the same item and refine at two prices (the first row picked by
+    /// [`ARMOR_PICKED`], the second by [`BOOTS_PICKED`]).
+    fn two_armors() -> Vec<TextLine> {
+        window(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[(ARMOR, 20.0), ("950,000 z", 200.0)], &[("Buying Items", 250.0)]])
+    }
+
+    #[test]
+    fn an_item_window_keeps_its_piece_when_the_pick_moves_on() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = (STORE, two_armors());
+        let a_window = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        let a_options = strings(&["MSP +48"]);
+        let mut sent: Vec<(String, u64, Vec<String>)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut keep = |o: Outcome, notes: &mut Vec<String>| {
+            sent.extend(got(&o));
+            notes.extend(o.notes);
+        };
+        // The first armor picked and its window read: that piece.
+        keep(look_at(&mut w, &mut db, std::slice::from_ref(&store), ARMOR_PICKED, 10.0), &mut notes);
+        keep(look_at(&mut w, &mut db, &[store.clone(), a_window.clone()], ARMOR_PICKED, 11.0), &mut notes);
+        assert!(notes.iter().any(|n| n.ends_with("an die markierte Zeile +7 Nordfeld Soldier's Armor (1.150.000 z), geht raus, wenn das Itemfenster zu ist")), "{notes:?}");
+        // The second one picked while that window stays open, and the world moves: the window is
+        // read again and still shows the first piece, not the newly picked one.
+        keep(look_at(&mut w, &mut db, &[store.clone(), a_window.clone()], BOOTS_PICKED, 12.0), &mut notes);
+        let o = look_at_moved(&mut w, &mut db, &[store.clone(), a_window.clone()], BOOTS_PICKED, 200, 13.0);
+        assert!(o.notes.iter().any(|n| n.ends_with("dasselbe Fenster wie zuvor, bei +7 Nordfeld Soldier's Armor (1.150.000 z)")), "{:?}", o.notes);
+        keep(o, &mut notes);
+        // An enchantment's window: the open window's piece or the picked one, no guess.
+        for k in 0..3 {
+            keep(look_at_moved(&mut w, &mut db, &[store.clone(), a_window.clone(), (ENCHANT, enchant_window(ESSENCE))], BOOTS_PICKED, 200, 14.0 + k as f64), &mut notes);
+        }
+        keep(look_at_moved(&mut w, &mut db, &[store.clone(), a_window.clone(), (ENCHANT, enchant_window(ESSENCE))], BOOTS_PICKED, 200, 14.0 + ENCHANT_WAIT_SECS + 1.0), &mut notes);
+        assert!(notes.contains(&"Enchant-Fenster: Merchant's Essence Lv.1, nicht zugeordnet: die Fenster dazu wurden nicht wieder gelesen".to_string()), "{notes:?}");
+        // The window closed: the first armor with its options; then the second one's window.
+        keep(look_at_moved(&mut w, &mut db, std::slice::from_ref(&store), BOOTS_PICKED, 200, 40.0), &mut notes);
+        keep(look_at_moved(&mut w, &mut db, &[store.clone(), (ITEM2, item_window(ARMOR, &["FLEE +9"]))], BOOTS_PICKED, 200, 41.0), &mut notes);
+        keep(look_at_moved(&mut w, &mut db, std::slice::from_ref(&store), BOOTS_PICKED, 200, 42.0), &mut notes);
+        assert_eq!(sent, [(ARMOR.to_string(), 1_150_000, a_options), (ARMOR.to_string(), 950_000, strings(&["FLEE +9"]))], "{notes:?}");
+    }
+
+    #[test]
+    fn a_window_of_another_item_keeps_its_row_when_the_pick_moves_on() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        // Two rows of an item that is no piece of equipment: they go out at once, and again with
+        // the options of an item window of theirs.
+        let store = (STORE, window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Old Blue Box", 20.0), ("19,999 z", 200.0)], &[("Old Blue Box", 20.0), ("25,000 z", 200.0)], &[("Buying Items", 250.0)]]));
+        let boxes = (ITEM, item_window("Old Blue Box", &["MSP +48"]));
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), ARMOR_PICKED, 10.0);
+        assert_eq!(got(&a), [("Old Blue Box".to_string(), 19_999, Vec::new()), ("Old Blue Box".to_string(), 25_000, Vec::new())]);
+        let b = look_at(&mut w, &mut db, &[store.clone(), boxes.clone()], ARMOR_PICKED, 11.0);
+        assert_eq!(got(&b), [("Old Blue Box".to_string(), 19_999, strings(&["MSP +48"]))]);
+        // The other row picked, the window left open and read again: still the first row's.
+        assert!(look_at(&mut w, &mut db, &[store.clone(), boxes.clone()], BOOTS_PICKED, 12.0).rows.is_empty());
+        let c = look_at_moved(&mut w, &mut db, &[store.clone(), boxes.clone()], BOOTS_PICKED, 200, 13.0);
+        assert!(c.rows.is_empty(), "{:?}", c.rows);
+        assert!(c.notes.iter().any(|n| n.ends_with("dasselbe Fenster wie zuvor, bei Old Blue Box (19.999 z)")), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn a_window_covered_after_the_pick_moved_goes_with_no_new_row() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = (STORE, two_armors());
+        let a_window = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        look_at(&mut w, &mut db, std::slice::from_ref(&store), ARMOR_PICKED, 10.0);
+        look_at(&mut w, &mut db, &[store.clone(), a_window.clone()], ARMOR_PICKED, 11.0);
+        look_at(&mut w, &mut db, &[store.clone(), a_window.clone()], BOOTS_PICKED, 12.0);
+        // A cursor over the window's text: its pixels changed, the same title and options read.
+        let mut f = frame_of(&[store.clone(), a_window.clone()], BOOTS_PICKED, 90);
+        for y in ITEM.1 + 150..ITEM.1 + 160 {
+            for x in ITEM.0 + 230..ITEM.0 + 240 {
+                let i = ((y * f.w + x) * 4) as usize;
+                f.data[i..i + 3].copy_from_slice(&[40, 40, 40]);
+            }
+        }
+        let mut ocr = reads_of(&f, vec![((STORE.0 + 40, STORE.1 + 40), two_armors()), ((ITEM.0 + 40, ITEM.1 + 40), a_window.1.clone())]);
+        let o = w.scan(&f, 13.0, &mut db, false, &mut ocr);
+        assert!(o.notes.iter().any(|n| n.ends_with(&format!("nicht zugeordnet: keine Zeile markiert, 2 Zeilen {ARMOR}"))), "{:?}", o.notes);
+        // The first armor goes out with its options (its window may be gone); nothing goes to
+        // the second one.
+        assert_eq!(got(&o), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))]);
+        for (k, wins) in [vec![store.clone(), a_window.clone()], vec![store.clone()], vec![]].iter().enumerate() {
+            let o = look_at(&mut w, &mut db, wins, BOOTS_PICKED, 14.0 + k as f64);
+            assert!(o.rows.is_empty(), "{:?}", o.rows);
+        }
+    }
+
+    #[test]
+    fn an_enchantment_waits_for_the_item_window_beside_it_to_be_read() {
+        let mut db = Prices::embedded();
+        // The item window and the enchantment's window appear in one scan; one is read per scan.
+        for (item_at, enchant_at) in [(ITEM, ENCHANT), (ITEM2, ENCHANT2)] {
+            let mut w = watch();
+            let store = (STORE, armor_store(ARMOR));
+            look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+            let wins = [store.clone(), (item_at, item_window(ARMOR, &["MSP +48"])), (enchant_at, enchant_window(ESSENCE))];
+            let mut notes = look_at(&mut w, &mut db, &wins, None, 11.0).notes;
+            notes.extend(look_at(&mut w, &mut db, &wins, None, 12.0).notes);
+            assert!(notes.contains(&"Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld Soldier's Armor (1.150.000 z), geht mit dem Stück raus, wenn sein Itemfenster zu ist".to_string()), "{notes:?}");
+            let o = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 13.0);
+            assert_eq!(got(&o), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", ESSENCE]))]);
+        }
+    }
+
+    /// Whether the client's descriptions are still being read, for [`the_rows_wait_for_the_clients_descriptions`].
+    static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    #[test]
+    fn the_rows_wait_for_the_clients_descriptions() {
+        use std::sync::atomic::Ordering;
+        let mut db = Prices::embedded();
+        // While they are read, nothing is known of an item without a refine, cards or slots.
+        let kinds_once_read: fn(&str) -> Option<bool> = |item| if LOADING.load(Ordering::SeqCst) { None } else { kinds(item) };
+        let mut w = ShopWatch { equipment: Some(kinds_once_read), loading: Some(|| LOADING.load(Ordering::SeqCst)), ..Default::default() };
+        let store = (STORE, window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Nordfeld Soldier's Armor", 20.0), ("950,000 z", 200.0)], &[("+7 Hill Patrol Boots", 20.0), ("420,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]));
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        assert!(a.rows.is_empty(), "{:?}", a.rows);
+        assert!(a.notes.contains(&"zurückgehalten: Itembeschreibungen noch nicht gelesen: Nordfeld Soldier's Armor (950.000 z), Elunium (80.000 z)".to_string()), "{:?}", a.notes);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: +7 Hill Patrol Boots (420.000 z)".to_string()), "{:?}", a.notes);
+        // Read: the Elunium goes out, the armor waits for its item window like the boots.
+        LOADING.store(false, Ordering::SeqCst);
+        let b = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 11.0);
+        assert_eq!(got(&b), [("Elunium".to_string(), 80_000, Vec::new())]);
+        assert!(b.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Nordfeld Soldier's Armor (950.000 z)".to_string()), "{:?}", b.notes);
+        assert!(look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 12.0).rows.is_empty());
     }
 }

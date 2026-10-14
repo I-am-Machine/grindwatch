@@ -343,6 +343,45 @@ pub fn tone(colour: Option<Rgb>) -> Tone {
     }
 }
 
+/// Words of the "Type" line of the pieces that can carry random options or enchantments: weapons
+/// ("Two-Handed Axe", "Bow", "Instrument"), armour, shields, garments, shoes, headgear ("Helm",
+/// "Headgear") and accessories ("Accessory (Left)"), and the Taming Ring ("Special Equipment").
+const EQUIPMENT_WORDS: &[&str] = &[
+    "sword", "dagger", "axe", "spear", "staff", "mace", "bow", "katar", "knuckle", "whip", "book", "instrument", "gun", "rifle", "revolver", "shotgun", "launcher", "shuriken",
+    "weapon", "armor", "armour", "shield", "garment", "shoes", "footgear", "headgear", "helm", "helmet", "accessory", "equipment",
+];
+/// Words of the "Type" line of what is none such: a costume ("Costume", "Costume Position :
+/// Upper"), ammunition, eggs, taming items, the pets' own gear.
+const NO_EQUIPMENT_WORDS: &[&str] = &["costume", "card", "arrow", "bullet", "ammunition", "egg", "pet", "taming", "getporing"];
+
+impl Item {
+    /// Whether this is a piece of equipment that can carry random options or enchantments
+    /// (weapons, armour, shields, garments, shoes, headgear, accessories), as its description
+    /// says: its "Type" line ("Type : Shoes"; a costume, a card, an egg is none), or without one
+    /// an "Equippable by" line. Cards and enchantments never are. `None` without a description.
+    pub fn equipment(&self) -> Option<bool> {
+        if self.kind != Kind::Item {
+            return Some(false);
+        }
+        let lines: Vec<String> = self.texts.first()?.lines.iter().map(|l| plain(l).trim().to_lowercase()).collect();
+        let ty = lines.iter().find_map(|l| l.strip_prefix("type").filter(|r| r.trim_start().starts_with(':')).map(|r| r.trim_start()[1..].trim().to_string()));
+        match ty {
+            Some(ty) => {
+                let words: Vec<&str> = ty.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+                Some(!words.iter().any(|w| NO_EQUIPMENT_WORDS.contains(w)) && words.iter().any(|w| EQUIPMENT_WORDS.contains(w)))
+            }
+            None => Some(lines.iter().any(|l| l.starts_with("equippable by"))),
+        }
+    }
+}
+
+/// Whether the item of this name (refine and slots aside) is a piece of equipment that can carry
+/// random options or enchantments (see [`Item::equipment`]), once the client is read; `None` for
+/// a name the client does not know, without the client, and while it is being read.
+pub fn equipment(name: &str) -> Option<bool> {
+    get(name)?.equipment()
+}
+
 /// Whether an affix of a piece is an enchantment (and no random option): spelled exactly like
 /// one of the game's enchantments, as the market keeps them.
 pub fn is_enchant(affix: &str) -> bool {
@@ -490,6 +529,13 @@ pub fn pending() -> bool {
     store().busy
 }
 
+/// Whether the client was read (found or not): until then `get` and `equipment` say `None` for
+/// every item, which tells nothing about it.
+pub fn ready() -> bool {
+    let s = store();
+    !s.busy && s.table.is_some()
+}
+
 /// Whether the client was looked for and not found (no descriptions on this PC).
 pub fn missing() -> bool {
     let s = store();
@@ -600,6 +646,37 @@ mod tests {
         assert!(is_enchant("MHP +100"));
         assert!(!is_enchant("Hydra Card"));
         assert!(!is_enchant("Physical damage against Demi-Human +5%"));
+    }
+
+    #[test]
+    fn equipment_by_its_type() {
+        let item = |kind: Kind, lines: &[&str]| Item { name: "x".into(), kind, slots: None, texts: vec![Text { id: 1, lines: lines.iter().map(|l| l.to_string()).collect() }] };
+        for ty in ["Shoes", "Two-Handed Axe", "Accessory (Left)", "Helm", "Headgear", "Armor", "Garment", "Shield", "Bow", "Instrument", "Special Equipment"] {
+            assert_eq!(item(Kind::Item, &["Boots.", &format!("Type : ^777777{ty}^000000"), "Weight : 10"]).equipment(), Some(true), "{ty}");
+        }
+        for ty in ["Costume", "Costume Position : Upper", "Monster Egg", "Arrow", "Taming Item", "Pet Equipment", "Card"] {
+            assert_eq!(item(Kind::Item, &[&format!("Type : {ty}"), "Equippable by : All Jobs"]).equipment(), Some(false), "{ty}");
+        }
+        // No "Type": an "Equippable by" says it.
+        assert_eq!(item(Kind::Item, &["A box.", "Weight : 20"]).equipment(), Some(false));
+        assert_eq!(item(Kind::Item, &["Equippable by : All Jobs"]).equipment(), Some(true));
+        // A card with an "Equippable by" line, an enchantment: none.
+        assert_eq!(item(Kind::Card, &["Equippable by : All Jobs"]).equipment(), Some(false));
+        assert_eq!(item(Kind::Enchant, &["Type : Armor"]).equipment(), Some(false));
+        assert_eq!(Item { name: "x".into(), kind: Kind::Item, slots: None, texts: Vec::new() }.equipment(), None);
+    }
+
+    /// With the game installed: what can carry options and enchantments, from the real client.
+    #[test]
+    fn equipment_in_the_installed_client() {
+        let Some(d) = client() else { return };
+        let eq = |name: &str| d.get(name).and_then(|i| i.equipment());
+        for name in ["Nordfeld Soldier's Armor", "+7 Nordium Plate", "Subjugation Team's Ring", "Archeologist's Shoes", "Gladius", "Nordfeld Platinum Helm", "Taming Ring", "Two-Handed Axe"] {
+            assert_eq!(eq(name), Some(true), "{name}");
+        }
+        for name in ["Hydra Card", "Peco Peco Egg", "[Costume] Monochrome Cap", "Elunium", "Old Blue Box", "Isis Egg Lv.2", "Fighting Spirit Lv.4"] {
+            assert_eq!(eq(name), Some(false), "{name}");
+        }
     }
 
     /// The client's folder on this PC, when it is installed (the tests below skip without it).
