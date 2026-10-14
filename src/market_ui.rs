@@ -174,6 +174,18 @@ fn short_date(d: &str) -> String {
     }
 }
 
+/// Where an offer was seen, as the lists show it in place of the map: "Shop-Suche" for a hit of
+/// the game's shop search (it names the store, but no map), else its map; `None` without one.
+fn offer_place(o: &Offer) -> Option<String> {
+    if o.source == market::SEARCH {
+        Some("Shop-Suche".to_string())
+    } else if o.map.trim().is_empty() {
+        None
+    } else {
+        Some(map_name(&o.map))
+    }
+}
+
 /// "sograt desert" → "Sograt Desert"; map codes like "pay_fild08" stay as they are.
 fn map_name(m: &str) -> String {
     let m = m.trim();
@@ -971,8 +983,8 @@ impl App {
                 ("", s) => parts.push(cut(s, 24)),
                 (m, _) => parts.push(cut(m, 24)),
             }
-            if !o.map.trim().is_empty() {
-                parts.push(map_name(&o.map));
+            if let Some(place) = offer_place(o) {
+                parts.push(place);
             }
             parts.push(ago(o.seen_at));
             p.text(Pos2::new(x, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
@@ -1148,7 +1160,7 @@ impl App {
                         clicked = Some(i);
                     }
                 });
-                let map = if o.map.trim().is_empty() { "–".to_string() } else { map_name(&o.map) };
+                let map = offer_place(o).unwrap_or_else(|| "–".to_string());
                 let map = ui.label(RichText::new(map).font(reg(12.0)).color(TEXT));
                 let seen = ui.vertical(|ui| {
                     ui.label(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT));
@@ -1212,8 +1224,8 @@ impl App {
                             ("", s) => rest.push(format!("„{}“", s)),
                             (m, _) => rest.push(m.to_string()),
                         }
-                        if !o.map.trim().is_empty() {
-                            rest.push(map_name(&o.map));
+                        if let Some(place) = offer_place(o) {
+                            rest.push(place);
                         }
                         rest.push(ago(o.seen_at));
                         job.append(&format!(" · {}", rest.join(" · ")), 0.0, muted);
@@ -1562,6 +1574,16 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    #[test]
+    fn a_hit_of_the_shop_search_stands_where_the_map_would() {
+        let mut o = offer("", 850_000, &[], 10);
+        assert_eq!(offer_place(&o).as_deref(), Some("Prontera"));
+        o.map.clear();
+        assert_eq!(offer_place(&o), None);
+        o.source = market::SEARCH.into();
+        assert_eq!(offer_place(&o).as_deref(), Some("Shop-Suche"));
     }
 
     /// With the game installed: every description of the client draws with the app's fonts (no
