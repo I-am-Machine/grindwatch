@@ -141,6 +141,64 @@ impl Descriptions {
         self.by_name.values()
     }
 
+    /// Whether the name of an item starts with `start` (letters and digits only, any case): a
+    /// title the window cut short may be the start of it.
+    pub fn any_starting(&self, start: &str) -> bool {
+        let s = name_key(start);
+        !s.is_empty() && self.by_name.values().any(|i| name_key(&i.name).starts_with(&s))
+    }
+
+    /// The item whose description an item window shows ([`Fit`]): `shown` are the window's
+    /// description lines as read (OCR, top down, the item's name not among them), `start` what the
+    /// item's name starts with ("" for any: a title cut short before the item), `cards` how many
+    /// cards the title names (an item with fewer slots is none of them). Only items of `Kind::Item`
+    /// with a text. `None` unless one text fits best by far and fits well (see [`Fit::good`]);
+    /// several items of that text are one only when the others are its bound twins
+    /// ("[Costume] Monochrome Cap (Bound)": the same item, bound to the account, which no store
+    /// sells), then it is the tradable one.
+    pub fn identify(&self, shown: &[&str], start: &str, cards: usize) -> Option<Arc<Item>> {
+        let window: Vec<String> = shown.iter().flat_map(|l| text_words(l)).collect();
+        if window.len() < MIN_SHOWN {
+            return None;
+        }
+        let start = name_key(start);
+        // Per item its best text: (words matched in order, words of the text).
+        let mut fits: Vec<(Fit, Arc<Item>, Vec<String>)> = Vec::new();
+        for item in self.by_name.values() {
+            if item.kind != Kind::Item || item.texts.is_empty() || !name_key(&item.name).starts_with(&start) || item.slots.is_some_and(|s| (s as usize) < cards) {
+                continue;
+            }
+            let best = item
+                .texts
+                .iter()
+                .map(|t| t.lines.iter().filter(|l| !is_rule(l)).flat_map(|l| text_words(&plain(l))).collect::<Vec<String>>())
+                // Cheap first: many of the window's words must be words of the text.
+                .filter(|text| {
+                    let of_text: std::collections::HashSet<&str> = text.iter().map(String::as_str).collect();
+                    window.iter().filter(|w| of_text.contains(w.as_str())).count() * 5 >= window.len() * 2
+                })
+                .map(|text| (Fit { matched: in_order(&window, &text), shown: window.len(), words: text.len() }, text))
+                .max_by(|a, b| a.0.matched.cmp(&b.0.matched).then(b.0.words.cmp(&a.0.words)));
+            if let Some((fit, text)) = best {
+                fits.push((fit, item.clone(), text));
+            }
+        }
+        fits.sort_by(|a, b| b.0.matched.cmp(&a.0.matched).then_with(|| a.1.name.cmp(&b.1.name)));
+        // The best text that fits well; any other text that could be the window's and fits
+        // nearly as well leaves it open.
+        let (top, _, text) = fits.iter().find(|f| f.0.good())?;
+        let (same, other): (Vec<_>, Vec<_>) = fits.iter().partition(|f| f.2 == *text);
+        if other.iter().any(|o| o.0.plausible() && o.0.matched + top.margin() > top.matched) {
+            return None;
+        }
+        let names: Vec<&Arc<Item>> = same.iter().map(|f| &f.1).collect();
+        let tradable: Vec<&&Arc<Item>> = names.iter().filter(|i| !i.name.strip_suffix(" (Bound)").is_some_and(|base| names.iter().any(|o| o.name == base))).collect();
+        match tradable.as_slice() {
+            [one] => Some((**one).clone()),
+            _ => None,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.by_name.len()
     }
@@ -294,6 +352,74 @@ pub fn is_enchant(affix: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------
+// An item by its description
+
+/// Fewer words of a description than this read say too little about the item.
+const MIN_SHOWN: usize = 12;
+
+/// How well the description lines an item window shows fit a text of the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fit {
+    /// Words of the window that are words of the text, in its order.
+    pub matched: usize,
+    /// Words the window shows.
+    pub shown: usize,
+    /// Words of the text.
+    pub words: usize,
+}
+
+impl Fit {
+    /// Three of four words the window shows are the text's (the OCR slips and loses the grey
+    /// values, "Type : Daguer", "Weight :"), and the window shows seven of ten of the text's: a
+    /// text with more lines than the window ("★ Stiletto", the Stiletto's text and four lines of
+    /// bonuses) is another item's.
+    pub fn good(&self) -> bool {
+        self.matched * 4 >= self.shown * 3 && self.matched * 10 >= self.words * 7
+    }
+
+    /// Whether the window may show this text at all: half of its words or more are read.
+    pub fn plausible(&self) -> bool {
+        self.matched * 2 >= self.words
+    }
+
+    /// How many words more than any other text the best one must fit: three, or a tenth of the
+    /// window's for a long description.
+    pub fn margin(&self) -> usize {
+        (self.shown / 10).max(3)
+    }
+}
+
+/// The words of a line for comparing: lower case letters and digits, everything else between.
+fn text_words(line: &str) -> Vec<String> {
+    line.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+/// Letters and digits only, lower case.
+fn name_key(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A word read by the OCR as the word of the text: the same, or in a word of five letters and more
+/// one letter off ("Daguer" for "Dagger", "gendert" for "gender").
+fn same_word(read: &str, text: &str) -> bool {
+    read == text || (read.chars().count() >= 5 && text.chars().count() >= 5 && read.chars().count().abs_diff(text.chars().count()) <= 1 && strsim::levenshtein(read, text) <= 1)
+}
+
+/// How many words of `read` are words of `text` in the same order (longest common subsequence).
+fn in_order(read: &[String], text: &[String]) -> usize {
+    let mut row = vec![0usize; text.len() + 1];
+    for r in read {
+        let mut diag = 0;
+        for (j, t) in text.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if same_word(r, t) { diag + 1 } else { up.max(row[j]) };
+            diag = up;
+        }
+    }
+    row[text.len()]
+}
+
+// ---------------------------------------------------------------------------------------
 // Read once, in the background
 
 #[derive(Default)]
@@ -339,6 +465,24 @@ pub fn get(name: &str) -> Option<Arc<Item>> {
         }
     }
     None
+}
+
+/// All descriptions of the client, for a lookup over all of them (the market's item windows, see
+/// [`Descriptions::identify`]): read in the background as for [`get`], waited for up to `wait`.
+/// `None` without the client, and while it is still being read after that.
+pub fn all_descriptions(wait: Duration) -> Option<Arc<Descriptions>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        if let Some(t) = store().table.clone().filter(|t| !t.is_empty()) {
+            return Some(t);
+        }
+        // Starts the reading when it is due (see `get`).
+        let _ = get("");
+        if !pending() || Instant::now() >= deadline {
+            return store().table.clone().filter(|t| !t.is_empty());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Whether the client is being read (the window repaints a moment later).
@@ -519,5 +663,197 @@ mod tests {
         assert_eq!(item.name, "Blade");
         assert!(!pending() && !missing());
         assert!(get("Kein Item").is_none());
+    }
+
+    /// An item for `table_of`: its name, slots and texts.
+    type Entry<'a> = (&'a str, Option<u8>, &'a [&'a [&'a str]]);
+
+    /// A table of these items, as `parse` makes it.
+    fn table_of(items: &[Entry]) -> Descriptions {
+        let by_name = items
+            .iter()
+            .map(|(name, slots, texts)| {
+                let texts = texts.iter().enumerate().map(|(i, t)| Text { id: i as u32 + 1, lines: t.iter().map(|l| l.to_string()).collect() }).collect();
+                (key(name), Arc::new(Item { name: name.to_string(), kind: Kind::Item, slots: *slots, texts }))
+            })
+            .collect();
+        Descriptions { by_name }
+    }
+
+    // Texts made up for these tests in the shape of the client's: none of its text is kept here
+    // either (the test with the client reads it).
+    const RULE: &str = "^777777--------------------------^000000";
+    const CLASSES: &str = "Equippable by : ^777777Novice Class, Thief Class, Merchant Class, Archer Class, Acolyte Class, Mage Class^000000";
+    const STILETTO: &[&str] = &[
+        "Slim test blade with a polished edge and a plain grip.",
+        RULE,
+        "Type : ^777777Dagger^000000",
+        "ATK : ^77777760^000000",
+        "Weight : ^77777750^000000",
+        "Weapon Level : ^7777772^000000",
+        "Required Level : ^77777710^000000",
+        CLASSES,
+        RULE,
+    ];
+    const STILETTO_OLD: &[&str] = &["An older test text for the same blade, written for another id of it.", RULE, "Type : Dagger", "ATK : 60", "Weight : 50", "Weapon Level : 2", "Required Level : 10", CLASSES, RULE];
+    const STAR_STILETTO: &[&str] = &[
+        "Slim test blade with a polished edge and a plain grip.",
+        "ATK +10, MATK +30, FLEE -20.",
+        "When refined to +5 : FLEE +5, CRIT +2.",
+        "When refined to +8 : FLEE +6 additional, CRIT +4 additional.",
+        "When refined to +10 : FLEE +8 additional, CRIT +9 additional.",
+        RULE,
+        "Type : Dagger",
+        "ATK : 120",
+        "Weight : 50",
+        "Weapon Level : 2",
+        "Required Level : 10",
+        "Equippable by : Novice Class, Thief Class, Merchant Class, Archer Class, Acolyte Class, Mage Class, Ninja Class, Soul Linker Class",
+        RULE,
+    ];
+    const DAGGER: &[&str] = &["A plain test knife.", RULE, "Type : Dagger", "ATK : 17", "Weight : 40", "Weapon Level : 1", "Required Level : 1", CLASSES, RULE];
+    const COSTUME: &[&str] = &[
+        "A copy of a test helm made for this check only. It looks like the real one but weighs nothing at all.",
+        "Type : Costume",
+        "DEF : 0",
+        "Position : Upper",
+        "Weight : 0",
+        "Required Level : 1",
+        "Equippable by : All Jobs",
+    ];
+
+    /// `STILETTO` as the OCR reads an item window's description (as in 18236_panel.txt: the
+    /// window's wrapping, grey values lost or misread, a letter off here and there).
+    const STILETTO_READ: &[&str] = &[
+        "Slim test blade with a",
+        "polished edge and a plain",
+        "grip.",
+        "Type : Daguer",
+        "ATK :",
+        "Weight : 513",
+        "Weapon Level :",
+        "Required Level : 10",
+        "Equippable by : Novice Class,",
+        "Thief Class, Merchant",
+        "Class, Archer Class, Acolyle",
+        "Class, Mage Class",
+    ];
+
+    #[test]
+    fn an_item_by_its_description() {
+        let d = table_of(&[("Stiletto", None, &[STILETTO_OLD, STILETTO]), ("★ Stiletto", Some(3), &[STAR_STILETTO]), ("Dagger", Some(3), &[DAGGER]), ("Main Gauche", Some(3), &[DAGGER])]);
+        assert_eq!(d.identify(STILETTO_READ, "", 3).map(|i| i.name.clone()).as_deref(), Some("Stiletto"));
+        assert_eq!(d.identify(STILETTO_READ, "Stil", 0).map(|i| i.name.clone()).as_deref(), Some("Stiletto"));
+        // Not an item the title's start does not fit, nor one with fewer slots than cards.
+        assert_eq!(d.identify(STILETTO_READ, "Main", 0), None);
+        let two_slots = table_of(&[("Stiletto", Some(2), &[STILETTO]), ("Dagger", Some(3), &[DAGGER])]);
+        assert_eq!(two_slots.identify(STILETTO_READ, "", 3), None);
+        assert!(two_slots.identify(STILETTO_READ, "", 2).is_some());
+        // The window shows the bonus lines and the longer list of classes: the other Stiletto.
+        let mut star: Vec<&str> = STILETTO_READ.to_vec();
+        star.splice(3..3, ["ATK +10, MATK +30, FLEE -20.", "When refined to +5 : FLEE +5,", "CRIT +2.", "When refined to +8 : FLEE +6", "additional, CRIT +4 additional.", "When refined to +10 : FLEE +8", "additional, CRIT +9 additional."]);
+        star.push("Ninja Class, Soul Linker Class");
+        assert_eq!(d.identify(&star, "", 3).map(|i| i.name.clone()).as_deref(), Some("★ Stiletto"));
+        // Two items of one text (but no bound twins): none of them.
+        let twins = table_of(&[("Stiletto", None, &[STILETTO]), ("Stiletto Replica", None, &[STILETTO])]);
+        assert_eq!(twins.identify(STILETTO_READ, "", 0), None);
+        // Two texts nearly as good (the values lost that tell them apart): none.
+        let close: Vec<&str> = STILETTO.iter().map(|l| if l.starts_with("Slim test blade") { "Slim test blade with a polished edge and a plain hilt." } else { l }).collect();
+        let near = table_of(&[("Stiletto", None, &[STILETTO]), ("Stiletto Edge", None, &[&close])]);
+        assert_eq!(near.identify(STILETTO_READ, "", 0), None);
+        // Half a description says too little; another window's text is no fit.
+        assert_eq!(d.identify(&STILETTO_READ[..2], "", 0), None);
+        assert_eq!(d.identify(&STILETTO_READ[3..], "", 0), None, "the first lines lost: every dagger is like it");
+        let other = ["A small test hat for", "this check, cute in its own", "way and fine on anyone.", "Type : Costume", "DEF : 0"];
+        assert_eq!(d.identify(&other, "", 0), None);
+    }
+
+    #[test]
+    fn a_bound_twin_is_the_tradable_item() {
+        // As in 28995_panel.png: "[Costume] Nordfeld Platinum ..." and its description; the
+        // costume and its bound twin have the same text, no store sells the bound one.
+        let d = table_of(&[
+            ("[Costume] Nordfeld Platinum Helm", Some(1), &[COSTUME]),
+            ("[Costume] Nordfeld Platinum Helm (Bound)", Some(1), &[COSTUME]),
+            ("Nordfeld Platinum Helm", Some(1), &[&["A test helm of the northern guard.", "MHP + 100, MSP + 50.", "Type : Helm", "DEF : 6", "Position : Upper", "Weight : 30", "Required Level : 50", "Equippable by : All Jobs"]]),
+        ]);
+        let read = [
+            "A copy of a test helm made",
+            "for this check only. It looks",
+            "like the real one but weighs",
+            "nothing at all.",
+            "Type : Costume",
+            "DEF : O",
+            "Position : Upper",
+            "Weight :",
+            "Required Level : 1",
+            "Equippable by : All Jobs",
+        ];
+        assert_eq!(d.identify(&read, "[Costume] Nordfeld Platinum", 0).map(|i| i.name.clone()).as_deref(), Some("[Costume] Nordfeld Platinum Helm"));
+        assert!(d.any_starting("[Costume] Nordfeld Plat") && !d.any_starting("Fatal Boulde") && !d.any_starting(""));
+        // Only the bound one of that text: it.
+        let bound = table_of(&[("[Costume] Nordfeld Platinum Helm (Bound)", Some(1), &[COSTUME])]);
+        assert_eq!(bound.identify(&read, "[Costume]", 0).map(|i| i.name.clone()).as_deref(), Some("[Costume] Nordfeld Platinum Helm (Bound)"));
+    }
+
+    #[test]
+    fn words_read_with_slips() {
+        let w = |s: &str| text_words(s);
+        assert_eq!(w("Equippable by : All -lobs"), ["equippable", "by", "all", "lobs"]);
+        assert_eq!(w("Nordfeld's"), ["nordfeld", "s"]);
+        assert!(same_word("daguer", "dagger") && same_word("gendert", "gender") && !same_word("lobs", "jobs") && !same_word("swordsrnan", "swordsman"));
+        assert_eq!(in_order(&w("a b x c"), &w("a b c d")), 3);
+        assert_eq!(in_order(&w("c b a"), &w("a b c")), 1);
+    }
+
+    /// What an item window shows of `text` as the OCR reads it (as in 18236_panel.txt): rows of
+    /// at most 30 signs, no rules, the grey values of "ATK" and "Weapon Level" lost and the type's
+    /// last letter misread ("Type : Daguer").
+    fn as_read(text: &Text) -> Vec<String> {
+        let mut rows = Vec::new();
+        for l in text.lines.iter().filter(|l| !is_rule(l)) {
+            let shown = plain(l);
+            let shown = ["ATK :", "Weapon Level :"].into_iter().find(|label| shown.starts_with(label)).map_or(shown.as_str(), |label| label);
+            let mut row = String::new();
+            for w in shown.split_whitespace() {
+                if !row.is_empty() && row.chars().count() + 1 + w.chars().count() > 30 {
+                    rows.push(std::mem::take(&mut row));
+                }
+                if !row.is_empty() {
+                    row.push(' ');
+                }
+                row.push_str(w);
+            }
+            if row.starts_with("Type : ") && row.split_whitespace().last().is_some_and(|w| w.chars().count() >= 5) {
+                row.pop();
+                row.push('x');
+            }
+            if !row.is_empty() {
+                rows.push(row);
+            }
+        }
+        rows
+    }
+
+    /// With the game installed: the items of the captures (18236 and 4541_panel.png) by their
+    /// descriptions as the client has them, read as an item window shows them.
+    #[test]
+    fn items_by_their_description_in_the_installed_client() {
+        let Some(d) = client() else { return };
+        let stiletto = d.get("Stiletto").expect("Stiletto");
+        assert!(!stiletto.texts.is_empty());
+        for t in &stiletto.texts {
+            let read = as_read(t);
+            let read: Vec<&str> = read.iter().map(String::as_str).collect();
+            assert_eq!(d.identify(&read, "", 3).map(|i| i.name.clone()).as_deref(), Some("Stiletto"), "{read:?}");
+        }
+        // The costume and its bound twin, the same text: the tradable one.
+        let cap = d.get("[Costume] Monochrome Cap").expect("[Costume] Monochrome Cap");
+        assert!(d.get("[Costume] Monochrome Cap (Bound)").is_some_and(|b| b.texts.iter().any(|t| cap.texts.iter().any(|c| c.lines == t.lines))));
+        let read = as_read(&cap.texts[0]);
+        let read: Vec<&str> = read.iter().map(String::as_str).collect();
+        assert_eq!(d.identify(&read, "[Costume] Monochrome Cap", 0).map(|i| i.name.clone()).as_deref(), Some("[Costume] Monochrome Cap"), "{read:?}");
+        // Without the name's start the hat's text is that of other items too.
+        assert!(d.identify(&read, "", 0).is_none_or(|i| i.name == "[Costume] Monochrome Cap"));
     }
 }

@@ -230,7 +230,7 @@ pub fn market_item(raw: &str, db: &mut Prices) -> Option<String> {
 
 /// The refine of an OCR'd name and the rest without its slots: "+7 Blade [4]" is (7, "Blade").
 /// OCR reads "+ 7 Blade" and "+7Blade" now and then: the refine belongs to the plus.
-fn refine_and_base(raw: &str) -> (Option<u8>, String) {
+pub fn refine_and_base(raw: &str) -> (Option<u8>, String) {
     let t = raw.trim().replace('＋', "+");
     let t = match t.strip_prefix('+').map(str::trim_start) {
         Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("+{}", rest),

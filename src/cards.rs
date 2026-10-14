@@ -153,6 +153,82 @@ pub fn split_cut(name: &str) -> (Vec<String>, String, bool) {
     (cards, item, false)
 }
 
+/// `split` for an item window's title the window cut short ( "+7 Double Bloody Fatal
+/// Boulde...", without refine and dots): the card words in front may take all of it, and its end
+/// may be the start of a card word, the only one that starts so ("Fatal Boulde": Fatal Boulder, a
+/// Boulder Dwarf Captain Card), in front of the item or after it ("Blade of Cham": of Champion).
+/// Returns the cards and what is left for the item: its name or the start of it, empty when the
+/// window cut the name before the item. An end that is the start of several card words ("Fatal":
+/// Boulder, Evil or Pisces) stays with the item. `None` when the end may lie inside a card word
+/// that starts with one in the name ("Bloody Hard Co": a Hard Cover's word cut, or a Hard's and an
+/// item "Co…"). The caller makes sure that no item's name starts with what is taken for a card
+/// word here (see `split`, which leaves a word for the item). Store rows cut at a postfix word
+/// use [`split_cut`].
+pub fn split_cut_title(name: &str) -> Option<(Vec<String>, String)> {
+    let w = words();
+    let orig: Vec<&str> = name.split_whitespace().collect();
+    let low: Vec<String> = orig.iter().map(|x| norm(x)).collect();
+    let open = (0..low.len()).any(|p| {
+        let tail = low[p..].join(" ");
+        (1..=low.len() - p).any(|m| w.pre.contains_key(&low[p..p + m].join(" "))) && w.pre.keys().any(|k| k.len() > tail.len() && k.starts_with(&tail))
+    });
+    if open {
+        return None;
+    }
+    let mut cards = Vec::new();
+    let mut from = 0;
+    // Before the item: [Double|Triple|Quadruple] word(s), all of them may be cards.
+    loop {
+        let times = TIMES.iter().find(|(t, _)| low.get(from).is_some_and(|w| w == t)).map(|(_, n)| *n);
+        let at = from + usize::from(times.is_some());
+        let found = (1..=w.longest).rev().find_map(|n| (at + n <= low.len()).then(|| w.pre.get(&low[at..at + n].join(" "))).flatten().map(|c| (at + n, c)));
+        let Some((end, c)) = found else { break };
+        for _ in 0..times.unwrap_or(1) {
+            cards.push(card_text(c));
+        }
+        from = end;
+    }
+    // The only card word whose start `text` is, or which it is (lower case, words joined by single
+    // spaces).
+    let only = |map: &HashMap<String, Vec<&'static str>>, text: &str| -> Option<String> {
+        let mut hits = map.iter().filter(|(k, _)| k.starts_with(text));
+        let (_, c) = hits.next()?;
+        hits.next().is_none().then(|| card_text(c))
+    };
+    let letters = |ws: &[String]| ws.iter().flat_map(|w| w.chars()).filter(|c| c.is_alphabetic()).count();
+    // The card a cut end `ws` names (after `lead`: "of " behind the item) and how often: the card
+    // word it is or the only one it is the start of, as it stands or after a "Double". Both, or a
+    // "Double" with too little after it ("Double" may be "Double Force"), leave it open.
+    let cut = |map: &HashMap<String, Vec<&'static str>>, lead: &str, ws: &[String]| -> Option<(u8, String)> {
+        let card = |ws: &[String]| only(map, &format!("{lead}{}", ws.join(" ")));
+        let whole = if letters(ws) >= 3 { card(ws) } else { None };
+        let timed = match TIMES.iter().find(|(t, _)| ws.first().is_some_and(|w| w == t)) {
+            None => Ok(None),
+            Some(_) if letters(&ws[1..]) < 3 => Err(()),
+            Some((_, n)) => Ok(card(&ws[1..]).map(|c| (*n, c))),
+        };
+        match (whole, timed) {
+            (Some(c), Ok(None)) => Some((1, c)),
+            (None, Ok(Some(c))) => Some(c),
+            _ => None,
+        }
+    };
+    let rest = &low[from..];
+    // The rest the start of a card word in front of the item: nothing of the item shown.
+    if let Some((n, c)) = cut(&w.pre, "", rest) {
+        cards.extend(std::iter::repeat_n(c, n as usize));
+        return Some((cards, String::new()));
+    }
+    // "of …" after the item, whole or its start.
+    if let Some(of) = (1..rest.len().saturating_sub(1)).rev().find(|&i| rest[i] == "of") {
+        if let Some((n, c)) = cut(&w.post, "of ", &rest[of + 1..]) {
+            cards.extend(std::iter::repeat_n(c, n as usize));
+            return Some((cards, orig[from..from + of].join(" ")));
+        }
+    }
+    Some((cards, orig[from..].join(" ")))
+}
+
 /// Whether `text` is a card word of a piece's name, before or after the item.
 pub fn is_card_word(text: &str) -> bool {
     let k = norm(text);
@@ -216,5 +292,35 @@ mod tests {
                 assert_eq!(other, f[0].to_lowercase(), "{k:?}");
             }
         }
+    }
+
+    #[test]
+    fn cards_in_names_cut_short() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // 18236_panel.png: "+7 Double Bloody Fatal Boulde..." cut before the item; "Fatal Boulde"
+        // is the start of one card word only.
+        assert_eq!(split_cut_title("Double Bloody Fatal Boulde"), Some((s(&["Hydra Card", "Hydra Card", "Boulder Dwarf Captain Card"]), String::new())));
+        assert_eq!(split_cut_title("Double Bloody Fatal Boulder"), Some((s(&["Hydra Card", "Hydra Card", "Boulder Dwarf Captain Card"]), String::new())));
+        // Cut after whole card words: all of them cards, no item.
+        assert_eq!(split_cut_title("Double Kingbird"), Some((s(&["Archer Skeleton Card", "Archer Skeleton Card"]), String::new())));
+        assert_eq!(split_cut_title("Double Bloo"), Some((s(&["Hydra Card", "Hydra Card"]), String::new())));
+        // The start of several card words (Fatal Boulder, Evil, Pisces) stays with the item, and
+        // so does a "Double" that may be "Double Force" or two of a card.
+        assert_eq!(split_cut_title("Double Bloody Fatal"), Some((s(&["Hydra Card", "Hydra Card"]), "Fatal".to_string())));
+        assert_eq!(split_cut_title("Bloody Double"), Some((s(&["Hydra Card"]), "Double".to_string())));
+        assert_eq!(split_cut_title("Bloody Double Fo"), Some((s(&["Hydra Card"]), "Double Fo".to_string())));
+        // Cut in the item's name: the item's start is left, the card words in front taken.
+        assert_eq!(split_cut_title("Double Kingbird Gakkung B"), Some((s(&["Archer Skeleton Card", "Archer Skeleton Card"]), "Gakkung B".to_string())));
+        assert_eq!(split_cut_title("Gakkung"), Some((Vec::new(), "Gakkung".to_string())));
+        // Cut behind the item: "of Cham" is the start of "of Champion" only.
+        assert_eq!(split_cut_title("Blade of Cham"), Some((s(&["Roda Frog Card"]), "Blade".to_string())));
+        assert_eq!(split_cut_title("Bloody Blade of Champion"), Some((s(&["Hydra Card", "Roda Frog Card"]), "Blade".to_string())));
+        // Too little of a word to tell.
+        assert_eq!(split_cut_title("Blade of C"), Some((Vec::new(), "Blade of C".to_string())));
+        // "Hard" is a card word (Pupa) and the start of "Hard Cover" (Parasite) and "Hardened":
+        // cut there, any of them may be meant.
+        assert_eq!(split_cut_title("Bloody Hard Co"), None);
+        assert_eq!(split_cut_title("Bloody Hard"), None);
+        assert_eq!(split_cut_title("Bloody Hard Cover"), Some((s(&["Hydra Card", "Parasite Card"]), String::new())));
     }
 }

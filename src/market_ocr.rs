@@ -33,6 +33,11 @@
 //!   character wears, opened beside it to compare, is left out (it is blue), and the option
 //!   boxes are read a second time on their own ([`read_window`]). An enchantment's window opened
 //!   from a slot of that item window adds the enchantment ([`parse_enchant_window`]).
+//! - An item window whose title names no item by itself (cut short after the cards, "+7 Double
+//!   Bloody Fatal Boulde...", or the start of a costume and its bound twin) is named by the
+//!   description under the title, compared with the texts of the player's own client
+//!   (`itemdesc`, read in the background, never waited for): only the one item whose text fits
+//!   best by far, else none ([`parse_item_info`]).
 //!
 //! When something looks like a store, the engine saves one picture of it now and then
 //! (`debug/shop_<time>.png` with the read lines) to tune this with. Only rows of known items and
@@ -1633,10 +1638,98 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
         .iter()
         .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
         .filter_map(|l| title_piece(l, db).map(|p| (l, p)))
-        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))?;
+        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
+        .or_else(|| piece_by_description(lines, t, db).map(|(l, item, cards)| (l, (item, cards, None))))?;
     let affixes = piece_options(lines, name);
     let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
     Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), maker, stars, element })
+}
+
+/// The description lines of the item window whose "Type" line is `t` and whose title is `title`:
+/// the lines starting in the column of its text (where the "Type" line starts; the title stands 4
+/// px left of it), from the first one under the title down as long as one follows within four
+/// rows (an empty line and a rule between the text and the data), each with what stands right of
+/// it on its row ("Required Level :" and its grey "12"), top down.
+fn description_lines(lines: &[TextLine], t: &TextLine, title: &TextLine) -> Vec<String> {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let in_column = |l: &TextLine| (-1.5..=2.5).contains(&(l.x - t.x));
+    let mut col: Vec<&TextLine> = lines.iter().filter(|l| in_column(l) && l.y > title.y + 5.0).collect();
+    col.sort_by(|a, b| a.y.total_cmp(&b.y));
+    if !col.first().is_some_and(|f| (15.0..=32.0).contains(&(f.y - title.y))) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut last = col[0].y;
+    for l in col {
+        if l.y - last > 80.0 {
+            break;
+        }
+        last = l.y;
+        let mut row: Vec<&TextLine> = lines.iter().filter(|o| !in_column(o) && o.x >= l.x + l.w - 2.0 && o.x < t.x + 200.0 && (cy(o) - cy(l)).abs() <= 5.0).collect();
+        row.sort_by(|a, b| a.x.total_cmp(&b.x));
+        out.push(std::iter::once(l).chain(row).map(|o| o.text.as_str()).collect::<Vec<_>>().join(" "));
+    }
+    out
+}
+
+/// The title of the item window whose "Type" line is `t` that [`piece_by_description`] goes by:
+/// as wide as a cut one, in its column above the "Type" line, the description starting right
+/// under it.
+fn cut_title<'a>(lines: &'a [TextLine], t: &TextLine) -> Option<&'a TextLine> {
+    lines
+        .iter()
+        .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)) && l.w >= TITLE_CUT_W)
+        .filter(|l| lines.iter().any(|d| (-1.5..=2.5).contains(&(d.x - t.x)) && (15.0..=32.0).contains(&(d.y - l.y))))
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+}
+
+/// The piece of an item window whose title names no item by itself (see [`title_piece`]), by the
+/// description under it (`itemdesc::Descriptions::identify`, the client's texts): a title the
+/// window cut short after the cards ("+7 Double Bloody Fatal Boulde...": two Hydra Cards, a
+/// Boulder Dwarf Captain Card and an item the title does not show, 18236_panel.png, see
+/// `cards::split_cut`), or the start of several items ("[Costume] Nordfeld Platinum ...", the
+/// costume and its bound twin, 28995_panel.png). Only titles as wide as cut ones, only the item
+/// the description names alone, never an item the start of the title does not fit. Returns the
+/// title's line, the market name ("+7 Stiletto") and the cards of the title.
+fn piece_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices) -> Option<(&'a TextLine, String, Vec<String>)> {
+    let title = cut_title(lines, t)?;
+    let n = clean_name(&title.text);
+    let (refine, rest) = split_refine(&n);
+    let (refine, base) = if rest.starts_with('[') { (refine, rest.to_string()) } else { crate::market::refine_and_base(&n) };
+    if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 4 {
+        return None;
+    }
+    let shown = description_lines(lines, t, title);
+    // Never waited for (this runs on the engine's thread): the client is read in the background
+    // from the first scan on (`ShopWatch::scan`), a fraction of a second; a window read before
+    // that stays unnamed and is read again.
+    let d = crate::itemdesc::all_descriptions(std::time::Duration::ZERO)?;
+    // A tag in brackets in front ("[Costume]") is part of the name; otherwise the cards in front
+    // and behind, and the end the start of a card word only where no item's name starts so. A
+    // name that may end inside a card word two ways is no piece for sure.
+    let (cards, start) = if base.starts_with('[') {
+        (Vec::new(), base)
+    } else {
+        let cut = crate::cards::split_cut_title(&base)?;
+        match crate::cards::split(&base) {
+            (cards, rest) if d.any_starting(&rest) => (cards, rest),
+            _ => cut,
+        }
+    };
+    if !start.is_empty() && !d.any_starting(&start) {
+        return None;
+    }
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let item = d.identify(&shown, &start, cards.len())?;
+    // The market's name of it, which must be no other item's ("★ Stiletto" is "Stiletto" to the
+    // market, which keeps letters and digits only): signs beyond ASCII ("★") must stay the same.
+    let signs = |s: &str| s.chars().filter(|c| c.is_alphanumeric() || !c.is_ascii()).flat_map(char::to_lowercase).collect::<String>();
+    let name = db.exact_game_item(&item.name).filter(|n| signs(n) == signs(&item.name))?;
+    let item = match refine {
+        Some(r) if r > 0 => format!("+{r} {name}"),
+        _ => name,
+    };
+    Some((title, item, cards))
 }
 
 /// The options of the piece whose item window has the title `name`: the lines that start in the
@@ -1727,7 +1820,8 @@ fn option_text(rows: &[Vec<&TextLine>]) -> Option<String> {
         }
     }
     static PERCENT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let percent = PERCENT.get_or_init(|| regex::Regex::new(r"([+-][0-9]+)0/0\b").unwrap());
+    // "0/0", also "0/o" ("+80/o" in the read of a two-row box as one row, 18236_panel.png).
+    let percent = PERCENT.get_or_init(|| regex::Regex::new(r"([+-][0-9]+)0/[0o]\b").unwrap());
     let text = percent.replace_all(&text, "${1}%").into_owned();
     // A sentence of a description ("ATK +2.") is no option.
     if text.chars().count() > 60 || text.chars().any(char::is_control) || text.ends_with(['.', ',', ':']) {
@@ -2238,6 +2332,10 @@ impl ShopWatch {
             if !due || out.read {
                 continue;
             }
+            // The client's item descriptions name item windows whose title does not
+            // (`piece_by_description`): read in the background from the first window read on,
+            // never waited for here.
+            let described = crate::itemdesc::all_descriptions(std::time::Duration::ZERO).is_some();
             // One read for every row, the picked one too, the prices and counts from the pixels
             // and the merchant from the title bar read on its own put in (see `read_window`). The
             // fingerprint and the pictures kept for tests and tuning stay the window as it is; the
@@ -2274,6 +2372,11 @@ impl ShopWatch {
             }
             let info = if scan.usable() { None } else { parse_item_info(&lines, db) };
             let look = Look { key: area, fp, at: now, store: scan.usable() || scan.store_like() || info.is_some() };
+            // An item window its description would name, read before the client's descriptions
+            // were there: read again on the next scan (its pixels not kept as read), unless the
+            // client turned out to be missing.
+            let unnamed = !described && info.is_none() && !scan.usable() && !crate::itemdesc::missing() && item_types(&lines).first().is_some_and(|t| cut_title(&lines, t).is_some());
+            let look = if unnamed { Look { fp: 0, store: true, ..look } } else { look };
             match li {
                 Some(i) => self.looks[i] = look,
                 None => self.looks.push(look),
@@ -4277,6 +4380,27 @@ mod tests {
     }
 
     #[test]
+    fn a_two_row_box_whose_percent_reads_as_zero_slash_o() {
+        crate::skip_without_fixtures!();
+        // 18236_panel.png: "Physical Damage to Demi-Human Monsters +8" over "%", the "%" lost by
+        // both reads (as the OCR read them); the box once more as one row reads "+80/o".
+        let (img, lines) = capture("18236");
+        let mut read = lines.clone();
+        read_option_boxes(&img, &mut read, &mut |pic: &Rgba| {
+            let l = |y: f32, t: &str| TextLine { text: t.into(), x: 23.0, y, w: 7.0 * t.len() as f32, h: 10.0 };
+            Some(if pic.h == 16 + 28 { vec![TextLine { h: 13.0, ..l(17.0, "Physical Damage to Demi-Human Monsters +80/o") }] } else { vec![l(18.0, "ATK +23"), l(47.0, "FLEE +20"), TextLine { h: 13.0, ..l(76.0, "Physical Damage to Demi-Human Monsters +8") }] })
+        });
+        let title = read.iter().find(|l| l.text.starts_with("+7 Double")).expect("the title").clone();
+        assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20", "Physical Damage to Demi-Human Monsters +8%"]);
+        // "o/o" or "0/x" are no "%".
+        for whole in ["Physical Damage to Demi-Human Monsters +8o/o", "Physical Damage to Demi-Human Monsters +80/x"] {
+            let mut read = lines.clone();
+            read_option_boxes(&img, &mut read, &mut |pic: &Rgba| Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 23.0, y: 17.0, w: 261.0, h: 13.0 }] } else { Vec::new() }));
+            assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20"], "{whole}");
+        }
+    }
+
+    #[test]
     fn options_over_two_rows_split_and_with_their_percent_misread() {
         let join = |r: &[&[(f32, &str)]]| {
             let rows: Vec<Vec<TextLine>> = r.iter().enumerate().map(|(i, row)| row.iter().map(|&(x, t)| TextLine { text: t.into(), x, y: 15.0 * i as f32, w: 6.0 * t.len() as f32, h: 12.0 }).collect()).collect();
@@ -4290,6 +4414,9 @@ mod tests {
         // "%" read as "0/0" (28859, 36695): MSP +5%, SP Recovery Rate +39%.
         assert_eq!(join(&[&[(0.0, "MSP +50/0")]]).as_deref(), Some("MSP +5%"));
         assert_eq!(join(&[&[(0.0, "SP Recovery Rate +390/0")]]).as_deref(), Some("SP Recovery Rate +39%"));
+        // Or as "0/o", wrapped to a row of its own (18236).
+        assert_eq!(join(&[&[(0.0, "Physical Damage to Demi-Human Monsters +8")], &[(0.0, "0/o")]]).as_deref(), Some("Physical Damage to Demi-Human Monsters +8%"));
+        assert_eq!(join(&[&[(0.0, "MSP +5o/o")]]), None);
         assert_eq!(join(&[&[(0.0, "ASPD +14% (After Attack Delay Reduction)")]]).as_deref(), Some("ASPD +14% (After Attack Delay Reduction)"));
         // Named enchantments in a box, as the game spells them.
         assert_eq!(join(&[&[(0.0, "Fighting Spirlt Lv.4")]]).as_deref(), Some("Fighting Spirit Lv.4"));
@@ -4333,6 +4460,112 @@ mod tests {
         assert_eq!(item("+7 Muffer", 56.0).as_deref(), Some("+7 Muffler"));
         assert_eq!(item("Nordfeld Soldier's Armor", 131.0).as_deref(), Some("Nordfeld Soldier's Armor"));
         assert_eq!(item("+7 Nordfeld Soldier's Armor", 150.0).as_deref(), Some("+7 Nordfeld Soldier's Armor"));
+    }
+
+    #[test]
+    fn the_description_under_an_item_windows_title() {
+        // As in 18236_panel.txt (its text made up): the lines in the column of the "Type" line
+        // from under the title down, with the grey values right of them; the status window left
+        // of it and the option boxes below are no part of it.
+        let mut lines = real(&[
+            (584.0, 30.0, 13.0, "+7 Double Bloody Fatal Boulde,.."),
+            (588.0, 53.0, 13.0, "A plain test text"),
+            (588.0, 72.0, 13.0, "for this window, three rows"),
+            (588.0, 91.0, 11.0, "long."),
+            (588.0, 128.0, 12.0, "Type : Daguer"),
+            (588.0, 164.0, 13.0, "Weight :"),
+            (640.0, 165.0, 9.0, "713"),
+            (437.0, 165.0, 9.0, "Str"),
+            (588.0, 202.0, 13.0, "Required Level :"),
+            (681.0, 203.0, 9.0, "12"),
+            (588.0, 278.0, 10.0, "Merchant Class"),
+            (506.0, 345.0, 13.0, "ATK +23"),
+            (588.0, 520.0, 13.0, "Another window"),
+        ]);
+        lines[5].w = 47.0;
+        lines[8].w = 87.0;
+        let (title, t) = (lines[0].clone(), lines[4].clone());
+        assert_eq!(description_lines(&lines, &t, &title), ["A plain test text", "for this window, three rows", "long.", "Type : Daguer", "Weight : 713", "Required Level : 12", "Merchant Class"]);
+        // Nothing right under the title: no description of it.
+        let far = TextLine { y: 0.0, ..title };
+        assert!(description_lines(&lines, &t, &far).is_empty());
+    }
+
+    /// The rows of a text of the client as an item window shows them: at most 30 signs a row, no
+    /// rules, without colours.
+    fn window_rows(text: &crate::itemdesc::Text) -> Vec<String> {
+        let mut rows = Vec::new();
+        for l in text.lines.iter().filter(|l| !crate::itemdesc::is_rule(l)) {
+            let mut row = String::new();
+            for w in crate::itemdesc::plain(l).split_whitespace() {
+                if !row.is_empty() && row.chars().count() + 1 + w.chars().count() > 30 {
+                    rows.push(std::mem::take(&mut row));
+                }
+                if !row.is_empty() {
+                    row.push(' ');
+                }
+                row.push_str(w);
+            }
+            if !row.is_empty() {
+                rows.push(row);
+            }
+        }
+        rows
+    }
+
+    /// With the test data and the game installed: item windows whose title names no item by
+    /// itself, named by their description (`piece_by_description`). The texts come from the
+    /// client and the captures, none is kept here.
+    #[test]
+    fn item_windows_named_by_their_description() {
+        crate::skip_without_fixtures!();
+        let Some(d) = crate::itemdesc::all_descriptions(std::time::Duration::from_secs(30)) else {
+            eprintln!("übersprungen: kein Spielclient für die Itembeschreibungen");
+            return;
+        };
+        let mut db = Prices::embedded();
+        // 18236_panel.png: "+7 Double Bloody Fatal Boulde..." cut before the item; the
+        // description is the Stiletto's.
+        let (_, lines) = capture("18236");
+        let info = parse_item_info(&lines, &mut db).expect("the dagger's item window");
+        assert_eq!(info.item, "+7 Stiletto");
+        assert_eq!(info.cards, ["Hydra Card", "Hydra Card", "Boulder Dwarf Captain Card"]);
+        assert_eq!(info.affixes, ["ATK +23", "FLEE +20"]);
+        // 28995 and 4541_panel.png: costumes cut short, each the start of the costume and its
+        // bound twin of the same text: the tradable costume.
+        let (_, lines) = capture("28995");
+        assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("[Costume] Nordfeld Platinum Helm"));
+        let (_, lines) = capture("4541");
+        assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("Costume Monochrome Cap"), "as the price table spells it");
+        // Without its description, or with another one under it, the dagger stays unnamed.
+        let (_, lines) = capture("18236");
+        let bare: Vec<TextLine> = lines.iter().filter(|l| l.x != 588.0 || l.text.starts_with("Type")).cloned().collect();
+        assert_eq!(parse_item_info(&bare, &mut db), None);
+        // The text's rows above the "Type" line made up: no item's text.
+        let type_y = lines.iter().find(|l| l.x == 588.0 && l.text.starts_with("Type")).expect("the Type line").y;
+        let mut made_up = ["A dagger of the moon and the", "stars, older than the world,", "kept by no one."].into_iter();
+        let unknown: Vec<TextLine> = lines.iter().map(|l| if l.x == 588.0 && l.y < type_y { TextLine { text: made_up.next().unwrap_or("").into(), ..l.clone() } } else { l.clone() }).collect();
+        assert_eq!(parse_item_info(&unknown, &mut db), None);
+        // A title that is not cut short names its item itself or nothing.
+        let narrow: Vec<TextLine> = lines.iter().map(|l| if l.text.starts_with("+7 Double") { TextLine { w: 120.0, ..l.clone() } } else { l.clone() }).collect();
+        assert_eq!(parse_item_info(&narrow, &mut db), None);
+        // The window as the client draws it, one line every 19 px under the title: each text of
+        // the Stiletto names it.
+        let window = |text: &crate::itemdesc::Text| {
+            let mut ls = vec![TextLine { text: "+7 Double Bloody Fatal Boulde".into(), x: 584.0, y: 30.0, w: 178.0, h: 13.0 }];
+            ls.extend(window_rows(text).into_iter().enumerate().map(|(i, t)| TextLine { text: t, x: 588.0, y: 53.0 + 19.0 * i as f32, w: 150.0, h: 13.0 }));
+            ls
+        };
+        for t in &d.get("Stiletto").expect("Stiletto").texts {
+            assert_eq!(parse_item_info(&window(t), &mut db).map(|i| i.item).as_deref(), Some("+7 Stiletto"), "{t:?}");
+        }
+        // The "★ Stiletto" (the Stiletto's text, lines of bonuses, more classes): the market's
+        // name of it is the Stiletto's, so none.
+        let star = window(&d.get("★ Stiletto").expect("★ Stiletto").texts[0]);
+        let t = star.iter().find(|l| l.text.starts_with("Type")).expect("the Type line");
+        let shown = description_lines(&star, t, &star[0]);
+        assert_eq!(d.identify(&shown.iter().map(String::as_str).collect::<Vec<_>>(), "", 3).map(|i| i.name.clone()).as_deref(), Some("★ Stiletto"));
+        assert_eq!(parse_item_info(&star, &mut db), None);
     }
 
     #[test]

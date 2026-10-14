@@ -19,6 +19,9 @@ fn lines(text: &str) -> Vec<TextLine> {
 
 fn main() {
     let mut db = grindwatch::loot::Prices::embedded();
+    // The client's item descriptions, which the tracker reads in the background from its first
+    // window read on (`ShopWatch::scan`), there before an item window's description is needed.
+    let _ = grindwatch::itemdesc::all_descriptions(std::time::Duration::from_secs(30));
     for path in std::env::args().skip(1) {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let l = lines(&text);
