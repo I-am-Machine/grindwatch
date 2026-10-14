@@ -251,6 +251,8 @@ pub struct TelegramConfig {
     pub pots_msg: bool,
     /// A message when a hunting character's inventory stays closed or off the potion tab.
     pub inv_msg: bool,
+    /// The taskbar button blinks at a warning until the window is brought up.
+    pub flash_taskbar: bool,
     /// Characters without messages; every other character gets them, new ones too.
     pub muted: Vec<String>,
 }
@@ -288,6 +290,7 @@ impl Default for TelegramConfig {
             sp_pots: Vec::new(),
             pots_msg: true,
             inv_msg: true,
+            flash_taskbar: true,
             sp_pot_items: std::collections::BTreeMap::new(),
             sp_pot_removed: std::collections::BTreeMap::new(),
             hp_pot_items: std::collections::BTreeMap::new(),

@@ -1740,6 +1740,20 @@ impl App {
         });
         ui.add_space(12.0);
 
+        // The blinking taskbar button at a warning, on or off.
+        Self::tg_card(ui, "Taskleiste", None, |ui| {
+            let mut flash = cfg.flash_taskbar;
+            if ui
+                .checkbox(&mut flash, RichText::new("Symbol blinkt bei einer Warnung").font(reg(13.0)).color(TEXT))
+                .on_hover_text("Das Grindwatch-Symbol in der Taskleiste blinkt bei einer Warnung, bis das Fenster geöffnet wird.")
+                .changed()
+            {
+                self.notifier.state().cfg.flash_taskbar = flash;
+                self.notifier.send(Cmd::Save);
+            }
+        });
+        ui.add_space(12.0);
+
         // For whom.
         let online: Vec<&str> = views.iter().filter(|v| !v.name.starts_with("Name wird")).map(|v| v.name.as_str()).collect();
         // Only confirmed names: the tracker keeps nothing under any other.
@@ -3086,7 +3100,8 @@ impl eframe::App for App {
             (s.views.clone(), s.status.clone(), std::mem::take(&mut s.alerts), s.notices.clone())
         };
         if !alerts.is_empty() {
-            platform::alert(true, false);
+            let flash = self.notifier.state().cfg.flash_taskbar;
+            platform::alert(flash, false);
             self.banner = Some((alerts.join("   "), Instant::now()));
         }
         if self.selected.map_or(false, |id| !views.iter().any(|v| v.id == id)) {
