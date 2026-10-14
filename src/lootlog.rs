@@ -139,6 +139,17 @@ impl LootLog {
         self.totals_since = Some(chrono::Local::now().format(SINCE_FORMAT).to_string());
     }
 
+    /// Forgets everything logged, on every map and in the Zeny total ("Alle Daten löschen"):
+    /// the recording starts anew now.
+    pub fn reset_all(&mut self) {
+        let now = chrono::Local::now().format(SINCE_FORMAT).to_string();
+        self.maps.clear();
+        self.chars.clear();
+        self.totals = Some(BTreeMap::new());
+        self.totals_since = Some(now.clone());
+        self.since = Some(now);
+    }
+
     /// Forgets everything logged on `map` (all characters). The Zeny total stays as it is.
     pub fn reset_map(&mut self, map: &str) {
         self.totals_mut();

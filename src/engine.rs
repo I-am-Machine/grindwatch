@@ -469,7 +469,8 @@ pub struct Shared {
     pub alerts: Vec<String>,
     /// Client id whose measurement the UI asked to restart.
     pub reset: Option<isize>,
-    /// The UI asked to set the Zeny total of all characters to 0 (the per-map data stays).
+    /// The UI asked to delete everything recorded on this PC ("Alle Daten löschen"): the Zeny
+    /// total, every map's values and the items found.
     pub reset_zeny_total: bool,
     /// The UI asked to forget everything logged on this map (Zeny and weight, all characters).
     pub reset_map: Option<String>,
@@ -2143,9 +2144,15 @@ impl Engine {
                 self.enumerate();
                 next_enum = now + 2.0;
             }
+            // "Alle Daten löschen": everything this PC recorded (Zeny, every map, weight, the own
+            // map values). The market's data on the server stays; it is not the player's.
             if std::mem::take(&mut self.shared.lock().unwrap().reset_zeny_total) {
-                self.loot_log.reset_totals();
+                self.loot_log.reset_all();
+                self.weight_log.reset_all();
+                self.own_maps.reset_all();
                 let _ = self.loot_log.save(&loot_log_path());
+                let _ = self.weight_log.save(&weight_log_path());
+                let _ = self.own_maps.save(&own_maps_path());
             }
             let reset_map = self.shared.lock().unwrap().reset_map.take();
             if let Some(map) = reset_map {

@@ -1956,20 +1956,26 @@ impl App {
         ui.horizontal(|ui| {
             let small = |t: &str, c: Color32| egui::Button::new(RichText::new(t).font(reg(12.0)).color(c));
             if self.zeny_reset_ask.is_none() {
+                // Red with a warning sign: it cannot be undone.
+                let danger = egui::Button::new(RichText::new("⚠  Alle Daten löschen").font(semi(12.0)).color(BAD))
+                    .fill(BAD.gamma_multiply(0.12))
+                    .stroke(Stroke::new(1.0, BAD.gamma_multiply(0.6)));
                 if ui
-                    .add(small("Gesamt auf 0 setzen", MUTED))
-                    .on_hover_text("Setzt die Gesamt-Zeny aller Chars auf 0 und zählt ab jetzt neu. Die Werte pro Map (Zeny/h, Gewicht/h, Farmzeit) und die Item-Liste bleiben.")
+                    .add(danger)
+                    .on_hover_text("Löscht alles, was dieser PC aufgezeichnet hat: Gesamt-Zeny, die Werte aller Maps und die gefundenen Items. Deine eigenen Preise, die Einstellungen und die Marktdaten bleiben.")
                     .clicked()
                 {
                     self.zeny_reset_ask = Some(Instant::now());
                 }
             } else {
-                ui.label(RichText::new("Gesamt-Zeny wirklich auf 0 setzen?").font(reg(12.0)).color(TEXT));
-                if ui.add(small("Ja, auf 0", WARN)).clicked() {
-                    // Shown at once; the engine sets the same with its next update.
+                ui.label(RichText::new("⚠ Wirklich alle deine Daten auf diesem PC löschen?").font(reg(12.0)).color(BAD));
+                if ui.add(small("Ja, alles löschen", BAD)).clicked() {
+                    // Shown at once; the engine forgets the same with its next update.
                     let mut s = self.shared.lock().unwrap();
                     s.reset_zeny_total = true;
                     s.zeny_all = Some((0, chrono::Local::now().format(grindwatch::lootlog::SINCE_FORMAT).to_string()));
+                    s.maps.clear();
+                    s.items.clear();
                     drop(s);
                     self.zeny_reset_ask = None;
                 }
@@ -1978,11 +1984,23 @@ impl App {
                 }
             }
         });
-        // What each map brings, from everything logged there (all characters).
-        let maps = self.shared.lock().unwrap().maps.clone();
-        if !maps.is_empty() {
-            ui.add_space(12.0);
+        // What each map brings: from everything logged there by the own characters ("Privat"), or
+        // from all players who share their map values ("Alle Spieler").
+        ui.add_space(12.0);
+        let mut all = false;
+        ui.horizontal(|ui| {
             ui.label(RichText::new("Maps").font(semi(15.0)).color(TEXT));
+            ui.add_space(8.0);
+            all = self.maps_scope(ui);
+        });
+        ui.add_space(4.0);
+        let maps = if all { Vec::new() } else { self.shared.lock().unwrap().maps.clone() };
+        if all {
+            self.all_players_maps(ui);
+        } else if maps.is_empty() {
+            ui.label(RichText::new("Noch keine Map-Werte. Sobald deine Chars im Autohunt farmen, stehen ihre Maps hier.").font(reg(12.0)).color(MUTED));
+        }
+        if !maps.is_empty() {
             ui.add(egui::Label::new(RichText::new("Pro Stunde und Char auf jeder Map: Zeny aus allem, was dort gefarmt wurde, und wie schnell das Gewicht steigt (ab 10 Minuten Daten). Wird mit jeder Stunde Farmen genauer.").font(reg(11.5)).color(MUTED)).wrap());
             if self.map_reset_ask.as_ref().map_or(false, |(_, t)| t.elapsed() > Duration::from_secs(10)) {
                 self.map_reset_ask = None;

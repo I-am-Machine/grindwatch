@@ -50,11 +50,9 @@ pub(super) struct MarketUi {
     synced_ver: u64,
     /// When the price list's market prices were last asked for, and for how many items.
     asked: Option<(Instant, usize)>,
-    /// The "Maps" tab is open, its filter, the column it is sorted by, the map picked, and when
-    /// the ranking and the map were last asked for (and with which filter).
-    maps_tab: bool,
-    /// The values all players share ("Shared", only where the market server runs) instead of the
-    /// own characters' ("Privat"), and the map picked among the own ones.
+    /// The maps of all players are shown on the Zeny page ("Alle Spieler") instead of the own
+    /// ones; then the ranking's filter, the column it is sorted by, the map picked, and when the
+    /// ranking and the map were last asked for (and with which filter).
     maps_shared: bool,
     own_selected: Option<String>,
     map_filter: MapFilter,
@@ -324,50 +322,29 @@ impl App {
                 Self::status_chip(ui, word, color).on_hover_text(hover);
             });
         });
-        let intro = if self.market.maps_tab && self.shared_maps_shown(&st) {
-            "Was ein Char pro Stunde auf jeder Map macht, gemessen beim Autohunt von allen Grindwatch-Nutzern, die Map-Werte teilen. Jeweils der Median über die Chars."
-        } else if self.market.maps_tab {
-            "Was deine Chars pro Stunde auf jeder Map machen, seit Beginn der Aufzeichnung auf diesem PC. Nur deine Daten, getrennt von den Werten anderer Spieler."
-        } else {
-            "Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern."
-        };
-        ui.add(egui::Label::new(RichText::new(intro).font(reg(12.0)).color(MUTED)).wrap());
+        ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(10.0);
-        self.page_switch(ui);
-        ui.add_space(8.0);
-        if self.market.maps_tab {
-            self.maps_view(ui, &st);
-        } else {
-            self.market_search(ui, &st);
-            if let Some(item) = self.market.selected.clone() {
-                ui.add_space(10.0);
-                self.market_detail(ui, &st, &item);
-            }
+        self.market_search(ui, &st);
+        if let Some(item) = self.market.selected.clone() {
+            ui.add_space(10.0);
+            self.market_detail(ui, &st, &item);
         }
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
         }
         ui.add_space(18.0);
-        if self.market.maps_tab {
-            Self::maps_footer(ui, &st);
-        } else {
-            Self::share_footer(ui);
-        }
+        Self::share_footer(ui);
         ui.add_space(8.0);
     }
 
-    /// The shared ranking is a feature of the PC that runs the market server only.
-    fn shared_maps_shown(&self, st: &MarketState) -> bool {
-        st.cfg.server_on && self.market.maps_shared
-    }
-
-    /// The maps: the own characters' ("Privat"), and on the PC with the market server also what
-    /// all players share ("Shared"). The two never mix.
-    fn maps_view(&mut self, ui: &mut egui::Ui, st: &MarketState) {
-        if st.cfg.server_on {
+    /// On the Zeny page, beside "Maps": the own characters' maps ("Privat", from this PC) or what
+    /// all players share ("Alle Spieler", from the market server); the two never mix. True while
+    /// all players' are shown.
+    pub(super) fn maps_scope(&mut self, ui: &mut egui::Ui) -> bool {
+        {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (shared, label, tip) in [(false, "Privat", "Nur deine Chars, aus den Daten auf diesem PC"), (true, "Shared", "Alle Grindwatch-Nutzer, die Map-Werte teilen (nur in deiner Version, weil hier der Marktserver läuft)")] {
+                for (shared, label, tip) in [(false, "Privat", "Nur deine Chars, aus den Daten auf diesem PC"), (true, "Alle Spieler", "Alle Grindwatch-Nutzer, die Map-Werte teilen, jeweils der Median über die Chars")] {
                     let on = self.market.maps_shared == shared;
                     let galley = ui.painter().layout_no_wrap(label.to_string(), if on { semi(12.0) } else { reg(12.0) }, Color32::PLACEHOLDER);
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
@@ -380,41 +357,16 @@ impl App {
                     }
                 }
             });
-            ui.add_space(8.0);
         }
-        if self.shared_maps_shown(st) {
-            self.shared_maps_view(ui, st);
-        } else {
-            self.own_maps_view(ui);
-        }
+        self.market.maps_shared
     }
 
-    /// The own characters' maps, from the engine (only data of this PC).
-    fn own_maps_view(&mut self, ui: &mut egui::Ui) {
-        let own = self.shared.lock().unwrap().own_maps.clone();
-        if own.is_empty() {
-            ui.add(egui::Label::new(RichText::new("Noch keine Map-Werte. Sobald deine Chars im Autohunt farmen, stehen ihre Maps hier.").font(reg(12.5)).color(MUTED)).wrap());
-            return;
-        }
-        let ranks: Vec<MapRank> = own.iter().map(|d| d.rank.clone()).collect();
-        self.maps_table(ui, &ranks, true);
-        if let Some(d) = self.market.own_selected.as_ref().and_then(|m| own.iter().find(|d| &d.rank.map == m)) {
-            ui.add_space(10.0);
-            let mut close = false;
-            egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(map_name(&d.rank.map)).font(semi(16.0)).color(TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked();
-                    });
-                });
-                Self::map_numbers(ui, d, true);
-            });
-            if close {
-                self.market.own_selected = None;
-            }
-        }
+    /// On the Zeny page: the maps of all players, and whether this PC shares its own.
+    pub(super) fn all_players_maps(&mut self, ui: &mut egui::Ui) {
+        let st = self.market_state();
+        self.shared_maps_view(ui, &st);
+        ui.add_space(12.0);
+        Self::maps_footer(ui, &st);
     }
 
     /// The ranking of the maps: what one character makes per hour on each, from the values all
@@ -691,32 +643,6 @@ impl App {
         p.circle_filled(Pos2::new(r.left() + 12.0, r.center().y), 3.5, color);
         p.galley(Pos2::new(r.left() + 20.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
         resp
-    }
-
-    /// Prices or maps: two tabs above the page.
-    fn page_switch(&mut self, ui: &mut egui::Ui) {
-        let tabs = [(false, "Preise"), (true, "Maps")];
-        let font = semi(12.5);
-        let widths: Vec<f32> = tabs.iter().map(|(_, t)| ui.painter().layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x + 28.0).collect();
-        let (outer, _) = ui.allocate_exact_size(Vec2::new(widths.iter().sum::<f32>() + 6.0, 30.0), Sense::hover());
-        ui.painter().rect_filled(outer, CornerRadius::same(9), SURFACE);
-        let mut x = outer.left() + 3.0;
-        for ((maps, label), w) in tabs.iter().zip(widths) {
-            let r = Rect::from_min_size(Pos2::new(x, outer.top() + 3.0), Vec2::new(w, outer.height() - 6.0));
-            x += w;
-            let resp = ui.interact(r, egui::Id::new(("market_page", *label)), Sense::click());
-            let active = self.market.maps_tab == *maps;
-            let p = ui.painter();
-            if active {
-                p.rect_filled(r, CornerRadius::same(7), LINE);
-            }
-            let color = if active || resp.hovered() { TEXT } else { MUTED };
-            p.text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), color);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
-                self.market.maps_tab = *maps;
-                self.market.focused = false;
-            }
-        }
     }
 
     /// A search field: a rounded box with its sign (a magnifier, or the spark of the options),

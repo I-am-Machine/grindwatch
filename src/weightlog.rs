@@ -87,6 +87,13 @@ impl WeightLog {
     }
 
     /// Forgets the weight gain logged on `map` (all characters).
+    /// Forgets every map's weight values; the characters' storage bases stay (they are how the
+    /// inventory is packed, not data of a hunt).
+    pub fn reset_all(&mut self) {
+        self.maps.clear();
+        self.chars.clear();
+    }
+
     pub fn reset_map(&mut self, map: &str) {
         self.maps.remove(map);
         for m in self.chars.values_mut() {

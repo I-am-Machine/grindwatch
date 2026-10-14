@@ -276,6 +276,10 @@ impl OwnMaps {
     pub fn reset_map(&mut self, map: &str) {
         self.maps.remove(map);
     }
+
+    pub fn reset_all(&mut self) {
+        self.maps.clear();
+    }
 }
 
 // ---------------------------------------------------------------------------------------
