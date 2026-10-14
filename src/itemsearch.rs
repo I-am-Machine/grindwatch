@@ -146,9 +146,41 @@ pub fn search(q: &str, market: &[(String, u64)], limit: usize) -> Vec<(String, u
     hits.into_iter().take(limit).map(|(_, n, c)| (n, c)).collect()
 }
 
-/// Only the given names (the items the market has prices of), ranked by `score`.
+/// A refine typed in front ("+9 subju"): the refine and the rest of the search.
+fn typed_refine(q: &str) -> (Option<u8>, &str) {
+    let t = q.trim_start();
+    if let Some(rest) = t.strip_prefix('+') {
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if (1..=2).contains(&digits) {
+            if let Ok(r) = rest[..digits].parse::<u8>() {
+                return (Some(r), rest[digits..].trim_start());
+            }
+        }
+    }
+    (None, q)
+}
+
+/// Only the given names (the items the market has prices of), ranked by `score`. A refine typed
+/// in front counts exactly ("+9 subju": the +9 pieces only, never +19); the rest of the search is
+/// matched against the name without its refine.
 pub fn rank_in(q: &str, items: &[(String, u64)], limit: usize) -> Vec<(String, u64)> {
-    let mut hits: Vec<(i64, &String, u64)> = items.iter().filter_map(|(n, c)| score(q, n, *c).map(|s| (s, n, *c))).collect();
+    let (want, rest) = typed_refine(q);
+    let mut hits: Vec<(i64, &String, u64)> = items
+        .iter()
+        .filter_map(|(n, c)| match want {
+            None => score(q, n, *c).map(|s| (s, n, *c)),
+            Some(r) => {
+                let (refine, base) = crate::market::split_refine(n);
+                if refine != Some(r) {
+                    return None;
+                }
+                if rest.trim().is_empty() {
+                    return Some((*c as i64, n, *c));
+                }
+                score(rest, base, *c).map(|s| (s, n, *c))
+            }
+        })
+        .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.len().cmp(&b.1.len())).then_with(|| a.1.cmp(b.1)));
     hits.into_iter().take(limit).map(|(_, n, c)| (n.clone(), c)).collect()
 }
@@ -159,6 +191,19 @@ mod tests {
 
     fn names(q: &str) -> Vec<String> {
         search(q, &[], 12).into_iter().map(|h| h.0).collect()
+    }
+
+    #[test]
+    fn refine_and_part_of_the_name() {
+        let market: Vec<(String, u64)> = ["Subjugation Team's Armor", "+7 Subjugation Team's Armor", "+9 Subjugation Team's Armor", "+9 Subjugation Team's Ring", "+19 Subjugation Team's Armor", "Armor 9 Refinement Guarantee Ticket", "+9 Stiletto"]
+            .iter()
+            .map(|n| (n.to_string(), 1))
+            .collect();
+        let hits: Vec<String> = rank_in("+9 subju", &market, 10).into_iter().map(|h| h.0).collect();
+        assert_eq!(hits, vec!["+9 Subjugation Team's Ring".to_string(), "+9 Subjugation Team's Armor".to_string()], "{:?}", hits);
+        // Without the refine: every piece of that name, refined or not.
+        let all: Vec<String> = rank_in("subju armor", &market, 10).into_iter().map(|h| h.0).collect();
+        assert_eq!(all.len(), 4, "{:?}", all);
     }
 
     #[test]
