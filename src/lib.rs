@@ -59,6 +59,7 @@ pub mod telegram;
 #[doc(hidden)]
 pub mod testdata;
 pub mod setup;
+pub mod uifont;
 pub mod update;
 pub mod util;
 pub mod vitals;
