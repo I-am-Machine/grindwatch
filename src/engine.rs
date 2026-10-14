@@ -350,6 +350,12 @@ pub struct CharView {
     pub conv_items: Vec<ConvItem>,
     /// Converters used up while hunting that the player took out (to count them again).
     pub conv_open: Vec<ConvItem>,
+    /// The arrows on its shortcut bars, once a slot with arrows was seen: all of them together
+    /// (count, used per hour, seconds since the bars showed them), and each slot (`removed` and
+    /// `sig` unused).
+    pub arrows_on: bool,
+    pub arrows: Option<(u32, Option<f64>, f64)>,
+    pub arrow_items: Vec<PotItem>,
     /// Weight of the autopot's potions in the inventory and taken off per hour, once known.
     pub pot_weight: Option<(f64, f64)>,
     /// What the inventory window shows, and for how many seconds already.
@@ -893,6 +899,10 @@ struct Client {
     pot_stage: u8,
     heal_stage: u8,
     conv_stage: u8,
+    /// The arrows on the shortcut bars (skill bar, quick slots), counted there like the potions
+    /// in the inventory (`hotbar`), and what is due about them (see `conv_stage`).
+    arrows: grindwatch::hotbar::ArrowWatch,
+    arrow_stage: u8,
     /// What the inventory shows (closed, another tab, the potions) and since when, and whether
     /// the player was told that nothing can be counted.
     inv_view: (InvView, f64),
@@ -1144,6 +1154,8 @@ impl Client {
             pot_stage: 0,
             heal_stage: 0,
             conv_stage: 0,
+            arrows: Default::default(),
+            arrow_stage: 0,
             inv_view: (InvView::Potions, 0.0),
             inv_sent: false,
             sp_dry_at: f64::NEG_INFINITY,
@@ -1520,6 +1532,8 @@ impl Client {
         self.pot_stage = 0;
         self.heal_stage = 0;
         self.conv_stage = 0;
+        self.arrows = Default::default();
+        self.arrow_stage = 0;
         self.inv_sent = false;
         self.sp_dry_at = f64::NEG_INFINITY;
         self.pot_guess = false;
@@ -2403,7 +2417,8 @@ impl Engine {
             *st = CalcRead { name: name.clone(), ..Default::default() };
         }
         // Only the first tab holds the worn gear; another open tab is no read (and no closing).
-        let panel = portrait::equip_panel(frame).map(|(bx, top)| (bx, top, equip::normal_tab(frame, bx, top) != Some(false)));
+        // Another player's equipment (the same window under that player's name) is none either.
+        let panel = portrait::equip_panel(frame).map(|(bx, top)| (bx, top, equip::normal_tab(frame, bx, top) != Some(false) && equip::own_window(frame, bx, top)));
         // Where it is, on any tab, for the calculator button beside it.
         if let Some(c) = self.clients.get_mut(&id) {
             c.equip_win = panel.map(|(bx, top, _)| equip::window_rect(bx, top));
@@ -2478,6 +2493,37 @@ impl Engine {
             }
         }
         dur + t.elapsed()
+    }
+
+    /// The arrows of the character, counted on its shortcut bars (the skill bar and the quick
+    /// slots, see `hotbar`): every cell with a count is read like an inventory slot, and the
+    /// cells whose picture is an arrow icon are the arrow slots. Running out is told like the
+    /// converters: once when they last less than an hour, once when they are gone, again after
+    /// new ones came in. Only while the header shows the character (no switch under way).
+    fn arrows_scan(&mut self, id: isize, frame: &Rgba, now: f64) {
+        use grindwatch::hotbar;
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(name) = c.name.clone().filter(|_| c.switch.is_none()) else { return };
+        let cells = hotbar::cells(frame);
+        let mut reads = Vec::new();
+        for slot in hotbar::read(frame, &cells) {
+            // A slot already known as arrows keeps its name; a new one is tried against the
+            // arrow icons of the client (read in the background the first time).
+            let known = c.arrows.items().into_iter().find(|(sig, ..)| grindwatch::pots::same(sig, &slot.sig)).map(|(_, n, ..)| n);
+            let Some(arrow) = known.or_else(|| hotbar::arrow_in(frame, cells[slot.index])) else { continue };
+            reads.push(hotbar::ArrowRead { sig: slot.sig, name: arrow, count: slot.count, icon: slot.icon });
+        }
+        let hunting = c.autohunt == Some(AutoHunt::On) && !c.out_of_game();
+        c.arrows.observe(now, &reads, !cells.is_empty(), hunting);
+        let Some((count, rate, _)) = c.arrows.stock(now) else { return };
+        let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
+        let stage = conv_stage(count, left);
+        if stage > c.arrow_stage {
+            c.arrow_stage = stage;
+            self.events.push(NotifyEvent { char: name, what: What::Arrows { count, left }, map: c.map.clone(), at: now, cause: None, since: None });
+        } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
+            c.arrow_stage = 0;
+        }
     }
 
     /// The equipment window between two full scans (they come only every few seconds per
@@ -3265,6 +3311,8 @@ impl Engine {
                 }
             }
         }
+        // The arrows on the shortcut bars.
+        self.arrows_scan(id, &frame, now);
         // The calculator's data from the game (equipment window, status window).
         let calc_dur = self.calc_scan(id, &frame, now);
         perf::add(Stage::OcrMap, calc_dur);
@@ -4396,6 +4444,14 @@ impl Engine {
             conv,
             conv_items,
             conv_open,
+            arrows_on: !c.arrows.is_empty(),
+            arrows: c.arrows.stock(now),
+            arrow_items: c
+                .arrows
+                .items()
+                .into_iter()
+                .map(|(sig, name, icon, count, uses)| PotItem { sig: grindwatch::pots::sig_hex(&sig), name: Some(name), icon: Some(Arc::new(icon)), count: Some(count), uses, removed: false })
+                .collect(),
             pot_weight,
             inv_view: c.inv_view.0,
             basic_short: c.basic_at.is_some() && c.basic_short,

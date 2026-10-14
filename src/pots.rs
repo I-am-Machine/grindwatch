@@ -57,27 +57,36 @@ fn px(f: &Rgba, x: i32, y: i32) -> Option<[u8; 4]> {
 
 /// The count shown in the slot whose top-left corner is (bx, by), if there is one.
 fn read_count(f: &Rgba, bx: i32, by: i32) -> Option<u32> {
+    read_digits(f, bx + COUNT_DX, by + COUNT_DY, bx + PITCH, 9)
+}
+
+/// A count in the client's small digit font (the digits of `GLYPHS`, 6 px wide in 7 px cells, 9
+/// rows high) whose first digit's box starts at (x0, y0): `rows` of the 9 glyph rows are looked
+/// at (8 where the bottom row is cut off, as the quick slots of the shortcut bar do). A digit
+/// from `next_x` on lies under the next slot, whose icon may cover its right side ("119" with an
+/// item next to it): a few missing pixels there are fine.
+pub(crate) fn read_digits(f: &Rgba, x0: i32, y0: i32, next_x: i32, rows: usize) -> Option<u32> {
+    let rows = rows.clamp(8, 9);
     let mut text = String::new();
     for k in 0..6 {
-        let x0 = bx + COUNT_DX + CELL * k;
-        // A digit beyond the slot's own width lies under the next slot, whose icon may cover
-        // its right side ("119" with an item next to it): a few missing pixels there are fine.
-        let under_next = x0 + 6 > bx + PITCH;
+        let x0 = x0 + CELL * k;
+        let under_next = x0 + 6 > next_x;
         let mut box_ink = [[false; 6]; 9];
-        for (y, row) in box_ink.iter_mut().enumerate() {
+        for (y, row) in box_ink.iter_mut().enumerate().take(rows) {
             for (x, v) in row.iter_mut().enumerate() {
-                *v = px(f, x0 + x as i32, by + COUNT_DY + y as i32).is_some_and(ink);
+                *v = px(f, x0 + x as i32, y0 + y as i32).is_some_and(ink);
             }
         }
         // (score, missing pixels, digit): a full match beats any partly covered one.
         let mut best: Option<(i32, u32, char)> = None;
-        for (ch, rows) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
+        for (ch, rows_of) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
             // The glyph rows 3..12 of the weight font; "1" is 5 wide and sits at the right.
-            let w = rows[3].len();
+            let rows_of = &rows_of[3..3 + rows];
+            let w = rows_of[0].len();
             let pad = 6 - w;
             let (mut n, mut extra, mut missing, mut missing_left) = (0, 0, 0u32, 0);
-            for y in 0..9 {
-                let row = rows[3 + y].as_bytes();
+            for (y, row) in rows_of.iter().enumerate() {
+                let row = row.as_bytes();
                 for x in 0..6 {
                     let want = x >= pad && row[x - pad] == b'#';
                     match (want, box_ink[y][x]) {
@@ -113,7 +122,9 @@ fn read_count(f: &Rgba, bx: i32, by: i32) -> Option<u32> {
     text.parse().ok().filter(|n| *n > 0)
 }
 
-fn signature(f: &Rgba, bx: i32, by: i32) -> Sig {
+/// The signature of the slot whose top-left corner is (bx, by): its icon is drawn at (bx + 4,
+/// by + 2), the signature covers the 18 x 18 px from 2 px into the icon.
+pub(crate) fn signature(f: &Rgba, bx: i32, by: i32) -> Sig {
     let mut sig = [0u8; 27];
     let b = SIG_SIDE / 3;
     for by3 in 0..3 {
@@ -209,7 +220,7 @@ pub fn classic_inventory(frame: &Rgba, at: (i32, i32)) -> bool {
 
 /// Whether the slot at (bx, by) holds an item: every item icon has dark outline pixels, an empty
 /// slot only its pale shadow.
-fn has_icon(frame: &Rgba, bx: i32, by: i32) -> bool {
+pub(crate) fn has_icon(frame: &Rgba, bx: i32, by: i32) -> bool {
     let mut dark = 0;
     for y in by + 2..by + 26 {
         for x in bx + 4..bx + 28 {
