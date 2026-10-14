@@ -1653,9 +1653,12 @@ mod tests {
         let dead = || What::Incident(Incident::HpZero);
         let mut gate = Gate::default();
         let mut c = cfg();
-        // Weight steps go out; the storage plan shows in the window only.
+        // Weight steps and the storage plan both go out by default.
         assert!(gate.pass(&note("Lisel_Hexe", w55()), &c, 0.0));
-        assert!(!gate.pass(&note("Bandito", What::Plan("Jetzt Inventare entleeren".into())), &c, 0.0), "plan never sent");
+        assert!(gate.pass(&note("Bandito", What::Plan("Jetzt Inventare entleeren".into())), &c, 0.0), "plan on by default");
+        c.plan_msg = false;
+        assert!(!gate.pass(&note("Bandito", What::Plan("Bis 22:10 Inventare entleeren".into())), &c, 5000.0), "plan switched off");
+        c.plan_msg = true;
         assert!(gate.pass(&note("Lisel_Hexe", dead()), &c, 0.0));
         assert!(!gate.pass(&note("Lisel_Hexe", dead()), &c, 60.0), "cooldown");
         assert!(gate.pass(&note("Lisel_Hexe", What::Card("Hydra Card".into())), &c, 61.0), "other kind");

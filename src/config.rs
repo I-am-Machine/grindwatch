@@ -182,9 +182,12 @@ pub struct TelegramConfig {
     pub card: bool,
     /// No EXP and no Zeny for 5 minutes after a long steady run.
     pub no_progress: bool,
-    /// The storage plan (when to empty which inventories) shows in the overview. It is never
-    /// sent by Telegram: the messages warn about the weight instead.
+    /// The storage plan (when to empty which inventories) shows in the overview.
     pub plan_show: bool,
+    /// The storage plan by Telegram: a message when the next run is due, a last reminder before
+    /// its deadline, and the day's plan once in the morning. On by default, next to the weight
+    /// warnings (files of earlier versions lack the key and get it on).
+    pub plan_msg: bool,
     /// Night rest for the storage plan: no run in it. Bedtime in minutes after midnight, and
     /// hours of sleep.
     pub sleep_on: bool,
@@ -256,6 +259,7 @@ impl Default for TelegramConfig {
             card: true,
             no_progress: true,
             plan_show: true,
+            plan_msg: true,
             sleep_on: true,
             sleep_start_min: 23 * 60 + 30,
             sleep_hours: 9.0,
@@ -413,6 +417,7 @@ impl std::fmt::Debug for TelegramConfig {
             .field("card", &self.card)
             .field("no_progress", &self.no_progress)
             .field("plan_show", &self.plan_show)
+            .field("plan_msg", &self.plan_msg)
             .field("sleep_on", &self.sleep_on)
             .field("sleep_start_min", &self.sleep_start_min)
             .field("sleep_hours", &self.sleep_hours)
@@ -437,8 +442,7 @@ impl TelegramConfig {
             DeadOrStopped => self.dead_or_stopped,
             Card => self.card,
             NoProgress => self.no_progress,
-            // The storage plan shows in the window only.
-            Plan => false,
+            Plan => self.plan_msg,
             Pots => self.pots_msg,
             Inventory => self.inv_msg,
         }
@@ -938,6 +942,10 @@ mod tests {
         assert_eq!(old.telegram, TelegramConfig::default());
         assert!(!old.telegram.connected());
         assert!(old.telegram.weight_55 && old.telegram.weight_66 && old.telegram.dead_or_stopped && old.telegram.card);
+        // A file of the version without the storage plan by Telegram: it comes on.
+        let before = dir.join("config-vorher.json");
+        std::fs::write(&before, r#"{"telegram": {"token": "", "plan_show": true, "weight_55": true}}"#).unwrap();
+        assert!(AppConfig::load(&before).telegram.plan_msg);
         let mut tg = TelegramConfig { token: "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789".into(), chat_id: Some(77), ..Default::default() };
         tg.set_muted("Bandito", true);
         tg.set_muted("bandito", true);
