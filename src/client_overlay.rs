@@ -24,7 +24,7 @@
 //! Beside each panel sit its two small buttons (see `overlay_handle.rs`): the eye folds all
 //! panels away and back, the cross drags them to another place, the same in every game window.
 
-use super::super::{estimated, free_without_pots, run_when_at, zeny_tiny};
+use super::super::{after_pots, estimated, free_without_pots, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
 use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
@@ -140,7 +140,9 @@ struct Stat {
 }
 
 /// The weight row: the share as text and its colour, the bar (`None` while unknown) with the
-/// autohunt's limit marked on it, and the time until full: (lead, value, colour).
+/// autohunt's limit marked on it, and the time until full: (lead, value, colour). In pots mode a
+/// second row under it: the weight once the autopot has drunk all its potions (text, colour,
+/// bar; no bar while their weight is still being learnt).
 #[derive(Clone, Debug, PartialEq)]
 struct WeightRow {
     text: String,
@@ -148,6 +150,7 @@ struct WeightRow {
     bar: Option<f32>,
     limit: f32,
     full: Option<(&'static str, String, Color32)>,
+    after: Option<(String, Color32, Option<f32>)>,
 }
 
 /// The character's next storage run: the time tag (text and colours) and what follows it.
@@ -194,6 +197,9 @@ impl Panel {
             return Vec2::new(self.width, COMPACT_H);
         }
         let mut h = 2.0 * PAD_Y + STATS_H + DIVIDER + ROW_H;
+        if self.weight.after.is_some() {
+            h += ROW_GAP + ROW_H;
+        }
         if self.run.is_some() {
             h += ROW_GAP + ROW_H;
         }
@@ -261,15 +267,16 @@ fn weight_row(c: &CharView) -> WeightRow {
         _ => None,
     };
     let limit = c.weight_full as f32;
+    // Whole percent: the panel repaints for a visible change only.
+    let after = after_pots(c).map(|(text, _, color, share, _)| (text, if stale { MUTED } else { color }, share.map(|s| ((s * 100.0).round() as f32 / 100.0).clamp(0.0, 1.0))));
     match c.weight {
         Some(w) => {
             let (share, color) = weight_share(w, c);
-            // Whole percent: the panel repaints for a visible change only.
             let pct = (share * 100.0).round();
             let color = if stale { MUTED } else if color == MUTED { TEXT } else { color };
-            WeightRow { text: format!("{:.0} %", pct), color, bar: Some((pct as f32 / 100.0).clamp(0.0, 1.0)), limit, full }
+            WeightRow { text: format!("{:.0} %", pct), color, bar: Some((pct as f32 / 100.0).clamp(0.0, 1.0)), limit, full, after }
         }
-        None => WeightRow { text: "–".to_string(), color: MUTED, bar: None, limit, full },
+        None => WeightRow { text: "–".to_string(), color: MUTED, bar: None, limit, full, after: None },
     }
 }
 
@@ -397,6 +404,13 @@ fn compact_pieces(p: &Panel) -> Vec<Piece<'_>> {
     v.push(Piece::Text("Gewicht", reg(10.5), MUTED));
     v.push(Piece::Gap(4.0));
     v.push(Piece::Text(&p.weight.text, semi(12.5), p.weight.color));
+    // Pots mode: where the weight goes once the potions are drunk ("83 % → 33 %").
+    if let Some((s, color, _)) = &p.weight.after {
+        v.push(Piece::Gap(4.0));
+        v.push(Piece::Text("→", reg(11.0), MUTED));
+        v.push(Piece::Gap(4.0));
+        v.push(Piece::Text(s, semi(12.5), *color));
+    }
     for (k, pot) in p.pots.iter().enumerate() {
         v.push(if k == 0 { Piece::Sep } else { Piece::Gap(9.0) });
         v.push(Piece::Icon(pot.icons.first().copied(), pot.dot));
@@ -493,17 +507,7 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
     text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, &w.text, semi(F_VALUE), w.color, COL_EXTRA - COL_VALUE - 4.0);
     // No bar while the weight is unknown (inventory closed): an empty one would read as 0 %.
     if let Some(share) = w.bar {
-        let bar = Rect::from_min_size(Pos2::new(left + COL_EXTRA, mid - BAR_H / 2.0), Vec2::new(BAR_W, BAR_H));
-        p.rect_filled(bar, CornerRadius::same(3), TRACK);
-        let fill = if w.color == TEXT || w.color == MUTED { WEIGHT_FILL } else { w.color };
-        let fw = bar.width() * share;
-        if fw >= 1.0 {
-            p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(fw, BAR_H)), CornerRadius::same(3), fill);
-        }
-        if w.limit > 0.0 && w.limit < 1.0 {
-            let lx = (bar.left() + bar.width() * w.limit).round() + 0.5;
-            p.line_segment([Pos2::new(lx, mid - 5.0), Pos2::new(lx, mid + 5.0)], Stroke::new(1.5, TEXT.gamma_multiply(0.7)));
-        }
+        weight_bar(p, left + COL_EXTRA, mid, share, w.color, w.limit);
     }
     if let Some((lead, value, color)) = &w.full {
         let mut tx = left + COL_TAIL;
@@ -513,6 +517,18 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
         text(p, Pos2::new(tx, mid), Align2::LEFT_CENTER, value, semi(F_TAIL), *color, right - tx);
     }
     y += ROW_H;
+
+    // Pots mode: the weight once the potions are drunk, right under it.
+    if let Some((s, color, bar)) = &w.after {
+        y += ROW_GAP;
+        let mid = y + ROW_H / 2.0;
+        row_label(p, left, mid, "nach Pots");
+        text(p, Pos2::new(left + COL_VALUE, mid), Align2::LEFT_CENTER, s, semi(F_VALUE), *color, COL_EXTRA - COL_VALUE - 4.0);
+        if let Some(share) = bar {
+            weight_bar(p, left + COL_EXTRA, mid, *share, *color, w.limit);
+        }
+        y += ROW_H;
+    }
 
     // The character's next storage run.
     if let Some(r) = &panel.run {
@@ -560,6 +576,22 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
             text(p, Pos2::new(band.left() + WARN_TEXT, band.center().y), Align2::LEFT_CENTER, s, reg(F_WARN), *color, band.width() - WARN_TEXT - 5.0);
             y += WARN_H;
         }
+    }
+}
+
+/// A weight bar at `x`: filled to `share`, coloured like its value (quiet while all is fine), with
+/// the autohunt's limit marked.
+fn weight_bar(p: &egui::Painter, x: f32, mid: f32, share: f32, color: Color32, limit: f32) {
+    let bar = Rect::from_min_size(Pos2::new(x, mid - BAR_H / 2.0), Vec2::new(BAR_W, BAR_H));
+    p.rect_filled(bar, CornerRadius::same(3), TRACK);
+    let fill = if color == TEXT || color == MUTED { WEIGHT_FILL } else { color };
+    let fw = bar.width() * share;
+    if fw >= 1.0 {
+        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(fw, BAR_H)), CornerRadius::same(3), fill);
+    }
+    if limit > 0.0 && limit < 1.0 {
+        let lx = (bar.left() + bar.width() * limit).round() + 0.5;
+        p.line_segment([Pos2::new(lx, mid - 5.0), Pos2::new(lx, mid + 5.0)], Stroke::new(1.5, TEXT.gamma_multiply(0.7)));
     }
 }
 
@@ -1468,7 +1500,7 @@ mod tests {
             compact: false,
             width: FULL_W,
             stats: [stat("EXP/h", "8,80 Mio", BASE), stat("Level-Up in", "1:45 h", TEXT), stat("Zeny/h", "82,7k", TEXT), stat("Kills/h", "412", TEXT)],
-            weight: WeightRow { text: "54 %".into(), color: TEXT, bar: Some(0.54), limit: 0.68, full: Some(("voll in", "1:20 h".into(), TEXT)) },
+            weight: WeightRow { text: "54 %".into(), color: TEXT, bar: Some(0.54), limit: 0.68, full: Some(("voll in", "1:20 h".into(), TEXT)), after: None },
             run: None,
             pots: Vec::new(),
             warnings: Vec::new(),
@@ -1666,6 +1698,19 @@ mod tests {
         c.loot_weight = None;
         let w = weight_row(&c);
         assert_eq!((w.color, w.full), (BAD, Some(("", "steigt nicht".to_string(), MUTED))));
+        // In pots mode a row under it: the weight once the potions are drunk (33 % of 3.500),
+        // "lernt…" without a bar while their weight is still being learnt, nothing outside it.
+        assert_eq!(w.after, None);
+        c.pots_active = true;
+        c.loot_weight = Some(1140);
+        assert_eq!(weight_row(&c).after, Some(("33 %".to_string(), TEXT, Some(0.33))));
+        c.loot_weight = Some(2100);
+        assert_eq!(weight_row(&c).after, Some(("60 %".to_string(), WARN, Some(0.6))));
+        c.loot_weight = None;
+        c.pot_weight_learning = true;
+        assert_eq!(weight_row(&c).after, Some(("lernt…".to_string(), MUTED, None)));
+        c.pots_active = false;
+        assert_eq!(weight_row(&c).after, None);
     }
 
     fn run(from: f64, until: f64, chars: &[&str]) -> Run {

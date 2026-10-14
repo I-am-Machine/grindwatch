@@ -187,6 +187,45 @@ fn weight_without_pots(c: &CharView) -> Option<String> {
     }
 }
 
+/// In pots mode: the weight once the autopot has drunk all its potions, for a line of its own
+/// under the weight: share, current / max, colour like the weight, its share as bar (`None` while
+/// the potions' weight is still being learnt), and a tooltip.
+fn after_pots(c: &CharView) -> Option<(String, String, Color32, Option<f64>, String)> {
+    if !c.pots_active {
+        return None;
+    }
+    let (_, max, _) = c.weight?;
+    match c.loot_weight {
+        Some(l) => {
+            let share = l as f64 / max.max(1) as f64;
+            let color = if share >= c.weight_warn {
+                BAD
+            } else if share >= c.weight_soon {
+                WARN
+            } else {
+                TEXT
+            };
+            let pots = c.weight.map_or(0, |(cur, _, _)| cur.saturating_sub(l));
+            let tip = format!(
+                "Gewicht, wenn der Autopot alle Pots getrunken hat: {} von {}. Die Pots wiegen jetzt {}. Voll ist das Inventar erst, wenn dieses Gewicht {:.0} % erreicht.",
+                fmt_int(l as u64),
+                fmt_int(max as u64),
+                fmt_int(pots as u64),
+                c.weight_full * 100.0
+            );
+            Some((format!("{:.0} %", share * 100.0), format!("{}/{}", fmt_int(l as u64), fmt_int(max as u64)), color, Some(share), tip))
+        }
+        None if c.pot_weight_learning => Some((
+            "lernt…".into(),
+            String::new(),
+            MUTED,
+            None,
+            "Das Gewicht der Pots wird noch gelernt: Es steht fest, sobald der Autopot einen Pot nimmt und sich das Gewicht im Inventar genau um dessen Gewicht ändert.".into(),
+        )),
+        None => None,
+    }
+}
+
 /// The inventory hint in two words, for the overview row.
 fn inv_short(c: &CharView) -> &'static str {
     if c.weight_hidden {
@@ -2692,18 +2731,28 @@ impl App {
                 let hint = inv_hint(c);
                 let search = pots_search_hint(c).filter(|_| hint.is_none());
                 let cells = [(0, c.pots_on || c.pots_dry, "SP-Pots"), (1, c.heal_on, "Heal-Pots"), (2, c.conv_on, "Converter")];
+                let on: Vec<(usize, &str)> = cells.iter().filter(|x| x.1).map(|x| (x.0, x.2)).collect();
+                // Pots mode: the weight after the potions right under the weight (third column);
+                // the cells fill the columns before it, a third one moves it to a line of its own.
+                let after = after_pots(c);
+                let pinned = after.is_some() && on.len() < 3;
+                let used = widths[..on.len()].iter().sum::<f32>() + if pinned { widths[2] } else { 0.0 };
                 // Room left beside the cells for the inventory hint; without it, a line of its own.
-                let used = cells.iter().filter(|x| x.1).map(|x| widths[x.0]).sum::<f32>();
                 let free = widths.iter().sum::<f32>() - used;
-                if c.pots_on || c.pots_dry || c.heal_on || c.conv_on || hint.is_some() || search.is_some() {
+                let after_cell = |ui: &mut egui::Ui, cw: f32| {
+                    if let Some((value, sub, color, _, tip)) = &after {
+                        ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.set_width(cw);
+                            Self::stat(ui, "nach Pots", value, sub, *color, tip);
+                        });
+                    }
+                };
+                if !on.is_empty() || hint.is_some() || search.is_some() || after.is_some() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        for (col, on, label) in cells {
-                            if !on {
-                                continue;
-                            }
+                        for (pos, (col, label)) in on.iter().copied().enumerate() {
                             let (value, sub, color, tip) = if col == 2 { conv_cell(c) } else { pots_cell(c, col == 1) };
-                            let cw = widths[col];
+                            let cw = widths[pos];
                             // Which items: their icons, the name where it is known.
                             let icons: Vec<(String, Arc<Rgba>, String)> = if col == 2 {
                                 c.conv_items
@@ -2731,16 +2780,32 @@ impl App {
                                 }
                             });
                         }
+                        // Between the cells and the weight after the potions: the hint, or room.
+                        let gap = widths.iter().sum::<f32>() - widths[..on.len()].iter().sum::<f32>() - if pinned { widths[2] } else { 0.0 };
                         if let Some(h) = hint.filter(|_| free >= 80.0) {
-                            ui.allocate_ui_with_layout(Vec2::new(free, 17.0), Layout::left_to_right(Align::Center), |ui| {
-                                ui.label(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).on_hover_text(h);
+                            ui.allocate_ui_with_layout(Vec2::new(gap, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(gap);
+                                ui.add(egui::Label::new(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).truncate()).on_hover_text(h);
                             });
-                        } else if let Some((short, long)) = search {
-                            ui.allocate_ui_with_layout(Vec2::new((widths[0] + widths[1] + widths[2] - used).max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
+                        } else if let Some((short, long)) = search.filter(|_| gap >= 80.0 || !pinned) {
+                            ui.allocate_ui_with_layout(Vec2::new(gap.max(80.0), 17.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(gap.max(80.0));
                                 ui.add(egui::Label::new(RichText::new(short).font(reg(11.0)).color(MUTED)).truncate()).on_hover_text(long);
                             });
+                        } else if pinned && gap > 0.0 {
+                            ui.add_space(gap);
+                        }
+                        if pinned {
+                            after_cell(ui, widths[2]);
                         }
                     });
+                    if after.is_some() && !pinned {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(widths[0] + widths[1]);
+                            after_cell(ui, widths[2]);
+                        });
+                    }
                     if let Some(h) = hint.filter(|_| free < 80.0) {
                         ui.label(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).on_hover_text(h);
                     }
