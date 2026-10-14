@@ -32,6 +32,10 @@ ATK +2%
 ATK Large +1%
 ATK Medium +1%
 ATK Small +1%
+Baby Desert Wolf Egg Lv.1
+Baby Desert Wolf Egg Lv.2
+Baphomet Jr. Egg Lv.1
+Baphomet Jr. Egg Lv.2
 Bard & Dancer's Essence II Lv.1
 Bard & Dancer's Essence II Lv.2
 Bard & Dancer's Essence Lv.1
@@ -41,6 +45,11 @@ Blacksmith's Essence II Lv.2
 Blacksmith's Essence Lv.1
 Blacksmith's Essence Lv.2
 Blue Aura Effect
+Bongun Egg Lv.1
+Bongun Egg Lv.2
+Bouncing Toothless Footprint
+Chonchon Egg Lv.1
+Chonchon Egg Lv.2
 Crit Lv.1
 Critical
 Critical (Garment)
@@ -54,6 +63,8 @@ Crusader Essence Lv.1
 Crusader Essence Lv.2
 DEF +15
 DEF +20
+Deviruchi Egg Lv.1
+Deviruchi Egg Lv.2
 DEX +1
 DEX +10
 DEX +2
@@ -66,13 +77,21 @@ DEX +6
 DEX +7
 DEX +8
 DEX +9
+Dokebi Egg Lv.1
+Dokebi Egg Lv.2
 Double Attack
+Drops Egg Lv.1
+Drops Egg Lv.2
+Dumpling Footprint
 Expert Archer Lv.1
+Fei-chai Egg Lv.1
+Fei-chai Egg Lv.2
 Fighting Spirit Lv.3
 Fighting Spirit Lv.4
 Fighting Spirit Lv.5
 FLEE +1
 FLEE +3
+Footprint Effect
 Force: Acid Bomb Lv.1
 Force: Arrow Vulcan Lv.1
 Force: Blitz Beat Lv.1
@@ -96,11 +115,15 @@ Force: Shield Boomerang Lv.1
 Force: Sonic Blow Lv.1
 Force: Storm Gust Lv.1
 Force: Waterball Lv.1
+Ground Petite Egg Lv.1
+Ground Petite Egg Lv.2
 HIT +1
 Hunter Essence II Lv.1
 Hunter Essence II Lv.2
 Hunter Essence Lv.1
 Hunter Essence Lv.2
+Hunter Fly Egg Lv.1
+Hunter Fly Egg Lv.2
 INT +1
 INT +10
 INT +2
@@ -113,10 +136,14 @@ INT +6
 INT +7
 INT +8
 INT +9
+Isis Egg Lv.1
+Isis Egg Lv.2
 Knight's Essence II Lv.1
 Knight's Essence II Lv.2
 Knight's Essence Lv.1
 Knight's Essence Lv.2
+Little Poring Egg Lv.1
+Little Poring Egg Lv.2
 LUK +1
 LUK +10
 LUK +2
@@ -129,6 +156,8 @@ LUK +6
 LUK +7
 LUK +8
 LUK +9
+Lunatic Egg Lv.1
+Lunatic Egg Lv.2
 Mage's Essence Lv.1
 Mage's Essence Lv.2
 MATK +1%
@@ -151,10 +180,27 @@ Monk's Essence II Lv.2
 Monk's Essence Lv.1
 Monk's Essence Lv.2
 MSP +1%
+Munak Egg Lv.1
+Munak Egg Lv.2
+Orc Warrior Egg Lv.1
+Orc Warrior Egg Lv.2
+Panda Color Footprint
+Panda Footprint
+Peco Peco Egg Lv.1
+Peco Peco Egg Lv.2
+Picky Egg Lv.1
+Picky Egg Lv.2
+Poison Spore Egg Lv.1
+Poison Spore Egg Lv.2
+Poporing Egg Lv.1
+Poporing Egg Lv.2
+Poring Egg Lv.1
+Poring Egg Lv.2
 Priest Essence II Lv.1
 Priest Essence II Lv.2
 Priest Essence Lv.1
 Priest Essence Lv.2
+Puppy Footprint
 Recovery Up
 Resist: Acid Bomb Lv.1
 Resist: Arrow Vulcan Lv.1
@@ -182,6 +228,8 @@ Resist: Storm Gust Lv.1
 Resist: Waterball Lv.1
 Restore 1 SP
 Restore 10 HP
+Rocker Egg Lv.1
+Rocker Egg Lv.2
 Rogue's Essence II Lv.1
 Rogue's Essence II Lv.2
 Rogue's Essence Lv.1
@@ -190,10 +238,16 @@ Sage's Essence II Lv.1
 Sage's Essence II Lv.2
 Sage's Essence Lv.1
 Sage's Essence Lv.2
+Savage Babe Egg Lv.1
+Savage Babe Egg Lv.2
 Shadow Effect
 Sharp Lv.1
 Sharp Lv.2
 Sharp Lv.3
+Smokie Egg Lv.1
+Smokie Egg Lv.2
+Sohee Egg Lv.1
+Sohee Egg Lv.2
 SP +10
 SP +100
 SP +25
@@ -208,6 +262,10 @@ Spell Lv.2
 Spell Lv.3
 Spell Lv.4
 Spell Lv.5
+Spore Egg Lv.1
+Spore Egg Lv.2
+Steel Chonchon Egg Lv.1
+Steel Chonchon Egg Lv.2
 STR +1
 STR +10
 STR +2
@@ -222,8 +280,11 @@ STR +8
 STR +9
 Swordsman's Essence Lv.1
 Swordsman's Essence Lv.2
+Tai-zi Egg Lv.1
+Tai-zi Egg Lv.2
 Thief's Essence Lv.1
 Thief's Essence Lv.2
+Toothless Footprint
 Variable Casting Reduction (Garment)
 Variable Casting Reduction (Lower)
 Variable Casting Reduction (Middle)
@@ -240,7 +301,10 @@ VIT +6
 VIT +7
 VIT +8
 VIT +9
+Whirlwind Footprint
 Wizard Essence II Lv.1
 Wizard Essence II Lv.2
 Wizard Essence Lv.1
 Wizard Essence Lv.2
+Yoyo Egg Lv.1
+Yoyo Egg Lv.2

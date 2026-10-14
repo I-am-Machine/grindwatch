@@ -1,6 +1,8 @@
 """Writes assets/roz_enchants.txt: the names of the enchantments of the RO Zero client (the
 card-like items of the enchant ranges that are no cards: "Fighting Spirit Lv.4", "STR +3",
-"Force: Storm Gust Lv.1"). The market keeps them with a piece when its item window shows them,
+"Force: Storm Gust Lv.1"; and every other item that only describes a bonus, with no "Type :"
+and no "Weight :" in its text, like the eggs of the Taming Ring "Isis Egg Lv.2" or footprint
+effects). The market keeps them with a piece when its item window shows them,
 and the piece card tells them from random options by this list.
 
     python tools/enchants.py [C:\\Gravity\\RagnarokZero]
@@ -9,6 +11,7 @@ Reads the client's System\\iteminfo_enUS.lub itself (with lub.py from Documents\
 so the list follows the game's patches (2026-10-08: "HP +100" became "MHP +100").
 """
 import os
+import re
 import sys
 
 game = sys.argv[1] if len(sys.argv) > 1 else r"C:\Gravity\RagnarokZero"
@@ -17,11 +20,33 @@ import lub  # noqa: E402
 
 info = {}
 lub.run(lub.load(os.path.join(game, "System", "iteminfo_enUS.lub")), info)
+data = {}
+lub.run(lub.load(os.path.join(game, "System", "itemInfo_data.lub")), data)
+table = data.get("tbl_data") or {}
 ranges = [(4700, 4999), (29000, 29999), (310000, 311999)]
+# Not enchantments although their text has no Type or Weight: boxes, buffs, test items.
+NOT_ENCHANT = re.compile(r"\bbox\b|\bbuff\b|^naqsi$|^angra manyu$|^ahura mazdah$|^asha vahishta$", re.I)
 names = set()
 for iid, v in info["tbl_string"].items():
     name = (v.get("identifiedDisplayName") or "").strip()
-    if name and not name.endswith("Card") and any(a <= int(iid) <= b for a, b in ranges):
+    if not name or name.endswith("Card") or NOT_ENCHANT.search(name):
+        continue
+    if any(a <= int(iid) <= b for a, b in ranges):
+        names.add(name)
+        continue
+    desc = v.get("identifiedDescriptionName") or {}
+    lines = desc.values() if isinstance(desc, dict) else [desc]
+    text = " ".join(re.sub(r"\^[0-9A-Fa-f]{6}", "", str(x)) for x in lines)
+    d = table.get(iid) or table.get(int(iid)) or {}
+    if (
+        text.strip()
+        and not re.search(r"Type\s*:|Weight\s*:", text)
+        and not d.get("ClassNum")
+        and not d.get("costume")
+        and not d.get("slotCount")
+        and len(text) < 200
+        and not NOT_ENCHANT.search(name)
+    ):
         names.add(name)
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 path = os.path.join(here, "assets", "roz_enchants.txt")
