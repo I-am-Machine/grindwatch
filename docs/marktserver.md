@@ -47,7 +47,7 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/prices/batch?item=A&item=B` | dasselbe für bis zu 100 Items |
 | `GET /api/v1/history?item=Elunium&days=30` | Tagesmediane (UTC) |
 | `GET /api/v1/items?q=elu` | Items mit Preisen |
-| `GET /api/v1/health` | Status und Anzahl gespeicherter Preise |
+| `GET /api/v1/health` | Status, Anzahl gespeicherter Preise und Map-Stücke, unter `since_start` seit dem Start angenommene, bereits bekannte und abgelehnte Einträge |
 
 Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
 
@@ -58,6 +58,16 @@ Tracker mit „Map-Werte meiner Chars teilen“ (Markt > Maps, ganz unten, an oh
 Die Rangliste aller Spieler („Shared“) zeigt nur der Tracker, in dem der Marktserver läuft; alle anderen sehen unter Maps nur ihre eigenen Chars („Privat“, aus `loot-maps.json`, `gewicht-maps.json` und `maps-privat.json`, nie mit den geteilten Werten vermischt).
 
 Der Server prüft jedes Stück (Zeitraum, Zahlen, bekannte Items) und rechnet die Rangliste pro Map aus dem Median der Chars: `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`, die Items einer Map mit `GET /api/v1/maps/detail?map=…`. Zeny gibt es zum NPC-Preis und zum Marktpreis (Median der Verkaufsstände der letzten 7 Tage, sonst NPC). Gespeichert in den Tabellen `hunts` und `hunt_items` derselben `markt.sqlite`.
+
+## Was ankommt und was nicht
+
+Der Tracker schickt nur, was der Server auch nimmt:
+
+- Ausrüstung (Waffen, Rüstung, Kopfbedeckung, Accessoires, Kostüme, siehe `assets/roz_equipment.txt`) geht nur mit gelesenem Itemfenster raus (`checked`), auch wenn es keine Optionen zeigt; Stücke, deren Fenster nie gelesen wird, verfallen mit dem Laden („verworfen“ im Protokoll). Ohne Fenster lehnt der Server sie ab.
+- Ist die Map nicht frisch gelesen (nach Umloggen oder Ladebildschirm, bis der Namenskasten zweimal gelesen ist), warten die Zeilen bis zu 30 Minuten auf sie und gehen dann mit ihr raus. Verlässt der Char die Map vorher (Ladebildschirm, Lobby, anderer Char, andere Map bestätigt), verfallen sie.
+- Zeilen eines fremden Ladens, dessen Händler aus der Titelleiste nicht gelesen wurde, und Zeilen des eigenen Ladens (kein Händler im Titel) lehnt der Server ab.
+
+Was der Server ablehnt, steht mit Grund in `markt-abgelehnt.txt` neben der Datenbank (Zeit in UTC, Installation gekürzt, Preis oder Map-Stück, Item, Art, Preis, Map, Händler, Grund; ab 256 KB geht die ältere Hälfte). Im Tracker zeigt der Markt-Status („Von dir seit dem Start …“) die vom Server abgelehnten Preise mit, und `debug/markt-protokoll.txt` sagt, was das Lesen der Läden entschieden hat („zurückgehalten“, „verworfen“, „warten auf sie“ für die Map).
 
 ## Unvollständige Preise
 

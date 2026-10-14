@@ -639,6 +639,55 @@ impl Queue {
     }
 }
 
+/// Rows read in a store window while the character's map was not known (not read since the
+/// last warp or relog, see the engine): they wait for it here, per client window, and go out
+/// with it once it is read. A loading screen, the lobby, another character or another map
+/// confirmed drops them: they were read somewhere else. The server keeps no price without a map.
+#[derive(Debug, Default)]
+pub struct Held {
+    /// The rows and the tick they were read at.
+    rows: Vec<(Observation, f64)>,
+}
+
+/// How long rows wait for the map at most.
+pub const HELD_SECS: f64 = 1800.0;
+/// Most rows waiting per client window; the oldest go first.
+const HELD_MAX: usize = 500;
+
+impl Held {
+    pub fn add(&mut self, rows: impl IntoIterator<Item = Observation>, now: f64) {
+        self.rows.extend(rows.into_iter().map(|o| (o, now)));
+        if self.rows.len() > HELD_MAX {
+            let over = self.rows.len() - HELD_MAX;
+            self.rows.drain(..over);
+        }
+    }
+
+    /// The rows waiting, with `map` put in; those read longer than `HELD_SECS` ago are dropped.
+    pub fn take(&mut self, map: &str, now: f64) -> Vec<Observation> {
+        std::mem::take(&mut self.rows)
+            .into_iter()
+            .filter(|(_, at)| now - at <= HELD_SECS)
+            .map(|(mut o, _)| {
+                o.map = Some(map.to_string());
+                o
+            })
+            .collect()
+    }
+
+    pub fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 /// A random id for this installation: the server's rate limits count per installation. It says
 /// nothing about the player or the PC.
 pub fn new_install_id() -> String {
@@ -781,6 +830,10 @@ pub struct MarketState {
     /// Prices read in stores since the start (repeats left out), and taken by the server.
     pub taken: u64,
     pub sent: u64,
+    /// Prices the server refused (unknown item, no merchant, gear without its item window; the
+    /// reasons stand in `markt-abgelehnt.txt` on the server's PC), and ones it had already.
+    pub rejected: u64,
+    pub duplicates: u64,
     /// The last upload: when (Unix seconds) and how many the server took, or what went wrong.
     pub upload: Option<(i64, Result<u32, String>)>,
     pub server: ServerStatus,
@@ -1209,6 +1262,8 @@ impl Worker {
                 self.backoff = Duration::from_secs(60);
                 let mut st = self.st();
                 st.sent += rep.accepted as u64;
+                st.rejected += rep.rejected as u64;
+                st.duplicates += rep.duplicates as u64;
                 drop(st);
                 // More waiting: the next batch soon.
                 let wait = if self.queue.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) };
@@ -1411,7 +1466,9 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     if HANDLE.get().is_some() {
         return;
     }
-    let (tx, rx) = sync_channel(256);
+    // Room for the engine's commands while an upload (up to `TIMEOUT`) keeps the thread busy:
+    // every client window sends one per scan, and a full channel drops them (see `send`).
+    let (tx, rx) = sync_channel(1024);
     let (done_tx, done_rx) = sync_channel(1);
     let worker = Worker::new(cfg, Some(config_path), data_dir);
     let state = worker.state();
@@ -1795,6 +1852,29 @@ mod tests {
         assert_eq!(q.pending.len(), MAX_PENDING);
         assert_eq!(q.pending[0].price, 20, "the oldest went first");
         assert_eq!(q.batch().len(), BATCH);
+    }
+
+    #[test]
+    fn rows_without_a_map_wait_for_it() {
+        let mut h = Held::default();
+        let o = |item: &str| Observation { map: None, ..obs(item, 100, StoreKind::Vending, "", 1_760_000_000) };
+        h.add(vec![o("Elunium"), o("Jellopy")], 10.0);
+        h.add(vec![o("Oridecon")], 20.0 + HELD_SECS);
+        assert_eq!(h.len(), 3);
+        // The map read: the first two waited too long by now, the third goes with it.
+        let out = h.take("Prontera", 25.0 + HELD_SECS);
+        assert_eq!(out.iter().map(|o| (o.item.as_str(), o.map.as_deref())).collect::<Vec<_>>(), [("Oridecon", Some("Prontera"))]);
+        assert!(h.is_empty());
+        // Left the map: dropped.
+        h.add(vec![o("Elunium")], 30.0);
+        h.clear();
+        assert!(h.take("Geffen", 31.0).is_empty());
+        // Capped, the oldest first.
+        for i in 0..(HELD_MAX + 5) {
+            h.add(vec![o(&format!("Item{i}"))], 40.0);
+        }
+        assert_eq!(h.len(), HELD_MAX);
+        assert_eq!(h.take("Prontera", 41.0)[0].item, "Item5");
     }
 
     #[test]
