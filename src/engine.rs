@@ -105,6 +105,8 @@ const INV_CLOSED_MSG: f64 = 600.0;
 /// In the classic look: a weight older than this is no longer to be seen (the full Basic
 /// Information window shows it on every read).
 const WEIGHT_HIDDEN_AFTER: f64 = 60.0;
+/// The classic look counts this long after the Basic Information window was last read.
+const CLASSIC_KEEP: f64 = 120.0;
 
 /// What a client's inventory window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -970,6 +972,10 @@ struct Client {
     /// was told.
     weight_hidden_since: Option<f64>,
     weight_hidden_sent: bool,
+    /// When the client last showed the Basic Information window, and how often it was lost
+    /// since the start (read again from scratch after reads that did not find it).
+    classic_seen_at: f64,
+    basic_lost: u32,
     /// The inventory in the classic look (no Zeny line, see `pots::classic_inventory`), and when
     /// it may be looked for again.
     inv_at: Option<(i32, i32)>,
@@ -1164,6 +1170,8 @@ impl Client {
             basic_short: false,
             weight_hidden_since: None,
             weight_hidden_sent: false,
+            classic_seen_at: f64::NEG_INFINITY,
+            basic_lost: 0,
             inv_at: None,
             inv_search_at: 0.0,
             name_diag_from: f64::NEG_INFINITY,
@@ -2726,13 +2734,17 @@ impl Engine {
             });
             // In the classic look the weight is in the full Basic Information window, not in the
             // inventory: the inventory matters for the potions only, the weight on its own.
-            let classic_look = c.basic_at.is_some();
+            // A Basic Information window lost for a few reads (a tooltip over it, an OCR slip) is
+            // still the classic look: the time without weight runs on.
+            if c.basic_at.is_some() {
+                c.classic_seen_at = now;
+            }
+            let classic_look = now - c.classic_seen_at < CLASSIC_KEEP;
             let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look };
-            let weight_hidden = classic_look && c.weight.is_none_or(|w| now - w.2 >= WEIGHT_HIDDEN_AFTER);
-            match (weight_hidden, c.weight_hidden_since) {
-                (true, None) => c.weight_hidden_since = Some(now),
-                (false, _) => (c.weight_hidden_since, c.weight_hidden_sent) = (None, false),
-                _ => {}
+            if c.weight.is_some_and(|w| now - w.2 < WEIGHT_HIDDEN_AFTER) || !classic_look {
+                (c.weight_hidden_since, c.weight_hidden_sent) = (None, false);
+            } else if c.weight_hidden_since.is_none() {
+                c.weight_hidden_since = Some(now);
             }
             if !missing {
                 c.inv_sent = false;
@@ -3113,6 +3125,7 @@ impl Engine {
             c.basic_misses += 1;
             c.next_header = now + HEADER_EVERY.1;
             if c.basic_misses >= 3 {
+                c.basic_lost += 1;
                 c.basic_at = None;
                 c.basic_misses = 0;
                 c.header_fp = None;
@@ -4651,7 +4664,13 @@ impl Engine {
                         c.hp,
                         c.sp,
                         match c.basic_at {
-                            Some(at) => format!("gross@{:?}{}{}", at, if c.basic_short { "/klein" } else { "" }, if c.weight_hidden_since.is_some() { "/gewicht-nicht-lesbar" } else { "" }),
+                            Some(at) => format!(
+                                "gross@{:?}{}{}/verloren{}",
+                                at,
+                                if c.basic_short { "/klein" } else { "" },
+                                c.weight_hidden_since.map_or(String::new(), |t| format!("/gewicht-nicht-lesbar-seit-{:.0}s", self.now() - t)),
+                                c.basic_lost
+                            ),
                             None => format!("klein@{:?}", c.win_at),
                         },
                         c.kill_session,
