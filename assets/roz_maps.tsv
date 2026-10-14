@@ -1,0 +1,1068 @@
+# Maps of the Ragnarok Zero client (tools/map_names.py): code, English name, kind
+1@ant01	Ant Hell	dungeon
+1@begi	Poring Village	dungeon
+1@nraid	Nordfeld Defense Battle	village
+1@orcs	Orc Underground Cave	dungeon
+1@pbs	Baby Shark's Playground	dungeon
+1@sewb2	Culvert	dungeon
+alb2trea	Island Near the Shipwreck	field
+alb_ship	Inside Alberta Ship	
+alberta	Alberta, the Port City	village
+alberta_in	Inside Alberta	
+alde_alche	Alchemist Job Change	
+alde_dun01	Clock Tower B1F	dungeon
+alde_dun02	Clock Tower B2F	dungeon
+alde_dun03	Clock Tower B3F	dungeon
+alde_dun04	Clock Tower B4F	dungeon
+alde_gld	Luina, the Satellite City	siege
+aldeba_in	Inside Al De Baran	
+aldebaran	Al De Baran, the Border City	village
+aldeg_cas01	Neuschwanstein	siege
+aldeg_cas02	Hohenschwangau	siege
+aldeg_cas03	Nuernberg	siege
+aldeg_cas04	Wuerzburg	siege
+aldeg_cas05	Rothenburg	siege
+an_d01_a	Ant Hell 1F	dungeon
+an_d01_b	Ant Hell 1F	dungeon
+an_d01_c	Ant Hell 1F	dungeon
+an_d01_d	Ant Hell 1F	dungeon
+an_d01_y	Ant Hell 1F	dungeon
+an_d01_z	Ant Hell 1F	dungeon
+an_d02_a	Ant Hell 2F	dungeon
+an_d02_b	Ant Hell 2F	dungeon
+an_d02_c	Ant Hell 2F	dungeon
+an_d02_d	Ant Hell 2F	dungeon
+an_d02_y	Ant Hell 2F	dungeon
+an_d02_z	Ant Hell 2F	dungeon
+anthell01	Ant Hell 1F	dungeon
+anthell02	Ant Hell 2F	dungeon
+b_gef_d01	Geffen Dungeon B2F	dungeon
+b_gef_d01_z	Geffen Dungeon B2F	dungeon
+b_gef_d02	Geffen Dungeon B3F	dungeon
+b_gef_d02_y	Geffen Dungeon B3F	
+b_gef_d02_z	Geffen Dungeon B3F	dungeon
+b_gef_f03	Geffen Field	field
+b_gef_f03_z	Geffen Field	field
+b_gef_f10	Orc Village	field
+b_gef_f10_z	Orc Village	field
+b_pay_d04	Payon Cave 5F (Abandoned Village)	dungeon
+b_pay_d04_z	Payon Cave 5F (Abandoned Village)	dungeon
+b_prt_d04	Culvert 4F	dungeon
+b_prt_d04_z	Culvert 4F	dungeon
+b_pry_d04	Pyramid 4F	dungeon
+b_pry_d04_z	Pyramid 4F	dungeon
+bea_d01_a	West Cave Karu	dungeon
+bea_d01_b	West Cave Karu	dungeon
+bea_d01_z	West Cave Karu	dungeon
+bea_d02_a	Northern Cave Luanda	dungeon
+bea_d02_b	Northern Cave Luanda	dungeon
+bea_d02_c	Northern Cave Luanda	dungeon
+bea_d02_d	Northern Cave Luanda	dungeon
+bea_d02_y	Northern Cave Luanda	dungeon
+bea_d02_z	Northern Cave Luanda	dungeon
+bea_d03_a	Eastern Cave Mao	dungeon
+bea_d03_b	Eastern Cave Mao	dungeon
+bea_d03_c	Eastern Cave Mao	dungeon
+bea_d03_d	Eastern Cave Mao	dungeon
+bea_d03_y	Eastern Cave Mao	dungeon
+bea_d03_z	Eastern Cave Mao	dungeon
+beach_dun	Western Cave Karu	dungeon
+beach_dun2	Northern Cave Luanda	dungeon
+beach_dun3	East Cave Mao	dungeon
+c_tower1	Clock Tower 1F	dungeon
+c_tower2	Clock Tower 2F	dungeon
+c_tower3	Clock Tower 3F	dungeon
+c_tower4	Clock Tower 4F	dungeon
+clb_kuma	Kumamoto Experience Farm	village
+cmd_f01_a	Papuchicha Forest	field
+cmd_f01_b	Papuchicha Forest	field
+cmd_f01_c	Papuchicha Forest	field
+cmd_f01_d	Papuchicha Forest	field
+cmd_f01_y	Papuchicha Forest	field
+cmd_f01_z	Papuchicha Forest	field
+cmd_f02_a	Kokomo Beach	field
+cmd_f02_b	Kokomo Beach	field
+cmd_f02_c	Kokomo Beach	field
+cmd_f02_d	Kokomo Beach	field
+cmd_f02_y	Kokomo Beach	field
+cmd_f02_z	Kokomo Beach	field
+cmd_f03_a	Zenhai Marsh	field
+cmd_f03_b	Zenhai Marsh	field
+cmd_f03_c	Zenhai Marsh	field
+cmd_f03_d	Zenhai Marsh	field
+cmd_f03_y	Zenhai Marsh	field
+cmd_f03_z	Zenhai Marsh	field
+cmd_f04_a	Kokomo Beach	field
+cmd_f04_b	Kokomo Beach	field
+cmd_f04_c	Kokomo Beach	field
+cmd_f04_d	Kokomo Beach	field
+cmd_f04_y	Kokomo Beach	field
+cmd_f04_z	Kokomo Beach	field
+cmd_f06_a	Fortress Saint Darmain, West Side	field
+cmd_f06_b	Fortress Saint Darmain, West Side	field
+cmd_f06_c	Fortress Saint Darmain, West Side	field
+cmd_f06_d	Fortress Saint Darmain, West Side	field
+cmd_f06_y	Fortress Saint Darmain, West Side	field
+cmd_f06_z	Fortress Saint Darmain, West Side	field
+cmd_f07_a	Pharos Lighthouse	field
+cmd_f07_b	Pharos Lighthouse	field
+cmd_f07_c	Pharos Lighthouse	field
+cmd_f07_d	Pharos Lighthouse	field
+cmd_f07_y	Pharos Lighthouse	field
+cmd_f07_z	Pharos Lighthouse	field
+cmd_f08_a	Fortress Saint Darmain, East Side	field
+cmd_f08_b	Fortress Saint Darmain, East Side	field
+cmd_f08_c	Fortress Saint Darmain, East Side	field
+cmd_f08_d	Fortress Saint Darmain, East Side	field
+cmd_f08_y	Fortress Saint Darmain, East Side	field
+cmd_f08_z	Fortress Saint Darmain, East Side	field
+cmd_f09_a	Fortress Saint Darmain, South Side	field
+cmd_f09_b	Fortress Saint Darmain, South Side	field
+cmd_f09_c	Fortress Saint Darmain, South Side	field
+cmd_f09_d	Fortress Saint Darmain, South Side	field
+cmd_f09_y	Fortress Saint Darmain, South Side	field
+cmd_f09_z	Fortress Saint Darmain, South Side	field
+cmd_fild01	Papuchicha Forest	field
+cmd_fild02	Kokomo Beach	field
+cmd_fild03	Zenhai Marsh	field
+cmd_fild04	Kokomo Beach	field
+cmd_fild06	Fortress Saint Darmain, West Side	field
+cmd_fild07	Pharos Lighthouse	field
+cmd_fild08	Fortress Saint Darmain, East Side	field
+cmd_fild09	Fortress Saint Darmain, South Side	field
+cmd_in01	Inside Comodo	
+cmd_in02	Inside Comodo	
+comodo	Comodo, the Beach Town	village
+gef_d00_a	Geffen Dungeon B1F	dungeon
+gef_d00_b	Geffen Dungeon B1F	dungeon
+gef_d00_c	Geffen Dungeon B1F	dungeon
+gef_d00_d	Geffen Dungeon B1F	dungeon
+gef_d00_y	Geffen Dungeon B1F	dungeon
+gef_d00_z	Geffen Dungeon B1F	dungeon
+gef_d01_a	Geffen Dungeon B2F	dungeon
+gef_d01_b	Geffen Dungeon B2F	dungeon
+gef_d01_c	Geffen Dungeon B2F	dungeon
+gef_d01_d	Geffen Dungeon B2F	dungeon
+gef_d01_y	Geffen Dungeon B2F	dungeon
+gef_d01_z	Geffen Dungeon B2F	dungeon
+gef_d02_a	Geffen Dungeon B3F	dungeon
+gef_d02_b	Geffen Dungeon B3F	dungeon
+gef_d02_c	Geffen Dungeon B3F	dungeon
+gef_d02_d	Geffen Dungeon B3F	dungeon
+gef_d02_y	Geffen Dungeon B3F	dungeon
+gef_d02_z	Geffen Dungeon B3F	dungeon
+gef_dun00	Geffen Dungeon B1F	dungeon
+gef_dun01	Geffen Dungeon B2F	dungeon
+gef_dun02	Geffen Dungeon B3F	dungeon
+gef_f00_a	Geffen Field	field
+gef_f00_b	Geffen Field	field
+gef_f00_c	Geffen Field	field
+gef_f00_d	Geffen Field	field
+gef_f00_y	Geffen Field	field
+gef_f00_z	Geffen Field	field
+gef_f01_a	Geffen Field	field
+gef_f01_b	Geffen Field	field
+gef_f01_c	Geffen Field	field
+gef_f01_d	Geffen Field	field
+gef_f01_y	Geffen Field	field
+gef_f01_z	Geffen Field	field
+gef_f02_a	Geffen Field	field
+gef_f02_b	Geffen Field	field
+gef_f02_c	Geffen Field	field
+gef_f02_d	Geffen Field	field
+gef_f02_y	Geffen Field	field
+gef_f02_z	Geffen Field	field
+gef_f03_a	Geffen Field	field
+gef_f03_b	Geffen Field	field
+gef_f03_c	Geffen Field	field
+gef_f03_d	Geffen Field	field
+gef_f03_y	Geffen Field	field
+gef_f03_z	Geffen Field	field
+gef_f04_a	Geffen Field	field
+gef_f04_b	Geffen Field	field
+gef_f04_c	Geffen Field	field
+gef_f04_d	Geffen Field	field
+gef_f04_y	Geffen Field	field
+gef_f04_z	Geffen Field	field
+gef_f05_a	Gypsy Village	field
+gef_f05_b	Gypsy Village	field
+gef_f05_c	Gypsy Village	field
+gef_f05_d	Gypsy Village	field
+gef_f05_y	Gypsy Village	field
+gef_f05_z	Gypsy Village	field
+gef_f06_a	Geffen Field	field
+gef_f06_b	Geffen Field	field
+gef_f06_c	Geffen Field	field
+gef_f06_d	Geffen Field	field
+gef_f06_y	Geffen Field	field
+gef_f06_z	Geffen Field	field
+gef_f07_a	Geffen Field	field
+gef_f07_b	Geffen Field	field
+gef_f07_c	Geffen Field	field
+gef_f07_d	Geffen Field	field
+gef_f07_y	Geffen Field	field
+gef_f07_z	Geffen Field	field
+gef_f08_a	Geffen Field	field
+gef_f08_b	Geffen Field	field
+gef_f08_c	Geffen Field	field
+gef_f08_d	Geffen Field	field
+gef_f08_y	Geffen Field	field
+gef_f08_z	Geffen Field	field
+gef_f09_a	Geffen Field	field
+gef_f09_b	Geffen Field	field
+gef_f09_c	Geffen Field	field
+gef_f09_d	Geffen Field	field
+gef_f09_y	Geffen Field	field
+gef_f09_z	Geffen Field	field
+gef_f10_a	Orc Village	field
+gef_f10_b	Orc Village	field
+gef_f10_c	Orc Village	field
+gef_f10_d	Orc Village	field
+gef_f10_y	Orc Village	field
+gef_f10_z	Orc Village	field
+gef_f11_a	Geffen Field	field
+gef_f11_b	Geffen Field	field
+gef_f11_c	Geffen Field	field
+gef_f11_d	Geffen Field	field
+gef_f11_y	Geffen Field	field
+gef_f11_z	Geffen Field	field
+gef_fild00	Geffen Field	field
+gef_fild01	Geffen Field	field
+gef_fild02	Geffen Field	field
+gef_fild03	Geffen Field	field
+gef_fild04	Geffen Field	field
+gef_fild05	Gypsy Village	field
+gef_fild06	Geffen Field	field
+gef_fild07	Geffen Field	field
+gef_fild08	Geffen Field	field
+gef_fild09	Geffen Field	field
+gef_fild10	Orc Village	field
+gef_fild11	Geffen Field	field
+gef_fild13	Britoniah	noname
+gef_tower	Geffen Tower	village
+geffen	Geffen, the City of Magic	village
+geffen_in	Inside Geffen	
+gefg_cas01	Repherion	siege
+gefg_cas02	Eeyorbriggar	siege
+gefg_cas03	Yesnelph	siege
+gefg_cas04	Bergel	siege
+gefg_cas05	Mersetzdeitz	siege
+gl_c01_a	Glast Heim Castle 1F	dungeon
+gl_c01_b	Glast Heim Castle 1F	dungeon
+gl_c01_z	Glast Heim Castle 1F	dungeon
+gl_c02_a	Glast Heim Castle 2F	dungeon
+gl_c02_b	Glast Heim Castle 2F	dungeon
+gl_c02_z	Glast Heim Castle 2F	dungeon
+gl_cas01	Glast Heim Castle 1F	dungeon
+gl_cas02	Glast Heim Castle 2F	dungeon
+gl_chu_a	Monastery	dungeon
+gl_chu_b	Monastery	dungeon
+gl_chu_z	Monastery	dungeon
+gl_church	Monastery	dungeon
+gl_chy_a	Catacombs	dungeon
+gl_chy_b	Catacombs	dungeon
+gl_chy_z	Catacombs	dungeon
+gl_chyard	Catacombs	dungeon
+gl_d02_a	Underground Cave 2F	dungeon
+gl_d02_b	Underground Cave 2F	dungeon
+gl_d02_z	Underground Cave 2F	dungeon
+gl_dun01	Underground Cave 1F	dungeon
+gl_dun02	Underground Cave 2F	dungeon
+gl_in01	Inside Glast Heim	dungeon
+gl_k01_a	Knights Hall 1F	dungeon
+gl_k01_b	Knights Hall 1F	dungeon
+gl_k01_z	Knights Hall 1F	dungeon
+gl_knt01	Knights Hall 1F	dungeon
+gl_knt02	Knights Hall 2F	dungeon
+gl_pri_a	Underground Prison 1F	dungeon
+gl_pri_b	Underground Prison 1F	dungeon
+gl_pri_z	Underground Prison 1F	dungeon
+gl_prison	Underground Prison 1F	dungeon
+gl_prison1	Underground Prison 2F	dungeon
+gl_sew01	Glast Heim Culvert 1F	dungeon
+gl_sew02	Glast Heim Culvert 2F	dungeon
+gl_sew03	Glast Heim Culvert 3F	dungeon
+gl_sew04	Glast Heim Culvert 4F	dungeon
+gl_step	Stair Dungeon	dungeon
+glast_01	Glast Heim	field
+gld_dun01	Greenwood Lake Dungeon 1F	dungeon
+gld_dun01_2	Greenwood Lake Dungeon 2F	dungeon
+gld_dun02	Luina Dungeon 1F	dungeon
+gld_dun02_2	Luina Dungeon 2F	dungeon
+gld_dun03	Valkyrie Realm Dungeon 1F	dungeon
+gld_dun03_2	Valkyrie Realm Dungeon 2F	dungeon
+gld_dun04	Britoniah Dungeon 1F	dungeon
+gld_dun04_2	Britoniah Dungeon 2F	dungeon
+in_hunter	Hunter Guild	village
+in_moc_16	Assassin Guild	field
+in_orcs01	Inside Orc Village	
+in_rogue	Inside the Rogue Guild	
+in_sphinx1	Sphinx B1F	dungeon
+in_sphinx2	Sphinx B2F	dungeon
+in_sphinx3	Sphinx B3F	dungeon
+in_sphinx4	Sphinx B4F	dungeon
+in_sphinx5	Sphinx B5F	dungeon
+itemmall	Item Mall	
+iz_ac01	Academy 1F	noname
+iz_ac02	Academy 2F	noname
+iz_d00_a	Undersea Cave 1F	dungeon
+iz_d00_b	Undersea Cave 1F	dungeon
+iz_d00_c	Undersea Cave 1F	dungeon
+iz_d00_d	Undersea Cave 1F	dungeon
+iz_d00_y	Undersea Cave 1F	dungeon
+iz_d00_z	Undersea Cave 1F	dungeon
+iz_d01_a	Undersea Cave 2F	dungeon
+iz_d01_b	Undersea Cave 2F	dungeon
+iz_d01_c	Undersea Cave 2F	dungeon
+iz_d01_d	Undersea Cave 2F	dungeon
+iz_d01_y	Undersea Cave 2F	dungeon
+iz_d01_z	Undersea Cave 2F	dungeon
+iz_d02_a	Undersea Cave 3F	dungeon
+iz_d02_b	Undersea Cave 3F	dungeon
+iz_d02_c	Undersea Cave 3F	dungeon
+iz_d02_d	Undersea Cave 3F	dungeon
+iz_d02_y	Undersea Cave 3F	dungeon
+iz_d02_z	Undersea Cave 3F	dungeon
+iz_d03_a	Undersea Cave 4F	dungeon
+iz_d03_b	Undersea Cave 4F	dungeon
+iz_d03_z	Undersea Cave 4F	dungeon
+iz_d04_a	Undersea Cave 5F	dungeon
+iz_d04_b	Undersea Cave 5F	dungeon
+iz_d04_z	Undersea Cave 5F	dungeon
+iz_dun00	Undersea Cave 1F	dungeon
+iz_dun01	Undersea Cave 2F	dungeon
+iz_dun02	Undersea Cave 3F	dungeon
+iz_dun03	Undersea Cave 4F	dungeon
+iz_dun04	Undersea Cave 5F	dungeon
+izlu2dun	Byalan Island	field
+izlude	Izlude, the Satellite City	village
+izlude_in	Inside Izlude	
+job_duncer	Comodo Small Theater	
+job_thief1	Thief Job Change Office	
+maz_d01_a	Labyrinth Forest 1F	dungeon
+maz_d01_b	Labyrinth Forest 1F	dungeon
+maz_d01_c	Labyrinth Forest 1F	dungeon
+maz_d01_d	Labyrinth Forest 1F	dungeon
+maz_d01_y	Labyrinth Forest 1F	dungeon
+maz_d01_z	Labyrinth Forest 1F	dungeon
+maz_d02_a	Labyrinth Forest 2F	dungeon
+maz_d02_b	Labyrinth Forest 2F	dungeon
+maz_d02_c	Labyrinth Forest 2F	dungeon
+maz_d02_d	Labyrinth Forest 2F	dungeon
+maz_d02_y	Labyrinth Forest 2F	dungeon
+maz_d02_z	Labyrinth Forest 2F	dungeon
+maz_d03_a	Labyrinth Forest 3F	dungeon
+maz_d03_b	Labyrinth Forest 3F	dungeon
+maz_d03_c	Labyrinth Forest 3F	dungeon
+maz_d03_d	Labyrinth Forest 3F	dungeon
+maz_d03_y	Labyrinth Forest 3F	dungeon
+maz_d03_z	Labyrinth Forest 3F	dungeon
+mjo_d01_a	Mjolnir Dead Pit 1F	dungeon
+mjo_d01_b	Mjolnir Dead Pit 1F	dungeon
+mjo_d01_c	Mjolnir Dead Pit 1F	dungeon
+mjo_d01_d	Mjolnir Dead Pit 1F	dungeon
+mjo_d01_y	Mjolnir Dead Pit 1F	dungeon
+mjo_d01_z	Mjolnir Dead Pit 1F	dungeon
+mjo_d02_a	Mjolnir Dead Pit 2F	dungeon
+mjo_d02_b	Mjolnir Dead Pit 2F	dungeon
+mjo_d02_c	Mjolnir Dead Pit 2F	dungeon
+mjo_d02_d	Mjolnir Dead Pit 2F	dungeon
+mjo_d02_y	Mjolnir Dead Pit 2F	dungeon
+mjo_d02_z	Mjolnir Dead Pit 2F	dungeon
+mjo_d03_a	Mjolnir Dead Pit 3F	dungeon
+mjo_d03_b	Mjolnir Dead Pit 3F	dungeon
+mjo_d03_c	Mjolnir Dead Pit 3F	dungeon
+mjo_d03_d	Mjolnir Dead Pit 3F	dungeon
+mjo_d03_y	Mjolnir Dead Pit 3F	dungeon
+mjo_d03_z	Mjolnir Dead Pit 3F	dungeon
+mjo_dun01	Mjolnir Dead Pit 1F	dungeon
+mjo_dun02	Mjolnir Dead Pit 2F	dungeon
+mjo_dun03	Mjolnir Dead Pit 3F	dungeon
+mjo_f01_a	Mt. Mjolnir North Side	field
+mjo_f01_b	Mt. Mjolnir North Side	field
+mjo_f01_c	Mt. Mjolnir North Side	field
+mjo_f01_d	Mt. Mjolnir North Side	field
+mjo_f01_y	Mt. Mjolnir North Side	field
+mjo_f01_z	Mt. Mjolnir North Side	field
+mjo_f02_a	Mt. Mjolnir North Side	field
+mjo_f02_b	Mt. Mjolnir North Side	field
+mjo_f02_c	Mt. Mjolnir North Side	field
+mjo_f02_d	Mt. Mjolnir North Side	field
+mjo_f02_y	Mt. Mjolnir North Side	field
+mjo_f02_z	Mt. Mjolnir North Side	field
+mjo_f03_a	Mt. Mjolnir North Side	field
+mjo_f03_b	Mt. Mjolnir North Side	field
+mjo_f03_c	Mt. Mjolnir North Side	field
+mjo_f03_d	Mt. Mjolnir North Side	field
+mjo_f03_y	Mt. Mjolnir North Side	field
+mjo_f03_z	Mt. Mjolnir North Side	field
+mjo_f04_a	Mt. Mjolnir North Side	field
+mjo_f04_b	Mt. Mjolnir North Side	field
+mjo_f04_c	Mt. Mjolnir North Side	field
+mjo_f04_d	Mt. Mjolnir North Side	field
+mjo_f04_y	Mt. Mjolnir North Side	field
+mjo_f04_z	Mt. Mjolnir North Side	field
+mjo_f05_a	Mt. Mjolnir North Side	field
+mjo_f05_b	Mt. Mjolnir North Side	field
+mjo_f05_c	Mt. Mjolnir North Side	field
+mjo_f05_d	Mt. Mjolnir North Side	field
+mjo_f05_y	Mt. Mjolnir North Side	field
+mjo_f05_z	Mt. Mjolnir North Side	field
+mjo_f06_a	Mt. Mjolnir South Side	field
+mjo_f06_b	Mt. Mjolnir South Side	field
+mjo_f06_c	Mt. Mjolnir South Side	field
+mjo_f06_d	Mt. Mjolnir South Side	field
+mjo_f06_y	Mt. Mjolnir South Side	field
+mjo_f06_z	Mt. Mjolnir South Side	field
+mjo_f07_a	Mt. Mjolnir South Side	field
+mjo_f07_b	Mt. Mjolnir South Side	field
+mjo_f07_c	Mt. Mjolnir South Side	field
+mjo_f07_d	Mt. Mjolnir South Side	field
+mjo_f07_y	Mt. Mjolnir South Side	field
+mjo_f07_z	Mt. Mjolnir South Side	field
+mjo_f08_a	Mt. Mjolnir South Side	field
+mjo_f08_b	Mt. Mjolnir South Side	field
+mjo_f08_c	Mt. Mjolnir South Side	field
+mjo_f08_d	Mt. Mjolnir South Side	field
+mjo_f08_y	Mt. Mjolnir South Side	field
+mjo_f08_z	Mt. Mjolnir South Side	field
+mjo_f09_a	Mt. Mjolnir Southern Foot	field
+mjo_f09_b	Mt. Mjolnir Southern Foot	field
+mjo_f09_c	Mt. Mjolnir Southern Foot	field
+mjo_f09_d	Mt. Mjolnir Southern Foot	field
+mjo_f09_y	Mt. Mjolnir Southern Foot	field
+mjo_f09_z	Mt. Mjolnir Southern Foot	field
+mjo_f10_a	Mt. Mjolnir South Side	field
+mjo_f10_b	Mt. Mjolnir South Side	field
+mjo_f10_c	Mt. Mjolnir South Side	field
+mjo_f10_d	Mt. Mjolnir South Side	field
+mjo_f10_y	Mt. Mjolnir South Side	field
+mjo_f10_z	Mt. Mjolnir South Side	field
+mjo_f11_a	Mt. Mjolnir South Side	field
+mjo_f11_b	Mt. Mjolnir South Side	field
+mjo_f11_c	Mt. Mjolnir South Side	field
+mjo_f11_d	Mt. Mjolnir South Side	field
+mjo_f11_y	Mt. Mjolnir South Side	field
+mjo_f11_z	Mt. Mjolnir South Side	field
+mjo_f12_a	Mt. Mjolnir Northern Foot	field
+mjo_f12_b	Mt. Mjolnir Northern Foot	field
+mjo_f12_c	Mt. Mjolnir Northern Foot	field
+mjo_f12_d	Mt. Mjolnir Northern Foot	field
+mjo_f12_y	Mt. Mjolnir Northern Foot	field
+mjo_f12_z	Mt. Mjolnir Northern Foot	field
+mjolnir_01	Mt. Mjolnir North Side	field
+mjolnir_02	Mt. Mjolnir North Side	field
+mjolnir_03	Mt. Mjolnir North Side	field
+mjolnir_04	Mt. Mjolnir North Side	field
+mjolnir_05	Mt. Mjolnir North Side	field
+mjolnir_06	Mt. Mjolnir South Side	field
+mjolnir_07	Mt. Mjolnir South Side	field
+mjolnir_08	Mt. Mjolnir South Side	field
+mjolnir_09	Mt. Mjolnir Southern Foot	field
+mjolnir_10	Mt. Mjolnir South Side	field
+mjolnir_11	Mt. Mjolnir South Side	field
+mjolnir_12	Mt. Mjolnir Northern Foot	field
+moc_f01_a	Sograt Desert	field
+moc_f01_b	Sograt Desert	field
+moc_f01_c	Sograt Desert	field
+moc_f01_d	Sograt Desert	field
+moc_f01_y	Sograt Desert	field
+moc_f01_z	Sograt Desert	field
+moc_f02_a	Sograt Desert	field
+moc_f02_b	Sograt Desert	field
+moc_f02_c	Sograt Desert	field
+moc_f02_d	Sograt Desert	field
+moc_f02_y	Sograt Desert	field
+moc_f02_z	Sograt Desert	field
+moc_f03_a	Sograt Desert	field
+moc_f03_b	Sograt Desert	field
+moc_f03_c	Sograt Desert	field
+moc_f03_d	Sograt Desert	field
+moc_f03_y	Sograt Desert	field
+moc_f03_z	Sograt Desert	field
+moc_f07_a	Sograt Desert	field
+moc_f07_b	Sograt Desert	field
+moc_f07_c	Sograt Desert	field
+moc_f07_d	Sograt Desert	field
+moc_f07_y	Sograt Desert	field
+moc_f07_z	Sograt Desert	field
+moc_f11_a	Sograt Desert	field
+moc_f11_b	Sograt Desert	field
+moc_f11_c	Sograt Desert	field
+moc_f11_d	Sograt Desert	field
+moc_f11_y	Sograt Desert	field
+moc_f11_z	Sograt Desert	field
+moc_f12_a	Sograt Desert	field
+moc_f12_b	Sograt Desert	field
+moc_f12_c	Sograt Desert	field
+moc_f12_d	Sograt Desert	field
+moc_f12_y	Sograt Desert	field
+moc_f12_z	Sograt Desert	field
+moc_f13_a	Sograt Desert	field
+moc_f13_b	Sograt Desert	field
+moc_f13_c	Sograt Desert	field
+moc_f13_d	Sograt Desert	field
+moc_f13_y	Sograt Desert	field
+moc_f13_z	Sograt Desert	field
+moc_f16_a	Sograt Desert	field
+moc_f16_b	Sograt Desert	field
+moc_f16_c	Sograt Desert	field
+moc_f16_d	Sograt Desert	field
+moc_f16_y	Sograt Desert	field
+moc_f16_z	Sograt Desert	field
+moc_f17_a	Sograt Desert	field
+moc_f17_b	Sograt Desert	field
+moc_f17_c	Sograt Desert	field
+moc_f17_d	Sograt Desert	field
+moc_f17_y	Sograt Desert	field
+moc_f17_z	Sograt Desert	field
+moc_f18_a	Sograt Desert	field
+moc_f18_b	Sograt Desert	field
+moc_f18_c	Sograt Desert	field
+moc_f18_d	Sograt Desert	field
+moc_f18_y	Sograt Desert	field
+moc_f18_z	Sograt Desert	field
+moc_fild01	Sograt Desert	field
+moc_fild02	Sograt Desert	field
+moc_fild03	Sograt Desert	field
+moc_fild07	Sograt Desert	field
+moc_fild11	Sograt Desert	field
+moc_fild12	Sograt Desert	field
+moc_fild13	Sograt Desert	field
+moc_fild16	Sograt Desert	field
+moc_fild17	Sograt Desert	field
+moc_fild18	Sograt Desert	field
+moc_fild19	Sograt Desert	field
+moc_para01	Inside Morroc Eden Group	village
+moc_pryd01	Pyramid 1F	dungeon
+moc_pryd02	Pyramid 2F	dungeon
+moc_pryd03	Pyramid 3F	dungeon
+moc_pryd04	Pyramid 4F	dungeon
+moc_pryd05	Pyramid B1F	dungeon
+moc_pryd06	Pyramid B2F	dungeon
+moc_prydb1	Thief Guild	noname
+moc_ruins	Morroc Ruins	village
+monk_in	Inside St. Capitolina Abbey	noname
+morocc	Morroc, the Desert City	village
+morocc_in	Inside Morroc	
+nordfeld	Nordfeld	village
+nrd_d01_a	Nordfeld Cave 1F	dungeon
+nrd_d01_b	Nordfeld Cave 1F	dungeon
+nrd_d01_c	Nordfeld Cave 1F	dungeon
+nrd_d01_d	Nordfeld Cave 1F	dungeon
+nrd_d01_y	Nordfeld Cave 1F	dungeon
+nrd_d01_z	Nordfeld Cave 1F	dungeon
+nrd_d02_a	Nordfeld Cave 2F	dungeon
+nrd_d02_b	Nordfeld Cave 2F	dungeon
+nrd_d02_c	Nordfeld Cave 2F	dungeon
+nrd_d02_d	Nordfeld Cave 2F	dungeon
+nrd_d02_y	Nordfeld Cave 2F	dungeon
+nrd_d02_z	Nordfeld Cave 2F	dungeon
+nrd_dun01	Nordfeld Cave 1F	dungeon
+nrd_dun02	Nordfeld Cave 2F	dungeon
+nrd_f01_a	Nordfeld Plains	field
+nrd_f01_b	Nordfeld Plains	field
+nrd_f01_c	Nordfeld Plains	field
+nrd_f01_d	Nordfeld Plains	field
+nrd_f01_y	Nordfeld Plains	field
+nrd_f01_z	Nordfeld Plains	field
+nrd_f02_a	Nordfeld Hills	field
+nrd_f02_b	Nordfeld Hills	field
+nrd_f02_c	Nordfeld Hills	field
+nrd_f02_d	Nordfeld Hills	field
+nrd_f02_y	Nordfeld Hills	field
+nrd_f02_z	Nordfeld Hills	field
+nrd_fild01	Nordfeld Plains	field
+nrd_fild02	Nordfeld Hills	field
+nrd_in	Inside Nordfeld	
+orc_d01_a	Orc Underground Cave 1F	dungeon
+orc_d01_b	Orc Underground Cave 1F	dungeon
+orc_d01_c	Orc Underground Cave 1F	dungeon
+orc_d01_d	Orc Underground Cave 1F	dungeon
+orc_d01_y	Orc Underground Cave 1F	dungeon
+orc_d01_z	Orc Underground Cave 1F	dungeon
+orc_d02_a	Orc Underground Cave 2F	dungeon
+orc_d02_b	Orc Underground Cave 2F	dungeon
+orc_d02_c	Orc Underground Cave 2F	dungeon
+orc_d02_d	Orc Underground Cave 2F	dungeon
+orc_d02_y	Orc Underground Cave 2F	dungeon
+orc_d02_z	Orc Underground Cave 2F	dungeon
+orcsdun01	Orc Underground Cave 1F	dungeon
+orcsdun02	Orc Underground Cave 2F	dungeon
+pay_arche	Payon Archer Village	village
+pay_d00_a	Payon Cave 1F	dungeon
+pay_d00_b	Payon Cave 1F	dungeon
+pay_d00_c	Payon Cave 1F	dungeon
+pay_d00_d	Payon Cave 1F	dungeon
+pay_d00_y	Payon Cave 1F	dungeon
+pay_d00_z	Payon Cave 1F	dungeon
+pay_d01_a	Payon Cave 2F	dungeon
+pay_d01_b	Payon Cave 2F	dungeon
+pay_d01_c	Payon Cave 2F	dungeon
+pay_d01_d	Payon Cave 2F	dungeon
+pay_d01_y	Payon Cave 2F	dungeon
+pay_d01_z	Payon Cave 2F	dungeon
+pay_d02_a	Payon Cave 3F	dungeon
+pay_d02_b	Payon Cave 3F	dungeon
+pay_d02_c	Payon Cave 3F	dungeon
+pay_d02_d	Payon Cave 3F	dungeon
+pay_d02_y	Payon Cave 3F	dungeon
+pay_d02_z	Payon Cave 3F	dungeon
+pay_d03_a	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d03_b	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d03_c	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d03_d	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d03_y	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d03_z	Payon Cave 4F (Abandoned Village)	dungeon
+pay_d04_a	Payon Cave 5F (Abandoned Village)	dungeon
+pay_d04_b	Payon Cave 5F (Abandoned Village)	dungeon
+pay_d04_c	Payon Cave 5F (Abandoned Village)	dungeon
+pay_d04_d	Payon Cave 5F (Abandoned Village)	dungeon
+pay_d04_y	Payon Cave 5F (Abandoned Village)	dungeon
+pay_d04_z	Payon Cave 5F (Abandoned Village)	dungeon
+pay_dc01	Payon Cave 1F	dungeon
+pay_dc02	Secret Place	dungeon
+pay_dun00	Payon Cave 1F	dungeon
+pay_dun01	Payon Cave 2F	dungeon
+pay_dun02	Payon Cave 3F	dungeon
+pay_dun03	Payon Cave 4F (Abandoned Village)	dungeon
+pay_dun04	Payon Cave 5F (Abandoned Village)	dungeon
+pay_f01_a	Payon Forest	field
+pay_f01_b	Payon Forest	field
+pay_f01_c	Payon Forest	field
+pay_f01_d	Payon Forest	field
+pay_f01_y	Payon Forest	field
+pay_f01_z	Payon Forest	field
+pay_f02_a	Payon Forest	field
+pay_f02_b	Payon Forest	field
+pay_f02_c	Payon Forest	field
+pay_f02_d	Payon Forest	field
+pay_f02_y	Payon Forest	field
+pay_f02_z	Payon Forest	field
+pay_f03_a	Payon Forest	field
+pay_f03_b	Payon Forest	field
+pay_f03_c	Payon Forest	field
+pay_f03_d	Payon Forest	field
+pay_f03_y	Payon Forest	field
+pay_f03_z	Payon Forest	field
+pay_f04_a	Sograt Desert	field
+pay_f04_b	Sograt Desert	field
+pay_f04_c	Sograt Desert	field
+pay_f04_d	Sograt Desert	field
+pay_f04_y	Sograt Desert	field
+pay_f04_z	Sograt Desert	field
+pay_f06_a	Payon Forest	field
+pay_f06_b	Payon Forest	field
+pay_f06_c	Payon Forest	field
+pay_f06_d	Payon Forest	field
+pay_f06_y	Payon Forest	field
+pay_f06_z	Payon Forest	field
+pay_f07_a	Payon Forest	field
+pay_f07_b	Payon Forest	field
+pay_f07_c	Payon Forest	field
+pay_f07_d	Payon Forest	field
+pay_f07_y	Payon Forest	field
+pay_f07_z	Payon Forest	field
+pay_f08_a	Payon Forest	field
+pay_f08_b	Payon Forest	field
+pay_f08_c	Payon Forest	field
+pay_f08_d	Payon Forest	field
+pay_f08_y	Payon Forest	field
+pay_f08_z	Payon Forest	field
+pay_f09_a	Payon Forest	field
+pay_f09_b	Payon Forest	field
+pay_f09_c	Payon Forest	field
+pay_f09_d	Payon Forest	field
+pay_f09_y	Payon Forest	field
+pay_f09_z	Payon Forest	field
+pay_f10_a	Payon Forest	field
+pay_f10_b	Payon Forest	field
+pay_f10_c	Payon Forest	field
+pay_f10_d	Payon Forest	field
+pay_f10_y	Payon Forest	field
+pay_f10_z	Payon Forest	field
+pay_fild01	Payon Forest	field
+pay_fild02	Payon Forest	field
+pay_fild03	Payon Forest	field
+pay_fild04	Sograt Desert	field
+pay_fild06	Payon Forest	field
+pay_fild07	Payon Forest	field
+pay_fild08	Payon Forest	field
+pay_fild09	Payon Forest	field
+pay_fild10	Payon Forest	field
+pay_gld	Greenwood Lake	siege
+pay_mk	Payon Market Street	village
+payg_cas01	Bright Arbor	siege
+payg_cas02	Sacred Palace	siege
+payg_cas03	Holy Shadow	siege
+payg_cas04	Scarlet Palace	siege
+payg_cas05	Bamboo Grove Hill	siege
+payon	Payon, the Mountain Village	village
+payon_in01	Inside Payon	
+payon_in02	Inside Payon	
+payon_in03	Inside Payon	
+pbse	Baby Shark's Playground	dungeon
+prontera	Prontera	village
+prt_ca01	Prontera Castle B1F	dungeon
+prt_ca02	Prontera Castle B2F	dungeon
+prt_cas	Central Palace of Prontera	village
+prt_cas_q	Prontera Annex Palace	village
+prt_castle	Inside Prontera Castle	village
+prt_church	Inside Prontera Sanctuary	village
+prt_d01_a	Culvert 1F	dungeon
+prt_d01_b	Culvert 1F	dungeon
+prt_d01_c	Culvert 1F	dungeon
+prt_d01_d	Culvert 1F	dungeon
+prt_d01_y	Culvert 1F	dungeon
+prt_d01_z	Culvert 1F	dungeon
+prt_d02_a	Culvert 2F	dungeon
+prt_d02_b	Culvert 2F	dungeon
+prt_d02_c	Culvert 2F	dungeon
+prt_d02_d	Culvert 2F	dungeon
+prt_d02_y	Culvert 2F	dungeon
+prt_d02_z	Culvert 2F	dungeon
+prt_d03_a	Culvert 3F	dungeon
+prt_d03_b	Culvert 3F	dungeon
+prt_d03_c	Culvert 3F	dungeon
+prt_d03_d	Culvert 3F	dungeon
+prt_d03_y	Culvert 3F	dungeon
+prt_d03_z	Culvert 3F	dungeon
+prt_d04_a	Culvert 4F	dungeon
+prt_d04_b	Culvert 4F	dungeon
+prt_d04_c	Culvert 4F	dungeon
+prt_d04_d	Culvert 4F	dungeon
+prt_d04_y	Culvert 4F	dungeon
+prt_d04_z	Culvert 4F	dungeon
+prt_f00_a	Prontera Field	field
+prt_f00_b	Prontera Field	field
+prt_f00_c	Prontera Field	field
+prt_f00_d	Prontera Field	field
+prt_f00_y	Prontera Field	field
+prt_f00_z	Prontera Field	field
+prt_f01_a	Prontera Field	field
+prt_f01_b	Prontera Field	field
+prt_f01_c	Prontera Field	field
+prt_f01_d	Prontera Field	field
+prt_f01_y	Prontera Field	field
+prt_f01_z	Prontera Field	field
+prt_f02_a	Prontera Field	field
+prt_f02_b	Prontera Field	field
+prt_f02_c	Prontera Field	field
+prt_f02_d	Prontera Field	field
+prt_f02_y	Prontera Field	field
+prt_f02_z	Prontera Field	field
+prt_f03_a	Prontera Field	field
+prt_f03_b	Prontera Field	field
+prt_f03_c	Prontera Field	field
+prt_f03_d	Prontera Field	field
+prt_f03_y	Prontera Field	field
+prt_f03_z	Prontera Field	field
+prt_f04_a	Prontera Field	field
+prt_f04_b	Prontera Field	field
+prt_f04_c	Prontera Field	field
+prt_f04_d	Prontera Field	field
+prt_f04_y	Prontera Field	field
+prt_f04_z	Prontera Field	field
+prt_f05_a	Prontera Field	field
+prt_f05_b	Prontera Field	field
+prt_f05_c	Prontera Field	field
+prt_f05_d	Prontera Field	field
+prt_f05_y	Prontera Field	field
+prt_f05_z	Prontera Field	field
+prt_f06_a	Prontera Field	field
+prt_f06_b	Prontera Field	field
+prt_f06_c	Prontera Field	field
+prt_f06_d	Prontera Field	field
+prt_f06_y	Prontera Field	field
+prt_f06_z	Prontera Field	field
+prt_f07_a	Prontera Field	field
+prt_f07_b	Prontera Field	field
+prt_f07_c	Prontera Field	field
+prt_f07_d	Prontera Field	field
+prt_f07_y	Prontera Field	field
+prt_f07_z	Prontera Field	field
+prt_f08_a	Prontera Field	field
+prt_f08_b	Prontera Field	field
+prt_f08_c	Prontera Field	field
+prt_f08_d	Prontera Field	field
+prt_f08_y	Prontera Field	field
+prt_f08_z	Prontera Field	field
+prt_f09_a	Prontera Field	field
+prt_f09_b	Prontera Field	field
+prt_f09_c	Prontera Field	field
+prt_f09_d	Prontera Field	field
+prt_f09_y	Prontera Field	field
+prt_f09_z	Prontera Field	field
+prt_f10_a	Prontera Field	field
+prt_f10_b	Prontera Field	field
+prt_f10_c	Prontera Field	field
+prt_f10_d	Prontera Field	field
+prt_f10_y	Prontera Field	field
+prt_f10_z	Prontera Field	field
+prt_f11_a	Prontera Field	field
+prt_f11_b	Prontera Field	field
+prt_f11_c	Prontera Field	field
+prt_f11_d	Prontera Field	field
+prt_f11_y	Prontera Field	field
+prt_f11_z	Prontera Field	field
+prt_fild00	Prontera Field	field
+prt_fild01	Prontera Field	field
+prt_fild02	Prontera Field	field
+prt_fild03	Prontera Field	field
+prt_fild04	Prontera Field	field
+prt_fild05	Prontera Field	field
+prt_fild06	Prontera Field	field
+prt_fild07	Prontera Field	field
+prt_fild08	Prontera Field	field
+prt_fild09	Prontera Field	field
+prt_fild10	Prontera Field	field
+prt_fild11	Prontera Field	field
+prt_gld	Valkyrie Realm	siege
+prt_in	Inside Prontera	
+prt_maze01	Labyrinth Forest 1F	dungeon
+prt_maze02	Labyrinth Forest 2F	dungeon
+prt_maze03	Labyrinth Forest 3F	dungeon
+prt_mk	Prontera Market Street	village
+prt_mk_g1	Prontera Market Street	village
+prt_mk_g2	Prontera Market Street	village
+prt_monk	St. Capitolina Abbey	noname
+prt_pri00	Prison of Prontera	
+prt_sewb1	Sewer Tunnel 1F	dungeon
+prt_sewb2	Sewer Tunnel 2F	dungeon
+prt_sewb3	Sewer Tunnel 3F	dungeon
+prt_sewb4	Sewer Tunnel 4F	dungeon
+prtg_cas01	Kriemhild	siege
+prtg_cas02	Swanhild	siege
+prtg_cas03	Lazreagues	siege
+prtg_cas04	Skogul	siege
+prtg_cas05	Gondul	siege
+pry_d01_a	Pyramid 1F	dungeon
+pry_d01_b	Pyramid 1F	dungeon
+pry_d01_c	Pyramid 1F	dungeon
+pry_d01_d	Pyramid 1F	dungeon
+pry_d01_y	Pyramid 1F	dungeon
+pry_d01_z	Pyramid 1F	dungeon
+pry_d02_a	Pyramid 2F	dungeon
+pry_d02_b	Pyramid 2F	dungeon
+pry_d02_c	Pyramid 2F	dungeon
+pry_d02_d	Pyramid 2F	dungeon
+pry_d02_y	Pyramid 2F	dungeon
+pry_d02_z	Pyramid 2F	dungeon
+pry_d03_a	Pyramid 3F	dungeon
+pry_d03_b	Pyramid 3F	dungeon
+pry_d03_c	Pyramid 3F	dungeon
+pry_d03_d	Pyramid 3F	dungeon
+pry_d03_y	Pyramid 3F	dungeon
+pry_d03_z	Pyramid 3F	dungeon
+pry_d04_a	Pyramid 4F	dungeon
+pry_d04_b	Pyramid 4F	dungeon
+pry_d04_c	Pyramid 4F	dungeon
+pry_d04_d	Pyramid 4F	dungeon
+pry_d04_y	Pyramid 4F	dungeon
+pry_d04_z	Pyramid 4F	dungeon
+pry_d05_a	Pyramid B1F	dungeon
+pry_d05_b	Pyramid B1F	dungeon
+pry_d05_c	Pyramid B1F	dungeon
+pry_d05_d	Pyramid B1F	dungeon
+pry_d05_y	Pyramid B1F	dungeon
+pry_d05_z	Pyramid B1F	dungeon
+pry_d06_a	Pyramid B2F	dungeon
+pry_d06_b	Pyramid B2F	dungeon
+pry_d06_c	Pyramid B2F	dungeon
+pry_d06_d	Pyramid B2F	dungeon
+pry_d06_y	Pyramid B2F	dungeon
+pry_d06_z	Pyramid B2F	dungeon
+sec_in01	Inside Valhalla	
+sec_in02	Inside Valhalla	
+sec_pri	Chamber of Atonement (Valhalla Palace)	
+sp_d01_a	Sphinx B1F	dungeon
+sp_d01_b	Sphinx B1F	dungeon
+sp_d01_c	Sphinx B1F	dungeon
+sp_d01_d	Sphinx B1F	dungeon
+sp_d01_y	Sphinx B1F	dungeon
+sp_d01_z	Sphinx B1F	dungeon
+sp_d02_a	Sphinx B2F	dungeon
+sp_d02_b	Sphinx B2F	dungeon
+sp_d02_c	Sphinx B2F	dungeon
+sp_d02_d	Sphinx B2F	dungeon
+sp_d02_y	Sphinx B2F	dungeon
+sp_d02_z	Sphinx B2F	dungeon
+sp_d03_a	Sphinx B3F	dungeon
+sp_d03_b	Sphinx B3F	dungeon
+sp_d03_c	Sphinx B3F	dungeon
+sp_d03_d	Sphinx B3F	dungeon
+sp_d03_y	Sphinx B3F	dungeon
+sp_d03_z	Sphinx B3F	dungeon
+sp_d04_a	Sphinx B4F	dungeon
+sp_d04_b	Sphinx B4F	dungeon
+sp_d04_c	Sphinx B4F	dungeon
+sp_d04_d	Sphinx B4F	dungeon
+sp_d04_y	Sphinx B4F	dungeon
+sp_d04_z	Sphinx B4F	dungeon
+sp_d05_a	Sphinx B5F	dungeon
+sp_d05_b	Sphinx B5F	dungeon
+sp_d05_c	Sphinx B5F	dungeon
+sp_d05_d	Sphinx B5F	dungeon
+sp_d05_y	Sphinx B5F	dungeon
+sp_d05_z	Sphinx B5F	dungeon
+tra_fild	Prontera Training Ground	field
+tre_d01_a	Sunken Ship 1F	dungeon
+tre_d01_b	Sunken Ship 1F	dungeon
+tre_d01_c	Sunken Ship 1F	dungeon
+tre_d01_d	Sunken Ship 1F	dungeon
+tre_d01_y	Sunken Ship 1F	dungeon
+tre_d01_z	Sunken Ship 1F	dungeon
+tre_d02_a	Sunken Ship 2F	dungeon
+tre_d02_b	Sunken Ship 2F	dungeon
+tre_d02_c	Sunken Ship 2F	dungeon
+tre_d02_d	Sunken Ship 2F	dungeon
+tre_d02_y	Sunken Ship 2F	dungeon
+tre_d02_z	Sunken Ship 2F	dungeon
+treasure01	Sunken Ship 1F	dungeon
+treasure02	Sunken Ship 2F	dungeon
+treasure_n1	Izlude Shipwreck 1F	dungeon
+treasure_n2	Izlude Shipwreck 2F	dungeon
+tu_ac01_a	Academy 1F	noname
+tu_ac01_b	Academy 1F	noname
+tu_ac01_c	Academy 1F	noname
+tu_ac01_d	Academy 1F	noname
+tu_ac01_e	Academy 1F	noname
+tu_ac01_f	Academy 1F	noname
+tu_ac01_g	Academy 1F	noname
+tu_ac01_h	Academy 1F	noname
+tu_ac01_i	Academy 1F	noname
+tu_ac01_j	Academy 1F	noname
+tu_ac02_a	Academy 2F	noname
+tu_ac02_b	Academy 2F	noname
+tu_ac02_c	Academy 2F	noname
+tu_ac02_d	Academy 2F	noname
+tu_ac02_e	Academy 2F	noname
+tu_ac02_f	Academy 2F	noname
+tu_ac02_g	Academy 2F	noname
+tu_ac02_h	Academy 2F	noname
+tu_ac02_i	Academy 2F	noname
+tu_ac02_j	Academy 2F	noname
+tu_arche_a	Payon Archer Village	village
+tu_arche_b	Payon Archer Village	village
+tu_arche_c	Payon Archer Village	village
+tu_arche_d	Payon Archer Village	village
+tu_arche_e	Payon Archer Village	village
+tu_arche_f	Payon Archer Village	village
+tu_arche_g	Payon Archer Village	village
+tu_arche_h	Payon Archer Village	village
+tu_arche_i	Payon Archer Village	village
+tu_arche_j	Payon Archer Village	
+tu_dc01_a	Payon Cave 1F	dungeon
+tu_dc01_b	Payon Cave 1F	dungeon
+tu_dc01_c	Payon Cave 1F	dungeon
+tu_dc01_d	Payon Cave 1F	dungeon
+tu_dc01_e	Payon Cave 1F	dungeon
+tu_dc01_f	Payon Cave 1F	dungeon
+tu_dc01_g	Payon Cave 1F	dungeon
+tu_dc01_h	Payon Cave 1F	dungeon
+tu_dc01_i	Payon Cave 1F	dungeon
+tu_dc01_j	Payon Cave 1F	dungeon
+tu_dc02_a	Secret Place	dungeon
+tu_dc02_b	Secret Place	dungeon
+tu_dc02_c	Secret Place	dungeon
+tu_dc02_d	Secret Place	dungeon
+tu_dc02_e	Secret Place	dungeon
+tu_dc02_f	Secret Place	dungeon
+tu_dc02_g	Secret Place	dungeon
+tu_dc02_h	Secret Place	dungeon
+tu_dc02_i	Secret Place	dungeon
+tu_dc02_j	Secret Place	dungeon
+tu_f01_a	Payon Forest	field
+tu_f01_b	Payon Forest	field
+tu_f01_c	Payon Forest	field
+tu_f01_d	Payon Forest	field
+tu_f01_e	Payon Forest	field
+tu_f01_f	Payon Forest	field
+tu_f01_g	Payon Forest	field
+tu_f01_h	Payon Forest	field
+tu_f01_i	Payon Forest	field
+tu_f01_j	Payon Forest	field
+tu_fild_a	Criatura Region	field
+tu_fild_b	Criatura Region	field
+tu_fild_c	Criatura Region	field
+tu_fild_d	Criatura Region	field
+tu_fild_e	Criatura Region	field
+tu_fild_f	Criatura Region	field
+tu_fild_g	Criatura Region	field
+tu_fild_h	Criatura Region	field
+tu_fild_i	Criatura Region	field
+tu_fild_j	Criatura Region	field
+tu_pay_a	Payon, the Mountain Village	village
+tu_pay_b	Payon, the Mountain Village	village
+tu_pay_c	Payon, the Mountain Village	village
+tu_pay_d	Payon, the Mountain Village	village
+tu_pay_e	Payon, the Mountain Village	village
+tu_pay_f	Payon, the Mountain Village	village
+tu_pay_g	Payon, the Mountain Village	village
+tu_pay_h	Payon, the Mountain Village	village
+tu_pay_i	Payon, the Mountain Village	village
+tu_pay_j	Payon, the Mountain Village	village
+tu_town_a	Izlude, the Satellite City	village
+tu_town_b	Izlude, the Satellite City	village
+tu_town_c	Izlude, the Satellite City	village
+tu_town_d	Izlude, the Satellite City	village
+tu_town_e	Izlude, the Satellite City	village
+tu_town_f	Izlude, the Satellite City	village
+tu_town_g	Izlude, the Satellite City	village
+tu_town_h	Izlude, the Satellite City	village
+tu_town_i	Izlude, the Satellite City	village
+tu_town_j	Izlude, the Satellite City	village
+um_dun01	Carpenter's Shop in the Tree	dungeon
+um_dun02	Passage to a Foreign World	dungeon
+um_f01_a	Luluka Forest in Umbala	field
+um_f01_b	Luluka Forest in Umbala	field
+um_f01_c	Luluka Forest in Umbala	field
+um_f01_d	Luluka Forest in Umbala	field
+um_f01_y	Luluka Forest in Umbala	field
+um_f01_z	Luluka Forest in Umbala	field
+um_f02_a	Umbala Hoomga Forest	field
+um_f02_b	Umbala Hoomga Forest	field
+um_f02_c	Umbala Hoomga Forest	field
+um_f02_d	Umbala Hoomga Forest	field
+um_f02_y	Umbala Hoomga Forest	field
+um_f02_z	Umbala Hoomga Forest	field
+um_f03_a	Kalala Swamp in Umbala	field
+um_f03_b	Kalala Swamp in Umbala	field
+um_f03_c	Kalala Swamp in Umbala	field
+um_f03_d	Kalala Swamp in Umbala	field
+um_f03_y	Kalala Swamp in Umbala	field
+um_f03_z	Kalala Swamp in Umbala	field
+um_f04_a	Hoomga Jungle in Umbala	field
+um_f04_b	Hoomga Jungle in Umbala	field
+um_f04_c	Hoomga Jungle in Umbala	field
+um_f04_d	Hoomga Jungle in Umbala	field
+um_f04_y	Hoomga Jungle in Umbala	field
+um_f04_z	Hoomga Jungle in Umbala	field
+um_fild01	Luluka Forest in Umbala	field
+um_fild02	Umbala Hoomga Forest	field
+um_fild03	Kalala Swamp in Umbala	field
+um_fild04	Hoomga Jungle in Umbala	field
+um_in	Inside Umbala	
+umbala	Utan Tribe's Village, Umbala	village
+xma_d01_a	Toy Factory Storage	dungeon
+xma_d01_b	Toy Factory Storage	dungeon
+xma_d01_z	Toy Factory Storage	dungeon
+xma_d02_a	Toy Factory Sorting Room	dungeon
+xma_d02_b	Toy Factory Sorting Room	dungeon
+xma_d02_z	Toy Factory Sorting Room	dungeon
+xma_f01_a	Lutie Field	dungeon
+xma_f01_b	Lutie Field	dungeon
+xma_f01_z	Lutie Field	dungeon
+xmas	Lutie, the Snow Village	village
+xmas_dun01	Toy Factory Storage	dungeon
+xmas_dun02	Toy Factory Sorting Room	dungeon
+xmas_fild01	Lutie Field	field
+xmas_in	Inside Lutie	
+ztw_e01_a	Summer Festival Grounds	field
+ztw_e01_b	Summer Festival Grounds	field
+ztw_e01_z	Summer Festival Grounds	field
+ztw_e03_a	Lutie Plaza	field
+ztw_e03_b	Lutie Plaza	field
+ztw_e03_z	Lutie Plaza	field
+ztw_evt01	Summer Festival Grounds	field
+ztw_evt03	Lutie Plaza	field

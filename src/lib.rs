@@ -34,6 +34,7 @@ pub mod market;
 pub mod market_net;
 pub mod market_ocr;
 pub mod market_server;
+pub mod mapnames;
 pub mod mapshare;
 pub mod mobbars;
 pub mod namebook;
