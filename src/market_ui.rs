@@ -259,7 +259,7 @@ impl App {
                     egui::TextEdit::singleline(&mut self.market.query)
                         .id(id)
                         .frame(egui::Frame::NONE)
-                        .hint_text(RichText::new("Item suchen, z. B. Elunium").color(MUTED))
+                        .hint_text(RichText::new("Item oder Affix suchen, z. B. Elunium oder MATK").color(MUTED))
                         .desired_width(w)
                         .font(reg(14.0)),
                 );
@@ -332,7 +332,12 @@ impl App {
             Some(Ok(hits)) if hits.is_empty() && q.is_empty() => {
                 muted(ui, "Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier.")
             }
-            Some(Ok(hits)) if hits.is_empty() => muted(ui, "Kein Item mit Preisen gefunden."),
+            Some(Ok(hits)) if hits.is_empty() => {
+                let by_affix = matches!(&st.affix_search.result, Some(Ok(o)) if !o.is_empty() && st.affix_search.key.trim() == q);
+                if !by_affix {
+                    muted(ui, "Kein Item mit Preisen gefunden.");
+                }
+            }
             Some(Ok(hits)) => {
                 if q.is_empty() {
                     ui.label(RichText::new("Meistgehandelt").font(semi(11.5)).color(MUTED));
@@ -365,6 +370,52 @@ impl App {
                         market::detail(&h.item);
                     }
                 }
+            }
+        }
+        self.affix_hits(ui, st, &q);
+    }
+
+    /// Pieces whose options match the search text ("MATK", "Demon"), across all items.
+    fn affix_hits(&mut self, ui: &mut egui::Ui, st: &MarketState, q: &str) {
+        let Some(Ok(hits)) = st.affix_search.result.as_ref().filter(|_| !q.is_empty() && st.affix_search.key.trim() == q) else { return };
+        if hits.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new("Mit diesen Affixen").font(semi(11.5)).color(MUTED));
+        ui.add_space(2.0);
+        for o in hits.iter().take(if self.market.selected.is_some() { 3 } else { 8 }) {
+            let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
+            let p = ui.painter();
+            if row.hovered() {
+                p.rect_filled(r, CornerRadius::same(8), SURFACE);
+            }
+            let selling = o.kind == StoreKind::Vending;
+            let color = if selling { BASE } else { JOB };
+            let price = zeny_short(o.price as f64);
+            let room = ((r.width() - 40.0 - price.chars().count() as f32 * 9.0) / 7.4).max(8.0) as usize;
+            let top = r.top() + 12.0;
+            p.text(Pos2::new(r.left() + 10.0, top), Align2::LEFT_CENTER, cut(&o.item, room), reg(13.5), TEXT);
+            p.text(Pos2::new(r.right() - 12.0, top), Align2::RIGHT_CENTER, price, semi(14.0), color);
+            let affixes = cut(&o.affixes.join(" · "), ((r.width() - 24.0) / 6.4) as usize);
+            p.text(Pos2::new(r.left() + 10.0, top + 17.0), Align2::LEFT_CENTER, affixes, reg(11.0), AFFIX);
+            let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
+            match (o.merchant.trim(), o.shop.trim()) {
+                ("", "") => {}
+                ("", s) => parts.push(cut(s, 24)),
+                (m, _) => parts.push(cut(m, 24)),
+            }
+            if !o.map.trim().is_empty() {
+                parts.push(map_name(&o.map));
+            }
+            parts.push(ago(o.seen_at));
+            p.text(Pos2::new(r.left() + 10.0, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
+            let row = row.on_hover_text(o.affixes.join("\n"));
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.market.selected = Some(o.item.clone());
+                self.market.detail_at = Some(Instant::now());
+                self.market.all_offers = false;
+                market::detail(&o.item);
             }
         }
     }

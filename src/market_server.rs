@@ -13,8 +13,10 @@
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
 //! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first.
-//! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (title of the
-//!   store, kind, price, amount, map, last seen), newest first.
+//! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
+//!   of the store, kind, price, amount, map, last seen, options of the piece), newest first.
+//! - `GET /api/v1/affixes?q=matk demon&days=30`: pieces whose options contain all the words,
+//!   newest first, with their item and store.
 //! - `GET /api/v1/health`.
 //! All take an optional `server=` (the server label of the prices).
 //!
@@ -372,9 +374,60 @@ impl Db {
             if out.len() >= limit {
                 continue;
             }
-            out.push(market::Offer { shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            out.push(market::Offer { item: String::new(), shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
         }
         Ok(Some(out))
+    }
+
+    /// Pieces of any item whose options contain every word of `q` (case aside), newest first: one
+    /// row per item, merchant, store, kind, price and map.
+    pub fn affix_search(&self, q: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
+        let Some(first) = words.first() else { return Ok(Vec::new()) };
+        let esc: String = first.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes FROM obs
+                 WHERE affixes != '' AND lower(affixes) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
+                 ORDER BY seen_at DESC LIMIT 5000",
+            )
+            .map_err(|e| e.to_string())?;
+        let since = now - days.clamp(1, 90) as i64 * 86_400;
+        let rows = st
+            .query_map(params![format!("%{}%", esc), since, server], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok);
+        let mut out: Vec<market::Offer> = Vec::new();
+        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes) in rows {
+            let lower = affixes.to_lowercase();
+            if !words.iter().all(|w| lower.contains(w.as_str())) {
+                continue;
+            }
+            let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
+            let price = price.max(0) as u64;
+            if out.iter().any(|o| o.item == item && o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
+                continue;
+            }
+            let affixes = affixes.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect();
+            out.push(market::Offer { item, shop, merchant, affixes, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, seen_at });
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Daily medians of the last `days` days (today included), oldest first; days without
@@ -874,6 +927,14 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("GET", "/api/v1/affixes") => {
+            let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 90);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search(&q, days, &server, unix, OFFERS_LIMIT)) {
+                Ok(offers) => Response::json(200, &serde_json::json!({ "offers": offers })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/items") => {
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
             let found = shared.db.lock().map_err(|e| e.to_string()).and_then(|db| {
@@ -896,7 +957,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             let stored = shared.db.lock().map_or(0, |d| d.count());
             Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored }))
         }
-        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
+        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/health") => Response::error(405, "method not allowed"),
         _ => Response::error(404, "not found"),
     }
 }
@@ -1037,13 +1098,21 @@ mod tests {
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].merchant, "Shopkeeper_7");
         assert_eq!(offers[0].affixes, ["MATK +23", "Variable Casting Time -10%"], "the options go with the row");
+        // Looking for options across items: every word must be in them.
+        let staff = Observation { merchant: Some("Mage_Shop".into()), affixes: vec!["MATK +5%".into(), "Magical Damage to Demon Monsters +5%".into()], seen_at: now - 10, ..o("Staff", 99_000, StoreKind::Vending, 10) };
+        db.insert(INSTALL, &[staff], now).unwrap();
+        let found = |q: &str| db.affix_search(q, 30, "", now, 60).unwrap().iter().map(|o| (o.item.clone(), o.price)).collect::<Vec<_>>();
+        assert_eq!(found("matk"), [("Staff".to_string(), 99_000), ("Arc Wand".to_string(), 2_599_999)], "newest first");
+        assert_eq!(found("demon matk"), [("Staff".to_string(), 99_000)]);
+        assert_eq!(found("Variable casting"), [("Arc Wand".to_string(), 2_599_999)]);
+        assert!(found("hit +").is_empty() && found("").is_empty() && found("100%_").is_empty());
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();
         let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
         assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().count(), 9, "opening again changes nothing");
+        assert_eq!(Db::open(&path).unwrap().count(), 10, "opening again changes nothing");
     }
 
     #[test]

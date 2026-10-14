@@ -497,6 +497,9 @@ pub struct ItemDetail {
 /// many, where, when last, and the options of the piece when its item window was opened.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
+    /// The item, in lists across items (the search by options); empty in an item's own list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub item: String,
     /// Empty: no title known.
     #[serde(default)]
     pub shop: String,
@@ -543,6 +546,8 @@ pub struct MarketState {
     /// The own server on the internet through Tailscale Funnel.
     pub funnel: crate::funnel::FunnelState,
     pub search: Query<Vec<ItemHit>>,
+    /// Pieces whose options match the search text.
+    pub affix_search: Query<Vec<Offer>>,
     pub detail: Query<ItemDetail>,
     /// Market prices for the price list, by item (lower case).
     pub batch: HashMap<String, PriceInfo>,
@@ -900,9 +905,18 @@ impl Worker {
 
     fn query_search(&self, q: String) {
         let text = q.trim().to_string();
-        self.ask(q, |s| &mut s.search, move |url| {
+        let words = text.clone();
+        self.ask(q.clone(), |s| &mut s.search, move |url| {
             let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}", url, enc(&text)))?;
             Ok(v.items)
+        });
+        // The same text among the options of the pieces ("MATK", "Demon"); servers before 1.2.5
+        // do not know this, then there are none.
+        self.ask(q, |s| &mut s.affix_search, move |url| {
+            if words.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
+                return Ok(Vec::new());
+            }
+            Ok(get_json::<OffersReply>(&format!("{}/api/v1/affixes?q={}&days=30", url, enc(&words))).map_or_else(|_| Vec::new(), |r| r.offers))
         });
     }
 
