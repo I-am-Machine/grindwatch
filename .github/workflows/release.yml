@@ -1,0 +1,110 @@
+# Publishes every new version for the update button: when `version` in Cargo.toml on main has
+# no release yet, builds the Windows exe, creates the GitHub release `v<version>` with
+# Grindwatch.exe and Grindwatch.exe.sha256 (where the tracker's update check looks, see
+# src/update.rs) and puts the same two files on gh-pages for the download page.
+#
+# So a new version for the players is: raise `version` in Cargo.toml, commit, push to main.
+# Pushes without a version change build nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: x86_64-pc-windows-gnu
+      EXE: Grindwatch.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Keine Version in Cargo.toml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$version gibt es schon, nichts zu tun."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Toolchain
+        if: steps.v.outputs.new == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          rustup target add "$TARGET"
+
+      - uses: actions/cache@v4
+        if: steps.v.outputs.new == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-gnu-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-gnu-
+
+      - name: Build
+        if: steps.v.outputs.new == 'true'
+        run: |
+          cargo build --release --locked --target "$TARGET"
+          mkdir -p dist
+          cp "target/$TARGET/release/grindwatch.exe" "dist/$EXE"
+          [[ "$(head -c 2 "dist/$EXE")" == "MZ" ]] || { echo "Kein Windows-Programm"; exit 1; }
+          (cd dist && sha256sum "$EXE" > "$EXE.sha256")
+          cat "dist/$EXE.sha256"
+
+      - name: Notes
+        if: steps.v.outputs.new == 'true'
+        run: |
+          last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          {
+            echo "## Neu in ${{ steps.v.outputs.version }}"
+            echo
+            git log --no-merges --format='- %s' ${last:+"$last..HEAD"} | head -n 20
+          } > dist/notizen.md
+          cat dist/notizen.md
+
+      # gh uploads the files to a draft and publishes it afterwards, so the update check (which
+      # never sees drafts) cannot find a release without its exe.
+      - name: Release
+        if: steps.v.outputs.new == 'true'
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          gh release create "v$v" "dist/$EXE" "dist/$EXE.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Grindwatch $v" --notes-file dist/notizen.md --latest
+
+      - name: Download page
+        if: steps.v.outputs.new == 'true'
+        run: |
+          git config user.name "I-Am-Machine"
+          git config user.email "42501520+I-am-Machine@users.noreply.github.com"
+          git fetch -q origin gh-pages
+          git worktree add -q pages origin/gh-pages
+          cp "dist/$EXE" "dist/$EXE.sha256" pages/
+          cd pages
+          git add "$EXE" "$EXE.sha256"
+          if git diff --cached --quiet; then
+            echo "Downloadseite ist schon aktuell."
+          else
+            git commit -q -m "Grindwatch ${{ steps.v.outputs.version }}"
+            git push -q origin HEAD:gh-pages
+          fi

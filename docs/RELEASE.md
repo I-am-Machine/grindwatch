@@ -2,12 +2,20 @@
 
 Code und fertige Versionen liegen im öffentlichen `I-am-Machine/grindwatch`, die Versionen als GitHub-Releases, jeweils mit zwei Dateien: `Grindwatch.exe` und `Grindwatch.exe.sha256`. Der Tracker fragt beim Start und dann alle 6 Stunden `GET https://api.github.com/repos/I-am-Machine/grindwatch/releases/latest` ab (ohne Token, mit ETag) und vergleicht `tag_name` (`v1.2.0`) mit seiner Version aus `Cargo.toml`.
 
-## Einmalig
+## Automatisch (der normale Weg)
+
+`version` in `Cargo.toml` (und `Cargo.lock`) erhöhen, committen, auf `main` pushen. Der Workflow `.github/workflows/release.yml` sieht, dass es zu dieser Version noch kein Release gibt, baut die exe, legt das Release `v<version>` mit `Grindwatch.exe` und `.sha256` an (Notizen: Commit-Titel seit dem letzten Tag) und legt dieselben zwei Dateien auf `gh-pages` für die Downloadseite. Ab dann zeigt jeder laufende Tracker den Update-Knopf (spätestens nach 6 Stunden oder sofort mit „Nach Updates suchen“ bzw. Neustart). Pushes ohne neue Version bauen nichts.
+
+Ohne Versionssprung gibt es keinen Knopf: Der Tracker bietet nur Versionen an, die höher sind als seine eigene.
+
+## Von Hand mit `tools/release.sh`
+
+### Einmalig
 
 - `gh auth login` mit einem Token, das Releases in `grindwatch` schreiben darf (Fine-grained Token: nur `grindwatch`, Contents: Read and write).
 - Den Versions-Commit vor dem Release pushen: Das Release setzt seinen Tag auf den aktuellen Stand von `main` auf GitHub.
 
-## Release
+### Release
 
 ```
 tools/release.sh --dry-run 1.2.0        # nur bauen und Prüfsumme, nichts wird gesendet
