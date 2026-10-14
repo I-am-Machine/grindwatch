@@ -575,6 +575,13 @@ impl Step<'_> {
 /// lines the same picture (size and fingerprint) gave in that scan, else in any scan of the
 /// recording, else from `fallback` (Windows OCR, or nothing). `each` gets every scan's outcome.
 pub fn replay(dir: &Path, scans: &[RecScan], db: &mut Prices, fallback: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>, each: &mut dyn FnMut(Step)) {
+    replay_with(dir, scans, db, fallback, &mut ShopWatch::default, each)
+}
+
+/// [`replay`] with `watch` making the `ShopWatch` of each run and client (an empty one in the
+/// replay; the tests give one that takes the client's descriptions as read, as their live watch
+/// does).
+pub fn replay_with(dir: &Path, scans: &[RecScan], db: &mut Prices, fallback: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>, watch: &mut dyn FnMut() -> ShopWatch, each: &mut dyn FnMut(Step)) {
     // The pictures: every panel's a record keeps (the area read, the windows of a resumed
     // recording's first scan), by its exact pixels and by its fingerprint with the scan's place
     // in the walk.
@@ -668,7 +675,7 @@ pub fn replay(dir: &Path, scans: &[RecScan], db: &mut Prices, fallback: &mut dyn
         }
         let warmup = warm.get(&key).copied().unwrap_or(false);
         let mut served = Served::default();
-        let watch = watches.entry(key.clone()).or_default();
+        let watch = watches.entry(key.clone()).or_insert_with(&mut *watch);
         let out = {
             let mut ocr = |img: &Rgba| {
                 let key = (img.w, img.h, img.fingerprint());
@@ -763,32 +770,54 @@ mod tests {
 
     const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
     const ESSENCE: &str = "Merchant's Essence Lv.1";
+    /// The random option the armor's item window shows.
+    const OPTION: &str = "MSP +48";
 
-    /// The OCR of the walk: what each window shows, by the window's height (the pictures the
-    /// market reading makes of a window keep its size).
+    /// The windows of the walk in the world (x, y, width, height), apart from each other (one
+    /// panel each): Bandito's store, the item window of its armor, the enchantment's window
+    /// opened from the armor's slot; and another merchant's store elsewhere, narrower.
+    const STORE: (u32, u32, u32, u32) = (200, 100, 320, 180);
+    const ITEM: (u32, u32, u32, u32) = (40, 330, 320, 230);
+    const ENCHANT: (u32, u32, u32, u32) = (560, 100, 230, 320);
+    const OTHER: (u32, u32, u32, u32) = (40, 40, 300, 180);
+
+    fn strings(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// The OCR of the walk: what each window shows, by the size of the picture read (the pictures
+    /// the market reading makes of a window keep its size). The title bar alone is low; a store's
+    /// window is under 200 px high (Bandito's as wide as [`STORE`], Wanderer's narrower); the
+    /// item window of the armor under 300 px; the enchantment's window higher.
     fn fake_ocr(img: &Rgba) -> Option<Vec<TextLine>> {
-        let store = rows(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let wanderer = img.w < 310;
+        // The title bar alone (`title_for_ocr`): low.
+        if img.h < 60 {
+            let title = format!("Merchant Shop - {}", if wanderer { "Wanderer" } else { "Bandito" });
+            return Some(vec![TextLine { text: title, x: 15.0, y: 2.0, w: 160.0, h: 13.0 }]);
+        }
+        let store = if wanderer {
+            rows(&[&[("Merchant Shop - Wanderer", 20.0)], &[("Mithril Ore", 20.0), ("698,999 z", 200.0)], &[("Buying Items", 250.0)]])
+        } else {
+            rows(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]])
+        };
         let piece = vec![
             TextLine { text: ARMOR.into(), x: 168.0, y: 46.0, w: 190.0, h: 11.0 },
             TextLine { text: "Armor for Soldiers made by a".into(), x: 172.0, y: 69.0, w: 190.0, h: 13.0 },
             TextLine { text: "Type : Armor".into(), x: 172.0, y: 143.0, w: 84.0, h: 12.0 },
             TextLine { text: "Weight :".into(), x: 172.0, y: 179.0, w: 56.0, h: 13.0 },
-            TextLine { text: "MSP +48".into(), x: 90.0, y: 368.0, w: 49.0, h: 10.0 },
+            TextLine { text: OPTION.into(), x: 90.0, y: 368.0, w: 49.0, h: 10.0 },
         ];
         let essence = vec![
-            TextLine { text: "Merchant's Essence Lv. 1".into(), x: 370.0, y: 290.0, w: 168.0, h: 11.0 },
-            TextLine { text: "For every 1 level of Discount,".into(), x: 374.0, y: 313.0, w: 210.0, h: 13.0 },
-            TextLine { text: "ATK +2.".into(), x: 374.0, y: 332.0, w: 49.0, h: 10.0 },
+            TextLine { text: "Merchant's Essence Lv. 1".into(), x: 100.0, y: 22.0, w: 168.0, h: 11.0 },
+            TextLine { text: "For every 1 level of Discount,".into(), x: 104.0, y: 45.0, w: 210.0, h: 13.0 },
+            TextLine { text: "ATK +2.".into(), x: 104.0, y: 64.0, w: 49.0, h: 10.0 },
         ];
-        // The title bar alone (`title_for_ocr`): low.
-        if img.h < 60 {
-            return Some(vec![TextLine { text: "Merchant Shop - Bandito".into(), x: 15.0, y: 2.0, w: 160.0, h: 13.0 }]);
-        }
-        match img.h {
-            h if h < 230 => Some(store),
-            h if h < 310 => Some(piece),
-            _ => Some(essence),
-        }
+        Some(match img.h {
+            h if h < 200 => store,
+            h if h < 300 => piece,
+            _ => essence,
+        })
     }
 
     fn info(slot: usize, tick: f64) -> ScanInfo {
@@ -840,10 +869,12 @@ mod tests {
         frame: Rgba,
     }
 
+    /// The replay of `dir`, its watches taking the client's descriptions as read, as the live
+    /// watch of the tests does.
     fn replay_all(dir: &Path, db: &mut Prices, fallback: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Vec<Seen> {
         let scans = load(dir).unwrap();
         let mut seen = Vec::new();
-        replay(dir, &scans, db, fallback, &mut |st| {
+        replay_with(dir, &scans, db, fallback, &mut ready_watch, &mut |st| {
             seen.push(Seen {
                 tick: st.scan.meta.tick,
                 same: st.same_as_live(),
@@ -863,17 +894,19 @@ mod tests {
     fn a_walk_replays_as_it_went_live() {
         let dir = temp_dir("walkrec");
         let mut db = Prices::embedded();
-        // The store opens, the window of its armor (the store's window grows: other pixels), the
-        // enchantment's window from its slot, the same frame again, all closed, still closed;
+        // The store opens (its Elunium goes out, its armor is held for its item window), the
+        // armor's item window beside it, the enchantment's window from the armor's slot, the same
+        // frame again, the armor's windows closed (the armor goes out), all closed, still closed;
         // a second client with the store alone in between.
         let walk: Vec<(usize, f64, Rgba)> = vec![
-            (0, 10.0, frame(&[(200, 100, 320, 180)])),
+            (0, 10.0, frame(&[STORE])),
             (1, 10.5, frame(&[(40, 40, 320, 180)])),
-            (0, 11.5, frame(&[(200, 100, 320, 260)])),
-            (0, 15.0, frame(&[(200, 100, 320, 340)])),
-            (0, 16.5, frame(&[(200, 100, 320, 340)])),
-            (0, 20.0, world()),
+            (0, 11.5, frame(&[STORE, ITEM])),
+            (0, 15.0, frame(&[STORE, ITEM, ENCHANT])),
+            (0, 16.5, frame(&[STORE, ITEM, ENCHANT])),
+            (0, 20.0, frame(&[STORE])),
             (0, 21.5, world()),
+            (0, 23.0, world()),
         ];
         let mut watches: HashMap<usize, ShopWatch> = HashMap::new();
         let mut rec = Recorder::new();
@@ -885,42 +918,56 @@ mod tests {
             });
             lives.push(live_scan(w, &mut rec, &dir, *slot, *tick, f, &mut db));
         }
-        // The live walk itself: the armor's options and the enchantment went with its row.
-        let rows: Vec<&LiveRow> = lives.iter().flat_map(|l| l.rows.iter()).filter(|r| r.item == ARMOR).collect();
-        assert!(rows.iter().any(|r| r.affixes == ["MSP +48", ESSENCE]), "{rows:?}");
+        // The live walk itself: the armor went out once, in the scan its item window was closed,
+        // with its option and the enchantment; the item window and the enchantment's window
+        // handed nothing on themselves.
+        let armor: Vec<(f64, Vec<String>)> = walk.iter().zip(&lives).flat_map(|((_, t, _), l)| l.rows.iter().filter(|r| r.item == ARMOR).map(move |r| (*t, r.affixes.clone()))).collect();
+        assert_eq!(armor, [(20.0, strings(&[OPTION, ESSENCE]))], "{lives:?}");
+        assert!(lives[2].rows.is_empty() && lives[3].rows.is_empty(), "{lives:?}");
+        assert!(lives[3].notes.iter().any(|n| n.starts_with("Enchant-Fenster: Merchant's Essence Lv.1, an +7 Nordfeld")), "{:?}", lives[3].notes);
 
-        // Unchanged frames keep no record (16.5 and 21.5); the closed windows do.
+        // Unchanged frames keep no record (16.5), nor a second scan without windows that decides
+        // nothing (23.0); the windows closed do (20.0 hands the armor on, 21.5 shows no panel).
         let scans = load(&dir).unwrap();
         let ticks: Vec<f64> = scans.iter().map(|s| s.meta.tick).collect();
-        assert_eq!(ticks, [10.0, 10.5, 11.5, 15.0, 20.0]);
-        assert!(scans[4].meta.panels.is_empty() && scans[4].meta.read.is_none());
+        assert_eq!(ticks, [10.0, 10.5, 11.5, 15.0, 20.0, 21.5]);
+        assert!(scans[5].meta.panels.is_empty() && scans[5].meta.read.is_none());
+        // One window read per scan, each where it stands: the store, the item window, the
+        // enchantment's window; at 20.0 none (the store as it was read).
         assert_eq!(scans[0].meta.read, Some(scans[0].meta.panels[0].area));
+        for s in [&scans[2], &scans[3]] {
+            assert!(s.meta.panels.iter().any(|p| Some(p.area) == s.meta.read), "{}", s.stem);
+        }
+        let mut reads: Vec<Option<[u32; 4]>> = [0, 2, 3].iter().map(|&i| scans[i].meta.read).collect();
+        reads.dedup();
+        assert_eq!((reads.len(), scans[4].meta.read, scans[4].meta.panels.len()), (3, None, 1));
         assert!(scans.iter().all(|s| !s.meta.resumed));
+        // The store's read keeps its picture and its title bar's, the item window's its picture.
         assert_eq!(scans[0].meta.files, [format!("{}_panel.png", scans[0].stem), format!("{}_titel.png", scans[0].stem)]);
+        assert_eq!(scans[2].meta.files, [format!("{}_panel.png", scans[2].stem)]);
         assert!(scans[0].stem.ends_with("-w0") && scans[1].stem.ends_with("-w1"), "{}", scans[0].stem);
         assert!(dir.join(format!("{}_panel.txt", scans[0].stem)).exists());
 
-        // Each rebuilt frame shows the panels where they were, with every bit of their pixels.
+        // Every panel of every scan was read in some scan with the very pixels: each rebuilt
+        // frame shows the panels where they were, with every bit of their pixels.
+        let pics: HashMap<String, Rgba> = scans
+            .iter()
+            .flat_map(|s| s.meta.files.iter())
+            .filter(|f| f.ends_with("_panel.png"))
+            .map(|f| load_png_rgba(&dir.join(f)).unwrap())
+            .map(|i| (hex(exact(&i)), i))
+            .collect();
         for s in &scans {
-            let pics: HashMap<String, Rgba> = s
-                .meta
-                .files
-                .iter()
-                .filter(|f| f.ends_with("_panel.png"))
-                .map(|f| load_png_rgba(&dir.join(f)).unwrap())
-                .map(|i| (hex(exact(&i)), i))
-                .collect();
             let (f, missing) = rebuild(&s.meta, &s.meta.panels.iter().map(|p| pics.get(&p.exact)).collect::<Vec<_>>());
-            if s.meta.read.is_some() {
-                assert_eq!(missing, 0);
-                let found: Vec<MetaPanel> = panels(&f).iter().map(MetaPanel::of).collect();
-                let bits = |ps: &[MetaPanel]| ps.iter().map(|p| (p.area, p.rect, p.fp.clone(), p.exact.clone())).collect::<Vec<_>>();
-                assert_eq!(bits(&found), bits(&s.meta.panels), "{}", s.stem);
-            }
+            assert_eq!(missing, 0, "{}", s.stem);
+            let found: Vec<MetaPanel> = panels(&f).iter().map(MetaPanel::of).collect();
+            let bits = |ps: &[MetaPanel]| ps.iter().map(|p| (p.area, p.rect, p.fp.clone(), p.exact.clone())).collect::<Vec<_>>();
+            assert_eq!(bits(&found), bits(&s.meta.panels), "{}", s.stem);
         }
 
         // The replay makes of every scan what the tracker made of it, from the recorded lines
-        // and pictures alone.
+        // and pictures alone: the OCR calls of the store and its title bar (both clients), of
+        // the item window and of the enchantment's window, none after.
         let mut fallbacks = 0;
         let seen = replay_all(&dir, &mut db, &mut |_| {
             fallbacks += 1;
@@ -931,16 +978,17 @@ mod tests {
             assert!(s.same, "{}: {:?}", s.tick, s.replayed);
             assert_eq!((s.served.elsewhere, s.served.fallback, s.missing, s.approx, s.rebuilt, s.warmup), (0, 0, 0, 0, true, false), "{}", s.tick);
         }
-        let enchanted: Vec<&LiveRow> = seen.iter().flat_map(|s| s.replayed.rows.iter()).filter(|r| r.affixes.iter().any(|a| a == ESSENCE)).collect();
+        assert_eq!(seen.iter().map(|s| s.served.recorded).collect::<Vec<_>>(), [2, 2, 1, 1, 0, 0]);
+        let enchanted: Vec<(f64, &LiveRow)> = seen.iter().flat_map(|s| s.replayed.rows.iter().map(move |r| (s.tick, r))).filter(|(_, r)| r.item == ARMOR).collect();
         assert_eq!(enchanted.len(), 1);
-        assert_eq!((enchanted[0].item.as_str(), enchanted[0].price), (ARMOR, 1_150_000));
+        assert_eq!((enchanted[0].0, enchanted[0].1.price, &enchanted[0].1.affixes), (20.0, 1_150_000, &strings(&[OPTION, ESSENCE])));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_recording_leaves_the_market_reading_as_it_is() {
         let mut db = Prices::embedded();
-        let walk = [(10.0, frame(&[(200, 100, 320, 180)])), (11.5, frame(&[(200, 100, 320, 260)])), (15.0, frame(&[(200, 100, 320, 340)])), (20.0, world())];
+        let walk = [(10.0, frame(&[STORE])), (11.5, frame(&[STORE, ITEM])), (15.0, frame(&[STORE, ITEM, ENCHANT])), (20.0, frame(&[STORE])), (21.5, world())];
         let (mut plain, mut rec) = (ready_watch(), dev_watch());
         for (tick, f) in &walk {
             let mut calls = 0;
@@ -965,7 +1013,7 @@ mod tests {
     fn without_recorded_lines_the_fallback_reads() {
         let dir = temp_dir("walkrec-fallback");
         let mut db = Prices::embedded();
-        let f = frame(&[(200, 100, 320, 180)]);
+        let f = frame(&[STORE]);
         let mut w = dev_watch();
         let (mut out, d) = scan(&mut w, &f, 10.0, &mut db, false, &mut fake_ocr);
         let notes = std::mem::take(&mut out.notes);
@@ -999,7 +1047,7 @@ mod tests {
         let mut rec = Recorder::new();
         // Two clients without a window of their own (the same place) in the same tenth of a
         // second, then the clock set back over the first record.
-        let f = frame(&[(200, 100, 320, 180)]);
+        let f = frame(&[STORE]);
         let mut stems = Vec::new();
         for (n, (client, ms)) in [(7, 0), (8, 40), (7, 0)].into_iter().enumerate() {
             if n == 2 {
@@ -1037,12 +1085,14 @@ mod tests {
         let mut db = Prices::embedded();
         let mut w = dev_watch();
         let mut rec = Recorder::new();
-        for (tick, f) in [(10.0, frame(&[(200, 100, 320, 180)])), (11.0, frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]))] {
+        // The store read; the same store again beside it (the same merchant: nothing new), read.
+        for (tick, f) in [(10.0, frame(&[STORE])), (11.0, frame(&[STORE, (40, 420, 320, 160)]))] {
             live_scan(&mut w, &mut rec, &dir, 0, tick, &f, &mut db);
         }
         let scans = load(&dir).unwrap();
         assert_eq!(scans[1].meta.panels.len(), 2);
-        // The second window's picture deleted: the first stays as it was, the second is missing.
+        // The second window's picture deleted: the first stays as it was, the second is missing,
+        // and the replay cannot read what live read.
         std::fs::remove_file(dir.join(format!("{}_panel.png", scans[1].stem))).unwrap();
         let seen = replay_all(&dir, &mut db, &mut |_| None);
         let got: Vec<(usize, bool, bool)> = seen.iter().map(|s| (s.missing, s.rebuilt, s.same)).collect();
@@ -1059,8 +1109,8 @@ mod tests {
         // The store read; a second window beside it a while later (the store as it was, not read
         // again); ten minutes after its read the store alone with one pixel of other low bits
         // (the same fingerprint), read again: the reading forgot it.
-        let first = frame(&[(200, 100, 320, 180)]);
-        let beside = frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]);
+        let first = frame(&[STORE]);
+        let beside = frame(&[STORE, (40, 420, 320, 160)]);
         let again = low_bits(first.clone(), 200, 100);
         for (tick, f) in [(10.0, &first), (300.0, &beside), (700.0, &again)] {
             live_scan(&mut w, &mut rec, &dir, 0, tick, f, &mut db);
@@ -1085,8 +1135,8 @@ mod tests {
         let mut rec = Recorder::new();
         // The store read; then the same store with one pixel of other low bits (not read: the
         // same to the reading) and a second window read beside it.
-        let first = frame(&[(200, 100, 320, 180)]);
-        let next = low_bits(frame(&[(200, 100, 320, 180), (40, 420, 320, 160)]), 200, 100);
+        let first = frame(&[STORE]);
+        let next = low_bits(frame(&[STORE, (40, 420, 320, 160)]), 200, 100);
         for (tick, f) in [(10.0, &first), (11.0, &next)] {
             live_scan(&mut w, &mut rec, &dir, 0, tick, f, &mut db);
         }
@@ -1101,16 +1151,20 @@ mod tests {
         let dir = temp_dir("walkrec-resumed");
         let mut db = Prices::embedded();
         let mut rec = Recorder::new();
-        // The store read and its rows handed on before the test mode; then the test mode on with
-        // the store still open (live: nothing new), another store elsewhere, all closed.
+        // The store read before the test mode (its Elunium handed on, its armor held for its item
+        // window); then the test mode on with the store still open (live: nothing new), another
+        // merchant's store elsewhere (the first one's session ends, its armor goes nowhere, the
+        // new store's row goes out), all closed.
         let mut w = ready_watch();
-        let store = frame(&[(200, 100, 320, 180)]);
+        let store = frame(&[STORE]);
         assert!(scan(&mut w, &store, 10.0, &mut db, false, &mut fake_ocr).1.is_none());
         w.dev = true;
         rec.begin(100, true);
-        let walk = [(20.0, store.clone()), (30.0, frame(&[(40, 40, 320, 180)])), (40.0, world())];
+        let walk = [(20.0, store.clone()), (30.0, frame(&[OTHER])), (40.0, world())];
         let lives: Vec<Live> = walk.iter().map(|(tick, f)| live_scan(&mut w, &mut rec, &dir, 0, *tick, f, &mut db)).collect();
-        assert!(lives[0].rows.is_empty() && lives[1].rows.len() == 2, "{lives:?}");
+        assert!(lives[0].rows.is_empty(), "{lives:?}");
+        assert_eq!(lives[1].rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), ["Mithril Ore"], "{lives:?}");
+        assert!(lives[1].notes.iter().any(|n| n.starts_with("verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld")), "{:?}", lives[1].notes);
         let scans = load(&dir).unwrap();
         assert_eq!(scans.iter().map(|s| s.meta.resumed).collect::<Vec<_>>(), [true, false, false]);
         // The first record keeps the picture of the store live did not read again.
@@ -1120,11 +1174,14 @@ mod tests {
         assert!(scans[1].meta.panels[0].pic.ends_with("_panel.png") && scans[1].meta.files[0] == scans[1].meta.panels[0].pic);
         // The OCR of the walk for what live did not read.
         let seen = replay_all(&dir, &mut db, &mut fake_ocr);
-        // The replay reads the store live knew already and hands its rows on: other than live,
-        // in the warm-up; the next store comes out as live and ends it.
+        // The replay reads the store live knew already and hands its Elunium on, the armor held
+        // as live held it before the recording: other than live, in the warm-up; the next
+        // merchant's store comes out as live (the first one's session ending the same way) and
+        // ends it.
         let got: Vec<(f64, bool, bool, usize, bool)> = seen.iter().map(|s| (s.tick, s.same, s.warmup, s.missing, s.rebuilt)).collect();
         assert_eq!(got, [(20.0, false, true, 0, true), (30.0, true, true, 0, true), (40.0, true, false, 0, true)]);
-        assert_eq!(seen[0].replayed.rows.len(), 2);
+        assert_eq!(seen[0].replayed.rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), ["Elunium"]);
+        assert_eq!(seen[0].served.fallback, 2, "the store's window and its title bar, which live did not read in the recording");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
