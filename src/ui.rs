@@ -149,6 +149,11 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
         return None;
     }
     match c.inv_view {
+        // The weight comes from the full Basic Information window: the inventory is needed for
+        // the potions only.
+        InvView::Closed if c.weight_basic && c.pots_active => Some("Inventar zu: die Pots werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed if c.weight_basic && c.conv_on => Some("Inventar zu: die Converter werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed if c.weight_basic => None,
         InvView::Closed if c.pots_active => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
         InvView::Closed if c.conv_on => Some("Inventar zu: Converter und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
         InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen (Alt+E)."),

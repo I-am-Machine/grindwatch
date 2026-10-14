@@ -280,6 +280,8 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
     }
     if inv_hint(c).is_some() {
         let s = match c.inv_view {
+            InvView::Closed if c.weight_basic && c.pots_active => "Inventar zu: Pots unbekannt",
+            InvView::Closed if c.weight_basic && c.conv_on => "Inventar zu: Converter unbekannt",
             InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
             InvView::Closed if c.conv_on => "Inventar zu: Converter und Gewicht unbekannt",
             InvView::Closed => "Inventar zu: Gewicht unbekannt",
@@ -1675,6 +1677,14 @@ mod tests {
         assert_eq!(warnings(&c), vec![w("Inventar zu: Gewicht unbekannt", WARN)]);
         c.pots_active = true;
         assert_eq!(warnings(&c), vec![w("Inventar zu: Pots und Gewicht unbekannt", WARN)]);
+        // The weight read from the full Basic Information window: the closed inventory costs
+        // the potions only, and without pots mode nothing.
+        c.weight_basic = true;
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Pots unbekannt", WARN)]);
+        c.pots_active = false;
+        assert_eq!(warnings(&c), vec![]);
+        c.pots_active = true;
+        c.weight_basic = false;
         c.inv_view = InvView::Potions;
         // Full in 20 minutes; almost full without a forecast; nothing while autohunt is off.
         c.weight_full_secs = Some(1200.0);

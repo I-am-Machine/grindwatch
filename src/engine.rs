@@ -359,6 +359,9 @@ pub struct CharView {
     /// The classic look, where the weight shows only in the full Basic Information window, and
     /// it has not been readable for a minute.
     pub weight_hidden: bool,
+    /// The weight is read from the full Basic Information window: a closed inventory costs
+    /// only the potions' counts, not the weight.
+    pub weight_basic: bool,
     pub inv_since: f64,
     /// The SP ran dry while hunting with the inventory closed: the potions are probably gone.
     pub pots_dry: bool,
@@ -4355,6 +4358,7 @@ impl Engine {
             inv_view: c.inv_view.0,
             basic_short: c.basic_at.is_some() && c.basic_short,
             weight_hidden: c.weight_hidden_since.is_some(),
+            weight_basic: c.basic_at.is_some() && !c.basic_short && c.basic_weight.is_some(),
             inv_since: now - c.inv_view.1,
             pots_dry: c.pot_guess && pots_active,
             pots_mode,
