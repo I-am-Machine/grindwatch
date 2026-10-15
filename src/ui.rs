@@ -606,7 +606,11 @@ fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String>
 }
 
 fn level_tip(c: &CharView) -> String {
-    let mut tip = "Bei der aktuellen EXP pro Stunde".to_string();
+    let mut tip = if c.eta_hourly {
+        "Beim Tempo der letzten Stunde Jagdzeit (EXP/h oben zählt nur die letzten 15 Minuten und springt darum stärker)".to_string()
+    } else {
+        "Bei der aktuellen EXP pro Stunde".to_string()
+    };
     if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
         tip.push_str(".\n");
         tip.push_str(&l);

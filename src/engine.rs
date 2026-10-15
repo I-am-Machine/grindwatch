@@ -74,6 +74,9 @@ const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
 /// Length of the sliding window for EXP/h, so every client is measured over the same real time.
 const RATE_WINDOW: f64 = 900.0;
+/// Active seconds of hunting behind "Level-Up in": a forecast over hours needs a steadier rate
+/// than the 15 minutes of EXP/h (see `Stats::hour_rate`).
+const FORECAST_WINDOW: f64 = 3600.0;
 /// Largest amount one pickup of a monster drop brings; more in one message is a trade or storage.
 const MAX_DROP_STACK: u32 = 2;
 /// Seconds without a single changed pixel before a client counts as hanging (a live client
@@ -440,6 +443,9 @@ pub struct CharView {
     pub job_frac: Option<f64>,
     pub job_pct_per_h: Option<f64>,
     pub eta_secs: Option<f64>,
+    /// "Level-Up in" rests on the last hour of hunting (see `Stats::hour_rate`), not on the
+    /// 15-minute rate shown as EXP/h.
+    pub eta_hourly: bool,
     /// The forecasts as calculated, before the correction learnt from earlier ones (by
     /// `prognose::Kind::index`), and how the forecasts of each kind did for this character.
     pub forecast_raw: [Option<f64>; 5],
@@ -829,6 +835,24 @@ impl Stats {
         }
         let sum: u64 = self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum();
         Some(sum as f64 / span * 3600.0 * self.factor)
+    }
+
+    /// Base EXP per hour over the last `FORECAST_WINDOW` seconds of the session's active time,
+    /// for "Level-Up in". The 15 minutes of `chat_rate` are right for the rate shown, but far
+    /// too short for a forecast over hours: a party pause, a teleport or a minute without
+    /// monsters moves the time by a multiple. The battle log's lines (estimated ones included,
+    /// as in `chat_rate`), scaled by the bar like there; pauses the session drops as idle do
+    /// not count, a shorter pause does. `None` until the lines cover a whole window (the
+    /// 15-minute rate serves until then).
+    fn hour_rate(&self) -> Option<f64> {
+        let s = &self.rt.session;
+        let first = s.events.first()?.0;
+        if s.active_secs - first < FORECAST_WINDOW {
+            return None;
+        }
+        let from = s.active_secs - FORECAST_WINDOW;
+        let sum: u64 = s.events.iter().filter(|e| e.0 >= from).map(|e| e.1).sum();
+        Some(sum as f64 / FORECAST_WINDOW * 3600.0 * self.factor)
     }
 
     /// Base EXP gained this session: the battle log once it delivers lines (scaled by the bar
@@ -4453,7 +4477,11 @@ impl Engine {
             let (f, total) = st.known_frac?;
             Some((f + (st.base_total() - total) / need_lv? as f64).min(1.0))
         });
-        let eta_raw = match (frac_now, base_per_h, need_lv) {
+        // The forecast over hours rests on the last hour hunted once there is one, not on the
+        // 15 minutes of EXP/h (see `Stats::hour_rate`); a character without EXP lines keeps the
+        // bar's estimate.
+        let hour_rate = if lines_live { st.hour_rate() } else { None };
+        let eta_raw = match (frac_now, hour_rate.or(base_per_h), need_lv) {
             (Some(f), Some(r), Some(n)) if r > 0.0 => Some((1.0 - f) * n as f64 / r * 3600.0),
             _ => None,
         };
@@ -4744,6 +4772,7 @@ impl Engine {
             job_frac: st.bars.and_then(|b| b.job),
             job_pct_per_h,
             eta_secs: eta,
+            eta_hourly: hour_rate.is_some(),
             forecast_raw,
             forecast_quality: grindwatch::prognose::Kind::ALL.iter().filter_map(|k| Some((*k, self.forecasts.quality(vname, *k)?))).collect(),
             weight_full_secs,
@@ -5896,6 +5925,74 @@ mod tests {
         assert!(over_active > 2.0 * want, "{over_active} zu {want}");
         // With EXP lines the session's pauses are real, and the rate is the total over its time.
         assert_eq!(job_rate(&st, &ptable, true, true, t), Some(over_active));
+    }
+
+    /// A battle log that delivers a line of 1000 base EXP every 30 seconds (120 000 per hour),
+    /// one engine tick every 10 seconds, the idle pause at 5 minutes.
+    fn hunt(st: &mut Stats, t: &mut f64, until: f64, lines: bool, estimated: bool) {
+        use grindwatch::parser::ExpGain;
+        while *t < until {
+            *t += 10.0;
+            st.rt.session.tick(*t, 300.0);
+            if lines && (*t as u64) % 30 == 0 {
+                let g = ExpGain { base: 1000, job: 100 };
+                if estimated {
+                    st.rt.session.add_estimated(*t, g);
+                } else {
+                    st.rt.session.add(*t, g);
+                }
+                st.gains.push_back((*t, 1000));
+                while st.gains.front().map_or(false, |g| g.0 < *t - RATE_WINDOW - 60.0) {
+                    st.gains.pop_front();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn level_up_forecast_rests_on_the_last_hour_hunted() {
+        use grindwatch::session::State;
+        let want = 120_000.0;
+        let close = |r: f64, to: f64| (r - to).abs() / to < 0.04;
+        let mut st = Stats::new(66);
+        st.chat_since = Some(0.0);
+        st.rt.session.start(0.0);
+        let mut t = 0.0;
+        // Half an hour in: EXP/h is there, the forecast still rests on it (no hour hunted yet).
+        hunt(&mut st, &mut t, 1800.0, true, false);
+        assert!(close(st.chat_rate(t).unwrap(), want), "{:?}", st.chat_rate(t));
+        assert_eq!(st.hour_rate(), None, "noch keine Stunde Jagdzeit");
+        // Two hours in: both agree.
+        hunt(&mut st, &mut t, 7200.0, true, false);
+        assert!(close(st.chat_rate(t).unwrap(), want));
+        assert!(close(st.hour_rate().unwrap(), want), "{:?}", st.hour_rate());
+        // The party stands still for 4 minutes (under the idle pause, so the time counts):
+        // EXP/h drops by a quarter, the forecast's rate by a few percent.
+        hunt(&mut st, &mut t, 7440.0, false, false);
+        assert_eq!(st.rt.session.state, State::Running);
+        let (short, long) = (st.chat_rate(t).unwrap(), st.hour_rate().unwrap());
+        assert!(short < 0.8 * want, "{short}");
+        assert!(long > 0.9 * want && long < 0.96 * want, "{long}");
+        // Hunting again, then a 10-minute storage run: the session pauses as idle, EXP/h falls
+        // below half, the forecast's rate stays where it was (the run is not hunting time).
+        hunt(&mut st, &mut t, 9000.0, true, false);
+        let before = st.hour_rate().unwrap();
+        hunt(&mut st, &mut t, 9600.0, false, false);
+        assert_eq!(st.rt.session.state, State::AutoPaused);
+        assert!(st.chat_rate(t).unwrap() < 0.5 * want, "{:?}", st.chat_rate(t));
+        assert_eq!(st.hour_rate(), Some(before));
+        // Lines the window could only show as repeats (estimated) count like read ones, so a
+        // small battle log in a party keeps its forecast.
+        hunt(&mut st, &mut t, 13_200.0, true, true);
+        assert!(st.rt.session.est_lines >= 118, "{}", st.rt.session.est_lines);
+        assert!(close(st.hour_rate().unwrap(), want), "{:?}", st.hour_rate());
+        // Sized by the bar like EXP/h when the battle log misses lines.
+        let plain = st.hour_rate().unwrap();
+        st.factor = 1.5;
+        assert!((st.hour_rate().unwrap() - 1.5 * plain).abs() < 1e-6);
+        // A new measurement starts over.
+        st.restart();
+        assert_eq!(st.hour_rate(), None);
     }
 
     #[test]
