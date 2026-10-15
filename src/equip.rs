@@ -47,6 +47,53 @@ pub fn window_rect(bx: u32, top: u32) -> (i32, i32, i32, i32) {
     (bx as i32 + WINDOW_LEFT, top as i32 + WINDOW_TOP, WINDOW_RIGHT - WINDOW_LEFT + 1, WINDOW_BOTTOM - WINDOW_TOP + 1)
 }
 
+/// The title of the character's own equipment window, "Equipped Items", as the client draws it
+/// (crisp 1 px letters, dark on the light title bar): rows 2 to 13 of the window, from 18 px
+/// right of its left edge. Another player's equipment (opened from the party list) comes in the
+/// same window with that player's name in the title: its preview and its items are not this
+/// character's.
+const OWN_TITLE: [&str; 12] = [
+    ".................................................#.......................................",
+    "######...............#...........................#.....###..#............................",
+    "#................................................#......#...#............................",
+    "#.......#####.#....#.#.#.###..#.###...####...#####......#..####..####..####.###...###....",
+    "#......#....#.#....#.#.##...#.##...#.#....#.#....#......#...#...#....#.#...#...#.#.......",
+    "######.#....#.#....#.#.#....#.#....#.#....#.#....#......#...#...#....#.#...#...#.#.......",
+    "#......#....#.#....#.#.#....#.#....#.######.#....#......#...#...######.#...#...#..##.....",
+    "#......#....#.#....#.#.#....#.#....#.#......#....#......#...#...#......#...#...#....#....",
+    "#......#...##.#...##.#.#....#.#....#.#....#.#...##......#...#...#....#.#...#...#....#....",
+    "######..###.#..###.#.#.#####..#####...####...###.#.....###...##..####..#...#...#.###.....",
+    "............#..........#......#..........................................................",
+    "............#..........#......#..........................................................",
+];
+const OWN_TITLE_AT: (i32, i32) = (18, 2);
+/// Pixels of the title that may differ (the cursor passing by).
+const OWN_TITLE_MAX_MISS: usize = 6;
+
+/// Whether the equipment window at `bx`, `top` (see `portrait::equip_panel`) is the character's
+/// own: its title reads "Equipped Items". False as well where the title bar is out of the picture.
+pub fn own_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> bool {
+    let (x0, y0) = (bx as i32 + WINDOW_LEFT + OWN_TITLE_AT.0, top as i32 + WINDOW_TOP + OWN_TITLE_AT.1);
+    let mut miss = 0;
+    for (dy, row) in OWN_TITLE.iter().enumerate() {
+        for (dx, c) in row.bytes().enumerate() {
+            let (x, y) = (x0 + dx as i32, y0 + dy as i32);
+            if x < 0 || y < 0 || x as u32 >= frame.w || y as u32 >= frame.h {
+                return false;
+            }
+            let p = frame.px(x as u32, y as u32);
+            let dark = p[0].max(p[1]).max(p[2]) < 120;
+            if dark != (c == b'#') {
+                miss += 1;
+                if miss > OWN_TITLE_MAX_MISS {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Which tab of the equipment window is open, from the line under the tab strip (a few rows above
 /// the item list at `top`). `Some(true)`: the first tab, the worn equipment; `Some(false)`:
 /// another tab (costumes, shadow gear, titles), whose names are no gear for the calculator;
@@ -596,6 +643,29 @@ pub fn parse_job_level(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_title_is_read_in_the_captures_only_where_it_stands() {
+        assert!(OWN_TITLE.iter().all(|r| r.len() == OWN_TITLE[0].len()));
+        crate::skip_without_fixtures!();
+        for name in ["portrait_equip0.png", "portrait_equip3.png"] {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            let (bx, top) = crate::portrait::equip_panel(&f).unwrap();
+            assert!(own_window(&f, bx, top), "{name}");
+            // The title bar cut off, or another title (the letters wiped): not the own window.
+            assert!(!own_window(&f, bx, top + 40), "{name}: shifted");
+            let mut wiped = f.clone();
+            let (x0, y0) = (bx as i32 + WINDOW_LEFT + OWN_TITLE_AT.0, top as i32 + WINDOW_TOP + OWN_TITLE_AT.1);
+            for y in y0..y0 + OWN_TITLE.len() as i32 {
+                for x in x0..x0 + OWN_TITLE[0].len() as i32 {
+                    let i = ((y as u32 * wiped.w + x as u32) * 4) as usize;
+                    wiped.data[i..i + 3].copy_from_slice(&[0xf4, 0xf4, 0xf4]);
+                }
+            }
+            assert!(!own_window(&wiped, bx, top), "{name}: wiped");
+            assert!(crate::portrait::from_equip_window(&wiped).is_none(), "{name}: portrait from another player's window");
+        }
+    }
 
     fn line(text: &str, x: f32, y: f32) -> TextLine {
         TextLine { text: text.into(), x, y, w: text.len() as f32 * 5.5, h: 9.0 }

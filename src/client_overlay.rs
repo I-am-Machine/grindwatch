@@ -28,7 +28,7 @@
 
 use super::super::{run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
+use super::{arrows_cell, conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -305,6 +305,7 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
     }
     if c.conv_on {
         found.extend(conv_warning(c));
+        found.extend(arrows_warning(c));
     }
     let full = status_line(&(Tone::Good, String::new()), c.autohunt, c.weight_full_secs);
     match (full, c.weight) {
@@ -350,6 +351,23 @@ fn conv_warning(c: &CharView) -> Option<(String, Color32)> {
     }
     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
     Some((format!("Converter reichen noch ~{}", duration_short(left)), color))
+}
+
+/// Arrows on the shortcut bar that run out within three hours or are gone, like `pots_warning`.
+fn arrows_warning(c: &CharView) -> Option<(String, Color32)> {
+    if !c.arrows_on {
+        return None;
+    }
+    let (_, _, color, _) = arrows_cell(c);
+    if color != BAD && color != WARN {
+        return None;
+    }
+    let (count, rate, _) = c.arrows?;
+    if count == 0 {
+        return Some(("Pfeile alle".to_string(), BAD));
+    }
+    let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
+    Some((format!("Pfeile reichen noch ~{}", duration_short(left)), color))
 }
 
 /// A piece of the single line ("kompakt").
@@ -1053,6 +1071,14 @@ impl App {
             known.sort_by_key(|p| std::cmp::Reverse(p.0));
             let icons = known.iter().take(MAX_ICONS).map(|(_, e, img)| self.pot_icon(ctx, &format!("conv-{}", e.key()), img).id()).collect();
             pots.push(PotRow { label: "Converter", icons, dot: CONV, count, color: if stale { MUTED } else { color }, sub });
+        }
+        // The arrows on the shortcut bar, the slot with most of them first.
+        if c.arrows_on {
+            let (count, sub, color, _) = arrows_cell(c);
+            let mut known: Vec<&PotItem> = c.arrow_items.iter().filter(|p| p.icon.is_some()).collect();
+            known.sort_by_key(|p| std::cmp::Reverse(p.count.unwrap_or(0)));
+            let icons = known.iter().take(MAX_ICONS).filter_map(|p| Some(self.pot_icon(ctx, &format!("arrow-{}", p.sig), p.icon.as_ref()?).id())).collect();
+            pots.push(PotRow { label: "Pfeile", icons, dot: ARROWS, count, color: if stale { MUTED } else { color }, sub });
         }
         let f = &o.fields;
         let keep = if !f.warnings { 0 } else if o.compact { 1 } else { MAX_WARNINGS };

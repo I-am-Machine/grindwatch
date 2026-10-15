@@ -248,6 +248,8 @@ pub enum What {
     /// The elemental converters autohunt uses: how many are left (0: all used up) and how long
     /// they last.
     Converter { count: u32, left: Option<f64> },
+    /// The arrows on the shortcut bar: how many are left (0: all used up) and how long they last.
+    Arrows { count: u32, left: Option<f64> },
     /// The incident `was`, open since `since`, is over: hunting again, all green.
     Resolved { was: Incident, since: f64 },
     /// The inventory of a hunting character is closed (`tab`: open, but not on the potion tab),
@@ -322,7 +324,7 @@ impl Event {
             What::Incident(_) => Category::DeadOrStopped,
             What::Card(_) => Category::Card,
             What::Plan(_) => Category::Plan,
-            What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } => Category::Pots,
+            What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } | What::Arrows { .. } => Category::Pots,
             What::Inventory { .. } | What::WeightHidden { .. } => Category::Inventory,
         }
     }
@@ -339,6 +341,8 @@ impl Event {
             What::Pots { hp: true, .. } => "heal".into(),
             What::Converter { count: 0, .. } => "conv0".into(),
             What::Converter { .. } => "conv".into(),
+            What::Arrows { count: 0, .. } => "arrows0".into(),
+            What::Arrows { .. } => "arrows".into(),
             What::Inventory { .. } => "inv".into(),
             What::WeightHidden { .. } => "weight-hidden".into(),
             What::Resolved { .. } => "ok".into(),
@@ -391,6 +395,11 @@ impl Event {
             What::Converter { count, left } => match left {
                 Some(s) => format!("📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
                 None => format!("📜 {}: noch {} Converter{} · {}", c, count, on_map, at),
+            },
+            What::Arrows { count: 0, .. } => format!("🏹 {}: Pfeile sind alle{} · {}", c, on_map, at),
+            What::Arrows { count, left } => match left {
+                Some(s) => format!("🏹 {}: noch {} Pfeile, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => format!("🏹 {}: noch {} Pfeile{} · {}", c, count, on_map, at),
             },
             What::Resolved { was, since } => format!(
                 "✅ {}: wieder alles grün. {} (Problem seit {}, {}){} · {}",
@@ -465,6 +474,8 @@ impl Event {
             What::Pots { hp, count, .. } => Some(format!("{}: nur noch {} {}", c, count, pot_name(*hp))),
             What::Converter { count: 0, .. } => Some(format!("{}: Converter sind alle", c)),
             What::Converter { count, .. } => Some(format!("{}: nur noch {} Converter", c, count)),
+            What::Arrows { count: 0, .. } => Some(format!("{}: Pfeile sind alle", c)),
+            What::Arrows { count, .. } => Some(format!("{}: nur noch {} Pfeile", c, count)),
             What::Inventory { tab: false, pots: true } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
             What::Inventory { tab: false, pots: false } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
             What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
@@ -1629,6 +1640,23 @@ mod tests {
         let t = ev(None, true).telegram_text(&clock);
         assert!(t.starts_with("⚖️ JustSage: Gewicht 66 % (2320/3500) · lootet nicht · Northern Cave Lu"), "{t}");
         assert!(!t.contains("voll"), "{t}");
+    }
+
+    #[test]
+    fn arrows_running_low_and_empty() {
+        let ev = |what: What, at: f64| Event { char: "Bandito".into(), what, map: Some("Stalactic Cave".into()), at, cause: None, since: None };
+        let low = ev(What::Arrows { count: 320, left: Some(2400.0) }, 0.0);
+        let text = low.telegram_text(&clock);
+        assert!(text.starts_with("🏹 Bandito: noch 320 Pfeile, reichen etwa"), "{}", text);
+        let empty = ev(What::Arrows { count: 0, left: None }, 60.0);
+        assert!(empty.telegram_text(&clock).starts_with("🏹 Bandito: Pfeile sind alle"), "{}", empty.telegram_text(&clock));
+        assert_eq!(empty.alert_text().as_deref(), Some("Bandito: Pfeile sind alle"));
+        assert_eq!(low.alert_text().as_deref(), Some("Bandito: nur noch 320 Pfeile"));
+        // The potion switch, with steps of their own beside potions and converters.
+        assert_eq!(empty.category(), Category::Pots);
+        let conv = ev(What::Converter { count: 0, left: None }, 60.0);
+        assert_ne!(empty.note(&clock).key, conv.note(&clock).key);
+        assert_ne!(empty.note(&clock).key, low.note(&clock).key);
     }
 
     #[test]
