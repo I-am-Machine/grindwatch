@@ -1,81 +1,188 @@
 # Renders the game client's window font, Tahoma 12 px as GDI draws it without antialiasing, into
 # the glyph table assets/tahoma12.txt that src/uifont.rs embeds (the merchant in a vending window's
 # title bar, the stores' titles in the Shop Search). To make the table again, on Windows (it draws
-# with GDI through System.Drawing, as the client does):
+# with GDI, as the client does):
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/tahoma12.txt
 # Other faces or sizes: -Face "Tahoma" -Height -12 (a negative height is the character height in
 # pixels without internal leading, as the client asks for it).
 #
-param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12)
-# Renders every printable character of the client's UI font (Tahoma 12 px, GDI, no antialiasing) on
-# its own and writes one line per character: code point, advance, ABC widths, ink box relative to the
-# pen position and the cell top, and the ink rows ('#' ink, '.' none). Header lines give the font
-# metrics (cell height, ascent) and a whole-string check.
+# Two parts:
+# 1. Every character Tahoma has a glyph for (its cmap, GetFontUnicodeRanges), drawn in Tahoma:
+#    ASCII, Latin-1, Latin Extended-A/B and Additional, IPA, Greek, Cyrillic, Armenian, Georgian,
+#    Thai, punctuation, currency, arrows and the symbols it has.
+# 2. Characters Tahoma lacks, as the client draws them: not from Tahoma's GDI font linking (that
+#    gives a star of 5 x 7 pixels and advance 8 from MS UI Gothic), but from a second font. The
+#    sign "<star>Silk" in grindwatch-data/fixtures/market/12716_panel.png has a star of 7 x 8
+#    pixels in cell rows 4 to 11, its ink 2 columns after its pen and the "S" 10 columns after the
+#    pen; GDI draws that for a face that is not installed here ("Gulim", whichever charset), and
+#    for Segoe UI, Lucida Sans Unicode or Microsoft Sans Serif alike (they fall back to Segoe UI
+#    Symbol for it). Which face the client asks for is not known (its exe is packed), so a
+#    character goes in only where every one of those faces (-Fallback) draws it pixel for pixel
+#    alike: the stars, hearts and other symbols, Hangul (Malgun Gothic for all of them), but no kana
+#    and no Han ideographs, whose glyph depends on the charset asked for. A glyph that is the empty
+#    box of a missing character is left out.
+#
+# Left out of both: control and format characters, marks drawn over the glyph before them, private
+# use, separators other than the space, the scripts written right to left (see Skip), and glyphs
+# src/uifont.rs cannot read (see Readable). The counts are printed at the end.
+#
+param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12, [string[]]$Fallback = @("Gulim:1", "Gulim:129", "Segoe UI:1", "Lucida Sans Unicode:1", "Microsoft Sans Serif:1"))
 Add-Type -AssemblyName System.Drawing
 $src = @"
-using System; using System.Runtime.InteropServices; using System.Text;
-[StructLayout(LayoutKind.Sequential)] public struct ABC { public int a; public uint b; public int c; }
-[StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
-[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct TEXTMETRICW {
-  public int tmHeight; public int tmAscent; public int tmDescent; public int tmInternalLeading; public int tmExternalLeading;
-  public int tmAveCharWidth; public int tmMaxCharWidth; public int tmWeight; public int tmOverhang; public int tmDigitizedAspectX; public int tmDigitizedAspectY;
-  public char tmFirstChar; public char tmLastChar; public char tmDefaultChar; public char tmBreakChar; public byte tmItalic; public byte tmUnderlined; public byte tmStruckOut; public byte tmPitchAndFamily; public byte tmCharSet; }
-public class G {
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr CreateFontW(int h,int w,int e,int o,int weight,uint it,uint ul,uint so,uint cs,uint op,uint cp,uint q,uint pf,string face);
- [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
- [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool TextOutW(IntPtr dc,int x,int y,string s,int c);
- [DllImport("gdi32.dll")] public static extern int SetBkMode(IntPtr dc,int m);
- [DllImport("gdi32.dll")] public static extern uint SetTextColor(IntPtr dc,uint c);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool GetCharABCWidthsW(IntPtr dc,uint first,uint last,[Out] ABC[] abc);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool GetCharWidth32W(IntPtr dc,uint first,uint last,[Out] int[] w);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool GetTextExtentPoint32W(IntPtr dc,string s,int c,out SIZE sz);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool GetTextMetricsW(IntPtr dc,out TEXTMETRICW tm);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern int GetTextFaceW(IntPtr dc,int n,StringBuilder sb);
- [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern uint GetGlyphIndicesW(IntPtr dc,string s,int c,[Out] ushort[] gi,uint fl);
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+using System.Drawing; using System.Drawing.Imaging;
+public class TahomaTable {
+ [StructLayout(LayoutKind.Sequential)] public struct ABC { public int a; public uint b; public int c; }
+ [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct TEXTMETRICW {
+   public int tmHeight; public int tmAscent; public int tmDescent; public int tmInternalLeading; public int tmExternalLeading;
+   public int tmAveCharWidth; public int tmMaxCharWidth; public int tmWeight; public int tmOverhang; public int tmDigitizedAspectX; public int tmDigitizedAspectY;
+   public char tmFirstChar; public char tmLastChar; public char tmDefaultChar; public char tmBreakChar; public byte tmItalic; public byte tmUnderlined; public byte tmStruckOut; public byte tmPitchAndFamily; public byte tmCharSet; }
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateFontW(int h,int w,int e,int o,int weight,uint it,uint ul,uint so,uint cs,uint op,uint cp,uint q,uint pf,string face);
+ [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern bool TextOutW(IntPtr dc,int x,int y,string s,int c);
+ [DllImport("gdi32.dll")] static extern int SetBkMode(IntPtr dc,int m);
+ [DllImport("gdi32.dll")] static extern uint SetTextColor(IntPtr dc,uint c);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern bool GetCharABCWidthsW(IntPtr dc,uint first,uint last,[Out] ABC[] abc);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern bool GetTextExtentPoint32W(IntPtr dc,string s,int c,out SIZE sz);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern bool GetTextMetricsW(IntPtr dc,out TEXTMETRICW tm);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern int GetTextFaceW(IntPtr dc,int n,StringBuilder sb);
+ [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern uint GetGlyphIndicesW(IntPtr dc,string s,int c,[Out] ushort[] gi,uint fl);
+ [DllImport("gdi32.dll")] static extern uint GetFontUnicodeRanges(IntPtr dc, IntPtr gs);
+
+ // The canvas: the pen 16 columns in, the cell top 8 rows down, so that ink left of the pen and
+ // above or below the cell is seen too.
+ const int W = 72, H = 32, PEN = 16, TOP = 8;
+ Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppRgb);
+ Graphics g;
+ IntPtr font;
+ public string FaceName; public TEXTMETRICW Tm;
+
+ public TahomaTable(string face, int height, uint charset) {
+   g = Graphics.FromImage(bmp);
+   font = CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, charset, 0, 0, 3 /* NONANTIALIASED_QUALITY */, 0, face);
+   IntPtr dc = g.GetHdc(); IntPtr old = SelectObject(dc, font);
+   var sb = new StringBuilder(64); GetTextFaceW(dc, 64, sb); FaceName = sb.ToString();
+   GetTextMetricsW(dc, out Tm);
+   SelectObject(dc, old); g.ReleaseHdc(dc);
+ }
+
+ // The code points the font has glyphs for (GetFontUnicodeRanges' GLYPHSET).
+ public List<int> Cmap() {
+   var list = new List<int>();
+   IntPtr dc = g.GetHdc(); IntPtr old = SelectObject(dc, font);
+   uint size = GetFontUnicodeRanges(dc, IntPtr.Zero);
+   IntPtr gs = Marshal.AllocHGlobal((int)size);
+   GetFontUnicodeRanges(dc, gs);
+   int n = Marshal.ReadInt32(gs, 12);
+   for (int i = 0; i < n; i++) {
+     int lo = (ushort)Marshal.ReadInt16(gs, 16 + i * 4), cnt = (ushort)Marshal.ReadInt16(gs, 18 + i * 4);
+     for (int c = lo; c < lo + cnt; c++) list.Add(c);
+   }
+   Marshal.FreeHGlobal(gs);
+   SelectObject(dc, old); g.ReleaseHdc(dc);
+   return list;
+ }
+
+ // One character drawn on its own at (PEN, TOP), black on white: "advance A B C | x0 y0 w h |
+ // rows" with the ink box from the pen and the cell top; ABC from the font where it has the glyph,
+ // else from the ink (A = x0, B = w, C = the rest of the advance).
+ public string Line(int code) {
+   string s = ((char)code).ToString();
+   g.Clear(Color.White);
+   IntPtr dc = g.GetHdc(); IntPtr old = SelectObject(dc, font);
+   SetBkMode(dc, 1); SetTextColor(dc, 0);
+   SIZE sz; GetTextExtentPoint32W(dc, s, 1, out sz);
+   var gi = new ushort[1]; GetGlyphIndicesW(dc, s, 1, gi, 1 /* GGI_MARK_NONEXISTING_GLYPHS */);
+   var abc = new ABC[1]; bool own = gi[0] != 0xFFFF && GetCharABCWidthsW(dc, (uint)code, (uint)code, abc);
+   TextOutW(dc, PEN, TOP, s, 1);
+   SelectObject(dc, old); g.ReleaseHdc(dc);
+   var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+   var px = new int[W * H]; Marshal.Copy(data.Scan0, px, 0, W * H); bmp.UnlockBits(data);
+   int x0 = 999, x1 = -1, y0 = 999, y1 = -1;
+   for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (((px[y * W + x] >> 16) & 0xFF) < 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+   if (x1 < 0) return string.Format("{0} {1} {2} {3} | 0 0 0 0 |", sz.cx, own ? abc[0].a : 0, own ? abc[0].b : 0, own ? abc[0].c : sz.cx);
+   var rows = new StringBuilder();
+   for (int y = y0; y <= y1; y++) { if (y > y0) rows.Append('/'); for (int x = x0; x <= x1; x++) rows.Append(((px[y * W + x] >> 16) & 0xFF) < 128 ? '#' : '.'); }
+   int w = x1 - x0 + 1;
+   return string.Format("{0} {1} {2} {3} | {4} {5} {6} {7} | {8}", sz.cx, own ? abc[0].a : x0 - PEN, own ? (int)abc[0].b : w, own ? abc[0].c : sz.cx - (x0 - PEN) - w, x0 - PEN, y0 - TOP, w, y1 - y0 + 1, rows);
+ }
 }
 "@
-Add-Type -TypeDefinition $src
+Add-Type -TypeDefinition $src -ReferencedAssemblies System.Drawing
 
-$W = 48; $H = 24; $PEN = 12; $TOP = 2
-$bmp = New-Object System.Drawing.Bitmap($W, $H)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$hdc = $g.GetHdc()
-$font = [G]::CreateFontW($Height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 3, 0, $Face)
-$old = [G]::SelectObject($hdc, $font)
-[void][G]::SetBkMode($hdc, 1); [void][G]::SetTextColor($hdc, 0)
-$sb = New-Object System.Text.StringBuilder 64; [void][G]::GetTextFaceW($hdc, 64, $sb)
-$tm = New-Object TEXTMETRICW; [void][G]::GetTextMetricsW($hdc, [ref]$tm)
+$main = New-Object TahomaTable($Face, $Height, 1)
+$tm = $main.Tm
 $lines = New-Object System.Collections.Generic.List[string]
-$lines.Add("# font $($sb.ToString()) height $Height : cell $($tm.tmHeight) ascent $($tm.tmAscent) descent $($tm.tmDescent) avg $($tm.tmAveCharWidth) max $($tm.tmMaxCharWidth)")
+$lines.Add("# font $($main.FaceName) height $Height : cell $($tm.tmHeight) ascent $($tm.tmAscent) descent $($tm.tmDescent) avg $($tm.tmAveCharWidth) max $($tm.tmMaxCharWidth)")
 $lines.Add("# code advance A B C | x0 y0 w h (ink box: x0 from the pen, y0 from the cell top) | rows")
 
-$codes = @()
-foreach ($c in 0x20..0x7E) { $codes += $c }
-foreach ($c in 0xA0..0xFF) { $codes += $c }
-foreach ($c in @(0x20AC, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x0152, 0x0153, 0x0160, 0x0161, 0x0178, 0x017D, 0x017E, 0x2122, 0x2190, 0x2191, 0x2192, 0x2193, 0x2665, 0x2605, 0x2606)) { $codes += $c }
-
-$gi = [uint16[]]::new(1)
-foreach ($code in $codes) {
-  $s = [string][char]$code
-  [void][G]::GetGlyphIndicesW($hdc, $s, 1, $gi, 1)
-  if ($gi[0] -eq 0xFFFF) { continue }  # no glyph in the font
-  $abc = [ABC[]]::new(1); [void][G]::GetCharABCWidthsW($hdc, $code, $code, $abc)
-  $wd = [int[]]::new(1); [void][G]::GetCharWidth32W($hdc, $code, $code, $wd)
-  # clear and draw
-  $g.ReleaseHdc($hdc); $g.Clear([System.Drawing.Color]::White); $hdc = $g.GetHdc()
-  [void][G]::SelectObject($hdc, $font); [void][G]::SetBkMode($hdc, 1); [void][G]::SetTextColor($hdc, 0)
-  [void][G]::TextOutW($hdc, $PEN, $TOP, $s, 1)
-  $g.ReleaseHdc($hdc)
-  $x0 = 999; $x1 = -1; $y0 = 999; $y1 = -1
-  for ($y = 0; $y -lt $H; $y++) { for ($x = 0; $x -lt $W; $x++) { if ($bmp.GetPixel($x, $y).R -lt 128) { if ($x -lt $x0) { $x0 = $x }; if ($x -gt $x1) { $x1 = $x }; if ($y -lt $y0) { $y0 = $y }; if ($y -gt $y1) { $y1 = $y } } } }
-  $hdc = $g.GetHdc()
-  if ($x1 -lt 0) { $lines.Add(("{0:X4} {1} {2} {3} {4} | 0 0 0 0 |" -f $code, $wd[0], $abc[0].a, $abc[0].b, $abc[0].c)); continue }
-  $rows = @()
-  for ($y = $y0; $y -le $y1; $y++) { $r = ""; for ($x = $x0; $x -le $x1; $x++) { if ($bmp.GetPixel($x, $y).R -lt 128) { $r += "#" } else { $r += "." } }; $rows += $r }
-  $lines.Add(("{0:X4} {1} {2} {3} {4} | {5} {6} {7} {8} | {9}" -f $code, $wd[0], $abc[0].a, $abc[0].b, $abc[0].c, ($x0 - $PEN), ($y0 - $TOP), ($x1 - $x0 + 1), ($y1 - $y0 + 1), ($rows -join "/")))
+# Characters that are no glyph of their own in a name: controls, format characters, marks drawn
+# over the glyph before, private use, surrogates, line and paragraph separators, spaces other than
+# U+0020. Also the scripts written right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko and their
+# presentation forms): drawn so and read glyph by glyph from the left, a name would come out
+# reversed.
+function Skip([int]$code) {
+  if ($code -eq 0x20) { return $false }
+  if (($code -ge 0x0590 -and $code -le 0x08FF) -or ($code -ge 0xFB1D -and $code -le 0xFDFF) -or ($code -ge 0xFE70 -and $code -le 0xFEFF)) { return $true }
+  $cat = [System.Globalization.CharUnicodeInfo]::GetUnicodeCategory([char]$code)
+  return @("Control", "Format", "NonSpacingMark", "EnclosingMark", "PrivateUse", "Surrogate", "LineSeparator", "ParagraphSeparator", "SpaceSeparator", "OtherNotAssigned") -contains $cat.ToString()
 }
-[void][G]::SelectObject($hdc, $old); [void][G]::DeleteObject($font)
-$g.ReleaseHdc($hdc); $g.Dispose(); $bmp.Dispose()
+
+# Whether src/uifont.rs can read a glyph so drawn: it moves the pen on (one without an advance of
+# its own draws over the next glyph), its ink reaches at most 2 columns left of the pen and 2 past
+# its advance, and it stays inside the 14 rows of the cell (the reader looks at those only).
+$script:left = @{}
+function Readable([string]$line) {
+  $parts = $line -split " [|] "
+  $adv = [int](($parts[0] -split " ")[0])
+  $b = @($parts[1].Trim(" |") -split " " | ForEach-Object { [int]$_ })
+  $why = $null
+  if ($adv -lt 1) { $why = "no advance" }
+  elseif ($b[2] -gt 0 -and ($b[0] -lt -2 -or $b[0] + $b[2] -gt $adv + 2)) { $why = "ink too far beside the advance" }
+  elseif ($b[2] -gt 0 -and ($b[1] -lt 0 -or $b[1] + $b[3] -gt 14)) { $why = "ink outside the cell" }
+  if ($why) { $script:left[$why] = 1 + [int]$script:left[$why]; return $false }
+  return $true
+}
+
+$have = New-Object System.Collections.Generic.HashSet[int]
+foreach ($code in $main.Cmap()) {
+  if ($code -gt 0xFFFF -or (Skip $code)) { continue }
+  [void]$have.Add($code)
+  $l = $main.Line($code)
+  if (Readable $l) { $lines.Add(("{0:X4} {1}" -f $code, $l)) }
+}
+$tahoma = $lines.Count - 2
+
+# Part 2: the characters Tahoma lacks, where every fallback face draws them alike.
+$faces = @(); foreach ($f in $Fallback) { $name, $cs = $f -split ":"; $faces += New-Object TahomaTable($name, $Height, [uint32]$cs) }
+$lines.Add("# Characters Tahoma lacks, as the client draws them from a second font (see tools/tahoma12.ps1): the glyph")
+$lines.Add("# GDI draws alike for every one of: $(($faces | ForEach-Object { $_.FaceName }) -join ', ') (asked for as $($Fallback -join ', ')).")
+$blocks = @(
+  @(0x2000, 0x2BFF),  # punctuation, super- and subscripts, currency, letterlike, number forms, arrows, maths, technical, enclosed, boxes, shapes, symbols, dingbats
+  @(0x3000, 0x303F),  # CJK symbols and punctuation
+  @(0x3040, 0x30FF),  # kana
+  @(0x3130, 0x318F),  # Hangul compatibility jamo
+  @(0x3200, 0x33FF),  # enclosed CJK letters, CJK compatibility
+  @(0x4E00, 0x9FFF),  # Han ideographs
+  @(0xAC00, 0xD7A3),  # Hangul syllables
+  @(0xFF01, 0xFFEE)   # half- and fullwidth forms
+)
+# The empty box of a missing glyph, per face, from a code point nothing has.
+$missing = @($faces | ForEach-Object { $_.Line(0x0378) })
+$alike = 0; $differ = 0
+foreach ($b in $blocks) {
+  for ($code = $b[0]; $code -le $b[1]; $code++) {
+    if ($have.Contains($code) -or (Skip $code)) { continue }
+    $first = $null; $same = $true
+    for ($i = 0; $i -lt $faces.Count; $i++) {
+      $l = $faces[$i].Line($code)
+      if ($l -eq $missing[$i] -or $l.EndsWith("| 0 0 0 0 |")) { $same = $false; break }
+      if ($null -eq $first) { $first = $l } elseif ($l -ne $first) { $same = $false; $differ++; break }
+    }
+    if ($same -and (Readable $first)) { $lines.Add(("{0:X4} {1}" -f $code, $first)); $alike++ }
+  }
+}
 [System.IO.File]::WriteAllLines($Out, $lines, (New-Object System.Text.UTF8Encoding $false))
-"wrote $($lines.Count) lines to $Out"
+"wrote $($lines.Count) lines to ${Out}: $tahoma from $($main.FaceName), $alike drawn alike by the fallback faces, $differ drawn differently by them"
+foreach ($k in $script:left.Keys) { "left out ($k): $($script:left[$k])" }

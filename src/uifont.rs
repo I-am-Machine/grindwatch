@@ -10,40 +10,63 @@
 //! 70) on the title bar's blue gradient ((181, 198, 239) and lighter) or on the list's white and
 //! grey rows, with a white 1 px halo that leaves the black pixels alone. A string is its glyphs
 //! put down at pen positions that advance by each glyph's advance, no kerning: a glyph's ink box
-//! starts `x0` columns from the pen (-1 for "j", "ì", "î", "ï" and "€", whose left column stands
-//! in the last column of the glyph before it, 3 at most), the other columns of its advance stay
-//! blank, and the ink of neighbouring glyphs adds up where they overlap. `assets/tahoma12.txt`
-//! holds every printable character as GDI renders it on its own (`tools/tahoma12.ps1` makes it
-//! again); U+00A0 and U+00AD draw like the space and the "-" and are dropped, as is any other
-//! glyph that draws like an earlier one, since two glyphs alike would make every text with them
-//! ambiguous.
+//! starts `x0` columns from the pen (up to 2 before it for "ȉ" and the Greek capitals with a
+//! breathing, -1 for "j", "ì" and "€", up to 6 after it for the Hangul vowels standing alone), and
+//! the ink of neighbouring glyphs adds up where they overlap (also past a glyph's advance: the
+//! caron of "ď", the tilde of "ĩ"). `assets/tahoma12.txt` holds every character Tahoma has, as GDI
+//! renders it on its own (`tools/tahoma12.ps1` makes it again): ASCII, Latin-1, Latin Extended,
+//! Greek, Cyrillic, Armenian, Georgian, Thai, punctuation and symbols, but no script written right
+//! to left. A character Tahoma lacks the client draws from a second font, not by GDI's font
+//! linking of Tahoma: the "★" of the sign "★Silk" in 12716_panel.png is the star of Segoe UI
+//! Symbol, 7 x 8 pixels with an advance of 10, where Tahoma's linking gives one of 5 x 7 and 8.
+//! The table has those characters too where every face the client may ask for draws them alike
+//! (the stars, hearts and other symbols, Hangul), and no kana or Han ideograph (they differ).
+//!
+//! Glyphs that draw pixel for pixel alike (316 groups: "A" and the Greek "Α" and the Cyrillic "А",
+//! "Ð" and "Đ", "ë" and "ё", some Hangul at this size) are one glyph of the table with the others
+//! as its twins; which of them a text shows is settled by the script of the text's other letters
+//! ([`resolve`]): "Ёлка" is Cyrillic, "Ëlise" Latin. U+00A0 and U+00AD draw like the space and the
+//! "-" and are not in the table.
 //!
 //! The reading is exact or nothing: [`find`] looks for a known text (the title bar's "Merchant
 //! Shop - ") with every column of its advance matching, which stands at pen x 16 and cell top 80
-//! in 11935_panel.png; [`read`] then decodes glyph by glyph from a pen until 8 blank columns
-//! follow a glyph, the wider glyphs first, and gives nothing when ink is left that no glyph
-//! explains or when two texts draw alike; [`read_line`] does the same from the first ink column
-//! of a list cell, whose pen and cell top are not known exactly, and settles what the pens tried
-//! at a cell top decode to by the same rule. The OCR loses just what the pixels keep: "162|103" (read
-//! "162 | 103"), "BiG Shop" ("BiG shop"), the dots of "+9 Sub Archer ...". Whatever the pixels do
-//! not give falls back to the OCR read, which keeps today's behaviour.
+//! in 11935_panel.png; [`read`] then decodes glyph by glyph from a pen until [`END_GAP`] blank
+//! columns follow a glyph, and gives nothing when ink is left that no glyph explains or when two
+//! texts draw alike; [`read_line`] does the same from the first ink column of a list cell, whose
+//! pen and cell top are not known exactly, and settles what the pens tried at a cell top decode to
+//! by the same rule. The OCR loses just what the pixels keep: "162|103" (read "162 | 103"), "BiG
+//! Shop" ("BiG shop"), the dots of "+9 Sub Archer ...". Whatever the pixels do not give, the
+//! callers decide about (`market_ocr::pixel_title` leaves the merchant unknown).
 
 use crate::imageops::Rgba;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The glyph table, one line per character: "CODE advance A B C | x0 y0 w h | rows", the rows
 /// from the top of the ink box with '#' for ink and '.' for none, '/' between them; a character
-/// without ink has "0 0 0 0 |" and no rows. Two header lines with the font's metrics and the
-/// column names.
+/// without ink has "0 0 0 0 |" and no rows. Header lines (starting with '#') with the font's
+/// metrics, the column names and where the second part, the characters Tahoma lacks, begins.
 const TABLE: &str = include_str!("../assets/tahoma12.txt");
 
 /// Height of a text cell: 14 rows, 12 above the baseline and 2 below (GDI's text metrics of
 /// Tahoma at lfHeight -12).
 pub const CELL: u32 = 14;
 
-/// Blank columns after a glyph that end a text. Inside a text the widest gap is a space (4
-/// columns) and the blank lead of the next glyph (3 at most, "´"): 7 columns.
-pub const END_GAP: i32 = 8;
+/// How many columns left of its pen a glyph's ink may reach ("ȉ", "ΐ", "Ἠ": 2), and how many
+/// past its advance ("ď", "ĩ": 1; "ƴ", "ᶃ": 2). `tools/tahoma12.ps1` leaves out what reaches
+/// farther.
+const LEFT: i32 = 2;
+const RIGHT: i32 = 2;
+/// The columns at a pen that glyphs to come may still add ink to, from `LEFT` before the pen to
+/// `RIGHT` after it.
+const OPEN: usize = (LEFT + RIGHT) as usize;
+/// The widest advance a glyph of the table may have ("⸻": 22).
+const MAX_ADV: i32 = 32;
+
+/// Blank columns after a glyph that end a text. Inside a text the widest gap at a pen is a space
+/// (4 columns) and the blank lead of the glyph after it (6 at most, the Hangul vowel "ㅏ"
+/// standing alone): 10 columns.
+pub const END_GAP: i32 = 11;
 
 /// Longest text a decode follows (the client's names and titles are shorter: a character's name
 /// has 23 characters at most, the Shop Search cuts a title to 17 and "...").
@@ -53,13 +76,15 @@ const MAX_CHARS: usize = 64;
 const MAX_DECODES: usize = 32;
 
 /// A glyph of the table: its advance (how far the pen moves), where its ink box starts from the
-/// pen, and the ink box's columns, bit `r` of a column standing for ink in cell row `r`.
+/// pen, the ink box's columns, bit `r` of a column standing for ink in cell row `r`, and the
+/// characters that draw exactly like it (later in the table).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Glyph {
     pub ch: char,
     pub adv: i32,
     pub x0: i32,
     pub cols: Vec<u16>,
+    pub twins: Vec<char>,
 }
 
 impl Glyph {
@@ -83,32 +108,61 @@ impl Glyph {
     }
 }
 
-/// The parsed table: the glyphs in the table's order, the order to try them in when decoding
-/// (wider ink first, so that a narrow glyph is not taken before a wider one that explains more
-/// of the ink had its turn), the space, and the left columns of the glyphs that reach into the
-/// glyph before them (`x0` -1).
+/// The parsed table: the glyphs in the table's order, each character's glyph (twins too), the
+/// space, the ink glyphs that reach left of their pen leave in the two columns before it, and
+/// the glyphs to try at a pen ([`Table::candidates`]).
 struct Table {
     glyphs: Vec<Glyph>,
-    order: Vec<usize>,
+    by_char: HashMap<char, usize>,
     space: Option<usize>,
-    overhangs: Vec<u16>,
+    overhangs: Vec<[u16; LEFT as usize]>,
+    /// The glyphs whose first ink column at or after the pen is final once they are put down
+    /// (no glyph after them can add to it), by that column's offset from the pen and its ink.
+    keyed: HashMap<(i32, u16), Vec<usize>>,
+    /// The other glyphs with ink, tried at every pen: those with an advance of `LEFT` or less,
+    /// and those whose ink starts so late in their advance that the next glyph may add to it.
+    loose: Vec<usize>,
+    /// The farthest offset of a key in `keyed`.
+    key_max: i32,
+    /// Every glyph with ink, wider ink first.
+    order: Vec<usize>,
 }
 
 fn table() -> &'static Table {
     static PARSED: OnceLock<Table> = OnceLock::new();
     PARSED.get_or_init(|| {
         let glyphs = parse(TABLE);
-        let mut order: Vec<usize> = (0..glyphs.len()).filter(|&i| glyphs[i].w() > 0).collect();
-        order.sort_by_key(|&i| (-glyphs[i].w(), glyphs[i].ch));
+        let mut by_char = HashMap::new();
+        for (i, g) in glyphs.iter().enumerate() {
+            for c in std::iter::once(g.ch).chain(g.twins.iter().copied()) {
+                by_char.entry(c).or_insert(i);
+            }
+        }
         let space = glyphs.iter().position(|g| g.ch == ' ');
-        let mut overhangs: Vec<u16> = glyphs.iter().filter(|g| g.x0 < 0).map(|g| g.cols[0]).collect();
+        let mut overhangs: Vec<[u16; LEFT as usize]> = vec![[0; LEFT as usize]];
+        overhangs.extend(glyphs.iter().filter(|g| g.x0 < 0).map(|g| [g.col(-2), g.col(-1)]));
         overhangs.sort_unstable();
         overhangs.dedup();
-        Table { glyphs, order, space, overhangs }
+        let mut order: Vec<usize> = (0..glyphs.len()).filter(|&i| glyphs[i].w() > 0).collect();
+        order.sort_by_key(|&i| (-glyphs[i].w(), glyphs[i].ch));
+        let (mut keyed, mut loose, mut key_max) = (HashMap::<(i32, u16), Vec<usize>>::new(), Vec::new(), 0);
+        for &i in &order {
+            let g = &glyphs[i];
+            match (0..g.adv - LEFT).find(|&k| g.col(k) != 0) {
+                Some(k) => {
+                    keyed.entry((k, g.col(k))).or_default().push(i);
+                    key_max = key_max.max(k);
+                }
+                None => loose.push(i),
+            }
+        }
+        Table { glyphs, by_char, space, overhangs, keyed, loose, key_max, order }
     })
 }
 
-/// The glyphs of a table text, without the ones that draw like an earlier glyph.
+/// The glyphs of a table text: one per drawing, the characters that draw like an earlier glyph
+/// its twins; glyphs the reader cannot take (ink outside the cell, more than `LEFT` columns before
+/// the pen or `RIGHT` past the advance, no advance, too wide) are left out.
 fn parse(text: &str) -> Vec<Glyph> {
     let mut out: Vec<Glyph> = Vec::new();
     for line in text.lines() {
@@ -122,36 +176,39 @@ fn parse(text: &str) -> Vec<Glyph> {
         let mut head = head.split_whitespace();
         let (Some(code), Some(adv)) = (head.next(), head.next()) else { continue };
         let (Some(ch), Ok(adv)) = (u32::from_str_radix(code, 16).ok().and_then(char::from_u32), adv.parse::<i32>()) else { continue };
-        let bbox: Vec<i32> = bbox.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let bbox: Vec<i32> = bbox.trim_end_matches(['|', ' ']).split_whitespace().filter_map(|v| v.parse().ok()).collect();
         let [x0, y0, w, h] = bbox[..] else { continue };
+        let inside = w == 0 || (x0 >= -LEFT && x0 + w <= adv + RIGHT && y0 >= 0 && y0 + h <= CELL as i32);
+        if !(1..=MAX_ADV).contains(&adv) || !inside {
+            continue;
+        }
         let mut cols = vec![0u16; w.max(0) as usize];
         for (r, row) in rows.split('/').enumerate().take(h.max(0) as usize) {
-            let bit = y0.max(0) as usize + r;
-            if bit >= 16 {
-                break;
-            }
+            let bit = (y0 + r as i32) as u32;
             for (c, b) in cols.iter_mut().zip(row.bytes()) {
                 if b == b'#' {
                     *c |= 1 << bit;
                 }
             }
         }
-        let g = Glyph { ch, adv, x0, cols };
-        if !out.iter().any(|o| o.same_ink(&g)) {
-            out.push(g);
+        let g = Glyph { ch, adv, x0, cols, twins: Vec::new() };
+        match out.iter_mut().find(|o| o.same_ink(&g)) {
+            Some(o) => o.twins.push(ch),
+            None => out.push(g),
         }
     }
     out
 }
 
-/// All glyphs of the table, in its order (ASCII first).
+/// All glyphs of the table, in its order (ASCII first), one per drawing.
 pub fn glyphs() -> &'static [Glyph] {
     &table().glyphs
 }
 
-/// The glyph of a character, if the table has it.
+/// The glyph of a character, if the table has it (a twin's is the glyph it draws like).
 pub fn glyph(ch: char) -> Option<&'static Glyph> {
-    table().glyphs.iter().find(|g| g.ch == ch)
+    let t = table();
+    t.by_char.get(&ch).map(|&i| &t.glyphs[i])
 }
 
 /// Whether a pixel is the font's black: every channel below 70. The glyphs are pure black on the
@@ -214,8 +271,9 @@ pub fn width(text: &str) -> Option<i32> {
     text.chars().map(|c| glyph(c).map(|g| g.adv)).sum()
 }
 
-/// A text drawn at pen 0: the first column it touches (`lo`, -1 when it starts with a glyph that
-/// reaches left), its columns from there to the end of its advance, and its advance.
+/// A text drawn at pen 0: the first column it touches (`lo`, below 0 when it starts with a glyph
+/// that reaches left), its columns from there to the end of its advance or its ink, whichever
+/// is farther, and its advance.
 fn composite(text: &str) -> Option<(i32, Vec<u16>, i32)> {
     let mut placed = Vec::new();
     let (mut pen, mut lo, mut hi) = (0, 0, 0);
@@ -237,12 +295,13 @@ fn composite(text: &str) -> Option<(i32, Vec<u16>, i32)> {
 
 /// Where `text` stands in the picture: the pen x and cell top at which every column of its
 /// advance matches, the first by cell top, then by pen, of the pens `x_range` and the cell tops
-/// `top_range` (each from, to). The last column of the advance may also hold the left column of
-/// a glyph that follows ("j"), so that a title ending in a space is found whatever name comes
-/// after it. None for a text the table cannot draw or one without ink. Out at the first column
-/// that differs: the title bar's region of 300 x 160 takes well under a millisecond.
+/// `top_range` (each from, to). The last two columns of the advance may also hold what a glyph
+/// that follows draws left of its pen ("j", "ȉ"), so that a title ending in a space is found
+/// whatever name comes after it. None for a text the table cannot draw or one without ink. Out at
+/// the first column that differs: the title bar's region of 300 x 160 takes well under a
+/// millisecond.
 pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
-    let (lo, comp, _) = composite(text)?;
+    let (lo, comp, adv) = composite(text)?;
     let n = comp.len() as i32;
     if comp.iter().all(|&c| c == 0) {
         return None;
@@ -254,7 +313,8 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
         return None;
     }
     let overhangs = &table().overhangs;
-    let (head, last) = comp.split_at(n as usize - 1);
+    // The columns a following glyph may draw into, from the composite's first column.
+    let zone = ((adv - LEFT - lo).max(0) as usize)..((adv - lo).min(n) as usize);
     let mut band = Band::new(img, ink, xa + lo, xb - 1 + lo + n, ta);
     for top in ta..tb {
         if top > ta {
@@ -262,16 +322,32 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
         }
         for pen in xa..xb {
             let cols = &band.cols[(pen - xa) as usize..(pen - xa + n) as usize];
-            if cols[..head.len()] != *head {
+            if cols[..zone.start] != comp[..zone.start] || cols[zone.end..] != comp[zone.end..] {
                 continue;
             }
-            let (got, want) = (cols[head.len()], last[0]);
-            if got == want || overhangs.iter().any(|&m| got == want | m) {
+            let (got, want) = (&cols[zone.clone()], &comp[zone.clone()]);
+            if overhangs.iter().any(|o| got.iter().zip(want).zip(&o[LEFT as usize - got.len()..]).all(|((&g, &w), &m)| g == w | m)) {
                 return Some((pen, top));
             }
         }
     }
     None
+}
+
+impl Table {
+    /// The glyphs that may stand at pen `p` (the column at `p` being `cols[i]`), given the ink
+    /// `pend` the glyphs before left in the columns from `LEFT` before the pen to `RIGHT` after
+    /// it: where they left none at or after the pen, the glyphs keyed by the first ink column
+    /// from the pen and the loose ones; else all of them. A glyph not given cannot fit
+    /// ([`Decode::fits`]): its keyed column is final once it is put down, so the columns before it
+    /// are blank and it holds exactly the glyph's ink.
+    fn candidates(&self, at: impl Fn(i32) -> u16, p: i32, pend: &[u16; OPEN]) -> Box<dyn Iterator<Item = usize> + '_> {
+        if pend[LEFT as usize..].iter().any(|&c| c != 0) {
+            return Box::new(self.order.iter().copied());
+        }
+        let keyed = (0..=self.key_max).find(|&k| at(p + k) != 0).and_then(|k| self.keyed.get(&(k, at(p + k))));
+        Box::new(keyed.into_iter().flatten().copied().chain(self.loose.iter().copied()))
+    }
 }
 
 /// The depth-first decode of one cell's columns: every glyph that matches at the pen is followed
@@ -302,134 +378,254 @@ impl Decode<'_> {
         (x..(x + END_GAP).min(self.x_end)).all(|x| self.at(x) == 0)
     }
 
-    /// Whether glyph `g` drawn at pen `p` matches the columns, given the ink `prev` the glyph
-    /// before it left in column p-1: that column is checked here, since a glyph with `x0` -1 adds
-    /// its left column to it. The ink this glyph leaves in its own last column, for the next one.
-    fn fits(&self, g: &Glyph, p: i32, prev: u16) -> Option<u16> {
-        if p + g.x0.min(0) < 0 || p + g.adv > self.x_end || self.at(p - 1) != prev | g.col(-1) {
+    /// Whether glyph `g` drawn at pen `p` matches the columns, given the ink `pend` the glyphs
+    /// before it left in the open columns (from `LEFT` before the pen to `RIGHT` after it): the
+    /// columns that no glyph after it can reach (up to `LEFT` before its advance's end) hold
+    /// exactly the ink drawn, the others no more than there is. The ink left in the open columns
+    /// of the next pen.
+    fn fits(&self, g: &Glyph, p: i32, pend: &[u16; OPEN]) -> Option<[u16; OPEN]> {
+        if p + g.x0 < self.origin || p + g.adv.max(g.x0 + g.w()) > self.x_end {
             return None;
         }
-        if (p..p + g.adv - 1).any(|x| self.at(x) != g.col(x - p)) {
+        let lo = p - LEFT;
+        let a = g.adv as usize;
+        let mut buf = [0u16; MAX_ADV as usize + OPEN];
+        buf[..OPEN].copy_from_slice(pend);
+        for (i, &c) in g.cols.iter().enumerate() {
+            buf[(g.x0 + LEFT) as usize + i] |= c;
+        }
+        if (0..a).any(|i| buf[i] != self.at(lo + i as i32)) || (a..a + OPEN).any(|i| buf[i] & !self.at(lo + i as i32) != 0) {
             return None;
         }
-        Some(g.col(g.adv - 1))
+        let mut next = [0u16; OPEN];
+        next.copy_from_slice(&buf[a..a + OPEN]);
+        Some(next)
     }
 
-    fn step(&mut self, p: i32, prev: u16) {
+    /// Whether the text ends at pen `p`: the open columns hold exactly what the glyphs drew, and
+    /// `END_GAP` blank columns follow the last ink.
+    fn ends(&self, p: i32, pend: &[u16; OPEN]) -> bool {
+        let lo = p - LEFT;
+        if (0..OPEN).any(|i| pend[i] != self.at(lo + i as i32)) {
+            return false;
+        }
+        let ink_end = (0..OPEN).rev().find(|&i| pend[i] != 0).map_or(p, |i| lo + i as i32 + 1);
+        self.gap_at(ink_end.max(p))
+    }
+
+    fn step(&mut self, p: i32, pend: [u16; OPEN]) {
         if self.out.len() >= MAX_DECODES || self.acc.len() >= MAX_CHARS {
             self.cut = true;
             return;
         }
         let after_space = self.acc.last() == Some(&' ');
         // The text ends after a glyph (never a space) when the gap follows.
-        if !self.acc.is_empty() && !after_space && self.at(p - 1) == prev && self.gap_at(p) {
+        if !self.acc.is_empty() && !after_space && self.ends(p, &pend) {
             self.out.push(self.acc.iter().collect());
             return;
         }
         let t = self.t;
-        for &i in &t.order {
+        for i in t.candidates(|x| self.at(x), p, &pend) {
             let g = &t.glyphs[i];
-            if let Some(last) = self.fits(g, p, prev) {
+            if let Some(next) = self.fits(g, p, &pend) {
                 self.acc.push(g.ch);
-                self.step(p + g.adv, last);
+                self.step(p + g.adv, next);
                 self.acc.pop();
             }
         }
         // A space never leads and never doubles (and never ends: see above).
         if let Some(space) = t.space.filter(|_| !self.acc.is_empty() && !after_space).map(|i| &t.glyphs[i]) {
-            if let Some(last) = self.fits(space, p, prev) {
+            if let Some(next) = self.fits(space, p, &pend) {
                 self.acc.push(' ');
-                self.step(p + space.adv, last);
+                self.step(p + space.adv, next);
                 self.acc.pop();
             }
         }
     }
 }
 
-/// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on; None
-/// when the decode gave up before it had them all.
+/// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on, in
+/// the glyphs' own characters (not their twins); None when the decode gave up before it had them
+/// all.
 fn decodes(cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
     let mut d = Decode { t: table(), cols, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
-    d.step(pen, 0);
+    d.step(pen, [0; OPEN]);
     (!d.cut).then_some(d.out)
 }
 
-/// Which of several texts drawn alike is the one: the only text, or the only one in ASCII (the
-/// merchants and the stores' titles of the market captures are ASCII without exception). None
-/// when there is none or when two in ASCII are left.
-fn choose<'a>(texts: impl Iterator<Item = &'a str>) -> Option<usize> {
-    let texts: Vec<&str> = texts.collect();
-    if texts.len() <= 1 {
-        return texts.first().map(|_| 0);
+/// The script a letter belongs to, for telling twins apart ([`resolve`]): 0 Latin, 1 Greek, 2
+/// Cyrillic, 3 Armenian, 4 Hangul, 5 any other; `None` for whatever is no letter (digits, signs,
+/// symbols), which goes with any script.
+fn script(c: char) -> Option<u8> {
+    if !c.is_alphabetic() {
+        return None;
     }
-    let mut ascii = texts.iter().enumerate().filter(|(_, t)| t.is_ascii()).map(|(i, _)| i);
-    let one = ascii.next()?;
-    ascii.next().is_none().then_some(one)
+    Some(match c as u32 {
+        0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0x2AF | 0x1D00..=0x1D25 | 0x1D2C..=0x1DBF | 0x1E00..=0x1EFF | 0x2071 | 0x207F | 0x2090..=0x209C | 0x212A | 0x212B | 0x2132 | 0x214E | 0x2160..=0x2188 | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F | 0xFB00..=0xFB06 | 0xFF21..=0xFF3A | 0xFF41..=0xFF5A => 0,
+        0x370..=0x3FF | 0x1D26..=0x1D2A | 0x1F00..=0x1FFF | 0x2126 => 1,
+        0x400..=0x52F | 0x1C80..=0x1C8F | 0x1D2B | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => 2,
+        0x530..=0x58F | 0xFB13..=0xFB17 => 3,
+        0xAC00..=0xD7A3 | 0x1100..=0x11FF | 0x3130..=0x318F => 4,
+        _ => 5,
+    })
+}
+
+/// How unlikely a character is in a name, for settling twins ([`resolve`]): ASCII 0, Latin-1 1
+/// (the characters the reader knew before the others came in), the plain letters of Latin
+/// Extended-A, Greek, Cyrillic, Armenian and Hangul 2, the rest 100 (phonetic letters and small
+/// capitals, Latin Extended-B and Additional, polytonic Greek, letterlike symbols): a reading that
+/// needs one of those for a glyph with a plainer twin loses to any reading without.
+fn rarity(c: char) -> u32 {
+    match c as u32 {
+        0..=0x7F => 0,
+        0xA0..=0xFF => 1,
+        0x100..=0x17F | 0x370..=0x3FF | 0x400..=0x4FF | 0x530..=0x58F | 0x3130..=0x318F | 0xAC00..=0xD7A3 => 2,
+        _ => 100,
+    }
+}
+
+/// A decoded text (in the glyphs' own characters) in the characters it shows. A glyph with twins
+/// stands for one of them; the text is read in the one script that has a character for every
+/// letter of it, at the least rarity ([`rarity`]) summed over its characters: "Ёлка" is Cyrillic
+/// (the "л" and its twin, the small capital "ᴫ", are both Cyrillic), "Jürgen" Latin (the "ü" has no
+/// twin), "Мария" Cyrillic (in Latin the "и" and the "я" would be the small capitals "ᴎ" and "ᴙ"),
+/// "MAPO" Latin (ASCII wins where everything has a twin). In that script each glyph stands for its
+/// least rare character: "Ð" rather than the Croatian "Đ", "Ă" rather than the Vietnamese "Ắ".
+/// The reading with its rarity summed; the reading None when two scripts read the text differently
+/// at the same rarity or when a glyph has two characters alike in rarity ("Ĕ" and "Ě", two Hangul
+/// syllables alike at this size); nothing at all when no script has all its letters (a name of
+/// Latin and Cyrillic letters without twins).
+fn resolve(text: &str) -> Option<(u32, Option<String>)> {
+    let t = table();
+    let groups: Vec<Vec<char>> = text
+        .chars()
+        .map(|c| match t.by_char.get(&c).map(|&i| &t.glyphs[i]) {
+            Some(g) => std::iter::once(g.ch).chain(g.twins.iter().copied()).collect(),
+            None => vec![c],
+        })
+        .collect();
+    let mut scripts: Vec<u8> = groups.iter().flatten().filter_map(|&c| script(c)).collect();
+    scripts.sort_unstable();
+    scripts.dedup();
+    if scripts.is_empty() {
+        scripts.push(u8::MAX);
+    }
+    // The least rarity found, what that script reads, and whether another script read the text
+    // differently at the same rarity.
+    let mut best: Option<(u32, Option<String>)> = None;
+    let mut tie = false;
+    'scripts: for s in scripts {
+        let (mut sum, mut read) = (0, Some(String::new()));
+        for group in &groups {
+            let fits: Vec<char> = group.iter().copied().filter(|&c| script(c).map_or(true, |x| x == s)).collect();
+            let Some(least) = fits.iter().map(|&c| rarity(c)).min() else { continue 'scripts };
+            sum += least;
+            let least: Vec<char> = fits.into_iter().filter(|&c| rarity(c) == least).collect();
+            match least[..] {
+                [c] => {
+                    if let Some(r) = read.as_mut() {
+                        r.push(c);
+                    }
+                }
+                _ => read = None,
+            }
+        }
+        match &best {
+            Some((b, _)) if sum > *b => {}
+            Some((b, r)) if sum == *b => tie |= *r != read,
+            _ => {
+                best = Some((sum, read));
+                tie = false;
+            }
+        }
+    }
+    best.map(|(sum, read)| (sum, read.filter(|_| !tie)))
+}
+
+/// Which of several texts drawn alike is the one, each as [`resolve`] reads it: the least rare,
+/// the [`rarity`] of its characters summed ("fi" over "fì" and the ligature "ﬁ", "i" over "¡", "."
+/// over "·"; ASCII wins, as the merchants and the stores' titles of the market captures are ASCII
+/// without exception). None when two are least rare alike (two in ASCII; "–—", "—–" and two of the
+/// box drawing's "─"), or when the least rare one has twins its letters do not settle.
+fn choose(texts: Vec<Option<(u32, Option<String>)>>) -> Option<String> {
+    let texts: Vec<(u32, Option<String>)> = texts.into_iter().flatten().collect();
+    let least = texts.iter().map(|t| t.0).min()?;
+    let mut at_least = texts.into_iter().filter(|t| t.0 == least);
+    let one = at_least.next()?;
+    at_least.next().is_none().then_some(one.1).flatten()
 }
 
 /// The text drawn from pen `pen` on at cell top `top`, decoded glyph by glyph until `END_GAP`
 /// blank columns follow a glyph; the columns from `x_end` on count as blank and no glyph may
-/// reach them. The column before the pen must be blank, as after a space or a word gap, unless
-/// the first glyph reaches into it. None when nothing fits, when ink is left before the gap that
-/// no glyph explains (a tooltip's edge, a cursor), or when different texts draw alike: "fi" and
-/// "fì" do (the f's bar fills its last column, where the accent of the ì stands), "iì" and "íi",
-/// and the dashes "–—" and "—–"; nothing else of one or two glyphs, with or without a space
-/// between them (brute force over the whole table), and no two ASCII texts of three; a search
-/// over pairs of decodes of the same columns finds no two ASCII texts of up to seven glyphs
-/// drawing alike, at the same pen or at pens up to four apart. The merchants and the stores'
-/// titles of the market captures are ASCII without exception, so of several decodes the one in
-/// ASCII is taken when it is the only one. None also for a text the decode gave up on (more than
-/// `MAX_DECODES` texts, `MAX_CHARS` glyphs), since the decodes it has then are not all of them.
+/// reach them. The two columns before the pen must be blank, as after a space or a word gap,
+/// unless the first glyph reaches into them. None when nothing fits, when ink is left before the
+/// gap that no glyph explains (a tooltip's edge, a cursor), or when different texts draw alike:
+/// "fi", "fì" and the ligature "ﬁ" do (the f's bar fills its last column, where the accent of the
+/// ì stands), "iì" and "íi", and the dashes "–—" and "—–"; of several decodes the least rare one
+/// is taken when it is the only one ([`choose`]). None also for a text the decode gave up on (more
+/// than `MAX_DECODES` texts, `MAX_CHARS` glyphs), since the decodes it has then are not all of
+/// them, and for one whose twins its letters do not settle ([`resolve`]).
 pub fn read(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
     let x_end = x_end.min(img.w as i32);
     if pen < 0 || pen >= x_end {
         return None;
     }
-    let origin = (pen - 1).max(0);
-    let mut texts = decodes(&ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
-    let one = choose(texts.iter().map(String::as_str))?;
-    Some(texts.swap_remove(one))
+    let origin = pen - LEFT;
+    let texts = decodes(&ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
+    choose(texts.iter().map(|t| resolve(t)).collect())
 }
 
 /// The text in a cell whose pen is unknown (a row of the Shop Search): from the first ink column
-/// of `x_range` over the cell rows of each top of `top_range`, the pens from three columns before
-/// that column to one after it (a glyph's ink starts 0 to 3 columns after its pen, or 1 before it
-/// for "j"); the first top whose pens decode to one text, with that pen and top (a range over
-/// two lines gives the upper one). The pens of a top are settled together, as [`read`] settles
-/// the decodes of one pen: a lone "i" also decodes as "¡" from the pen one column to the left
-/// (the same ink columns, the advance two columns longer), and the one in ASCII wins; two texts
-/// in ASCII at one top give nothing. A "." also decodes as "·" with the cell top five rows lower
-/// and a "_" as "–", which the first top settles when the text's own top is among the tops.
-/// Columns outside `x_range` are not looked at, so the range may end at a column's border; it
-/// has to begin before the text, since a text cut by its first column would read as its rest.
+/// of `x_range` over the cell rows of each top of `top_range`, the pens from six columns before
+/// that column (a glyph's ink starts up to 6 columns after its pen) to two after it (a glyph's
+/// ink starts up to 2 before it), with that pen and top. A text counts at a top only where its
+/// ink stays inside the cell (the rows just above and below it are blank over the text's
+/// columns): every glyph draws inside its cell, so a text whose ink goes on beyond it belongs to
+/// another top (the ascenders of a line seen through a cell too high decode as "ͺ", the Greek
+/// iota below). The texts of the first top that has one and of the tops up to a cell's height
+/// below it are settled together, as [`read`] settles the decodes of one pen: a lone "i" also
+/// decodes as "¡" from the pen one column to the left (the same ink columns, the advance two
+/// columns longer), a "." as "ͺ" two rows higher and as "·" five rows lower, a "_" as "–", and the
+/// least rare one wins ([`choose`]); two texts in ASCII give nothing. A range over two lines gives
+/// the upper one. Columns outside `x_range` are not looked at, so the range may end at a column's
+/// border; it has to begin before the text, since a text cut by its first column would read as
+/// its rest.
 pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
     let (xa, xb) = (x_range.0.max(0), x_range.1.min(img.w as i32));
     let (ta, tb) = top_range;
     if xa >= xb || ta >= tb {
         return None;
     }
+    let lead = table().glyphs.iter().map(|g| g.x0).max().unwrap_or(0);
+    // Whether the text drawn at (pen, top) leaves ink just above or below its cell.
+    let spills = |text: &str, pen: i32, top: i32| {
+        let Some((lo, cols, _)) = composite(text) else { return true };
+        let (x0, x1) = ((pen + lo).max(xa), (pen + lo + cols.len() as i32).min(xb));
+        (x0..x1).any(|x| ink_at(img, x, top - 1, ink) || ink_at(img, x, top + CELL as i32, ink))
+    };
     let mut band = Band::new(img, ink, xa, xb, ta);
+    let mut hits: Vec<(String, i32, i32)> = Vec::new();
     for top in ta..tb {
         if top > ta {
             band.down();
         }
+        if hits.first().is_some_and(|h| top >= h.2 + CELL as i32) {
+            break;
+        }
         let Some(first) = band.cols.iter().position(|&c| c != 0) else { continue };
         let first = xa + first as i32;
-        let mut hits: Vec<(String, i32)> = Vec::new();
-        for pen in (first - 3).max(0)..=first + 1 {
+        for pen in (first - lead).max(0)..=first + LEFT {
             for text in decodes(&band.cols, xa, pen, xb)? {
-                if !hits.iter().any(|h| h.0 == text) {
-                    hits.push((text, pen));
+                if !hits.iter().any(|h| h.0 == text) && !spills(&text, pen, top) {
+                    hits.push((text, pen, top));
                 }
             }
         }
-        if hits.is_empty() {
-            continue;
-        }
-        let (text, pen) = hits.swap_remove(choose(hits.iter().map(|h| h.0.as_str()))?);
-        return Some((text, pen, top));
     }
-    None
+    let texts: Vec<Option<(u32, Option<String>)>> = hits.iter().map(|h| resolve(&h.0)).collect();
+    let text = choose(texts.clone())?;
+    let hit = &hits[texts.iter().position(|t| t.as_ref().and_then(|t| t.1.as_deref()) == Some(&text))?];
+    Some((text, hit.1, hit.2))
 }
 
 /// Draws `text` into the picture at pen `pen` and cell top `top` in `color`, as GDI does: the
@@ -450,6 +646,18 @@ pub fn paint(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> 
         p += g.adv;
     }
     Some(p)
+}
+
+/// Whether the reader gives `text` back exactly where the client draws it on its own ([`read`]
+/// after [`paint`]): false for a character the table lacks, and for a text the reader settles to
+/// another one or to none ("Đuro" reads "Ðuro", "Ĕva" nothing, a text with two spaces in a row
+/// nothing).
+pub fn readable(text: &str) -> bool {
+    let Some(w) = width(text) else { return false };
+    let pen = LEFT + 2;
+    let mut img = Rgba { w: (pen + w + RIGHT + END_GAP + 2) as u32, h: CELL + 2, data: Vec::new() };
+    img.data = vec![255; (img.w * img.h * 4) as usize];
+    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read(&img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
 }
 
 fn put(img: &mut Rgba, x: i32, y: i32, c: [u8; 4]) {
@@ -484,26 +692,49 @@ mod tests {
         for c in ('A'..='Z').chain('a'..='z').chain('0'..='9').chain("-~_!.| +[]()".chars()) {
             assert!(all.contains(c), "{c:?} fehlt");
         }
-        // The two that draw like the space and the "-" are out, and no two glyphs draw alike.
-        assert!(!all.contains('\u{a0}') && !all.contains('\u{ad}'));
+        // The two that draw like the space and the "-" are out, and no two glyphs draw alike: a
+        // character drawn like an earlier one is that glyph's twin.
+        assert!(glyph('\u{a0}').is_none() && glyph('\u{ad}').is_none());
         for (i, a) in glyphs().iter().enumerate() {
             assert!(!glyphs()[i + 1..].iter().any(|b| a.same_ink(b)), "{:?} doppelt", a.ch);
         }
-        assert_eq!(glyphs().len(), 211, "213 lines of the table less the two");
+        // 14356 characters: 2682 of Tahoma, 11674 of the second font (symbols and Hangul); 375 of
+        // them draw like an earlier one, in 316 groups ("A", "Α" and "А").
+        let lines = TABLE.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).count();
+        let twins: usize = glyphs().iter().map(|g| g.twins.len()).sum();
+        assert_eq!((lines, glyphs().len(), twins, glyphs().iter().filter(|g| !g.twins.is_empty()).count()), (14356, 13981, 375, 316));
+        assert_eq!(glyph('А').map(|g| (g.ch, g.twins.clone())), Some(('A', vec!['Α', 'А'])));
+        assert_eq!(glyph('Đ').map(|g| g.ch), Some('Ð'));
         let space = glyph(' ').unwrap();
         assert_eq!((space.adv, space.w()), (4, 0));
-        // The only two glyphs with the same ink columns: the "¡" is the "i" one column to the
-        // right of its pen with an advance of 4 instead of 2 (kept: the next glyph tells them
-        // apart), which read_line has to settle for a lone "i".
+        // The "¡" is the "i" one column to the right of its pen with an advance of 4 instead of 2
+        // (kept: the next glyph tells them apart), which read_line has to settle for a lone "i".
         let (i, inv) = (glyph('i').unwrap(), glyph('¡').unwrap());
         assert_eq!((i.cols == inv.cols, i.adv, i.x0, inv.adv, inv.x0), (true, 2, 0, 4, 1));
         let j = glyph('j').unwrap();
         assert_eq!((j.adv, j.x0, j.w()), (3, -1, 3));
         assert_eq!(j.cols[0], 1 << 13, "the hook of the j, one column left of the pen, in the last row");
         assert_eq!(glyph('-').unwrap().cols, vec![1 << 8; 3]);
-        // The ink stays inside the advance and starts at most one column before the pen.
-        assert!(glyphs().iter().all(|g| g.x0 >= -1 && g.x0 <= 3 && g.x0 + g.w() <= g.adv), "ink box outside the advance");
+        // The star of the second font as the sign "★Silk" of 12716_panel.png shows it: 7 x 8, two
+        // columns after its pen, advance 10.
+        let star = glyph('★').unwrap();
+        assert_eq!((star.adv, star.x0, star.w(), star.cols[3]), (10, 2, 7, 0b11_1111_0000), "{star:?}");
+        // The ink stays within LEFT columns before the pen and RIGHT past the advance, the widest
+        // gap inside a text (a space and the longest lead) is shorter than END_GAP, and no glyph
+        // but the space is blank.
+        assert!(glyphs().iter().all(|g| g.x0 >= -LEFT && g.x0 + g.w() <= g.adv + RIGHT && g.adv <= MAX_ADV), "ink box outside the advance");
+        assert_eq!(glyphs().iter().map(|g| g.x0).max(), Some(6));
+        assert!(space.adv + glyphs().iter().map(|g| g.x0).max().unwrap() < END_GAP);
         assert!(glyphs().iter().filter(|g| g.w() == 0).all(|g| g.ch == ' '), "a blank glyph besides the space");
+        // The table has Latin Extended, Greek, Cyrillic and Hangul, but no Han ideograph or kana
+        // (the second font's glyph depends on the charset asked for) and nothing written right to
+        // left.
+        for c in "ŁłŞşŻżĞğŐőŘřĐđΩωЖжЯяß€★☆♥♪가힣".chars() {
+            assert!(glyph(c).is_some(), "{c:?} fehlt");
+        }
+        for c in "中あアשع".chars() {
+            assert!(glyph(c).is_none(), "{c:?} in the table");
+        }
     }
 
     #[test]
@@ -569,26 +800,28 @@ mod tests {
     #[test]
     fn two_texts_that_draw_alike_read_as_nothing() {
         // The en and the em dash (7 and 11 columns of row 8, no blank column in their advance)
-        // draw the same 18 columns in either order: ambiguous.
+        // draw the same 18 columns in either order, and so do two of the box drawing's "─":
+        // ambiguous.
         let img = picture(60, 20, &[(5, 3, "\u{2013}\u{2014}")]);
         assert_eq!(read(&img, 5, 3, 60, &is_black), None);
         assert_eq!(read_line(&img, (0, 60), (0, 6), &is_black), None);
         // "fì" draws like "fi" (the accent of the ì stands in the last column of the f, on its
-        // bar); the names of the game are ASCII, so "fi" it is.
+        // bar) and like the ligature "ﬁ": the least rare, "fi" it is, also in a name with other
+        // letters beyond ASCII.
         let img = picture(60, 20, &[(5, 3, "f\u{ec}")]);
         assert_eq!(read(&img, 5, 3, 60, &is_black).as_deref(), Some("fi"));
-        // No two ASCII texts of up to three glyphs draw alike (brute force over the table), so a
-        // plain name never is ambiguous.
         let img = picture(60, 20, &[(5, 3, "fi")]);
         assert_eq!(read(&img, 5, 3, 60, &is_black).as_deref(), Some("fi"));
+        let img = picture(80, 20, &[(5, 3, "Žofie")]);
+        assert_eq!(read(&img, 5, 3, 80, &is_black).as_deref(), Some("Žofie"));
     }
 
     /// read_line tries pens and cell tops around the first ink column, and a text may decode at
     /// more than one of them: a lone "i" at pen 5 is also a "¡" at pen 4 (the same ink columns,
     /// the advance two columns longer, the gap after it all the same), a "." at top 3 also a "·"
-    /// at top 8, a "_" a "–" at top 8. The texts of a top's pens are settled together, the one in
-    /// ASCII winning, instead of the first pen that decodes winning (the "¡" did, one pen left of
-    /// the "i"); the tops come in order, so the text's own top settles it when it is among them.
+    /// at top 8 and a "ͺ" at top 1, a "_" a "–" at top 8. The texts of the pens and of the tops up
+    /// to a cell's height below the first are settled together, the least rare winning, instead of
+    /// the first pen or top that decodes winning (the "¡" did, one pen left of the "i").
     #[test]
     fn a_text_that_also_decodes_at_another_pen_or_top_reads_as_the_ascii_one() {
         for text in ["i", ".", "_", "i i", "6 i"] {
@@ -596,12 +829,67 @@ mod tests {
             assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), Some((text.to_string(), 5, 3)), "{text}");
             assert_eq!(read_line(&img, (0, 60), (3, 4), &is_black), Some((text.to_string(), 5, 3)), "{text}");
         }
-        // The "¡" alone is read as the "i" (ASCII wins, as "fì" reads "fi"); a text without an
-        // ASCII reading among several stays nothing whatever the pens and tops tried.
+        // The "¡" alone is read as the "i" (ASCII wins, as "fì" reads "fi"); texts alike in rarity
+        // stay nothing whatever the pens and tops tried.
         let img = picture(60, 24, &[(5, 3, "\u{a1}")]);
         assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), Some(("i".to_string(), 6, 3)));
         let img = picture(60, 24, &[(5, 3, "\u{2013}\u{2014}")]);
         assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), None);
+    }
+
+    /// Names with characters beyond ASCII, as the game allows them, drawn after the title and read
+    /// back exactly: Latin-1 and Latin Extended, other scripts, the symbols of the second font, the
+    /// glyphs whose ink reaches past their advance ("ď") or two columns before their pen ("ȉ").
+    #[test]
+    fn names_with_special_characters_read_back_exactly() {
+        let names = [
+            "Jürgen", "Łukasz", "Café'Bar", "Ðark★", "☆Lumi☆", "Øystein", "Şükrü", "Ďuro", "Ťďa", "Tĩnh", "Žofie-ȉ", "ßlade", "Ёлка",
+            "Мария", "Сергей", "Μαρία", "Ἠλίας", "Արամ", "김민준", "♥Love♥", "€uro", "Café ♪ Bar", "x_Ølaf_x", "Ŧhe~Ŋight",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
+            assert_eq!(find(&img, TITLE, (0, 40), (0, 20), &is_black), Some((16, 8)), "{name}");
+            assert_eq!(read(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(*name), "{name}");
+            let (pen, top) = (5 + i as i32 % 7, 3 + i as i32 % 5);
+            let img = picture(300, 30, &[(pen, top, name)]);
+            assert_eq!(read_line(&img, (0, 300), (0, 12), &is_black), Some((name.to_string(), pen, top)), "{name}");
+        }
+    }
+
+    /// Twins settled by the other letters of the text, ASCII where every letter has one, and
+    /// nothing where the drawing leaves the choice open.
+    #[test]
+    fn twins_are_settled_by_the_texts_script_or_not_at_all() {
+        let back = |text: &str| read(&picture(200, 20, &[(5, 3, text)]), 5, 3, 200, &is_black);
+        // Every letter of "ВОВА" (Cyrillic) draws like a Latin capital: read in ASCII, as the
+        // client shows it.
+        assert_eq!(back("ВОВА").as_deref(), Some("BOBA"));
+        // A letter without a Latin twin decides for Cyrillic, one without a Cyrillic twin for
+        // Latin; letters of both without twins: no script has them all.
+        assert_eq!(back("ВОВАж").as_deref(), Some("ВОВАж"));
+        assert_eq!(back("Ëlise").as_deref(), Some("Ëlise"));
+        assert_eq!(back("Ёж").as_deref(), Some("Ёж"));
+        assert_eq!(back("Vivinж"), None);
+        // "Ð" and "Đ" draw alike: the Latin-1 one, which the reader knew before. "Ĕ" and "Ě" do
+        // too, both Latin Extended-A: nothing. Two Hangul syllables alike at this size: nothing.
+        assert_eq!(back("Đuro").as_deref(), Some("Ðuro"));
+        assert_eq!(back("Ěva"), None);
+        assert_eq!(glyph('걙').map(|g| g.ch), Some('갡'));
+        assert_eq!(back("갡"), None);
+        // Signs and the letters drawn like them: the sign ("'" and the saltillo "ꞌ").
+        assert_eq!(back("O'Neil").as_deref(), Some("O'Neil"));
+    }
+
+    /// The signs above the merchants are drawn in the same font: "★Silk" in 12716_panel.png
+    /// (the star from the second font, the letters from Tahoma) and "ZERØ SHOP #17" in
+    /// 179051_panel.png (the "Ø" from Tahoma).
+    #[test]
+    fn the_signs_with_a_star_and_a_slashed_o_read_from_a_capture() {
+        crate::skip_without_fixtures!();
+        let img = capture("12716");
+        assert_eq!(read_line(&img, (360, 410), (258, 268), &is_black), Some(("★Silk".to_string(), 14 + 352, 263)));
+        let img = capture("179051");
+        assert_eq!(read_line(&img, (510, 620), (18, 28), &is_black).map(|r| r.0), Some("ZERØ SHOP #17".to_string()));
     }
 
     #[test]
@@ -800,5 +1088,108 @@ mod tests {
                 eprintln!("   nicht gelesen: {m}");
             }
         }
+    }
+
+    /// The decodes of a text of the glyphs `text` (each a glyph's own character) drawn alone.
+    fn decode_alone(text: &str) -> Option<Vec<String>> {
+        let (lo, cols, _) = composite(text).unwrap();
+        let origin = lo - LEFT;
+        let mut all = vec![0u16; LEFT as usize];
+        all.extend_from_slice(&cols);
+        all.extend(std::iter::repeat(0).take(END_GAP as usize));
+        decodes(&all, origin, 0, origin + all.len() as i32)
+    }
+
+    /// The ink of a text drawn at pen 0: its first ink column and the columns from there to its
+    /// last ink column (the advance after the ink draws nothing).
+    fn ink_of(text: &str) -> (i32, Vec<u16>) {
+        let (lo, cols, _) = composite(text).unwrap();
+        let first = cols.iter().position(|&c| c != 0).unwrap_or(0);
+        let last = cols.iter().rposition(|&c| c != 0).map_or(first, |i| i + 1);
+        (lo + first as i32, cols[first..last].to_vec())
+    }
+
+    /// Every text of two glyphs of Tahoma's part of the table (2456 glyphs, 6 million texts), of
+    /// two ASCII or Latin-1 glyphs with and without a space between them, and two million texts of
+    /// two glyphs of the whole table picked at random (Hangul and the symbols of the second font
+    /// among them): how many decode in more than one way, and how many of those read as the text
+    /// drawn, as nothing, or as another text drawing exactly alike, the least rare of them
+    /// (`choose`): from a character that alone draws like a sequence of others (the digraph "ǆ"
+    /// like "dž", the ligature "ﬁ" like "fi", the roman numeral "ⅰ" like "i", "…" like "...", "ď"
+    /// like "d" and the turned comma "ʻ"), from a text no single script reads ([`resolve`]: a
+    /// Latin and a Cyrillic letter), or from a glyph whose ink before its pen covers the accent of
+    /// the glyph before ("íĩ" draws like "iĩ", "\"ȉ" like "\"î"). Whatever is read draws exactly
+    /// like the text drawn; ASCII and Latin-1 read as drawn but for "fì" and "¯ì" ("fi", "¯i").
+    /// On 2026-10-15: Tahoma x Tahoma 139849 of 6027025 decode in more than one way, 39465 of
+    /// those read as drawn, 65024 as nothing, 35360 as another text drawing alike; Latin-1 x
+    /// Latin-1 418 of 35344, 413 as drawn, 3 as nothing; with a space 383 of 35344, all as drawn.
+    #[test]
+    #[ignore = "läuft über Millionen Texte: cargo test --release --lib uifont::tests::texts_of_two -- --ignored --nocapture"]
+    fn texts_of_two_glyphs_read_back_or_not_at_all() {
+        let t = table();
+        let first_fallback = TABLE.lines().skip_while(|l| !l.starts_with("# Characters Tahoma lacks")).find(|l| !l.starts_with('#')).and_then(|l| u32::from_str_radix(l.split_whitespace().next()?, 16).ok()).and_then(char::from_u32).unwrap();
+        let split = t.glyphs.iter().position(|g| g.ch == first_fallback).unwrap();
+        let ink: Vec<usize> = (0..t.glyphs.len()).filter(|&i| t.glyphs[i].w() > 0).collect();
+        let tahoma: Vec<usize> = ink.iter().copied().filter(|&i| i < split).collect();
+        let latin1: Vec<usize> = tahoma.iter().copied().filter(|&i| (t.glyphs[i].ch as u32) < 0x100).collect();
+        let gl = |i: usize| t.glyphs[i].ch;
+        // The characters that alone decode in more than one way: they draw like a sequence of
+        // other glyphs.
+        let compound: Vec<char> = ink.iter().map(|&i| gl(i)).filter(|c| decode_alone(&c.to_string()).map_or(true, |d| d.len() > 1)).collect();
+        eprintln!("{} Zeichen zeichnen allein wie eine Folge anderer: {}", compound.len(), compound.iter().collect::<String>());
+        // (texts, decoding in more than one way, of those read as drawn, as nothing, as another
+        // text drawing alike, as another text in ASCII), and the readings that draw otherwise.
+        let mut runs: Vec<(&str, [usize; 5], Vec<String>, Vec<String>)> = Vec::new();
+        let mut count = |name: &'static str, texts: &mut dyn Iterator<Item = String>| {
+            let (mut n, mut other, mut broken) = ([0usize; 5], Vec::new(), Vec::new());
+            for text in texts {
+                n[0] += 1;
+                let decoded = decode_alone(&text).unwrap_or_default();
+                if decoded.len() == 1 {
+                    continue;
+                }
+                n[1] += 1;
+                let want = resolve(&text).and_then(|w| w.1);
+                match choose(decoded.iter().map(|d| resolve(d)).collect()) {
+                    Some(g) if Some(&g) == want.as_ref() => n[2] += 1,
+                    None => n[3] += 1,
+                    Some(g) => {
+                        if ink_of(&g) != ink_of(&text) {
+                            broken.push(format!("{text:?} -> {g:?}"));
+                        }
+                        n[4] += 1;
+                        if other.len() < 12 {
+                            other.push(format!("{text:?} -> {g:?}"));
+                        }
+                    }
+                }
+            }
+            runs.push((name, n, other, broken));
+        };
+        count("Tahoma x Tahoma", &mut tahoma.iter().flat_map(|&a| tahoma.iter().map(move |&b| format!("{}{}", gl(a), gl(b)))));
+        count("Latin-1 x Latin-1", &mut latin1.iter().flat_map(|&a| latin1.iter().map(move |&b| format!("{}{}", gl(a), gl(b)))));
+        count("Latin-1, Leerzeichen, Latin-1", &mut latin1.iter().flat_map(|&a| latin1.iter().map(move |&b| format!("{} {}", gl(a), gl(b)))));
+        // A small linear congruential generator: the same picks every run.
+        let mut seed: u64 = 0x5eed_1234;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let picks: Vec<String> = (0..2_000_000).map(|_| format!("{}{}", gl(ink[next() % ink.len()]), gl(ink[next() % ink.len()]))).collect();
+        count("zufaellige Paare der ganzen Tabelle", &mut picks.into_iter());
+        for (name, n, other, broken) in &runs {
+            eprintln!("{name}: {} Texte, {} mehrdeutig zerlegbar: {} wie gezeichnet gelesen, {} nichts, {} als andere, pixelgleiche Folge", n[0], n[1], n[2], n[3], n[4]);
+            for o in other {
+                eprintln!("   anders: {o}");
+            }
+            for b in broken {
+                eprintln!("   ANDERS GEZEICHNET: {b}");
+            }
+        }
+        assert!(runs.iter().all(|r| r.3.is_empty()), "a reading that draws otherwise");
+        // ASCII and Latin-1: as drawn, but for the two whose accent another glyph covers (the f's
+        // bar, the macron): the plainer text.
+        assert_eq!(runs[1].2, [r#""fì" -> "fi""#, r#""¯ì" -> "¯i""#]);
+        assert_eq!(runs[2].1[2..], [383, 0, 0]);
     }
 }

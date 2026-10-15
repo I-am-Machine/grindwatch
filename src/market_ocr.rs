@@ -47,7 +47,7 @@
 
 use crate::imageops::Rgba;
 use crate::loot::Prices;
-use crate::market::{market_piece, market_piece_choices, market_piece_in_row, merchant_in_title, split_refine, vending_title, StoreKind, MAX_AMOUNT, MAX_PRICE};
+use crate::market::{market_piece, market_piece_choices, market_piece_in_row, merchant_in_title, split_refine, store_title, vending_title, StoreKind, MAX_AMOUNT, MAX_PRICE};
 use crate::uifont;
 use crate::TextLine;
 
@@ -1977,12 +1977,14 @@ pub struct TitleRead {
 /// boxes are read once more on their own ([`read_option_boxes`]). Where it shows rows of a store
 /// that may be another player's, the title bar above them is read once more: from its pixels,
 /// letter by letter in the client's window font ([`pixel_title`]: 105 of the 106 merchants of the
-/// market captures exactly, the OCR 54), else by the OCR as black on white ([`title_for_ocr`]):
-/// the gradient of the title bar costs the OCR letters of the merchant's name in the read of the
-/// whole window (8 of 53 merchants on the captures of a market walk). A merchant's title read so
-/// takes the place of the lines read there before. Not for an NPC's shop or the player's own
-/// store, whose titles name nobody, nor for a window without rows (an inventory's "Zeny
-/// 31,945,324" is a price to the pixels too): each OCR read costs the tracker time.
+/// market captures exactly, the OCR 54; a name the pixels cannot read leaves the merchant
+/// unknown), else, where the pixels do not even show the title, by the OCR as black on white
+/// ([`title_for_ocr`]): the gradient of the title bar costs the OCR letters of the merchant's name
+/// in the read of the whole window (8 of 53 merchants on the captures of a market walk). A
+/// merchant's title read so takes the place of the lines read there before. Not for an NPC's
+/// shop or the player's own store, whose titles name nobody, nor for a window without rows (an
+/// inventory's "Zeny 31,945,324" is a price to the pixels too): each OCR read costs the tracker
+/// time.
 pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
     let band = picked_band(crop);
     let mut pic = panel_for_ocr(crop, band);
@@ -2042,20 +2044,43 @@ const TITLE_PEN_MAX: i32 = 60;
 /// cell top 80 in 11935_panel.png, at 120 in 183254 with the character's status window above the
 /// store), and the name decoded glyph by glyph after it ([`uifont::read`]). The line stands where
 /// the OCR's does: from the pen, from the capitals' top row (cell row 2; the OCR's line tops are
-/// 82 and 122 there) 12 rows down to the descenders, as wide as the text's advance. Nothing where the title is not drawn so (4136: a
-/// tooltip over the title bar; another font) or the name does not decode exactly, nor where the
-/// name would not come out of the title unchanged (see `market::merchant_in_title`): the OCR
-/// reads the title bar then, as before.
+/// 82 and 122 there) 12 rows down to the descenders, as wide as the text's advance. Where the
+/// title is found but the name after it does not decode exactly (a tooltip or the cursor over it,
+/// a character the glyph table lacks or draws like another, see `uifont::read`), or would not
+/// come out of the title unchanged (see `market::merchant_in_title`), the line is the title alone
+/// ("Merchant Shop - "), as wide as the title and the name's ink: the window is another player's
+/// store and its merchant unknown. The OCR is not asked then: a name the pixels cannot read it
+/// reads wrong ("Æroterwerb" for "~Broterwerb~", "örnar-" for "Omar"), and an unknown merchant is
+/// better than a wrong one. Nothing where the title is not drawn so (4136: a tooltip over the
+/// title bar; another font): the OCR reads the title bar then, as before.
 pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let ink = &uifont::is_black;
     let (prefix, pen, top) = PIXEL_TITLES.iter().find_map(|p| uifont::find(crop, p, (0, TITLE_PEN_MAX), (0, bottom), ink).map(|(pen, top)| (*p, pen, top)))?;
-    let name = uifont::read(crop, pen + uifont::width(prefix)?, top, crop.w as i32, ink)?;
-    let text = format!("{prefix}{name}");
-    if merchant_in_title(&text)? != name {
-        return None;
-    }
-    let w = uifont::width(&text)? as f32;
-    Some(TextLine { text, x: pen as f32, y: top as f32 + 2.0, w, h: 12.0 })
+    let start = pen + uifont::width(prefix)?;
+    let name = uifont::read(crop, start, top, crop.w as i32, ink).filter(|name| merchant_in_title(&format!("{prefix}{name}")).as_deref() == Some(name.as_str()));
+    let (text, end) = match name {
+        Some(name) => {
+            let text = format!("{prefix}{name}");
+            let end = pen + uifont::width(&text)?;
+            (text, end)
+        }
+        None => {
+            // The name's ink: up to the end gap after its last ink column.
+            let (mut end, mut blank) = (start, 0);
+            for (i, &c) in uifont::ink_columns(crop, top, start, crop.w as i32, ink).iter().enumerate() {
+                if c != 0 {
+                    (end, blank) = (start + i as i32 + 1, 0);
+                } else {
+                    blank += 1;
+                    if blank >= uifont::END_GAP {
+                        break;
+                    }
+                }
+            }
+            (prefix.to_string(), end)
+        }
+    };
+    Some(TextLine { text, x: pen as f32, y: top as f32 + 2.0, w: (end - pen) as f32, h: 12.0 })
 }
 
 /// Whether the read of a window shows rows of a store that may be another player's: rows of items
@@ -2070,17 +2095,19 @@ fn others_store(lines: &[TextLine], db: &mut Prices) -> bool {
 const TITLE_GAP: f32 = 6.0;
 
 /// The merchant's title from the read of the title bar on its own (`title`, see [`read_window`])
-/// in the place of what the read of the window made of it: the topmost line of `title` that names a
-/// merchant goes in, every line of the window's read on it goes: one across it whose centre stands
-/// at its height, or whose box begins above it and reaches into it (the OCR stretches the box of a
-/// title bar it misreads upwards: "*Merchant op—OePhiltns" of 141564_panel.png starts 14 rows
-/// above the title's letters and ends 3 rows into them; left in, it stood above the title and was
-/// taken for the merchant). A line begun below the title's top stays unless its centre is at the
-/// title's height: the OCR's box of a row begins up to 11 rows above the row's letters (the first
-/// row of 141564 at 94, its letters at 105, the title's cell ending at 94; 147653's 2 rows below
-/// the cell), and a row that overlaps the title's box so is a row still.
+/// in the place of what the read of the window made of it: the topmost line of `title` that is
+/// another player's store's title (naming a merchant, or the pixels' title alone whose name they
+/// could not read) goes in, every line of the window's read on it goes: one across it whose
+/// centre stands at its height, or whose box begins above it and reaches into it (the OCR
+/// stretches the box of a title bar it misreads upwards: "*Merchant op—OePhiltns" of
+/// 141564_panel.png starts 14 rows above the title's letters and ends 3 rows into them; left in,
+/// it stood above the title and was taken for the merchant). A line begun below the title's top
+/// stays unless its centre is at the title's height: the OCR's box of a row begins up to 11 rows
+/// above the row's letters (the first row of 141564 at 94, its letters at 105, the title's cell
+/// ending at 94; 147653's 2 rows below the cell), and a row that overlaps the title's box so is a
+/// row still.
 fn with_title(lines: &mut Vec<TextLine>, title: &[TextLine]) {
-    let Some(t) = title.iter().filter(|l| merchant_in_title(&l.text).is_some()).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
+    let Some(t) = title.iter().filter(|l| store_title(&l.text)).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
     let cy = t.y + t.h / 2.0;
     lines.retain(|l| {
         let across = l.x < t.x + t.w && l.x + l.w > t.x;
@@ -4053,7 +4080,8 @@ impl ShopWatch {
             let merchant = match (&s.merchant, title.as_ref().is_some_and(|t| t.pixels)) {
                 (Some(m), true) => format!("{m} (Pixel)"),
                 (Some(m), false) => m.clone(),
-                (None, _) => "nicht gelesen".to_string(),
+                (None, true) => "unbekannt (Name in der Titelleiste nicht lesbar)".to_string(),
+                (None, false) => "nicht gelesen".to_string(),
             };
             out.notes.push(format!(
                 "{}: Händler {}, {} Zeilen, {} neu{}{}",
@@ -6150,8 +6178,10 @@ mod tests {
         let (n, r) = read(&picture("Buying Store - Testkaeufer"), &mut db);
         let s = parse_store(&r.lines, &mut db);
         assert_eq!((n, s.kind, s.merchant.as_deref()), (1, Some(StoreKind::Buying), Some("Testkaeufer")));
-        // The name covered in part (a tooltip over the title bar, 4136_panel.png): the pixels
-        // give nothing, and the OCR reads the title bar on its own as before.
+        // The name covered in part (a tooltip or the cursor over it): the pixels find the title
+        // but cannot read the name. The merchant stays unknown rather than the OCR's guess: the
+        // OCR is not asked for the title bar, and what its read of the window made of the bar
+        // ("op andito -", "Merc ant") goes. The window is a vending window all the same.
         let mut img = picture("Merchant Shop - Bandito");
         for y in 12..20 {
             for x in 130..170 {
@@ -6159,10 +6189,38 @@ mod tests {
                 img.data[i..i + 3].copy_from_slice(&[40, 40, 40]);
             }
         }
-        assert_eq!(pixel_title(&img, 54), None);
+        let t = pixel_title(&img, 54).expect("the title found");
+        assert_eq!((t.text.as_str(), t.x, t.y, t.w), ("Merchant Shop - ", 16.0, 10.0, 154.0), "as wide as the title and the ink after it");
         let (n, r) = read(&img, &mut db);
-        assert_eq!((n, r.title.as_ref().map(|t| t.pixels)), (2, Some(false)));
-        assert_eq!(parse_store(&r.lines, &mut db).merchant.as_deref(), Some("Bandito"));
+        assert_eq!((n, r.title.as_ref().map(|t| t.pixels)), (1, Some(true)));
+        let texts: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Driller Card", "150,000 z", "Merchant Shop - "]);
+        let s = parse_store(&r.lines, &mut db);
+        assert_eq!((s.kind, s.merchant.as_deref(), s.rows.len()), (Some(StoreKind::Vending), None, 1));
+        // A name with a character the glyph table lacks (a Han ideograph) or one it cannot tell
+        // from another ("Ĕ" and "Ě" draw alike): the same.
+        for name in ["Bandito\u{4e2d}", "\u{114}va"] {
+            let mut img = picture("Merchant Shop - ");
+            let pen = uifont::paint(&mut img, 16 + 95, 8, "Bandito", [0, 0, 0, 255]).unwrap();
+            if name.ends_with('\u{4e2d}') {
+                // The ideograph drawn as a box of ink the table has no glyph for.
+                for y in 10..20 {
+                    for x in pen + 1..pen + 11 {
+                        let i = ((y * img.w as i32 + x) * 4) as usize;
+                        img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+                    }
+                }
+            } else {
+                img = picture(&format!("Merchant Shop - {name}"));
+            }
+            let t = pixel_title(&img, 54).expect(name);
+            assert_eq!(t.text, "Merchant Shop - ", "{name}");
+            let (n, r) = read(&img, &mut db);
+            assert_eq!((n, parse_store(&r.lines, &mut db).merchant), (1, None), "{name}");
+        }
+        // A name read exactly but no name to the market (one letter or digit): unknown as well.
+        let t = pixel_title(&picture("Merchant Shop - ~X~"), 54).unwrap();
+        assert_eq!(t.text, "Merchant Shop - ");
     }
 
     #[test]
@@ -6196,6 +6254,56 @@ mod tests {
         assert!(!r.title.as_ref().is_some_and(|t| t.pixels), "4136: {:?}", r.title);
         let s = parse_store(&r.lines, &mut db);
         assert_eq!((s.merchant, n), (None, if r.title.is_some() { 2 } else { 1 }));
+        // 11935 with something black over the name (a cursor's tip over "Vivin", painted in):
+        // the title is found, the name is not readable, and the merchant stays unknown; the OCR,
+        // which read "Merchant Shop—Vivin" in the window, is not taken for it.
+        let (mut img, lines) = capture("11935");
+        for y in 84..92 {
+            for x in 120..123 {
+                let i = ((y * img.w + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        let mut n = 0;
+        let r = read_window(&img, &mut db, &mut |_: &Rgba| {
+            n += 1;
+            Some(if n == 1 { lines.clone() } else { Vec::new() })
+        })
+        .unwrap();
+        assert!(r.title.as_ref().is_some_and(|t| t.pixels && t.lines.len() == 1 && t.lines[0].text == "Merchant Shop - "), "{:?}", r.title);
+        let s = parse_store(&r.lines, &mut db);
+        assert_eq!((n, s.kind, s.merchant), (1, Some(StoreKind::Vending), None));
+    }
+
+    /// The title bars of every store window the test mode saved (`GRINDWATCH_PANELS`, the folder
+    /// `debug\markt-test` of the tracker's data: `<stamp>_panel.png`): how many show another
+    /// player's title in the pixels, how many names they read, which ones, and the windows whose
+    /// title is there but its name not readable (the merchant unknown). On 2026-10-15: 1479
+    /// windows, 185 titles, all 185 names read (39 merchants), as before the table had more than
+    /// ASCII and Latin-1.
+    #[test]
+    #[ignore = "GRINDWATCH_PANELS=<Ordner> cargo test --release --lib market_ocr::tests::the_title_bars_of_the_saved -- --ignored --nocapture"]
+    fn the_title_bars_of_the_saved_store_windows() {
+        let Ok(dir) = std::env::var("GRINDWATCH_PANELS") else { return };
+        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with("_panel.png")).collect();
+        paths.sort();
+        let (mut windows, mut titles) = (0, 0);
+        let mut names: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut unknown = Vec::new();
+        for path in &paths {
+            let Ok(img) = crate::imageops::load_png_rgba(path) else { continue };
+            windows += 1;
+            let Some(t) = pixel_title(&img, img.h as i32) else { continue };
+            titles += 1;
+            match merchant_in_title(&t.text) {
+                Some(name) => *names.entry(name).or_default() += 1,
+                None => unknown.push(path.file_name().unwrap().to_string_lossy().to_string()),
+            }
+        }
+        eprintln!("{windows} Fenster, {titles} Titelleisten, {} Namen gelesen, {} Händler, unbekannt: {unknown:?}", names.values().sum::<usize>(), names.len());
+        for (name, n) in &names {
+            eprintln!("  {name:?} {n}");
+        }
     }
 
     #[test]
