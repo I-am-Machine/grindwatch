@@ -36,6 +36,8 @@ pub const DEDUP_SECS: i64 = 6 * 3600;
 pub const MAX_AGE_SECS: i64 = 14 * 86_400;
 /// Most prices kept waiting; the oldest go first.
 const MAX_PENDING: usize = 5000;
+/// Pieces of equipment not stored for want of their item window, kept for the market page.
+pub const UNCHECKED_KEPT: usize = 5;
 /// Prices per upload.
 pub const BATCH: usize = 200;
 /// Upload as soon as this many wait, else every `UPLOAD_EVERY`.
@@ -890,6 +892,11 @@ pub struct MarketState {
     /// reasons stand in `markt-abgelehnt.txt` on the server's PC), and ones it had already.
     pub rejected: u64,
     pub duplicates: u64,
+    /// Pieces of equipment the stores showed that went nowhere because their item window was not
+    /// read (see `market_ocr::Unchecked`), with when (Unix seconds), the newest last and the
+    /// last [`UNCHECKED_KEPT`] only; and how many since the start.
+    pub unchecked: Vec<(i64, crate::market_ocr::Unchecked)>,
+    pub unchecked_total: u64,
     /// The last upload: when (Unix seconds) and how many the server took, or what went wrong.
     pub upload: Option<(i64, Result<u32, String>)>,
     pub server: ServerStatus,
@@ -916,6 +923,8 @@ pub struct MarketState {
 
 pub enum Cmd {
     Observe(Vec<Observation>),
+    /// Pieces of equipment that went nowhere for want of their item window.
+    Unchecked(Vec<crate::market_ocr::Unchecked>),
     Config(MarketConfig),
     Search(String),
     /// Pieces whose options contain the words.
@@ -1126,6 +1135,15 @@ impl Worker {
                 }
             }
             Cmd::Observe(_) => {}
+            Cmd::Unchecked(pieces) => {
+                let now = chrono::Utc::now().timestamp();
+                let mut st = self.st();
+                st.unchecked_total += pieces.len() as u64;
+                st.unchecked.extend(pieces.into_iter().map(|p| (now, p)));
+                let over = st.unchecked.len().saturating_sub(UNCHECKED_KEPT);
+                st.unchecked.drain(..over);
+                st.ver += 1;
+            }
             Cmd::MapPieces(pieces) if self.cfg.share_maps => {
                 for (name, mut p) in pieces {
                     p.char_key = mapshare::char_key(&self.cfg.map_secret, &name);
@@ -1599,6 +1617,14 @@ pub fn map_detail(map: &str, filter: &str) {
 pub fn observe(obs: Vec<Observation>) {
     if !obs.is_empty() {
         send(Cmd::Observe(obs));
+    }
+}
+
+/// Pieces of equipment the stores showed that went nowhere because their item window was not
+/// read: the market page names them (`MarketState::unchecked`).
+pub fn unchecked(pieces: Vec<crate::market_ocr::Unchecked>) {
+    if !pieces.is_empty() {
+        send(Cmd::Unchecked(pieces));
     }
 }
 

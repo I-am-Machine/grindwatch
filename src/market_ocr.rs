@@ -3455,9 +3455,17 @@ fn releasable(s: &Session, now: f64) -> bool {
 /// moment ago, else nowhere.
 #[allow(clippy::type_complexity)]
 fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, Option<String>, Option<String>, StoreRow)> {
-    let held: Vec<String> = s.pieces.iter().filter(|p| p.window.is_none()).map(|p| format!("{} ({} z)", p.row.item, zeny(p.row.price))).collect();
+    let held: Vec<&Piece> = s.pieces.iter().filter(|p| p.window.is_none()).collect();
     if !held.is_empty() {
-        out.notes.push(format!("verworfen: {} Ausrüstung ohne Itemfenster: {}", held.len(), held.join(", ")));
+        let text: Vec<String> = held
+            .iter()
+            .map(|p| {
+                let enchants = if p.enchants.is_empty() { String::new() } else { format!(", Enchant {}", p.enchants.join(", ")) };
+                format!("{} ({} z{enchants})", p.row.item, zeny(p.row.price))
+            })
+            .collect();
+        out.notes.push(format!("verworfen: {} Ausrüstung ohne Itemfenster: {}", held.len(), text.join(", ")));
+        out.unchecked.extend(held.iter().map(|p| Unchecked { item: p.row.item.clone(), price: p.row.price, merchant: p.merchant.clone(), enchants: p.enchants.clone() }));
     }
     if !s.undecided.is_empty() {
         out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
@@ -3658,6 +3666,20 @@ pub struct Outcome {
     /// Rows (item, price) that went out with their item window read: options and enchants
     /// known, also when there are none (`Observation::checked`).
     pub checked: Vec<(String, u64)>,
+    /// Pieces of equipment whose store ended before their item window was read: they went
+    /// nowhere (the market page names them, so the player knows to open the window).
+    pub unchecked: Vec<Unchecked>,
+}
+
+/// A piece of equipment of a store that went nowhere because its item window was never read
+/// (see [`Piece`]): no options known, so no offer. The enchantments its slots' windows showed
+/// are kept with it, for telling the player what was seen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unchecked {
+    pub item: String,
+    pub price: u64,
+    pub merchant: Option<String>,
+    pub enchants: Vec<String>,
 }
 
 /// The lines of an OCR read as text: position, size and text per line.
@@ -7881,6 +7903,110 @@ mod tests {
         let (f, mut ocr) = scene_of(vec![((img, lines), 10, 10)]);
         let d = w.scan(&f, 13.0, &mut db, false, &mut ocr);
         assert_eq!(got(&d), [("+9 Subjugation Team's Armor".to_string(), 14_000_000, strings(&["MHP +200", "Swordsman's Essence Lv.1"]))]);
+    }
+
+    /// A +9 Subjugation Team's Armor the player looked at on 14.10.2026 with tracker 1.3.12, as
+    /// recorded then: Kasu's store over half a minute (19926, 20047, 20228), its one row picked,
+    /// a Swordsman's Essence's window over its purchase list, and never the armor's item window.
+    /// The enchantment goes with the armor, which waits for its item window; the store gone
+    /// without one, it goes nowhere (no options known, no offer), named with its enchantment for
+    /// the market page. Its item window read, it goes out with the enchantment, and the market's
+    /// search finds it by "+9 subju" and by the enchantment; without it the server refuses it, as
+    /// it removed the rows entered from these captures without their windows on 15.10.
+    #[test]
+    fn the_delivered_subjugation_armor_without_its_item_window() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // The row as a read of wrapped names gives it, and the purchase list's title (see
+        // `a_real_enchantments_window_beside_the_picked_row`).
+        let kasu = |stem: &str| {
+            let (img, mut lines) = capture(stem);
+            lines.retain(|l| !(l.y > 115.0 && l.y < 140.0 && l.x < 300.0));
+            lines.push(TextLine { text: "+9 Subjugation Team's Armor".into(), x: 76.0, y: 121.0, w: 170.0, h: 13.0 });
+            lines.push(TextLine { text: "14,000,000 z".into(), x: 184.0, y: 121.0, w: 76.0, h: 13.0 });
+            lines.push(TextLine { text: "Buying Items".into(), x: 294.0, y: 242.0, w: 66.0, h: 13.0 });
+            (img, lines)
+        };
+        const SUBJU: &str = "+9 Subjugation Team's Armor";
+        const SWORDSMAN: &str = "Swordsman's Essence Lv.1";
+        // The three reads of the store, six seconds apart as recorded.
+        let armor = |db: &mut Prices| {
+            let mut w = watch();
+            let mut notes = Vec::new();
+            let mut merchant = None;
+            for (k, stem) in ["19926", "20047", "20228"].into_iter().enumerate() {
+                let (f, mut ocr) = scene_of(vec![(kasu(stem), 10, 10)]);
+                let o = w.scan(&f, 10.0 + 6.0 * k as f64, db, false, &mut ocr);
+                assert!(o.rows.is_empty() && o.unchecked.is_empty(), "{stem}: {:?}", o.rows);
+                merchant = merchant.or(o.merchant);
+                notes.extend(o.notes);
+            }
+            (w, notes, merchant)
+        };
+
+        // As delivered: the enchantment with the picked armor, held for its item window.
+        let (mut w, notes, merchant) = armor(&mut db);
+        assert!(merchant.is_some(), "the merchant from the title bar's pixels");
+        assert!(notes.iter().any(|n| n.contains(&format!("markiert: {SUBJU} für 14.000.000 z"))), "{notes:?}");
+        assert!(notes.contains(&format!("Enchant-Fenster: {SWORDSMAN}, an {SUBJU} (14.000.000 z), bleibt zurückgehalten bis zum Itemfenster")), "{notes:?}");
+        // The store closed (the player walked on): the armor goes nowhere, and says so.
+        let (blank, mut none) = scene_of(Vec::new());
+        let mut gone = Outcome::default();
+        for k in 0..GONE_SCANS {
+            let o = w.scan(&blank, 40.0 + k as f64, &mut db, false, &mut none);
+            gone.rows.extend(o.rows);
+            gone.notes.extend(o.notes);
+            gone.unchecked.extend(o.unchecked);
+        }
+        assert!(gone.rows.is_empty(), "{:?}", gone.rows);
+        assert_eq!(gone.unchecked, [Unchecked { item: SUBJU.into(), price: 14_000_000, merchant: merchant.clone(), enchants: strings(&[SWORDSMAN]) }]);
+        assert!(gone.notes.contains(&format!("verworfen: 1 Ausrüstung ohne Itemfenster: {SUBJU} (14.000.000 z, Enchant {SWORDSMAN})")), "{:?}", gone.notes);
+
+        // Had its item window been read (options made up: none was delivered), the armor goes out
+        // with them and the enchantment, checked, once the window is closed.
+        let (mut w, _, _) = armor(&mut db);
+        let (img, lines) = kasu("19926");
+        let item = (frame_with_windows(&[(0, 0, 360, 460)], None, 90).crop(0, 0, 400, 500), item_window(SUBJU, &["MHP +200"]));
+        let (f, mut ocr) = scene_of(vec![((img.clone(), lines.clone()), 10, 10), (item, 700, 10)]);
+        assert!(w.scan(&f, 30.0, &mut db, false, &mut ocr).rows.is_empty());
+        let (f, mut ocr) = scene_of(vec![((img, lines), 10, 10)]);
+        let out = w.scan(&f, 31.0, &mut db, false, &mut ocr);
+        assert_eq!(got(&out), [(SUBJU.to_string(), 14_000_000, strings(&["MHP +200", SWORDSMAN]))]);
+        assert_eq!(out.checked, [(SUBJU.to_string(), 14_000_000)]);
+
+        // On the server: found by the name as typed and by the enchantment; the same armor without
+        // its item window (what was entered from the captures) refused.
+        let dir = std::env::temp_dir().join(format!("grindwatch_subju_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut server = crate::market_server::Db::open(&dir.join("markt.sqlite")).unwrap();
+        let now = 1_792_080_000;
+        let obs = |checked: bool, affixes: Vec<String>| crate::market::Observation {
+            item: SUBJU.into(),
+            price: 14_000_000,
+            amount: Some(1),
+            kind: StoreKind::Vending,
+            map: Some("prontera".into()),
+            server: None,
+            shop: None,
+            merchant: merchant.clone(),
+            affixes,
+            cards: Vec::new(),
+            source: String::new(),
+            checked,
+            seen_at: now - 60,
+        };
+        let refused = server.insert("subju00000000000", &[obs(false, Vec::new())], now).unwrap();
+        assert_eq!((refused.accepted, refused.rejected), (0, 1));
+        let taken = server.insert("subju00000000000", &[obs(true, out.rows[0].affixes.clone())], now).unwrap();
+        assert_eq!((taken.accepted, taken.rejected), (1, 0));
+        let hits: Vec<String> = server.search("+9 subju", 20).unwrap().into_iter().map(|h| h.item).collect();
+        assert_eq!(hits, [SUBJU]);
+        for (words, item) in [("swordsman", "subju"), ("Swordsman's Essence", ""), ("essence", "+9 subjugation")] {
+            let found = server.affix_search(words, item, 30, "", now, 60).unwrap();
+            let got: Vec<(&str, u64, &[String])> = found.iter().map(|o| (o.item.as_str(), o.price, o.affixes.as_slice())).collect();
+            assert_eq!(got, [(SUBJU, 14_000_000, &strings(&["MHP +200", SWORDSMAN])[..])], "{words:?} {item:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -3589,6 +3589,9 @@ impl Engine {
                     .collect(),
             );
         }
+        // Pieces of equipment that went nowhere for want of their item window: the market page
+        // names them, so the player can tell the store was seen and what is missing.
+        grindwatch::market::unchecked(std::mem::take(&mut out.unchecked));
         // What the market reading saw and decided, for checking it (`debug/markt-protokoll.txt`).
         let mut notes = std::mem::take(&mut out.notes);
         let dev = std::mem::take(&mut out.dev);
