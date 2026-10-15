@@ -7,8 +7,9 @@
 //! and items' names from the picture's pixels and confirms its rows by them besides: where the
 //! picture is found (`X_panel.png` next to the lines, else in the test data's `market` folder,
 //! see `grindwatch::testdata`), the rows are read with it (`parse_search_pictured`) and each row
-//! says whether its title and name came from the pixels ("titled", "named") and whether the
-//! pixels confirm it ("sure": the row and its store's title, "row_sure": the row without its
+//! says whether its title and name came from the pixels ("titled", "named"), whether its item
+//! was told by the picture left of the row ("pictured", a cut name several items start with) and
+//! whether the pixels confirm it ("sure": the row and its store's title, "row_sure": the row without its
 //! title, "shop_sure": the title letter by letter), else null.
 //! `cargo run --release --example panelparse -- file_panel.txt ...`
 use grindwatch::imageops::{load_png_rgba, Rgba};
@@ -71,7 +72,7 @@ fn main() {
                     let shop_sure = crop.as_ref().map(|c| search_shop_sure(c, &s, r));
                     let row_sure = crop.as_ref().map(|c| search_row_sure(c, &l, &s, r, &prices));
                     let sure = row_sure.map(|ok| ok && shop_sure == Some(true));
-                    serde_json::json!({"shop": r.shop, "titled": r.titled, "item": r.row.item, "price": r.row.price, "amount": r.row.amount, "cards": r.row.cards, "index": r.index, "name": r.name, "named": r.named, "sure": sure, "row_sure": row_sure, "shop_sure": shop_sure})
+                    serde_json::json!({"shop": r.shop, "titled": r.titled, "item": r.row.item, "price": r.row.price, "amount": r.row.amount, "cards": r.row.cards, "index": r.index, "name": r.name, "named": r.named, "pictured": r.pictured, "sure": sure, "row_sure": row_sure, "shop_sure": shop_sure})
                 }).collect::<Vec<_>>(),
             })),
         });

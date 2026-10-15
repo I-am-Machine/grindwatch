@@ -354,15 +354,46 @@ pub fn market_piece_in_row(raw: &str, db: &mut Prices) -> Option<(String, Vec<St
     piece(raw, db, true)
 }
 
-fn piece(raw: &str, db: &mut Prices, thin: bool) -> Option<(String, Vec<String>)> {
+/// The pieces a name the window cut short may stand for where [`market_piece`] finds none for
+/// sure: the items of the game whose names start as the name does, each with the refine in front
+/// and the cards its words name. "Athletic Subjugation Team..." (10001_panel.png) is the start of
+/// Subjugation Team Boots, Subjugation Team's Armor, Ring and Shoulder Belt (and of the NPC
+/// list's "Subjugation Team's Boots", no name the client shows: `Prices::client_item`), each
+/// with a Kukre Card; "+9 Hard Subjugation Team..." the same at +9 with a Pupa Card. For a reader
+/// that tells them apart by something else the row shows: the item's picture left of a row of the
+/// Shop Search (see `market_ocr`). Empty for a name that is not cut, and for one of which not even
+/// the start of an item is shown ("Double Bloo...").
+pub fn market_piece_choices(raw: &str, db: &mut Prices) -> Vec<(String, Vec<String>)> {
     let (refine, base) = refine_and_base(raw);
-    // "Gakkung B...", "Gakkung B…", OCR also ".." or ". . .".
+    let (base, cut_short) = uncut(base);
+    if !cut_short || refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return Vec::new();
+    }
+    // The whole name the start of an item's, or card words and the start of the item's after
+    // them (a card word cut short behind the item leaves the item whole, see `split_cut`).
+    let mut out: Vec<(String, Vec<String>)> = db.game_items_starting(&base).into_iter().map(|n| (with_refine(refine, &n), Vec::new())).collect();
+    let (cards, rest, card_cut) = crate::cards::split_cut(&base);
+    if !cards.is_empty() {
+        let items = if card_cut { db.game_item(&rest).into_iter().collect() } else { db.game_items_starting(&rest) };
+        out.extend(items.into_iter().map(|n| (with_refine(refine, &n), cards.clone())));
+    }
+    out
+}
+
+/// A name without the dots where the window cut it ("Gakkung B...", "Gakkung B…", the OCR also
+/// ".." or ". . ."), and whether it is cut: so, or with a bracket left open ("Elemental Converter
+/// (F" is the Fire one, never the plain "Elemental Converter" of the NPC list).
+fn uncut(base: String) -> (String, bool) {
     let cut = base.trim_end().trim_end_matches(['.', '…', ' ']);
     let cut_short = cut.len() + 2 <= base.trim_end().len() || base.trim_end().ends_with('…');
     let base = if cut_short { cut.to_string() } else { base };
-    // A bracket left open: the window cut the name there ("Elemental Converter (F" is the Fire
-    // one, never the plain "Elemental Converter" of the NPC list).
     let cut_short = cut_short || base.matches('(').count() > base.matches(')').count();
+    (base, cut_short)
+}
+
+fn piece(raw: &str, db: &mut Prices, thin: bool) -> Option<(String, Vec<String>)> {
+    let (refine, base) = refine_and_base(raw);
+    let (base, cut_short) = uncut(base);
     if refine.is_some_and(|r| r > 20) || base.chars().filter(|c| c.is_alphabetic()).count() < 3 {
         return None;
     }
@@ -1679,6 +1710,31 @@ mod tests {
         assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
         assert_eq!(market_item("[4] Blade", &mut db), Some("Blade".into()));
         assert_eq!(canonical_item("[Costume] Kumamon Doll", &db), Some("[Costume] Kumamon Doll".into()));
+    }
+
+    /// A cut name several items start with: what it may be, for the Shop Search to tell by the
+    /// item's picture.
+    #[test]
+    fn the_pieces_a_cut_name_may_be() {
+        let mut db = Prices::embedded();
+        let shown = |v: &[(String, Vec<String>)]| v.iter().map(|(i, c)| format!("{i} {}", c.join("+"))).collect::<Vec<_>>();
+        // 10001_panel.png: four items of the client start with "Subjugation Team", and the NPC
+        // list's name of the boots.
+        assert_eq!(market_piece("Athletic Subjugation Team...", &mut db), None);
+        assert_eq!(
+            shown(&market_piece_choices("Athletic Subjugation Team...", &mut db)),
+            ["Subjugation Team Boots Kukre Card", "Subjugation Team's Armor Kukre Card", "Subjugation Team's Boots Kukre Card", "Subjugation Team's Ring Kukre Card", "Subjugation Team's Shoulder Belt Kukre Card"]
+        );
+        assert_eq!(market_piece("+9 Hard Subjugation Team...", &mut db), None);
+        let hard = market_piece_choices("+9 Hard Subjugation Team...", &mut db);
+        assert_eq!(hard.len(), 5, "{hard:?}");
+        assert!(hard.iter().all(|(i, c)| i.starts_with("+9 Subjugation Team") && c == &["Pupa Card"]), "{hard:?}");
+        // One item: what `market_piece` gives.
+        assert_eq!(shown(&market_piece_choices("+9 Subjugation Team's Ar...", &mut db)), ["+9 Subjugation Team's Armor "]);
+        // Not cut, cut before the item, or too short: nothing.
+        assert!(market_piece_choices("Subjugation Team's Ring [1]", &mut db).is_empty());
+        assert!(market_piece_choices("Double Bloo...", &mut db).is_empty());
+        assert!(market_piece_choices("Su...", &mut db).is_empty());
     }
 
     #[test]

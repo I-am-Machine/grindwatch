@@ -183,11 +183,22 @@ impl Prices {
     }
 
     /// The one item of the game whose name starts with `start` (a name a window cut short,
-    /// "Gakkung B"); `None` when none or several do.
+    /// "Gakkung B"); `None` when none or several do ([`game_items_starting`](Self::game_items_starting)).
     pub fn game_item_starting(&mut self, start: &str) -> Option<String> {
+        match self.game_items_starting(start).as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
+    }
+
+    /// The items of the game whose names start with `start` (a name a window cut short:
+    /// "Subjugation Team" is the start of Subjugation Team Boots, Subjugation Team's Armor, Ring
+    /// and Shoulder Belt), each once, in the order of their names; none for a start of under
+    /// four letters and digits.
+    pub fn game_items_starting(&self, start: &str) -> Vec<String> {
         let k = key(start);
         if k.len() < 4 {
-            return None;
+            return Vec::new();
         }
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
         // start without one is none of these (the key leaves signs out).
@@ -197,10 +208,15 @@ impl Prices {
         hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
-        match hits.as_slice() {
-            [one] => Some(one.to_string()),
-            _ => None,
-        }
+        hits.into_iter().map(str::to_string).collect()
+    }
+
+    /// Whether the game client names an item so (refine in front aside): a name of its list
+    /// (`assets/roz_items.txt`), which is what its windows show. The price table and the NPC
+    /// list name some items otherwise ("Subjugation Team's Boots" for the client's "Subjugation
+    /// Team Boots"): items all the same, but not names a window shows.
+    pub fn client_item(&self, name: &str) -> bool {
+        game_names().contains_key(&key(crate::market::split_refine(name).1))
     }
 
     /// Whether an OCR'd name is rather an item of the game named "<Someone>'s <item>" (its
@@ -565,6 +581,13 @@ mod tests {
         assert_eq!(p.game_item_starting("Chai"), None, "Chain or Chain Mail");
         assert_eq!(p.game_item_starting("★ Stiletto Forg").as_deref(), Some("★ Stiletto Forging Token"));
         assert_eq!(p.game_item_starting("Nordfeld Mant").as_deref(), Some("Nordfeld Mantle"));
+        // 10001_panel.png: "Athletic Subjugation Team..." is the start of four items' names in
+        // the client, and of the NPC list's name of the boots.
+        assert_eq!(p.game_item_starting("Subjugation Team"), None);
+        assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Boots", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
+        assert!(p.client_item("+9 Subjugation Team's Armor") && p.client_item("Subjugation Team Boots") && !p.client_item("Subjugation Team's Boots"));
+        assert_eq!(p.game_items_starting("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
+        assert!(p.game_items_starting("Sub").is_empty(), "too short to tell");
     }
 
     #[test]
