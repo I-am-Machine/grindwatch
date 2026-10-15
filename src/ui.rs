@@ -606,22 +606,47 @@ fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String>
 }
 
 fn level_tip(c: &CharView) -> String {
-    let mut tip = if c.eta_hourly {
-        "Beim Tempo der letzten Stunde Jagdzeit (EXP/h oben zählt nur die letzten 15 Minuten und springt darum stärker)".to_string()
-    } else {
-        "Bei der aktuellen EXP pro Stunde".to_string()
+    let mut tip = match c.eta_window {
+        Some(w) if w >= 3540.0 => "Beim Tempo der letzten Stunde Jagdzeit (EXP/h oben zählt nur die letzten 15 Minuten und springt darum stärker)".to_string(),
+        Some(w) => format!("Beim Tempo der {:.0} Minuten Jagdzeit seit Messbeginn, bis es eine Stunde ist (EXP/h oben zählt nur die letzten 15 Minuten)", w / 60.0),
+        None => "Bei der aktuellen EXP pro Stunde".to_string(),
     };
+    if let Some((lo, hi)) = c.eta_range {
+        tip.push_str(&format!(
+            ".\nIrgendwann zwischen {} und {}: was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen{}",
+            duration_text(lo),
+            duration_text(hi),
+            if c.base_frac.is_none() { ", und solange sein Ende verdeckt ist, nur so genau wie die seitdem gezählte EXP" } else { "" }
+        ));
+    }
     if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
         tip.push_str(".\n");
         tip.push_str(&l);
     }
+    if let Some(l) = &c.level_check {
+        tip.push_str(if tip.ends_with('.') { "\n" } else { ".\n" });
+        tip.push_str(l);
+    }
     tip
+}
+
+/// "Level-Up in" as text (`short`: for the overview and the game overlay): the time, or where
+/// the EXP left is known too roughly for one, its upper end at the end of a level ("< 14 min"),
+/// else the time as an estimate ("≈ 45 min").
+fn level_up_text(c: &CharView, short: bool) -> Option<String> {
+    let e = c.eta_secs?;
+    let d = |s: f64| if short { duration_short(s) } else { duration_text(s) };
+    Some(match c.eta_range {
+        Some((lo, hi)) if lo < 60.0 => format!("< {}", d((hi / 60.0).ceil() * 60.0)),
+        Some(_) => format!("≈ {}", d(e)),
+        None => d(e),
+    })
 }
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
 fn level_up_cell(c: &CharView) -> (String, Color32) {
-    match (c.eta_secs, c.base_per_h) {
-        (Some(e), _) => (duration_short(e), TEXT),
+    match (level_up_text(c, true), c.base_per_h) {
+        (Some(t), _) => (t, TEXT),
         (None, None) => ("misst…".to_string(), MUTED),
         (None, Some(_)) => ("–".to_string(), MUTED),
     }
@@ -2462,7 +2487,7 @@ impl App {
         ui.add_space(14.0);
         ui.columns(3, |cols| {
             cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED));
-            cols[0].label(RichText::new(c.eta_secs.map_or("–".into(), duration_text)).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
+            cols[0].label(RichText::new(level_up_text(c, false).unwrap_or_else(|| "–".into())).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
             cols[1].label(RichText::new("Inventar voll in").font(reg(12.5)).color(MUTED))
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {

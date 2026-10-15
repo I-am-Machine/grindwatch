@@ -26,7 +26,7 @@
 //! view. A second click within `RESET_CONFIRM` confirms it; until then the arrow is lit, and a
 //! tip of ours under it (the calculator button's tip window) says what the click does.
 
-use super::super::{run_when_at, zeny_tiny};
+use super::super::{level_up_text, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
 use super::{arrows_cell, conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
@@ -228,8 +228,8 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
         Some(v) => (fmt_compact(v), BASE),
         None => (MEASURING.to_string(), MUTED),
     };
-    let level_up = match (c.eta_secs, c.base_per_h) {
-        (Some(e), _) => (duration_short(e), TEXT),
+    let level_up = match (level_up_text(c, true), c.base_per_h) {
+        (Some(t), _) => (t, TEXT),
         (None, None) => (MEASURING.to_string(), MUTED),
         (None, Some(_)) => ("–".to_string(), MUTED),
     };
@@ -1607,7 +1607,7 @@ mod tests {
                 }
             };
             // The figures, label over value.
-            let stat_values: [&[&str]; 4] = [&["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING], &["9:59 h", "123 h", MEASURING], &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING], &["12.345", "1.412"]];
+            let stat_values: [&[&str]; 4] = [&["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING], &["9:59 h", "123 h", "< 16 min", "≈ 9:59 h", MEASURING], &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING], &["12.345", "1.412"]];
             let stat_labels: [&[&str]; 4] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"]];
             for k in 0..4 {
                 let room = STAT_W[k] - STAT_GAP;
