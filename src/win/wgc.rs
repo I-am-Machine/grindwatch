@@ -23,10 +23,13 @@ use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDe
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindow};
 
-/// Buffers of a frame pool: one holds the newest frame while it is read, the others take the
-/// pictures meanwhile, so reading never makes the capture skip one (the frame rate would show
-/// gaps that only the reading caused).
-const BUFFERS: i32 = 3;
+/// Buffers of a frame pool. While the frame rate is measured (`set_measure`) every frame is
+/// taken the moment it arrives and the newest stays held while it is read; the other buffers
+/// take the pictures meanwhile, so reading never makes the capture skip one (the frame rate
+/// would show gaps that only the reading caused). Otherwise frames are taken when a part of the
+/// window is read, as before the measurement existed.
+const BUFFERS_MEASURED: i32 = 3;
+const BUFFERS: i32 = 2;
 
 /// Frame times kept per window until they are taken (a minute at 144 pictures a second).
 const MAX_TIMES: usize = 9000;
@@ -37,8 +40,10 @@ struct Latest {
     frame: Option<Direct3D11CaptureFrame>,
     size: SizeInt32,
     /// When the client showed each picture since the last `take_frame_times`
-    /// (`SystemRelativeTime`: the performance counter in 100 ns, `fps::clock`).
+    /// (`SystemRelativeTime`: the performance counter in 100 ns, `fps::clock`); only while the
+    /// frame rate is measured.
     times: Vec<i64>,
+    measure: bool,
     /// No frame times were taken from this session yet.
     fresh: bool,
 }
@@ -49,9 +54,9 @@ impl Latest {
     fn take(&mut self, pool: &Direct3D11CaptureFramePool) -> Option<SizeInt32> {
         let mut resized = None;
         while let Ok(f) = pool.TryGetNextFrame() {
-            if let Ok(t) = f.SystemRelativeTime() {
+            if let Some(t) = f.SystemRelativeTime().ok().filter(|_| self.measure).map(|t| t.Duration) {
                 if self.times.len() < MAX_TIMES {
-                    self.times.push(t.Duration);
+                    self.times.push(t);
                 }
             }
             if let Ok(cs) = f.ContentSize() {
@@ -89,6 +94,7 @@ struct Sess {
     session: GraphicsCaptureSession,
     latest: Arc<Mutex<Latest>>,
     handler: Option<i64>,
+    buffers: i32,
 }
 
 impl Drop for Sess {
@@ -115,6 +121,8 @@ pub struct Wgc {
     pub border_removable: bool,
     /// Game windows whose capture session could not be opened, and why.
     pub failed: HashMap<isize, String>,
+    /// The frame rate is measured (`set_measure`).
+    measure: bool,
 }
 
 fn e(x: windows::core::Error) -> String {
@@ -173,7 +181,7 @@ impl Wgc {
         let insp: IInspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi).map_err(e)? };
         let dev: IDirect3DDevice = insp.cast().map_err(e)?;
         let border_removable = request_borderless();
-        Ok(Self { d3d, ctx, dev, sess: HashMap::new(), staging: HashMap::new(), border_removable, failed: HashMap::new() })
+        Ok(Self { d3d, ctx, dev, sess: HashMap::new(), staging: HashMap::new(), border_removable, failed: HashMap::new(), measure: false })
     }
 
     fn device(kind: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
@@ -217,22 +225,26 @@ impl Wgc {
             let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(e)?;
             let item: GraphicsCaptureItem = interop.CreateForWindow(HWND(hwnd as *mut _)).map_err(e)?;
             let size = item.Size().map_err(e)?;
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size).map_err(e)?;
+            let buffers = if self.measure { BUFFERS_MEASURED } else { BUFFERS };
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers, size).map_err(e)?;
             let session = pool.CreateCaptureSession(&item).map_err(e)?;
-            // Every frame is taken the moment it arrives, not only when a part of the window is
-            // read: its time counts for the frame rate, and the pool stays free for the next one.
-            let latest = Arc::new(Mutex::new(Latest { frame: None, size, times: Vec::new(), fresh: true }));
-            let (shared, dev) = (latest.clone(), Dev(self.dev.clone()));
-            let handler = pool
-                .FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
+            let latest = Arc::new(Mutex::new(Latest { frame: None, size, times: Vec::new(), measure: self.measure, fresh: true }));
+            // While the frame rate is measured, every frame is taken the moment it arrives, not
+            // only when a part of the window is read: its time counts, and the pool stays free.
+            let handler = if self.measure {
+                let (shared, dev) = (latest.clone(), Dev(self.dev.clone()));
+                pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
                     let Some(pool) = pool.as_ref() else { return Ok(()) };
                     let resized = lock(&shared).take(pool);
                     if let Some(cs) = resized {
-                        let _ = pool.Recreate(dev.get(), DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, cs);
+                        let _ = pool.Recreate(dev.get(), DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers, cs);
                     }
                     Ok(())
                 }))
-                .ok();
+                .ok()
+            } else {
+                None
+            };
             // The cursor setting exists from Windows 10 2004 on, the border setting from Windows 11
             // (build 20348) on: older Windows keeps the cursor in the picture, Windows 10 keeps
             // the yellow border around the game window.
@@ -241,7 +253,7 @@ impl Wgc {
                 self.border_removable = false;
             }
             session.StartCapture().map_err(e)?;
-            self.sess.insert(hwnd, Sess { _item: item, pool, session, latest, handler });
+            self.sess.insert(hwnd, Sess { _item: item, pool, session, latest, handler, buffers });
         }
         Ok(())
     }
@@ -267,9 +279,18 @@ impl Wgc {
         // Frames the handler has not taken yet (also where Windows refused the handler).
         let resized = lock(&s.latest).take(&s.pool);
         if let Some(cs) = resized {
-            let _ = s.pool.Recreate(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, cs);
+            let _ = s.pool.Recreate(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, s.buffers, cs);
         }
         Ok(Some(s.latest.clone()))
+    }
+
+    /// Measures the frame rate of the game windows from now on, or no longer (only on the PC that
+    /// runs the market server). The captures open anew with the next read.
+    pub fn set_measure(&mut self, on: bool) {
+        if self.measure != on {
+            self.measure = on;
+            self.sess.clear();
+        }
     }
 
     /// Opens the capture of a game window without reading it, so its frame times count from now.

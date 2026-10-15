@@ -7,7 +7,7 @@ use grindwatch::config::data_dir;
 use grindwatch::fps::{self, SEC};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,9 @@ pub fn add(stage: Stage, d: Duration) {
 pub fn add_span(stage: Stage, counted: Duration, span: Duration) {
     NANOS[stage as usize].fetch_add(counted.as_nanos() as u64, Ordering::Relaxed);
     COUNTS[stage as usize].fetch_add(1, Ordering::Relaxed);
+    if !TIMELINE.load(Ordering::Relaxed) {
+        return;
+    }
     let end = fps::clock();
     let w = Work { stage, client: CLIENT.with(|c| c.get()), start: end - (span.as_nanos() / 100) as i64, end };
     let mut q = WORK.lock().unwrap_or_else(|p| p.into_inner());
@@ -68,6 +71,16 @@ pub struct Work {
 }
 
 static WORK: Mutex<VecDeque<Work>> = Mutex::new(VecDeque::new());
+/// The timeline is kept only while the frame rate is measured.
+static TIMELINE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_timeline(on: bool) {
+    TIMELINE.store(on, Ordering::Relaxed);
+    if !on {
+        WORK.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        TICKS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+}
 /// The timeline reaches back half a minute (a gap is known only once it ended).
 const WORK_KEEP: i64 = 30 * SEC;
 const WORK_MAX: usize = 50_000;
@@ -93,6 +106,9 @@ static TICKS: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
 
 /// The engine's tick begins: everything it reads and decides runs from here, every 750 ms.
 pub fn tick_started() {
+    if !TIMELINE.load(Ordering::Relaxed) {
+        return;
+    }
     let now = fps::clock();
     let mut q = TICKS.lock().unwrap_or_else(|p| p.into_inner());
     while q.front().is_some_and(|t| *t < now - WORK_KEEP) {
@@ -184,5 +200,30 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         add(self.0, self.1.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_timeline_is_kept_only_while_the_frame_rate_is_measured() {
+        let _c = client(0x7e57);
+        let t0 = fps::clock() - SEC;
+        let mine = || work_during(t0, fps::clock()).into_iter().filter(|(w, _)| w.client == 0x7e57).count();
+        set_timeline(false);
+        add(Stage::Grabs, Duration::from_millis(2));
+        tick_started();
+        assert_eq!(mine(), 0);
+        assert_eq!(since_tick(fps::clock()), None);
+        set_timeline(true);
+        add(Stage::Grabs, Duration::from_millis(2));
+        tick_started();
+        assert_eq!(mine(), 1);
+        assert!(since_tick(fps::clock()).is_some());
+        // Switched off, what was kept goes too.
+        set_timeline(false);
+        assert_eq!(mine(), 0);
     }
 }

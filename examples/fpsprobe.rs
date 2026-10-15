@@ -17,6 +17,7 @@ fn main() {
     let gap_ms: i64 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(150);
     let wins = grindwatch::win::capture::find_game_windows();
     let mut wgc = Wgc::new().expect("Fensteraufnahme");
+    wgc.set_measure(true);
     for w in &wins {
         if let Err(e) = wgc.watch(w.hwnd) {
             println!("{:>8x} {}: {}", w.hwnd, w.title, e);

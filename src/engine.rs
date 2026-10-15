@@ -2526,8 +2526,10 @@ struct Engine {
     /// Every character's level as far as the tracker saw it (`level-laeufe.json`), each finished
     /// one in `levelup-protokoll.csv`: the EXP counted against the table.
     level_runs: grindwatch::levelrun::LevelRuns,
-    /// The frame rate of every client and its gaps (`debug/fps-protokoll.csv`).
+    /// The frame rate of every client and its gaps (`debug/fps-protokoll.csv`), measured only on
+    /// the PC that runs the market server.
     fps: crate::fpswatch::FpsWatch,
+    fps_on: bool,
     /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
     pace: grindwatch::pace::PaceLog,
     /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
@@ -2636,6 +2638,7 @@ impl Engine {
             forecasts: grindwatch::prognose::ForecastLog::load(&forecasts_path()),
             level_runs: grindwatch::levelrun::LevelRuns::load(&level_runs_path()),
             fps: crate::fpswatch::FpsWatch::new(),
+            fps_on: false,
             pace: grindwatch::pace::PaceLog::load(&pace_path()),
             needs,
             table,
@@ -2844,7 +2847,18 @@ impl Engine {
     }
 
     /// The frame rate of every client (`fpswatch`): the pictures each showed since the last tick.
+    /// Only where the market server runs (the author's PC); the players' trackers measure nothing.
     fn watch_fps(&mut self) {
+        let on = grindwatch::market::server_running();
+        if on != self.fps_on {
+            self.fps_on = on;
+            self.grabber.set_measure(on);
+            perf::set_timeline(on);
+            self.fps = crate::fpswatch::FpsWatch::new();
+        }
+        if !on {
+            return;
+        }
         let batches = self.grabber.frame_times();
         let ids: Vec<isize> = batches.iter().map(|b| b.hwnd).collect();
         let shares = self.grabber.visible_shares(&ids);

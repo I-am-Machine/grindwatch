@@ -95,6 +95,16 @@ impl Grabber {
         }
     }
 
+    /// Measures the frame rate of the game windows (`fpswatch`), or stops measuring it.
+    pub fn set_measure(&self, on: bool) {
+        #[cfg(windows)]
+        if let Some(w) = self.wgc.as_ref() {
+            w.lock().unwrap().set_measure(on);
+        }
+        #[cfg(not(windows))]
+        let _ = on;
+    }
+
     /// The times of the pictures every captured game window showed since the last call.
     pub fn frame_times(&mut self) -> Vec<grindwatch::fps::FrameTimes> {
         #[cfg(windows)]
