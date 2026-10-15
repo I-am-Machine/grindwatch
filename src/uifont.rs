@@ -23,7 +23,8 @@
 //! in 11935_panel.png; [`read`] then decodes glyph by glyph from a pen until 8 blank columns
 //! follow a glyph, the wider glyphs first, and gives nothing when ink is left that no glyph
 //! explains or when two texts draw alike; [`read_line`] does the same from the first ink column
-//! of a list cell, whose pen is unknown. The OCR loses just what the pixels keep: "162|103" (read
+//! of a list cell, whose pen and cell top are not known exactly, and settles what the pens tried
+//! at a cell top decode to by the same rule. The OCR loses just what the pixels keep: "162|103" (read
 //! "162 | 103"), "BiG Shop" ("BiG shop"), the dots of "+9 Sub Archer ...". Whatever the pixels do
 //! not give falls back to the OCR read, which keeps today's behaviour.
 
@@ -274,7 +275,8 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
 }
 
 /// The depth-first decode of one cell's columns: every glyph that matches at the pen is followed
-/// until the end gap, and every full decode is kept.
+/// until the end gap, and every full decode is kept; `cut` once the decode gave up on a text
+/// (`MAX_DECODES` reached or `MAX_CHARS` glyphs deep), so that the decodes kept are not all.
 struct Decode<'a> {
     t: &'static Table,
     cols: &'a [u16],
@@ -282,6 +284,7 @@ struct Decode<'a> {
     x_end: i32,
     acc: Vec<char>,
     out: Vec<String>,
+    cut: bool,
 }
 
 impl Decode<'_> {
@@ -314,6 +317,7 @@ impl Decode<'_> {
 
     fn step(&mut self, p: i32, prev: u16) {
         if self.out.len() >= MAX_DECODES || self.acc.len() >= MAX_CHARS {
+            self.cut = true;
             return;
         }
         let after_space = self.acc.last() == Some(&' ');
@@ -340,23 +344,27 @@ impl Decode<'_> {
             }
         }
     }
-
-    /// The one text the columns show; of several, the one in ASCII when it is the only one.
-    fn result(self) -> Option<String> {
-        if self.out.len() <= 1 {
-            return self.out.into_iter().next();
-        }
-        let mut ascii = self.out.iter().filter(|s| s.is_ascii());
-        let one = ascii.next()?.clone();
-        ascii.next().is_none().then_some(one)
-    }
 }
 
-/// The text in the columns `cols` (the first standing at x `origin`) from pen `pen` on.
-fn decode(cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<String> {
-    let mut d = Decode { t: table(), cols, origin, x_end, acc: Vec::new(), out: Vec::new() };
+/// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on; None
+/// when the decode gave up before it had them all.
+fn decodes(cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
+    let mut d = Decode { t: table(), cols, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
     d.step(pen, 0);
-    d.result()
+    (!d.cut).then_some(d.out)
+}
+
+/// Which of several texts drawn alike is the one: the only text, or the only one in ASCII (the
+/// merchants and the stores' titles of the market captures are ASCII without exception). None
+/// when there is none or when two in ASCII are left.
+fn choose<'a>(texts: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let texts: Vec<&str> = texts.collect();
+    if texts.len() <= 1 {
+        return texts.first().map(|_| 0);
+    }
+    let mut ascii = texts.iter().enumerate().filter(|(_, t)| t.is_ascii()).map(|(i, _)| i);
+    let one = ascii.next()?;
+    ascii.next().is_none().then_some(one)
 }
 
 /// The text drawn from pen `pen` on at cell top `top`, decoded glyph by glyph until `END_GAP`
@@ -366,23 +374,34 @@ fn decode(cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<String> {
 /// no glyph explains (a tooltip's edge, a cursor), or when different texts draw alike: "fi" and
 /// "fì" do (the f's bar fills its last column, where the accent of the ì stands), "iì" and "íi",
 /// and the dashes "–—" and "—–"; nothing else of one or two glyphs, with or without a space
-/// between them (brute force over the whole table), and no two ASCII texts of three. The
-/// merchants and the stores' titles of the market captures are ASCII without exception, so of
-/// several decodes the one in ASCII is taken when it is the only one.
+/// between them (brute force over the whole table), and no two ASCII texts of three; a search
+/// over pairs of decodes of the same columns finds no two ASCII texts of up to seven glyphs
+/// drawing alike, at the same pen or at pens up to four apart. The merchants and the stores'
+/// titles of the market captures are ASCII without exception, so of several decodes the one in
+/// ASCII is taken when it is the only one. None also for a text the decode gave up on (more than
+/// `MAX_DECODES` texts, `MAX_CHARS` glyphs), since the decodes it has then are not all of them.
 pub fn read(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
     let x_end = x_end.min(img.w as i32);
     if pen < 0 || pen >= x_end {
         return None;
     }
     let origin = (pen - 1).max(0);
-    decode(&ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)
+    let mut texts = decodes(&ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
+    let one = choose(texts.iter().map(String::as_str))?;
+    Some(texts.swap_remove(one))
 }
 
 /// The text in a cell whose pen is unknown (a row of the Shop Search): from the first ink column
 /// of `x_range` over the cell rows of each top of `top_range`, the pens from three columns before
 /// that column to one after it (a glyph's ink starts 0 to 3 columns after its pen, or 1 before it
-/// for "j"); the first top and pen that decode to one text, with that pen and top. Columns
-/// outside `x_range` are not looked at, so the range may end at a column's border.
+/// for "j"); the first top whose pens decode to one text, with that pen and top (a range over
+/// two lines gives the upper one). The pens of a top are settled together, as [`read`] settles
+/// the decodes of one pen: a lone "i" also decodes as "¡" from the pen one column to the left
+/// (the same ink columns, the advance two columns longer), and the one in ASCII wins; two texts
+/// in ASCII at one top give nothing. A "." also decodes as "·" with the cell top five rows lower
+/// and a "_" as "–", which the first top settles when the text's own top is among the tops.
+/// Columns outside `x_range` are not looked at, so the range may end at a column's border; it
+/// has to begin before the text, since a text cut by its first column would read as its rest.
 pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
     let (xa, xb) = (x_range.0.max(0), x_range.1.min(img.w as i32));
     let (ta, tb) = top_range;
@@ -396,11 +415,19 @@ pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &d
         }
         let Some(first) = band.cols.iter().position(|&c| c != 0) else { continue };
         let first = xa + first as i32;
+        let mut hits: Vec<(String, i32)> = Vec::new();
         for pen in (first - 3).max(0)..=first + 1 {
-            if let Some(text) = decode(&band.cols, xa, pen, xb) {
-                return Some((text, pen, top));
+            for text in decodes(&band.cols, xa, pen, xb)? {
+                if !hits.iter().any(|h| h.0 == text) {
+                    hits.push((text, pen));
+                }
             }
         }
+        if hits.is_empty() {
+            continue;
+        }
+        let (text, pen) = hits.swap_remove(choose(hits.iter().map(|h| h.0.as_str()))?);
+        return Some((text, pen, top));
     }
     None
 }
@@ -462,8 +489,14 @@ mod tests {
         for (i, a) in glyphs().iter().enumerate() {
             assert!(!glyphs()[i + 1..].iter().any(|b| a.same_ink(b)), "{:?} doppelt", a.ch);
         }
+        assert_eq!(glyphs().len(), 211, "213 lines of the table less the two");
         let space = glyph(' ').unwrap();
         assert_eq!((space.adv, space.w()), (4, 0));
+        // The only two glyphs with the same ink columns: the "¡" is the "i" one column to the
+        // right of its pen with an advance of 4 instead of 2 (kept: the next glyph tells them
+        // apart), which read_line has to settle for a lone "i".
+        let (i, inv) = (glyph('i').unwrap(), glyph('¡').unwrap());
+        assert_eq!((i.cols == inv.cols, i.adv, i.x0, inv.adv, inv.x0), (true, 2, 0, 4, 1));
         let j = glyph('j').unwrap();
         assert_eq!((j.adv, j.x0, j.w()), (3, -1, 3));
         assert_eq!(j.cols[0], 1 << 13, "the hook of the j, one column left of the pen, in the last row");
@@ -550,6 +583,27 @@ mod tests {
         assert_eq!(read(&img, 5, 3, 60, &is_black).as_deref(), Some("fi"));
     }
 
+    /// read_line tries pens and cell tops around the first ink column, and a text may decode at
+    /// more than one of them: a lone "i" at pen 5 is also a "¡" at pen 4 (the same ink columns,
+    /// the advance two columns longer, the gap after it all the same), a "." at top 3 also a "·"
+    /// at top 8, a "_" a "–" at top 8. The texts of a top's pens are settled together, the one in
+    /// ASCII winning, instead of the first pen that decodes winning (the "¡" did, one pen left of
+    /// the "i"); the tops come in order, so the text's own top settles it when it is among them.
+    #[test]
+    fn a_text_that_also_decodes_at_another_pen_or_top_reads_as_the_ascii_one() {
+        for text in ["i", ".", "_", "i i", "6 i"] {
+            let img = picture(60, 24, &[(5, 3, text)]);
+            assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), Some((text.to_string(), 5, 3)), "{text}");
+            assert_eq!(read_line(&img, (0, 60), (3, 4), &is_black), Some((text.to_string(), 5, 3)), "{text}");
+        }
+        // The "¡" alone is read as the "i" (ASCII wins, as "fì" reads "fi"); a text without an
+        // ASCII reading among several stays nothing whatever the pens and tops tried.
+        let img = picture(60, 24, &[(5, 3, "\u{a1}")]);
+        assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), Some(("i".to_string(), 6, 3)));
+        let img = picture(60, 24, &[(5, 3, "\u{2013}\u{2014}")]);
+        assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), None);
+    }
+
     #[test]
     fn the_merchant_stands_after_the_title() {
         crate::skip_without_fixtures!();
@@ -584,30 +638,49 @@ mod tests {
         assert_eq!(eighth, ("+9 Sub Archer ...".to_string(), 419, 296));
     }
 
-    /// Every vending window of the market captures with a merchant: the title found and the name
-    /// read exactly, as the prototype did (105 of 106; 4136 has a tooltip over its title bar).
-    #[test]
-    #[ignore = "läuft über alle Marktaufnahmen: cargo test --release uifont:: -- --ignored --nocapture"]
-    fn the_merchants_of_all_market_captures_read_exactly() {
-        crate::skip_without_fixtures!();
+    /// The truth files of the market captures, sorted, each with its stem.
+    fn truths() -> Vec<(String, serde_json::Value)> {
         let dir = crate::testdata::path().join("market");
-        let mut truths: Vec<_> =
-            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with("_truth.json")).collect();
-        truths.sort();
+        let mut paths: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with("_truth.json")).collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|p| {
+                let stem = p.file_name().unwrap().to_string_lossy().trim_end_matches("_truth.json").to_string();
+                (stem, serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap())
+            })
+            .collect()
+    }
+
+    /// The OCR lines of a capture as the tracker read them ("x y w h | text"): x, y and the text.
+    fn ocr_lines(stem: &str) -> Vec<(i32, i32, String)> {
+        let path = crate::testdata::path().join("market").join(format!("{stem}_panel.txt"));
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let (pos, text) = l.split_once(" | ")?;
+                let mut v = pos.split_whitespace().map(|n| n.parse::<f32>().ok().map(|f| f as i32));
+                Some((v.next()??, v.next()??, text.trim().to_string()))
+            })
+            .collect()
+    }
+
+    /// The merchants of every vending window of the market captures, read with `ink`: how many
+    /// there are, how many read exactly, the misses, and the time spent finding and reading.
+    fn merchants(ink: &dyn Fn([u8; 4]) -> bool) -> (usize, usize, Vec<String>, std::time::Duration, std::time::Duration) {
         let (mut total, mut exact, mut misses) = (0, 0, Vec::new());
         let (mut finding, mut reading) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
-        for path in truths {
-            let stem = path.file_name().unwrap().to_string_lossy().trim_end_matches("_truth.json").to_string();
-            let truth: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for (stem, truth) in truths() {
             let vending = truth["windows"].as_array().and_then(|ws| ws.iter().find(|w| w["kind"] == "vending"));
             let Some(merchant) = vending.and_then(|w| w["merchant"].as_str()).filter(|m| !m.is_empty()) else { continue };
-            let Ok(img) = crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))) else { continue };
+            let Ok(img) = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join(format!("{stem}_panel.png"))) else { continue };
             total += 1;
             let t = std::time::Instant::now();
-            let hit = find(&img, TITLE, (0, 60), (0, 160), &is_black);
+            let hit = find(&img, TITLE, (0, 60), (0, 160), ink);
             finding += t.elapsed();
             let t = std::time::Instant::now();
-            let name = hit.and_then(|(pen, top)| read(&img, pen + 95, top, img.w as i32, &is_black));
+            let name = hit.and_then(|(pen, top)| read(&img, pen + 95, top, img.w as i32, ink));
             reading += t.elapsed();
             if name.as_deref() == Some(merchant) {
                 exact += 1;
@@ -615,10 +688,117 @@ mod tests {
                 misses.push(format!("{stem}: {merchant:?} -> {name:?} at {hit:?}"));
             }
         }
+        (total, exact, misses, finding, reading)
+    }
+
+    /// What the rows of the Shop Search's "Shop Name" column give over the captures that show
+    /// the window, read with `ink`: rows with a name and how many of them read exactly, rows
+    /// under a tooltip (the truth leaves them empty) and how many of them read as nothing, and
+    /// the reads that differ from the truth and the rows with a name that read as nothing. The
+    /// rows stand 25 px apart under the "Shop Name" head's OCR line, the first one's cell top 19
+    /// px below the head's top (10001: head at y 101, cell top 120; 3012: 216 and 235; 7552: 182
+    /// and 201); the column's text starts 18 px left of the head's x and the Item column 92 px
+    /// right of it (10001: head at x 437, names at 419, items at 529; 4006: 95 and 77).
+    fn shop_rows(ink: &dyn Fn([u8; 4]) -> bool) -> (usize, usize, usize, usize, Vec<String>, Vec<String>) {
+        let (mut named, mut exact, mut covered, mut covered_none, mut wrong, mut missed) = (0, 0, 0, 0, Vec::new(), Vec::new());
+        for (stem, truth) in truths() {
+            let search = truth["windows"].as_array().and_then(|ws| ws.iter().find(|w| w["kind"] == "shop_search"));
+            let Some(rows) = search.and_then(|w| w["rows"].as_array()).filter(|r| !r.is_empty()) else { continue };
+            let lines = ocr_lines(&stem);
+            let Some(&(hx, hy, _)) = lines.iter().find(|l| l.2.replace(' ', "").to_lowercase().starts_with("shopname")) else { continue };
+            let Ok(img) = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join(format!("{stem}_panel.png"))) else { continue };
+            for (i, row) in rows.iter().enumerate() {
+                let want = row["shop_name"].as_str().unwrap_or("");
+                let top = hy + 19 + 25 * i as i32;
+                let got = read_line(&img, (hx - 21, hx + 88), (top - 3, top + 6), ink);
+                if want.is_empty() {
+                    covered += 1;
+                    covered_none += got.is_none() as usize;
+                } else {
+                    named += 1;
+                    exact += (got.as_ref().map(|g| g.0.as_str()) == Some(want)) as usize;
+                    if got.is_none() {
+                        missed.push(format!("{stem} Zeile {}: {want:?}", i + 1));
+                    }
+                }
+                if got.as_ref().is_some_and(|g| g.0 != want) {
+                    wrong.push(format!("{stem} Zeile {}: {want:?} -> {got:?}", i + 1));
+                }
+            }
+        }
+        (named, exact, covered, covered_none, wrong, missed)
+    }
+
+    /// Every row of the Shop Search's "Shop Name" column in the captures that show the window:
+    /// read exactly or not at all, never wrongly; a row under a tooltip (7552's fifth, 3012's
+    /// seventh, 3816's eighth and ninth, 3885's eighth, 180277's and 180345's sixth) not at all.
+    /// 111 of the 123 rows with a name read: 4006 shows the window drawn transparent over the
+    /// map, its text (38, 35, 31) to (115, 112, 111) instead of black, which `is_black` does not
+    /// take, so its ten rows read as nothing; in 180277's eighth row the mouse pointer touches the
+    /// text and in 3885's ninth the tooltip's lower edge and the pointer stand in the cell rows.
+    #[test]
+    fn the_shop_searchs_rows_read_exactly_or_not_at_all() {
+        crate::skip_without_fixtures!();
+        let (named, exact, covered, covered_none, wrong, missed) = shop_rows(&is_black);
+        eprintln!("Ladentitel exakt: {exact} / {named}, verdeckte Zeilen leer: {covered_none} / {covered}, nicht gelesen: {missed:?}");
+        assert!(wrong.is_empty(), "falsch gelesen: {wrong:#?}");
+        assert_eq!(covered_none, covered);
+        assert!(exact >= 111, "{exact} / {named}");
+    }
+
+    /// Every vending window of the market captures with a merchant: the title found and the name
+    /// read exactly, as the prototype did (105 of 106; 4136 has a tooltip over its title bar).
+    /// Prints what the search costs and what other thresholds of black would read.
+    #[test]
+    #[ignore = "läuft über alle Marktaufnahmen: cargo test --release uifont:: -- --ignored --nocapture"]
+    fn the_merchants_of_all_market_captures_read_exactly() {
+        crate::skip_without_fixtures!();
+        let (total, exact, misses, finding, reading) = merchants(&is_black);
         eprintln!("Händler exakt: {exact} / {total} (find {finding:?}, read {reading:?} in all)");
         for m in &misses {
             eprintln!("  {m}");
         }
         assert!(exact >= 104, "{exact} / {total}: {misses:?}");
+        // The cost of the search, 100 times each: the title bar's region of a capture (pens 0 to
+        // 300, tops 0 to 160 of 11935, 566 x 558, the title at (16, 80)); a 600 x 470 picture
+        // searched whole with the title at its bottom; and a whole capture without the title
+        // (4136, 598 x 462, the tooltip over its title bar).
+        let img = capture("11935");
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(find(&img, TITLE, (0, 300), (0, 160), &is_black), Some((16, 80)));
+        }
+        eprintln!("find über 300 x 160 bis zum Treffer: {:?} je Aufruf", t.elapsed() / 100);
+        let img = picture(600, 470, &[(16, 440, "Merchant Shop - Vivin")]);
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(find(&img, TITLE, (0, 600), (0, 470), &is_black), Some((16, 440)));
+        }
+        eprintln!("find über 600 x 470 bis zum Treffer unten: {:?} je Aufruf", t.elapsed() / 100);
+        let img = capture("4136");
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(find(&img, TITLE, (0, img.w as i32), (0, img.h as i32), &is_black), None);
+        }
+        eprintln!("find über das ganze Bild {} x {} ohne Treffer: {:?} je Aufruf", img.w, img.h, t.elapsed() / 100);
+        // What a looser black would read: 4006's transparent window from 100 on, while a looser
+        // black also takes a tooltip's shadow or the pointer's edge elsewhere (7552's fourth row).
+        // None of them reads a row wrongly.
+        for thr in [70u8, 100, 120, 140] {
+            let ink = move |p: [u8; 4]| p[0] < thr && p[1] < thr && p[2] < thr;
+            let (total, exact, misses, _, _) = merchants(&ink);
+            let (named, rexact, covered, covered_none, wrong, missed) = shop_rows(&ink);
+            eprintln!(
+                "Schwelle {thr}: Händler {exact} / {total} ({} daneben), Ladentitel {rexact} / {named}, verdeckt leer {covered_none} / {covered}, falsch {}",
+                misses.len(),
+                wrong.len()
+            );
+            for w in &wrong {
+                eprintln!("   falsch: {w}");
+            }
+            for m in &missed {
+                eprintln!("   nicht gelesen: {m}");
+            }
+        }
     }
 }
