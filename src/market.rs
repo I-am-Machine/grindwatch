@@ -902,6 +902,8 @@ pub struct MarketState {
     pub server: ServerStatus,
     /// The own server on the internet through Tailscale Funnel.
     pub funnel: crate::funnel::FunnelState,
+    /// Whether players reach it through Funnel, as the watch saw from outside (`funnel::watch`).
+    pub funnel_reach: crate::funnel::Reach,
     pub search: Query<Vec<ItemHit>>,
     /// Pieces whose options match the search text.
     pub affix_search: Query<Vec<Offer>>,
@@ -934,7 +936,8 @@ pub enum Cmd {
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
     Flush,
-    /// Set up Tailscale Funnel again (after it was allowed in the account).
+    /// Set up Tailscale Funnel again (after it was allowed in the account, or while players
+    /// cannot reach the server through it).
     RetryFunnel,
     /// Closed pieces of map values with the character's name (see `mapshare`).
     MapPieces(Vec<(String, Piece)>),
@@ -963,6 +966,9 @@ pub struct Worker {
     next_server_stats: Instant,
     /// A Funnel attempt runs (it may wait a while for the approval).
     funnel_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// The watch of the own server's Funnel from outside; a new one with every start of the
+    /// server.
+    funnel_watch: Arc<crate::funnel::WatchCtl>,
     /// Map values waiting for the server (`maps-warteschlange.json`), and when they are sent.
     maps: mapshare::Queue,
     maps_dirty: bool,
@@ -1008,6 +1014,7 @@ impl Worker {
             server: None,
             next_server_stats: now,
             funnel_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            funnel_watch: Arc::new(crate::funnel::WatchCtl::default()),
             maps,
             maps_dirty: false,
             next_maps_upload: now + Duration::from_secs(30),
@@ -1056,6 +1063,8 @@ impl Worker {
         if let Some(s) = self.server.take() {
             s.stop();
         }
+        self.funnel_watch.stop();
+        self.funnel_watch = Arc::new(crate::funnel::WatchCtl::default());
         let status = match want {
             None => ServerStatus::Off,
             Some((bind, key)) => {
@@ -1075,6 +1084,7 @@ impl Worker {
             let mut st = self.st();
             st.server = status;
             st.funnel = crate::funnel::FunnelState::Off;
+            st.funnel_reach = crate::funnel::Reach::Unchecked;
             st.ver += 1;
         }
         if let Some(addr) = local {
@@ -1085,6 +1095,8 @@ impl Worker {
     /// Puts the own server on the internet with Tailscale Funnel (Windows; a development build
     /// leaves the PC's Tailscale alone). Where it is reachable, or why not, also goes to
     /// `markt-adresse.txt`. One attempt at a time: one waiting for the approval goes on by itself.
+    /// Once public, the thread goes on as the watch of the public path (`funnel::watch`, history
+    /// in `funnel-verlauf.txt`) until the server stops or moves.
     fn open_funnel(&self, port: u16) {
         if !cfg!(windows) || self.funnel_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
@@ -1092,6 +1104,16 @@ impl Worker {
         let state = self.state.clone();
         let busy = self.funnel_busy.clone();
         let file = self.data_dir.join("markt-adresse.txt");
+        let ctl = self.funnel_watch.clone();
+        let log = self.data_dir.join(crate::funnel::WATCH_LOG);
+        let (reach_state, reach_ctl) = (self.state.clone(), ctl.clone());
+        let reach = move |r: &crate::funnel::Reach| {
+            let mut st = reach_state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(st.server, ServerStatus::Running { .. }) && !reach_ctl.stopped() && st.funnel_reach != *r {
+                st.funnel_reach = r.clone();
+                st.ver += 1;
+            }
+        };
         let show = move |r: &crate::funnel::FunnelState| {
             let _ = std::fs::write(&file, format!("{}\r\n", crate::funnel::describe(r)));
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1105,6 +1127,9 @@ impl Worker {
             let r = crate::funnel::open(port, &show);
             show(&r);
             busy.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let crate::funnel::FunnelState::Public(url) = &r {
+                crate::funnel::watch(url, port, &ctl, &busy, &log, &show, &reach);
+            }
         });
         if spawned.is_err() {
             self.funnel_busy.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1114,8 +1139,11 @@ impl Worker {
     fn handle(&mut self, cmd: Cmd) -> bool {
         match cmd {
             Cmd::RetryFunnel => {
+                // Public already: the watch sets it up again from scratch (`funnel reset`).
                 if let Some(addr) = self.own_addr().filter(|a| a.ip().is_loopback()) {
-                    self.open_funnel(addr.port());
+                    if !self.funnel_watch.heal_now() {
+                        self.open_funnel(addr.port());
+                    }
                 }
             }
             Cmd::Observe(obs) if self.cfg.share => {
@@ -1486,6 +1514,7 @@ impl Worker {
         if self.queue_dirty || self.maps_dirty {
             self.save_queue();
         }
+        self.funnel_watch.stop();
         if let Some(s) = self.server.take() {
             s.stop();
         }

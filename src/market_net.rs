@@ -89,14 +89,24 @@ pub fn enc(s: &str) -> String {
 
 pub fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
-    transport::request("GET", &u, headers, None, timeout)
+    transport::request("GET", &u, headers, None, timeout, None)
+}
+
+/// `get` through this address instead of the one the name resolves to, like curl's
+/// `--resolve`: the name still goes into the Host header and the TLS handshake (SNI and the
+/// certificate). No proxy. For the Funnel watch (`funnel::check`), which has to ask a Tailscale
+/// ingress the way a player does, past MagicDNS. Windows only (WinHTTP's
+/// `WINHTTP_OPTION_RESOLUTION_HOSTNAME`); elsewhere always `Offline`.
+pub fn get_via(url: &str, addr: std::net::IpAddr, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
+    let u = parse_url(url).ok_or(NetError::BadUrl)?;
+    transport::request("GET", &u, headers, None, timeout, Some(addr))
 }
 
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
     let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
     h.extend_from_slice(headers);
-    transport::request("POST", &u, &h, Some(body), timeout)
+    transport::request("POST", &u, &h, Some(body), timeout, None)
 }
 
 #[cfg(windows)]
@@ -154,11 +164,12 @@ mod transport {
             .map(|_| v)
     }
 
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration) -> Result<Reply, NetError> {
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>) -> Result<Reply, NetError> {
         unsafe {
             let agent = HSTRING::from("Grindwatch");
-            let mut s = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
-            if s.is_null() {
+            // Through a given address: a proxy would resolve the name itself.
+            let mut s = if via.is_some() { WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0) } else { WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
+            if s.is_null() && via.is_none() {
                 s = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
             }
             let session = Handle(s);
@@ -181,6 +192,16 @@ mod transport {
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            if let Some(addr) = via {
+                // The address to connect to, resolved instead of the host name (Windows 10 2004
+                // and newer); without it the request would go where the name points. The length
+                // goes in bytes, but WinHTTP may read it as characters (it read past the end):
+                // ended by NUL and padded to twice the length, both readings stay inside.
+                let mut wide: Vec<u8> = addr.to_string().encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect();
+                let len = wide.len();
+                wide.resize(2 * len, 0);
+                WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RESOLUTION_HOSTNAME, Some(&wide[..len])).map_err(map)?;
+            }
             let text: String = headers.iter().map(|(k, v)| format!("{}: {}\r\n", k, v)).collect();
             let wide: Vec<u16> = text.encode_utf16().collect();
             let hdrs = (!wide.is_empty()).then_some(wide.as_slice());
@@ -215,7 +236,10 @@ mod transport {
     use super::{NetError, Reply, Url, MAX_BODY};
     use std::time::Duration;
 
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration) -> Result<Reply, NetError> {
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>) -> Result<Reply, NetError> {
+        if via.is_some() {
+            return Err(NetError::Offline);
+        }
         let url = format!("{}://{}:{}{}", if u.https { "https" } else { "http" }, u.host, u.port, u.path);
         let mut cfg = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -275,6 +299,46 @@ mod tests {
         assert_eq!(parse_url("markt.example.de"), None);
         assert_eq!(parse_url("http://:80/"), None);
         assert_eq!(parse_url("http://user@host/"), None);
+    }
+
+    /// `get_via` goes to the given address and keeps the name for the Host header: a name that
+    /// resolves nowhere reaches a server on this PC, every time (WinHTTP once read the address
+    /// past its end, and only the first request of a process got through).
+    #[cfg(windows)]
+    #[test]
+    fn through_a_given_address() {
+        use std::io::{Read, Write};
+        const TIMES: usize = 5;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..TIMES {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = s.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+                seen.push(String::from_utf8_lossy(&req).to_lowercase());
+            }
+            seen
+        });
+        let url = format!("http://grindwatch-probe.invalid:{}/api/v1/health", port);
+        for _ in 0..TIMES {
+            let r = get_via(&url, "127.0.0.1".parse().unwrap(), &[], Duration::from_secs(5)).unwrap();
+            assert_eq!((r.status, r.body.as_str()), (200, "ok"));
+        }
+        for req in server.join().unwrap() {
+            assert!(req.starts_with("get /api/v1/health "), "{}", req);
+            assert!(req.contains(&format!("host: grindwatch-probe.invalid:{}\r\n", port)), "{}", req);
+        }
+        assert_eq!(get(&url, &[], Duration::from_secs(5)).map(|r| r.status), Err(NetError::Offline), "the name alone goes nowhere");
     }
 
     #[test]

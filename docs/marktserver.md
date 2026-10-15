@@ -24,6 +24,19 @@ Voraussetzung: Die Domain liegt bei Cloudflare.
 
 Der Server liest die echte Adresse der Besucher aus `CF-Connecting-IP` (nur bei Verbindungen von 127.0.0.1, also vom Tunnel). Die Begrenzungen gelten damit pro Besucher und pro Tracker-Installation: 120 Anfragen pro Minute und Adresse, 10 Uploads pro Minute und 3000 Preise pro Stunde und Installation.
 
+## Tailscale Funnel
+
+So erreichen die Spieler den Server heute: unter `https://simulatedworlds.tail54f3fd.ts.net` (der eingebaute Marktserver, `market::BUILTIN_SERVER`). Bei jedem Start des Servers auf `127.0.0.1` führt der Tracker `tailscale funnel --bg --https=443 http://127.0.0.1:8787` aus; was dabei herauskam, steht in `markt-adresse.txt` im Datenordner. Funnel muss einmal im Tailscale-Konto erlaubt sein, die Markt-Seite zeigt den Link dazu.
+
+Von diesem PC aus sieht ein Ausfall des Funnel nach nichts aus: MagicDNS löst den Namen hier auf die Tailscale-Adresse des Knotens auf, am Ingress vorbei. Am 15.10.2026 war der Funnel so dreimal für alle weg, und es fiel erst an den Fehlern der Spieler auf. Seit 1.3.33 hat der Tracker deshalb eine Wache, sobald Funnel läuft (nur auf dem PC mit dem Server, nur unter Windows):
+
+- Alle 10 Minuten (die erste 2 Minuten nach dem Einrichten) holt er die Adressen des Namens aus dem öffentlichen DNS, per DNS über HTTPS bei `dns.google`, sonst `cloudflare-dns.com` (nur IPv4), und fragt über jede Ingress-Adresse zugleich `/api/v1/health` mit WinHTTP, mit dem öffentlichen Namen im TLS-Handshake und im Host-Header (`WINHTTP_OPTION_RESOLUTION_HOSTNAME`, wie `curl --resolve`). Erreichbar heißt: mindestens eine Adresse bringt die Antwort dieses Servers.
+- Antwortet keine, fragt er nach 30 Sekunden noch einmal. Bleibt es dabei, führt er `tailscale funnel reset` aus und richtet Funnel mit demselben `funnel --bg` wie beim Start neu ein (das half am 15.10.2026, als `tailscale down`/`up` nicht half), und prüft 1 und 3 Minuten danach. Von selbst höchstens ein Versuch alle 30 Minuten; dazwischen weiter alle 10 Minuten eine Prüfung.
+- Kein öffentliches DNS erreichbar (kein Netz): „nicht prüfbar“, kein Neueinrichten. Kennt das öffentliche DNS den Namen nicht (Funnel aus), zählt das als gestört.
+- Jede Änderung des Ergebnisses, jeder Versuch und sein Ausgang stehen mit Uhrzeit in `funnel-verlauf.txt` im Datenordner. Die Markt-Seite nennt im Status „öffentlich erreichbar (geprüft HH:MM)“; ist der Weg gestört, wird der Punkt rot, und ein Hinweis „Öffentlich gestört seit HH:MM“ sagt, wann Funnel neu eingerichtet wurde, mit dem Knopf „Jetzt neu einrichten“ (sofort, ohne die 30 Minuten abzuwarten).
+
+Von Hand dasselbe ansehen, ohne etwas zu ändern: `cargo run --example funnelprobe` (Adressen aus dem öffentlichen DNS, jede einzeln) oder `cargo run --example funnelprobe -- https://simulatedworlds.tail54f3fd.ts.net 185.40.234.37` für eine bestimmte Adresse.
+
 ## Tracker der Freunde
 
 Im Tracker: Markt > **Einstellungen** > **Marktserver** `https://markt.<domain>` eintragen, bei gesetztem Schlüssel diesen unter **Schlüssel**. Alternativ in `config.json` unter `market.server_url` (und `market.upload_key`) oder per Umgebungsvariable `GRINDWATCH_MARKET_URL`.

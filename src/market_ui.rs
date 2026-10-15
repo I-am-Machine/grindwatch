@@ -6,7 +6,7 @@
 
 use super::{duration_short, fmt_compact, fmt_int, reg, semi, zeny_short, App, BAD, BASE, BG, GOOD, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use grindwatch::funnel::FunnelState;
+use grindwatch::funnel::{self, FunnelState, Reach};
 use grindwatch::itemdesc::{self, Tone};
 use grindwatch::mapshare::{MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
@@ -303,6 +303,30 @@ fn unchecked_text(st: &MarketState, now: i64) -> Option<String> {
     (!pieces.is_empty()).then(|| pieces.join("; "))
 }
 
+/// Title and text of the notice while players do not reach the own server through Funnel
+/// (`funnel::watch` saw it from outside); `None` while they do.
+fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
+    let Reach::Down { since, why, healed } = reach else { return None };
+    let tried = match healed {
+        Some(at) => format!(
+            "Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle {} Minuten wieder",
+            funnel::hm(*at),
+            funnel::HEAL_GAP.as_secs() / 60
+        ),
+        None => "Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt".to_string(),
+    };
+    Some((
+        format!("Öffentlich gestört seit {}", funnel::hm(*since)),
+        format!(
+            "Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. {}. Zuletzt von außen: {}. Was passiert ist, steht in {} im Datenordner.",
+            url,
+            tried,
+            why,
+            funnel::WATCH_LOG
+        ),
+    ))
+}
+
 /// The small status beside the title: word, colour of the dot, and the details on hover.
 fn status(st: &MarketState) -> (&'static str, Color32, String) {
     let mine = format!(
@@ -316,7 +340,12 @@ fn status(st: &MarketState) -> (&'static str, Color32, String) {
     match &st.server {
         ServerStatus::Running { stored, .. } => {
             let (color, reach) = match &st.funnel {
-                FunnelState::Public(url) => (GOOD, format!("Für alle erreichbar unter {}.", url)),
+                // As the watch saw it from outside, the way players come in.
+                FunnelState::Public(url) => match (funnel::reach_text(&st.funnel_reach), &st.funnel_reach) {
+                    (Some(r), Reach::Down { .. }) => (BAD, format!("Für alle unter {}: {}. Siehe unten.", url, r)),
+                    (Some(r), _) => (GOOD, format!("Für alle unter {}: {}.", url, r)),
+                    (None, _) => (GOOD, format!("Für alle erreichbar unter {}.", url)),
+                },
                 FunnelState::Off | FunnelState::Starting => (MUTED, "Wird gerade für alle erreichbar gemacht.".to_string()),
                 _ => (WARN, "Noch nicht für alle erreichbar, siehe unten.".to_string()),
             };
@@ -1578,6 +1607,17 @@ impl App {
     /// Only on the PC that is the market server, and only while something is in the way of the
     /// others reaching it.
     fn server_notice(ui: &mut egui::Ui, st: &MarketState) {
+        if let (ServerStatus::Running { .. }, FunnelState::Public(url)) = (&st.server, &st.funnel) {
+            if let Some((title, body)) = outage_text(url, &st.funnel_reach) {
+                ui.add_space(12.0);
+                Self::notice(ui, &title, &body, BAD);
+                ui.add_space(4.0);
+                if ui.button(RichText::new("Jetzt neu einrichten").font(reg(12.0))).clicked() {
+                    market::retry_funnel();
+                }
+            }
+            return;
+        }
         let (title, body) = match (&st.server, &st.funnel) {
             (ServerStatus::Failed(e), _) => ("Marktserver startet nicht", e.clone()),
             (ServerStatus::Running { .. }, FunnelState::NotInstalled) => {
@@ -1673,6 +1713,40 @@ mod tests {
         st.unchecked_total = 3;
         st.cfg.server_url = "http://127.0.0.1:1".into();
         assert!(status(&st).2.contains(", 3 Ausrüstung ohne Item-Fenster nicht gespeichert, "), "{}", status(&st).2);
+    }
+
+    /// On the server's PC: whether players reach it, as the Funnel watch saw from outside, in the
+    /// status and, while they do not, in a notice.
+    #[test]
+    fn the_server_says_whether_players_reach_it() {
+        let url = "https://pc.tail1a2b3c.ts.net";
+        let mut st = MarketState { server: ServerStatus::Running { addr: "127.0.0.1:8787".into(), stored: 12 }, funnel: FunnelState::Public(url.into()), ..Default::default() };
+        // Not looked yet.
+        assert_eq!((status(&st).0, status(&st).1), ("Server", GOOD));
+        assert!(status(&st).2.ends_with("Für alle erreichbar unter https://pc.tail1a2b3c.ts.net."), "{}", status(&st).2);
+        assert_eq!(outage_text(url, &st.funnel_reach), None);
+        let now = chrono::Utc::now().timestamp();
+        st.funnel_reach = Reach::Up { at: now, reached: 3, of: 3 };
+        assert_eq!(status(&st).1, GOOD);
+        assert!(status(&st).2.ends_with(&format!("Für alle unter {}: öffentlich erreichbar (geprüft {}).", url, funnel::hm(now))), "{}", status(&st).2);
+        assert_eq!(outage_text(url, &st.funnel_reach), None);
+        // Down since ten minutes, Funnel set up again a minute later.
+        st.funnel_reach = Reach::Down { since: now - 600, why: "185.40.234.37: keine Verbindung".into(), healed: Some(now - 540) };
+        assert_eq!(status(&st).1, BAD);
+        let gone = format!("öffentlich gestört seit {}, Funnel um {} neu eingerichtet. Siehe unten.", funnel::hm(now - 600), funnel::hm(now - 540));
+        assert!(status(&st).2.ends_with(&gone), "{}", status(&st).2);
+        let (title, body) = outage_text(url, &st.funnel_reach).unwrap();
+        assert_eq!(title, format!("Öffentlich gestört seit {}", funnel::hm(now - 600)));
+        assert_eq!(
+            body,
+            format!(
+                "Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle 30 Minuten wieder. Zuletzt von außen: 185.40.234.37: keine Verbindung. Was passiert ist, steht in funnel-verlauf.txt im Datenordner.",
+                url,
+                funnel::hm(now - 540)
+            )
+        );
+        st.funnel_reach = Reach::Down { since: now - 30, why: "185.40.234.37: keine Antwort".into(), healed: None };
+        assert!(outage_text(url, &st.funnel_reach).unwrap().1.contains("Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt."));
     }
 
     #[test]
