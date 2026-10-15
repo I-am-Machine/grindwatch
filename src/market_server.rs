@@ -401,20 +401,22 @@ fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), St
 const NAMES_BACKUP: &str = "markt-vor-haendlernamen.sqlite";
 pub const NAMES_REPORT: &str = "markt-haendlernamen.txt";
 
-/// Whether a merchant's name is one the client can draw: 2 to 23 ASCII letters, digits, `- _ ~ ! .`
-/// and single spaces between words, with at least one letter. The pixel reader of 1.3.22 gives
-/// exactly these; the OCR's reads of the title bar before it made accented letters, `;` and `<`
-/// out of the bar's gradient ("örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--").
+/// Whether a merchant's name is one the pixel reader can give (`uifont::readable`): 2 to 23
+/// characters with a letter among them, every character in the client's window font (ASCII,
+/// Latin-1, Latin Extended, Greek, Cyrillic, Hangul and the symbols the client draws, "★" among
+/// them: names in the game may have them), single spaces between words, and none the reader
+/// takes for another ("Đuro" draws like "Ðuro"). What fails cannot have come from the title bar's
+/// pixels: a control character, one the font lacks, two spaces. Accents and signs are no proof of
+/// a misread, so OCR misreads made of characters a name can have stay ("örnar-" for "Omar",
+/// "OePhiltns" for "DePhiltris"); the rule before (ASCII letters, digits, `- _ ~ ! .` only)
+/// emptied 9 names on the server PC on 2026-10-15, and the names in its database were checked by
+/// hand after that.
 fn exact_name(name: &str) -> bool {
     let len = name.chars().count();
-    (2..=23).contains(&len)
-        && name == name.trim()
-        && !name.contains("  ")
-        && name.chars().any(|c| c.is_ascii_alphabetic())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || "-_~!.".contains(c))
+    (2..=23).contains(&len) && name.chars().any(char::is_alphabetic) && crate::uifont::readable(name)
 }
 
-/// Version 5: a merchant's name the OCR cannot have read right (`exact_name` fails) is taken out
+/// Version 5: a merchant's name the pixel reader cannot give (`exact_name` fails) is taken out
 /// of its rows, once, with a copy of the database before (`markt-vor-haendlernamen.sqlite`): the
 /// prices stay and the tracker shows them as "Händler unbekannt" (the user's choice over removing
 /// the rows or guessing the name from a similar one). A row that would then double another row of
@@ -2157,12 +2159,20 @@ mod tests {
 
     #[test]
     fn misread_merchants_become_unknown() {
-        // The names the pixels give against the OCR's reads of the title bar (fixtures of the
-        // market walk): letters a name can have, or not.
-        assert!(["Omar", "~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "xwdp", "Van2Merc", "Two Words", "OePhiltns", "Bjoggs-", "Shopi6i"].iter().all(|n| exact_name(n)));
-        assert!(!["örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--", "Khigfiférini", "", "a", " Omar", "Two  Spaces", "123", "<--", "abcdefghijklmnopqrstuvwx"].iter().any(|n| exact_name(n)));
-        // Version 4 as it was on the server PC on 2026-10-15: the OCR's reads from before the
-        // pixel reader among the merchants.
+        // Names the pixel reader gives, also with characters beyond ASCII (names in the game may
+        // have them), and the OCR's reads of the title bar from before it, which it cannot tell
+        // from names: made of characters a name can have.
+        assert!([
+            "Omar", "~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "xwdp", "Van2Merc", "Two Words", "OePhiltns", "Bjoggs-", "Shopi6i", "Jürgen", "Łukasz", "Ðark★", "★Silk", "Ёлка", "김민준", "örnar-", "MerchiÖerchi",
+            "K-enn;firiu", "Monéi171iheBÅni<--", "Khigfiférini"
+        ]
+        .iter()
+        .all(|n| exact_name(n)));
+        // No name the reader can give: too short or long, no letter, spaces at the ends or two in a
+        // row, a control character, a character the client's font lacks, one the reader takes for
+        // another ("Đ" draws like "Ð"), two it cannot tell apart ("Ĕ" and "Ě").
+        assert!(!["", "a", "123", "<--", " Omar", "Omar ", "Two  Spaces", "Tab\there", "abcdefghijklmnopqrstuvwx", "Vivin\u{4e2d}", "\u{110}uro", "\u{114}va"].iter().any(|n| exact_name(n)));
+        // Version 4 with names the reader cannot give among the merchants.
         let path = temp_db("v4");
         let dir = path.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
@@ -2174,20 +2184,23 @@ mod tests {
         let rows: Vec<(&str, i64, &str, i64)> = vec![
             // (merchant, price, item, seen_at)
             ("Omar", 698_999, "Mithril Ore", at(13, 3)),
-            // The same store six hours on, its title misread: no guess at Omar, the merchant
-            // goes, the price stays.
+            // The same store six hours on, its title misread by the OCR of then: made of
+            // characters a name can have, so it stays, as do the other reads of that kind.
             ("örnar-", 698_999, "Mithril Ore", at(19, 21)),
             ("MerchiÖerchi", 50_444_444, "Elunium", at(19, 21)),
-            ("Monéi171iheBÅni<--", 940_000, "Dokebi Card", at(19, 28)),
-            ("K-enn;firiu", 175_000, "Peco Peco Egg", at(19, 23)),
-            // Reads out of letters a name can have stay, right or not.
             ("OePhiltns", 800_000, "Pickaxe Boulder Dwarf Card", at(18, 19)),
-            ("Shopi6i", 220, "Jellopy", at(19, 19)),
-            ("~Broterwerb~", 6_500, "Royal Jelly", at(10, 33)),
+            // Names with characters beyond ASCII stay.
+            ("Jürgen", 175_000, "Peco Peco Egg", at(19, 23)),
+            ("★Silk", 220, "Jellopy", at(19, 19)),
+            ("Ёлка", 940_000, "Dokebi Card", at(19, 28)),
+            // Names the reader cannot give: the merchant goes, the price stays.
+            ("Vivin\u{4e2d}", 6_500, "Royal Jelly", at(10, 33)),
+            ("\u{110}uro", 12_000, "Apple", at(11, 0)),
+            ("Two  Spaces", 1_000, "Red Potion", at(12, 0)),
             // Two reads of one offer in the same hour: the first loses its merchant, the second
             // would double it and stays as it was read.
-            ("Khigfiférini", 950_000, "Yoyo Card", at(19, 19)),
-            ("Khigfifèrini", 950_000, "Yoyo Card", at(19, 20)),
+            ("Kaito\u{4e2d}", 950_000, "Yoyo Card", at(19, 19)),
+            ("Kaito\u{534e}", 950_000, "Yoyo Card", at(19, 20)),
         ];
         {
             let c = Connection::open(&path).unwrap();
@@ -2205,20 +2218,20 @@ mod tests {
         let merchants = |db: &Db| -> Vec<(String, i64)> {
             db.conn.prepare("SELECT merchant, COUNT(*) FROM obs GROUP BY merchant ORDER BY merchant").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
         };
-        let want: Vec<(String, i64)> = [("", 5), ("Khigfifèrini", 1), ("OePhiltns", 1), ("Omar", 1), ("Shopi6i", 1), ("~Broterwerb~", 1)].iter().map(|(m, n)| (m.to_string(), *n)).collect();
+        let want: Vec<(String, i64)> = [("", 4), ("Jürgen", 1), ("Kaito\u{534e}", 1), ("MerchiÖerchi", 1), ("OePhiltns", 1), ("Omar", 1), ("örnar-", 1), ("Ёлка", 1), ("★Silk", 1)].iter().map(|(m, n)| (m.to_string(), *n)).collect();
         assert_eq!(merchants(&db), want);
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
-        let unknown = db.offers("mithril ore", 7, "", at(20, 0), 60).unwrap().unwrap();
-        assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), ["", "Omar"], "the tracker shows the row as Händler unbekannt");
+        let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
+        assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
         assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
-        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('örnar-', 'MerchiÖerchi', 'Khigfiférini')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
+        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
-        assert!(report.contains("(5 Einträge, vorher gesichert in markt-vor-haendlernamen.sqlite)"), "{report}");
-        assert!(report.contains("Mithril Ore;Verkauf;698999;prontera market street;örnar-;unbekannt;2026-10-14 19:21:00\r\n"), "{report}");
-        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Khigfiférini;unbekannt;2026-10-14 19:19:00\r\n"), "{report}");
-        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Khigfifèrini;bleibt (derselbe Preis steht schon ohne Händler);2026-10-14 19:20:00\r\n"), "{report}");
-        assert!(!report.contains("OePhiltns") && !report.contains("Omar"), "{report}");
+        assert!(report.contains("(4 Einträge, vorher gesichert in markt-vor-haendlernamen.sqlite)"), "{report}");
+        assert!(report.contains("Royal Jelly;Verkauf;6500;prontera market street;Vivin\u{4e2d};unbekannt;2026-10-14 10:33:00\r\n"), "{report}");
+        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Kaito\u{4e2d};unbekannt;2026-10-14 19:19:00\r\n"), "{report}");
+        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Kaito\u{534e};bleibt (derselbe Preis steht schon ohne Händler);2026-10-14 19:20:00\r\n"), "{report}");
+        assert!(!report.contains("örnar-") && !report.contains("Omar") && !report.contains("Jürgen"), "{report}");
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(merchants(&db), want, "opening again changes nothing: the rows without a merchant stay");

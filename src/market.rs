@@ -139,14 +139,22 @@ impl Observation {
 
 /// The merchant's name in the title of a store window: "Merchant Shop - dashangren" (the
 /// client's vending window; OCR may make the hyphen a dash, drop the spaces or read a speck in
-/// front as letters). `None` for any other title.
+/// front as letters). `None` for any other title, and for the title alone (see [`store_title`]).
 pub fn merchant_in_title(title: &str) -> Option<String> {
-    title_and_merchant(title).map(|(_, name)| name)
+    title_and_merchant(title).map(|(_, name)| name).filter(|name| !name.is_empty())
+}
+
+/// Whether a line is the title of another player's store: one that names its merchant (see
+/// [`merchant_in_title`]), or the client's title alone, "Merchant Shop - " or "Buying Store - ",
+/// as the title bar read from its pixels gives it where the name after it could not be read
+/// (`market_ocr::pixel_title`): the window is another player's store, its merchant unknown.
+pub fn store_title(title: &str) -> bool {
+    title_and_merchant(title).is_some()
 }
 
 /// Whether a line is the title of another player's vending window, "Merchant Shop - <name>" (see
-/// [`merchant_in_title`]): only that window has it. The player's own is "My Vending Shop", an
-/// NPC's "Shop Items".
+/// [`merchant_in_title`]) or the title alone whose name could not be read ([`store_title`]): only
+/// that window has it. The player's own is "My Vending Shop", an NPC's "Shop Items".
 pub fn vending_title(title: &str) -> bool {
     title_and_merchant(title).is_some_and(|(vending, _)| vending)
 }
@@ -157,9 +165,12 @@ pub fn vending_title(title: &str) -> bool {
 const EXACT_TITLES: [(&str, bool); 2] = [("Merchant Shop - ", true), ("Buying Store - ", false)];
 
 /// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
-/// than a buying store's.
+/// than a buying store's; the name empty for the client's title alone (see [`store_title`]).
 fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     let t = title.trim();
+    if let Some((_, vending)) = EXACT_TITLES.into_iter().find(|(p, _)| t == p.trim_end()) {
+        return Some((vending, String::new()));
+    }
     // The client's own title, letter for letter: the name after it as it stands, "~Broterwerb~"
     // with its tildes (18255_panel.png). Only a read that is off somewhere gets the signs an OCR
     // puts between the dash and the name taken off.
@@ -1691,9 +1702,16 @@ mod tests {
         assert!(vending_title("e— Merchant Shop— Merchant-Seller"));
         assert!(vending_title("Merchant op—Bandito"), "a letter or two off");
         assert!(!vending_title("Buying Store - Bandito"), "a buying store's");
-        for other in ["My Vending Shop", "Shop Items", "Merchant's Essence Lv, 1", "Merc ant", "Merchant Shop - "] {
+        for other in ["My Vending Shop", "Shop Items", "Merchant's Essence Lv, 1", "Merc ant", "Merchant Shop"] {
             assert!(!vending_title(other), "{other}");
         }
+        // The client's title alone, as the title bar read from its pixels gives it where the name
+        // after it could not be read: another player's vending window (buying store), the
+        // merchant unknown.
+        assert!(vending_title("Merchant Shop - ") && store_title("Merchant Shop - ") && store_title("Merchant Shop -"));
+        assert!(!vending_title("Buying Store - ") && store_title("Buying Store - "));
+        assert_eq!((merchant_in_title("Merchant Shop - "), merchant_in_title("Buying Store - ")), (None, None));
+        assert!(store_title("Merchant Shop - Bandito") && !store_title("Shop Items") && !store_title("My Vending Shop"));
     }
 
     #[test]
