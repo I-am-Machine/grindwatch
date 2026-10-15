@@ -47,7 +47,7 @@
 
 use crate::imageops::Rgba;
 use crate::loot::Prices;
-use crate::market::{market_piece, market_piece_in_row, merchant_in_title, split_refine, vending_title, StoreKind, MAX_AMOUNT, MAX_PRICE};
+use crate::market::{market_piece, market_piece_choices, market_piece_in_row, merchant_in_title, split_refine, vending_title, StoreKind, MAX_AMOUNT, MAX_PRICE};
 use crate::uifont;
 use crate::TextLine;
 
@@ -614,7 +614,7 @@ fn cart_line(text: &str) -> bool {
 /// line "Shop Name" with "Price" or "Qty." right of it on its row. The window is often open
 /// beside a store (opened from its results); its rows are offers of many stores and must not
 /// mix into the store's rows (visual rows only go by height). Measured on the market walk: the
-/// rank icons of its rows 54 px left of "Shop Name", its title 83 px above it, its "Previous"
+/// items' pictures of its rows from 54 px left of "Shop Name", its title 83 px above it, its "Previous"
 /// 275 px below it, the prices up to 25 px right of "Price".
 fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
@@ -639,7 +639,8 @@ fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
 
 /// The Shop Search's result table from its column head "Shop Name" (the left edge and the top of
 /// the OCR's line), measured on the window's grey lines in the 13 captures of a market walk, all
-/// alike: the borders left of the shop's name (the items' rank icons stand left of it), between
+/// alike: the borders left of the shop's name (the items' pictures stand left of it, see
+/// [`SEARCH_ICON_X`]), between
 /// it and the item, the item and the amount ("Qty."), the amount and the price, and the table's
 /// right end.
 const SEARCH_BORDERS: [f32; 5] = [-23.0, 86.0, 257.0, 286.0, 366.0];
@@ -652,6 +653,16 @@ const SEARCH_ROWS: usize = 10;
 /// its text ("Subjugation Team's Ar..." of "+9 Subjugation Team's Ar...", 4006_panel.txt) or is
 /// no text of the row (a tooltip over it, 7552).
 const SEARCH_TEXT_X: [f32; 2] = [-18.0, 92.0];
+/// The item's picture the window draws left of each row (the column left of the shop's name):
+/// the item's icon of the client (24 x 24 px, [`itemicons`](crate::itemicons)), its left edge 60
+/// px left of the head's left edge, its top on the row's top. In all 10 captures of a market walk
+/// whose window is not drawn see-through the icon lies there pixel for pixel in the client's
+/// 16-bit colour ([`itemicons::drawn`](crate::itemicons::drawn)): the ring of "Subjugation
+/// Team's Ring [1]" in the rows that name it, the armor in the rows of "+9 Subjugation Team's
+/// Ar...".
+const SEARCH_ICON_X: f32 = -60.0;
+/// Fewest drawn pixels of an icon to tell an item by it (the ring has 136, the armor 324).
+const SEARCH_ICON_MIN: usize = 40;
 /// The heads "Qty." and "Price" right of "Shop Name" (their lines' left edges): where they stand,
 /// the table is where [`SEARCH_BORDERS`] say.
 const SEARCH_HEADS: [(f32, &[&str]); 2] = [(260.0, &["qty", "quantity"]), (311.0, &["price"])];
@@ -675,6 +686,9 @@ pub struct SearchRow {
     pub name: String,
     /// Whether the name was read from the pixels ([`search_cell`]); else it is the OCR's text.
     pub named: bool,
+    /// Whether the item was told by the picture left of the row ([`search_icon_item`]): a cut
+    /// name several items start with ("Athletic Subjugation Team...").
+    pub pictured: bool,
 }
 
 /// The Shop Search's result list in a read.
@@ -721,10 +735,15 @@ pub fn parse_search(lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
 /// title or name the OCR lost or garbled ("162 | 103" for "162|103", "BiG shop" for "BiG Shop",
 /// "+9 Subjugation Team's" for "+9 Subjugation Team's Ar..." in 10001_panel.txt, no title at all
 /// in 7552's row 0) is read all the same, and its title is sure ([`SearchRow::titled`]): the
-/// server tells stores by their titles. Over the 14 captures of a market walk with a Shop Search
-/// this reads 94 of the 140 rows the windows show instead of 63, every title exact and 90 of
-/// them sure instead of 56; the rows still missing have no price or amount from the OCR, or a
-/// cut name the game's items do not single out ("Athletic Subjugation Team...").
+/// server tells stores by their titles. The pixels give more: a price the OCR read no digit of
+/// (the green "2,499,999 Z", [`search_pixel_price`]), and, for a cut name several items start
+/// with ("Athletic Subjugation Team...": the Subjugation Team's Ring, Armor, Boots or Shoulder
+/// Belt with a Kukre Card), the item from its picture left of the row ([`search_icon_item`]).
+/// Over the 14 captures of a market walk with a Shop Search this reads 111 of the 140 rows the
+/// windows show (63 with the OCR's texts alone, 94 with the titles and names from the pixels),
+/// every title exact and 107 of them sure; the rows still missing lie in windows drawn
+/// see-through (3816, 3885, 4006), whose colours none of the pixel readers match, or under a
+/// tooltip or the cursor.
 pub fn parse_search_pictured(crop: &Rgba, lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
     search_scan(lines, Some(crop), db)
 }
@@ -749,7 +768,7 @@ fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Opti
         }
         let k = k as usize;
         let (x0, x1) = (l.x, l.x + l.w);
-        // Left of the table (the rank icons, a window beside it) or right of it.
+        // Left of the table (the items' pictures, a window beside it) or right of it.
         if x1 <= b[0] + 2.0 || x0 >= b[4] {
             continue;
         }
@@ -759,11 +778,13 @@ fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Opti
         }
     }
     let mut out = SearchScan { head: (hx, hy), ..Default::default() };
+    // The prices the pixels show, read once when a row needs them (see `search_pixel_price`).
+    let mut prices: Option<Vec<PriceCell>> = None;
     for (k, cols) in cells.iter().enumerate() {
         if cols.iter().all(Vec::is_empty) {
             continue;
         }
-        match search_row(lines, cols, k, (hx, hy), crop, db).filter(|_| !astray[k]) {
+        match search_row(lines, cols, k, (hx, hy), crop, &mut prices, db).filter(|_| !astray[k]) {
             Some(r) => out.rows.push(r),
             None => out.skipped += 1,
         }
@@ -775,8 +796,10 @@ fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Opti
 /// column head's place) and, with the picture `crop`, from the pixels of its cells: the store's
 /// title and the item's name as the window draws them, where the cell shows nothing else
 /// ([`search_cell`]). A text the pixels give stands in for the OCR's, which may be lost or off;
-/// one they do not give is the OCR's.
-fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f32, f32), crop: Option<&Rgba>, db: &mut Prices) -> Option<SearchRow> {
+/// one they do not give is the OCR's. A price the OCR did not read at all comes from the pixels
+/// too ([`search_pixel_price`], `prices`), and an item a cut name does not single out from the
+/// item's picture ([`search_icon_item`]).
+fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f32, f32), crop: Option<&Rgba>, prices: &mut Option<Vec<PriceCell>>, db: &mut Prices) -> Option<SearchRow> {
     let hx = head.0;
     let cell = |column: usize| crop.and_then(|c| search_cell(c, head, index, column));
     let cy = |i: usize| lines[i].y + lines[i].h / 2.0;
@@ -800,15 +823,38 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
     };
     // The amount: digits only.
     let amount: u32 = mend_digits(&text(&cols[2], None)?).trim().parse().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?;
-    // The price: one, with its z or in groups of three, nothing else beside it.
-    let p = mend_digits(&text(&cols[3], None)?);
+    // The price: one, with its z or in groups of three, nothing else beside it. Where the OCR
+    // read no digit in the column (the green "2,499,999 Z" of 10001's row 3 came out as "z", in
+    // 3012 not at all), the one price the pixels show at the row's height in it
+    // ([`search_pixel_price`]: the client's digit font, glyph by glyph), the reading that
+    // confirms the OCR's prices anyway ([`search_row_sure`]).
+    let p = mend_digits(&text(&cols[3], None).unwrap_or_default());
     let nums = numbers(&p);
-    let [n] = nums.as_slice() else { return None };
-    let beside = p[..n.start].chars().chain(p[n.end..].chars()).any(char::is_alphanumeric);
-    if !(n.unit || (n.grouped && n.value >= 1000)) || n.amount || n.mult || beside || !(1..=MAX_PRICE).contains(&n.value) {
-        return None;
-    }
-    let (item, cards) = market_piece(&name, db)?;
+    let digits = cols[3].iter().any(|&i| mend_digits(&lines[i].text).chars().any(|c| c.is_ascii_digit()));
+    let price = match nums.as_slice() {
+        [] if !digits => search_pixel_price(crop?, head, index, prices)?,
+        [n] => {
+            let beside = p[..n.start].chars().chain(p[n.end..].chars()).any(char::is_alphanumeric);
+            if !(n.unit || (n.grouped && n.value >= 1000)) || n.amount || n.mult || beside || !(1..=MAX_PRICE).contains(&n.value) {
+                return None;
+            }
+            n.value
+        }
+        _ => return None,
+    };
+    let (item, cards, pictured) = match market_piece(&name, db) {
+        Some((item, cards)) => (item, cards, false),
+        // A cut name several items start with ("Athletic Subjugation Team..."), read from the
+        // pixels: the one whose picture the row shows, among the items the client names so (the
+        // window shows its names, not the price table's) that may carry the cards named.
+        None => {
+            let choices: Vec<(String, Vec<String>)> = if named { market_piece_choices(&name, db).into_iter().filter(|(i, c)| db.client_item(i) && fits_slots(i, c)).collect() } else { Vec::new() };
+            let items: Vec<&str> = choices.iter().map(|(i, _)| i.as_str()).collect();
+            let k = search_icon_item(crop?, head, index, &items)?;
+            let (item, cards) = choices[k].clone();
+            (item, cards, true)
+        }
+    };
     // A "+" in front is a refine: read without its number ("+ Subjugation Team s Ar.J..", "+g
     // Subjugation Team's Armor"), the piece is not known for sure.
     if name.trim_start().starts_with(['+', '＋']) && !item.starts_with('+') {
@@ -816,7 +862,21 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
     }
     let mut ids: Vec<usize> = cols.iter().flatten().copied().collect();
     ids.sort_unstable();
-    Some(SearchRow { shop, titled, row: StoreRow { item, price: n.value, amount: Some(amount), lines: ids, affixes: Vec::new(), cards }, index, name, named })
+    Some(SearchRow { shop, titled, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), cards }, index, name, named, pictured })
+}
+
+/// The price of the Shop Search's row `index` from the pixels of a picture `crop` of the window
+/// (`head`: where its column head is): the one price the client's digit font shows at the row's
+/// height in the price column ([`price_cells`], read once per picture into `cells`), where
+/// [`search_row_sure`] looks for the price that confirms a row's. `None` with none or two there.
+fn search_pixel_price(crop: &Rgba, head: (f32, f32), index: usize, cells: &mut Option<Vec<PriceCell>>) -> Option<u64> {
+    let (hx, hy) = head;
+    let cells = cells.get_or_insert_with(|| price_cells(&panel_for_ocr(crop, picked_band(crop))));
+    let mid = hy + SEARCH_ROW0 + SEARCH_ROW_H * index as f32 + SEARCH_ROW_H / 2.0;
+    let (x0, x1) = (hx + SEARCH_BORDERS[3] - 4.0, hx + SEARCH_BORDERS[4]);
+    let mut at = cells.iter().filter(|c| (c.rect.x as f32) >= x0 && (c.rect.x as f32) < x1 && (c.rect.y as f32 + 5.5 - mid).abs() <= 8.0);
+    let one = at.next()?;
+    at.next().is_none().then_some(one.value).filter(|v| (1..=MAX_PRICE).contains(v))
 }
 
 /// Where the window puts a row's texts: the cell tops of the window font ([`uifont::CELL`])
@@ -871,6 +931,56 @@ fn search_cell(crop: &Rgba, head: (f32, f32), index: usize, column: usize) -> Op
     drawn.data.fill(255);
     uifont::paint(&mut drawn, pen - x0, cell - y0, &text, [0, 0, 0, 255])?;
     (count(crop, x0, y0, x1, y1) == count(&drawn, 0, 0, w as i32, h as i32)).then_some(text)
+}
+
+/// Which of the items `choices` (names, a refine in front aside) the picture left of the Shop
+/// Search's row `index` shows in a picture `crop` of the window (`head`: where its column head
+/// is): the one whose icon ([`itemicons::get_now`](crate::itemicons::get_now)) the cell shows
+/// pixel for pixel where the window draws it ([`SEARCH_ICON_X`], a pixel of play either way for
+/// the head's OCR line), in the client's 16-bit colour or as the bitmap has it. `None` where none
+/// or several of them show so (two choices with one icon), where any choice's icon is not known
+/// or not to be read (nothing rules it out: the caller gives names of the client's list only,
+/// see `Prices::client_item`), where the icon has too few pixels to tell
+/// ([`SEARCH_ICON_MIN`]), and where anything lies over the picture (the cursor: 3012's row 7) or
+/// the window is drawn see-through (3816, 3885, 180277, 4006), which shifts every colour.
+fn search_icon_item(crop: &Rgba, head: (f32, f32), index: usize, choices: &[&str]) -> Option<usize> {
+    let (hx, hy) = head;
+    let (x0, y0) = ((hx + SEARCH_ICON_X) as i32, (hy + SEARCH_ROW0 + SEARCH_ROW_H * index as f32) as i32);
+    let icons: Vec<std::sync::Arc<crate::itemicons::Icon>> = choices.iter().map(|c| crate::itemicons::get_now(c)).collect::<Option<_>>()?;
+    // Every drawn pixel of the icon, (dx, dy) off its place, in the picture: as the client draws
+    // it or as the bitmap has it.
+    let shows = |icon: &crate::itemicons::Icon, dx: i32, dy: i32, as_drawn: bool| -> bool {
+        let mut drawn = 0;
+        for y in 0..icon.h as i32 {
+            for x in 0..icon.w as i32 {
+                let p = &icon.rgba[((y as u32 * icon.w + x as u32) * 4) as usize..][..4];
+                if p[3] == 0 {
+                    continue;
+                }
+                drawn += 1;
+                let (cx, cy) = (x0 + dx + x, y0 + dy + y);
+                if cx < 0 || cy < 0 || cx >= crop.w as i32 || cy >= crop.h as i32 {
+                    return false;
+                }
+                let q = crop.px(cx as u32, cy as u32);
+                if (0..3).any(|i| q[i] != if as_drawn { crate::itemicons::drawn(p[i]) } else { p[i] }) {
+                    return false;
+                }
+            }
+        }
+        drawn >= SEARCH_ICON_MIN
+    };
+    let shown: Vec<usize> = (0..choices.len()).filter(|&i| (-1..=1).any(|dy| (-1..=1).any(|dx| shows(&icons[i], dx, dy, true) || shows(&icons[i], dx, dy, false)))).collect();
+    match shown.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// Whether an item may carry these cards: as many slots as cards, as far as the client's
+/// descriptions say (see `itemdesc`); an item without a known count may.
+fn fits_slots(item: &str, cards: &[String]) -> bool {
+    crate::itemdesc::get(item).and_then(|i| i.slots).is_none_or(|s| s as usize >= cards.len())
 }
 
 /// A store's title from the Shop Search's column, its dots where the window cut it as the window
@@ -4511,7 +4621,7 @@ impl ShopWatch {
                 ready.push(SearchOffer { kind, shop: r.shop.clone(), row: StoreRow { lines: Vec::new(), affixes: Vec::new(), ..r.row.clone() } });
             }
             out.notes.push(format!(
-                "Shop-Suche ({}): {} Zeilen gelesen ({} Ladentitel und {} Itemnamen aus den Pixeln), {} nicht sicher (davon {} der Ladentitel), {} unlesbar, {} Ausrüstung wartet aufs Item-Fenster, {} zweimal mit gleichem Titel, Item und Preis zurückgehalten{}",
+                "Shop-Suche ({}): {} Zeilen gelesen ({} Ladentitel und {} Itemnamen aus den Pixeln, {} Items am Itembild erkannt), {} nicht sicher (davon {} der Ladentitel), {} unlesbar, {} Ausrüstung wartet aufs Item-Fenster, {} zweimal mit gleichem Titel, Item und Preis zurückgehalten{}",
                 match s.kind {
                     Some(StoreKind::Vending) => "Verkauf",
                     Some(StoreKind::Buying) => "Ankauf",
@@ -4520,6 +4630,7 @@ impl ShopWatch {
                 s.rows.len(),
                 s.rows.iter().filter(|r| r.titled).count(),
                 s.rows.iter().filter(|r| r.named).count(),
+                s.rows.iter().filter(|r| r.pictured).count(),
                 unsure,
                 titled.iter().filter(|t| !**t).count(),
                 scan.skipped,
@@ -8260,6 +8371,66 @@ mod search_tests {
         assert!(names >= 110 && rows >= 26 && titled >= 25 && named >= 26, "{names} names, {rows} rows, {titled} titled, {named} named");
     }
 
+    /// The rows whose cut names several items start with ("Athletic Subjugation Team...", "+9
+    /// Hard Subjugation Team...") are told by the item's picture left of the row: the client's
+    /// icon, pixel for pixel; the green price of the first the OCR never read comes from the
+    /// pixels too. With the fixtures and the client's data.grf on this PC only.
+    #[test]
+    fn the_search_tells_cut_names_by_the_items_pictures() {
+        crate::skip_without_fixtures!();
+        let (ring, armor) = ("Subjugation Team's Ring", "Subjugation Team's Armor");
+        if crate::itemicons::get_now(ring).is_none() {
+            eprintln!("kein data.grf des Clients: Test übersprungen");
+            return;
+        }
+        let mut db = Prices::embedded();
+        let dir = crate::testdata::path().join("market");
+        let capture = |stem: &str| (crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap(), saved_lines(&dir.join(format!("{stem}_panel.txt"))));
+        let (crop, lines) = capture("10001");
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        // The picture alone: rows 0 to 5 show the ring, 6 to 9 the armor, none the boots or the
+        // belt (the other items whose names start with "Subjugation Team").
+        for k in 0..SEARCH_ROWS {
+            assert_eq!(search_icon_item(&crop, scan.head, k, &[ring, armor]), Some(usize::from(k >= 6)), "row {k}");
+            assert_eq!(search_icon_item(&crop, scan.head, k, &["+9 Subjugation Team's Armor", ring]), Some(usize::from(k < 6)), "row {k}, a refine aside");
+            assert_eq!(search_icon_item(&crop, scan.head, k, &["Subjugation Team Boots", "Subjugation Team's Shoulder Belt"]), None, "row {k}");
+        }
+        // Two choices with one picture, or one whose icon is not known (the NPC list's name of
+        // the boots, which `search_row` leaves out as no name of the client), tell nothing.
+        assert_eq!(search_icon_item(&crop, scan.head, 0, &[ring, ring]), None);
+        assert_eq!(search_icon_item(&crop, scan.head, 0, &[ring, "Kein Item"]), None);
+        assert_eq!(search_icon_item(&crop, scan.head, 0, &[ring, "Subjugation Team's Boots"]), None);
+        assert_eq!(search_icon_item(&crop, scan.head, 0, &[]), None);
+        // The cursor over the picture (3012's row 7): nothing for sure; the row above it is told.
+        let (crop, lines) = capture("3012");
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        assert_eq!(search_icon_item(&crop, scan.head, 7, &[ring, armor]), None);
+        assert_eq!(search_icon_item(&crop, scan.head, 6, &[ring, armor]), Some(1));
+        // The rows: every one of the page, rows 3 and 6 by their pictures, with the cards their
+        // names show and (row 3) the price the OCR never read. In 3012 a tooltip covers row 6's
+        // title: that row stays out. The saved lines miss a price here and there (3012's row 5,
+        // 3755), which a fresh read of the picture has: the other rows are not this test's.
+        for (stem, whole) in [("10001", true), ("3012", false), ("3755", true), ("4809", true), ("4880", true), ("9059", true), ("9940", true)] {
+            let (crop, lines) = capture(stem);
+            let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap_or_else(|| panic!("{stem}: no search read"));
+            let row = |k: usize| scan.rows.iter().find(|r| r.index == k).unwrap_or_else(|| panic!("{stem}: row {k} not read"));
+            let piece = |r: &SearchRow| (r.row.item.clone(), r.row.cards.clone(), r.row.price, r.pictured, r.named);
+            assert_eq!(piece(row(3)), (ring.to_string(), vec!["Kukre Card".to_string()], 2_499_999, true, true), "{stem}");
+            if whole {
+                assert_eq!(piece(row(6)), ("+9 Subjugation Team's Armor".to_string(), vec!["Pupa Card".to_string()], 11_500_000, true, true), "{stem}");
+            } else {
+                assert!(scan.rows.iter().all(|r| r.index != 6), "{stem}: row 6 under a tooltip");
+            }
+            assert!(scan.rows.len() >= 8 && scan.rows.len() + scan.skipped == SEARCH_ROWS, "{stem}: {} rows, {} skipped", scan.rows.len(), scan.skipped);
+            assert_eq!(scan.rows.iter().filter(|r| r.pictured).count(), 1 + usize::from(whole), "{stem}");
+        }
+        // A window drawn see-through (3816): every colour of the picture shifted, nothing told.
+        let (crop, lines) = capture("3816");
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        assert_eq!(search_icon_item(&crop, scan.head, 0, &[ring, armor]), None);
+        assert!(scan.rows.iter().all(|r| !r.pictured && r.index != 3 && r.index != 6), "{:?}", scan.rows.iter().map(|r| (r.index, &r.row.item)).collect::<Vec<_>>());
+    }
+
     #[test]
     fn equipment_needs_its_item_window() {
         let row = |name: &str, item: &str, cards: &[&str]| SearchRow {
@@ -8269,6 +8440,7 @@ mod search_tests {
             index: 0,
             name: name.into(),
             named: false,
+            pictured: false,
         };
         let unknown = |_: &str| None;
         let plain = |_: &str| Some(false);
@@ -8318,7 +8490,7 @@ mod search_tests {
     fn the_store_title_letter_by_letter() {
         let head = (100.0, 40.0);
         let scan = SearchScan { head, ..Default::default() };
-        let row = |shop: &str| SearchRow { shop: shop.into(), titled: false, row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new() }, index: 1, name: "Hydra Card".into(), named: false };
+        let row = |shop: &str| SearchRow { shop: shop.into(), titled: false, row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new() }, index: 1, name: "Hydra Card".into(), named: false, pictured: false };
         // Row 1: from 15 + 25 px under the head, the title 18 px left of it, its baseline 16 px
         // under the row's top.
         let pic = |title: &str| {

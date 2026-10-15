@@ -488,6 +488,49 @@ pub fn get(item: &str) -> Option<Arc<Icon>> {
     None
 }
 
+/// The icon of an item, read from the client's `data.grf` in the calling thread when it is not
+/// read yet (the GRF's table once, a moment): for readers that need it at once, as the Shop
+/// Search's rows do; the window asks [`get`]. `None` without the client on this PC and for items
+/// without a known icon.
+pub fn get_now(item: &str) -> Option<Arc<Icon>> {
+    let k = key(item);
+    let res = *resources().get(&k)?;
+    let (game_dir, open) = {
+        let s = store().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = s.icons.get(&k) {
+            return found.clone();
+        }
+        if matches!(s.grf, Some(None)) {
+            return None;
+        }
+        (s.game_dir.clone(), s.grf.is_none())
+    };
+    // The table is read outside the lock, as in `load_wanted`.
+    let opened = if open { Some(grf_path(game_dir.as_deref()).and_then(|p| Grf::open(&p))) } else { None };
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(g) = opened {
+        if s.grf.is_none() {
+            s.grf = Some(g);
+        }
+    }
+    let icon = match &mut s.grf {
+        Some(Some(g)) => g.icon(res).map(Arc::new),
+        _ => None,
+    };
+    if icon.is_some() || matches!(s.grf, Some(Some(_))) {
+        s.icons.insert(k, icon.clone());
+    }
+    icon
+}
+
+/// A colour channel as the client draws its textures on the screen: in 16-bit colour, 5 bits a
+/// channel, the top three repeated below them ((206, 204, 224) of an icon's bitmap drawn as
+/// (206, 206, 231)). Measured on the item pictures of the Shop Search in 10 captures: every pixel
+/// of every icon so, none as the bitmap has it.
+pub fn drawn(c: u8) -> u8 {
+    (c >> 3) << 3 | (c >> 5)
+}
+
 /// Whether icons are still being read (the window repaints a moment later).
 pub fn pending() -> bool {
     store().lock().map(|s| s.busy).unwrap_or(false)
@@ -553,6 +596,25 @@ mod tests {
         assert_eq!(&icon.rgba[4..8], &[0, 0, 255, 255]);
         assert_eq!(icon.rgba[8 + 3], 0, "magenta is transparent");
         assert_eq!(&icon.rgba[12..16], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn colours_as_the_client_draws_them() {
+        assert_eq!([206, 204, 224].map(drawn), [206, 206, 231]);
+        assert_eq!([175, 167, 193].map(drawn), [173, 165, 198]);
+        assert_eq!([0, 255, 141].map(drawn), [0, 255, 140]);
+    }
+
+    /// With the game installed: an icon read at once, in the calling thread.
+    #[test]
+    fn an_icon_read_at_once() {
+        if grf_path(None).is_none() {
+            return;
+        }
+        let icon = get_now("+9 Subjugation Team's Ring").expect("the ring's icon");
+        assert_eq!((icon.w, icon.h), (24, 24));
+        assert_eq!(icon.rgba.chunks(4).filter(|p| p[3] > 0).count(), 136);
+        assert_eq!(get_now("Kein Item"), None);
     }
 
     #[test]
