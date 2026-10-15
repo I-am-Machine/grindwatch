@@ -1,9 +1,10 @@
-//! Dry run of the market server's repair of misread merchant names (`markt.sqlite`, database
+//! Dry run of the market server's clearing of misread merchant names (`markt.sqlite`, database
 //! version 5, see `docs/marktserver.md`, "Händlernamen"): copies the database given into a
 //! folder of its own (`<Temp>\grindwatch-haendlernamen\`, or the folder given as second
 //! argument), opens the copy as the server does at its start (every start migration runs on
 //! the copy, the original is not touched) and prints `markt-haendlernamen.txt` from that
-//! folder: what the server would rewrite, and which reads stay without a match.
+//! folder: which rows the server would show as "Händler unbekannt" from then on, with the
+//! name they had.
 //! `cargo run --release --example haendlernamen -- "%APPDATA%\Grindwatch\markt.sqlite" [<Ordner>]`
 use std::path::PathBuf;
 
@@ -28,6 +29,6 @@ fn main() {
     println!("Kopie von {} in {}: {} Einträge, nach dem Start {}.", source.display(), dir.display(), before, db.count());
     match std::fs::read_to_string(dir.join(grindwatch::market_server::NAMES_REPORT)) {
         Ok(report) => print!("\n{report}"),
-        Err(_) => println!("Keine Händlernamen umzuschreiben, keine Lesung ohne Zuordnung (oder die Datenbank war schon auf Version 5)."),
+        Err(_) => println!("Kein Händlername zu leeren (oder die Datenbank war schon auf Version 5)."),
     }
 }
