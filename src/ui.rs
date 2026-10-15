@@ -35,6 +35,8 @@ const HP: Color32 = Color32::from_rgb(92, 214, 92);
 const SP: Color32 = Color32::from_rgb(86, 150, 255);
 /// Marks the elemental converters where only a dot tells what a number is (the overlays).
 const CONV: Color32 = Color32::from_rgb(222, 132, 232);
+/// Marks the arrows counted on the shortcut bar.
+const ARROWS: Color32 = Color32::from_rgb(214, 170, 96);
 
 const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
@@ -93,6 +95,41 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
 fn conv_cell(c: &CharView) -> (String, String, Color32, String) {
     let parts: Vec<String> = c.conv_items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.element.short(), fmt_int(n as u64)))).collect();
     stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string())
+}
+
+/// The arrow cell: the arrows on the shortcut bar, all slots together, like the potion cells.
+/// The count is as old as the last look at the bar: covered for a while, it says so.
+fn arrows_cell(c: &CharView) -> (String, String, Color32, String) {
+    let Some((count, rate, age)) = c.arrows else {
+        return ("–".to_string(), String::new(), MUTED, "Noch keine Pfeile auf der Skillleiste gesehen.".to_string());
+    };
+    let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
+    let color = match left {
+        _ if count == 0 => BAD,
+        Some(s) if s < 3600.0 => BAD,
+        Some(s) if s < 3.0 * 3600.0 => WARN,
+        _ => TEXT,
+    };
+    let sub = if age > 900.0 {
+        "Leiste verdeckt".to_string()
+    } else if count == 0 {
+        "alle".to_string()
+    } else {
+        left.map_or(String::new(), |s| format!("reicht ~{}", duration_short(s)))
+    };
+    let parts: Vec<String> = c.arrow_items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Pfeile"), fmt_int(n as u64)))).collect();
+    let mut tip = format!("{} Pfeile auf der Skillleiste", fmt_int(count as u64));
+    if !parts.is_empty() {
+        tip.push_str(&format!(": {}", parts.join(", ")));
+    }
+    match rate {
+        Some(r) => tip.push_str(&format!("\nVerbrauch beim Farmen: {}/h", fmt_int(r.round() as u64))),
+        None => tip.push_str("\nDer Verbrauch zeigt sich nach ein paar Minuten Farmen."),
+    }
+    if age > 900.0 {
+        tip.push_str(&format!("\nZuletzt vor {} gesehen: die Skillleiste muss zu sehen sein (nicht von Fenstern verdeckt).", duration_short(age)));
+    }
+    (fmt_int(count as u64), sub, color, tip)
 }
 
 /// A cell for something used up while hunting (potions, converters): the count of all its items
@@ -1790,8 +1827,8 @@ impl App {
                 (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
                 (
                     &mut cfg.pots_msg,
-                    "Pots oder Converter gehen aus",
-                    "Wenn die SP- oder Heal-Pots eines Chars im Pots-Modus oder seine Converter nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
+                    "Pots, Converter oder Pfeile gehen aus",
+                    "Wenn die SP- oder Heal-Pots eines Chars im Pots-Modus, seine Converter oder seine Pfeile auf der Skillleiste nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.",
                 ),
                 (
                     &mut cfg.inv_msg,
@@ -3073,6 +3110,28 @@ impl App {
                     if let Some(h) = hint.filter(|_| free < 80.0) {
                         ui.label(RichText::new(inv_short(c)).font(semi(11.5)).color(WARN)).on_hover_text(h);
                     }
+                }
+                // The arrows on the shortcut bar, a line of their own: the count of all slots with
+                // their icons, and how long they last.
+                if c.arrows_on {
+                    let (value, sub, color, tip) = arrows_cell(c);
+                    let icons: Vec<(String, Arc<Rgba>, String)> = c
+                        .arrow_items
+                        .iter()
+                        .filter_map(|p| Some((format!("arrow-{}", p.sig), p.icon.clone()?, format!("{}: {}", p.name.unwrap_or("Pfeile"), p.count.map_or("–".to_string(), |n| fmt_int(n as u64))))))
+                        .collect();
+                    let ctx = ui.ctx().clone();
+                    ui.allocate_ui_with_layout(Vec2::new(widths[0] + widths[1], 17.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        Self::stat(ui, "Pfeile", &value, "", color, &tip);
+                        for (key, icon, what) in icons.iter().take(3) {
+                            let t = self.pot_icon(&ctx, key, icon);
+                            ui.add(egui::Image::new((t.id(), Vec2::splat(15.0)))).on_hover_text(what);
+                        }
+                        if !sub.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(&sub).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
+                        }
+                    });
                 }
                 // Totals since the recording started: the amount in semibold with its average per
                 // hour beside it; how long it was counted shows in the tooltip.

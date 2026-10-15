@@ -10,7 +10,7 @@
 //! does not get into the pictures the tracker reads; only the screen copy used on PCs without it
 //! would see the overlay where it covers a game window.
 
-use super::{conv_cell, duration_short, inv_hint, pots_cell, reg, run_when_at, semi, tone_color, weight_share, App, BAD, BASE, BG, CONV, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use super::{arrows_cell, conv_cell, duration_short, inv_hint, pots_cell, reg, run_when_at, semi, tone_color, weight_share, App, ARROWS, BAD, BASE, BG, CONV, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, ClientState, Tone};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::config::{OverlayAnchor, OverlayConfig};
@@ -195,6 +195,8 @@ struct Row {
     pots: Option<(String, Color32)>,
     heal: Option<(String, Color32)>,
     conv: Option<(String, Color32)>,
+    /// The arrows on the shortcut bar, for characters with arrows there.
+    arrows: Option<(String, Color32)>,
     /// A short line under the name while something is wrong.
     status: Option<(String, Color32)>,
     /// Something needs a look (for "Nur Chars mit Warnung").
@@ -233,12 +235,16 @@ fn row(c: &CharView) -> Row {
         let (value, _, color, _) = conv_cell(c);
         (value, color)
     });
+    let arrows = c.arrows_on.then(|| {
+        let (value, _, color, _) = arrows_cell(c);
+        (value, color)
+    });
     // A closed inventory: nothing about potions or weight can be told then. A setting in the
     // game that keeps the tracker from reading (battle log, name, minimap) as on the panels.
     let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs)
         .or_else(|| inv_hint(c).map(|_| (if c.pots_active || c.conv_on { "Inventar zu oder falscher Tab" } else { "Inventar zu" }.to_string(), WARN)))
         .or_else(|| c.chat_hint.first().map(|h| (h.0.clone(), WARN)));
-    let warn = status.is_some() || heavy || [&pots, &heal, &conv].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
+    let warn = status.is_some() || heavy || [&pots, &heal, &conv, &arrows].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
     Row {
         id: c.id,
         name: c.name.clone(),
@@ -248,6 +254,7 @@ fn row(c: &CharView) -> Row {
         pots,
         heal,
         conv,
+        arrows,
         status,
         warn,
     }
@@ -661,9 +668,10 @@ impl App {
             self.overlay.handle = Handle::default();
             return Vec::new();
         }
-        // One column per kind of potion that some character drinks, and one for converters.
-        let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on), views.iter().any(|c| c.conv_on));
-        let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8 + with_pots.2 as u8) as f32;
+        // One column per kind of potion that some character drinks, one for converters and one
+        // for arrows.
+        let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on), views.iter().any(|c| c.conv_on), views.iter().any(|c| c.arrows_on));
+        let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8 + with_pots.2 as u8 + with_pots.3 as u8) as f32;
         let all: Vec<Row> = views.iter().map(row).collect();
         let total = all.len();
         let rows: Vec<Row> = all.into_iter().filter(|r| !o.only_warnings || r.warn).collect();
@@ -699,7 +707,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn overview_shown(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool, bool), plan_show: bool, size: Vec2) {
+    fn overview_shown(&mut self, ctx: &egui::Context, views: &[CharView], o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool, bool, bool), plan_show: bool, size: Vec2) {
         let width = size.x;
         // Where it was moved to with the cross: the position the window is opened with follows it.
         let dragged = self.overlay.moving.as_ref().filter(|m| m.target == Target::Overview).and_then(Move::overview_rect);
@@ -863,7 +871,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn overlay_contents(&mut self, ui: &mut egui::Ui, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool, bool), plan: Option<&PlanBlock>, spawn: Pos2, opened: Instant) {
+    fn overlay_contents(&mut self, ui: &mut egui::Ui, o: &OverlayConfig, rows: &[Row], total: usize, with_pots: (bool, bool, bool, bool), plan: Option<&PlanBlock>, spawn: Pos2, opened: Instant) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) {
             // Closed by Windows (Alt+F4 while it had the focus): the same as the "×".
@@ -940,10 +948,10 @@ impl App {
             if r.minimized {
                 p.rect_filled(av, rr, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
             }
-            // From the right: converters, heal and SP potions, EXP/h; the name takes the rest (the weight
-            // only counts for the warning, the game shows it itself).
+            // From the right: arrows, converters, heal and SP potions, EXP/h; the name takes the
+            // rest (the weight only counts for the warning, the game shows it itself).
             let mut right = inner.right();
-            for (on, cell, dot) in [(with_pots.2, &r.conv, CONV), (with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
+            for (on, cell, dot) in [(with_pots.3, &r.arrows, ARROWS), (with_pots.2, &r.conv, CONV), (with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
                 if !on {
                     continue;
                 }

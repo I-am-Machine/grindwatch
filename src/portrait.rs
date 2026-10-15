@@ -64,9 +64,14 @@ fn stripe(phase: u32, row: u32) -> Rgb {
 }
 
 /// Front portrait from an open equipment window (Alt+Q) anywhere in `frame`, with the
-/// background keyed out to transparency.
+/// background keyed out to transparency. Only the character's own window: another player's
+/// equipment (opened from the party list) shows the same preview with that player in it, under
+/// another title (`equip::own_window`).
 pub fn from_equip_window(frame: &Rgba) -> Option<Rgba> {
     let preview = find_preview(frame)?;
+    if !crate::equip::own_window(frame, preview.x - 1, preview.y) {
+        return None;
+    }
     let figure = key_preview(frame, &preview);
     let opaque = Mask::from_fn(figure.w, figure.h, |x, y| figure.px(x, y)[3] > 0);
     let side = EQUIP_BUST_SIDE;
