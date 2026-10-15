@@ -1609,9 +1609,11 @@ fn same_map(a: &str, b: &str) -> bool {
 /// box shows the new map while the minimap may still show the old one.
 const MINIMAP_LEARN_AFTER: f64 = 5.0;
 
-/// The map of the minimap at `at` by its picture, if it is known and no other map looks alike.
+/// The map of the minimap at `at` by its picture, if it is known and no other map looks alike:
+/// learnt next to its name (`book`), else among the client's own minimap pictures (`maptex`).
 fn by_minimap_at(frame: &Rgba, at: Option<(u32, u32)>, book: &grindwatch::minimap::MapBook) -> Option<String> {
-    at.and_then(|a| grindwatch::minimap::print(frame, a)).and_then(|p| book.lookup(&p).map(str::to_string))
+    let at = at?;
+    grindwatch::minimap::print(frame, at).and_then(|p| book.lookup(&p).map(str::to_string)).or_else(|| grindwatch::maptex::lookup(frame, at))
 }
 
 fn canonical_map(name: String, known: &[String]) -> String {
@@ -2706,7 +2708,7 @@ impl Engine {
         // Without the name box (the classic look): the map by its minimap, if it is known.
         let minimap = grindwatch::minimap::find(&frame);
         let by_minimap = match (label, loading || confirming) {
-            (None, false) => minimap.and_then(|at| grindwatch::minimap::print(&frame, at)).and_then(|p| self.map_book.lookup(&p).map(str::to_string)),
+            (None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
         };
         let map = if loading || confirming {

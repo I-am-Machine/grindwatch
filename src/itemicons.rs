@@ -15,6 +15,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 const MAP: &str = include_str!("../assets/roz_item_icons.tsv");
 /// "data\texture\유저인터페이스\item\" as the GRF stores it (cp949, lower case).
 const ICON_DIR: &[u8] = b"data\\texture\\\xc0\xaf\xc0\xfa\xc0\xce\xc5\xcd\xc6\xe4\xc0\xcc\xbd\xba\\item\\";
+/// "data\texture\유저인터페이스\map\", the minimap pictures (see `maptex`), the same way.
+pub const MAP_DIR: &[u8] = b"data\\texture\\\xc0\xaf\xc0\xfa\xc0\xce\xc5\xcd\xc6\xe4\xc0\xcc\xbd\xba\\map\\";
+/// The client's table of maps drawn with another map's files (`maptex`).
+const ALIASES: &[u8] = b"data\\resnametable.txt";
 /// Where RO Zero Global installs itself.
 const DEFAULT_DIR: &str = r"C:\Gravity\RagnarokZero";
 
@@ -38,10 +42,11 @@ struct Entry {
     offset: u64,
 }
 
-/// The item icons of one `data.grf`: their entries, by lower-case file name.
+/// The pictures of one `data.grf` (item icons, minimaps) and the alias table: their entries, by
+/// lower-case file name.
 pub struct Grf {
     file: std::fs::File,
-    icons: HashMap<Vec<u8>, Entry>,
+    entries: HashMap<Vec<u8>, Entry>,
 }
 
 const HEADER: u64 = 46;
@@ -61,7 +66,8 @@ fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 impl Grf {
-    /// Reads the file table (versions 0x200 and 0x300) and keeps the item icons of it.
+    /// Reads the file table (versions 0x200 and 0x300) and keeps the item icons, the minimap
+    /// pictures and the alias table of it.
     pub fn open(path: &Path) -> Option<Grf> {
         let mut file = std::fs::File::open(path).ok()?;
         let mut head = [0u8; HEADER as usize];
@@ -86,7 +92,7 @@ impl Grf {
         file.read_exact(&mut raw).ok()?;
         let table = inflate(&raw, size)?;
         let rest = if version == 0x300 { 21 } else { 17 };
-        let mut icons = HashMap::new();
+        let mut entries = HashMap::new();
         let mut p = 0;
         while p < table.len() {
             let end = p + table[p..].iter().position(|b| *b == 0)?;
@@ -101,16 +107,17 @@ impl Grf {
             };
             p = f + rest;
             let lower: Vec<u8> = name.iter().map(|b| b.to_ascii_lowercase()).collect();
-            if entry.flags & 1 == 1 && lower.starts_with(ICON_DIR) && lower.ends_with(b".bmp") {
-                icons.insert(lower, entry);
+            let picture = (lower.starts_with(ICON_DIR) || lower.starts_with(MAP_DIR)) && lower.ends_with(b".bmp");
+            if entry.flags & 1 == 1 && (picture || lower == ALIASES) {
+                entries.insert(lower, entry);
             }
         }
-        Some(Grf { file, icons })
+        Some(Grf { file, entries })
     }
 
-    /// The file `name` (as `ICON_DIR` + resource + ".bmp", lower case), unscrambled and unpacked.
-    fn read(&mut self, name: &[u8]) -> Option<Vec<u8>> {
-        let e = *self.icons.get(name)?;
+    /// The file `name` (lower case, as `ICON_DIR` + resource + ".bmp"), unscrambled and unpacked.
+    pub fn read_file(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let e = *self.entries.get(name)?;
         if e.aligned > 16 << 20 || e.size > 16 << 20 {
             return None;
         }
@@ -126,15 +133,25 @@ impl Grf {
         let mut name = ICON_DIR.to_vec();
         name.extend(hex(resource_hex)?);
         name.extend_from_slice(b".bmp");
-        bmp(&self.read(&name)?)
+        bmp(&self.read_file(&name)?)
+    }
+
+    /// The alias table, `data\resnametable.txt`.
+    pub fn aliases(&mut self) -> Option<Vec<u8>> {
+        self.read_file(ALIASES)
+    }
+
+    /// The names of the files kept under `dir` (`MAP_DIR`), in no order.
+    pub fn files_under(&self, dir: &[u8]) -> Vec<Vec<u8>> {
+        self.entries.keys().filter(|n| n.starts_with(dir)).cloned().collect()
     }
 
     pub fn len(&self) -> usize {
-        self.icons.len()
+        self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.icons.is_empty()
+        self.entries.is_empty()
     }
 }
 
@@ -294,8 +311,13 @@ mod des {
 }
 
 /// A Windows bitmap of the client (8 bit with palette or 24 bit, bottom-up or top-down); pure
-/// magenta is the client's transparency.
+/// magenta is the client's transparency. An icon: at most 256 px a side.
 pub fn bmp(b: &[u8]) -> Option<Icon> {
+    bmp_up_to(b, 256)
+}
+
+/// `bmp` for pictures up to `max` px a side (the minimaps are 512).
+pub fn bmp_up_to(b: &[u8], max: u32) -> Option<Icon> {
     if !b.starts_with(b"BM") {
         return None;
     }
@@ -305,7 +327,7 @@ pub fn bmp(b: &[u8]) -> Option<Icon> {
     let h = i32::from_le_bytes(b.get(22..26)?.try_into().ok()?);
     let bpp = u16::from_le_bytes(b.get(28..30)?.try_into().ok()?);
     let compression = u32_at(b, 30)?;
-    if compression != 0 || w <= 0 || w > 256 || h == 0 || h.abs() > 256 {
+    if compression != 0 || w <= 0 || w > max as i32 || h == 0 || h.unsigned_abs() > max {
         return None;
     }
     let (w, top_down, h) = (w as usize, h < 0, h.unsigned_abs() as usize);
@@ -432,6 +454,13 @@ pub fn game_dirs() -> Vec<PathBuf> {
 fn grf_path(game_dir: Option<&Path>) -> Option<PathBuf> {
     let candidates = [std::env::var_os("GRINDWATCH_GRF").map(PathBuf::from), game_dir.map(|d| d.join("data.grf")), Some(Path::new(DEFAULT_DIR).join("data.grf"))];
     candidates.into_iter().flatten().find(|p| p.is_file())
+}
+
+/// The client's `data.grf` on this PC, if there is one (see `game_dirs`), for other readers of
+/// it (`maptex`).
+pub fn grf_file() -> Option<PathBuf> {
+    let dir = store().lock().unwrap_or_else(|e| e.into_inner()).game_dir.clone();
+    grf_path(dir.as_deref())
 }
 
 /// The icon of an item when it is read already; otherwise it is read in the background (the
