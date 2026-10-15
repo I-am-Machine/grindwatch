@@ -28,6 +28,15 @@
 //! ([`resolve`]): "Ёлка" is Cyrillic, "Ëlise" Latin. U+00A0 and U+00AD draw like the space and the
 //! "-" and are not in the table.
 //!
+//! A character's name is ASCII only: the client tells a player choosing one "Only alphabet and
+//! numbers are available." (`MSI_BAD_CHAR` of its message table, `data\msgstringtable_ml.csv` in
+//! the data.grf), and the names seen have letters, digits and "- _ ~ !" besides (the 37 merchants
+//! of the market captures, 14 characters of the player), none a letter beyond ASCII.
+//! [`read_name`] reads with the ASCII glyphs alone, so a name never comes out in another script's
+//! look-alikes or with a symbol of the window font: a title bar whose name shows anything else
+//! reads as no name. The stores' titles are free text ("★Silk", "B>Evil", "162|103") and the
+//! items' names have signs too ("★ Stiletto"): [`read`] and [`read_line`] take every glyph.
+//!
 //! The reading is exact or nothing: [`find`] looks for a known text (the title bar's "Merchant
 //! Shop - ") with every column of its advance matching, which stands at pen x 16 and cell top 80
 //! in 11935_panel.png; [`read`] then decodes glyph by glyph from a pen until [`END_GAP`] blank
@@ -128,36 +137,61 @@ struct Table {
     order: Vec<usize>,
 }
 
+/// Every glyph of the table: the stores' titles and the items' names ([`read`], [`read_line`]).
 fn table() -> &'static Table {
     static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| build(parse(TABLE)))
+}
+
+/// Whether a character's name may have `c`: printable ASCII (see the module's doc).
+pub fn name_char(c: char) -> bool {
+    (' '..='~').contains(&c)
+}
+
+/// The glyphs a character's name may have ([`name_char`]), their twins beyond ASCII left out:
+/// the names in title bars ([`read_name`]).
+fn name_table() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
     PARSED.get_or_init(|| {
-        let glyphs = parse(TABLE);
-        let mut by_char = HashMap::new();
-        for (i, g) in glyphs.iter().enumerate() {
-            for c in std::iter::once(g.ch).chain(g.twins.iter().copied()) {
-                by_char.entry(c).or_insert(i);
-            }
-        }
-        let space = glyphs.iter().position(|g| g.ch == ' ');
-        let mut overhangs: Vec<[u16; LEFT as usize]> = vec![[0; LEFT as usize]];
-        overhangs.extend(glyphs.iter().filter(|g| g.x0 < 0).map(|g| [g.col(-2), g.col(-1)]));
-        overhangs.sort_unstable();
-        overhangs.dedup();
-        let mut order: Vec<usize> = (0..glyphs.len()).filter(|&i| glyphs[i].w() > 0).collect();
-        order.sort_by_key(|&i| (-glyphs[i].w(), glyphs[i].ch));
-        let (mut keyed, mut loose, mut key_max) = (HashMap::<(i32, u16), Vec<usize>>::new(), Vec::new(), 0);
-        for &i in &order {
-            let g = &glyphs[i];
-            match (0..g.adv - LEFT).find(|&k| g.col(k) != 0) {
-                Some(k) => {
-                    keyed.entry((k, g.col(k))).or_default().push(i);
-                    key_max = key_max.max(k);
-                }
-                None => loose.push(i),
-            }
-        }
-        Table { glyphs, by_char, space, overhangs, keyed, loose, key_max, order }
+        let glyphs = parse(TABLE)
+            .into_iter()
+            .filter(|g| name_char(g.ch))
+            .map(|mut g| {
+                g.twins.retain(|&c| name_char(c));
+                g
+            })
+            .collect();
+        build(glyphs)
     })
+}
+
+/// The lookups of a set of glyphs.
+fn build(glyphs: Vec<Glyph>) -> Table {
+    let mut by_char = HashMap::new();
+    for (i, g) in glyphs.iter().enumerate() {
+        for c in std::iter::once(g.ch).chain(g.twins.iter().copied()) {
+            by_char.entry(c).or_insert(i);
+        }
+    }
+    let space = glyphs.iter().position(|g| g.ch == ' ');
+    let mut overhangs: Vec<[u16; LEFT as usize]> = vec![[0; LEFT as usize]];
+    overhangs.extend(glyphs.iter().filter(|g| g.x0 < 0).map(|g| [g.col(-2), g.col(-1)]));
+    overhangs.sort_unstable();
+    overhangs.dedup();
+    let mut order: Vec<usize> = (0..glyphs.len()).filter(|&i| glyphs[i].w() > 0).collect();
+    order.sort_by_key(|&i| (-glyphs[i].w(), glyphs[i].ch));
+    let (mut keyed, mut loose, mut key_max) = (HashMap::<(i32, u16), Vec<usize>>::new(), Vec::new(), 0);
+    for &i in &order {
+        let g = &glyphs[i];
+        match (0..g.adv - LEFT).find(|&k| g.col(k) != 0) {
+            Some(k) => {
+                keyed.entry((k, g.col(k))).or_default().push(i);
+                key_max = key_max.max(k);
+            }
+            None => loose.push(i),
+        }
+    }
+    Table { glyphs, by_char, space, overhangs, keyed, loose, key_max, order }
 }
 
 /// The glyphs of a table text: one per drawing, the characters that draw like an earlier glyph
@@ -444,11 +478,11 @@ impl Decode<'_> {
     }
 }
 
-/// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on, in
-/// the glyphs' own characters (not their twins); None when the decode gave up before it had them
+/// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on in the
+/// glyphs of `t`, in their own characters (not their twins); None when the decode gave up before it had them
 /// all.
-fn decodes(cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
-    let mut d = Decode { t: table(), cols, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
+fn decodes(t: &'static Table, cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
+    let mut d = Decode { t, cols, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
     d.step(pen, [0; OPEN]);
     (!d.cut).then_some(d.out)
 }
@@ -495,8 +529,7 @@ fn rarity(c: char) -> u32 {
 /// at the same rarity or when a glyph has two characters alike in rarity ("Ĕ" and "Ě", two Hangul
 /// syllables alike at this size); nothing at all when no script has all its letters (a name of
 /// Latin and Cyrillic letters without twins).
-fn resolve(text: &str) -> Option<(u32, Option<String>)> {
-    let t = table();
+fn resolve(t: &Table, text: &str) -> Option<(u32, Option<String>)> {
     let groups: Vec<Vec<char>> = text
         .chars()
         .map(|c| match t.by_char.get(&c).map(|&i| &t.glyphs[i]) {
@@ -566,13 +599,24 @@ fn choose(texts: Vec<Option<(u32, Option<String>)>>) -> Option<String> {
 /// than `MAX_DECODES` texts, `MAX_CHARS` glyphs), since the decodes it has then are not all of
 /// them, and for one whose twins its letters do not settle ([`resolve`]).
 pub fn read(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+    read_in(table(), img, pen, top, x_end, ink)
+}
+
+/// [`read`] for a character's name, in the glyphs of printable ASCII alone ([`name_char`]): a
+/// name with anything else ("Jürgen", "★Silk", the Cyrillic "ВОВА" as well) reads as nothing,
+/// where [`read`] would give it or its look-alikes.
+pub fn read_name(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+    read_in(name_table(), img, pen, top, x_end, ink)
+}
+
+fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
     let x_end = x_end.min(img.w as i32);
     if pen < 0 || pen >= x_end {
         return None;
     }
     let origin = pen - LEFT;
-    let texts = decodes(&ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
-    choose(texts.iter().map(|t| resolve(t)).collect())
+    let texts = decodes(t, &ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
+    choose(texts.iter().map(|text| resolve(t, text)).collect())
 }
 
 /// The text in a cell whose pen is unknown (a row of the Shop Search): from the first ink column
@@ -615,14 +659,14 @@ pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &d
         let Some(first) = band.cols.iter().position(|&c| c != 0) else { continue };
         let first = xa + first as i32;
         for pen in (first - lead).max(0)..=first + LEFT {
-            for text in decodes(&band.cols, xa, pen, xb)? {
+            for text in decodes(table(), &band.cols, xa, pen, xb)? {
                 if !hits.iter().any(|h| h.0 == text) && !spills(&text, pen, top) {
                     hits.push((text, pen, top));
                 }
             }
         }
     }
-    let texts: Vec<Option<(u32, Option<String>)>> = hits.iter().map(|h| resolve(&h.0)).collect();
+    let texts: Vec<Option<(u32, Option<String>)>> = hits.iter().map(|h| resolve(table(), &h.0)).collect();
     let text = choose(texts.clone())?;
     let hit = &hits[texts.iter().position(|t| t.as_ref().and_then(|t| t.1.as_deref()) == Some(&text))?];
     Some((text, hit.1, hit.2))
@@ -653,11 +697,20 @@ pub fn paint(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> 
 /// another one or to none ("Đuro" reads "Ðuro", "Ĕva" nothing, a text with two spaces in a row
 /// nothing).
 pub fn readable(text: &str) -> bool {
+    readable_in(table(), text)
+}
+
+/// [`readable`] for a character's name ([`read_name`]): printable ASCII only.
+pub fn readable_name(text: &str) -> bool {
+    text.chars().all(name_char) && readable_in(name_table(), text)
+}
+
+fn readable_in(t: &'static Table, text: &str) -> bool {
     let Some(w) = width(text) else { return false };
     let pen = LEFT + 2;
     let mut img = Rgba { w: (pen + w + RIGHT + END_GAP + 2) as u32, h: CELL + 2, data: Vec::new() };
     img.data = vec![255; (img.w * img.h * 4) as usize];
-    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read(&img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
+    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read_in(t, &img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
 }
 
 fn put(img: &mut Rgba, x: i32, y: i32, c: [u8; 4]) {
@@ -850,10 +903,37 @@ mod tests {
             let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
             assert_eq!(find(&img, TITLE, (0, 40), (0, 20), &is_black), Some((16, 8)), "{name}");
             assert_eq!(read(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(*name), "{name}");
+            // As a character's name it is none: names are ASCII only.
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black), None, "{name}");
+            assert!(readable(name) && !readable_name(name), "{name}");
             let (pen, top) = (5 + i as i32 % 7, 3 + i as i32 % 5);
             let img = picture(300, 30, &[(pen, top, name)]);
             assert_eq!(read_line(&img, (0, 300), (0, 12), &is_black), Some((name.to_string(), pen, top)), "{name}");
         }
+    }
+
+    /// A character's name in ASCII alone: every printable ASCII character reads as itself, the
+    /// look-alikes of other scripts as nothing (where [`read`] gives them or their ASCII twins).
+    #[test]
+    fn a_name_is_read_in_ascii_alone() {
+        let ascii: String = (' '..='~').filter(|c| *c != ' ').collect();
+        for (i, chunk) in ascii.as_bytes().chunks(12).enumerate() {
+            let name = format!("x{}", std::str::from_utf8(chunk).unwrap());
+            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(name.as_str()), "chunk {i}");
+            assert!(readable_name(&name), "{name}");
+        }
+        for name in ["~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "ThisIsSeller!", "-Sandra-", "Van2Merc", "Two Words"] {
+            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(name), "{name}");
+        }
+        // Drawn in Cyrillic, "ВОВА" looks like "BOBA" letter for letter: the name reads as the
+        // ASCII it looks like, as the client shows it; one letter without an ASCII twin, nothing.
+        let back = |text: &str| read_name(&picture(200, 20, &[(5, 3, text)]), 5, 3, 200, &is_black);
+        assert_eq!(back("ВОВА").as_deref(), Some("BOBA"));
+        assert_eq!(back("ВОВАж"), None);
+        assert_eq!(back("Đuro"), None);
+        assert!(!readable_name("Jürgen") && !readable_name("Tab	here") && !readable_name(""));
     }
 
     /// Twins settled by the other letters of the text, ASCII where every letter has one, and
@@ -897,7 +977,7 @@ mod tests {
         crate::skip_without_fixtures!();
         let img = capture("11935");
         assert_eq!(find(&img, TITLE, (0, 60), (0, 160), &is_black), Some((16, 80)));
-        assert_eq!(read(&img, 16 + 95, 80, img.w as i32, &is_black).as_deref(), Some("Vivin"));
+        assert_eq!(read_name(&img, 16 + 95, 80, img.w as i32, &is_black).as_deref(), Some("Vivin"));
         // The search is fast enough for every frame: pens 0 to 300 and tops 0 to 160 here.
         let t = std::time::Instant::now();
         let hit = find(&img, TITLE, (0, 300), (0, 160), &is_black);
@@ -907,7 +987,7 @@ mod tests {
         for (stem, name) in [("183254", "MoneyInTheBank"), ("18255", "~Broterwerb~")] {
             let img = capture(stem);
             let (pen, top) = find(&img, TITLE, (0, 60), (0, 160), &is_black).expect(stem);
-            assert_eq!(read(&img, pen + 95, top, img.w as i32, &is_black).as_deref(), Some(name), "{stem}");
+            assert_eq!(read_name(&img, pen + 95, top, img.w as i32, &is_black).as_deref(), Some(name), "{stem}");
         }
     }
 
@@ -968,7 +1048,7 @@ mod tests {
             let hit = find(&img, TITLE, (0, 60), (0, 160), ink);
             finding += t.elapsed();
             let t = std::time::Instant::now();
-            let name = hit.and_then(|(pen, top)| read(&img, pen + 95, top, img.w as i32, ink));
+            let name = hit.and_then(|(pen, top)| read_name(&img, pen + 95, top, img.w as i32, ink));
             reading += t.elapsed();
             if name.as_deref() == Some(merchant) {
                 exact += 1;
@@ -1097,7 +1177,7 @@ mod tests {
         let mut all = vec![0u16; LEFT as usize];
         all.extend_from_slice(&cols);
         all.extend(std::iter::repeat(0).take(END_GAP as usize));
-        decodes(&all, origin, 0, origin + all.len() as i32)
+        decodes(table(), &all, origin, 0, origin + all.len() as i32)
     }
 
     /// The ink of a text drawn at pen 0: its first ink column and the columns from there to its
@@ -1149,8 +1229,8 @@ mod tests {
                     continue;
                 }
                 n[1] += 1;
-                let want = resolve(&text).and_then(|w| w.1);
-                match choose(decoded.iter().map(|d| resolve(d)).collect()) {
+                let want = resolve(table(), &text).and_then(|w| w.1);
+                match choose(decoded.iter().map(|d| resolve(table(), d)).collect()) {
                     Some(g) if Some(&g) == want.as_ref() => n[2] += 1,
                     None => n[3] += 1,
                     Some(g) => {
