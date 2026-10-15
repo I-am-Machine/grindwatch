@@ -1714,6 +1714,17 @@ pub fn state() -> Option<MarketState> {
     HANDLE.get().map(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
+/// The market server runs inside this tracker (the PC that collects for everyone).
+pub fn server_running() -> bool {
+    HANDLE.get().is_some_and(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).server_running())
+}
+
+impl MarketState {
+    pub fn server_running(&self) -> bool {
+        matches!(self.server, ServerStatus::Running { .. })
+    }
+}
+
 /// The version counter of the state, to tell whether a copy is worth taking.
 pub fn state_ver() -> u64 {
     HANDLE.get().map_or(0, |h| h.state.lock().unwrap_or_else(|e| e.into_inner()).ver)
@@ -1722,6 +1733,18 @@ pub fn state_ver() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_running_server_counts_as_the_server_pc() {
+        let mut st = MarketState::default();
+        assert!(!st.server_running());
+        st.server = ServerStatus::Failed("Port belegt".into());
+        assert!(!st.server_running());
+        st.server = ServerStatus::Running { addr: "127.0.0.1:8787".into(), stored: 0 };
+        assert!(st.server_running());
+        // Before the market thread starts there is no server.
+        assert!(HANDLE.get().is_some() || !server_running());
+    }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
         Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, seen_at: t }

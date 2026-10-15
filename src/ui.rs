@@ -40,6 +40,7 @@ const ARROWS: Color32 = Color32::from_rgb(214, 170, 96);
 
 const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
+const FPS_TIP: &str = "Wie viele Bilder der Client pro Sekunde zeigt, gemessen an der Fensteraufnahme von Windows (es werden dafür keine Pixel gelesen). Ein Aussetzer: mindestens 0,15 s kein neues Bild. Jede Minute und jeder Aussetzer stehen in debug\\fps-protokoll.csv im Datenordner (%APPDATA%\\Grindwatch), mit dem, was Grindwatch in dem Moment tat, und welche Clients zur selben Zeit stockten.";
 const PORTRAIT_HOW: &str = "Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.";
 /// Width the buttons and the character list on the right of the header take, with some space.
 const HEADER_RIGHT: f32 = 440.0;
@@ -606,22 +607,86 @@ fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String>
 }
 
 fn level_tip(c: &CharView) -> String {
-    let mut tip = if c.eta_hourly {
-        "Beim Tempo der letzten Stunde Jagdzeit (EXP/h oben zählt nur die letzten 15 Minuten und springt darum stärker)".to_string()
+    let mut lines: Vec<String> = Vec::new();
+    if !c.eta_pace.is_empty() {
+        lines.push(format!("Rechnet mit {} (EXP/h oben zählt nur die letzten 15 Minuten).", c.eta_pace));
     } else {
-        "Bei der aktuellen EXP pro Stunde".to_string()
-    };
-    if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
-        tip.push_str(".\n");
-        tip.push_str(&l);
+        lines.push("Bei der aktuellen EXP pro Stunde.".to_string());
     }
-    tip
+    if !c.eta_fill.is_empty() {
+        lines.push(format!("Rest des Levels: {}.", c.eta_fill));
+    }
+    if let (Some((lo, hi)), Some(_)) = (c.eta_range, c.eta_secs) {
+        let mut why = "was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen".to_string();
+        if c.base_frac.is_none() {
+            why.push_str(", und solange sein Ende verdeckt ist, nur so genau wie die seitdem gezählte EXP");
+        }
+        if c.eta_spread {
+            why.push_str("; das Tempo schwankt, wie es die Viertelstunden früherer Jagd auf dieser Map taten");
+        }
+        lines.push(format!("Irgendwann zwischen {} und {}: {why}.", duration_text(lo), duration_text(hi)));
+    }
+    if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
+        lines.push(l);
+    }
+    if let Some(q) = c.level_quality_all {
+        lines.push(format!("Alle Chars zusammen: {} Level-Up-Prognosen bewertet, im Median {:.0} % daneben.", q.n, q.err_pct));
+    }
+    if let Some(t) = &c.table_check {
+        lines.push(t.clone());
+    }
+    if !c.level_check.is_empty() {
+        lines.push("Echtdaten, Level ganz gesehen:".to_string());
+        lines.extend(c.level_check.iter().map(|l| format!("  {l}")));
+    }
+    lines.join("\n")
+}
+
+/// A range of times: "1:40–2:05 h", "40–55 min", "12–15 h"; `None` when both ends read the same.
+fn range_text(lo: f64, hi: f64) -> Option<String> {
+    let (a, b) = ((lo / 60.0).round() as i64, (hi / 60.0).round() as i64);
+    if a == b {
+        return None;
+    }
+    Some(if b < 60 {
+        format!("{a}–{b} min")
+    } else if b < 600 {
+        format!("{}:{:02}–{}:{:02} h", a / 60, a % 60, b / 60, b % 60)
+    } else {
+        let (a, b) = ((a + 30) / 60, (b + 30) / 60);
+        if a == b {
+            return None;
+        }
+        format!("{a}–{b} h")
+    })
+}
+
+/// "Level-Up in" as text (`short`: for the overview and the game overlay, one time): the range
+/// how early and late the level may come, at the end of a level only its upper end ("< 14 min");
+/// one time where the range has no room, "≈" in front where the EXP left is known too roughly.
+fn level_up_text(c: &CharView, short: bool) -> Option<String> {
+    let e = c.eta_secs?;
+    let d = |s: f64| if short { duration_short(s) } else { duration_text(s) };
+    Some(match c.eta_range {
+        Some((lo, hi)) if lo < 60.0 => format!("< {}", d((hi / 60.0).ceil() * 60.0)),
+        Some((lo, hi)) if !short => range_text(lo, hi).unwrap_or_else(|| d(e)),
+        _ if c.eta_exp_wide => format!("≈ {}", d(e)),
+        _ => d(e),
+    })
+}
+
+/// The range under the one time of the overview ("1:40–2:05 h").
+fn level_up_sub(c: &CharView) -> String {
+    match (c.eta_secs, c.eta_range) {
+        (Some(_), Some((lo, hi))) if lo >= 60.0 => range_text(lo, hi).unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
 fn level_up_cell(c: &CharView) -> (String, Color32) {
-    match (c.eta_secs, c.base_per_h) {
-        (Some(e), _) => (duration_short(e), TEXT),
+    match (level_up_text(c, true), c.base_per_h) {
+        (Some(t), _) => (t, TEXT),
         (None, None) => ("misst…".to_string(), MUTED),
         (None, Some(_)) => ("–".to_string(), MUTED),
     }
@@ -2462,7 +2527,7 @@ impl App {
         ui.add_space(14.0);
         ui.columns(3, |cols| {
             cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED));
-            cols[0].label(RichText::new(c.eta_secs.map_or("–".into(), duration_text)).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
+            cols[0].label(RichText::new(level_up_text(c, false).unwrap_or_else(|| "–".into())).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
             cols[1].label(RichText::new("Inventar voll in").font(reg(12.5)).color(MUTED))
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
@@ -2539,6 +2604,15 @@ impl App {
         }
         ui.add_space(2.0);
         let _ = Self::status_row(ui, "Kontrolle", &c.control);
+        if let Some(f) = &c.fps {
+            ui.add_space(2.0);
+            let tone = match (f.recent.frozen, f.recent.gaps) {
+                (Some(_), _) => Tone::Bad,
+                (None, 0) => Tone::Good,
+                _ => Tone::Warn,
+            };
+            Self::status_row(ui, "Bildrate", &(tone, f.text())).on_hover_text(FPS_TIP);
+        }
         if !c.cards.is_empty() {
             ui.add_space(2.0);
             let list: Vec<String> = c.cards.iter().rev().map(|(at, name)| format!("{} ({})", name, at)).collect();
@@ -2959,6 +3033,23 @@ impl App {
                 }
             });
         }
+        // Clients whose picture stood still for a moment in the last minute (frame rate).
+        let jerky: Vec<&CharView> = views.iter().filter(|v| v.fps.as_ref().is_some_and(|f| f.troubled())).collect();
+        if !jerky.is_empty() {
+            let longest = jerky.iter().filter_map(|v| v.fps.as_ref()).map(|f| f.recent.frozen.unwrap_or(0).max(f.recent.longest)).max().unwrap_or(0);
+            let tip: Vec<String> = views.iter().filter_map(|v| Some(format!("{}: {}", v.name, v.fps.as_ref()?.text()))).collect();
+            ui.label(
+                RichText::new(format!(
+                    "Bildrate: {} von {} Clients mit Aussetzern in der letzten Minute, längster {} s",
+                    jerky.len(),
+                    views.iter().filter(|v| v.fps.is_some()).count(),
+                    format!("{:.1}", longest as f64 / grindwatch::fps::SEC as f64).replace('.', ",")
+                ))
+                .font(reg(12.0))
+                .color(MUTED),
+            )
+            .on_hover_text(format!("{}\n\n{}", tip.join("\n"), FPS_TIP));
+        }
         // The next storage run: when, and whom to empty so that runs are as rare as possible.
         self.plan_card(ui, views);
         ui.add_space(2.0);
@@ -3020,6 +3111,7 @@ impl App {
                     None => ("misst…".to_string(), MUTED, "Die erste Zahl kommt nach etwa 2 Minuten Hunten.".to_string()),
                 };
                 let level_up = level_up_cell(c);
+                let level_sub = level_up_sub(c);
                 let full = full_cell(c);
                 // Pots mode: the room left without the potions while nothing comes in.
                 let full_sub = match free_without_pots(c) {
@@ -3051,7 +3143,7 @@ impl App {
                 let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
                     [
                         ("EXP/h", exp.0, "", exp.1, exp.2),
-                        ("Level-Up in", level_up.0, "", level_up.1, level_tip(c)),
+                        ("Level-Up in", level_up.0, &level_sub, level_up.1, level_tip(c)),
                         ("Kills", kills.0, &kills_sub, kills.1, kills.3.clone()),
                     ],
                     [

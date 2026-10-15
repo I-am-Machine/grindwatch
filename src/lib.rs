@@ -66,6 +66,10 @@ pub mod vitals;
 pub mod weightlog;
 pub mod verbrauch;
 pub mod prognose;
+pub mod levelrun;
+pub mod pace;
+pub mod fps;
+pub mod needbook;
 pub mod whatsapp;
 
 #[cfg(windows)]

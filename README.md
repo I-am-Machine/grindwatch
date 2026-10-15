@@ -36,6 +36,8 @@ Die Prüfsumme einer heruntergeladenen Datei kannst du selbst vergleichen: in Po
 
 Einstellungen, Item-Preise und Protokolle (CSV-Dateien für Excel) liegen in `%APPDATA%\Grindwatch`. Im Tracker unter **?** führt **Datenordner öffnen** direkt dorthin. Läuft etwas schief, steht der Grund in `fehler.txt` in diesem Ordner.
 
+Wie genau EXP/h und „Level-Up in“ sind, was gemessen und was hochgerechnet ist, und wo `levelup-protokoll.csv` die EXP-Zählung an jedem ganz gesehenen Level prüft: [docs/exp.md](docs/exp.md).
+
 ## Entfernen
 
 Windows-Einstellungen, **Apps**, **Installierte Apps** (Windows 10: „Apps & Features“), **Grindwatch**, **Deinstallieren**. Das entfernt Programm, Startmenü-Eintrag und Autostart. Der Datenordner `%APPDATA%\Grindwatch` bleibt; den kannst du danach selbst löschen.

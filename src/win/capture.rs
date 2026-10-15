@@ -125,6 +125,63 @@ pub fn find_game_windows() -> Vec<GameWindow> {
     v
 }
 
+/// How much of each game window's client area no other window covers (0..1), from the windows
+/// above it in the z-order that hide it: shown, not minimized, not cloaked (another virtual
+/// desktop), not see-through (layered windows such as the tracker's panels let the game show).
+/// What lies off the screens counts as covered. Sends no messages to other programs. Windows
+/// not found are left out.
+pub fn visible_shares(hwnds: &[isize]) -> Vec<(isize, f32)> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+
+    /// Every top-level window from the front: handle and the screen area it hides (None: hides
+    /// nothing).
+    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+        let out = &mut *(lp.0 as *mut Vec<(isize, Option<crate::fps::Area>)>);
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let hides = IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && cloaked == 0 && ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) == 0;
+        let mut r = RECT::default();
+        let area = (hides && DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_ok())
+            .then_some((r.left, r.top, r.right, r.bottom));
+        out.push((h.0 as isize, area));
+        BOOL(1)
+    }
+
+    let mut z: Vec<(isize, Option<crate::fps::Area>)> = Vec::new();
+    let (l, t, w, h) = unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut z as *mut _ as isize));
+        (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    };
+    // Beyond the edges of the screens.
+    const FAR: i32 = 1 << 24;
+    let off = [(-FAR, -FAR, FAR, t), (-FAR, t + h, FAR, FAR), (-FAR, t, l, t + h), (l + w, t, FAR, t + h)];
+    hwnds
+        .iter()
+        .filter_map(|&id| {
+            let i = z.iter().position(|(h, _)| *h == id)?;
+            let h = HWND(id as *mut _);
+            let mut r = RECT::default();
+            let mut p = POINT { x: 0, y: 0 };
+            unsafe {
+                if IsIconic(h).as_bool() || GetClientRect(h, &mut r).is_err() || !ClientToScreen(h, &mut p).as_bool() {
+                    return Some((id, 0.0));
+                }
+            }
+            let area = (p.x, p.y, p.x + r.right - r.left, p.y + r.bottom - r.top);
+            let above: Vec<crate::fps::Area> = z[..i].iter().filter_map(|(_, a)| *a).chain(off).collect();
+            Some((id, crate::fps::visible_share(area, &above)))
+        })
+        .collect()
+}
+
 /// A game window's client area on the desktop. The process is per-monitor DPI aware, so these
 /// are physical screen pixels on every monitor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -7,8 +7,10 @@
 //! and the correction grows more certain with every event.
 //!
 //! A forecast says "at the pace of the last while, hunting on": a note is dropped when the
-//! hunt stops, the inventory is emptied or the potions are refilled before the event comes, and
-//! when the event stays away far longer than said (something unseen happened).
+//! hunt stops (for `VOID_AFTER`: a teleport's loading screen is no stop), the inventory is
+//! emptied or the potions are refilled before the event comes, and when the event stays away far
+//! longer than said (something unseen happened). Each note keeps what it rested on, for the
+//! protocol: a forecast gone wrong can be traced to its reading.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -69,6 +71,12 @@ pub const FACTOR_MAX: f64 = 2.0;
 /// dropped: the inventory was emptied unseen, the potions refilled, the character gone.
 pub const STALE_TIMES: f64 = 3.0;
 pub const STALE_PLUS: f64 = 7200.0;
+/// The hunt counts as stopped, and its notes as void, once it was off this long: not hunting for
+/// a moment (a teleport's loading screen, a tick without the autohunt icon) is no stop. Dropping
+/// the notes at every loading screen left only the last one before the event to be judged, the
+/// one closest to it and so the least exact: the one level-up forecast judged on 15.10.2026 was
+/// such a note, made a few seconds after a teleport.
+pub const VOID_AFTER: f64 = 120.0;
 
 /// One event: the ratio of real to forecast time over the notes before it (median), the
 /// longest forecast among them in seconds, and when it came (unix time).
@@ -90,6 +98,8 @@ pub struct Resolved {
     pub predicted: f64,
     pub shown: f64,
     pub actual: f64,
+    /// What the forecast rested on ("Füllung 420/421 px, Tempo 60 min Jagdzeit"), if said.
+    pub basis: String,
 }
 
 /// How the forecasts of one kind did for a character.
@@ -109,6 +119,7 @@ struct Pending {
     unix: i64,
     predicted: f64,
     shown: f64,
+    basis: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -119,6 +130,9 @@ pub struct ForecastLog {
     pending: HashMap<(String, Kind), Vec<Pending>>,
     #[serde(skip)]
     last_note: HashMap<(String, Kind), f64>,
+    /// Since when each character is not hunting.
+    #[serde(skip)]
+    off_since: HashMap<String, f64>,
     #[serde(skip)]
     pub dirty: bool,
 }
@@ -147,9 +161,10 @@ impl ForecastLog {
     }
 
     /// Notes a forecast made now (`unix`: the wall clock): the plain calculation `predicted`
-    /// and the corrected time `shown`, both in seconds. At most one every `NOTE_EVERY` seconds
-    /// per character and kind.
-    pub fn note(&mut self, now: f64, unix: i64, char: &str, kind: Kind, predicted: f64, shown: f64) {
+    /// and the corrected time `shown`, both in seconds, and what it rested on. At most one every
+    /// `NOTE_EVERY` seconds per character and kind.
+    #[allow(clippy::too_many_arguments)]
+    pub fn note(&mut self, now: f64, unix: i64, char: &str, kind: Kind, predicted: f64, shown: f64, basis: &str) {
         if char.is_empty() || !(MIN_HORIZON..=MAX_HORIZON).contains(&predicted) || !shown.is_finite() {
             return;
         }
@@ -158,7 +173,7 @@ impl ForecastLog {
             return;
         }
         self.last_note.insert(key.clone(), now);
-        self.pending.entry(key).or_default().push(Pending { at: now, unix, predicted, shown });
+        self.pending.entry(key).or_default().push(Pending { at: now, unix, predicted, shown, basis: basis.to_string() });
     }
 
     /// The event came now: every note of the character and kind is matched with the time it
@@ -171,7 +186,7 @@ impl ForecastLog {
         for p in notes {
             let actual = now - p.at;
             if actual > 0.0 {
-                out.push(Resolved { char: char.to_string(), kind, noted_at: p.unix, predicted: p.predicted, shown: p.shown, actual });
+                out.push(Resolved { char: char.to_string(), kind, noted_at: p.unix, predicted: p.predicted, shown: p.shown, actual, basis: p.basis });
             }
         }
         if out.is_empty() {
@@ -188,6 +203,17 @@ impl ForecastLog {
         }
         self.dirty = true;
         out
+    }
+
+    /// Whether the character's hunt counts as stopped, told at every look whether it hunts:
+    /// once it has not hunted for `VOID_AFTER`.
+    pub fn stopped(&mut self, char: &str, now: f64, hunting: bool) -> bool {
+        if hunting {
+            self.off_since.remove(char);
+            return false;
+        }
+        let since = *self.off_since.entry(char.to_string()).or_insert(now);
+        now - since >= VOID_AFTER
     }
 
     /// The notes of the character and kind say nothing any more (the hunt stopped, the
@@ -242,10 +268,18 @@ impl ForecastLog {
         Some(Quality { n: ev.len(), err_pct: median(&mut errs).unwrap_or(0.0), factor: self.factor(char, kind) })
     }
 
+    /// How the forecasts of the kind did over all characters (median deviation of every event).
+    pub fn quality_all(&self, kind: Kind) -> Option<Quality> {
+        let mut errs: Vec<f64> = self.samples.values().filter_map(|m| m.get(kind.key())).flatten().map(|s| (s.ratio - 1.0).abs() * 100.0).collect();
+        let n = errs.len();
+        median(&mut errs).map(|err_pct| Quality { n, err_pct, factor: None })
+    }
+
     pub fn reset_all(&mut self) {
         self.samples.clear();
         self.pending.clear();
         self.last_note.clear();
+        self.off_since.clear();
         self.dirty = true;
     }
 }
@@ -261,9 +295,9 @@ mod tests {
         // every forecast was too long by a third.
         for k in 0..6 {
             let t = k as f64 * 600.0;
-            log.note(t, 1000 + k, "Sinx", Kind::Full, (5400.0 - t) * 4.0 / 3.0, (5400.0 - t) * 4.0 / 3.0);
+            log.note(t, 1000 + k, "Sinx", Kind::Full, (5400.0 - t) * 4.0 / 3.0, (5400.0 - t) * 4.0 / 3.0, "");
             // Within the ten minutes nothing more is noted.
-            log.note(t + 60.0, 1000, "Sinx", Kind::Full, 1.0e9, 1.0e9);
+            log.note(t + 60.0, 1000, "Sinx", Kind::Full, 1.0e9, 1.0e9, "");
         }
         assert_eq!(log.pending_count("Sinx", Kind::Full), 6);
         assert_eq!(log.factor("Sinx", Kind::Full), None);
@@ -278,7 +312,7 @@ mod tests {
         // Four more such events: the correction kicks in, in the range.
         for e in 1..5 {
             let t0 = 10000.0 * e as f64;
-            log.note(t0, 2000, "Sinx", Kind::Full, 4000.0, 4000.0);
+            log.note(t0, 2000, "Sinx", Kind::Full, 4000.0, 4000.0, "");
             log.resolve(t0 + 2000.0, "Sinx", Kind::Full);
         }
         let q = log.quality("Sinx", Kind::Full).unwrap();
@@ -286,35 +320,85 @@ mod tests {
         assert_eq!(log.factor("Sinx", Kind::Full), Some(0.5));
         assert_eq!(q.factor, Some(0.5));
         assert!((q.err_pct - 50.0).abs() < 1.0);
+        // Over all characters: one more, well forecast, and the median moves.
+        log.note(0.0, 1, "Bandito", Kind::Full, 1000.0, 1000.0, "");
+        log.resolve(1000.0, "Bandito", Kind::Full);
+        let all = log.quality_all(Kind::Full).unwrap();
+        assert_eq!(all.n, 6);
+        assert!((all.err_pct - 50.0).abs() < 1.0 && all.factor.is_none(), "{all:?}");
+        assert_eq!(log.quality_all(Kind::Level), None);
         // Other kinds and characters know nothing of it.
         assert_eq!(log.factor("Sinx", Kind::Sp), None);
-        assert_eq!(log.quality("Bandito", Kind::Full), None);
+        assert_eq!(log.quality("Bandito", Kind::Sp), None);
         assert!(log.resolve(1.0, "Bandito", Kind::Full).is_empty());
     }
 
     #[test]
     fn only_forecasts_in_range_are_noted_and_voided_ones_are_gone() {
         let mut log = ForecastLog::default();
-        log.note(0.0, 1, "Sinx", Kind::Sp, 60.0, 60.0);
-        log.note(0.0, 1, "Sinx", Kind::Sp, 2.0 * 86400.0, 2.0 * 86400.0);
-        log.note(0.0, 1, "", Kind::Sp, 600.0, 600.0);
+        log.note(0.0, 1, "Sinx", Kind::Sp, 60.0, 60.0, "");
+        log.note(0.0, 1, "Sinx", Kind::Sp, 2.0 * 86400.0, 2.0 * 86400.0, "");
+        log.note(0.0, 1, "", Kind::Sp, 600.0, 600.0, "");
         assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
-        log.note(0.0, 1, "Sinx", Kind::Sp, 600.0, 500.0);
+        log.note(0.0, 1, "Sinx", Kind::Sp, 600.0, 500.0, "");
         assert_eq!(log.pending_count("Sinx", Kind::Sp), 1);
         // The potions were refilled: the note says nothing, and a new one may come at once.
         log.void("Sinx", Kind::Sp);
         assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
-        log.note(1.0, 2, "Sinx", Kind::Sp, 600.0, 500.0);
+        log.note(1.0, 2, "Sinx", Kind::Sp, 600.0, 500.0, "");
         assert_eq!(log.pending_count("Sinx", Kind::Sp), 1);
         // The event stays away far too long: dropped.
         log.expire(600.0 * STALE_TIMES + STALE_PLUS + 2.0);
         assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
         assert!(log.samples.is_empty() && !log.dirty);
         // The shown (corrected) time is what the protocol reports next to the calculation.
-        log.note(2.0, 3, "Sinx", Kind::Level, 3600.0, 1800.0);
+        log.note(2.0, 3, "Sinx", Kind::Level, 3600.0, 1800.0, "");
         let done = log.resolve(1802.0, "Sinx", Kind::Level);
         assert_eq!((done[0].predicted, done[0].shown, done[0].actual), (3600.0, 1800.0, 1800.0));
         assert!((log.samples["Sinx"]["level"][0].ratio - 0.5).abs() < 1e-9);
+    }
+
+    /// "Level-Up in" noted while the autohunt teleports now and then, each time with four seconds
+    /// of loading screen, the last one 700 s before the level comes. `void_at_once`: drop the
+    /// notes at every look without hunting (before `VOID_AFTER`). Returns the notes judged.
+    fn teleporting_hunt(void_at_once: bool) -> Vec<Resolved> {
+        let mut log = ForecastLog::default();
+        let level_at = 3854.0;
+        let teleports = [170.0, 650.0, 1100.0, 1700.0, 2300.0, 3000.0, 3150.0];
+        let mut t = 0.0;
+        while t < level_at {
+            let hunting = !teleports.iter().any(|tp| (*tp..tp + 4.0).contains(&t));
+            let stopped = log.stopped("Khabib", t, hunting);
+            if hunting {
+                log.note(t, t as i64, "Khabib", Kind::Level, level_at - t, level_at - t, "Füllung 300/421 px, Tempo 60 min Jagdzeit");
+            } else if stopped || void_at_once {
+                log.void("Khabib", Kind::Level);
+            }
+            t += 1.0;
+        }
+        log.resolve(level_at, "Khabib", Kind::Level)
+    }
+
+    #[test]
+    fn a_teleport_does_not_drop_the_notes() {
+        // Khabib_Normagomedov on 15.10.2026: the one level-up forecast judged was noted 14
+        // minutes before the level, seconds after a teleport. Dropping the notes at every
+        // loading screen left only the note after the last teleport: the shortest and least
+        // exact one.
+        let old = teleporting_hunt(true);
+        assert_eq!(old.iter().map(|r| r.noted_at).collect::<Vec<_>>(), vec![3154]);
+        // Now all of them are judged, ten minutes apart, with what they rested on.
+        let all = teleporting_hunt(false);
+        assert_eq!(all.iter().map(|r| r.noted_at).collect::<Vec<_>>(), vec![0, 600, 1200, 1800, 2400, 3004, 3604]);
+        assert!(all.iter().all(|r| r.basis.starts_with("Füllung 300/421 px")));
+        // A hunt that really stops counts as stopped after `VOID_AFTER`.
+        let mut log = ForecastLog::default();
+        assert!(!log.stopped("Sinx", 0.0, false));
+        assert!(!log.stopped("Sinx", VOID_AFTER - 1.0, false));
+        assert!(log.stopped("Sinx", VOID_AFTER, false));
+        assert!(!log.stopped("Sinx", VOID_AFTER + 1.0, true));
+        assert!(!log.stopped("Sinx", VOID_AFTER + 2.0, false), "wieder von vorn");
+        assert!(!log.stopped("Bandito", VOID_AFTER + 2.0, false));
     }
 
     #[test]
@@ -322,7 +406,7 @@ mod tests {
         let mut log = ForecastLog::default();
         for e in 0..MIN_SAMPLES {
             let t0 = 100000.0 * e as f64;
-            log.note(t0, 7, "Sinx", Kind::Conv, 1000.0, 1000.0);
+            log.note(t0, 7, "Sinx", Kind::Conv, 1000.0, 1000.0, "");
             log.resolve(t0 + 9000.0, "Sinx", Kind::Conv);
         }
         assert_eq!(log.factor("Sinx", Kind::Conv), Some(FACTOR_MAX));
