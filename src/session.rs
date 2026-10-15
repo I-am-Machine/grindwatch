@@ -112,6 +112,17 @@ impl Session {
         (all > 0).then(|| est as f64 / all as f64)
     }
 
+    /// Notes hunting seen now (an EXP line, a bar that grew): starts a waiting session, resumes
+    /// an auto-paused one and keeps a running one from pausing as idle. One paused by hand stays
+    /// paused.
+    pub fn activity(&mut self, now: f64) {
+        if self.state == State::Paused {
+            return;
+        }
+        self.wake(now);
+        self.last_event = Some(now);
+    }
+
     pub fn wake(&mut self, now: f64) {
         match self.state {
             State::Waiting => {
@@ -239,6 +250,36 @@ mod tests {
         assert_eq!(s.state, State::Running);
         s.pause();
         s.wake(30.0);
+        assert_eq!(s.state, State::Paused);
+    }
+
+    #[test]
+    fn activity_keeps_the_session_running() {
+        let mut s = Session::default();
+        s.activity(0.0);
+        assert_eq!(s.state, State::Running);
+        // Something seen every 4 minutes with a 5-minute idle pause: no pause, all time counts.
+        for t in (10..=2400).step_by(10) {
+            s.tick(t as f64, 300.0);
+            if t % 240 == 0 {
+                s.activity(t as f64);
+            }
+        }
+        assert_eq!(s.state, State::Running);
+        assert!((s.active_secs - 2400.0).abs() < 1e-6, "{}", s.active_secs);
+        // Nothing for 10 minutes: paused, the idle time taken off; the next activity resumes.
+        for t in (2410..=3000).step_by(10) {
+            s.tick(t as f64, 300.0);
+        }
+        assert_eq!(s.state, State::AutoPaused);
+        assert!((s.active_secs - 2400.0).abs() < 1e-6, "{}", s.active_secs);
+        s.activity(3000.0);
+        s.tick(3010.0, 300.0);
+        assert_eq!(s.state, State::Running);
+        assert!((s.active_secs - 2410.0).abs() < 1e-6, "{}", s.active_secs);
+        // Paused by hand: activity changes nothing.
+        s.pause();
+        s.activity(3020.0);
         assert_eq!(s.state, State::Paused);
     }
 

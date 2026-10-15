@@ -6,7 +6,7 @@ use crate::grabber::{GameWin, Grabber};
 use crate::killwatch::{self, KillShared, Probe, WinKills};
 use crate::perf::{self, Stage};
 use crate::platform;
-use grindwatch::bar::BarTracker;
+use grindwatch::bar::{BarEvent, BarTracker};
 use grindwatch::barsteps::{self, BarSteps};
 use grindwatch::character::{CharRuntime, Verdict};
 use grindwatch::chatbox::{find_chat_boxes, first_tab_open, mask_fingerprint, prepare_mask, read_part_n, slot_lines, text_mask};
@@ -696,6 +696,8 @@ struct Stats {
     known_frac: Option<(f64, f64)>,
     /// Pixel steps of the Base bar for the rough rate when the battle log shows no EXP.
     steps: BarSteps,
+    /// The same for the Job bar (see `job_rate`).
+    job_steps: BarSteps,
     /// Pickups from the battle log: item -> (amount, NPC value), and (time, value) per pickup.
     loot: BTreeMap<String, (u32, u64)>,
     /// (time, item, amount, NPC value) of every pickup, for the rate.
@@ -735,6 +737,7 @@ impl Stats {
             exp_slots: None,
             known_frac: None,
             steps: BarSteps::default(),
+            job_steps: BarSteps::default(),
             loot: BTreeMap::new(),
             loot_times: VecDeque::new(),
             loot_zeny: 0,
@@ -771,6 +774,7 @@ impl Stats {
         self.bar_moved_at = None;
         self.exp_slots = None;
         self.steps.reset();
+        self.job_steps.reset();
         self.loot.clear();
         self.loot_times.clear();
         self.loot_zeny = 0;
@@ -794,6 +798,22 @@ impl Stats {
         self.loot.iter().map(|(item, (n, npc))| book.value(item, *n as u64, *npc)).sum()
     }
 
+    /// Feeds one reading of the Job bar: fraction `f` of a bar `len` px long, `filled` px of it.
+    /// A Job bar that grew is hunting, like a Base bar that grew (see `CharRuntime::tick_chat`):
+    /// the session counts it as activity, so a character whose battle log shows no EXP is not
+    /// paused as idle between two Base pixels while its Job bar moves, and the gain is credited
+    /// even when the session had paused meanwhile.
+    fn job_bar(&mut self, now: f64, f: f64, filled: u32, len: u32, ptable: &ExpTable) {
+        if self.job.settled.is_some_and(|prev| f > prev + self.job.noise() || f < prev - 0.3) {
+            self.rt.session.wake(now);
+        }
+        let credit = self.rt.session.crediting();
+        let ev = self.job.update(f, len, credit, ptable, &mut self.job_level);
+        if matches!(ev, BarEvent::Gain(_) | BarEvent::LevelUp | BarEvent::NoTable(_)) {
+            self.rt.session.activity(now);
+        }
+        self.job_steps.update(now, filled, len);
+    }
 
     /// Base EXP per hour over the last `RATE_WINDOW` seconds of real time (or since reading the
     /// battle log started), the same window for every client. Scaled by the bar when the battle
@@ -1569,14 +1589,39 @@ fn window_problem(id: isize) -> Option<Problem> {
     }
 }
 
+/// Job EXP per hour in percent of the job level. While the battle log delivers EXP lines, the
+/// Job bar's total over the session's active time (the lines tell when the character hunts, so
+/// its pauses are real); else from the Job bar's pixel steps in real time, like the Base rate.
+/// A character whose only sign of hunting is a bar that moves every few minutes is auto-paused
+/// for most of them: its active seconds are a fraction of the hunting time, and the total over
+/// them many times too high.
+fn job_rate(st: &Stats, ptable: &ExpTable, lines_live: bool, enough: bool, now: f64) -> Option<f64> {
+    if lines_live {
+        (enough && st.job.settled.is_some()).then(|| st.job.gained / st.rt.session.active_secs * 3600.0)
+    } else {
+        st.job_steps.rate(need(ptable, st.job_level)? as f64, now)
+    }
+}
+
+/// Readings a bar length needs to count as a frame column seen, not a one-off.
+const MIN_FRAME_READS: u32 = 3;
+/// How many pixels past the frame column stray map pixels extend a reading at most.
+const STRAY_PX: u32 = 10;
+
 /// The true bar length is the longest one seen regularly: covered frames measure less, stray map
-/// pixels after a frame occasionally a few pixels more.
+/// pixels after a frame occasionally a few pixels more. A cover's edge (the chat window's border
+/// imitates a frame column) is read on nearly every tick while the true frame shows only when
+/// nothing covers it, so a few readings of a much longer length outweigh any number of a shorter
+/// one; within the few pixels strays reach, the length read most often wins. (A shorter length
+/// taken for the true one scales every bar gain up by the ratio and reads a fill that runs under
+/// the cover as full.)
 fn typical_bar_len(counts: &HashMap<u32, u32>) -> Option<u32> {
-    let total: u32 = counts.values().sum();
     // Neighbouring lengths (±1) are the same measurement.
     let support = |l: u32| (l.saturating_sub(1)..=l + 1).filter_map(|k| counts.get(&k)).sum::<u32>();
-    let longest = counts.keys().copied().filter(|&l| support(l) * 5 >= total).max().filter(|_| total >= 3)?;
-    (longest.saturating_sub(1)..=longest + 1).filter(|k| counts.contains_key(k)).max_by_key(|k| counts[k])
+    let regular = || counts.keys().copied().filter(|&l| support(l) >= MIN_FRAME_READS);
+    let longest = regular().max()?;
+    let best = regular().filter(|&l| l + STRAY_PX >= longest).max_by_key(|&l| (support(l), std::cmp::Reverse(l)))?;
+    (best.saturating_sub(1)..=best + 1).filter(|k| counts.contains_key(k)).max_by_key(|k| counts[k])
 }
 
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
@@ -3929,8 +3974,7 @@ impl Engine {
                 st.consistent.pop_front();
             }
             if let Some(j) = b.job {
-                let credit = st.rt.session.crediting();
-                st.job.update(j, b.len, credit, &self.ptable, &mut st.job_level);
+                st.job_bar(now, j, b.job_px.0, b.len, &self.ptable);
             }
             // The end of the Base fill under a cover (the chat window): the bar is at least as
             // full as read last, so a much lower reading later is the next level.
@@ -4275,7 +4319,7 @@ impl Engine {
         } else {
             need_lv.and_then(|n| st.steps.rate(n as f64, now))
         };
-        let job_pct_per_h = (enough && st.job.settled.is_some()).then(|| st.job.gained / s.active_secs * 3600.0);
+        let job_pct_per_h = job_rate(st, &self.ptable, lines_live, enough, now);
         let base_frac = st.bars.and_then(|b| b.base);
         // While the end of the fill is covered, carry the last visible fraction forward with the
         // EXP counted since.
@@ -5573,10 +5617,56 @@ mod tests {
 
     #[test]
     fn bar_length_ignores_covered_and_stray_reads() {
-        let counts: HashMap<u32, u32> = [(421, 40), (282, 30), (424, 2), (428, 1), (422, 5)].into_iter().collect();
-        assert_eq!(typical_bar_len(&counts), Some(421));
-        let covered: HashMap<u32, u32> = [(282, 50), (421, 3)].into_iter().collect();
-        assert_eq!(typical_bar_len(&covered), Some(282));
+        let lens = |v: &[(u32, u32)]| typical_bar_len(&v.iter().copied().collect::<HashMap<u32, u32>>());
+        assert_eq!(lens(&[(421, 40), (282, 30), (424, 2), (428, 1), (422, 5)]), Some(421));
+        // The chat window's edge imitates a frame column at 282 px on nearly every tick, the
+        // true frame at 421 px shows only while nothing covers the Job bar's end: three readings
+        // of it are enough. (Taken for 282, every bar gain would be scaled by 421/282 and a Base
+        // fill running under the chat window would read as full instead of unknown.)
+        assert_eq!(lens(&[(282, 50), (421, 3)]), Some(421));
+        // One or two readings of anything are not a frame.
+        assert_eq!(lens(&[(282, 50), (421, 2)]), Some(282));
+        assert_eq!(lens(&[(421, 2)]), None);
+        // Strays after the frame accumulated over hours stay strays: within a few pixels of the
+        // longest, the length read most often is the frame.
+        assert_eq!(lens(&[(421, 40), (424, 5), (428, 3), (282, 500)]), Some(421));
+        assert_eq!(lens(&[(421, 2), (422, 1), (282, 500)]), Some(421));
+    }
+
+    #[test]
+    fn job_rate_of_a_bar_only_character_is_measured_in_real_time() {
+        use grindwatch::session::State;
+        // Lv 66 with a battle log that shows no EXP: the Base bar gains a pixel every 8 minutes,
+        // the Job bar one every 13, the idle pause is 5 minutes. Between two pixels the session
+        // pauses as idle (the pixels are all it sees), so its active seconds are a fraction of
+        // the three hours hunted.
+        let (table, ptable) = (grindwatch::exptable::default_base_table(), pct_table());
+        let parser = ExpParser::new(&grindwatch::parser::ParserConfig::default()).unwrap();
+        let mut st = Stats::new(66);
+        let mut level = 66u32;
+        let (base_s, job_s) = (480.0, 780.0);
+        let (mut t, mut paused) = (0.0, 0);
+        while t <= 3.0 * 3600.0 {
+            let (base_px, job_px) = (100 + (t / base_s) as u32, 50 + (t / job_s) as u32);
+            st.job_bar(t, job_px as f64 / 421.0, job_px, 421, &ptable);
+            st.rt.tick_chat(t, None, Some((base_px as f64 / 421.0, 421)), &parser, &table, 300.0, &mut level, &HuntConfig::default());
+            paused += (st.rt.session.state == State::AutoPaused) as u32;
+            t += 5.0;
+        }
+        let s = &st.rt.session;
+        assert!(paused > 0 && s.active_secs < 0.5 * t, "{} s aktiv von {t}, {paused} Ticks pausiert", s.active_secs);
+        // Every Job pixel was credited, also the ones read while the session was paused.
+        let px = (t / job_s) as u32;
+        assert!((st.job.gained - px as f64 * 100.0 / 421.0).abs() < 1e-6, "{} statt {px} px", st.job.gained);
+        // One pixel of 421 in 13 minutes: 100 / 421 * 60 / 13 = 1,10 % per hour.
+        let want = 100.0 / 421.0 * 3600.0 / job_s;
+        let r = job_rate(&st, &ptable, false, true, t).expect("Rate aus den Pixelschritten");
+        assert!((r - want).abs() / want < 0.12, "{r} statt {want}");
+        // Over the session's active seconds the same gain reads several times too high.
+        let over_active = st.job.gained / s.active_secs * 3600.0;
+        assert!(over_active > 2.0 * want, "{over_active} zu {want}");
+        // With EXP lines the session's pauses are real, and the rate is the total over its time.
+        assert_eq!(job_rate(&st, &ptable, true, true, t), Some(over_active));
     }
 
     #[test]
