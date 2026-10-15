@@ -64,6 +64,39 @@ fn ocr(img: &Rgba) -> Option<Vec<TextLine>> {
 }
 
 #[test]
+fn a_hunting_character_reads_the_store_and_its_item_window_too() {
+    grindwatch::skip_without_fixtures!();
+    let frame = load_png_rgba(&grindwatch::testdata::path().join("shop_frame_affixes.png")).unwrap();
+    let mut db = Prices::embedded();
+    // Autohunt on: the store's window is told by its title bar and read, and the item window
+    // of the picked row goes with it as when not hunting (a store is being looked at).
+    let mut watch = ShopWatch::default();
+    watch.hunting = true;
+    watch.equipment = Some(|item| Some(item.contains("Wand")));
+    let mut read = ocr;
+    let a = watch.scan(&frame, 100.0, &mut db, false, &mut read);
+    assert_eq!(a.kind, Some(StoreKind::Vending));
+    assert_eq!(a.merchant.as_deref(), Some(grindwatch::testdata::real("Haendler_1").as_str()));
+    let b = watch.scan(&frame, 103.0, &mut db, false, &mut read);
+    assert!(b.notes.iter().any(|n| n.contains("an die markierte Zeile Arc Wand (2.599.999 z)")), "{:?}", b.notes);
+    // The inventory alone as the frame: nothing for the OCR while hunting, a read otherwise.
+    let inventory = load_png_rgba(&grindwatch::testdata::path().join("inventory_items_farm.png")).unwrap();
+    let mut reads = |hunting: bool| {
+        let mut watch = ShopWatch::default();
+        watch.hunting = hunting;
+        watch.equipment = Some(|_| Some(false));
+        let mut n = 0;
+        watch.scan(&inventory, 100.0, &mut db, false, &mut |_: &Rgba| {
+            n += 1;
+            Some(Vec::new())
+        });
+        n
+    };
+    assert!(reads(false) > 0, "not hunting: the inventory's window is read as before");
+    assert_eq!(reads(true), 0, "hunting: it is not");
+}
+
+#[test]
 fn a_piece_from_the_picture_to_the_search_by_its_options() {
     grindwatch::skip_without_fixtures!();
     let frame = load_png_rgba(&grindwatch::testdata::path().join("shop_frame_affixes.png")).unwrap();

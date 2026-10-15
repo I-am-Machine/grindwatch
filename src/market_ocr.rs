@@ -2058,6 +2058,21 @@ pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     Some(TextLine { text, x: pen as f32, y: top as f32 + 2.0, w, h: 12.0 })
 }
 
+/// The titles that tell a window worth an OCR while the character hunts: another player's
+/// stores ([`PIXEL_TITLES`]) and the Shop Search.
+const HUNTING_TITLES: [&str; 3] = ["Merchant Shop - ", "Buying Store - ", "Shop Search"];
+
+/// Whether a crop shows the title bar of another player's store or of the Shop Search drawn in
+/// the client's window font (one of [`HUNTING_TITLES`], found column for column like
+/// [`pixel_title`], anywhere in the crop: on a light ground the window runs together with the
+/// ground into one panel, search_screenshot_212458.png, and the title stands wherever the window
+/// does in it): what tells them from the inventory, the equipment or the status window without
+/// an OCR, while the character hunts (see [`ShopWatch::hunting`]).
+pub fn store_title_drawn(crop: &Rgba) -> bool {
+    let ink = &uifont::is_black;
+    HUNTING_TITLES.iter().any(|t| uifont::find(crop, t, (0, crop.w as i32), (0, crop.h as i32), ink).is_some())
+}
+
 /// Whether the read of a window shows rows of a store that may be another player's: rows of items
 /// with a price, no NPC's shop, not the player's own store.
 fn others_store(lines: &[TextLine], db: &mut Prices) -> bool {
@@ -3644,6 +3659,12 @@ pub struct ShopWatch {
     last_capture: Option<u64>,
     /// Keep every picture read and its lines in `Outcome::dev` (tests from real reads).
     pub dev: bool,
+    /// The character is hunting (autohunt on): a window not known to be a store's is read by
+    /// OCR only when its title bar shows another player's store or the Shop Search by its
+    /// pixels ([`store_title_drawn`]), unless a store is being looked at (its item windows
+    /// then). Vendors stand at the farm spots too, and the inventory open for the weight
+    /// changes with every pickup: read for prices, it would cost an OCR a scan for nothing.
+    pub hunting: bool,
     /// Whether an item is a piece of equipment, which goes out only with its item window
     /// (`Some(true)`), or none (`Some(false)`), or not known (`None`: refine, cards and slots
     /// shown tell). `None` here: the client's descriptions (`itemdesc::equipment`).
@@ -3765,8 +3786,14 @@ impl ShopWatch {
             due.push((rank, l.at, k, Some(i)));
         }
         due.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        // While the character hunts, a window not known to be a store's is read only when its
+        // title bar shows one, unless a store is being looked at (its item windows then).
+        let looking_at_store = self.session.is_some() || self.looks.iter().any(|l| l.store);
         for &(_, _, k, li) in &due {
             let (area, crop, fp) = (&panels[k].0, &panels[k].1, panels[k].2);
+            if self.hunting && !looking_at_store && li.is_none_or(|i| !self.looks[i].store) && !store_title_drawn(crop) {
+                continue;
+            }
             // One read for every row, the picked one too, the prices from the pixels put in (see
             // `read_window`). The fingerprint and the pictures kept for tests and tuning stay the
             // window as it is; the lines kept for tests are those parsed (`examples/panelparse`).
@@ -6163,6 +6190,79 @@ mod tests {
         let (n, r) = read(&img, &mut db);
         assert_eq!((n, r.title.as_ref().map(|t| t.pixels)), (2, Some(false)));
         assert_eq!(parse_store(&r.lines, &mut db).merchant.as_deref(), Some("Bandito"));
+    }
+
+    #[test]
+    fn hunting_reads_only_windows_whose_title_bar_shows_a_store() {
+        // A white window with its title drawn in the client's window font.
+        let picture = |title: &str| {
+            let mut img = Rgba::new(300, 120);
+            img.data.fill(255);
+            uifont::paint(&mut img, 16, 8, title, [0, 0, 0, 255]).expect(title);
+            img
+        };
+        assert!(store_title_drawn(&picture("Merchant Shop - Bandito")));
+        assert!(store_title_drawn(&picture("Buying Store - Testkaeufer")));
+        assert!(store_title_drawn(&picture("Shop Search")));
+        for other in ["Inventory", "Equipment", "Merchant Shop", "Status", "Basic Information"] {
+            assert!(!store_title_drawn(&picture(other)), "{other}");
+        }
+        // A window in a frame of a dark world: the character hunting, the watcher asks the OCR
+        // for the store's window and not for the other one; not hunting, for both as before.
+        let frame = |title: &str| {
+            let mut img = Rgba::new(640, 400);
+            for px in img.data.chunks_exact_mut(4) {
+                px[..3].copy_from_slice(&[52, 78, 40]);
+            }
+            let mut win = Rgba::new(320, 160);
+            win.data.fill(255);
+            uifont::paint(&mut win, 16, 8, title, [0, 0, 0, 255]).expect(title);
+            uifont::paint(&mut win, 60, 50, "Driller Card", [0, 0, 0, 255]).unwrap();
+            uifont::paint(&mut win, 60, 80, "Red Potion", [0, 0, 0, 255]).unwrap();
+            draw_price(&mut win, 200, 50, "150,000 Z", [0, 0, 255], None);
+            for y in 0..win.h {
+                for x in 0..win.w {
+                    let (s, d) = (((y * win.w + x) * 4) as usize, (((y + 100) * img.w + x + 100) * 4) as usize);
+                    img.data[d..d + 4].copy_from_slice(&win.data[s..s + 4]);
+                }
+            }
+            img
+        };
+        let mut db = Prices::embedded();
+        let mut reads = |frame: &Rgba, hunting: bool| {
+            let mut watch = ShopWatch::default();
+            watch.hunting = hunting;
+            watch.equipment = Some(|_| Some(false));
+            let mut n = 0;
+            watch.scan(frame, 100.0, &mut db, false, &mut |_: &Rgba| {
+                n += 1;
+                Some(Vec::new())
+            });
+            n
+        };
+        let (store, inventory) = (frame("Merchant Shop - Bandito"), frame("Inventory"));
+        assert!(reads(&inventory, false) > 0, "not hunting: the window is read as before");
+        assert_eq!(reads(&inventory, true), 0, "hunting: the inventory is not read");
+        assert!(reads(&store, true) > 0, "hunting: the store's window is");
+    }
+
+    #[test]
+    fn the_captures_show_their_titles_to_a_hunting_character() {
+        crate::skip_without_fixtures!();
+        // Vending windows, the title bar read from the pixels or not (4136: a tooltip over it).
+        for stem in ["11935", "183254", "141564", "178667", "18255"] {
+            let (img, _) = capture(stem);
+            assert!(store_title_drawn(&img), "{stem}");
+        }
+        // The Shop Search's window in its capture, found among the light panels of the picture.
+        let search = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join("search_screenshot_212458.png")).unwrap();
+        let crops: Vec<Rgba> = with_flat_panels(&search).iter().filter_map(|p| read_area(&search, p)).map(|a| search.crop(a.x as i32, a.y as i32, a.w, a.h)).collect();
+        assert!(!crops.is_empty() && crops.iter().any(store_title_drawn), "{} panels", crops.len());
+        // The inventory is no store, in any look of the client.
+        for name in ["inventory_items_farm.png", "inventory_classic.png", "inventory_bianca.png"] {
+            let img = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            assert!(!store_title_drawn(&img), "{name}");
+        }
     }
 
     #[test]

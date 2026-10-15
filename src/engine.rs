@@ -3514,19 +3514,23 @@ impl Engine {
         perf::add(Stage::FullScan, scan_start.elapsed().saturating_sub(ocr_dur + calc_dur + shop_dur));
     }
 
-    /// Prices in player stores (see `grindwatch::market_ocr`): while the character is not hunting,
-    /// the light windows of the picture are looked at, at most one read by OCR per scan and only
-    /// when its pixels changed, and the rows of a store window go to the market thread. Returns
-    /// the OCR time. Nothing is sent to the game; it is all read from the picture.
+    /// Prices in player stores (see `grindwatch::market_ocr`): the light windows of the picture
+    /// are looked at, at most one read by OCR per scan and only when its pixels changed, and the
+    /// rows of a store window go to the market thread. While the character hunts, only a window
+    /// whose title bar shows a store gets the OCR (`ShopWatch::hunting`): vendors stand at the
+    /// farm spots too, and up to 1.3.26 a hunting character's stores went unread. Returns the
+    /// OCR time. Nothing is sent to the game; it is all read from the picture.
     fn market_scan(&mut self, id: isize, frame: &Rgba, now: f64) -> Duration {
         if !grindwatch::market::scanning() {
             return Duration::ZERO;
         }
         let Some(c) = self.clients.get(&id) else { return Duration::ZERO };
-        // Stores stand in towns: a hunting character has none open, and its scans stay cheap.
-        if c.autohunt == Some(AutoHunt::On) || c.switch.is_some() || c.loading || c.confirm || c.lobby.is_some() {
+        if c.switch.is_some() || c.loading || c.confirm || c.lobby.is_some() {
             return Duration::ZERO;
         }
+        // A hunting character's scans stay cheap: only a window whose title bar shows a store
+        // gets the OCR (see `ShopWatch::hunting`).
+        let hunting = c.autohunt == Some(AutoHunt::On);
         // Only a map read since the last warp or relog: a stale one put prices on the old farm map.
         // Stores stand in towns: a map known only by its minimap's picture counts when it is one.
         let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m)));
@@ -3534,6 +3538,7 @@ impl Engine {
         // The client's market reading ran before this scan (the test mode's record notes it).
         let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
+        watch.hunting = hunting;
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
         // Test mode for the market reading (`debug/markt-test.flag`): the scans are recorded as a
         // walk to replay in `debug/markt-test/` (`grindwatch::marketrec`, `examples/walkreplay.rs`).
