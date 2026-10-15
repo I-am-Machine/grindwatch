@@ -807,46 +807,50 @@ fn font_definitions() -> egui::FontDefinitions {
     fonts
 }
 
+/// The app's fonts and look: dark, its colours, rounded widgets.
+fn set_app_look(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+    let mut style = (*ctx.global_style()).clone();
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = BG;
+    v.window_fill = SURFACE;
+    v.extreme_bg_color = BG;
+    v.widgets.noninteractive.bg_fill = SURFACE;
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.inactive.bg_fill = SURFACE;
+    v.widgets.inactive.weak_bg_fill = SURFACE;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.inactive.corner_radius = CornerRadius::same(8);
+    v.widgets.hovered.bg_fill = LINE;
+    v.widgets.hovered.weak_bg_fill = LINE;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, MUTED);
+    v.widgets.hovered.corner_radius = CornerRadius::same(8);
+    v.widgets.active.bg_fill = LINE;
+    v.widgets.active.weak_bg_fill = LINE;
+    v.widgets.active.corner_radius = CornerRadius::same(8);
+    v.widgets.open.bg_fill = LINE;
+    v.widgets.open.weak_bg_fill = LINE;
+    v.widgets.open.corner_radius = CornerRadius::same(8);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(255, 173, 33, 60);
+    v.selection.stroke = Stroke::new(1.0, BASE);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0, LINE);
+    style.visuals = v;
+    style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+    style.interaction.selectable_labels = false;
+    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style.text_styles.insert(egui::TextStyle::Body, reg(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, reg(14.0));
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_global_style(style);
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, _first_start: bool) -> Self {
-        cc.egui_ctx.set_fonts(font_definitions());
-
-        let mut style = (*cc.egui_ctx.global_style()).clone();
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = BG;
-        v.window_fill = SURFACE;
-        v.extreme_bg_color = BG;
-        v.widgets.noninteractive.bg_fill = SURFACE;
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-        v.widgets.inactive.bg_fill = SURFACE;
-        v.widgets.inactive.weak_bg_fill = SURFACE;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-        v.widgets.inactive.corner_radius = CornerRadius::same(8);
-        v.widgets.hovered.bg_fill = LINE;
-        v.widgets.hovered.weak_bg_fill = LINE;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, MUTED);
-        v.widgets.hovered.corner_radius = CornerRadius::same(8);
-        v.widgets.active.bg_fill = LINE;
-        v.widgets.active.weak_bg_fill = LINE;
-        v.widgets.active.corner_radius = CornerRadius::same(8);
-        v.widgets.open.bg_fill = LINE;
-        v.widgets.open.weak_bg_fill = LINE;
-        v.widgets.open.corner_radius = CornerRadius::same(8);
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(255, 173, 33, 60);
-        v.selection.stroke = Stroke::new(1.0, BASE);
-        v.window_corner_radius = CornerRadius::same(10);
-        v.menu_corner_radius = CornerRadius::same(10);
-        v.window_stroke = Stroke::new(1.0, LINE);
-        style.visuals = v;
-        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-        style.interaction.selectable_labels = false;
-        style.spacing.button_padding = Vec2::new(10.0, 5.0);
-        style.text_styles.insert(egui::TextStyle::Body, reg(14.0));
-        style.text_styles.insert(egui::TextStyle::Button, reg(14.0));
-        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
-        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
-        cc.egui_ctx.set_global_style(style);
+        set_app_look(&cc.egui_ctx);
 
         let icon = grindwatch::imageops::load_png_rgba_bytes(ICON).ok().map(|i| {
             cc.egui_ctx.load_texture("icon", egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.data), TextureOptions::LINEAR)

@@ -28,6 +28,10 @@ const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
 /// Pieces of equipment not stored for want of their item window are named this long after.
 const UNCHECKED_SHOWN_SECS: i64 = 2 * 3600;
+/// What the name in an offer is: a vending window names its merchant, the Shop Search the store.
+const WHO_MERCHANT_TIP: &str = "Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.";
+const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.";
+const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt das Stück.";
 /// Why a piece card shows no options, and what reads them.
 const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
 const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
@@ -259,6 +263,30 @@ fn piece_at(piece: &Offer, offers: &[Offer]) -> Option<usize> {
 }
 
 /// A colour of the game's item window on this dark one, by its role (see `itemdesc::tone`).
+/// A line of an item's data as the game writes it, its name, " : " and its value ("Type :
+/// Accessory", "Required Level : 60"): the name (plain) and the value's spans. Text that only has
+/// a colon in it ("Ratio: 1:2", a sentence ending in ":") is none.
+fn desc_fact(spans: &[(Option<itemdesc::Rgb>, &str)]) -> Option<(String, Vec<(Option<itemdesc::Rgb>, String)>)> {
+    let plain: String = spans.iter().map(|(_, t)| *t).collect();
+    let at = plain.find(" : ")?;
+    let name = plain[..at].trim();
+    if name.is_empty() || name.chars().count() > 24 || !name.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '.' || c == '\'') || plain[at + 3..].trim().is_empty() {
+        return None;
+    }
+    // The value's spans: what follows " : ", in its colours.
+    let mut value = Vec::new();
+    let mut pos = 0;
+    for (c, t) in spans {
+        let (start, end) = (pos, pos + t.len());
+        pos = end;
+        let from = start.max(at + 3);
+        if from < end {
+            value.push((*c, t[from - start..].to_string()));
+        }
+    }
+    Some((name.to_string(), value))
+}
+
 fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
     match itemdesc::tone(c) {
         Tone::Text => TEXT,
@@ -452,7 +480,7 @@ impl App {
         self.market_search(ui, &st);
         if let Some(item) = self.market.selected.clone() {
             ui.add_space(10.0);
-            self.market_detail(ui, &st, &item);
+            self.market.market_detail(ui, &st, &item);
         }
         Self::unchecked_notice(ui, &st);
         if st.cfg.server_on {
@@ -828,10 +856,13 @@ impl App {
         (edit, changed)
     }
 
+}
+
+impl MarketUi {
     /// The picture of an item as a texture, once read from the game (in the background: the page
     /// repaints a moment later).
     fn item_icon(&mut self, ctx: &egui::Context, item: &str) -> Option<egui::TextureId> {
-        if let Some(t) = self.market.icons.get(item) {
+        if let Some(t) = self.icons.get(item) {
             return t.as_ref().map(|t| t.id());
         }
         match grindwatch::itemicons::get(item) {
@@ -839,12 +870,12 @@ impl App {
                 let img = egui::ColorImage::from_rgba_unmultiplied([icon.w as usize, icon.h as usize], &icon.rgba);
                 let tex = ctx.load_texture(format!("item:{}", item), img, egui::TextureOptions::NEAREST);
                 let id = tex.id();
-                self.market.icons.insert(item.to_string(), Some(tex));
+                self.icons.insert(item.to_string(), Some(tex));
                 Some(id)
             }
             None => {
                 if !grindwatch::itemicons::known(item) {
-                    self.market.icons.insert(item.to_string(), None);
+                    self.icons.insert(item.to_string(), None);
                 } else if grindwatch::itemicons::pending() {
                     ctx.request_repaint_after(Duration::from_millis(150));
                 }
@@ -852,6 +883,9 @@ impl App {
             }
         }
     }
+}
+
+impl App {
 
     /// An item picture 24 px high with its left edge at `left`, centred on `y`.
     fn paint_icon(p: &egui::Painter, tex: Option<egui::TextureId>, left: f32, y: f32) {
@@ -966,7 +1000,7 @@ impl App {
                 for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
                     let selected = self.market.selected.as_deref() == Some(h.item.as_str());
                     let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
-                    let tex = self.item_icon(ui.ctx(), &h.item);
+                    let tex = self.market.item_icon(ui.ctx(), &h.item);
                     let p = ui.painter();
                     if selected || row.hovered() {
                         p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
@@ -1017,7 +1051,7 @@ impl App {
         ui.add_space(2.0);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
-            let tex = self.item_icon(ui.ctx(), &o.item);
+            let tex = self.market.item_icon(ui.ctx(), &o.item);
             let p = ui.painter();
             if row.hovered() {
                 p.rect_filled(r, CornerRadius::same(8), SURFACE);
@@ -1062,12 +1096,15 @@ impl App {
         }
     }
 
+}
+
+impl MarketUi {
     fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, item: &str) {
         let detail = (st.detail.key == item).then_some(&st.detail);
         let failed = detail.is_some_and(|d| !d.busy && matches!(d.result, Some(Err(_))));
         let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
-        if self.market.detail_at.is_none_or(|t| t.elapsed() >= due) {
-            self.market.detail_at = Some(Instant::now());
+        if self.detail_at.is_none_or(|t| t.elapsed() >= due) {
+            self.detail_at = Some(Instant::now());
             market::detail(item);
         }
         ui.ctx().request_repaint_after(due);
@@ -1081,13 +1118,14 @@ impl App {
                 ui.label(RichText::new(item).font(semi(16.0)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
-                        self.market.selected = None;
-                        self.market.piece = None;
+                        self.selected = None;
+                        self.piece = None;
                     }
-                    let open = self.market.item_desc_open;
+                    // The item's text; an open piece card shows it already.
+                    let open = self.item_desc_open;
                     let label = RichText::new("Beschreibung").font(reg(12.5)).color(if open { TEXT } else { MUTED });
-                    if ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
-                        self.market.item_desc_open = !open;
+                    if self.piece.is_none() && ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
+                        self.item_desc_open = !open;
                     }
                 });
             });
@@ -1096,8 +1134,9 @@ impl App {
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
                 ui.label(RichText::new(format!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
             }
-            // The item's text from the game, also when nobody offers it.
-            if self.market.item_desc_open {
+            // The item's text from the game, also when nobody offers it; with a piece open its card
+            // shows it.
+            if self.item_desc_open && self.piece.is_none() {
                 ui.add_space(6.0);
                 egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1127,22 +1166,22 @@ impl App {
                     ui.add_space(8.0);
                     self.offers_list(ui, &d.offers);
                     // The piece opened: as listed now, else as it was clicked.
-                    let piece = self.market.piece.as_ref().map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
+                    let piece = self.piece.as_ref().map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
                     if let Some(piece) = piece {
                         ui.add_space(10.0);
                         self.piece_card(ui, item, &piece);
                     }
                     ui.add_space(14.0);
-                    Self::market_prices(ui, d);
+                    App::market_prices(ui, d);
                 }
             }
         });
     }
 
     /// Every price the item was seen at lately, newest first, as a table: the exact price, who
-    /// sells or buys (and the store's title), the map, the day and time, and the piece's cards,
-    /// enchantments and options under the merchant (descriptions on hover). A click on the
-    /// merchant or "Details" opens the piece's card below the table.
+    /// sells or buys (the merchant, or the store's title of the Shop Search) and where, the day
+    /// and time, and the piece's cards, enchantments and options under the merchant (descriptions
+    /// on hover). A click on a row or "Details" opens the piece's card below the table.
     fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer]) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
@@ -1153,10 +1192,12 @@ impl App {
             ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
             return;
         }
-        let all = self.market.all_offers;
+        let all = self.all_offers;
         let shown = if all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
-        let open = self.market.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
+        let open = self.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
         let mut clicked = None;
+        // The middle column takes what price and time leave: the table spans the page.
+        let who_w = (ui.available_width() - 200.0).max(160.0);
         let head = |ui: &mut egui::Ui, t: &str| {
             ui.label(RichText::new(t).font(semi(11.0)).color(MUTED));
         };
@@ -1166,50 +1207,62 @@ impl App {
             r if r % 2 == 1 => Some(style.visuals.faint_bg_color),
             _ => None,
         };
-        egui::Grid::new("market_offers").num_columns(4).with_row_color(rows).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
+        egui::Grid::new("market_offers").num_columns(3).with_row_color(rows).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
             head(ui, "Preis");
-            head(ui, "Händler · Shop");
-            head(ui, "Map");
+            head(ui, "Händler oder Laden · Ort");
             head(ui, "Gesehen");
             ui.end_row();
             for (i, o) in offers[..shown].iter().enumerate() {
                 let selling = o.kind == StoreKind::Vending;
                 let color = if selling { BASE } else { JOB };
                 let is_open = open == Some(i);
-                // Price, map and time open the piece too (the merchant's cell has its own links,
-                // and the tooltips of its cards and enchantments).
+                // Price and time open the piece too (the merchant's cell has its own links, and
+                // the tooltips of its cards and enchantments).
                 let opens = |r: egui::Response| r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                // The price on one line: a number broken over three is no price to read.
                 let price = ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color));
+                    ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color)).wrap_mode(egui::TextWrapMode::Extend));
                     let mut sub = if selling { "verkauft" } else { "kauft an" }.to_string();
                     if let Some(a) = o.amount.filter(|a| *a > 1) {
                         sub.push_str(&format!(" · {} Stk.", fmt_int(a as u64)));
                     }
-                    ui.label(RichText::new(sub).font(reg(10.5)).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(sub).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
                 });
                 if opens(price.response) {
                     clicked = Some(i);
                 }
                 ui.vertical(|ui| {
-                    ui.set_max_width(260.0);
+                    ui.set_min_width(who_w);
+                    ui.set_max_width(who_w);
+                    // Who: a vending window names its merchant (its title bar), the Shop Search the
+                    // store's title (the sign over the merchant) and no merchant.
                     let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
-                    let name = match merchant {
-                        "" => RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED),
-                        m => RichText::new(m).font(semi(13.0)).color(TEXT),
+                    let (name, tip) = match (merchant, shop) {
+                        ("", "") => (RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED), WHO_UNKNOWN_TIP),
+                        ("", s) => (RichText::new(format!("„{s}“")).font(semi(13.0)).color(TEXT), WHO_SHOP_TIP),
+                        (m, _) => (RichText::new(m).font(semi(13.0)).color(TEXT), WHO_MERCHANT_TIP),
                     };
                     let name = ui.add(egui::Label::new(name).sense(Sense::click()));
-                    if name.on_hover_text("Stück ansehen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    if name.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         clicked = Some(i);
                     }
-                    if !shop.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(format!("„{}“", shop)).font(reg(11.0)).color(MUTED)).wrap());
+                    // What the name is, and where: the map, or the Shop Search (no map).
+                    let mut sub: Vec<String> = match (merchant, shop) {
+                        ("", "") => Vec::new(),
+                        ("", _) => vec!["Laden, Händler unbekannt".to_string()],
+                        (_, "") => vec!["Händler".to_string()],
+                        (_, s) => vec![format!("Händler, Laden „{s}“")],
+                    };
+                    sub.extend(offer_place(o));
+                    if !sub.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(tip);
                     }
                     for (c, k) in card_counts(&o.cards) {
-                        ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| Self::desc_tooltip(ui, c));
+                        ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
                     for a in &o.affixes {
                         if itemdesc::is_enchant(a) {
-                            ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| Self::desc_tooltip(ui, a));
+                            ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
                         } else {
                             ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
                         }
@@ -1219,13 +1272,11 @@ impl App {
                         clicked = Some(i);
                     }
                 });
-                let map = offer_place(o).unwrap_or_else(|| "–".to_string());
-                let map = ui.label(RichText::new(map).font(reg(12.0)).color(TEXT));
                 let seen = ui.vertical(|ui| {
-                    ui.label(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT));
-                    ui.label(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend));
+                    ui.add(egui::Label::new(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
                 });
-                if opens(map) | opens(seen.response) {
+                if opens(seen.response) {
                     clicked = Some(i);
                 }
                 ui.end_row();
@@ -1233,16 +1284,16 @@ impl App {
         });
         if let Some(i) = clicked {
             if open == Some(i) {
-                self.market.piece = None;
+                self.piece = None;
             } else {
-                self.market.piece = Some(offers[i].clone());
-                self.market.piece_scroll = true;
+                self.piece = Some(offers[i].clone());
+                self.piece_scroll = true;
             }
         }
         if offers.len() > OFFERS_SHOWN {
             let text = if all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
             if ui.add(egui::Button::new(RichText::new(text).font(reg(12.0)).color(MUTED)).frame(false)).clicked() {
-                self.market.all_offers = !all;
+                self.all_offers = !all;
             }
         }
     }
@@ -1269,7 +1320,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
-                        self.market.piece = None;
+                        self.piece = None;
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         let title = match slots {
@@ -1277,23 +1328,24 @@ impl App {
                             None => item.to_string(),
                         };
                         ui.add(egui::Label::new(RichText::new(title).font(semi(15.0)).color(TEXT)).wrap());
+                        // The price, then who, where and when on a line of their own.
                         let selling = o.kind == StoreKind::Vending;
                         let mut job = egui::text::LayoutJob::default();
-                        let muted = egui::TextFormat { font_id: reg(11.5), color: MUTED, ..Default::default() };
-                        job.append(if selling { "Verkauf " } else { "Ankauf " }, 0.0, muted.clone());
-                        job.append(&format!("{} z", fmt_int(o.price)), 0.0, egui::TextFormat { font_id: semi(11.5), color: if selling { BASE } else { JOB }, ..Default::default() });
+                        job.append(if selling { "Verkauf " } else { "Ankauf " }, 0.0, egui::TextFormat { font_id: reg(12.0), color: MUTED, ..Default::default() });
+                        job.append(&format!("{} z", fmt_int(o.price)), 0.0, egui::TextFormat { font_id: semi(12.0), color: if selling { BASE } else { JOB }, ..Default::default() });
+                        ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                         let mut rest = Vec::new();
                         match (o.merchant.trim(), o.shop.trim()) {
                             ("", "") => {}
-                            ("", s) => rest.push(format!("„{}“", s)),
-                            (m, _) => rest.push(m.to_string()),
+                            ("", s) => rest.push(format!("Laden „{}“", s)),
+                            (m, "") => rest.push(format!("Händler {m}")),
+                            (m, s) => rest.push(format!("Händler {m}, Laden „{s}“")),
                         }
                         if let Some(place) = offer_place(o) {
                             rest.push(place);
                         }
                         rest.push(ago(o.seen_at));
-                        job.append(&format!(" · {}", rest.join(" · ")), 0.0, muted);
-                        ui.add(egui::Label::new(job).wrap());
+                        ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
                     });
                 });
             });
@@ -1310,10 +1362,10 @@ impl App {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for a in &options {
-                Self::option_box(ui, a, AFFIX);
+                App::option_box(ui, a, AFFIX);
             }
             if options.is_empty() && gear {
-                Self::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
+                App::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
             }
         });
         // The slots: cards, then enchantments, then what is free (when the client knows how
@@ -1345,7 +1397,7 @@ impl App {
                         }
                     }
                     for _ in 0..free {
-                        Self::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
+                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
                     }
                 });
             });
@@ -1359,11 +1411,14 @@ impl App {
                 self.description(ui, name);
             });
         }
-        if std::mem::take(&mut self.market.piece_scroll) {
+        if std::mem::take(&mut self.piece_scroll) {
             let shown = Rect::from_min_max(Pos2::new(ui.min_rect().left(), top), Pos2::new(ui.min_rect().right(), ui.cursor().top()));
             ui.scroll_to_rect(shown, None);
         }
     }
+}
+
+impl App {
 
     /// One of the boxes under an item window, as the game draws them: a thin frame across the
     /// window's width with the option's text.
@@ -1398,22 +1453,28 @@ impl App {
         resp
     }
 
+}
+
+impl MarketUi {
     /// A card or enchantment of the piece as a chip: its description on hover, unfolded below the
     /// slots on a click. Returns whether it is unfolded.
     fn desc_chip(&mut self, ui: &mut egui::Ui, name: &str, color: Color32) -> bool {
-        let on = self.market.open_desc.contains(name);
-        let resp = Self::chip(ui, name, color, on).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let resp = if on { resp } else { resp.on_hover_ui(|ui| Self::desc_tooltip(ui, name)) };
+        let on = self.open_desc.contains(name);
+        let resp = App::chip(ui, name, color, on).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = if on { resp } else { resp.on_hover_ui(|ui| App::desc_tooltip(ui, name)) };
         if resp.clicked() {
             if on {
-                self.market.open_desc.remove(name);
+                self.open_desc.remove(name);
             } else {
-                self.market.open_desc.insert(name.to_string());
+                self.open_desc.insert(name.to_string());
             }
             return !on;
         }
         on
     }
+}
+
+impl App {
 
     /// A thin line across: the game's rule of dashes.
     fn rule(ui: &mut egui::Ui) {
@@ -1422,14 +1483,45 @@ impl App {
     }
 
     /// A description as the game's item window shows it: its colours by their role on this dark
-    /// window, a line of dashes as a thin rule, an empty line as a small gap.
+    /// window, a line of dashes as a thin rule, an empty line as a small gap. The item's data
+    /// under the rule ("Type : Accessory", "Weight : 10") as a table: the names in one column,
+    /// the values beside them.
     fn desc_block(ui: &mut egui::Ui, lines: &[String]) {
         ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
             let mut colour = None;
+            let mut facts: Vec<(String, Vec<(Option<itemdesc::Rgb>, String)>)> = Vec::new();
+            let mut table = 0;
+            let mut flush = |ui: &mut egui::Ui, facts: &mut Vec<(String, Vec<(Option<itemdesc::Rgb>, String)>)>| {
+                if facts.is_empty() {
+                    return;
+                }
+                table += 1;
+                egui::Grid::new(ui.id().with(("desc_facts", table))).num_columns(2).spacing(Vec2::new(14.0, 3.0)).show(ui, |ui| {
+                    for (name, value) in facts.drain(..) {
+                        ui.label(RichText::new(name).font(reg(12.0)).color(MUTED));
+                        let mut job = egui::text::LayoutJob::default();
+                        for (c, t) in &value {
+                            // The game greys its values out; beside their names they are the text.
+                            let tone = match game_colour(*c) {
+                                MUTED => TEXT,
+                                other => other,
+                            };
+                            job.append(t, 0.0, egui::TextFormat { font_id: reg(12.0), color: tone, ..Default::default() });
+                        }
+                        ui.add(egui::Label::new(job).wrap());
+                        ui.end_row();
+                    }
+                });
+            };
             for line in lines {
                 let (spans, end) = itemdesc::spans(line, colour);
                 colour = end;
+                if let Some(fact) = desc_fact(&spans) {
+                    facts.push(fact);
+                    continue;
+                }
+                flush(ui, &mut facts);
                 if itemdesc::is_rule(line) {
                     Self::rule(ui);
                     continue;
@@ -1444,6 +1536,7 @@ impl App {
                 }
                 ui.add(egui::Label::new(job).wrap());
             }
+            flush(ui, &mut facts);
         });
     }
 
@@ -1471,27 +1564,35 @@ impl App {
         }
     }
 
+}
+
+impl MarketUi {
     /// The description of an item and, for names the client has several texts for (Sword with 3
     /// or 4 slots), a switch between them.
     fn description(&mut self, ui: &mut egui::Ui, name: &str) {
         let Some(item) = itemdesc::get(name).filter(|i| !i.texts.is_empty()) else {
-            return Self::no_description(ui);
+            return App::no_description(ui);
         };
         let n = item.texts.len();
         let key = item.name.to_lowercase();
-        let at = self.market.desc_variant.get(&key).copied().unwrap_or(0).min(n - 1);
-        Self::desc_block(ui, &item.texts[at].lines);
+        let at = self.desc_variant.get(&key).copied().unwrap_or(0).min(n - 1);
+        App::desc_block(ui, &item.texts[at].lines);
         if n > 1 {
             ui.add_space(2.0);
             let label = RichText::new(format!("Variante {} von {} ›", at + 1, n)).font(reg(11.5)).color(MUTED);
             let tip = "Das Spiel hat für diesen Namen mehrere Beschreibungen, etwa für verschiedene Slots. Welche das Stück hat, zeigt das Item-Fenster im Spiel.";
             if ui.add(egui::Button::new(label).frame(false)).on_hover_text(tip).clicked() {
-                self.market.desc_variant.insert(key, (at + 1) % n);
+                self.desc_variant.insert(key, (at + 1) % n);
             }
         }
     }
+}
+
+impl App {
 
     fn market_prices(ui: &mut egui::Ui, d: &ItemDetail) {
+        ui.label(RichText::new("Preise").font(semi(14.0)).color(TEXT));
+        ui.add_space(2.0);
         ui.columns(2, |cols| {
             Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler verkaufen", &d.prices.vending, BASE);
             Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB);
@@ -1511,41 +1612,62 @@ impl App {
         Self::history_chart(ui, &d.history);
     }
 
+    /// One kind of store's prices in a box: the 7 days' median large, under it a small table of
+    /// the last 24 hours, the count, the range and the last sighting.
     fn kind_card(ui: &mut egui::Ui, title: &str, sub: &str, k: &KindStats, color: Color32) {
-        ui.label(RichText::new(title).font(semi(13.0)).color(color)).on_hover_text(sub);
-        let Some(week) = &k.week else {
-            ui.label(RichText::new("keine Preise in den letzten 7 Tagen").font(reg(11.5)).color(MUTED));
-            if let Some(t) = k.last_seen {
-                ui.label(RichText::new(format!("zuletzt gesehen {}", ago(t))).font(reg(11.5)).color(MUTED));
-            }
-            return;
-        };
-        ui.label(RichText::new(format!("{} z", fmt_int(week.median))).font(semi(17.0)).color(TEXT)).on_hover_text("Median der letzten 7 Tage");
-        let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
-        let line = |ui: &mut egui::Ui, label: &str, s: &market::Stats| {
-            ui.label(RichText::new(format!("{}: {} z · {}", label, fmt_int(s.median), count(s.count))).font(reg(11.5)).color(MUTED))
-                .on_hover_text(format!("Median {} z, niedrigster {} z, höchster {} z (ohne Ausreißer über dem Zehnfachen)", fmt_int(s.median), fmt_int(s.min), fmt_int(s.max)));
-        };
-        match &k.day {
-            Some(day) => line(ui, "24 Std.", day),
-            None => {
-                ui.label(RichText::new("24 Std.: keine Preise").font(reg(11.5)).color(MUTED));
-            }
-        }
-        line(ui, "7 Tage", week);
-        if week.min != week.max {
-            ui.label(RichText::new(format!("{} bis {} z", fmt_int(week.min), fmt_int(week.max))).font(reg(11.5)).color(MUTED))
-                .on_hover_text("Niedrigster und höchster Preis der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen)");
-        }
-        if let Some(t) = k.last_seen {
-            ui.label(RichText::new(format!("zuletzt gesehen {}", ago(t))).font(reg(11.5)).color(MUTED));
-        }
+        egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).font(semi(12.5)).color(color)).on_hover_text(sub);
+            let Some(week) = &k.week else {
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(RichText::new("keine Preise in den letzten 7 Tagen").font(reg(11.5)).color(MUTED)).wrap());
+                if let Some(t) = k.last_seen {
+                    ui.label(RichText::new(format!("zuletzt gesehen {}", ago(t))).font(reg(11.5)).color(MUTED));
+                }
+                return;
+            };
+            ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(week.median))).font(semi(18.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend))
+                .on_hover_text("Median der letzten 7 Tage");
+            ui.label(RichText::new("Median, 7 Tage").font(reg(10.5)).color(MUTED));
+            ui.add_space(6.0);
+            let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
+            egui::Grid::new(ui.id().with(title)).num_columns(2).spacing(Vec2::new(10.0, 3.0)).show(ui, |ui| {
+                let row = |ui: &mut egui::Ui, name: &str, value: String, more: String| {
+                    ui.label(RichText::new(name).font(reg(11.5)).color(MUTED));
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(&value, 0.0, egui::TextFormat { font_id: reg(11.5), color: TEXT, ..Default::default() });
+                    if !more.is_empty() {
+                        job.append(&format!("  {more}"), 0.0, egui::TextFormat { font_id: reg(11.5), color: MUTED, ..Default::default() });
+                    }
+                    let r = ui.add(egui::Label::new(job).wrap());
+                    ui.end_row();
+                    r
+                };
+                match &k.day {
+                    Some(day) => {
+                        row(ui, "24 Std.", format!("{} z", fmt_int(day.median)), count(day.count))
+                            .on_hover_text(format!("Median der letzten 24 Stunden; {} bis {} z", fmt_int(day.min), fmt_int(day.max)));
+                    }
+                    None => {
+                        row(ui, "24 Std.", "–".into(), "keine Preise".into());
+                    }
+                }
+                row(ui, "7 Tage", count(week.count), String::new());
+                if week.min != week.max {
+                    row(ui, "Spanne", format!("{} – {} z", fmt_int(week.min), fmt_int(week.max)), String::new())
+                        .on_hover_text("Niedrigster und höchster Preis der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen)");
+                }
+                if let Some(t) = k.last_seen {
+                    row(ui, "Zuletzt", ago(t), String::new());
+                }
+            });
+        });
     }
 
     /// Daily medians of both kinds as lines over the last 30 days; the day under the pointer is
     /// spelled out at the top.
     fn history_chart(ui: &mut egui::Ui, days: &[HistoryDay]) {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 130.0), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 150.0), Sense::hover());
         let p = ui.painter_at(rect);
         p.rect_filled(rect, CornerRadius::same(8), BG);
         let today = market::day_of(chrono::Utc::now().timestamp());
@@ -1568,16 +1690,34 @@ impl App {
         let (lo, hi) = (*all.iter().min().unwrap() as f64, *all.iter().max().unwrap() as f64);
         let pad = ((hi - lo) * 0.12).max(hi * 0.05).max(1.0);
         let (lo, hi) = ((lo - pad).max(0.0), hi + pad);
-        let plot = Rect::from_min_max(rect.min + Vec2::new(54.0, 22.0), rect.max - Vec2::new(10.0, 20.0));
+        // The prices at the lines, top, middle and bottom: the plot starts right of the widest.
+        let marks = [hi, (hi + lo) / 2.0, lo];
+        let label_w = marks.iter().map(|v| p.layout_no_wrap(zeny_short(*v), reg(10.0), MUTED).size().x).fold(0.0, f32::max);
+        let plot = Rect::from_min_max(rect.min + Vec2::new(label_w + 18.0, 22.0), rect.max - Vec2::new(12.0, 22.0));
         let x_of = |n: i64| plot.left() + (n - first) as f32 / 29.0 * plot.width();
         let y_of = |v: u64| plot.bottom() - ((v as f64 - lo) / (hi - lo)) as f32 * plot.height();
-        for (v, align) in [(hi, plot.top()), (lo, plot.bottom())] {
-            p.line_segment([Pos2::new(plot.left(), align), Pos2::new(plot.right(), align)], Stroke::new(1.0, LINE));
-            p.text(Pos2::new(plot.left() - 6.0, align), Align2::RIGHT_CENTER, zeny_short(v), reg(10.0), MUTED);
+        for (k, v) in marks.iter().enumerate() {
+            let y = plot.bottom() - ((v - lo) / (hi - lo)) as f32 * plot.height();
+            let line = if k == 1 { LINE.gamma_multiply(0.6) } else { LINE };
+            p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0, line));
+            p.text(Pos2::new(plot.left() - 8.0, y), Align2::RIGHT_CENTER, zeny_short(*v), reg(10.0), MUTED);
         }
+        // A date every week back from today, and the first day.
         let date = |n: i64| short_date(&market::day_date(n));
-        p.text(Pos2::new(plot.left(), rect.bottom() - 9.0), Align2::LEFT_CENTER, date(first), reg(10.0), MUTED);
-        p.text(Pos2::new(plot.right(), rect.bottom() - 9.0), Align2::RIGHT_CENTER, date(today), reg(10.0), MUTED);
+        for n in [first, today - 21, today - 14, today - 7, today] {
+            let x = x_of(n);
+            let align = if n == first {
+                Align2::LEFT_CENTER
+            } else if n == today {
+                Align2::RIGHT_CENTER
+            } else {
+                Align2::CENTER_CENTER
+            };
+            if n != first && n != today {
+                p.line_segment([Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], Stroke::new(1.0, LINE.gamma_multiply(0.45)));
+            }
+            p.text(Pos2::new(x, rect.bottom() - 10.0), align, date(n), reg(10.0), MUTED);
+        }
         for (series, color) in [(&buy, JOB), (&vend, BASE)] {
             let line: Vec<Pos2> = series.iter().map(|(n, v, _)| Pos2::new(x_of(*n), y_of(*v))).collect();
             if line.len() >= 2 {
@@ -1660,6 +1800,163 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page drawn without a window, for looking at its layout: the app's look and fonts, its
+    /// shapes cut into triangles by egui and filled here by hand (textures sampled between their
+    /// pixels, colours premultiplied as egui gives them), on the page's ground. `frames` passes
+    /// let the layout settle; the picture ends under what was drawn.
+    fn draw_offscreen(width: f32, frames: usize, mut paint: impl FnMut(&mut egui::Ui)) -> grindwatch::imageops::Rgba {
+        type Texture = (usize, usize, Vec<Color32>);
+        let ctx = egui::Context::default();
+        super::super::set_app_look(&ctx);
+        let size = Vec2::new(width, 4000.0);
+        let mut textures: std::collections::HashMap<egui::TextureId, Texture> = std::collections::HashMap::new();
+        let mut last = None;
+        let mut bottom = 0.0f32;
+        for _ in 0..frames {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin::same(12)).show(ui, |ui| paint(ui));
+                bottom = ui.min_rect().bottom();
+            });
+            for (id, delta) in std::mem::take(&mut out.textures_delta.set).into_iter().flat_map(|(id, ds)| ds.into_iter().map(move |d| (id, d))) {
+                let egui::ImageData::Color(img) = &delta.image;
+                let [w, h] = img.size;
+                match delta.pos {
+                    None => {
+                        textures.insert(id, (w, h, img.pixels.clone()));
+                    }
+                    Some([x0, y0]) => {
+                        let t = textures.get_mut(&id).expect("a texture patched before it was set");
+                        for y in 0..h {
+                            for x in 0..w {
+                                t.2[(y0 + y) * t.0 + x0 + x] = img.pixels[y * w + x];
+                            }
+                        }
+                    }
+                }
+            }
+            out.textures_delta.free.clear();
+            last = Some(out);
+        }
+        let out = last.expect("one frame at least");
+        let ppp = out.pixels_per_point;
+        let (w, h) = ((width * ppp) as usize, ((bottom + 12.0).min(size.y) * ppp) as usize);
+        let f = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, c.a() as f32 / 255.0];
+        let mut px = vec![f(BG); w * h];
+        let sample = |t: &Texture, uv: Pos2| -> [f32; 4] {
+            let (fx, fy) = (uv.x * t.0 as f32 - 0.5, uv.y * t.1 as f32 - 0.5);
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (ax, ay) = (fx - x0, fy - y0);
+            let at = |x: f32, y: f32| f(t.2[(y.clamp(0.0, t.1 as f32 - 1.0) as usize) * t.0 + x.clamp(0.0, t.0 as f32 - 1.0) as usize]);
+            let (a, b, c, d) = (at(x0, y0), at(x0 + 1.0, y0), at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0));
+            std::array::from_fn(|i| (a[i] * (1.0 - ax) + b[i] * ax) * (1.0 - ay) + (c[i] * (1.0 - ax) + d[i] * ax) * ay)
+        };
+        for prim in ctx.tessellate(out.shapes, ppp) {
+            let egui::epaint::Primitive::Mesh(mesh) = prim.primitive else { continue };
+            let Some(tex) = textures.get(&mesh.texture_id) else { continue };
+            let clip = prim.clip_rect;
+            let (cx0, cy0) = ((clip.min.x * ppp).max(0.0) as usize, (clip.min.y * ppp).max(0.0) as usize);
+            let (cx1, cy1) = (((clip.max.x * ppp).ceil().max(0.0) as usize).min(w), ((clip.max.y * ppp).ceil().max(0.0) as usize).min(h));
+            for tri in mesh.indices.chunks_exact(3) {
+                let v: Vec<&egui::epaint::Vertex> = tri.iter().map(|&i| &mesh.vertices[i as usize]).collect();
+                let p: Vec<Pos2> = v.iter().map(|v| (v.pos.to_vec2() * ppp).to_pos2()).collect();
+                let edge = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                let area = edge(p[0], p[1], p[2]);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                let x0 = (p.iter().map(|q| q.x).fold(f32::MAX, f32::min).floor().max(0.0) as usize).max(cx0);
+                let y0 = (p.iter().map(|q| q.y).fold(f32::MAX, f32::min).floor().max(0.0) as usize).max(cy0);
+                let x1 = (p.iter().map(|q| q.x).fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(cx1);
+                let y1 = (p.iter().map(|q| q.y).fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(cy1);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let c = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                        let (b0, b1) = (edge(p[1], p[2], c) / area, edge(p[2], p[0], c) / area);
+                        let b2 = 1.0 - b0 - b1;
+                        if b0 < -1e-4 || b1 < -1e-4 || b2 < -1e-4 {
+                            continue;
+                        }
+                        let uv = Pos2::new(v[0].uv.x * b0 + v[1].uv.x * b1 + v[2].uv.x * b2, v[0].uv.y * b0 + v[1].uv.y * b1 + v[2].uv.y * b2);
+                        let (c0, c1, c2) = (f(v[0].color), f(v[1].color), f(v[2].color));
+                        let t = sample(tex, uv);
+                        let src: [f32; 4] = std::array::from_fn(|i| t[i] * (c0[i] * b0 + c1[i] * b1 + c2[i] * b2));
+                        let dst = &mut px[y * w + x];
+                        for i in 0..4 {
+                            dst[i] = src[i] + dst[i] * (1.0 - src[3]);
+                        }
+                    }
+                }
+            }
+        }
+        let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let data = px.iter().flat_map(|p| [byte(p[0]), byte(p[1]), byte(p[2]), 255]).collect();
+        grindwatch::imageops::Rgba { w: w as u32, h: h as u32, data }
+    }
+
+    /// The open item of the market page as the window shows it, saved as a picture
+    /// (`GRINDWATCH_UI_SHOT=<file.png>`, with the game installed for the texts and pictures), for
+    /// looking at its layout; skipped without. A ring with an offer from a vending window (its
+    /// merchant), one of the Shop Search (its store's title), the piece card of the first, and a
+    /// month of prices.
+    #[test]
+    fn market_detail_picture() {
+        let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") else { return };
+        const RING: &str = "Subjugation Team's Ring";
+        let _ = grindwatch::itemdesc::all_descriptions(Duration::from_secs(30));
+        let _ = grindwatch::itemicons::get_now(RING);
+        let now = chrono::Utc::now().timestamp();
+        let ring = |merchant: &str, shop: &str, price: u64, affixes: &[&str], source: &str, map: &str, ago: i64| Offer {
+            item: String::new(),
+            shop: shop.into(),
+            merchant: merchant.into(),
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            cards: Vec::new(),
+            source: source.into(),
+            kind: StoreKind::Vending,
+            price,
+            amount: Some(1),
+            map: map.into(),
+            seen_at: now - ago,
+        };
+        let offers = vec![
+            ring("MoneyInTheBank", "", 2_500_000, &["AGI +1"], "", "prontera market street", 600),
+            ring("", "ALDI NORD", 2_999_999, &["MHP +100"], market::SEARCH, "", 1800),
+            ring("Eitr", "", 900_000, &["Crit Lv.1"], "", "prontera market street", 7200),
+            Offer { kind: StoreKind::Buying, amount: Some(3), ..ring("Hayz", "", 450_000, &[], "", "prontera market street", 20_000) },
+        ];
+        let stats = |median: u64, min: u64, max: u64, count: u32| market::Stats { median, min, max, count };
+        let prices = market::PriceInfo {
+            item: RING.into(),
+            vending: market::KindStats { day: Some(stats(2_500_000, 900_000, 2_999_999, 3)), week: Some(stats(1_800_000, 900_000, 5_000_000, 14)), last_seen: Some(now - 600) },
+            buying: market::KindStats { day: None, week: Some(stats(450_000, 400_000, 500_000, 2)), last_seen: Some(now - 20_000) },
+        };
+        let today = market::day_of(now);
+        let history = (0..30)
+            .map(|k| {
+                let n = today - 29 + k;
+                HistoryDay {
+                    date: market::day_date(n),
+                    vending: (k % 4 != 1).then(|| market::DayStat { median: 1_500_000 + (k as u64 * 37_000) % 900_000, count: 2 + (k % 5) as u32 }),
+                    buying: (k % 6 == 0).then(|| market::DayStat { median: 400_000 + (k as u64 * 9_000) % 100_000, count: 1 }),
+                }
+            })
+            .collect();
+        let mut st = MarketState::default();
+        st.detail.key = RING.into();
+        st.detail.result = Some(Ok(ItemDetail { prices, history, offers: offers.clone() }));
+        let mut m = MarketUi { selected: Some(RING.into()), detail_at: Some(Instant::now()), item_desc_open: true, piece: Some(offers[0].clone()), ..Default::default() };
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, RING));
+        let path = std::path::PathBuf::from(path);
+        grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
+        // And without a piece open: the item's own description at the top (the pictures are
+        // the first drawing's textures, loaded anew).
+        m.piece = None;
+        m.icons.clear();
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, RING));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("beschreibung.png"), &img).unwrap();
+    }
 
     fn offer(merchant: &str, price: u64, cards: &[&str], seen_at: i64) -> Offer {
         Offer {
@@ -1772,6 +2069,19 @@ mod tests {
         assert_eq!(offer_place(&o).as_deref(), Some("Shop-Suche"));
     }
 
+    /// The item's data lines of a description ("Type : Accessory") go into the table, with the
+    /// value's colour; text that only has a colon in it stays text.
+    #[test]
+    fn data_lines_of_a_description() {
+        let fact = |line: &str| desc_fact(&itemdesc::spans(line, None).0);
+        assert_eq!(fact("Type : ^777777Accessory^000000"), Some(("Type".to_string(), vec![(Some([0x77, 0x77, 0x77]), "Accessory".to_string())])));
+        assert_eq!(fact("Required Level : 60").map(|f| f.0), Some("Required Level".to_string()));
+        assert_eq!(fact("Equippable by : All Jobs").map(|f| f.1.iter().map(|(_, t)| t.clone()).collect::<String>()), Some("All Jobs".to_string()));
+        for text in ["Ratio: 1:2", "STR +2, INT +2.", "When equipped with the following items :", "For every 2 levels of Overcharge, ASPD increases : 1%."] {
+            assert_eq!(fact(text), None, "{text}");
+        }
+    }
+
     /// With the game installed: every description of the client draws with the app's fonts (no
     /// sign falls back to the empty box), and the piece card's parts draw without trouble.
     #[test]
@@ -1781,7 +2091,8 @@ mod tests {
         ctx.set_fonts(super::super::font_definitions());
         let mut missing = std::collections::BTreeSet::new();
         let mut height = 0.0;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        // No window takes the textures (the fonts' atlas): dropped on purpose.
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             // The check itself: the game's "─" is in none of the fonts (`itemdesc` makes it "-").
             assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '─')));
             for item in d.items() {
@@ -1804,6 +2115,7 @@ mod tests {
             App::chip(ui, "Hydra Card", CARD, true);
             App::rule(ui);
         });
+        out.textures_delta.clear();
         assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
         assert!(height > 100.0, "{}", height);
     }
