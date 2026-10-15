@@ -868,6 +868,8 @@ struct Client {
     last_scan: f64,
     /// When the window was last looked at for stores while in front.
     market_front_at: f64,
+    /// Store rows read while the map was not known: they go out with it (see `market::Held`).
+    market_held: grindwatch::market::Held,
     /// Every chat window of the client, each with its own line memory (see `grindwatch::chatwins`).
     chats: ChatWins,
     map: Option<String>,
@@ -1136,6 +1138,7 @@ impl Client {
             next_header: 0.0,
             last_scan: -1e9,
             market_front_at: -1e9,
+            market_held: Default::default(),
             chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
@@ -1293,6 +1296,7 @@ impl Client {
         self.map_reads.clear();
         self.map_fp = None;
         self.map_fresh = false;
+        self.market_held.clear();
         self.autohunt = None;
         self.hp = None;
         self.sp = None;
@@ -1315,6 +1319,7 @@ impl Client {
         self.map = None;
         self.map_reads.clear();
         self.map_fresh = false;
+        self.market_held.clear();
         self.map_fp = None;
         self.map_scan = 0;
         self.autohunt = None;
@@ -2889,9 +2894,11 @@ impl Engine {
         }
         let Some(c) = self.clients.get_mut(&id) else { return };
         if loading {
-            // Behind a loading screen lies another map: its name is taken from fresh reads.
+            // Behind a loading screen lies another map: its name is taken from fresh reads, and
+            // store rows waiting for the map were read on the one left.
             c.map_reads.clear();
             c.map_fresh = false;
+            c.market_held.clear();
             return;
         }
         if c.confirm {
@@ -2940,6 +2947,7 @@ impl Engine {
                 if left.is_some() {
                     c.stats.reset_loot(now);
                     c.restart_kills();
+                    c.market_held.clear();
                 }
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
@@ -3394,7 +3402,7 @@ impl Engine {
             );
         }
         // What the market reading saw and decided, for checking it (`debug/markt-protokoll.txt`).
-        let notes = std::mem::take(&mut out.notes);
+        let mut notes = std::mem::take(&mut out.notes);
         let dev = std::mem::take(&mut out.dev);
         // Test mode: the scan as part of a recorded walk (`grindwatch::marketrec`, replayed by
         // `examples/walkreplay.rs`): the pictures read, where every panel was, the OCR's lines
@@ -3418,6 +3426,50 @@ impl Engine {
             let live = grindwatch::marketrec::Live::of(&out, &notes);
             recorder.record(info, scan, dev, live)
         });
+        // The rows read, for the market thread. Without the map (not read since the last warp
+        // or relog) they wait for it in `market_held` and go out with it, unless the character
+        // leaves meanwhile (see `market::Held`): the server keeps no price without a map.
+        let mut obs: Vec<grindwatch::market::Observation> = Vec::new();
+        if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
+            let at = chrono::Utc::now().timestamp();
+            let server = grindwatch::market::region();
+            let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
+            let checked = std::mem::take(&mut out.checked);
+            obs = std::mem::take(&mut out.rows)
+                .into_iter()
+                .map(|r| grindwatch::market::Observation {
+                    checked: checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
+                    item: r.item,
+                    price: r.price,
+                    amount: r.amount,
+                    kind,
+                    map: map.clone(),
+                    server: server.clone(),
+                    shop: shop.clone(),
+                    merchant: merchant.clone(),
+                    affixes: r.affixes,
+                    cards: r.cards,
+                    source: String::new(),
+                    seen_at: at,
+                })
+                .collect();
+        }
+        if let Some(c) = self.clients.get_mut(&id) {
+            match &map {
+                Some(m) => {
+                    let waited = c.market_held.take(m, now);
+                    if !waited.is_empty() {
+                        notes.push(format!("Map {}: {} Zeilen, die auf sie gewartet haben, gehen raus", m, waited.len()));
+                        obs.extend(waited);
+                    }
+                }
+                None if !obs.is_empty() => {
+                    c.market_held.add(obs.drain(..), now);
+                    notes.push(format!("Map nicht frisch gelesen: {} Zeilen warten auf sie", c.market_held.len()));
+                }
+                None => {}
+            }
+        }
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
             let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
@@ -3443,30 +3495,7 @@ impl Engine {
                 }
             });
         }
-        if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
-            let at = chrono::Utc::now().timestamp();
-            let server = grindwatch::market::region();
-            let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
-            let checked = std::mem::take(&mut out.checked);
-            let obs = out
-                .rows
-                .into_iter()
-                .map(|r| grindwatch::market::Observation {
-                    checked: checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
-                    item: r.item,
-                    price: r.price,
-                    amount: r.amount,
-                    kind,
-                    map: map.clone(),
-                    server: server.clone(),
-                    shop: shop.clone(),
-                    merchant: merchant.clone(),
-                    affixes: r.affixes,
-                    cards: r.cards,
-                    source: String::new(),
-                    seen_at: at,
-                })
-                .collect();
+        if !obs.is_empty() {
             grindwatch::market::observe(obs);
         }
         // A tuning picture: only the window, with every text but item rows and window words
