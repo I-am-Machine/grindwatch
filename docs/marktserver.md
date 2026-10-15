@@ -72,3 +72,11 @@ Was der Server ablehnt, steht mit Grund in `markt-abgelehnt.txt` neben der Daten
 ## Unvollständige Preise
 
 Preise ohne Händler oder ohne Map nimmt der Server nicht an und entfernt sie beim Start aus einer älteren Datenbank. Einzelne Einträge (etwa Ausrüstung ohne Affixe) lassen sich über `markt-bereinigung.json` neben der Datenbank herausnehmen: `[{"id": 15, "item": "Matyr's Leash"}]`. Vorher legt der Server eine Kopie als `markt-vor-bereinigung.sqlite` an, was herausging steht in `markt-bereinigung.txt`.
+
+## Händlernamen
+
+Seit 1.3.22 liest der Tracker den Händlernamen aus der Titelleiste des Ladens Pixel für Pixel in der Schrift des Clients. Davor las ihn die OCR, und der Farbverlauf der Leiste machte aus „Omar“ ein „örnar-“ und aus „MerchiDerchi“ ein „MerchiÖerchi“; solche Lesungen stehen noch in der Datenbank und damit in der Markt-Ansicht unter „Händler · Shop“.
+
+Beim ersten Start mit dieser Version berichtigt der Server sie einmalig (Datenbankversion 5), aber nur mit Beleg: Ein Name, den der Client so nicht zeichnen kann (Umlaute, Akzente, `;`, `<`; ein Name hat nur ASCII-Buchstaben, Ziffern, `- _ ~ ! .` und einzelne Leerzeichen), wird zu dem einen Namen umgeschrieben, unter dem dieselbe Tracker-Installation dasselbe Item zum selben Preis auf derselben Map innerhalb von zwölf Stunden auch gemeldet hat, wenn sich beide Namen nur um OCR-Verwechslungen unterscheiden (Groß/Klein, Akzente, O/D/0, I/l/1, g/q, B/8, S/5, Z/2, rn/m, ri/n). Alle Zeilen der verlesenen Lesung in der Nähe einer Sichtung unter dem richtigen Namen gehen mit. Zwei Namen, die beide echt sein könnten („Omar“ und „0mar“), legt er nie zusammen, ebenso wenig eine Lesung, zu der zwei echte Namen passen; eine Zeile, die es unter dem richtigen Namen in derselben Stunde schon gibt, ist dasselbe Angebot und wird entfernt. Was keinen Beleg findet, bleibt stehen („OePhiltns“ für DePhiltris besteht aus Buchstaben, die ein Name haben kann, und ist ohne eine zweite Lesung desselben Ladens nicht zu entscheiden).
+
+Vorher legt der Server eine Kopie als `markt-vor-haendlernamen.sqlite` an; was umgeschrieben wurde und welche Lesungen ohne Zuordnung blieben, steht in `markt-haendlernamen.txt` neben der Datenbank. Trockenlauf gegen eine Kopie, ohne die Datenbank anzufassen: `cargo run --release --example haendlernamen -- "%APPDATA%\Grindwatch\markt.sqlite"`.

@@ -329,7 +329,10 @@ fn clean_up(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
             let _ = std::fs::rename(&list_path, dir.join("markt-bereinigung.json.erledigt"));
         }
     }
-    conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())
+    if version < 4 {
+        conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Prices and map values stored under a map's cut or misread name ("prontera market s",
@@ -392,6 +395,196 @@ fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), St
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Longest time between a store's sightings under two reads of its merchant's name that still
+/// count as one store: a vending store stays up for hours, and the one case on the server PC
+/// ("örnar-" at 19:21 for the Omar seen at 10:38 and 13:03) was six hours apart.
+const SAME_STORE_SECS: i64 = 12 * 3600;
+/// Copy of the database before any merchant's name is rewritten, and the list of what was.
+const NAMES_BACKUP: &str = "markt-vor-haendlernamen.sqlite";
+pub const NAMES_REPORT: &str = "markt-haendlernamen.txt";
+
+/// Whether a merchant's name is one the client can draw: 2 to 23 ASCII letters, digits, `- _ ~ ! .`
+/// and single spaces between words, with at least one letter. The pixel reader of 1.3.22 gives
+/// exactly these; the OCR's reads of the title bar before it made accented letters, `;` and `<`
+/// out of the bar's gradient ("örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--").
+fn exact_name(name: &str) -> bool {
+    let len = name.chars().count();
+    (2..=23).contains(&len)
+        && name == name.trim()
+        && !name.contains("  ")
+        && name.chars().any(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || "-_~!.".contains(c))
+}
+
+/// A lower-case letter without its accent: the OCR puts accents on letters where the title bar
+/// has none ("Ö" for D, "é" for e, "Å" for a).
+fn plain_letter(c: char) -> char {
+    match c {
+        'à'..='å' | 'æ' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' | 'œ' => 'o',
+        'ù'..='ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'š' | 'ß' => 's',
+        'ž' => 'z',
+        c => c,
+    }
+}
+
+/// What two reads of a name have to share to be reads of the same name: letters and digits
+/// without case, accents and signs, with each of the OCR's confusions folded onto one side
+/// (O/D/0, I/l/1/|, g/q/9, B/8, S/5, Z/2, rn/m, ri/n, vv/w, cl/d). Two names with the same key
+/// differ only by such confusions.
+fn name_key(name: &str) -> String {
+    let mut key = String::with_capacity(name.len());
+    for c in name.chars().flat_map(char::to_lowercase).map(plain_letter) {
+        match c {
+            'o' | 'd' | '0' => key.push('o'),
+            'i' | 'l' | '1' | '|' => key.push('l'),
+            'g' | 'q' | '9' => key.push('g'),
+            'b' | '8' => key.push('b'),
+            's' | '5' => key.push('s'),
+            'z' | '2' => key.push('z'),
+            c if c.is_ascii_alphanumeric() => key.push(c),
+            _ => {}
+        }
+    }
+    key.replace("rn", "m").replace("rl", "n").replace("vv", "w").replace("cl", "o")
+}
+
+/// A price row as the merchant repair looks at it.
+struct NamedRow {
+    id: i64,
+    install: String,
+    item_key: String,
+    kind: i64,
+    price: i64,
+    map: String,
+    server: String,
+    merchant: String,
+    seen_at: i64,
+}
+
+/// Which rows get which merchant: a row whose merchant's name the OCR cannot have read right
+/// (`exact_name` fails) takes the one exact name the same installation reported the same item at
+/// the same price on the same map under within `SAME_STORE_SECS`, when the two names differ only
+/// by the OCR's confusions (`name_key`). Every row of that read near a sighting under the exact
+/// name goes with it. Two names that could both be right are never put together, nor is a read
+/// that fits two exact names; what finds no match stays as it is. Returns (id, old, new).
+fn merchant_fixes(rows: &[NamedRow]) -> Vec<(i64, String, String)> {
+    let mut by_install: BTreeMap<&str, BTreeMap<&str, Vec<&NamedRow>>> = BTreeMap::new();
+    for r in rows {
+        by_install.entry(&r.install).or_default().entry(&r.merchant).or_default().push(r);
+    }
+    let same_offer = |a: &NamedRow, b: &NamedRow| a.item_key == b.item_key && a.kind == b.kind && a.price == b.price && a.map == b.map && a.server == b.server;
+    let near = |a: &NamedRow, b: &NamedRow| (a.seen_at - b.seen_at).abs() <= SAME_STORE_SECS;
+    let mut fixes = Vec::new();
+    for merchants in by_install.values() {
+        for (read, mine) in merchants {
+            if exact_name(read) {
+                continue;
+            }
+            let key = name_key(read);
+            if key.is_empty() {
+                continue;
+            }
+            let fits: Vec<(&str, &Vec<&NamedRow>)> = merchants
+                .iter()
+                .filter(|(name, theirs)| exact_name(name) && name_key(name) == key && mine.iter().any(|a| theirs.iter().any(|b| same_offer(a, b) && near(a, b))))
+                .map(|(name, theirs)| (*name, theirs))
+                .collect();
+            let [(name, theirs)] = fits[..] else { continue };
+            fixes.extend(mine.iter().filter(|a| theirs.iter().any(|b| near(a, b))).map(|a| (a.id, read.to_string(), name.to_string())));
+        }
+    }
+    fixes.sort_unstable_by_key(|f| f.0);
+    fixes
+}
+
+/// Version 5: merchants' names the OCR misread before the title bar was read from its pixels
+/// (1.3.22) are rewritten to the exact read where the database holds it (`merchant_fixes`),
+/// once, with a copy of the database before (`markt-vor-haendlernamen.sqlite`); what changed
+/// and what stays unmatched is listed in `markt-haendlernamen.txt`. A row that is there under
+/// the exact name in the same hour already is the same offer and goes.
+fn mend_merchant_names(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 5 {
+        return Ok(());
+    }
+    let rows: Vec<NamedRow> = conn
+        .prepare("SELECT id, install, item_key, kind, price, map, server, merchant, seen_at FROM obs WHERE merchant != ''")
+        .and_then(|mut s| {
+            s.query_map([], |r| Ok(NamedRow { id: r.get(0)?, install: r.get(1)?, item_key: r.get(2)?, kind: r.get(3)?, price: r.get(4)?, map: r.get(5)?, server: r.get(6)?, merchant: r.get(7)?, seen_at: r.get(8)? }))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+        })
+        .map_err(|e| e.to_string())?;
+    let fixes = merchant_fixes(&rows);
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let mut report = String::new();
+    if !fixes.is_empty() {
+        let backup = dir.join(NAMES_BACKUP);
+        if !backup.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        for (id, old, new) in &fixes {
+            let row: Option<(String, i64, i64, String, String)> = conn
+                .query_row("SELECT item, kind, price, map, datetime(seen_at, 'unixepoch') FROM obs WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((item, kind, price, map, seen)) = row else { continue };
+            let twin: Option<i64> = conn
+                .query_row(
+                    "SELECT b.id FROM obs a JOIN obs b ON b.item_key = a.item_key AND b.kind = a.kind AND b.price = a.price AND b.map = a.map
+                        AND b.server = a.server AND b.shop = a.shop AND b.hour = a.hour AND b.merchant = ?2 AND b.id != a.id
+                     WHERE a.id = ?1",
+                    params![id, new],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let after = if twin.is_some() {
+                conn.execute("DELETE FROM obs WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+                format!("{new} (schon vorhanden, Doppel entfernt)")
+            } else {
+                conn.execute("UPDATE obs SET merchant = ?1 WHERE id = ?2", params![new, id]).map_err(|e| e.to_string())?;
+                new.clone()
+            };
+            report.push_str(&format!("{};{};{};{};{};{};{}\r\n", item, if kind == 1 { "Ankauf" } else { "Verkauf" }, price, map, old, after, seen));
+        }
+        conn.execute_batch(
+            "DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // The reads that found no exact name stay as they are, listed so the user knows them.
+    let left: Vec<(String, i64)> = conn
+        .prepare("SELECT merchant, COUNT(*) FROM obs WHERE merchant != '' GROUP BY merchant ORDER BY merchant")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).filter(|(m, _): &(String, i64)| !exact_name(m)).collect()))
+        .map_err(|e| e.to_string())?;
+    if !fixes.is_empty() || !left.is_empty() {
+        let mut text = format!(
+            "Händlernamen berichtigt am {} ({} Einträge{}):\r\nItem;Art;Preis;Map;Vorher;Nachher;Gesehen (UTC)\r\n{}",
+            chrono::Local::now().format("%d.%m.%Y %H:%M"),
+            fixes.len(),
+            if fixes.is_empty() { "" } else { ", vorher gesichert in markt-vor-haendlernamen.sqlite" },
+            report
+        );
+        if !left.is_empty() {
+            text.push_str("\r\nOhne Zuordnung geblieben (Händler;Einträge):\r\n");
+            for (m, n) in &left {
+                text.push_str(&format!("{m};{n}\r\n"));
+            }
+        }
+        let _ = std::fs::write(dir.join(NAMES_REPORT), text);
+    }
+    conn.execute_batch("PRAGMA user_version = 5;").map_err(|e| e.to_string())
 }
 
 /// A piece of map values as the server keeps it, or `None` when it cannot be right (no map, a
@@ -635,6 +828,7 @@ impl Db {
         clean_up(&conn, path)?;
         full_map_names(&conn)?;
         gear_needs_window(&conn, path)?;
+        mend_merchant_names(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -2086,6 +2280,116 @@ mod tests {
         assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
         assert_eq!(Db::open(&path).unwrap().count(), 10, "opening again changes nothing");
+    }
+
+    #[test]
+    fn reads_of_one_name_share_a_key() {
+        // The OCR's reads of the title bar against the pixels' (fixtures of the market walk).
+        let same = [("örnar-", "Omar"), ("MerchiÖerchi", "MerchiDerchi"), ("OePhiltns", "DePhiltris"), ("G0ldpiggies", "Goldpiggies"), ("Brutalus_Maxirnus", "Brutalus Maximus"), ("Van2Merc", "VanZMerc"), ("That1sAFK.", "ThatIsAFK!")];
+        for (a, b) in same {
+            assert_eq!(name_key(a), name_key(b), "{a} / {b}");
+        }
+        // Reads that are off by more than a confusion, and names that differ by a letter.
+        let other = [
+            ("Shopi6i", "ShopBoi"),
+            ("Bjoggs-", "Noggs"),
+            ("K-enn;firiu", "Kennshiryu"),
+            ("Monéi171iheBÅni<--", "MoneyInTheBank"),
+            ("Khigfiférini", "Knighterini"),
+            ("BjyarÜiitäuff", "NyaruVTBuff"),
+            ("NBroterwerbrv", "~Broterwerb~"),
+            ("Vivin", "Vivir"),
+            ("Loky", "Loki"),
+            ("Omar", "Oma"),
+            ("Knight2", "Knight3"),
+        ];
+        for (a, b) in other {
+            assert_ne!(name_key(a), name_key(b), "{a} / {b}");
+        }
+        assert!(["Omar", "~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "xwdp", "Van2Merc", "Two Words", "OePhiltns", "Bjoggs-"].iter().all(|n| exact_name(n)), "letters a name can have");
+        assert!(!["örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--", "", "a", " Omar", "Two  Spaces", "123", "<--", "abcdefghijklmnopqrstuvwx"].iter().any(|n| exact_name(n)));
+    }
+
+    #[test]
+    fn misread_merchants_take_the_exact_read() {
+        // Version 4 as it was on the server PC on 2026-10-15: the OCR's reads of the title bar
+        // from before the pixel reader, among them "örnar-" for the Omar seen twice before.
+        let path = temp_db("v4");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        drop(Db::open(&path).unwrap());
+        assert!(!dir.join(NAMES_REPORT).exists(), "an empty database has nothing to report");
+        // 2026-10-14 (UTC), hour and minute.
+        let at = |h: i64, m: i64| 1_791_936_000 + h * 3600 + m * 60;
+        let street = "prontera market street";
+        let rows: Vec<(&str, &str, i64, i64, &str, i64)> = vec![
+            // (install, merchant, kind, price, item, seen_at)
+            (INSTALL, "Omar", 0, 698_999, "Mithril Ore", at(10, 38)),
+            (INSTALL, "Omar", 0, 473_999, "Orc Baby Card", at(10, 38)),
+            (INSTALL, "Omar", 0, 698_999, "Mithril Ore", at(13, 3)),
+            (INSTALL, "Omar", 0, 473_999, "Orc Baby Card", at(13, 3)),
+            (INSTALL, "Omar", 0, 6_500, "Royal Jelly", at(13, 3)),
+            // The same store six hours on, its title misread: all of it goes to Omar, the Peco
+            // Peco Egg (not among Omar's rows) with it.
+            (INSTALL, "örnar-", 0, 698_999, "Mithril Ore", at(19, 21)),
+            (INSTALL, "örnar-", 0, 6_500, "Royal Jelly", at(19, 21)),
+            (INSTALL, "örnar-", 0, 175_000, "Peco Peco Egg", at(19, 21)),
+            // The same read a day later, no sighting of Omar near it: stays.
+            (INSTALL, "örnar-", 0, 698_999, "Mithril Ore", at(24 + 14, 0)),
+            // A buying store is another store, whatever its name.
+            (INSTALL, "Ömar", 1, 698_999, "Mithril Ore", at(13, 10)),
+            // Two names a name's letters allow are two merchants until proven otherwise.
+            (INSTALL, "0mar", 0, 473_999, "Orc Baby Card", at(13, 5)),
+            // No exact read of this store anywhere: stays.
+            (INSTALL, "MerchiÖerchi", 0, 50_444_444, "Elunium", at(19, 21)),
+            // A read two exact names fit: stays.
+            (INSTALL, "Loky", 0, 220, "Jellopy", at(12, 43)),
+            (INSTALL, "Loky.", 0, 220, "Jellopy", at(12, 50)),
+            (INSTALL, "Lökÿ", 0, 220, "Jellopy", at(12, 55)),
+            // The exact read in the same hour already: the misread row is the same offer and goes;
+            // its other row is renamed.
+            (INSTALL, "Karstadt", 0, 950_000, "Yoyo Card", at(13, 3)),
+            (INSTALL, "Karstädt", 0, 950_000, "Yoyo Card", at(13, 4)),
+            (INSTALL, "Karstädt", 0, 6_500, "Royal Jelly", at(13, 4)),
+            // Another installation's exact read is no proof for this one's misread.
+            (INSTALL, "Vivin", 0, 220, "Jellopy", at(12, 44)),
+            ("fedcba9876543210fedcba9876543210", "Vivïn", 0, 220, "Jellopy", at(12, 44)),
+        ];
+        {
+            let c = Connection::open(&path).unwrap();
+            let mut ins = c.prepare("INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)").unwrap();
+            for (install, merchant, kind, price, item, seen) in &rows {
+                ins.execute(params![item, item.to_lowercase(), kind, price, street, seen, seen.div_euclid(3600), seen + 7200, install, merchant]).unwrap();
+            }
+            c.execute_batch(
+                "INSERT INTO items (item_key, item, count, last_seen) SELECT item_key, item, COUNT(*), MAX(seen_at) FROM obs GROUP BY item_key;
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let merchants = |db: &Db| -> Vec<(String, i64)> {
+            db.conn.prepare("SELECT merchant, COUNT(*) FROM obs GROUP BY merchant ORDER BY merchant").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let want: Vec<(String, i64)> = [("0mar", 1), ("Karstadt", 2), ("Loky", 1), ("Loky.", 1), ("Lökÿ", 1), ("MerchiÖerchi", 1), ("Omar", 8), ("Vivin", 1), ("Vivïn", 1), ("Ömar", 1), ("örnar-", 1)].iter().map(|(m, n)| (m.to_string(), *n)).collect();
+        assert_eq!(merchants(&db), want);
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM obs WHERE merchant = 'örnar-' AND seen_at = ?1", params![at(24 + 14, 0)], |r| r.get::<_, i64>(0)).unwrap(), 1, "the read a day later stays");
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM obs WHERE item_key = 'yoyo card'", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the same offer in the same hour once");
+        assert_eq!(db.conn.query_row("SELECT count FROM items WHERE item_key = 'yoyo card'", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the item list counts what is left");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
+        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs", [], |r| r.get::<_, i64>(0)).unwrap(), rows.len() as i64, "the copy holds everything as it was");
+        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant = 'örnar-'", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
+        assert!(report.contains("(5 Einträge, vorher gesichert in markt-vor-haendlernamen.sqlite)"), "{report}");
+        assert!(report.contains("Peco Peco Egg;Verkauf;175000;prontera market street;örnar-;Omar;2026-10-14 19:21:00\r\n"), "{report}");
+        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Karstädt;Karstadt (schon vorhanden, Doppel entfernt);2026-10-14 13:04:00\r\n"), "{report}");
+        assert!(report.contains("Royal Jelly;Verkauf;6500;prontera market street;Karstädt;Karstadt;"), "{report}");
+        assert!(report.contains("Ohne Zuordnung geblieben (Händler;Einträge):\r\nLökÿ;1\r\nMerchiÖerchi;1\r\nVivïn;1\r\nÖmar;1\r\nörnar-;1\r\n"), "{report}");
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(merchants(&db), want, "opening again changes nothing");
+        assert_eq!(std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap(), report, "and writes no new report");
     }
 
     #[test]
