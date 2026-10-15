@@ -47,6 +47,19 @@ fn maps() -> &'static Maps {
     })
 }
 
+/// Every map code of the client with the name it shows: ("moc_fild13", "Sograt Desert"), the
+/// channel copies ("moc_f13_a") among them.
+pub fn codes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TABLE
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some((f.next()?.trim(), f.next()?.trim()))
+        })
+        .filter(|(c, n)| !c.is_empty() && !n.is_empty())
+}
+
 /// Lower case, letters and digits, single spaces: "Morroc, the Desert City" → "morroc the desert city".
 fn key(s: &str) -> String {
     s.chars()
