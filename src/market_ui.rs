@@ -295,7 +295,11 @@ fn unchecked_text(st: &MarketState, now: i64) -> Option<String> {
         .rev()
         .filter(|(at, _)| now - at <= UNCHECKED_SHOWN_SECS)
         .map(|(at, u)| {
-            let merchant = u.merchant.as_ref().map(|m| format!(" bei {m}")).unwrap_or_default();
+            let merchant = match (&u.merchant, &u.search_shop) {
+                (Some(m), _) => format!(" bei {m}"),
+                (None, Some(shop)) => format!(" im Laden „{shop}“ (Shop-Suche)"),
+                (None, None) => String::new(),
+            };
             let enchants = if u.enchants.is_empty() { String::new() } else { format!(", mit {}", u.enchants.join(", ")) };
             let missing = if u.missing.is_empty() { String::new() } else { format!(", {}", u.missing) };
             format!("{}{merchant} für {} z{enchants} ({}{missing})", u.item, fmt_int(u.price), seen_when(*at))
@@ -1600,7 +1604,7 @@ impl App {
         let Some(pieces) = unchecked_text(st, chrono::Utc::now().timestamp()) else { return };
         ui.add_space(12.0);
         let body = format!(
-            "{pieces}. Ausrüstung kommt nur vollständig erkannt in den Markt: Affixe und jeder Enchant eindeutig. Klick im Shop die Zeile an und öffne das Item-Fenster des Stücks. Zeigt ein Slot einen Enchant, fahr mit der Maus darüber, bis sein Name erscheint (oder öffne sein Fenster aus dem Slot): am Bild allein ist er nicht eindeutig."
+            "{pieces}. Ausrüstung kommt nur vollständig erkannt in den Markt: Affixe und jeder Enchant eindeutig. Klick im Shop oder in der Shop-Suche die Zeile an und öffne das Item-Fenster des Stücks. Zeigt ein Slot einen Enchant, fahr mit der Maus darüber, bis sein Name erscheint (oder öffne sein Fenster aus dem Slot): am Bild allein ist er nicht eindeutig."
         );
         Self::notice(ui, "Ausrüstung nicht gespeichert: nicht vollständig erkannt", &body, WARN);
     }
@@ -1693,6 +1697,7 @@ mod tests {
             item: item.into(),
             price,
             merchant: merchant.map(String::from),
+            search_shop: None,
             enchants: enchants.iter().map(|e| e.to_string()).collect(),
             missing: if enchants.is_empty() { "Enchant nicht gelesen".into() } else { "Item-Fenster fehlte".into() },
         };
@@ -1701,17 +1706,19 @@ mod tests {
         st.unchecked = vec![
             (now - 3 * 3600, piece("Hill Patrol Boots", 420_000, None, &[])),
             (now - 600, piece("Nordium Plate", 950_000, None, &[])),
+            (now - 300, grindwatch::market_ocr::Unchecked { search_shop: Some("ALDI NORD".into()), ..piece("Subjugation Team's Ring", 2_999_999, None, &[]) }),
             (now - 60, piece("+9 Subjugation Team's Armor", 14_000_000, Some("Bandito"), &["Swordsman's Essence Lv.1"])),
         ];
-        // The newest first, with merchant, price and enchantment; the boots of three hours ago no
-        // more.
+        // The newest first, with merchant (or the store's title of the Shop Search), price and
+        // enchantment; the boots of three hours ago no more.
         let text = unchecked_text(&st, now).unwrap();
         let when = |at: i64| seen_when(at);
         assert_eq!(
             text,
             format!(
-                "+9 Subjugation Team's Armor bei Bandito für 14.000.000 z, mit Swordsman's Essence Lv.1 ({}, Item-Fenster fehlte); Nordium Plate für 950.000 z ({}, Enchant nicht gelesen)",
+                "+9 Subjugation Team's Armor bei Bandito für 14.000.000 z, mit Swordsman's Essence Lv.1 ({}, Item-Fenster fehlte); Subjugation Team's Ring im Laden „ALDI NORD“ (Shop-Suche) für 2.999.999 z ({}, Enchant nicht gelesen); Nordium Plate für 950.000 z ({}, Enchant nicht gelesen)",
                 when(now - 60),
+                when(now - 300),
                 when(now - 600)
             )
         );

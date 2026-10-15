@@ -3780,6 +3780,16 @@ fn name_slots(p: &mut Piece) {
     p.slot_names = Some(names);
 }
 
+/// Whether an enchantment's window may be a piece's: a piece whose slots were read takes only an
+/// enchantment whose picture one of them shows (of two rings with item windows open, the one with
+/// that picture, 2244557).
+fn takes_enchant(p: &Piece, e: &str) -> bool {
+    match (p.slots_needed, p.slots, enchant_pictures()) {
+        (true, Some(slots), Some(pics)) => slots.iter().any(|s| matches!(s, Slot::Enchant(g) if pics.get(*g).is_some_and(|x| x.names.contains(&e)))),
+        _ => true,
+    }
+}
+
 /// The slot a tooltip naming `name` with its left end at `x` stands over, in a read whose first
 /// slot's picture starts at `first_x`: of the slots showing the enchantment's picture and not
 /// named otherwise, the nearest.
@@ -3795,7 +3805,15 @@ fn tooltip_slot(slots: &[Slot; SLOTS], named: &[Option<&'static str>; SLOTS], pi
 /// piece's window: kept as it was), and the tooltip's enchantment. Returns what happened, for the
 /// notes.
 fn slots_to_piece(s: &mut Session, id: u64, read: &SlotRead, now: f64) -> String {
-    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id) else { return String::new() };
+    match s.pieces.iter_mut().find(|p| p.id == id) {
+        Some(p) => slot_news(p, read, now),
+        None => String::new(),
+    }
+}
+
+/// [`slots_to_piece`] for the piece itself (a store's, or the Shop Search's, see
+/// [`SearchPiece`]).
+fn slot_news(p: &mut Piece, read: &SlotRead, now: f64) -> String {
     if !p.slots_needed {
         return String::new();
     }
@@ -3896,6 +3914,7 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, O
             item: p.row.item.clone(),
             price: p.row.price,
             merchant: p.merchant.clone(),
+            search_shop: None,
             enchants: p.enchants.clone(),
             missing: missing(p).unwrap_or_default().to_string(),
         }));
@@ -4115,19 +4134,23 @@ pub struct Outcome {
     /// Rows (item, price) that went out with their item window read: options and enchants
     /// known, also when there are none (`Observation::checked`).
     pub checked: Vec<(String, u64)>,
-    /// Pieces of equipment whose store ended before their item window was read: they went
-    /// nowhere (the market page names them, so the player knows to open the window).
+    /// Pieces of equipment whose store ended (or the Shop Search closed) before they were told
+    /// completely: they went nowhere (the market page names them, so the player knows to open
+    /// the window or hover over the slot).
     pub unchecked: Vec<Unchecked>,
 }
 
-/// A piece of equipment of a store that went nowhere because its item window was never read
-/// (see [`Piece`]): no options known, so no offer. The enchantments its slots' windows showed
-/// are kept with it, for telling the player what was seen.
+/// A piece of equipment of a store or of the Shop Search that went nowhere because it was not
+/// told completely (see [`Piece`], [`SearchPiece`]): its item window, its slots or an enchantment
+/// not read, so no offer. The enchantments its slots' windows showed are kept with it, for
+/// telling the player what was seen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unchecked {
     pub item: String,
     pub price: u64,
     pub merchant: Option<String>,
+    /// The store's title, for a piece of the Shop Search (which names no merchant).
+    pub search_shop: Option<String>,
     pub enchants: Vec<String>,
     /// What was missing (see [`missing`]): "Item-Fenster fehlte", "Slots nicht gelesen",
     /// "Enchant nicht gelesen".
@@ -4239,6 +4262,9 @@ impl ShopWatch {
                 self.parting.extend(parting);
             }
         }
+        // The Shop Search's window gone (closed) as well: its pieces not told completely go nowhere.
+        let search_there = self.search.key.is_some_and(|k| panels.iter().any(|(a, _, _)| covers(a, &k)));
+        self.search.watch(search_there, &mut out);
         // The store's rows as they were read, when the frame shows them so: the store is there
         // (its pieces may go out), and so is its picked row for a window appearing now.
         let store_fp = self.session.as_ref().and_then(|s| s.content_fp.filter(|v| parts_fp(frame, &s.content) == Some(*v)));
@@ -4629,10 +4655,10 @@ impl ShopWatch {
         let mut item_parts: Vec<Rect> = Vec::new();
         let mut look_tied = None;
         let mut look_sight = sight.and_then(|x| x.1);
+        // The item window's slots: an enchantment's picture in one, the name in a slot's tooltip.
+        let slot_read = info.as_ref().filter(|_| !self.slots_off && enchant_pictures().is_some()).and_then(|i| read_slots(crop, &i.anchor, i.cards.len()));
         if let Some(i) = &info {
             item_parts = item_part(crop, &lines, &i.anchor, &area);
-            // Its slots: an enchantment's picture in one, the name in a slot's tooltip.
-            let slot_read = if self.slots_off { None } else { enchant_pictures().and_then(|_| read_slots(crop, &i.anchor, i.cards.len())) };
             // The read before at this place, and whether the item window's own pixels stayed
             // since: then it is the window of the piece it went with then, whatever the picked
             // row did since.
@@ -4788,7 +4814,7 @@ impl ShopWatch {
             None => self.looks.push(look),
         }
         // The Shop Search: its rows, and the item and enchantment windows of its picked row.
-        self.search_read(frame, raw_panels, area, crop, fp, now, &lines, prices, info.as_ref(), db, out);
+        self.search_read(frame, raw_panels, area, crop, fp, now, &lines, prices, info.as_ref(), slot_read.as_ref(), db, out);
         if capture && scan.store_like() {
             let sig = {
                 use std::hash::{Hash, Hasher};
@@ -4860,17 +4886,10 @@ impl ShopWatch {
                 distinct.push(c);
             }
         }
-        // A piece whose slots were read takes only an enchantment whose picture one of them
-        // shows: of two rings with item windows open, the one with that picture (2244557).
-        let pictures = enchant_pictures();
-        let takes = |p: &Piece| match (p.slots_needed, p.slots, pictures.as_deref()) {
-            (true, Some(slots), Some(pics)) => slots.iter().any(|s| matches!(s, Slot::Enchant(g) if pics.get(*g).is_some_and(|x| x.names.contains(&e)))),
-            _ => true,
-        };
         let before = distinct.len();
         if let Some(s) = self.session.as_ref() {
             distinct.retain(|c| match c {
-                Cand::Piece(id) => s.pieces.iter().find(|p| p.id == *id).is_none_or(takes),
+                Cand::Piece(id) => s.pieces.iter().find(|p| p.id == *id).is_none_or(|p| takes_enchant(p, e)),
                 _ => true,
             });
         }
@@ -4944,9 +4963,75 @@ fn search_pick(r: &SearchRow) -> SearchPick {
     (r.index, r.shop.clone(), r.row.item.clone(), r.row.price, r.row.amount)
 }
 
-/// The offer of the search's picked row with an item window: the offer, the row, the window's
-/// `ItemSeen::sig`, when.
-type SearchPiece = (SearchOffer, SearchPick, String, f64);
+/// A piece of the search's picked row whose item window went with it (see [`SearchWatch`]): the
+/// kind and store's title it goes out with, its row of the search, the window's `ItemSeen::sig`
+/// and when they went together last, and what is known of it as of a store's [`Piece`] (the
+/// window's options and cards, its slots and their enchantments). It goes out only told
+/// completely ([`complete`]), as a store's piece.
+#[derive(Clone, Debug)]
+struct SearchPiece {
+    kind: StoreKind,
+    shop: String,
+    pick: SearchPick,
+    sig: String,
+    at: f64,
+    piece: Piece,
+}
+
+impl SearchPiece {
+    /// The piece of an offer as [`SearchWatch::tie`] gives it (the row with the window's options
+    /// and cards); its slots must be read before it goes out with `slots_needed`.
+    fn new(o: &SearchOffer, pick: SearchPick, sig: String, slots_needed: bool, now: f64) -> Self {
+        let piece = Piece {
+            id: 0,
+            row: StoreRow { affixes: Vec::new(), lines: Vec::new(), ..o.row.clone() },
+            nth: 0,
+            crafted: None,
+            window: Some((o.row.affixes.clone(), o.row.cards.clone())),
+            enchants: Vec::new(),
+            slots_needed,
+            slots: None,
+            named: [None; SLOTS],
+            hovered: Vec::new(),
+            slot_names: None,
+            sent: None,
+            news_at: now,
+            shop: Some(o.shop.clone()),
+            merchant: None,
+        };
+        SearchPiece { kind: o.kind, shop: o.shop.clone(), pick, sig, at: now, piece }
+    }
+
+    /// The offer it goes out as: its row with the window's options and its enchantments.
+    fn offer(&self) -> SearchOffer {
+        SearchOffer { kind: self.kind, shop: self.shop.clone(), row: piece_row(&self.piece) }
+    }
+}
+
+/// Pieces of the Shop Search that go nowhere, not told completely (the search closed, or more were
+/// looked at than are kept): in the notes and on the market page with what they lacked, as a
+/// store's at its end ([`end_session`]).
+fn search_held(held: &[SearchPiece], out: &mut Outcome) {
+    if held.is_empty() {
+        return;
+    }
+    let text: Vec<String> = held
+        .iter()
+        .map(|p| {
+            let enchants = if p.piece.enchants.is_empty() { String::new() } else { format!(", Enchant {}", p.piece.enchants.join(", ")) };
+            format!("{} | {} ({} z{enchants}, {})", p.shop, p.piece.row.item, zeny(p.piece.row.price), missing(&p.piece).unwrap_or_default())
+        })
+        .collect();
+    out.notes.push(format!("verworfen: {} Ausrüstung der Shop-Suche nicht vollständig erkannt: {}", held.len(), text.join(", ")));
+    out.unchecked.extend(held.iter().map(|p| Unchecked {
+        item: p.piece.row.item.clone(),
+        price: p.piece.row.price,
+        merchant: None,
+        search_shop: Some(p.shop.clone()),
+        enchants: p.piece.enchants.clone(),
+        missing: missing(&p.piece).unwrap_or_default().to_string(),
+    }));
+}
 
 /// An item window read while the Shop Search was open.
 #[derive(Clone, Debug)]
@@ -5043,12 +5128,18 @@ const SEARCH_SENT_SECS: f64 = 3600.0;
 /// from the row picked before is not the new row's. Where the search changed
 /// when the item window showed first (a cursor over it), the picked row is told by the light blue
 /// of the picture then; where the search had not been read yet, by an earlier picture of the
-/// search that looks as it does now. The piece gathers the enchantments of the enchantments'
-/// windows opened from its slots and goes out again with each new one. Only a window that showed
-/// first after the piece's item window did counts: where it stands, the picture then showed
+/// search that looks as it does now. The piece goes out only told completely, as a store's
+/// ([`complete`]): its item window read, the four slots under it read ([`read_slots`]) and every
+/// slot that shows an enchantment's picture named, by the slot's tooltip, an enchantment's window
+/// whose picture the slot shows, or a picture only one enchantment has. Without the client's
+/// pictures (or with [`ShopWatch::slots_off`]) the item window alone tells it, and it goes out again
+/// with each enchantment more. The enchantments' windows opened from its slots count only when they
+/// showed first after the piece's item window did: where it stands, the picture then showed
 /// something else and no window, and no window of that enchantment was read before. One already
 /// open then (left open from another row's piece, of no known piece on the first look, or one
-/// with the search on a light ground) is no piece's, however often it is read again.
+/// with the search on a light ground) is no piece's, however often it is read again. Pieces not
+/// told completely go nowhere when the search closes; the market page names them
+/// ([`Unchecked`]).
 #[derive(Debug, Default)]
 pub struct SearchWatch {
     /// Whether an item is equipment; default as the game's client describes it ([`described_gear`]).
@@ -5067,14 +5158,38 @@ pub struct SearchWatch {
     seen: Vec<ItemSeen>,
     /// The item window read last (its `sig`).
     last_item: Option<String>,
-    /// The offer of the picked row with the item window read last: offer, row, the window's
-    /// `sig`, when. Enchantments add to it.
-    last_piece: Option<SearchPiece>,
+    /// The pieces of the search's rows whose item window went with them (at most
+    /// [`ITEMS_SEEN`], see [`SearchPiece`]), and the one of the item window read last, while it
+    /// goes with the picked row (its row): enchantments' windows add to that.
+    pieces: Vec<SearchPiece>,
+    last_piece: Option<SearchPick>,
     /// The enchantments' windows read: the enchantment, when it was read first and last.
     enchants: Vec<(String, f64, f64)>,
+    /// Scans in a row without the search's window.
+    gone: u32,
 }
 
 impl SearchWatch {
+    /// The piece of the item window read last (see [`SearchWatch::last_piece`]).
+    fn last(&self) -> Option<usize> {
+        let pick = self.last_piece.as_ref()?;
+        self.pieces.iter().position(|p| &p.pick == pick)
+    }
+
+    /// Whether a scan showed the search's window (`there`): after [`GONE_SCANS`] scans in a row
+    /// without it, the search is closed, and its pieces not told completely go nowhere.
+    fn watch(&mut self, there: bool, out: &mut Outcome) {
+        if self.key.is_none() {
+            return;
+        }
+        self.gone = if there { 0 } else { self.gone + 1 };
+        if self.gone >= GONE_SCANS {
+            let held: Vec<SearchPiece> = std::mem::take(&mut self.pieces).into_iter().filter(|p| !complete(&p.piece)).collect();
+            search_held(&held, out);
+            (self.key, self.picked, self.last_piece, self.gone) = (None, None, None, 0);
+        }
+    }
+
     /// The offer of the search's picked row with the item window read last, when they go together
     /// (see [`SearchWatch`]): the window's options and the cards of its title.
     fn tie(&self, now: f64, gear: fn(&str) -> Option<bool>) -> Option<(SearchOffer, SearchPick, String)> {
@@ -5102,10 +5217,10 @@ fn panel_prints(frame: &Rgba, panels: &[Panel]) -> Vec<(Rect, u64)> {
 
 impl ShopWatch {
     /// The Shop Search in the read of the panel at `area` (`crop`, `fp` its pixels): its rows
-    /// (what is no equipment goes out), an item window that goes with its picked row, the
-    /// enchantments that go with that (see [`SearchWatch`]). After the store's own reading of the
-    /// same read: an item window a store's row took is not the search's, nor an enchantment that
-    /// went with it.
+    /// (what is no equipment goes out), an item window that goes with its picked row and what its
+    /// slots show (`slot_read`), the enchantments that go with that (see [`SearchWatch`]). After
+    /// the store's own reading of the same read: an item window a store's row took is not the
+    /// search's, nor an enchantment that went with it.
     #[allow(clippy::too_many_arguments)]
     fn search_read(
         &mut self,
@@ -5118,6 +5233,7 @@ impl ShopWatch {
         lines: &[TextLine],
         prices: &[PriceCell],
         info: Option<&ItemInfo>,
+        slot_read: Option<&SlotRead>,
         db: &mut Prices,
         out: &mut Outcome,
     ) {
@@ -5141,11 +5257,14 @@ impl ShopWatch {
         // or an enchantment lately.
         let store_enchant = self.session.as_ref().is_some_and(|ss| ss.pieces.iter().any(|p| p.window.is_some() && now - p.news_at <= SEARCH_ENCHANT_SECS));
         let gear = self.search.gear.unwrap_or(described_gear);
+        // Its pieces go out only with their slots read, where the client's pictures are there.
+        let slots_needed = !self.slots_off && enchant_pictures().is_some();
         let s = &mut self.search;
         s.sent.retain(|(_, at)| now - at < SEARCH_SENT_SECS);
         let mut ready: Vec<SearchOffer> = Vec::new();
         if let Some(scan) = &read {
             s.key = Some(area);
+            s.gone = 0;
             s.fp = fp;
             s.kind = search_kind(crop, scan.head);
             s.head = scan.head;
@@ -5163,7 +5282,7 @@ impl ShopWatch {
                 }
             }
             // Another row picked: an enchantment's window is no longer the last piece's for sure.
-            if s.last_piece.as_ref().is_some_and(|p| Some(&p.1) != pick.as_ref()) {
+            if s.last_piece.is_some() && s.last_piece != pick {
                 s.last_piece = None;
             }
             // What is no equipment needs no item window. A store lists a stackable item once (its
@@ -5228,7 +5347,7 @@ impl ShopWatch {
                     }
                 }
             }
-            if s.last_piece.as_ref().is_some_and(|p| p.2 != sig) {
+            if s.last().is_some_and(|k| s.pieces[k].sig != sig) {
                 s.last_piece = None;
             }
             s.last_item = Some(sig);
@@ -5237,23 +5356,64 @@ impl ShopWatch {
             s.last_item = None;
             s.last_piece = None;
         }
-        // The item window read last with the picked row: their offer, with what it gathered.
+        // The item window read last with the picked row: the piece of that row (the one it was
+        // already, else a new one), with the window's options and what this read shows of its
+        // slots. Whether it goes out is decided below, once the enchantment's window of this read
+        // is taken too (`told`: a note of this read says what the piece lacks already).
+        let (mut news, mut told) = (false, false);
+        let mut reread = None;
         if let Some((o, pick, sig)) = s.tie(now, gear).filter(|_| current) {
-            let same = s.last_piece.as_ref().is_some_and(|p| p.1 == pick && p.2 == sig);
-            let mut piece = match s.last_piece.take() {
-                Some(p) if same => p.0,
-                _ => {
-                    out.notes.push(format!("Item-Fenster an die markierte Zeile der Shop-Suche: {} | {} für {} z", o.shop, o.row.item, zeny(o.row.price)));
-                    o.clone()
+            let k = match s.pieces.iter().position(|p| p.pick == pick) {
+                Some(k) => k,
+                None => {
+                    // An item window read before the search was (the larger window is read
+                    // first) went with no row then: it is read again, for its slots.
+                    if info.is_none() && slots_needed {
+                        reread = s.seen.iter().find(|x| x.sig == sig).map(|x| x.key);
+                    }
+                    s.pieces.push(SearchPiece::new(&o, pick.clone(), sig.clone(), slots_needed, now));
+                    if s.pieces.len() > ITEMS_SEEN {
+                        let old = s.pieces.remove(0);
+                        if !complete(&old.piece) {
+                            search_held(&[old], out);
+                        }
+                    }
+                    s.pieces.len() - 1
                 }
             };
-            for a in &o.row.affixes {
-                if !piece.row.affixes.contains(a) {
-                    piece.row.affixes.push(a.clone());
+            let p = &mut s.pieces[k];
+            let mut what = String::new();
+            if reread.is_some() {
+                what.push_str(", Item-Fenster wird für die Slots neu gelesen");
+            }
+            // A fuller read of the options replaces a shorter one; one that differs otherwise
+            // changes nothing (as a store's piece, see `window_to_piece`), nor do its slots.
+            let contradicts = match &p.piece.window {
+                Some((old, _)) if o.row.affixes.iter().all(|a| old.contains(a)) => false,
+                Some((old, _)) if !old.iter().all(|a| o.row.affixes.contains(a)) => true,
+                _ => {
+                    p.piece.window = Some((o.row.affixes.clone(), o.row.cards.clone()));
+                    false
+                }
+            };
+            if contradicts {
+                what.push_str(", widerspricht dem ersten Itemfenster dieses Stücks, nicht übernommen");
+            }
+            // Its slots, when this read is of its item window.
+            if info.is_some() && p.piece.slots_needed && !contradicts {
+                match slot_read {
+                    Some(r) => what.push_str(&slot_news(&mut p.piece, r, now)),
+                    None if p.piece.slots.is_none() => what.push_str(", Slots nicht gefunden"),
+                    None => {}
                 }
             }
-            s.last_piece = Some((piece.clone(), pick, sig, now));
-            ready.push(piece);
+            (p.sig, p.at) = (sig, now);
+            told = what.contains(", fehlt: ");
+            if s.last_piece.as_ref() != Some(&pick) || !what.is_empty() {
+                out.notes.push(format!("Item-Fenster an die markierte Zeile der Shop-Suche: {} | {} für {} z{what}", o.shop, o.row.item, zeny(o.row.price)));
+            }
+            s.last_piece = Some(pick);
+            news = true;
         }
         // An enchantment's window: with the piece of the item window read last, unless a store's
         // row took that, and only when it showed first after that item window did (see
@@ -5271,22 +5431,27 @@ impl ShopWatch {
                 }
             };
             if !store_enchant {
-                let item = s.last_piece.as_ref().and_then(|p| s.seen.iter().find(|x| x.sig == p.2));
+                let last = s.last();
+                let item = last.and_then(|k| s.seen.iter().find(|x| x.sig == s.pieces[k].sig));
                 let after = item.is_some_and(|x| read_first > x.first && changed_since(&x.thumb, frame, &area) && !x.snap.iter().any(|(r, _)| overlaps(r, &area)));
-                match s.last_piece.as_mut().filter(|p| now - p.3 <= SEARCH_ENCHANT_SECS) {
+                match last.map(|k| &mut s.pieces[k]).filter(|p| now - p.at <= SEARCH_ENCHANT_SECS) {
                     Some(p) if !after => {
-                        out.notes.push(format!("Enchant-Fenster: {e}, war schon offen, als das Item-Fenster von {} der Shop-Suche kam: nicht zugeordnet", p.0.row.item));
+                        out.notes.push(format!("Enchant-Fenster: {e}, war schon offen, als das Item-Fenster von {} der Shop-Suche kam: nicht zugeordnet", p.piece.row.item));
                     }
-                    Some(p) if !p.0.row.affixes.iter().any(|a| a == e) => {
-                        let before = p.0.clone();
-                        p.0.row.affixes.push(e.to_string());
-                        out.notes.push(format!("Enchant-Fenster: {e}, an {} der Shop-Suche ({} z)", p.0.row.item, zeny(p.0.row.price)));
-                        match ready.iter_mut().find(|o| **o == before) {
-                            Some(o) => *o = p.0.clone(),
-                            None => ready.push(p.0.clone()),
-                        }
+                    Some(p) if p.piece.enchants.iter().any(|x| x == e) => {}
+                    // Its slots read: only an enchantment whose picture one of them shows.
+                    Some(p) if !takes_enchant(&p.piece, e) => {
+                        out.notes.push(format!("Enchant-Fenster: {e}, nicht zugeordnet: kein Slot von {} der Shop-Suche zeigt sein Bild", p.piece.row.item));
                     }
-                    Some(_) => {}
+                    Some(p) => {
+                        p.piece.enchants.push(e.to_string());
+                        p.piece.news_at = now;
+                        name_slots(&mut p.piece);
+                        let lacks = missing(&p.piece).map(|m| format!(", fehlt noch: {m}")).unwrap_or_default();
+                        out.notes.push(format!("Enchant-Fenster: {e}, an {} der Shop-Suche ({} z){lacks}", p.piece.row.item, zeny(p.piece.row.price)));
+                        told |= !lacks.is_empty();
+                        news = true;
+                    }
                     None if s.key.is_some() => {
                         out.notes.push(format!("Enchant-Fenster: {e}, kein Item-Fenster einer markierten Zeile der Shop-Suche davor: nicht zugeordnet"));
                     }
@@ -5294,10 +5459,30 @@ impl ShopWatch {
                 }
             }
         }
+        // The piece of the item window read last goes out told completely (see [`complete`]),
+        // and again when it shows more (an enchantment more where its slots are not read).
+        if let Some(p) = s.last().map(|k| &s.pieces[k]).filter(|_| news) {
+            match missing(&p.piece) {
+                None => ready.push(p.offer()),
+                Some(_) if told => {}
+                Some(m) => out.notes.push(format!(
+                    "zurückgehalten: Ausrüstung der Shop-Suche nicht vollständig erkannt: {} | {} ({} z, {m}{})",
+                    p.shop,
+                    p.piece.row.item,
+                    zeny(p.piece.row.price),
+                    if m == "Enchant nicht gelesen" { ", mit der Maus über den Slot fahren" } else { "" }
+                )),
+            }
+        }
         for o in ready {
             if !s.sent.iter().any(|(x, _)| *x == o) {
                 s.sent.push((o.clone(), now));
                 out.search.push(o);
+            }
+        }
+        if let Some(k) = reread {
+            for l in self.looks.iter_mut().filter(|l| same_place(&l.key, &k)) {
+                l.fp = 0;
             }
         }
     }
@@ -8452,7 +8637,7 @@ mod tests {
             gone.unchecked.extend(o.unchecked);
         }
         assert!(gone.rows.is_empty(), "{:?}", gone.rows);
-        assert_eq!(gone.unchecked, [Unchecked { item: SUBJU.into(), price: 14_000_000, merchant: merchant.clone(), enchants: strings(&[SWORDSMAN]), missing: "Item-Fenster fehlte".into() }]);
+        assert_eq!(gone.unchecked, [Unchecked { item: SUBJU.into(), price: 14_000_000, merchant: merchant.clone(), search_shop: None, enchants: strings(&[SWORDSMAN]), missing: "Item-Fenster fehlte".into() }]);
         assert!(gone.notes.contains(&format!("verworfen: 1 Ausrüstung nicht vollständig erkannt: {SUBJU} (14.000.000 z, Enchant {SWORDSMAN}, Item-Fenster fehlte)")), "{:?}", gone.notes);
 
         // Had its item window been read (options made up: none was delivered), the armor goes out
@@ -8667,6 +8852,122 @@ mod tests {
         let s = w.session.as_ref().unwrap();
         assert!(complete(&s.pieces[0]) && !complete(&s.pieces[1]));
         assert_eq!(piece_row(&s.pieces[0]).affixes, ["AGI +1"]);
+    }
+
+    /// The Shop Search of 4809 (ALDI NORD's "Subjugation Team's Ring [1]" for 2,999,999 z picked)
+    /// with a ring's item window beside it, read as the tracker reads them: a Subjugation Team's
+    /// Ring of 15.10.2026 with the picture of MHP +100 in its fourth slot (2245106), or with the
+    /// cursor on that slot and its tooltip (2245159).
+    const SEARCH: &str = "4809";
+    const SEARCH_RING: &str = "Subjugation Team's Ring";
+    const CLEAN_RING: &str = "1015-2245106-w0";
+    const HOVERED_RING: &str = "1015-2245159-w0";
+
+    /// Scans of the search with `shots` beside it from `at` on, one a second; the offers of the
+    /// search (shop, item, price, affixes) and the notes and pieces left unchecked.
+    fn search_scans(w: &mut ShopWatch, db: &mut Prices, shots: &[(&str, u32, u32)], at: f64, scans: usize) -> (Vec<(String, String, u64, Vec<String>)>, Outcome) {
+        let mut all: Vec<(&str, u32, u32)> = vec![(SEARCH, 10, 10)];
+        all.extend_from_slice(shots);
+        let (f, mut ocr) = scene(&all);
+        let mut got = Outcome::default();
+        for k in 0..scans {
+            let o = w.scan(&f, at + k as f64, db, false, &mut ocr);
+            got.search.extend(o.search);
+            got.notes.extend(o.notes);
+            got.unchecked.extend(o.unchecked);
+        }
+        (got.search.iter().map(|o| (o.shop.clone(), o.row.item.clone(), o.row.price, o.row.affixes.clone())).collect(), got)
+    }
+
+    /// The same for a scene of its own (the search closed: `shots` without it).
+    fn scans_without_search(w: &mut ShopWatch, db: &mut Prices, shots: Vec<((Rgba, Vec<TextLine>), u32, u32)>, at: f64, scans: usize) -> Outcome {
+        let (f, mut ocr) = scene_of(shots);
+        let mut got = Outcome::default();
+        for k in 0..scans {
+            let o = w.scan(&f, at + k as f64, db, false, &mut ocr);
+            got.search.extend(o.search);
+            got.notes.extend(o.notes);
+            got.unchecked.extend(o.unchecked);
+        }
+        got
+    }
+
+    /// A piece of the Shop Search goes out only told completely, as a store's: the ring's item
+    /// window with the picture its slot shows (one of nine enchantments) leaves it held; the
+    /// tooltip over the slot names it, read before the slots or after; then it goes out once, with
+    /// the enchantment. Tracker 1.3.38 sent it with the item window alone, without the enchantment,
+    /// and the server keeps what an offer came with first in its hour.
+    #[test]
+    fn a_search_piece_goes_out_once_its_enchanted_slot_is_named() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        for tooltip_first in [false, true] {
+            let (first, second) = if tooltip_first { (HOVERED_RING, CLEAN_RING) } else { (CLEAN_RING, HOVERED_RING) };
+            let mut w = ShopWatch::default();
+            let (offers, a) = search_scans(&mut w, &mut db, &[(first, 620, 10)], 10.0, 4);
+            assert!(offers.is_empty(), "{tooltip_first}: {offers:?}\n{:#?}", a.notes);
+            let lacks = if tooltip_first { "fehlt: Slots nicht gelesen" } else { "fehlt: Enchant nicht gelesen (mit der Maus über den Slot fahren)" };
+            assert!(a.notes.iter().any(|n| n.starts_with("Item-Fenster an die markierte Zeile der Shop-Suche: ALDI NORD | Subjugation Team's Ring für 2.999.999 z") && n.ends_with(lacks)), "{tooltip_first}: {:#?}", a.notes);
+            let (offers, b) = search_scans(&mut w, &mut db, &[(second, 620, 10)], 20.0, 4);
+            assert_eq!(offers, [("ALDI NORD".to_string(), SEARCH_RING.to_string(), 2_999_999, strings(&["MHP +100"]))], "{tooltip_first}: {:#?}", b.notes);
+            assert!(b.unchecked.is_empty());
+        }
+    }
+
+    /// An enchantment's window opened after the item window names the slot that shows its
+    /// picture; one whose picture no slot shows is not the piece's (AGI +1 has another picture
+    /// than MHP +100, see 2244571), and the piece stays held.
+    #[test]
+    fn a_search_pieces_slot_named_by_the_window_of_its_enchantment() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        // Each window drawn with a speck of its own: another window, read anew.
+        let ench = |name: &str, speck: u8| ((frame_with_windows(&[(0, 0, 300, 120)], None, speck).crop(0, 0, 320, 140), enchant_window(name)), 1100, 500);
+        let mut w = ShopWatch::default();
+        let (offers, _) = search_scans(&mut w, &mut db, &[(CLEAN_RING, 620, 10)], 10.0, 4);
+        assert!(offers.is_empty(), "{offers:?}");
+        let shots = |name: &str, speck: u8| vec![(capture(SEARCH), 10, 10), (capture(CLEAN_RING), 620, 10), ench(name, speck)];
+        let a = scans_without_search(&mut w, &mut db, shots("AGI +1", 90), 20.0, 3);
+        assert!(a.search.is_empty(), "{:?}", a.search);
+        assert!(a.notes.contains(&"Enchant-Fenster: AGI +1, nicht zugeordnet: kein Slot von Subjugation Team's Ring der Shop-Suche zeigt sein Bild".to_string()), "{:#?}", a.notes);
+        let b = scans_without_search(&mut w, &mut db, shots("MHP +100", 120), 30.0, 3);
+        let offers: Vec<(&str, u64, &[String])> = b.search.iter().map(|o| (o.shop.as_str(), o.row.price, o.row.affixes.as_slice())).collect();
+        assert_eq!(offers, [("ALDI NORD", 2_999_999, &strings(&["MHP +100"])[..])], "{:#?}", b.notes);
+    }
+
+    /// A piece of the Shop Search not told completely goes nowhere when the search closes, named
+    /// with what it lacked for the market page (its store's title, no merchant); with the slots
+    /// not read (`slots_off`, as without the client's pictures) the item window alone tells it.
+    #[test]
+    fn a_search_piece_not_told_completely_is_named_when_the_search_closes() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        let mut w = ShopWatch::default();
+        let (offers, _) = search_scans(&mut w, &mut db, &[(CLEAN_RING, 620, 10)], 10.0, 4);
+        assert!(offers.is_empty(), "{offers:?}");
+        let gone = scans_without_search(&mut w, &mut db, Vec::new(), 20.0, GONE_SCANS as usize);
+        assert!(gone.search.is_empty(), "{:?}", gone.search);
+        assert_eq!(
+            gone.unchecked,
+            [Unchecked { item: SEARCH_RING.into(), price: 2_999_999, merchant: None, search_shop: Some("ALDI NORD".into()), enchants: Vec::new(), missing: "Enchant nicht gelesen".into() }]
+        );
+        assert!(gone.notes.contains(&"verworfen: 1 Ausrüstung der Shop-Suche nicht vollständig erkannt: ALDI NORD | Subjugation Team's Ring (2.999.999 z, Enchant nicht gelesen)".to_string()), "{:#?}", gone.notes);
+        // Named once: nothing more while it stays closed.
+        let later = scans_without_search(&mut w, &mut db, Vec::new(), 30.0, 3);
+        assert!(later.unchecked.is_empty() && later.search.is_empty());
+        // The slots not read: out with the item window alone, as before.
+        let mut w = ShopWatch { slots_off: true, ..Default::default() };
+        let (offers, _) = search_scans(&mut w, &mut db, &[(CLEAN_RING, 620, 10)], 10.0, 4);
+        assert_eq!(offers, [("ALDI NORD".to_string(), SEARCH_RING.to_string(), 2_999_999, Vec::new())]);
     }
 
     /// A store's pieces that were told completely go out when another store opens in its place,
@@ -9627,7 +9928,8 @@ mod search_tests {
     }
 
     fn watch() -> ShopWatch {
-        let mut w = ShopWatch::default();
+        // The drawn item windows have no slots: they go out with the window alone.
+        let mut w = ShopWatch { slots_off: true, ..Default::default() };
         // A card is no equipment, nothing else is known.
         w.search.gear = Some(|item| item.ends_with(" Card").then_some(false));
         w
@@ -9919,11 +10221,15 @@ mod search_tests {
     /// A screenshot of a client in a town paved near white: the Shop Search with the last
     /// "Subjugation Team's Ring [1]" for 850,000 z picked, the item window of that ring, the
     /// window of the enchantment "DEF +15" beside the search; read as the tracker does, with the
-    /// Windows OCR, over a few scans. One offer goes out: that row with what its item window
-    /// shows, no option; the other rings wait for their item windows. The window of "DEF +15" was
-    /// open before the item window was seen, so where it came from is not known (the ring's slot
-    /// bar shows one enchantment, "MDEF +2" in a tooltip the OCR cannot read, and no DEF +15):
-    /// it is not the ring's. The store's title is the private truth's.
+    /// Windows OCR, over a few scans. The window of "DEF +15" was open before the item window was
+    /// seen, so where it came from is not known (the ring's slot bar shows one enchantment, "MDEF
+    /// +2" in its tooltip, and no DEF +15): it is not the ring's. The item window, read before
+    /// the search, goes with the picked row once that is read, and is read again for its slots:
+    /// the cursor covers the fourth slot's picture, so they are not told, and the ring stays held
+    /// (the tooltip's name kept for when they are). The search closed, the market page names it
+    /// with what was missing. Without the client's pictures the item window alone tells it: that
+    /// row goes out with what its window shows, no option. The other rings wait for their item
+    /// windows. The store's title is the private truth's.
     #[cfg(windows)]
     #[test]
     fn a_shop_search_with_item_and_enchantment_window_on_light_ground() {
@@ -9945,13 +10251,29 @@ mod search_tests {
             offers.extend(out.search);
             notes.extend(out.notes);
         }
+        let shop = truth["shop"].as_str().unwrap();
+        assert!(notes.iter().any(|n| n.starts_with("Enchant-Fenster: DEF +15,") && n.ends_with("nicht zugeordnet")), "{notes:#?}");
+        if enchant_pictures().is_some() {
+            assert!(offers.is_empty(), "{offers:#?}\n{notes:#?}");
+            let held = format!("Item-Fenster an die markierte Zeile der Shop-Suche: {shop} | Subjugation Team's Ring für 850.000 z, fehlt: Slots nicht gelesen");
+            assert!(notes.contains(&held), "{notes:#?}");
+            let hovered: Vec<&str> = w.search.pieces.iter().flat_map(|p| p.piece.hovered.iter().map(|h| h.0)).collect();
+            assert_eq!(hovered, ["MDEF +2"]);
+            let blank = Rgba::new(frame.w, frame.h);
+            let mut gone = Vec::new();
+            for k in 0..GONE_SCANS {
+                gone.extend(w.scan(&blank, 120.0 + k as f64, &mut db, false, &mut ocr).unchecked);
+            }
+            let named: Vec<(&str, u64, Option<&str>, &str)> = gone.iter().map(|u| (u.item.as_str(), u.price, u.search_shop.as_deref(), u.missing.as_str())).collect();
+            assert_eq!(named, [("Subjugation Team's Ring", 850_000, Some(shop), "Slots nicht gelesen")]);
+            return;
+        }
         assert_eq!(offers.len(), 1, "{offers:#?}\n{notes:#?}");
         let o = &offers[0];
         assert_eq!(o.kind, StoreKind::Vending);
-        assert_eq!(o.shop, truth["shop"].as_str().unwrap());
+        assert_eq!(o.shop, shop);
         assert_eq!((o.row.item.as_str(), o.row.price, o.row.amount), ("Subjugation Team's Ring", 850_000, Some(1)));
         assert!(o.row.cards.is_empty());
         assert!(o.row.affixes.is_empty(), "{:?}\n{notes:#?}", o.row.affixes);
-        assert!(notes.iter().any(|n| n.starts_with("Enchant-Fenster: DEF +15,") && n.ends_with("nicht zugeordnet")), "{notes:#?}");
     }
 }

@@ -187,7 +187,7 @@ fn main() {
                 "ocr": {"recorded": st.served.recorded, "elsewhere": st.served.elsewhere, "fallback": st.served.fallback},
                 "same_as_live": same, "replay": replayed,
                 "checked": st.out.checked,
-                "unchecked": st.out.unchecked.iter().map(|u| serde_json::json!({"item": u.item, "price": u.price, "merchant": u.merchant, "enchants": u.enchants, "missing": u.missing})).collect::<Vec<_>>(),
+                "unchecked": st.out.unchecked.iter().map(|u| serde_json::json!({"item": u.item, "price": u.price, "merchant": u.merchant, "search_shop": u.search_shop, "enchants": u.enchants, "missing": u.missing})).collect::<Vec<_>>(),
             });
             if !same {
                 j["live"] = serde_json::json!(m.live);
