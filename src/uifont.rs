@@ -368,6 +368,61 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
     None
 }
 
+/// Which of `texts` a tooltip shows: the client draws the name of what is under the cursor (the
+/// enchantment in a slot of an item window: "MHP +100" in 2245159_panel.png) in black on a grey
+/// box, each glyph with a shadow of the same black one pixel right and one down. The box is
+/// `(x0, y0, x1, y1)`, ends included. A text counts when its ink and shadow are all the black
+/// of the box, column for column, at some cell top: nothing else inked, so a text that is the
+/// start of another ("MHP +10" of "MHP +100") is not it. `None` when no text or more than one
+/// fits.
+pub fn shadowed_text<'a>(img: &Rgba, b: (i32, i32, i32, i32), texts: &[&'a str]) -> Option<&'a str> {
+    let (x0, y0, x1, y1) = b;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    // Each text with its shadow, without blank columns at either end.
+    let drawn: Vec<(&str, Vec<u16>)> = texts
+        .iter()
+        .filter_map(|&t| {
+            let (_, comp, _) = composite(t)?;
+            let mut cols = vec![0u16; comp.len() + 1];
+            for (i, &c) in comp.iter().enumerate() {
+                cols[i] |= c;
+                cols[i + 1] |= c << 1;
+            }
+            let first = cols.iter().position(|&c| c != 0)?;
+            let last = cols.iter().rposition(|&c| c != 0)?;
+            Some((t, cols[first..=last].to_vec()))
+        })
+        .collect();
+    let mut found: Option<&str> = None;
+    for top in (y0 - 2)..=(y1 - 8) {
+        // The box's black from this cell top down, 16 rows (the cell and the shadow under it).
+        let cols: Vec<u16> = (x0..=x1)
+            .map(|x| {
+                let mut m = 0u16;
+                for r in 0..16 {
+                    let y = top + r;
+                    if y >= y0 && y <= y1 && ink_at(img, x, y, &is_black) {
+                        m |= 1 << r;
+                    }
+                }
+                m
+            })
+            .collect();
+        let (Some(first), Some(last)) = (cols.iter().position(|&c| c != 0), cols.iter().rposition(|&c| c != 0)) else { continue };
+        for (t, d) in &drawn {
+            if cols[first..=last] == d[..] {
+                match found {
+                    Some(f) if f != *t => return None,
+                    _ => found = Some(t),
+                }
+            }
+        }
+    }
+    found
+}
+
 impl Table {
     /// The glyphs that may stand at pen `p` (the column at `p` being `cols[i]`), given the ink
     /// `pend` the glyphs before left in the columns from `LEFT` before the pen to `RIGHT` after

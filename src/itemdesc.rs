@@ -199,6 +199,24 @@ impl Descriptions {
         }
     }
 
+    /// Whether an item window shows the start of `name`'s description: a text longer than the
+    /// window (set bonuses) is drawn from its top with a scroll bar, its "Type" line and what
+    /// follows out of sight. Three of four words the window shows are words of a text of the item
+    /// in their order (the OCR slips, see [`Fit::good`]), among as many of the text's first words
+    /// as the window shows and half again, and the window shows [`MIN_SHOWN`] words at least.
+    pub fn shows_start(&self, name: &str, shown: &[&str]) -> bool {
+        let Some(item) = self.get(name).filter(|i| i.kind == Kind::Item) else { return false };
+        let window: Vec<String> = shown.iter().flat_map(|l| text_words(l)).collect();
+        if window.len() < MIN_SHOWN {
+            return false;
+        }
+        item.texts.iter().any(|t| {
+            let text: Vec<String> = t.lines.iter().filter(|l| !is_rule(l)).flat_map(|l| text_words(&plain(l))).collect();
+            let head = &text[..text.len().min(window.len() + window.len() / 2)];
+            in_order(&window, head) * 4 >= window.len() * 3
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.by_name.len()
     }

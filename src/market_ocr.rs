@@ -2381,10 +2381,11 @@ pub struct ItemInfo {
     pub maker: Option<String>,
     pub stars: Option<String>,
     pub element: Option<String>,
+    /// The line the window's option boxes and slots hang under ([`item_part`], [`read_slots`]):
+    /// its "Type" line, or the last line of a description longer than the window (see
+    /// [`scrolled_window`]).
+    pub anchor: TextLine,
 }
-
-/// Lines of the description that only item windows have.
-const INFO_WORDS: &[&str] = &["type", "weight", "required level", "equippable by", "weapon level", "armor level", "slot", "gewicht", "typ"];
 
 /// An item window's "Type" line: "Type : Bow", or "Type :" with its value read as a line of its
 /// own (2749_panel.txt: "Type :" and "Helm"). The Shop Search's column head "Type" has no colon.
@@ -2471,25 +2472,74 @@ fn title_piece(l: &TextLine, db: &mut Prices) -> Option<(String, Vec<String>, Op
 /// rightmost one with a "Type" line, its name the topmost item in its title's column, the options
 /// those of the boxes left of that column (see [`piece_options`]).
 pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
-    let marked = lines.iter().filter(|l| {
-        let f = fold(&l.text);
-        type_line(&l.text) || INFO_WORDS.iter().any(|w| f.starts_with(&format!("{} ", w)) || (f == *w && !matches!(*w, "type" | "typ")))
-    });
-    if marked.count() == 0 {
-        return None;
-    }
     // Only the rightmost window: a title it does not show is no reason to take the one beside it
-    // (the comparison's, the character's own piece).
-    let t = *item_types(lines).first()?;
-    let (name, (item, cards, crafted)) = lines
-        .iter()
-        .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
-        .filter_map(|l| title_piece(l, db).map(|p| (l, p)))
-        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
-        .or_else(|| piece_by_description(lines, t, db).map(|(l, item, cards)| (l, (item, cards, None))))?;
+    // (the comparison's, the character's own piece). A window whose description runs past its
+    // end shows no "Type" line; it is the one on offer when it stands right of the one that does.
+    let typed = item_types(lines).first().copied();
+    let scrolled = scrolled_window(lines, db).filter(|(_, end, _)| typed.is_none_or(|t| end.x > t.x + 20.0));
+    let (name, anchor, (item, cards, crafted)) = match scrolled {
+        Some(w) => w,
+        None => {
+            let t = typed?;
+            let (name, piece) = lines
+                .iter()
+                .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
+                .filter_map(|l| title_piece(l, db).map(|p| (l, p)))
+                .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
+                .or_else(|| piece_by_description(lines, t, db).map(|(l, item, cards)| (l, (item, cards, None))))?;
+            (name, t, piece)
+        }
+    };
     let affixes = piece_options(lines, name);
     let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), maker, stars, element })
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), maker, stars, element, anchor: anchor.clone() })
+}
+
+/// Lines a window too short for its description shows of it at least: the client draws such a
+/// window at its full height, 17 rows of text and more (2231323_panel.png).
+const SCROLLED_LINES: usize = 8;
+
+/// An item window whose description is longer than the window (set bonuses: the "+9 Subjugation
+/// Team's Armor" of 2231323_panel.png) shows the description's first lines with a scroll bar, its
+/// "Type" line further down and out of sight. It counts when its title names a piece of
+/// equipment and the lines under it, in the column 4 px right of the title, are the start of
+/// that item's text in the client ([`crate::itemdesc::Descriptions::shows_start`]); never by a
+/// guess, so not before the client's texts are read. The rightmost such window: its title's line,
+/// the last line of its description (where the option boxes and slots hang under, as under a
+/// "Type" line) and its piece.
+#[allow(clippy::type_complexity)]
+fn scrolled_window<'a>(lines: &'a [TextLine], db: &mut Prices) -> Option<(&'a TextLine, &'a TextLine, (String, Vec<String>, Option<crate::market::Crafted>))> {
+    // Titles: a line with the description's first line 15 to 32 px under it, 1 to 12 px right.
+    let mut titles: Vec<(&TextLine, &TextLine)> = lines
+        .iter()
+        .filter_map(|l| {
+            let first = lines.iter().filter(|d| TITLE_DX.contains(&(l.x - d.x)) && (15.0..=32.0).contains(&(d.y - l.y))).min_by(|a, b| a.y.total_cmp(&b.y))?;
+            Some((l, first))
+        })
+        .collect();
+    titles.sort_by(|a, b| b.1.x.total_cmp(&a.1.x));
+    let mut descriptions = None;
+    for (title, first) in titles {
+        let mut col: Vec<&TextLine> = lines.iter().filter(|l| (-1.5..=2.5).contains(&(l.x - first.x)) && l.y >= first.y).collect();
+        col.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let mut end = 0;
+        while end + 1 < col.len() && col[end + 1].y - col[end].y <= 80.0 {
+            end += 1;
+        }
+        if end + 1 < SCROLLED_LINES || col[..=end].iter().any(|l| type_line(&l.text)) {
+            continue;
+        }
+        let Some(piece) = title_piece(title, db).filter(|(item, _, crafted)| crafted.is_some() || crate::gear::is_gear(item)) else { continue };
+        let d = match &descriptions {
+            Some(d) => d,
+            None => descriptions.insert(crate::itemdesc::all_descriptions(std::time::Duration::ZERO)?),
+        };
+        let shown = description_lines(lines, first, title);
+        if d.shows_start(&piece.0, &shown.iter().map(String::as_str).collect::<Vec<_>>()) {
+            return Some((title, col[end], piece));
+        }
+    }
+    None
 }
 
 /// The description lines of the item window whose "Type" line is `t` and whose title is `title`:
@@ -3126,6 +3176,8 @@ struct Session {
     /// Rows of this store that waited for an outcome of their own (another store's pieces went
     /// out in the same scan): its title and merchant with each.
     carry: Vec<(Option<String>, Option<String>, StoreRow)>,
+    /// Whether its pieces go out only with their slots read (see [`Piece::slots_needed`]).
+    slots_needed: bool,
 }
 
 /// A piece of equipment in a store: a row of an item that can carry random options or
@@ -3144,6 +3196,18 @@ struct Piece {
     window: Option<(Vec<String>, Vec<String>)>,
     /// The enchantments of its slots, from their windows (exact names).
     enchants: Vec<String>,
+    /// Whether its slots must be read before it goes out (the client's pictures of the
+    /// enchantments are there, see [`enchant_pictures`]): an enchantment's picture in a slot
+    /// tells that it has one, not which (pictures are shared), so each needs its name.
+    slots_needed: bool,
+    /// What its slots show, from an item window read that told every slot ([`read_slots`]).
+    slots: Option<[Slot; SLOTS]>,
+    /// The enchantment of each slot by its tooltip, and tooltips read before its slots were.
+    named: [Option<&'static str>; SLOTS],
+    hovered: Vec<(&'static str, i32, i32)>,
+    /// The enchantment of each enchanted slot in order, once every one is named (by its tooltip,
+    /// an enchantment's window, or a picture only one enchantment has); `None` before.
+    slot_names: Option<Vec<String>>,
     /// The affixes it went out with last.
     sent: Option<Vec<String>>,
     /// When its item window was matched to it or it got an enchantment, last.
@@ -3278,8 +3342,7 @@ fn column_end(lines: &[TextLine], t: &TextLine, x0: f32, x1: f32, up: bool) -> f
 /// and description (the window is 273 px wide, its "Type" line 91 px from its left end), and
 /// the boxes under it (options and slots: an enchantment's icon in a slot is all that tells two
 /// pieces of the same item apart). Only the window's own pixels: the world shows between them.
-fn item_part(crop: &Rgba, lines: &[TextLine], area: &Rect) -> Vec<Rect> {
-    let Some(t) = item_types(lines).first().copied() else { return Vec::new() };
+fn item_part(crop: &Rgba, lines: &[TextLine], t: &TextLine, area: &Rect) -> Vec<Rect> {
     let top = column_end(lines, t, t.x - 12.0, t.x + 182.0, true);
     let bottom = column_end(lines, t, t.x - 12.0, t.x + 182.0, false);
     let mut parts: Vec<Rect> = frame_part(area, t.x - 8.0, top - 3.0, t.x + 178.0, bottom + 3.0).into_iter().collect();
@@ -3292,7 +3355,252 @@ fn item_part(crop: &Rgba, lines: &[TextLine], area: &Rect) -> Vec<Rect> {
             last = Some(b);
         }
     }
+    // The slots' box (an enchantment's picture over its border hides it from `small_boxes`) and
+    // the strip of the window above it, where the tooltip of a slot appears.
+    if let Some(bar) = slot_bar(crop, t) {
+        let (x0, x1) = ((bar.0 + 1) as f32, bar.2 as f32);
+        parts.extend(frame_part(area, x0, (bar.1 - 1) as f32, x1, (bar.1 + SLOT_BAR_H + 1) as f32));
+        parts.extend(frame_part(area, x0, (bar.1 - 24) as f32, x1, (bar.1 - 9) as f32));
+    }
     parts
+}
+
+// ---------------------------------------------------------------------------------------
+// The slots of an item window
+
+/// The box of an item window's slots: 23 rows from its top border to its bottom border (an
+/// option box of one row has the same), under the window and its option boxes.
+const SLOT_BAR_H: i32 = 22;
+/// Its left border stands this far left of the window's description (the option boxes' too, see
+/// [`BOX_DX`]): 350 for 441 in 2231323_panel.png, 46 for 137 in 2245106_panel.png.
+const SLOT_BAR_DX: i32 = 91;
+/// The four slots stand 25 px apart; a slot's picture (24 x 24, as in the item lists) starts one
+/// column right of the box's left border and one row over its top border, at its slot.
+const SLOT_STEP: i32 = 25;
+const SLOTS: usize = 4;
+/// The diamond of a slot without a card (open, or no slot at all), in the box's white.
+const SLOT_DIAMOND: [u8; 3] = [198, 181, 189];
+
+/// What a slot of an item window shows ([`read_slots`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    /// A diamond: an open card slot, or none.
+    Empty,
+    /// An enchantment's picture: the index of the picture in [`enchant_pictures`]. Several
+    /// enchantments share one ("Merchant's Essence Lv.1" and "Lv.2", "Blacksmith's Essence",
+    /// "Alchemist Essence"): only 5 of the 42 pictures stand for one enchantment alone.
+    Enchant(usize),
+    /// Anything else: a card's picture (the window's title names the cards), the cursor.
+    Other,
+}
+
+/// An enchantment's picture as the client draws it (`itemicons::drawn`, RGBA, transparent where
+/// the bitmap has its magenta) and the enchantments that have it.
+struct EnchantPicture {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+    names: Vec<&'static str>,
+}
+
+/// The enchantments of the game (`assets/roz_enchants.txt`).
+fn enchant_names() -> impl Iterator<Item = &'static str> {
+    ENCHANTS.lines().map(str::trim).filter(|l| !l.starts_with('#') && !l.is_empty())
+}
+
+/// The pictures of the enchantments, read once from the client's `data.grf` (`itemicons`).
+/// `None` without the client on this PC (asked again next time).
+fn enchant_pictures() -> Option<std::sync::Arc<Vec<EnchantPicture>>> {
+    static PICTURES: std::sync::Mutex<Option<std::sync::Arc<Vec<EnchantPicture>>>> = std::sync::Mutex::new(None);
+    let mut cached = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = cached.as_ref() {
+        return Some(p.clone());
+    }
+    let mut pictures: Vec<EnchantPicture> = Vec::new();
+    for name in enchant_names() {
+        let Some(icon) = crate::itemicons::get_now(name) else { continue };
+        let rgba: Vec<u8> = icon.rgba.chunks(4).flat_map(|p| [crate::itemicons::drawn(p[0]), crate::itemicons::drawn(p[1]), crate::itemicons::drawn(p[2]), p[3]]).collect();
+        match pictures.iter_mut().find(|p| p.w == icon.w && p.h == icon.h && p.rgba == rgba) {
+            Some(p) => p.names.push(name),
+            None => pictures.push(EnchantPicture { w: icon.w, h: icon.h, rgba, names: vec![name] }),
+        }
+    }
+    if pictures.is_empty() {
+        return None;
+    }
+    let pictures = std::sync::Arc::new(pictures);
+    *cached = Some(pictures.clone());
+    Some(pictures)
+}
+
+/// Whether `pic` stands at (x, y) of `img`: every pixel it draws exactly so.
+fn picture_at(img: &Rgba, pic: &EnchantPicture, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x + pic.w as i32 > img.w as i32 || y + pic.h as i32 > img.h as i32 {
+        return false;
+    }
+    let mut drawn = 0;
+    for py in 0..pic.h {
+        for px in 0..pic.w {
+            let o = ((py * pic.w + px) * 4) as usize;
+            if pic.rgba[o + 3] == 0 {
+                continue;
+            }
+            let p = img.px(x as u32 + px, y as u32 + py);
+            if p[..3] != pic.rgba[o..o + 3] {
+                return false;
+            }
+            drawn += 1;
+        }
+    }
+    drawn > 0
+}
+
+/// Whether a pixel of the read is the light grey frame of the item window's boxes.
+fn box_grey(crop: &Rgba, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= crop.w as i32 || y >= crop.h as i32 {
+        return false;
+    }
+    let p = crop.px(x as u32, y as u32);
+    (0..3).map(|i| (p[i] as i32 - BOX_BORDER[i] as i32).abs()).sum::<i32>() <= 30
+}
+
+/// The box of the slots of the item window whose description column `t` stands in (its "Type"
+/// line or the last line of a scrolled description, see [`ItemInfo::anchor`]): of the boxes
+/// [`SLOT_BAR_H`] high under it whose left border stands [`SLOT_BAR_DX`] left of the column, told
+/// by their borders right of the slots (an enchantment's picture stands over the border at its
+/// slot), the first that shows a slot's diamond, else the first that shows an enchantment's
+/// picture ([`bar_slots`]): an option box of one row has the same frame, but text in it. Its
+/// left border's x, top border's y and right border's x, in the read.
+fn slot_bar(crop: &Rgba, t: &TextLine) -> Option<(i32, i32, i32)> {
+    let grey = |x: i32, y: i32| box_grey(crop, x, y);
+    let near = t.x.round() as i32 - SLOT_BAR_DX;
+    let is_box = |xl: i32, y: i32| (xl + 110..xl + 200).all(|x| grey(x, y) && grey(x, y + SLOT_BAR_H));
+    let mut boxes: Vec<(i32, i32)> = Vec::new();
+    let mut y = t.y.round() as i32;
+    let end = ((t.y + 420.0) as i32).min(crop.h as i32 - SLOT_BAR_H - 1);
+    while y < end {
+        if (near - 4..=near + 4).any(|xl| is_box(xl, y)) {
+            // Its left border, where the box's rows meet the frame.
+            if let Some(left) = (near - 8..near + 8).find(|&x| (4..SLOT_BAR_H - 4).all(|r| grey(x, y + r))) {
+                boxes.push((left, y));
+            }
+            y += SLOT_BAR_H;
+        }
+        y += 1;
+    }
+    let found = boxes
+        .iter()
+        .find(|(xl, yt)| bar_slots(crop, *xl, *yt, None).contains(&Slot::Empty))
+        .or_else(|| {
+            let pictures = enchant_pictures()?;
+            boxes.iter().find(|(xl, yt)| bar_slots(crop, *xl, *yt, Some(&pictures)).iter().any(|s| matches!(s, Slot::Enchant(_))))
+        })?;
+    let (xl, yt) = *found;
+    let mut xr = xl + 200;
+    while grey(xr + 1, yt) {
+        xr += 1;
+    }
+    Some((xl, yt, xr))
+}
+
+/// The four slots of the slots' box with its left border at `xl` and its top border at `yt`: a
+/// diamond is [`Slot::Empty`], an enchantment's picture (looked for only with `pictures`) its
+/// [`Slot::Enchant`], anything else [`Slot::Other`].
+fn bar_slots(crop: &Rgba, xl: i32, yt: i32, pictures: Option<&[EnchantPicture]>) -> [Slot; SLOTS] {
+    let diamond = |k: i32| {
+        let (mut ink, mut other) = (0, 0);
+        for y in yt + 3..yt + SLOT_BAR_H - 3 {
+            for x in xl + 3 + SLOT_STEP * k..xl + 23 + SLOT_STEP * k {
+                if x < 0 || y < 0 || x >= crop.w as i32 || y >= crop.h as i32 {
+                    other += 1;
+                    continue;
+                }
+                match crop.px(x as u32, y as u32) {
+                    [255, 255, 255, _] => {}
+                    p if p[..3] == SLOT_DIAMOND => ink += 1,
+                    _ => other += 1,
+                }
+            }
+        }
+        other == 0 && ink >= 10
+    };
+    let mut slots = [Slot::Other; SLOTS];
+    for (k, slot) in slots.iter_mut().enumerate() {
+        let (x, y) = (xl + 1 + SLOT_STEP * k as i32, yt - 1);
+        if diamond(k as i32) {
+            *slot = Slot::Empty;
+        } else if let Some(i) = pictures.and_then(|ps| ps.iter().position(|p| (-1..=1).any(|dy| (-1..=1).any(|dx| picture_at(crop, p, x + dx, y + dy))))) {
+            *slot = Slot::Enchant(i);
+        }
+    }
+    slots
+}
+
+/// What the slots of an item window show in one read ([`read_slots`]).
+#[derive(Clone, Debug, PartialEq)]
+struct SlotRead {
+    /// The four slots, when the read tells every one: as many show something else than an
+    /// enchantment's picture or a diamond as the window's title names cards. `None` when the
+    /// cursor or another window covers one.
+    slots: Option<[Slot; SLOTS]>,
+    /// The enchantment a tooltip over the slots names, and its left end (the slot's picture).
+    tooltip: Option<(&'static str, i32)>,
+    /// The left end of the first slot's picture.
+    first_x: i32,
+}
+
+/// The slots of the item window whose description column `t` stands in, with `cards` cards in
+/// its title: each slot's picture where it is an enchantment's (pixel for pixel, as the client
+/// draws its item pictures, see `itemicons::drawn`), a diamond where it holds none, and the name
+/// in the tooltip of a slot the cursor is on ([`crate::uifont::shadowed_text`]). `None` without
+/// the slots' box or the client's pictures.
+fn read_slots(crop: &Rgba, t: &TextLine, cards: usize) -> Option<SlotRead> {
+    let pictures = enchant_pictures()?;
+    let (xl, yt, xr) = slot_bar(crop, t)?;
+    let slots = bar_slots(crop, xl, yt, Some(&pictures));
+    let told = slots.iter().filter(|s| **s == Slot::Other).count() == cards;
+    let tooltip = slot_tooltip(crop, xl, yt, xr).and_then(|b| {
+        let names: Vec<&'static str> = enchant_names().collect();
+        crate::uifont::shadowed_text(crop, b, &names).map(|n| (n, b.0))
+    });
+    Some(SlotRead { slots: told.then_some(slots), tooltip, first_x: xl + 1 })
+}
+
+/// The box of a slot's tooltip: over the slots' box, a grey of equal channels (119 on the
+/// window's white, 90 over its border in 2245159_panel.png) at least 16 px wide. Its ends
+/// included.
+fn slot_tooltip(crop: &Rgba, xl: i32, yt: i32, xr: i32) -> Option<(i32, i32, i32, i32)> {
+    let grey = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= crop.w as i32 || y >= crop.h as i32 {
+            return false;
+        }
+        let p = crop.px(x as u32, y as u32);
+        p[0] == p[1] && p[1] == p[2] && (80..=140).contains(&p[0])
+    };
+    for y in (yt - 30).max(0)..yt {
+        let mut x = (xl - 40).max(0);
+        while x < (xr + 40).min(crop.w as i32) {
+            if !grey(x, y) {
+                x += 1;
+                continue;
+            }
+            let s = x;
+            while grey(x, y) {
+                x += 1;
+            }
+            if x - s >= 16 {
+                let (x0, x1) = (s, x - 1);
+                let mut y1 = y;
+                while grey(x0, y1 + 1) && grey(x1, y1 + 1) {
+                    y1 += 1;
+                }
+                if y1 - y >= 12 {
+                    return Some((x0, y, x1, y1));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// An enchantment's window in a read (see [`parse_enchant_window`]): its name and description.
@@ -3405,13 +3713,132 @@ fn piece_row(p: &Piece) -> StoreRow {
             row.cards = cards.clone();
         }
     }
-    for e in &p.enchants {
-        if !affixes.contains(e) {
-            affixes.push(e.clone());
+    match &p.slot_names {
+        // Each slot's enchantment, the same one in two slots twice.
+        Some(names) => affixes.extend(names.iter().cloned()),
+        None => {
+            for e in &p.enchants {
+                if !affixes.contains(e) {
+                    affixes.push(e.clone());
+                }
+            }
         }
     }
     row.affixes = affixes;
     row
+}
+
+/// Whether a piece is told completely and may go out: its item window read (its options), and
+/// where its slots must be read ([`Piece::slots_needed`]), every enchanted slot named.
+fn complete(p: &Piece) -> bool {
+    missing(p).is_none()
+}
+
+/// What a piece lacks to go out (see [`complete`]), for the notes and the market page.
+fn missing(p: &Piece) -> Option<&'static str> {
+    if p.window.is_none() {
+        Some("Item-Fenster fehlte")
+    } else if !p.slots_needed {
+        None
+    } else if p.slots.is_none() {
+        Some("Slots nicht gelesen")
+    } else if p.slot_names.is_none() {
+        Some("Enchant nicht gelesen")
+    } else {
+        None
+    }
+}
+
+/// Names a piece's enchanted slots from what is known (see [`Piece::slot_names`]): the tooltip
+/// of each slot first (tooltips read before the slots go to the nearest slot whose picture is the
+/// enchantment's), then the enchantments' windows, each for one slot showing its picture, then a
+/// picture that only one enchantment has. An enchantment's window no slot shows the picture of
+/// belongs to another piece and names none.
+fn name_slots(p: &mut Piece) {
+    p.slot_names = None;
+    let (Some(slots), Some(pictures)) = (p.slots, enchant_pictures()) else { return };
+    for (name, x, first_x) in std::mem::take(&mut p.hovered) {
+        if let Some(k) = tooltip_slot(&slots, &p.named, &pictures, name, x, first_x) {
+            p.named[k] = Some(name);
+        }
+    }
+    let mut pool: Vec<&str> = p.enchants.iter().map(String::as_str).collect();
+    let mut names = Vec::new();
+    for (k, s) in slots.iter().enumerate() {
+        let Slot::Enchant(g) = *s else { continue };
+        let Some(pic) = pictures.get(g) else { return };
+        let name = match p.named[k] {
+            Some(n) => n,
+            None => match pool.iter().position(|e| pic.names.contains(e)) {
+                Some(i) => pool.remove(i),
+                None if pic.names.len() == 1 => pic.names[0],
+                None => return,
+            },
+        };
+        names.push(name.to_string());
+    }
+    p.slot_names = Some(names);
+}
+
+/// The slot a tooltip naming `name` with its left end at `x` stands over, in a read whose first
+/// slot's picture starts at `first_x`: of the slots showing the enchantment's picture and not
+/// named otherwise, the nearest.
+fn tooltip_slot(slots: &[Slot; SLOTS], named: &[Option<&'static str>; SLOTS], pictures: &[EnchantPicture], name: &str, x: i32, first_x: i32) -> Option<usize> {
+    (0..SLOTS)
+        .filter(|&k| matches!(slots[k], Slot::Enchant(g) if pictures.get(g).is_some_and(|p| p.names.contains(&name))))
+        .filter(|&k| named[k].is_none_or(|n| n == name))
+        .min_by_key(|&k| (first_x + SLOT_STEP * k as i32 - x).abs())
+}
+
+/// What an item window read shows of the slots of the piece it was matched to: the slots, when
+/// the read tells every one and the piece had none yet (another picture than before is another
+/// piece's window: kept as it was), and the tooltip's enchantment. Returns what happened, for the
+/// notes.
+fn slots_to_piece(s: &mut Session, id: u64, read: &SlotRead, now: f64) -> String {
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id) else { return String::new() };
+    if !p.slots_needed {
+        return String::new();
+    }
+    let was = p.slot_names.clone();
+    let mut note = String::new();
+    match (p.slots, read.slots) {
+        (None, Some(new)) => {
+            p.slots = Some(new);
+            p.news_at = now;
+        }
+        (Some(old), Some(new)) if old != new => note.push_str(", Slots anders als zuvor, nicht übernommen"),
+        _ => {}
+    }
+    if let Some((name, x)) = read.tooltip {
+        let pictures = enchant_pictures();
+        match (p.slots, pictures.as_deref()) {
+            (Some(slots), Some(pics)) => match tooltip_slot(&slots, &p.named, pics, name, x, read.first_x) {
+                Some(k) if p.named[k].is_none() => {
+                    p.named[k] = Some(name);
+                    p.news_at = now;
+                    note.push_str(&format!(", Slot {}: {name}", k + 1));
+                }
+                Some(_) => {}
+                None => note.push_str(&format!(", Tooltip {name} passt zu keinem Slot")),
+            },
+            _ => {
+                if !p.hovered.iter().any(|h| h.0 == name) {
+                    p.hovered.push((name, x, read.first_x));
+                }
+            }
+        }
+    }
+    name_slots(p);
+    if p.slot_names != was && p.slot_names.is_some() {
+        p.news_at = now;
+    }
+    match (missing(p), &p.slot_names) {
+        (None, Some(names)) if names.is_empty() => note.push_str(", Slots ohne Enchant"),
+        (None, Some(names)) => note.push_str(&format!(", Enchants: {}", names.join(", "))),
+        (Some(m), _) => note.push_str(&format!(", fehlt: {m}{}", if m == "Enchant nicht gelesen" { " (mit der Maus über den Slot fahren)" } else { "" })),
+        _ => {}
+    }
+    note
 }
 
 /// A piece whose item window was matched goes out (with the title and merchant of its store's
@@ -3419,7 +3846,7 @@ fn piece_row(p: &Piece) -> StoreRow {
 /// server takes that only in a later hour). The caller decides when ([`ShopWatch::settle_out`]).
 /// Returns whether it went out.
 fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
-    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| p.window.is_some()) else { return false };
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p)) else { return false };
     let row = piece_row(p);
     if p.sent.as_ref() == Some(&row.affixes) {
         return false;
@@ -3455,23 +3882,29 @@ fn releasable(s: &Session, now: f64) -> bool {
 /// moment ago, else nowhere.
 #[allow(clippy::type_complexity)]
 fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, Option<String>, Option<String>, StoreRow)> {
-    let held: Vec<&Piece> = s.pieces.iter().filter(|p| p.window.is_none()).collect();
+    let held: Vec<&Piece> = s.pieces.iter().filter(|p| !complete(p)).collect();
     if !held.is_empty() {
         let text: Vec<String> = held
             .iter()
             .map(|p| {
                 let enchants = if p.enchants.is_empty() { String::new() } else { format!(", Enchant {}", p.enchants.join(", ")) };
-                format!("{} ({} z{enchants})", p.row.item, zeny(p.row.price))
+                format!("{} ({} z{enchants}, {})", p.row.item, zeny(p.row.price), missing(p).unwrap_or_default())
             })
             .collect();
-        out.notes.push(format!("verworfen: {} Ausrüstung ohne Itemfenster: {}", held.len(), text.join(", ")));
-        out.unchecked.extend(held.iter().map(|p| Unchecked { item: p.row.item.clone(), price: p.row.price, merchant: p.merchant.clone(), enchants: p.enchants.clone() }));
+        out.notes.push(format!("verworfen: {} Ausrüstung nicht vollständig erkannt: {}", held.len(), text.join(", ")));
+        out.unchecked.extend(held.iter().map(|p| Unchecked {
+            item: p.row.item.clone(),
+            price: p.row.price,
+            merchant: p.merchant.clone(),
+            enchants: p.enchants.clone(),
+            missing: missing(p).unwrap_or_default().to_string(),
+        }));
     }
     if !s.undecided.is_empty() {
         out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
     }
     let mut parting = Vec::new();
-    let due: Vec<u64> = s.pieces.iter().filter(|p| p.window.is_some() && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
+    let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
     if releasable(&s, now) {
         for (shop, merchant, r) in std::mem::take(&mut s.carry) {
             parting.push((s.kind, shop, merchant, r));
@@ -3522,7 +3955,23 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
         if crafted.is_some() { " (hergestellt)" } else { "" },
         zeny(r.price)
     ));
-    s.pieces.push(Piece { id: *next, row: r, nth, crafted, window: None, enchants: Vec::new(), sent: None, news_at: 0.0, shop, merchant });
+    s.pieces.push(Piece {
+        id: *next,
+        row: r,
+        nth,
+        crafted,
+        window: None,
+        enchants: Vec::new(),
+        slots_needed: s.slots_needed,
+        slots: None,
+        named: [None; SLOTS],
+        hovered: Vec::new(),
+        slot_names: None,
+        sent: None,
+        news_at: 0.0,
+        shop,
+        merchant,
+    });
     *next
 }
 
@@ -3680,6 +4129,9 @@ pub struct Unchecked {
     pub price: u64,
     pub merchant: Option<String>,
     pub enchants: Vec<String>,
+    /// What was missing (see [`missing`]): "Item-Fenster fehlte", "Slots nicht gelesen",
+    /// "Enchant nicht gelesen".
+    pub missing: String,
 }
 
 /// The lines of an OCR read as text: position, size and text per line.
@@ -3738,6 +4190,9 @@ pub struct ShopWatch {
     pub(crate) loading: Option<fn() -> bool>,
     /// The Shop Search being looked at.
     pub search: SearchWatch,
+    /// Pieces go out with their item window alone, their slots not read (the tests' drawn item
+    /// windows have none); else the slots are read where the client's pictures are there.
+    pub(crate) slots_off: bool,
 }
 
 impl ShopWatch {
@@ -3906,6 +4361,9 @@ impl ShopWatch {
                 out.notes.push(format!("verworfen: {} Zeilen eines anderen Händlers desselben Ladens", other.len()));
             }
             out.rows = one.into_iter().map(|x| x.3).collect();
+            // Its pieces went with their item window read, as the carried rows below (see
+            // `end_session`): without saying so the server refuses them as gear unseen.
+            out.checked.extend(out.rows.iter().map(|r| (r.item.clone(), r.price)));
             (out.kind, out.shop, out.merchant) = (Some(kind), shop, merchant);
             return;
         }
@@ -3944,7 +4402,7 @@ impl ShopWatch {
         let due: Vec<u64> = s
             .pieces
             .iter()
-            .filter(|p| p.window.is_some() && p.sent.as_ref() != Some(&piece_row(p).affixes))
+            .filter(|p| complete(p) && p.sent.as_ref() != Some(&piece_row(p).affixes))
             .filter(|p| !held.contains(&p.id) || now - p.news_at >= HOLD_SECS || s.gone > 0)
             .map(|p| p.id)
             .collect();
@@ -4082,6 +4540,7 @@ impl ShopWatch {
                         seen_at: now,
                         undecided: Vec::new(),
                         carry: Vec::new(),
+                        slots_needed: !self.slots_off && enchant_pictures().is_some(),
                     }
                 }
             };
@@ -4124,7 +4583,7 @@ impl ShopWatch {
             out.kind = Some(kind);
             out.shop = s.title.clone();
             out.merchant = s.merchant.clone();
-            let held = s.pieces.iter().filter(|p| p.window.is_none()).count();
+            let held = s.pieces.iter().filter(|p| !complete(p)).count();
             // The merchant with how he was read: from the title bar's pixels, or by the OCR.
             let merchant = match (&s.merchant, title.as_ref().is_some_and(|t| t.pixels)) {
                 (Some(m), true) => format!("{m} (Pixel)"),
@@ -4171,7 +4630,9 @@ impl ShopWatch {
         let mut look_tied = None;
         let mut look_sight = sight.and_then(|x| x.1);
         if let Some(i) = &info {
-            item_parts = item_part(crop, &lines, &area);
+            item_parts = item_part(crop, &lines, &i.anchor, &area);
+            // Its slots: an enchantment's picture in one, the name in a slot's tooltip.
+            let slot_read = if self.slots_off { None } else { enchant_pictures().and_then(|_| read_slots(crop, &i.anchor, i.cards.len())) };
             // The read before at this place, and whether the item window's own pixels stayed
             // since: then it is the window of the piece it went with then, whatever the picked
             // row did since.
@@ -4207,7 +4668,16 @@ impl ShopWatch {
                 (None, _, _) => "kein Shop offen, nicht zugeordnet".to_string(),
                 (Some(s), Some((id, by_pick)), _) => {
                     let p = s.pieces.iter().find(|p| p.id == id).map(|p| (p.row.item.clone(), p.row.price)).unwrap_or_default();
-                    let what = window_to_piece(s, id, i, now);
+                    let mut what = window_to_piece(s, id, i, now).to_string();
+                    if let Some(r) = &slot_read {
+                        what.push_str(&slots_to_piece(s, id, r, now));
+                    } else if s.pieces.iter().any(|p| p.id == id && p.slots_needed && p.slots.is_none()) {
+                        what.push_str(", Slots nicht gefunden");
+                    }
+                    // A piece not told completely goes nowhere when the window closes.
+                    if !s.pieces.iter().any(|p| p.id == id && complete(p)) {
+                        what = what.replace(", geht raus, wenn das Itemfenster zu ist", "");
+                    }
                     item_look = Some((
                         Some(id),
                         match kept {
@@ -4261,10 +4731,10 @@ impl ShopWatch {
             }
             out.notes.push(format!("Item-Fenster: {}{}, Affixe: {}, {}", i.item, made.unwrap_or_default(), if i.affixes.is_empty() { "-".to_string() } else { i.affixes.join(" | ") }, to));
             content.extend(item_parts.iter().copied());
-        } else if !item_types(&lines).is_empty() {
+        } else if let Some(t) = item_types(&lines).first().copied() {
             // An item window whose piece was not read: what opens from it is no known piece's.
             item_look = Some((None, None));
-            item_parts = item_part(crop, &lines, &area);
+            item_parts = item_part(crop, &lines, t, &area);
             content.extend(item_parts.iter().copied());
         }
         // An enchantment's window (opened from a slot of an item window): the enchantment goes
@@ -4390,6 +4860,24 @@ impl ShopWatch {
                 distinct.push(c);
             }
         }
+        // A piece whose slots were read takes only an enchantment whose picture one of them
+        // shows: of two rings with item windows open, the one with that picture (2244557).
+        let pictures = enchant_pictures();
+        let takes = |p: &Piece| match (p.slots_needed, p.slots, pictures.as_deref()) {
+            (true, Some(slots), Some(pics)) => slots.iter().any(|s| matches!(s, Slot::Enchant(g) if pics.get(*g).is_some_and(|x| x.names.contains(&e)))),
+            _ => true,
+        };
+        let before = distinct.len();
+        if let Some(s) = self.session.as_ref() {
+            distinct.retain(|c| match c {
+                Cand::Piece(id) => s.pieces.iter().find(|p| p.id == *id).is_none_or(takes),
+                _ => true,
+            });
+        }
+        if distinct.is_empty() && before > 0 {
+            out.notes.push(format!("Enchant-Fenster: {e}, nicht zugeordnet: kein Slot der möglichen Stücke zeigt sein Bild"));
+            return true;
+        }
         let to = if distinct.contains(&Cand::Unknown) {
             if waited < ENCHANT_WAIT_SECS {
                 return false;
@@ -4405,8 +4893,10 @@ impl ShopWatch {
                     if new {
                         p.enchants.push(e.to_string());
                         p.news_at = now;
+                        name_slots(p);
                     }
                     let (item, price) = (p.row.item.clone(), p.row.price);
+                    let lacks = missing(p).map(|m| format!(", fehlt noch: {m}")).unwrap_or_default();
                     format!(
                         "an {item} ({} z){}",
                         zeny(price),
@@ -4414,6 +4904,8 @@ impl ShopWatch {
                             ", bleibt zurückgehalten bis zum Itemfenster"
                         } else if !new {
                             ""
+                        } else if !lacks.is_empty() {
+                            &lacks
                         } else if p.sent.is_some() {
                             ", geht mit allen Enchants erneut raus"
                         } else {
@@ -7210,8 +7702,9 @@ mod tests {
     }
 
     /// A watch that knows the pieces of equipment by [`kinds`].
+    /// The tests' drawn item windows have no slots: their pieces go out with the window alone.
     fn watch() -> ShopWatch {
-        ShopWatch { equipment: Some(kinds), ..Default::default() }
+        ShopWatch { equipment: Some(kinds), slots_off: true, ..Default::default() }
     }
 
     /// Draws a window of the client's look (see `frame_with_window`) into `f`: title bar, white
@@ -7615,7 +8108,7 @@ mod tests {
         assert_eq!(got(&d), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9", ESSENCE]))]);
         assert_eq!(d.notes, ["freigegeben: +7 Nordfeld Soldier's Armor (1.150.000 z), Affixe: MSP +48 | FLEE +9 | Merchant's Essence Lv.1"]);
         let e = look_at(&mut w, &mut db, &[], None, 14.0);
-        assert_eq!(e.notes, ["verworfen: 1 Ausrüstung ohne Itemfenster: Hill Patrol Boots (420.000 z)"]);
+        assert_eq!(e.notes, ["verworfen: 1 Ausrüstung nicht vollständig erkannt: Hill Patrol Boots (420.000 z, Item-Fenster fehlte)"]);
         assert!(e.rows.is_empty());
         let f = look_at(&mut w, &mut db, &[(ITEM, item_window("Hill Patrol Boots", &["FLEE +13"]))], None, 15.0);
         assert!(f.rows.is_empty() && f.notes.iter().any(|n| n.ends_with("kein Shop offen, nicht zugeordnet")), "{:?}", f.notes);
@@ -7661,7 +8154,7 @@ mod tests {
         // the last one's: the armor of the last one goes nowhere, and its window finds no row.
         let other = window(&[&[("Hill Patrol Boots", 20.0), ("420,000 z", 200.0)], &[("Mithril Ore", 20.0), ("698,999 z", 200.0)], &[("Buying Items", 250.0)]]);
         let a = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other.clone())], None, 11.0);
-        assert_eq!(a.notes.first().map(String::as_str), Some("verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld Soldier's Armor (1.150.000 z)"), "{:?}", a.notes);
+        assert_eq!(a.notes.first().map(String::as_str), Some("verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld Soldier's Armor (1.150.000 z, Item-Fenster fehlte)"), "{:?}", a.notes);
         assert_eq!(got(&a), [("Mithril Ore".to_string(), 698_999, Vec::new())]);
         let b = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 12.0);
         assert!(b.rows.is_empty(), "{:?}", b.rows);
@@ -7671,7 +8164,7 @@ mod tests {
         look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
         let unread = window(&[&[("Qwx Thing", 20.0), ("420,000 z", 200.0)], &[("Buying Items", 250.0)]]);
         let c = look_at(&mut w, &mut db, &[(STORE, unread.clone())], ARMOR_PICKED, 11.0);
-        assert_eq!(c.notes, ["verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld Soldier's Armor (1.150.000 z)"]);
+        assert_eq!(c.notes, ["verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld Soldier's Armor (1.150.000 z, Item-Fenster fehlte)"]);
         let d = look_at(&mut w, &mut db, &[(STORE, unread), (ITEM, item_window(ARMOR, &["MSP +48"]))], ARMOR_PICKED, 12.0);
         assert!(d.rows.is_empty() && d.notes.iter().any(|n| n.ends_with("kein Shop offen, nicht zugeordnet")), "{:?}", d.notes);
         // The same merchant's store, moved: the same session.
@@ -7959,8 +8452,8 @@ mod tests {
             gone.unchecked.extend(o.unchecked);
         }
         assert!(gone.rows.is_empty(), "{:?}", gone.rows);
-        assert_eq!(gone.unchecked, [Unchecked { item: SUBJU.into(), price: 14_000_000, merchant: merchant.clone(), enchants: strings(&[SWORDSMAN]) }]);
-        assert!(gone.notes.contains(&format!("verworfen: 1 Ausrüstung ohne Itemfenster: {SUBJU} (14.000.000 z, Enchant {SWORDSMAN})")), "{:?}", gone.notes);
+        assert_eq!(gone.unchecked, [Unchecked { item: SUBJU.into(), price: 14_000_000, merchant: merchant.clone(), enchants: strings(&[SWORDSMAN]), missing: "Item-Fenster fehlte".into() }]);
+        assert!(gone.notes.contains(&format!("verworfen: 1 Ausrüstung nicht vollständig erkannt: {SUBJU} (14.000.000 z, Enchant {SWORDSMAN}, Item-Fenster fehlte)")), "{:?}", gone.notes);
 
         // Had its item window been read (options made up: none was delivered), the armor goes out
         // with them and the enchantment, checked, once the window is closed.
@@ -8007,6 +8500,190 @@ mod tests {
             assert_eq!(got, [(SUBJU, 14_000_000, &strings(&["MHP +200", SWORDSMAN])[..])], "{words:?} {item:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The client's item pictures and texts are there (`data.grf`, `iteminfo_enUS.lub`), else
+    /// the test is skipped.
+    fn client_there() -> bool {
+        let there = crate::itemdesc::all_descriptions(std::time::Duration::from_secs(30)).is_some() && enchant_pictures().is_some();
+        if !there {
+            eprintln!("übersprungen: kein Spielclient für Itembilder und -beschreibungen");
+        }
+        there
+    }
+
+    /// The enchantments one slot's picture stands for, sorted.
+    fn slot_names(s: Slot) -> Vec<&'static str> {
+        let mut n = match s {
+            Slot::Enchant(g) => enchant_pictures().unwrap()[g].names.clone(),
+            _ => Vec::new(),
+        };
+        n.sort();
+        n
+    }
+
+    /// The slots of a real item window (`<stem>_panel.png`).
+    fn slots_of(stem: &str) -> SlotRead {
+        let (img, lines) = capture(stem);
+        let info = parse_item_info(&lines, &mut Prices::embedded()).expect(stem);
+        read_slots(&img, &info.anchor, info.cards.len()).expect(stem)
+    }
+
+    /// Item windows of 15.10.2026, 22:31 to 22:45 (tracker 1.3.33, test mode): the +9 Subjugation
+    /// Team's Armor of livaievent6 (2231323), whose description (set bonuses) runs past the
+    /// window, its "Type" line out of sight, beside the Cotton Shirt the character wears; the
+    /// Subjugation Team's Rings of Eitr and MoneyInTheBank with an enchantment's picture in the
+    /// fourth slot, and that slot's tooltip under the cursor ("Crit Lv.1" in 2231184, "MHP +100"
+    /// in 2245159). Tracker 1.3.33 read the armor's window as none and the tooltips not at all.
+    #[test]
+    fn slots_and_their_tooltips_in_real_item_windows() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        // The armor: named by its title and the start of its text, no options, three diamonds
+        // and the picture of six essences in its slots.
+        let (img, lines) = capture("1015-2231323-w0");
+        let info = parse_item_info(&lines, &mut db).expect("the armor's item window");
+        assert_eq!((info.item.as_str(), info.cards.len(), info.affixes.len()), ("+9 Subjugation Team's Armor", 0, 0));
+        let read = read_slots(&img, &info.anchor, 0).expect("its slots");
+        let slots = read.slots.expect("all four told");
+        assert_eq!(slots[..3], [Slot::Empty; 3]);
+        assert_eq!(slot_names(slots[3]), ["Assassin Essence Lv.1", "Assassin Essence Lv.2", "Rogue's Essence Lv.1", "Rogue's Essence Lv.2", "Thief's Essence Lv.1", "Thief's Essence Lv.2"]);
+        assert_eq!(read.tooltip, None);
+        // Without its text the title names no window; another item's text under it neither.
+        let bare: Vec<TextLine> = lines.iter().filter(|l| l.x != 441.0).cloned().collect();
+        assert_eq!(parse_item_info(&bare, &mut db), None);
+        let other: Vec<TextLine> = lines.iter().map(|l| if l.x == 441.0 { TextLine { text: "Clothing made of pure cotton".into(), ..l.clone() } } else { l.clone() }).collect();
+        assert_eq!(parse_item_info(&other, &mut db), None);
+        // The rings: a picture several enchantments share, and the tooltip that names it.
+        for (stem, picture, tooltip) in [
+            ("1015-2231209-w0", Some("Crit Lv.1"), None),
+            ("1015-2231184-w0", None, Some("Crit Lv.1")),
+            ("1015-2245106-w0", Some("MHP +100"), None),
+            ("1015-2245159-w0", None, Some("MHP +100")),
+            ("1015-2244571-w0", Some("AGI +1"), None),
+        ] {
+            let (img, lines) = capture(stem);
+            let info = parse_item_info(&lines, &mut db).expect(stem);
+            assert_eq!(info.item, "Subjugation Team's Ring", "{stem}");
+            let read = read_slots(&img, &info.anchor, 0).expect(stem);
+            match picture {
+                Some(e) => {
+                    let s = read.slots.expect(stem);
+                    assert_eq!(s[..3], [Slot::Empty; 3], "{stem}");
+                    assert!(slot_names(s[3]).contains(&e) && slot_names(s[3]).len() > 1, "{stem}: {:?}", slot_names(s[3]));
+                }
+                // The cursor on the picture: this read does not tell the slots.
+                None => assert_eq!(read.slots, None, "{stem}"),
+            }
+            assert_eq!(read.tooltip.map(|t| t.0), tooltip, "{stem}");
+        }
+    }
+
+    /// A piece goes out only told completely: its item window read, its slots read, every
+    /// enchanted slot named. The ring of Eitr of 15.10.2026 (22:31): the picture in its fourth
+    /// slot is that of nine enchantments, so the window alone leaves it held; the tooltip over the
+    /// slot names it ("Crit Lv.1"), read before the slots or after; then it goes out with it once
+    /// the window is closed, checked. Without the tooltip the store's end drops it and says why.
+    #[test]
+    fn a_piece_goes_out_once_every_enchanted_slot_is_named() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        const RING: &str = "Subjugation Team's Ring";
+        let (clean, hovered) = (slots_of("1015-2231209-w0"), slots_of("1015-2231184-w0"));
+        let store = window(&[&[("Merchant Shop - Eitr", 20.0)], &[(RING, 20.0), ("900,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        for tooltip_first in [false, true] {
+            let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+            let a = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+            assert!(a.rows.is_empty() && a.notes.iter().any(|n| n.contains("1 Ausrüstung zurückgehalten")), "{:?}", a.notes);
+            // The drawn item window has no slots: matched, but nothing goes.
+            let b = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(RING, &[]))], None, 11.0);
+            assert!(b.notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (900.000 z), Slots nicht gefunden")), "{:?}", b.notes);
+            let s = w.session.as_mut().unwrap();
+            let id = s.pieces[0].id;
+            let (first, second) = if tooltip_first { (&hovered, &clean) } else { (&clean, &hovered) };
+            let one = slots_to_piece(s, id, first, 12.0);
+            assert!(one.contains("fehlt:"), "{one}");
+            assert!(!complete(&s.pieces[0]));
+            let two = slots_to_piece(s, id, second, 13.0);
+            assert!(two.ends_with(", Enchants: Crit Lv.1"), "{two}");
+            assert!(complete(&s.pieces[0]));
+            // The window closed: out with the enchantment, checked.
+            let c = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 14.0);
+            assert_eq!(got(&c), [(RING.to_string(), 900_000, strings(&["Crit Lv.1"]))]);
+            assert_eq!(c.checked, [(RING.to_string(), 900_000)]);
+        }
+        // Only the window and the slots: the store's end drops it, named with what is missing.
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(RING, &[]))], None, 11.0);
+        let s = w.session.as_mut().unwrap();
+        let id = s.pieces[0].id;
+        let note = slots_to_piece(s, id, &clean, 12.0);
+        assert!(note.ends_with(", fehlt: Enchant nicht gelesen (mit der Maus über den Slot fahren)"), "{note}");
+        let mut gone = Outcome::default();
+        for k in 0..=GONE_SCANS {
+            let o = look_at(&mut w, &mut db, &[], None, 20.0 + k as f64);
+            gone.rows.extend(o.rows);
+            gone.unchecked.extend(o.unchecked);
+        }
+        assert!(gone.rows.is_empty(), "{:?}", gone.rows);
+        assert_eq!(gone.unchecked.iter().map(|u| (u.item.as_str(), u.missing.as_str())).collect::<Vec<_>>(), [(RING, "Enchant nicht gelesen")]);
+    }
+
+    /// Two rings with their slots read, one with the picture of AGI +1 (2244571), one with that of
+    /// MHP +100 (2245106), and an enchantment's window that may be either's (both item windows
+    /// open, 2244557: tracker 1.3.33 noted "2 mögliche Stücke" and let the ring go without it):
+    /// the picture tells it. A window whose picture no slot shows goes to none.
+    #[test]
+    fn an_enchantments_window_goes_to_the_piece_whose_slot_shows_its_picture() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        const RING: &str = "Subjugation Team's Ring";
+        let store = window(&[&[("Merchant Shop - MoneyInTheBank", 20.0)], &[(RING, 20.0), ("2,500,000 z", 200.0)], &[(RING, 20.0), ("1,500,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        look_at(&mut w, &mut db, &[(STORE, store)], None, 10.0);
+        let s = w.session.as_mut().unwrap();
+        let (agi, mhp) = (s.pieces[0].id, s.pieces[1].id);
+        for p in s.pieces.iter_mut() {
+            p.window = Some((Vec::new(), Vec::new()));
+        }
+        slots_to_piece(s, agi, &slots_of("1015-2244571-w0"), 11.0);
+        slots_to_piece(s, mhp, &slots_of("1015-2245106-w0"), 11.0);
+        let mut out = Outcome::default();
+        assert!(w.settle_enchant("AGI +1", vec![Cand::Piece(agi), Cand::Piece(mhp)], 0.0, 12.0, &mut out));
+        assert_eq!(out.notes, ["Enchant-Fenster: AGI +1, an Subjugation Team's Ring (2.500.000 z), geht mit dem Stück raus, wenn sein Itemfenster zu ist"]);
+        let mut out = Outcome::default();
+        assert!(w.settle_enchant("Thief's Essence Lv.1", vec![Cand::Piece(agi), Cand::Piece(mhp)], 0.0, 12.0, &mut out));
+        assert_eq!(out.notes, ["Enchant-Fenster: Thief's Essence Lv.1, nicht zugeordnet: kein Slot der möglichen Stücke zeigt sein Bild"]);
+        let s = w.session.as_ref().unwrap();
+        assert!(complete(&s.pieces[0]) && !complete(&s.pieces[1]));
+        assert_eq!(piece_row(&s.pieces[0]).affixes, ["AGI +1"]);
+    }
+
+    /// A store's pieces that were told completely go out when another store opens in its place,
+    /// checked: tracker 1.3.33 sent them without saying so, and the server refused them as gear
+    /// unseen (the Subjugation Team's Ring of Eitr, 15.10.2026 22:31).
+    #[test]
+    fn a_piece_goes_out_checked_when_another_store_takes_its_place() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = (STORE, gear_store());
+        look_at(&mut w, &mut db, std::slice::from_ref(&store), ARMOR_PICKED, 10.0);
+        let b = look_at(&mut w, &mut db, &[store.clone(), (ITEM, item_window(ARMOR, &["MSP +48"]))], ARMOR_PICKED, 11.0);
+        assert!(b.rows.is_empty() && b.notes.iter().any(|n| n.contains("geht raus, wenn das Itemfenster zu ist")), "{:?}", b.notes);
+        let other = window(&[&[("Merchant Shop - Annex", 20.0)], &[("Elunium", 20.0), ("75,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let c = look_at(&mut w, &mut db, &[(STORE, other)], None, 12.0);
+        assert_eq!(got(&c), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))]);
+        assert_eq!(c.checked, [(ARMOR.to_string(), 1_150_000)]);
     }
 
     #[test]

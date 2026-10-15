@@ -831,10 +831,12 @@ mod tests {
         d
     }
 
-    /// A watcher for which the client's descriptions count as read (no client in the tests).
+    /// A watcher for which the client's descriptions count as read (no client in the tests), its
+    /// pieces going out with the drawn item windows alone (they have no slots).
     fn ready_watch() -> ShopWatch {
         let mut w = ShopWatch::default();
         w.loading = Some(|| false);
+        w.slots_off = true;
         w
     }
 
@@ -1164,7 +1166,7 @@ mod tests {
         let lives: Vec<Live> = walk.iter().map(|(tick, f)| live_scan(&mut w, &mut rec, &dir, 0, *tick, f, &mut db)).collect();
         assert!(lives[0].rows.is_empty(), "{lives:?}");
         assert_eq!(lives[1].rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), ["Mithril Ore"], "{lives:?}");
-        assert!(lives[1].notes.iter().any(|n| n.starts_with("verworfen: 1 Ausrüstung ohne Itemfenster: +7 Nordfeld")), "{:?}", lives[1].notes);
+        assert!(lives[1].notes.iter().any(|n| n.starts_with("verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld")), "{:?}", lives[1].notes);
         let scans = load(&dir).unwrap();
         assert_eq!(scans.iter().map(|s| s.meta.resumed).collect::<Vec<_>>(), [true, false, false]);
         // The first record keeps the picture of the store live did not read again.

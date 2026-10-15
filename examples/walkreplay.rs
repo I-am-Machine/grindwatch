@@ -186,6 +186,8 @@ fn main() {
                 "resumed": m.resumed, "warmup": st.warmup,
                 "ocr": {"recorded": st.served.recorded, "elsewhere": st.served.elsewhere, "fallback": st.served.fallback},
                 "same_as_live": same, "replay": replayed,
+                "checked": st.out.checked,
+                "unchecked": st.out.unchecked.iter().map(|u| serde_json::json!({"item": u.item, "price": u.price, "merchant": u.merchant, "enchants": u.enchants, "missing": u.missing})).collect::<Vec<_>>(),
             });
             if !same {
                 j["live"] = serde_json::json!(m.live);
@@ -217,6 +219,11 @@ fn main() {
         println!("{time} w{} {} ({}) [{}{read}{marks}]", m.slot, m.char.as_deref().unwrap_or("?"), m.map.as_deref().unwrap_or("-"), st.scan.stem);
         for l in outcome_lines(&replayed) {
             println!("    {l}");
+        }
+        // Which rows went out as told completely (`Observation::checked`): gear without it the
+        // server refuses.
+        for (item, price) in &st.out.checked {
+            println!("    = vollständig: {item} | {} z", zeny(*price));
         }
         if !same {
             let warm = if st.warmup { " (Anlauf: live kannte Fenster und Zeilen von vor der Aufnahme)" } else { "" };
