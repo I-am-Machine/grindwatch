@@ -23,8 +23,10 @@ pub(crate) const LABEL: [u8; 3] = [17, 34, 34];
 /// softened edges (forced anti-aliasing, texture filtering) mix into the line.
 const GRAY_TOL: u8 = 2;
 /// Allowed deviation of the blue (filled) line: softened edges mix up to a tenth of the
-/// neighbours (map above, orange or cyan fill below) into it; nothing dark comes close to it.
-const BLUE_TOL: u8 = 12;
+/// neighbours (map above, orange or cyan fill below) into it, and a Job bar full at the top job
+/// level is drawn in a darker blue ([22, 22, 150] in a capture) over most of its length; nothing
+/// dark comes close to it.
+const BLUE_TOL: u8 = 16;
 /// How far a softened pixel at the end of the fill may lie outside the range between the blue
 /// and the grey of the line.
 const BLEND_TOL: u8 = 10;
@@ -275,6 +277,18 @@ mod tests {
         assert!((b.job.unwrap() - 158.0 / 421.0).abs() < 0.004, "{:?}", b);
         assert_eq!(b.len, 421);
         assert!(b.consistent, "{:?}", b);
+    }
+
+    #[test]
+    fn a_full_job_bar_at_the_top_job_level() {
+        crate::skip_without_fixtures!();
+        // Job Lv. 50, the top for the class: the bar is full and drawn in a darker blue over
+        // most of its length, frame column included. It read as hidden (None) before.
+        let b = read_bars(&fixture("rozero_bar_jobfull.png")).expect("Balken nicht gelesen");
+        assert_eq!(b.job, Some(1.0), "{b:?}");
+        assert_eq!(b.len, 421, "{b:?}");
+        assert!((b.base.unwrap() - 238.0 / 421.0).abs() < 0.004, "{b:?}");
+        assert!(b.consistent, "{b:?}");
     }
 
     pub fn paint_fill(strip: &Rgba, base: f64, job: f64) -> Rgba {
