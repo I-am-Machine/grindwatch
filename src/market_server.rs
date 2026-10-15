@@ -329,7 +329,10 @@ fn clean_up(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
             let _ = std::fs::rename(&list_path, dir.join("markt-bereinigung.json.erledigt"));
         }
     }
-    conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())
+    if version < 4 {
+        conn.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Prices and map values stored under a map's cut or misread name ("prontera market s",
@@ -392,6 +395,69 @@ fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), St
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Copy of the database before any merchant's name is taken out, and the list of what was.
+const NAMES_BACKUP: &str = "markt-vor-haendlernamen.sqlite";
+pub const NAMES_REPORT: &str = "markt-haendlernamen.txt";
+
+/// Whether a merchant's name is one the client can draw: 2 to 23 ASCII letters, digits, `- _ ~ ! .`
+/// and single spaces between words, with at least one letter. The pixel reader of 1.3.22 gives
+/// exactly these; the OCR's reads of the title bar before it made accented letters, `;` and `<`
+/// out of the bar's gradient ("örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--").
+fn exact_name(name: &str) -> bool {
+    let len = name.chars().count();
+    (2..=23).contains(&len)
+        && name == name.trim()
+        && !name.contains("  ")
+        && name.chars().any(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || "-_~!.".contains(c))
+}
+
+/// Version 5: a merchant's name the OCR cannot have read right (`exact_name` fails) is taken out
+/// of its rows, once, with a copy of the database before (`markt-vor-haendlernamen.sqlite`): the
+/// prices stay and the tracker shows them as "Händler unbekannt" (the user's choice over removing
+/// the rows or guessing the name from a similar one). A row that would then double another row of
+/// the same offer and hour without a merchant stays as it was read. What was taken out is listed
+/// with the old name in `markt-haendlernamen.txt`. Rows without a merchant leave only databases
+/// from before version 4 (`clean_up`), so these stay at later starts.
+fn mend_merchant_names(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 5 {
+        return Ok(());
+    }
+    let misread: Vec<(i64, String)> = conn
+        .prepare("SELECT id, merchant FROM obs WHERE merchant != '' ORDER BY id")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).filter(|(_, m): &(i64, String)| !exact_name(m)).collect()))
+        .map_err(|e| e.to_string())?;
+    if !misread.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(NAMES_BACKUP);
+        if !backup.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let mut report = String::new();
+        let mut taken = 0usize;
+        for (id, old) in &misread {
+            let row: Option<(String, i64, i64, String, String)> = conn
+                .query_row("SELECT item, kind, price, map, datetime(seen_at, 'unixepoch') FROM obs WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((item, kind, price, map, seen)) = row else { continue };
+            // The unique index: the same offer in the same hour without a merchant already.
+            let changed = conn.execute("UPDATE OR IGNORE obs SET merchant = '' WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+            let after = if changed == 1 {
+                taken += 1;
+                "unbekannt"
+            } else {
+                "bleibt (derselbe Preis steht schon ohne Händler)"
+            };
+            report.push_str(&format!("{};{};{};{};{};{};{}\r\n", item, if kind == 1 { "Ankauf" } else { "Verkauf" }, price, map, old, after, seen));
+        }
+        let head = format!("Händlernamen geleert am {} ({} Einträge, vorher gesichert in markt-vor-haendlernamen.sqlite):\r\nItem;Art;Preis;Map;Vorher;Nachher;Gesehen (UTC)\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M"), taken);
+        let _ = std::fs::write(dir.join(NAMES_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 5;").map_err(|e| e.to_string())
 }
 
 /// A piece of map values as the server keeps it, or `None` when it cannot be right (no map, a
@@ -635,6 +701,7 @@ impl Db {
         clean_up(&conn, path)?;
         full_map_names(&conn)?;
         gear_needs_window(&conn, path)?;
+        mend_merchant_names(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -2086,6 +2153,76 @@ mod tests {
         assert_eq!((offers[0].merchant.as_str(), offers[0].shop.as_str()), ("Annex", ""));
         drop(db);
         assert_eq!(Db::open(&path).unwrap().count(), 10, "opening again changes nothing");
+    }
+
+    #[test]
+    fn misread_merchants_become_unknown() {
+        // The names the pixels give against the OCR's reads of the title bar (fixtures of the
+        // market walk): letters a name can have, or not.
+        assert!(["Omar", "~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "xwdp", "Van2Merc", "Two Words", "OePhiltns", "Bjoggs-", "Shopi6i"].iter().all(|n| exact_name(n)));
+        assert!(!["örnar-", "MerchiÖerchi", "K-enn;firiu", "Monéi171iheBÅni<--", "Khigfiférini", "", "a", " Omar", "Two  Spaces", "123", "<--", "abcdefghijklmnopqrstuvwx"].iter().any(|n| exact_name(n)));
+        // Version 4 as it was on the server PC on 2026-10-15: the OCR's reads from before the
+        // pixel reader among the merchants.
+        let path = temp_db("v4");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        drop(Db::open(&path).unwrap());
+        assert!(!dir.join(NAMES_REPORT).exists(), "an empty database has nothing to report");
+        // 2026-10-14 (UTC), hour and minute.
+        let at = |h: i64, m: i64| 1_791_936_000 + h * 3600 + m * 60;
+        let street = "prontera market street";
+        let rows: Vec<(&str, i64, &str, i64)> = vec![
+            // (merchant, price, item, seen_at)
+            ("Omar", 698_999, "Mithril Ore", at(13, 3)),
+            // The same store six hours on, its title misread: no guess at Omar, the merchant
+            // goes, the price stays.
+            ("örnar-", 698_999, "Mithril Ore", at(19, 21)),
+            ("MerchiÖerchi", 50_444_444, "Elunium", at(19, 21)),
+            ("Monéi171iheBÅni<--", 940_000, "Dokebi Card", at(19, 28)),
+            ("K-enn;firiu", 175_000, "Peco Peco Egg", at(19, 23)),
+            // Reads out of letters a name can have stay, right or not.
+            ("OePhiltns", 800_000, "Pickaxe Boulder Dwarf Card", at(18, 19)),
+            ("Shopi6i", 220, "Jellopy", at(19, 19)),
+            ("~Broterwerb~", 6_500, "Royal Jelly", at(10, 33)),
+            // Two reads of one offer in the same hour: the first loses its merchant, the second
+            // would double it and stays as it was read.
+            ("Khigfiférini", 950_000, "Yoyo Card", at(19, 19)),
+            ("Khigfifèrini", 950_000, "Yoyo Card", at(19, 20)),
+        ];
+        {
+            let c = Connection::open(&path).unwrap();
+            let mut ins = c.prepare("INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant) VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9)").unwrap();
+            for (merchant, price, item, seen) in &rows {
+                ins.execute(params![item, item.to_lowercase(), price, street, seen, seen.div_euclid(3600), seen + 7200, INSTALL, merchant]).unwrap();
+            }
+            c.execute_batch(
+                "INSERT INTO items (item_key, item, count, last_seen) SELECT item_key, item, COUNT(*), MAX(seen_at) FROM obs GROUP BY item_key;
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let merchants = |db: &Db| -> Vec<(String, i64)> {
+            db.conn.prepare("SELECT merchant, COUNT(*) FROM obs GROUP BY merchant ORDER BY merchant").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let want: Vec<(String, i64)> = [("", 5), ("Khigfifèrini", 1), ("OePhiltns", 1), ("Omar", 1), ("Shopi6i", 1), ("~Broterwerb~", 1)].iter().map(|(m, n)| (m.to_string(), *n)).collect();
+        assert_eq!(merchants(&db), want);
+        assert_eq!(db.count(), rows.len() as u64, "no price goes");
+        let unknown = db.offers("mithril ore", 7, "", at(20, 0), 60).unwrap().unwrap();
+        assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), ["", "Omar"], "the tracker shows the row as Händler unbekannt");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
+        assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('örnar-', 'MerchiÖerchi', 'Khigfiférini')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
+        let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
+        assert!(report.contains("(5 Einträge, vorher gesichert in markt-vor-haendlernamen.sqlite)"), "{report}");
+        assert!(report.contains("Mithril Ore;Verkauf;698999;prontera market street;örnar-;unbekannt;2026-10-14 19:21:00\r\n"), "{report}");
+        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Khigfiférini;unbekannt;2026-10-14 19:19:00\r\n"), "{report}");
+        assert!(report.contains("Yoyo Card;Verkauf;950000;prontera market street;Khigfifèrini;bleibt (derselbe Preis steht schon ohne Händler);2026-10-14 19:20:00\r\n"), "{report}");
+        assert!(!report.contains("OePhiltns") && !report.contains("Omar"), "{report}");
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(merchants(&db), want, "opening again changes nothing: the rows without a merchant stay");
+        assert_eq!(std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap(), report, "and writes no new report");
     }
 
     #[test]
