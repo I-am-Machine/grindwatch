@@ -606,41 +606,80 @@ fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String>
 }
 
 fn level_tip(c: &CharView) -> String {
-    let mut tip = match c.eta_window {
-        Some(w) if w >= 3540.0 => "Beim Tempo der letzten Stunde Jagdzeit (EXP/h oben zählt nur die letzten 15 Minuten und springt darum stärker)".to_string(),
-        Some(w) => format!("Beim Tempo der {:.0} Minuten Jagdzeit seit Messbeginn, bis es eine Stunde ist (EXP/h oben zählt nur die letzten 15 Minuten)", w / 60.0),
-        None => "Bei der aktuellen EXP pro Stunde".to_string(),
-    };
-    if let Some((lo, hi)) = c.eta_range {
-        tip.push_str(&format!(
-            ".\nIrgendwann zwischen {} und {}: was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen{}",
-            duration_text(lo),
-            duration_text(hi),
-            if c.base_frac.is_none() { ", und solange sein Ende verdeckt ist, nur so genau wie die seitdem gezählte EXP" } else { "" }
-        ));
+    let mut lines: Vec<String> = Vec::new();
+    if !c.eta_pace.is_empty() {
+        lines.push(format!("Rechnet mit {} (EXP/h oben zählt nur die letzten 15 Minuten).", c.eta_pace));
+    } else {
+        lines.push("Bei der aktuellen EXP pro Stunde.".to_string());
+    }
+    if !c.eta_fill.is_empty() {
+        lines.push(format!("Rest des Levels: {}.", c.eta_fill));
+    }
+    if let (Some((lo, hi)), Some(_)) = (c.eta_range, c.eta_secs) {
+        let mut why = "was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen".to_string();
+        if c.base_frac.is_none() {
+            why.push_str(", und solange sein Ende verdeckt ist, nur so genau wie die seitdem gezählte EXP");
+        }
+        if c.eta_spread {
+            why.push_str("; das Tempo schwankt, wie es die Viertelstunden früherer Jagd auf dieser Map taten");
+        }
+        lines.push(format!("Irgendwann zwischen {} und {}: {why}.", duration_text(lo), duration_text(hi)));
     }
     if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
-        tip.push_str(".\n");
-        tip.push_str(&l);
+        lines.push(l);
     }
-    if let Some(l) = &c.level_check {
-        tip.push_str(if tip.ends_with('.') { "\n" } else { ".\n" });
-        tip.push_str(l);
+    if let Some(q) = c.level_quality_all {
+        lines.push(format!("Alle Chars zusammen: {} Level-Up-Prognosen bewertet, im Median {:.0} % daneben.", q.n, q.err_pct));
     }
-    tip
+    if let Some(t) = &c.table_check {
+        lines.push(t.clone());
+    }
+    if !c.level_check.is_empty() {
+        lines.push("Echtdaten, Level ganz gesehen:".to_string());
+        lines.extend(c.level_check.iter().map(|l| format!("  {l}")));
+    }
+    lines.join("\n")
 }
 
-/// "Level-Up in" as text (`short`: for the overview and the game overlay): the time, or where
-/// the EXP left is known too roughly for one, its upper end at the end of a level ("< 14 min"),
-/// else the time as an estimate ("≈ 45 min").
+/// A range of times: "1:40–2:05 h", "40–55 min", "12–15 h"; `None` when both ends read the same.
+fn range_text(lo: f64, hi: f64) -> Option<String> {
+    let (a, b) = ((lo / 60.0).round() as i64, (hi / 60.0).round() as i64);
+    if a == b {
+        return None;
+    }
+    Some(if b < 60 {
+        format!("{a}–{b} min")
+    } else if b < 600 {
+        format!("{}:{:02}–{}:{:02} h", a / 60, a % 60, b / 60, b % 60)
+    } else {
+        let (a, b) = ((a + 30) / 60, (b + 30) / 60);
+        if a == b {
+            return None;
+        }
+        format!("{a}–{b} h")
+    })
+}
+
+/// "Level-Up in" as text (`short`: for the overview and the game overlay, one time): the range
+/// how early and late the level may come, at the end of a level only its upper end ("< 14 min");
+/// one time where the range has no room, "≈" in front where the EXP left is known too roughly.
 fn level_up_text(c: &CharView, short: bool) -> Option<String> {
     let e = c.eta_secs?;
     let d = |s: f64| if short { duration_short(s) } else { duration_text(s) };
     Some(match c.eta_range {
         Some((lo, hi)) if lo < 60.0 => format!("< {}", d((hi / 60.0).ceil() * 60.0)),
-        Some(_) => format!("≈ {}", d(e)),
-        None => d(e),
+        Some((lo, hi)) if !short => range_text(lo, hi).unwrap_or_else(|| d(e)),
+        _ if c.eta_exp_wide => format!("≈ {}", d(e)),
+        _ => d(e),
     })
+}
+
+/// The range under the one time of the overview ("1:40–2:05 h").
+fn level_up_sub(c: &CharView) -> String {
+    match (c.eta_secs, c.eta_range) {
+        (Some(_), Some((lo, hi))) if lo >= 60.0 => range_text(lo, hi).unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
@@ -3045,6 +3084,7 @@ impl App {
                     None => ("misst…".to_string(), MUTED, "Die erste Zahl kommt nach etwa 2 Minuten Hunten.".to_string()),
                 };
                 let level_up = level_up_cell(c);
+                let level_sub = level_up_sub(c);
                 let full = full_cell(c);
                 // Pots mode: the room left without the potions while nothing comes in.
                 let full_sub = match free_without_pots(c) {
@@ -3076,7 +3116,7 @@ impl App {
                 let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
                     [
                         ("EXP/h", exp.0, "", exp.1, exp.2),
-                        ("Level-Up in", level_up.0, "", level_up.1, level_tip(c)),
+                        ("Level-Up in", level_up.0, &level_sub, level_up.1, level_tip(c)),
                         ("Kills", kills.0, &kills_sub, kills.1, kills.3.clone()),
                     ],
                     [

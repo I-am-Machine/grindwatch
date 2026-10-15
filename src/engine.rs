@@ -449,17 +449,26 @@ pub struct CharView {
     pub job_frac: Option<f64>,
     pub job_pct_per_h: Option<f64>,
     pub eta_secs: Option<f64>,
-    /// Hunting seconds "Level-Up in" rests on (up to the last hour, see `Stats::hour_rate`);
-    /// `None` while it rests on the 15-minute rate shown as EXP/h or the bar's steps.
-    pub eta_window: Option<f64>,
-    /// Earliest and latest the level can come at that pace, when the EXP left is known too
-    /// roughly for the one time (see `LevelEta`): shown instead of it.
+    /// How early and how late the level may come (see `LevelEta`), corrected like `eta_secs`.
     pub eta_range: Option<(f64, f64)>,
-    /// The last level of the character the tracker saw from start to end, against the EXP table
-    /// (see `grindwatch::levelrun`).
-    pub level_check: Option<String>,
-    /// What "Level-Up in" rests on, for the forecast protocol.
+    /// The EXP left alone is known too roughly for one time (the last pixels of a level): the
+    /// forecast is not judged in the protocol.
+    pub eta_exp_wide: bool,
+    /// The range holds how the pace of earlier quarter hours varied, not only the EXP left.
+    pub eta_spread: bool,
+    /// What "Level-Up in" rests on, for the tooltip: the pace and the EXP left; both together
+    /// for the forecast protocol.
+    pub eta_pace: String,
+    pub eta_fill: String,
     pub eta_basis: String,
+    /// The last levels of the character the tracker saw from start to end, against the EXP table
+    /// (see `grindwatch::levelrun`), oldest first.
+    pub level_check: Vec<String>,
+    /// What the battle log says about the table's entry for the current level (see
+    /// `grindwatch::needbook`).
+    pub table_check: Option<String>,
+    /// How the level-up forecasts of all characters did so far.
+    pub level_quality_all: Option<grindwatch::prognose::Quality>,
     /// The forecasts as calculated, before the correction learnt from earlier ones (by
     /// `prognose::Kind::index`), and how the forecasts of each kind did for this character.
     pub forecast_raw: [Option<f64>; 5],
@@ -693,23 +702,46 @@ pub fn chat_hint(c: ChatState) -> Option<ChatHint> {
 /// EXP counted since, as exact as that count. Near the end of a slow level the EXP left is then
 /// smaller than what it is known to: a forecast of six minutes may be fourteen (the one level-up
 /// forecast judged so far, 15.10.2026: Khabib_Normagomedov at level 67, 6.4 minutes forecast, 14.3
-/// real, one pixel of EXP apart). `lo` and `hi` say how early and how late the level can come at
-/// that pace; the pace itself (the hours to come) is what the forecast protocol learns.
+/// real, one pixel of EXP apart). `exp_lo` and `exp_hi` say how early and how late the level can
+/// come at the pace by that alone.
+///
+/// The pace is the session's last hour hunted blended with the character's earlier hunts on the
+/// map (see `grindwatch::pace`): while the session is short mostly the history's. How much the
+/// pace of the time ahead may vary comes from the quarter hours of those hunts; with the EXP
+/// left that gives `lo` and `hi`. Whether the pace holds over the hours to come is what the
+/// forecast protocol judges.
 #[derive(Clone, Debug, PartialEq)]
 struct LevelEta {
     secs: f64,
     lo: f64,
     hi: f64,
-    /// Hunting seconds behind the pace (`None`: the 15-minute EXP/h or the bar's steps).
-    window: Option<f64>,
-    /// What it rests on, for the forecast protocol ("Füllung 420/421 px, Tempo 60 min Jagdzeit").
-    basis: String,
+    /// The same from the EXP left alone, at the pace.
+    exp_lo: f64,
+    exp_hi: f64,
+    /// `lo` and `hi` hold the pace's spread too.
+    spread: bool,
+    /// What it rests on: the fill ("Füllung 420/421 px") and the pace ("7,3 M EXP/h: …").
+    fill: String,
+    pace: String,
 }
 
 impl LevelEta {
-    /// The range is too wide for one time: it is shown instead.
+    /// The EXP left is known too roughly for one time: not a forecast to judge.
     fn wide(&self) -> bool {
-        self.hi - self.lo > ETA_RANGE_SHOWN * self.secs.max(1.0)
+        self.exp_hi - self.exp_lo > ETA_RANGE_SHOWN * self.secs.max(1.0)
+    }
+
+    fn basis(&self) -> String {
+        format!("{}; {}", self.fill, self.pace)
+    }
+}
+
+/// Base EXP per hour, short: "7,3 M", "640.000".
+fn per_h(r: f64) -> String {
+    if r >= 1e6 {
+        format!("{:.1} M", r / 1e6).replace('.', ",")
+    } else {
+        grindwatch::util::fmt_int(r.round() as u64)
     }
 }
 
@@ -758,6 +790,8 @@ struct Stats {
     known_frac: Option<(f64, f64, u32)>,
     /// When the strip (or the character window's bars) was last read: `bars` is that reading.
     bars_at: Option<f64>,
+    /// Stretches of the bar against the battle log, for the EXP table (`grindwatch::needbook`).
+    need_probe: grindwatch::needbook::Probe,
     /// Pixel steps of the Base bar for the rough rate when the battle log shows no EXP.
     steps: BarSteps,
     /// The same for the Job bar (see `job_rate`).
@@ -801,6 +835,7 @@ impl Stats {
             exp_slots: None,
             known_frac: None,
             bars_at: None,
+            need_probe: Default::default(),
             steps: BarSteps::default(),
             job_steps: BarSteps::default(),
             loot: BTreeMap::new(),
@@ -927,15 +962,24 @@ impl Stats {
         Some(((f + carried / need(table, self.level)? as f64).min(1.0), Some(carried)))
     }
 
-    /// "Level-Up in" (see `LevelEta`): the EXP left over the rate of the last hour hunted (the
+    /// "Level-Up in" (see `LevelEta`): the EXP left over the pace of the last hour hunted (the
     /// 15-minute rate `base_per_h` before there is a quarter of an hour of lines, or without
-    /// lines the bar's steps).
-    fn level_eta(&self, now: f64, table: &ExpTable, lines_live: bool, base_per_h: Option<f64>, tolerance_pct: f64) -> Option<LevelEta> {
+    /// lines the bar's steps), blended with the character's earlier hunts on the map (`prior`).
+    #[allow(clippy::too_many_arguments)]
+    fn level_eta(&self, now: f64, table: &ExpTable, lines_live: bool, base_per_h: Option<f64>, tolerance_pct: f64, prior: Option<&grindwatch::pace::Prior>) -> Option<LevelEta> {
         let n = need(table, self.level)? as f64;
         let bars = self.bars?;
         let (frac, carried) = self.fill_now(now, table)?;
+        // The session's pace and the hunting time behind it.
+        let s = &self.rt.session;
+        let hunted = s.events.first().map_or(0.0, |e| s.active_secs - e.0);
         let hour = if lines_live { self.hour_rate() } else { None };
-        let rate = hour.map(|h| h.0).or(base_per_h).filter(|r| *r > 0.0)?;
+        let session = match hour {
+            Some((r, _)) => Some((r, hunted)),
+            None if lines_live => base_per_h.map(|r| (r, self.chat_since.map_or(0.0, |t| (now - t).min(RATE_WINDOW)))),
+            None => base_per_h.map(|r| (r, RATE_WINDOW / 3.0)),
+        };
+        let (rate, history) = grindwatch::pace::blend(session, prior)?;
         let left = (1.0 - frac) * n;
         // The drawn fill ends on a whole step (a pixel of the strip, a tenth of a per cent in the
         // short character window); whether the game rounds the part of a step up or down is not
@@ -957,6 +1001,10 @@ impl Stats {
             }
         }
         let secs = |exp: f64| exp.max(0.0) / rate * 3600.0;
+        let center = secs(left);
+        // How much the pace over that time may vary, from the quarter hours of earlier hunts.
+        let spread = prior.and_then(|p| p.spread(center));
+        let (f_lo, f_hi) = spread.unwrap_or((1.0, 1.0));
         let pct = |f: f64| format!("{:.2} %", f * 100.0).replace('.', ",");
         let fill = match carried {
             None if bars.len == 1000 => format!("Füllung {} (Charakterfenster)", pct(frac)),
@@ -967,12 +1015,22 @@ impl Stats {
                 grindwatch::util::fmt_int(c as u64)
             ),
         };
-        let pace = match hour {
-            Some((_, span)) => format!("Tempo {:.0} min Jagdzeit", span / 60.0),
-            None if lines_live => "Tempo EXP/h (15 min)".to_string(),
-            None => "Tempo aus den Balkenschritten".to_string(),
+        let own = match (hour, session) {
+            (Some(_), Some((r, _))) => format!("{:.0} min Jagdzeit dieser Sitzung ({})", (hunted / 60.0).max(1.0), per_h(r)),
+            (None, Some((r, _))) if lines_live => format!("EXP/h der letzten Viertelstunde ({})", per_h(r)),
+            (None, Some((r, _))) => format!("Balkenschritte ({})", per_h(r)),
+            _ => String::new(),
         };
-        Some(LevelEta { secs: secs(left), lo: secs(lo), hi: secs(hi), window: hour.map(|h| h.1), basis: format!("{fill}, {pace}") })
+        let earlier = prior.filter(|_| history > 0.0).map(|p| {
+            let at = p.level.map_or(" (alle Level)".to_string(), |l| format!(", Lv. {l}"));
+            format!("{} h frühere Jagd auf dieser Map ({}{at})", format!("{:.1}", p.secs / 3600.0).replace('.', ","), per_h(p.rate))
+        });
+        let pace = match (own.is_empty(), earlier) {
+            (false, Some(e)) => format!("{} EXP/h aus {own} und {e}, diese zu {:.0} %", per_h(rate), history * 100.0),
+            (true, Some(e)) => format!("{} EXP/h aus {e}", per_h(rate)),
+            _ => format!("{} EXP/h aus {own}", per_h(rate)),
+        };
+        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace })
     }
 
     /// Base EXP gained this session: the battle log once it delivers lines (scaled by the bar
@@ -1050,6 +1108,9 @@ impl Stats {
         if let Some(f) = bars.and_then(|b| b.base) {
             self.known_frac = Some((f, self.base_total(), self.level));
         }
+        let s = &self.rt.session;
+        let fill = bars.and_then(|b| b.base.map(|_| (b.base_px.0, b.len)));
+        let stretch = self.need_probe.look(now, self.level, fill, (s.base - s.est_base) as f64, s.est_base as f64);
         if self.rt.session.active_secs - self.last_sample >= 15.0 {
             self.last_sample = self.rt.session.active_secs;
             let total = self.base_total();
@@ -1066,6 +1127,7 @@ impl Stats {
             bar: self.rt.bar.gained - before.3,
             active: s.active_secs - before.4,
             covered: self.bars.is_some_and(|b| b.base.is_none()),
+            stretch,
         }
     }
 }
@@ -1971,6 +2033,14 @@ fn levelup_log_path() -> PathBuf {
     data_dir().join("levelup-protokoll.csv")
 }
 
+fn pace_path() -> PathBuf {
+    data_dir().join("tempo-verlauf.json")
+}
+
+fn needs_path() -> PathBuf {
+    data_dir().join("exp-tabelle-gelernt.json")
+}
+
 /// The stock's pace with what was logged for the character worked in (`grindwatch::verbrauch`)
 /// and corrected by how the forecasts of that kind did for it (`grindwatch::prognose`). Returns
 /// the seconds the stock lasts by the plain calculation, before the correction.
@@ -2454,6 +2524,12 @@ struct Engine {
     /// Every character's level as far as the tracker saw it (`level-laeufe.json`), each finished
     /// one in `levelup-protokoll.csv`: the EXP counted against the table.
     level_runs: grindwatch::levelrun::LevelRuns,
+    /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
+    pace: grindwatch::pace::PaceLog,
+    /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
+    /// the configured one with the levels it lacks as learnt.
+    needs: grindwatch::needbook::NeedBook,
+    table: ExpTable,
     loot_log: LootLog,
     loot_log_dirty: bool,
     /// Maps known by their minimap (see `grindwatch::minimap`), and whether it changed.
@@ -2528,6 +2604,8 @@ impl Engine {
         };
         let parser = ExpParser::new(&cfg.parser).unwrap_or_else(|_| ExpParser::new(&Default::default()).unwrap());
         let wall0 = shared.lock().unwrap().started_wall;
+        let needs = grindwatch::needbook::NeedBook::load(&needs_path());
+        let table = needs.complete(&cfg.base_exp_table);
         Self {
             hunt_cfg: cfg.hunt_cfg(),
             shared,
@@ -2553,6 +2631,9 @@ impl Engine {
             usage_dirty: false,
             forecasts: grindwatch::prognose::ForecastLog::load(&forecasts_path()),
             level_runs: grindwatch::levelrun::LevelRuns::load(&level_runs_path()),
+            pace: grindwatch::pace::PaceLog::load(&pace_path()),
+            needs,
+            table,
             loot_log: full_map_names(load_loot_log(), &loot_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             loot_log_dirty: false,
             map_book: load_map_book(),
@@ -2618,6 +2699,9 @@ impl Engine {
                 self.usage.reset_all();
                 self.forecasts.reset_all();
                 self.level_runs.reset_all();
+                self.pace.reset_all();
+                self.needs.reset_all();
+                self.table = self.cfg.base_exp_table.clone();
                 // The clients hold their totals too and would write them back with the next
                 // tick: they start at 0 as well, and so do the kills and kills per hour of the
                 // running measurement.
@@ -2635,6 +2719,10 @@ impl Engine {
                 self.forecasts.dirty = false;
                 let _ = self.level_runs.save(&level_runs_path());
                 self.level_runs.dirty = false;
+                let _ = self.pace.save(&pace_path());
+                self.pace.dirty = false;
+                let _ = self.needs.save(&needs_path());
+                self.needs.dirty = false;
                 let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
             }
             let reset_map = self.shared.lock().unwrap().reset_map.take();
@@ -2672,7 +2760,7 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
@@ -2691,6 +2779,14 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.level_runs.dirty) {
                     let _ = self.level_runs.save(&level_runs_path());
+                }
+                if std::mem::take(&mut self.pace.dirty) {
+                    let _ = self.pace.save(&pace_path());
+                }
+                if std::mem::take(&mut self.needs.dirty) {
+                    let _ = self.needs.save(&needs_path());
+                    // Levels the table lacks, as learnt so far.
+                    self.table = self.needs.complete(&self.cfg.base_exp_table);
                 }
                 self.apply_loot_corrections();
                 if std::mem::take(&mut self.loot_log_dirty) {
@@ -2732,6 +2828,12 @@ impl Engine {
         if self.level_runs.dirty {
             let _ = self.level_runs.save(&level_runs_path());
         }
+        if self.pace.dirty {
+            let _ = self.pace.save(&pace_path());
+        }
+        if self.needs.dirty {
+            let _ = self.needs.save(&needs_path());
+        }
     }
 
     /// Closed pieces of map values: their EXP and kills into the own maps, and all of them to the
@@ -2743,6 +2845,7 @@ impl Engine {
         }
         for (name, p) in &pieces {
             self.own_maps.add(name, p);
+            self.pace.add(name, p);
         }
         self.own_maps_dirty = true;
         grindwatch::market::map_pieces(pieces);
@@ -4299,7 +4402,7 @@ impl Engine {
             }
         };
         let bars = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s));
-        let table = &self.cfg.base_exp_table;
+        let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
         let name = c.name.clone().unwrap_or_default();
         let bars = bars.map(|b| {
@@ -4342,9 +4445,22 @@ impl Engine {
         let setup = ExpSetup { parser: &self.parser, table, ptable: &self.ptable, hunt_cfg: &self.hunt_cfg, idle_secs: self.cfg.idle_pause_secs as f64, tolerance_pct: self.cfg.tolerance_pct };
         let counted = st.tick_exp(now, bars, exp_raw.as_deref().zip(exp_out), c.chats.exp_window().map(|w| w.slots()), &setup);
         // Every level from start to end against the EXP table (see `grindwatch::levelrun`).
-        if let Some(done) = self.level_runs.feed(&name, header_level, now, chrono::Utc::now().timestamp(), &counted, table) {
+        let unix = chrono::Utc::now().timestamp();
+        if let Some(done) = self.level_runs.feed(&name, header_level, now, unix, &counted, table) {
             let _ = grindwatch::levelrun::append_csv(&levelup_log_path(), &name, &done);
             let _ = self.level_runs.save(&level_runs_path());
+        }
+        // The battle log against the table, per bar pixel (see `grindwatch::needbook`).
+        if let Some((lv, lines, frac)) = counted.stretch {
+            self.needs.add(lv, &name, lines, frac, unix);
+        }
+        // The character's earlier hunts, once: the market database's pieces of this
+        // installation where it runs, else its totals per map.
+        if !self.pace.seeded.contains(&name) {
+            let m = &self.cfg.market;
+            let pieces = grindwatch::pace::pieces_in_db(&data_dir().join(grindwatch::market::DB_FILE), &m.install_id, &grindwatch::mapshare::char_key(&m.map_secret, &name));
+            let totals: Vec<(&str, &grindwatch::mapshare::OwnTotals)> = self.own_maps.maps.iter().filter_map(|(map, chars)| chars.get(&name).map(|t| (map.as_str(), t))).collect();
+            self.pace.seed(&name, pieces, &totals);
         }
         // Base EXP messages finalized in this tick: one per monster killed (with the time each
         // was first read, and its base EXP).
@@ -4632,7 +4748,7 @@ impl Engine {
             (Some(n), Some(m)) if c.stats.loot_ever => self.loot_log.rate(n, m, &self.book),
             _ => None,
         };
-        let table = &self.cfg.base_exp_table;
+        let table = &self.table;
         let st = &c.stats;
         let s = &st.rt.session;
         let need_lv = need(table, st.level);
@@ -4661,7 +4777,12 @@ impl Engine {
         let frac_now = st.fill_now(now, table).map(|f| f.0);
         // The forecast over hours rests on the last hour hunted, not on the 15 minutes of EXP/h
         // (see `Stats::hour_rate`); a character without EXP lines keeps the bar's estimate.
-        let level_eta = st.level_eta(now, table, lines_live, base_per_h, self.cfg.tolerance_pct);
+        // The character's earlier hunts on this map, for the pace while the session is short.
+        let prior = match (&c.name, &c.map) {
+            (Some(n), Some(m)) => self.pace.prior(n, m, st.level),
+            _ => None,
+        };
+        let level_eta = st.level_eta(now, table, lines_live, base_per_h, self.cfg.tolerance_pct, prior.as_ref());
         forecast_raw[grindwatch::prognose::Kind::Level.index()] = level_eta.as_ref().map(|e| e.secs);
         // Corrected by how the level-up forecasts of this character did so far.
         let level_factor = self.forecasts.factor(vname, grindwatch::prognose::Kind::Level).unwrap_or(1.0);
@@ -4950,10 +5071,15 @@ impl Engine {
             job_frac: st.bars.and_then(|b| b.job),
             job_pct_per_h,
             eta_secs: eta,
-            eta_window: level_eta.as_ref().and_then(|e| e.window),
-            eta_range: level_eta.as_ref().filter(|e| e.wide()).map(|e| (e.lo * level_factor, e.hi * level_factor)),
-            level_check: c.name.as_ref().and_then(|n| self.level_runs.last.get(n)).and_then(|d| d.summary()),
-            eta_basis: level_eta.map(|e| e.basis).unwrap_or_default(),
+            eta_range: level_eta.as_ref().map(|e| (e.lo * level_factor, e.hi * level_factor)),
+            eta_exp_wide: level_eta.as_ref().is_some_and(|e| e.wide()),
+            eta_spread: level_eta.as_ref().is_some_and(|e| e.spread),
+            eta_basis: level_eta.as_ref().map(|e| e.basis()).unwrap_or_default(),
+            eta_pace: level_eta.as_ref().map(|e| e.pace.clone()).unwrap_or_default(),
+            eta_fill: level_eta.map(|e| e.fill).unwrap_or_default(),
+            level_check: c.name.as_ref().and_then(|n| self.level_runs.recent.get(n)).map_or(Vec::new(), |v| v.iter().filter_map(|d| d.summary()).collect()),
+            table_check: self.needs.check(st.level, &self.cfg.base_exp_table).map(|k| k.text(st.level)),
+            level_quality_all: self.forecasts.quality_all(grindwatch::prognose::Kind::Level),
             forecast_raw,
             forecast_quality: grindwatch::prognose::Kind::ALL.iter().filter_map(|k| Some((*k, self.forecasts.quality(vname, *k)?))).collect(),
             weight_full_secs,
@@ -5063,7 +5189,7 @@ impl Engine {
         }
         prev.level = v.level;
         match (v.eta_secs, v.forecast_raw[Kind::Level.index()]) {
-            (Some(e), Some(raw)) if hunting && v.eta_range.is_none() => self.forecasts.note(now, unix, &v.name, Kind::Level, raw, e, &v.eta_basis),
+            (Some(e), Some(raw)) if hunting && !v.eta_exp_wide => self.forecasts.note(now, unix, &v.name, Kind::Level, raw, e, &v.eta_basis),
             _ if stopped => self.forecasts.void(&v.name, Kind::Level),
             _ => {}
         }
@@ -6389,7 +6515,13 @@ mod tests {
         st: Stats,
         cw: ChatWins,
         parser: ExpParser,
+        /// The game's table, and the tracker's: the configured one with the levels it lacks as
+        /// learnt from the battle log (`needs`), renewed every minute like the engine's.
+        game: ExpTable,
         table: ExpTable,
+        needs: grindwatch::needbook::NeedBook,
+        /// The character's earlier hunts on the map (see `grindwatch::pace`).
+        prior: Option<grindwatch::pace::Prior>,
         ptable: ExpTable,
         hunt_cfg: HuntConfig,
         log: Vec<String>,
@@ -6416,15 +6548,22 @@ mod tests {
 
     impl Replay {
         fn new(seed: u64, level: u32, frac: f64, per_s: f64, mobs: &[u64], same: f64) -> Self {
+            Self::with_game(grindwatch::exptable::default_base_table(), seed, level, frac, per_s, mobs, same)
+        }
+
+        fn with_game(game: ExpTable, seed: u64, level: u32, frac: f64, per_s: f64, mobs: &[u64], same: f64) -> Self {
             let table = grindwatch::exptable::default_base_table();
-            let exp = frac * need(&table, level).unwrap() as f64;
+            let exp = frac * need(&game, level).unwrap() as f64;
             let mut st = Stats::new(level);
             st.chat_since = Some(0.0);
             Self {
                 st,
                 cw: ChatWins::default(),
                 parser: ExpParser::new(&grindwatch::parser::ParserConfig::default()).unwrap(),
+                game,
                 table,
+                needs: Default::default(),
+                prior: None,
                 ptable: pct_table(),
                 hunt_cfg: HuntConfig::default(),
                 log: vec!["Welcome to Ragnarok Zero".to_string(); 4],
@@ -6465,7 +6604,7 @@ mod tests {
         }
 
         fn need(&self) -> f64 {
-            need(&self.table, self.level).unwrap() as f64
+            need(&self.game, self.level).unwrap() as f64
         }
 
         /// What the strip shows now.
@@ -6530,6 +6669,19 @@ mod tests {
             if let Some(done) = self.runs.feed("Khabib", Some(header), now, T0 + now as i64, &d, &self.table) {
                 self.done.push(done);
             }
+            if let Some((lv, lines, frac)) = d.stretch {
+                self.needs.add(lv, "Khabib", lines, frac, T0 + now as i64);
+            }
+            if (now / 60.0).floor() != ((now - 0.75) / 60.0).floor() {
+                self.table = self.needs.complete(&grindwatch::exptable::default_base_table());
+            }
+        }
+
+        /// "Level-Up in" now, as `view` makes it, with the history (`prior`) or without.
+        fn eta(&self, prior: Option<&grindwatch::pace::Prior>) -> Option<LevelEta> {
+            let lines_live = self.st.rt.session.lines > 0;
+            let rate = if lines_live { self.st.chat_rate(self.t) } else { None };
+            self.st.level_eta(self.t, &self.table, lines_live, rate, 3.0, prior)
         }
 
         /// Runs until `until`, looking every minute.
@@ -6541,9 +6693,7 @@ mod tests {
                 if self.t >= next {
                     next += 60.0;
                     let truth = self.kills.iter().filter(|k| k.0 > self.t - RATE_WINDOW).map(|k| k.1).sum::<f64>() / RATE_WINDOW * 3600.0;
-                    let lines_live = self.st.rt.session.lines > 0;
-                    let rate = if lines_live { self.st.chat_rate(self.t) } else { None };
-                    let eta = self.st.level_eta(self.t, &self.table, lines_live, rate, 3.0);
+                    let eta = self.eta(self.prior.as_ref());
                     out.push(Look { t: self.t, shown: self.st.chat_rate(self.t), truth, eta, left: self.need() - self.exp });
                 }
             }
@@ -6586,7 +6736,7 @@ mod tests {
                     far.push(e.secs / real - 1.0);
                 } else if real < e.lo * 0.75 || real > e.hi * 1.25 {
                     near_out += 1;
-                    eprintln!("t {:.0}: Level in {real:.0} s, angezeigt {:.0} s ({:.0}..{:.0}), {}", l.t, e.secs, e.lo, e.hi, e.basis);
+                    eprintln!("t {:.0}: Level in {real:.0} s, angezeigt {:.0} s ({:.0}..{:.0}), {}", l.t, e.secs, e.lo, e.hi, e.basis());
                 }
             }
             let mean = far.iter().map(|e| e.abs()).sum::<f64>() / far.len() as f64;
@@ -6603,6 +6753,12 @@ mod tests {
             assert!(dev.abs() < 0.03, "{dev}");
             assert!(done.run.read < 0.9 * done.need.unwrap() as f64, "der Kampflog zeigt nur einen Teil");
             assert_eq!(done.run.covered > 0.0, cover.is_some());
+            // The battle log shows three quarters per bar pixel: the table is not confirmed by
+            // it, and not contradicted.
+            match r.needs.check(55, &grindwatch::exptable::default_base_table()) {
+                Some(grindwatch::needbook::Check::Unconfirmed { dev, .. }) => assert!(dev < -0.1 && dev > -0.4, "{dev}"),
+                c => panic!("{c:?}"),
+            }
         }
     }
 
@@ -6622,10 +6778,11 @@ mod tests {
         let l = looks.iter().find(|l| l.left <= 1.8 * px && l.t < up).expect("ein Blick 1,8 Pixel vor dem Level");
         let e = l.eta.clone().unwrap();
         let real = up - l.t;
-        eprintln!("{:.2} px übrig: Level in {:.1} min, gerechnet {:.1} min, Spanne {:.1} bis {:.1} min, {}", l.left / px, real / 60.0, e.secs / 60.0, e.lo / 60.0, e.hi / 60.0, e.basis);
+        eprintln!("{:.2} px übrig: Level in {:.1} min, gerechnet {:.1} min, Spanne {:.1} bis {:.1} min, {}", l.left / px, real / 60.0, e.secs / 60.0, e.lo / 60.0, e.hi / 60.0, e.basis());
         // The time by the strip, as the tracker showed it: far too short.
         assert!(e.secs < 0.65 * real, "{} {}", e.secs, real);
-        assert!(e.basis.starts_with("Füllung 420/421 px, Tempo 60 min"), "{}", e.basis);
+        assert_eq!(e.fill, "Füllung 420/421 px");
+        assert!(e.pace.contains(" min Jagdzeit dieser Sitzung (7,"), "{}", e.pace);
         // Now the range: from now to two pixels' EXP, which holds the real time; too wide for one
         // time, so it shows as "< 16 min" and is not noted as a forecast to judge.
         assert!(e.wide() && e.lo < 60.0, "{e:?}");
@@ -6645,8 +6802,99 @@ mod tests {
         let l = looks.iter().find(|l| l.left <= 1.8 * px && l.t < up).unwrap();
         let e = l.eta.clone().unwrap();
         let real = up - l.t;
-        eprintln!("verdeckt, {:.2} px übrig: Level in {:.1} min, gerechnet {:.1} min, Spanne {:.1} bis {:.1} min, {}", l.left / px, real / 60.0, e.secs / 60.0, e.lo / 60.0, e.hi / 60.0, e.basis);
-        assert!(e.basis.starts_with("Füllung verdeckt"), "{}", e.basis);
+        eprintln!("verdeckt, {:.2} px übrig: Level in {:.1} min, gerechnet {:.1} min, Spanne {:.1} bis {:.1} min, {}", l.left / px, real / 60.0, e.secs / 60.0, e.lo / 60.0, e.hi / 60.0, e.basis());
+        assert!(e.fill.starts_with("Füllung verdeckt"), "{}", e.fill);
         assert!(e.wide() && e.lo <= real && real <= e.hi, "{e:?} {real}");
+    }
+
+    /// Khabib's quarter hours on Nordfeld Cave 2F at level 67 (15.10.2026, market `hunts`, M EXP
+    /// per hour): his earlier hunts there.
+    const KHABIB: [f64; 24] = [6.0, 5.4, 5.8, 4.4, 5.6, 6.8, 7.1, 6.6, 5.8, 6.9, 6.4, 6.1, 6.8, 5.8, 6.3, 6.6, 6.7, 6.6, 6.7, 6.9, 6.3, 6.5, 6.9, 8.5];
+
+    fn khabib_history() -> grindwatch::pace::Prior {
+        let mut log = grindwatch::pace::PaceLog::default();
+        for (i, r) in KHABIB.iter().enumerate() {
+            let p = grindwatch::mapshare::Piece { map: "Nordfeld Cave 2F".into(), level: Some(67), to: T0 - 86_400 + 900 * i as i64, exp_secs: 900.0, base_exp: r * 1e6 / 4.0, ..Default::default() };
+            log.add("Khabib", &p);
+        }
+        log.prior("Khabib", "Nordfeld Cave 2F", 67).unwrap()
+    }
+
+    #[test]
+    fn a_short_session_leans_on_the_earlier_hunts() {
+        // The tracker restarted 20 minutes ago at level 67, 2.6 hours of EXP before the level.
+        // The party's pace is his usual 6.4 M EXP per hour, but the first 20 minutes went a
+        // third faster (a good spawn). By the session alone the level comes far too soon; with
+        // his 24 quarter hours on the map before, close to when it comes, inside the range.
+        let left0 = 16_500_000.0;
+        let n67 = need(&grindwatch::exptable::default_base_table(), 67).unwrap() as f64;
+        let history = khabib_history();
+        let mobs = [15_900, 16_100, 16_000, 15_950, 16_050, 15_980, 16_020, 15_930];
+        let mut r = Replay::new(0x1405_7b7e_f767_814f, 67, 1.0 - left0 / n67, 0.148, &mobs, 0.0);
+        r.prior = Some(history.clone());
+        r.run(1200.0);
+        r.per_s = 0.111;
+        let t = r.t;
+        let alone = r.eta(None).unwrap();
+        let both = r.eta(Some(&history)).unwrap();
+        r.run(4.0 * 3600.0);
+        let real = r.until_level(t).expect("Level-Up");
+        eprintln!(
+            "Level in {:.0} min; nur Sitzung {:.0} min, mit früherer Jagd {:.0} min ({:.0} bis {:.0}); {}",
+            real / 60.0,
+            alone.secs / 60.0,
+            both.secs / 60.0,
+            both.lo / 60.0,
+            both.hi / 60.0,
+            both.pace
+        );
+        assert!(alone.secs < 0.85 * real, "{} {real}", alone.secs);
+        assert!((both.secs / real - 1.0).abs() < 0.12, "{} {real}", both.secs);
+        assert!(both.spread && both.lo <= real && real <= both.hi, "{both:?} {real}");
+        assert!(both.hi - both.lo < 0.5 * both.secs, "{both:?}");
+        assert!(both.pace.contains("h frühere Jagd auf dieser Map (6,4 M, Lv. 67), diese zu 7"), "{}", both.pace);
+        // Without the session's lines yet, the history alone.
+        let st = Stats::new(67);
+        assert!(st.level_eta(0.0, &r.table, false, None, 3.0, Some(&history)).is_none(), "ohne Balken kein Rest");
+    }
+
+    #[test]
+    fn a_level_below_the_table_is_learnt_on_the_way() {
+        // OnlySage at level 48, which the table lacks (assumed here 12.36 M, a fifth below each
+        // of 49 and 50 as the table goes on): alone, a kill every 5 s at 3,600 base EXP, every
+        // line read. Before the battle log covered a fifth of the level there is no "Level-Up
+        // in"; after it, the level's EXP is learnt and the forecast meets the truth.
+        let mut game = grindwatch::exptable::default_base_table();
+        game.insert(48, 12_360_000);
+        let mobs = [3600, 3590, 3610, 3605, 3620, 3580, 3595, 3615];
+        let mean = mobs.iter().sum::<u64>() as f64 / mobs.len() as f64;
+        let mut r = Replay::with_game(game, 0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
+        let early = r.run(1800.0);
+        assert!(early.iter().all(|l| l.eta.is_none()), "Lv 48 noch nicht gelernt");
+        let looks = r.run(2.5 * 3600.0);
+        let learnt = *r.table.get(&48).expect("Lv 48 gelernt") as f64;
+        eprintln!("Lv 48 gelernt: {learnt:.0} ({:+.2} %)", (learnt / 12_360_000.0 - 1.0) * 100.0);
+        assert!((learnt / 12_360_000.0 - 1.0).abs() < 0.01, "{learnt}");
+        let l = looks.last().unwrap();
+        let e = l.eta.clone().expect("Level-Up in");
+        let real = l.left / (0.2 * mean);
+        assert!((e.secs / real - 1.0).abs() < 0.1, "{} {real}", e.secs);
+        assert!(matches!(r.needs.check(48, &grindwatch::exptable::default_base_table()), Some(grindwatch::needbook::Check::Learned { .. })));
+    }
+
+    #[test]
+    fn a_battle_log_that_keeps_up_confirms_the_table() {
+        // Alone at level 52, a kill every 8 s: the four lines of the battle log show every one.
+        // Two and a half hours give stretches over a fifth of the level, which confirm its entry.
+        let mut r = Replay::new(0x2545_f491_4f6c_dd1d, 52, 0.1, 0.125, &[5800, 5790, 5810, 5805, 5820, 5780, 5795, 5815], 0.0);
+        r.run(2.5 * 3600.0);
+        match r.needs.check(52, &grindwatch::exptable::default_base_table()) {
+            Some(grindwatch::needbook::Check::Confirmed { dev, frac, .. }) => assert!(dev.abs() < 0.01 && frac >= 0.1, "{dev} {frac}"),
+            c => panic!("{c:?}"),
+        }
+        // With an entry 5 % too small it says so.
+        let mut small = grindwatch::exptable::default_base_table();
+        small.insert(52, 25_634_400 * 100 / 105);
+        assert!(matches!(r.needs.check(52, &small), Some(grindwatch::needbook::Check::Contradicted { .. })));
     }
 }

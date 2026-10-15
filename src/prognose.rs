@@ -268,6 +268,13 @@ impl ForecastLog {
         Some(Quality { n: ev.len(), err_pct: median(&mut errs).unwrap_or(0.0), factor: self.factor(char, kind) })
     }
 
+    /// How the forecasts of the kind did over all characters (median deviation of every event).
+    pub fn quality_all(&self, kind: Kind) -> Option<Quality> {
+        let mut errs: Vec<f64> = self.samples.values().filter_map(|m| m.get(kind.key())).flatten().map(|s| (s.ratio - 1.0).abs() * 100.0).collect();
+        let n = errs.len();
+        median(&mut errs).map(|err_pct| Quality { n, err_pct, factor: None })
+    }
+
     pub fn reset_all(&mut self) {
         self.samples.clear();
         self.pending.clear();
@@ -313,9 +320,16 @@ mod tests {
         assert_eq!(log.factor("Sinx", Kind::Full), Some(0.5));
         assert_eq!(q.factor, Some(0.5));
         assert!((q.err_pct - 50.0).abs() < 1.0);
+        // Over all characters: one more, well forecast, and the median moves.
+        log.note(0.0, 1, "Bandito", Kind::Full, 1000.0, 1000.0, "");
+        log.resolve(1000.0, "Bandito", Kind::Full);
+        let all = log.quality_all(Kind::Full).unwrap();
+        assert_eq!(all.n, 6);
+        assert!((all.err_pct - 50.0).abs() < 1.0 && all.factor.is_none(), "{all:?}");
+        assert_eq!(log.quality_all(Kind::Level), None);
         // Other kinds and characters know nothing of it.
         assert_eq!(log.factor("Sinx", Kind::Sp), None);
-        assert_eq!(log.quality("Bandito", Kind::Full), None);
+        assert_eq!(log.quality("Bandito", Kind::Sp), None);
         assert!(log.resolve(1.0, "Bandito", Kind::Full).is_empty());
     }
 

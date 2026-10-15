@@ -13,51 +13,81 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
 - **Balken**: die Füllung des Base-Balkens in ganzen Pixeln (421 pro Level), im kurzen
   Charakterfenster in Zehntelprozent. Liegt das Ende der Füllung unter dem Chatfenster, rechnet der
   Tracker den letzten sichtbaren Stand mit der seitdem gezählten EXP weiter („≈“ vor dem Prozent).
+- **Viertelstunden**: jede Viertelstunde Jagd eines Chars auf einer Map (Base-EXP, Zeit, Level)
+  landet in `tempo-verlauf.json` (`pace.rs`), 120 Stunden pro Char und Map. Auf dem PC mit dem
+  Marktserver übernimmt der Tracker beim ersten Blick auf einen Char dessen ältere Viertelstunden
+  aus `markt.sqlite`, sonst stehen die Summen aus `maps-privat.json` vorläufig dafür.
 
 ## Hochgerechnet
 
-- **Level-Up in** = was vom Level fehlt (Balken × EXP-Tabelle) / Tempo der letzten Stunde
-  Jagdzeit (`Stats::level_eta`, `Stats::hour_rate`); vor der ersten Stunde die ganze Jagdzeit seit
-  Messbeginn, ab einer Viertelstunde. Das ist eine Annahme über die kommenden Stunden: gleiches
-  Tempo, keine Pause.
-- Was vom Level fehlt, ist nur auf einen Pixel genau bekannt, unter dem Chatfenster nur so genau
-  wie die seitdem gezählte EXP. Auf Level 67 ist ein Pixel 938.000 EXP, bei 7,2 M EXP/h acht
-  Minuten. Kurz vor dem Level ist diese Unschärfe größer als die Zeit selbst: dann zeigt der Tracker
-  „< 16 min“ statt einer Minutenzahl, sonst „≈“ mit der Spanne im Tooltip.
+- **Level-Up in** = was vom Level fehlt (Balken × EXP-Tabelle) / Tempo (`Stats::level_eta`).
+  Das Tempo ist die letzte Stunde Jagdzeit dieser Sitzung (vor der ersten Stunde die ganze
+  Jagdzeit seit Messbeginn, ab einer Viertelstunde), gemischt mit dem Tempo früherer Jagd des
+  Chars auf dieser Map (`pace::blend`): die frühere Jagd zählt wie höchstens eine Stunde der
+  Sitzung, also nach 20 Minuten Sitzung zu drei Vierteln, nach einer Stunde zur Hälfte, nach drei
+  zu einem Viertel. Vorrang haben Viertelstunden des aktuellen Levels; sind es weniger als zwei
+  Stunden, zählen alle Level auf der Map (ein Monster gibt jedem Level dieselbe EXP).
+- **Die Spanne** („1:40–2:05 h“) hat zwei Teile: Was vom Level fehlt, ist nur auf einen Pixel genau
+  bekannt (Level 67: 938.000 EXP, bei 7,2 M EXP/h acht Minuten), unter dem Chatfenster nur so genau
+  wie die seitdem gezählte EXP. Und das Tempo der kommenden Zeit schwankt: 10. bis 90. Perzentil
+  der Mittel so vieler aufeinanderfolgender früherer Viertelstunden, wie in die Zeit passen
+  (`Prior::spread`); zwei Stunden voraus schwankt das Mittel weniger als eine Viertelstunde.
+  Kurz vor dem Level steht nur das obere Ende („< 16 min“). Das Overlay zeigt eine Zeit, die
+  Übersicht die Zeit mit der Spanne daneben, der Tooltip, womit gerechnet wurde.
 
 ## Geprüft
 
-- **`levelup-protokoll.csv`** (`%APPDATA%\Grindwatch`, `levelrun.rs`): eine Zeile pro Level-Up und
-  Char. Ein Level ist eine feste Menge EXP; die Spalte *Gezählt* ist, was EXP/h für das ganze Level
-  gezählt hat, *Abweichung* ihr Abstand zur Tabelle. Daneben Kampflog gelesen und geschätzt, der
-  Balken, Wand- und Jagdzeit, *Nicht beobachtet* (Tracker aus, Fenster minimiert, Charauswahl)
-  und wie lange das Ende der Füllung verdeckt war. *Ganz gesehen* heißt: Level-Up hinein und
-  hinaus gesehen. *Prüfung* = ganz gesehen und höchstens 5 Minuten (oder 1 %) nicht beobachtet:
-  nur diese Zeilen sind der Echtdaten-Check der EXP-Zählung. Offene Level überstehen Neustarts
-  (`level-laeufe.json`). Der Tooltip auf „Level-Up in“ nennt das letzte ganz gesehene Level.
+- **`levelup-protokoll.csv`** (`levelrun.rs`): eine Zeile pro Level-Up und Char, mit Wand- und
+  Jagdzeit, *Nicht beobachtet* und wie lange das Ende der Füllung verdeckt war. *Prüfung* = Level-Up
+  hinein und hinaus gesehen und höchstens 5 Minuten (oder 1 %) nicht beobachtet. Zwei Abweichungen
+  zur Tabelle, die Verschiedenes prüfen:
+  - *Abweichung* (Gezählt): was EXP/h für das Level gezählt hat. Wo der Kampflog Zeilen verpasst,
+    sind sie mit dem Balken hochgerechnet, und der Balken wird über die Tabelle gelesen; dann kommt
+    die Summe von selbst auf die Tabelle zurück. Sie prüft, dass unterwegs nichts verloren geht
+    (Lücken, Level-Ups, Faktor), nicht die Tabelle.
+  - *Kampflog Abweichung*: die Zeilen allein, gelesen und geschätzt. Unabhängig von der Tabelle,
+    kann aber nur zu wenig zeigen (verpasste Zeilen), nie zu viel.
+- **`exp-tabelle-gelernt.json`** (`needbook.rs`): die EXP-Tabelle am Kampflog. Von einem
+  Pixelschritt des Balkens zum nächsten, mindestens 40 Pixel ohne Unterbrechung und ohne geschätzte
+  Zeilen, ergibt die Base-EXP der Zeilen geteilt durch den gewonnenen Anteil die EXP des Levels.
+  Pro Level zählt der Char, dessen Zeilen am meisten zeigen (mindestens ein Zehntel des Levels
+  beobachtet): mehr als 3 % über der Tabelle heißt, die Tabelle widerspricht dem Spiel; innerhalb
+  3 % bestätigt; darunter nicht bestätigt (Zeilen fehlen, oder die Tabelle ist zu groß). Level
+  ohne Eintrag (unter 50) lernt der Tracker, sobald ein Char ein Fünftel davon beobachtet hat, und
+  rechnet „Level-Up in“ damit.
 - **`prognose-protokoll.csv`**: jede „Level-Up in“-Prognose (alle zehn Minuten notiert) gegen die
-  Zeit, die das Level wirklich brauchte, mit der Spalte *Grundlage* (Füllung in Pixeln oder
-  verdeckt, Tempo über wie viele Minuten). Prognosen, die nur als Spanne gezeigt werden, werden
-  nicht bewertet. Ab fünf Ereignissen korrigiert der Median die nächsten Prognosen.
-- **Tests**: `engine::tests::a_replayed_party_hunt_through_two_level_ups_meets_the_truth` spielt eine
-  Party-Jagd (Kill alle 1,9 s, Kampflog mit vier Zeilen, der gut drei Viertel der EXP zeigt) über zwei
-  Level-Ups durch die echte Pipeline (Chatfenster-Leser, `Stats::tick_exp`, Level-Läufe): EXP/h im
-  Mittel 2 % daneben (höchstens 15 % erlaubt), „Level-Up in“ mehr als 20 Minuten vorher im Mittel
-  3 % (10 % erlaubt), das ganz gesehene Level 55 innerhalb von 3 % der Tabelle, mit Balken in Sicht
-  und mit Füllung unter dem Chatfenster. Gezählt: `cargo test --bin grindwatch replayed`.
+  Zeit, die das Level wirklich brauchte, mit der Spalte *Grundlage* (Füllung, Tempo und woraus).
+  Prognosen, deren Rest nur auf einen Pixel genau bekannt ist, werden nicht bewertet. Ab fünf
+  Ereignissen korrigiert der Median die nächsten Prognosen des Chars.
+- **Tooltip auf „Level-Up in“**: womit gerechnet wurde, die Spanne und woher sie kommt, wie die
+  Prognosen dieses Chars und aller Chars bisher lagen (Median), was der Kampflog zur Tabelle des
+  aktuellen Levels sagt und die letzten drei ganz gesehenen Level.
+- **Tests** mit nachgebauten Jagden durch die echte Pipeline (Chatfenster-Leser, `Stats::tick_exp`,
+  Level-Läufe, Tabellenprüfung), `cargo test --bin grindwatch`:
+  - `a_replayed_party_hunt_through_two_level_ups_meets_the_truth`: Party, Kampflog mit vier Zeilen
+    (77 % der EXP), 5,7 h über zwei Level-Ups, Balken sichtbar und unter dem Chatfenster: EXP/h im
+    Mittel 2 % daneben (erlaubt 5 %), „Level-Up in“ mehr als 20 Minuten vorher im Mittel 3 % (erlaubt
+    10 %), Level 55 gezählt +0,7 % / +0,5 % (erlaubt 3 %), Tabelle vom Kampflog nicht bestätigt.
+  - `a_short_session_leans_on_the_earlier_hunts`: 20 Minuten nach einem Neustart, die schneller
+    liefen; mit Khabibs 24 echten Viertelstunden: allein die Sitzung 100 statt 121 min, mit
+    früherer Jagd 122 min, Spanne 110 bis 138 (erlaubt 12 %, Wahrheit in der Spanne).
+  - `the_last_pixel_of_a_slow_level_is_a_range_not_a_time`: der Fall Khabib unten.
+  - `a_level_below_the_table_is_learnt_on_the_way`: Lv 48 ohne Tabelle, gelernt auf 0,6 %.
+  - `a_battle_log_that_keeps_up_confirms_the_table`: ein Kampflog, der mitkommt, bestätigt Lv 52
+    auf 1 % und meldet einen 5 % zu kleinen Eintrag.
 
 ## Der Fall Khabib (15.10.2026)
 
 Die eine bisher bewertete Level-Up-Prognose: Level 67, 18:15:45 „6,4 min“, das Level kam nach
 14,3 min. Der Unterschied, 7,9 min, ist bei dem Tempo des Chars (etwa 7,2 M EXP/h laut den
-Markt-Stücken) genau ein Pixel des Balkens. Das Tempo lag in allen Viertelstunden vorher bei 6,5
-bis 8,5 M/h und ohne Pause bis zum Level; es erklärt höchstens 20 %. Der Rest ist die
-Pixel-Auflösung: wird die Füllung aufgerundet gezeichnet, zeigt der Balken bei 1,75 Pixeln Rest nur
-einen (`engine::tests::the_last_pixel_of_a_slow_level_is_a_range_not_a_time`). Ob das Spiel auf-
+Markt-Stücken) genau ein Pixel des Balkens. Die Sitzung lief da schon 69 Minuten (Neustart 17:06),
+die Stunden-Rate stand also aller Wahrscheinlichkeit nach schon, und das Tempo lag in allen Viertelstunden vorher bei 6,5 bis 8,5 M/h
+und ohne Pause bis zum Level; es erklärt höchstens 20 %. Der Rest ist die Pixel-Auflösung: wird die
+Füllung aufgerundet gezeichnet, zeigt der Balken bei 1,75 Pixeln Rest nur einen. Ob das Spiel auf-
 oder abrundet, ist offen; die Prognosen mit ihrer *Grundlage* im Protokoll zeigen es über die
 nächsten Level-Ups.
 
 Dass nur diese eine, die kürzeste und ungenaueste Notiz bewertet wurde, war ein eigener Fehler:
 jeder Ladebildschirm eines Teleports verwarf alle Notizen des Chars, übrig blieb nur die nach dem
-letzten Teleport. Seit dieser Version gilt eine Jagd erst nach zwei Minuten ohne Jagen als beendet
+letzten Teleport. Seit 1.3.34 gilt eine Jagd erst nach zwei Minuten ohne Jagen als beendet
 (`prognose::VOID_AFTER`).

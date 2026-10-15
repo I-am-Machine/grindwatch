@@ -12,6 +12,13 @@
 //! `levelup-protokoll.csv`. Only a level seen from start to end is complete, and only a complete
 //! one watched (nearly) all the time is a check: EXP gained while the tracker was not looking is
 //! missing from its count.
+//!
+//! What it checks: "Gezählt" is what EXP/h rests on. Where the battle log misses lines, they are
+//! scaled up by the bar, and the bar is read through the table, so then the count comes back to
+//! the table by itself: it checks that nothing is lost on the way (gaps, level-ups, the factor),
+//! not the table. The battle log alone ("Kampflog Abweichung", read and estimated lines) is
+//! independent of the table; it can only show less than the level holds (missed lines), never
+//! more. `needbook` compares the two per bar pixel.
 
 use crate::exptable::{need, ExpTable};
 use serde::{Deserialize, Serialize};
@@ -28,6 +35,8 @@ pub const SEEN_GAP: f64 = 120.0;
 /// a long one.
 pub const CHECK_UNWATCHED: f64 = 300.0;
 pub const CHECK_UNWATCHED_SHARE: f64 = 0.01;
+/// Complete levels kept per character for the tooltip.
+pub const RECENT: usize = 3;
 
 /// What one engine tick counted for a character.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +53,9 @@ pub struct Delta {
     /// The end of the Base fill was covered (the chat window over it): "Level-Up in" rested on
     /// the last visible fill carried forward with the EXP counted since.
     pub covered: bool,
+    /// A stretch of the bar finished in this tick, for the EXP table (`needbook::Probe`): level,
+    /// line EXP, share of the level.
+    pub stretch: Option<(u32, f64, f64)>,
 }
 
 /// One level of a character, as far as the tracker saw it.
@@ -105,6 +117,11 @@ impl Done {
         self.need.filter(|n| *n > 0).map(|n| self.run.bar / n as f64 - 1.0)
     }
 
+    /// The battle log's own lines (read and estimated, not scaled by the bar) against the table.
+    pub fn lines_deviation(&self) -> Option<f64> {
+        self.need.filter(|n| *n > 0).map(|n| (self.run.read + self.run.estimated) / n as f64 - 1.0)
+    }
+
     /// For the "Level-Up in" tooltip: the last complete level of the character against the table.
     pub fn summary(&self) -> Option<String> {
         let dev = self.deviation()?;
@@ -114,13 +131,13 @@ impl Done {
             format!("{} h davon nicht beobachtet", de1(self.unwatched() / 3600.0))
         };
         Some(format!(
-            "Echtdaten: Lv. {} bis {} in {} h ({}), gezählt {} % der EXP-Tabelle ({} %).",
+            "Lv. {} bis {} in {} h ({}): gezählt {} % der EXP-Tabelle, Kampflog allein {} %.",
             self.run.level,
             self.run.level + 1,
             de1(self.wall() / 3600.0),
             watched,
             de1((1.0 + dev) * 100.0),
-            format!("{:+.1}", dev * 100.0).replace('.', ",")
+            de1((1.0 + self.lines_deviation().unwrap_or(-1.0)) * 100.0)
         ))
     }
 
@@ -137,7 +154,7 @@ impl Done {
             (true, false) => "nein: Level-Up in einer Lücke",
         };
         format!(
-            "{};{};{};{} → {};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+            "{};{};{};{} → {};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
             end.map_or(String::new(), |t| t.format("%d.%m.%Y").to_string()),
             end.map_or(String::new(), |t| t.format("%H:%M:%S").to_string()),
             char.replace(';', ","),
@@ -157,12 +174,14 @@ impl Done {
             int(self.run.estimated),
             int(self.run.bar),
             pct(self.bar_deviation()),
+            pct(self.lines_deviation()),
         )
     }
 }
 
 pub const CSV_HEADER: &str = "Datum;Uhrzeit;Charakter;Level;Ganz gesehen;Prüfung;Level begann;Wandzeit (h);Jagdzeit (h);Nicht beobachtet (h);\
-Füllung verdeckt (h);Tabelle (EXP);Gezählt (EXP);Abweichung (%);Kampflog gelesen (EXP);Kampflog geschätzt (EXP);Balken (EXP);Balken Abweichung (%)\r\n";
+Füllung verdeckt (h);Tabelle (EXP);Gezählt (EXP);Abweichung (%);Kampflog gelesen (EXP);Kampflog geschätzt (EXP);Balken (EXP);Balken Abweichung (%);\
+Kampflog Abweichung (%)\r\n";
 
 fn de1(v: f64) -> String {
     format!("{:.1}", v).replace('.', ",")
@@ -176,7 +195,9 @@ fn de2(v: f64) -> String {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct LevelRuns {
     pub runs: BTreeMap<String, Run>,
-    pub last: BTreeMap<String, Done>,
+    /// The last `RECENT` complete levels of each character, oldest first.
+    #[serde(default)]
+    pub recent: BTreeMap<String, Vec<Done>>,
     /// (engine time, level) of the last look at each character in this run of the tracker.
     #[serde(skip)]
     seen: HashMap<String, (f64, u32)>,
@@ -220,7 +241,11 @@ impl LevelRuns {
                 let run = self.runs.remove(char).unwrap_or_default();
                 let finished = Done { need: need(table, run.level), run, ended: unix, end_seen };
                 if finished.complete() {
-                    self.last.insert(char.to_string(), finished.clone());
+                    let v = self.recent.entry(char.to_string()).or_default();
+                    v.push(finished.clone());
+                    if v.len() > RECENT {
+                        v.remove(0);
+                    }
                 }
                 done = Some(finished);
                 self.runs.insert(char.to_string(), fresh(end_seen));
@@ -250,10 +275,23 @@ impl LevelRuns {
     /// Forgets everything ("Alle Daten löschen").
     pub fn reset_all(&mut self) {
         self.runs.clear();
-        self.last.clear();
+        self.recent.clear();
         self.seen.clear();
         self.dirty = true;
     }
+}
+
+/// A protocol written before its last columns came gets the new header line; its old lines keep
+/// those columns empty.
+pub fn upgrade_header(path: &Path, header: &str) {
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let first = text.lines().next().unwrap_or("");
+    let want = header.trim_end();
+    if first.is_empty() || first == want || !want.starts_with(first) {
+        return;
+    }
+    let rest = text.split_once('\n').map_or("", |(_, r)| r);
+    let _ = std::fs::write(path, format!("{header}{rest}"));
 }
 
 /// Appends a finished level to the protocol file (with the header when the file is new).
@@ -262,6 +300,7 @@ pub fn append_csv(path: &Path, char: &str, done: &Done) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    upgrade_header(path, CSV_HEADER);
     let mut out = String::new();
     if !path.exists() {
         out.push_str(CSV_HEADER);
@@ -279,7 +318,7 @@ mod tests {
     /// scaled by the bar to the whole.
     fn tick(secs: f64) -> Delta {
         let exp = 3_000_000.0 / 3600.0 * secs;
-        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false }
+        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None }
     }
 
     #[test]
@@ -293,7 +332,7 @@ mod tests {
         let done = runs.feed("Khabib", Some(62), 1.0, t0 + 1, &tick(1.0), &table).unwrap();
         assert!(!done.complete() && !done.checked());
         assert!(done.csv_line("Khabib").contains(";61 → 62;nein: Anfang nicht gesehen;nein;"), "{}", done.csv_line("Khabib"));
-        assert!(runs.last.is_empty());
+        assert!(runs.recent.is_empty());
         // Level 62 from its start: every 2 s a tick, until the table's EXP is in.
         let (mut now, mut unix, mut sum) = (1.0, t0 + 1, 0.0);
         while sum < need62 {
@@ -312,8 +351,9 @@ mod tests {
         assert!(line.contains(";62 → 63;ja;ja;"), "{line}");
         assert!(line.contains(";158720100;"), "{line}");
         assert_eq!(line.split(';').count(), CSV_HEADER.split(';').count());
-        assert_eq!(runs.last["Khabib"], done);
-        assert!(done.summary().unwrap().starts_with("Echtdaten: Lv. 62 bis 63 in 52,9 h (ganz beobachtet), gezählt 100,0 % der EXP-Tabelle (+0,0 %)"), "{:?}", done.summary());
+        assert_eq!(runs.recent["Khabib"], vec![done.clone()]);
+        assert_eq!(done.summary().unwrap(), "Lv. 62 bis 63 in 52,9 h (ganz beobachtet): gezählt 100,0 % der EXP-Tabelle, Kampflog allein 50,0 %.");
+        assert!((done.lines_deviation().unwrap() + 0.5).abs() < 1e-4);
         // The next level runs from the level-up on.
         assert!(runs.runs["Khabib"].from_start && runs.runs["Khabib"].level == 63);
     }
@@ -359,7 +399,7 @@ mod tests {
         assert!(!late.end_seen && !late.complete());
         assert!(late.csv_line("Sinx").contains("nein: Level-Up in einer Lücke"));
         assert!(!again.runs["Sinx"].from_start, "der neue Level begann irgendwann in der Lücke");
-        assert_eq!(again.last["Sinx"], done, "das letzte ganz gesehene Level bleibt");
+        assert_eq!(again.recent["Sinx"], vec![done], "das letzte ganz gesehene Level bleibt");
         // A level-up while the tracker did not run gives no line; nor does a misread level.
         let mut fresh = LevelRuns::load(&path);
         assert_eq!(fresh.feed("Sinx", Some(63), 0.0, unix + 9999, &tick(2.0), &table), None);
@@ -383,6 +423,12 @@ mod tests {
         assert_eq!(text.matches("Datum;Uhrzeit").count(), 1);
         assert_eq!(text.lines().count(), 3);
         assert!(text.lines().nth(1).unwrap().contains(";A,B;70 → 71;"));
+        // A file with the header of 1.3.34 gets the new one, its lines stay.
+        let old = CSV_HEADER.replace(";Kampflog Abweichung (%)", "");
+        std::fs::write(&path, format!("{old}alt\r\n")).unwrap();
+        append_csv(&path, "A", &d).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(CSV_HEADER) && text.lines().nth(1) == Some("alt") && text.lines().count() == 3, "{text}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
