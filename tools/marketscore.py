@@ -4,9 +4,13 @@ r"""Scores the market reading against the hand-checked truth of real captures.
 
 `reads.jsonl` holds one JSON line per capture as written by `examples/panelparse.rs` (or the
 replay that also uses the picture): {"file": ".../X_panel.txt", "store": {...}, "item_window":
-{...}, "enchant_window": "..."}. The truth is `X_truth.json` next to the captures in
-grindwatch-data/fixtures/market (what each window really shows, labelled from the pictures and
-checked a second time). Prints the hit rate per field and the captures that went wrong.
+{...}, "enchant_window": "...", "search": {"rows": [...]}}. The truth is `X_truth.json` next to
+the captures in grindwatch-data/fixtures/market (what each window really shows, labelled from
+the pictures and checked a second time). Prints the hit rate per field and the captures that
+went wrong. The rows of the Shop Search count by refine, item and price; one read with other
+cards than the window shows, or where no Shop Search is, is a wrong one. Their stores' titles
+count by the row's place on the page (truth "shop_name"); a row the pixels confirmed ("sure",
+row and title letter by letter) under another title than the window shows is a wrong title.
 """
 import argparse
 import collections
@@ -157,6 +161,65 @@ def main():
             c["item_false"] += 1
             fail("item_false", stem, f"item window {info.get('item')!r} read where none is")
 
+        # The Shop Search's result rows: refine, item and price; the cards and the amount of each.
+        searches = [w for w in wins if w["kind"] == "shop_search" and w["rows"]]
+        if not searches:
+            for g in (r.get("search") or {}).get("rows") or []:
+                c["search_read"] += 1
+                c["search_wrong"] += 1
+                fail("search_wrong", stem, f"read {g['item']!r} {g['price']} where no Shop Search rows are")
+        for w in searches[:1]:
+            want = [row for row in w["rows"] if row["price"] > 0 and row["base_item"]]
+            got = list((r.get("search") or {}).get("rows") or [])
+            c["search_total"] += len(want)
+            left = list(want)
+            for g in got:
+                ref, base = split_refine(g["item"])
+                k = (ref, key(base), g["price"])
+                same = [t for t in left if (t["refine"], key(t["base_item"]), t["price"]) == k]
+                c["search_read"] += 1
+                # The same piece with the same cards and amount first.
+                hit = next((t for t in same if sorted(t["cards"]) == sorted(g.get("cards") or []) and t["amount"] == g.get("amount")), None)
+                hit = hit or next((t for t in same if sorted(t["cards"]) == sorted(g.get("cards") or [])), None)
+                if hit is None:
+                    c["search_wrong"] += 1
+                    why = f" (cards {[t['cards'] for t in same]})" if same else ""
+                    fail("search_wrong", stem, f"read {g['item']!r} {g['price']} cards {g.get('cards')} which the search does not show{why}")
+                    continue
+                left.remove(hit)
+                c["search_found"] += 1
+                if hit["amount"] == g.get("amount"):
+                    c["search_amount_ok"] += 1
+                else:
+                    fail("search_amount", stem, f"{g['item']} {g['price']}: {hit['amount']} pieces, read {g.get('amount')}")
+            for t in left:
+                fail("search_rows", stem, f"missing {'+%d ' % t['refine'] if t['refine'] else ''}{t['base_item']} {t['price']} ({t['name_shown']!r})")
+            # The stores' titles (truth "shop_name"; empty where a tooltip covers it), by the row's
+            # place on the page: as read, and those the pixels confirmed letter by letter ("sure",
+            # only with the picture). A sure row under a title other than the window's would go out
+            # under a wrong store.
+            for g in got:
+                k = g.get("index")
+                if k is None or not (0 <= k < len(w["rows"])):
+                    continue
+                t = w["rows"][k]
+                shown = t.get("shop_name")
+                if shown is None:
+                    continue
+                if shown:
+                    c["search_title_total"] += 1
+                    if g.get("shop") == shown:
+                        c["search_title_ok"] += 1
+                    else:
+                        fail("search_title", stem, f"row {k}: {shown!r} read {g.get('shop')!r}")
+                if g.get("sure") is not None:
+                    c["search_pictured"] += 1
+                if g.get("sure"):
+                    c["search_sure"] += 1
+                    if g.get("shop") != shown:
+                        c["search_title_wrong"] += 1
+                        fail("search_title_wrong", stem, f"row {k}: {g.get('shop')!r} confirmed, the window shows {shown!r}")
+
         # Enchant description windows.
         for w in [w for w in wins if w["kind"] == "enchant_desc"][:1]:
             c["enchant_total"] += 1
@@ -182,6 +245,12 @@ def main():
     print(f"Itemfenster, wo keins   {c['item_false']:>4}")
     print("Geschmiedet (Hersteller)", rate("forged_ok", "forged_total"))
     print("Enchant-Fenster        ", rate("enchant_ok", "enchant_total"))
+    print("Shop-Suche: Zeilen     ", rate("search_found", "search_total"))
+    print("Shop-Suche: Stückzahl  ", rate("search_amount_ok", "search_found"))
+    print(f"Shop-Suche: falsche     {c['search_wrong']:>4} von {c['search_read']} gelesenen")
+    print("Shop-Suche: Ladentitel ", rate("search_title_ok", "search_title_total"))
+    print("Shop-Suche: sicher     ", rate("search_sure", "search_pictured"))
+    print(f"Shop-Suche: falsche Titel{c['search_title_wrong']:>3} von {c['search_sure']} sicheren")
     if c["no_read"]:
         print(f"Ohne Auswertung        {c['no_read']}")
     if a.fails:

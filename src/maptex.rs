@@ -1,0 +1,428 @@
+//! The map by its minimap, from the game's own minimap pictures. The client draws the minimap
+//! from `data\texture\유저인터페이스\map\<map>.bmp` in its `data.grf`, so the picture of every map
+//! is on the player's PC already; the channel copies of a map (`moc_f01_a`) are drawn with the
+//! picture of their map through the client's `data\resnametable.txt`. Where the name box under
+//! the minimap is not there (the classic look) and the minimap was never learnt next to its name
+//! (`minimap::MapBook`), the minimap is compared with these pictures.
+//!
+//! The comparison: the minimap on screen and every picture come down to 32 x 32 cells of
+//! brightness, and the two are correlated over the cells of the picture that show map (not the
+//! magenta the client leaves transparent, through which the game shows). The game draws the
+//! minimap half transparent over the scene, which brightens or darkens all cells together; the
+//! correlation does not mind. A map is named when its picture correlates well with the minimap
+//! and clearly better than the best picture of every other map.
+//!
+//! Nothing of the game is shipped: the pictures are read from the player's own `data.grf` once,
+//! in the background, and kept reduced to their cells in `minimap-bilder.json` next to the other
+//! data, to be read again only when the GRF changes.
+
+use crate::imageops::Rgba;
+use crate::itemicons::{self, Grf, Icon, MAP_DIR};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Cells per side of a picture and of the minimap.
+pub const CELLS: usize = 32;
+const N: usize = CELLS * CELLS;
+/// The minimap on screen is this big (`minimap::SIDE`).
+const SIDE: u32 = 128;
+/// A picture names the map only when it correlates at least this much with the minimap (the
+/// right picture reaches 0.8 to 0.98 on real screens) ...
+pub const MIN_MATCH: f32 = 0.75;
+/// ... and beats the best picture of every other map by this much (other maps stay below 0.77).
+pub const MIN_LEAD: f32 = 0.10;
+/// Cells a picture must have of its map (the rest shows the game) to be compared at all.
+const MIN_CELLS: usize = 300;
+/// Pictures smaller than this are no minimaps (a few icons lie in the same folder).
+const MIN_PICTURE: u32 = 64;
+/// The biggest picture read (the usual one is 512 x 512).
+const MAX_PICTURE: u32 = 1024;
+pub const CACHE_FILE: &str = "minimap-bilder.json";
+/// Goes up when the cells or the file change: an older file is then read again from the GRF.
+const CACHE_VERSION: u32 = 1;
+/// Without a GRF (no game found yet) the next look for one waits this long.
+const RETRY: Duration = Duration::from_secs(60);
+
+/// One minimap picture of the client, reduced to its cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// The map code of the picture ("moc_fild13").
+    pub code: String,
+    /// The name the client shows for the maps drawn with it, when it is one name.
+    pub map: Option<String>,
+    /// Brightness per cell.
+    gray: Vec<u8>,
+    /// Whether the cell shows map (not the game behind the minimap).
+    shown: Vec<bool>,
+}
+
+/// The pictures of one `data.grf`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bank {
+    /// Which GRF they came from (path, size, change time), see `read_bank`.
+    pub key: String,
+    pub pictures: Vec<Picture>,
+}
+
+/// The minimap square at `at` (128 px) as cells: the mean brightness of each 4 x 4 px.
+pub fn cells(frame: &Rgba, at: (u32, u32)) -> Option<Vec<u8>> {
+    if at.0 + SIDE > frame.w || at.1 + SIDE > frame.h {
+        return None;
+    }
+    let per = SIDE as usize / CELLS;
+    let mut out = vec![0u8; N];
+    for cy in 0..CELLS {
+        for cx in 0..CELLS {
+            let mut sum = 0u32;
+            for y in 0..per {
+                for x in 0..per {
+                    let p = frame.px(at.0 + (cx * per + x) as u32, at.1 + (cy * per + y) as u32);
+                    sum += (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
+                }
+            }
+            out[cy * CELLS + cx] = (sum / (per * per) as u32) as u8;
+        }
+    }
+    Some(out)
+}
+
+/// A picture of the client reduced to its cells: each cell the mean brightness of its pixels
+/// that are map, shown when at least half of them are.
+fn picture(code: &str, map: Option<String>, icon: &Icon) -> Option<Picture> {
+    if icon.w < MIN_PICTURE || icon.h < MIN_PICTURE {
+        return None;
+    }
+    let (w, h) = (icon.w as usize, icon.h as usize);
+    let mut gray = vec![0u8; N];
+    let mut shown = vec![false; N];
+    for cy in 0..CELLS {
+        for cx in 0..CELLS {
+            let (x0, x1) = (cx * w / CELLS, (cx + 1) * w / CELLS);
+            let (y0, y1) = (cy * h / CELLS, (cy + 1) * h / CELLS);
+            let (mut sum, mut seen, mut all) = (0u64, 0u64, 0u64);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = &icon.rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                    all += 1;
+                    if p[3] != 0 {
+                        seen += 1;
+                        sum += (p[0] as u64 + p[1] as u64 + p[2] as u64) / 3;
+                    }
+                }
+            }
+            if seen > 0 {
+                gray[cy * CELLS + cx] = (sum / seen) as u8;
+            }
+            shown[cy * CELLS + cx] = all > 0 && seen * 2 >= all;
+        }
+    }
+    Some(Picture { code: code.to_string(), map, gray, shown })
+}
+
+/// How much the minimap looks like the picture over the cells that show map: the correlation of
+/// their brightness, -1 to 1, unmoved by the minimap being brighter or darker as a whole. `None`
+/// for a picture with too little map, or when one of the two is flat.
+pub fn correlation(p: &Picture, live: &[u8]) -> Option<f32> {
+    let n = p.shown.iter().filter(|s| **s).count();
+    if n < MIN_CELLS || live.len() != N {
+        return None;
+    }
+    let (mut sa, mut sb) = (0f64, 0f64);
+    for i in 0..N {
+        if p.shown[i] {
+            sa += p.gray[i] as f64;
+            sb += live[i] as f64;
+        }
+    }
+    let (ma, mb) = (sa / n as f64, sb / n as f64);
+    let (mut sab, mut saa, mut sbb) = (0f64, 0f64, 0f64);
+    for i in 0..N {
+        if p.shown[i] {
+            let (a, b) = (p.gray[i] as f64 - ma, live[i] as f64 - mb);
+            sab += a * b;
+            saa += a * a;
+            sbb += b * b;
+        }
+    }
+    let d = (saa * sbb).sqrt();
+    (d > 0.0).then(|| (sab / d) as f32)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|v| format!("{:02x}", v)).collect()
+}
+
+fn unhex(h: &str) -> Option<Vec<u8>> {
+    (0..h.len() / 2).map(|i| u8::from_str_radix(h.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
+}
+
+/// The file: cells as hex, the shown cells packed eight to a byte.
+#[derive(Serialize, Deserialize, Default)]
+struct Stored {
+    version: u32,
+    key: String,
+    pictures: Vec<StoredPicture>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct StoredPicture {
+    code: String,
+    map: Option<String>,
+    gray: String,
+    shown: String,
+}
+
+impl Picture {
+    fn stored(&self) -> StoredPicture {
+        let mut bits = vec![0u8; N / 8];
+        for (i, s) in self.shown.iter().enumerate() {
+            if *s {
+                bits[i / 8] |= 1 << (i % 8);
+            }
+        }
+        StoredPicture { code: self.code.clone(), map: self.map.clone(), gray: hex(&self.gray), shown: hex(&bits) }
+    }
+
+    fn from_stored(s: &StoredPicture) -> Option<Picture> {
+        let gray = unhex(&s.gray).filter(|g| g.len() == N)?;
+        let bits = unhex(&s.shown).filter(|b| b.len() == N / 8)?;
+        let shown = (0..N).map(|i| bits[i / 8] & (1 << (i % 8)) != 0).collect();
+        Some(Picture { code: s.code.clone(), map: s.map.clone(), gray, shown })
+    }
+}
+
+impl Bank {
+    /// Every minimap picture of the GRF, with the name of its map where the client's map table
+    /// (`mapnames::codes`) names one map for it: the map's own picture, or its map's through the
+    /// alias table (`moc_f01_a.rsw` -> `moc_fild01.rsw`). A picture of no named map, or of
+    /// several, still takes part in the comparison and answers no name.
+    pub fn build(grf: &mut Grf) -> Bank {
+        let alias: HashMap<String, String> = grf
+            .aliases()
+            .map(|t| {
+                String::from_utf8_lossy(&t)
+                    .lines()
+                    .filter_map(|l| {
+                        let mut f = l.split('#').map(str::trim).filter(|s| !s.is_empty());
+                        Some((f.next()?.to_lowercase(), f.next()?.to_lowercase()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let codes: Vec<String> = grf
+            .files_under(MAP_DIR)
+            .into_iter()
+            .filter_map(|n| Some(String::from_utf8_lossy(n.strip_suffix(b".bmp")?.get(MAP_DIR.len()..)?).into_owned()))
+            .collect();
+        let has: HashSet<&str> = codes.iter().map(String::as_str).collect();
+        let mut names: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for (code, name) in crate::mapnames::codes() {
+            let code = code.to_lowercase();
+            let own = has.contains(code.as_str()).then(|| code.clone());
+            let drawn = own.or_else(|| alias.get(&format!("{code}.rsw")).and_then(|b| b.strip_suffix(".rsw")).filter(|b| has.contains(b)).map(str::to_string));
+            if let Some(p) = drawn {
+                names.entry(p).or_default().insert(name.to_string());
+            }
+        }
+        let mut pictures = Vec::new();
+        for code in &codes {
+            let mut file = MAP_DIR.to_vec();
+            file.extend_from_slice(code.as_bytes());
+            file.extend_from_slice(b".bmp");
+            let Some(icon) = grf.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)) else { continue };
+            let map = names.get(code).filter(|s| s.len() == 1).and_then(|s| s.iter().next().cloned());
+            if let Some(p) = picture(code, map, &icon) {
+                pictures.push(p);
+            }
+        }
+        pictures.sort_by(|a, b| a.code.cmp(&b.code));
+        Bank { key: String::new(), pictures }
+    }
+
+    /// The pictures by how much the minimap (`cells`) looks like them, best first.
+    pub fn ranked(&self, live: &[u8]) -> Vec<(f32, usize)> {
+        let mut v: Vec<(f32, usize)> = self.pictures.iter().enumerate().filter_map(|(i, p)| correlation(p, live).map(|c| (c, i))).collect();
+        v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        v
+    }
+
+    /// The map whose picture the minimap (`cells`) is, when one is close and no other map's is.
+    pub fn name(&self, live: &[u8]) -> Option<&str> {
+        let ranked = self.ranked(live);
+        let (best, i) = *ranked.first()?;
+        let map = self.pictures[i].map.as_deref()?;
+        let other = ranked.iter().find(|(_, j)| self.pictures[*j].map.as_deref() != Some(map)).map_or(-1.0, |(s, _)| *s);
+        (best >= MIN_MATCH && best - other >= MIN_LEAD).then_some(map)
+    }
+
+    /// The map of the minimap at `at` in `frame`.
+    pub fn lookup(&self, frame: &Rgba, at: (u32, u32)) -> Option<&str> {
+        self.name(&cells(frame, at)?)
+    }
+
+    pub fn load(path: &Path) -> Option<Bank> {
+        let s: Stored = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        if s.version != CACHE_VERSION {
+            return None;
+        }
+        Some(Bank { key: s.key, pictures: s.pictures.iter().filter_map(Picture::from_stored).collect() })
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let s = Stored { version: CACHE_VERSION, key: self.key.clone(), pictures: self.pictures.iter().map(Picture::stored).collect() };
+        crate::config::save_json(path, &s)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The pictures of the player's client, read once in the background
+
+enum State {
+    Idle,
+    Loading,
+    Ready(Arc<Bank>),
+    /// No GRF, or nothing in it: looked for again after `RETRY`.
+    Missing(Instant),
+}
+
+fn state() -> &'static Mutex<State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(State::Idle))
+}
+
+pub fn cache_path() -> PathBuf {
+    crate::config::data_dir().join(CACHE_FILE)
+}
+
+/// The pictures of the player's client: from the file when it is of this GRF (path, size, change
+/// time and the file's version), else from the GRF, and then into the file.
+pub fn read_bank() -> Option<Bank> {
+    let grf = itemicons::grf_file()?;
+    let meta = std::fs::metadata(&grf).ok()?;
+    let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let key = format!("{} {} {} v{}", grf.display(), meta.len(), changed, CACHE_VERSION);
+    let path = cache_path();
+    if let Some(b) = Bank::load(&path).filter(|b| b.key == key && !b.pictures.is_empty()) {
+        return Some(b);
+    }
+    let mut g = Grf::open(&grf)?;
+    let mut bank = Bank::build(&mut g);
+    if bank.pictures.is_empty() {
+        return None;
+    }
+    bank.key = key;
+    let _ = bank.save(&path);
+    Some(bank)
+}
+
+fn load() {
+    let bank = read_bank();
+    let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+    *s = match bank {
+        Some(b) => State::Ready(Arc::new(b)),
+        None => State::Missing(Instant::now()),
+    };
+}
+
+/// The pictures, once they are read.
+pub fn bank() -> Option<Arc<Bank>> {
+    match &*state().lock().unwrap_or_else(|e| e.into_inner()) {
+        State::Ready(b) => Some(b.clone()),
+        _ => None,
+    }
+}
+
+/// The map of the minimap at `at` in `frame` by the client's pictures. `None` while they are
+/// still being read (the first call starts reading them, in the background), without a game on
+/// this PC, and when no picture fits.
+pub fn lookup(frame: &Rgba, at: (u32, u32)) -> Option<String> {
+    let bank = {
+        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+        match &*s {
+            State::Ready(b) => Some(b.clone()),
+            State::Loading => None,
+            State::Missing(t) if t.elapsed() < RETRY => None,
+            State::Idle | State::Missing(_) => {
+                *s = State::Loading;
+                if std::thread::Builder::new().name("grindwatch-minimaps".into()).spawn(load).is_err() {
+                    *s = State::Missing(Instant::now());
+                }
+                None
+            }
+        }
+    };
+    bank?.lookup(frame, at).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(code: &str, map: Option<&str>, gray: Vec<u8>) -> Picture {
+        Picture { code: code.into(), map: map.map(str::to_string), gray, shown: vec![true; N] }
+    }
+
+    /// A pattern, drawn darker and half transparent, is still the pattern; its negative is not.
+    #[test]
+    fn correlation_minds_no_brightness() {
+        let pattern: Vec<u8> = (0..N).map(|i| ((i * 7) % 200) as u8).collect();
+        let p = flat("a", Some("A"), pattern.clone());
+        let live: Vec<u8> = pattern.iter().map(|v| v / 2 + 60).collect();
+        assert!(correlation(&p, &live).unwrap() > 0.99);
+        let negative: Vec<u8> = pattern.iter().map(|v| 200 - v).collect();
+        assert!(correlation(&p, &negative).unwrap() < -0.99);
+        assert_eq!(correlation(&p, &vec![77; N]), None, "a flat minimap says nothing");
+        let mut little = p.clone();
+        little.shown = vec![false; N];
+        assert_eq!(correlation(&little, &live), None, "a picture without map says nothing");
+        // Named only when the best picture is good, of one map, and clearly ahead.
+        let noise: Vec<u8> = (0..N).map(|i| ((i * 37 + 11) % 251) as u8).collect();
+        let bank = Bank { key: String::new(), pictures: vec![p.clone(), flat("b", Some("B"), noise.clone()), flat("c", None, pattern.iter().map(|v| v / 3).collect())] };
+        assert_eq!(bank.name(&live), None, "a picture of no named map is as close");
+        let bank = Bank { key: String::new(), pictures: vec![p, flat("b", Some("B"), noise)] };
+        assert_eq!(bank.name(&live), Some("A"));
+        assert_eq!(bank.name(&vec![77; N]), None);
+    }
+
+    /// With the game installed and the test pictures: every fixture's minimap is its map's
+    /// picture, and the map is named; the file keeps the pictures as they are.
+    #[test]
+    fn pictures_of_the_client_name_the_fixtures() {
+        crate::skip_without_fixtures!();
+        let Some(path) = itemicons::grf_file() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        assert!(bank.pictures.len() > 500, "{}", bank.pictures.len());
+        let named = bank.pictures.iter().filter(|p| p.map.is_some()).count();
+        assert!(named > 150, "{named}");
+        let moc = bank.pictures.iter().find(|p| p.code == "moc_fild13").expect("moc_fild13");
+        assert_eq!(moc.map.as_deref(), Some("Sograt Desert"), "named through moc_f13_a and its kin");
+        let cases = [
+            ("minimap_classic_northern", "Northern Cave Luanda", "beach_dun2"),
+            ("minimap_zero_northern", "Northern Cave Luanda", "beach_dun2"),
+            ("minimap_zero_sograt", "Sograt Desert", "moc_fild13"),
+            ("minimap_zero_nordfeld_a", "Nordfeld Cave 2F", "nrd_dun02"),
+            ("minimap_zero_nordfeld_b", "Nordfeld Cave 2F", "nrd_dun02"),
+        ];
+        for (file, map, code) in cases {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(format!("{file}.png"))).unwrap();
+            let at = crate::minimap::find(&f).unwrap_or_else(|| panic!("{file}"));
+            let live = cells(&f, at).unwrap();
+            let ranked = bank.ranked(&live);
+            let top: Vec<(String, f32)> = ranked.iter().take(3).map(|(s, i)| (bank.pictures[*i].code.clone(), *s)).collect();
+            assert_eq!(top[0].0, code, "{file}: {top:?}");
+            assert!(top[0].1 >= MIN_MATCH, "{file}: {top:?}");
+            assert_eq!(bank.lookup(&f, at), Some(map), "{file}: {top:?}");
+        }
+        assert_eq!(bank.lookup(&Rgba::new(300, 300), (10, 10)), None, "nothing on screen");
+        let dir = std::env::temp_dir().join(format!("grindwatch-maptex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(CACHE_FILE);
+        bank.save(&file).unwrap();
+        assert_eq!(Bank::load(&file).unwrap(), bank);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

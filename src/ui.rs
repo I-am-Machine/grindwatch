@@ -1,6 +1,7 @@
 use grindwatch::telegram::SendResult;
 use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, Shared, Tone, WeightSource};
 use grindwatch::pricebook::PriceBook;
+use grindwatch::config::TelegramConfig;
 use grindwatch::telegram::{Cmd, Notifier, Status};
 use grindwatch::vitals::Vital;
 use crate::platform;
@@ -588,6 +589,13 @@ mod update_ui;
 #[path = "market_ui.rs"]
 mod market_ui;
 
+/// A notifications page: Telegram (paper plane at the top) or WhatsApp (green bubble next to it).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Channel {
+    Telegram,
+    WhatsApp,
+}
+
 pub struct App {
     shared: Arc<Mutex<Shared>>,
     /// Selected client, `None` = overview.
@@ -603,10 +611,12 @@ pub struct App {
     show_prices: bool,
     /// Text in each item's price field while it is edited.
     price_edit: HashMap<String, String>,
-    /// Telegram: the network thread, the settings page is open (paper plane at the top), the token
-    /// field (and the saved token it was last filled from), and whether it shows the token.
+    /// Notifications: the network thread and which page is open (the Telegram one at the paper
+    /// plane, the WhatsApp one at the green bubble at the top).
     notifier: Notifier,
-    show_notify: bool,
+    notify: Option<Channel>,
+    /// Telegram: the token field (and the saved token it was last filled from), and whether it
+    /// shows the token.
     tg_token: String,
     tg_token_seen: String,
     tg_show: bool,
@@ -615,8 +625,6 @@ pub struct App {
     wa_key: String,
     wa_seen: (String, String),
     wa_show: bool,
-    /// The WhatsApp button at the top was clicked: the page scrolls to the WhatsApp card once.
-    wa_focus: bool,
     /// The guide is open ("?" at the top; by itself on the very first start).
     /// A picture of the overview is being taken for Telegram (since when).
     capture: Option<Instant>,
@@ -708,7 +716,7 @@ impl App {
             show_prices: false,
             price_edit: HashMap::new(),
             notifier,
-            show_notify: false,
+            notify: None,
             tg_token: String::new(),
             tg_token_seen: String::new(),
             tg_show: false,
@@ -716,7 +724,6 @@ impl App {
             wa_key: String::new(),
             wa_seen: (String::new(), String::new()),
             wa_show: false,
-            wa_focus: false,
             capture: None,
             overlay: Default::default(),
             show_plan: false,
@@ -1520,41 +1527,32 @@ impl App {
         );
     }
 
-    /// Telegram notifications: guide, token, connection and what to send for whom.
-    fn notify_view(&mut self, ui: &mut egui::Ui, views: &[CharView]) {
+    /// The page of one channel: its guide and connection, then what to send for whom and what was
+    /// sent, which both channels share.
+    fn notify_view(&mut self, ui: &mut egui::Ui, views: &[CharView], channel: Channel) {
         ui.add_space(6.0);
         if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
-            self.show_notify = false;
+            self.notify = None;
         }
-        let (mut cfg, status) = {
+        let (cfg, status, wa_status) = {
             let s = self.notifier.state();
-            (s.cfg.clone(), s.status.clone())
+            (s.cfg.clone(), s.status.clone(), s.wa_status.clone())
         };
-        // The field follows the saved token (cleaned up after "Verbinden", empty after "Trennen").
-        if cfg.token != self.tg_token_seen {
-            self.tg_token = cfg.token.clone();
-            self.tg_token_seen = cfg.token.clone();
-        }
-        let connected = cfg.connected();
-        let busy = matches!(status, Status::Busy(_));
-        let wa_status = self.notifier.state().wa_status.clone();
-        if (cfg.wa_phone.clone(), cfg.wa_key.clone()) != self.wa_seen {
-            self.wa_seen = (cfg.wa_phone.clone(), cfg.wa_key.clone());
-            self.wa_phone = cfg.wa_phone.clone();
-            self.wa_key = cfg.wa_key.clone();
-        }
-        let wa_connected = cfg.wa_connected();
-        let wa_busy = matches!(wa_status, Status::Busy(_));
+        let telegram = channel == Channel::Telegram;
+        let connected = if telegram { cfg.connected() } else { cfg.wa_connected() };
 
-        // The head: the plane, the title and whether the bot is connected.
+        // The head: the channel's logo and name, and whether it is connected.
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            Self::tg_logo(ui);
-            Self::wa_logo(ui, 34.0);
-            ui.label(RichText::new("Benachrichtigungen").font(semi(18.0)).color(TEXT));
+            if telegram {
+                Self::tg_logo(ui);
+            } else {
+                Self::wa_logo(ui, 34.0);
+            }
+            ui.label(RichText::new(if telegram { "Telegram" } else { "WhatsApp" }).font(semi(18.0)).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if connected || wa_connected {
+                if connected {
                     Self::tg_chip(ui, "Verbunden", GOOD);
                 } else {
                     Self::tg_chip(ui, "Nicht verbunden", MUTED);
@@ -1562,15 +1560,33 @@ impl App {
             });
         });
         ui.add_space(6.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new("Über deinen eigenen Telegram-Bot oder per WhatsApp schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. Eins von beiden reicht, beide gehen auch.").font(reg(12.0)).color(MUTED),
-            )
-            .wrap(),
-        );
+        let intro = if telegram {
+            "Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. WhatsApp geht daneben auch, über die grüne Sprechblase oben."
+        } else {
+            "Per WhatsApp schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. Nur Text, das Bild der Übersicht kommt nur per Telegram. Telegram geht daneben auch, über den Papierflieger oben."
+        };
+        ui.add(egui::Label::new(RichText::new(intro).font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(12.0);
 
-        if !connected && !wa_connected {
+        if telegram {
+            self.telegram_card(ui, &cfg, &status);
+        } else {
+            self.whatsapp_card(ui, &cfg, &wa_status);
+        }
+        ui.add_space(12.0);
+        self.notify_settings(ui, views, cfg);
+    }
+
+    /// Telegram: the guide while the bot is not connected, then token, state and the three actions.
+    fn telegram_card(&mut self, ui: &mut egui::Ui, cfg: &TelegramConfig, status: &Status) {
+        // The field follows the saved token (cleaned up after "Verbinden", empty after "Trennen").
+        if cfg.token != self.tg_token_seen {
+            self.tg_token = cfg.token.clone();
+            self.tg_token_seen = cfg.token.clone();
+        }
+        let connected = cfg.connected();
+        let busy = matches!(status, Status::Busy(_));
+        if !connected {
             Self::tg_card(ui, "So richtest du Telegram ein", None, Self::notify_guide);
             ui.add_space(12.0);
         }
@@ -1638,7 +1654,7 @@ impl App {
                     self.notifier.act(Cmd::Disconnect, "trenne…");
                 }
             });
-            if connected || wa_connected {
+            if connected {
                 ui.add_space(10.0);
                 Self::tg_rule(ui);
                 ui.add_space(4.0);
@@ -1648,13 +1664,24 @@ impl App {
                 });
             }
         });
-        ui.add_space(12.0);
+    }
 
-        // WhatsApp through CallMeBot: number, key, state and the three actions.
-        if self.wa_focus {
-            ui.scroll_to_cursor(Some(Align::TOP));
-            self.wa_focus = false;
+    /// WhatsApp through CallMeBot: the guide while it is not connected, then number, key, state
+    /// and the three actions.
+    fn whatsapp_card(&mut self, ui: &mut egui::Ui, cfg: &TelegramConfig, wa_status: &Status) {
+        // The fields follow the saved pair (cleaned up after "Verbinden", empty after "Trennen").
+        if (cfg.wa_phone.clone(), cfg.wa_key.clone()) != self.wa_seen {
+            self.wa_seen = (cfg.wa_phone.clone(), cfg.wa_key.clone());
+            self.wa_phone = cfg.wa_phone.clone();
+            self.wa_key = cfg.wa_key.clone();
         }
+        let wa_connected = cfg.wa_connected();
+        let wa_busy = matches!(wa_status, Status::Busy(_));
+        if !wa_connected {
+            Self::tg_card(ui, "So richtest du WhatsApp ein", None, Self::wa_guide);
+            ui.add_space(12.0);
+        }
+
         Self::channel_card(ui, |ui| Self::wa_logo(ui, 22.0), "WhatsApp", |ui| {
             let (line, color) = if wa_connected { (format!("Verbunden, Nachrichten gehen an {}", cfg.wa_phone), GOOD) } else { ("Nicht verbunden".to_string(), MUTED) };
             egui::Frame::NONE.fill(color.gamma_multiply(0.10)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
@@ -1666,12 +1693,7 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(line).font(reg(13.0)).color(if wa_connected { TEXT } else { MUTED })).wrap());
                 });
             });
-            ui.add_space(4.0);
-            egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(13.0)).color(TEXT)).id_salt("wa_guide").default_open(!wa_connected).show(ui, |ui| {
-                ui.add_space(4.0);
-                Self::wa_guide(ui);
-            });
-            ui.add_space(8.0);
+            ui.add_space(12.0);
             ui.label(RichText::new("Deine Handynummer").font(semi(12.5)).color(MUTED));
             ui.add_space(2.0);
             ui.add(
@@ -1726,12 +1748,25 @@ impl App {
                     self.notifier.act(Cmd::WaDisconnect, "trenne…");
                 }
             });
+            if wa_connected {
+                ui.add_space(10.0);
+                Self::tg_rule(ui);
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new(RichText::new("Anleitung").font(semi(13.0)).color(TEXT)).id_salt("wa_guide").default_open(false).show(ui, |ui| {
+                    ui.add_space(4.0);
+                    Self::wa_guide(ui);
+                });
+            }
         });
-        ui.add_space(12.0);
+    }
 
-        // What to send.
+    /// What to send, for whom, and what was sent: the same for Telegram and WhatsApp, so both
+    /// pages show it.
+    fn notify_settings(&mut self, ui: &mut egui::Ui, views: &[CharView], mut cfg: TelegramConfig) {
+        let any = cfg.connected() || cfg.wa_connected();
+        let sub = if any { "Gilt für Telegram und WhatsApp gleich." } else { "Gilt für Telegram und WhatsApp gleich, sobald eins von beiden verbunden ist." };
         let mut changed = false;
-        Self::tg_card(ui, "Nachricht bei", (!connected && !wa_connected).then_some("Gilt, sobald Telegram oder WhatsApp verbunden ist."), |ui| {
+        Self::tg_card(ui, "Nachricht bei", Some(sub), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
             let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
@@ -3156,7 +3191,7 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selected = None;
             self.show_prices = false;
-            self.show_notify = false;
+            self.notify = None;
             self.show_plan = false;
             self.show_market = false;
         }
@@ -3203,20 +3238,20 @@ impl eframe::App for App {
                         });
                     if sel != self.selected {
                         self.show_prices = false;
-                        self.show_notify = false;
+                        self.notify = None;
                         self.show_market = false;
                     }
                     self.selected = sel;
                     ui.add_space(4.0);
                     if Self::zeny_bag(ui, self.show_prices).on_hover_text("Item-Preise festlegen: eigene Verkaufspreise statt NPC-Preis").clicked() {
                         self.show_prices = !self.show_prices;
-                        self.show_notify = false;
+                        self.notify = None;
                         self.show_market = false;
                     }
                     if Self::market_button(ui, self.show_market).on_hover_text("Markt: Preise aus Verkaufsständen und Kauf-Shops").clicked() {
                         self.show_market = !self.show_market;
                         self.show_prices = false;
-                        self.show_notify = false;
+                        self.notify = None;
                     }
                     let (connected, failed, wa_connected, wa_failed) = {
                         let s = self.notifier.state();
@@ -3227,8 +3262,10 @@ impl eframe::App for App {
                         (true, false) => (Some(GOOD), "Telegram-Benachrichtigungen (verbunden)"),
                         _ => (None, "Telegram-Benachrichtigungen einrichten"),
                     };
-                    if Self::telegram_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
-                        self.show_notify = !self.show_notify;
+                    // Each button its own page; the other channel's button closes it and opens its own.
+                    let tg_open = self.notify == Some(Channel::Telegram);
+                    if Self::telegram_button(ui, tg_open, dot).on_hover_text(tip).clicked() {
+                        self.notify = if tg_open { None } else { Some(Channel::Telegram) };
                         self.show_prices = false;
                         self.show_market = false;
                     }
@@ -3237,10 +3274,9 @@ impl eframe::App for App {
                         (true, false) => (Some(GOOD), "WhatsApp-Benachrichtigungen (verbunden)"),
                         _ => (None, "WhatsApp-Benachrichtigungen einrichten"),
                     };
-                    if Self::whatsapp_button(ui, self.show_notify, dot).on_hover_text(tip).clicked() {
-                        // Opens the same page, at the WhatsApp card.
-                        self.show_notify = true;
-                        self.wa_focus = true;
+                    let wa_open = self.notify == Some(Channel::WhatsApp);
+                    if Self::whatsapp_button(ui, wa_open, dot).on_hover_text(tip).clicked() {
+                        self.notify = if wa_open { None } else { Some(Channel::WhatsApp) };
                         self.show_prices = false;
                         self.show_market = false;
                     }
@@ -3307,11 +3343,11 @@ impl eframe::App for App {
                     self.market_view(ui);
                     return;
                 }
-                if !self.show_prices && !self.show_notify {
+                if !self.show_prices && self.notify.is_none() {
                     Self::notices(ui, &notices);
                 }
-                if self.show_notify {
-                    self.notify_view(ui, &views);
+                if let Some(channel) = self.notify {
+                    self.notify_view(ui, &views, channel);
                 } else if views.is_empty() {
                     ui.add_space(60.0);
                     ui.vertical_centered(|ui| {

@@ -1604,9 +1604,11 @@ fn same_map(a: &str, b: &str) -> bool {
 /// box shows the new map while the minimap may still show the old one.
 const MINIMAP_LEARN_AFTER: f64 = 5.0;
 
-/// The map of the minimap at `at` by its picture, if it is known and no other map looks alike.
+/// The map of the minimap at `at` by its picture, if it is known and no other map looks alike:
+/// learnt next to its name (`book`), else among the client's own minimap pictures (`maptex`).
 fn by_minimap_at(frame: &Rgba, at: Option<(u32, u32)>, book: &grindwatch::minimap::MapBook) -> Option<String> {
-    at.and_then(|a| grindwatch::minimap::print(frame, a)).and_then(|p| book.lookup(&p).map(str::to_string))
+    let at = at?;
+    grindwatch::minimap::print(frame, at).and_then(|p| book.lookup(&p).map(str::to_string)).or_else(|| grindwatch::maptex::lookup(frame, at))
 }
 
 fn canonical_map(name: String, known: &[String]) -> String {
@@ -2701,7 +2703,7 @@ impl Engine {
         // Without the name box (the classic look): the map by its minimap, if it is known.
         let minimap = grindwatch::minimap::find(&frame);
         let by_minimap = match (label, loading || confirming) {
-            (None, false) => minimap.and_then(|at| grindwatch::minimap::print(&frame, at)).and_then(|p| self.map_book.lookup(&p).map(str::to_string)),
+            (None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
         };
         let map = if loading || confirming {
@@ -3315,6 +3317,34 @@ impl Engine {
         };
         let (mut out, dev_scan) = grindwatch::marketrec::scan(&mut watch, frame, now, &mut self.prices, capture, &mut read);
         self.shops.insert(id, watch);
+        // Offers of the game's Shop Search: the store's title from the search, no merchant, and no
+        // map (the store stands wherever it stands, not where the character is). A piece of gear
+        // comes out of the search only with its item window read (checked).
+        let search = std::mem::take(&mut out.search);
+        if !search.is_empty() {
+            let at = chrono::Utc::now().timestamp();
+            let server = grindwatch::market::region();
+            grindwatch::market::observe(
+                search
+                    .into_iter()
+                    .map(|o| grindwatch::market::Observation {
+                        checked: grindwatch::gear::is_gear(&o.row.item),
+                        item: o.row.item,
+                        price: o.row.price,
+                        amount: o.row.amount,
+                        kind: o.kind,
+                        map: None,
+                        server: server.clone(),
+                        shop: Some(o.shop),
+                        merchant: None,
+                        affixes: o.row.affixes,
+                        cards: o.row.cards,
+                        source: grindwatch::market::SEARCH.to_string(),
+                        seen_at: at,
+                    })
+                    .collect(),
+            );
+        }
         // What the market reading saw and decided, for checking it (`debug/markt-protokoll.txt`).
         let notes = std::mem::take(&mut out.notes);
         let dev = std::mem::take(&mut out.dev);
@@ -3369,10 +3399,12 @@ impl Engine {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
             let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
+            let checked = std::mem::take(&mut out.checked);
             let obs = out
                 .rows
                 .into_iter()
                 .map(|r| grindwatch::market::Observation {
+                    checked: checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
                     item: r.item,
                     price: r.price,
                     amount: r.amount,
@@ -3384,7 +3416,6 @@ impl Engine {
                     affixes: r.affixes,
                     cards: r.cards,
                     source: String::new(),
-                    checked: false,
                     seen_at: at,
                 })
                 .collect();
