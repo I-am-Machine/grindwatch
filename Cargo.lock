@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "grindwatch"
-version = "1.3.37"
+version = "1.3.38"
 dependencies = [
  "chrono",
  "eframe",
