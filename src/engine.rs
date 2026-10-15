@@ -332,6 +332,8 @@ pub struct ConvItem {
 pub struct CharView {
     /// Stable per client window; used by the UI for selection.
     pub id: isize,
+    /// The client's frame rate and its gaps (`fpswatch`), once its pictures are watched.
+    pub fps: Option<crate::fpswatch::FpsView>,
     pub name: String,
     pub level: Option<u32>,
     pub map: Option<String>,
@@ -2524,6 +2526,8 @@ struct Engine {
     /// Every character's level as far as the tracker saw it (`level-laeufe.json`), each finished
     /// one in `levelup-protokoll.csv`: the EXP counted against the table.
     level_runs: grindwatch::levelrun::LevelRuns,
+    /// The frame rate of every client and its gaps (`debug/fps-protokoll.csv`).
+    fps: crate::fpswatch::FpsWatch,
     /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
     pace: grindwatch::pace::PaceLog,
     /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
@@ -2631,6 +2635,7 @@ impl Engine {
             usage_dirty: false,
             forecasts: grindwatch::prognose::ForecastLog::load(&forecasts_path()),
             level_runs: grindwatch::levelrun::LevelRuns::load(&level_runs_path()),
+            fps: crate::fpswatch::FpsWatch::new(),
             pace: grindwatch::pace::PaceLog::load(&pace_path()),
             needs,
             table,
@@ -2684,6 +2689,7 @@ impl Engine {
         let mut perf_report = perf::Reporter::new();
         while !stop.load(Ordering::Relaxed) {
             let tick = Instant::now();
+            perf::tick_started();
             let now = self.now();
             if now >= next_enum {
                 self.enumerate();
@@ -2753,6 +2759,7 @@ impl Engine {
             for id in ids {
                 self.update_client(id, now);
             }
+            self.watch_fps();
             if now >= next_dump {
                 next_dump = now + 3.0;
                 self.debug_dump();
@@ -2834,6 +2841,17 @@ impl Engine {
         if self.needs.dirty {
             let _ = self.needs.save(&needs_path());
         }
+    }
+
+    /// The frame rate of every client (`fpswatch`): the pictures each showed since the last tick.
+    fn watch_fps(&mut self) {
+        let batches = self.grabber.frame_times();
+        let ids: Vec<isize> = batches.iter().map(|b| b.hwnd).collect();
+        let shares = self.grabber.visible_shares(&ids);
+        let clients = &self.clients;
+        self.fps.tick(batches, &shares, |id| {
+            clients.get(&id).map_or_else(Default::default, |c| crate::fpswatch::Who { name: c.name.clone(), map: c.map.clone() })
+        });
     }
 
     /// Closed pieces of map values: their EXP and kills into the own maps, and all of them to the
@@ -3177,6 +3195,7 @@ impl Engine {
     /// read too. Only the market part, and its OCR only when a window's pixels changed.
     fn market_front(&mut self, now: f64) {
         let Some(id) = platform::foreground().filter(|id| self.clients.contains_key(id)) else { return };
+        let _client = perf::client(id);
         let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= MARKET_FRONT_GAP && now - c.market_front_at >= MARKET_FRONT_GAP);
         if !due {
             return;
@@ -3192,6 +3211,7 @@ impl Engine {
 
     fn scan_client(&mut self, id: isize, now: f64) {
         let Some(w) = self.win(id) else { return };
+        let _client = perf::client(id);
         let scan_start = Instant::now();
         let known_maps: Vec<String> = self
             .clients
@@ -3836,8 +3856,10 @@ impl Engine {
         // Prices in player stores (market).
         let shop_dur = self.market_scan(id, &frame, now);
         perf::add(Stage::OcrMap, shop_dur);
-        // Pixel work of the scan, without the map OCR measured above.
-        perf::add(Stage::FullScan, scan_start.elapsed().saturating_sub(ocr_dur + calc_dur + shop_dur));
+        // Pixel work of the scan, without the map OCR measured above; on the timeline the whole
+        // scan.
+        let all = scan_start.elapsed();
+        perf::add_span(Stage::FullScan, all.saturating_sub(ocr_dur + calc_dur + shop_dur), all);
     }
 
     /// Prices in player stores (see `grindwatch::market_ocr`): the light windows of the picture
@@ -4344,6 +4366,7 @@ impl Engine {
 
     fn update_client(&mut self, id: isize, now: f64) {
         let Some(w) = self.win(id) else { return };
+        let _client = perf::client(id);
         let Some(c) = self.clients.get(&id) else { return };
         if c.minimized || c.display.is_some() || w.w < 400 || w.h < 300 {
             return;
@@ -4993,6 +5016,7 @@ impl Engine {
         };
         CharView {
             id: c.id,
+            fps: self.fps.view(c.id),
             name: c.name.clone().unwrap_or_else(|| "Name wird erkannt…".into()),
             level: c.level,
             map: c.map.clone(),

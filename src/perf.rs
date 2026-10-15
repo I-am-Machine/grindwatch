@@ -1,11 +1,17 @@
 //! Where the tracker spends its time: every minute one line in `debug/perf.csv` with the time
-//! per second of each part, the tracker's own CPU load and that of the whole PC.
+//! per second of each part, the tracker's own CPU load and that of the whole PC. And what it
+//! did when, for which client: the work of the last half minute, which the frame rate's gaps
+//! are held against (`fpswatch`).
 
 use grindwatch::config::data_dir;
+use grindwatch::fps::{self, SEC};
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stage {
     OcrHeader,
     OcrChat,
@@ -30,8 +36,81 @@ static NANOS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 pub fn add(stage: Stage, d: Duration) {
-    NANOS[stage as usize].fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
+    add_span(stage, d, d);
+}
+
+/// Counts `counted` for the stage, and puts the last `span` on the timeline: a full scan counts
+/// its pixel work, but it ran from its start to its end.
+pub fn add_span(stage: Stage, counted: Duration, span: Duration) {
+    NANOS[stage as usize].fetch_add(counted.as_nanos() as u64, Ordering::Relaxed);
     COUNTS[stage as usize].fetch_add(1, Ordering::Relaxed);
+    let end = fps::clock();
+    let w = Work { stage, client: CLIENT.with(|c| c.get()), start: end - (span.as_nanos() / 100) as i64, end };
+    let mut q = WORK.lock().unwrap_or_else(|p| p.into_inner());
+    while q.front().is_some_and(|f| f.end < end - WORK_KEEP) || q.len() >= WORK_MAX {
+        q.pop_front();
+    }
+    q.push_back(w);
+}
+
+pub fn name(stage: Stage) -> &'static str {
+    STAGES[stage as usize].1
+}
+
+/// One timed piece of work: of which part, for which client (0: none), when (clock of
+/// `grindwatch::fps`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Work {
+    pub stage: Stage,
+    pub client: isize,
+    pub start: i64,
+    pub end: i64,
+}
+
+static WORK: Mutex<VecDeque<Work>> = Mutex::new(VecDeque::new());
+/// The timeline reaches back half a minute (a gap is known only once it ended).
+const WORK_KEEP: i64 = 30 * SEC;
+const WORK_MAX: usize = 50_000;
+
+thread_local! {
+    static CLIENT: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Work of this thread is for client `id` until the guard is dropped.
+pub struct ClientGuard(isize);
+
+pub fn client(id: isize) -> ClientGuard {
+    ClientGuard(CLIENT.with(|c| c.replace(id)))
+}
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        CLIENT.with(|c| c.set(self.0));
+    }
+}
+
+static TICKS: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
+
+/// The engine's tick begins: everything it reads and decides runs from here, every 750 ms.
+pub fn tick_started() {
+    let now = fps::clock();
+    let mut q = TICKS.lock().unwrap_or_else(|p| p.into_inner());
+    while q.front().is_some_and(|t| *t < now - WORK_KEEP) {
+        q.pop_front();
+    }
+    q.push_back(now);
+}
+
+/// How long before `t` the last tick began.
+pub fn since_tick(t: i64) -> Option<i64> {
+    let q = TICKS.lock().unwrap_or_else(|p| p.into_inner());
+    q.iter().rev().find(|s| **s <= t).map(|s| t - s)
+}
+
+/// The work that overlapped `start..end`, each piece with the length of the overlap.
+pub fn work_during(start: i64, end: i64) -> Vec<(Work, i64)> {
+    let q = WORK.lock().unwrap_or_else(|p| p.into_inner());
+    q.iter().filter_map(|w| Some((*w, w.end.min(end) - w.start.max(start))).filter(|(_, d)| *d > 0)).collect()
 }
 
 pub fn timed<T>(stage: Stage, f: impl FnOnce() -> T) -> T {

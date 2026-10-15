@@ -1,7 +1,10 @@
+use crate::fps::FrameTimes;
 use crate::imageops::Rgba;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 use windows::core::{IInspectable, Interface};
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -20,18 +23,84 @@ use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDe
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindow};
 
+/// Buffers of a frame pool: one holds the newest frame while it is read, the others take the
+/// pictures meanwhile, so reading never makes the capture skip one (the frame rate would show
+/// gaps that only the reading caused).
+const BUFFERS: i32 = 3;
+
+/// Frame times kept per window until they are taken (a minute at 144 pictures a second).
+const MAX_TIMES: usize = 9000;
+
+/// What a session's frame handler shares with the readers.
+struct Latest {
+    /// The newest frame, held open: the capture cannot draw into it while a part is copied.
+    frame: Option<Direct3D11CaptureFrame>,
+    size: SizeInt32,
+    /// When the client showed each picture since the last `take_frame_times`
+    /// (`SystemRelativeTime`: the performance counter in 100 ns, `fps::clock`).
+    times: Vec<i64>,
+    /// No frame times were taken from this session yet.
+    fresh: bool,
+}
+
+impl Latest {
+    /// Takes every frame the pool holds: notes its time, keeps the newest. Returns the new size
+    /// when the window changed its size (the pool has to be recreated for it).
+    fn take(&mut self, pool: &Direct3D11CaptureFramePool) -> Option<SizeInt32> {
+        let mut resized = None;
+        while let Ok(f) = pool.TryGetNextFrame() {
+            if let Ok(t) = f.SystemRelativeTime() {
+                if self.times.len() < MAX_TIMES {
+                    self.times.push(t.Duration);
+                }
+            }
+            if let Ok(cs) = f.ContentSize() {
+                if cs.Width != self.size.Width || cs.Height != self.size.Height {
+                    self.size = cs;
+                    resized = Some(cs);
+                }
+            }
+            if let Some(old) = self.frame.replace(f) {
+                let _ = old.Close();
+            }
+        }
+        resized
+    }
+}
+
+fn lock(l: &Mutex<Latest>) -> MutexGuard<'_, Latest> {
+    l.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The capture device for the frame handler, which runs on a thread of Windows' pool.
+struct Dev(IDirect3DDevice);
+// The device from `CreateDirect3D11DeviceFromDXGIDevice` is free-threaded.
+unsafe impl Send for Dev {}
+
+impl Dev {
+    fn get(&self) -> &IDirect3DDevice {
+        &self.0
+    }
+}
+
 struct Sess {
     _item: GraphicsCaptureItem,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
-    size: SizeInt32,
-    tex: Option<ID3D11Texture2D>,
+    latest: Arc<Mutex<Latest>>,
+    handler: Option<i64>,
 }
 
 impl Drop for Sess {
     fn drop(&mut self) {
+        if let Some(token) = self.handler {
+            let _ = self.pool.RemoveFrameArrived(token);
+        }
         let _ = self.session.Close();
         let _ = self.pool.Close();
+        if let Some(f) = lock(&self.latest).frame.take() {
+            let _ = f.Close();
+        }
     }
 }
 
@@ -148,8 +217,22 @@ impl Wgc {
             let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(e)?;
             let item: GraphicsCaptureItem = interop.CreateForWindow(HWND(hwnd as *mut _)).map_err(e)?;
             let size = item.Size().map_err(e)?;
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size).map_err(e)?;
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size).map_err(e)?;
             let session = pool.CreateCaptureSession(&item).map_err(e)?;
+            // Every frame is taken the moment it arrives, not only when a part of the window is
+            // read: its time counts for the frame rate, and the pool stays free for the next one.
+            let latest = Arc::new(Mutex::new(Latest { frame: None, size, times: Vec::new(), fresh: true }));
+            let (shared, dev) = (latest.clone(), Dev(self.dev.clone()));
+            let handler = pool
+                .FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
+                    let Some(pool) = pool.as_ref() else { return Ok(()) };
+                    let resized = lock(&shared).take(pool);
+                    if let Some(cs) = resized {
+                        let _ = pool.Recreate(dev.get(), DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, cs);
+                    }
+                    Ok(())
+                }))
+                .ok();
             // The cursor setting exists from Windows 10 2004 on, the border setting from Windows 11
             // (build 20348) on: older Windows keeps the cursor in the picture, Windows 10 keeps
             // the yellow border around the game window.
@@ -158,7 +241,7 @@ impl Wgc {
                 self.border_removable = false;
             }
             session.StartCapture().map_err(e)?;
-            self.sess.insert(hwnd, Sess { _item: item, pool, session, size, tex: None });
+            self.sess.insert(hwnd, Sess { _item: item, pool, session, latest, handler });
         }
         Ok(())
     }
@@ -168,7 +251,8 @@ impl Wgc {
         self.failed.retain(|h, _| alive.contains(h));
     }
 
-    fn latest(&mut self, hwnd: isize) -> Result<Option<ID3D11Texture2D>, String> {
+    /// The session of a game window, opened if need be; None while the window is minimized.
+    fn latest(&mut self, hwnd: isize) -> Result<Option<Arc<Mutex<Latest>>>, String> {
         unsafe {
             if !IsWindow(Some(HWND(hwnd as *mut _))).as_bool() {
                 self.sess.remove(&hwnd);
@@ -179,25 +263,30 @@ impl Wgc {
             }
         }
         self.open(hwnd)?;
-        let dev = self.dev.clone();
-        let s = self.sess.get_mut(&hwnd).unwrap();
-        let mut newest = None;
-        while let Ok(f) = s.pool.TryGetNextFrame() {
-            newest = Some(f);
+        let s = &self.sess[&hwnd];
+        // Frames the handler has not taken yet (also where Windows refused the handler).
+        let resized = lock(&s.latest).take(&s.pool);
+        if let Some(cs) = resized {
+            let _ = s.pool.Recreate(&self.dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, cs);
         }
-        if let Some(f) = newest {
-            let cs = f.ContentSize().map_err(e)?;
-            let surf = f.Surface().map_err(e)?;
-            let access: IDirect3DDxgiInterfaceAccess = surf.cast().map_err(e)?;
-            let tex: ID3D11Texture2D = unsafe { access.GetInterface().map_err(e)? };
-            s.tex = Some(tex);
-            let _ = f.Close();
-            if cs.Width != s.size.Width || cs.Height != s.size.Height {
-                s.size = cs;
-                let _ = s.pool.Recreate(&dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, cs);
-            }
-        }
-        Ok(s.tex.clone())
+        Ok(Some(s.latest.clone()))
+    }
+
+    /// Opens the capture of a game window without reading it, so its frame times count from now.
+    pub fn watch(&mut self, hwnd: isize) -> Result<(), String> {
+        self.latest(hwnd).map(|_| ())
+    }
+
+    /// The frame times of every captured game window since the last call.
+    pub fn take_frame_times(&mut self) -> Vec<FrameTimes> {
+        self.sess
+            .iter()
+            .map(|(&hwnd, s)| {
+                let mut l = lock(&s.latest);
+                let minimized = unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() };
+                FrameTimes { hwnd, times: std::mem::take(&mut l.times), fresh: std::mem::take(&mut l.fresh), minimized }
+            })
+            .collect()
     }
 
     pub fn grab_client(&mut self, hwnd: isize, rx: i32, ry: i32, rw: u32, rh: u32) -> Result<Option<Rgba>, String> {
@@ -226,8 +315,13 @@ impl Wgc {
     /// Hands a part of the client area to `f` as BGRA rows (`pitch` bytes apart) straight from
     /// the mapped staging texture, without copying it.
     pub fn with_region<R>(&mut self, hwnd: isize, rx: i32, ry: i32, rw: u32, rh: u32, f: impl FnOnce(&[u8], u32, u32, usize) -> R) -> Result<Option<R>, String> {
-        let Some(tex) = self.latest(hwnd)? else { return Ok(None) };
+        let Some(latest) = self.latest(hwnd)? else { return Ok(None) };
         let (ox, oy, cw, ch) = client_offset(hwnd).ok_or("Fenstergröße unbekannt")?;
+        // The frame stays held until its part is copied; the handler waits that long.
+        let held = lock(&latest);
+        let Some(frame) = held.frame.as_ref() else { return Ok(None) };
+        let access: IDirect3DDxgiInterfaceAccess = frame.Surface().map_err(e)?.cast().map_err(e)?;
+        let tex: ID3D11Texture2D = unsafe { access.GetInterface().map_err(e)? };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { tex.GetDesc(&mut desc) };
         let x0 = (ox + rx.max(0)).clamp(0, desc.Width as i32) as u32;
@@ -268,6 +362,8 @@ impl Wgc {
             self.ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &tex, 0, Some(&bx));
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
             self.ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut m)).map_err(e)?;
+            // Map waits for the copy: the frame is free for the capture again.
+            drop(held);
             let pitch = m.RowPitch as usize;
             let data = std::slice::from_raw_parts(m.pData as *const u8, pitch * (h as usize - 1) + w as usize * 4);
             let r = f(data, w, h, pitch);

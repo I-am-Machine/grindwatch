@@ -161,6 +161,7 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
         let probe = shared.lock().unwrap().probe.clone().filter(|p| p.active(round));
         let only = probe.as_ref().and_then(|p| p.fast);
         for w in wins.iter().filter(|w| !w.minimized && only.map_or(true, |id| id == w.id)) {
+            let _client = crate::perf::client(w.id);
             let g0 = Instant::now();
             if only.is_none() && due.get(&w.id).map_or(false, |d| g0 < *d) {
                 continue;

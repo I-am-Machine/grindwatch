@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod engine;
+mod fpswatch;
 mod grabber;
 mod killwatch;
 mod perf;

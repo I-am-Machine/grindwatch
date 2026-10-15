@@ -95,6 +95,30 @@ impl Grabber {
         }
     }
 
+    /// The times of the pictures every captured game window showed since the last call.
+    pub fn frame_times(&mut self) -> Vec<grindwatch::fps::FrameTimes> {
+        #[cfg(windows)]
+        {
+            self.wgc.as_ref().map_or(Vec::new(), |w| w.lock().unwrap().take_frame_times())
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
+        }
+    }
+
+    /// How much of each game window no other window covers (0..1).
+    pub fn visible_shares(&self, ids: &[isize]) -> Vec<(isize, f32)> {
+        #[cfg(windows)]
+        {
+            grindwatch::win::capture::visible_shares(ids)
+        }
+        #[cfg(not(windows))]
+        {
+            ids.iter().map(|id| (*id, 1.0)).collect()
+        }
+    }
+
     pub fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
         #[cfg(windows)]
         {
