@@ -609,6 +609,10 @@ pub struct Stock {
     /// piece is known.
     pub weight: Option<f64>,
     pub weight_per_h: Option<f64>,
+    /// Pieces used in the window the pace rests on, and the seconds of that window (0: no use
+    /// seen yet), for weighing the live pace against a logged one (`apply_prior`).
+    pub uses: u32,
+    pub span: f64,
 }
 
 impl Stock {
@@ -622,6 +626,33 @@ impl Stock {
         let used = self.rate.unwrap_or(0.0) * self.age / 3600.0;
         Some(w * (self.count as f64 - used).max(0.0) / self.count as f64)
     }
+}
+
+/// A pace logged earlier (`prior`: pieces per hour, and the seconds of hunting it is weighed
+/// with) worked into the stock's pace: the live uses count in proportion to their span against
+/// those seconds, so right after a start the log speaks and after a while the live uses do.
+pub fn apply_prior(s: &mut Stock, prior: Option<(f64, f64)>) {
+    let Some((per_h, secs)) = prior.filter(|p| p.0 >= 0.0 && p.1 > 0.0) else { return };
+    let (uses, span) = if s.uses > 0 { (s.uses as f64, s.span) } else { (0.0, 0.0) };
+    set_rate(s, (uses + per_h / 3600.0 * secs) / (span + secs) * 3600.0);
+}
+
+/// The pace divided by `factor`: real time per forecast time, learnt from earlier forecasts of
+/// this kind (see `crate::prognose`).
+pub fn calibrate(s: &mut Stock, factor: f64) {
+    if let Some(r) = s.rate.filter(|_| factor > 0.0 && factor != 1.0) {
+        set_rate(s, r / factor);
+    }
+}
+
+/// Sets the pace; the weight used per hour follows it (scaled with it, or from the weight of
+/// one piece where no use had a weight yet).
+fn set_rate(s: &mut Stock, rate: f64) {
+    s.weight_per_h = match (s.rate, s.weight_per_h) {
+        (Some(old), Some(w)) if old > 0.0 => Some(w * rate / old),
+        _ => s.weight.filter(|_| s.count > 0).map(|w| w / s.count as f64 * rate),
+    };
+    s.rate = Some(rate);
 }
 
 /// HP and SP readings (time, HP share, SP share) kept for judging the uses: a use is judged a few
@@ -663,6 +694,10 @@ pub struct PotWatch {
     /// weight read with the read before.
     last_drops: Vec<(u64, u32)>,
     last_weight: Option<(f64, u32)>,
+    /// Hunting seconds in which the counts were watched, and the uses confirmed (item, pieces),
+    /// since the last `take_watched`: what the consumption log learns from.
+    watched: f64,
+    fresh: Vec<(Sig, u32)>,
 }
 
 /// How long the uses of the last hours are looked at.
@@ -702,6 +737,9 @@ impl PotWatch {
         let mut new_uses = Vec::new();
         let mut drops = 0;
         self.last_drops.clear();
+        if let Some(l) = self.last_read.filter(|l| hunting && now - l <= MAX_GAP) {
+            self.watched += now - l;
+        }
         for s in slots {
             let same_slot = self.items.iter().position(|t| t.index == s.index && distance(&t.sig, &s.sig) <= SAME_ITEM).filter(|&i| !used[i]);
             let nearest = || {
@@ -787,6 +825,9 @@ impl PotWatch {
         // Two items gone down in one gap: a rise of the bars could come from either.
         for mut u in new_uses {
             u.shared = drops > 1;
+            if let Some(t) = self.items.iter().find(|t| t.id == u.id) {
+                self.fresh.push((t.sig, u.n));
+            }
             self.uses.push(u);
         }
         if let Some(last) = self.last_read.filter(|l| hunting && drops == 0 && now - l <= MAX_LOOK) {
@@ -798,6 +839,12 @@ impl PotWatch {
         let ids: Vec<u64> = self.items.iter().map(|t| t.id).collect();
         self.uses.retain(|u| ids.contains(&u.id));
         self.judge(now);
+    }
+
+    /// The hunting seconds in which the counts were watched since the last call, and the uses
+    /// confirmed in them (item, pieces).
+    pub fn take_watched(&mut self) -> (f64, Vec<(Sig, u32)>) {
+        (std::mem::take(&mut self.watched), std::mem::take(&mut self.fresh))
     }
 
     /// The inventory weight read with the counts just observed. When exactly one item went down
@@ -990,12 +1037,12 @@ impl PotWatch {
         let mut stock = self.stock_of(&found, now)?;
         let mut uses: Vec<&Use> = self.uses.iter().filter(|u| found.iter().any(|t| t.id == u.id)).collect();
         uses.sort_by(|a, b| a.at.total_cmp(&b.at));
-        stock.rate = match (uses.first(), uses.last()) {
+        (stock.rate, stock.uses, stock.span) = match (uses.first(), uses.last()) {
             (Some(a), Some(b)) if b.at - a.at >= CONVERTER_MIN_SPAN => {
                 let after_first: u32 = uses.iter().skip(1).map(|u| u.n).sum();
-                Some(after_first as f64 / (b.at - a.at) * 3600.0)
+                (Some(after_first as f64 / (b.at - a.at) * 3600.0), after_first, b.at - a.at)
             }
-            _ => None,
+            _ => (None, 0, 0.0),
         };
         Some(stock)
     }
@@ -1010,7 +1057,8 @@ impl PotWatch {
         let age = found.iter().map(|t| now - t.at).fold(0.0f64, f64::max);
         let uses: Vec<&Use> = self.uses.iter().filter(|u| ids.contains(&u.id)).collect();
         let span = uses.iter().map(|u| u.at).min_by(f64::total_cmp).map(|first| (now - first).max(900.0));
-        let rate = span.filter(|_| uses.len() >= 2).map(|span| uses.iter().map(|u| u.n).sum::<u32>() as f64 / span * 3600.0);
+        let pieces: u32 = uses.iter().map(|u| u.n).sum();
+        let rate = span.filter(|_| uses.len() >= 2).map(|span| pieces as f64 / span * 3600.0);
         // Weights need the weight per piece of every item counted (and of every item used).
         let unit = |id: u64| self.items.iter().find(|t| t.id == id).and_then(|t| t.unit_weight());
         let weight = ids.iter().zip(&parts).map(|(id, n)| unit(*id).map(|u| u as f64 * *n as f64)).sum::<Option<f64>>();
@@ -1018,7 +1066,7 @@ impl PotWatch {
             (Some(span), Some(_)) => uses.iter().map(|u| unit(u.id).map(|w| w as f64 * u.n as f64)).sum::<Option<f64>>().map(|w| w / span * 3600.0),
             _ => None,
         };
-        Some(Stock { count, rate, age, parts, weight, weight_per_h })
+        Some(Stock { count, rate, age, parts, weight, weight_per_h, uses: pieces, span: span.unwrap_or(0.0) })
     }
 
     /// The item `sig`: (count, used per hour, seconds since it was last seen).
@@ -1856,6 +1904,32 @@ mod tests {
         assert_eq!(kind_of(&w, BLUE_POTION), Some(None));
         assert!(!consumable(&w, BLUE_POTION).unwrap().promising);
         assert!(matches!(kind_of(&w, CARROT), None | Some(None)), "{:?}", kind_of(&w, CARROT));
+    }
+
+    #[test]
+    fn a_logged_pace_stands_in_until_the_live_uses_outweigh_it() {
+        let stock = |uses: u32, span: f64, rate: Option<f64>| Stock { count: 100, rate, age: 0.0, parts: vec![100], weight: Some(300.0), weight_per_h: rate.map(|r| r * 3.0), uses, span };
+        // Nothing seen yet: the logged 120 an hour as they are, with the weight per piece.
+        let mut s = stock(0, 0.0, None);
+        apply_prior(&mut s, Some((120.0, 1800.0)));
+        assert_eq!((s.rate, s.weight_per_h), (Some(120.0), Some(360.0)));
+        // Half an hour of live uses at 60 an hour against half an hour of log at 120: 90.
+        let mut s = stock(30, 1800.0, Some(60.0));
+        apply_prior(&mut s, Some((120.0, 1800.0)));
+        assert!((s.rate.unwrap() - 90.0).abs() < 1e-9 && (s.weight_per_h.unwrap() - 270.0).abs() < 1e-9, "{:?}", s);
+        // Three hours of live uses: the log hardly counts any more.
+        let mut s = stock(180, 10800.0, Some(60.0));
+        apply_prior(&mut s, Some((120.0, 1800.0)));
+        assert!((s.rate.unwrap() - 68.57).abs() < 0.01, "{:?}", s);
+        // No log: nothing changes. Forecasts of this kind took twice as long as said: halved.
+        let mut s = stock(30, 1800.0, Some(60.0));
+        apply_prior(&mut s, None);
+        assert_eq!(s.rate, Some(60.0));
+        calibrate(&mut s, 2.0);
+        assert_eq!((s.rate, s.weight_per_h), (Some(30.0), Some(90.0)));
+        let mut s = stock(0, 0.0, None);
+        calibrate(&mut s, 2.0);
+        assert_eq!(s.rate, None);
     }
 
     #[test]

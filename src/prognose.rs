@@ -1,0 +1,338 @@
+//! Forecasts against what then happened. "Inventar voll in", "reicht ~" of the potions and
+//! converters and "Level-Up in" are noted every few minutes; when the inventory gets full, the
+//! potions run out or the level comes, every note is matched with the time it really took. Each
+//! match goes to `prognose-protokoll.csv`, and per character and kind the last events are kept
+//! with their ratio of real to forecast time. Its median corrects the next forecasts of that
+//! kind: a character whose potions always ran out sooner than said gets a shorter "reicht ~",
+//! and the correction grows more certain with every event.
+//!
+//! A forecast says "at the pace of the last while, hunting on": a note is dropped when the
+//! hunt stops, the inventory is emptied or the potions are refilled before the event comes, and
+//! when the event stays away far longer than said (something unseen happened).
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+/// What a forecast is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Full,
+    Sp,
+    Hp,
+    Conv,
+    Level,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Full, Kind::Sp, Kind::Hp, Kind::Conv, Kind::Level];
+
+    /// Key in the files (the same as `verbrauch`'s kinds for the potions and converters).
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Full => "voll",
+            Kind::Sp => "sp",
+            Kind::Hp => "hp",
+            Kind::Conv => "conv",
+            Kind::Level => "level",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Full => "Inventar voll",
+            Kind::Sp => "SP-Pots leer",
+            Kind::Hp => "HP-Pots leer",
+            Kind::Conv => "Converter leer",
+            Kind::Level => "Level-Up",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Kind::ALL.iter().position(|k| *k == self).unwrap_or(0)
+    }
+}
+
+/// A forecast is noted this often per character and kind at most.
+pub const NOTE_EVERY: f64 = 600.0;
+/// Forecasts shorter than this are not judged (they are about to come true anyway), nor longer
+/// than this (a day away, too much changes meanwhile).
+pub const MIN_HORIZON: f64 = 120.0;
+pub const MAX_HORIZON: f64 = 24.0 * 3600.0;
+/// Events kept per character and kind.
+pub const KEEP: usize = 30;
+/// Events needed before they correct the next forecasts; the correction stays in this range.
+pub const MIN_SAMPLES: usize = 5;
+pub const FACTOR_MIN: f64 = 0.5;
+pub const FACTOR_MAX: f64 = 2.0;
+/// A note whose event has not come after this many times the forecast plus this much is
+/// dropped: the inventory was emptied unseen, the potions refilled, the character gone.
+pub const STALE_TIMES: f64 = 3.0;
+pub const STALE_PLUS: f64 = 7200.0;
+
+/// One event: the ratio of real to forecast time over the notes before it (median), the
+/// longest forecast among them in seconds, and when it came (unix time).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub ratio: f64,
+    pub horizon: f64,
+    pub at: i64,
+}
+
+/// A note matched with its event, for the protocol file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub char: String,
+    pub kind: Kind,
+    /// When the forecast was made (unix time).
+    pub noted_at: i64,
+    /// What the plain calculation said, what was shown (corrected), what it really took.
+    pub predicted: f64,
+    pub shown: f64,
+    pub actual: f64,
+}
+
+/// How the forecasts of one kind did for a character.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    /// Events judged.
+    pub n: usize,
+    /// Typical deviation of the real time from the forecast, in per cent (median).
+    pub err_pct: f64,
+    /// The correction in use, once there are enough events.
+    pub factor: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+struct Pending {
+    at: f64,
+    unix: i64,
+    predicted: f64,
+    shown: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ForecastLog {
+    /// Per character and kind (`Kind::key`): the last events.
+    pub samples: BTreeMap<String, BTreeMap<String, Vec<Sample>>>,
+    #[serde(skip)]
+    pending: HashMap<(String, Kind), Vec<Pending>>,
+    #[serde(skip)]
+    last_note: HashMap<(String, Kind), f64>,
+    #[serde(skip)]
+    pub dirty: bool,
+}
+
+fn median(v: &mut [f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
+}
+
+impl ForecastLog {
+    pub fn load(path: &Path) -> Self {
+        crate::config::load_json_or_keep(path)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap_or_default())?;
+        std::fs::rename(tmp, path)
+    }
+
+    /// Notes a forecast made now (`unix`: the wall clock): the plain calculation `predicted`
+    /// and the corrected time `shown`, both in seconds. At most one every `NOTE_EVERY` seconds
+    /// per character and kind.
+    pub fn note(&mut self, now: f64, unix: i64, char: &str, kind: Kind, predicted: f64, shown: f64) {
+        if char.is_empty() || !(MIN_HORIZON..=MAX_HORIZON).contains(&predicted) || !shown.is_finite() {
+            return;
+        }
+        let key = (char.to_string(), kind);
+        if self.last_note.get(&key).is_some_and(|t| now - t < NOTE_EVERY) {
+            return;
+        }
+        self.last_note.insert(key.clone(), now);
+        self.pending.entry(key).or_default().push(Pending { at: now, unix, predicted, shown });
+    }
+
+    /// The event came now: every note of the character and kind is matched with the time it
+    /// really took, and the event joins the character's samples. Returns the matches.
+    pub fn resolve(&mut self, now: f64, char: &str, kind: Kind) -> Vec<Resolved> {
+        let key = (char.to_string(), kind);
+        self.last_note.remove(&key);
+        let Some(notes) = self.pending.remove(&key) else { return Vec::new() };
+        let mut out = Vec::new();
+        for p in notes {
+            let actual = now - p.at;
+            if actual > 0.0 {
+                out.push(Resolved { char: char.to_string(), kind, noted_at: p.unix, predicted: p.predicted, shown: p.shown, actual });
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        let mut ratios: Vec<f64> = out.iter().map(|r| r.actual / r.predicted).collect();
+        let ratio = median(&mut ratios).unwrap_or(1.0);
+        let horizon = out.iter().map(|r| r.predicted).fold(0.0, f64::max);
+        let at = out.iter().map(|r| r.noted_at).max().unwrap_or(0);
+        let list = self.samples.entry(char.to_string()).or_default().entry(kind.key().to_string()).or_default();
+        list.push(Sample { ratio, horizon, at });
+        while list.len() > KEEP {
+            list.remove(0);
+        }
+        self.dirty = true;
+        out
+    }
+
+    /// The notes of the character and kind say nothing any more (the hunt stopped, the
+    /// inventory was emptied, the potions refilled).
+    pub fn void(&mut self, char: &str, kind: Kind) {
+        let key = (char.to_string(), kind);
+        self.pending.remove(&key);
+        self.last_note.remove(&key);
+    }
+
+    pub fn void_all(&mut self, char: &str) {
+        for k in Kind::ALL {
+            self.void(char, k);
+        }
+    }
+
+    /// Drops notes whose event stayed away far longer than they said.
+    pub fn expire(&mut self, now: f64) {
+        for notes in self.pending.values_mut() {
+            notes.retain(|p| now - p.at <= p.predicted * STALE_TIMES + STALE_PLUS);
+        }
+        self.pending.retain(|_, n| !n.is_empty());
+    }
+
+    /// Notes waiting for their event (for tests and the debug dump).
+    pub fn pending_count(&self, char: &str, kind: Kind) -> usize {
+        self.pending.get(&(char.to_string(), kind)).map_or(0, |n| n.len())
+    }
+
+    fn events(&self, char: &str, kind: Kind) -> &[Sample] {
+        self.samples.get(char).and_then(|m| m.get(kind.key())).map_or(&[], |v| v.as_slice())
+    }
+
+    /// Real time per forecast time of the character's events of the kind (median), once there
+    /// are enough of them; the next forecasts are multiplied with it.
+    pub fn factor(&self, char: &str, kind: Kind) -> Option<f64> {
+        let ev = self.events(char, kind);
+        if ev.len() < MIN_SAMPLES {
+            return None;
+        }
+        let mut ratios: Vec<f64> = ev.iter().map(|s| s.ratio).collect();
+        median(&mut ratios).map(|m| m.clamp(FACTOR_MIN, FACTOR_MAX))
+    }
+
+    /// How the forecasts of the kind did for the character, once one event was judged.
+    pub fn quality(&self, char: &str, kind: Kind) -> Option<Quality> {
+        let ev = self.events(char, kind);
+        if ev.is_empty() {
+            return None;
+        }
+        let mut errs: Vec<f64> = ev.iter().map(|s| (s.ratio - 1.0).abs() * 100.0).collect();
+        Some(Quality { n: ev.len(), err_pct: median(&mut errs).unwrap_or(0.0), factor: self.factor(char, kind) })
+    }
+
+    pub fn reset_all(&mut self) {
+        self.samples.clear();
+        self.pending.clear();
+        self.last_note.clear();
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_are_matched_with_the_event_and_correct_the_next_forecasts() {
+        let mut log = ForecastLog::default();
+        // Every ten minutes "full in 2 h, 1 h 47, ..."; the inventory is full after 1 h 30:
+        // every forecast was too long by a third.
+        for k in 0..6 {
+            let t = k as f64 * 600.0;
+            log.note(t, 1000 + k, "Sinx", Kind::Full, (5400.0 - t) * 4.0 / 3.0, (5400.0 - t) * 4.0 / 3.0);
+            // Within the ten minutes nothing more is noted.
+            log.note(t + 60.0, 1000, "Sinx", Kind::Full, 1.0e9, 1.0e9);
+        }
+        assert_eq!(log.pending_count("Sinx", Kind::Full), 6);
+        assert_eq!(log.factor("Sinx", Kind::Full), None);
+        let done = log.resolve(5400.0, "Sinx", Kind::Full);
+        assert_eq!(done.len(), 6);
+        assert_eq!((done[0].noted_at, done[0].predicted, done[0].actual), (1000, 7200.0, 5400.0));
+        assert_eq!(log.pending_count("Sinx", Kind::Full), 0);
+        let s = log.samples["Sinx"]["voll"][0];
+        assert!((s.ratio - 0.75).abs() < 1e-9, "{:?}", s);
+        assert_eq!(s.horizon, 7200.0);
+        assert!(log.dirty);
+        // Four more such events: the correction kicks in, in the range.
+        for e in 1..5 {
+            let t0 = 10000.0 * e as f64;
+            log.note(t0, 2000, "Sinx", Kind::Full, 4000.0, 4000.0);
+            log.resolve(t0 + 2000.0, "Sinx", Kind::Full);
+        }
+        let q = log.quality("Sinx", Kind::Full).unwrap();
+        assert_eq!(q.n, 5);
+        assert_eq!(log.factor("Sinx", Kind::Full), Some(0.5));
+        assert_eq!(q.factor, Some(0.5));
+        assert!((q.err_pct - 50.0).abs() < 1.0);
+        // Other kinds and characters know nothing of it.
+        assert_eq!(log.factor("Sinx", Kind::Sp), None);
+        assert_eq!(log.quality("Bandito", Kind::Full), None);
+        assert!(log.resolve(1.0, "Bandito", Kind::Full).is_empty());
+    }
+
+    #[test]
+    fn only_forecasts_in_range_are_noted_and_voided_ones_are_gone() {
+        let mut log = ForecastLog::default();
+        log.note(0.0, 1, "Sinx", Kind::Sp, 60.0, 60.0);
+        log.note(0.0, 1, "Sinx", Kind::Sp, 2.0 * 86400.0, 2.0 * 86400.0);
+        log.note(0.0, 1, "", Kind::Sp, 600.0, 600.0);
+        assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
+        log.note(0.0, 1, "Sinx", Kind::Sp, 600.0, 500.0);
+        assert_eq!(log.pending_count("Sinx", Kind::Sp), 1);
+        // The potions were refilled: the note says nothing, and a new one may come at once.
+        log.void("Sinx", Kind::Sp);
+        assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
+        log.note(1.0, 2, "Sinx", Kind::Sp, 600.0, 500.0);
+        assert_eq!(log.pending_count("Sinx", Kind::Sp), 1);
+        // The event stays away far too long: dropped.
+        log.expire(600.0 * STALE_TIMES + STALE_PLUS + 2.0);
+        assert_eq!(log.pending_count("Sinx", Kind::Sp), 0);
+        assert!(log.samples.is_empty() && !log.dirty);
+        // The shown (corrected) time is what the protocol reports next to the calculation.
+        log.note(2.0, 3, "Sinx", Kind::Level, 3600.0, 1800.0);
+        let done = log.resolve(1802.0, "Sinx", Kind::Level);
+        assert_eq!((done[0].predicted, done[0].shown, done[0].actual), (3600.0, 1800.0, 1800.0));
+        assert!((log.samples["Sinx"]["level"][0].ratio - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_correction_stays_in_range_and_survives_a_restart() {
+        let mut log = ForecastLog::default();
+        for e in 0..MIN_SAMPLES {
+            let t0 = 100000.0 * e as f64;
+            log.note(t0, 7, "Sinx", Kind::Conv, 1000.0, 1000.0);
+            log.resolve(t0 + 9000.0, "Sinx", Kind::Conv);
+        }
+        assert_eq!(log.factor("Sinx", Kind::Conv), Some(FACTOR_MAX));
+        let dir = std::env::temp_dir().join(format!("grindwatch_prognosen_{}", std::process::id()));
+        let path = dir.join("prognosen.json");
+        log.save(&path).unwrap();
+        let again = ForecastLog::load(&path);
+        assert_eq!(again.samples, log.samples);
+        assert_eq!(again.factor("Sinx", Kind::Conv), Some(FACTOR_MAX));
+        assert_eq!(again.pending_count("Sinx", Kind::Conv), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

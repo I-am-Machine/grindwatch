@@ -88,13 +88,14 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
     let (stock, items) = if hp { (c.heal, &c.heal_items) } else { (c.pots, &c.pot_items) };
     // Which items: known ones by name, the others as "Item" (the inventory shows icons only).
     let parts: Vec<String> = items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Item"), fmt_int(n as u64)))).collect();
-    stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what))
+    let kind = if hp { grindwatch::prognose::Kind::Hp } else { grindwatch::prognose::Kind::Sp };
+    stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what), learnt_line(c, kind))
 }
 
 /// The converter cell, like the potion cells: all elements the autohunt uses together.
 fn conv_cell(c: &CharView) -> (String, String, Color32, String) {
     let parts: Vec<String> = c.conv_items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.element.short(), fmt_int(n as u64)))).collect();
-    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string())
+    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string(), learnt_line(c, grindwatch::prognose::Kind::Conv))
 }
 
 /// The arrow cell: the arrows on the shortcut bar, all slots together, like the potion cells.
@@ -134,7 +135,7 @@ fn arrows_cell(c: &CharView) -> (String, String, Color32, String) {
 
 /// A cell for something used up while hunting (potions, converters): the count of all its items
 /// together (`parts`: each of them), how long they last at the current pace, colour and tooltip.
-fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[String], unseen: String) -> (String, String, Color32, String) {
+fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[String], unseen: String, learnt: Option<String>) -> (String, String, Color32, String) {
     match stock {
         Some((count, rate, age)) => {
             let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
@@ -164,6 +165,10 @@ fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[Strin
                     ". Zuletzt gesehen vor {}. Gezählt und gewarnt wird nur, solange das Inventar im Tab mit den Tränken offen ist.",
                     duration_short(age)
                 ));
+            }
+            if let Some(l) = learnt {
+                tip.push('\n');
+                tip.push_str(&l);
             }
             (fmt_int(count as u64), sub, if age > 900.0 { MUTED } else { color }, tip)
         }
@@ -374,6 +379,15 @@ fn base_pct(c: &CharView) -> Option<String> {
 const NO_LOOT_TIP: &str = "Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.";
 
 fn full_tip(c: &CharView) -> String {
+    let mut tip = full_tip_plain(c);
+    if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Full) {
+        tip.push('\n');
+        tip.push_str(&l);
+    }
+    tip
+}
+
+fn full_tip_plain(c: &CharView) -> String {
     if c.autohunt != Some(true) {
         return "Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.".into();
     }
@@ -571,6 +585,33 @@ fn estimated(c: &CharView, text: String) -> String {
         Some((_, WeightSource::OwnHistory(_) | WeightSource::MapHistory(_))) => format!("≈ {}", text),
         _ => text,
     }
+}
+
+/// How the forecasts of the kind did for the character so far, and what the tracker makes of
+/// it (see `grindwatch::prognose`); nothing before the first event was judged.
+fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String> {
+    let (_, q) = c.forecast_quality.iter().find(|(k, _)| *k == kind)?;
+    let mut s = format!(
+        "Gelernt aus dem, was eintrat: {} {} dieser Art bisher, im Mittel {:.0} % daneben.",
+        q.n,
+        if q.n == 1 { "Prognose" } else { "Prognosen" },
+        q.err_pct
+    );
+    match q.factor {
+        Some(f) if (f - 1.0).abs() >= 0.005 => s.push_str(&format!(" Die Zeit wird darum mit Faktor {:.2} korrigiert.", f)),
+        Some(_) => s.push_str(" Die Zeit stimmt im Mittel, nichts zu korrigieren."),
+        None => s.push_str(&format!(" Ab {} eingetretenen korrigiert der Tracker die Zeit damit.", grindwatch::prognose::MIN_SAMPLES)),
+    }
+    Some(s)
+}
+
+fn level_tip(c: &CharView) -> String {
+    let mut tip = "Bei der aktuellen EXP pro Stunde".to_string();
+    if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Level) {
+        tip.push_str(".\n");
+        tip.push_str(&l);
+    }
+    tip
 }
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
@@ -2417,7 +2458,7 @@ impl App {
         ui.add_space(14.0);
         ui.columns(3, |cols| {
             cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED));
-            cols[0].label(RichText::new(c.eta_secs.map_or("–".into(), duration_text)).font(semi(17.0)).color(TEXT));
+            cols[0].label(RichText::new(c.eta_secs.map_or("–".into(), duration_text)).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
             cols[1].label(RichText::new("Inventar voll in").font(reg(12.5)).color(MUTED))
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
@@ -3006,7 +3047,7 @@ impl App {
                 let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
                     [
                         ("EXP/h", exp.0, "", exp.1, exp.2),
-                        ("Level-Up in", level_up.0, "", level_up.1, "Bei der aktuellen EXP pro Stunde".to_string()),
+                        ("Level-Up in", level_up.0, "", level_up.1, level_tip(c)),
                         ("Kills", kills.0, &kills_sub, kills.1, kills.3.clone()),
                     ],
                     [

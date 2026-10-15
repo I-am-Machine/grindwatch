@@ -440,6 +440,10 @@ pub struct CharView {
     pub job_frac: Option<f64>,
     pub job_pct_per_h: Option<f64>,
     pub eta_secs: Option<f64>,
+    /// The forecasts as calculated, before the correction learnt from earlier ones (by
+    /// `prognose::Kind::index`), and how the forecasts of each kind did for this character.
+    pub forecast_raw: [Option<f64>; 5],
+    pub forecast_quality: Vec<(grindwatch::prognose::Kind, grindwatch::prognose::Quality)>,
     /// Seconds until the inventory counts as full (`weight_full`), 0 when it already is.
     pub weight_full_secs: Option<f64>,
     /// Weight share at which the inventory counts as full (the autohunt setting, 68 %).
@@ -874,6 +878,19 @@ struct CalcRead {
 }
 
 /// Everything known about one client window.
+/// What the last view of a client said about its forecasts, for matching them with the events
+/// (see `Engine::learn_forecasts`).
+#[derive(Clone, Debug, Default)]
+struct ForecastPrev {
+    name: Option<String>,
+    full: bool,
+    weight: Option<u32>,
+    /// Counts of the SP items, the heal items and the converters.
+    counts: [Option<u32>; 3],
+    dry: bool,
+    level: Option<u32>,
+}
+
 struct Client {
     id: isize,
     name: Option<String>,
@@ -943,6 +960,7 @@ struct Client {
     no_loot: bool,
     /// The last raw weight read, to confirm a big change by a second identical read.
     weight_raw: Option<(u32, u32)>,
+    fc_prev: ForecastPrev,
     /// A portrait seen in the equipment window: fingerprint, first seen, times seen in a row,
     /// the picture. Kept after the window closes until the name confirms it.
     portrait_cand: Option<(u64, f64, u32, Arc<Rgba>)>,
@@ -1189,6 +1207,7 @@ impl Client {
             loot_watch: Default::default(),
             no_loot: false,
             weight_raw: None,
+            fc_prev: ForecastPrev::default(),
             portrait_cand: None,
             name_seen: f64::MIN,
             next_weight_csv: 0.0,
@@ -1727,6 +1746,65 @@ fn weight_log_path() -> PathBuf {
     data_dir().join("gewicht-maps.json")
 }
 
+fn usage_path() -> PathBuf {
+    data_dir().join("verbrauch.json")
+}
+
+fn forecasts_path() -> PathBuf {
+    data_dir().join("prognosen.json")
+}
+
+/// The stock's pace with what was logged for the character worked in (`grindwatch::verbrauch`)
+/// and corrected by how the forecasts of that kind did for it (`grindwatch::prognose`). Returns
+/// the seconds the stock lasts by the plain calculation, before the correction.
+fn learned_stock(
+    usage: &grindwatch::verbrauch::UsageLog,
+    forecasts: &grindwatch::prognose::ForecastLog,
+    name: &str,
+    map: Option<&str>,
+    kind: grindwatch::prognose::Kind,
+    stock: &mut grindwatch::pots::Stock,
+) -> Option<f64> {
+    let prior = usage.rate(name, kind.key(), map).map(|(r, _, _)| (r, grindwatch::verbrauch::prior_secs(kind.key())));
+    grindwatch::pots::apply_prior(stock, prior);
+    let raw = stock.rate.filter(|r| *r > 0.0).map(|r| stock.count as f64 / r * 3600.0);
+    if let Some(f) = forecasts.factor(name, kind) {
+        grindwatch::pots::calibrate(stock, f);
+    }
+    raw
+}
+
+/// One line per forecast matched with its event in `prognose-protokoll.csv`, readable in Excel:
+/// when it was made, what the plain calculation and the shown (corrected) time said, what it
+/// really took, and when the event came.
+fn log_forecast(r: &grindwatch::prognose::Resolved) {
+    use std::io::Write;
+    let path = data_dir().join("prognose-protokoll.csv");
+    let new = !path.exists();
+    let _ = std::fs::create_dir_all(data_dir());
+    let mut out = String::new();
+    if new {
+        out.push_str("Datum;Uhrzeit;Charakter;Was;Gerechnet (min);Angezeigt (min);Tatsächlich (min);Abweichung (%);Eingetreten\r\n");
+    }
+    let de = |v: f64| format!("{:.1}", v).replace('.', ",");
+    let noted = chrono::DateTime::from_timestamp(r.noted_at, 0).map(|t| t.with_timezone(&chrono::Local));
+    out.push_str(&format!(
+        "{};{};{};{};{};{};{};{};{}\r\n",
+        noted.map_or(String::new(), |t| t.format("%d.%m.%Y").to_string()),
+        noted.map_or(String::new(), |t| t.format("%H:%M:%S").to_string()),
+        r.char.replace(';', ","),
+        r.kind.label(),
+        de(r.predicted / 60.0),
+        de(r.shown / 60.0),
+        de(r.actual / 60.0),
+        de((r.actual - r.shown) / r.shown.max(1.0) * 100.0),
+        chrono::Local::now().format("%H:%M:%S")
+    ));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(out.as_bytes());
+    }
+}
+
 fn map_book_path() -> PathBuf {
     data_dir().join("minimaps.json")
 }
@@ -2134,6 +2212,11 @@ struct Engine {
     ocr_left: u32,
     weight_log: WeightLog,
     weight_log_dirty: bool,
+    /// Potions and converters used per character (`verbrauch.json`), and the forecasts against
+    /// what then happened (`prognosen.json`, `prognose-protokoll.csv`).
+    usage: grindwatch::verbrauch::UsageLog,
+    usage_dirty: bool,
+    forecasts: grindwatch::prognose::ForecastLog,
     loot_log: LootLog,
     loot_log_dirty: bool,
     /// Maps known by their minimap (see `grindwatch::minimap`), and whether it changed.
@@ -2229,6 +2312,9 @@ impl Engine {
             ocr_left: OCR_PER_TICK,
             weight_log: full_map_names(WeightLog::load(&weight_log_path()), &weight_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             weight_log_dirty: false,
+            usage: grindwatch::verbrauch::UsageLog::load(&usage_path()),
+            usage_dirty: false,
+            forecasts: grindwatch::prognose::ForecastLog::load(&forecasts_path()),
             loot_log: full_map_names(load_loot_log(), &loot_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
             loot_log_dirty: false,
             map_book: load_map_book(),
@@ -2291,6 +2377,8 @@ impl Engine {
                 self.loot_log.reset_all();
                 self.weight_log.reset_all();
                 self.own_maps.reset_all();
+                self.usage.reset_all();
+                self.forecasts.reset_all();
                 // The clients hold their totals too and would write them back with the next
                 // tick: they start at 0 as well, and so do the kills and kills per hour of the
                 // running measurement.
@@ -2303,6 +2391,9 @@ impl Engine {
                 let _ = self.loot_log.save(&loot_log_path());
                 let _ = self.weight_log.save(&weight_log_path());
                 let _ = self.own_maps.save(&own_maps_path());
+                let _ = self.usage.save(&usage_path());
+                let _ = self.forecasts.save(&forecasts_path());
+                self.forecasts.dirty = false;
                 let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
             }
             let reset_map = self.shared.lock().unwrap().reset_map.take();
@@ -2340,7 +2431,7 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
@@ -2350,6 +2441,12 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.weight_log_dirty) {
                     let _ = self.weight_log.save(&weight_log_path());
+                }
+                if std::mem::take(&mut self.usage_dirty) {
+                    let _ = self.usage.save(&usage_path());
+                }
+                if std::mem::take(&mut self.forecasts.dirty) {
+                    let _ = self.forecasts.save(&forecasts_path());
                 }
                 self.apply_loot_corrections();
                 if std::mem::take(&mut self.loot_log_dirty) {
@@ -3274,9 +3371,20 @@ impl Engine {
                 // last less than an hour, once when they are gone; again after new ones came in.
                 // Only in pots mode (just found the first potion: on from now).
                 let active = self.notifier.as_ref().is_some_and(|n| n.state().cfg.pots_active(&name));
+                // What the consumption log learns from this read: the hunting seconds watched
+                // since the last one, and the pieces that went in them.
+                let (watched, fresh) = c.pots.take_watched();
+                let used_of = |is: &dyn Fn(&grindwatch::pots::Sig) -> bool| fresh.iter().filter(|(s, _)| is(s)).map(|f| f.1).sum::<u32>();
                 for hp in [false, true].into_iter().filter(|_| active) {
                     let sigs = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.pot_sigs(&name, hp));
-                    let Some(grindwatch::pots::Stock { count, rate, .. }) = c.pots.stock(&sigs, now) else { continue };
+                    let Some(mut stock) = c.pots.stock(&sigs, now) else { continue };
+                    let kind = if hp { grindwatch::prognose::Kind::Hp } else { grindwatch::prognose::Kind::Sp };
+                    let used = used_of(&|s| sigs.iter().any(|x| grindwatch::pots::same(x, s)));
+                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, kind.key(), c.map.as_deref(), watched, used) {
+                        self.usage_dirty = true;
+                    }
+                    learned_stock(&self.usage, &self.forecasts, &name, c.map.as_deref(), kind, &mut stock);
+                    let grindwatch::pots::Stock { count, rate, .. } = stock;
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
                     let stage = if count == 0 {
                         2
@@ -3301,7 +3409,13 @@ impl Engine {
                 }
                 // The converters the same way (all elements it uses together).
                 let elements = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.conv_elements(&name));
-                if let Some(grindwatch::pots::Stock { count, rate, .. }) = c.pots.converter_stock(&elements, now) {
+                if let Some(mut stock) = c.pots.converter_stock(&elements, now) {
+                    let used = used_of(&|s| grindwatch::pots::converter(s).is_some_and(|e| elements.contains(&e)));
+                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, grindwatch::verbrauch::CONV, c.map.as_deref(), watched, used) {
+                        self.usage_dirty = true;
+                    }
+                    learned_stock(&self.usage, &self.forecasts, &name, c.map.as_deref(), grindwatch::prognose::Kind::Conv, &mut stock);
+                    let grindwatch::pots::Stock { count, rate, .. } = stock;
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
                     let stage = conv_stage(count, left);
                     if stage > c.conv_stage {
@@ -4214,8 +4328,17 @@ impl Engine {
             _ => Default::default(),
         };
         let pots_active = pots_mode.unwrap_or(pots_auto);
-        let sp_stock = c.pots.stock(&sp_sigs, now);
-        let hp_stock = c.pots.stock(&hp_sigs, now);
+        let vname = c.name.as_deref().unwrap_or("");
+        // The forecasts by the plain calculation, before the correction learnt from earlier
+        // ones (see `learn_forecasts`).
+        let mut forecast_raw: [Option<f64>; 5] = [None; 5];
+        let mut sp_stock = c.pots.stock(&sp_sigs, now);
+        let mut hp_stock = c.pots.stock(&hp_sigs, now);
+        for (stock, kind) in [(&mut sp_stock, grindwatch::prognose::Kind::Sp), (&mut hp_stock, grindwatch::prognose::Kind::Hp)] {
+            if let Some(s) = stock.as_mut() {
+                forecast_raw[kind.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map.as_deref(), kind, s);
+            }
+        }
         let items_of = |sigs: &[grindwatch::pots::Sig]| {
             let mut shown = Vec::new();
             let mut items = Vec::new();
@@ -4264,7 +4387,10 @@ impl Engine {
                 ConvItem { element: *e, icon: s.map(|s| Arc::new(s.1.clone())), count: s.map(|s| s.2), uses: s.map_or(0, |s| s.3) }
             })
             .collect();
-        let conv = c.pots.converter_stock(&elements, now).map(|s| (s.count, s.rate, s.age));
+        let conv = c.pots.converter_stock(&elements, now).map(|mut s| {
+            forecast_raw[grindwatch::prognose::Kind::Conv.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map.as_deref(), grindwatch::prognose::Kind::Conv, &mut s);
+            (s.count, s.rate, s.age)
+        });
         let pots = sp_stock.as_ref().map(|s| (s.count, s.rate, s.age));
         let heal = hp_stock.as_ref().map(|s| (s.count, s.rate, s.age));
         // The autopot's potions take weight off while they last (see `pots::time_to_limit`):
@@ -4327,10 +4453,13 @@ impl Engine {
             let (f, total) = st.known_frac?;
             Some((f + (st.base_total() - total) / need_lv? as f64).min(1.0))
         });
-        let eta = match (frac_now, base_per_h, need_lv) {
+        let eta_raw = match (frac_now, base_per_h, need_lv) {
             (Some(f), Some(r), Some(n)) if r > 0.0 => Some((1.0 - f) * n as f64 / r * 3600.0),
             _ => None,
         };
+        forecast_raw[grindwatch::prognose::Kind::Level.index()] = eta_raw;
+        // Corrected by how the level-up forecasts of this character did so far.
+        let eta = eta_raw.map(|e| e * self.forecasts.factor(vname, grindwatch::prognose::Kind::Level).unwrap_or(1.0));
         // Weight gain per hour: the character's long-term rate on this map from the weight log
         // (all earlier sessions, grows more reliable with every hour hunted there), refined by
         // the current session. Pickups come in bursts, so the live part counts in proportion to
@@ -4353,7 +4482,9 @@ impl Engine {
             (None, Some((gain, span))) if span >= 600.0 => Some((gain / span * 3600.0, WeightSource::Live)),
             _ => None,
         };
-        let weight_rate = weight_per_h.map(|(r, _)| r / 3600.0);
+        // Corrected by how the "inventory full" forecasts of this character did so far.
+        let full_factor = self.forecasts.factor(vname, grindwatch::prognose::Kind::Full).unwrap_or(1.0);
+        let weight_rate = weight_per_h.map(|(r, _)| r / 3600.0 / full_factor);
         // Counted down to the autohunt's limit (68 %), and only while autohunt runs: without it
         // nothing is picked up and the inventory never fills.
         let full = self.cfg.weight_full_pct / 100.0;
@@ -4389,6 +4520,7 @@ impl Engine {
             (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if r > 0.0 => Some((max as f64 * full - cur as f64) / r),
             _ => None,
         };
+        forecast_raw[grindwatch::prognose::Kind::Full.index()] = weight_full_secs.map(|s| s / full_factor);
         let mut spark = Vec::new();
         if let Some(&(t_end, _)) = st.hist.back() {
             let at = |t: f64| st.hist.iter().rev().find(|e| e.0 <= t).map(|e| e.1);
@@ -4612,6 +4744,8 @@ impl Engine {
             job_frac: st.bars.and_then(|b| b.job),
             job_pct_per_h,
             eta_secs: eta,
+            forecast_raw,
+            forecast_quality: grindwatch::prognose::Kind::ALL.iter().filter_map(|k| Some((*k, self.forecasts.quality(vname, *k)?))).collect(),
             weight_full_secs,
             weight_full: full,
             weight_warn: self.cfg.weight_red_pct / 100.0,
@@ -4629,6 +4763,97 @@ impl Engine {
             card: watch.and_then(|w| w.recent_card(now)).map(|n| format!("Karte gefunden: {}", n)),
             cards: watch.map_or(Vec::new(), |w| w.cards().map(|(t, n)| (self.clock(*t), n.clone())).collect()),
             equip_win: c.equip_win.filter(|_| c.calc_ready()),
+        }
+    }
+
+    /// Matches the forecasts shown with what then happens (see `grindwatch::prognose`): notes
+    /// "Inventar voll in", "reicht ~" and "Level-Up in" while the character hunts and resolves
+    /// them when the inventory is full, the potions are gone or the level came; a storage run,
+    /// refilled potions, another character on the client or a stopped hunt drop the notes.
+    fn learn_forecasts(&mut self, v: &CharView, now: f64) {
+        use grindwatch::prognose::Kind;
+        let Some(c) = self.clients.get_mut(&v.id) else { return };
+        let prev = &mut c.fc_prev;
+        if prev.name.as_deref() != Some(v.name.as_str()) {
+            if let Some(old) = prev.name.take() {
+                self.forecasts.void_all(&old);
+            }
+            *prev = ForecastPrev { name: Some(v.name.clone()), ..Default::default() };
+        }
+        if v.name.is_empty() {
+            return;
+        }
+        let unix = chrono::Utc::now().timestamp();
+        let hunting = v.autohunt == Some(true) && v.state == ClientState::Live;
+        let mut done = Vec::new();
+        // The inventory: a storage run (a big drop) says nothing about the forecast any more.
+        if let (Some((cur, max, _)), Some(was)) = (v.weight, prev.weight) {
+            if (cur as f64) < was as f64 - max as f64 * weightlog::BIG_DROP {
+                self.forecasts.void(&v.name, Kind::Full);
+            }
+        }
+        prev.weight = v.weight.map(|w| w.0);
+        match v.weight_full_secs {
+            Some(s) if s <= 0.0 => {
+                if !prev.full {
+                    done.extend(self.forecasts.resolve(now, &v.name, Kind::Full));
+                }
+                prev.full = true;
+            }
+            Some(s) if hunting && !v.no_loot => {
+                prev.full = false;
+                if let Some(raw) = v.forecast_raw[Kind::Full.index()] {
+                    self.forecasts.note(now, unix, &v.name, Kind::Full, raw, s);
+                }
+            }
+            _ => prev.full = false,
+        }
+        if !hunting {
+            self.forecasts.void(&v.name, Kind::Full);
+        }
+        // The potions and converters: gone is the event, more of them a refill.
+        for (i, kind, stock) in [(0usize, Kind::Sp, v.pots), (1, Kind::Hp, v.heal), (2, Kind::Conv, v.conv)] {
+            let Some((count, rate, _)) = stock else {
+                prev.counts[i] = None;
+                continue;
+            };
+            let was = prev.counts[i];
+            if count == 0 {
+                if was.is_some_and(|w| w > 0) {
+                    done.extend(self.forecasts.resolve(now, &v.name, kind));
+                }
+            } else if was.is_some_and(|w| count > w) {
+                self.forecasts.void(&v.name, kind);
+            } else if hunting {
+                if let (Some(raw), Some(r)) = (v.forecast_raw[kind.index()], rate.filter(|r| *r > 0.0)) {
+                    self.forecasts.note(now, unix, &v.name, kind, raw, count as f64 / r * 3600.0);
+                }
+            }
+            if !hunting {
+                self.forecasts.void(&v.name, kind);
+            }
+            prev.counts[i] = Some(count);
+        }
+        // The SP ran dry with the inventory closed: the potions are gone.
+        if v.pots_dry && !prev.dry {
+            done.extend(self.forecasts.resolve(now, &v.name, Kind::Sp));
+        }
+        prev.dry = v.pots_dry;
+        // The level: one up is the event; any other change (a misread, another character) is
+        // nothing to judge.
+        match (prev.level, v.level) {
+            (Some(a), Some(b)) if b == a + 1 => done.extend(self.forecasts.resolve(now, &v.name, Kind::Level)),
+            (Some(a), Some(b)) if b != a => self.forecasts.void(&v.name, Kind::Level),
+            _ => {}
+        }
+        prev.level = v.level;
+        if let (Some(e), Some(raw), true) = (v.eta_secs, v.forecast_raw[Kind::Level.index()], hunting) {
+            self.forecasts.note(now, unix, &v.name, Kind::Level, raw, e);
+        } else if v.autohunt == Some(false) || v.state != ClientState::Live {
+            self.forecasts.void(&v.name, Kind::Level);
+        }
+        for r in done {
+            log_forecast(&r);
         }
     }
 
@@ -4692,6 +4917,10 @@ impl Engine {
         }
         self.flush_events(now);
         let mut views: Vec<CharView> = self.order.iter().filter_map(|id| self.clients.get(id)).map(|c| self.view(c, now, &kills)).collect();
+        self.forecasts.expire(now);
+        for v in &views {
+            self.learn_forecasts(v, now);
+        }
         for v in &views {
             if let Some(c) = self.clients.get_mut(&v.id) {
                 // Looting again: the flat weight of the time without says nothing about the pace.

@@ -64,6 +64,8 @@ pub mod update;
 pub mod util;
 pub mod vitals;
 pub mod weightlog;
+pub mod verbrauch;
+pub mod prognose;
 pub mod whatsapp;
 
 #[cfg(windows)]
