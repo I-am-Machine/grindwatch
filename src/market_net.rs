@@ -1,7 +1,8 @@
 //! A small HTTP client for the market server (see `market`): GET and POST with a few headers,
 //! the status, the body and a Retry-After. Windows uses WinHTTP from the system (its proxy
 //! settings and certificate store), like the Telegram client; other systems (development builds)
-//! use `ureq`. Errors are kinds only: the upload key travels in a header and must never end up in
+//! use `ureq`. Every answer brings the version on offer at the server along (`Reply::version`).
+//! Errors are kinds only: the upload key travels in a header and must never end up in
 //! an error text.
 
 use std::time::Duration;
@@ -37,6 +38,9 @@ pub struct Reply {
     pub body: String,
     /// Seconds the server asks to wait (429).
     pub retry_after: Option<u64>,
+    /// The version players can update to, as the market server names it in every answer
+    /// (`update::VERSION_HEADER`); for `update::hint`.
+    pub version: Option<String>,
 }
 
 /// The parts of an http(s) URL WinHTTP wants separately.
@@ -131,6 +135,17 @@ mod transport {
         map_code(unsafe { windows::Win32::Foundation::GetLastError().0 })
     }
 
+    /// A response header as text (`WINHTTP_QUERY_CUSTOM` with its name), if present.
+    fn text_header(req: *mut c_void, name: &str) -> Option<String> {
+        let name = HSTRING::from(name);
+        let mut buf = vec![0u16; 128];
+        let mut size = (buf.len() * 2) as u32;
+        let mut index = 0u32;
+        unsafe { WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, &name, Some(buf.as_mut_ptr() as *mut c_void), &mut size, &mut index) }.ok()?;
+        let n = (size as usize / 2).min(buf.len());
+        Some(String::from_utf16_lossy(&buf[..n]).trim().to_string()).filter(|v| !v.is_empty())
+    }
+
     fn number_header(req: *mut c_void, level: u32) -> Option<u32> {
         let mut v: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
@@ -179,6 +194,7 @@ mod transport {
             WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(map)?;
             let status = number_header(req.0, WINHTTP_QUERY_STATUS_CODE).ok_or(NetError::Offline)?;
             let retry_after = number_header(req.0, WINHTTP_QUERY_RETRY_AFTER).map(u64::from);
+            let version = text_header(req.0, crate::update::VERSION_HEADER);
             let mut out = Vec::new();
             let mut buf = [0u8; 8192];
             loop {
@@ -189,7 +205,7 @@ mod transport {
                 }
                 out.extend_from_slice(&buf[..n as usize]);
             }
-            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after })
+            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version })
         }
     }
 }
@@ -236,8 +252,9 @@ mod transport {
         let mut resp = resp.map_err(map)?;
         let status = resp.status().as_u16();
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse().ok());
+        let version = resp.headers().get(crate::update::VERSION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
-        Ok(Reply { status, body, retry_after })
+        Ok(Reply { status, body, retry_after, version })
     }
 }
 

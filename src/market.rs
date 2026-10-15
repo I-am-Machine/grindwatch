@@ -1247,6 +1247,7 @@ impl Worker {
             headers.push((KEY_HEADER, key.as_str()));
         }
         let reply = market_net::post_json(&format!("{}/api/v1/maps", url), &headers, &body, TIMEOUT);
+        heard(&reply);
         let now = chrono::Utc::now().timestamp();
         let backoff = self.maps_backoff;
         let (result, wait) = match reply {
@@ -1309,6 +1310,7 @@ impl Worker {
             headers.push((KEY_HEADER, key.as_str()));
         }
         let reply = market_net::post_json(&format!("{}/api/v1/observations", url), &headers, &body, TIMEOUT);
+        heard(&reply);
         let now = chrono::Utc::now().timestamp();
         let (result, wait) = match reply {
             Ok(r) if r.status == 200 => {
@@ -1495,8 +1497,18 @@ pub(crate) struct BatchReply {
     pub prices: Vec<PriceInfo>,
 }
 
+/// The version on offer the market server named in its answer goes to the updater, which
+/// checks at once when it is new (`update::hint`): a release shows with the next upload.
+fn heard(reply: &Result<market_net::Reply, NetError>) {
+    if let Some(v) = reply.as_ref().ok().and_then(|r| r.version.as_deref()) {
+        crate::update::hint(v);
+    }
+}
+
 fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
-    let r = market_net::get(url, &[], TIMEOUT).map_err(|e: NetError| e.german())?;
+    let r = market_net::get(url, &[], TIMEOUT);
+    heard(&r);
+    let r = r.map_err(|e: NetError| e.german())?;
     match r.status {
         200 => serde_json::from_str(&r.body).map_err(|_| "Unerwartete Antwort vom Marktserver".to_string()),
         404 => Err("Noch keine Preise für dieses Item".to_string()),

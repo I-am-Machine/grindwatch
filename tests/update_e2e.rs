@@ -153,6 +153,10 @@ fn market_like(offer: Arc<Mutex<Offer>>) -> impl Fn(&Request, &str) -> Answer + 
 
 /// An updater on a stand-in exe in `dir`, checking at once, with its notes in the folder.
 fn updater(url: &str, dir: &std::path::Path, old: &[u8]) -> (Updater, PathBuf, PathBuf) {
+    updater_with_gap(url, dir, old, update::HINT_GAP)
+}
+
+fn updater_with_gap(url: &str, dir: &std::path::Path, old: &[u8], hint_gap: Duration) -> (Updater, PathBuf, PathBuf) {
     let exe = dir.join("Grindwatch.exe");
     std::fs::write(&exe, old).unwrap();
     let notes = dir.join("update-verlauf.txt");
@@ -164,6 +168,7 @@ fn updater(url: &str, dir: &std::path::Path, old: &[u8]) -> (Updater, PathBuf, P
         watch: Duration::from_millis(500),
         wake: None,
         log: Some(notes.clone()),
+        hint_gap,
     });
     (u, exe, notes)
 }
@@ -215,6 +220,63 @@ fn install_takes_the_version_on_offer_at_the_click() {
     let text = std::fs::read_to_string(&notes).unwrap();
     assert!(text.contains("Installation angefordert") && text.contains("Version 9.8.0 heruntergeladen und geprüft") && text.contains("zurück zur bisherigen"), "{text}");
     assert!(text.contains("fehlgeschlagen: Start; kein weiterer Versuch"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The market server names a newer version in the answer to an upload (`update::hint`): the
+/// updater checks at once instead of up to an hour later, once however many hints come. Hints
+/// within the gap wait, versions not newer do nothing, and one the check does not find on offer
+/// (a stale or wrong header) asks no more.
+#[test]
+fn a_hint_from_the_market_server_checks_at_once() {
+    let offer = Arc::new(Mutex::new(Offer { tag: "v1.1.0".into(), exe: fake_exe("1.1.0"), broken: 0, hits: 0 }));
+    let (base, log) = serve(market_like(offer.clone()));
+    let url = format!("{base}/update");
+    let dir = temp_dir("hint");
+    let gap = Duration::from_secs(3);
+    let (u, _, notes) = updater_with_gap(&url, &dir, &fake_exe("alt 1.1.0"), gap);
+    let checks = || log.lock().unwrap().iter().filter(|r| r.path == "/update").count();
+    let settled = |s: &update::State| s.checked.is_some() && !s.checking;
+    wait_for(&u, Duration::from_secs(20), settled);
+    assert_eq!((checks(), u.state().available.is_none()), (1, true), "the check at the start");
+    // Not newer than this version: nothing.
+    assert!(!u.nudge(&v("1.1.0")) && !u.nudge(&v("1.0.9")));
+
+    // A release lands, the next uploads name it: one check, the button.
+    *offer.lock().unwrap() = Offer { tag: "v9.10.0".into(), exe: fake_exe("neu 9.10.0"), broken: 0, hits: 0 };
+    let hinted = Instant::now();
+    assert_eq!((0..10).filter(|_| u.nudge(&v("9.10.0"))).count(), 1);
+    wait_for(&u, Duration::from_secs(20), |s| settled(s) && s.available.is_some());
+    assert_eq!(u.state().available.as_ref().map(|r| r.version.clone()), Some(v("9.10.0")));
+    assert_eq!(checks(), 2);
+    // Known now: no more checks for it.
+    assert!(!u.nudge(&v("9.10.0")) && !u.nudge(&v("9.9.0")));
+    // A header naming a version not on offer: within the gap it waits, after it one check,
+    // which does not find it, and then it asks no more.
+    if hinted.elapsed() + Duration::from_millis(500) < gap {
+        assert!(!u.nudge(&v("9.11.0")), "within the gap");
+    }
+    std::thread::sleep(gap.saturating_sub(hinted.elapsed()));
+    let hinted = Instant::now();
+    assert!(u.nudge(&v("9.11.0")));
+    wait_for(&u, Duration::from_secs(20), settled);
+    assert_eq!(checks(), 3);
+    assert_eq!(u.state().available.as_ref().map(|r| r.version.clone()), Some(v("9.10.0")), "the check, not the hint, decides");
+    std::thread::sleep(gap.saturating_sub(hinted.elapsed()));
+    assert!(!u.nudge(&v("9.11.0")), "not found on offer, asks no more");
+    assert_eq!(checks(), 3);
+
+    // The way the market thread passes it on: the header's text, to the updater of the process.
+    *offer.lock().unwrap() = Offer { tag: "v9.12.0".into(), exe: fake_exe("neu 9.12.0"), broken: 0, hits: 0 };
+    assert!(!update::hint("9.12.0"), "no updater takes hints yet");
+    u.take_hints();
+    assert!(!update::hint("kein Versionstext"));
+    assert!(update::hint("9.12.0"));
+    wait_for(&u, Duration::from_secs(20), |s| settled(s) && s.available.as_ref().is_some_and(|r| r.version == v("9.12.0")));
+    assert_eq!(checks(), 4);
+    let text = std::fs::read_to_string(&notes).unwrap();
+    assert!(text.contains("Hinweis vom Marktserver: Version 9.10.0 im Angebot") && text.contains("Version 9.10.0 wird angeboten"), "{text}");
+    assert!(text.contains("Hinweis auf 9.11.0 nicht bestätigt"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -453,6 +515,7 @@ fn updater_swaps_starts_and_rolls_back() {
             watch: Duration::from_millis(1500),
             wake: Some(Arc::new(move || *woken.lock().unwrap() += 1)),
             log: None,
+            hint_gap: update::HINT_GAP,
         });
         wait(&u, |s| s.checked.is_some());
         assert_eq!(u.state().available.as_ref().map(|r| r.tag.as_str()), Some(tag));
@@ -486,7 +549,9 @@ fn no_checks_without_a_source() {
         watch: Duration::from_secs(1),
         wake: None,
         log: None,
+        hint_gap: update::HINT_GAP,
     });
+    assert!(!u.nudge(&v("9.0.0")), "no checks, no hints");
     assert!(u.state().disabled);
     u.check_now();
     assert_eq!(u.state().checked.as_ref().map(|c| c.1.clone()), Some(Err(UpdError::Unsupported)));

@@ -41,7 +41,10 @@ impl UpdateUi {
         opts.log = Some(grindwatch::config::data_dir().join("update-verlauf.txt"));
         let exe = opts.exe.clone();
         let after = std::env::args().any(|a| a == AFTER_UPDATE);
-        UpdateUi { updater: Updater::spawn(opts), exe, panel: false, updated: after.then(Instant::now), cleaning: false, closing: false, asked: None }
+        let updater = Updater::spawn(opts);
+        // The market thread passes on the version its server names (`update::hint`).
+        updater.take_hints();
+        UpdateUi { updater, exe, panel: false, updated: after.then(Instant::now), cleaning: false, closing: false, asked: None }
     }
 }
 

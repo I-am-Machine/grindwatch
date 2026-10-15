@@ -49,6 +49,8 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/items?q=elu` | Items mit Preisen |
 | `GET /api/v1/health` | Status, Anzahl gespeicherter Preise und Map-Stücke, unter `since_start` seit dem Start angenommene, bereits bekannte und abgelehnte Einträge |
 
+Jede Antwort nennt im Header `X-Grindwatch-Version` die Version, die der Server als Update anbietet (fehlt, solange keine angeboten wird). Tracker ab 1.3.31 prüfen damit sofort auf das Update statt erst zur stündlichen Prüfung (`docs/RELEASE.md`).
+
 Gespeichert werden Item, Preis, Menge, Art des Shops, Map, Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
 
 ## Map-Werte

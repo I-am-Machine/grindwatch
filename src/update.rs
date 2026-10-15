@@ -7,6 +7,11 @@
 //!   the last ETag costs nothing, a rate limit is waited out, and after any other failure the
 //!   next try comes in a quarter hour). A newer version only shows a button; nothing is
 //!   installed without the player's click.
+//! * Hint: every answer of the market server names the version on offer (`VERSION_HEADER`).
+//!   The market thread passes it on with each upload or query (`hint`), and a newer one than
+//!   known starts a check at once, so the button shows within minutes of a release instead of
+//!   up to an hour later. At most one such check per `HINT_GAP`, and a version the check does not
+//!   find on offer asks no more, so a stale or wrong header costs next to nothing.
 //! * Install: the version on offer is checked again first, since it may have moved on since the
 //!   button appeared and the same address always serves the newest file (a download checked
 //!   against the size of an older release would come out "incomplete" every time). Then the
@@ -45,6 +50,9 @@ pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
 pub const AFTER_UPDATE: &str = "--nach-update";
 /// Environment variable with another URL for the release JSON (a local test server).
 pub const URL_VAR: &str = "GRINDWATCH_UPDATE_URL";
+/// The header in every answer of the market server that names the version on offer (see
+/// `market_server`, `hint`).
+pub const VERSION_HEADER: &str = "X-Grindwatch-Version";
 
 /// One small request (about 1.5 KB) an hour: a new version shows its button the same hour, not
 /// up to six hours later, which on a day of several releases left players without a button.
@@ -53,6 +61,10 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// down, a certificate problem on the way): one small request every quarter hour costs nothing,
 /// and six hours without a button are long. Only a rate limit is waited out as the server asks.
 pub const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+/// Least time between two checks a hint asks for (see `Updater::nudge`): the market traffic
+/// brings a hint every two minutes or more often, and a header that names a version which is not
+/// on offer (stale, from another server, made up) must not turn into a check per upload.
+pub const HINT_GAP: Duration = Duration::from_secs(5 * 60);
 /// Pauses before a failed install is tried again by itself (see `UpdError::retryable`): about
 /// eight minutes in all, with a fresh check of what is on offer before every try. The player
 /// clicked once; a short outage of the server must not leave the update to a second click.
@@ -746,6 +758,10 @@ pub struct State {
     pub retry_at: Option<Instant>,
     /// The new version runs: close the window now.
     pub close_now: bool,
+    /// When a hint last asked for a check (`Updater::nudge`).
+    hinted_at: Option<Instant>,
+    /// A hinted version the check found not on offer: it asks no more.
+    refuted: Option<Version>,
 }
 
 pub struct Options {
@@ -763,6 +779,8 @@ pub struct Options {
     /// Where every step and failure is noted with its time (`update-verlauf.txt` in the data
     /// folder), so a player's "the update does not work" can be looked into. `None`: no notes.
     pub log: Option<PathBuf>,
+    /// Least time between two checks hints ask for (`HINT_GAP`).
+    pub hint_gap: Duration,
 }
 
 impl Options {
@@ -776,6 +794,7 @@ impl Options {
             watch: Duration::from_secs(5),
             wake: None,
             log: None,
+            hint_gap: HINT_GAP,
         }
     }
 }
@@ -803,6 +822,8 @@ pub fn note(log: Option<&Path>, text: &str) {
 
 enum Job {
     Check,
+    /// A check because the market server named this version (`Updater::nudge`).
+    Hint(Version),
     Install,
     /// An install tried again by itself, see `INSTALL_RETRIES`.
     Retry,
@@ -812,6 +833,7 @@ enum Job {
 pub struct Updater {
     state: Arc<Mutex<State>>,
     tx: Option<SyncSender<Job>>,
+    hint_gap: Duration,
 }
 
 impl Updater {
@@ -825,12 +847,15 @@ impl Updater {
             install: Install::Idle,
             retry_at: None,
             close_now: false,
+            hinted_at: None,
+            refuted: None,
         }));
-        let Some(url) = opts.url.clone() else { return Updater { state, tx: None } };
+        let hint_gap = opts.hint_gap;
+        let Some(url) = opts.url.clone() else { return Updater { state, tx: None, hint_gap } };
         let (tx, rx) = sync_channel(4);
         let st = state.clone();
         let spawned = std::thread::Builder::new().name("update".into()).spawn(move || worker(rx, st, url, opts));
-        Updater { state, tx: spawned.ok().map(|_| tx) }
+        Updater { state, tx: spawned.ok().map(|_| tx), hint_gap }
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
@@ -865,6 +890,44 @@ impl Updater {
     /// "Später" after a failed install: no more tries by themselves (the player decides when).
     pub fn cancel_retry(&self) {
         self.state().retry_at = None;
+    }
+
+    /// The market server says `offered` is on offer. Newer than this version and than any found
+    /// so far, it starts a check at once; the check, not the hint, decides what is offered. Not
+    /// while a check or an install runs, at most once per `Options::hint_gap`, and never again
+    /// for a version a check did not find. True when a check was asked for. Cheap: one lock.
+    pub fn nudge(&self, offered: &Version) -> bool {
+        let Some(tx) = &self.tx else { return false };
+        let mut s = self.state();
+        let newer = *offered > s.current && s.available.as_ref().is_none_or(|r| *offered > r.version);
+        let busy = s.checking || matches!(s.install, Install::Download { .. } | Install::Start);
+        let lately = s.hinted_at.is_some_and(|t| t.elapsed() < self.hint_gap);
+        if !newer || busy || lately || s.refuted.as_ref() == Some(offered) {
+            return false;
+        }
+        if tx.try_send(Job::Hint(offered.clone())).is_err() {
+            return false;
+        }
+        s.hinted_at = Some(Instant::now());
+        s.checking = true;
+        true
+    }
+
+    /// Makes this the updater `hint` reaches (the window's, once per process).
+    pub fn take_hints(&self) {
+        let _ = HINTS.set(self.clone());
+    }
+}
+
+static HINTS: std::sync::OnceLock<Updater> = std::sync::OnceLock::new();
+
+/// The version a market server named in `VERSION_HEADER`, for the updater of this process (see
+/// `Updater::nudge`); nothing without one or for anything that is no version. True when a check
+/// was asked for.
+pub fn hint(offered: &str) -> bool {
+    match (HINTS.get(), Version::parse(offered)) {
+        (Some(u), Some(v)) => u.nudge(&v),
+        _ => false,
     }
 }
 
@@ -936,6 +999,22 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
         match job {
             Job::Check => {
                 next = Instant::now() + wait_after(&check(&mut checker, &lock, &wake, &log));
+            }
+            Job::Hint(v) => {
+                log(format!("Hinweis vom Marktserver: Version {} im Angebot", v));
+                let r = check(&mut checker, &lock, &wake, &log);
+                next = Instant::now() + wait_after(&r);
+                // Nothing that new on offer: the header is stale, from another server or wrong.
+                let refuted = match &r {
+                    Ok(Found::Current) => true,
+                    Ok(Found::Newer(rel)) => rel.version < v,
+                    Ok(Found::NotReady(w)) => *w < v,
+                    Err(_) => false,
+                };
+                if refuted {
+                    log(format!("Hinweis auf {} nicht bestätigt, er zählt nicht mehr", v));
+                    lock().refuted = Some(v);
+                }
             }
             Job::Install | Job::Retry => {
                 let tries = match job {

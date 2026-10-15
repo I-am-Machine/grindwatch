@@ -25,7 +25,9 @@
 //!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
 //! - `GET /api/v1/health`.
-//! All take an optional `server=` (the server label of the prices).
+//! All take an optional `server=` (the server label of the prices). Every answer names the
+//! version players can update to in `X-Grindwatch-Version` (none while nothing is on offer), so a
+//! tracker hears of a release with its next upload (see `update::hint`).
 //!
 //! Why a hand-written HTTP/1.1 server: the API is a handful of small requests, a tunnel or proxy
 //! in front speaks plain HTTP/1.1 to it, and the whole thing stays inside the tracker's one exe
@@ -1356,6 +1358,8 @@ struct Shared {
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
+    /// The version on offer for the header of every answer.
+    offer: OfferCache,
     /// One line per download of the program in `zugriffe` next to the database, without addresses.
     access: Option<crate::accesslog::AccessLog>,
 }
@@ -1380,6 +1384,7 @@ impl Server {
             conns: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
+            offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
         });
         let sh = shared.clone();
@@ -1431,7 +1436,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let Ok(mut stream) = stream else { continue };
         if shared.conns.load(Ordering::SeqCst) >= shared.limits.max_conns {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = write_response(&mut stream, &Response::error(503, "busy"));
+            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref());
             continue;
         }
         shared.conns.fetch_add(1, Ordering::SeqCst);
@@ -1538,6 +1543,35 @@ fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     Some(ReleaseFiles { version, exe, size, sha256, notes })
 }
 
+/// How long the version on offer is kept for the header before `release_files` reads it again.
+const OFFER_FRESH: Duration = Duration::from_secs(30);
+
+/// The version on offer, for the `X-Grindwatch-Version` header of every answer: trackers read
+/// it off their market traffic (uploads every two minutes, the "Markt" page) and check for the
+/// update at once (`update::hint`) instead of up to an hour later. `release_files` reads several
+/// files, so its answer is kept for `OFFER_FRESH`.
+#[derive(Default)]
+struct OfferCache(Mutex<Option<(Instant, Option<String>)>>);
+
+impl OfferCache {
+    fn get(&self, dir: Option<&std::path::Path>, now: Instant) -> Option<String> {
+        let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = c.as_ref().filter(|(at, _)| now.saturating_duration_since(*at) < OFFER_FRESH) {
+            return v.clone();
+        }
+        // Written as `Version` writes it: digits, dots and letters only, whatever the file holds.
+        let v = dir.and_then(release_files).and_then(|r| crate::update::Version::parse(&r.version)).map(|v| v.to_string());
+        *c = Some((now, v.clone()));
+        v
+    }
+}
+
+impl Shared {
+    fn offered(&self) -> Option<String> {
+        self.offer.get(self.release_dir.as_deref(), Instant::now())
+    }
+}
+
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
 /// "https://name.ts.net", on this PC "http://127.0.0.1:port".
 fn public_base(req: &Request) -> String {
@@ -1625,7 +1659,8 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn write_response(stream: &mut TcpStream, r: &Response) -> std::io::Result<()> {
+/// `offered`: the version on offer (`Shared::offered`), named in every answer.
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -1635,6 +1670,9 @@ fn write_response(stream: &mut TcpStream, r: &Response) -> std::io::Result<()> {
     );
     if let Some(s) = r.retry_after {
         head.push_str(&format!("Retry-After: {}\r\n", s));
+    }
+    if let Some(v) = offered {
+        head.push_str(&format!("{}: {}\r\n", crate::update::VERSION_HEADER, v));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -1763,7 +1801,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
         }
         Err(r) => r,
     };
-    let sent = write_response(&mut stream, &resp).is_ok();
+    let sent = write_response(&mut stream, &resp, shared.offered().as_deref()).is_ok();
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
@@ -2476,6 +2514,54 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every answer names the version on offer, so the market traffic of trackers brings a
+    /// release along within minutes; without a release there is no such header.
+    #[test]
+    fn every_answer_names_the_version_on_offer() {
+        use crate::update;
+        let srv = Server::start(opts("offer-none", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        assert_eq!(get(&url, "/api/v1/update").version, None);
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]).version, None);
+        srv.stop();
+
+        let with = opts("offer", "", Limits::default());
+        let rel = with.db.parent().unwrap().join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        let release = |version: &str| {
+            std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+            std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+            std::fs::write(rel.join("version.txt"), format!("{}\r\n", version)).unwrap();
+        };
+        release("v9.9.9");
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}", srv.addr());
+        // Uploads, questions, errors, the update itself: all of them.
+        let up = upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]);
+        assert_eq!((up.status, up.version.as_deref()), (200, Some("9.9.9")));
+        assert_eq!(get(&url, "/api/v1/prices?item=Elunium").version.as_deref(), Some("9.9.9"));
+        assert_eq!(get(&url, "/api/v1/items?q=elu").version.as_deref(), Some("9.9.9"));
+        let missing = get(&url, "/gibt-es-nicht");
+        assert_eq!((missing.status, missing.version.as_deref()), (404, Some("9.9.9")));
+        assert_eq!(get(&url, "/api/v1/update").version.as_deref(), Some("9.9.9"));
+        srv.stop();
+
+        // Read again at most every `OFFER_FRESH`; gone with the release.
+        let cache = OfferCache::default();
+        let t0 = Instant::now();
+        assert_eq!(cache.get(Some(&rel), t0).as_deref(), Some("9.9.9"));
+        release("9.9.10");
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH - Duration::from_secs(1)).as_deref(), Some("9.9.9"));
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH).as_deref(), Some("9.9.10"));
+        std::fs::remove_file(rel.join(update::EXE_ASSET)).unwrap();
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 2), None, "no program, no offer");
+        release("kaputt");
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3), None, "no version");
+        assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4), None);
+        let _ = std::fs::remove_dir_all(rel.parent().unwrap());
     }
 
     /// A hit of the game's shop search: no merchant and no map, but the store's title.
