@@ -843,17 +843,23 @@ const SEARCH_CELL_TOPS: (i32, i32) = (1, 7);
 /// texts ([`SEARCH_TEXT_X`]; the pen 18 px left of the head's x in all 123 cells, 92 right of it
 /// for the items, a pixel of play for the head's OCR line) and the cell shows the text and
 /// nothing else, as many ink pixels as the text drawn has: a tooltip or the cursor over the cell
-/// (7552's row 4, 4006's rows 7 and 8, 3885's rows 8 and 9), or the frame of a tooltip over the
-/// row above reaching into it (4006's row 9, 7552's row 5), leaves ink no glyph explains or ink
-/// beside the text. The rows in 13 captures: 117 titles and 122 names exact, the 13 cells
-/// covered so give nothing, none wrong.
+/// (7552's row 4, 4006's rows 7 and 8, 3885's rows 8 and 9), or the cursor's lower end reaching
+/// in from the row above (7552's row 5; 4006's row 9, where the ground also shows through the
+/// see-through window beside the text), leaves ink no glyph explains or ink beside the text.
+/// `None` too for a text without a letter or digit, as [`search_shop`] gives for the OCR's: the
+/// window puts the first ink row 7 px under the row's top whatever the text, so a title of dots
+/// or underscores only stands with its cell top above the tops tried, and lower down its glyphs
+/// draw like "·" (five rows lower) and "¯" (eleven): the glyphs of the table alike but for a
+/// vertical shift are "." and "·", "_" and "–" and "¯", no letter or digit among them, so "..."
+/// would read as "···" and "___" as "¯¯¯", wrong and sure. The rows in 13 captures: 117 titles
+/// and 122 names exact, the 13 cells covered so give nothing, none wrong.
 fn search_cell(crop: &Rgba, head: (f32, f32), index: usize, column: usize) -> Option<String> {
     let (hx, hy) = head;
     let top = (hy + SEARCH_ROW0 + SEARCH_ROW_H * index as f32) as i32;
     let (x0, x1) = ((hx + SEARCH_BORDERS[column] + 3.0) as i32, (hx + SEARCH_BORDERS[column + 1] - 3.0) as i32);
     let (y0, y1) = (top + 2, top + SEARCH_ROW_H as i32 - 2);
     let (text, pen, cell) = uifont::read_line(crop, (x0, x1), (top + SEARCH_CELL_TOPS.0, top + SEARCH_CELL_TOPS.1), &is_ink)?;
-    if (pen - (hx + SEARCH_TEXT_X[column]) as i32).abs() > 1 {
+    if (pen - (hx + SEARCH_TEXT_X[column]) as i32).abs() > 1 || !text.chars().any(char::is_alphanumeric) {
         return None;
     }
     // The cell shows the text and nothing else: as many ink pixels as the text drawn has.
@@ -8041,6 +8047,52 @@ mod search_tests {
         assert_eq!(search_cell(&img, scan.head, 6, 0), None);
     }
 
+    /// A title without a letter or digit is not read from the pixels. The window puts the first
+    /// ink row of a text 7 px under the row's top whatever the text, so a title of dots or
+    /// underscores only ("...", "___", ". . .") stands with its cell top above the tops tried
+    /// ([`SEARCH_CELL_TOPS`]), and lower down its glyphs draw like "···" (five rows lower),
+    /// "¯¯¯" (eleven) and "· · ·" (the glyphs of the table alike but for a vertical shift, no
+    /// letter or digit among them): read there it would be the wrong title, and sure. Such a
+    /// title is left to the OCR, whose [`search_shop`] does not take it either, so the row is
+    /// lost as it was without the picture; a letter or digit pins the cell top, and "...SALE..."
+    /// and "a..." read as they stand.
+    #[test]
+    fn a_title_without_a_letter_or_digit_is_not_read_from_the_pixels() {
+        let mut db = Prices::embedded();
+        let (hx, hy) = (100, 80);
+        let mut lines = vec![tl(hx as f32, hy as f32, 63.0, 13.0, "Shop Name"), tl(hx as f32 + 260.0, hy as f32, 23.0, 12.0, "Qty."), tl(hx as f32 + 311.0, hy as f32, 26.0, 10.0, "Price")];
+        let mut img = Rgba::new(520, 260);
+        img.data.fill(255);
+        // (the title drawn, what it would read as lower down, the title the OCR read)
+        let rows = [("...", Some("···"), "..."), ("___", Some("¯¯¯"), "___"), (". . .", Some("· · ·"), ". . ."), ("...SALE...", None, "...SALE..."), ("a...", None, "a...")];
+        for (k, &(shop, _, read)) in rows.iter().enumerate() {
+            let top = hy + 15 + 25 * k as i32;
+            let ty = (top + 7) as f32;
+            draw_cell(&mut img, hx - 18, top, shop);
+            lines.push(tl(hx as f32 - 18.0, ty, 6.0 * read.len() as f32, 10.0, read));
+            draw_cell(&mut img, hx + 92, top, "Hydra Card");
+            lines.push(tl(hx as f32 + 92.0, ty, 60.0, 13.0, "Hydra Card"));
+            let amount = tl(hx as f32 + 269.0, ty, 6.0, 10.0, "1");
+            ink(&mut img, &amount);
+            lines.push(amount);
+            lines.push(tl(hx as f32 + 300.0, ty, 61.0, 12.0, "510,000 z"));
+            draw_price(&mut img, hx as u32 + 300, top as u32 + 7, "510,000 Z");
+        }
+        let head = (hx as f32, hy as f32);
+        for (k, &(shop, twin, _)) in rows.iter().enumerate() {
+            let want = if twin.is_some() { None } else { Some(shop) };
+            assert_eq!(search_cell(&img, head, k, 0).as_deref(), want, "row {k} {shop:?} (would read as {twin:?})");
+            assert_eq!(search_cell(&img, head, k, 1).as_deref(), Some("Hydra Card"), "row {k}");
+        }
+        // The rows of dots and underscores are lost, with the picture as without it.
+        let lined = parse_search(&lines, &mut db).unwrap();
+        assert_eq!(lined.rows.iter().map(|r| (r.index, r.shop.as_str())).collect::<Vec<_>>(), [(3, "...SALE..."), (4, "a...")]);
+        assert_eq!(lined.skipped, 3);
+        let scan = parse_search_pictured(&img, &lines, &mut db).unwrap();
+        assert_eq!(scan.rows.iter().map(|r| (r.index, r.shop.as_str(), r.titled, r.named)).collect::<Vec<_>>(), [(3, "...SALE...", true, true), (4, "a...", true, true)]);
+        assert_eq!(scan.skipped, 3);
+    }
+
     /// The lines of a capture as the test mode saved them (`X_panel.txt`, "x y w h | text").
     fn saved_lines(path: &std::path::Path) -> Vec<TextLine> {
         std::fs::read_to_string(path)
@@ -8061,8 +8113,9 @@ mod search_tests {
     /// all: the rows the truth leaves without a title (7552's row 4, 3012's row 6, 180277's and
     /// 180345's row 5, 3816's rows 7 and 8, 3885's row 7), 4006's rows 7 and 8 (the cursor and
     /// its tooltip), 3885's rows 8 and 9 (the pointer, the tooltip's lower edge), and 4006's row
-    /// 9 and 7552's row 5, where the frame of the tooltip over the row above reaches into the
-    /// cell. The item cell reads the name shown ("name_shown") or nothing. Read with the OCR
+    /// 9 and 7552's row 5, where the cursor over the row above reaches into the cell (in 4006
+    /// the ground shows through the see-through window beside the text too). The item cell
+    /// reads the name shown ("name_shown") or nothing. Read with the OCR
     /// lines the test mode saved (`X_panel.txt`, from before the
     /// prices were read a second time, so few rows have one), the rows have their titles from
     /// the pixels and are sure, the covered ones the OCR's, not sure unless the list font
