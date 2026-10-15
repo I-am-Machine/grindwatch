@@ -659,8 +659,13 @@ const SEARCH_HEADS: [(f32, &[&str]); 2] = [(260.0, &["qty", "quantity"]), (311.0
 /// One offer of the Shop Search's result list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchRow {
-    /// The store's title as its column shows it, a long one cut ("B>Cards and mo...").
+    /// The store's title as its column shows it, a long one cut ("B>Cards and mo..."): from the
+    /// pixels ([`titled`](Self::titled)) or the OCR.
     pub shop: String,
+    /// Whether the title was read from the pixels, letter by letter in the client's window font
+    /// ([`search_cell`]): exact, and sure as it is. Else it is the OCR's text, which
+    /// [`search_shop_sure`] may confirm.
+    pub titled: bool,
     /// The item (refine in front, the cards from its name), the price, the amount ("Qty.") and
     /// the lines read; the options come from the item window.
     pub row: StoreRow,
@@ -668,6 +673,8 @@ pub struct SearchRow {
     pub index: usize,
     /// The item's name as the row shows it ("Subjugation Team's Ring [1]").
     pub name: String,
+    /// Whether the name was read from the pixels ([`search_cell`]); else it is the OCR's text.
+    pub named: bool,
 }
 
 /// The Shop Search's result list in a read.
@@ -701,7 +708,30 @@ fn search_head(lines: &[TextLine]) -> Option<&TextLine> {
 /// border, each column's text on one height and starting where the window starts it, one
 /// price, an amount, an item of the game (a cut name the one item whose name starts so, a "+"
 /// in front only with its refine). The pixels confirm a row once more ([`search_row_sure`]).
+/// Without the picture every text is the OCR's (the tests and `panelparse` have only the lines);
+/// with it, see [`parse_search_pictured`], which the watcher reads.
 pub fn parse_search(lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
+    search_scan(lines, None, db)
+}
+
+/// The Shop Search's result list of a window from its OCR lines and the picture `crop` they were
+/// read from: as [`parse_search`], but the stores' titles and the items' names come from the
+/// pixels wherever they give them ([`search_cell`]), exact to the letter, the OCR's texts
+/// standing in only where they do not (a tooltip or the cursor over the cell). So a row whose
+/// title or name the OCR lost or garbled ("162 | 103" for "162|103", "BiG shop" for "BiG Shop",
+/// "+9 Subjugation Team's" for "+9 Subjugation Team's Ar..." in 10001_panel.txt, no title at all
+/// in 7552's row 0) is read all the same, and its title is sure ([`SearchRow::titled`]): the
+/// server tells stores by their titles. Over the 14 captures of a market walk with a Shop Search
+/// this reads 94 of the 140 rows the windows show instead of 63, every title exact and 90 of
+/// them sure instead of 56; the rows still missing have no price or amount from the OCR, or a
+/// cut name the game's items do not single out ("Athletic Subjugation Team...").
+pub fn parse_search_pictured(crop: &Rgba, lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
+    search_scan(lines, Some(crop), db)
+}
+
+/// The list as [`parse_search`] reads it, the titles and names from the pixels of `crop` where
+/// there is one and they give them (see [`search_row`]).
+fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Option<SearchScan> {
     let head = search_head(lines)?;
     let (hx, hy) = (head.x, head.y);
     let b = SEARCH_BORDERS.map(|d| hx + d);
@@ -733,7 +763,7 @@ pub fn parse_search(lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
         if cols.iter().all(Vec::is_empty) {
             continue;
         }
-        match search_row(lines, cols, k, hx, db).filter(|_| !astray[k]) {
+        match search_row(lines, cols, k, (hx, hy), crop, db).filter(|_| !astray[k]) {
             Some(r) => out.rows.push(r),
             None => out.skipped += 1,
         }
@@ -741,8 +771,14 @@ pub fn parse_search(lines: &[TextLine], db: &mut Prices) -> Option<SearchScan> {
     Some(out)
 }
 
-/// One row of the Shop Search from the lines of its columns (see [`parse_search`]).
-fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, hx: f32, db: &mut Prices) -> Option<SearchRow> {
+/// One row of the Shop Search from the lines of its columns (see [`parse_search`]; `head` is the
+/// column head's place) and, with the picture `crop`, from the pixels of its cells: the store's
+/// title and the item's name as the window draws them, where the cell shows nothing else
+/// ([`search_cell`]). A text the pixels give stands in for the OCR's, which may be lost or off;
+/// one they do not give is the OCR's.
+fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f32, f32), crop: Option<&Rgba>, db: &mut Prices) -> Option<SearchRow> {
+    let hx = head.0;
+    let cell = |column: usize| crop.and_then(|c| search_cell(c, head, index, column));
     let cy = |i: usize| lines[i].y + lines[i].h / 2.0;
     // A column's text: its lines left to right on one height, the first where the window starts it.
     let text = |ids: &[usize], start: Option<f32>| -> Option<String> {
@@ -754,8 +790,14 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, hx: f32,
         }
         Some(ids.iter().map(|&i| lines[i].text.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" "))
     };
-    let shop = search_shop(&text(&cols[0], Some(hx + SEARCH_TEXT_X[0]))?)?;
-    let name = text(&cols[1], Some(hx + SEARCH_TEXT_X[1]))?;
+    let (shop, titled) = match cell(0) {
+        Some(s) => (s, true),
+        None => (search_shop(&text(&cols[0], Some(hx + SEARCH_TEXT_X[0]))?)?, false),
+    };
+    let (name, named) = match cell(1) {
+        Some(n) => (n, true),
+        None => (text(&cols[1], Some(hx + SEARCH_TEXT_X[1]))?, false),
+    };
     // The amount: digits only.
     let amount: u32 = mend_digits(&text(&cols[2], None)?).trim().parse().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?;
     // The price: one, with its z or in groups of three, nothing else beside it.
@@ -774,7 +816,61 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, hx: f32,
     }
     let mut ids: Vec<usize> = cols.iter().flatten().copied().collect();
     ids.sort_unstable();
-    Some(SearchRow { shop, row: StoreRow { item, price: n.value, amount: Some(amount), lines: ids, affixes: Vec::new(), cards }, index, name })
+    Some(SearchRow { shop, titled, row: StoreRow { item, price: n.value, amount: Some(amount), lines: ids, affixes: Vec::new(), cards }, index, name, named })
+}
+
+/// Where the window puts a row's texts: the cell tops of the window font ([`uifont::CELL`])
+/// tried, from the row's top (from, to). Measured on the 13 captures of a market walk with a Shop
+/// Search, the first ink row of every text that nothing covers (123 cells of the shop column, as
+/// many of the item column) is 7 px under the row's top whatever the text: for "6 seven", "ALDI
+/// NORD" and "GEAR", whose tallest glyphs (digits, capitals) start in the font cell's row 3, as
+/// for "Cheap 3", "162|103" and "Subjugation Team's Ring [1]", whose ascenders, brackets and "|"
+/// start in row 2. So the window lines the texts up by their ink, not by the font's cell, and the
+/// cell top is 4 px under the row's top for the former and 5 for the latter; a text of small
+/// letters only (none in the captures) would have it 2 px under. 1 to 6 are tried, a pixel of
+/// play at both ends for the head's OCR line.
+const SEARCH_CELL_TOPS: (i32, i32) = (1, 7);
+
+/// The text of a cell of the Shop Search's row `index` as the window draws it, from the pixels of
+/// a picture `crop` of the window (`head`: where its column head is): `column` 0 is the store's
+/// title, 1 the item's name, read letter by letter in the client's window font
+/// ([`uifont::read_line`] over the column between its borders, at the cell tops of
+/// [`SEARCH_CELL_TOPS`]), with the dots where the window cut a long text ("+9 Sub Archer ...",
+/// "B>Monster dro...", "+9 Subjugation Team's Ar...") and the "|" of "162|103", which the OCR
+/// loses. The texts are black; where the window is drawn see-through over the ground
+/// (4006_panel.png) they come out as light as (83, 82, 81), so the ink is [`is_ink`] rather than
+/// [`uifont::is_black`]. `None` unless the text starts where the window starts the column's
+/// texts ([`SEARCH_TEXT_X`]; the pen 18 px left of the head's x in all 123 cells, 92 right of it
+/// for the items, a pixel of play for the head's OCR line) and the cell shows the text and
+/// nothing else, as many ink pixels as the text drawn has: a tooltip or the cursor over the cell
+/// (7552's row 4, 4006's rows 7 and 8, 3885's rows 8 and 9), or the cursor's lower end reaching
+/// in from the row above (7552's row 5; 4006's row 9, where the ground also shows through the
+/// see-through window beside the text), leaves ink no glyph explains or ink beside the text.
+/// `None` too for a text without a letter or digit, as [`search_shop`] gives for the OCR's: the
+/// window puts the first ink row 7 px under the row's top whatever the text, so a title of dots
+/// or underscores only stands with its cell top above the tops tried, and lower down its glyphs
+/// draw like "·" (five rows lower) and "¯" (eleven): the glyphs of the table alike but for a
+/// vertical shift are "." and "·", "_" and "–" and "¯", no letter or digit among them, so "..."
+/// would read as "···" and "___" as "¯¯¯", wrong and sure. The rows in 13 captures: 117 titles
+/// and 122 names exact, the 13 cells covered so give nothing, none wrong.
+fn search_cell(crop: &Rgba, head: (f32, f32), index: usize, column: usize) -> Option<String> {
+    let (hx, hy) = head;
+    let top = (hy + SEARCH_ROW0 + SEARCH_ROW_H * index as f32) as i32;
+    let (x0, x1) = ((hx + SEARCH_BORDERS[column] + 3.0) as i32, (hx + SEARCH_BORDERS[column + 1] - 3.0) as i32);
+    let (y0, y1) = (top + 2, top + SEARCH_ROW_H as i32 - 2);
+    let (text, pen, cell) = uifont::read_line(crop, (x0, x1), (top + SEARCH_CELL_TOPS.0, top + SEARCH_CELL_TOPS.1), &is_ink)?;
+    if (pen - (hx + SEARCH_TEXT_X[column]) as i32).abs() > 1 || !text.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    // The cell shows the text and nothing else: as many ink pixels as the text drawn has.
+    let count = |img: &Rgba, x0: i32, y0: i32, x1: i32, y1: i32| -> usize {
+        (y0.max(0)..y1.min(img.h as i32)).map(|y| (x0.max(0)..x1.min(img.w as i32)).filter(|&x| is_ink(img.px(x as u32, y as u32))).count()).sum()
+    };
+    let (w, h) = ((x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32);
+    let mut drawn = Rgba::new(w, h);
+    drawn.data.fill(255);
+    uifont::paint(&mut drawn, pen - x0, cell - y0, &text, [0, 0, 0, 255])?;
+    (count(crop, x0, y0, x1, y1) == count(&drawn, 0, 0, w as i32, h as i32)).then_some(text)
 }
 
 /// A store's title from the Shop Search's column, its dots where the window cut it as the window
@@ -868,7 +964,9 @@ pub fn search_kind(crop: &Rgba, head: (f32, f32)) -> Option<StoreKind> {
 /// reads only the OCR's lines): its price is one read from the pixels ([`price_cells`]) at its
 /// height, and every dark pixel in its columns of the shop, the item and the amount lies in a
 /// line the OCR read in the row. A cursor or a tooltip over the row, and letters the OCR lost
-/// ("+9 Subjugation Team's" of "+9 Subjugation Team's Ar..."), leave dark pixels outside.
+/// ("+9 Subjugation Team's" of "+9 Subjugation Team's Ar..."), leave dark pixels outside. A
+/// column whose text the pixels gave ([`SearchRow::titled`], [`SearchRow::named`]) holds that
+/// text and nothing else by that reading ([`search_cell`]), whatever the OCR made of it.
 pub fn search_row_sure(crop: &Rgba, lines: &[TextLine], scan: &SearchScan, row: &SearchRow, prices: &[PriceCell]) -> bool {
     let (hx, hy) = scan.head;
     let b = SEARCH_BORDERS.map(|d| hx + d);
@@ -889,11 +987,12 @@ pub fn search_row_sure(crop: &Rgba, lines: &[TextLine], scan: &SearchScan, row: 
         .collect();
     let (y0, y1) = ((top + 3.0).max(0.0) as u32, ((top + SEARCH_ROW_H - 3.0).max(0.0) as u32).min(crop.h));
     let (x0, x1) = ((b[0] + 3.0).max(0.0) as u32, ((b[3] - 3.0).max(0.0) as u32).min(crop.w));
+    let pixels = |fx: f32| (row.titled && fx < b[1]) || (row.named && fx > b[1] && fx < b[2]);
     let mut stray = 0;
     for y in y0..y1 {
         for x in x0..x1 {
             let (fx, fy) = (x as f32, y as f32);
-            if b[1..3].iter().any(|&bx| (fx - bx).abs() <= 3.0) || !is_ink(crop.px(x, y)) {
+            if b[1..3].iter().any(|&bx| (fx - bx).abs() <= 3.0) || pixels(fx) || !is_ink(crop.px(x, y)) {
                 continue;
             }
             if !boxes.iter().any(|r| fx >= r[0] && fx <= r[2] && fy >= r[1] && fy <= r[3]) {
@@ -981,16 +1080,20 @@ fn list_glyph(c: char) -> Option<Vec<&'static str>> {
 }
 
 /// Whether the pixels of the Shop Search's row `row` in a picture `crop` of its window show its
-/// store's title exactly as read ([`SearchRow::shop`]). The OCR misreads letters inside its box
-/// ("162 | 103" and "162 103" for "162|103", "BiG shop" for "BiG Shop", "+9 Sub Archer" for "+9
-/// Sub Archer ..."), and the server tells stores by their titles. The column's ink in runs of
-/// columns with ink: the font leaves 1 to 3 empty columns between two letters of a word, 4 to 7
-/// for a space, none after an "f" (its bar touches the next letter: "ff" of "Stuff" is one run).
-/// Each run is the glyphs of the title's next letters in the client's list font ([`list_glyph`])
-/// side by side on one baseline, the spaces where the title has them, nothing else in the cell.
-/// A title with a character the font table does not know, or with two spaces in a row, is not
-/// sure.
+/// store's title exactly as read ([`SearchRow::shop`]). A title read from the pixels
+/// ([`SearchRow::titled`]) is sure as it is. The OCR's needs confirming: the OCR misreads
+/// letters inside its box ("162 | 103" and "162 103" for "162|103", "BiG shop" for "BiG Shop",
+/// "+9 Sub Archer" for "+9 Sub Archer ..."), and the server tells stores by their titles. The
+/// column's ink in runs of columns with ink: the font leaves 1 to 3 empty columns between two
+/// letters of a word, 4 to 7 for a space, none after an "f" (its bar touches the next letter:
+/// "ff" of "Stuff" is one run). Each run is the glyphs of the title's next letters in the
+/// client's list font ([`list_glyph`]) side by side on one baseline, the spaces where the title
+/// has them, nothing else in the cell. A title with a character the font table does not know,
+/// or with two spaces in a row, is not sure.
 pub fn search_shop_sure(crop: &Rgba, scan: &SearchScan, row: &SearchRow) -> bool {
+    if row.titled {
+        return true;
+    }
     let (hx, hy) = scan.head;
     let top = hy + SEARCH_ROW0 + SEARCH_ROW_H * row.index as f32;
     let (x0, x1) = ((hx + SEARCH_BORDERS[0] + 3.0).max(0.0) as u32, ((hx + SEARCH_BORDERS[1] - 3.0).max(0.0) as u32).min(crop.w));
@@ -4339,7 +4442,7 @@ impl ShopWatch {
         db: &mut Prices,
         out: &mut Outcome,
     ) {
-        let read = parse_search(lines, db);
+        let read = parse_search_pictured(crop, lines, db);
         let enchant = parse_enchant_window(lines);
         if read.is_none() && enchant.is_none() && info.is_none() && self.search.key.is_none() {
             return;
@@ -4408,13 +4511,15 @@ impl ShopWatch {
                 ready.push(SearchOffer { kind, shop: r.shop.clone(), row: StoreRow { lines: Vec::new(), affixes: Vec::new(), ..r.row.clone() } });
             }
             out.notes.push(format!(
-                "Shop-Suche ({}): {} Zeilen gelesen, {} nicht sicher (davon {} der Ladentitel), {} unlesbar, {} Ausrüstung wartet aufs Item-Fenster, {} zweimal mit gleichem Titel, Item und Preis zurückgehalten{}",
+                "Shop-Suche ({}): {} Zeilen gelesen ({} Ladentitel und {} Itemnamen aus den Pixeln), {} nicht sicher (davon {} der Ladentitel), {} unlesbar, {} Ausrüstung wartet aufs Item-Fenster, {} zweimal mit gleichem Titel, Item und Preis zurückgehalten{}",
                 match s.kind {
                     Some(StoreKind::Vending) => "Verkauf",
                     Some(StoreKind::Buying) => "Ankauf",
                     None => "Art nicht erkannt, nichts gesendet",
                 },
                 s.rows.len(),
+                s.rows.iter().filter(|r| r.titled).count(),
+                s.rows.iter().filter(|r| r.named).count(),
                 unsure,
                 titled.iter().filter(|t| !**t).count(),
                 scan.skipped,
@@ -7932,13 +8037,238 @@ mod search_tests {
         assert!(search_row_sure(&below, &lines, &scan, &scan.rows[0], &prices));
     }
 
+    /// Draws a text of a Shop Search cell as the window does, in the client's window font
+    /// ([`uifont::paint`]) with its first ink row 7 px under the row's top `top` (see
+    /// [`SEARCH_CELL_TOPS`]).
+    fn draw_cell(img: &mut Rgba, pen: i32, top: i32, text: &str) {
+        let rows = text.chars().filter_map(uifont::glyph).fold(0u16, |m, g| g.cols.iter().fold(m, |a, &c| a | c));
+        uifont::paint(img, pen, top + 7 - rows.trailing_zeros() as i32, text, [0, 0, 0, 255]).unwrap_or_else(|| panic!("{text:?} not in the font"));
+    }
+
+    /// A Shop Search painted in the client's window font, its head "Shop Name" at (100, 80), with
+    /// the lines the OCR gives for it: the title the OCR did not read (row 0), one it misread
+    /// ("BiG shop" for "BiG Shop", row 1), an item's name it cut ("+9 Subjugation Team's" for "+9
+    /// Subjugation Team's Ar...", row 2); the cursor over a title (row 3) and a tooltip's text
+    /// beside an item's name (row 4) leave the cell to the OCR. Without the picture the rows 0
+    /// and 2 are lost; with it every row is read, the titles and names from the pixels where
+    /// they give them, and a row read so is sure. A title of small letters only is read where
+    /// the window would put it, a text that does not start where the window starts the column's
+    /// texts is not read as the row's.
+    #[test]
+    fn the_titles_and_names_come_from_the_pixels() {
+        let mut db = Prices::embedded();
+        let (hx, hy) = (100, 80);
+        let mut lines = vec![tl(hx as f32, hy as f32, 63.0, 13.0, "Shop Name"), tl(hx as f32 + 260.0, hy as f32, 23.0, 12.0, "Qty."), tl(hx as f32 + 311.0, hy as f32, 26.0, 10.0, "Price")];
+        let mut img = Rgba::new(520, 260);
+        img.data.fill(255);
+        // (the title the OCR read, the title drawn; the name read, the name drawn)
+        let rows = [
+            (None, "Shop A", "Hydra Card", "Hydra Card"),
+            (Some("BiG shop"), "BiG Shop", "Hydra Card", "Hydra Card"),
+            (Some("Shop F"), "Shop F", "+9 Subjugation Team's", "+9 Subjugation Team's Ar..."),
+            (Some("Shop G"), "Shop G", "Hydra Card", "Hydra Card"),
+            (Some("Shop H"), "Shop H", "Hydra Card", "Hydra Card"),
+        ];
+        for (k, &(read, shop, name_read, name)) in rows.iter().enumerate() {
+            let top = hy + 15 + 25 * k as i32;
+            let ty = (top + 7) as f32;
+            if let Some(read) = read {
+                lines.push(tl(hx as f32 - 18.0, ty, 6.0 * read.len() as f32, 10.0, read));
+            }
+            draw_cell(&mut img, hx - 18, top, shop);
+            lines.push(tl(hx as f32 + 92.0, ty, 6.0 * name_read.len() as f32, 13.0, name_read));
+            draw_cell(&mut img, hx + 92, top, name);
+            let amount = tl(hx as f32 + 269.0, ty, 6.0, 10.0, "1");
+            ink(&mut img, &amount);
+            lines.push(amount);
+            lines.push(tl(hx as f32 + 300.0, ty, 61.0, 12.0, "510,000 z"));
+            draw_price(&mut img, hx as u32 + 300, top as u32 + 7, "510,000 Z");
+        }
+        // Row 3: the cursor over the title; row 4: a tooltip's text beside the item's name.
+        fill(&mut img, hx as u32 + 30, (hy + 15 + 75 + 9) as u32, 6, 8, [0, 0, 0]);
+        uifont::paint(&mut img, hx + 92 + 90, hy + 15 + 100 + 2, "Shop H", [0, 0, 0, 255]).unwrap();
+        // The lines alone: the rows with a title and a whole name.
+        let lined = parse_search(&lines, &mut db).unwrap();
+        assert_eq!(lined.rows.iter().map(|r| (r.index, r.shop.as_str(), r.titled, r.name.as_str())).collect::<Vec<_>>(), [(1, "BiG shop", false, "Hydra Card"), (3, "Shop G", false, "Hydra Card"), (4, "Shop H", false, "Hydra Card")]);
+        assert_eq!(lined.skipped, 2);
+        // With the picture.
+        let scan = parse_search_pictured(&img, &lines, &mut db).unwrap();
+        assert_eq!(scan.skipped, 0);
+        type Row<'a> = (usize, &'a str, bool, &'a str, bool, &'a str);
+        let got: Vec<Row> = scan.rows.iter().map(|r| (r.index, r.shop.as_str(), r.titled, r.name.as_str(), r.named, r.row.item.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (0, "Shop A", true, "Hydra Card", true, "Hydra Card"),
+                (1, "BiG Shop", true, "Hydra Card", true, "Hydra Card"),
+                (2, "Shop F", true, "+9 Subjugation Team's Ar...", true, "+9 Subjugation Team's Armor"),
+                (3, "Shop G", false, "Hydra Card", true, "Hydra Card"),
+                (4, "Shop H", true, "Hydra Card", false, "Hydra Card"),
+            ]
+        );
+        // A title from the pixels is sure; the OCR's under the cursor is not, nor is its row; the
+        // tooltip's text in the item's cell leaves that row unsure too.
+        let prices = price_cells(&img);
+        assert_eq!(prices.len(), 5, "{prices:?}");
+        let sure: Vec<(bool, bool)> = scan.rows.iter().map(|r| (search_shop_sure(&img, &scan, r), search_row_sure(&img, &lines, &scan, r, &prices))).collect();
+        assert_eq!(sure, [(true, true), (true, true), (true, true), (false, false), (true, false)]);
+        // The cells on their own: nothing where the cursor or the tooltip is, nor from an empty
+        // row. A title of small letters only stands with its cell top 2 px under the row's top
+        // (row 5, see `SEARCH_CELL_TOPS`); a text that does not start where the window starts the
+        // column's texts is not the row's (row 6, 6 px to the right: a tooltip's).
+        assert_eq!(search_cell(&img, scan.head, 0, 0).as_deref(), Some("Shop A"));
+        assert_eq!(search_cell(&img, scan.head, 3, 0), None);
+        assert_eq!(search_cell(&img, scan.head, 4, 1), None);
+        assert_eq!(search_cell(&img, scan.head, 5, 0), None);
+        draw_cell(&mut img, hx - 18, hy + 15 + 125, "mvp zone");
+        draw_cell(&mut img, hx - 18 + 6, hy + 15 + 150, "Shop K");
+        assert_eq!(search_cell(&img, scan.head, 5, 0).as_deref(), Some("mvp zone"));
+        assert_eq!(search_cell(&img, scan.head, 6, 0), None);
+    }
+
+    /// A title without a letter or digit is not read from the pixels. The window puts the first
+    /// ink row of a text 7 px under the row's top whatever the text, so a title of dots or
+    /// underscores only ("...", "___", ". . .") stands with its cell top above the tops tried
+    /// ([`SEARCH_CELL_TOPS`]), and lower down its glyphs draw like "···" (five rows lower),
+    /// "¯¯¯" (eleven) and "· · ·" (the glyphs of the table alike but for a vertical shift, no
+    /// letter or digit among them): read there it would be the wrong title, and sure. Such a
+    /// title is left to the OCR, whose [`search_shop`] does not take it either, so the row is
+    /// lost as it was without the picture; a letter or digit pins the cell top, and "...SALE..."
+    /// and "a..." read as they stand.
+    #[test]
+    fn a_title_without_a_letter_or_digit_is_not_read_from_the_pixels() {
+        let mut db = Prices::embedded();
+        let (hx, hy) = (100, 80);
+        let mut lines = vec![tl(hx as f32, hy as f32, 63.0, 13.0, "Shop Name"), tl(hx as f32 + 260.0, hy as f32, 23.0, 12.0, "Qty."), tl(hx as f32 + 311.0, hy as f32, 26.0, 10.0, "Price")];
+        let mut img = Rgba::new(520, 260);
+        img.data.fill(255);
+        // (the title drawn, what it would read as lower down, the title the OCR read)
+        let rows = [("...", Some("···"), "..."), ("___", Some("¯¯¯"), "___"), (". . .", Some("· · ·"), ". . ."), ("...SALE...", None, "...SALE..."), ("a...", None, "a...")];
+        for (k, &(shop, _, read)) in rows.iter().enumerate() {
+            let top = hy + 15 + 25 * k as i32;
+            let ty = (top + 7) as f32;
+            draw_cell(&mut img, hx - 18, top, shop);
+            lines.push(tl(hx as f32 - 18.0, ty, 6.0 * read.len() as f32, 10.0, read));
+            draw_cell(&mut img, hx + 92, top, "Hydra Card");
+            lines.push(tl(hx as f32 + 92.0, ty, 60.0, 13.0, "Hydra Card"));
+            let amount = tl(hx as f32 + 269.0, ty, 6.0, 10.0, "1");
+            ink(&mut img, &amount);
+            lines.push(amount);
+            lines.push(tl(hx as f32 + 300.0, ty, 61.0, 12.0, "510,000 z"));
+            draw_price(&mut img, hx as u32 + 300, top as u32 + 7, "510,000 Z");
+        }
+        let head = (hx as f32, hy as f32);
+        for (k, &(shop, twin, _)) in rows.iter().enumerate() {
+            let want = if twin.is_some() { None } else { Some(shop) };
+            assert_eq!(search_cell(&img, head, k, 0).as_deref(), want, "row {k} {shop:?} (would read as {twin:?})");
+            assert_eq!(search_cell(&img, head, k, 1).as_deref(), Some("Hydra Card"), "row {k}");
+        }
+        // The rows of dots and underscores are lost, with the picture as without it.
+        let lined = parse_search(&lines, &mut db).unwrap();
+        assert_eq!(lined.rows.iter().map(|r| (r.index, r.shop.as_str())).collect::<Vec<_>>(), [(3, "...SALE..."), (4, "a...")]);
+        assert_eq!(lined.skipped, 3);
+        let scan = parse_search_pictured(&img, &lines, &mut db).unwrap();
+        assert_eq!(scan.rows.iter().map(|r| (r.index, r.shop.as_str(), r.titled, r.named)).collect::<Vec<_>>(), [(3, "...SALE...", true, true), (4, "a...", true, true)]);
+        assert_eq!(scan.skipped, 3);
+    }
+
+    /// The lines of a capture as the test mode saved them (`X_panel.txt`, "x y w h | text").
+    fn saved_lines(path: &std::path::Path) -> Vec<TextLine> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| {
+                let (pos, t) = l.split_once(" | ")?;
+                let n: Vec<f32> = pos.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 4).then(|| tl(n[0], n[1], n[2], n[3], t))
+            })
+            .collect()
+    }
+
+    /// The Shop Search windows of a market walk (`market/X_panel.png`, their checked truth
+    /// `X_truth.json`): the title cell of every row of the 13 pages reads from the pixels as the
+    /// window shows it ("shop_name", with the dots and the "|" the OCR loses: "+9 Sub Archer
+    /// ...", "B>Monster dro...", "162|103") or, where a tooltip or the cursor covers it, not at
+    /// all: the rows the truth leaves without a title (7552's row 4, 3012's row 6, 180277's and
+    /// 180345's row 5, 3816's rows 7 and 8, 3885's row 7), 4006's rows 7 and 8 (the cursor and
+    /// its tooltip), 3885's rows 8 and 9 (the pointer, the tooltip's lower edge), and 4006's row
+    /// 9 and 7552's row 5, where the cursor over the row above reaches into the cell (in 4006
+    /// the ground shows through the see-through window beside the text too). The item cell
+    /// reads the name shown ("name_shown") or nothing. Read with the OCR
+    /// lines the test mode saved (`X_panel.txt`, from before the
+    /// prices were read a second time, so few rows have one), the rows have their titles from
+    /// the pixels and are sure, the covered ones the OCR's, not sure unless the list font
+    /// confirms them.
+    #[test]
+    fn the_shop_searches_titles_read_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let dir = crate::testdata::path().join("market");
+        let mut db = Prices::embedded();
+        let mut titles = std::collections::BTreeSet::new();
+        let cursor = [("4006", 7), ("4006", 8), ("4006", 9), ("3885", 8), ("3885", 9), ("7552", 5)];
+        let (mut exact, mut covered, mut names) = (0, 0, 0);
+        let (mut rows, mut titled, mut named) = (0, 0, 0);
+        for stem in ["10001", "3012", "3755", "3816", "3885", "4809", "4880", "9059", "9940", "180277", "180345", "7552", "4006"] {
+            let crop = crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap();
+            let lines = saved_lines(&dir.join(format!("{stem}_panel.txt")));
+            let truth: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{stem}_truth.json"))).unwrap()).unwrap();
+            let win = truth["windows"].as_array().unwrap().iter().find(|w| w["kind"] == "shop_search").unwrap();
+            let truth_rows = win["rows"].as_array().unwrap();
+            let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap_or_else(|| panic!("{stem}: no search read"));
+            let shown = |index: usize| truth_rows[index]["shop_name"].as_str().unwrap_or_default();
+            let hidden = |index: usize| shown(index).is_empty() || cursor.contains(&(stem, index));
+            // Every cell of the page from the pixels alone.
+            for (index, t) in truth_rows.iter().enumerate() {
+                let title = search_cell(&crop, scan.head, index, 0);
+                if hidden(index) {
+                    assert_eq!(title, None, "{stem} row {index}");
+                    covered += 1;
+                } else {
+                    assert_eq!(title.as_deref(), Some(shown(index)), "{stem} row {index}");
+                    titles.insert(shown(index).to_string());
+                    exact += 1;
+                }
+                if let Some(name) = search_cell(&crop, scan.head, index, 1) {
+                    assert_eq!(name, t["name_shown"].as_str().unwrap(), "{stem} row {index}");
+                    names += 1;
+                }
+            }
+            // The rows read with the lines.
+            for r in &scan.rows {
+                rows += 1;
+                if hidden(r.index) {
+                    assert!(!r.titled, "{stem} row {}: {:?} from the pixels under a tooltip", r.index, r.shop);
+                    if search_shop_sure(&crop, &scan, r) {
+                        assert_eq!(r.shop, shown(r.index), "{stem} row {}", r.index);
+                    }
+                } else {
+                    assert_eq!((r.shop.as_str(), r.titled), (shown(r.index), true), "{stem} row {}", r.index);
+                    assert!(search_shop_sure(&crop, &scan, r), "{stem} row {}", r.index);
+                }
+                titled += r.titled as usize;
+                if r.named {
+                    assert_eq!(r.name, truth_rows[r.index]["name_shown"].as_str().unwrap(), "{stem} row {}", r.index);
+                    named += 1;
+                }
+            }
+        }
+        eprintln!("Zellen: {exact} Ladentitel exakt, {covered} verdeckte leer, {names} Itemnamen; mit den gespeicherten Zeilen: {rows} Zeilen, {titled} Ladentitel und {named} Itemnamen aus den Pixeln");
+        let want = ["6 seven", "Cheap 3", "ALDI NORD", "MVP", "BiG Shop", "+9 Sub Archer ...", "GEAR", "Thief Essence", "Sub and Stuff", "Cloopippo", "162|103", "CHEAP RING", "B>Monster dro...", "Dungeon Stuff"];
+        let missing: Vec<&str> = want.iter().copied().filter(|t| !titles.contains(*t)).collect();
+        assert!(missing.is_empty(), "titles not read: {missing:?}");
+        assert_eq!((exact, covered), (117, 13));
+        assert!(names >= 110 && rows >= 26 && titled >= 25 && named >= 26, "{names} names, {rows} rows, {titled} titled, {named} named");
+    }
+
     #[test]
     fn equipment_needs_its_item_window() {
         let row = |name: &str, item: &str, cards: &[&str]| SearchRow {
             shop: "Shop A".into(),
+            titled: false,
             row: StoreRow { item: item.into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: cards.iter().map(|c| c.to_string()).collect() },
             index: 0,
             name: name.into(),
+            named: false,
         };
         let unknown = |_: &str| None;
         let plain = |_: &str| Some(false);
@@ -7988,7 +8318,7 @@ mod search_tests {
     fn the_store_title_letter_by_letter() {
         let head = (100.0, 40.0);
         let scan = SearchScan { head, ..Default::default() };
-        let row = |shop: &str| SearchRow { shop: shop.into(), row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new() }, index: 1, name: "Hydra Card".into() };
+        let row = |shop: &str| SearchRow { shop: shop.into(), titled: false, row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new() }, index: 1, name: "Hydra Card".into(), named: false };
         // Row 1: from 15 + 25 px under the head, the title 18 px left of it, its baseline 16 px
         // under the row's top.
         let pic = |title: &str| {
@@ -8327,9 +8657,9 @@ mod search_tests {
     }
 
     /// The Shop Search windows of a market walk (`market/X_panel.png`), read as the watcher reads
-    /// them (`read_window`, the Windows OCR), against their checked truth (`X_truth.json`): no row
-    /// read wrong, by the lines alone or confirmed by the pixels; the radio buttons say vending
-    /// shops; the light blue is the picked row.
+    /// them (`read_window`, the Windows OCR, the titles and names from the pixels), against their
+    /// checked truth (`X_truth.json`): no row read wrong, by the lines alone or confirmed by the
+    /// pixels; the radio buttons say vending shops; the light blue is the picked row.
     #[cfg(windows)]
     #[test]
     fn the_shop_searches_of_a_market_walk() {
@@ -8341,7 +8671,7 @@ mod search_tests {
         let dir = crate::testdata::path().join("market");
         let mut db = Prices::embedded();
         let (mut windows, mut want, mut read, mut sure) = (0, 0, 0, 0);
-        let (mut titled, mut titles_known, mut titles_right) = (0, 0, 0);
+        let (mut titled, mut pixels, mut titles_known, mut titles_right) = (0, 0, 0, 0);
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(stem) = name.strip_suffix("_truth.json") else { continue };
@@ -8350,7 +8680,7 @@ mod search_tests {
             windows += 1;
             let crop = crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap();
             let WindowRead { lines, prices, .. } = read_window(&crop, &mut Prices::embedded(), &mut ocr).unwrap();
-            let scan = parse_search(&lines, &mut db).unwrap_or_else(|| panic!("{stem}: no search read"));
+            let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap_or_else(|| panic!("{stem}: no search read"));
             let truth_rows = win["rows"].as_array().unwrap();
             want += truth_rows.len();
             let fold_name = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
@@ -8367,13 +8697,14 @@ mod search_tests {
                 );
                 sure += search_row_sure(&crop, &lines, &scan, r, &prices) as usize;
                 // The store's title, where the truth has it (a title covered by a tooltip has
-                // none): one the pixels confirm is the one the window shows.
+                // none): one from the pixels, or one they confirm, is the one the window shows.
                 let shown = t["shop_name"].as_str().unwrap_or_default();
                 titles_known += !shown.is_empty() as usize;
                 titles_right += (r.shop == shown) as usize;
+                pixels += r.titled as usize;
                 if search_shop_sure(&crop, &scan, r) {
                     titled += 1;
-                    assert_eq!(r.shop, shown, "{stem} row {}: the title confirmed by the pixels", r.index);
+                    assert_eq!(r.shop, shown, "{stem} row {}: the title {}", r.index, if r.titled { "from the pixels" } else { "confirmed by the pixels" });
                 }
             }
             assert_eq!(search_kind(&crop, scan.head), Some(StoreKind::Vending), "{stem}");
@@ -8382,10 +8713,11 @@ mod search_tests {
                 assert_eq!(search_picked(&crop, scan.head), picked, "{stem}");
             }
         }
-        eprintln!("{windows} Shop-Suche-Fenster, {want} Zeilen: {read} gelesen, {sure} von den Pixeln bestätigt; Ladentitel: {titles_right} so gelesen, wie sie dastehen, {titled} Buchstabe für Buchstabe bestätigt ({titles_known} Zeilen mit Titel in der Wahrheit)");
-        // 2891 and 180132 show no rows (too many results); more captures may come.
+        eprintln!("{windows} Shop-Suche-Fenster, {want} Zeilen: {read} gelesen, {sure} von den Pixeln bestätigt; Ladentitel: {titles_right} so gelesen, wie sie dastehen, {pixels} aus den Pixeln, {titled} sicher ({titles_known} Zeilen mit Titel in der Wahrheit)");
+        // 2891 and 180132 show no rows (too many results); more captures may come. The pixels
+        // read 94 rows with 90 titles from the pixels in a run; the OCR varies a little run by run.
         assert!(windows >= 14, "{windows}");
-        assert!(read >= 60 && sure >= 55 && titled >= 40, "{read} read, {sure} sure, {titled} titles sure");
+        assert!(read >= 85 && sure >= 80 && pixels >= 80 && titled >= 80, "{read} read, {sure} sure, {pixels} titles from the pixels, {titled} titles sure");
     }
 
     /// Windows OCR as the tracker runs it on the market's pictures (`engine::market_scan`).

@@ -3,14 +3,16 @@
 //! them (kind, merchant, rows with refine, cards and options), the item window, the title of
 //! an enchantment's description window ("enchant_window") and the rows of the Shop Search
 //! ("search": shop, item, price, amount, cards), if any. No OCR is run again, so the output is
-//! exactly what the tracker made of those lines. The watcher confirms the search's rows by the
-//! picture's pixels besides: where the picture is found (`X_panel.png` next to the lines, else in
-//! the test data's `market` folder, see `grindwatch::testdata`), each row says whether they do
-//! ("sure": the row and its store's title, "row_sure": the row without its title, "shop_sure":
-//! the title letter by letter), else null.
+//! exactly what the tracker made of those lines. The watcher reads the search's stores' titles
+//! and items' names from the picture's pixels and confirms its rows by them besides: where the
+//! picture is found (`X_panel.png` next to the lines, else in the test data's `market` folder,
+//! see `grindwatch::testdata`), the rows are read with it (`parse_search_pictured`) and each row
+//! says whether its title and name came from the pixels ("titled", "named") and whether the
+//! pixels confirm it ("sure": the row and its store's title, "row_sure": the row without its
+//! title, "shop_sure": the title letter by letter), else null.
 //! `cargo run --release --example panelparse -- file_panel.txt ...`
 use grindwatch::imageops::{load_png_rgba, Rgba};
-use grindwatch::market_ocr::{panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
+use grindwatch::market_ocr::{panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
 use grindwatch::TextLine;
 use std::path::Path;
 
@@ -41,8 +43,13 @@ fn main() {
         let l = lines(&text);
         let scan = parse_store(&l, &mut db);
         let info = parse_item_info(&l, &mut db);
-        let search = parse_search(&l, &mut db);
-        let crop = search.as_ref().and_then(|_| picture(&path));
+        let lined = parse_search(&l, &mut db);
+        // With the picture the titles and names come from its pixels, as the tracker reads them.
+        let crop = lined.as_ref().and_then(|_| picture(&path));
+        let search = match &crop {
+            Some(c) => parse_search_pictured(c, &l, &mut db),
+            None => lined,
+        };
         let prices = crop.as_ref().map(|c| price_cells(&panel_for_ocr(c, picked_band(c)))).unwrap_or_default();
         let out = serde_json::json!({
             "file": path,
@@ -64,7 +71,7 @@ fn main() {
                     let shop_sure = crop.as_ref().map(|c| search_shop_sure(c, &s, r));
                     let row_sure = crop.as_ref().map(|c| search_row_sure(c, &l, &s, r, &prices));
                     let sure = row_sure.map(|ok| ok && shop_sure == Some(true));
-                    serde_json::json!({"shop": r.shop, "item": r.row.item, "price": r.row.price, "amount": r.row.amount, "cards": r.row.cards, "index": r.index, "name": r.name, "sure": sure, "row_sure": row_sure, "shop_sure": shop_sure})
+                    serde_json::json!({"shop": r.shop, "titled": r.titled, "item": r.row.item, "price": r.row.price, "amount": r.row.amount, "cards": r.row.cards, "index": r.index, "name": r.name, "named": r.named, "sure": sure, "row_sure": row_sure, "shop_sure": shop_sure})
                 }).collect::<Vec<_>>(),
             })),
         });
