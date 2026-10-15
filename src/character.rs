@@ -185,10 +185,7 @@ impl CharRuntime {
                 BarEvent::Baseline => self.bar_epoch = (self.session.base as f64, self.session.active_secs),
                 BarEvent::Gain(_) | BarEvent::LevelUp | BarEvent::NoTable(_) => {
                     bar_gain = true;
-                    if self.session.state != crate::session::State::Paused {
-                        self.session.wake(inp.now);
-                        self.session.last_event = Some(inp.now);
-                    }
+                    self.session.activity(inp.now);
                 }
                 // A shrinking bar is not reported as a death: teleports, loading screens and covered
                 // bars produce the same picture, and RO Zero has no reliable death penalty to see.
