@@ -1859,15 +1859,19 @@ const TITLE_GAP: f32 = 6.0;
 /// The merchant's title from the read of the title bar on its own (`title`, see [`read_window`])
 /// in the place of what the read of the window made of it: the topmost line of `title` that names a
 /// merchant goes in, every line of the window's read on it goes: one across it whose centre stands
-/// at its height, or whose box overlaps its box (the OCR stretches the box of a title bar it
-/// misreads: "*Merchant op—OePhiltns" of 141564_panel.png starts 14 rows above the title's letters
-/// and ends 3 rows into them; left in, it stood above the title and was taken for the merchant).
+/// at its height, or whose box begins above it and reaches into it (the OCR stretches the box of a
+/// title bar it misreads upwards: "*Merchant op—OePhiltns" of 141564_panel.png starts 14 rows
+/// above the title's letters and ends 3 rows into them; left in, it stood above the title and was
+/// taken for the merchant). A line begun below the title's top stays unless its centre is at the
+/// title's height: the OCR's box of a row begins up to 11 rows above the row's letters (the first
+/// row of 141564 at 94, its letters at 105, the title's cell ending at 94; 147653's 2 rows below
+/// the cell), and a row that overlaps the title's box so is a row still.
 fn with_title(lines: &mut Vec<TextLine>, title: &[TextLine]) {
     let Some(t) = title.iter().filter(|l| merchant_in_title(&l.text).is_some()).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
     let cy = t.y + t.h / 2.0;
     lines.retain(|l| {
         let across = l.x < t.x + t.w && l.x + l.w > t.x;
-        let on_it = (l.y + l.h / 2.0 - cy).abs() <= t.h.max(l.h) * 0.6 || (l.y < t.y + t.h && l.y + l.h > t.y);
+        let on_it = (l.y + l.h / 2.0 - cy).abs() <= t.h.max(l.h) * 0.6 || (l.y < t.y && l.y + l.h > t.y);
         !(across && on_it)
     });
     lines.push(t.clone());
@@ -5973,6 +5977,45 @@ mod tests {
         assert!(!r.title.as_ref().is_some_and(|t| t.pixels), "4136: {:?}", r.title);
         let s = parse_store(&r.lines, &mut db);
         assert_eq!((s.merchant, n), (None, if r.title.is_some() { 2 } else { 1 }));
+    }
+
+    #[test]
+    fn a_row_whose_box_begins_in_the_titles_cell_stays() {
+        // The OCR's box of a row begins well above the row's letters: the first row's of
+        // 141564_panel.png at 94, 11 rows above its letters and exactly at the bottom of the
+        // title's cell (top 80), 147653's 2 rows below it. The title bar's pixel line takes the
+        // title bar's misreads off the read, the one at its height and the one the OCR stretched
+        // up over it, and leaves the row be, however early its box begins.
+        let mut db = Prices::embedded();
+        let mut img = Rgba::new(300, 120);
+        img.data.fill(255);
+        draw_price(&mut img, 206, 52, "150,000 Z", [0, 0, 255], None);
+        uifont::paint(&mut img, 16, 30, "Merchant Shop - Bandito", [0, 0, 0, 255]).unwrap();
+        // The title's letters stand in rows 32 to 41, its cell ends at 44.
+        let whole = vec![
+            TextLine { text: "*Merchant op—OePhiltns".into(), x: 7.0, y: 18.0, w: 159.0, h: 17.0 },
+            TextLine { text: "op andito -".into(), x: 81.0, y: 32.0, w: 91.0, h: 13.0 },
+            TextLine { text: "Driller Card".into(), x: 76.0, y: 42.0, w: 57.0, h: 23.0 },
+            TextLine { text: "150,000 z".into(), x: 206.0, y: 52.0, w: 56.0, h: 12.0 },
+        ];
+        let mut n = 0;
+        let r = read_window(&img, &mut db, &mut |_: &Rgba| {
+            n += 1;
+            Some(whole.clone())
+        })
+        .unwrap();
+        assert_eq!(n, 1, "the title bar came from the pixels");
+        let texts: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Driller Card", "150,000 z", "Merchant Shop - Bandito"]);
+        let s = parse_store(&r.lines, &mut db);
+        assert_eq!(s.merchant.as_deref(), Some("Bandito"));
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), [("Driller Card", 150_000)]);
+        // The same with the title bar read by the OCR (its box 1 row higher than the pixels'):
+        // the row stays as well.
+        let mut lines = whole.clone();
+        with_title(&mut lines, &[TextLine { text: "Merchant Shop - Bandito".into(), x: 16.0, y: 31.0, w: 140.0, h: 13.0 }]);
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Driller Card", "150,000 z", "Merchant Shop - Bandito"]);
     }
 
     #[test]
