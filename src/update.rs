@@ -3,7 +3,7 @@
 //! its SHA-256 in `Grindwatch.exe.sha256` (see `market_server::release_files`). Its answer has
 //! the form of a GitHub release, so a release repository could take over again.
 //!
-//! * Check: at start and every 6 hours a GET of the version on offer (a conditional request with
+//! * Check: at start and every hour a GET of the version on offer (a conditional request with
 //!   the last ETag costs nothing, a rate limit is waited out, and after any other failure the
 //!   next try comes in a quarter hour). A newer version only shows a button; nothing is
 //!   installed without the player's click.
@@ -46,7 +46,9 @@ pub const AFTER_UPDATE: &str = "--nach-update";
 /// Environment variable with another URL for the release JSON (a local test server).
 pub const URL_VAR: &str = "GRINDWATCH_UPDATE_URL";
 
-pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// One small request (about 1.5 KB) an hour: a new version shows its button the same hour, not
+/// up to six hours later, which on a day of several releases left players without a button.
+pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// Next try after a failed check, whatever failed (offline at autostart, the tunnel to the server
 /// down, a certificate problem on the way): one small request every quarter hour costs nothing,
 /// and six hours without a button are long. Only a rate limit is waited out as the server asks.
@@ -866,7 +868,7 @@ impl Updater {
     }
 }
 
-/// One check, the way the 6-hour cycle does it: the state follows (`checking`, `available`,
+/// One check, the way the hourly cycle does it: the state follows (`checking`, `available`,
 /// `checked`), the window is woken, the notes get a line.
 fn check<'a>(checker: &mut Checker, lock: &impl Fn() -> MutexGuard<'a, State>, wake: &impl Fn(), log: &impl Fn(String)) -> Result<Found, UpdError> {
     lock().checking = true;

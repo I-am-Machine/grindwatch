@@ -2,7 +2,7 @@
 
 Seit 14.10.2026 (GitHub-Konto gesperrt) kommen Versionen vom PC, der den Marktserver betreibt. Der Server bietet an:
 
-- `GET /api/v1/update`: die angebotene Version in der Form eines GitHub-Releases (`tag_name`, `assets` mit `Grindwatch.exe` und `.sha256`). Der Tracker fragt beim Start und alle 6 Stunden `https://simulatedworlds.tail54f3fd.ts.net/api/v1/update` (Tailscale Funnel).
+- `GET /api/v1/update`: die angebotene Version in der Form eines GitHub-Releases (`tag_name`, `assets` mit `Grindwatch.exe` und `.sha256`). Der Tracker fragt beim Start und jede Stunde (bis 1.3.29 alle 6 Stunden) `https://simulatedworlds.tail54f3fd.ts.net/api/v1/update` (Tailscale Funnel).
 - `GET /download`: die Downloadseite für neue Spieler, dazu `/download/Grindwatch.exe` und `/download/Grindwatch.exe.sha256`.
 
 Die Dateien liegen in `%APPDATA%\Grindwatch\release` (`Grindwatch.exe`, `Grindwatch.exe.sha256`, `notizen.md`, `version.txt`).
@@ -64,9 +64,11 @@ Spieler mit dem alten RO EXP Tracker (1.0 und 1.1 fragen ein Repo ab, das es nic
 
 Was der Tracker beim Spieler tut, steht in `%APPDATA%\Grindwatch\update-verlauf.txt` (seit 1.3.28): jede Prüfung mit Ergebnis, „Installation angefordert“, Download mit Bytes, Tausch, Start der neuen Version, jeder Fehler mit der Ursache und ob noch mal versucht wird. Diese Datei zuerst anfordern.
 
-Was der Tracker selbst abfängt (1.3.28):
+Was Tracker und Server selbst abfangen (1.3.28 und 1.3.30):
 
 - Bis 1.3.27 lud „Jetzt aktualisieren“ die Datei zu dem Release, das die letzte Prüfung gefunden hatte. Kam zwischen Prüfung und Klick eine neuere Version raus (am 15.10.2026 alle paar Minuten), lieferte `/download/Grindwatch.exe` die neue Datei, die Größe passte nicht zum alten Release, und jeder Versuch endete mit „Der Download ist unvollständig“, auch „Noch mal versuchen“, bis zur nächsten Prüfung sechs Stunden später. Seit 1.3.28 prüft die Installation erst, was gerade angeboten wird.
+- Alte Tracker behalten ihren Code. Am 15.10.2026 traf es einen echten Spieler: 1.3.29 kam 15 Minuten nach 1.3.28, sein alter Tracker lud um 14:49 und 14:50 zweimal die ganze exe und verwarf sie. Seit 1.3.30 gibt der Server Trackern bis 1.3.27 (am User-Agent `Grindwatch/1.3.x` erkannt) keine Größe mehr (`size` 0). Sie prüfen dann nur gegen die frisch geholte Prüfsumme, ein Release zwischen Prüfung und Klick schadet nicht mehr. Wer schon vorher ein Release mit Größe gemerkt hat, braucht einmal eine frische Prüfung: Klick auf die Versionsnummer unten rechts oder Tracker neu starten.
+- Seit 1.3.30 prüft der Tracker jede Stunde statt alle sechs Stunden, damit der Knopf am Release-Tag zeitnah erscheint.
 - Kein Netz, Server nicht erreichbar, Funnel gerade weg: der Tracker versucht es nach 5, 15, 30, 60, 120 und 240 Sekunden von selbst noch mal, jedes Mal mit frischer Prüfung; „Später“ beendet das. Nach jedem anderen Prüffehler (auch Zertifikat, HTTP-Fehler) kommt die nächste Prüfung nach 15 Minuten statt nach sechs Stunden.
 
 Was von hier aus zu prüfen ist:

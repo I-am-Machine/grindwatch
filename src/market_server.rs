@@ -1546,8 +1546,25 @@ fn public_base(req: &Request) -> String {
     format!("{}://{}", if tls { "https" } else { "http" }, host)
 }
 
+/// Whether the asking tracker installs the release its last check found (up to 1.3.27), by its
+/// User-Agent ("Grindwatch/1.3.13"). Browsers and anything else count as new.
+fn installs_stale_release(user_agent: Option<&str>) -> bool {
+    let fixed = crate::update::Version::parse("1.3.28").expect("version");
+    user_agent.and_then(|ua| ua.trim().strip_prefix("Grindwatch/")).and_then(|v| crate::update::Version::parse(v.split_whitespace().next().unwrap_or(""))).is_some_and(|v| v < fixed)
+}
+
 /// The version on offer in the form of a GitHub release (`update::parse_release` reads both).
-fn update_json(r: &ReleaseFiles, base: &str) -> serde_json::Value {
+///
+/// Trackers up to 1.3.27 (`stale_safe`) get no size for the program. They install the release
+/// their last check found, with the size it named, but fetch the checksum fresh and download
+/// whatever `/download/Grindwatch.exe` serves at the click. A release landing between their
+/// check and the click (on 15.10.2026 one came 15 minutes after the other) made the sizes
+/// differ, and every try ended as "Der Download ist unvollständig" until their next check, up to
+/// six hours later. Without a size they skip that comparison and check the file against the
+/// fresh checksum alone, which still refuses any wrong byte; their progress shows "Lade
+/// herunter …" without megabytes. From 1.3.28 on the tracker checks again before installing
+/// and gets the size for its progress bar.
+fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Value {
     use crate::update::{EXE_ASSET, SHA_ASSET};
     serde_json::json!({
         "tag_name": format!("v{}", r.version),
@@ -1556,7 +1573,7 @@ fn update_json(r: &ReleaseFiles, base: &str) -> serde_json::Value {
         "html_url": format!("{}/download", base),
         "draft": false,
         "assets": [
-            { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": r.size, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
+            { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": if stale_safe { 0 } else { r.size }, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
             { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}", base, SHA_ASSET), "size": 82, "state": "uploaded" },
         ],
     })
@@ -1903,7 +1920,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
-            Some(r) => Response::json(200, &update_json(&r, &public_base(req))),
+            Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
         },
         ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref()).into_bytes(), "text/html; charset=utf-8"),
@@ -2424,6 +2441,36 @@ mod tests {
         let page = get(&url, "/download").body;
         assert!(page.contains("Version 9.9.9") && page.contains(&sha) && page.contains("Markt als Tabelle"), "{}", page);
         assert!(get(&url, "/download/Grindwatch.exe.sha256").body.starts_with(&sha));
+
+        // A tracker up to 1.3.27 installs the release its last check found. It gets no size, so
+        // a release landing between its check and the click still installs (checked against the
+        // fresh checksum) instead of failing as "incomplete" until its next check.
+        let ask_as = |ua: &str| -> String {
+            let mut s = TcpStream::connect(srv.addr()).unwrap();
+            s.write_all(format!("GET /api/v1/update HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nConnection: close\r\n\r\n", srv.addr(), ua).as_bytes()).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer.split_once("\r\n\r\n").unwrap().1.to_string()
+        };
+        let old = update::parse_release(&ask_as("Grindwatch/1.3.13")).unwrap();
+        assert_eq!(old.exe.as_ref().unwrap().size, 0);
+        assert_eq!(update::parse_release(&ask_as("Grindwatch/1.3.27")).unwrap().exe.unwrap().size, 0);
+        assert_eq!(update::parse_release(&ask_as("Grindwatch/1.3.28")).unwrap().exe.unwrap().size, exe.len() as u64);
+        assert_eq!(update::parse_release(&ask_as("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).unwrap().exe.unwrap().size, exe.len() as u64);
+        let newer = b"MZ Grindwatch 9.9.10 mit mehr Bytes als vorher".to_vec();
+        let mut h = update::sha256::Sha256::new();
+        h.update(&newer);
+        std::fs::write(rel.join(update::EXE_ASSET), &newer).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::hex(&h.finish()))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.10\n").unwrap();
+        // With the size the stale release named it would fail, without it the newer file goes in.
+        assert_eq!(update::download(&r, &dir.join("Grindwatch.exe"), &api, &mut |_, _| {}), Err(update::UpdError::Incomplete));
+        let got = update::download(&old, &dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), newer);
+        // A damaged file is still refused.
+        std::fs::write(rel.join(update::EXE_ASSET), b"MZ Grindwatch 9.9.10 mit mehr Bytes als vorhe!").unwrap();
+        assert_eq!(update::download(&old, &dir.join("Grindwatch.exe"), &api, &mut |_, _| {}), Err(update::UpdError::Mismatch));
+
         // An older version on offer is no update.
         std::fs::write(rel.join("version.txt"), "1.0.0").unwrap();
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
