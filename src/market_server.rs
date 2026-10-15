@@ -118,6 +118,67 @@ impl Options {
 pub struct Db {
     conn: Connection,
     items: Prices,
+    /// Where the database lies: `markt-abgelehnt.txt` goes beside it.
+    dir: Option<PathBuf>,
+    /// Prices and map pieces since the start: taken, known already, refused.
+    pub counts: Counts,
+}
+
+/// What came in since the server started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub accepted: u64,
+    pub duplicates: u64,
+    pub rejected: u64,
+}
+
+/// What the server refused, one line each with the reason, beside the database: so the one who
+/// runs it sees what the trackers send in vain (an item its list does not know, no merchant
+/// read, gear without its item window). Past `REFUSED_MAX` the older half goes.
+pub const REFUSED_FILE: &str = "markt-abgelehnt.txt";
+const REFUSED_MAX: u64 = 256 * 1024;
+
+fn note_refused(dir: Option<&std::path::Path>, lines: &[String]) {
+    let Some(dir) = dir.filter(|_| !lines.is_empty()) else { return };
+    let path = dir.join(REFUSED_FILE);
+    let fresh = !path.exists();
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > REFUSED_MAX) {
+        if let Ok(old) = std::fs::read_to_string(&path) {
+            let cut = old.len() / 2;
+            let from = old.as_bytes()[cut..].iter().position(|&b| b == b'\n').map_or(old.len(), |i| cut + i + 1);
+            let _ = std::fs::write(&path, &old[from..]);
+        }
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if fresh {
+            let _ = f.write_all("Vom Marktserver abgelehnt: Zeit (UTC);Installation;Was;Item;Art;Preis;Map;Händler;Grund\r\n".as_bytes());
+        }
+        let _ = f.write_all(lines.concat().as_bytes());
+    }
+}
+
+/// Text in a line of `markt-abgelehnt.txt`: no separators, no control characters.
+fn refused_text(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control() && *c != ';').take(60).collect()
+}
+
+fn refused_line(install: &str, o: &Observation, why: &str) -> String {
+    format!(
+        "{};{};Preis;{};{};{};{};{};{}\r\n",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"),
+        install.chars().take(8).collect::<String>(),
+        refused_text(&o.item),
+        if o.kind == StoreKind::Buying { "Ankauf" } else { "Verkauf" },
+        o.price,
+        refused_text(o.map.as_deref().unwrap_or("")),
+        refused_text(o.merchant.as_deref().unwrap_or("")),
+        why
+    )
+}
+
+fn refused_piece_line(install: &str, p: &Piece, why: &str) -> String {
+    format!("{};{};Map-Stück;;;;{};;{}\r\n", chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"), install.chars().take(8).collect::<String>(), refused_text(&p.map), why)
 }
 
 fn kind_code(k: StoreKind) -> i64 {
@@ -610,21 +671,26 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Db { conn, items: Prices::embedded() })
+        Ok(Db { conn, items: Prices::embedded(), dir: path.parent().map(std::path::Path::to_path_buf), counts: Counts::default() })
     }
 
     /// Checks and stores the map values of one upload. A piece sent again (the answer to the
     /// first try got lost) is kept once.
     pub fn insert_hunts(&mut self, install: &str, server: Option<&str>, pieces: &[Piece], now: i64) -> Result<UploadReply, String> {
         let mut rep = UploadReply::default();
+        let mut refused: Vec<String> = Vec::new();
         let Some(server) = label(server, 30) else {
             rep.rejected = pieces.len() as u32;
+            refused.extend(pieces.iter().map(|p| refused_piece_line(install, p, "Server-Label unbrauchbar")));
+            note_refused(self.dir.as_deref(), &refused);
+            self.counts.rejected += rep.rejected as u64;
             return Ok(rep);
         };
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         for p in pieces {
             let Some((p, map, items)) = check_piece(p, &self.items, now) else {
                 rep.rejected += 1;
+                refused.push(refused_piece_line(install, p, "Map, Zeit oder Zahlen unbrauchbar"));
                 continue;
             };
             let n = tx
@@ -665,6 +731,10 @@ impl Db {
             rep.accepted += 1;
         }
         tx.commit().map_err(|e| e.to_string())?;
+        note_refused(self.dir.as_deref(), &refused);
+        self.counts.accepted += rep.accepted as u64;
+        self.counts.duplicates += rep.duplicates as u64;
+        self.counts.rejected += rep.rejected as u64;
         Ok(rep)
     }
 
@@ -822,28 +892,42 @@ impl Db {
         let mut rep = UploadReply::default();
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         let mut inserted: Vec<Inserted> = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
         for o in obs {
-            let valid = (|| {
-                let item = canonical_item(&o.item, &self.items)?;
-                let ok = (1..=market::MAX_PRICE).contains(&o.price)
-                    && o.amount.is_none_or(|a| (1..=market::MAX_AMOUNT).contains(&a))
-                    && o.seen_at >= now - market::MAX_AGE_SECS
-                    && o.seen_at <= now + 600;
-                let map = map_label(o.map.as_deref())?;
-                let server = label(o.server.as_deref(), 30)?;
-                ok.then_some((item, map, server))
+            let valid: Result<(String, String, String), &str> = (|| {
+                let item = canonical_item(&o.item, &self.items).ok_or("Item unbekannt")?;
+                if !(1..=market::MAX_PRICE).contains(&o.price) {
+                    return Err("Preis außerhalb");
+                }
+                if !o.amount.is_none_or(|a| (1..=market::MAX_AMOUNT).contains(&a)) {
+                    return Err("Menge außerhalb");
+                }
+                if o.seen_at < now - market::MAX_AGE_SECS {
+                    return Err("zu alt");
+                }
+                if o.seen_at > now + 600 {
+                    return Err("Zeit in der Zukunft (Uhr des PCs)");
+                }
+                let map = map_label(o.map.as_deref()).ok_or("Map unbrauchbar")?;
+                let server = label(o.server.as_deref(), 30).ok_or("Server-Label unbrauchbar")?;
+                Ok((item, map, server))
             })();
             // Cards that are no cards of the game are left out, the price stays.
             let cards = market::canonical_cards(&o.cards, &self.items).unwrap_or_default().join(AFFIX_SEP);
-            let Some((item, map, server)) = valid else {
-                rep.rejected += 1;
-                continue;
+            let (item, map, server) = match valid {
+                Ok(v) => v,
+                Err(why) => {
+                    rep.rejected += 1;
+                    refused.push(refused_line(install, o, why));
+                    continue;
+                }
             };
             let key = item.to_lowercase();
             // A piece of gear may carry options or enchants only its item window shows: a price
             // without the window read says nothing and is not kept, from the shop search either.
             if crate::gear::is_gear(&item) && !o.checked {
                 rep.rejected += 1;
+                refused.push(refused_line(install, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
             }
             let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
@@ -858,8 +942,18 @@ impl Db {
             // a hit of the game's shop search has neither, but its store's title, which the
             // search finds again.
             let search = o.source == market::SEARCH;
-            if if search { shop.is_empty() } else { merchant.is_empty() || map.is_empty() } {
+            let lacks = if search {
+                shop.is_empty().then_some("Shop-Suche ohne Ladentitel")
+            } else if merchant.is_empty() {
+                Some("kein Händler gelesen")
+            } else if map.is_empty() {
+                Some("keine Map")
+            } else {
+                None
+            };
+            if let Some(why) = lacks {
                 rep.rejected += 1;
+                refused.push(refused_line(install, o, why));
                 continue;
             }
             let source = if search { market::SEARCH } else { "" };
@@ -923,6 +1017,10 @@ impl Db {
         rep.accepted -= merged;
         rep.duplicates += merged;
         tx.commit().map_err(|e| e.to_string())?;
+        note_refused(self.dir.as_deref(), &refused);
+        self.counts.accepted += rep.accepted as u64;
+        self.counts.duplicates += rep.duplicates as u64;
+        self.counts.rejected += rep.rejected as u64;
         Ok(rep)
     }
 
@@ -1753,8 +1851,12 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             None => Response::error(404, "no release"),
         },
         ("GET", "/api/v1/health") | ("GET", "") => {
-            let (stored, hunts) = shared.db.lock().map_or((0, 0), |d| (d.count(), d.hunt_count()));
-            Response::json(200, &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored, "map_pieces": hunts }))
+            let (stored, hunts, c) = shared.db.lock().map_or((0, 0, Counts::default()), |d| (d.count(), d.hunt_count(), d.counts));
+            Response::json(
+                200,
+                &serde_json::json!({ "ok": true, "service": "Grindwatch Marktserver", "version": env!("CARGO_PKG_VERSION"), "stored": stored, "map_pieces": hunts,
+                    "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
+            )
         }
         (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
@@ -1860,6 +1962,9 @@ mod tests {
             // Without merchant or map nothing is taken any more.
             let rep = db.insert(INSTALL, &[Observation { merchant: None, ..o("Elunium", 100_000, StoreKind::Vending, 60) }, Observation { map: None, ..o("Elunium", 100_000, StoreKind::Vending, 60) }], now).unwrap();
             assert_eq!((rep.accepted, rep.rejected), (0, 2));
+            let log = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
+            assert!(log.contains(";kein Händler gelesen") && log.contains(";keine Map"), "{log}");
+            assert_eq!(db.counts, Counts { accepted: 3, duplicates: 0, rejected: 2 });
         }
         // The axe was stored without its options: listed for removal (the id of another item, or of a
         // piece with options, is left alone).
@@ -2009,6 +2114,16 @@ mod tests {
         assert_eq!(r.status, 200, "{}", r.body);
         let rep: UploadReply = serde_json::from_str(&r.body).unwrap();
         assert_eq!((rep.accepted, rep.duplicates, rep.rejected), (5, 0, 7));
+        // What was refused and why stands beside the database, and the health counts it.
+        let log = std::fs::read_to_string(std::env::temp_dir().join(format!("grindwatch_market_srv_api_{}", std::process::id())).join(REFUSED_FILE)).unwrap();
+        let lines: Vec<&str> = log.lines().skip(1).collect();
+        assert_eq!(lines.len(), 7, "{log}");
+        assert!(lines[0].ends_with(";01234567;Preis;Elunlum;Verkauf;100000;prontera;Annex;Item unbekannt"), "{log}");
+        for why in ["Preis außerhalb", "Menge außerhalb", "Zeit in der Zukunft", "zu alt", "Map unbrauchbar"] {
+            assert!(log.contains(why), "{why}: {log}");
+        }
+        let health: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/health").body).unwrap();
+        assert_eq!((health["since_start"]["accepted"].as_u64(), health["since_start"]["rejected"].as_u64()), (Some(5), Some(7)));
         // The same store rows again (another player, the same hour): kept once.
         let rep: UploadReply = serde_json::from_str(&upload(&url, Some("geheim"), "another-install-0001", batch[..5].to_vec()).body).unwrap();
         assert_eq!((rep.accepted, rep.duplicates), (0, 5));
