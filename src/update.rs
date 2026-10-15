@@ -4,14 +4,22 @@
 //! the form of a GitHub release, so a release repository could take over again.
 //!
 //! * Check: at start and every 6 hours a GET of the version on offer (a conditional request with
-//!   the last ETag costs nothing, and a rate limit is waited out). A newer version only shows a
-//!   button; nothing is installed without the player's click.
-//! * Install: the program is downloaded next to the running exe, checked against its SHA-256,
-//!   then swapped in. Windows cannot overwrite a running exe but can rename it, so the running
-//!   one becomes `Grindwatch.alt.exe` and the new one takes its name (same path, so the
-//!   Start-menu entry and the autostart stay valid). The new exe is started with `--nach-update`;
-//!   it closes the old window the way any newer start does (see `main.rs`) and removes the
-//!   `.alt.exe` once it runs. Should the new one not start, the old exe gets its name back.
+//!   the last ETag costs nothing, a rate limit is waited out, and after any other failure the
+//!   next try comes in a quarter hour). A newer version only shows a button; nothing is
+//!   installed without the player's click.
+//! * Install: the version on offer is checked again first, since it may have moved on since the
+//!   button appeared and the same address always serves the newest file (a download checked
+//!   against the size of an older release would come out "incomplete" every time). Then the
+//!   program is downloaded next to the running exe, checked against its SHA-256, then swapped
+//!   in. Windows cannot overwrite a running exe but can rename it, so the running one becomes
+//!   `Grindwatch.alt.exe` and the new one takes its name (same path, so the Start-menu entry and
+//!   the autostart stay valid). The new exe is started with `--nach-update`; it closes the old
+//!   window the way any newer start does (see `main.rs`) and removes the `.alt.exe` once it
+//!   runs. Should the new one not start, the old exe gets its name back. A failure that may
+//!   pass (no connection, the server down, a release landing under the download) is tried again
+//!   by itself a few times (`INSTALL_RETRIES`), until "Später".
+//! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
+//!   folder (`Options::log`), for the day a player says the update does not work.
 //!
 //! Only reads from the server; nothing is ever sent but the request itself.
 
@@ -39,8 +47,14 @@ pub const AFTER_UPDATE: &str = "--nach-update";
 pub const URL_VAR: &str = "GRINDWATCH_UPDATE_URL";
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
-/// Next try after a failed check (offline at autostart, GitHub down).
+/// Next try after a failed check, whatever failed (offline at autostart, the tunnel to the server
+/// down, a certificate problem on the way): one small request every quarter hour costs nothing,
+/// and six hours without a button are long. Only a rate limit is waited out as the server asks.
 pub const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+/// Pauses before a failed install is tried again by itself (see `UpdError::retryable`): about
+/// eight minutes in all, with a fresh check of what is on offer before every try. The player
+/// clicked once; a short outage of the server must not leave the update to a second click.
+pub const INSTALL_RETRIES: [Duration; 6] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(240)];
 /// Longest wait for any single step of a request (connect, answer, next piece of a download).
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Far above any real tracker exe (about 15 MB), far below anything that would hurt.
@@ -203,6 +217,15 @@ impl UpdError {
     /// Worth another automatic check soon.
     pub fn transient(&self) -> bool {
         matches!(self, UpdError::Offline | UpdError::Timeout | UpdError::Server(_) | UpdError::BadAnswer)
+    }
+
+    /// A failed install worth trying again by itself: the connection or the server may come
+    /// back, a rate limit passes, and a download that came out wrong (another size or checksum
+    /// than announced) usually means a newer version landed on the server in between, which the
+    /// next try picks up after a fresh check. Everything about this PC (disk full, the exe not
+    /// replaceable, the new version not starting) stays with the player.
+    pub fn retryable(&self) -> bool {
+        self.transient() || matches!(self, UpdError::RateLimited(_) | UpdError::NoAsset | UpdError::Incomplete | UpdError::Mismatch)
     }
 
     /// Plain German for the window.
@@ -716,6 +739,9 @@ pub struct State {
     /// A newer version that can be installed.
     pub available: Option<Release>,
     pub install: Install,
+    /// After a failed install that may pass (`UpdError::retryable`): when it is tried again by
+    /// itself. `None` once the tries are used up or the player said "Später".
+    pub retry_at: Option<Instant>,
     /// The new version runs: close the window now.
     pub close_now: bool,
 }
@@ -732,6 +758,9 @@ pub struct Options {
     pub watch: Duration,
     /// Called after every change of the state (the window repaints, also while minimized).
     pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Where every step and failure is noted with its time (`update-verlauf.txt` in the data
+    /// folder), so a player's "the update does not work" can be looked into. `None`: no notes.
+    pub log: Option<PathBuf>,
 }
 
 impl Options {
@@ -744,13 +773,37 @@ impl Options {
             first_check: Duration::from_secs(3),
             watch: Duration::from_secs(5),
             wake: None,
+            log: None,
         }
+    }
+}
+
+/// Largest size of the notes file; beyond it the oldest lines go.
+const LOG_MAX: u64 = 256 * 1024;
+const LOG_KEEP: usize = 64 * 1024;
+
+/// One line with the time in the notes file `log`, if there is one. The file is kept small:
+/// past `LOG_MAX` only the last `LOG_KEEP` bytes stay. Never fails loudly.
+pub fn note(log: Option<&Path>, text: &str) {
+    use std::io::Write;
+    let Some(path) = log else { return };
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_MAX) {
+        if let Ok(all) = std::fs::read(path) {
+            let tail = &all[all.len().saturating_sub(LOG_KEEP)..];
+            let start = tail.iter().position(|&b| b == b'\n').map_or(0, |i| i + 1);
+            let _ = std::fs::write(path, &tail[start..]);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{}  {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), text).as_bytes());
     }
 }
 
 enum Job {
     Check,
     Install,
+    /// An install tried again by itself, see `INSTALL_RETRIES`.
+    Retry,
 }
 
 #[derive(Clone)]
@@ -768,6 +821,7 @@ impl Updater {
             checked: None,
             available: None,
             install: Install::Idle,
+            retry_at: None,
             close_now: false,
         }));
         let Some(url) = opts.url.clone() else { return Updater { state, tx: None } };
@@ -793,7 +847,7 @@ impl Updater {
         }
     }
 
-    /// "Jetzt aktualisieren".
+    /// "Jetzt aktualisieren" (also "Noch mal versuchen").
     pub fn install(&self) {
         let Some(tx) = &self.tx else { return };
         let mut s = self.state();
@@ -801,8 +855,49 @@ impl Updater {
             return;
         }
         if tx.try_send(Job::Install).is_ok() {
+            s.retry_at = None;
             s.install = Install::Download { done: 0, total: s.available.as_ref().and_then(|r| r.exe.as_ref()).map_or(0, |a| a.size) };
         }
+    }
+
+    /// "Später" after a failed install: no more tries by themselves (the player decides when).
+    pub fn cancel_retry(&self) {
+        self.state().retry_at = None;
+    }
+}
+
+/// One check, the way the 6-hour cycle does it: the state follows (`checking`, `available`,
+/// `checked`), the window is woken, the notes get a line.
+fn check<'a>(checker: &mut Checker, lock: &impl Fn() -> MutexGuard<'a, State>, wake: &impl Fn(), log: &impl Fn(String)) -> Result<Found, UpdError> {
+    lock().checking = true;
+    wake();
+    let r = checker.check();
+    let mut s = lock();
+    s.checking = false;
+    match &r {
+        Ok(Found::Newer(rel)) => s.available = Some(rel.clone()),
+        Ok(_) => s.available = None,
+        // A failed check keeps what the last one found.
+        Err(_) => {}
+    }
+    s.checked = Some((chrono::Local::now(), r.as_ref().map(|_| ()).map_err(Clone::clone)));
+    drop(s);
+    wake();
+    log(match &r {
+        Ok(Found::Newer(rel)) => format!("Prüfung: Version {} wird angeboten ({} Bytes)", rel.version, rel.exe.as_ref().map_or(0, |a| a.size)),
+        Ok(Found::Current) => "Prüfung: diese Version ist die neueste".to_string(),
+        Ok(Found::NotReady(v)) => format!("Prüfung: Version {} angekündigt, Programmdatei fehlt noch", v),
+        Err(e) => format!("Prüfung fehlgeschlagen: {:?}", e),
+    });
+    r
+}
+
+/// How long after a check the next one is due.
+fn wait_after(r: &Result<Found, UpdError>) -> Duration {
+    match r {
+        Err(UpdError::RateLimited(Some(until))) => Duration::from_secs(until.saturating_sub(unix_now()).max(60)),
+        Err(_) => RETRY_AFTER_ERROR,
+        Ok(_) => CHECK_EVERY,
     }
 }
 
@@ -813,64 +908,94 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
             w();
         }
     };
+    let log = |text: String| note(opts.log.as_deref(), &text);
     let mut checker = Checker::new(&url, opts.current.clone());
     let mut next = Instant::now() + opts.first_check;
+    // An install to be tried again by itself: when, and how many tries it had.
+    let mut retry: Option<(Instant, usize)> = None;
+    log(format!("Start: Version {}, Programm {}, Server {}", opts.current, opts.exe.display(), url));
     loop {
-        let job = match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+        let due = retry.map_or(next, |(at, _)| at.min(next));
+        let job = match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(j) => j,
-            Err(RecvTimeoutError::Timeout) => Job::Check,
+            Err(RecvTimeoutError::Timeout) => match retry {
+                Some((at, _)) if at <= Instant::now() => {
+                    if lock().retry_at.is_none() {
+                        // "Später" in the meantime.
+                        retry = None;
+                        continue;
+                    }
+                    Job::Retry
+                }
+                _ => Job::Check,
+            },
             Err(RecvTimeoutError::Disconnected) => return,
         };
         match job {
             Job::Check => {
-                lock().checking = true;
-                wake();
-                let r = checker.check();
-                let wait = match &r {
-                    Err(UpdError::RateLimited(Some(until))) => Duration::from_secs(until.saturating_sub(unix_now()).max(60)),
-                    Err(e) if e.transient() => RETRY_AFTER_ERROR,
-                    _ => CHECK_EVERY,
-                };
-                next = Instant::now() + wait;
-                let mut s = lock();
-                s.checking = false;
-                match &r {
-                    Ok(Found::Newer(rel)) => s.available = Some(rel.clone()),
-                    Ok(_) => s.available = None,
-                    // A failed check keeps what the last one found.
-                    Err(_) => {}
-                }
-                s.checked = Some((chrono::Local::now(), r.map(|_| ())));
-                drop(s);
-                wake();
+                next = Instant::now() + wait_after(&check(&mut checker, &lock, &wake, &log));
             }
-            Job::Install => {
-                let Some(rel) = lock().available.clone() else {
-                    // A check in between found nothing newer after all.
-                    lock().install = Install::Idle;
-                    wake();
-                    continue;
+            Job::Install | Job::Retry => {
+                let tries = match job {
+                    Job::Retry => retry.map_or(0, |(_, n)| n),
+                    _ => 0,
                 };
-                let result = install(
-                    &rel,
-                    &url,
-                    &opts,
-                    &mut |done, total| {
-                        lock().install = Install::Download { done, total };
+                retry = None;
+                lock().retry_at = None;
+                log(if tries == 0 { "Installation angefordert".to_string() } else { format!("Installation: Versuch {} von selbst", tries + 1) });
+                // Fresh: what is on offer may have changed since the last check (a newer
+                // version, another size), and the download is checked against the release it
+                // was asked for.
+                let r = check(&mut checker, &lock, &wake, &log);
+                next = Instant::now() + wait_after(&r);
+                let outcome = match r {
+                    Ok(Found::Newer(rel)) => install(
+                        &rel,
+                        &url,
+                        &opts,
+                        &mut |done, total| {
+                            lock().install = Install::Download { done, total };
+                            wake();
+                        },
+                        &mut || {
+                            lock().install = Install::Start;
+                            wake();
+                        },
+                        &log,
+                    ),
+                    Ok(_) => {
+                        // Nothing newer after all: no button, no panel.
+                        log("Installation: nichts Neueres mehr im Angebot".to_string());
+                        lock().install = Install::Idle;
                         wake();
-                    },
-                    &mut || {
-                        lock().install = Install::Start;
-                        wake();
-                    },
-                );
-                {
-                    let mut s = lock();
-                    match result {
-                        Ok(()) => s.close_now = true,
-                        Err(e) => s.install = Install::Failed(e),
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                };
+                let mut s = lock();
+                match outcome {
+                    Ok(()) => {
+                        log("neue Version läuft, dieses Fenster schließt".to_string());
+                        s.close_now = true;
+                    }
+                    Err(e) => {
+                        let again = e.retryable() && tries < INSTALL_RETRIES.len();
+                        if again {
+                            let pause = match &e {
+                                UpdError::RateLimited(Some(until)) => INSTALL_RETRIES[tries].max(Duration::from_secs(until.saturating_sub(unix_now()))),
+                                _ => INSTALL_RETRIES[tries],
+                            };
+                            let at = Instant::now() + pause;
+                            retry = Some((at, tries + 1));
+                            s.retry_at = Some(at);
+                            log(format!("fehlgeschlagen: {:?}; neuer Versuch in {} s", e, pause.as_secs()));
+                        } else {
+                            log(format!("fehlgeschlagen: {:?}; kein weiterer Versuch von selbst", e));
+                        }
+                        s.install = Install::Failed(e);
                     }
                 }
+                drop(s);
                 wake();
             }
         }
@@ -879,20 +1004,24 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
 
 /// Download, check, swap, start the new version and watch it for `opts.watch`; rolled back if
 /// it does not start or ends at once.
-fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut()) -> Result<(), UpdError> {
+fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
     let new = download(rel, &opts.exe, url, progress)?;
+    log(format!("Version {} heruntergeladen und geprüft: {} Bytes", rel.version, std::fs::metadata(&new).map_or(0, |m| m.len())));
     let swapped = swap_in(&opts.exe, &new)?;
+    log(format!("getauscht: bisherige Version liegt als {}", swapped.alt.display()));
     starting();
     let mut child = match start_new(&opts.exe) {
         Ok(c) => c,
-        Err(_) => {
+        Err(e) => {
+            log(format!("die neue Version startet nicht ({}); zurück zur bisherigen", e));
             roll_back(&swapped)?;
             return Err(UpdError::Start);
         }
     };
     let t0 = Instant::now();
     while t0.elapsed() < opts.watch {
-        if let Ok(Some(_)) = child.try_wait() {
+        if let Ok(Some(status)) = child.try_wait() {
+            log(format!("die neue Version endete sofort ({}); zurück zur bisherigen", status));
             roll_back(&swapped)?;
             return Err(UpdError::Start);
         }
@@ -1092,6 +1221,33 @@ mod tests {
         assert!(UpdError::RollbackFailed("x".into()).german().contains(RELEASES_PAGE));
         assert!(UpdError::Offline.transient() && UpdError::Server(503).transient());
         assert!(!UpdError::NoRelease.transient() && !UpdError::RateLimited(None).transient());
+        // Tried again by itself: the server's and the connection's failures, and a download that
+        // no longer matches what was announced; never what is wrong on this PC.
+        for e in [UpdError::Offline, UpdError::Timeout, UpdError::Server(502), UpdError::BadAnswer, UpdError::RateLimited(None), UpdError::NoAsset, UpdError::Incomplete, UpdError::Mismatch] {
+            assert!(e.retryable(), "{e:?}");
+        }
+        for e in [UpdError::Tls, UpdError::NoRelease, UpdError::NoChecksum, UpdError::BadSource, UpdError::TooLarge, UpdError::NotAnExe, UpdError::Write("x".into()), UpdError::Replace("x".into()), UpdError::Start, UpdError::RollbackFailed("x".into()), UpdError::Unsupported] {
+            assert!(!e.retryable(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn notes_file_stays_small() {
+        let d = temp_dir("notes");
+        let p = d.join("update-verlauf.txt");
+        note(Some(&p), "Start");
+        let t = std::fs::read_to_string(&p).unwrap();
+        assert!(t.ends_with("  Start\n") && t.len() == "2026-10-15 14:00:00  Start\n".len(), "{t:?}");
+        note(Some(&p), "Prüfung: aktuell");
+        assert_eq!(std::fs::read_to_string(&p).unwrap().lines().count(), 2);
+        // Past the limit only the newest lines stay, whole ones.
+        std::fs::write(&p, "x".repeat(LOG_MAX as usize + 10) + "\nalt\n").unwrap();
+        note(Some(&p), "neu");
+        let t = std::fs::read_to_string(&p).unwrap();
+        assert!(t.len() < LOG_KEEP && t.starts_with("alt\n") && t.ends_with("  neu\n"), "{} {:?}", t.len(), t.chars().take(20).collect::<String>());
+        // Without a file: nothing happens.
+        note(None, "nirgends");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn temp_dir(name: &str) -> PathBuf {

@@ -3,13 +3,13 @@
 //! download and verification as the tracker does; on Unix also the swap, the start of the new
 //! version and the rollback, with shell scripts standing in for the exe.
 
-use grindwatch::update::{self, download_path, sha256, Checker, Found, UpdError, Version};
+use grindwatch::update::{self, download_path, sha256, Checker, Found, Install, Options, UpdError, Updater, Version, INSTALL_RETRIES};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LATEST: &str = "/repos/I-am-Machine/grindwatch/releases/latest";
 
@@ -115,6 +115,151 @@ fn github_like(tag: &'static str, exe: Vec<u8>, sha_line: String, size: Option<u
             _ => (404, vec![], br#"{"message":"Not Found"}"#.to_vec()),
         }
     }
+}
+
+/// What the market server of this PC offers: the newest version behind fixed addresses
+/// (`/update`, `/download/Grindwatch.exe`, `/download/Grindwatch.exe.sha256`), which a release
+/// changes while trackers run.
+struct Offer {
+    tag: String,
+    exe: Vec<u8>,
+    /// This many requests for the exe fail with 502 first (the tunnel to the server down).
+    broken: usize,
+    /// Requests for the exe so far.
+    hits: usize,
+}
+
+fn market_like(offer: Arc<Mutex<Offer>>) -> impl Fn(&Request, &str) -> Answer + Send + Sync + 'static {
+    move |req, base| {
+        let mut o = offer.lock().unwrap();
+        match req.path.as_str() {
+            "/update" => {
+                let json = release_json(base, &o.tag, o.exe.len(), true, "## Neu").replace(&format!("/dl/{}/", o.tag), "/download/");
+                (200, vec![("Content-Type".into(), "application/json; charset=utf-8".into())], json.into_bytes())
+            }
+            "/download/Grindwatch.exe" => {
+                o.hits += 1;
+                if o.hits <= o.broken {
+                    (502, vec![], b"<html>Bad Gateway</html>".to_vec())
+                } else {
+                    (200, vec![("Content-Type".into(), "application/vnd.microsoft.portable-executable".into())], o.exe.clone())
+                }
+            }
+            "/download/Grindwatch.exe.sha256" => (200, vec![], format!("{}  Grindwatch.exe\n", sha256::digest_hex(&o.exe)).into_bytes()),
+            _ => (404, vec![], Vec::new()),
+        }
+    }
+}
+
+/// An updater on a stand-in exe in `dir`, checking at once, with its notes in the folder.
+fn updater(url: &str, dir: &std::path::Path, old: &[u8]) -> (Updater, PathBuf, PathBuf) {
+    let exe = dir.join("Grindwatch.exe");
+    std::fs::write(&exe, old).unwrap();
+    let notes = dir.join("update-verlauf.txt");
+    let u = Updater::spawn(Options {
+        url: Some(url.to_string()),
+        exe: exe.clone(),
+        current: v("1.1.0"),
+        first_check: Duration::ZERO,
+        watch: Duration::from_millis(500),
+        wake: None,
+        log: Some(notes.clone()),
+    });
+    (u, exe, notes)
+}
+
+/// Waits for the state to satisfy `done`, at most `at_most`.
+fn wait_for(u: &Updater, at_most: Duration, done: impl Fn(&update::State) -> bool) {
+    let t = Instant::now();
+    while !done(&u.state()) {
+        assert!(t.elapsed() < at_most, "{:?}", u.state());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The button appeared for one version, the click comes after a newer one landed on the server:
+/// the install checks again first and takes what is on offer now (the stale release would make
+/// every download "incomplete", since the same address serves the newest file).
+#[test]
+fn install_takes_the_version_on_offer_at_the_click() {
+    let first = fake_exe("neu 9.7.0");
+    let offer = Arc::new(Mutex::new(Offer { tag: "v9.7.0".into(), exe: first, broken: 0, hits: 0 }));
+    let (base, log) = serve(market_like(offer.clone()));
+    let url = format!("{base}/update");
+    let dir = temp_dir("fresh");
+    let old = fake_exe("alt 1.1.0");
+    let (u, exe, notes) = updater(&url, &dir, &old);
+    wait_for(&u, Duration::from_secs(20), |s| s.checked.is_some());
+    let stale = u.state().available.clone().expect("the button");
+    assert_eq!(stale.version, v("9.7.0"));
+
+    // A newer version lands before the click: another size, another checksum.
+    let mut second = fake_exe("neu 9.8.0");
+    second.extend_from_slice(b" und noch ein paar Bytes mehr");
+    *offer.lock().unwrap() = Offer { tag: "v9.8.0".into(), exe: second, broken: 0, hits: 0 };
+    assert_eq!(update::download(&stale, &exe, &url, &mut |_, _| {}), Err(UpdError::Incomplete), "the stale release never matches");
+    let before = log.lock().unwrap().len();
+
+    u.install();
+    wait_for(&u, Duration::from_secs(20), |s| s.close_now || matches!(s.install, Install::Failed(_)));
+    let s = u.state();
+    assert_eq!(s.available.as_ref().map(|r| r.version.clone()), Some(v("9.8.0")), "checked again before the download");
+    // The stand-in is no program: swapped in, found not to start, rolled back. Nothing about
+    // the server, so no try by itself.
+    assert_eq!(s.install, Install::Failed(UpdError::Start));
+    assert!(s.retry_at.is_none());
+    drop(s);
+    assert_eq!(std::fs::read(&exe).unwrap(), old);
+    let paths: Vec<String> = log.lock().unwrap()[before..].iter().map(|r| r.path.clone()).collect();
+    assert_eq!(paths, ["/update", "/download/Grindwatch.exe.sha256", "/download/Grindwatch.exe"]);
+    let text = std::fs::read_to_string(&notes).unwrap();
+    assert!(text.contains("Installation angefordert") && text.contains("Version 9.8.0 heruntergeladen und geprüft") && text.contains("zurück zur bisherigen"), "{text}");
+    assert!(text.contains("fehlgeschlagen: Start; kein weiterer Versuch"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The server does not answer at the click (the tunnel down for a moment): the install is tried
+/// again by itself after a short pause, with a fresh check; "Später" ends that.
+#[test]
+fn failed_install_tries_again_by_itself() {
+    let offer = Arc::new(Mutex::new(Offer { tag: "v9.9.0".into(), exe: fake_exe("neu 9.9.0"), broken: 1, hits: 0 }));
+    let (base, _) = serve(market_like(offer.clone()));
+    let url = format!("{base}/update");
+    let dir = temp_dir("retry");
+    let old = fake_exe("alt 1.1.0");
+    let (u, exe, notes) = updater(&url, &dir, &old);
+    wait_for(&u, Duration::from_secs(20), |s| s.checked.is_some());
+
+    u.install();
+    wait_for(&u, Duration::from_secs(20), |s| matches!(s.install, Install::Failed(_)));
+    {
+        let s = u.state();
+        assert_eq!(s.install, Install::Failed(UpdError::Server(502)));
+        let at = s.retry_at.expect("a try by itself");
+        assert!(at.saturating_duration_since(Instant::now()) <= INSTALL_RETRIES[0]);
+    }
+    // The try by itself: the server answers now; the stand-in cannot start, which ends it.
+    wait_for(&u, INSTALL_RETRIES[0] + Duration::from_secs(20), |s| matches!(s.install, Install::Failed(UpdError::Start)));
+    assert!(u.state().retry_at.is_none(), "not the server's fault");
+    assert_eq!(offer.lock().unwrap().hits, 2);
+    assert_eq!(std::fs::read(&exe).unwrap(), old);
+    let text = std::fs::read_to_string(&notes).unwrap();
+    assert!(text.contains("fehlgeschlagen: Server(502); neuer Versuch in 5 s") && text.contains("Versuch 2 von selbst"), "{text}");
+
+    // "Später": no more tries by themselves.
+    {
+        let mut o = offer.lock().unwrap();
+        o.broken = usize::MAX;
+        o.hits = 0;
+    }
+    u.install();
+    wait_for(&u, Duration::from_secs(20), |s| matches!(s.install, Install::Failed(UpdError::Server(502))));
+    assert!(u.state().retry_at.is_some());
+    u.cancel_retry();
+    std::thread::sleep(INSTALL_RETRIES[0] + Duration::from_secs(2));
+    assert_eq!(offer.lock().unwrap().hits, 1, "no try after Später");
+    assert!(u.state().retry_at.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stand-in for a program: a Windows build insists on "MZ" at the start.
@@ -277,9 +422,8 @@ fn rate_limit_missing_release_and_unfinished_upload() {
 #[cfg(unix)]
 #[test]
 fn updater_swaps_starts_and_rolls_back() {
-    use grindwatch::update::{alt_path, Install, Options, Updater};
+    use grindwatch::update::alt_path;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Instant;
 
     fn wait(u: &Updater, done: impl Fn(&update::State) -> bool) {
         let t = Instant::now();
@@ -308,6 +452,7 @@ fn updater_swaps_starts_and_rolls_back() {
             first_check: Duration::ZERO,
             watch: Duration::from_millis(1500),
             wake: Some(Arc::new(move || *woken.lock().unwrap() += 1)),
+            log: None,
         });
         wait(&u, |s| s.checked.is_some());
         assert_eq!(u.state().available.as_ref().map(|r| r.tag.as_str()), Some(tag));
@@ -340,6 +485,7 @@ fn no_checks_without_a_source() {
         first_check: Duration::ZERO,
         watch: Duration::from_secs(1),
         wake: None,
+        log: None,
     });
     assert!(u.state().disabled);
     u.check_now();

@@ -26,7 +26,7 @@ Geht über den kostenlosen Dienst CallMeBot (nur für den privaten Gebrauch, nur
 
 ## Updates
 
-Gibt es eine neue Version, erscheint oben im Tracker ein grüner Pfeil mit Punkt (sonst ist dort kein Knopf). Ein Klick zeigt, was neu ist, und **Jetzt aktualisieren** lädt die neue Version, prüft sie (SHA-256) und startet den Tracker neu. Einstellungen, Preise und Protokolle bleiben erhalten. Ohne deinen Klick wird nie etwas installiert. Selbst nachsehen kannst du mit einem Klick auf die Versionsnummer unten rechts.
+Gibt es eine neue Version, erscheint oben im Tracker ein grüner Pfeil mit Punkt (sonst ist dort kein Knopf). Ein Klick zeigt, was neu ist, und **Jetzt aktualisieren** lädt die neue Version, prüft sie (SHA-256) und startet den Tracker neu. Einstellungen, Preise und Protokolle bleiben erhalten. Ohne deinen Klick wird nie etwas installiert. Selbst nachsehen kannst du mit einem Klick auf die Versionsnummer unten rechts. Klappt das Update nicht (kein Netz, Update-Server gerade nicht erreichbar), versucht der Tracker es ein paar Minuten lang von selbst noch mal; **Später** beendet das. Was dabei passiert ist, steht in `update-verlauf.txt` im Datenordner (`%APPDATA%\Grindwatch`).
 
 Wer noch den **RO EXP Tracker** (1.0 oder 1.1) hat, lädt Grindwatch einmal hier herunter und startet ihn. Grindwatch schließt den alten Tracker, übernimmt Einstellungen, Preise, Telegram-Bot und Protokolle aus `%APPDATA%\RO-EXP-Tracker` und entfernt die alte Version samt Autostart und Startmenü-Eintrag. Ab dann geht es per Knopf.
 

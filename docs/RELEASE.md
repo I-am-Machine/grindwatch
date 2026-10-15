@@ -60,6 +60,37 @@ Spieler mit dem alten RO EXP Tracker (1.0 und 1.1 fragen ein Repo ab, das es nic
 - Fehlerhafte Version veröffentlicht: eine neue, höhere Version mit dem Fix veröffentlichen. Der Knopf bietet nur neuere Versionen an, ein Zurück gibt es nicht.
 - Tracker startet nach einem Update nicht mehr: im Ordner `%LOCALAPPDATA%\Programs\Grindwatch` die `Grindwatch.exe` löschen und `Grindwatch.alt.exe` in `Grindwatch.exe` umbenennen, oder die exe neu herunterladen.
 
+## „Der Update-Knopf geht nicht“
+
+Was der Tracker beim Spieler tut, steht in `%APPDATA%\Grindwatch\update-verlauf.txt` (seit 1.3.28): jede Prüfung mit Ergebnis, „Installation angefordert“, Download mit Bytes, Tausch, Start der neuen Version, jeder Fehler mit der Ursache und ob noch mal versucht wird. Diese Datei zuerst anfordern.
+
+Was der Tracker selbst abfängt (1.3.28):
+
+- Bis 1.3.27 lud „Jetzt aktualisieren“ die Datei zu dem Release, das die letzte Prüfung gefunden hatte. Kam zwischen Prüfung und Klick eine neuere Version raus (am 15.10.2026 alle paar Minuten), lieferte `/download/Grindwatch.exe` die neue Datei, die Größe passte nicht zum alten Release, und jeder Versuch endete mit „Der Download ist unvollständig“, auch „Noch mal versuchen“, bis zur nächsten Prüfung sechs Stunden später. Seit 1.3.28 prüft die Installation erst, was gerade angeboten wird.
+- Kein Netz, Server nicht erreichbar, Funnel gerade weg: der Tracker versucht es nach 5, 15, 30, 60, 120 und 240 Sekunden von selbst noch mal, jedes Mal mit frischer Prüfung; „Später“ beendet das. Nach jedem anderen Prüffehler (auch Zertifikat, HTTP-Fehler) kommt die nächste Prüfung nach 15 Minuten statt nach sechs Stunden.
+
+Was von hier aus zu prüfen ist:
+
+1. Der öffentliche Weg, nicht der von diesem PC: MagicDNS löst `simulatedworlds.tail54f3fd.ts.net` hier auf die Tailscale-Adresse des Knotens auf, ein Ausfall des Funnel ist von hier unsichtbar (am 15.10.2026 war er 09:20 bis etwa 12:50 für alle weg, von hier ging alles). Die Ingress-Adressen holen und über sie fragen:
+
+   ```
+   nslookup simulatedworlds.tail54f3fd.ts.net 1.1.1.1
+   curl --resolve simulatedworlds.tail54f3fd.ts.net:443:<Ingress-IP> https://simulatedworlds.tail54f3fd.ts.net/api/v1/update
+   curl --resolve simulatedworlds.tail54f3fd.ts.net:443:<Ingress-IP> -o nul -w "%{http_code} %{size_download}" https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe
+   ```
+
+   Hängt der TLS-Handshake oder kommt nichts: Tailscale auf diesem PC neu starten (`tailscale down`, `tailscale up`), dann wieder von außen prüfen. Ob Spieler ankommen, zeigt `%APPDATA%\Grindwatch\zugriffe\<Jahr-Monat>.csv` (nur exe-Downloads, Aufrufer „Grindwatch 1.3.x“ ist der Knopf) und in `markt.sqlite` die `received_at` fremder `install`-IDs.
+
+2. Der Weg des Trackers mit dem echten Client-Code (WinHTTP, Prüfung, Prüfsummen-Datei, Download, Prüfung, Tausch) in einen Temp-Ordner, ohne dass sich auf diesem PC etwas ändert:
+
+   ```
+   cargo run --example updateprobe -- https://simulatedworlds.tail54f3fd.ts.net/api/v1/update 1.3.10
+   ```
+
+   Das geht von hier über MagicDNS, prüft also den Code, nicht den Funnel.
+
+3. Beim Spieler, solange er eine Version vor 1.3.28 hat: Klick auf die Versionsnummer unten rechts (frische Prüfung), dann „Jetzt aktualisieren“ oder „Noch mal versuchen“; oder die exe von der Downloadseite neu starten, sie ersetzt die installierte.
+
 ## Testen ohne GitHub
 
 `GRINDWATCH_UPDATE_URL` ersetzt die Adresse der Release-JSON (auch unter Windows), z. B. ein Ordner mit `latest.json` und der exe hinter `python -m http.server 8123`:

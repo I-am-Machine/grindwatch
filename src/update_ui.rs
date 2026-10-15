@@ -37,6 +37,8 @@ impl UpdateUi {
         // Every change reaches `App::logic` at once, also while the window is minimized.
         let c = ctx.clone();
         opts.wake = Some(Arc::new(move || c.request_repaint()));
+        // What the update did and where it failed, for a player's report.
+        opts.log = Some(grindwatch::config::data_dir().join("update-verlauf.txt"));
         let exe = opts.exe.clone();
         let after = std::env::args().any(|a| a == AFTER_UPDATE);
         UpdateUi { updater: Updater::spawn(opts), exe, panel: false, updated: after.then(Instant::now), cleaning: false, closing: false, asked: None }
@@ -93,18 +95,25 @@ impl App {
         }
     }
 
+    /// "Später" (also Escape): the panel closes, and a failed install is not tried again by
+    /// itself; the player decides when.
+    fn update_later(&mut self) {
+        self.update.panel = false;
+        self.update.updater.cancel_retry();
+    }
+
     /// The panel under the header: what is new, "Jetzt aktualisieren", then the progress or
-    /// what went wrong.
+    /// what went wrong (and when it is tried again by itself).
     pub(super) fn update_panel(&mut self, ui: &mut egui::Ui) {
         if self.update.panel && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.update.panel = false;
+            self.update_later();
         }
         if !self.update.panel {
             return;
         }
-        let (rel, install, current) = {
+        let (rel, install, current, retry_at) = {
             let s = self.update.updater.state();
-            (s.available.clone(), s.install.clone(), s.current.clone())
+            (s.available.clone(), s.install.clone(), s.current.clone(), s.retry_at)
         };
         let Some(rel) = rel else {
             self.update.panel = false;
@@ -118,7 +127,7 @@ impl App {
                 if !matches!(install, Install::Download { .. } | Install::Start) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(egui::Button::new(RichText::new("Später").font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
-                            self.update.panel = false;
+                            self.update_later();
                         }
                     });
                 }
@@ -152,6 +161,12 @@ impl App {
                 }
                 Install::Failed(e) => {
                     Self::notice(ui, "Das Update hat nicht geklappt", &e.german(), BAD);
+                    if let Some(at) = retry_at {
+                        let left = at.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
+                        let text = if left <= 1 { "Neuer Versuch gleich …".to_string() } else { format!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
+                        ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
+                        ui.ctx().request_repaint_after(Duration::from_secs(1));
+                    }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(RichText::new("Noch mal versuchen").font(reg(12.5))).clicked() {
