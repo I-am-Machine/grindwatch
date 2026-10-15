@@ -151,22 +151,36 @@ pub fn vending_title(title: &str) -> bool {
     title_and_merchant(title).is_some_and(|(vending, _)| vending)
 }
 
+/// The titles as the client draws them, letter for letter: a vending window's and a buying
+/// store's. The title bar read from its pixels (`uifont`, see `market_ocr::read_window`) gives
+/// exactly these.
+const EXACT_TITLES: [(&str, bool); 2] = [("Merchant Shop - ", true), ("Buying Store - ", false)];
+
 /// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
 /// than a buying store's.
 fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     let t = title.trim();
-    let lower = t.to_lowercase();
-    // Where a prefix starts, at most a few characters in.
-    let found = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
-        .iter()
-        .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
-        .min_by_key(|x| x.0);
-    // Lower case keeps the byte positions of these ASCII words.
-    let (vending, rest) = match found {
-        Some((at, p)) => (p.starts_with("merchant"), t.get(at + p.len()..)?),
-        None => (true, t.get(garbled_shop_prefix(t)?..)?),
+    // The client's own title, letter for letter: the name after it as it stands, "~Broterwerb~"
+    // with its tildes (18255_panel.png). Only a read that is off somewhere gets the signs an OCR
+    // puts between the dash and the name taken off.
+    let exact = EXACT_TITLES.into_iter().find_map(|(p, vending)| t.strip_prefix(p).map(|rest| (vending, rest)));
+    let (vending, rest) = match exact {
+        Some(x) => x,
+        None => {
+            let lower = t.to_lowercase();
+            // Where a prefix starts, at most a few characters in.
+            let found = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
+                .iter()
+                .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
+                .min_by_key(|x| x.0);
+            // Lower case keeps the byte positions of these ASCII words.
+            let (vending, rest) = match found {
+                Some((at, p)) => (p.starts_with("merchant"), t.get(at + p.len()..)?),
+                None => (true, t.get(garbled_shop_prefix(t)?..)?),
+            };
+            (vending, rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '=')))
+        }
     };
-    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '='));
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
     (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((vending, name))
@@ -1550,6 +1564,15 @@ mod tests {
     #[test]
     fn the_merchant_from_the_window_title() {
         assert_eq!(merchant_in_title("Merchant Shop - dashangren").as_deref(), Some("dashangren"));
+        // The client's title letter for letter (the title bar read from its pixels): the name as
+        // it stands, signs, digits, spaces and case and all.
+        assert_eq!(merchant_in_title("Merchant Shop - ~Broterwerb~").as_deref(), Some("~Broterwerb~"));
+        assert_eq!(merchant_in_title("Merchant Shop - _Deal-with Chipi 2_").as_deref(), Some("_Deal-with Chipi 2_"));
+        assert_eq!(merchant_in_title("Buying Store - -=Testkaeufer=-").as_deref(), Some("-=Testkaeufer=-"));
+        assert!(!vending_title("Buying Store - -=Testkaeufer=-"));
+        assert_eq!(merchant_in_title("Merchant Shop - ~"), None, "no name of two letters or digits");
+        // An OCR read off somewhere: a sign between the dash and the name is the OCR's.
+        assert_eq!(merchant_in_title("Merchant Shop—~Broterwerb~").as_deref(), Some("Broterwerb~"));
         assert_eq!(merchant_in_title("Merchant Shop—Annex").as_deref(), Some("Annex"));
         assert_eq!(merchant_in_title("merchant shop – Luna Moon ").as_deref(), Some("Luna Moon"));
         assert_eq!(merchant_in_title("MerchantShop-X_Y").as_deref(), Some("X_Y"));
