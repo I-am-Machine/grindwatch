@@ -21,7 +21,7 @@ pub const SECTIONS: &[Section] = &[
         items: &[
             "Windows kennt das Programm nicht und zeigt vielleicht „Der Computer wurde durch Windows geschützt“. Wenn du die Datei von jemandem hast, dem du vertraust: auf „Weitere Informationen“ und dann auf „Trotzdem ausführen“ klicken.",
             "Der Tracker kopiert sich nach %LOCALAPPDATA%\\Programs\\Grindwatch, legt einen Eintrag im Startmenü an und startet ab dann mit Windows (minimiert). Die heruntergeladene Datei kannst du danach löschen. Eine neuere Version startest du einfach genauso, sie ersetzt die alte.",
-            "Updates: Gibt es eine neue Version, erscheint oben ein grüner Knopf „Update“ mit der Versionsnummer. Ein Klick zeigt, was neu ist; „Jetzt aktualisieren“ lädt sie, prüft sie und startet den Tracker neu. Einstellungen und Protokolle bleiben erhalten. Selbst nachsehen: ganz unten in der Hilfe „Nach Updates suchen“.",
+            "Updates: Gibt es eine neue Version, erscheint oben ein grüner Pfeil mit Punkt; sonst ist dort kein Knopf. Ein Klick zeigt, was neu ist; „Jetzt aktualisieren“ lädt sie, prüft sie und startet den Tracker neu. Einstellungen und Protokolle bleiben erhalten. Selbst nachsehen: Klick auf die Versionsnummer unten rechts.",
             "Ist in der Windows-Sicherheit „Intelligente App-Steuerung“ (Smart App Control) eingeschaltet, blockiert Windows das Programm, und es gibt dafür keine Ausnahme. Dann läuft der Tracker auf diesem PC nicht.",
         ],
     },

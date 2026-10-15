@@ -1,8 +1,8 @@
-//! The update in the window: a button in the header among the others (an arrow; green with a
-//! dot while a newer version is out, a click then opens the panel, otherwise it looks for
-//! updates), a panel under the header with its release notes and "Jetzt aktualisieren", the
-//! version in the footer (a click looks for updates), and after the restart a short note. The work itself (checking,
-//! downloading, swapping the exe) is `grindwatch::update` on a thread of its own.
+//! The update in the window: a button in the header among the others only while a newer version
+//! is out (a green arrow with a dot; a click opens the panel), a panel under the header with its
+//! release notes and "Jetzt aktualisieren", the version in the footer (a click looks for updates),
+//! and after the restart a short note. The work itself (checking, downloading, swapping the exe)
+//! is `grindwatch::update` on a thread of its own.
 
 use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
@@ -65,48 +65,31 @@ impl App {
         }
     }
 
-    /// The header button among the others, 28 x 28 like them: an arrow pointing up, green with
-    /// a dot while a newer version is out (a click opens the panel with what is new), otherwise
-    /// in the muted colour (a click looks for updates; the footer tells what the check found).
+    /// The header button among the others, 28 x 28 like them, only while a newer version is
+    /// out: a green arrow pointing up with a dot, a click opens the panel with what is new. With
+    /// no newer version there is no button at all (the player never asked for one; looking for
+    /// updates is the version in the footer, see [`Self::update_footer`]).
     pub(super) fn update_button(&mut self, ui: &mut egui::Ui) {
-        let (checking, available) = {
-            let s = self.update.updater.state();
-            (s.checking, s.available.as_ref().map(|r| r.version.to_string()))
-        };
+        let available = self.update.updater.state().available.as_ref().map(|r| r.version.to_string());
+        let Some(version) = available else { return };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
         let p = ui.painter();
-        let active = self.update.panel && available.is_some();
+        let active = self.update.panel;
         if resp.hovered() || active {
             p.rect_filled(r, CornerRadius::same(7), if active { super::LINE } else { SURFACE });
         }
-        let col = match (&available, active || resp.hovered()) {
-            (Some(_), _) => GOOD,
-            (None, true) => TEXT,
-            (None, false) => MUTED,
-        };
-        // An arrow pointing up, over a tray.
+        // An arrow pointing up, over a tray, and the dot.
         let c = r.center() + Vec2::new(0.0, -1.0);
-        let stroke = egui::Stroke::new(1.8, col);
+        let stroke = egui::Stroke::new(1.8, GOOD);
         p.line_segment([Pos2::new(c.x, c.y + 5.0), Pos2::new(c.x, c.y - 6.0)], stroke);
         p.line_segment([Pos2::new(c.x - 4.5, c.y - 1.5), Pos2::new(c.x, c.y - 6.0)], stroke);
         p.line_segment([Pos2::new(c.x + 4.5, c.y - 1.5), Pos2::new(c.x, c.y - 6.0)], stroke);
-        p.line_segment([Pos2::new(c.x - 6.5, c.y + 8.0), Pos2::new(c.x + 6.5, c.y + 8.0)], egui::Stroke::new(1.5, col.gamma_multiply(0.7)));
-        if available.is_some() {
-            p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, GOOD);
-            p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, egui::Stroke::new(1.5, super::BG));
-        }
-        let tip = match &available {
-            Some(v) => format!("Version {} ist da. Klicken für die Neuerungen.", v),
-            None if checking => "Sucht nach Updates …".to_string(),
-            None => format!("Grindwatch {}. Klicken: nach Updates suchen.", env!("CARGO_PKG_VERSION")),
-        };
+        p.line_segment([Pos2::new(c.x - 6.5, c.y + 8.0), Pos2::new(c.x + 6.5, c.y + 8.0)], egui::Stroke::new(1.5, GOOD.gamma_multiply(0.7)));
+        p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, GOOD);
+        p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, egui::Stroke::new(1.5, super::BG));
+        let tip = format!("Version {} ist da. Klicken für die Neuerungen.", version);
         if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            if available.is_some() {
-                self.update.panel = !self.update.panel;
-            } else if !checking {
-                self.update.updater.check_now();
-                self.update.asked = Some(Instant::now());
-            }
+            self.update.panel = !self.update.panel;
         }
     }
 
