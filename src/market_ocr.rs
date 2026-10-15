@@ -7451,7 +7451,6 @@ mod tests {
     /// (the store read before, the click and the window in one scan, the window the larger
     /// panel), the store with the band read after.
     #[test]
-    #[ignore = "offen (1.3.15): das Fenster wird nach der Markierung zwar erneut gelesen, die Markierung gilt dann aber nicht als frisch"]
     fn ported_an_item_window_read_before_the_pick_is_seen() {
         let mut db = Prices::embedded();
         let mut w = watch();
