@@ -196,8 +196,15 @@ impl Prices {
     /// and Shoulder Belt), each once, in the order of their names; none for a start of under
     /// four letters and digits.
     pub fn game_items_starting(&self, start: &str) -> Vec<String> {
+        self.game_items_starting_from(start, 4)
+    }
+
+    /// [`Prices::game_items_starting`] for a start of `least` letters and digits or more: a
+    /// shorter start ("Gl" of a forged "...SellroysGl...") names more items, for a caller that
+    /// tells them apart by something else (the row's icon, `market_ocr::row_icon_item`).
+    pub fn game_items_starting_from(&self, start: &str, least: usize) -> Vec<String> {
         let k = key(start);
-        if k.len() < 4 {
+        if k.len() < least.max(1) {
             return Vec::new();
         }
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a

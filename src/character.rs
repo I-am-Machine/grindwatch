@@ -75,6 +75,9 @@ pub struct CharRuntime {
     pub last_fraction: Option<f64>,
     pub last_error: Option<String>,
     pub last_bar_event: Option<BarEvent>,
+    /// When the bar last fell (two readings agreeing), not yet taken by the caller: with dead HP
+    /// read around it, the death penalty (see `notify::CharWatch::exp_drop`).
+    pub bar_drop: Option<f64>,
     pub last_finalized: Vec<(Vec<String>, Option<ExpGain>)>,
     /// Of these, the base EXP messages: when each was first read, and its base EXP.
     pub last_exp: Vec<(f64, u64)>,
@@ -187,9 +190,9 @@ impl CharRuntime {
                     bar_gain = true;
                     self.session.activity(inp.now);
                 }
-                // A shrinking bar is not reported as a death: teleports, loading screens and covered
-                // bars produce the same picture, and RO Zero has no reliable death penalty to see.
-                BarEvent::Drop(_) => {}
+                // A shrinking bar alone is no death: teleports, loading screens and covered bars
+                // produce the same picture. With dead HP read around it, it is the death penalty.
+                BarEvent::Drop(_) => self.bar_drop = Some(inp.now),
             }
             if ev != BarEvent::None {
                 self.last_bar_event = Some(ev);

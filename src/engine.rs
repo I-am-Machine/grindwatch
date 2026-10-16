@@ -4850,9 +4850,10 @@ impl Engine {
             watch.observe(now, hp, sp, mobs);
         }
         let was_dead = watch.dead();
-        self.events.extend(watch.hp(now, hp, !frozen));
+        // Also from a picture that stands still: a dead character lies where nothing may move.
+        self.events.extend(watch.hp(now, hp, !c.loading));
         if watch.dead() != was_dead {
-            let what = if was_dead { "lebt wieder" } else { "HP 0 gelesen" };
+            let what = if was_dead { "lebt wieder" } else { "HP 0/1 gelesen" };
             death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
         }
         let header_level = c.level.filter(|_| c.level_confirmed());
@@ -4877,6 +4878,14 @@ impl Engine {
         let exp_tick = exp_raw.is_some();
         let setup = ExpSetup { parser: &self.parser, table, ptable: &self.ptable, hunt_cfg: &self.hunt_cfg, idle_secs: self.cfg.idle_pause_secs as f64, tolerance_pct: self.cfg.tolerance_pct };
         let counted = st.tick_exp(now, bars, exp_raw.as_deref().zip(exp_out), c.chats.exp_window().map(|w| w.slots()), &setup);
+        // The EXP bar fell: with dead HP around it, the death penalty (see `CharWatch::exp_drop`).
+        if let Some(at) = st.rt.bar_drop.take() {
+            if let Some(w) = self.watches.get_mut(&name) {
+                let ev = w.exp_drop(at);
+                death_note(&name, &format!("EXP-Balken gefallen ({}, Map {})", if w.dead() { "HP 0/1 gelesen" } else { "HP nicht tot" }, c.map.as_deref().unwrap_or("?")));
+                self.events.extend(ev);
+            }
+        }
         // Every level from start to end against the EXP table (see `grindwatch::levelrun`).
         let unix = chrono::Utc::now().timestamp();
         if let Some(done) = self.level_runs.feed(&name, header_level, now, unix, &counted, table) {
@@ -4932,7 +4941,11 @@ impl Engine {
         }
         // Never through the time outside the game: after a lobby screen it counts from the return.
         let quiet_since = st.rt.hunt.last_gain.or(st.chat_since).unwrap_or(now).max(c.back_at);
+        // A dead character also lies still without EXP, with the icon on: that is no hanging
+        // autohunt.
+        let dead = self.watches.get(&name).is_some_and(|w| w.dead());
         let stuck = c.autohunt == Some(AutoHunt::On)
+            && !dead
             && now - quiet_since >= STUCK_NO_EXP
             && c.position.map_or(false, |p| now - p.1 >= STUCK_STILL);
         // The bars around each use tell SP potions from heal potions.
@@ -5799,7 +5812,7 @@ impl Engine {
                     Incident::Town { full: None, .. } => "Vermutlich gestorben (Wechsel in eine Stadt)",
                     Incident::Town { .. } => "In die Stadt gewechselt (Inventar voll)",
                     Incident::Respawn { .. } => "Vermutlich gestorben (Map gewechselt, Autohunt aus)",
-                    Incident::HpZero => "Tot (HP 0)",
+                    Incident::HpZero => "Tot (HP 0/1 gelesen)",
                     Incident::AutohuntOff { .. } => "Autohunt gestoppt",
                     Incident::Disconnected => "Verbindung getrennt",
                     Incident::Frozen => "Client hängt",

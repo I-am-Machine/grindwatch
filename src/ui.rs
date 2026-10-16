@@ -1345,7 +1345,12 @@ impl App {
             ui.label(RichText::new("Wann bist du nicht am PC?").font(semi(15.0)).color(TEXT));
             ui.add(
                 egui::Label::new(
-                    RichText::new("In diesen Zeiten plant der Tracker kein Entleeren; das letzte kommt direkt davor.").font(reg(12.0)).color(MUTED),
+                    RichText::new(
+                        "Hier trägst du ein, wann du nicht spielen kannst. In diesen Zeiten schickt dich Grindwatch nie zum Lager. \
+                         Würde ein Inventar in so einer Zeit voll, sagt Grindwatch dir vorher Bescheid, damit du es noch ins Lager bringst, solange du am PC bist.",
+                    )
+                    .font(reg(12.0))
+                    .color(MUTED),
                 )
                 .wrap(),
             );
@@ -1391,7 +1396,7 @@ impl App {
                     let (a, b) = if cfg.woe_sea { (14 * 60, 15 * 60) } else { (19 * 60, 20 * 60) };
                     changed |= ui
                         .checkbox(&mut cfg.woe_on, RichText::new("WoE").font(reg(13.0)).color(TEXT))
-                        .on_hover_text("Kein Entleeren in der WoE (offizielle Zeiten von Ragnarok Zero Global). Das Entleeren davor kommt in der Stunde vor der WoE.")
+                        .on_hover_text("Während der WoE schickt dich Grindwatch nie zum Lager (offizielle Zeiten von Ragnarok Zero Global). Muss vorher noch etwas ins Lager, sagt Grindwatch dir das in der Stunde vor der WoE.")
                         .changed();
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
