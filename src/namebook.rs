@@ -430,6 +430,9 @@ fn tidy_calc(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
         if t.equip.is_none() {
             (t.equip, t.equip_at) = (d.equip, d.equip_at);
         }
+        if t.special.is_none() {
+            (t.special, t.special_at) = (d.special, d.special_at);
+        }
         if t.seen.is_empty() {
             t.seen = d.seen;
         }
