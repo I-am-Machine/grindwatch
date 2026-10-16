@@ -1168,10 +1168,10 @@ impl Stats {
 struct CalcRead {
     /// The character it was read for: another one starts over.
     name: String,
-    /// Pixels of the equipment window's text columns at the last read, and that read waiting for
-    /// the next scan to show the same pixels (the window stood still, no half-drawn frame).
+    /// Pixels of the equipment window's text columns at the last scan, and whether they were read:
+    /// once the next scan shows the same pixels (the window stood still, no half-drawn frame).
     equip_fp: Option<u64>,
-    pending: Option<Vec<grindwatch::equip::EquipItem>>,
+    equip_read: bool,
     /// Since when the calculator wants the stats of this character, the next look and how many
     /// were made.
     wanted_since: Option<f64>,
@@ -3018,13 +3018,13 @@ impl Engine {
         o.engine.recognize_lines(&g).ok().map(|v| to_native(v, f))
     }
 
-    /// The calculator's data from the game for the character on client `id`; returns the OCR
+    /// The calculator's data from the game for the character on client `id`; returns the reading
     /// time. Only while the header shows that character (no switch, no lobby confirmation):
-    /// - its base level,
-    /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns, taken
-    ///   when the next scan shows the same pixels,
+    /// - its base level, and its job level from the label of the EXP strip (pixels),
+    /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns from
+    ///   their pixels, once the next scan shows the same pixels,
     /// - while the calculator shows this character: the status window (Alt+A), looked for in the
-    ///   whole picture, and the job level from the label of the EXP strip.
+    ///   whole picture by OCR.
     /// Nothing is sent to the game; it is all read from the picture.
     fn calc_scan(&mut self, id: isize, frame: &Rgba, now: f64) -> Duration {
         use grindwatch::equip;
@@ -3036,6 +3036,9 @@ impl Engine {
         };
         if let Some(lv) = c.level {
             grindwatch::calc::note_level(&name, lv);
+        }
+        if let (_, Some(job)) = equip::strip_levels(frame) {
+            grindwatch::calc::note_job_level(&name, job);
         }
         let st = self.calc_reads.entry(id).or_default();
         if st.name != name {
@@ -3052,36 +3055,31 @@ impl Engine {
         match panel {
             Some((_, _, false)) => {}
             Some((bx, top, true)) => {
-                let h = (equip::ROWS as f32 * equip::ROW_H).round() as u32;
-                let left = frame.crop(bx as i32 + equip::LEFT_TEXT.0, top as i32, equip::LEFT_TEXT.1, h);
-                let right = frame.crop(bx as i32 + equip::RIGHT_TEXT.0, top as i32, equip::RIGHT_TEXT.1, h);
+                let [left, right] = equip::text_areas(bx, top).map(|(x, y, w, h)| frame.crop(x, y, w, h));
                 let fp = left.fingerprint() ^ right.fingerprint().rotate_left(17);
                 if st.equip_fp != Some(fp) {
                     st.equip_fp = Some(fp);
-                    st.pending = None;
+                    st.equip_read = false;
+                } else if !st.equip_read {
+                    // Exact or nothing (a cursor over a name): read again once the pixels change.
+                    st.equip_read = true;
                     let t = Instant::now();
-                    // Only the black letters (no row lines, no icon edges).
-                    let (left, right) = (grindwatch::basicinfo::ink(&left), grindwatch::basicinfo::ink(&right));
-                    let read = (self.ocr_lines(&left, 3, Some(true)), self.ocr_lines(&right, 3, Some(true)));
+                    let items = equip::pixel_window(frame, bx, top);
                     dur += t.elapsed();
-                    if let (Some(l), Some(r)) = read {
-                        if let Some(st) = self.calc_reads.get_mut(&id) {
-                            st.pending = Some(equip::parse_window(&l, &r));
-                        }
+                    if let Some(items) = items {
+                        grindwatch::calc::note_equipment(&name, items);
                     }
-                } else if let Some(items) = st.pending.take() {
-                    grindwatch::calc::note_equipment(&name, items);
                 }
             }
             // Closed: opening it again reads it again (and tells the calculator it is current).
             None => {
                 st.equip_fp = None;
-                st.pending = None;
+                st.equip_read = false;
             }
         }
-        let (want_stats, want_job) = grindwatch::calc::wants_reads(&name);
+        let want_stats = grindwatch::calc::wants_stats(&name);
         let Some(st) = self.calc_reads.get_mut(&id) else { return dur };
-        if !want_stats && !want_job {
+        if !want_stats {
             st.wanted_since = None;
             return dur;
         }
@@ -3095,27 +3093,13 @@ impl Engine {
         // skin draw it light on dark.
         let dark = st.probes % 4 != 0;
         let t = Instant::now();
-        if want_job {
-            // "Base Lv. 53  Job Lv. 54": light text on the dark label in the middle of the strip.
-            // The label is 160 px wide, centred.
-            let lw = 190.min(frame.w);
-            let label = frame.crop((frame.w - lw) as i32 / 2, frame.h as i32 - STRIP_H as i32, lw, STRIP_H);
-            if let Some(lines) = self.ocr_lines(&label, 3, Some(false)) {
-                let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
-                if let Some(job) = equip::parse_job_level(&text) {
-                    grindwatch::calc::note_job_level(&name, job);
-                }
-            }
+        let lines = self.ocr_tiles(frame, dark);
+        let scan = equip::parse_status(&lines);
+        if let Some(read) = scan.read.clone() {
+            grindwatch::calc::note_status(&name, read);
         }
-        if want_stats {
-            let lines = self.ocr_tiles(frame, dark);
-            let scan = equip::parse_status(&lines);
-            if let Some(read) = scan.read.clone() {
-                grindwatch::calc::note_status(&name, read);
-            }
-            if let Some(area) = scan.area {
-                self.save_status(frame, area, &lines, &scan, now);
-            }
+        if let Some(area) = scan.area {
+            self.save_status(frame, area, &lines, &scan, now);
         }
         dur + t.elapsed()
     }

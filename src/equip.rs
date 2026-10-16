@@ -319,6 +319,11 @@ pub fn parse_column(lines: &[TextLine], right: bool) -> Vec<EquipItem> {
 pub fn parse_window(left: &[TextLine], right: &[TextLine]) -> Vec<EquipItem> {
     let mut items = parse_column(left, false);
     items.extend(parse_column(right, true));
+    one_per_item(items)
+}
+
+/// The items of both columns in the calculator's slot order, an item covering two slots once.
+fn one_per_item(items: Vec<EquipItem>) -> Vec<EquipItem> {
     let mut out: Vec<EquipItem> = Vec::new();
     for it in items {
         let twin = out.iter().any(|o| {
@@ -334,6 +339,199 @@ pub fn parse_window(left: &[TextLine], right: &[TextLine]) -> Vec<EquipItem> {
     }
     out.sort_by_key(|i| i.slot.calc().0);
     out
+}
+
+// ---------------------------------------------------------------------------------------
+// The equipment window from its pixels
+
+/// The text columns of the two item columns from the preview's left border column `bx`: from
+/// right of the left column's icons to just before the preview, and from just after the preview
+/// to the right column's icons (measured on portrait_equip0.png and portrait_equip3.png: the names
+/// start at -80 and +59, end by -6 and +135; the icons end at -87 and start at +139).
+const PIXEL_LEFT: (i32, i32) = (-83, -1);
+const PIXEL_RIGHT: (i32, i32) = (57, 138);
+/// Cell tops of a name from the top of its row: one line in the middle of the row, two lines nine
+/// or ten rows apart (the rows lie 26 px apart, the lines are put in them in whole pixels: "+7
+/// Hill Patrol" over "Boots" at +1 and +10, "Nordfeld Plati" over "num Helm" at +1 and +11), so
+/// that the second line's ascenders reach into the first line's cell.
+const ONE_LINE: i32 = 6;
+const TWO_LINE_TOP: i32 = 1;
+const TWO_LINE_GAPS: (i32, i32) = (9, 10);
+
+/// The item names as the client draws them: the window font's black.
+fn name_ink(p: [u8; 4]) -> bool {
+    crate::uifont::is_black(p)
+}
+
+/// The lines of one slot's name, each with its pen, read from the pixels of the slot's row
+/// (`band`, its text columns only). `Ok(None)` for an empty slot, `Err` when the pixels do not
+/// give the name exactly (a cursor or a tooltip over it, a letter the font table lacks).
+fn pixel_slot(band: &crate::imageops::Rgba) -> Result<Option<Vec<(String, i32)>>, ()> {
+    use crate::uifont;
+    let (w, h) = (band.w as i32, band.h as i32);
+    let inked = |img: &crate::imageops::Rgba| (0..img.h).any(|y| (0..img.w).any(|x| name_ink(img.px(x, y))));
+    if !inked(band) {
+        return Ok(None);
+    }
+    let white = [255, 255, 255, 255];
+    // Every ink pixel of the row explained by the lines read.
+    let all_read = |lines: &[(String, i32, i32)]| {
+        let mut rest = band.clone();
+        for (text, pen, top) in lines {
+            uifont::paint(&mut rest, *pen, *top, text, white);
+        }
+        !inked(&rest)
+    };
+    // One line in the middle of the row.
+    if let Some((text, pen, top)) = uifont::read_line(band, (0, w), (ONE_LINE - 1, ONE_LINE + 2), &name_ink) {
+        let one = [(text, pen, top)];
+        if all_read(&one) {
+            let [(text, pen, _)] = one;
+            return Ok(Some(vec![(text, pen)]));
+        }
+    }
+    // Two lines. The client draws the first one last, each glyph with a white shadow one pixel
+    // right and down: the first line's ink is all there, with the second line's ascenders in its
+    // descender rows (ink its glyphs may take or leave); the second line may have more ink where
+    // the first line's glyphs are and less where their shadow fell (pixels it is not held to).
+    let first_ink = |top: i32, rows: i32| (0..w).find(|&x| (top..top + rows).any(|y| y >= 0 && y < h && name_ink(band.px(x as u32, y as u32))));
+    let mut found: Vec<(Vec<(String, i32, i32)>, u32)> = Vec::new();
+    let space = uifont::width(" ").unwrap_or(4);
+    for t1 in TWO_LINE_TOP - 1..=TWO_LINE_TOP + 1 {
+        let Some(x) = first_ink(t1, 11) else { continue };
+        for t2 in t1 + TWO_LINE_GAPS.0..=t1 + TWO_LINE_GAPS.1 {
+            // The second line's ascenders and capitals (its rows 2 and down) in the first's cell.
+            let below = |_: i32, y: i32| y >= t2 + 2;
+            for (pen, (a, rare)) in ((x - 6).max(2)..=x + 2).flat_map(|pen| uifont::read_unsure_all(band, pen, t1, w, &name_ink, &below).into_iter().map(move |a| (pen, a))) {
+                let mut first = crate::imageops::Rgba::new(band.w, band.h);
+                uifont::paint(&mut first, pen, t1, &a, [0, 0, 0, 255]);
+                let of_first = |x: i32, y: i32| x >= 0 && y >= 0 && x < w && y < h && first.px(x as u32, y as u32)[3] == 255;
+                let covered = |x: i32, y: i32| of_first(x, y) || of_first(x - 1, y - 1);
+                for p2 in [pen, pen + space] {
+                    if let Some(b) = uifont::read_open(band, p2, t2, w, &name_ink, &covered) {
+                        let lines = vec![(a.clone(), pen, t1), (b, p2, t2)];
+                        if all_read(&lines) && !found.iter().any(|f| f.0.iter().map(|l| (&l.0, l.1)).eq(lines.iter().map(|l| (&l.0, l.1)))) {
+                            found.push((lines, rare));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Of the readings that explain every pixel, the one in the plainest letters ("Hill", not the
+    // "Ḥill" whose dot below would be the second line's ascender), when it is the only one so.
+    let least = found.iter().map(|f| f.1).min().ok_or(())?;
+    match &found.iter().filter(|f| f.1 == least).collect::<Vec<_>>()[..] {
+        [one] => Ok(Some(one.0.iter().map(|(t, p, _)| (t.clone(), *p)).collect())),
+        _ => Err(()),
+    }
+}
+
+/// Whether `name` is an item of the game: in the client's item table (read at run time, see
+/// `itemdesc`) or in the item list the tracker carries; for a name the client cut, the start of
+/// one.
+fn known_item(name: &str, cut: bool) -> bool {
+    let key = crate::itemsearch::norm(name);
+    if key.is_empty() {
+        return false;
+    }
+    let fits = |n: &str| {
+        let k = crate::itemsearch::norm(n);
+        if cut {
+            k.starts_with(&key)
+        } else {
+            k == key
+        }
+    };
+    if !cut && crate::itemdesc::get(name).is_some() {
+        return true;
+    }
+    if cut && crate::itemdesc::all_descriptions(std::time::Duration::ZERO).is_some_and(|d| d.items().any(|i| fits(&i.name))) {
+        return true;
+    }
+    crate::itemsearch::catalog().iter().any(|n| fits(n))
+}
+
+/// A name the client wrapped over two lines, put together: a second line drawn one space further
+/// right begins with that space; one at the first line's pen follows it right on (the client broke
+/// a word) or after a space at the end of the first line, which no pixel shows. Of the two, the
+/// one that names an item of the game ([`known_item`]); when both or neither do, a second line
+/// starting in lower case continues the word ([`join_wrapped`]).
+fn join_lines(lines: &[(String, i32)]) -> String {
+    match lines {
+        [(a, _)] => a.clone(),
+        [(a, pa), (b, pb)] if pb > pa => format!("{} {}", a, b),
+        [(a, _), (b, _)] => {
+            let (on, spaced) = (format!("{}{}", a, b), format!("{} {}", a, b));
+            let test = |s: &str| {
+                let (_, rest) = split_refine(s);
+                let (name, cut) = clean_name(&rest);
+                known_item(&name, cut)
+            };
+            match (test(&on), test(&spaced)) {
+                (true, false) => on,
+                (false, true) => spaced,
+                _ => join_wrapped(a, b),
+            }
+        }
+        _ => lines.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" "),
+    }
+}
+
+/// The areas of the two text columns that [`pixel_window`] reads, as (x, y, w, h) in the picture:
+/// what has to stay the same between two scans before they are read.
+pub fn text_areas(bx: u32, top: u32) -> [(i32, i32, u32, u32); 2] {
+    let h = (ROWS as f32 * ROW_H).round() as u32;
+    [PIXEL_LEFT, PIXEL_RIGHT].map(|(x0, x1)| (bx as i32 + x0, top as i32, (x1 - x0) as u32, h))
+}
+
+/// The items of the equipment window at `bx`, `top` (see `portrait::equip_panel`) read from its
+/// pixels: the client draws the names in its window font (`uifont`), wrapped onto a second line in
+/// the middle of a word and cut with "..." when they need a third. Exact or nothing: `None` when
+/// any slot's pixels do not give its name exactly (the cursor or a tooltip over the window); the
+/// next scan reads it again.
+pub fn pixel_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<Vec<EquipItem>> {
+    let mut items = Vec::new();
+    for (right, (x0, x1)) in [(false, PIXEL_LEFT), (true, PIXEL_RIGHT)] {
+        let (xa, xb) = (bx as i32 + x0, bx as i32 + x1);
+        for row in 0..ROWS {
+            let y = top as i32 + (row as f32 * ROW_H).round() as i32;
+            if xa < 0 || y < 0 || xb > frame.w as i32 || y + ROW_H as i32 > frame.h as i32 {
+                return None;
+            }
+            let band = frame.crop(xa, y, (xb - xa) as u32, ROW_H as u32);
+            let Some(lines) = pixel_slot(&band).ok()? else { continue };
+            let joined = join_lines(&lines);
+            let (refine, rest) = split_refine(&joined);
+            let (name, cut) = clean_name(&rest);
+            if let (Some(slot), false) = (Slot::at(right, row), name.is_empty()) {
+                items.push(EquipItem { slot, name, refine, cut });
+            }
+        }
+    }
+    Some(one_per_item(items))
+}
+
+/// The label in the middle of the EXP strip, "Base Lv. 64" in white and "Job Lv. 65" in cyan, read
+/// from the pixels (the window font, see `uifont`): (base level, job level). Each is `None` when
+/// its text does not read exactly so.
+pub fn strip_levels(frame: &crate::imageops::Rgba) -> (Option<u32>, Option<u32>) {
+    let strip = crate::rozero::STRIP_H as i32;
+    let (w, h) = (frame.w as i32, frame.h as i32);
+    if w < 200 || h < strip {
+        return (None, None);
+    }
+    // The label's dark tab, between the ends of the two bars.
+    let xs = (w / 2 - 80, w / 2 + 80);
+    let tops = (h - strip, h - crate::uifont::CELL as i32 + 1);
+    let white = |p: [u8; 4]| p[0] > 200 && p[1] > 200 && p[2] > 200;
+    let cyan = |p: [u8; 4]| p[0] < 60 && p[1] > 200 && p[2] > 200;
+    let level = |ink: &dyn Fn([u8; 4]) -> bool, label: &str| {
+        let (text, _, _) = crate::uifont::read_line(frame, xs, tops, ink)?;
+        let n: u32 = text.strip_prefix(label)?.trim().parse().ok()?;
+        (1..=200).contains(&n).then_some(n)
+    };
+    (level(&white, "Base Lv."), level(&cyan, "Job Lv."))
 }
 
 /// Lower-case letters and digits only, with the characters OCR confuses folded together (0/o,
@@ -807,6 +1005,79 @@ mod tests {
         let mut none = img.clone();
         paint(&mut none, left, left + 280, [255; 3]);
         assert_eq!(normal_tab(&none, bx, top), None);
+    }
+
+    #[test]
+    fn real_windows_read_from_their_pixels() {
+        crate::skip_without_fixtures!();
+        let read = |name: &str| {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            let (bx, top) = crate::portrait::equip_panel(&f).unwrap();
+            (f.clone(), bx, top, pixel_window(&f, bx, top).unwrap_or_else(|| panic!("{name}: not read")))
+        };
+        let shown = |items: &[EquipItem]| items.iter().map(|i| (i.slot, i.shown())).collect::<Vec<_>>();
+        // The OCR reads "+4 Cranial Silver Guarä" and "7 Hill Patrolgoots" here.
+        let (f0, bx, top, items) = read("portrait_equip0.png");
+        assert_eq!(
+            shown(&items),
+            vec![
+                (Slot::Weapon, "Double Magic Boulder Sag".to_string()),
+                (Slot::Shield, "+4 Cranial Silver Guard".into()),
+                (Slot::HeadTop, "Nordfeld Platinum Helm".into()),
+                (Slot::HeadLow, "Clown Nose".into()),
+                (Slot::Armor, "Nordium Plate".into()),
+                (Slot::Garment, "Quick Hood".into()),
+                (Slot::Shoes, "+7 Hill Patrol Boots".into()),
+                (Slot::AccLeft, "Teleport Clip".into()),
+                (Slot::AccRight, "Healing Clip".into()),
+            ]
+        );
+        // Here "+8 Triple Fata I Boulaer C.", "Cra ial Silver Guar", "ordfeld Mante" and "+7 Shar":
+        // the first line's white shadow wipes part of the second line's ascenders ("Boulder"), and
+        // the "y" of "Baby" stands over the "k" of "Muffler".
+        let (_, _, _, items) = read("portrait_equip3.png");
+        assert_eq!(
+            shown(&items),
+            vec![
+                (Slot::Weapon, "+8 Triple Fatal Boulder C…".to_string()),
+                (Slot::Shield, "Cranial Silver Guard".into()),
+                (Slot::HeadTop, "Nordfeld Platinum Helm".into()),
+                (Slot::Armor, "Nordfeld Mantle".into()),
+                (Slot::Garment, "+7 Baby Shark Muffler".into()),
+                (Slot::Shoes, "+7 Hill Patrol Boots".into()),
+            ]
+        );
+        assert!(items[0].cut && items.iter().skip(1).all(|i| !i.cut));
+        // The cursor over a name: no read at all rather than a wrong name.
+        let mut cursor = f0.clone();
+        for (dx, dy) in [(-60, 10), (-59, 11), (-58, 12), (-60, 11), (-60, 12)] {
+            let (x, y) = ((bx as i32 + dx) as u32, (top as i32 + dy) as u32);
+            let i = ((y * cursor.w + x) * 4) as usize;
+            cursor.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+        }
+        assert_eq!(pixel_window(&cursor, bx, top), None);
+    }
+
+    #[test]
+    fn levels_of_the_exp_strip_from_its_pixels() {
+        // "Base Lv. 64" in white and "Job Lv. 65" in cyan on the label's dark tab.
+        let mut f = crate::imageops::Rgba::new(1280, 960);
+        for p in f.data.chunks_exact_mut(4) {
+            p.copy_from_slice(&[17, 34, 34, 255]);
+        }
+        let top = 960 - crate::uifont::CELL as i32;
+        let pen = crate::uifont::paint(&mut f, 640 - 66, top, "Base Lv. 64", [255, 255, 255, 255]).unwrap();
+        crate::uifont::paint(&mut f, pen + 14, top, "Job Lv. 65", [0, 247, 255, 255]).unwrap();
+        assert_eq!(strip_levels(&f), (Some(64), Some(65)));
+        // Something over the job's digits: no job level rather than a wrong one.
+        let mut covered = f.clone();
+        let x0 = (pen + 14 + crate::uifont::width("Job Lv. ").unwrap()) as u32;
+        for (x, y) in [(x0 + 2, 950), (x0 + 3, 950), (x0 + 2, 951), (x0 + 3, 951)] {
+            let i = ((y * covered.w + x) * 4) as usize;
+            covered.data[i..i + 4].copy_from_slice(&[0, 247, 255, 255]);
+        }
+        assert_eq!(strip_levels(&covered), (Some(64), None));
+        assert_eq!(strip_levels(&crate::imageops::Rgba::new(1280, 960)), (None, None));
     }
 
     #[test]

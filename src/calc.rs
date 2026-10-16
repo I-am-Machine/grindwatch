@@ -44,8 +44,8 @@ pub const LICENSE_URL: &str = "https://github.com/Landgris/ROCalculator/blob/gh-
 /// The page title the bridge sets: how the tracker finds the calculator's window.
 pub const WINDOW_TITLE: &str = "Landgris Rechner (Grindwatch)";
 const BRIDGE: &str = include_str!("calc_bridge.js");
-/// Stats and the job level are read again after this long while the calculator shows the
-/// character (a stat point may have gone in).
+/// The stats are read again after this long while the calculator shows the character (a stat
+/// point may have gone in).
 const REREAD_SECS: i64 = 120;
 /// A started browser has this long to show its DevTools port and the page.
 const LAUNCH_WAIT: Duration = Duration::from_secs(25);
@@ -181,15 +181,14 @@ fn add_seen(seen: &mut Vec<EquipItem>, items: &[EquipItem]) {
     seen.truncate(SEEN_MAX);
 }
 
-/// What the calculator should get read in the game for `name` now: (stats, job level). Only
-/// while the calculator shows that character, and not again for a while once read.
-pub fn wants_reads(name: &str) -> (bool, bool) {
+/// Whether the calculator should get the stats of `name` read in the game now (an OCR of the
+/// whole picture): only while the calculator shows that character, and not again for a while
+/// once read.
+pub fn wants_stats(name: &str) -> bool {
     if showing().as_deref() != Some(name) {
-        return (false, false);
+        return false;
     }
-    let d = char_data(name).unwrap_or_default();
-    let stale = |at: Option<i64>| at.map_or(true, |t| now_secs() - t >= REREAD_SECS);
-    (stale(d.stats_at), d.job_level.is_none() || stale(d.stats_at))
+    char_data(name).unwrap_or_default().stats_at.map_or(true, |t| now_secs() - t >= REREAD_SECS)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -257,6 +256,9 @@ struct PageState {
     have: u64,
     name: Option<String>,
     dirty: u64,
+    /// How many items the calculator's equipment list has; none while the page has not built
+    /// the calculator yet (its list is not there to be read).
+    equips: Option<u64>,
     classid: Option<String>,
     keep_class: Option<String>,
 }
@@ -458,8 +460,9 @@ struct Worker {
     browser: Option<&'static str>,
     /// Store version and seq last sent to the page, and when.
     pushed: Option<(u64, u64, Instant)>,
-    /// The bridge's storage change count last copied.
-    dirty: Option<u64>,
+    /// The bridge's storage change count and the size of the calculator's equipment list when
+    /// they were last copied.
+    dirty: Option<(u64, Option<u64>)>,
     db: Vec<DbItem>,
     backup: Option<String>,
     /// On-top state given to the current window; bring the window to the front once found.
@@ -649,9 +652,9 @@ impl Worker {
             return Ok(());
         }
         let st: PageState = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        // The calculator's storage changed (or is new to us): copy it, and its equipment list for
-        // the matching.
-        if self.dirty != Some(st.dirty) {
+        // The calculator's storage changed (or is new to us, or the page has built the calculator
+        // since): copy it, and its equipment list for the matching.
+        if self.dirty != Some((st.dirty, st.equips)) {
             if let Some(text) = s.eval("__roTracker.storage()")?.as_str() {
                 let has_data = serde_json::from_str::<Map<String, Value>>(text).is_ok_and(|m| m.keys().any(|k| k.starts_with("StoreDB_")));
                 if has_data && self.backup.as_deref() != Some(text) {
@@ -662,10 +665,10 @@ impl Worker {
             if let Some(text) = s.eval("__roTracker.equipDb()")?.as_str() {
                 self.db = serde_json::from_str(text).unwrap_or_default();
             }
-            self.dirty = Some(st.dirty);
+            self.dirty = Some((st.dirty, st.equips));
             self.pushed = None;
         }
-        let line = if let Some(name) = self.want.clone() {
+        let line = if let Some(name) = self.want.clone().filter(|_| st.equips.is_some()) {
             // The class the player picked for the character shown: kept for it.
             if st.name.as_deref() == Some(name.as_str()) {
                 let known = char_data(&name).and_then(|d| d.classid);
@@ -697,6 +700,10 @@ impl Worker {
             } else {
                 "Rechner wird geladen…".to_string()
             }
+        } else if self.want.is_some() {
+            // The character goes in once the calculator's equipment list can be read, so that its
+            // items are found in it ("mit Werten") from the first apply on.
+            "Rechner wird geladen…".to_string()
         } else {
             "Rechner offen.".to_string()
         };
