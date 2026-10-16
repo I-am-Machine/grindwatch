@@ -363,6 +363,22 @@ pub struct ConvItem {
     pub uses: u32,
 }
 
+/// A character's stay on the map it farms (see `grindwatch::mapstay`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StayView {
+    pub map: String,
+    /// Since when (clock time: "14:05", or "15.10. 22:10" on another day).
+    pub since: String,
+    /// Its own kills with the seconds they were counted in, and the loot's value with the seconds
+    /// of hunting.
+    pub kills: u64,
+    pub kill_secs: f64,
+    pub zeny: u64,
+    pub zeny_secs: f64,
+    /// Seconds since it left that map, while it visits another one.
+    pub away: Option<f64>,
+}
+
 /// (`Default` only for tests: a character with nothing read yet.)
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
@@ -451,6 +467,8 @@ pub struct CharView {
     /// NPC value of all loot since the recording started (all maps, kept across restarts), and
     /// the day it started.
     pub zeny_total: Option<(u64, String, f64)>,
+    /// Kills and loot on the map it farms, since it came there (see `grindwatch::mapstay`).
+    pub stay: Option<StayView>,
     pub loot_zeny: u64,
     /// Monsters this character hit (each counted once, see `grindwatch::mobbars`), and per hour.
     /// Kills of the current measurement (the score), all kills since recording, when the
@@ -2291,6 +2309,21 @@ fn kills_path() -> PathBuf {
     data_dir().join("kills-gesamt.json")
 }
 
+fn stays_path() -> PathBuf {
+    data_dir().join("map-gesamt.json")
+}
+
+/// When a stay on a map began, as shown: the time of day, with the day when it was not today.
+fn stay_since(unix: i64) -> String {
+    use chrono::TimeZone;
+    let Some(t) = chrono::Local.timestamp_opt(unix, 0).single() else { return String::new() };
+    if t.date_naive() == chrono::Local::now().date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%d.%m. %H:%M").to_string()
+    }
+}
+
 /// The per-map loot log. Files of earlier versions know only the day the recording started;
 /// the time is taken once from the first pickup of that day in `loot-protokoll.csv`.
 fn load_loot_log() -> LootLog {
@@ -2844,6 +2877,8 @@ struct Engine {
     /// All kills per character since the recording started, kept across restarts.
     kills_total: BTreeMap<String, KillTotal>,
     kills_total_dirty: bool,
+    /// Kills and loot of every character on the map it farms, kept across restarts.
+    stays: grindwatch::mapstay::Stays,
     /// Pieces of map values: kept for the own maps (EXP and kills, `maps-privat.json`) and sent
     /// to the market server while the player shares them.
     map_values: grindwatch::mapshare::Collector,
@@ -2986,6 +3021,7 @@ impl Engine {
             book: PriceBook::load(&prices_path()),
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
+            stays: grindwatch::mapstay::Stays::load(&stays_path()),
             map_values: Default::default(),
             own_maps,
             own_maps_dirty: false,
@@ -3064,6 +3100,9 @@ impl Engine {
                 // running measurement.
                 self.kills_total.clear();
                 self.kills_total_dirty = false;
+                self.stays.reset_all();
+                let _ = self.stays.save(&stays_path());
+                self.stays.dirty = false;
                 for c in self.clients.values_mut() {
                     c.reset_kill_totals();
                     c.restart_kills();
@@ -3120,7 +3159,7 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
@@ -3154,6 +3193,9 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.kills_total_dirty) {
                     let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
+                }
+                if std::mem::take(&mut self.stays.dirty) {
+                    let _ = self.stays.save(&stays_path());
                 }
             }
             self.drop_removed_names(now);
@@ -5254,6 +5296,10 @@ impl Engine {
             (n, k, p)
         }).collect();
         let Some(c) = self.clients.get_mut(&id) else { return };
+        // Its stay on the map it farms: a short visit elsewhere, or a longer map change.
+        if let (Some(map), None) = (&c.map, &c.switch) {
+            self.stays.visit(&name, map, now, chrono::Utc::now().timestamp(), same_map);
+        }
         let st = &mut c.stats;
         // Hunting time on the map for the per-map loot log: battle log with item messages read,
         // autohunt on.
@@ -5261,6 +5307,9 @@ impl Engine {
         match (&c.map, hunting, st.loot_clock) {
             (Some(map), true, Some(t)) => {
                 self.loot_log_dirty |= self.loot_log.add_time(&name, map, now - t);
+                if c.switch.is_none() {
+                    self.stays.add_time(&name, now - t);
+                }
                 self.map_values.loot_time(&name, map, now - t, chrono::Utc::now().timestamp());
                 st.loot_clock = Some(now);
             }
@@ -5292,6 +5341,7 @@ impl Engine {
                 log_pickup(&name, map, item, amount, zeny);
                 if let Some(z) = zeny {
                     self.loot_log.add_pickup(&name, map, item, amount, z);
+                    self.stays.add_pickup(&name, item, amount, z);
                     self.map_values.pickup(&name, map, item, amount, chrono::Utc::now().timestamp());
                     self.loot_log_dirty = true;
                 }
@@ -5317,7 +5367,11 @@ impl Engine {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
             self.events.extend(w.progress(now, gained || looted, !c.minimized));
         }
+        let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
+        if c.switch.is_none() {
+            self.stays.add_kills(&name, c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
+        }
         // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map.
         if let (Some(name), Some(map)) = (&c.name, &c.map) {
             let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
@@ -5755,6 +5809,15 @@ impl Engine {
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
             zeny_total: c.name.as_ref().and_then(|n| {
                 Some((self.loot_log.char_total(n, &self.book)?, self.loot_log.totals_since().unwrap_or_default(), self.loot_log.char_total_secs(n)))
+            }),
+            stay: c.name.as_ref().and_then(|n| self.stays.get(n, now)).map(|(s, away)| StayView {
+                map: s.map.clone(),
+                since: stay_since(s.since),
+                kills: s.kills,
+                kill_secs: s.kill_secs,
+                zeny: s.zeny(&self.book),
+                zeny_secs: s.loot.secs,
+                away,
             }),
             loot_zeny: st.loot_value(&self.book),
             kills: kill_count,

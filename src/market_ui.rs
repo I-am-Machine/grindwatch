@@ -2512,6 +2512,29 @@ mod tests {
         assert!((widths.0 - widths.1).abs() < 0.5, "{widths:?}");
     }
 
+    /// The "Map gesamt" line of a row in the overview: on the map the character farms, and on a
+    /// short visit elsewhere, where the map the totals belong to follows them. Nothing without a
+    /// stay. `GRINDWATCH_UI_SHOT=<file.png>` saves the picture as `<file>.mapgesamt.png`.
+    #[test]
+    fn map_total_line_draws() {
+        use crate::engine::{CharView, StayView};
+        let stay = StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 3600.0, zeny: 1_234_567, zeny_secs: 3500.0, away: None };
+        let here = CharView { name: "Sinx".into(), map: Some("Payon Cave 1F".into()), kills: Some(80), stay: Some(stay.clone()), ..Default::default() };
+        let away = CharView { map: Some("Payon".into()), stay: Some(StayView { away: Some(200.0), ..stay }), ..here.clone() };
+        let none = CharView { stay: None, ..here.clone() };
+        let img = draw_offscreen(420.0, 3, |ui| {
+            super::super::stay_line(ui, &here);
+            super::super::stay_line(ui, &away);
+        });
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mapgesamt.png"), &img).unwrap();
+        }
+        let empty = draw_offscreen(420.0, 3, |ui| super::super::stay_line(ui, &none));
+        assert!(img.h >= empty.h + 20, "{} {}", img.h, empty.h);
+        let tip = super::super::stay_tip(&away, away.stay.as_ref().unwrap());
+        assert!(tip.starts_with("Auf Payon Cave 1F seit 14:05 Uhr") && tip.contains("Gerade auf Payon (seit 3 min weg)") && tip.contains("in 7 min neu"), "{tip}");
+    }
+
     /// Every sign the program writes in its window draws with the app's fonts, regular and
     /// semibold: the umlauts, „“, –, …, € and the other signs of all texts in the code (without
     /// the tests) and of the guide. With the fonts of Windows (`system_fallbacks`) also the emoji

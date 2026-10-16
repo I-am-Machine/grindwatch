@@ -42,6 +42,7 @@ pub mod marketrec;
 pub mod market_server;
 pub mod mapnames;
 pub mod mapshare;
+pub mod mapstay;
 pub mod maptex;
 pub mod mobbars;
 pub mod namebook;

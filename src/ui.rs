@@ -1,5 +1,5 @@
 use grindwatch::telegram::SendResult;
-use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, Tone, WeightSource, UNNAMED};
+use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, StayView, Tone, WeightSource, UNNAMED};
 use grindwatch::pricebook::PriceBook;
 use grindwatch::config::TelegramConfig;
 use grindwatch::telegram::{Cmd, Notifier, Status};
@@ -526,7 +526,7 @@ fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
 /// What the session clock means.
 fn session_tip(c: &CharView) -> String {
     let mut t = format!(
-        "Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Klick auf den Char). Die Gesamtwerte laufen weiter.",
+        "Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Klick auf den Char). Die Gesamtwerte laufen weiter, „Map gesamt“ bis zu einem längeren Mapwechsel.",
         c.kills_wall_since.clone().unwrap_or_default(),
         c.kills_secs.map_or(String::new(), |d| format!(" ({})", duration_text(d)))
     );
@@ -536,6 +536,70 @@ fn session_tip(c: &CharView) -> String {
             t.push_str(&format!("\nZeny/h misst seit {}.", duration_text(z)));
         }
     }
+    t
+}
+
+/// The "Map gesamt" line of a character's row in the overview: its kills and Zeny on the map it
+/// farms, since it came there (a short visit elsewhere keeps them, a longer map change starts
+/// them over, see `grindwatch::mapstay`), the amount in semibold with its average per hour beside
+/// it; how long it was counted shows in the tooltip.
+fn stay_line(ui: &mut egui::Ui, c: &CharView) {
+    let Some(s) = &c.stay else { return };
+    let kills_total = c.kills.is_some().then(|| {
+        let rate = (s.kill_secs >= 300.0).then(|| format!("{}/h", fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64)));
+        (format!("{} Kills", fmt_int(s.kills)), rate)
+    });
+    let zeny_total = (s.zeny > 0 || s.zeny_secs > 0.0).then(|| {
+        let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
+        (zeny_short(s.zeny as f64), rate)
+    });
+    if kills_total.is_some() || zeny_total.is_some() {
+        let tip = stay_tip(c, s);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("Map gesamt").font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+            for (k, part) in [kills_total, zeny_total].into_iter().flatten().enumerate() {
+                if k > 0 {
+                    ui.add_space(8.0);
+                }
+                ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
+                if let Some(r) = &part.1 {
+                    ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+                }
+            }
+            // On a short visit elsewhere: which map the totals belong to.
+            if s.away.is_some() {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(format!("auf {}", s.map)).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
+            }
+        });
+    }
+}
+
+/// What the "Map gesamt" line of the overview counts (see `grindwatch::mapstay`).
+fn stay_tip(c: &CharView, s: &StayView) -> String {
+    let away_min = (grindwatch::mapstay::AWAY_SECS / 60.0).round();
+    let mut t = format!(
+        "Auf {} seit {} Uhr: was der Char dort bekommen hat, daneben der Durchschnitt pro Stunde.\nKills: {} in {} Zählzeit, nur die eigenen des Chars.\nZeny: {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen).\nEin kurzer Abstecher auf eine andere Map (Lager, Tod, Pots kaufen) setzt nichts zurück und zählt nicht mit. Erst wenn der Char {} Minuten am Stück nicht auf {} ist, beginnt die Summe neu, auf der Map, auf der er dann ist, mit dem, was er dort seit seiner Ankunft bekommen hat.",
+        s.map,
+        s.since,
+        fmt_int(s.kills),
+        duration_text(s.kill_secs),
+        zeny_text(s.zeny as f64),
+        duration_text(s.zeny_secs),
+        away_min,
+        s.map
+    );
+    if let Some(away) = s.away {
+        let now_on = c.map.as_ref().map_or("auf einer anderen Map".to_string(), |m| format!("auf {}", m));
+        t.push_str(&format!(
+            "\nGerade {} (seit {} weg): kommt er nicht zurück, beginnt die Summe in {} neu.",
+            now_on,
+            duration_text(away),
+            duration_text((grindwatch::mapstay::AWAY_SECS - away).max(60.0))
+        ));
+    }
+    t.push_str("\nAlles seit Beginn der Aufzeichnung, über alle Maps: in der Ansicht des Chars (Klick auf die Zeile).");
     t
 }
 
@@ -3367,38 +3431,7 @@ impl App {
                         }
                     });
                 }
-                // Totals since the recording started: the amount in semibold with its average per
-                // hour beside it; how long it was counted shows in the tooltip.
-                let kills_total = c.kills.is_some().then(|| {
-                    let rate = (c.kills_total_secs >= 300.0).then(|| format!("{}/h", fmt_int((c.kills_total as f64 / c.kills_total_secs * 3600.0).round() as u64)));
-                    (format!("{} Kills", fmt_int(c.kills_total)), rate)
-                });
-                let zeny_total = c.zeny_total.as_ref().map(|(z, _, secs)| {
-                    let rate = (*secs >= 300.0).then(|| format!("{}/h", zeny_tiny(*z as f64 / secs * 3600.0)));
-                    (zeny_short(*z as f64), rate)
-                });
-                if kills_total.is_some() || zeny_total.is_some() {
-                    let tip = format!(
-                        "Gesamt seit Beginn der Aufzeichnung{}, daneben der Durchschnitt pro Stunde.\nKills: {} in {} Zählzeit, nur die eigenen des Chars.{}",
-                        c.zeny_total.as_ref().map_or(String::new(), |(_, since, _)| format!(" (Zeny seit {})", since_text(since))),
-                        fmt_int(c.kills_total),
-                        duration_text(c.kills_total_secs),
-                        c.zeny_total.as_ref().map_or(String::new(), |(z, _, secs)| format!("\nZeny: {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen).", zeny_text(*z as f64), duration_text(*secs)))
-                    );
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(RichText::new("Gesamt").font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-                        for (k, part) in [kills_total, zeny_total].into_iter().flatten().enumerate() {
-                            if k > 0 {
-                                ui.add_space(8.0);
-                            }
-                            ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
-                            if let Some(r) = &part.1 {
-                                ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-                            }
-                        }
-                    });
-                }
+                stay_line(ui, c);
                 ui.add_space(2.0);
                 // Autohunt status, HP and SP
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 14.0), Layout::right_to_left(Align::Center), |ui| {
