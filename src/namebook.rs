@@ -113,7 +113,7 @@ impl NameBook {
         self.removed.iter().any(|r| r == raw || names::variant_distance(raw, r).is_some())
     }
 
-    /// What a (pixel-checked) header read stands for.
+    /// What a (pixel-checked) header read with OCR stands for.
     pub fn classify(&self, raw: &str) -> Read {
         match names::snap(raw, &self.names) {
             Snap::Name(n) => Read::Known(n.to_string()),
@@ -123,11 +123,40 @@ impl NameBook {
         }
     }
 
+    /// What a read stands for: with OCR (`classify`), or, `exact`, from the pixels alone (the
+    /// line read glyph by glyph, `names::read_header_exact`, `basicinfo::pixel_name`). An exact
+    /// read is the name: it stands for a confirmed name only when it is that name or OCR's
+    /// look-alikes of it (`names::ident`: "This1sAFK!" confirmed from an OCR read of earlier
+    /// versions; "Knight2" stays apart from "Knight3"), never for one a slip apart ("Hödr" is not
+    /// "Hodr", "Jürgen" not "Jurgen"), and may hold every letter a name may have
+    /// (`names::plausible_exact`).
+    pub fn classify_as(&self, raw: &str, exact: bool) -> Read {
+        if !exact {
+            return self.classify(raw);
+        }
+        if let Some(n) = self.names.iter().find(|n| *n == raw) {
+            return Read::Known(n.clone());
+        }
+        let alike = |n: &str| names::ident(n) == names::ident(raw);
+        let same: Vec<&String> = self.names.iter().filter(|n| alike(n)).collect();
+        match same[..] {
+            [n] => Read::Known(n.clone()),
+            [_, _, ..] => Read::Junk,
+            _ if !names::plausible_exact(raw) || self.removed.iter().any(|r| alike(r)) => Read::Junk,
+            _ => Read::New(raw.to_string()),
+        }
+    }
+
     /// Takes a new name whose reads held (see `CONFIRM_READS`), if it still is one: it may have
     /// become a variant of a name confirmed meanwhile. Saves the book. Returns whether it was
     /// taken.
     pub fn confirm(&mut self, name: &str) -> bool {
-        if self.classify(name) != Read::New(name.to_string()) {
+        self.confirm_as(name, false)
+    }
+
+    /// `confirm` for a read with OCR or, `exact`, from the pixels alone (`classify_as`).
+    pub fn confirm_as(&mut self, name: &str, exact: bool) -> bool {
+        if self.classify_as(name, exact) != Read::New(name.to_string()) {
             return false;
         }
         self.insert(name);
@@ -172,7 +201,7 @@ impl NameBook {
         match names::snap(key, &self.names) {
             Snap::Name(n) if n == key => Fate::Keep,
             Snap::Name(n) => Fate::Into(n.to_string()),
-            _ if names::plausible(key) => Fate::Keep,
+            _ if names::plausible(key) || names::plausible_exact(key) => Fate::Keep,
             _ => Fate::Drop,
         }
     }
@@ -181,7 +210,7 @@ impl NameBook {
     /// data first, each one only if it looks like a name and is no variant of a name taken
     /// before it (a slip has far less data than the real name).
     pub fn seeded(logged: &[(String, f64)]) -> NameBook {
-        let mut by_data: Vec<&(String, f64)> = logged.iter().filter(|(n, secs)| *secs >= SEED_SECS && names::plausible(n)).collect();
+        let mut by_data: Vec<&(String, f64)> = logged.iter().filter(|(n, secs)| *secs >= SEED_SECS && (names::plausible(n) || names::plausible_exact(n))).collect();
         by_data.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let mut book = NameBook::default();
         for (n, _) in by_data {
@@ -531,6 +560,39 @@ mod tests {
         assert_eq!(alts.classify("Knight3"), Read::New("Knight3".into()));
         assert_eq!(alts.classify("Knight"), Read::New("Knight".into()));
         assert_eq!(alts.classify("Kniqht2"), Read::Known("Knight2".into()));
+    }
+
+    /// A read from the pixels alone is the name: a confirmed name or OCR's look-alike of it is that
+    /// name, a name a slip apart ("Hödr" and "Hodr", "Jürgen" and "Jurgen") another character,
+    /// letters beyond ASCII and the signs of the names' characters count; removed names stay out.
+    #[test]
+    fn exact_reads_are_the_name() {
+        let mut book = NameBook::with_names(&["Hodr", "This1sAFK!", "Knight2"]);
+        assert_eq!(book.classify_as("Hödr", true), Read::New("Hödr".into()));
+        // With OCR an umlaut is a slip, as before ("Goldpiggiës"); the engine gives OCR's names
+        // here only in ASCII (`names::plausible`).
+        assert_eq!(book.classify_as("Hödr", false), Read::Known("Hodr".into()));
+        assert_eq!(book.classify_as("Jürgen", false), Read::Junk);
+        assert_eq!(book.classify_as("Hodr", true), Read::Known("Hodr".into()));
+        assert_eq!(book.classify_as("Hodx", true), Read::New("Hodx".into()), "no slip of Hodr");
+        assert_eq!(book.classify_as("Hodx", false), Read::Known("Hodr".into()));
+        assert_eq!(book.classify_as("ThisIsAFK!", true), Read::Known("This1sAFK!".into()), "OCR's look-alike confirmed before");
+        assert_eq!(book.classify_as("Knight3", true), Read::New("Knight3".into()));
+        for n in ["Jürgen", "~Ölf~", "Señor", "Straße", "Łukasz", "x_Ølaf_x", "Café'Bar"] {
+            assert_eq!(book.classify_as(n, true), Read::New(n.into()), "{n}");
+            assert!(names::plausible_exact(n) && !names::plausible(n), "{n}");
+        }
+        for n in ["x", " Hödr", "Hö  dr", "123", "Мария", "★Silk", "abcdefghijklmnopqrstuvwx"] {
+            assert_eq!(book.classify_as(n, true), Read::Junk, "{n}");
+        }
+        assert!(book.confirm_as("Hödr", true) && !book.confirm_as("Hödr", true));
+        assert!(!book.confirm("Jürgen"), "OCR");
+        assert!(book.remove("Hödr"));
+        assert_eq!(book.classify_as("Hödr", true), Read::Junk);
+        // Kept when the data folder is tidied, and taken into a first book.
+        assert_eq!(book.fate("Jürgen"), Fate::Keep);
+        let seeded = NameBook::seeded(&[("Jürgen".into(), 900.0), ("Jurgen".into(), 400.0), ("Мария".into(), 900.0)]);
+        assert_eq!(seeded.names, ["Jürgen"], "Jurgen is a slip of the one with more data");
     }
 
     #[test]
