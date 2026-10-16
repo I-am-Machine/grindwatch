@@ -1358,7 +1358,8 @@ impl Db {
             let key = item.to_lowercase();
             // A piece of gear may carry options or enchants only its item window shows: a price
             // without the window read says nothing and is not kept, from the shop search either.
-            if crate::gear::is_gear(&item) && !o.checked {
+            // Gear without options and enchantments by the game's rules needs no window.
+            if crate::gear::is_gear(&item) && !o.checked && !crate::gear::bare(&item) {
                 rep.rejected += 1;
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
@@ -3246,6 +3247,9 @@ mod tests {
         let unchecked = |item: &str| Observation { checked: false, seen_at: now - 30, ..o(item, 100_000, StoreKind::Vending, 30) };
         let rep = db.insert(INSTALL, &[unchecked("+7 Blade"), unchecked("Guard"), unchecked("[Costume] Angel's Veil"), unchecked("Elunium")], now).unwrap();
         assert_eq!((rep.accepted, rep.rejected), (1, 3), "only the material");
+        // Gear without options or enchantments by the game's rules: no window needed.
+        let rep = db.insert(INSTALL, &[unchecked("Subjugation Team's Armor"), unchecked("+9 Subjugation Team's Armor")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 1), "below +9 it takes no essence");
         let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Guard") };
         assert_eq!(db.insert(INSTALL, &[hit], now).unwrap().rejected, 1, "the shop search shows no options either");
         // The window read: kept, also with no options at all.

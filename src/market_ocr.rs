@@ -1314,6 +1314,9 @@ pub fn described_gear(item: &str) -> Option<bool> {
 /// its item window shows: shown with a refine, slots or cards, or an item `described` as
 /// equipment (default [`described_gear`]). `None` when that is not known.
 fn search_gear(r: &SearchRow, described: fn(&str) -> Option<bool>) -> Option<bool> {
+    if crate::gear::bare(&r.row.item) && r.row.cards.is_empty() {
+        return Some(false);
+    }
     if r.row.item.starts_with('+') || r.name.contains('[') || !r.row.cards.is_empty() {
         return Some(true);
     }
@@ -4539,7 +4542,8 @@ fn take_rows(s: &mut Session, eq: Option<fn(&str) -> Option<bool>>, ready: bool,
     let mut ids = Vec::new();
     let mut undecided = Vec::new();
     for (k, r) in rows.iter().enumerate() {
-        let equipment = if s.kind == StoreKind::Vending { equipment_now(eq, ready, &s.slotted, r) } else { Some(false) };
+        // Gear that carries no options or enchantments goes as it is (`gear::bare`).
+        let equipment = if s.kind == StoreKind::Vending && !crate::gear::bare(&r.item) { equipment_now(eq, ready, &s.slotted, r) } else { Some(false) };
         if equipment.is_none() {
             if fresh[k] {
                 undecided.push(format!("{} ({} z)", r.item, zeny(r.price)));
