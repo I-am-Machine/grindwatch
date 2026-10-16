@@ -1,8 +1,8 @@
 //! The update in the window: a button in the header among the others only while a newer version
 //! is out (a green arrow with a dot; a click opens the panel), a panel under the header with its
-//! release notes, "Jetzt aktualisieren" and the switch for automatic updates, the version in the
-//! footer (a click looks for updates), and after the restart a short note. The work itself
-//! (checking, downloading, swapping the exe) is `grindwatch::update` on a thread of its own.
+//! release notes and "Jetzt aktualisieren", the version in the footer (a click looks for updates)
+//! with the toggle for automatic updates beside it, and after the restart a short note. The work
+//! itself (checking, downloading, swapping the exe) is `grindwatch::update` on a thread of its own.
 
 use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
@@ -108,24 +108,26 @@ impl App {
         }
     }
 
-    /// The switch for automatic updates and when the one on offer comes by itself.
-    fn auto_switch(&mut self, ui: &mut egui::Ui, install: &Install) {
-        if self.update.server_here {
-            ui.label(
-                RichText::new("Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker.")
-                    .font(reg(12.0))
-                    .color(MUTED),
-            );
-            return;
-        }
-        let tip = "Der Tracker installiert neue Versionen selbst, aber nie, während ein Laden oder die Shop-Suche offen ist. Gleich nach dem Start sofort, sonst wenn eine Version eine halbe Stunde da ist.";
-        let mut on = self.update.auto;
-        if ui.checkbox(&mut on, RichText::new("Neue Versionen automatisch installieren").font(reg(12.5)).color(TEXT)).on_hover_text(tip).changed() {
+    /// The toggle for automatic updates beside the version in the footer. On the PC with the
+    /// market server it stays off: there the release script installs.
+    fn auto_toggle(&mut self, ui: &mut egui::Ui) {
+        let tip = if self.update.server_here {
+            "Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker."
+        } else {
+            "Neue Versionen automatisch installieren: gleich nach dem Start sofort, sonst wenn eine Version eine halbe Stunde da ist, und nie, während ein Laden oder die Shop-Suche offen ist."
+        };
+        let mut on = self.update.auto && !self.update.server_here;
+        let toggle = egui::Checkbox::new(&mut on, RichText::new("Auto-Update").font(reg(11.5)).color(MUTED));
+        if ui.add_enabled(!self.update.server_here, toggle).on_hover_text(tip).on_disabled_hover_text(tip).changed() {
             self.update.auto = on;
             let _ = grindwatch::config::save_auto_install(&grindwatch::config::config_path(), on);
             grindwatch::update::note(Some(&self.update.log), if on { "automatische Updates an" } else { "automatische Updates aus" });
         }
-        if !on || *install != Install::Idle {
+    }
+
+    /// With automatic updates on: when the one on offer comes by itself.
+    fn auto_when(&mut self, ui: &mut egui::Ui, install: &Install) {
+        if !self.update.auto || self.update.server_here || *install != Install::Idle {
             return;
         }
         let since = self.update.updater.state().newer_since;
@@ -215,8 +217,7 @@ impl App {
                         }
                         ui.label(RichText::new("Der Tracker startet danach neu.").font(reg(12.0)).color(MUTED));
                     });
-                    ui.add_space(4.0);
-                    self.auto_switch(ui, &install);
+                    self.auto_when(ui, &install);
                 }
                 Install::Download { done, total } => {
                     let part = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -296,6 +297,8 @@ impl App {
             ui.label(RichText::new(text).font(reg(11.5)).color(color));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
+        ui.add_space(6.0);
+        self.auto_toggle(ui);
     }
 }
 
