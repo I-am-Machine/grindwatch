@@ -242,6 +242,24 @@ impl Collector {
         o.piece.party |= party;
     }
 
+    /// The map of the counters marked last on window `client`: what they grew by since then is
+    /// on `map` (`Some`), or on no map known (`None`: dropped at the next update). The engine
+    /// holds back its updates while the character's map is in doubt after a loading screen and
+    /// says here where that time was spent once a map is confirmed.
+    pub fn moved(&mut self, char: &str, client: isize, map: Option<&str>) {
+        let key = (char.to_string(), client);
+        match map {
+            Some(m) => {
+                if let Some(mark) = self.marks.get_mut(&key) {
+                    mark.map = m.to_string();
+                }
+            }
+            None => {
+                self.marks.remove(&key);
+            }
+        }
+    }
+
     /// Closes the pieces that are long enough or got nothing for a while; `all` closes every
     /// one (the tracker ends). EXP the server would not take is dropped here already.
     pub fn close(&mut self, unix: i64, all: bool) {

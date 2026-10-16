@@ -1270,6 +1270,9 @@ struct Client {
     /// Where several fields share the name the box shows ("Prontera Field"): what the minimap
     /// told of the field on this visit (`which_field`).
     field: Option<FieldSeen>,
+    /// Since a loading screen (or a read of another map) until a map is confirmed: `map` may be
+    /// the map left, so loot, farming time and kills wait here for the map behind it.
+    doubt: Option<MapDoubt>,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -1583,6 +1586,7 @@ impl Client {
             map_fresh: false,
             minimap_learnt: None,
             field: None,
+            doubt: None,
             label_at: None,
             minimap_at: None,
             map_by_minimap: false,
@@ -1798,14 +1802,46 @@ impl Client {
         self.market_held.clear();
     }
 
-    /// A loading screen: another map lies behind it. The rows waiting were read on the one left;
-    /// rows read from now on belong to the map read next.
-    fn loading_seen(&mut self, now: f64) {
+    /// A loading screen (`fresh`: the first picture of it): another map lies behind it. The rows
+    /// waiting were read on the one left; rows read from now on belong to the map read next, and
+    /// so do loot, farming time and kills (see `MapDoubt`).
+    fn loading_seen(&mut self, now: f64, fresh: bool) {
         self.map_reads.clear();
         self.map_fresh = false;
         self.field = None;
         self.drop_held("Ladebildschirm");
         self.held_from = Some(now);
+        let d = self.doubt.get_or_insert_with(|| MapDoubt::new(now));
+        if fresh || d.warps == 0 {
+            d.warps += 1;
+        }
+        // The wait for the map starts again after every loading screen (a lobby screen is one
+        // too: minutes at the character select are no time without a map).
+        (d.since, d.last_loading, d.stale) = (now, now, false);
+    }
+
+    /// The map in doubt longer than `MAP_HOLD`: nothing waits for it any more, and the pickups
+    /// that waited are handed back to go into the loot protocol without a map (once).
+    fn doubt_expired(&mut self, now: f64) -> Vec<HeldPickup> {
+        match self.doubt.as_mut().filter(|d| !d.stale && d.too_long(now)) {
+            Some(d) => {
+                d.stale = true;
+                (d.loot_secs, d.kills, d.kill_secs) = (0.0, 0, 0.0);
+                std::mem::take(&mut d.loot)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The map to show and to name in messages: `map`, unless it has been in doubt longer than
+    /// `MAP_HOLD` (a loading screen, and no map read since).
+    fn map_shown(&self, now: f64) -> Option<&String> {
+        self.map.as_ref().filter(|_| !self.doubt.as_ref().is_some_and(|d| d.too_long(now)))
+    }
+
+    /// The map that records per map take now: `map` while it is not in doubt.
+    fn map_sure(&self) -> Option<&String> {
+        self.map.as_ref().filter(|_| self.doubt.is_none())
     }
 
     /// Another map than the current one is confirmed: rows waiting for it since the loading
@@ -1830,6 +1866,8 @@ impl Client {
         self.map_reads.clear();
         self.map_fresh = false;
         self.field = None;
+        // What the one before got while its map was in doubt is gone with its map.
+        self.doubt = None;
         self.drop_held("ein anderer Char im Fenster");
         self.map_fp = None;
         self.map_scan = 0;
@@ -1888,7 +1926,8 @@ impl Client {
         }
         // Learn the gain per character and map, only while autohunt runs.
         let mut learnt = None;
-        if let (Some(name), Some(map), Some((t, from, prev_map)), Some(to)) = (&self.name, &self.map, &self.weight_prev, track) {
+        // Not while the map is in doubt (after a loading screen): the gain may be another map's.
+        if let (Some(name), Some(map), Some((t, from, prev_map)), Some(to)) = (&self.name, self.map_sure(), &self.weight_prev, track) {
             // A character that loots nothing says nothing about what the map brings.
             if self.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && self.switch.is_none() && !self.no_loot {
                 let added = if potter { log.add_loot(name, map, now - t, *from, to, max) } else { log.add(name, map, now - t, *from, to, max) };
@@ -1897,7 +1936,7 @@ impl Client {
                 }
             }
         }
-        self.weight_prev = track.map(|w| (now, w, self.map.clone()));
+        self.weight_prev = track.map(|w| (now, w, self.map_sure().cloned()));
         (learnt, based)
     }
 
@@ -2234,6 +2273,95 @@ struct FieldSeen {
 /// field before the name alone counts: covered, zoomed or not drawn, it may stay silent all visit.
 const FIELD_WAIT: u32 = 3;
 
+/// How long loot, farming time and kills after a loading screen wait for the map behind it
+/// (`MapDoubt`). The author's clients confirm it within a scan or two (with nine clients each
+/// is looked at every 7 s or so, a field of a shared name a few scans more). Longer, the name
+/// box is not read there: on 16.10.2026 a player's client (1920 x 1113) kept the town it had
+/// left for three hours, and its Mantis loot went to "Al De Baran, the Border City". What waited
+/// longer counts for no map; well below the 90 s the per-map logs take in one step.
+const MAP_HOLD: f64 = 60.0;
+
+/// A pickup that waits for the map: when (and the clock, for the loot protocol), what, how
+/// many, its NPC value.
+#[derive(Clone, Debug, PartialEq)]
+struct HeldPickup {
+    at: f64,
+    wall: chrono::DateTime<chrono::Local>,
+    item: String,
+    amount: u32,
+    zeny: Option<u64>,
+}
+
+/// What a character got while its map was in doubt (since a loading screen, or a read of another
+/// map, until a map is confirmed), for the map then confirmed. The user's rule: the exact map,
+/// else none, never a wrong one.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MapDoubt {
+    /// The last loading screen, else the first read of another map.
+    since: f64,
+    /// The last loading screen in it, and how many there were: after a second one the map
+    /// between them was never read (a warp on), only what came after the last is on the map
+    /// confirmed.
+    last_loading: f64,
+    warps: u32,
+    loot: Vec<HeldPickup>,
+    /// Farming time and the kills with their counting time.
+    loot_secs: f64,
+    kills: u64,
+    kill_secs: f64,
+    /// Older than `MAP_HOLD`: what was held went to no map, and nothing more is held.
+    stale: bool,
+}
+
+impl MapDoubt {
+    fn new(now: f64) -> Self {
+        Self { since: now, last_loading: f64::NEG_INFINITY, ..Default::default() }
+    }
+
+    /// Whether it lasted longer than `MAP_HOLD` (also when no tick marked it so yet).
+    fn too_long(&self, now: f64) -> bool {
+        self.stale || now - self.since > MAP_HOLD
+    }
+}
+
+/// Where the held things of a `MapDoubt` go once `map` is confirmed (`was`: the map before).
+#[derive(Debug, Default, PartialEq)]
+struct Settled {
+    /// Pickups on `map`, and those whose map is not known.
+    to_map: Vec<HeldPickup>,
+    no_map: Vec<HeldPickup>,
+    loot_secs: f64,
+    kills: u64,
+    kill_secs: f64,
+    /// The EXP and kills since the last map value mark (taken before the doubt) are on `map`.
+    exp_too: bool,
+}
+
+/// Whether the newest map read of `c` ends its `MapDoubt`: it shows the map now taken, and that
+/// map was confirmed with it (`confirmed`: two reads) or is the map the character was on, read
+/// in the box (one read is enough: a teleport, the same map after the loading screen). Not the
+/// minimap's picture alone, which right after a warp may still show the map left.
+fn doubt_settles(c: &Client, confirmed: bool, from_minimap: bool) -> bool {
+    let shows = c.map.as_ref().zip(c.map_reads.back()).is_some_and(|(cur, r)| same_map(r, cur) || grindwatch::mapnames::canonical(r).is_some_and(|f| same_map(&f, cur)));
+    c.doubt.is_some() && shows && (confirmed || !from_minimap)
+}
+
+/// Everything held goes to `map` when it came through one loading screen at most (a warp, the
+/// map behind it confirmed) or `map` is the one left (a teleport). After two loading screens and
+/// another map only the pickups after the last one are known to be on it; the rest of the loot
+/// counts without a map, the time, kills and EXP not at all. A stale doubt holds nothing more:
+/// what came after it counts for no map either.
+fn settle_doubt(d: MapDoubt, was: Option<&str>, map: &str) -> Settled {
+    if d.stale {
+        return Settled { no_map: d.loot, ..Default::default() };
+    }
+    if d.warps <= 1 || was.is_some_and(|w| same_map(w, map)) {
+        return Settled { to_map: d.loot, loot_secs: d.loot_secs, kills: d.kills, kill_secs: d.kill_secs, exp_too: true, ..Default::default() };
+    }
+    let (to_map, no_map) = d.loot.into_iter().partition(|p| p.at >= d.last_loading);
+    Settled { to_map, no_map, ..Default::default() }
+}
+
 /// The map of this scan with its field where several fields share the name in the box (`read`:
 /// the name read now, `None` when the box was not read again): "Prontera Field (prt_fild08)"
 /// when the minimap shows prt_fild08 (twice in a row), or showed it since the last loading
@@ -2561,9 +2689,10 @@ fn load_kill_totals() -> BTreeMap<String, KillTotal> {
     t.into_iter().filter(|(_, k)| k.timed).collect()
 }
 
-/// One line per pickup in `loot-protokoll.csv`, readable in Excel.
-fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>) {
-    let now = chrono::Local::now();
+/// One line per pickup in `loot-protokoll.csv`, readable in Excel, at the time it was picked up
+/// (`now`); the map empty where it is not known (no map read after a loading screen, see
+/// `MapDoubt`).
+fn log_pickup(now: chrono::DateTime<chrono::Local>, name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>) {
     let line = format!(
         "{};{};{};{};{};{};{}\r\n",
         now.format("%d.%m.%Y"),
@@ -2575,6 +2704,46 @@ fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>)
         zeny.map_or(String::new(), |z| z.to_string())
     );
     let _ = grindwatch::csvlog::append(&data_dir().join("loot-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n", &line);
+}
+
+/// The logs per map that what waited while the map was in doubt (`MapDoubt`) goes into.
+struct MapLogs<'a> {
+    loot: &'a mut LootLog,
+    stays: &'a mut grindwatch::mapstay::Stays,
+    values: &'a mut grindwatch::mapshare::Collector,
+    /// The loot protocol's line per pickup (`log_pickup`).
+    protocol: fn(chrono::DateTime<chrono::Local>, &str, &str, &str, u32, Option<u64>),
+}
+
+impl MapLogs<'_> {
+    /// `s` of character `name` on window `client`, booked on `map` as the ticks would have done
+    /// had the map been known at once (the stay visited first, as every tick does); whether the
+    /// loot log changed.
+    fn book(&mut self, s: Settled, name: &str, client: isize, map: &str, now: f64) -> bool {
+        let unix = chrono::Utc::now().timestamp();
+        self.stays.visit(name, map, now, unix, same_map);
+        let mut changed = false;
+        for p in &s.to_map {
+            (self.protocol)(p.wall, name, map, &p.item, p.amount, p.zeny);
+            if let Some(z) = p.zeny {
+                self.loot.add_pickup(name, map, &p.item, p.amount, z);
+                self.stays.add_pickup(name, &p.item, p.amount, z);
+                self.values.pickup(name, map, &p.item, p.amount, unix);
+                changed = true;
+            }
+        }
+        for p in &s.no_map {
+            (self.protocol)(p.wall, name, "", &p.item, p.amount, p.zeny);
+        }
+        if s.loot_secs > 0.0 {
+            changed |= self.loot.add_time(name, map, s.loot_secs);
+            self.stays.add_time(name, s.loot_secs);
+            self.values.loot_time(name, map, s.loot_secs, unix);
+        }
+        self.stays.add_kills(name, s.kills, s.kill_secs);
+        self.values.moved(name, client, s.exp_too.then_some(map));
+        changed
+    }
 }
 
 /// One line per character and minute in `gewicht-protokoll.csv`, readable in Excel.
@@ -3659,7 +3828,7 @@ impl Engine {
         let stage = conv_stage(count, left);
         if stage > c.arrow_stage {
             c.arrow_stage = stage;
-            self.events.push(NotifyEvent { char: name, what: What::Arrows { count, left }, map: c.map.clone(), at: now, cause: None, since: None });
+            self.events.push(NotifyEvent { char: name, what: What::Arrows { count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
         } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
             c.arrow_stage = 0;
         }
@@ -3997,6 +4166,7 @@ impl Engine {
         (c.disconnected, c.box_misses) = box_after(frozen, c.disconnected, lost, c.box_misses);
         c.box_since = if c.disconnected == Some(true) { c.box_since.or(still).or_else(|| Some(Instant::now())) } else { None };
         c.last_scan = now;
+        let fresh_loading = loading && !c.loading;
         c.loading = loading;
         c.map_scan += 1;
         if let Some(text) = &lobby_text {
@@ -4077,7 +4247,7 @@ impl Engine {
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
             // store rows waiting for the map were read on the one left.
-            c.loading_seen(now);
+            c.loading_seen(now, fresh_loading);
             return;
         }
         if c.confirm {
@@ -4115,12 +4285,14 @@ impl Engine {
             }
         }
         if let Some(m) = map {
+            let was = c.map.clone();
             // Another map than the one shown: a warp whose loading screen fell between two scans
             // (with many clients each is looked at only every few seconds). Store prices wait
-            // until the new map is confirmed.
+            // until the new map is confirmed, and so do loot, farming time and kills.
             if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m) && !grindwatch::mapnames::refines(cur, &m)) {
                 c.map_fresh = false;
                 c.held_from.get_or_insert(now);
+                c.doubt.get_or_insert_with(|| MapDoubt::new(now));
             }
             c.map_reads.push_back(m);
             while c.map_reads.len() > 9 {
@@ -4133,7 +4305,8 @@ impl Engine {
                 [a, b] if a == b => Some((*a).clone()),
                 _ => majority(&c.map_reads),
             };
-            if best.as_ref().map_or(false, |b| c.map_reads.iter().filter(|m| *m == b).count() >= 2) {
+            let confirmed = best.as_ref().map_or(false, |b| c.map_reads.iter().filter(|m| *m == b).count() >= 2);
+            if confirmed {
                 c.map_by_minimap = from_minimap;
                 let best = best.map(|b| canonical_map(b, &known_maps));
                 // Zeny/h and the kill score belong to the map: another map starts a new
@@ -4163,6 +4336,13 @@ impl Engine {
                 c.map_fresh = c.map_reads.back().zip(best.as_ref()).is_some_and(|(r, b)| same_map(r, b) || grindwatch::mapnames::canonical(r).is_some_and(|f| same_map(&f, b)));
                 c.map = best;
                 c.map_at = now;
+            }
+            // What the character got while its map was in doubt goes to the map now taken.
+            if doubt_settles(c, confirmed, from_minimap) {
+                if let (Some(d), Some(n), Some(cur)) = (c.doubt.take(), c.name.clone(), c.map.clone()) {
+                    let mut logs = MapLogs { loot: &mut self.loot_log, stays: &mut self.stays, values: &mut self.map_values, protocol: log_pickup };
+                    self.loot_log_dirty |= logs.book(settle_doubt(d, was.as_deref(), &cur), &n, id, &cur, now);
+                }
             }
         }
         // A map whose name box was read: its minimap is learnt, for the classic look (once per
@@ -4235,7 +4415,7 @@ impl Engine {
             if now >= c.next_weight_csv && c.switch.is_none() {
                 c.next_weight_csv = now + 60.0;
                 if let Some(name) = &c.name {
-                    log_weight(name, c.map.as_deref(), c.autohunt, cur, max);
+                    log_weight(name, c.map_shown(now).map(String::as_str), c.autohunt, cur, max);
                 }
             }
         }
@@ -4318,7 +4498,7 @@ impl Engine {
                 self.events.push(NotifyEvent {
                     char: name.clone(),
                     what: What::Inventory { tab: view == InvView::OtherTab, pots: active },
-                    map: c.map.clone(),
+                    map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
                     since: None,
@@ -4329,7 +4509,7 @@ impl Engine {
                 self.events.push(NotifyEvent {
                     char: name.clone(),
                     what: What::WeightHidden { short: c.basic_short },
-                    map: c.map.clone(),
+                    map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
                     since: None,
@@ -4430,10 +4610,10 @@ impl Engine {
                     let Some(mut stock) = c.pots.stock(&sigs, now) else { continue };
                     let kind = if hp { grindwatch::prognose::Kind::Hp } else { grindwatch::prognose::Kind::Sp };
                     let used = used_of(&|s| sigs.iter().any(|x| grindwatch::pots::same(x, s)));
-                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, kind.key(), c.map.as_deref(), watched, used) {
+                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, kind.key(), c.map_sure().map(String::as_str), watched, used) {
                         self.usage_dirty = true;
                     }
-                    learned_stock(&self.usage, &self.forecasts, &name, c.map.as_deref(), kind, &mut stock);
+                    learned_stock(&self.usage, &self.forecasts, &name, c.map_shown(now).map(String::as_str), kind, &mut stock);
                     let grindwatch::pots::Stock { count, rate, .. } = stock;
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
                     let stage = if count == 0 {
@@ -4446,7 +4626,7 @@ impl Engine {
                     let current = if hp { &mut c.heal_stage } else { &mut c.pot_stage };
                     if stage > *current {
                         *current = stage;
-                        self.events.push(NotifyEvent { char: name.clone(), what: What::Pots { hp, count, left }, map: c.map.clone(), at: now, cause: None, since: None });
+                        self.events.push(NotifyEvent { char: name.clone(), what: What::Pots { hp, count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
                         if !hp {
                             c.pot_guess = false;
                         }
@@ -4463,7 +4643,7 @@ impl Engine {
                 // changes it.
                 if let Some(stock) = c.pots.converter_stock(&elements, now) {
                     let used = used_of(&|s| grindwatch::pots::converter(s).is_some_and(|e| elements.contains(&e)));
-                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, grindwatch::verbrauch::CONV, c.map.as_deref(), watched, used) {
+                    if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, grindwatch::verbrauch::CONV, c.map_sure().map(String::as_str), watched, used) {
                         self.usage_dirty = true;
                     }
                     let grindwatch::pots::Stock { count, rate, .. } = stock;
@@ -4471,7 +4651,7 @@ impl Engine {
                     let stage = conv_stage(count, left);
                     if stage > c.conv_stage {
                         c.conv_stage = stage;
-                        self.events.push(NotifyEvent { char: name.clone(), what: What::Converter { count, left }, map: c.map.clone(), at: now, cause: None, since: None });
+                        self.events.push(NotifyEvent { char: name.clone(), what: What::Converter { count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
                     } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
                         c.conv_stage = 0;
                     }
@@ -5599,7 +5779,7 @@ impl Engine {
             && now - quiet_since >= SP_DRY_NO_EXP
             && c.sp_dry_at >= quiet_since - 60.0
         {
-            self.events.push(NotifyEvent { char: name.clone(), what: What::SpDry { since: quiet_since }, map: c.map.clone(), at: now, cause: None, since: None });
+            self.events.push(NotifyEvent { char: name.clone(), what: What::SpDry { since: quiet_since }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
             c.pot_stage = 2;
             c.pot_guess = true;
         } else if c.pot_guess && now - quiet_since < 30.0 && c.sp.is_some_and(|v| v.share() > 0.5) {
@@ -5624,8 +5804,14 @@ impl Engine {
             (n, k, p)
         }).collect();
         let Some(c) = self.clients.get_mut(&id) else { return };
-        // Its stay on the map it farms: a short visit elsewhere, or a longer map change.
-        if let (Some(map), None) = (&c.map, &c.switch) {
+        // No map read for longer than `MAP_HOLD` since a loading screen: what waited for it goes
+        // to no map, and nothing waits any more until a map is read (see `MapDoubt`).
+        for p in c.doubt_expired(now) {
+            log_pickup(p.wall, &name, "", &p.item, p.amount, p.zeny);
+        }
+        // Its stay on the map it farms: a short visit elsewhere, or a longer map change. Not on
+        // a map in doubt: it may be the one left.
+        if let (Some(map), None, None) = (&c.map, &c.switch, &c.doubt) {
             self.stays.visit(&name, map, now, chrono::Utc::now().timestamp(), same_map);
         }
         let st = &mut c.stats;
@@ -5633,6 +5819,13 @@ impl Engine {
         // autohunt on.
         let hunting = c.chats.found() && st.loot_ever && c.autohunt == Some(AutoHunt::On);
         match (&c.map, hunting, st.loot_clock) {
+            // The map in doubt: the time waits for it.
+            (Some(_), true, Some(t)) if c.doubt.is_some() => {
+                if let (Some(d), None) = (c.doubt.as_mut().filter(|d| !d.stale), &c.switch) {
+                    d.loot_secs += now - t;
+                }
+                st.loot_clock = Some(now);
+            }
             (Some(map), true, Some(t)) => {
                 self.loot_log_dirty |= self.loot_log.add_time(&name, map, now - t);
                 if c.switch.is_none() {
@@ -5666,12 +5859,19 @@ impl Engine {
             if let Some(map) = &c.map {
                 let item = price.as_ref().map_or(raw.as_str(), |p| p.0.as_str());
                 let zeny = price.as_ref().map(|p| p.1 as u64 * amount as u64);
-                log_pickup(&name, map, item, amount, zeny);
-                if let Some(z) = zeny {
-                    self.loot_log.add_pickup(&name, map, item, amount, z);
-                    self.stays.add_pickup(&name, item, amount, z);
-                    self.map_values.pickup(&name, map, item, amount, chrono::Utc::now().timestamp());
-                    self.loot_log_dirty = true;
+                match c.doubt.as_mut() {
+                    // The map in doubt: the pickup waits for it, after `MAP_HOLD` it has none.
+                    Some(d) if !d.stale => d.loot.push(HeldPickup { at: now, wall: chrono::Local::now(), item: item.to_string(), amount, zeny }),
+                    Some(_) => log_pickup(chrono::Local::now(), &name, "", item, amount, zeny),
+                    None => {
+                        log_pickup(chrono::Local::now(), &name, map, item, amount, zeny);
+                        if let Some(z) = zeny {
+                            self.loot_log.add_pickup(&name, map, item, amount, z);
+                            self.stays.add_pickup(&name, item, amount, z);
+                            self.map_values.pickup(&name, map, item, amount, chrono::Utc::now().timestamp());
+                            self.loot_log_dirty = true;
+                        }
+                    }
                 }
             }
             match price {
@@ -5702,10 +5902,22 @@ impl Engine {
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
         if c.switch.is_none() {
-            self.stays.add_kills(&name, c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
+            let (kills, secs) = (c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
+            match c.doubt.as_mut() {
+                // The map in doubt: the kills wait for it.
+                Some(d) => {
+                    if !d.stale {
+                        d.kills += kills;
+                        d.kill_secs += secs.max(0.0);
+                    }
+                }
+                None => self.stays.add_kills(&name, kills, secs),
+            }
         }
-        // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map.
-        if let (Some(name), Some(map)) = (&c.name, &c.map) {
+        // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map. Not
+        // while the map is in doubt: the counters' last mark stays, and once the map is confirmed
+        // what grew since goes to it (`MapLogs::book`).
+        if let (Some(name), Some(map), None) = (&c.name, &c.map, &c.doubt) {
             let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
             let st = &c.stats;
             let exact = st.rt.session.lines > st.rt.session.est_lines
@@ -5758,7 +5970,7 @@ impl Engine {
         let mut hp_stock = c.pots.stock_seen(&hp_sigs, now);
         for (stock, kind) in [(&mut sp_stock, grindwatch::prognose::Kind::Sp), (&mut hp_stock, grindwatch::prognose::Kind::Hp)] {
             if let Some(s) = stock.as_mut() {
-                forecast_raw[kind.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map.as_deref(), kind, s);
+                forecast_raw[kind.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map_shown(now).map(String::as_str), kind, s);
             }
         }
         let items_of = |sigs: &[grindwatch::pots::Sig]| {
@@ -5839,7 +6051,7 @@ impl Engine {
         let loot_weight = c.weight.zip(load).map(|((cur, _, _), l)| (cur as f64 - l).max(0.0).round() as u32);
         // Zeny/h of this visit; until it is measured long enough, what was logged on the map.
         let zeny_live = c.stats.zeny_rate(now, &self.book);
-        let zeny_hist = match (&c.name, &c.map) {
+        let zeny_hist = match (&c.name, c.map_shown(now)) {
             (Some(n), Some(m)) if c.stats.loot_ever => self.loot_log.rate(n, m, &self.book),
             _ => None,
         };
@@ -5873,7 +6085,7 @@ impl Engine {
         // The forecast over hours rests on the last hour hunted, not on the 15 minutes of EXP/h
         // (see `Stats::hour_rate`); a character without EXP lines keeps the bar's estimate.
         // The character's earlier hunts on this map, for the pace while the session is short.
-        let prior = match (&c.name, &c.map) {
+        let prior = match (&c.name, c.map_shown(now)) {
             (Some(n), Some(m)) => self.pace.prior(n, m, st.level),
             _ => None,
         };
@@ -5891,7 +6103,7 @@ impl Engine {
             (Some(a), Some(b)) if b.0 - a.0 >= 120.0 => Some((b.1 as f64 - a.1 as f64, b.0 - a.0)),
             _ => None,
         };
-        let hist = match (&c.name, &c.map) {
+        let hist = match (&c.name, c.map_shown(now)) {
             (Some(name), Some(map)) => self.weight_log.rate_with_secs(name, map, c.weight_pots),
             _ => None,
         };
@@ -6015,6 +6227,17 @@ impl Engine {
                     .into(),
             ));
         }
+        // A loading screen and no map read since: what it gets now counts for no map.
+        if visible && c.name.is_some() && !c.confirm && c.map.is_some() && c.doubt.as_ref().is_some_and(|d| d.too_long(now)) {
+            setting_hints.push((
+                "Map nach dem Teleport nicht gelesen: Minimap oben rechts zeigen".into(),
+                "Map nach dem Teleport nicht gelesen".into(),
+                "Seit dem letzten Ladebildschirm konnte der Tracker den Namen der Map unter der Minimap nicht lesen. Loot, Kills und EXP \
+                 zählen beim Char weiter, aber für keine Map: lieber keine Map als die, die er verlassen hat. Sobald der Name wieder \
+                 lesbar ist, zählt alles wieder für die Map. Bitte die Minimap eingeblendet und unverdeckt lassen."
+                    .into(),
+            ));
+        }
         let cons_ok = !st.consistent.is_empty() && st.consistent.iter().filter(|b| **b).count() * 100 >= st.consistent.len() * 95;
         let lobby = c.lobby.filter(|_| state == ClientState::Lobby).map(|(kind, since)| {
             let at = self.clock(since);
@@ -6097,7 +6320,7 @@ impl Engine {
             id: c.id,
             name: c.name.clone().unwrap_or_else(|| UNNAMED.into()),
             level: c.level,
-            map: c.map.clone(),
+            map: c.map_shown(now).cloned(),
             autohunt: c.autohunt.filter(|_| lobby.is_none()).map(|a| a == AutoHunt::On),
             avatar: c.avatar.as_ref().map(|a| (a.0, a.1.clone())),
             avatar_from_world: c.avatar_world.is_some(),
@@ -8026,6 +8249,161 @@ mod tests {
         assert_eq!(c.market_drops.len(), 1);
     }
 
+    fn held(at: f64, item: &str) -> HeldPickup {
+        HeldPickup { at, wall: chrono::Local::now(), item: item.into(), amount: 1, zeny: Some(98) }
+    }
+
+    fn no_protocol(_: chrono::DateTime<chrono::Local>, _: &str, _: &str, _: &str, _: u32, _: Option<u64>) {}
+
+    /// 16.10.2026: a player's client warped on from Al De Baran and read no name box after it,
+    /// and three hours of Mantis loot went to the town. Loot, farming time, kills and EXP after a
+    /// loading screen wait for the map behind it; confirmed in time, it gets all of them, the map
+    /// left none.
+    #[test]
+    fn after_a_loading_screen_loot_waits_for_the_map_behind_it() {
+        let (town, field) = ("Al De Baran, the Border City", "Mt. Mjolnir Northern Foot");
+        let mut c = hunting("Pew");
+        c.map = Some(town.into());
+        c.map_reads = [town.to_string(), town.to_string()].into_iter().collect();
+        let (mut loot, mut stays, mut values) = (LootLog::default(), grindwatch::mapstay::Stays::default(), grindwatch::mapshare::Collector::default());
+        let unix = 1_760_000_000;
+        // The counters' last mark before the warp, on the town.
+        values.progress("Pew", 1, town, 100.0, unix, true, Some(1000.0), 120, 50.0, Some(67), false);
+        c.loading_seen(101.0, true);
+        assert_eq!(c.map_sure(), None, "nothing per map while the map is in doubt");
+        assert_eq!(c.map_shown(101.0).map(String::as_str), Some(town), "shown for a moment, as before");
+        // What the ticks hold meanwhile.
+        let d = c.doubt.as_mut().unwrap();
+        d.loot.extend([held(110.0, "Mantis Scythe"), held(120.0, "Solid Shell")]);
+        (d.loot_secs, d.kills, d.kill_secs) = (55.0, 5, 30.0);
+        // One read of another map is not enough, the second one confirms it.
+        c.map_reads.push_back(field.into());
+        assert!(!doubt_settles(&c, false, false));
+        c.map_reads.push_back(field.into());
+        c.map = Some(field.into());
+        assert!(doubt_settles(&c, true, false));
+        let s = settle_doubt(c.doubt.take().unwrap(), Some(town), field);
+        let mut logs = MapLogs { loot: &mut loot, stays: &mut stays, values: &mut values, protocol: no_protocol };
+        assert!(logs.book(s, "Pew", 1, field, 150.0));
+        // The next tick: what the counters grew by since the mark is the field's.
+        values.progress("Pew", 1, field, 151.0, unix + 51, true, Some(5000.0), 125, 115.0, Some(67), false);
+        values.close(unix + 60, true);
+        let pieces = values.take();
+        assert_eq!(pieces.len(), 1);
+        let p = &pieces[0].1;
+        assert_eq!((p.map.as_str(), p.items.len(), p.loot_secs, p.base_exp, p.kills), (field, 2, 55.0, 4000.0, 5));
+        assert_eq!(loot.maps.keys().collect::<Vec<_>>(), vec![field]);
+        assert_eq!(loot.maps[field].secs, 55.0);
+        let (stay, _) = stays.get("Pew", 150.0).unwrap();
+        assert_eq!((stay.map.as_str(), stay.kills, stay.loot.items.len()), (field, 5, 2));
+    }
+
+    /// The name box never read after the loading screen: after `MAP_HOLD` what waited goes to no
+    /// map, and nothing more waits. The map read hours later gets none of it, nor the EXP since.
+    #[test]
+    fn a_map_never_read_after_the_loading_screen_gets_nothing() {
+        let mut c = hunting("Pew");
+        let (mut loot, mut stays, mut values) = (LootLog::default(), grindwatch::mapstay::Stays::default(), grindwatch::mapshare::Collector::default());
+        let unix = 1_760_000_000;
+        values.progress("Pew", 1, "Nordfeld Cave 2F", 100.0, unix, true, Some(1000.0), 120, 50.0, Some(67), false);
+        c.loading_seen(101.0, true);
+        c.doubt.as_mut().unwrap().loot.push(held(110.0, "Mantis Scythe"));
+        assert!(c.doubt_expired(150.0).is_empty(), "still waiting");
+        assert_eq!(c.doubt_expired(162.0).len(), 1, "a minute: the pickup goes to no map");
+        assert!(c.doubt_expired(170.0).is_empty(), "once");
+        assert_eq!(c.map_shown(170.0), None);
+        assert!(c.doubt.as_ref().is_some_and(|d| d.stale && d.loot.is_empty()));
+        // The map it had left is read again (one read of the map it was on is enough).
+        c.map_reads.push_back("Nordfeld Cave 2F".into());
+        assert!(doubt_settles(&c, false, false));
+        let s = settle_doubt(c.doubt.take().unwrap(), c.map.as_deref(), "Nordfeld Cave 2F");
+        assert!(!s.exp_too && s.to_map.is_empty() && s.loot_secs == 0.0 && s.kills == 0);
+        let mut logs = MapLogs { loot: &mut loot, stays: &mut stays, values: &mut values, protocol: no_protocol };
+        assert!(!logs.book(s, "Pew", 1, "Nordfeld Cave 2F", 180.0));
+        values.progress("Pew", 1, "Nordfeld Cave 2F", 181.0, unix + 81, true, Some(9000.0), 160, 120.0, Some(67), false);
+        values.close(unix + 90, true);
+        assert!(values.take().is_empty(), "the EXP of the minute without a map goes nowhere");
+        assert!(loot.maps.is_empty());
+        assert_eq!(c.map_shown(180.0).map(String::as_str), Some("Nordfeld Cave 2F"));
+    }
+
+    /// A teleport on the map it farms: one read of that map after the loading screen gives it
+    /// all, the same after two loading screens. After two loading screens and another map only
+    /// what came after the last one is known to be that map's.
+    #[test]
+    fn warps_on_through_a_map_never_read_leave_its_loot_without_a_map() {
+        let mut c = hunting("Pew");
+        c.loading_seen(100.0, true);
+        c.loading_seen(100.5, false);
+        assert_eq!(c.doubt.as_ref().map(|d| d.warps), Some(1), "one loading screen seen twice");
+        c.doubt.as_mut().unwrap().loot.push(held(105.0, "Iron Ore"));
+        c.loading_seen(110.0, true);
+        c.doubt.as_mut().unwrap().loot.push(held(115.0, "Mantis Scythe"));
+        let d = c.doubt.clone().unwrap();
+        assert_eq!((d.warps, d.last_loading), (2, 110.0));
+        // Back on the map it was on: a teleport, everything is its.
+        let s = settle_doubt(d.clone(), Some("Nordfeld Cave 2F"), "Nordfeld Cave 2F");
+        assert_eq!((s.to_map.len(), s.no_map.len(), s.exp_too), (2, 0, true));
+        // On another map: only the pickup after the last loading screen.
+        let s = settle_doubt(d, Some("Nordfeld Cave 2F"), "Mt. Mjolnir Northern Foot");
+        assert_eq!(s.to_map.iter().map(|p| p.item.as_str()).collect::<Vec<_>>(), vec!["Mantis Scythe"]);
+        assert_eq!(s.no_map.iter().map(|p| p.item.as_str()).collect::<Vec<_>>(), vec!["Iron Ore"]);
+        assert!(!s.exp_too && s.loot_secs == 0.0);
+        // One loading screen and another map: all of it is the new map's.
+        let mut one = MapDoubt::new(100.0);
+        one.warps = 1;
+        one.loot.push(held(105.0, "Mantis Scythe"));
+        assert_eq!(settle_doubt(one, Some("Nordfeld Cave 2F"), "Mt. Mjolnir Northern Foot").to_map.len(), 1);
+    }
+
+    /// Five minutes at the character select (lobby pictures count as loading screens) and back:
+    /// the wait for the map starts when the game shows again, as after every loading screen.
+    #[test]
+    fn the_wait_for_the_map_starts_after_the_last_loading_screen() {
+        let mut c = hunting("Pew");
+        for t in (100..=400).step_by(5) {
+            c.loading_seen(t as f64, t == 100);
+        }
+        assert!(c.doubt_expired(430.0).is_empty());
+        assert_eq!(c.map_shown(430.0).map(String::as_str), Some("Nordfeld Cave 2F"));
+        assert_eq!(c.doubt.as_ref().map(|d| (d.warps, d.stale)), Some((1, false)));
+        // Gone stale, a new loading screen gives the next map its minute again.
+        assert!(c.doubt_expired(470.0).is_empty());
+        assert!(c.doubt.as_ref().is_some_and(|d| d.stale));
+        c.loading_seen(500.0, true);
+        assert_eq!(c.doubt.as_ref().map(|d| (d.warps, d.stale)), Some((2, false)));
+        assert!(!c.doubt.as_ref().unwrap().too_long(550.0));
+    }
+
+    /// The minimap's picture may still show the map left right after the warp: one such read of
+    /// the old map ends nothing, one read of its name box does. Another character in the window
+    /// takes nothing of the one before.
+    #[test]
+    fn only_the_name_box_ends_the_doubt_with_one_read() {
+        let mut c = hunting("Pew");
+        c.loading_seen(100.0, true);
+        c.map_reads.push_back("Nordfeld Cave 2F".into());
+        assert!(!doubt_settles(&c, false, true));
+        assert!(doubt_settles(&c, false, false));
+        assert!(doubt_settles(&c, true, true), "two reads confirm it either way");
+        c.forget_scene();
+        assert!(c.doubt.is_none(), "another character: what waited was the one before's");
+    }
+
+    /// While the map is in doubt the weight log learns nothing: the gain may be another map's.
+    #[test]
+    fn weight_learns_nothing_on_a_map_in_doubt() {
+        let mut c = hunting("Pew");
+        let mut log = WeightLog::default();
+        c.loading_seen(20.0, true);
+        let (learnt, _) = c.track_weight(30.0, 1520, 2650, Some(1500), false, None, &mut log);
+        assert_eq!(learnt, None);
+        assert_eq!(c.weight_prev.as_ref().map(|w| w.2.clone()), Some(None), "the next step starts without a map");
+        let mut d = hunting("Pew");
+        let (learnt, _) = d.track_weight(30.0, 1520, 2650, Some(1500), false, None, &mut log);
+        assert!(learnt.is_some(), "the same step on a sure map is learnt");
+    }
+
     /// Rows read after the warp to the market, while its name was not confirmed yet, go out with
     /// it (16.10.2026 22:27: 8 rows of three stores were dropped "for another map"); rows read
     /// before a warp whose loading screen no scan saw are still dropped.
@@ -8051,7 +8429,7 @@ mod tests {
             reader: None,
         };
         let mut c = hunting("JustSage");
-        c.loading_seen(100.0);
+        c.loading_seen(100.0, true);
         c.market_held.add([row("Elunium"), row("Oridecon")], 103.0);
         c.other_map_confirmed();
         assert_eq!(c.market_held.len(), 2, "read after the loading screen: on the new map");
