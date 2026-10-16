@@ -42,6 +42,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(750);
+/// The name a character shows under until its own is read.
+pub const UNNAMED: &str = "Name wird erkannt…";
 /// Seconds between header reads once the name is known (and while it is not).
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
@@ -501,9 +503,13 @@ pub struct CharView {
     pub weight_soon: f64,
     /// The weight is not rising (nothing picked up lately).
     pub weight_steady: bool,
-    /// It hunts but picks nothing up (see `loot::LootWatch`): its inventory never gets full, so
-    /// there is no forecast, no storage run and no "full" message for it.
+    /// It hunts but picks nothing up (see `loot::LootWatch`), or the player marked it so
+    /// (`loot_off`): its inventory never gets full, so there is no forecast, no storage run and no
+    /// "full" message for it.
     pub no_loot: bool,
+    /// The player marked it as not looting (switch in the overview): no hints about missing item
+    /// messages, a closed inventory or a weight that cannot be read.
+    pub loot_off: bool,
     /// Weight gain per hour behind the forecast and where it comes from.
     pub weight_per_h: Option<(f64, WeightSource)>,
     pub spark: Vec<f32>,
@@ -3691,10 +3697,11 @@ impl Engine {
                 c.inv_view = (view, now);
             }
             // Out of pots mode only a closed inventory matters (the weight shows on every tab),
-            // unless the character's converters are counted.
-            let active = self.notifier.as_ref().is_some_and(|n| {
+            // unless the character's converters are counted. A character the player marked as not
+            // looting needs no weight: then only the potions matter.
+            let (active, loot_off) = self.notifier.as_ref().map_or((false, false), |n| {
                 let cfg = &n.state().cfg;
-                cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty()
+                (cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty(), cfg.loots_nothing(&name))
             });
             // In the classic look the weight is in the full Basic Information window, not in the
             // inventory: the inventory matters for the potions only, the weight on its own.
@@ -3704,8 +3711,8 @@ impl Engine {
                 c.classic_seen_at = now;
             }
             let classic_look = now - c.classic_seen_at < CLASSIC_KEEP;
-            let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look };
-            if c.weight.is_some_and(|w| now - w.2 < WEIGHT_HIDDEN_AFTER) || !classic_look {
+            let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look && !loot_off };
+            if loot_off || c.weight.is_some_and(|w| now - w.2 < WEIGHT_HIDDEN_AFTER) || !classic_look {
                 (c.weight_hidden_since, c.weight_hidden_sent) = (None, false);
             } else if c.weight_hidden_since.is_none() {
                 c.weight_hidden_since = Some(now);
@@ -4766,6 +4773,10 @@ impl Engine {
             _ => Default::default(),
         };
         let pots_active = pots_mode.unwrap_or(pots_auto);
+        let loot_off = match (&c.name, &self.notifier) {
+            (Some(name), Some(n)) => n.state().cfg.loots_nothing(name),
+            _ => false,
+        };
         let vname = c.name.as_deref().unwrap_or("");
         // The forecasts by the plain calculation, before the correction learnt from earlier
         // ones (see `learn_forecasts`).
@@ -4937,7 +4948,7 @@ impl Engine {
             .filter_map(|s| s.weight_per_h.or_else(|| s.rate.map(|r| r * loot::MIN_POT_WEIGHT)))
             .sum();
         let below_full = c.weight.is_some_and(|(cur, max, _)| (loot_weight.unwrap_or(cur) as f64) < max as f64 * full);
-        let no_loot = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h);
+        let no_loot = loot_off || (c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h));
         // The weight without the potions gains what is picked up: the measured change of the
         // weight with what drinking took off added back.
         let loot_rate = loot_weight.and(weight_rate).map(|r| r + drunk_per_h / 3600.0);
@@ -4996,9 +5007,11 @@ impl Engine {
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
         let picked_up = st.weight_at_chat.zip(c.weight).map_or(false, |(w0, (w, _, _))| w > w0);
         // A character whose item messages were read before has them switched on: a quiet spell
-        // (it picks up little, one line was misread) is no reason for the hint.
+        // (it picks up little, one line was misread) is no reason for the hint. One the player
+        // marked as not looting has none to show.
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
         let no_items = state == ClientState::Live
+            && !loot_off
             && s.lines > 0
             && !st.loot_ever
             && !items_known
@@ -5107,7 +5120,7 @@ impl Engine {
         CharView {
             id: c.id,
             fps: self.fps.view(c.id),
-            name: c.name.clone().unwrap_or_else(|| "Name wird erkannt…".into()),
+            name: c.name.clone().unwrap_or_else(|| UNNAMED.into()),
             level: c.level,
             map: c.map.clone(),
             autohunt: c.autohunt.filter(|_| lobby.is_none()).map(|a| a == AutoHunt::On),
@@ -5202,6 +5215,7 @@ impl Engine {
             weight_soon: self.cfg.weight_yellow_pct / 100.0,
             weight_steady: loot_rate.or(weight_rate).is_some_and(|r| r <= 0.0),
             no_loot,
+            loot_off,
             weight_per_h,
             spark,
             active_secs: s.active_secs,
