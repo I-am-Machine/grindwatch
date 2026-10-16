@@ -1,5 +1,5 @@
 use grindwatch::telegram::SendResult;
-use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, Tone, WeightSource};
+use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, Tone, WeightSource, UNNAMED};
 use grindwatch::pricebook::PriceBook;
 use grindwatch::config::TelegramConfig;
 use grindwatch::telegram::{Cmd, Notifier, Status};
@@ -192,12 +192,13 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
     if c.autohunt != Some(true) || c.inv_since < 60.0 {
         return None;
     }
+    // The weight comes from the full Basic Information window, or the character loots nothing
+    // and needs none: the inventory is needed for the potions only.
+    let no_weight = c.weight_basic || c.loot_off;
     match c.inv_view {
-        // The weight comes from the full Basic Information window: the inventory is needed for
-        // the potions only.
-        InvView::Closed if c.weight_basic && c.pots_active => Some("Inventar zu: die Pots werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
-        InvView::Closed if c.weight_basic && c.conv_on => Some("Inventar zu: die Converter werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
-        InvView::Closed if c.weight_basic => None,
+        InvView::Closed if no_weight && c.pots_active => Some("Inventar zu: die Pots werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed if no_weight && c.conv_on => Some("Inventar zu: die Converter werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen."),
+        InvView::Closed if no_weight => None,
         InvView::Closed if c.pots_active => Some("Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
         InvView::Closed if c.conv_on => Some("Inventar zu: Converter und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen."),
         InvView::Closed => Some("Inventar zu: das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen (Alt+E)."),
@@ -393,6 +394,11 @@ fn base_pct(c: &CharView) -> Option<String> {
 
 /// What "lootet nicht" in place of the time until the inventory is full means.
 const NO_LOOT_TIP: &str = "Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.";
+const LOOT_OFF_FULL_TIP: &str = "Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.";
+
+/// The loot switch in a row of the overview, on and off.
+const LOOT_ON_TIP: &str = "Loot an: der Char hebt beim Farmen Items auf.\nAusschalten für Chars, die nichts looten (z. B. Leecher): dann keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.";
+const LOOT_OFF_TIP: &str = "Loot aus: der Char hebt nichts auf. Keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.\nEinschalten, sobald er wieder lootet.";
 
 fn full_tip(c: &CharView) -> String {
     let mut tip = full_tip_plain(c);
@@ -406,6 +412,9 @@ fn full_tip(c: &CharView) -> String {
 fn full_tip_plain(c: &CharView) -> String {
     if c.autohunt != Some(true) {
         return "Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.".into();
+    }
+    if c.loot_off {
+        return LOOT_OFF_FULL_TIP.into();
     }
     if c.no_loot {
         return NO_LOOT_TIP.into();
@@ -810,12 +819,42 @@ pub struct App {
     update: update_ui::UpdateUi,
 }
 
+/// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
+/// may have (the game writes them with Tahoma and a second font, see `uifont`), Segoe UI for
+/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul; and
+/// Segoe UI Emoji for the emoji of the Telegram messages in "Verlauf" (🔌, 🎒, 🏠). Without them
+/// a Korean merchant or character showed as a row of empty boxes. Mapped from the file once for
+/// the whole run, not read: only the pages egui reads are loaded, shared with the file cache of
+/// Windows (the four together are 28 MB), and egui copies the bytes of a font that is not
+/// `'static` for every window.
+fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
+    static FONTS: std::sync::OnceLock<Vec<(&'static str, &'static [u8])>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let dir = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts")).unwrap_or_else(|| "C:\\Windows\\Fonts".into());
+        let map = |file: &str| -> Option<&'static [u8]> {
+            let f = std::fs::File::open(dir.join(file)).ok()?;
+            // Safety: the fonts of Windows are not written while Windows runs (an update replaces
+            // them at the restart), so the mapped bytes do not change under egui.
+            let m = unsafe { memmap2::Mmap::map(&f) }.ok()?;
+            Some(&**Box::leak(Box::new(m)))
+        };
+        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("segoe-ui-emoji", "seguiemj.ttf")]
+            .into_iter()
+            .filter_map(|(name, file)| Some((name, map(file)?)))
+            .collect()
+    })
+}
+
 /// Inter for all text: regular as the proportional font, semibold as the family "semi" (see
-/// `semi`).
+/// `semi`). After egui's own fonts come those of Windows for other scripts (`system_fallbacks`).
 fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(REGULAR)));
     fonts.font_data.insert("inter-semi".into(), Arc::new(egui::FontData::from_static(SEMIBOLD)));
+    for &(name, data) in system_fallbacks() {
+        fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(data)));
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().push(name.into());
+    }
     fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "inter".into());
     let mut semi_fam = vec!["inter-semi".to_string()];
     semi_fam.extend(fonts.families.get(&FontFamily::Proportional).unwrap().iter().skip(1).cloned());
@@ -2446,6 +2485,23 @@ impl App {
         p.line_segment([c, c + Vec2::new(2.4, 0.0)], stroke);
     }
 
+    /// The loot switch in a row of the overview: "Loot" and a small switch, on while the
+    /// character picks up its loot.
+    fn loot_switch(ui: &mut egui::Ui, loots: bool) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap("Loot".to_string(), reg(10.5), Color32::PLACEHOLDER);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 4.0 + 20.0, 14.0), Sense::click());
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            let hot = resp.hovered();
+            p.galley(Pos2::new(r.left(), r.center().y - galley.size().y / 2.0), galley, if hot { TEXT } else { MUTED });
+            let track = Rect::from_min_size(Pos2::new(r.right() - 20.0, r.center().y - 5.5), Vec2::new(20.0, 11.0));
+            p.rect_filled(track, CornerRadius::same(6), if loots { GOOD.gamma_multiply(0.55) } else { LINE });
+            let x = if loots { track.right() - 5.5 } else { track.left() + 5.5 };
+            p.circle_filled(Pos2::new(x, track.center().y), 4.0, if loots || hot { TEXT } else { MUTED });
+        }
+        resp
+    }
+
     fn autohunt_tag(ui: &mut egui::Ui, on: Option<bool>) {
         let (text, color) = match on {
             Some(true) => ("Autohunt an", GOOD),
@@ -3099,6 +3155,16 @@ impl App {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 17.0), Layout::right_to_left(Align::Center), |ui| {
                     if let Some(secs) = c.kills_secs {
                         Self::session_clock(ui, secs, &session_tip(c));
+                        ui.add_space(6.0);
+                    }
+                    // Loot on or off, set by the player; read from the settings, so the switch
+                    // moves at once (the row follows with the next reading).
+                    if c.name != UNNAMED {
+                        let loots = !self.notifier.state().cfg.loots_nothing(&c.name);
+                        if Self::loot_switch(ui, loots).on_hover_text(if loots { LOOT_ON_TIP } else { LOOT_OFF_TIP }).clicked() {
+                            self.notifier.state().cfg.set_loots_nothing(&c.name, loots);
+                            self.notifier.send(Cmd::Save);
+                        }
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new(&c.name).font(semi(13.0)).color(if c.lobby.is_some() { MUTED } else { TEXT })).truncate());
