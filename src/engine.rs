@@ -5315,7 +5315,10 @@ impl Engine {
             if c.confirm || c.out_of_game() || c.loading {
                 continue;
             }
-            let (Some(name), Some(level), Some(map), Some((base_px, job_px))) = (c.name.clone(), c.level, c.map.clone(), c.strip_px) else { continue };
+            // Also without a level read and without an EXP strip (the classic look): see
+            // `windownames::matches_without_strip`.
+            let (Some(name), Some(map)) = (c.name.clone(), c.map.clone()) else { continue };
+            let ((base_px, job_px), level) = (c.strip_px.unwrap_or_default(), c.level.unwrap_or(0));
             let (pid, started) = c.process.unwrap_or((0, 0));
             out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
         }
@@ -5335,7 +5338,9 @@ impl Engine {
     /// that character (`windownames::matches`): the same window (and game process, where Windows
     /// tells it), the same map, the EXP strip as it was or a little further. Waits for the map and
     /// a readable strip; anything that does not fit drops the old name, and the name is read as
-    /// always.
+    /// always. A window that had no EXP strip and shows none now (the classic look, its bars in a
+    /// character window maybe covered) gets it back on the same map after a restart's pause
+    /// (`windownames::matches_without_strip`).
     fn restore_name(&mut self, id: isize, w: &GameWin, now: f64) {
         let Some(i) = self.window_names.iter().position(|e| e.hwnd == id) else { return };
         let e = self.window_names[i].clone();
@@ -5347,9 +5352,25 @@ impl Engine {
             return;
         }
         let Some(map) = self.clients.get(&id).and_then(|c| c.map.clone()) else { return };
-        let Some(bars) = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s)) else { return };
         let map = if same_map(&map, &e.map) { e.map.clone() } else { map };
         let known = self.shared.lock().unwrap().names.contains(&e.name);
+        let level = (e.level > 0).then_some(e.level);
+        let Some(bars) = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s)) else {
+            if e.has_strip() {
+                return;
+            }
+            self.window_names.remove(i);
+            if !known || !windownames::matches_without_strip(&e, process, &map, age) {
+                let text = format!("Nach dem Neustart: „{}“ nicht übernommen (ohne EXP-Leiste: Karte {} statt {}, {} s Pause{})", e.name, map, e.map, age, if known { "" } else { ", nicht in der Namensliste" });
+                self.name_log(id, text, now);
+                return;
+            }
+            self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen (dasselbe Spielfenster, Karte {}, ohne EXP-Leiste, {} s Pause)", e.name, map, age), now);
+            let Some(c) = self.clients.get_mut(&id) else { return };
+            let step = NameStep::Took { switched: c.take(level, e.name.clone()) };
+            self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
+            return;
+        };
         self.window_names.remove(i);
         if !known || !windownames::matches(&e, process, &map, bars.base_px, bars.job_px, age) {
             let text = format!(
@@ -5370,7 +5391,7 @@ impl Engine {
         let run = if process.is_some() && e.pid != 0 { "derselbe Spielprozess" } else { "dasselbe Spielfenster" };
         self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen ({}, Karte {}, EXP-Leiste wie vor {} s)", e.name, run, map, age), now);
         let Some(c) = self.clients.get_mut(&id) else { return };
-        let step = NameStep::Took { switched: c.take(Some(e.level), e.name.clone()) };
+        let step = NameStep::Took { switched: c.take(level, e.name.clone()) };
         self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
     }
 
