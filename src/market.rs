@@ -70,6 +70,11 @@ impl StoreKind {
             StoreKind::Buying => "buying",
         }
     }
+
+    /// The kind named by `w` as `word` writes it ("vending", "buying").
+    pub fn of_word(w: &str) -> Option<Self> {
+        [StoreKind::Vending, StoreKind::Buying].into_iter().find(|k| k.word() == w)
+    }
 }
 
 /// One price seen in a store.
@@ -1088,10 +1093,11 @@ pub enum Cmd {
     /// Pieces of equipment that went nowhere for want of their item window.
     Unchecked(Vec<crate::market_ocr::Unchecked>),
     Config(MarketConfig),
-    Search(String),
-    /// Pieces whose options contain the words.
-    /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`.
-    AffixSearch(String, String),
+    /// Items whose name fits, of stores of that kind only when given.
+    Search(String, Option<StoreKind>),
+    /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`, of
+    /// stores of that kind only when given.
+    AffixSearch(String, String, Option<StoreKind>),
     Detail(Pick),
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
@@ -1385,8 +1391,8 @@ impl Worker {
                     st.ver += 1;
                 }
             }
-            Cmd::Search(q) => self.query_search(q),
-            Cmd::AffixSearch(item, words) => self.query_affixes(item, words),
+            Cmd::Search(q, kind) => self.query_search(q, kind),
+            Cmd::AffixSearch(item, words, kind) => self.query_affixes(item, words, kind),
             Cmd::Detail(pick) => self.query_detail(pick),
             Cmd::Batch(items) => self.query_batch(items),
             Cmd::Flush => self.next_upload = Instant::now(),
@@ -1599,21 +1605,23 @@ impl Worker {
             .ok();
     }
 
-    fn query_search(&self, q: String) {
+    /// Items whose name fits `q`; with a kind, only those of such stores in the last 7 days, with
+    /// their price, count and time of that kind (servers before 1.3.71 ignore it).
+    fn query_search(&self, q: String, kind: Option<StoreKind>) {
         let text = q.trim().to_string();
-        self.ask(q, |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1", url, enc(&text)))?;
+        self.ask(search_key(&q, kind), |s| &mut s.search, move |url| {
+            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1{}", url, enc(&text), kind_param(kind)))?;
             Ok(v.items)
         });
     }
 
     /// Pieces whose options contain the words ("MATK", "Demon"), of items whose name contains
-    /// `item` when given. The answer is kept under the key `affix_key(item, words)`.
-    fn query_affixes(&self, item: String, words: String) {
-        let key = affix_key(&item, &words);
+    /// `item` when given. The answer is kept under the key `affix_key(item, words, kind)`.
+    fn query_affixes(&self, item: String, words: String, kind: Option<StoreKind>) {
+        let key = affix_key(&item, &words, kind);
         let (item, words) = (item.trim().to_string(), words.trim().to_string());
         self.ask(key, |s| &mut s.affix_search, move |url| {
-            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&item={}&days=30", url, enc(&words), enc(&item)))?;
+            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&item={}&days=30{}", url, enc(&words), enc(&item), kind_param(kind)))?;
             Ok(v.offers)
         });
     }
@@ -1837,18 +1845,33 @@ pub fn set_config(mut cfg: MarketConfig) {
     }
 }
 
-/// The search by options of the pieces, of items whose name contains `item` (empty: any).
-pub fn affix_search(item: &str, words: &str) {
-    send(Cmd::AffixSearch(item.to_string(), words.to_string()));
+/// The search by options of the pieces, of items whose name contains `item` (empty: any), of
+/// stores of that kind only when given.
+pub fn affix_search(item: &str, words: &str, kind: Option<StoreKind>) {
+    send(Cmd::AffixSearch(item.to_string(), words.to_string(), kind));
 }
 
 /// What an answer of `affix_search` is kept under (`MarketState::affix_search.key`).
-pub fn affix_key(item: &str, words: &str) -> String {
-    format!("{}\u{1}{}", item.trim(), words.trim())
+pub fn affix_key(item: &str, words: &str, kind: Option<StoreKind>) -> String {
+    format!("{}\u{1}{}\u{1}{}", item.trim(), words.trim(), kind.map_or("", StoreKind::word))
 }
 
-pub fn search(q: &str) {
-    send(Cmd::Search(q.to_string()));
+/// The search by name, of stores of that kind only when given.
+pub fn search(q: &str, kind: Option<StoreKind>) {
+    send(Cmd::Search(q.to_string(), kind));
+}
+
+/// What an answer of `search` is kept under (`MarketState::search.key`).
+pub fn search_key(q: &str, kind: Option<StoreKind>) -> String {
+    match kind {
+        None => q.to_string(),
+        Some(k) => format!("{}\u{1}{}", q, k.word()),
+    }
+}
+
+/// "&kind=buying" for a query of one kind of store, nothing for all.
+fn kind_param(kind: Option<StoreKind>) -> String {
+    kind.map_or(String::new(), |k| format!("&kind={}", k.word()))
 }
 
 /// The prices, history and offers of an item or of its pieces alike (see [`Pick`]).
