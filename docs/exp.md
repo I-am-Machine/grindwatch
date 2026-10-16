@@ -16,7 +16,11 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
 - **Viertelstunden**: jede Viertelstunde Jagd eines Chars auf einer Map (Base-EXP, Zeit, Level)
   landet in `tempo-verlauf.json` (`pace.rs`), 120 Stunden pro Char und Map. Auf dem PC mit dem
   Marktserver übernimmt der Tracker beim ersten Blick auf einen Char dessen ältere Viertelstunden
-  aus `markt.sqlite`, sonst stehen die Summen aus `maps-privat.json` vorläufig dafür.
+  aus `markt.sqlite`, sonst stehen die Summen aus `maps-privat.json` vorläufig dafür. Gezählt wird
+  pro Client-Fenster (`mapshare::Collector`): was der Zähler eines Fensters seit dem letzten Takt
+  gewann, die Zeit eines Takts einmal, egal wie viele Fenster den Namen zeigen. Ein Stück, das der
+  Server nicht nähme (mehr als 10 Mrd. EXP/h), behält auch der Tracker nicht; beim Start fliegen
+  solche Stücke aus `tempo-verlauf.json`, ihre EXP aus `maps-privat.json`.
 
 ## Hochgerechnet
 
@@ -91,3 +95,19 @@ Dass nur diese eine, die kürzeste und ungenaueste Notiz bewertet wurde, war ein
 jeder Ladebildschirm eines Teleports verwarf alle Notizen des Chars, übrig blieb nur die nach dem
 letzten Teleport. Seit 1.3.34 gilt eine Jagd erst nach zwei Minuten ohne Jagen als beendet
 (`prognose::VOID_AFTER`).
+
+## Der Fall OnlyAutoHunt (16.10.2026)
+
+„Level-Up in 17 min“ bei Level 63 und 53,9 %: Es fehlten 88 Mio. EXP, bei 6,5 M EXP/h gut 13
+Stunden. Die Zählung des Chars war richtig (Level-Lauf 83,7 Mio. gezählt, 88,7 Mio. am Balken), falsch
+war seine frühere Jagd: Die Viertelstunde bis 08:03:54 hatte 4.395.408.750 EXP, damit kamen die 61
+Viertelstunden von Level 63 auf 314 M EXP/h statt 6,5.
+
+Um 07:55 zeigten zwei Fenster den Namen OnlyAutoHunt (`debug/fps-protokoll.csv`, die einzige Minute
+mit einem Namen doppelt): Der Char war in einem zweiten Fenster eingeloggt, das alte zeigte ihn noch,
+mit dem Sitzungszähler der Nacht. Der Collector merkte sich den letzten Zählerstand pro Name; die
+Engine geht die Fenster jeden Takt in anderer Reihenfolge durch, und jedes Mal, wenn das alte nach
+dem neuen drankam, zählte der Unterschied der beiden Zähler als neue EXP. Seitdem merkt er sich den
+Stand pro Fenster (`two_windows_under_one_name_count_only_what_each_gained`); die Viertelstunde
+fliegt beim Start raus (`a_quarter_hour_the_server_would_not_take_goes`). In `markt.sqlite` ist sie
+nicht gelandet (der Server nimmt keine EXP über 10 Mrd./h).

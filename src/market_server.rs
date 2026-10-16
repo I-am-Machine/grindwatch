@@ -484,7 +484,7 @@ fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Ve
     q.map = map.clone();
     q.level = p.level.filter(|l| (1..=255).contains(l));
     let per_h = |v: f64, secs: f64| if secs > 0.0 { v / secs * 3600.0 } else { f64::INFINITY };
-    if p.base_exp > 0.0 && per_h(p.base_exp, p.exp_secs) > mapshare::MAX_EXP_PER_H || p.exp_secs > 0.0 && p.exp_secs < 1.0 {
+    if mapshare::exp_implausible(p.base_exp, p.exp_secs) {
         (q.base_exp, q.exp_secs) = (0.0, 0.0);
     }
     if p.kills > 0 && per_h(p.kills as f64, p.kill_secs) > mapshare::MAX_KILLS_PER_H {

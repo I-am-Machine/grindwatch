@@ -2628,6 +2628,19 @@ impl Engine {
         let wall0 = shared.lock().unwrap().started_wall;
         let needs = grindwatch::needbook::NeedBook::load(&needs_path());
         let table = needs.complete(&cfg.base_exp_table);
+        // Pieces with EXP the server would not take out of the pace history, and their EXP out of
+        // the own map values (see `PaceLog::drop_implausible`).
+        let mut pace = grindwatch::pace::PaceLog::load(&pace_path());
+        let mut own_maps = full_map_names(grindwatch::mapshare::OwnMaps::load(&own_maps_path()), &own_maps_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p));
+        let dropped = pace.drop_implausible();
+        if !dropped.is_empty() {
+            for (char, map, q) in &dropped {
+                own_maps.take_back(char, map, q.secs, q.exp);
+            }
+            let _ = pace.save(&pace_path());
+            let _ = own_maps.save(&own_maps_path());
+            pace.dirty = false;
+        }
         Self {
             hunt_cfg: cfg.hunt_cfg(),
             shared,
@@ -2655,7 +2668,7 @@ impl Engine {
             level_runs: grindwatch::levelrun::LevelRuns::load(&level_runs_path()),
             fps: crate::fpswatch::FpsWatch::new(),
             fps_on: false,
-            pace: grindwatch::pace::PaceLog::load(&pace_path()),
+            pace,
             needs,
             table,
             loot_log: full_map_names(load_loot_log(), &loot_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
@@ -2666,7 +2679,7 @@ impl Engine {
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
             map_values: Default::default(),
-            own_maps: full_map_names(grindwatch::mapshare::OwnMaps::load(&own_maps_path()), &own_maps_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
+            own_maps,
             own_maps_dirty: false,
             next_share: 0.0,
             burst: None,
@@ -4682,7 +4695,7 @@ impl Engine {
                 && st.rt.session.estimated_share(600.0).map_or(true, |x| x < 0.5)
                 && exp_delivering(c.chats.exp_seen(), st.bar_moved_at, now);
             let party = c.partners.as_ref().is_some_and(|p| !p.is_empty());
-            self.map_values.progress(name, map, now, chrono::Utc::now().timestamp(), hunting, exact.then(|| st.base_total()), c.kill_total, c.kill_total_secs, c.level, party);
+            self.map_values.progress(name, id, map, now, chrono::Utc::now().timestamp(), hunting, exact.then(|| st.base_total()), c.kill_total, c.kill_total_secs, c.level, party);
         }
         if let Some(name) = c.name.clone() {
             let t = KillTotal { kills: c.kill_total, secs: c.kill_total_secs, timed: true, party: c.party_total, party_secs: c.party_total_secs };
