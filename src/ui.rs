@@ -1403,6 +1403,11 @@ impl App {
                 });
                 ui.add_space(4.0);
                 changed |= ui.checkbox(&mut cfg.plan_show, RichText::new("In der Übersicht anzeigen").font(reg(12.5)).color(MUTED)).changed();
+                // The blinking taskbar button at a warning, also on the Telegram and WhatsApp pages.
+                changed |= ui
+                    .checkbox(&mut cfg.flash_taskbar, RichText::new("Symbol in der Taskleiste blinkt bei einer Warnung").font(reg(12.5)).color(MUTED))
+                    .on_hover_text("Das Grindwatch-Symbol in der Taskleiste blinkt bei einer Warnung, bis das Fenster geöffnet wird.")
+                    .changed();
             }
         });
         if changed {
@@ -1418,6 +1423,7 @@ impl App {
                 s.cfg.away_days = cfg.away_days;
                 s.cfg.woe_on = cfg.woe_on;
                 s.cfg.woe_sea = cfg.woe_sea;
+                s.cfg.flash_taskbar = cfg.flash_taskbar;
             }
             self.notifier.send(Cmd::Save);
         }
