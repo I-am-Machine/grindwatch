@@ -333,7 +333,7 @@ const MAKER_MAX: usize = 23;
 /// The item is what follows an "s" right after the maker's name (a letter, a digit or "_") and
 /// right before a capital, leftmost first. Names of the game with a genitive ("Guard's Boots",
 /// "Orc's Fang") are no crafted pieces, also with the apostrophe lost ("GuardsBoots").
-/// The maker is a name a character may have, printable ASCII of 23 characters at most
+/// The maker is a name a character may have, 23 characters at most, each one a name may have
 /// ([`crate::uifont::name_char`]): what the OCR made of a name it read in part ("ery Very Very
 /// StrongSellroy" with the cursor over the "V" in 4136_panel.png, "Very Very Very Strlé
 /// ongSellroy" in 178844_panel.png for a name wrapped after "Str") is no maker, and no maker is
@@ -366,7 +366,9 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
     }
     let b = rest.as_bytes();
     for i in 2..b.len().saturating_sub(1) {
-        if !(b[i] == b's' && b[i + 1].is_ascii_uppercase() && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+        // The maker's last letter may be one beyond ASCII ("Jörgü" + "sGladius").
+        let last = rest.get(..i).and_then(|m| m.chars().next_back());
+        if !(b[i] == b's' && b[i + 1].is_ascii_uppercase() && last.is_some_and(|c| c.is_alphanumeric() || c == '_')) {
             continue;
         }
         let maker = rest[..i].trim();
@@ -2032,6 +2034,9 @@ mod tests {
         // As the client names them (2643, 29134, 1584 and 4257_panel.txt of a market walk, the
         // makers' names replaced): maker, genitive s and item glued together.
         assert_eq!(crafted_piece("Lisel_HexesGladius", &mut db), piece("Gladius", "Lisel_Hexe", None, None));
+        // A maker whose name ends in a letter beyond ASCII.
+        assert_eq!(crafted_piece("JörgüsGladius", &mut db), piece("Gladius", "Jörgü", None, None));
+        assert_eq!(crafted_piece("HödrsEmbryo", &mut db), piece("Embryo", "Hödr", None, None));
         assert_eq!(crafted_piece("BanditosEmbryo", &mut db), piece("Embryo", "Bandito", None, None));
         assert_eq!(crafted_piece("Merchant-SellersAlcohol", &mut db), piece("Alcohol", "Merchant-Seller", None, None));
         assert_eq!(crafted_piece("Very Very Very StrongBanditosFinger", &mut db), piece("Finger", "Bandito", Some("Very Very Very Strong"), None));

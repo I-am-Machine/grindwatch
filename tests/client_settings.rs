@@ -39,6 +39,8 @@ const SIZES: [(u32, u32); 11] = [
 #[derive(Debug, Clone)]
 struct Reading {
     header: Option<(u32, String)>,
+    /// The header from its pixels alone, no OCR (`names::read_header_exact`).
+    header_exact: Option<(u32, String)>,
     hp: Option<Vital>,
     sp: Option<Vital>,
     bars: Option<Bars>,
@@ -74,6 +76,7 @@ fn read(frame: &Rgba, index: usize, scale: f32) -> Reading {
     let chat = chatbox::find_chat_box(frame);
     Reading {
         header: names::read_header(&header, &name_ocr(index, scale)),
+        header_exact: names::read_header_exact(&header),
         hp,
         sp,
         bars: rozero::read_bars(&strip),
@@ -117,6 +120,7 @@ fn reference(index: usize) -> Reading {
     let r = read(&Client::compose(index, 1920, 1440, index % 3, true).frame, index, 1.0);
     let (name, level) = name_of(index);
     assert_eq!(r.header, Some((level, name.to_string())), "client {index}");
+    assert_eq!(r.header_exact, Some((level, name.to_string())), "client {index}");
     if let Some(&(_, hp, sp)) = VITALS.iter().find(|v| v.0 == index) {
         assert_eq!((r.hp, r.sp), (Some(Vital { cur: hp.0, max: hp.1 }), Some(Vital { cur: sp.0, max: sp.1 })), "client {index}");
     }
@@ -183,6 +187,7 @@ fn check(r: &Reading, e: &Expected, must: Must, what: &str) {
     let ok_or_none = |ok: bool, missing: bool| if strict { ok } else { ok || missing };
 
     assert!(ok_or_none(r.header.as_ref() == Some(&e.header), r.header.is_none()), "{what}: header {:?}", r.header);
+    assert!(ok_or_none(r.header_exact.as_ref() == Some(&e.header), r.header_exact.is_none()), "{what}: header from the pixels {:?}", r.header_exact);
     assert!(ok_or_none(r.hp == e.hp, r.hp.is_none()), "{what}: HP {:?}, expected {:?}", r.hp, e.hp);
     assert!(ok_or_none(r.sp == e.sp, r.sp.is_none()), "{what}: SP {:?}, expected {:?}", r.sp, e.sp);
     let share_ok = |got: Option<f64>, want: Option<f64>| match (got, want) {
@@ -408,7 +413,7 @@ fn fullscreen_capture_is_reported() {
         assert_eq!(display::inspect(&frame), Some(Problem::NoPicture), "{what}");
         let r = read(&frame, 0, 1.0);
         check(&r, &e, Must::NotMisread(1.0), &what);
-        assert!(r.header.is_none() && r.hp.is_none() && r.bars.is_none() && r.map_box.is_none() && r.chat.is_none() && r.weight.is_none(), "{what}: {r:?}");
+        assert!(r.header.is_none() && r.header_exact.is_none() && r.hp.is_none() && r.bars.is_none() && r.map_box.is_none() && r.chat.is_none() && r.weight.is_none(), "{what}: {r:?}");
         assert!(r.loading, "{what}");
     }
     // A teleport fade is black too, but the HUD is still drawn: not a capture problem.
@@ -473,7 +478,10 @@ fn full_captures_from_env() {
             let stretched = render::stretch(&frame, scale);
             let what = format!("{name} stretched {scale}");
             // No OCR text is known for these captures; the name line is checked on the fixtures.
-            let r = Reading { header: None, ..read(&stretched, 0, scale) };
+            // From the pixels alone a stretched line is no name at all.
+            let r = read(&stretched, 0, scale);
+            assert_eq!(r.header_exact, None, "{what}");
+            let r = Reading { header: None, ..r };
             check(&r, &e, Must::NotMisread(scale), &what);
             assert_eq!(display::inspect(&stretched), Some(Problem::Stretched { percent: (scale * 100.0) as u32 }), "{what}");
         }

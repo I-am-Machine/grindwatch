@@ -4,7 +4,12 @@
 # with GDI, as the client does):
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/tahoma12.txt
 # Other faces or sizes: -Face "Tahoma" -Height -12 (a negative height is the character height in
-# pixels without internal leading, as the client asks for it).
+# pixels without internal leading, as the client asks for it), -Weight 700 for bold.
+#
+# The bold font of the character's line over the HP bar ("Lv.52 Name", white with a black outline),
+# Tahoma Bold at -13, for the characters a name may have (src/uifont.rs `name_char`) and nothing
+# from a second font:
+#   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/tahomabold13.txt -Height -13 -Weight 700 -Only "0020-007E,00A0-017F,0192,02C6,02DC,2013-2014,2018-201A,201C-201E,2020-2022,2026,2030,2039-203A,20AC,2122" -NoFallback
 #
 # Two parts:
 # 1. Every character Tahoma has a glyph for (its cmap, GetFontUnicodeRanges), drawn in Tahoma:
@@ -26,7 +31,7 @@
 # use, separators other than the space, the scripts written right to left (see Skip), and glyphs
 # src/uifont.rs cannot read (see Readable). The counts are printed at the end.
 #
-param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12, [string[]]$Fallback = @("Gulim:1", "Gulim:129", "Segoe UI:1", "Lucida Sans Unicode:1", "Microsoft Sans Serif:1"))
+param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12, [int]$Weight = 400, [string]$Only = "", [switch]$NoFallback, [string[]]$Fallback = @("Gulim:1", "Gulim:129", "Segoe UI:1", "Lucida Sans Unicode:1", "Microsoft Sans Serif:1"))
 Add-Type -AssemblyName System.Drawing
 $src = @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -58,9 +63,9 @@ public class TahomaTable {
  IntPtr font;
  public string FaceName; public TEXTMETRICW Tm;
 
- public TahomaTable(string face, int height, uint charset) {
+ public TahomaTable(string face, int height, uint charset, int weight) {
    g = Graphics.FromImage(bmp);
-   font = CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, charset, 0, 0, 3 /* NONANTIALIASED_QUALITY */, 0, face);
+   font = CreateFontW(height, 0, 0, 0, weight, 0, 0, 0, charset, 0, 0, 3 /* NONANTIALIASED_QUALITY */, 0, face);
    IntPtr dc = g.GetHdc(); IntPtr old = SelectObject(dc, font);
    var sb = new StringBuilder(64); GetTextFaceW(dc, 64, sb); FaceName = sb.ToString();
    GetTextMetricsW(dc, out Tm);
@@ -111,10 +116,10 @@ public class TahomaTable {
 "@
 Add-Type -TypeDefinition $src -ReferencedAssemblies System.Drawing
 
-$main = New-Object TahomaTable($Face, $Height, 1)
+$main = New-Object TahomaTable($Face, $Height, 1, $Weight)
 $tm = $main.Tm
 $lines = New-Object System.Collections.Generic.List[string]
-$lines.Add("# font $($main.FaceName) height $Height : cell $($tm.tmHeight) ascent $($tm.tmAscent) descent $($tm.tmDescent) avg $($tm.tmAveCharWidth) max $($tm.tmMaxCharWidth)")
+$lines.Add("# font $($main.FaceName) height $Height weight $Weight : cell $($tm.tmHeight) ascent $($tm.tmAscent) descent $($tm.tmDescent) avg $($tm.tmAveCharWidth) max $($tm.tmMaxCharWidth)")
 $lines.Add("# code advance A B C | x0 y0 w h (ink box: x0 from the pen, y0 from the cell top) | rows")
 
 # Characters that are no glyph of their own in a name: controls, format characters, marks drawn
@@ -131,7 +136,7 @@ function Skip([int]$code) {
 
 # Whether src/uifont.rs can read a glyph so drawn: it moves the pen on (one without an advance of
 # its own draws over the next glyph), its ink reaches at most 2 columns left of the pen and 2 past
-# its advance, and it stays inside the 14 rows of the cell (the reader looks at those only).
+# its advance, and it stays inside the rows of the cell (the reader looks at those only).
 $script:left = @{}
 function Readable([string]$line) {
   $parts = $line -split " [|] "
@@ -140,22 +145,33 @@ function Readable([string]$line) {
   $why = $null
   if ($adv -lt 1) { $why = "no advance" }
   elseif ($b[2] -gt 0 -and ($b[0] -lt -2 -or $b[0] + $b[2] -gt $adv + 2)) { $why = "ink too far beside the advance" }
-  elseif ($b[2] -gt 0 -and ($b[1] -lt 0 -or $b[1] + $b[3] -gt 14)) { $why = "ink outside the cell" }
+  elseif ($b[2] -gt 0 -and ($b[1] -lt 0 -or $b[1] + $b[3] -gt $main.Tm.tmHeight)) { $why = "ink outside the cell" }
   if ($why) { $script:left[$why] = 1 + [int]$script:left[$why]; return $false }
   return $true
 }
 
+# -Only "0020-007E,00A0-017F,20AC": the code points to take, in hex, single or as ranges.
+$wanted = $null
+if ($Only) {
+  $wanted = New-Object System.Collections.Generic.HashSet[int]
+  foreach ($r in $Only -split ",") {
+    $ends = @($r.Trim() -split "-" | ForEach-Object { [Convert]::ToInt32($_, 16) })
+    for ($c = $ends[0]; $c -le $ends[-1]; $c++) { [void]$wanted.Add($c) }
+  }
+}
 $have = New-Object System.Collections.Generic.HashSet[int]
 foreach ($code in $main.Cmap()) {
-  if ($code -gt 0xFFFF -or (Skip $code)) { continue }
+  if ($code -gt 0xFFFF -or (Skip $code) -or ($wanted -and -not $wanted.Contains($code))) { continue }
   [void]$have.Add($code)
   $l = $main.Line($code)
   if (Readable $l) { $lines.Add(("{0:X4} {1}" -f $code, $l)) }
 }
 $tahoma = $lines.Count - 2
 
-# Part 2: the characters Tahoma lacks, where every fallback face draws them alike.
-$faces = @(); foreach ($f in $Fallback) { $name, $cs = $f -split ":"; $faces += New-Object TahomaTable($name, $Height, [uint32]$cs) }
+# Part 2 (unless -NoFallback): the characters Tahoma lacks, where every fallback face draws them
+# alike.
+if ($NoFallback) { [System.IO.File]::WriteAllLines($Out, $lines, (New-Object System.Text.UTF8Encoding $false)); "wrote $($lines.Count) lines to ${Out}: $tahoma from $($main.FaceName)"; foreach ($k in $script:left.Keys) { "left out ($k): $($script:left[$k])" }; return }
+$faces = @(); foreach ($f in $Fallback) { $name, $cs = $f -split ":"; $faces += New-Object TahomaTable($name, $Height, [uint32]$cs, $Weight) }
 $lines.Add("# Characters Tahoma lacks, as the client draws them from a second font (see tools/tahoma12.ps1): the glyph")
 $lines.Add("# GDI draws alike for every one of: $(($faces | ForEach-Object { $_.FaceName }) -join ', ') (asked for as $($Fallback -join ', ')).")
 $blocks = @(
