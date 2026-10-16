@@ -147,6 +147,21 @@ impl NameBook {
         }
     }
 
+    /// What `classify_as` makes of a read, in words for the name log (`debug/namen-protokoll.txt`
+    /// of the engine): known as which name, new, or why it is nothing.
+    pub fn explain(&self, raw: &str, exact: bool) -> String {
+        match self.classify_as(raw, exact) {
+            Read::Known(n) if n == raw => "bestätigter Name".into(),
+            Read::Known(n) => format!("steht für den bestätigten Namen „{n}“"),
+            Read::New(_) => "neuer Name, wird nach 3 gleichen Lesungen über 10 Sekunden bestätigt".into(),
+            Read::Junk if !(names::plausible(raw) || exact && names::plausible_exact(raw)) => "kann kein Name sein".into(),
+            Read::Junk if self.removed.iter().any(|r| r == raw || names::ident(r) == names::ident(raw) || !exact && names::variant_distance(raw, r).is_some()) => {
+                "vom Spieler entfernt (Liste „entfernt“ in namen.json)".into()
+            }
+            Read::Junk => "passt zu zwei bestätigten Namen".into(),
+        }
+    }
+
     /// Takes a new name whose reads held (see `CONFIRM_READS`), if it still is one: it may have
     /// become a variant of a name confirmed meanwhile. Saves the book. Returns whether it was
     /// taken.
@@ -589,6 +604,12 @@ mod tests {
         assert!(!book.confirm("Jürgen"), "OCR");
         assert!(book.remove("Hödr"));
         assert_eq!(book.classify_as("Hödr", true), Read::Junk);
+        // In words, for the name log.
+        assert_eq!(book.explain("Hödr", true), "vom Spieler entfernt (Liste „entfernt“ in namen.json)");
+        assert!(book.explain("Jürgen", true).starts_with("neuer Name"));
+        assert_eq!(book.explain("Jürgen", false), "kann kein Name sein");
+        assert_eq!(book.explain("Hodr", true), "bestätigter Name");
+        assert_eq!(book.explain("ThisIsAFK!", true), "steht für den bestätigten Namen „This1sAFK!“");
         // Kept when the data folder is tidied, and taken into a first book.
         assert_eq!(book.fate("Jürgen"), Fate::Keep);
         let seeded = NameBook::seeded(&[("Jürgen".into(), 900.0), ("Jurgen".into(), 400.0), ("Мария".into(), 900.0)]);
