@@ -23,6 +23,14 @@ pub const AUTOHUNT_OFF_SECS: f64 = 60.0;
 /// window since the last read that showed it on (or this much before it, the icon changes a
 /// moment after the click): clicked off by hand, which is no stop to report.
 pub const PLAYER_OFF_MARGIN: f64 = 3.0;
+/// RO Zero shows a dead character with HP 0 or 1 ("1 / 2781"): at most this many HP read count
+/// as dead HP. 0 is a death at once, 1 needs one of the two below.
+pub const HP_DEAD_MAX: u32 = 1;
+/// HP 1 and the EXP bar falling (the death penalty) this close to each other: dead for sure.
+pub const DEATH_PAIR: f64 = 60.0;
+/// HP 1 read for this long without the EXP drop seen (the strip covered or not read): a living
+/// character does not stay at HP 1, it is dead.
+pub const HP_DEAD_HOLD: f64 = 20.0;
 /// A client window that vanished while its character hunted: seconds it has to stay gone.
 pub const GONE_SECS: f64 = 15.0;
 /// HP, SP and monster counts are kept this long; a death looks back this far for the moment the
@@ -433,7 +441,7 @@ impl Event {
                     format!("🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}", c, town, from, s * 100.0, at)
                 }
                 Incident::Respawn { map, from } => format!("☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}", c, map, from, at),
-                Incident::HpZero => format!("☠️ {} ist tot (HP 0){} · {}", c, on_map, at),
+                Incident::HpZero => format!("☠️ {} ist tot{} · {}", c, on_map, at),
                 Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
                 Incident::Frozen => format!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
@@ -484,7 +492,7 @@ impl Event {
                 Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
                 Incident::Town { town, full: Some(_), .. } => Some(format!("{} ist in die Stadt gewechselt ({}), das Inventar war voll", c, town)),
                 Incident::Respawn { map, from } => Some(format!("{} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus", c, map, from)),
-                Incident::HpZero => Some(format!("{} ist tot (HP 0)", c)),
+                Incident::HpZero => Some(format!("{} ist tot", c)),
                 Incident::AutohuntOff { .. } => Some(format!("{}: Autohunt läuft nicht mehr", c)),
                 Incident::Closed => Some(format!("{}: Client geschlossen oder abgestürzt", c)),
                 Incident::NoProgress { .. } => Some(format!("{}: seit 5 Minuten keine EXP und kein Zeny mehr", c)),
@@ -519,8 +527,13 @@ pub struct CharWatch {
     weight_prev: Option<(f64, u32, u32)>,
     weight_share: Option<f64>,
     arms: [Arm; 2],
-    /// The last fresh HP read from a live picture was 0.
+    /// The last fresh HP read from a live picture was dead HP (0, or 1 confirmed).
     hp_dead: bool,
+    /// HP 1 read: since when, and the last such read; the dead HP read last; when the EXP bar
+    /// last fell (the death penalty, or a misread: alone it is no death).
+    hp_one: Option<(f64, f64)>,
+    dead_hp: Option<Vital>,
+    exp_drop_at: Option<f64>,
     /// The map it died on (HP 0), and whether HP above 0 was read since that death.
     died_on: Option<String>,
     alive_again: bool,
@@ -568,6 +581,9 @@ impl CharWatch {
             weight_share: None,
             arms: [Arm::Unknown; 2],
             hp_dead: false,
+            hp_one: None,
+            dead_hp: None,
+            exp_drop_at: None,
             died_on: None,
             alive_again: false,
             hunt_read: false,
@@ -623,6 +639,23 @@ impl CharWatch {
             self.died_on = self.map.clone();
         }
         self.cause = if death { self.death_cause(now) } else { None };
+        // What the death was seen by, so a wrong message can be told from a right one.
+        if inc == Incident::HpZero {
+            let mut seen = Vec::new();
+            if let Some(v) = self.dead_hp.filter(|_| self.hp_dead) {
+                seen.push(format!("HP {}/{} gelesen", v.cur, v.max));
+            }
+            if self.exp_drop_at.is_some_and(|t| (now - t).abs() <= DEATH_PAIR) {
+                seen.push("EXP-Balken gefallen".to_string());
+            }
+            if !seen.is_empty() {
+                let seen = seen.join(", ");
+                self.cause = Some(match self.cause.take() {
+                    Some(c) => format!("{}; {}", c, seen),
+                    None => seen,
+                });
+            }
+        }
         self.incident = Some(inc.clone());
         self.incident_at = now;
         self.reminders = 0;
@@ -662,8 +695,10 @@ impl CharWatch {
     /// character's screen shows: kept for two minutes to tell how a death came about.
     pub fn observe(&mut self, now: f64, hp: Option<Vital>, sp: Option<Vital>, mobs: usize) {
         let share = |v: Option<Vital>| v.filter(|v| v.max > 0).map(|v| v.share());
+        // Dead HP shows as 1 too: it counts as 0 for when and how the character died.
+        let hp_share = hp.filter(|v| v.max > HP_DEAD_MAX).map(|v| if v.cur <= HP_DEAD_MAX { 0.0 } else { v.share() });
         if hp.is_some() || sp.is_some() {
-            self.vitals.push_back((now, share(hp), share(sp)));
+            self.vitals.push_back((now, hp_share, share(sp)));
         }
         self.mobs.push_back((now, mobs));
         while self.vitals.front().is_some_and(|v| v.0 < now - CAUSE_WINDOW) {
@@ -761,6 +796,9 @@ impl CharWatch {
     pub fn clear(&mut self) {
         self.incident = None;
         self.hp_dead = false;
+        self.hp_one = None;
+        self.dead_hp = None;
+        self.exp_drop_at = None;
         self.died_on = None;
         self.alive_again = false;
         self.moved = None;
@@ -890,13 +928,45 @@ impl CharWatch {
         if !live {
             return None;
         }
-        let v = hp.filter(|v| v.max > 0)?;
-        if v.cur > 0 {
+        let v = hp.filter(|v| v.max > HP_DEAD_MAX)?;
+        if v.cur > HP_DEAD_MAX {
+            self.hp_one = None;
             if std::mem::take(&mut self.hp_dead) {
                 self.alive_again = true;
             }
             return None;
         }
+        // RO Zero shows a dead character with HP 1 too ("1 / 2781"), but a living one may stand
+        // at 1 for a moment: dead once the EXP bar fell around it (the death penalty), or once
+        // it stays (the strip not read).
+        self.dead_hp = Some(v);
+        if v.cur > 0 {
+            let since = self.hp_one.map_or(now, |(s, _)| s);
+            self.hp_one = Some((since, now));
+            if !(self.exp_dropped(since) || now - since >= HP_DEAD_HOLD) {
+                return None;
+            }
+        }
+        self.died(now)
+    }
+
+    /// The EXP bar fell, two readings agreeing: the death penalty when HP 1 is read around it.
+    /// Alone it is no death (a bar partly covered or a loading screen reads short too).
+    pub fn exp_drop(&mut self, now: f64) -> Option<Event> {
+        self.exp_drop_at = Some(now);
+        match self.hp_one {
+            Some((_, last)) if now - last <= DEATH_PAIR && !self.hp_dead => self.died(now),
+            _ => None,
+        }
+    }
+
+    /// The EXP bar fell not long before `since` or after it.
+    fn exp_dropped(&self, since: f64) -> bool {
+        self.exp_drop_at.is_some_and(|t| t >= since - DEATH_PAIR)
+    }
+
+    /// Dead HP read (0, or 1 confirmed): a death, unless this one is told already.
+    fn died(&mut self, now: f64) -> Option<Event> {
         if std::mem::replace(&mut self.hp_dead, true) {
             return None;
         }
@@ -1024,7 +1094,7 @@ impl CharWatch {
         match self.incident.as_ref()? {
             Incident::HpZero | Incident::Town { full: None, .. } => {
                 if self.hp_dead {
-                    Some("Tot (HP 0)".into())
+                    Some("Tot".into())
                 } else if let Some(t) = town {
                     Some(format!("Tot · jetzt in {}", t))
                 } else {
@@ -1509,6 +1579,40 @@ mod tests {
     }
 
     #[test]
+    fn hp_one_with_the_exp_penalty_is_death() {
+        // RO Zero shows a dead character with HP 1 ("1 / 2781"), and the death takes EXP off.
+        let v = |cur| Some(Vital { cur, max: 2781 });
+        let mut w = hunting("I-Farm-Everything", "Nordfeld Cave 2F");
+        assert!(w.hp(100.0, v(1), true).is_none(), "HP 1 alone may still be alive");
+        assert!(w.hp(100.75, v(1), true).is_none());
+        let e = w.exp_drop(101.5).expect("HP 1 and the EXP penalty: dead");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        assert_eq!(e.telegram_text(&clock), "☠️ I-Farm-Everything ist tot · Nordfeld Cave 2F · 14:31\nWie: HP 1/2781 gelesen, EXP-Balken gefallen");
+        assert!(w.exp_drop(103.0).is_none(), "one message per death");
+        assert!(w.hp(104.0, v(1), true).is_none());
+        // The bar falling first counts as well.
+        let mut d = hunting("Holycashcow", "Nordfeld Cave 2F");
+        assert!(d.exp_drop(50.0).is_none(), "a falling bar alone is no death");
+        assert_eq!(d.hp(80.0, v(1), true).map(|e| e.what), Some(What::Incident(Incident::HpZero)));
+        // A drop long before says nothing; HP 1 held for `HP_DEAD_HOLD` is dead all the same
+        // (the EXP strip not read).
+        let mut h = hunting("-Sandra-", "Nordfeld Cave 2F");
+        h.exp_drop(10.0);
+        let mut t = 100.0;
+        while t < 100.0 + HP_DEAD_HOLD {
+            assert!(h.hp(t, v(1), true).is_none(), "{}", t);
+            t += 0.75;
+        }
+        assert_eq!(h.hp(t, v(1), true).map(|e| e.what), Some(What::Incident(Incident::HpZero)));
+        // HP 1 for a moment, then alive again: no death, and the bar falling then neither.
+        let mut a = hunting("Khabib_Normagomedov", "Nordfeld Cave 2F");
+        a.hp(10.0, v(1), true);
+        assert!(a.hp(11.5, v(900), true).is_none());
+        assert!(a.exp_drop(12.0).is_none());
+        assert!(a.incident().is_none());
+    }
+
+    #[test]
     fn hp_zero_is_a_death_at_once() {
         let v = |cur| Some(Vital { cur, max: 3121 });
         let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
@@ -1516,8 +1620,8 @@ mod tests {
         assert!(w.hp(10.75, v(0), false).is_none(), "loading/minimized/frozen");
         assert!(w.hp(11.5, None, true).is_none(), "unreadable");
         let e = w.hp(12.25, v(0), true).expect("one read is enough");
-        assert_eq!(e.telegram_text(&clock), "☠️ Lisel_Hexe ist tot (HP 0) · Nordfeld Cave 2F · 14:30");
-        assert_eq!(w.status(&clock).as_deref(), Some("Tot (HP 0)"));
+        assert_eq!(e.telegram_text(&clock), "☠️ Lisel_Hexe ist tot · Nordfeld Cave 2F · 14:30\nWie: HP 0/3121 gelesen");
+        assert_eq!(w.status(&clock).as_deref(), Some("Tot"));
         assert!(w.hp(13.0, v(0), true).is_none(), "one message per death");
         // Autohunt still shows on while dead: no re-arm.
         w.autohunt(14.0, AutoHunt::On);
