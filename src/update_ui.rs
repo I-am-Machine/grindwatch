@@ -136,13 +136,7 @@ impl App {
                 }
             });
             ui.add(egui::Label::new(RichText::new(format!("Du hast {}. Einstellungen, Preise und Protokolle bleiben erhalten.", current)).font(reg(12.5)).color(MUTED)).wrap());
-            let notes = notes_plain(&rel.body);
-            if !notes.is_empty() {
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical().id_salt("update_notes").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(notes).font(reg(12.5)).color(TEXT)).wrap());
-                });
-            }
+            release_notes(ui, &rel.body);
             ui.add_space(8.0);
             match &install {
                 Install::Idle => {
@@ -231,5 +225,17 @@ impl App {
             ui.label(RichText::new(text).font(reg(11.5)).color(color));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
+    }
+}
+
+/// What is new in the release (`notes_plain` of its Markdown), in a box that scrolls past 220
+/// points.
+pub(super) fn release_notes(ui: &mut egui::Ui, body: &str) {
+    let notes = notes_plain(body);
+    if !notes.is_empty() {
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().id_salt("update_notes").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(notes).font(reg(12.5)).color(TEXT)).wrap());
+        });
     }
 }

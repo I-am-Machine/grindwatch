@@ -30,7 +30,17 @@ if ((Test-Path $offered) -and ([version]$Version -le [version](Get-Content $offe
 #    not committed yet stays as it is and does not go out).
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $last = git describe --tags --abbrev=0 --match 'v*' 2>$null
-$log = if ($last) { git log --no-merges --format='- %s' "$last..HEAD" } else { git log --no-merges --format='- %s' -n 20 }
+# The commit titles through a file, read as UTF-8: PowerShell 5.1 reads what a program prints in
+# the code page of the console (850 on a German Windows) and made "H├ñnger" of "Hänger" in the
+# notes of every release up to 1.3.57.
+$logFile = Join-Path $env:TEMP 'grindwatch-release-log.txt'
+if ($last) { git log --no-merges --format='- %s' --output="$logFile" "$last..HEAD" } else { git log --no-merges --format='- %s' -n 20 --output="$logFile" }
+$log = [IO.File]::ReadAllLines($logFile, $utf8)
+Remove-Item $logFile -ErrorAction SilentlyContinue
+# Box-drawing signs, the replacement sign or "Ã" before a second sign: the text went through a
+# wrong code page somewhere. Stop before anything is committed or offered.
+$wrongCode = '[' + [char]0x2500 + '-' + [char]0x259F + [char]0xFFFD + ']|' + [char]0xC3 + '[' + [char]0x80 + '-' + [char]0xBF + ']'
+if (($log -join "`n") -match $wrongCode) { throw "Die Notizen sind falsch kodiert:`n$($log -join "`n")" }
 $setVersion = @{
     'Cargo.toml' = { param($t) ([regex]'(?m)^version = ".*"').Replace($t, "version = `"$Version`"", 1) }
     'Cargo.lock' = { param($t) ([regex]'(name = "grindwatch"\r?\nversion = )"[^"]*"').Replace($t, "`${1}`"$Version`"", 1) }

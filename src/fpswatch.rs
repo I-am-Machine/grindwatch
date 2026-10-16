@@ -238,21 +238,11 @@ fn minute_line(who: &Who, id: isize, at: chrono::DateTime<chrono::Local>, shown:
 }
 
 fn write(lines: &str) {
-    use std::io::Write;
     let path = data_dir().join("debug").join("fps-protokoll.csv");
-    let _ = std::fs::create_dir_all(path.parent().unwrap());
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let _ = std::fs::rename(&path, path.with_extension("alt.csv"));
     }
-    let mut out = String::new();
-    if !path.exists() {
-        out.push_str(HEADER);
-        out.push_str("\r\n");
-    }
-    out.push_str(lines);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    let _ = grindwatch::csvlog::append(&path, &format!("{HEADER}\r\n"), lines);
 }
 
 #[cfg(test)]

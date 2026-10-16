@@ -42,6 +42,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(750);
+/// The name a character shows under until its own is read.
+pub const UNNAMED: &str = "Name wird erkannt…";
 /// Seconds between header reads once the name is known (and while it is not).
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
@@ -91,8 +93,8 @@ const ETA_RANGE_SHOWN: f64 = 0.3;
 /// Largest amount one pickup of a monster drop brings; more in one message is a trade or storage.
 const MAX_DROP_STACK: u32 = 2;
 /// Seconds without a single changed pixel before a client's picture counts as standing still: a
-/// lost connection freezes it behind its message box, a hanging client stops drawing. A live
-/// client may stand still too (leeching where nothing moves), see `standstill`.
+/// lost connection freezes it behind its message box, a hanging client stops drawing. Only
+/// watched while autohunt runs (a live client may stand still too, see `still_hunting`).
 const FROZEN_AFTER: f64 = 20.0;
 /// Seconds of chat reading without any EXP line before the battle-log hint is shown (once the
 /// bar moved more than `BAR_AFTER_LINE` seconds after the last EXP line: kills the chat did not
@@ -103,6 +105,9 @@ const BAR_AFTER_LINE: f64 = 15.0;
 /// and no EXP arrived for `STUCK_NO_EXP` seconds: it keeps hitting a monster that is already gone.
 const STUCK_STILL: f64 = 60.0;
 const STUCK_NO_EXP: f64 = 90.0;
+/// Input at most this many seconds old goes to the window in front now (see `note_player`,
+/// called every 50 ms between the ticks).
+const PLAYER_INPUT_FRESH: f64 = 1.0;
 /// SP potions that last less than this get a message (and again when they are used up).
 const POTS_LOW: f64 = 3600.0;
 
@@ -501,9 +506,13 @@ pub struct CharView {
     pub weight_soon: f64,
     /// The weight is not rising (nothing picked up lately).
     pub weight_steady: bool,
-    /// It hunts but picks nothing up (see `loot::LootWatch`): its inventory never gets full, so
-    /// there is no forecast, no storage run and no "full" message for it.
+    /// It hunts but picks nothing up (see `loot::LootWatch`), or the player marked it so
+    /// (`loot_off`): its inventory never gets full, so there is no forecast, no storage run and no
+    /// "full" message for it.
     pub no_loot: bool,
+    /// The player marked it as not looting (switch in the overview): no hints about missing item
+    /// messages, a closed inventory or a weight that cannot be read.
+    pub loot_off: bool,
     /// Weight gain per hour behind the forecast and where it comes from.
     pub weight_per_h: Option<(f64, WeightSource)>,
     pub spark: Vec<f32>,
@@ -1352,9 +1361,8 @@ struct Client {
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
     disconnected: Option<bool>,
-    /// The picture stands still and Windows counts the window as not responding: the client
-    /// hangs. A still picture alone is none (a character leeching in a party stands still where
-    /// nothing moves).
+    /// The picture stands still while autohunt runs and Windows counts the window as not
+    /// responding: the client hangs. A still picture alone is none (see `still_hunting`).
     hangs: bool,
     frozen_alerted: bool,
     /// Why the client's picture cannot be read (fullscreen, Windows display scaling), and the
@@ -2091,35 +2099,15 @@ fn learned_stock(
 
 const FORECAST_HEADER: &str = "Datum;Uhrzeit;Charakter;Was;Gerechnet (min);Angezeigt (min);Tatsächlich (min);Abweichung (%);Eingetreten;Grundlage\r\n";
 
-/// A protocol written before its last column came gets the new header line; its old lines keep
-/// that column empty.
-fn upgrade_header(path: &std::path::Path, header: &str) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    let first = text.lines().next().unwrap_or("");
-    let want = header.trim_end();
-    if first.is_empty() || first == want || !want.starts_with(first) {
-        return;
-    }
-    let rest = text.split_once('\n').map_or("", |(_, r)| r);
-    let _ = std::fs::write(path, format!("{header}{rest}"));
-}
-
 /// One line per forecast matched with its event in `prognose-protokoll.csv`, readable in Excel:
 /// when it was made, what the plain calculation and the shown (corrected) time said, what it
 /// really took, when the event came, and what the forecast rested on.
 fn log_forecast(r: &grindwatch::prognose::Resolved) {
-    use std::io::Write;
     let path = data_dir().join("prognose-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    upgrade_header(&path, FORECAST_HEADER);
-    let mut out = String::new();
-    if new {
-        out.push_str(FORECAST_HEADER);
-    }
+    grindwatch::csvlog::upgrade_header(&path, FORECAST_HEADER);
     let de = |v: f64| format!("{:.1}", v).replace('.', ",");
     let noted = chrono::DateTime::from_timestamp(r.noted_at, 0).map(|t| t.with_timezone(&chrono::Local));
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{};{};{};{}\r\n",
         noted.map_or(String::new(), |t| t.format("%d.%m.%Y").to_string()),
         noted.map_or(String::new(), |t| t.format("%H:%M:%S").to_string()),
@@ -2131,10 +2119,8 @@ fn log_forecast(r: &grindwatch::prognose::Resolved) {
         de((r.actual - r.shown) / r.shown.max(1.0) * 100.0),
         chrono::Local::now().format("%H:%M:%S"),
         r.basis.replace(';', ",")
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&path, FORECAST_HEADER, &line);
 }
 
 fn map_book_path() -> PathBuf {
@@ -2262,16 +2248,8 @@ fn load_kill_totals() -> BTreeMap<String, KillTotal> {
 
 /// One line per pickup in `loot-protokoll.csv`, readable in Excel.
 fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>) {
-    use std::io::Write;
-    let path = data_dir().join("loot-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n");
-    }
     let now = chrono::Local::now();
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{}\r\n",
         now.format("%d.%m.%Y"),
         now.format("%H:%M:%S"),
@@ -2280,29 +2258,19 @@ fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>)
         item.replace(';', ","),
         amount,
         zeny.map_or(String::new(), |z| z.to_string())
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("loot-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n", &line);
 }
 
 /// One line per character and minute in `gewicht-protokoll.csv`, readable in Excel.
 fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u32, max: u32) {
-    use std::io::Write;
-    let path = data_dir().join("gewicht-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n");
-    }
     let now = chrono::Local::now();
     let ah = match autohunt {
         Some(AutoHunt::On) => "an",
         Some(AutoHunt::Off) => "aus",
         None => "",
     };
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{};{}\r\n",
         now.format("%d.%m.%Y"),
         now.format("%H:%M:%S"),
@@ -2312,23 +2280,13 @@ fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u3
         cur,
         max,
         format!("{:.1}", cur as f64 * 100.0 / max.max(1) as f64).replace('.', ",")
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("gewicht-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n", &line);
 }
 
 pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Local>, end: Option<chrono::DateTime<chrono::Local>>) {
-    use std::io::Write;
-    let path = data_dir().join("autohunt-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n");
-    }
     let dur = end.map(|e| format!("{:.1}", (e - start).num_seconds() as f64 / 60.0).replace('.', ",")).unwrap_or_default();
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{}\r\n",
         start.format("%d.%m.%Y"),
         name.replace(';', ","),
@@ -2336,10 +2294,8 @@ pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Loca
         start.format("%H:%M:%S"),
         end.map(|e| e.format("%H:%M:%S").to_string()).unwrap_or_default(),
         dur
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("autohunt-protokoll.csv"), "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n", &line);
 }
 
 fn hunt_line(
@@ -2509,11 +2465,18 @@ fn frozen_since(wk: Option<&WinKills>, now: Instant) -> Option<Instant> {
     wk?.still_since.filter(|t| now.saturating_duration_since(*t).as_secs_f64() >= FROZEN_AFTER)
 }
 
-/// What a picture that stands still is reported as: Some(true) the connection is lost (its box
-/// was found), Some(false) the client hangs, None nothing. A still picture alone is no hanging
-/// client: a character leeching in a party stands still on a map where nothing moves (V4nilla
-/// in Sograt Desert, 16.10.2026), so it hangs only when Windows counts the window as not
-/// responding too. Out of the game (a lobby screen may stand still for good) only the box counts.
+/// Since when the picture of a character with autohunt on stands still. Only then does a still
+/// picture say something: a hunting character always moves. One leeching in a party, played by
+/// hand or with autohunt off stands still on many maps where nothing moves, for as long as it
+/// likes (V4nilla in Sograt Desert, 16.10.2026).
+fn still_hunting(wk: Option<&WinKills>, autohunt: Option<AutoHunt>, now: Instant) -> Option<Instant> {
+    frozen_since(wk, now).filter(|_| autohunt == Some(AutoHunt::On))
+}
+
+/// What a hunting character's picture that stands still (see `still_hunting`) is reported as:
+/// Some(true) the connection is lost (its box was found), Some(false) the client hangs, None
+/// nothing. It hangs only when Windows counts the window as not responding too. Out of the game
+/// (a lobby screen may stand still for good) only the box counts.
 fn standstill(disconnected: Option<bool>, not_responding: bool, out_of_game: bool) -> Option<bool> {
     match disconnected {
         Some(true) => Some(true),
@@ -2802,6 +2765,7 @@ impl Engine {
                 }
             }
             self.full_scan(now);
+            self.note_player(now);
             self.market_front(now);
             self.ocr_left = OCR_PER_TICK;
             // Rotate the starting client so the OCR budget is shared fairly.
@@ -2883,6 +2847,7 @@ impl Engine {
                 std::thread::sleep(left.min(Duration::from_millis(50)));
                 if tick.elapsed() < TICK {
                     let now = self.now();
+                    self.note_player(now);
                     self.market_front(now);
                 }
             }
@@ -3263,6 +3228,16 @@ impl Engine {
         }
     }
 
+    /// Key presses and mouse actions go to the window in front: on a game window they are the
+    /// player's own doing there, so autohunt going off right then was clicked off by hand (see
+    /// `CharWatch::player_input`). Only input of the last moment counts, the window in front may
+    /// have changed since older input.
+    fn note_player(&mut self, now: f64) {
+        let Some(idle) = platform::input_idle_secs().filter(|s| *s <= PLAYER_INPUT_FRESH) else { return };
+        let Some(name) = platform::foreground().and_then(|id| self.clients.get(&id)).and_then(|c| c.name.clone()) else { return };
+        self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name)).player_input(now - idle);
+    }
+
     /// The game window the player works in is looked at for stores far more often than the full
     /// scan comes round (with many clients every few seconds): a store opened for a moment is
     /// read too. Only the market part, and its OCR only when a window's pixels changed.
@@ -3377,11 +3352,15 @@ impl Engine {
         // A frozen picture is read again at every scan until the "connection lost" box is found:
         // it may come up only after the picture stopped, and a read can fail. A lobby screen may
         // stand still for good: it is read once per standstill (a box coming up moves the picture).
+        // Only while autohunt runs (see `still_hunting`).
         let check = frozen
-            && self.clients.get(&id).map_or(false, |c| match c.disconnected {
-                None => true,
-                Some(false) => !lobby_look,
-                Some(true) => false,
+            && self.clients.get(&id).map_or(false, |c| {
+                c.autohunt == Some(AutoHunt::On)
+                    && match c.disconnected {
+                        None => true,
+                        Some(false) => !lobby_look,
+                        Some(true) => false,
+                    }
             });
         let lost = if check {
             // The message box sits in the middle of the window.
@@ -3691,10 +3670,11 @@ impl Engine {
                 c.inv_view = (view, now);
             }
             // Out of pots mode only a closed inventory matters (the weight shows on every tab),
-            // unless the character's converters are counted.
-            let active = self.notifier.as_ref().is_some_and(|n| {
+            // unless the character's converters are counted. A character the player marked as not
+            // looting needs no weight: then only the potions matter.
+            let (active, loot_off) = self.notifier.as_ref().map_or((false, false), |n| {
                 let cfg = &n.state().cfg;
-                cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty()
+                (cfg.pots_active(&name) || !cfg.conv_elements(&name).is_empty(), cfg.loots_nothing(&name))
             });
             // In the classic look the weight is in the full Basic Information window, not in the
             // inventory: the inventory matters for the potions only, the weight on its own.
@@ -3704,8 +3684,8 @@ impl Engine {
                 c.classic_seen_at = now;
             }
             let classic_look = now - c.classic_seen_at < CLASSIC_KEEP;
-            let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look };
-            if c.weight.is_some_and(|w| now - w.2 < WEIGHT_HIDDEN_AFTER) || !classic_look {
+            let missing = if active { view != InvView::Potions } else { view == InvView::Closed && !classic_look && !loot_off };
+            if loot_off || c.weight.is_some_and(|w| now - w.2 < WEIGHT_HIDDEN_AFTER) || !classic_look {
                 (c.weight_hidden_since, c.weight_hidden_sent) = (None, false);
             } else if c.weight_hidden_since.is_none() {
                 c.weight_hidden_since = Some(now);
@@ -4017,6 +3997,7 @@ impl Engine {
                         cards: o.row.cards,
                         source: grindwatch::market::SEARCH.to_string(),
                         enchants: o.row.enchants,
+                        slots: o.row.slots,
                         pos: None,
                         seen_at: at,
                     })
@@ -4077,6 +4058,7 @@ impl Engine {
                     cards: r.cards,
                     source: String::new(),
                     enchants: r.enchants,
+                    slots: r.slots,
                     pos,
                     seen_at: at,
                 })
@@ -4768,6 +4750,10 @@ impl Engine {
             _ => Default::default(),
         };
         let pots_active = pots_mode.unwrap_or(pots_auto);
+        let loot_off = match (&c.name, &self.notifier) {
+            (Some(name), Some(n)) => n.state().cfg.loots_nothing(name),
+            _ => false,
+        };
         let vname = c.name.as_deref().unwrap_or("");
         // The forecasts by the plain calculation, before the correction learnt from earlier
         // ones (see `learn_forecasts`).
@@ -4939,7 +4925,7 @@ impl Engine {
             .filter_map(|s| s.weight_per_h.or_else(|| s.rate.map(|r| r * loot::MIN_POT_WEIGHT)))
             .sum();
         let below_full = c.weight.is_some_and(|(cur, max, _)| (loot_weight.unwrap_or(cur) as f64) < max as f64 * full);
-        let no_loot = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h);
+        let no_loot = loot_off || (c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h));
         // The weight without the potions gains what is picked up: the measured change of the
         // weight with what drinking took off added back.
         let loot_rate = loot_weight.and(weight_rate).map(|r| r + drunk_per_h / 3600.0);
@@ -4998,9 +4984,11 @@ impl Engine {
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
         let picked_up = st.weight_at_chat.zip(c.weight).map_or(false, |(w0, (w, _, _))| w > w0);
         // A character whose item messages were read before has them switched on: a quiet spell
-        // (it picks up little, one line was misread) is no reason for the hint.
+        // (it picks up little, one line was misread) is no reason for the hint. One the player
+        // marked as not looting has none to show.
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
         let no_items = state == ClientState::Live
+            && !loot_off
             && s.lines > 0
             && !st.loot_ever
             && !items_known
@@ -5086,7 +5074,7 @@ impl Engine {
             (Tone::Warn, "Balken teilweise verdeckt".to_string())
         };
         let at = |t: Instant| (chrono::Local::now() - chrono::Duration::milliseconds(Instant::now().saturating_duration_since(t).as_millis() as i64)).format("%H:%M").to_string();
-        let frozen = frozen_since(kills.get(&c.id), Instant::now());
+        let frozen = still_hunting(kills.get(&c.id), c.autohunt, Instant::now());
         // Dead, or autohunt stopped: shown in the status line while it lasts.
         let watch = c.name.as_ref().and_then(|n| self.watches.get(n));
         // Not while it is still being checked (a character change looks the same for a moment).
@@ -5109,7 +5097,7 @@ impl Engine {
         CharView {
             id: c.id,
             fps: self.fps.view(c.id),
-            name: c.name.clone().unwrap_or_else(|| "Name wird erkannt…".into()),
+            name: c.name.clone().unwrap_or_else(|| UNNAMED.into()),
             level: c.level,
             map: c.map.clone(),
             autohunt: c.autohunt.filter(|_| lobby.is_none()).map(|a| a == AutoHunt::On),
@@ -5204,6 +5192,7 @@ impl Engine {
             weight_soon: self.cfg.weight_yellow_pct / 100.0,
             weight_steady: loot_rate.or(weight_rate).is_some_and(|r| r <= 0.0),
             no_loot,
+            loot_off,
             weight_per_h,
             spark,
             active_secs: s.active_secs,
@@ -5348,8 +5337,8 @@ impl Engine {
         }
         let kills = self.kills.lock().unwrap().wins.clone();
         for id in self.order.clone() {
-            let frozen = frozen_since(kills.get(&id), Instant::now()).is_some();
             let Some(c) = self.clients.get_mut(&id) else { continue };
+            let frozen = still_hunting(kills.get(&id), c.autohunt, Instant::now()).is_some();
             c.hangs = frozen && platform::not_responding(id);
             let lost = standstill(c.disconnected, c.hangs, c.out_of_game()).filter(|_| frozen);
             if let Some(disconnected) = lost.filter(|_| !c.frozen_alerted) {
@@ -5948,6 +5937,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_picture_counts_only_while_autohunt_runs() {
+        let now = Instant::now();
+        let Some(since) = now.checked_sub(Duration::from_secs(30)) else { return };
+        let wk = WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: Some(since) };
+        assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::On), now), Some(since));
+        // Leeching, played by hand, autohunt off or never read: standing still is fine.
+        assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::Off), now), None);
+        assert_eq!(still_hunting(Some(&wk), None, now), None);
+        // Still for a moment only.
+        let wk = WinKills { still_since: now.checked_sub(Duration::from_secs(5)), ..wk };
+        assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::On), now), None);
+    }
 
     #[test]
     fn a_still_picture_alone_is_no_hanging_client() {

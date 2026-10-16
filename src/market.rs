@@ -109,10 +109,15 @@ pub struct Observation {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
     /// Which of `affixes` are the enchantments in the piece's slots (its last ones), the others
-    /// being its item window's random options: known since 1.3.52 (an option "DEF +15" is no
-    /// enchantment of that name). `None` from older trackers and for rows without an item window.
+    /// being its item window's random options: recorded since 1.3.52 (a name tells neither: an
+    /// item window shows "DEF +17" in its middle option box, a slot may hold a "DEF"
+    /// enchantment). `None` from older trackers and for rows without an item window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enchants: Option<Vec<String>>,
+    /// The piece's slots as its item window shows them, left to right: `SLOT_EMPTY`, `SLOT_OTHER`
+    /// (a card's picture), or the enchantment in it by its name (since 1.3.55).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<Vec<String>>,
     /// Where the character stood when the store's window was read: the map cells (x, y) the
     /// client prints under the minimap (`minimap::position`). A store's window opens on a click
     /// on its merchant, who stands within sight of there. None for a hit of the Shop Search
@@ -123,6 +128,10 @@ pub struct Observation {
     /// Unix seconds.
     pub seen_at: i64,
 }
+
+/// A slot of `Observation::slots` without card or enchantment, and one with a card's picture.
+pub const SLOT_EMPTY: &str = "-";
+pub const SLOT_OTHER: &str = "*";
 
 /// `Observation::source` of a hit of the game's shop search.
 pub const SEARCH: &str = "search";
@@ -621,17 +630,15 @@ pub struct ItemHit {
     pub enchants: Option<Vec<String>>,
 }
 
-/// A piece's random options and its enchantments, apart: as the tracker read them
-/// (`Observation::enchants`, the last of the affixes), else, for rows without it, by the
-/// enchantments' names (`itemdesc::is_enchant`), which some options share ("DEF +15").
-pub fn options_and_enchants<'a>(affixes: &'a [String], enchants: Option<&[String]>) -> (Vec<&'a str>, Vec<&'a str>) {
-    match enchants.filter(|e| e.len() <= affixes.len() && affixes[affixes.len() - e.len()..] == **e) {
-        Some(e) => {
-            let (options, slots) = affixes.split_at(affixes.len() - e.len());
-            (options.iter().map(String::as_str).collect(), slots.iter().map(String::as_str).collect())
-        }
-        None => affixes.iter().map(String::as_str).partition(|a| !crate::itemdesc::is_enchant(a)),
-    }
+/// A piece's random options and its enchantments, apart, as the tracker read them
+/// (`Observation::enchants`, the last of the affixes). `None` where that was not recorded (rows
+/// of trackers before 1.3.52): which is which is then not known, and not guessed from the names,
+/// which options and enchantments share (an item window shows "DEF +17" in its middle option box,
+/// and a slot may hold a "DEF" enchantment).
+pub fn options_and_enchants<'a>(affixes: &'a [String], enchants: Option<&[String]>) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let e = enchants.filter(|e| e.len() <= affixes.len() && affixes[affixes.len() - e.len()..] == **e)?;
+    let (options, slots) = affixes.split_at(affixes.len() - e.len());
+    Some((options.iter().map(String::as_str).collect(), slots.iter().map(String::as_str).collect()))
 }
 
 /// What the market page opens from its search: an item, or (`variant`) only its pieces with
@@ -983,6 +990,9 @@ pub struct Offer {
     /// Which of `affixes` are enchantments (see `Observation::enchants`), if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enchants: Option<Vec<String>>,
+    /// The piece's slots in their places (see `Observation::slots`), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<Vec<String>>,
     /// The cards in the piece (see `Observation::cards`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<String>,
@@ -1891,7 +1901,7 @@ mod tests {
     }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, enchants: None, pos: None, seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, enchants: None, slots: None, pos: None, seen_at: t }
     }
 
     /// A store's row goes out only with a map of the game, under its full name; a hit of the shop
@@ -2284,7 +2294,7 @@ mod tests {
         let two = Pick { cards: vec!["Hydra Card".into(), "Pupa Card".into()], ..pick.clone() };
         assert_eq!(two.name(), "+9 Subjugation Team's Armor [Hydra Card, Pupa Card]");
         // A piece of the search by options opens the pieces alike to it; a card stays all of it.
-        let o = Offer { item: String::new(), shop: String::new(), merchant: "X".into(), affixes: vec!["INT +1".into()], enchants: None, cards: Vec::new(), source: String::new(), kind: StoreKind::Vending, price: 1, amount: None, map: String::new(), pos: None, seen_at: 0 };
+        let o = Offer { item: String::new(), shop: String::new(), merchant: "X".into(), affixes: vec!["INT +1".into()], enchants: None, slots: None, cards: Vec::new(), source: String::new(), kind: StoreKind::Vending, price: 1, amount: None, map: String::new(), pos: None, seen_at: 0 };
         assert_eq!(Pick::of_piece("Subjugation Team's Ring", &o), Pick { item: "Subjugation Team's Ring".into(), variant: true, cards: vec![], affixes: vec!["INT +1".into()], enchants: None });
         assert_eq!(Pick::of_piece("Hydra Card", &o), Pick::item("Hydra Card"));
         // Older servers' answers have none of it.
@@ -2292,21 +2302,24 @@ mod tests {
         assert!(!old.variant && old.cards.is_empty() && old.affixes.is_empty());
     }
 
-    /// Options and enchantments apart: as read, else by the enchantments' names.
+    /// Options and enchantments apart as read, from the item windows of two recorded walks:
+    /// a Nordfeld Soldier's Armor with "DEF +17" in its middle option box and empty slots
+    /// (1015-1203086-w0_panel.png), a Subjugation Team's Ring without option boxes and "INT +1"
+    /// in its fourth slot (1016-1016171-w0_panel.png). Not recorded: not known, not guessed.
     #[test]
     fn options_and_enchantments_apart() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        // A Nordfeld Soldier's Armor with the option "DEF +15" and the enchantment "DEF +15".
-        let affixes = s(&["DEF +15", "MaxHP +2%", "DEF +15"]);
-        assert_eq!(options_and_enchants(&affixes, Some(&s(&["DEF +15"]))), (vec!["DEF +15", "MaxHP +2%"], vec!["DEF +15"]));
-        assert_eq!(options_and_enchants(&affixes, Some(&[])), (vec!["DEF +15", "MaxHP +2%", "DEF +15"], vec![]), "no enchantment: all options");
-        // Rows without it, and an answer that does not fit the affixes: by name.
-        assert_eq!(options_and_enchants(&s(&["MaxHP +2%", "INT +1"]), None), (vec!["MaxHP +2%"], vec!["INT +1"]));
-        assert_eq!(options_and_enchants(&s(&["MaxHP +2%", "INT +1"]), Some(&s(&["LUK +1"]))), (vec!["MaxHP +2%"], vec!["INT +1"]));
+        let armor = s(&["MHP +313", "DEF +17", "MSP +25"]);
+        assert_eq!(options_and_enchants(&armor, Some(&[])), Some((vec!["MHP +313", "DEF +17", "MSP +25"], vec![])));
+        let ring = s(&["INT +1"]);
+        assert_eq!(options_and_enchants(&ring, Some(&ring)), Some((vec![], vec!["INT +1"])));
+        assert_eq!(options_and_enchants(&armor, None), None);
+        assert_eq!(options_and_enchants(&ring, None), None);
+        assert_eq!(options_and_enchants(&armor, Some(&ring)), None, "an answer that is not the end of the affixes");
         // Sent and taken back; older trackers send none.
-        let o = Observation { affixes: affixes.clone(), enchants: Some(s(&["DEF +15"])), ..obs("Nordfeld Soldier's Armor", 400_000, StoreKind::Vending, "prontera", 1) };
+        let o = Observation { affixes: ring.clone(), enchants: Some(ring.clone()), ..obs("Subjugation Team's Ring", 990_000, StoreKind::Vending, "prontera", 1) };
         let j = serde_json::to_string(&o).unwrap();
-        assert!(j.contains(r#""enchants":["DEF +15"]"#), "{j}");
+        assert!(j.contains(r#""enchants":["INT +1"]"#), "{j}");
         assert_eq!(serde_json::from_str::<Observation>(&j).unwrap(), o);
     }
 
