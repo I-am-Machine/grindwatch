@@ -76,6 +76,18 @@ Die Rangliste aller Spieler („Shared“) zeigt nur der Tracker, in dem der Mar
 
 Der Server prüft jedes Stück (Zeitraum, Zahlen, bekannte Items) und rechnet die Rangliste pro Map aus dem Median der Chars: `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`, die Items einer Map mit `GET /api/v1/maps/detail?map=…`. Zeny gibt es zum NPC-Preis und zum Marktpreis (Median der Verkaufsstände der letzten 7 Tage, sonst NPC). Gespeichert in den Tabellen `hunts` und `hunt_items` derselben `markt.sqlite`.
 
+### Map nach dem Loot (seit 1.3.108)
+
+Liest ein Tracker den Namenskasten nach einem Mapwechsel nicht mehr, bleibt der alte Name stehen. So kamen am 16.10.2026 drei Stunden Mantis Scythes und Solid Shells eines fremden Chars (Installation `77bb9ab6`, 1.3.94) als „Al De Baran, the Border City“ an und eine Stunde Kills ohne Loot als „Comodo, the Beach Town“; in einer Stadt jagt niemand. Der Server bestimmt die Map dann aus dem Loot (`lootmap`): Welche Monster droppen die Items, und auf welchen Maps leben sie? Die Tabelle dazu ist `assets/roz_monsters.tsv`, aus der Datenbank von [midgardhub.com](https://midgardhub.com) (`tools/monster_drops.py`, eine Anfrage nach der anderen mit Pause; die Itemnamen sind über die Item-ID dieselben wie im Global-Client).
+
+- Nur Stücke auf einer **Stadt ohne Monster** (Art „village“, keine Monster in der Tabelle, keine Instanz wie die Nordfeld Defense Battle) und auf einem **Namen mehrerer Felder ohne Feld** („Geffen Field“) werden umbenannt. Eine gelesene Farm-Map bleibt immer, was sie ist.
+- Die Tabelle stammt vom taiwanesischen Server und ist für Global nicht vollständig: In Nordfeld Cave 2F fallen Blue Herbs, Honey und Shoes, in Western Cave Karu Gills, und die Tabelle kennt dort kein Monster, das sie droppt. Für sich gelesen sähen 88 Stücke von Nordfeld Cave 2F wie Geffen Field aus. Deshalb entscheidet nur ein **kennzeichnendes Item**: mindestens 3 Stück, von höchstens 3 Monsterarten (Champions nicht mitgezählt), etwa die Mantis Scythe. Kräuter entscheiden nie. Ein Item, das in einem Stück mit gelesener Farm-Map fiel, wo es laut Tabelle kein Monster droppt, zählt gar nicht (`lootmap::contradicted`; der Server sammelt diese Items beim Start und bei jedem Stück).
+- Jedes Item, das zweimal oder öfter fiel, muss auf der Map droppen, und zwar so oft, wie es die Kills hergeben (dreifache Rate der Tabelle als Spielraum): 18 Solid Shells in 112 Kills sind keine der Mantis (1,25 %), sondern einer Hunter Fly (26,7 %).
+- Bleiben mehrere Maps, gewinnt die, auf der mindestens 2 Monsterarten weniger keinen einzigen Drop hinterließen; sonst keine. Für die Mantis-Stücke: Mt. Mjolnir Northern Foot (Hunter Fly, Dustiness, Mantis; nur Dustiness ohne Drop) gegen Labyrinth Forest 3F (8 von 11 Arten ohne Drop) und 1F.
+- Nennt der Loot keine Map, bleibt ein Feldname, wie er ist; ein Stück auf einer Stadt lehnt der Server ab („Stadt ohne Monster, der Loot nennt keine Map“ in `markt-abgelehnt.txt`).
+
+Was ältere Versionen schon gespeichert haben, prüft der Server bei jedem Start genauso, vorher mit einer Kopie `markt-vor-lootmaps-JJJJ-MM-TT.sqlite`; was wohin ging, steht als „Map-Stücke (Loot)“ in `markt-mapnamen.txt`. Trockenlauf am 16.10.2026 um 23:54: 8 der 15 Aldebaran-Stücke wurden Mt. Mjolnir Northern Foot, 7 gingen (ohne Loot, nur mit Daggern, oder mit so wenigen Solid Shells, dass sie auch auf die Mantis-Felder von Mt. Mjolnir North Side passen), dazu die 8 Comodo-Stücke ohne kennzeichnenden Loot (Gills, die die Tabelle nur aus Undersea Cave kennt, oder gar keiner). Von den 2.614 Stücken auf gelesenen Farm-Maps änderte sich keines. Trockenlauf wie bei den Map-Namen mit `examples/mapnamen`.
+
 ## Was ankommt und was nicht
 
 Der Tracker schickt nur, was der Server auch nimmt:

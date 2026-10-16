@@ -1,0 +1,506 @@
+# Monsters of Ragnarok Zero Global (midgardhub.com, tools/monster_drops.py): id, name, level, map codes it spawns on, drops (item=rate %, ? unknown)
+1001	Scorpion	16	moc_f18_a moc_f18_b moc_f18_z moc_fild11 moc_fild18	Fly Wing=5|Rusty Iron=0.1|Rough Elunium=0.29|Scorpion Tail=27.5|Solid Shell=1.05|Red Blood=0.35|Scorpion Card=0.01|Fine Grit=5|[Costume] Party Hat (Bound)=?
+1002	Poring	1	gef_fild00 gef_fild07 maz_d01_a maz_d01_b maz_d01_z pay_f01_a pay_f01_b pay_f01_z pay_f03_a pay_f03_b pay_f03_z pay_f04_a pay_f04_b pay_f04_z pay_fild01 pay_fild03 pay_fild04 prt_f08_a prt_f08_b prt_f08_z prt_fild01 prt_fild06 prt_fild08 prt_maze01 xma_d01_a xma_d01_b xma_d01_z xmas_dun01	Apple=10|Fly Wing=5|Unripe Apple=0.2|Jellopy=70|Sticky Mucus=4|Knife=1|Poring Card=0.2|Little Unripe Apple=0.2|[Costume] Gularing Doll (Bound)=?|[Costume] Poporing Muffler (Bound)=?
+1004	Hornet	11	mjolnir_09 prt_fild05	Green Herb=5|Honey=1|Fly Wing=5|Jellopy=30|Bee Sting=80|Wind of Verdure=0.8|Hornet Card=0.2|[Costume] Honey Pancake (Bound)=?|Main Gauche=0.2
+1005	Familiar	24	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02 mjo_d01_a mjo_d01_b mjo_d01_z mjo_dun01 moc_pryd01 orc_d01_a orc_d01_b orc_d01_z orcsdun01 pay_d00_a pay_d00_b pay_d00_z pay_dun00 prt_ca01 prt_d01_a prt_d01_b prt_d01_z prt_d02_a prt_d02_b prt_d02_z prt_d03_a prt_d03_b prt_d03_z prt_d04_a prt_d04_b prt_d04_z prt_sewb1 prt_sewb2 prt_sewb3 prt_sewb4 pry_d01_a pry_d01_b pry_d01_z	Red Herb=3.5|Grape=0.5|Fly Wing=5|Concentration Potion=0.25|Tooth of Bat=27.5|Ribbon=0.08|Familiar Card=0.01|Falchion=0.1
+1007	Fabre	6	gef_f04_a gef_f04_b gef_f04_z gef_fild00 gef_fild04 gef_fild07 maz_d01_a maz_d01_b maz_d01_z pay_f01_a pay_f01_b pay_f01_z pay_f03_a pay_f03_b pay_f03_z pay_fild01 pay_fild03 prt_f08_a prt_f08_b prt_f08_z prt_fild01 prt_fild06 prt_fild08 prt_maze01	Green Herb=30|Fly Wing=5|Clover=10|Fluff=70|Feather=10|Sakkat=?|Fabre Card=0.2|[Costume] Bamboo Hat (Bound)=?|Club=2|Composite Bow=?
+1008	Pupa	4	gef_fild07 maz_d01_a maz_d01_b maz_d01_z pay_f03_a pay_f03_b pay_f03_z pay_fild03 prt_f08_a prt_f08_b prt_f08_z prt_fild08 prt_maze01	Fly Wing=5|Chrysalis=70|Shell=10|Sticky Mucus=7|Iron Ore=5|Phracon=6|Pupa Card=0.01|[Costume] Circlet (Bound)=?|Guard=0.2
+1009	Condor	12	moc_f12_a moc_f12_b moc_f12_z moc_f18_a moc_f18_b moc_f18_z moc_fild11 moc_fild12 moc_fild18	Meat=4|Orange=6|Fly Wing=5|Feather of Birds=30|Talon=80|Arrow=50|Condor Card=0.01|Bow=1
+1010	Willow	8	mjolnir_09 pay_f01_a pay_f01_b pay_f01_z pay_f03_a pay_f03_b pay_f03_z pay_fild01 pay_fild03	Sweet Potato=10|Tree Root=90|Resin=20|Trunk=1|Fine-grained Trunk=10|Solid Trunk=20|Barren Trunk=30|Willow Card=0.1|[Costume] Sprout Hat (Bound)=?
+1011	Chonchon	5	gef_f04_a gef_f04_b gef_f04_z gef_fild00 gef_fild04 gef_fild07 maz_d01_a maz_d01_b maz_d01_z moc_fild07 prt_maze01	Fly Wing=5|Chonchon Doll=0.06|Jellopy=20|Shell=70|Iron=0.5|Iron Ore=2|Chonchon Card=0.2|[Costume] Poo Poo Hat (Bound)=?|Cutter=0.5
+1012	Roda Frog	13	gef_fild01 gef_fild09 prt_fild00 prt_fild04 treasure_n1	Green Herb=3|Fly Wing=5|Emerald=0.08|Spawn=5|Sticky Webfoot=45|Roda Frog Card=0.01|[Costume] Frog Prince Hat (Bound)=?
+1013	Wolf	54	maz_d01_a maz_d01_b maz_d01_z moc_fild03 moc_fild13 prt_maze01 prt_maze03	Monster's Feed=5.25|Fly Wing=5|Animal Skin=27.5|Wolf Claw=45|Red Blood=?|Emveretarcon=0.1|Wolf Card=0.01|[Costume] Wolf Masquerade (Bound)=?|Mantle=0.05|Hammer=1
+1014	Spore	18	pay_f08_a pay_f08_b pay_f08_z pay_fild02 pay_fild06 pay_fild08 prt_d02_a prt_d02_b prt_d02_z prt_sewb2 treasure_n1	Red Herb=10|Strawberry=6|Fly Wing=5|Spore Doll=0.1|Mushroom Spore=80|Hat=0.3|Spore Card=0.1|Poison Spore=0.1|[Costume] Butterfly Hairpin (Bound)=?
+1015	Zombie	17	gef_d01_a gef_d01_b gef_d01_z gef_dun01 pay_d00_a pay_d00_b pay_d00_z pay_dun00 prt_ca01 treasure_n1 treasure_n2	Fly Wing=5|Cursed Ruby=0.06|Opal=0.7|Sticky Mucus=10|Decayed Nail=90|Horrendous Mouth=0.5|Zombie Card=0.1|[Costume] Zombie Face (Bound)=?
+1016	Skeleton Archer	50	moc_pryd02 pay_d01_a pay_d01_b pay_d01_z pay_d02_a pay_d02_b pay_d02_z pay_d04_a pay_d04_b pay_d04_z pay_dun01 pay_dun02 pay_dun04 pry_d02_a pry_d02_b pry_d02_z	Red Herb=9|Fly Wing=5|Rough Oridecon=0.35|Skel-Bone=22.5|Fire Arrow=5|Apple of Archer=0.02|Archer Skeleton Card=0.01|Hammer=1|Great Bow=0.18
+1018	Creamy	25	gef_f05_a gef_f05_b gef_f05_z gef_fild05 gef_fild07 maz_d01_a maz_d01_b maz_d01_z mjolnir_01 mjolnir_06 pay_fild07 prt_f02_a prt_f02_b prt_f02_z prt_fild02 prt_maze01	Honey=2|Fly Wing=5|Lv.3 Lightning Bolt=1|Flower=5|Powder of Butterfly=80|Fancy Flower=0.2|Creamy Card=0.01|[Costume] Mystic Rose (Bound)=?|Silk Robe=0.2
+1019	Pecopeco	27	moc_fild01 moc_fild02	Yellow Herb=1|Orange=5|Fly Wing=5|Bill of Birds=45|Peco Peco Card=0.01|[Costume] Peco Peco Cap (Bound)=?|Sandals=0.1|Wand=0.5|Guisarme=?
+1020	Mandragora	13	gef_f04_a gef_f04_b gef_f04_z gef_fild04 pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_dun02 pay_dun03 prt_fild06	Green Herb=4|Fly Wing=5|Four-Leaf Clover=0.01|Stem=80|Green Live=0.6|Mandragora Card=0.01|[Costume] Large Hibiscus (Bound)=?|Spear=0.3|Battle Axe=1
+1023	Orc Warrior	52	gef_f10_a gef_f10_b gef_f10_z gef_fild03 gef_fild10	Fly Wing=5|Rough Oridecon=0.2|Orcish Voucher=45|Orcish Axe=0.03|Cigarette=0.02|Orc Warrior Card=0.01|[Costume] Cigarette (Bound)=?|Short Spear=?|Battle Axe=0.05
+1024	Worm Tail	17	pay_f08_a pay_f08_b pay_f08_z pay_fild02 pay_fild06 pay_fild08	Yellow Herb=0.35|Fly Wing=5|Pointed Scale=27.5|Green Live=0.3|Emveretarcon=0.13|Wormtail Card=0.01|Green Lace=0.5|[Costume] Blue Hairband (Bound)=?|Pike=0.15
+1025	Snake	18	maz_d01_a maz_d01_b maz_d01_z pay_f08_a pay_f08_b pay_f08_z pay_fild02 pay_fild06 pay_fild08 prt_maze01	Red Herb=8|Strawberry=30|Fly Wing=5|Snake Scale=80|Venom Canine=8|Emveretarcon=1|Snake Card=0.1|[Costume] Coiled Snake Hat (Bound)=?|Katana=0.2
+1026	Munak	58	lou_d02_a lou_d02_b lou_d02_z lou_dun02 pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_dun02 pay_dun03	Amulet=0.1|Daenggie=45|Munak Hat=0.01|Ninja Suit=0.01|Munak Card=0.01|[Costume] Munak Hat (Bound)=?|Adventurer's Suit=0.5|Shoes=0.08
+1028	Skeleton Soldier	34	moc_pryd02 pay_d01_a pay_d01_b pay_d01_z pay_d02_a pay_d02_b pay_d02_z pay_dun01 pay_dun02 pry_d02_a pry_d02_b pry_d02_z	Red Herb=3.5|Fly Wing=5|Rough Oridecon=0.3|Skel-Bone=27.5|Soldier Skeleton Card=0.01|[Costume] Fin Helm (Bound)=?|Chain Mail=0.01|Saber=?|Dagger=0.06|Stiletto=0.25
+1029	Isis	59	moc_pryd02 moc_pryd04 pry_d02_a pry_d02_b pry_d02_z pry_d04_a pry_d04_b pry_d04_z	2 Carat Diamond=0.03|3 Carat Diamond=0.1|Cracked Diamond=0.75|Scale Shell=26.68|Shining Scale=5|Circlet=0.03|Necklace=0.01|Isis Card=0.01|[Costume] Boyfriend Wanted (Bound)=?
+1031	Poporing	33	gef_d00_a gef_d00_b gef_d00_z gef_dun00 gef_fild02 maz_d01_a maz_d01_b maz_d01_z maz_d03_a maz_d03_b maz_d03_z mjolnir_02 moc_pryd01 moc_pryd02 pay_d00_a pay_d00_b pay_d00_z pay_d02_a pay_d02_b pay_d02_z pay_dun00 pay_dun02 pay_f04_a pay_f04_b pay_f04_z pay_fild04 prt_fild03 prt_fild10 prt_maze01 prt_maze02 prt_maze03 pry_d01_a pry_d01_b pry_d01_z pry_d02_a pry_d02_b pry_d02_z xma_d01_a xma_d01_b xma_d01_z xmas_dun01	Green Herb=10|Apple=1.25|Grape=2|Fly Wing=5|Garlet=10|Sticky Mucus=60|Poporing Card=0.1|[Costume] Poporing Muffler (Bound)=?|Main Gauche=0.2
+1032	Verit	52	moc_pryd03 moc_pryd05 moc_pryd06 pry_d03_a pry_d03_b pry_d03_z pry_d05_a pry_d05_b pry_d05_z pry_d06_a pry_d06_b pry_d06_z	White Herb=3|Armlet of Obedience=0.1|Zargon=3.5|Immortal Heart=45|Rotten Bandage=5.5|Skull Ring=0.01|Flower Ring=1|Verit Card=0.01|Great Bow=?
+1033	Elder Willow	37	gef_fild02 mjolnir_02 pay_fild09 prt_fild10	Fly Wing=5|Dead Branch=0.5|Lv.3 Fire Bolt=0.5|Rough Elunium=0.2|Resin=45|Red Blood=0.25|Elder Willow Card=0.01|[Costume] Sales Banner (Bound)=?|Partizan=?
+1034	Thara Frog	40	bea_d03_a bea_d03_b bea_d03_z beach_dun3 tur_d01_a tur_d01_b tur_d01_z tur_dun01	White Herb=0.15|Fly Wing=5|Sardonyx=0.03|Spawn=27.5|Scell=3|Sticky Webfoot=10|Emveretarcon=0.23|Thara Frog Card=0.01|[Costume] Green Frog Hood (Bound)=?|Chain=?
+1035	Hunter Fly	63	gef_d00_a gef_d00_b gef_d00_z gef_d02_a gef_d02_b gef_d02_z gef_dun00 gef_dun02 gl_chy_a gl_chy_b gl_chy_z gl_chyard gl_dun01 gl_pri_a gl_pri_b gl_pri_z gl_prison maz_d01_a maz_d01_b maz_d01_z maz_d03_a maz_d03_b maz_d03_z mjolnir_12 prt_maze01 prt_maze03	Rough Oridecon=0.65|Zargon=6.5|Solid Shell=26.68|Rough Wind=0.15|Steel=0.5|Mini Propeller=0.01|Hunter Fly Card=0.01|Damascus=0.01
+1036	Ghoul	61	ayo_d01_a ayo_d01_b ayo_d01_z ayo_dun01 gef_d01_a gef_d01_b gef_d01_z gef_d02_a gef_d02_b gef_d02_z gef_dun01 gef_dun02	White Herb=3.5|Green Herb=4|Rough Oridecon=0.55|Memento=0.75|Horrendous Mouth=30|Skull Ring=0.3|Ghoul Card=0.01
+1037	Side Winder	91	gef_fild06 in_sphinx5 lou_d01_a lou_d01_b lou_d01_z maz_d01_a maz_d01_b maz_d01_z maz_d03_a maz_d03_b maz_d03_z mjolnir_03 mjolnir_04 prt_maze01 prt_maze03 sp_d05_a sp_d05_b sp_d05_z	White Herb=5|Rough Oridecon=0.67|Zargon=7|Snake Scale=25|Venom Canine=12.5|Shining Scale=26.68|Sidewinder Card=0.01|[Costume] Snake Hat (Bound)=?|Tsurugi=?
+1038	Osiris	68	b_pry_d04 b_pry_d04_z	Hand of God=5|Assassin Dagger=0.75|Crown=1|Sphinx Hat=0.75|Osiris Card=0.01
+1039	Baphomet	105	b_maz_d03 b_maz_d03_z	Emperium=2.5|Oridecon=20.86|Elunium=27.16|Crescent Scythe=2|Crescent Scythe=0.25|Majestic Goat=1.5|Baphomet Card=0.01|Majestic Goat=0.05
+1040	Golem	79	cmd_fild06 cmd_fild08	Yellow Gemstone=1|Rough Elunium=0.35|Zargon=1.1|Stone Heart=45|Iron=1.75|Steel=0.75|Golem Card=0.01|[Costume] Wind of the Prairie (Bound)=?|Silver Guard=0.03
+1041	Mummy	55	moc_pryd02 moc_pryd03 moc_pryd04 moc_pryd05 pry_d02_a pry_d02_b pry_d02_z pry_d03_a pry_d03_b pry_d03_z pry_d04_a pry_d04_b pry_d04_z pry_d05_a pry_d05_b pry_d05_z	White Herb=4.25|Panacea=1.25|Rough Oridecon=0.5|Rotten Bandage=45|Memento=2.75|Glove=0.01|Silver Ring=0.05|Mummy Card=0.01|[Costume] Necktie (Bound)=?|Gakkung Bow=?
+1042	Steel Chonchon	57	maz_d01_a maz_d01_b maz_d01_z moc_fild03 moc_fild13 orc_d01_a orc_d01_b orc_d01_z orc_d02_a orc_d02_b orc_d02_z orcsdun01 orcsdun02 prt_maze01	Fly Wing=5|Garlet=12|Shell=45|Solid Shell=0.15|Wind of Verdure=0.45|Iron=1|Steel=0.15|Steel Chonchon Card=0.01|[Costume] Poo Poo Hat (Bound)=?|Arbalest=?
+1044	Obeaune	53	iz_d02_a iz_d02_b iz_d02_z iz_dun02	Aquamarine=0.05|Mermaid's Heart=45|Fin=2.5|Mystic Frozen=0.07|Obeaune Card=0.01|[Costume] Mermaid Headphones (Bound)=?|Saint's Robe=0.05|Arc Wand=?
+1045	Marc	56	iz_d03_a iz_d03_b iz_d03_z iz_dun03	White Herb=3.5|Aquamarine=0.05|Rough Oridecon=0.48|Fin=5|Gill=45|Mystic Frozen=0.09|Marc Card=0.01|Wand=?|Chain=?
+1046	Doppelganger	92	b_gef_d01 b_gef_d01_z	Oridecon=13.5|Elunium=18.43|Zweihander=0.75|Spiky Band=1.75|Doppelganger Card=0.01|Lance=2.75
+1047	Peco Peco Egg	7	moc_f12_a moc_f12_b moc_f12_z moc_fild01 moc_fild02 moc_fild07 moc_fild12	Red Herb=2|China=0.05|Shell=7.5|Phracon=1.25|Peco Peco Egg Card=0.01|Guard=0.01
+1048	Thief Bug Egg	22	gef_f05_a gef_f05_b gef_f05_z gef_fild05 prt_ca01 prt_ca02 prt_d01_a prt_d01_b prt_d01_z prt_d02_a prt_d02_b prt_d02_z prt_d03_a prt_d03_b prt_d03_z prt_d04_a prt_d04_b prt_d04_z prt_fild05 prt_sewb1 prt_sewb2 prt_sewb3 prt_sewb4	Red Gemstone=0.5|Black Ladle=0.05|Chrysalis=50|Sticky Mucus=3|Iron Ore=1.25|Phracon=6|Thief Bug Egg Card=0.01|[Costume] Green Feeler (Bound)=?|Guard=0.01
+1049	Picky	9	moc_f12_a moc_f12_b moc_f12_z moc_fild07 moc_fild12	Red Herb=10|Milk=10|Fly Wing=5|Yellow Gemstone=0.6|Feather of Birds=70|Feather=10|Cotton Shirt=2|Picky Card=0.2|[Costume] Chick Hat (Bound)=?
+1050	Picky (chick)	10	moc_f12_a moc_f12_b moc_f12_z moc_fild07 moc_fild12	Red Herb=10|Milk=10|Fly Wing=5|Feather of Birds=70|Feather=10|Picky Egg Card=0.2|Egg Shell=0.3|Tiny Egg Shell=0.2|[Costume] Chick Hat (Bound)=?|[Costume] Egg Picky Doll (Bound)=?
+1051	Thief Bug	23	gef_f05_a gef_f05_b gef_f05_z gef_fild05 prt_ca01 prt_ca02 prt_d01_a prt_d01_b prt_d01_z prt_d02_a prt_d02_b prt_d02_z prt_d03_a prt_d03_b prt_d03_z prt_d04_a prt_d04_b prt_d04_z prt_fild05 prt_sewb1 prt_sewb2 prt_sewb3 prt_sewb4	Red Herb=1.75|Fly Wing=5|Jellopy=10|Worm Peeling=30|Iron Ore=1.25|Thief Bug Card=0.2|Jacket=0.6
+1052	Rocker	15	maz_d01_a maz_d01_b maz_d01_z prt_f07_a prt_f07_b prt_f07_z prt_fild07 prt_maze01	Fly Wing=5|Hinalle=0.1|Rocker Doll=0.1|Grasshopper's Leg=80|Green Feeler=0.05|Rocker Card=0.01|Javelin=0.8
+1053	Thief Bug (female)	28	prt_ca02 prt_d02_a prt_d02_b prt_d02_z prt_d03_a prt_d03_b prt_d03_z prt_d04_a prt_d04_b prt_d04_z prt_sewb2 prt_sewb3 prt_sewb4	Red Herb=2|Fly Wing=5|Red Gemstone=0.25|Garlet=1.25|Worm Peeling=30|Iron Ore=1.5|Female Thief Bug Card=0.01|[Costume] Gas Mask (Bound)=?|Blade=0.08
+1054	Thief Bug (male)	30	prt_d03_a prt_d03_b prt_d03_z prt_d04_a prt_d04_b prt_d04_z prt_sewb3 prt_sewb4	Fly Wing=5|Zircon=0.03|Insect Feeler=27.5|Worm Peeling=7.5|Emveretarcon=0.2|Male Thief Bug Card=0.01|Katana=0.25|Slayer=0.05
+1055	Muka	25	moc_fild01 moc_fild02 prt_fild09	Red Herb=5|Green Herb=2|Fly Wing=5|Cactus Needle=45|Green Live=0.35|Iron Ore=1.25|Muka Card=0.01|[Costume] Persica (Bound)=?|Guisarme=0.25
+1056	Smokie	31	ayo_f01_a ayo_f01_b ayo_f01_z ayo_fild01 gef_f05_a gef_f05_b gef_f05_z gef_fild05 maz_d01_a maz_d01_b maz_d01_z mjolnir_06 prt_fild01 prt_maze01	Sweet Potato=4|Fly Wing=5|Zircon=0.01|Racoon Doll=0.01|Animal Skin=27.5|Raccoon Leaf=27.5|Kitty Band=0.01|Smokie Card=0.01|[Costume] 變身樹葉=?|Stiletto=1
+1057	Yoyo	41	ayo_f01_a ayo_f01_b ayo_f01_z ayo_f02_a ayo_f02_b ayo_f02_z ayo_fild01 ayo_fild02 maz_d01_a maz_d01_b maz_d01_z mjolnir_02 prt_fild03 prt_maze01	Banana=7.5|Fly Wing=5|Yoyo Doll=0.05|Rough Oridecon=0.12|Yoyo Tail=45|Yoyo Card=0.01|Cacao=4.5|[Costume] Yoyo Hat (Bound)=?|Ring Pommel Saber=1
+1058	Metaller	66	cmd_fild06 cmd_fild09 moc_fild13 prt_fild09	Singing Plant=0.1|Rough Elunium=?|Shell=15|Grasshopper's Leg=32.5|Red Blood=0.3|Metaller Card=0.01|[Costume] Sentimental Flower (Bound)=?|Guitar=?|Two-Handed Sword=?
+1060	Bigfoot	31	ama_f01_a ama_f01_b ama_f01_z ama_fild01 maz_d01_a maz_d01_b maz_d01_z mjolnir_01 pay_fild07 prt_maze01 prt_maze02	Sweet Potato=7.5|Honey=2.25|Fly Wing=5|Rough Oridecon=0.22|Animal Skin=25|Bear's Footskin=45|Poo Poo Hat=0.03|Bigfoot Card=0.01|[Costume] Teddy Bear Hat (Bound)=?|Wand=?
+1061	Nightmare	69	gef_d01_a gef_d01_b gef_d01_z gef_d02_a gef_d02_b gef_d02_z gef_dun01 gef_dun02	Blue Potion=0.5|Blue Herb=2.5|Old Blue Box=0.15|Horseshoe=30|Oridecon=0.3|Rosary=0.01|Nightmare Card=0.01|Damascus=?
+1062	Christmas Poring	50	ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	【X】字卡=?
+1063	Lunatic	3	gef_f04_a gef_f04_b gef_f04_z gef_fild04 maz_d01_a maz_d01_b maz_d01_z prt_f02_a prt_f02_b prt_f02_z prt_f08_a prt_f08_b prt_f08_z prt_fild01 prt_fild02 prt_fild06 prt_fild08 prt_maze01	Carrot=30|Fly Wing=5|Rainbow Carrot=0.2|Clover=70|Feather=30|Clown Nose=0.04|Lunatic Card=0.2|[Costume] Lucky Clover (Bound)=?|Sword=1
+1064	Megalodon	46	bea_d03_a bea_d03_b bea_d03_z beach_dun3	Blue Herb=0.4|Fly Wing=5|Old Blue Box=0.01|Rotten Fish=0.1|Amethyst=0.05|Skel-Bone=7.5|Stinky Scale=27.5|Megalodon Card=0.01|Damascus=1
+1065	Strouf	61	iz_d04_a iz_d04_b iz_d04_z iz_dun04	Aquamarine=0.1|Rough Oridecon=0.58|Feather=15|Fin=26.68|Gill=7.5|Strouf Card=0.01|Chain Mail=0.01|Trident=0.01
+1066	Vadon	45	iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_dun00 iz_dun01	Fly Wing=5|Rough Elunium=0.2|Garlet=15|Solid Shell=0.5|Nipper=45|Crystal Blue=0.2|Vadon Card=0.01|Armor=?
+1067	Cornutus	48	iz_d01_a iz_d01_b iz_d01_z iz_d02_a iz_d02_b iz_d02_z iz_dun01 iz_dun02	Fly Wing=5|Rough Elunium=0.27|Scell=4|Solid Shell=5|Conch=27.5|Crystal Blue=0.23|Cornutus Card=0.01|[Costume] Happy Summer Ribbon (Bound)=?|Shield=0.03
+1068	Hydra	34	ama_f01_a ama_f01_b ama_f01_z ama_fild01 bea_d02_a bea_d02_b bea_d02_z bea_d03_a bea_d03_b bea_d03_z beach_dun2 beach_dun3 iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_d02_a iz_d02_b iz_d02_z iz_d03_a iz_d03_b iz_d03_z iz_d04_a iz_d04_b iz_d04_z iz_dun00 iz_dun01 iz_dun02 iz_dun03 iz_dun04 pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_dun02 pay_dun03 tre_d01_a tre_d01_b tre_d01_z tre_d02_a tre_d02_b tre_d02_z treasure01 treasure02	Meat=3.5|Panacea=0.03|Fly Wing=5|Sticky Mucus=7.5|Tentacle=27.5|Detrimindexta=0.1|Emveretarcon=0.13|Hydra Card=0.01
+1069	Swordfish	57	iz_d03_a iz_d03_b iz_d03_z iz_d04_a iz_d04_b iz_d04_z iz_dun03 iz_dun04	Rough Oridecon=0.17|Rough Elunium=0.25|Gill=3|Sharp Scale=45|Mystic Frozen=0.05|Unicorn Horn=0.01|Swordfish Card=0.01|Ring Pommel Saber=?|Katana=0.13
+1070	Kukre	42	iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_dun00 iz_dun01 tre_d01_a tre_d01_b tre_d01_z tre_d02_a tre_d02_b tre_d02_z treasure01 treasure02	Monster's Feed=2.5|Fly Wing=5|Earthworm the Dude=0.1|Garlet=2|Insect Feeler=2.25|Worm Peeling=27.5|Crystal Blue=0.15|Kukre Card=0.01|[Costume] Claw Hairpin (Bound)=?
+1071	Pirate Swordsman	48	tre_d01_a tre_d01_b tre_d01_z tre_d02_a tre_d02_b tre_d02_z treasure01 treasure02	Fly Wing=5|Well-Dried Bone=0.1|Rough Oridecon=0.22|Skel-Bone=15|Pirate Bandana=0.08|Pirate Skeleton Card=0.01|Lv.6 Cookbook=0.03|Falchion=1.25
+1073	Crab	51	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02 cmd_fild04 cmd_fild07	Fly Wing=5|Rough Elunium=?|Nipper=7.5|Crab Shell=27.5|Star Dust=0.07|Crab Card=0.01|Stone=3.5|Crossbow=?
+1074	Shellfish	60	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02 cmd_fild04 cmd_fild07	Fly Wing=5|Rough Elunium=0.09|Clam Shell=27.5|Clam Flesh=5|Star Dust=0.05|Grit=5|Shell Fish Card=0.01|Stone=2.5
+1076	Skeleton	27	pay_d00_a pay_d00_b pay_d00_z pay_dun00	Red Herb=10|Fly Wing=5|Jellopy=30|Skel-Bone=16|Phracon=0.9|Skull Ring=0.3|Skeleton Card=0.1
+1077	Poison Spore	28	gef_d00_a gef_d00_b gef_d00_z gef_dun00 mjolnir_06 prt_d03_a prt_d03_b prt_d03_z prt_sewb3	Blue Herb=0.3|Green Herb=2.75|Fly Wing=5|Mushroom Spore=6|Karvodailnirol=0.25|Hat=0.1|Poison Spore Card=0.01|Poison Spore=45|[Costume] Gas Mask (Bound)=?|Partizan=?
+1078	Red Plant	1	gef_d00_a gef_d00_b gef_d00_z gef_dun00 gef_f05_a gef_f05_b gef_f05_z gef_fild05 gon_d01_a gon_d01_b gon_d01_z gon_dun01 pay_d00_a pay_d00_b pay_d00_z pay_d01_a pay_d01_b pay_d01_z pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_d04_a pay_d04_b pay_d04_z pay_dun00 pay_dun01 pay_dun02 pay_dun03 pay_dun04 treasure_n1 treasure_n2 um_fild02 um_fild04	Red Herb=50|Ment=0.5|Shoot=5|Flower=5|Stem=5|Fluff=2.5|Romantic Flower=0.2
+1079	Blue Plant	1	cmd_fild01 gef_d01_a gef_d01_b gef_d01_z gef_dun01 gef_f10_a gef_f10_b gef_f10_z gef_fild00 gef_fild02 gef_fild07 gef_fild08 gef_fild09 gef_fild10 glast_01 moc_fild17 pay_d03_a pay_d03_b pay_d03_z pay_dun03 pay_fild10 prt_fild01 prt_fild03 prt_fild05 treasure_n1 treasure_n2 um_fild03	Blue Herb=27.5|Grape=5|Mastela Fruit=0.25|Shoot=5|Flower=5|Stem=2.5|Romantic Leaf=0.01
+1080	Green Plant	1	cmd_fild01 gef_d00_a gef_d00_b gef_d00_z gef_dun00 gef_f04_a gef_f04_b gef_f04_z gef_f10_a gef_f10_b gef_f10_z gef_fild00 gef_fild01 gef_fild02 gef_fild03 gef_fild04 gef_fild07 gef_fild10 glast_01 moc_fild02 moc_fild03 pay_d03_a pay_d03_b pay_d03_z pay_dun03 pay_f01_a pay_f01_b pay_f01_z pay_f03_a pay_f03_b pay_f03_z pay_f04_a pay_f04_b pay_f04_z pay_f08_a pay_f08_b pay_f08_z pay_fild01 pay_fild02 pay_fild03 pay_fild04 pay_fild06 pay_fild07 pay_fild08 pay_fild09 pay_fild10 prt_fild00 prt_fild01 prt_fild03 prt_fild04 prt_fild05 prt_fild06 treasure_n1 treasure_n2 um_fild01 um_fild03	Green Herb=35|Aloe Leaflet=0.25|Bitter Herb=0.1|Aloe=0.25|Stem=15|Pointed Scale=7.5|Romantic Leaf=0.01
+1081	Yellow Plant	1	cmd_fild06 cmd_fild08 gef_d00_a gef_d00_b gef_d00_z gef_dun00 gon_d01_a gon_d01_b gon_d01_z gon_d02_a gon_d02_b gon_d02_z gon_dun01 gon_dun02 moc_f12_a moc_f12_b moc_f12_z moc_f18_a moc_f18_b moc_f18_z moc_fild01 moc_fild02 moc_fild07 moc_fild12 moc_fild13 moc_fild17 moc_fild18 pay_d03_a pay_d03_b pay_d03_z pay_dun03 prt_fild09 treasure_n1 treasure_n2 um_fild01 um_fild02 um_fild04	Yellow Herb=27.5|Singing Plant=0.03|Shoot=5|Flower=5|Stem=2.5|Fluff=2.5|Romantic Flower=0.01
+1082	White Plant	1	gef_d01_a gef_d01_b gef_d01_z gef_d02_a gef_d02_b gef_d02_z gef_dun01 gef_dun02 gon_d01_a gon_d01_b gon_d01_z gon_d03_a gon_d03_b gon_d03_z gon_dun01 gon_dun03 orc_d01_a orc_d01_b orc_d01_z orc_d02_a orc_d02_b orc_d02_z orcsdun01 orcsdun02 pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_d04_a pay_d04_b pay_d04_z pay_dun02 pay_dun03 pay_dun04 treasure_n1 treasure_n2	White Herb=27.5|Aloe Leaflet=0.25|Deadly Noxious Herb=0.1|Hinalle=0.25|Flower=5|Stem=15|Romantic Flower=0.01
+1083	Shining Plant	1	cmd_fild01 cmd_fild03 gef_d02_a gef_d02_b gef_d02_z gef_dun02 gef_fild02 gef_fild06 gef_fild07 lou_d01_a lou_d01_b lou_d01_z lou_dun01 pay_d04_a pay_d04_b pay_d04_z pay_dun04 pay_f04_a pay_f04_b pay_f04_z pay_f08_a pay_f08_b pay_f08_z pay_fild04 pay_fild06 pay_fild08 pay_fild09 prt_f02_a prt_f02_b prt_f02_z prt_fild00 prt_fild02 prt_fild10 um_fild01 um_fild03	Yellow Herb=10|White Herb=10|Blue Herb=50|Honey=5|Yggdrasil Berry=0.05|Yggdrasil Seed=0.05|Illusion Flower=0.03|Emperium=0.05
+1084	Black Mushroom	1	gef_d00_a gef_d00_b gef_d00_z gef_d01_a gef_d01_b gef_d01_z gef_dun00 gef_dun01 gl_k01_a gl_k01_b gl_k01_z gl_knt01 iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_d02_a iz_d02_b iz_d02_z iz_dun00 iz_dun01 iz_dun02 lou_d01_a lou_d01_b lou_d01_z lou_dun01 orc_d01_a orc_d01_b orc_d01_z orc_d02_a orc_d02_b orc_d02_z orcsdun01 orcsdun02 pay_d00_a pay_d00_b pay_d00_z pay_d01_a pay_d01_b pay_d01_z pay_d02_a pay_d02_b pay_d02_z pay_dun00 pay_dun01 pay_dun02 treasure_n1 treasure_n2	Dew-Laden Moss=0.2|Mushroom Spore=50|Feather=20|Alcohol=0.5|Detrimindexta=0.5|Crystal Blue=8|Poison Spore=50
+1085	Red Mushroom	1	gef_fild02 gef_fild09 mjolnir_06 mjolnir_07 mjolnir_09 moc_fild13 pay_f03_a pay_f03_b pay_f03_z pay_fild02 pay_fild03 pay_fild06 prt_f11_a prt_f11_b prt_f11_z prt_fild10 prt_fild11 treasure_n1 treasure_n2	Dew-Laden Moss=0.2|Mushroom Spore=50|Feather=10|Alcohol=0.5|Karvodailnirol=0.5|Red Blood=5|Poison Spore=50
+1086	Golden Bug	65	b_prt_d04 b_prt_d04_z	Emperium=1.5|Gold=5|Oridecon=7.5|Elunium=10|Golden Mace=0.75|Golden Gear=1.25|Golden Bell=2.5|Golden Thief Bug Card=0.01
+1087	Ork Hero	60	b_gef_f03 b_gef_f03_z	Heroic Emblem=48.5|Elunium=22.8|Light Epsilon=0.75|Orc Hero Card=0.01|Monkey Circlet=2.5|Orcish Sword=5|Shield=1.25
+1088	Vocal	18	maz_d03_a maz_d03_b maz_d03_z prt_fild04 prt_fild07 prt_maze03	Emerald=5|Rocker Doll=7.5|Grasshopper's Leg=40|Romantic Gent=0.25|Angel's Reincarnation=5|Vocal Card=0.01|[Costume] Sentimental Flower (Bound)=?|Pike=?|Javelin=?|Violin=?
+1089	Toad	29	cmd_fild03 gef_fild01	Honey=10|Zircon=5|Alcohol=0.5|Detrimindexta=0.5|Big Ribbon=0.25|Toad Card=0.01|Angel's Kiss=5
+1090	Mastering	50	maz_d03_a maz_d03_b maz_d03_z pay_fild04 prt_maze03	Apple=40|Apple Juice=20|Unripe Apple=0.25|Pearl=5|Angelic Guard=5|Unicorn Horn=1|Mastering Card=0.01|Little Unripe Apple=0.25
+1091	Dragon Fly	56	moc_f18_a moc_f18_b moc_f18_z moc_fild18	Red Herb=40|Grape Juice=15|Rusty Iron=0.25|Amethyst=7.5|Chonchon Doll=10|Sweet Gent=1|Clip=15|Dragon Fly Card=0.01|[Costume] Summer Forest Vacation (Bound)=?
+1092	Vagabond Wolf	93	maz_d01_a maz_d01_b maz_d01_z maz_d03_a maz_d03_b maz_d03_z prt_maze01 prt_maze03	Monster Juice=0.25|Topaz=7.5|Wolf Claw=40|Star Dust Blade=0.5|Western Grace=1|Angelic Cardigan=5|Vagabond Wolf Card=0.01
+1093	Eclipse	34	maz_d03_a maz_d03_b maz_d03_z prt_fild02 prt_maze03	Red Herb=40|Rainbow Carrot=0.25|Four-Leaf Clover=0.01|Opal=6|Cute Ribbon=1|Angelic Protection=5|Eclipse Card=0.01
+1094	Ambernite	19	gef_fild01 prt_fild00 prt_fild04	Fly Wing=5|Rough Elunium=0.2|Garlet=20|Shell=30|Snail's Shell=80|Crystal Blue=0.5|Ambernite Card=0.01|[Costume] Blue Pencil Bite (Bound)=?|Bow=?
+1095	Andre	36	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02 cmd_fild08 cmd_fild09	Fly Wing=5|Rough Elunium=0.14|Garlet=5|Sticky Mucus=2.5|Worm Peeling=45|Green Live=0.25|Iron Ore=1.75|Andre Card=0.01|[Costume] Grampa Beard (Bound)=?|Bastard Sword=?
+1096	Angeling	100	pay_f04_z pay_fild04	White Herb=10|Apple=0.14|Emperium=0.2|Angel Wing=0.5|Halo=0.01|Angeling Card=0.01|[Costume] Angel Wing (Bound)=?|Scapulare=0.3
+1097	Ant Egg	30	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02 cmd_fild08 cmd_fild09	Jellopy=10|Shell=10|Sticky Mucus=3.25|Iron Ore=1|Phracon=1.6|Andre Egg Card=0.01|Dagger=1
+1098	Anubis	105	in_sphinx4 in_sphinx5 sp_d04_a sp_d04_b sp_d04_z sp_d05_a sp_d05_b sp_d05_z	Oridecon=0.53|Cultish Masque=21.83|Wand of Occult=0.02|Acolyte Gloves=0.01|Anubis Card=0.01
+1099	Argiope	97	maz_d01_a maz_d01_b maz_d01_z mjolnir_05 mjolnir_11 prt_maze01	Green Herb=7.5|Old Blue Box=?|Amethyst=0.05|Rough Elunium=0.88|Zargon=6|Bug Leg=26.68|Argiope Card=0.01|[Costume] Drooping Argiope (Bound)=?|Boots=0.03|Gakkung Bow=?
+1100	Argos	56	maz_d01_a maz_d01_b maz_d01_z mjolnir_10 mjolnir_11 moc_fild03 moc_fild13 prt_maze01	Green Herb=3.35|Fly Wing=5|Rough Elunium=0.31|Scell=6|Cobweb=45|Bug Leg=2.5|Argos Card=0.01|Bark Shorts=0.08|[Costume] Spider Wings (Bound)=?|Sword Mace=?
+1101	Baphomet	90	maz_d03_a maz_d03_b maz_d03_z prt_maze03	Yellow Herb=6.5|Yggdrasil Berry=0.25|Evil Horn=2.5|Oridecon=0.32|Baphomet Jr. Card=0.01|Boots=0.25|Flail=?|Halberd=?
+1102	Bathory	88	alde_dun04 tow_d01_a tow_d01_b tow_d01_z	Old Broom=0.1|Star Crumb=0.15|Star Dust=1|Old Magicbook=0.08|Witch Starsand=24.25|Wizard Hat=0.02|Bathory Card=0.01|[Costume] 智慧金頭腦=?|Plate=?|Gladius=?
+1103	Caramel	27	maz_d01_a maz_d01_b maz_d01_z mjolnir_01 pay_fild07 prt_maze01	Fly Wing=5|Animal Skin=27.5|Porcupine Quill=45|Caramel Card=0.01|[Costume] Thorn Scarf (Bound)=?|Coat=?|Spear=0.08|Pike=0.1|Slayer=?|Glaive=0.05
+1104	CocO	41	ayo_f01_a ayo_f01_b ayo_f01_z ayo_fild01 gef_fild02 gef_fild09 maz_d01_a maz_d01_b maz_d01_z pay_fild09 prt_fild10 prt_maze01	Sweet Potato=2.5|Fly Wing=5|Fluff=15|Animal Skin=12.5|Acorn=45|Coco Card=0.01|[Costume] Tanghulu in Mouth (Bound)=?|Sandals=0.13|Hood=0.1
+1105	Deniro	34	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02 cmd_fild08 cmd_fild09	Fly Wing=5|Rough Elunium=0.17|Garlet=15|Sticky Mucus=6|Worm Peeling=45|Red Blood=0.25|Iron Ore=2.25|Andre Card=0.01|[Costume] Dwarf Beard (Bound)=?|Ring Pommel Saber=1
+1107	Desert Wolf B	14	moc_f12_a moc_f12_b moc_f12_z moc_f18_a moc_f18_b moc_f18_z moc_fild11 moc_fild12 moc_fild18	Orange=5|Fly Wing=5|Animal Skin=27.5|Phracon=0.43|Cotton Shirt=1|Baby Desert Wolf Card=0.01|[Costume] Western Grace (Bound)=?|Adventurer's Suit=0.4
+1108	Deviace	60	iz_d04_a iz_d04_b iz_d04_z iz_dun04	Rough Oridecon=0.81|Detrimindexta=1|Mystic Frozen=0.13|Ancient Tooth=45|Ancient Lips=5|Deviace Card=0.01|Aerial=0.01|冰靈拳刃=0.02|Katar=?
+1109	Deviruchi	93	gef_d02_a gef_d02_b gef_d02_z gef_dun02	Rough Oridecon=0.77|Zargon=?|Oridecon=0.01|Hand of God=0.03|Little Evil Horn=26.68|Little Evil Wing=2|Deviruchi Card=0.01|[Costume] Shadow Devil (Bound)=?|Silver Robe=?|Partizan=?|Horn Wrapped in Flames=?
+1110	Dokebi	68	pay_d04_a pay_d04_b pay_d04_z pay_dun04	Rough Elunium=0.75|Gold=0.01|Hammer of Blacksmith=0.03|Dokebi Horn=45|Mighty Staff=0.01|Dokebi Card=0.01|[Costume] Happy Summer Wig (Bound)=?|Mask Wrapped in Flames=?|Sword Mace=?
+1111	Drainliar	47	alde_dun01 alde_dun03 gef_d01_a gef_d01_b gef_d01_z gef_dun01 gl_sew04 in_sphinx1 in_sphinx2 mjo_d02_a mjo_d02_b mjo_d02_z mjo_dun02 moc_pryd02 moc_pryd03 orc_d01_a orc_d01_b orc_d01_z orc_d02_a orc_d02_b orc_d02_z orcsdun01 orcsdun02 pay_d01_a pay_d01_b pay_d01_z pay_dun01 pry_d02_a pry_d02_b pry_d02_z pry_d03_a pry_d03_b pry_d03_z sp_d01_a sp_d01_b sp_d01_z sp_d02_a sp_d02_b sp_d02_z	Red Herb=5|Fly Wing=5|Sardonyx=0.1|Rough Oridecon=0.2|Tooth of Bat=15|Emveretarcon=0.3|Drainliar Card=0.01|Wing of Red Bat=27.5|[Costume] Vampire Hairband (Bound)=?|Saber=?
+1112	Drake	91	b_tre_d02 b_tre_d02_z	Elunium=16|Cutlus=0.75|Drake Card=0.01|Corsair=1.75
+1113	Drops	2	moc_f12_a moc_f12_b moc_f12_z moc_fild07 moc_fild12 pay_f04_a pay_f04_b pay_f04_z pay_fild04 xma_d01_a xma_d01_b xma_d01_z xmas_dun01	Apple=10|Fly Wing=5|Orange Juice=0.2|Jellopy=70|Sticky Mucus=6|Drops Card=0.2|[Costume] Cute Ribbon (Bound)=?|Rod=0.8
+1114	Dustiness	80	maz_d01_a maz_d01_b maz_d01_z mjolnir_12 prt_maze01	Red Herb=6|Insect Feeler=10|Star Dust=0.05|Moth Dust=45|Moth Wings=2.5|Masquerade=0.02|Dustiness Card=0.01|Two-Handed Sword=?
+1115	Eddga	84	b_pay_f10 b_pay_f10_z	Honey=50|Elunium=12|Tiger's Footskin=4|Fireblend=0.75|Pipe=1.25|Eddga Card=0.01|Erupting Flame Katar=2.5
+1116	Eggyra	53	pay_d01_a pay_d01_b pay_d01_z pay_dun01	Red Herb=5|Pet Incubator=1.5|Concentration Potion=1.25|Rough Elunium=0.29|Scell=5|Eggyra Card=0.01|Egg Shell=0.1|Piece of Egg Shell=2.75|Saber=?
+1117	Evil Druid	80	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_chu_a gl_chu_b gl_chu_z gl_church gl_chy_a gl_chy_b gl_chy_z gl_chyard	Evil Bone Wand=0.01|Biretta=?|Evil Druid Card=0.01|Lv.7 Cookbook=0.02|[Costume] Evil Druid Hat (Bound)=?|Armor=?|Cloak=?|Tablet=?
+1118	Flora	70	cmd_fild01 cmd_fild03 gef_fild08 mjolnir_07 mjolnir_08 mjolnir_10 mjolnir_11	Aloe Leaflet=0.25|Singing Flower=0.1|Aloe=0.05|Stem=10|Maneater Blossom=45|Sunflower=0.02|Flora Card=0.01|Guisarme=?
+1119	Frilldora	68	moc_f16_a moc_f16_b moc_f16_z moc_fild16 moc_fild17	Yellow Gemstone=1|Emerald=0.08|Rough Elunium=0.45|Reptile Tongue=7.5|Frill=27.5|Frilldora Card=0.01
+1120	Ghostring	100	maz_d03_a maz_d03_b maz_d03_z prt_maze03	Old Blue Box=0.05|Dead Branch=2.5|Lv.5 Soul Strike=0.5|Emperium=0.15|Fabric=26.68|Ghost Bandana=0.5|Ghostring Card=0.01|Thief Clothes=0.25
+1121	Giearth	42	an_d02_a an_d02_b an_d02_z anthell02 mjo_d02_a mjo_d02_b mjo_d02_z mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun02 mjo_dun03	Fly Wing=5|Great Nature=0.15|Star Dust=0.5|Coal=0.75|Elder Pixie's Moustache=27.5|Cap=0.05|Giearth Card=0.01
+1122	GOBLIN 1	57	gef_f11_a gef_f11_b gef_f11_z gef_fild11 prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=9|Fly Wing=5|Rough Oridecon=0.22|Scell=45|Goblin Mask=0.02|Goblin Card=0.01|[Costume] Mr. Smile (Bound)=?|Buckler=0.03|Dirk=0.05
+1123	GOBLIN 2	52	gef_f11_a gef_f11_b gef_f11_z gef_fild11 prt_f11_a prt_f11_b prt_f11_z prt_fild11	Fly Wing=5|Scell=45|Iron=1.25|Goblin Mask=0.02|Goblin Card=0.01|Indian Fillet=0.02|[Costume] Mr. Smile (Bound)=?|Silver Guard=0.03
+1124	GOBLIN 3	52	gef_f11_a gef_f11_b gef_f11_z gef_fild11 prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=5|Fly Wing=5|Scell=45|Iron=1.15|Red Bandana=0.02|Goblin Card=0.01|Surprised Mask=0.08|[Costume] Surprised Mask (Bound)=?|Buckler=0.01
+1125	GOBLIN 4	58	gef_f11_a gef_f11_b gef_f11_z gef_fild11 prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=7.5|Fly Wing=5|Green Live=0.5|Zorro Masque=0.02|Goblin Card=0.01|Poker Face=0.08|[Costume] Poker Face (Bound)=?|Silver Guard=0.03
+1126	GOBLIN 5	67	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=7.5|Yellow Herb=1.1|Scell=45|Goblin Card=0.01|Annoyed Mask=0.08|Wand=0.08
+1127	Hode	81	moc_f16_a moc_f16_b moc_f16_z moc_fild16 moc_fild17	Fatty Chubby Earthworm=0.1|Rough Elunium=0.4|Sticky Mucus=15|Green Live=0.6|Earthworm Peeling=45|Hode Card=0.01|Foolishness of the Blind=0.01|[Costume] Shaving Foam (Bound)=?|Town Sword=0.05
+1128	Horn	35	gef_fild02 maz_d01_a maz_d01_b maz_d01_z mjolnir_02 pay_fild09 prt_fild03 prt_fild10 prt_maze01	Fly Wing=5|Shell=27.5|Solid Shell=0.35|Horn=27.5|Green Live=0.4|Emveretarcon=0.18|Horn Card=0.01|[Costume] Fancy Flower (Bound)=?|Guisarme=0.08|Rough Elunium=?
+1129	Horong	66	ama_d02_a ama_d02_b ama_d02_z ama_dun02 pay_d04_a pay_d04_b pay_d04_z pay_dun04	Baked Sweet Potato=0.1|Rough Elunium=0.59|Zargon=2.5|Stone Heart=32.5|Alcohol=0.25|Fire Arrow=50|Bomb Wick=0.03|Horong Card=0.01
+1130	Jakk	63	gef_d01_a gef_d01_b gef_d01_z gef_dun01	Pumpkin=5|Zargon=4.5|Elunium=0.16|Necklace of Oblivion=0.03|Jack o' Pumpkin=45|Jakk Card=0.01|Tights=?|Trident=?
+1131	Joker	90	alde_dun04	Yellow Herb=5|Old Card Album=0.01|Contract in Shadow=0.1|Lv.5 Soul Strike=0.5|Zargon=10|Oridecon=0.5|Joker Card=0.01|Katar of Piercing Wind=0.01
+1132	Khalitzburg	98	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_k01_a gl_k01_b gl_k01_z gl_knt01 gl_knt02	Skel-Bone=40|Elunium=0.96|Chivalry Emblem=0.05|Khalitzburg Card=0.01|Bone Helm=0.01|Khalitzburg Knight Armor=?|[Costume] Khalitzburg Helm (Bound)=?|Sword Mace=?
+1138	Magnolia	63	moc_fild13 prt_fild09	Yellow Herb=2|Black Ladle=0.2|Garlet=4|Scell=0.5|Zargon=0.05|Magnolia Card=0.01|Old Frying Pan=45|Professional Cooking Kit=0.03|[Costume] Poo Poo Hat (Bound)=?|[Costume] Magnolia's Hat (Bound)=?|Tsurugi=?
+1139	Mantis	84	gef_fild06 gef_fild08 lou_f01_a lou_f01_b lou_f01_z lou_fild01 maz_d01_a maz_d01_b maz_d01_z maz_d03_a maz_d03_b maz_d03_z mjolnir_03 mjolnir_04 mjolnir_05 mjolnir_12 prt_maze01 prt_maze03	Red Herb=3.25|Emerald=0.05|Rough Elunium=0.35|Scell=7|Solid Shell=1.25|Green Live=0.55|Mantis Scythe=45|Mantis Card=0.01|Stiletto=?
+1140	Marduk	109	in_sphinx3 sp_d03_a sp_d03_b sp_d03_z	Book of the Devil=0.1|Lv.5 Fire Bolt=0.5|Flame Heart=0.18|Cultish Masque=21.83|Wand of Occult=0.02|Acolyte Gloves=0.01|Marduk Card=0.01
+1141	Marina	42	iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_dun00 iz_dun01	Fly Wing=5|Deadly Noxious Herb=0.1|Sticky Mucus=7.5|Crystal Blue=0.23|Mystic Frozen=0.01|Single Cell=25|Marina Card=0.01|[Costume] Blue Fish (Bound)=?|Glaive=?
+1142	Marine Sphere	51	iz_d03_a iz_d03_b iz_d03_z iz_d04_a iz_d04_b iz_d04_z iz_dun03 iz_dun04	Aquamarine=0.05|Tendon=25|Detonator=12.5|Marine Sphere Card=0.01|Transparent Head Protector=0.05|Chain=?
+1143	Marionette	90	gef_d02_a gef_d02_b gef_d02_z gef_dun02 gl_in01	Lv.5 Fire Wall=0.5|Golden Hair=45|Stellar=0.03|Crystal Pumps=0.01|Brooch=0.01|Marionette Card=0.01|Marionette Doll=0.02
+1144	Marse	47	iz_d02_a iz_d02_b iz_d02_z iz_dun02	Grape=1.5|Fly Wing=5|Aquamarine=0.05|Tentacle=15|Mystic Frozen=0.06|Necklace of Wisdom=0.03|Squid Ink=45|Marse Card=0.01
+1145	Martin	78	maz_d01_a maz_d01_b maz_d01_z mjo_d01_a mjo_d01_b mjo_d01_z mjo_d02_a mjo_d02_b mjo_d02_z mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun01 mjo_dun02 mjo_dun03 prt_maze01	Mole Whiskers=45|Mole Claw=25|Flail=?|Goggles=0.03|Martin Card=0.01|Safety Helmet=0.01|Battered Pot=0.05|[Costume] King Strawberry (Bound)=?|Jur=0.05
+1146	Matyr	58	in_sphinx1 in_sphinx2 in_sphinx3 in_sphinx5 moc_pryd03 moc_pryd04 pry_d03_a pry_d03_b pry_d03_z pry_d04_a pry_d04_b pry_d04_z sp_d01_a sp_d01_b sp_d01_z sp_d02_a sp_d02_b sp_d02_z sp_d03_a sp_d03_b sp_d03_z sp_d05_a sp_d05_b sp_d05_z	Grape=1|Monster's Feed=25|Rough Elunium=0.5|Animal Skin=27.5|Matyr's Leash=0.05|Matyr Card=0.01|Hammer=?
+1147	Maya	55	b_an_d02 b_an_d02_z	Armlet of Obedience=2.5|Elunium=17.5|Tiara=1|Safety Ring=1|Mother's Nightmare=0.05|Queen's Hair Ornament=2.5|Maya Card=?
+1148	Medusa	102	bea_d01_a bea_d01_b bea_d01_z beach_dun	Animal Blood=1|Pearl=1.25|Necklace of Wisdom=0.02|Horrendous Hair=26.68|Medusa Card=0.01|[Costume] Coiled White Snake Hat (Bound)=?|Tail=?|Snake Hair Wrapped in Flames=?
+1149	Minorous	58	in_sphinx4 moc_pryd05 pry_d05_a pry_d05_b pry_d05_z sp_d04_a sp_d04_b sp_d04_z	Lemon=1.5|Rough Oridecon=0.98|Nose Ring=26.68|Hammer of Blacksmith=0.05|Axe=1|Minorous Card=0.01|Beef Head=0.5|[Costume] Majoruros Horns (Bound)=?|Two-Handed Axe=?
+1150	Moonlight	79	b_pay_d04 b_pay_d04_z	Silver Knife of Chastity=3.25|Elunium=13|Moonlight Dagger=0.5|Long Mace=0.75|Punisher=2.5|Moonlight Flower Card=0.01
+1151	Myst	98	mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun03	Fly Wing=5|Anodyne=0.1|Rough Oridecon=0.33|Trunk=4|Ring=0.01|Myst Card=0.01|Gas Mask=0.01|Fashion Wig=0.05|Ring Pommel Saber=?|Wood Wrapped in Flames=?
+1152	Orc Skeleton	53	orc_d01_a orc_d01_b orc_d01_z orc_d02_a orc_d02_b orc_d02_z orcsdun01 orcsdun02	Green Herb=0.25|Rough Elunium=0.4|Orc's Fang=27.5|Skel-Bone=17.5|Orc Helm=0.01|Orc Skeleton Card=0.01|[Costume] Alien Sunglasses - Red (Bound)=?|Gladius=?|Buster=?
+1153	Orc Zombie	51	orc_d01_a orc_d01_b orc_d01_z orcsdun01	Emperium=0.01|Sticky Mucus=15|Orc Claw=27.5|Orc Zombie Card=0.01|[Costume] Alien Sunglasses - Green (Bound)=?|Hora=?|Slayer=?
+1154	Pasana	118	in_sphinx3 in_sphinx4 in_sphinx5 sp_d03_a sp_d03_b sp_d03_z sp_d04_a sp_d04_b sp_d04_z sp_d05_a sp_d05_b sp_d05_z	Rough Elunium=0.1|Undershirt=0.5|Pasana Card=0.01|Broken Sword=21.83|Honey Pot=12.5|[Costume] Whistle (Bound)=?|Short Spear=?|Flail=?
+1155	Petit	86	gef_fild06	White Herb=5|Aloevera=0.08|Rough Oridecon=0.7|Dragon Canine=26.68|Dragon Tail=1.5|Earth Petite Card=0.01|Petite's Tail=0.5|[Costume] Baby Dragon (Bound)=?|Flail=?|Smasher=?
+1156	Petit	86	gef_fild08	White Herb=5|Aloevera=0.08|Zargon=7.5|Elunium=0.31|Dragon Scale=26.68|Dragon Tail=1.5|Sky Petite Card=0.01|Smasher=?|Ore Wrapped in Flames=?
+1157	Pharaoh	127	b_sp_d05 b_sp_d05_z	Bazerald=0.4|Holy Robe=0.75|Pharaoh Card=0.01|Jewel Crown=2.5|Broken Pharaoh Emblem=29.1|Masque of Tutankhamen=12.5
+1158	Phen	52	iz_d03_a iz_d03_b iz_d03_z iz_dun03	Meat=5|Aquamarine=0.03|Rough Oridecon=0.13|Fin=2.5|Sharp Scale=10|Fish Tail=27.5|Phen Card=0.01|Fish With Blue Back=5|[Costume] Phen's Electric Guitar (Bound)=?|Glaive=?
+1159	Phreeoni	92	b_moc_f17 b_moc_f17_z	Elunium=14.5|Ant Jaw=25|Tongue=48.5|Fortune Sword=2.5|Sucsamad=0.75|Mr. Scream=1.5|Phreeoni Card=?
+1160	Piere	35	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02 cmd_fild08 cmd_fild09	Fly Wing=5|Rough Elunium=0.16|Garlet=5.5|Sticky Mucus=3|Worm Peeling=45|Wind of Verdure=0.15|Iron Ore=2|Andre Card=0.01|[Costume] Charlie Beard (Bound)=?|Dagger=1|Chain=?
+1161	Plankton	40	iz_d00_a iz_d00_b iz_d00_z iz_d01_a iz_d01_b iz_d01_z iz_dun00 iz_dun01	Fly Wing=5|Dew-Laden Moss=0.1|Concentration Potion=0.25|Garlet=1.5|Sticky Mucus=3.5|Alcohol=0.02|Single Cell=45|Plankton Card=0.01
+1163	Raydric	85	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_k01_a gl_k01_b gl_k01_z gl_knt01 gl_knt02 gl_step	Elunium=0.53|Chivalry Emblem=0.05|Iron Cain=0.01|Raydric Card=0.01|Brigan=24.25|Royal Knight's Broadsword=?|Royal Knight Lance=?|[Costume] Guild Recruitment Hat (Bound)=?|Chain Mail=0.01|Tsurugi=?
+1164	Requiem	106	in_sphinx1 in_sphinx2 sp_d01_a sp_d01_b sp_d01_z sp_d02_a sp_d02_b sp_d02_z	Old Blue Box=0.18|Emperium=0.01|Zargon=12.5|Memento=7.5|Horrendous Mouth=17.5|Requiem Card=0.01|Lv.6 Cookbook=0.01|[Costume] Funeral Hat (Bound)=?|Mantle=0.05
+1165	Sand Man	79	moc_f16_a moc_f16_b moc_f16_z moc_fild16 moc_fild17	Rough Elunium=0.59|Great Nature=0.18|Star Dust=1|Grit=26.68|Sandman Card=0.01|Fine Sand=1.75|[Costume] Beach Ball (Bound)=?|Basic Guild Hypnotist's Staff=?|Katar=?
+1166	Savage	70	maz_d01_a maz_d01_b maz_d01_z mjolnir_07 mjolnir_08 mjolnir_09 pay_fild10 prt_maze01	Grape=1.5|Royal Jelly=0.01|Animal Blood=0.01|Rough Elunium=0.35|Mane=45|Angled Glasses=0.01|Savage Card=0.01|Savage Meat=0.25|[Costume] Pig Nose (Bound)=?|Trident=?
+1167	Savage Babe	14	mjolnir_09 prt_f07_a prt_f07_b prt_f07_z prt_fild00 prt_fild07	Meat=2.5|Fly Wing=5|Sweet Milk=0.2|Animal Skin=45|Feather=4.25|Phracon=0.4|Savage Babe Card=0.01|[Costume] Savage Babe on Shoulder (Bound)=?|Axe=0.5|Bow=?
+1169	Skel Worker	88	mjo_d02_a mjo_d02_b mjo_d02_z mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun02 mjo_dun03	Fly Wing=5|Rough Elunium=0.45|Iron=2|Steel=0.5|Coal=1|Lantern=27.5|Skeleton Worker Card=0.01|Safety Helmet=0.01|[Costume] Mosaic (Bound)=?
+1170	Sohee	64	pay_d03_a pay_d03_b pay_d03_z pay_dun03	Authoritative Badge=1.75|Black Hair=45|Skirt of Virgin=0.25|Nurse Cap=0.01|Sohee Card=0.01|[Costume] Giant Golden Bell (Bound)=?|Puente Robe=0.03|Muffler=?|Stiletto=0.03
+1174	Stainer	23	gef_f05_a gef_f05_b gef_f05_z gef_fild05 maz_d01_a maz_d01_b maz_d01_z mjolnir_01 pay_fild07 prt_f02_a prt_f02_b prt_f02_z prt_fild02 prt_maze01	Fly Wing=5|Rough Elunium=0.13|Garlet=10.5|Wind of Verdure=0.35|Iron Ore=1.5|Emveretarcon=0.15|Rainbow Shell=45|Stainer Card=0.01|[Costume] Fedora (Bound)=?|Dirk=1
+1175	Tarou	22	mjo_d01_a mjo_d01_b mjo_d01_z mjo_dun01 prt_ca01 prt_d01_a prt_d01_b prt_d01_z prt_d02_a prt_d02_b prt_d02_z prt_d03_a prt_d03_b prt_d03_z prt_sewb1 prt_sewb2 prt_sewb3	Monster's Feed=5|Fly Wing=5|Ora Ora=0.01|Animal Skin=15|Feather=4|Rat Tail=45|Tarou Card=0.01|[Costume] Baby Wolf In Mouth (Bound)=?|Rapier=1
+1176	Vitata	35	an_d01_a an_d01_b an_d01_z an_d02_a an_d02_b an_d02_z anthell01 anthell02	Honey=1.75|Royal Jelly=1|Fly Wing=5|Rough Oridecon=0.13|Scell=1|Worm Peeling=25|Green Live=0.45|Vitata Card=0.01|Stiletto=1
+1177	Zenorc	54	orc_d02_a orc_d02_b orc_d02_z orcsdun02	Yellow Herb=0.5|Shining Stone=0.1|Rough Oridecon=0.35|Sticky Mucus=12.5|Old Magicbook=0.03|Zenorc's Fang=27.5|Zenorc Card=0.01
+1178	Zerom	105	in_sphinx1 in_sphinx2 sp_d01_a sp_d01_b sp_d01_z sp_d02_a sp_d02_b sp_d02_z	Iron=0.95|Iron Ore=1.5|Emveretarcon=0.28|Gangster Mask=0.02|Pantie=1|Shackles=0.05|Zerom Card=0.01
+1179	Whisper	46	alde_dun04 ayo_d01_a ayo_d01_b ayo_d01_z ayo_d02_a ayo_d02_b ayo_d02_z ayo_dun01 ayo_dun02 c_tower4 gef_d02_a gef_d02_b gef_d02_z gef_dun02 gl_c01_a gl_c01_b gl_c01_z gl_cas01 gl_sew01 tre_d02_a tre_d02_b tre_d02_z treasure02	Fly Wing=5|Star Dust=0.75|Fabric=26.68|Halo=0.01|Whisper Card=0.01|[Costume] Whisper Mask (Bound)=?|Gladius=?
+1180	Nine Tail	72	pay_d03_a pay_d03_b pay_d03_z pay_d04_a pay_d04_b pay_d04_z pay_dun03 pay_dun04	Panacea=1.75|Royal Jelly=1.25|Old Blue Box=0.5|Dead Branch=0.5|Glass Bead=1|Rough Oridecon=0.5|Nine Tails=23.28|Nine Tail Card=0.01|Broadsword=?
+1185	Whisper	34	gl_c02_a gl_c02_b gl_c02_z gl_cas02 pay_d03_a pay_d03_b pay_d03_z pay_dun03	Star Dust=0.05|Fabric=0.5|Dirk=1
+1188	Bon Gun	59	pay_d02_a pay_d02_b pay_d02_z pay_d03_a pay_d03_b pay_d03_z pay_dun02 pay_dun03	Yellow Herb=6.25|Amulet=0.08|Worn Out Scroll=0.3|Short Daenggie=27.5|Bongun Card=0.01|Bongun Hat=0.01|Old Portrait=0.2|[Costume] Bongun Hat (Bound)=?
+1189	Orc Archer	78	alde_dun02	Red Herb=7|White Herb=4.5|Fang=23.28|Orc Archer Bow=0.01|Steel Arrow=5|Arrow of Wind=12.5|Stone Arrow=12.5|Orc Archer Card=0.01|Scimitar=?
+1190	Orc Lord	66	b_gef_f10 b_gef_f10_z	Elunium=21.34|Bloody Axe=2|力量戒指=2|Orc Lord Card=0.01|Grand Circlet=2
+1191	Mimic	56	ama_d03_a ama_d03_b ama_d03_z ama_dun03 c_tower2 c_tower3 c_tower4 gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_chu_a gl_chu_b gl_chu_z gl_church gl_chy_a gl_chy_b gl_chy_z gl_chyard in_sphinx3 in_sphinx4 in_sphinx5 lou_d02_a lou_d02_b lou_d02_z lou_dun02 moc_pryd03 moc_pryd04 moc_pryd06 pry_d03_a pry_d03_b pry_d03_z pry_d04_a pry_d04_b pry_d04_z pry_d06_a pry_d06_b pry_d06_z sp_d03_a sp_d03_b sp_d03_z sp_d04_a sp_d04_b sp_d04_z sp_d05_a sp_d05_b sp_d05_z tow_d02_a tow_d02_b tow_d02_z tow_d03_a tow_d03_b tow_d03_z	Old Blue Box=0.23|Rough Elunium=1.35|Trap=6|Mimic Card=0.01|[Costume] Sunglasses (Bound)=?|Book=?|Bible=?|Sage's Diary=?
+1192	Wraith	77	gl_chu_a gl_chu_b gl_chu_z gl_church gl_chy_a gl_chy_b gl_chy_z gl_chyard	Red Gemstone=3.25|2 Carat Diamond=0.03|Fabric=29.1|Wedding Veil=0.05|Wraith Card=0.01|Cloak=0.05|Staff=?
+1193	Alarm	88	c_tower3 c_tower4 tow_d03_a tow_d03_b tow_d03_z	Zargon=7.5|Oridecon=0.53|Clock Hands=26.68|Clip=0.01|Alarm Card=0.01|Skull=7.5|Clock Tower Key=0.1|[Costume] 鐘怪假面=?|Tights=?|Arc Wand=?
+1194	Arclouse	107	alde_dun01 gl_dun01 gl_sew01 moc_pryd06 pry_d06_a pry_d06_b pry_d06_z	Red Gemstone=1.5|Zargon=12.5|Sticky Mucus=15|Solid Shell=4|Great Nature=0.1|Round Shell=17.5|Arclouse Card=0.01|[Costume] Papa Shovel Hat (Bound)=?
+1195	Rideword	74	c_tower1 c_tower2 c_tower3 c_tower4 gl_c01_a gl_c01_b gl_c01_z gl_c02_a gl_c02_b gl_c02_z gl_cas01 gl_cas02 gl_in01 gl_k01_a gl_k01_b gl_k01_z gl_knt01 tow_d01_a tow_d01_b tow_d01_z tow_d02_a tow_d02_b tow_d02_z tow_d03_a tow_d03_b tow_d03_z	Old Magicbook=0.1|Worn-out Page=24.25|Book of Billows=0.02|Book of Mother Earth=0.02|Book of the Blazing Sun=0.01|Book of Gust of Wind=0.01|Rideword Card=0.01|[Costume] 飛行魔書帽=?|Book=?
+1196	Skel Prisoner	91	gl_prison1	Red Gemstone=3|Rotten Bandage=17.5|Memento=7.5|Manacles=17.5|Formal Suit=0.01|Shackles=0.18|Skel Prisoner Card=0.01|Bent Spoon=0.5
+1197	Zombie Prisoner	89	gl_pri_a gl_pri_b gl_pri_z gl_prison gl_prison1	Red Gemstone=3|Rotten Bandage=17.5|Elunium=0.56|Worn-out Prison Uniform=17.5|Iron Cain=0.01|Shackles=0.2|Thief Handcuffs=?|Zombie Prisoner Card=0.01|Bent Spoon=0.53|Prison Uniform=?|[Costume] Classic Hat (Bound)=?|Tsurugi=?
+1198	Dark Priest	98	gl_chy_a gl_chy_b gl_chy_z gl_chyard	Blue Potion=0.5|Red Gemstone=2.25|Hand of God=0.01|Book of the Apocalypse=0.03|Glittering Jacket=0.03|Rosary=0.15|Dark Priest Card=0.01|[Costume] Cross Hat (Bound)=?|Halberd=?
+1199	Punk	82	c_tower1 c_tower2 tow_d01_a tow_d01_b tow_d01_z tow_d02_a tow_d02_b tow_d02_z	Yellow Gemstone=4|Moth Dust=15|Witch Starsand=5|Punk Card=0.01|Mold Powder=26.68|Pacifier=0.5|Hood=0.08|Fist=?
+1200	Zherlthsh	105	gl_prison1	Queen's Whip=0.5|Masquerade=0.02|Zealotus Card=0.01|Zealotus Mask=?|Executioner's Glove=0.03|Rose Quartz=7.5|Tights=?
+1201	Rybio	98	gl_pri_a gl_pri_b gl_pri_z gl_prison gl_prison1	White Herb=9|Izidor=0.15|Oridecon=0.5|Necklace of Oblivion=0.05|Tongue=19.4|Rybio Card=0.01|Executioner's Glove=0.02|Guardian Knight's Sword=?|Arbalest=?
+1202	Phendark	102	gl_prison1	White Herb=9|Oridecon=0.75|Tongue=19.4|Electric Wire=0.5|Phendark Card=0.01|Executioner's Glove=0.02
+1206	Anolian	109	gl_dun01 gl_sew04	Royal Jelly=0.03|Oridecon=0.67|Formal Suit=?|Anolian Card=0.01|Anolian Skin=24.25|Red Scarf=0.05|Crystal Arrow Quiver=?|[Costume] Party Member Recruitment Hat (Bound)=?|Damascus=?|戰鬥虎蜥人娃娃=?
+1207	Sting	104	gl_dun01 gl_sew03	Great Nature=0.13|Coal=0.65|Sting Card=0.01|Sting Hat=?|Mud Lump=24.25|Silk Ribbon=0.05|Magician's Gloves=?|[Costume] Sting Hat (Bound)=?|Plate=?
+1208	Wander Man	120	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_in01	Old Card Album=0.01|Oridecon=1.09|Muramasa=0.01|Romantic Leaf=0.03|Wanderer Outer=?|Wander Man Card=0.01|Skull=24.25|[Costume] Wanderer's Sakkat (Bound)=?|浸溼的頭骨=?
+1209	Cramp	82	alde_dun03 gl_dun01 gl_prison1 gl_sew02 gl_step mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun03	Blue Herb=0.35|Monster's Feed=5|Lemon=1.25|Sapphire=0.4|Glass Bead=0.55|Oridecon=0.48|Cramp Card=0.01|Claw of Rat=23.28|Ring Pommel Saber=?|Bastard Sword=?
+1211	Brilight	75	alde_dun02	White Herb=13|Rough Elunium=1.1|Zargon=6|Wind of Verdure=1|Brilight Card=0.01|Glitter Shell=26.68|Jamadhar=?
+1213	High Orc	85	alde_dun02	Yellow Herb=4.5|Rough Oridecon=0.98|Zargon=6.5|Orcish Voucher=37.5|Steel=0.45|Orcish Axe=0.05|High Orc Card=0.01|Ogre Tooth=12.5|[Costume] 獸人頭盔=?|Chain Mail=?|Knuckle Duster=?|浸溼的犬齒=?
+1214	Choco	57	maz_d01_a maz_d01_b maz_d01_z prt_maze01 um_fild02 um_fild04	Banana=25|Banana Juice=5|Yggdrasil Berry=0.01|Tropical Banana=0.1|Yoyo Tail=35|Elunium=0.27|Choco Card=0.01|Claw of Monkey=26.68
+1216	Penomena	86	alde_dun03	Panacea=1|Red Gemstone=2.75|Amethyst=0.08|Sticky Mucus=35|Tentacle=40|Penomena Card=0.01|Coral Reef=24.25|[Costume] 嘴刁清涼汽水=?|Boots=?|Claw=?|Erupting Flame Katar=0.01
+1219	Knight Of Abyss	122	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_k01_a gl_k01_b gl_k01_z gl_knt01 gl_knt02 glast_01	Elunium=1.85|Reins=26.68|Battle Hook=0.13|Lord's Clothes=0.01|Abysmal Knight Card=0.01|Blade of Darkness=0.03|[Costume] Abyss Helm (Bound)=?|Lance=?
+1242	Marin	40	pay_f04_a pay_f04_b pay_f04_z pay_fild04 xma_d01_a xma_d01_b xma_d01_z xma_f01_a xma_f01_b xma_f01_z xmas_dun01 xmas_fild01	Blue Herb=0.38|Candy=1.75|Fly Wing=5|Lv.1 Frost Diver=0.5|Garlet=16|Sticky Mucus=7.5|Marin Card=0.01|Poring Hat=0.01|Wand=?
+1243	Sasquatch	88	prt_maze02 xma_f01_a xma_f01_b xma_f01_z xmas_fild01	White Herb=4|Opal=0.15|Rough Elunium=0.45|Zargon=3.75|Bear's Footskin=25|Sasquatch Card=0.01|Panda Hat=0.01|[Costume] White Bear Hat (Bound)=?|Lance=?|Feather Wrapped in Flames=?
+1244	Jakk Xmas	65	gef_d01_a gef_d01_b gef_d01_z gef_dun01 ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	雷吉亞裝備自選箱=?|菁英獵人徽章=?
+1245	Gobline Xmas	58	gef_f11_a gef_f11_b gef_f11_z gef_fild11 prt_f11_a prt_f11_b prt_f11_z prt_fild11 ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	雷吉亞裝備自選箱=?|菁英獵人徽章=?
+1246	Cookie Xmas	74	xma_d01_a xma_d01_b xma_d01_z xma_d02_a xma_d02_b xma_d02_z xmas_dun01 xmas_dun02	Red Herb=8.5|Well-Baked Cookie=20|Gift Box=0.03|Pearl=0.23|Zargon=1|Christmas Cookie Card=0.01|Hood=0.13|Crossbow=?
+1247	Antonio	90	ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	雷吉亞裝備自選箱=?|雷吉亞裝備+4寶箱=?|雷吉亞裝備+7寶箱=?
+1248	Cruiser	82	xma_d02_a xma_d02_b xma_d02_z xmas_dun02	Fly Wing=5|Rough Oridecon=0.44|Scell=17.5|Rough Wind=0.03|Manacles=4.5|Monk Hat=0.01|Cruiser Card=0.01|Runestone Wrapped in Flames=?
+1249	Mystcase	78	xma_d02_a xma_d02_b xma_d02_z xmas_dun02	Candy=1.7|Candy Cane=0.45|Piece of Cake=10|Fly Wing=5|Old Blue Box=0.1|Pearl=0.75|2 Carat Diamond=0.03|Myst Case Card=0.01|[Costume] Angel's Mini Silk Hat (Bound)=?|Saint's Robe=?
+1253	Gargoyle	100	gl_d02_a gl_d02_b gl_d02_z gl_dun01 gl_dun02 gl_sew01 gl_sew02 gl_sew03 gl_sew04 gl_step glast_01	Rough Elunium=1.19|Zargon=19.4|Little Evil Wing=2.5|Mute Arrow=10|Bow Thimble=0.01|Gargoyle Card=0.01|[Costume] Tear (Bound)=?|Wire Whip=?|Hunter Bow=?
+1254	Raggler	57	cmd_fild07	Fly Wing=5|Concentration Potion=1|Rough Oridecon=0.16|Feather of Birds=25|Wind of Verdure=0.45|Goggles=0.04|Raggler Card=0.01|Cyfar=15|Trident=?
+1255	Neraid	98	bea_d01_a bea_d01_b bea_d01_z beach_dun	Blue Herb=1.15|Grape=1.25|Rough Elunium=0.9|Elunium=0.19|Earthworm Peeling=25.5|Nereid Card=0.01|Cyfar=5|Whip=?|Morning Star=?
+1256	Pest	89	bea_d01_a bea_d01_b bea_d01_z beach_dun tur_d01_a tur_d01_b tur_d01_z tur_d02_a tur_d02_b tur_d02_z tur_dun01 tur_dun02	Anodyne=0.5|Animal Blood=0.05|Red Gemstone=1.25|Rough Oridecon=0.58|Earthworm Peeling=27.5|Pest Card=0.01|Brigan=1|Gladius=1
+1257	Injustice	95	gl_pri_a gl_pri_b gl_pri_z gl_prison gl_prison1	Steel=1.5|Injustice Card=0.01|Cyfar=17.5|Brigan=26.68|Prison Guard=?|Lance=?
+1258	Goblin Archer	66	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=3|Grape=1.5|Scell=5|Iron=1.25|Oridecon Arrow=15|Goblin Mask=0.02|Goblin Archer Card=0.01|Composite Bow=0.13
+1260	Dark Frame	76	gl_c01_a gl_c01_b gl_c01_z gl_cas01 gl_in01	Red Frame=5|Crystal Mirror=0.02|Star Crumb=0.4|Dark Frame Card=0.01|Brigan=23.28|Cloak=0.15
+1261	Wild Rose	91	um_fild04	Monster's Feed=3|Rotten Fish=0.18|Witherless Rose=0.25|Big Ribbon=0.01|Wild Rose Card=0.01|Nut Shell=0.6|Cyfar=26.68|[Costume] Drooping Wild Rose (Bound)=?|Thief Clothes=0.01|Sword Mace=?|Crystal Wrapped in Flames=?
+1262	Mutant Dragon	84	cmd_fild03	Rotten Bandage=2.5|Dragon Canine=2.5|Dragon Scale=2.5|Mutant Dragonoid Card=0.01|Brigan=24.25|Pyroxene=7.5|Dagger=?
+1263	Wind Ghost	97	gl_step	Lv.5 Lightning Bolt=0.5|Zargon=22.8|Skel-Bone=30|Rough Wind=0.5|Evil Bone Wand=0.01|Wind Ghost Card=0.01|Skull=2.5|Hammer=?|浸溼的遺骨=?
+1264	Merman	60	iz_d04_a iz_d04_b iz_d04_z iz_dun04	Lemon=2|Aquamarine=0.2|Rough Oridecon=1.02|Mystic Frozen=0.18|Ancient Lips=6.5|Merman Card=0.01|[Costume] Splashing Cat Shampoo Hat (Bound)=?|Trident=?
+1265	Cookie	70	xma_d01_a xma_d01_b xma_d01_z xma_d02_a xma_d02_b xma_d02_z xmas_dun01 xmas_dun02	Candy=1.6|Candy Cane=0.75|Well-Baked Cookie=15|Fly Wing=5|Cookie Card=0.01|Lv.3 Heal=0.5|Boots=?|Sandals=0.15|[Costume] Honey Dipper (Bound)=?
+1266	Aster	60	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02 cmd_fild04 cmd_fild07	Yellow Herb=1|Apple=0.5|Fly Wing=5|Zargon=0.3|Sticky Mucus=2.5|Single Cell=6|Aster Card=0.01|Coral Reef=0.2
+1267	Carat	103	gl_c01_a gl_c01_b gl_c01_z gl_cas01	White Herb=7.25|Ice Cream=5|High Heels=0.03|Carat Card=0.01|Joker Jester=0.01|Brigan=16|[Costume] Jester Hat (Bound)=?|Lute=?
+1268	Bloody Knight	116	gl_knt02	Helm=0.23|Brigan=24.25|Plate=?
+1269	Clock	81	c_tower2 c_tower4 tow_d02_a tow_d02_b tow_d02_z	White Herb=9.5|Lemon=1.6|Elunium=0.82|Clock Hands=26.68|Clock Card=0.01|Clock Tower Key=0.15|Key of the Underground=0.15|Thief Clothes=?|[Costume] 念動齒輪=?|Waghnak=?
+1270	C Tower Manager	90	c_tower1 c_tower2 c_tower3 c_tower4 tow_d01_a tow_d01_b tow_d01_z tow_d02_a tow_d02_b tow_d02_z tow_d03_a tow_d03_b tow_d03_z	Hinalle Leaflet=4.25|Steel=2.5|Clock Hands=26.68|Memory Book=0.01|Tower Keeper Card=0.01|Clock Tower Key=10|Key of the Underground=10|Brigan=26.68
+1271	Alligator	68	cmd_fild03	Yggdrasil Seed=0.01|Rough Oridecon=0.65|Zargon=5|Worn-out Prison Uniform=3|Alligator Card=0.01|Anolian Skin=10|[Costume] Straw Hat (Bound)=?|Rapier=?|Wire Whip=?
+1272	Dark Lord	96	b_gl_chy b_gl_chy_z	Elunium=25.71|Grimtooth=1.5|Evil Bone Wand=4|Mage Coat=1.5|Dark Lord Card=0.01|Coif=?|Bone Helm=0.05|Ancient Cape=0.5
+1273	Orc Lady	54	gef_f10_a gef_f10_b gef_f10_z gef_fild03 gef_fild10	Fly Wing=5|Wedding Veil=0.01|Wedding Dress=0.01|Earring=0.01|Orc Lady Card=0.01|Cyfar=23.28|Lv.6 Cookbook=0.02|[Costume] Sweet Chef Hat (Bound)=?|Puente Robe=0.02|Ring Pommel Saber=0.01
+1274	Megalith	65	bea_d02_a bea_d02_b bea_d02_z beach_dun2	Rough Elunium=1.04|Zargon=0.5|Elunium=0.31|Megalith Card=0.01|Stone=5
+1275	Alice	100	gl_c01_a gl_c01_b gl_c01_z gl_c02_a gl_c02_b gl_c02_z gl_cas01 gl_cas02 gl_in01 gl_k01_a gl_k01_b gl_k01_z gl_knt01 gl_knt02	Old Broom=0.2|Crystal Pumps=0.02|Alice Card=0.01|Small Ribbons=0.01|Wild Rose Hat=?|Alice's Apron=12.5|Katar=?|浸溼的圍裙=?
+1276	Raydric Archer	82	gl_c02_a gl_c02_b gl_c02_z gl_cas02 gl_k01_a gl_k01_b gl_k01_z gl_knt01 gl_knt02	Elunium=0.53|Sharp Arrow=10|Raydric Archer Card=0.01|Brigan=23.28|Chain Mail=0.01|Hora=?
+1277	Greatest General	66	pay_d03_a pay_d03_b pay_d03_z pay_d04_a pay_d04_b pay_d04_z pay_dun03 pay_dun04 pay_fild10	Yellow Herb=1.25|Authoritative Badge=1.5|Lv.3 Earth Spike=0.5|Trunk=10|Stop Post=0.01|Greatest General Card=0.01|Brigan=10|[Costume] Judge Hat (Bound)=?|Club=0.5
+1278	Stalactic Golem	68	bea_d02_a bea_d02_b bea_d02_z beach_dun2	Rough Elunium=1.25|Elunium=0.82|Great Nature=0.15|Star Crumb=1.25|Stalactic Golem Card=0.01|Mud Lump=10|Brigan=24.25|[Costume] Monochrome Cap (Bound)=?|Guisarme=?
+1279	Tri Joint	66	bea_d02_a bea_d02_b bea_d02_z beach_dun2	Aloevera=1|Rough Elunium=0.53|Solid Shell=1.9|Green Live=0.8|Star Dust=0.7|Tri-Joint Card=0.01|Cyfar=0.5
+1280	Steam Goblin	66	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Rough Elunium=0.62|Scell=12.5|Iron=1.5|Steel=0.28|Coal=1.6|Goblin Steamrider Card=0.01|Cyfar=19.4|Chain=?
+1281	Sageworm	70	gl_c01_a gl_c01_b gl_c01_z gl_cas01 gl_in01	Lv.5 Cold Bolt=0.5|Lv.5 Fire Bolt=0.5|Earthworm Peeling=15|Worn-out Page=5|Sage Worm Card=0.01|Ph.D Hat=0.01|[Costume] Ph.D Hat (Bound)=?|Jur=?
+1283	Chimera	125	gl_c02_a gl_c02_b gl_c02_z gl_cas02	Lemon=5|Oridecon=0.8|Horrendous Hair=12.5|War Axe=0.01|Great Axe=0.01|Chimera Card=0.01|Brigan=26.68|Citrin=7.5|Katar=?
+1291	Wraith Dead	121	gld_dun04 gld_dun04_2	Old Blue Box=0.02|Red Gemstone=3.5|3 Carat Diamond=0.03|Fabric=22.07|Wedding Veil=0.05|Wraith Dead Card=0.01|Guild Agit Coin=?
+1293	Cremy Fear	117	gld_dun03 gld_dun03_2	Honey=2.75|Mastela Fruit=0.25|Powder of Butterfly=22.75|Creamy Fear Card=0.01|WoE Violet Potion 50ea Box=0.1
+1295	Owl Baron	120	gl_c01_a gl_c01_b gl_c01_z gl_cas01	Lv.5 Lightning Bolt=0.5|Soul Staff=0.01|Gentleman's Staff=0.01|Owl Baron Card=0.01|Magician Hat=0.03|Soft Feather=12.5|Tattered Clothes=17.5|Gakkung Bow=?
+1297	Ancient Mummy	114	moc_pryd06 pry_d06_a pry_d06_b pry_d06_z	Rough Oridecon=0.75|Rough Elunium=0.5|Rotten Bandage=22.07|Memento=9|Silver Ring=0.75|Ancient Mummy Card=0.01
+1298	Zombie Master	119	gld_dun04 gld_dun04_2	Ruby=1|Opal=0.5|Sticky Mucus=7.5|Horrendous Mouth=7.5|Zombie Master Card=0.01|Tattered Clothes=22.07|WoE Violet Potion 50ea Box=0.05|Guild Agit Coin=?
+1299	Goblin Leader	66	gef_f11_a gef_f11_b gef_f11_z gef_fild11	Yellow Herb=3.25|Rough Oridecon=0.6|Steel=4|Goblin Leader Card=0.01|Goblin Leader Mask=0.25|Angry Snarl=0.05|Brigan=7.5|Shield=0.01
+1300	Caterpillar	121	gld_dun03 gld_dun03_2	Old Blue Box=0.02|Feather=15|Great Nature=0.25|Star Crumb=0.5|Caterpillar Card=0.01|Brigan=26.68
+1302	Dark Illusion	96	gl_chy_a gl_chy_b gl_chy_z gl_chyard	White Herb=7.75|Mastela Fruit=0.6|Evil Bone Wand=0.02|Dark Illusion Card=0.01|Bone Helm=0.01|Brigan=26.68|Ragamuffin Manteau=0.02
+1303	Giant Honet	120	gld_dun02 gld_dun02_2	Honey=6|Mastela Fruit=0.06|Royal Jelly=2.75|Pearl=0.1|Giant Hornet Card=0.01|WoE Violet Potion 50ea Box=0.05
+1305	Ancient Worm	121	gld_dun02 gld_dun02_2	Sticky Mucus=17.5|Bug Leg=22.07|Round Shell=3.4|Ancient Worm Card=0.01|Brigan=12.5|Boots=0.05
+1306	Leib Olmai	118	gld_dun01 gld_dun01_2	Honey=2.5|Puppet=0.6|Bear's Footskin=22.75|Gold=0.01|Poo Poo Hat=0.04|Leib Olmai Card=0.01|Cyfar=4
+1308	Panzer Goblin	62	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Flame Heart=0.8|Iron=1.8|Steel=0.9|Coal=2.9|Panzer Goblin Card=0.01|Cyfar=22.07|Brigan=17.5
+1310	Majoruros	107	gl_d02_a gl_d02_b gl_d02_z gl_dun02	White Herb=9.25|Nose Ring=22.07|Oridecon=0.08|Star Crumb=1.25|Silver Ring=0.8|Majoruros Card=0.01|Beef Head=5|Fist=?|浸溼的鼻環=?
+1311	Gullinbursti	120	gld_dun01 gld_dun01_2	Grape=1.45|Anodyne=0.08|Animal Blood=0.03|Zargon=0.8|Mane=17.5|Angled Glasses=0.01|Belt=0.01|Gullinbursti Card=0.01
+1312	Turtle General	110	b_tur_d04 b_tur_d04_z	Union of Tribe=0.01|聖劍 渾沌=0.4|War Axe=0.03|Pole Axe=0.05|高爾夫球桿=0.04|烏龜將軍 Card=0.01|破裂的硬殼=26.68|Lv.9 Cookbook=1
+1313	Mobster	58	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02	Panacea=2.25|Sapphire=22.8|Zargon=12.5|力量戒指=0.01|Mobster Card=0.01|Melon=2.5|Pineapple=2.5
+1314	Permeter	90	tur_d01_a tur_d01_b tur_d01_z tur_d02_a tur_d02_b tur_d02_z tur_d03_a tur_d03_b tur_d03_z tur_d04_a tur_d04_b tur_d04_z tur_dun01 tur_dun02 tur_dun03 tur_dun04	Red Herb=12.25|Mastela Fruit=0.13|Anodyne=0.01|Zargon=6.2|烏龜外殼=22.07|果樹龜 Card=0.01|Coconut Fruit=1|Stone Fragment=?|懶洋洋的烏龜=?|Gladius=?|Sword Mace=?|浸溼的龜殼=?
+1315	Assulter	100	tur_d03_a tur_d03_b tur_d03_z tur_d04_a tur_d04_b tur_d04_z tur_dun03 tur_dun04	Old Blue Box=0.01|烏龜外殼=22.07|Holy Robe=?|風靈龜 Card=0.01|破裂的鎧甲一角=6|鏽的飛鏢=4.2|寶石鋼盾=?|[Costume] 刺刺龜殼帽=?|Katar=?
+1316	Solider	92	tur_d02_a tur_d02_b tur_d02_z tur_dun02	Yellow Herb=10.5|Honey=4.25|烏龜外殼=22.07|Lord's Clothes=?|岩石龜 Card=0.01|Stone Fragment=4.25|破裂的硬殼=0.32|[Costume] 懶洋洋烏龜=?|Buster=?
+1317	Fur Seal	56	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02	Panacea=1|Fly Wing=5|Glass Bead=0.6|Zargon=21.83|Fur Seal Card=0.01|Cyfar=6|[Costume] Chewy Gelato (Bound)=?|Coat=0.03|Guisarme=0.01
+1318	Heater	98	tur_d03_a tur_d03_b tur_d03_z tur_d04_a tur_d04_b tur_d04_z tur_dun03 tur_dun04	Royal Jelly=0.7|火球術等級5=0.5|烏龜外殼=22.07|火焰龜 Card=0.01|燃燒一半的木材=6.25|破裂的硬殼=3.75
+1319	Freezer	94	tur_d02_a tur_d02_b tur_d02_z tur_d03_a tur_d03_b tur_d03_z tur_d04_a tur_d04_b tur_d04_z tur_dun02 tur_dun03 tur_dun04	Royal Jelly=0.8|Lv.5 Cold Bolt=0.5|Zargon=9|烏龜外殼=22.07|Glittering Jacket=?|水靈龜 Card=0.01|Ice Cubic=6.25|破裂的硬殼=4.25|冰凍玫瑰=?|[Costume] 趴趴果樹龜=?|浸溼的冰雕玫瑰=?
+1320	Owl Duke	92	c_tower4 gl_c01_a gl_c01_b gl_c01_z gl_cas01	Lv.5 Lightning Bolt=0.5|Crystal Mirror=0.01|Owl Duke Card=0.01|Magician Hat=0.01|Soft Feather=7.5|Tattered Clothes=22.07|Owl D. Stick=?|[Costume] 鴞裊首領帽=?|Two-Handed Axe=?
+1321	Dragon Tail	86	tur_d01_a tur_d01_b tur_d01_z tur_dun01	Solid Shell=4|Round Shell=2|Fancy Flower=0.04|Cap=0.01|Dragon Tail Card=0.01|蜻蜓的翅膀=22.07|[Costume] 嘴叼鉛筆=?|Cloak=?|Finger=?
+1322	Spring Rabbit	88	tur_d01_a tur_d01_b tur_d01_z tur_dun01	White Herb=4|Blue Herb=1|Green Herb=22.5|Feather=12.5|彈簧兔 Card=0.01|玉兔頭飾=?|Cyfar=12.5|Brigan=17.5
+1323	See Otter	57	cmd_fild04	Fly Wing=5|Pearl=0.75|Sapphire=0.25|Glass Bead=3.25|Clam Shell=27.5|Sea-Otter Card=0.01|Cyfar=6|Sea-otter Fur=21.83|Broadsword=?
+1373	Lord Of Death	94	b_nif b_nif_z	破甲短錐=0.05|War Axe=0.01|Pole Axe=0.03|高爾夫球桿=0.01|力量戒指=0.01|死靈騎士 Card=0.01|盾牌的碎片=26.68|閃亮的槍錐=0.05
+1375	The Paper	126	ama_d02_a ama_d02_b ama_d02_z ama_d03_a ama_d03_b ama_d03_z ama_dun02 ama_dun03	Yellow Herb=9|Green Herb=10|紙妖 Card=0.01|光滑的紙=24.74|恐怖的紙刃=16|古錠劍=0.03
+1377	Elder	92	c_tower1 c_tower2 c_tower3 c_tower4 tow_d01_a tow_d01_b tow_d01_z tow_d02_a tow_d02_b tow_d02_z tow_d03_a tow_d03_b tow_d03_z	Old Card Album=0.01|Encyclopedia=0.05|Elder Card=0.01|Key of the Underground=15|Worn-out Magic Scroll=20|Torn Magic Book=7.5|Two-Handed Sword=?
+1380	Driller	84	mjolnir_03 mjolnir_04 mjolnir_05	Yellow Gemstone=19.4|Red Gemstone=17.5|Frill=37.5|Driller Card=0.01|[Costume] Pagdaya (Bound)=?|Arc Wand=?|Lute=?
+1389	Dracula	75	b_gef_d02 b_gef_d02_z	Yggdrasil Berry=23.5|Book of the Apocalypse=0.02|力量戒指=0.02|Dracula Card=?|Ancient Cape=0.08|Ballista=0.03
+1391	Galapago	54	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02 cmd_fild04	Yellow Herb=17.5|Fly Wing=5|Aloevera=0.5|Galapago Card=0.01|Coconut Fruit=1.5|Melon=1.5|Cyfar=26.68|Scimitar=1|Liquid Wrapped in Flames=?
+1392	Rotar Zairo	57	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Fly Wing=5|Garlet=27.5|Zargon=12.5|Steel=2.25|Rotar Zairo Card=0.01|Cyfar=5|Large Jellopy=2.5|[Costume] Surprised Mask (Bound)=?
+1400	Karakasa	100	ama_f01_a ama_f01_b ama_f01_z ama_fild01	Glass Bead=0.15|Zargon=20.37|Trunk=16|傘妖 Card=0.01|光滑的紙=11|竹筒=21.34|油紙=25|利劍=0.03|[Costume] 雨傘帽=?|颶風纏繞的水=?
+1401	Shinobi	123	ama_d02_a ama_d02_b ama_d02_z ama_d03_a ama_d03_b ama_d03_z ama_dun01 ama_dun02 ama_dun03	Ninja Suit=0.01|火忍西怒畢的腰帶=0.5|火忍西怒畢 Card=0.01|破舊之手裏劍=26.68|黑色覆面=10|利劍=0.03|Thief Clothes=0.01|[Costume] 狐狸面具=?
+1402	Poison Toad	121	ama_d02_a ama_d02_b ama_d02_z ama_dun02 ama_f01_a ama_f01_b ama_f01_z ama_fild01	Green Herb=2.7|Royal Jelly=0.01|Cursed Ruby=0.01|金戒指=0.02|牛蛙 Card=0.01|毒粉=12|牛蛙之皮=27.5|[Costume] 青蛙帽=?
+1403	Antique Firelock	123	ama_d02_a ama_d02_b ama_d02_z ama_d03_a ama_d03_b ama_d03_z ama_dun01 ama_dun02 ama_dun03	Yellow Herb=0.2|Panacea=1.25|Yam=1.75|Iron=27.5|Apple of Archer=0.01|武士火槍兵 Card=0.01|Large Jellopy=7
+1404	Miyabi Ningyo	119	ama_d02_a ama_d02_b ama_d02_z ama_d03_a ama_d03_b ama_d03_z ama_dun01 ama_dun02 ama_dun03 ama_f01_a ama_f01_b ama_f01_z ama_fild01	White Herb=7.75|Star Crumb=6.25|米雅畢 Card=0.01|光澤的頭髮=26.68|舊和服=12.5|Professional Cooking Kit=0.05|白骨劍=0.03|[Costume] 米雅畢的長髮=?
+1405	Tengu	127	ama_d03_a ama_d03_b ama_d03_z ama_dun03	Mastela Fruit=0.75|地震術等級5=0.5|天狗 Card=0.01|破碎的酒缸=27.5|天狗的鼻子=17.5|宮廷料理器具=0.1|風魔輪飛鏢=0.03|颶風纏繞的血=?
+1406	Kapha	116	ama_f01_a ama_f01_b ama_f01_z ama_fild01	Aloe Leaflet=11.5|Ment=0.01|釣魚河童 Card=0.01|Cyfar=17.5|黃色碟子=32.5|破刃劍=0.03|風魔飛鏢明淨=0.1|颶風纏繞的寶箱=?
+1408	Blood Butterfly	122	gon_d01_a gon_d01_b gon_d01_z gon_d02_a gon_d02_b gon_d02_z gon_dun01 gon_dun02	Powder of Butterfly=27.5|細刃鞭子=0.01|血蝴蝶 Card=0.01|銳利的觸角=23.04|巨大翅膀=12.5|[Costume] 黃鳳蝶翅膀=?|Waghnak=?
+1409	Rice Cake Boy	90	gon_f01_a gon_f01_b gon_f01_z gon_fild01	Bao=5|Clown Nose=0.01|元宵童子 Card=0.01|竹筒=16|油紙=12.5|慶典面具=15|小風車手裏刀=25|[Costume] 紅色風車髮簪=?
+1410	Live Peach Tree	119	gon_d01_a gon_d01_b gon_d01_z gon_d02_a gon_d02_b gon_d02_z gon_dun01 gon_dun02	Royal Jelly=5|Banana Juice=0.5|Old Blue Box=0.03|Dead Branch=2|猴桃木 Card=0.01|Solid Peach=21.83|[Costume] 猴子毛帽=?|老舊的太極盤=?
+1412	Evil Cloud Hermit	124	gon_d02_a gon_d02_b gon_d02_z gon_d03_a gon_d03_b gon_d03_z gon_dun02 gon_dun03	Cheese=28|Rice Cake=22.5|Bao=34|Lv.5 Lightning Bolt=0.5|Rough Elunium=0.75|惡雲仙人 Card=0.01|片雲=23.28|颶風纏繞的核=?
+1413	Wild Ginseng	117	gon_d03_a gon_d03_b gon_d03_z gon_dun03	Hinalle Leaflet=17.5|Aloe Leaflet=17.5|Strawberry=5|Maneater Blossom=24|Maneater Root=19|人蔘精 Card=0.01
+1415	Baby Leopard	102	gon_d02_a gon_d02_b gon_d02_z gon_dun02 gon_f01_a gon_f01_b gon_f01_z gon_fild01	Meat=10|Rough Oridecon=0.75|小花豹 Card=0.01|花豹外皮=26|花豹指甲=16|Dagger=0.5|颶風纏繞的肉=?
+1416	Wicked Nymph	126	gon_d03_a gon_d03_b gon_d03_z gon_dun03	Oridecon=0.05|琵琶=0.05|妖仙女 Card=0.01|害羞之服=19.89|柔軟的綢緞布=6.9|治癒術等級5=0.5|[Costume] 妖仙女髮簪=?|道士劍=?|修理過的太極盤=?|颶風纏繞的殼=?
+1417	Zipper Bear	117	gon_d01_a gon_d01_b gon_d01_z gon_dun01	Apple=0.45|Honey=4.5|Royal Jelly=2|拉鏈熊 Card=0.01|拉鏈熊毛皮=22.31|魔幻拉鏈=17.5
+1418	Dark Snake Lord	105	b_gon_d03 b_gon_d03_z	Hellfire=0.4|加野矛=2.5|墨蛇君 Card=0.01|Ph.D Hat=0.4|太極盤=29.1|幻藥=4.5|Grave Keeper's Sword=25.5
+1493	Dryad	88	um_fild01	Chemeti Whip=0.01|Romantic Leaf=0.05|Dryad Card=0.01|Pineapple=1.5|Sharp Leaf=15|Brown Root=15|Tough Vines=26.68|Huge Leaf=5|[Costume] Singing Bird (Bound)=?
+1494	Kind Of Beetle	66	mjolnir_07 mjolnir_08 mjolnir_10 pay_fild10	Insect Feeler=5|Worm Peeling=2.5|Beetle King Card=0.01|Solid Husk=32.5|Pincher of Beetle=22.5|[Costume] Mini Propeller (Bound)=?|Guard=0.01|Trident=?
+1495	Stone Shooter	83	um_fild01 um_fild02 um_fild03 um_fild04	Rough Oridecon=0.5|Trunk=10|Stone Shooter Card=0.01|Stone=5|Brown Root=5|Log=25|Strong Branch=25
+1497	Wooden Golem	93	um_fild01 um_fild04	Dead Branch=0.5|Rough Elunium=0.55|Romantic Leaf=0.05|Wooden Golem Card=0.01|Brown Root=20|Wooden Heart=20|Log=25|Trident=?
+1498	Wootan Shooter	87	um_fild01 um_fild02 um_fild03 um_fild04	Banana=5|Wootan Shooter Card=0.01|Banana Hat=0.05|Stone=5|Cacao=0.5|Slingshot=22.5|Elastic Band=17.5|Hammer=?
+1499	Wootan Fighter	87	um_fild01 um_fild02 um_fild03 um_fild04	Meat=22.5|Waghnak=0.02|Wootan Fighter Card=0.01|Banana Hat=0.03|Shoulder Protector=20|Huge Leaf=5|[Costume] Trace of Battle (Bound)=?|Finger=0.01|Slayer=?
+1500	Parasite	98	um_fild03	Blade Whip=0.01|Parasite Card=0.01|Pineapple=4|Thin Trunk=19.4|Sprout=27.5|Soft Blade of Grass=10|Huge Leaf=2.5|[Costume] Firinto Scarf (Bound)=?|Rante Whip=0.01|Rope Wrapped in Flames=?
+1503	Gibbet	105	nif_f01_a nif_f01_b nif_f01_z nif_f02_a nif_f02_b nif_f02_z nif_fild01 nif_fild02 niflheim	Dead Branch=0.05|Red Gemstone=0.5|Cursed Ruby=1.5|鬼娃樹 Card=0.01|吊頸娃娃=9|腐爛的繩子=26.68|原木塊=20.37
+1504	Dullahan	108	nif_f01_a nif_f01_b nif_f01_z nif_f02_a nif_f02_b nif_f02_z nif_fild01 nif_fild02 niflheim	永恆戒指=0.01|無顱武士 Card=0.01|無顱武士的頭盔=16|無顱武士的鎧甲一角=24.25|無顱武士的手套=?|Cloak=0.07|浸溼的高周波刀=?
+1505	Loli Ruri	109	nif_f02_a nif_f02_b nif_f02_z nif_fild02	Elunium=0.5|銀月魔女 Card=0.01|傲慢之像=0.01|黑貓娃娃=4|蝙蝠籠子=25.22|彩色襪子=15|銀月魔女的皮鞋=?|[Costume] 蝙蝠耳朵=?
+1506	Disguise	103	nif_f01_a nif_f01_b nif_f01_z nif_fild01	Honey=0.5|騎乘之徽章=0.03|假面鬼 Card=0.01|紅色圍巾=24.25|糾纏鐵鍊=18.43|[Costume] 假面鬼披肩=?|Muffler=0.01|Ragamuffin Manteau=0.25
+1507	Bloody Murderer	110	nif_f02_a nif_f02_b nif_f02_z nif_fild02	Oridecon=0.5|廚刀=0.02|Mr. Scream=0.25|嗜血怪人 Card=0.01|舊斗篷=20.86|生鏽廚刀=10|扭曲的自畫像=5|卡卡普劍=0.01
+1508	Quve	100	nif_f01_a nif_f01_b nif_f01_z nif_fild01 niflheim	Rough Oridecon=0.05|萬聖魔 Card=0.01|萬聖魔面具=?|毒粉=0.5|黑色布條=16|綠色粘稠物=28.62
+1509	Lude	101	nif_f02_a nif_f02_b nif_f02_z nif_fild02 niflheim	Rough Elunium=0.05|Fabric=5|Halo=0.05|南瓜魂 Card=0.01|綠色粘稠物=28.62|南瓜燈籠=16|Lv.3 Heal=0.5|[Costume] 南瓜魂連帽披肩=?|Book=?|浸溼的灰燼=?
+1510	Hylozoist	102	nif_f01_a nif_f01_b nif_f01_z nif_f02_a nif_f02_b nif_f02_z nif_fild01 nif_fild02 niflheim	Puppet=0.4|Rough Elunium=0.05|兔斯拉 Card=0.01|Angry Snarl=0.01|繡針包=10|斷針=21.83|纏線筒=26.68|綠色粘稠物=1.5
+1511	Amon Ra	69	b_pry_d06 b_pry_d06_z	Yggdrasil Berry=15|Old Card Album=2|Elunium=19.4|Safety Ring=0.25|Amon Ra Card=0.01|Sphinx Hat=0.75|Fragment of Rossata Stone=38.8
+1512	Hyegun	113	lou_d02_a lou_d02_b lou_d02_z lou_d03_a lou_d03_b lou_d03_z lou_dun02 lou_dun03	Amulet=0.5|Elunium=0.05|妖君 Card=0.01|妖君帽=0.5|Brigan=19.4|殭屍娃娃=1.5|克萊爾外套=0.05|[Costume] 妖君帽=?|Boots=0.01
+1513	Civil Servant	115	lou_d03_a lou_d03_b lou_d03_z lou_dun03	Lv.5 Lightning Bolt=0.5|狐仙 Card=0.01|折扇=20.86|貓眼石=10|天籟弓=?
+1514	Dancing Dragon	106	lou_d01_a lou_d01_b lou_d01_z lou_d02_a lou_d02_b lou_d02_z lou_d03_a lou_d03_b lou_d03_z lou_dun01 lou_dun02 lou_dun03	Dragon Scale=5|舞獅 Card=0.01|毛線=15|舞獅之角=15|舞獅的假牙=21.83|小鬼靈=4|[Costume] 金元寶波利帽=?
+1515	Garm Baby	94	xma_f01_a xma_f01_b xma_f01_z xmas_fild01	Frozen Rose=0.5|Hatii Bebe Card=0.01|Ice Cubic=21.83|Pinafore=12.5|Nursing Bottle=7.5|Lv.5 Frost Diver=0.5|Book=?|Crossbow=?|浸溼的冰牙=?
+1516	Increase Soil	103	lou_d01_a lou_d01_b lou_d01_z lou_dun01 lou_f01_a lou_f01_b lou_f01_z lou_fild01	Gold=0.01|Great Nature=0.05|米糕 Card=0.01|Mud Lump=11.5|乾沙子=21.83|[Costume] 古代文官的頭具=?|Muffler=?|Stiletto=?|颶風纏繞的石頭=?
+1517	Li Me Mang Ryang	108	lou_d01_a lou_d01_b lou_d01_z lou_dun01	Spike=0.01|豹皮怪 Card=0.01|豹紋內褲=22.5|小鬼靈=2|荊棘鐵絲=?|[Costume] 豹紋掛耳帽=?|Shoes=?
+1582	Deviling	85	pay_f04_z pay_fild04	Apple=25|Lv.3 Soul Strike=0.5|Zargon=24.25|Black Dyestuffs=0.5|Little Evil Wing=15|Evil Wing=0.5|Blade of Darkness=0.01|[Costume] Evil Wing (Bound)=?
+1583	Tao Gunka	110	b_bea_d01 b_bea_d01_z	White Potion=15|Topaz=5|Rudra Bow=?|Gemmed Sallet=0.03|Binoculars=2|Tao Gunka Card=0.01|Stone Fragment=24.25|Gemstone=24.25
+1584	Tamruan	109	ayo_d02_a ayo_d02_b ayo_d02_z ayo_dun02	塔嚕安 Card=0.01|破裂的鎧甲一角=15|紅色流蘇=24.25|[Costume] 龍王的庇佑=?|Chain Mail=0.02|Bastard Sword=?|颶風纏繞的酒瓶=?
+1586	Leaf Cat	96	ayo_d01_a ayo_d01_b ayo_d01_z ayo_dun01 ayo_f02_a ayo_f02_b ayo_f02_z ayo_fild02	Hinalle Leaflet=1.5|Shrimp=2.5|Lemon=1.25|Yggdrasil Seed=0.01|Fish Tail=5.5|群葉貓 Card=0.01|Huge Leaf=21.83|Leaf Clothes=26.68|貓眼=?|[Costume] 群葉貓帽子=?|Ring Pommel Saber=?|群葉貓的毛=?|群葉貓的鬍鬚=?|颶風纏繞的氣息=?
+1587	Kraben	105	ayo_d01_a ayo_d01_b ayo_d01_z ayo_d02_a ayo_d02_b ayo_d02_z ayo_dun01 ayo_dun02 ayo_f02_a ayo_f02_b ayo_f02_z ayo_fild02	Milk=15|Aloe Leaflet=5|Old Blue Box=0.05|Zargon=17.5|克萊本 Card=0.01|Red Chili=5|竹籃=24.25|Guard=0.01|[Costume] 波利採藥籃=?|古代魔法之杖=?|颶風纏繞的心臟=?
+1588	Orc Xmas	52	gef_f10_a gef_f10_b gef_f10_z gef_fild03 gef_fild10 ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	雷吉亞裝備自選箱=?|菁英獵人徽章=?
+1630	Bacsojin	116	b_lou_d03 b_lou_d03_z	Old Blue Box=25|Black Hair=27.5|Tiara=0.05|白素貞 Card=0.01|害羞之服=15
+1631	Chung E	106	lou_d03_a lou_d03_b lou_d03_z lou_dun03	Honey=2.5|Puppet=0.5|小青 Card=0.01|丸子頭飾=0.25|Cyfar=21|白蛇戒指=?|Hora=?
+1686	Orc Baby	51	gef_f10_a gef_f10_b gef_f10_z gef_fild03 gef_fild10	Milk=25|Fly Wing=5|Orc Helm=0.01|Orc Baby Card=0.01|Large Jellopy=5|Pinafore=0.5|Nursing Bottle=1|Pacifier=0.5|Dirk=?
+1687	Grove	66	cmd_fild01	Green Herb=5|Hinalle Leaflet=5|Aloe Leaflet=7.5|Monster's Feed=10|Aloevera=0.05|Reptile Tongue=5|Grove Card=0.01|Melon=2.5|[Costume] Cute Green Ribbon (Bound)=?|Buster=0.1
+1688	Lady Tanee	112	b_ayo_d02 b_ayo_d02_z	Tropical Banana=20|Elunium=25|嗒妮小姐 Card=0.01|Banana Hat=5|Steamed Desert Scorpions=25|幻想料理器具=5
+2210	Xmas Lunatic	50	ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	【M】字卡=?
+2288	Gld Treasure	99	gld_dun01 gld_dun01_2 gld_dun02 gld_dun02_2 gld_dun03 gld_dun03_2 gld_dun04 gld_dun04_2	Treasure Box=0.5|WoE Violet Potion=20|WoE White Potion=10|WoE Blue Potion=10|WoE Blue Potion 10ea Box=0.5|Heavy Guild Coin Pouch=?|Guild Medal=?
+2380	Xmas Smokey Gift	50	ztw_e03_a ztw_e03_b ztw_e03_z ztw_evt03	【A】字卡=?|【S】字卡=?
+2398	Little Poring	1	prt_f08_a prt_f08_b prt_f08_z prt_fild08	Red Herb=10|Apple=50|Jellopy=90|Sticky Mucus=10|Knife=1|Novice Poring Card=1
+2404	Dead Plankton	9	treasure_n1 treasure_n2	Dew-Laden Moss=0.05|Concentration Potion=0.1|Garlet=0.7|Sticky Mucus=1.7|Alcohol=0.01|Single Cell=20
+2405	Weak Skeleton	18	treasure_n1 treasure_n2	Red Herb=5|Jellopy=15|Skel-Bone=8|Phracon=0.45|Skull Ring=0.15
+2406	Weak Skel Soldier	23	treasure_n2	Red Herb=1.7|Fly Wing=5|Rough Oridecon=0.15|Skel-Bone=13|Memento=0.02|Chain Mail=0.01|Dagger=0.03|Stiletto=0.1
+2604	C2 ZOMBIE PRISONER	89	gl_pri_a gl_pri_b gl_pri_z gl_prison	Red Gemstone=15|Rotten Bandage=87.5|Elunium=2.8|Worn-out Prison Uniform=87.5|Iron Cain=0.05|Shackles=1|Zombie Prisoner Card=0.05|Bent Spoon=2.65
+2606	C4 ZOMBIE	17	pay_d00_a pay_d00_b pay_d00_z pay_dun00	Fly Wing=25|Cursed Ruby=0.3|Opal=3.5|Sticky Mucus=50|Decayed Nail=100|Horrendous Mouth=2.5|Zombie Card=0.5
+2608	C1 YOYO	41	prt_fild03	Banana=37.5|Strawberry=25|Fly Wing=25|Yoyo Doll=0.25|Rough Oridecon=0.6|Yoyo Tail=100|Yoyo Card=0.05|Cacao=22.5
+2610	C3 WORM TAIL	17	pay_fild06	Yellow Herb=1.75|Fly Wing=25|Pointed Scale=100|Green Live=1.5|Emveretarcon=0.65|Wormtail Card=0.05|Green Lace=2.5|Pike=0.75
+2611	C4 WOOTAN FIGHTER	87	um_fild02	Meat=100|Waghnak=0.1|Wootan Fighter Card=0.05|Banana Hat=0.15|Shoulder Protector=100|Huge Leaf=25|Finger=0.05
+2613	C1 WOLF	54	moc_fild03	Monster's Feed=26.25|Strawberry=15|Fly Wing=25|Animal Skin=100|Wolf Claw=100|Emveretarcon=0.5|Wolf Card=0.05|Mantle=0.25
+2615	C3 WILOW	8	pay_f01_a pay_f01_b pay_f01_z pay_fild01	Sweet Potato=50|Tree Root=100|Resin=100|Trunk=5|Fine-grained Trunk=50|Solid Trunk=100|Barren Trunk=100|Willow Card=0.5
+2616	C4 WILD ROSE	91	um_fild04	Monster's Feed=15|Rotten Fish=0.9|Witherless Rose=1.25|Big Ribbon=0.05|Wild Rose Card=0.05|Nut Shell=3|Cyfar=100|Thief Clothes=0.05
+2617	C5 WICKED NYMPH	126	gon_d03_a gon_d03_b gon_d03_z gon_dun03	Oridecon=0.25|琵琶=0.25|妖仙女 Card=0.05|害羞之服=99.45|柔軟的綢緞布=34.5|治癒術等級5=2.5
+2618	C2 WHISPER	46	gl_sew01	Fly Wing=25|Star Dust=3.75|Fabric=100|Halo=0.05|Whisper Card=0.05
+2620	C4 WANDER MAN	120	gl_c02_a gl_c02_b gl_c02_z gl_cas02	Old Card Album=0.05|Oridecon=5.45|Muramasa=0.05|Romantic Leaf=0.15|Wander Man Card=0.05|Skull=100
+2628	C2 VADON	45	iz_d01_a iz_d01_b iz_d01_z iz_dun01	Fly Wing=25|Rough Elunium=1|Garlet=75|Solid Shell=2.5|Nipper=100|Crystal Blue=1|Vadon Card=0.05
+2632	C2 THIEF BUG	23	prt_d04_a prt_d04_b prt_d04_z prt_sewb4	Red Herb=8.75|Fly Wing=25|Jellopy=50|Worm Peeling=100|Iron Ore=6.25|Thief Bug Card=1|Jacket=3
+2633	C3 THIEF BUG	23	prt_d03_a prt_d03_b prt_d03_z prt_sewb3	Red Herb=8.75|Fly Wing=25|Jellopy=50|Worm Peeling=100|Iron Ore=6.25|Thief Bug Card=1|Jacket=3
+2634	C4 THIEF BUG	23	prt_d02_a prt_d02_b prt_d02_z prt_sewb2	Red Herb=8.75|Fly Wing=25|Jellopy=50|Worm Peeling=100|Iron Ore=6.25|Thief Bug Card=1|Jacket=3
+2635	C5 THARA FROG	40	bea_d03_a bea_d03_b bea_d03_z beach_dun3	White Herb=0.75|Fly Wing=25|Sardonyx=0.15|Spawn=100|Scell=15|Sticky Webfoot=50|Emveretarcon=1.15|Thara Frog Card=0.05
+2638	C3 TAROU	22	mjo_d01_a mjo_d01_b mjo_d01_z mjo_dun01	Monster's Feed=25|Fly Wing=25|Ora Ora=0.05|Animal Skin=75|Feather=20|Rat Tail=100|Tarou Card=0.05
+2639	C4 TAMRUAN	109	ayo_d02_a ayo_d02_b ayo_d02_z ayo_dun02	塔嚕安 Card=0.05|破裂的鎧甲一角=75|紅色流蘇=100|Chain Mail=0.1
+2640	C5 STING	104	gl_sew03	Great Nature=0.65|Coal=3.25|Sting Card=0.05|Mud Lump=100|Silk Ribbon=0.25
+2642	C2 STEEL CHONCHON	57	moc_fild13	Fly Wing=25|Garlet=60|Shell=100|Solid Shell=0.75|Wind of Verdure=2.25|Iron=5|Steel=0.75|Steel Chonchon Card=0.05
+2644	C4 STALACTIC GOLEM	68	bea_d02_a bea_d02_b bea_d02_z beach_dun2	Rough Elunium=6.25|Elunium=4.1|Great Nature=0.75|Star Crumb=6.25|Stalactic Golem Card=0.05|Mud Lump=50|Brigan=100
+2645	C5 STAINER	23	prt_f02_a prt_f02_b prt_f02_z prt_fild02	Fly Wing=25|Rough Elunium=0.65|Garlet=52.5|Wind of Verdure=1.75|Iron Ore=7.5|Emveretarcon=0.75|Rainbow Shell=100|Stainer Card=0.05
+2646	C1 SPORE	18	pay_f08_a pay_f08_b pay_f08_z pay_fild08	Red Herb=50|Strawberry=30|Fly Wing=25|Spore Doll=0.5|Mushroom Spore=100|Hat=1.5|Spore Card=0.5|Poison Spore=0.5
+2647	C2 SOLIDER	92	tur_d02_a tur_d02_b tur_d02_z tur_dun02	Yellow Herb=52.5|Honey=21.25|烏龜外殼=100|Lord's Clothes=?|岩石龜 Card=0.05|Stone Fragment=21.25|破裂的硬殼=1.6
+2648	C3 SOLDIER SKELETON	34	pay_d02_a pay_d02_b pay_d02_z pay_dun02	Red Herb=17.5|Fly Wing=25|Rough Oridecon=1.5|Skel-Bone=100|Soldier Skeleton Card=0.05|Chain Mail=0.05|Dagger=0.3|Stiletto=1.25
+2649	C4 SOLDIER SKELETON	34	pay_d01_a pay_d01_b pay_d01_z pay_dun01	Red Herb=17.5|Fly Wing=25|Rough Oridecon=1.5|Skel-Bone=100|Soldier Skeleton Card=0.05|Chain Mail=0.05|Dagger=0.3|Stiletto=1.25
+2651	C1 SOHEE	64	pay_d03_a pay_d03_b pay_d03_z pay_dun03	Authoritative Badge=8.75|Black Hair=100|Skirt of Virgin=1.25|Nurse Cap=0.05|Sohee Card=0.05|Puente Robe=0.15|Muffler=0.15|Stiletto=0.15
+2653	C3 SNAKE	18	pay_fild02	Red Herb=40|Strawberry=100|Fly Wing=25|Snake Scale=100|Venom Canine=40|Emveretarcon=5|Snake Card=0.5|Katana=1
+2654	C4 SMOKIE	31	ayo_f01_a ayo_f01_b ayo_f01_z ayo_fild01	Sweet Potato=20|Fly Wing=25|Zircon=0.05|Racoon Doll=0.05|Animal Skin=100|Raccoon Leaf=100|Kitty Band=0.05|Smokie Card=0.05
+2660	C5 SKEL WORKER	88	mjo_d03_a mjo_d03_b mjo_d03_z mjo_dun03	Fly Wing=25|Rough Elunium=2.25|Iron=10|Steel=2.5|Coal=5|Lantern=100|Skeleton Worker Card=0.05|Safety Helmet=0.05
+2663	C3 SIDE WINDER	91	mjolnir_03	White Herb=25|Rough Oridecon=3.35|Zargon=35|Snake Scale=100|Venom Canine=62.5|Shining Scale=100|Sidewinder Card=0.05|Tsurugi=0.05
+2664	C4 SHINOBI	123	ama_d03_a ama_d03_b ama_d03_z ama_dun03	Ninja Suit=0.05|火忍西怒畢的腰帶=2.5|火忍西怒畢 Card=0.05|破舊之手裏劍=100|黑色覆面=50|利劍=0.15|Thief Clothes=0.05
+2668	C3 SEE OTTER	57	cmd_fild04	Fly Wing=25|Pearl=3.75|Sapphire=1.25|Glass Bead=16.25|Clam Shell=100|Sea-Otter Card=0.05|Cyfar=30|Sea-otter Fur=100
+2670	C5 SCORPION	16	moc_f18_a moc_f18_b moc_f18_z moc_fild18	Yellow Herb=5|Fly Wing=25|Rusty Iron=0.5|Rough Elunium=1.45|Scorpion Tail=100|Solid Shell=5.25|Red Blood=1.75|Scorpion Card=0.05
+2671	C1 SAVAGE BABE	14	mjolnir_09	Meat=12.5|Fly Wing=25|Sweet Milk=1|Animal Skin=100|Feather=21.25|Phracon=2|Savage Babe Card=0.05|Axe=2.5
+2673	C3 SAVAGE	70	mjolnir_07	Grape=7.5|Royal Jelly=0.05|Animal Blood=0.05|Rough Elunium=1.75|Mane=100|Angled Glasses=0.05|Savage Card=0.05|Savage Meat=1.25
+2674	C4 SAND MAN	79	moc_f16_a moc_f16_b moc_f16_z moc_fild16	Rough Elunium=2.95|Great Nature=0.9|Star Dust=5|Grit=100|Sandman Card=0.05|Fine Sand=8.75
+2678	C3 RODA FROG	13	prt_fild00	Green Herb=15|Fly Wing=25|Emerald=0.4|Spawn=25|Sticky Webfoot=100|Roda Frog Card=0.05
+2679	C4 RODA FROG	13	gef_fild01	Green Herb=15|Fly Wing=25|Emerald=0.4|Spawn=25|Sticky Webfoot=100|Roda Frog Card=0.05
+2680	C5 ROCKER	15	prt_f07_a prt_f07_b prt_f07_z prt_fild07	Fly Wing=25|Hinalle=0.5|Rocker Doll=0.5|Grasshopper's Leg=100|Green Feeler=0.25|Rocker Card=0.05|Javelin=4
+2682	C2 RIDEWORD	74	c_tower1 tow_d01_a tow_d01_b tow_d01_z	Old Magicbook=0.5|Worn-out Page=100|Book of Billows=0.1|Book of Mother Earth=0.1|Book of the Blazing Sun=0.05|Book of Gust of Wind=0.05|Rideword Card=0.05
+2683	C3 RICE CAKE BOY	90	gon_f01_a gon_f01_b gon_f01_z gon_fild01	Bao=25|Clown Nose=0.05|元宵童子 Card=0.05|竹筒=80|油紙=62.5|慶典面具=75|小風車手裏刀=100
+2687	C2 REQUIEM	106	in_sphinx2 sp_d02_a sp_d02_b sp_d02_z	Old Blue Box=0.9|Emperium=0.05|Zargon=62.5|Memento=37.5|Horrendous Mouth=87.5|Requiem Card=0.05|Lv.6 Cookbook=0.05|Mantle=0.25
+2691	C2 RAYDRIC	85	gl_k01_a gl_k01_b gl_k01_z gl_knt01	Elunium=2.65|Chivalry Emblem=0.25|Iron Cain=0.05|Raydric Card=0.05|Brigan=100|Chain Mail=0.05
+2694	C5 RAGGLER	57	cmd_fild07	Fly Wing=25|Concentration Potion=5|Rough Oridecon=0.8|Feather of Birds=100|Wind of Verdure=2.25|Goggles=0.2|Raggler Card=0.05|Cyfar=75
+2696	C3 PORING	1	prt_f08_a prt_f08_b prt_f08_z prt_fild08	Apple=50|Fly Wing=25|Unripe Apple=1|Jellopy=100|Sticky Mucus=20|Knife=5|Poring Card=1|Little Unripe Apple=1
+2697	C4 PORING	1	prt_f08_a prt_f08_b prt_f08_z prt_fild08	Apple=50|Fly Wing=25|Unripe Apple=1|Jellopy=100|Sticky Mucus=20|Knife=5|Poring Card=1|Little Unripe Apple=1
+2698	C5 PORING	1	prt_f08_a prt_f08_b prt_f08_z prt_fild08	Apple=50|Fly Wing=25|Unripe Apple=1|Jellopy=100|Sticky Mucus=20|Knife=5|Poring Card=1|Little Unripe Apple=1
+2699	C1 PORING	1	gef_fild07 prt_f08_a prt_f08_b prt_f08_z prt_fild08	Apple=50|Fly Wing=25|Unripe Apple=1|Jellopy=100|Sticky Mucus=20|Knife=5|Poring Card=1|Little Unripe Apple=1
+2703	C5 POPORING	33	pay_f04_a pay_f04_b pay_f04_z pay_fild04	Green Herb=50|Apple=6.25|Grape=10|Fly Wing=25|Garlet=50|Sticky Mucus=100|Poporing Card=0.5|Main Gauche=1
+2704	C1 POISON TOAD	121	ama_d02_a ama_d02_b ama_d02_z ama_dun02	Green Herb=13.5|Royal Jelly=0.05|Cursed Ruby=0.05|金戒指=0.1|牛蛙 Card=0.05|毒粉=60|牛蛙之皮=100
+2705	C2 POISON SPORE	28	mjolnir_06	Blue Herb=1.5|Green Herb=13.75|Fly Wing=25|Mushroom Spore=30|Karvodailnirol=1.25|Hat=0.5|Poison Spore Card=0.05|Poison Spore=100
+2707	C4 PLANKTON	40	iz_d00_a iz_d00_b iz_d00_z iz_dun00	Fly Wing=25|Dew-Laden Moss=0.5|Concentration Potion=1.25|Garlet=7.5|Sticky Mucus=17.5|Alcohol=0.1|Single Cell=100|Plankton Card=0.05
+2712	C4 PICKY	10	moc_f12_a moc_f12_b moc_f12_z moc_fild12	Red Herb=50|Milk=50|Fly Wing=25|Feather of Birds=100|Feather=50|Picky Egg Card=1|Egg Shell=1.5|Tiny Egg Shell=1
+2713	C5 PHEN	52	iz_d03_a iz_d03_b iz_d03_z iz_dun03	Meat=25|Aquamarine=0.15|Rough Oridecon=0.65|Fin=12.5|Sharp Scale=50|Fish Tail=100|Phen Card=0.05
+2714	C1 PETIT	86	gef_fild08	White Herb=25|Aloevera=0.4|Rough Oridecon=3.5|Dragon Canine=100|Dragon Tail=7.5|Earth Petite Card=0.05|Petite's Tail=2.5
+2715	C2 PETIT	86	gef_fild06	White Herb=25|Aloevera=0.4|Rough Oridecon=3.5|Dragon Canine=100|Dragon Tail=7.5|Earth Petite Card=0.05|Petite's Tail=2.5
+2717	C4 PENOMENA	86	alde_dun03	Panacea=5|Red Gemstone=13.75|Amethyst=0.4|Sticky Mucus=100|Tentacle=100|Penomena Card=0.05|Coral Reef=100|[Costume] 嘴刁清涼汽水=?|Erupting Flame Katar=0.05
+2718	C5 PECOPECO	27	moc_fild02	Yellow Herb=5|Orange=25|Fly Wing=25|Bill of Birds=100|Peco Peco Card=0.05|Sandals=0.5|Wand=2.5
+2719	C1 PASANA	118	in_sphinx5 sp_d05_a sp_d05_b sp_d05_z	Rough Elunium=0.5|Undershirt=2.5|Pasana Card=0.05|Broken Sword=100|Honey Pot=62.5
+2720	C2 PARASITE	98	um_fild03	Blade Whip=0.05|Parasite Card=0.05|Pineapple=20|Thin Trunk=97|Sprout=100|Soft Blade of Grass=50|Huge Leaf=12.5|Rante Whip=0.05
+2721	C3 OWL DUKE	92	c_tower4	Lv.5 Lightning Bolt=2.5|Crystal Mirror=0.05|Owl Duke Card=0.05|Magician Hat=0.05|Soft Feather=37.5|Tattered Clothes=100
+2722	C4 ORK WARRIOR	52	gef_f10_a gef_f10_b gef_f10_z gef_fild10	Fly Wing=25|Rough Oridecon=1|Orcish Voucher=100|Orcish Axe=0.15|Cigarette=0.1|Orc Warrior Card=0.05|Battle Axe=0.25
+2723	C5 ORC ZOMBIE	51	orc_d01_a orc_d01_b orc_d01_z orcsdun01	Emperium=0.05|Sticky Mucus=75|Orc Claw=100|Orc Zombie Card=0.05
+2724	C1 ORC SKELETON	53	orc_d02_a orc_d02_b orc_d02_z orcsdun02	Green Herb=1.25|Rough Elunium=2|Orc's Fang=100|Skel-Bone=87.5|Orc Helm=0.05|Orc Skeleton Card=0.05
+2725	C2 ORC LADY	54	gef_fild03	Fly Wing=25|Wedding Veil=0.05|Wedding Dress=0.05|Earring=0.05|Orc Lady Card=0.05|Cyfar=100|Lv.6 Cookbook=0.1|Puente Robe=0.1
+2737	C4 MYSTCASE	78	xma_d02_a xma_d02_b xma_d02_z xmas_dun02	Candy=8.5|Candy Cane=2.25|Piece of Cake=50|Fly Wing=25|Old Blue Box=0.5|Pearl=3.75|2 Carat Diamond=0.15|Myst Case Card=0.05
+2739	C1 MUMMY	55	moc_pryd03 pry_d03_a pry_d03_b pry_d03_z	Yellow Herb=21.25|Panacea=6.25|Rough Oridecon=2.5|Rotten Bandage=100|Memento=13.75|Glove=0.05|Silver Ring=0.25|Mummy Card=0.05
+2740	C2 MUMMY	55	moc_pryd02 pry_d02_a pry_d02_b pry_d02_z	Yellow Herb=21.25|Panacea=6.25|Rough Oridecon=2.5|Rotten Bandage=100|Memento=13.75|Glove=0.05|Silver Ring=0.25|Mummy Card=0.05
+2741	C3 MUKA	25	moc_fild01	Red Herb=25|Green Herb=10|Fly Wing=25|Cactus Needle=100|Green Live=1.75|Iron Ore=6.25|Muka Card=0.05|Guisarme=1.25
+2746	C3 MIYABI NINGYO	119	ama_dun01	White Herb=38.75|Star Crumb=31.25|米雅畢 Card=0.05|光澤的頭髮=100|舊和服=62.5|Professional Cooking Kit=0.25|白骨劍=0.15
+2748	C5 MINOROUS	58	moc_pryd05 pry_d05_a pry_d05_b pry_d05_z	Lemon=7.5|Rough Oridecon=4.9|Nose Ring=100|Hammer of Blacksmith=0.25|Axe=5|Minorous Card=0.05|Beef Head=2.5
+2749	C1 MINOROUS	58	in_sphinx4 sp_d04_a sp_d04_b sp_d04_z	Lemon=7.5|Rough Oridecon=4.9|Nose Ring=100|Hammer of Blacksmith=0.25|Axe=5|Minorous Card=0.05|Beef Head=2.5
+2753	C5 MIMIC	56	moc_pryd06 pry_d06_a pry_d06_b pry_d06_z	Old Blue Box=1.15|Rough Elunium=6.75|Trap=30|Mimic Card=0.05
+2754	C1 METALLER	66	cmd_fild09	Singing Plant=0.5|Shell=75|Grasshopper's Leg=100|Red Blood=1.5|Metaller Card=0.05
+2757	C4 MERMAN	60	iz_d04_a iz_d04_b iz_d04_z iz_dun04	Lemon=10|Aquamarine=1|Rough Oridecon=5.1|Mystic Frozen=0.9|Ancient Lips=32.5|Trident=0.1|Merman Card=0.05|Trident=?
+2759	C1 MEDUSA	102	bea_d01_a bea_d01_b bea_d01_z beach_dun	Animal Blood=5|Pearl=6.25|Necklace of Wisdom=0.1|Horrendous Hair=100|Medusa Card=0.05
+2760	C2 MARTIN	78	mjo_d02_a mjo_d02_b mjo_d02_z mjo_dun02	Fly Wing=25|Mole Whiskers=100|Mole Claw=100|Goggles=0.15|Martin Card=0.05|Safety Helmet=0.05|Battered Pot=0.25|Jur=0.25
+2761	C3 MARIONETTE	90	gl_in01	Lv.5 Fire Wall=2.5|Golden Hair=100|Stellar=0.15|Crystal Pumps=0.05|Brooch=0.05|Marionette Card=0.05|Marionette Doll=0.1
+2763	C5 MARDUK	109	in_sphinx3 sp_d03_a sp_d03_b sp_d03_z	Book of the Devil=0.5|Lv.5 Fire Bolt=2.5|Flame Heart=0.9|Cultish Masque=100|Wand of Occult=0.1|Acolyte Gloves=0.05|Marduk Card=0.05
+2765	C2 MANDRAGORA	13	gef_f04_a gef_f04_b gef_f04_z gef_fild04	Green Herb=20|Fly Wing=25|Four-Leaf Clover=0.01|Stem=100|Green Live=3|Mandragora Card=0.05|Spear=1.5
+2767	C4 MAJORUROS	107	gl_d02_a gl_d02_b gl_d02_z gl_dun02	White Herb=46.25|Nose Ring=100|Oridecon=0.4|Star Crumb=6.25|Silver Ring=4|Majoruros Card=0.05|Beef Head=25
+2768	C5 MAGNOLIA	63	prt_fild09	Yellow Herb=10|Black Ladle=1|Garlet=20|Scell=2.5|Zargon=0.25|Magnolia Card=0.05|Old Frying Pan=100|Professional Cooking Kit=0.15
+2770	C2 LUNATIC	3	prt_f08_a prt_f08_b prt_f08_z prt_fild08	Carrot=100|Fly Wing=25|Rainbow Carrot=1|Clover=100|Feather=100|Clown Nose=0.2|Lunatic Card=1|Sword=5
+2771	C3 LUNATIC	3	prt_fild01	Carrot=100|Fly Wing=25|Rainbow Carrot=1|Clover=100|Feather=100|Clown Nose=0.2|Lunatic Card=1|Sword=5
+2772	C4 LUDE	101	niflheim	Rough Elunium=0.25|Fabric=25|Halo=0.25|南瓜魂 Card=0.05|綠色粘稠物=100|南瓜燈籠=80|Lv.3 Heal=2.5
+2774	C1 LOLI RURI	109	nif_f02_a nif_f02_b nif_f02_z nif_fild02	Elunium=2.5|瘋兔別針=0.15|銀月魔女 Card=0.05|傲慢之像=0.05|黑貓娃娃=20|蝙蝠籠子=100|彩色襪子=75
+2775	C2 LIVE PEACH TREE	119	gon_d02_a gon_d02_b gon_d02_z gon_dun02	Royal Jelly=25|Banana Juice=2.5|Old Blue Box=0.15|Dead Branch=10|猴桃木 Card=0.05|Solid Peach=100
+2778	C5 LI ME MANG RYANG	108	lou_d01_a lou_d01_b lou_d01_z lou_dun01	Spike=0.05|豹皮怪 Card=0.05|豹紋內褲=100|小鬼靈=10
+2781	C3 LEAF CAT	96	ayo_f02_a ayo_f02_b ayo_f02_z ayo_fild02	Hinalle Leaflet=7.5|Shrimp=12.5|Lemon=6.25|Yggdrasil Seed=0.05|Fish Tail=27.5|群葉貓 Card=0.05|Huge Leaf=100|Leaf Clothes=100|群葉貓的毛=?|群葉貓的鬍鬚=?
+2787	C4 KIND OF BEETLE	66	mjolnir_08	Insect Feeler=25|Worm Peeling=12.5|Beetle King Card=0.05|Solid Husk=100|Pincher of Beetle=100|Guard=0.05
+2789	C1 KARAKASA	100	ama_f01_a ama_f01_b ama_f01_z ama_fild01	Glass Bead=0.75|Zargon=100|Trunk=80|傘妖 Card=0.05|光滑的紙=55|竹筒=100|油紙=100|利劍=0.15
+2790	C2 ISIS	59	moc_pryd04 pry_d04_a pry_d04_b pry_d04_z	2 Carat Diamond=0.15|3 Carat Diamond=0.5|Cracked Diamond=3.75|Scale Shell=100|Shining Scale=25|Circlet=0.15|Necklace=0.05|Isis Card=0.05
+2793	C5 INCREASE SOIL	103	lou_f01_a lou_f01_b lou_f01_z lou_fild01	Gold=0.01|Great Nature=0.25|米糕 Card=0.05|Mud Lump=57.5|乾沙子=100
+2796	C3 HYEGUN	113	lou_d02_a lou_d02_b lou_d02_z lou_dun02	Amulet=2.5|Elunium=0.25|妖君 Card=0.05|Brigan=97|殭屍娃娃=7.5|克萊爾外套=0.25|Boots=0.05
+2797	C4 HUNTER FLY	63	gef_d00_a gef_d00_b gef_d00_z gef_dun00	Rough Oridecon=3.25|Zargon=32.5|Solid Shell=100|Rough Wind=0.75|Steel=2.5|Mini Propeller=0.05|Hunter Fly Card=0.05|Damascus=0.05
+2798	C5 HORNET	11	prt_fild05	Green Herb=25|Honey=5|Fly Wing=25|Jellopy=100|Bee Sting=100|Wind of Verdure=4|Hornet Card=1|Main Gauche=1
+2800	C2 HORN	35	pay_fild09	Fly Wing=25|Shell=100|Solid Shell=1.75|Horn=100|Green Live=2|Emveretarcon=0.9|Horn Card=0.05|Guisarme=0.4
+2802	C4 HODE	81	moc_fild17	Fatty Chubby Earthworm=0.5|Rough Elunium=2|Sticky Mucus=75|Green Live=3|Earthworm Peeling=100|Hode Card=0.05|Foolishness of the Blind=0.05|Town Sword=0.25
+2805	C2 HIGH ORC	85	alde_dun02	Yellow Herb=22.5|Rough Oridecon=4.9|Zargon=32.5|Orcish Voucher=100|Steel=2.25|Orcish Axe=0.25|High Orc Card=0.05|Ogre Tooth=62.5
+2808	Wandering Grove	66	cmd_fild01	Green Herb=25|Hinalle Leaflet=25|Aloe Leaflet=37.5|Monster's Feed=50|Aloevera=0.25|Reptile Tongue=25|Grove Card=0.05|Melon=12.5
+2809	C1 GREATEST GENERAL	66	pay_fild10	Yellow Herb=6.25|Authoritative Badge=7.5|Lv.3 Earth Spike=2.5|Trunk=50|Stop Post=0.05|Greatest General Card=0.05|Brigan=50|Club=2.5
+2812	C4 GOLEM	79	cmd_fild06	Yellow Gemstone=5|Rough Elunium=1.75|Zargon=5.5|Stone Heart=100|Iron=8.75|Steel=3.75|Golem Card=0.05|Silver Guard=0.15
+2813	C5 GOBLIN 1	57	prt_f11_a prt_f11_b prt_f11_z prt_fild11	Red Herb=45|Fly Wing=25|Rough Oridecon=1.1|Scell=100|Goblin Mask=0.1|Goblin Card=0.05|Buckler=0.15|Dirk=0.25
+2814	C1 GOBLIN 1	57	gef_f11_a gef_f11_b gef_f11_z gef_fild11	Red Herb=45|Fly Wing=25|Rough Oridecon=1.1|Scell=100|Goblin Mask=0.1|Goblin Card=0.05|Buckler=0.15|Dirk=0.25
+2823	C5 GHOUL	61	gef_d01_a gef_d01_b gef_d01_z gef_dun01	White Herb=17.5|Green Herb=20|Rough Oridecon=2.75|Memento=3.75|Horrendous Mouth=100|Skull Ring=1.5|Ghoul Card=0.05
+2827	C4 GARGOYLE	100	gl_sew02	Rough Elunium=5.95|Zargon=97|Little Evil Wing=12.5|Mute Arrow=50|Bow Thimble=0.05|Gargoyle Card=0.05
+2829	C1 FUR SEAL	56	cmd_f02_a cmd_f02_b cmd_f02_z cmd_fild02	Panacea=5|Fly Wing=25|Glass Bead=3|Zargon=100|Fur Seal Card=0.05|Cyfar=30|Coat=0.15|Guisarme=0.05
+2831	C3 FREEZER	94	tur_d03_a tur_d03_b tur_d03_z tur_dun03	Royal Jelly=4|Lv.5 Cold Bolt=2.5|Zargon=45|烏龜外殼=100|水靈龜 Card=0.05|Ice Cubic=31.25|破裂的硬殼=21.25|冰凍玫瑰=?
+2833	C5 FARMILIAR	24	moc_pryd01 prt_d01_a prt_d01_b prt_d01_z prt_sewb1 pry_d01_a pry_d01_b pry_d01_z	Red Herb=17.5|Grape=2.5|Fly Wing=25|Concentration Potion=1.25|Tooth of Bat=100|Ribbon=0.4|Familiar Card=0.05|Falchion=0.5
+2835	C2 FABRE	6	prt_fild06	Green Herb=100|Fly Wing=25|Clover=50|Fluff=100|Feather=50|Fabre Card=1|Club=10
+2836	C3 FABRE	6	pay_f03_a pay_f03_b pay_f03_z pay_fild03	Green Herb=100|Fly Wing=25|Clover=50|Fluff=100|Feather=50|Fabre Card=1|Club=10
+2838	C5 EVIL DRUID	80	gl_chu_a gl_chu_b gl_chu_z gl_church	White Herb=50|Evil Bone Wand=0.05|Biretta=0.25|Evil Druid Card=0.05|Lv.7 Cookbook=0.1|Ragamuffin Manteau=0.05
+2839	C1 ELDER WILOW	37	prt_fild10	Fly Wing=25|Dead Branch=2.5|Lv.3 Fire Bolt=2.5|Rough Elunium=1|Resin=100|Red Blood=1.25|Elder Willow Card=0.05
+2840	C2 ELDER WILOW	37	mjolnir_02	Fly Wing=25|Dead Branch=2.5|Lv.3 Fire Bolt=2.5|Rough Elunium=1|Resin=100|Red Blood=1.25|Elder Willow Card=0.05
+2842	C4 DUSTINESS	80	mjolnir_12	Red Herb=30|Insect Feeler=50|Star Dust=0.25|Moth Dust=100|Moth Wings=12.5|Masquerade=0.1|Dustiness Card=0.05
+2843	C1 DRYAD	88	um_fild01	Chemeti Whip=0.05|Romantic Leaf=0.25|Dryad Card=0.05|Pineapple=7.5|Sharp Leaf=75|Brown Root=75|Tough Vines=100|Huge Leaf=25
+2845	C3 DROPS	2	moc_fild07	Apple=50|Fly Wing=25|Orange Juice=1|Jellopy=100|Sticky Mucus=30|Drops Card=1|Rod=4
+2846	C4 DRILLER	84	mjolnir_04	Yellow Gemstone=97|Red Gemstone=87.5|Frill=100|Driller Card=0.05
+2847	C5 DRAINLIAR	47	in_sphinx1 sp_d01_a sp_d01_b sp_d01_z	Red Herb=25|Fly Wing=25|Sardonyx=0.5|Rough Oridecon=1|Tooth of Bat=75|Emveretarcon=1.5|Drainliar Card=0.05|Wing of Red Bat=100
+2848	C1 DRAGON TAIL	86	tur_d01_a tur_d01_b tur_d01_z tur_dun01	Solid Shell=20|Round Shell=10|Fancy Flower=0.2|Cap=0.05|Dragon Tail Card=0.05|蜻蜓的翅膀=100
+2851	C4 DOKEBI	68	pay_d04_a pay_d04_b pay_d04_z pay_dun04	Rough Elunium=3.75|Gold=0.01|Hammer of Blacksmith=0.15|Dokebi Horn=100|Mighty Staff=0.05|Dokebi Card=0.05
+2852	C5 DISGUISE	103	nif_f01_a nif_f01_b nif_f01_z nif_fild01	Honey=2.5|騎乘之徽章=0.15|假面鬼 Card=0.05|紅色圍巾=100|糾纏鐵鍊=92.15|Muffler=0.05|Ragamuffin Manteau=1.25
+2854	C2 DEVIRUCHI	93	gef_d02_a gef_d02_b gef_d02_z gef_dun02	Rough Oridecon=3.85|Oridecon=0.05|Hand of God=0.15|Little Evil Horn=100|Little Evil Wing=10|Deviruchi Card=0.05
+2856	C4 DESERT WOLF B	14	moc_fild11	Orange=25|Fly Wing=25|Animal Skin=100|Phracon=2.15|Cotton Shirt=5|Baby Desert Wolf Card=0.05|Adventurer's Suit=2
+2857	C5 DENIRO	34	an_d01_a an_d01_b an_d01_z anthell01 cmd_fild08	Fly Wing=25|Rough Elunium=0.85|Garlet=75|Sticky Mucus=30|Worm Peeling=100|Red Blood=1.25|Iron Ore=11.25|Andre Card=0.05
+2861	C4 DARK PRIEST	98	gl_chy_a gl_chy_b gl_chy_z gl_chyard	Blue Potion=2.5|Red Gemstone=11.25|Hand of God=0.05|Book of the Apocalypse=0.15|Glittering Jacket=0.15|Rosary=0.75|Dark Priest Card=0.05|Skull=75
+2862	C5 DANCING DRAGON	106	lou_d03_a lou_d03_b lou_d03_z lou_dun03	Dragon Scale=25|舞獅 Card=0.05|毛線=75|舞獅之角=75|舞獅的假牙=100|小鬼靈=20
+2863	C1 CREAMY	25	gef_f05_a gef_f05_b gef_f05_z gef_fild05	Honey=10|Fly Wing=25|Lv.3 Lightning Bolt=5|Flower=25|Powder of Butterfly=100|Fancy Flower=1|Creamy Card=0.05|Silk Robe=1
+2864	C2 CORNUTUS	48	iz_d02_a iz_d02_b iz_d02_z iz_dun02	Fly Wing=25|Rough Elunium=1.35|Scell=20|Solid Shell=25|Conch=100|Crystal Blue=1.15|Cornutus Card=0.05|Shield=0.15
+2865	C3 COOKIE	70	xma_d01_a xma_d01_b xma_d01_z xmas_dun01	Candy=8|Candy Cane=3.75|Well-Baked Cookie=75|Fly Wing=25|Cookie Card=0.05|Lv.3 Heal=2.5|Sandals=0.75
+2868	C1 COCO	41	gef_fild09	Sweet Potato=12.5|Fly Wing=25|Fluff=75|Animal Skin=62.5|Acorn=100|Coco Card=0.05|Sandals=0.65|Hood=0.5
+2869	C2 COCO	41	gef_fild02	Sweet Potato=12.5|Fly Wing=25|Fluff=75|Animal Skin=62.5|Acorn=100|Coco Card=0.05|Sandals=0.65|Hood=0.5
+2871	C4 CLOCK	81	c_tower2 tow_d02_a tow_d02_b tow_d02_z	White Herb=47.5|Lemon=8|Elunium=4.1|Trunk=20|Clock Hands=100|Clock Card=0.05|Clock Tower Key=0.75|Key of the Underground=0.75
+2872	C5 CHONCHON	5	gef_fild00	Fly Wing=25|Chonchon Doll=0.3|Jellopy=100|Shell=100|Iron=2.5|Iron Ore=10|Chonchon Card=1|Cutter=2.5
+2877	C5 CARAT	103	gl_c01_a gl_c01_b gl_c01_z gl_cas01	White Herb=36.25|Ice Cream=25|High Heels=0.15|Carat Card=0.05|Joker Jester=0.05|Brigan=80|Two-Handed Axe=?
+2878	C1 CARAMEL	27	mjolnir_01	Fly Wing=25|Animal Skin=100|Porcupine Quill=100|Caramel Card=0.05|Coat=0.15|Spear=0.4|Pike=0.5|Glaive=0.25
+2883	C1 BLOOD BUTTERFLY	122	gon_d01_a gon_d01_b gon_d01_z gon_dun01	Powder of Butterfly=100|細刃鞭子=0.05|血蝴蝶 Card=0.05|銳利的觸角=100|巨大翅膀=62.5
+2884	C3 BIGFOOT	31	pay_fild07	Sweet Potato=37.5|Honey=11.25|Fly Wing=25|Rough Oridecon=1.1|Animal Skin=100|Bear's Footskin=100|Poo Poo Hat=0.15|Bigfoot Card=0.05
+2885	C4 BATHORY	88	alde_dun04	Old Broom=0.5|Star Crumb=0.75|Star Dust=5|Old Magicbook=0.4|Witch Starsand=100|Wizard Hat=0.1|Bathory Card=0.05
+2889	C3 ASSULTER	100	tur_d04_a tur_d04_b tur_d04_z tur_dun04	Old Blue Box=0.05|烏龜外殼=100|風靈龜 Card=0.05|破裂的鎧甲一角=30|鏽的飛鏢=21|寶石鋼盾=?
+2890	C4 ARGOS	56	mjolnir_10	Green Herb=16.75|Fly Wing=25|Rough Elunium=1.55|Scell=30|Cobweb=100|Bug Leg=12.5|Argos Card=0.05|Bark Shorts=0.4
+2891	C5 ARGIOPE	97	mjolnir_11	Green Herb=37.5|Amethyst=0.25|Rough Elunium=4.4|Zargon=30|Bug Leg=100|Argiope Card=0.05|Boots=0.15
+2892	C1 ARGIOPE	97	mjolnir_05	Green Herb=37.5|Amethyst=0.25|Rough Elunium=4.4|Zargon=30|Bug Leg=100|Argiope Card=0.05|Boots=0.15
+2894	C3 ARCLOUSE	107	alde_dun01	Red Gemstone=7.5|Zargon=62.5|Sticky Mucus=75|Solid Shell=20|Great Nature=0.5|Round Shell=87.5|Arclouse Card=0.05
+2899	C4 ANOLIAN	109	gl_sew04	Royal Jelly=0.15|Oridecon=3.35|Anolian Card=0.05|Anolian Skin=100|Red Scarf=0.25|Crystal Arrow Quiver=0.2
+2902	C2 ANDRE	36	an_d02_a an_d02_b an_d02_z anthell02	Fly Wing=25|Rough Elunium=0.7|Garlet=25|Sticky Mucus=12.5|Worm Peeling=100|Green Live=1.25|Iron Ore=8.75|Andre Card=0.05
+2905	C5 AMBERNITE	19	prt_fild04	Fly Wing=25|Rough Elunium=1|Garlet=100|Shell=100|Snail's Shell=100|Crystal Blue=2.5|Ambernite Card=0.05
+2907	C2 ALLIGATOR	68	cmd_fild03	Yggdrasil Seed=0.05|Rough Oridecon=3.25|Zargon=25|Worn-out Prison Uniform=15|Alligator Card=0.05|Anolian Skin=50
+2910	C5 ALARM	88	c_tower3 tow_d03_a tow_d03_b tow_d03_z	Zargon=37.5|Oridecon=2.65|Clock Hands=100|Clip=0.05|Alarm Card=0.05|Skull=37.5|Clock Tower Key=0.5
+3032	Mutant Ghoul	17	prt_ca02	
+3948	Orc Warrior Mj	62	gef_fild03_	
+3949	Orc Lady Mj	62	gef_fild03_	
+3950	Orc Baby Mj	61	gef_fild03_	
+3951	High Orc Mj	64	gef_fild03_	
+3952	Orc Archer Mj	63	gef_fild03_	
+3965	Frilldora Mj	69	moc_fild17_	
+3966	Sandman Mj	71	moc_fild17_	沙漠皮鎧甲=?|沙漠皮外袍=?|沙漠皮襯衫=?|沙漠皮長靴=?|沙漠皮便鞋=?|沙漠皮短靴=?
+3967	Hode Mj	65	moc_fild17_	
+3973	Md Thief Bug	60	gl_knt02 gl_prison1	
+20168	B Flame Ghost	125	gl_step	
+20169	B Ice Ghost	125	gl_step	
+20170	Gargoyle Mj	105	gl_dun01	
+20175	Extra Joker	126	alde_dun04	Joker Claw=?|Jokers Wild=?|Extra Joker Card=?
+20176	Erzsebet	126	alde_dun04	Rabbit Pattern Shirt=?|Cute Broom=?|Erzsebet Card=?
+20177	Jeniffer	126	alde_dun03	Fancy Coral Reef=?|Jeniffer Card=?
+20178	General Orc	125	alde_dun02	Orc General Token=?|Orc General Card=?
+20179	Sieglouse	122	alde_dun01	Shining Round Shell=?|Sieglouse Card=?
+20367	Raydric Mj	120	gl_knt02	Rough Elunium=0.35|Brigan=37.74|Royal Knight Lance=0.5
+20368	Raydric Archer Mj	105	gl_knt02	Sharp Arrow=3.5|Brigan=37.74
+20370	Sting Mj	109	gl_dun01	Great Nature=0.3|Coal=1.6|Mud Lump=10|Silk Ribbon=0.13
+20371	Ragged Zombie Mj	109	gl_prison1	Elunium=0.1|Manacles=17.5|Shackles=?|Bent Spoon=0.5|Prisoner's Diary=0.5
+20379	Ice Ghost	105	gl_step	Zargon=22.8|Skel-Bone=30|Skull=2.5|Wand of Ice=0.5
+20380	Flame Ghost	107	gl_step	Zargon=22.8|Skel-Bone=30|Skull=2.5|Wand of Flame=0.5
+22336	Mq Crab	58	cmd_fild02 cmd_fild04	
+22337	Mq Shellfish	59	cmd_fild02 cmd_fild04	
+22338	Mq Galapago	62	cmd_fild02 cmd_fild04	
+22339	Mq Fur Seal	64	cmd_fild02	
+22340	Mq See Otter	65	cmd_fild04	
+25128	C1 PIRATE SKEL	48	tre_d01_a tre_d01_b tre_d01_z treasure01	
+25129	C3 PIRATE SKEL	48	tre_d02_a tre_d02_b tre_d02_z treasure02	
+25143	Mq Ragezombie	17	prt_ca02	
+25187	Mq Poring	1	pay_fild01	
+25188	Ztw Ricecake	1	ama_d02_z ama_d03_z ama_f01_z an_d01_z an_d02_z ayo_d01_z ayo_d02_z ayo_f01_z ayo_f02_z bea_d01_z bea_d02_z bea_d03_z cmd_f02_z gef_d00_z gef_d01_z gef_d02_z gef_f04_z gef_f05_z gef_f10_z gef_f11_z gl_c01_z gl_c02_z gl_chu_z gl_chy_z gl_d02_z gl_k01_z gl_pri_z iz_d00_z iz_d01_z iz_d02_z iz_d03_z iz_d04_z lou_d01_z lou_d02_z lou_d03_z lou_f01_z maz_d01_z maz_d03_z mjo_d01_z mjo_d02_z mjo_d03_z moc_f12_z moc_f16_z moc_f18_z nif_f01_z nif_f02_z orc_d01_z orc_d02_z pay_d00_z pay_d01_z pay_d02_z pay_d03_z pay_d04_z pay_f01_z pay_f03_z pay_f04_z pay_f08_z prt_d01_z prt_d02_z prt_d03_z prt_d04_z prt_f02_z prt_f07_z prt_f08_z prt_f11_z pry_d01_z pry_d02_z pry_d03_z pry_d04_z pry_d05_z pry_d06_z sp_d01_z sp_d02_z sp_d03_z sp_d04_z sp_d05_z tow_d01_z tow_d02_z tow_d03_z tre_d01_z tre_d02_z tur_d01_z tur_d02_z tur_d03_z tur_d04_z xma_d01_z xma_d02_z xma_f01_z	
+25237	C2 KRABEN	105	ayo_d01_a ayo_d01_b ayo_d01_z ayo_dun01	
+25239	C4 SASQUATCH	88	xma_f01_a xma_f01_b xma_f01_z xmas_fild01	White Herb=4|Opal=0.15|Rough Elunium=0.45|Zargon=3.75|Bear's Footskin=25|Sasquatch Card=0.01|Panda Hat=0.01|Lance=?
+25321	Boulder Dwarf Mace	23	nrd_fild02	Mace Boulder Dwarf Card=?|Boulder Dwarf Token=?
+25322	Boulder Dwarf Hammer	22	nrd_fild01	Hammer Boulder Dwarf Card=?|Boulder Dwarf Token=?
+25323	Gem Poring	17	nrd_fild01 nrd_fild02	Gem Poring Card=?|Gleaming Pebble=?
+25324	Nordium Golem	24	nrd_fild02	Nordium Golem Card=?|Nordium Fragment=?
+25325	Boulder Dwarf Pick	25	nrd_dun01	Pickaxe Boulder Dwarf Card=?|Boulder Dwarf Token=?
+25326	Boulder Dwarf Cannon	24	nrd_dun01	Cannon Boulder Dwarf Card=?|Boulder Dwarf Token=?
+25327	Boulder Dwarf Siege Trooper	64	nrd_dun02	Boulder Dwarf Siege Trooper Card=?|Advanced Boulder Dwarf Token=2|Iron Ore=?|Coal=?|Elunium=0.1|Hill Patrol Boots=1|Nordfeld Soldier's Armor=1|Hammer=1
+25328	Boulder Dwarf Captain	64	nrd_dun02	Boulder Dwarf Captain Card=?|Advanced Boulder Dwarf Token=2|Iron Ore=?|Coal=?|Elunium=0.1|Nordium Plate=1|Guard's Boots=1|Flail=1
+25329	Boulder Dwarf Squad Leader	65	nrd_dun02	Boulder Dwarf Squad Leader Card=?|Advanced Boulder Dwarf Token=2|Iron Ore=?|Coal=?|Elunium=0.1|Nordfeld Mantle=1|Archeologist's Shoes=1|Chain=1
+25336	Boulder Dwarf Swordmaster	64	nrd_dun02	Boulder Dwarf Swordmaster Card=?|Advanced Boulder Dwarf Token=?
