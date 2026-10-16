@@ -136,6 +136,23 @@ pub const SLOT_OTHER: &str = "*";
 /// `Observation::source` of a hit of the game's shop search.
 pub const SEARCH: &str = "search";
 
+/// Whether the row may go out as the market server keeps it: a store's row only with a map of
+/// the game, which it then names in full (`mapnames::canonical`: "Prontera Market S" →
+/// "Prontera Market Street"); a read that is no map ("Proht a Market S") or fits several stays
+/// here. A hit of the shop search has no map and goes as it is.
+pub fn full_map(o: &mut Observation) -> bool {
+    if o.source == SEARCH {
+        return true;
+    }
+    match o.map.as_deref().and_then(crate::mapnames::canonical) {
+        Some(m) => {
+            o.map = Some(m);
+            true
+        }
+        None => false,
+    }
+}
+
 impl Observation {
     /// What makes two observations the same store row (the same row with its options read is
     /// news: it goes out again).
@@ -1138,8 +1155,11 @@ impl Worker {
         }
         let mut queue = Queue::load(&data_dir.join(QUEUE_FILE));
         queue.prune(chrono::Utc::now().timestamp());
+        // Waiting since an older tracker: only what the server keeps (see `full_map`).
+        queue.pending.retain_mut(full_map);
         let mut maps = mapshare::Queue::load(&data_dir.join(mapshare::QUEUE_FILE));
         maps.prune(chrono::Utc::now().timestamp());
+        maps.pending.retain_mut(mapshare::full_map);
         let state = Arc::new(Mutex::new(MarketState { cfg: cfg.clone(), pending: queue.pending.len(), maps_pending: maps.pending.len(), ..Default::default() }));
         let now = Instant::now();
         let mut w = Self {
@@ -1292,8 +1312,8 @@ impl Worker {
             Cmd::Observe(obs) if self.cfg.share => {
                 let now = chrono::Utc::now().timestamp();
                 let mut new = 0;
-                for o in obs {
-                    if self.queue.add(o, now) {
+                for mut o in obs {
+                    if full_map(&mut o) && self.queue.add(o, now) {
                         new += 1;
                     }
                 }
@@ -1317,6 +1337,9 @@ impl Worker {
             }
             Cmd::MapPieces(pieces) if self.cfg.share_maps => {
                 for (name, mut p) in pieces {
+                    if !mapshare::full_map(&mut p) {
+                        continue;
+                    }
                     p.char_key = mapshare::char_key(&self.cfg.map_secret, &name);
                     self.maps.add(p);
                 }
@@ -1892,6 +1915,36 @@ mod tests {
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
         Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, enchants: None, slots: None, pos: None, seen_at: t }
+    }
+
+    /// A store's row goes out only with a map of the game, under its full name; a hit of the shop
+    /// search has none and goes as it is.
+    #[test]
+    fn rows_go_out_only_with_a_map_of_the_game() {
+        for (read, full) in [("Prontera Market S", "Prontera Market Street"), ("Sograt-W ste", "Sograt Desert"), ("prontera market street", "Prontera Market Street")] {
+            let mut o = obs("Elunium", 100_000, StoreKind::Vending, read, 0);
+            assert!(full_map(&mut o), "{read}");
+            assert_eq!(o.map.as_deref(), Some(full));
+        }
+        // Reads of 15.10.2026 that are no map, one that fits two, none.
+        for read in ["Proht a Market S", "Como the Bea", "Nordfeld Cave", ""] {
+            assert!(!full_map(&mut obs("Elunium", 100_000, StoreKind::Vending, read, 0)), "{read}");
+        }
+        assert!(!full_map(&mut Observation { map: None, ..obs("Elunium", 100_000, StoreKind::Vending, "", 0) }));
+        let mut hit = Observation { map: None, source: SEARCH.into(), ..obs("Elunium", 100_000, StoreKind::Vending, "", 0) };
+        assert!(full_map(&mut hit) && hit.map.is_none());
+        // The same in the market thread: what it would send, and what waited from before.
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_fullmap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let waiting = Queue { pending: vec![obs("Oridecon", 70_000, StoreKind::Vending, "Proht a Market S", now), obs("Oridecon", 71_000, StoreKind::Vending, "Prontera Market S", now)], ..Default::default() };
+        waiting.save(&dir.join(QUEUE_FILE)).unwrap();
+        let mut w = Worker::new(crate::config::MarketConfig::default(), None, dir.clone());
+        assert_eq!(w.pending(), 1, "what waited from an older tracker");
+        w.command(Cmd::Observe(vec![obs("Elunium", 100_000, StoreKind::Vending, "Proht a Market S", now), obs("Elunium", 101_000, StoreKind::Vending, "Prontera Market S", now)]));
+        assert_eq!(w.pending(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
