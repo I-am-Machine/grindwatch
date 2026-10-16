@@ -3454,6 +3454,16 @@ impl Engine {
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_front_at = now;
         }
+        // The window the player works in leaves the game or comes back (a relog by hand): its
+        // full scan comes now, not when its turn comes round (every 7 s or so with nine clients,
+        // and leaving takes two scans 5 s apart; 16.10.2026: Fiese_Hexe's character select
+        // showed in the row only after a while). A lobby screen has no store.
+        let out = self.clients.get(&id).is_some_and(|c| c.lobby.is_some());
+        let changed = if out { lobby::hud_visible(&frame) } else { lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) };
+        if changed {
+            self.scan_client(id, now);
+            return;
+        }
         let dur = self.market_scan(id, &frame, now);
         perf::add(Stage::OcrMap, dur);
     }
