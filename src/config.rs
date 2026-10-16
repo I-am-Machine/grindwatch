@@ -96,8 +96,10 @@ pub struct AppConfig {
     /// Market prices from player stores: sharing them, the server (see `market`).
     pub market: MarketConfig,
     /// New versions are installed without the click, while no store is open (see
-    /// `update::Updater::auto`). On unless the player turns it off.
-    pub auto_update: bool,
+    /// `update::Updater::auto`). Off until the player turns it on. Not `auto_update`: 1.3.103
+    /// had that on by default and wrote it so into every file it saved, so a `true` there was no
+    /// choice of the player's; it is left unread.
+    pub auto_install: bool,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -799,7 +801,7 @@ impl Default for AppConfig {
             weight_yellow_pct: default_weight_yellow(),
             telegram: TelegramConfig::default(),
             market: MarketConfig::default(),
-            auto_update: true,
+            auto_install: false,
         }
     }
 }
@@ -876,10 +878,10 @@ pub fn save_telegram(path: &Path, tg: &TelegramConfig) -> Result<(), String> {
 
 /// Writes the setting of automatic updates into `config.json` and leaves everything else in it
 /// as it is.
-pub fn save_auto_update(path: &Path, on: bool) -> Result<(), String> {
+pub fn save_auto_install(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
-    cfg.auto_update = on;
+    cfg.auto_install = on;
     cfg.save(path)
 }
 
@@ -1089,6 +1091,24 @@ mod tests {
         assert_eq!(back.poll_ms, 700);
         let dbg = format!("{:?}", back);
         assert!(!dbg.contains("geheim"), "{}", dbg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Automatic updates are off until the player turns them on. The `auto_update: true` that
+    /// 1.3.103 wrote into every file it saved was its default, no choice: it stays unread.
+    #[test]
+    fn automatic_updates_are_off_until_turned_on() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_auto_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("config.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!AppConfig::default().auto_install);
+        std::fs::write(&p, r#"{"poll_ms": 700, "auto_update": true}"#).unwrap();
+        assert!(!AppConfig::load(&p).auto_install);
+        save_auto_install(&p, true).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.auto_install);
+        assert_eq!(back.poll_ms, 700);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

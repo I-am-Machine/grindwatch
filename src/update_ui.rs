@@ -29,7 +29,7 @@ pub(super) struct UpdateUi {
     closing: bool,
     /// When the version in the footer was clicked: what the check found shows for a while.
     asked: Option<Instant>,
-    /// "Neue Versionen automatisch installieren" (`AppConfig::auto_update`).
+    /// "Neue Versionen automatisch installieren" (`AppConfig::auto_install`).
     auto: bool,
     /// This PC runs the market server: its release script installs here, never the tracker.
     server_here: bool,
@@ -62,7 +62,7 @@ impl UpdateUi {
             cleaning: false,
             closing: false,
             asked: None,
-            auto: cfg.auto_update,
+            auto: cfg.auto_install,
             server_here: cfg.market.server_on,
             started: Instant::now(),
             fresh: !after,
@@ -122,7 +122,7 @@ impl App {
         let mut on = self.update.auto;
         if ui.checkbox(&mut on, RichText::new("Neue Versionen automatisch installieren").font(reg(12.5)).color(TEXT)).on_hover_text(tip).changed() {
             self.update.auto = on;
-            let _ = grindwatch::config::save_auto_update(&grindwatch::config::config_path(), on);
+            let _ = grindwatch::config::save_auto_install(&grindwatch::config::config_path(), on);
             grindwatch::update::note(Some(&self.update.log), if on { "automatische Updates an" } else { "automatische Updates aus" });
         }
         if !on || *install != Install::Idle {

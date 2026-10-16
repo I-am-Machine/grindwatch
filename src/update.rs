@@ -26,8 +26,8 @@
 //!   runs. Should the new one not start, the old exe gets its name back. A failure that may
 //!   pass (no connection, the server down, a release landing under the download) is tried again
 //!   by itself a few times (`INSTALL_RETRIES`), until "Später".
-//! * Automatic (`Updater::auto`, the setting "Neue Versionen automatisch installieren", on unless
-//!   the player turns it off): the same install without the click, only while no store or Shop
+//! * Automatic (`Updater::auto`, the setting "Neue Versionen automatisch installieren", off until
+//!   the player turns it on): the same install without the click, only while no store or Shop
 //!   Search is open and no store row waits for its map (a restart there loses them). A version
 //!   found in the first minutes after the start goes in at once (`AUTO_START`); later one waits
 //!   `AUTO_AFTER` on offer, so a tracker restarts at most twice an hour on a day of many releases,
