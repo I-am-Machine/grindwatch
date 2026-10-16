@@ -2022,19 +2022,26 @@ fn typical_bar_len(counts: &HashMap<u32, u32>) -> Option<u32> {
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
 /// Lut" are one map read slightly differently).
 /// Whether a reported death turned out to be none, from what the client showed after it (`at`):
-/// hunting again, or back on the map it was on and alive (a relog shows the same signs as a
-/// death for a moment: HP gone, another or no map name, autohunt off). `None` while the map
-/// was not read since; other incidents are never undone here.
+/// hunting again, or back on the map it was on (a relog shows the same signs as a death for a
+/// moment: HP gone, another or no map name, autohunt off). `None` while the map was not read
+/// since; other incidents are never undone here.
+///
+/// HP 0 itself is seen, not guessed: only a relog since (out of the game and back) undoes it,
+/// when the character is back alive on its map. Without one, alive again on the spot is a
+/// resurrection (a priest, a leaf), and the autohunt icon keeps showing on while the
+/// character lies dead: both once dropped every such death (I-Farm-Everything, 16.10.2026).
 fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) -> Option<bool> {
     let from = match inc {
         Incident::Respawn { from, .. } | Incident::Town { from, full: None, .. } => from.as_str(),
-        Incident::HpZero => event_map?,
+        Incident::HpZero if c.back_at > at => event_map?,
         _ => return Some(false),
     };
-    if c.hud_at > at && c.autohunt == Some(AutoHunt::On) {
+    // What the client showed after the report, and after a relog since.
+    let after = at.max(c.back_at);
+    if c.hud_at > after && c.autohunt == Some(AutoHunt::On) {
         return Some(true);
     }
-    if c.map_at <= at {
+    if c.map_at <= after {
         return None;
     }
     let back = c.map.as_deref().is_some_and(|m| same_map(m, from));
@@ -2365,6 +2372,18 @@ pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Loca
         dur
     );
     let _ = grindwatch::csvlog::append(&data_dir().join("autohunt-protokoll.csv"), "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n", &line);
+}
+
+/// One line in `debug/tod-protokoll.txt`: HP 0 read and alive again, and incidents dropped
+/// while held. What a missed or wrong death message was based on, without guessing.
+fn death_note(name: &str, text: &str) {
+    use std::io::Write;
+    let dir = data_dir().join("debug");
+    let _ = std::fs::create_dir_all(&dir);
+    let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tod-protokoll.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 fn hunt_line(
@@ -4641,7 +4660,12 @@ impl Engine {
         if !frozen && !c.loading {
             watch.observe(now, hp, sp, mobs);
         }
+        let was_dead = watch.dead();
         self.events.extend(watch.hp(now, hp, !frozen));
+        if watch.dead() != was_dead {
+            let what = if was_dead { "lebt wieder" } else { "HP 0 gelesen" };
+            death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
+        }
         let header_level = c.level.filter(|_| c.level_confirmed());
         let st = &mut c.stats;
         // The header's level, once readings agree, is what the EXP table uses.
@@ -5557,6 +5581,14 @@ impl Engine {
                 if let Some(w) = self.watches.get_mut(&e.char) {
                     w.clear();
                 }
+                let why = if changing {
+                    "anderer Char im Fenster"
+                } else if gone {
+                    "Char nicht mehr im Fenster"
+                } else {
+                    "zurück auf der Map oder jagt wieder (Relog)"
+                };
+                death_note(&e.char, &format!("verworfen: {:?} ({})", e.what, why));
             } else if now - at >= INCIDENT_HOLD && (confirmed || now - at >= INCIDENT_HOLD_MAX) && (undone == Some(false) || now - at >= INCIDENT_HOLD_MAX) {
                 ready.push(e);
             } else {
@@ -6454,16 +6486,39 @@ mod tests {
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
         assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
-        // HP 0 on the map: undone only when it is alive again there.
+        // HP 0 on the map: undone only by a relog that brings it back alive there.
         let mut d = Client::new(2);
         d.map = Some("Payon Forest".into());
         d.map_at = 130.0;
         d.hp = Some(Vital { cur: 0, max: 3000 });
         assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false));
+        d.back_at = 120.0;
+        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false), "relogged, still dead");
         d.hp = Some(Vital { cur: 2400, max: 3000 });
         assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(true));
+        d.map_at = 110.0;
+        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), None, "map not read since the relog");
         // Other incidents are not checked here.
         assert_eq!(death_undone(&Incident::Disconnected, None, &d, 100.0), Some(false));
+    }
+
+    #[test]
+    fn resurrection_on_the_spot_is_still_a_death() {
+        // I-Farm-Everything, 16.10.2026 in Nordfeld Cave 2F: HP 0, the autohunt icon still on
+        // while it lay there, resurrected on the spot within the hold. Only "Autohunt gestoppt"
+        // went out a minute later.
+        let mut c = Client::new(1);
+        c.map = Some("Nordfeld Cave 2F".into());
+        c.map_at = 130.0;
+        c.autohunt = Some(AutoHunt::On);
+        c.hud_at = 125.0;
+        c.hp = Some(Vital { cur: 0, max: 3393 });
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "icon on while dead");
+        c.autohunt = Some(AutoHunt::Off);
+        c.hp = Some(Vital { cur: 340, max: 3393 });
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected");
+        c.autohunt = Some(AutoHunt::On);
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected, hunting again");
     }
 
     #[test]
