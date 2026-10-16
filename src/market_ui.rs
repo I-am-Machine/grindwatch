@@ -596,6 +596,7 @@ impl App {
         }
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
+            Self::player_trackers(ui, &st);
         }
         ui.add_space(18.0);
         Self::share_footer(ui);
@@ -2122,6 +2123,70 @@ impl App {
         });
     }
 
+    /// On the PC with the market server: every player's tracker heard of in the week, the latest
+    /// first, with its version, whether automatic updates are on and what it sent in the last 24
+    /// hours. A tracker on an old version, or one that sends no store rows, shows here.
+    fn player_trackers(ui: &mut egui::Ui, st: &MarketState) {
+        if st.installs.is_empty() {
+            return;
+        }
+        let current = env!("CARGO_PKG_VERSION");
+        ui.add_space(14.0);
+        egui::CollapsingHeader::new(RichText::new(format!("Tracker der Spieler ({})", st.installs.len())).font(semi(13.5)).color(TEXT))
+            .id_salt("player_trackers")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Jede Installation, von der dieser Server in den letzten 7 Tagen gehört hat. Version und Auto-Update sagt der Tracker selbst (ab 1.3.109), die Zahlen zählen, was in den letzten 24 Stunden ankam.")
+                            .font(reg(11.5))
+                            .color(MUTED),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                for r in &st.installs {
+                    let own = r.install == st.cfg.install_id;
+                    egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let short = &r.install[..8.min(r.install.len())];
+                            let who = match (own, r.chars.is_empty()) {
+                                (true, _) => "Dieser PC".to_string(),
+                                (false, true) => format!("Installation {short}"),
+                                (false, false) => r.chars.join(", "),
+                            };
+                            ui.label(RichText::new(who).font(semi(12.5)).color(TEXT)).on_hover_text(format!("Installation {}", r.install));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (auto, auto_color, auto_tip) = match r.auto {
+                                    Some(true) => ("Auto-Update an", GOOD, "Der Tracker installiert neue Versionen selbst."),
+                                    Some(false) => ("Auto-Update aus", MUTED, "Neue Versionen nur mit Klick des Spielers."),
+                                    None => ("Auto-Update ?", MUTED, "Dieser Tracker sagt es nicht (vor 1.3.109)."),
+                                };
+                                ui.label(RichText::new(auto).font(reg(11.5)).color(auto_color)).on_hover_text(auto_tip);
+                                ui.add_space(8.0);
+                                let (version, color, tip) = match r.version.as_str() {
+                                    "" => ("v?".to_string(), MUTED, "Dieser Tracker hat seine Version nie genannt.".to_string()),
+                                    v if v == current => (format!("v{v}"), GOOD, "Die neueste Version.".to_string()),
+                                    v => (format!("v{v}"), WARN, format!("Nicht die neueste (v{current}).")),
+                                };
+                                ui.label(RichText::new(version).font(semi(11.5)).color(color)).on_hover_text(tip);
+                            });
+                        });
+                        let sent = format!(
+                            "zuletzt {} · Läden {} · Shop-Suche {} · Map-Stücke {}",
+                            ago(r.last_seen),
+                            fmt_int(r.stores_day),
+                            fmt_int(r.search_day),
+                            fmt_int(r.pieces_day)
+                        );
+                        ui.label(RichText::new(sent).font(reg(11.5)).color(MUTED)).on_hover_text(format!("Zuerst gehört: {}, zuletzt: {}", seen_when(r.first_seen), seen_when(r.last_seen)));
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+    }
+
     /// One quiet line about sharing: the shops opened in the game always go to the market.
     fn share_footer(ui: &mut egui::Ui) {
         ui.label(RichText::new("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.").font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
@@ -2224,6 +2289,38 @@ mod tests {
         let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
         let data = px.iter().flat_map(|p| [byte(p[0]), byte(p[1]), byte(p[2]), 255]).collect();
         grindwatch::imageops::Rgba { w: w as u32, h: h as u32, data }
+    }
+
+    /// The players' trackers on the server's market page, saved as a picture beside the item's
+    /// (`GRINDWATCH_UI_SHOT=<file.png>` gives `<file>.tracker.png`): a current one with automatic
+    /// updates, an old one, one that never named itself, and this PC.
+    #[test]
+    fn player_trackers_picture() {
+        let now = chrono::Utc::now().timestamp();
+        let row = |install: &str, version: &str, auto: Option<bool>, ago: i64, stores: u64, search: u64, pieces: u64, chars: &[&str]| grindwatch::market_server::InstallRow {
+            install: install.into(),
+            version: version.into(),
+            auto,
+            first_seen: now - 86_400,
+            last_seen: now - ago,
+            stores_day: stores,
+            search_day: search,
+            pieces_day: pieces,
+            chars: chars.iter().map(|c| c.to_string()).collect(),
+        };
+        let mut st = MarketState::default();
+        st.cfg.install_id = "2389f8caaa3bd90358ce53f0e42b3dbb".into();
+        st.installs = vec![
+            row("3e6f8a44c3a7bfa525f2836a465da94b", env!("CARGO_PKG_VERSION"), Some(true), 40, 22, 0, 3, &["Swallnetic"]),
+            row("2389f8caaa3bd90358ce53f0e42b3dbb", env!("CARGO_PKG_VERSION"), Some(false), 60, 151, 20, 55, &["-Sandra-", "Knechtus_Maximus"]),
+            row("b382af6668ba9c4b01d2e5ae0f295c61", "1.3.105", Some(false), 900, 0, 0, 10, &[]),
+            row("f9689651c19e0efe783098cb9d80713d", "", None, 7_200, 0, 0, 12, &[]),
+        ];
+        let img = draw_offscreen(560.0, 3, |ui| App::player_trackers(ui, &st));
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("tracker.png"), &img).unwrap();
+        }
+        assert!(img.h > 150, "four trackers drawn: {} px", img.h);
     }
 
     /// The open item of the market page as the window shows it, saved as a picture
