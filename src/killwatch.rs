@@ -257,7 +257,8 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
                     cover * 100.0
                 ),
             );
-            if let Some(img) = frame {
+            // Never a frame with another window in front.
+            if let Some(img) = frame.filter(|_| !foreign) {
                 let tx = writer.get_or_insert_with(frame_writer);
                 let dir = data_dir().join("debug").join("killprobe");
                 let _ = std::fs::create_dir_all(&dir);

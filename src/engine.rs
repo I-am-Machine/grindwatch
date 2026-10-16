@@ -3123,6 +3123,9 @@ const BOX_SAVES: usize = 5;
 const SHOP_SAVES: usize = 10;
 /// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
 const WHOLE_FRAMES: usize = 300;
+/// The last line of a report to the market server that goes without its picture, because the
+/// game window was read from the visible screen (`Grabber::screen_read`).
+const SCREEN_NO_PICTURE: &str = "Kein Bild: dieses Spielfenster wird vom Bildschirm gelesen (keine Fensteraufnahme), ein Bild davon könnte andere Programme zeigen";
 
 impl Engine {
     fn new(shared: Arc<Mutex<Shared>>, cfg: AppConfig, kills: Arc<Mutex<KillShared>>, notifier: Option<Notifier>) -> Self {
@@ -3489,6 +3492,13 @@ impl Engine {
         self.wins.iter().find(|w| w.id == id).cloned()
     }
 
+    /// Whether the last picture of window `id` was read from the visible screen with another
+    /// window in front of the game somewhere in it (`Grabber::foreign` over the whole client
+    /// area). Such a picture is never kept: it may show another program.
+    fn shows_other(&self, id: isize) -> bool {
+        self.win(id).is_some_and(|w| self.grabber.foreign(id, 0, 0, w.w, w.h))
+    }
+
     fn ocr_lines(&mut self, img: &Rgba, scale: u32, dark_text: Option<bool>) -> Option<Vec<TextLine>> {
         let o = self.ocr.as_mut()?;
         let (g, f) = prepare_for_ocr_ex(img, scale, true, o.max_dim, dark_text);
@@ -3707,8 +3717,12 @@ impl Engine {
     /// Saves one character select per client and run (at most `LOBBY_SAVES`) with its OCR text
     /// to `debug/lobby_<time>_<window>.png/.txt`, to tune the detection later. The caller has
     /// checked the words of the middle (`text`); the whole picture is read once more, both text
-    /// polarities, and nothing is saved when any of it may be login data or cannot be read.
+    /// polarities, and nothing is saved when any of it may be login data or cannot be read, or
+    /// when another window lies in front (`shows_other`; a later look may be free).
     fn save_lobby(&mut self, id: isize, frame: &Rgba, text: &str) {
+        if self.shows_other(id) {
+            return;
+        }
         self.lobby_tried.insert(id);
         let mut all = String::new();
         for dark in [true, false] {
@@ -4028,6 +4042,8 @@ impl Engine {
             self.save_lobby(id, &frame, &text);
             return;
         }
+        // A portrait is cut only from a picture of the game alone.
+        let foreign_look = self.shows_other(id);
         let Some(c) = self.clients.get_mut(&id) else { return };
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
@@ -4441,7 +4457,7 @@ impl Engine {
         // client in between would have changed it). Replacing an existing picture needs the
         // new one to stay the same for a while: a quick look at another player's equipment must
         // not replace this character's portrait.
-        if let Some(img) = portrait::from_equip_window(&frame).filter(|_| c.switch.is_none()) {
+        if let Some(img) = portrait::from_equip_window(&frame).filter(|_| c.switch.is_none() && !foreign_look) {
             let fp = img.fingerprint();
             match &mut c.portrait_cand {
                 Some((f, _, seen, _)) if *f == fp => *seen += 1,
@@ -4470,7 +4486,7 @@ impl Engine {
         // turns every way, so a clear front view comes along; a clearer one replaces it later.
         // Only while the header confirms the name and no character change is under way.
         let world_wanted = c.avatar.is_none() || c.avatar_world.is_some();
-        if world_wanted && c.portrait_cand.is_none() && c.switch.is_none() && !c.loading && now - c.name_seen <= 15.0 && now >= c.next_world {
+        if world_wanted && c.portrait_cand.is_none() && c.switch.is_none() && !c.loading && !foreign_look && now - c.name_seen <= 15.0 && now >= c.next_world {
             c.next_world = now + WORLD_PORTRAIT_EVERY;
             if let Some((img, score)) = portrait::world_portrait(&frame) {
                 let better = c.avatar_world.map_or(true, |cur| score > cur + 0.1);
@@ -4697,6 +4713,14 @@ impl Engine {
         if let Some(sent) = self.market_report(id, now) {
             notes.push(sent);
         }
+        // Pictures of the scan (test recording, tuning picture) only of the game alone.
+        let covered = (rec.is_some() || out.capture.is_some()) && self.shows_other(id);
+        let (rec, capture) = if covered {
+            notes.push("Bilder verworfen: vom Bildschirm gelesen, ein anderes Fenster lag vor dem Spiel".to_string());
+            (None, None)
+        } else {
+            (rec, out.capture.take())
+        };
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
             std::thread::spawn(move || {
@@ -4725,7 +4749,7 @@ impl Engine {
         }
         // A tuning picture: only the window, with every text but item rows and window words
         // painted over (see `market_ocr::tuning_picture`).
-        if let Some((img, text)) = out.capture {
+        if let Some((img, text)) = capture {
             self.shop_saves = (self.shop_saves.0 + 1, now);
             let stem = format!("shop_{}", chrono::Local::now().format("%H%M%S"));
             let dir = data_dir().join("debug");
@@ -4868,8 +4892,9 @@ impl Engine {
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
-        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
-            // Name read, but no HP or SP: one picture per client and run shows why.
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
+            // Name read, but no HP or SP: one picture per client and run shows why (never one with
+            // another window in front).
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
                 c.vitals_diag = true;
                 self.name_saves += 1;
@@ -5107,21 +5132,29 @@ impl Engine {
     /// (`namereport`), once per client and run: its last lines of the name log and a picture of
     /// the Basic Information window where it was found, else of the strip with the line over the
     /// HP bar. A name the reader misses on a player's PC is seen on the server PC without asking
-    /// him for files.
+    /// him for files. A window read from the visible screen sends no picture (`screen_read`): it
+    /// could show another program in front of the game.
     fn name_report(&mut self, id: isize, now: f64) {
         let Some(w) = self.win(id) else { return };
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.name_reported = true;
         self.name_reports += 1;
-        let lines: Vec<String> = c.name_lines.iter().cloned().collect();
+        let mut lines: Vec<String> = c.name_lines.iter().cloned().collect();
         let (what, (x, y), (pw, ph)) = match c.basic_at {
             Some(at) => ("fenster", at, grindwatch::basicinfo::SIZE),
             None => ("zeile", c.win_at, (HEADER.0.min(w.w), HEADER.1.min(w.h))),
         };
         let Some(img) = self.grab(id, x, y, pw, ph) else { return };
-        let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+        let png = if self.grabber.screen_read(id) {
+            lines.push(SCREEN_NO_PICTURE.to_string());
+            Vec::new()
+        } else {
+            let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+            png
+        };
+        let with = if png.is_empty() { "ohne Bild".to_string() } else { format!("Bild {what}") };
         grindwatch::market::name_report(namereport::NameReport::new((w.w, w.h), what, &lines, &png));
-        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, Bild {}, {} s ohne Namen)", lines.len(), what, (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
+        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, {with}, {} s ohne Namen)", lines.len(), (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
         self.name_log(id, text, now);
     }
 
@@ -5157,15 +5190,20 @@ impl Engine {
             format!("Ladenzeilen gelesen: {}, rausgegangen: {}, warten gerade auf die Map: {}", c.market_read, c.market_out, c.market_held.len()),
             format!("Erster Eintrag im Markt-Protokoll vor {} s", (now - c.market_since.unwrap_or(now)) as i64),
         ];
-        let lines: Vec<String> = c.market_lines.iter().cloned().collect();
+        let mut lines: Vec<String> = c.market_lines.iter().cloned().collect();
         let store_picture = c.market_picture.take();
         // Rows waiting for the map: the top right corner (minimap, map box, coordinates) says why
-        // the map was not read; else the newest store window.
+        // the map was not read; else the newest store window. None from a window read from the
+        // visible screen: it could show another program in front of the game.
         let no_map = !(c.map.is_some() && c.map_fresh) || !c.market_held.is_empty();
-        let (kind, picture) = if no_map {
+        let (kind, picture) = if self.grabber.screen_read(id) {
+            lines.push(SCREEN_NO_PICTURE.to_string());
+            (marketreport::PICTURE_STORE, None)
+        } else if no_map {
             let (cw, ch) = (marketreport::CORNER.0.min(w.w), marketreport::CORNER.1.min(w.h));
             let corner = self.grab(id, (w.w - cw) as i32, 0, cw, ch).and_then(|img| grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok());
-            (marketreport::PICTURE_CORNER, corner)
+            // The corner itself may be the first read from the screen.
+            (marketreport::PICTURE_CORNER, corner.filter(|_| !self.grabber.screen_read(id)))
         } else {
             (marketreport::PICTURE_STORE, store_picture)
         };
@@ -5221,8 +5259,12 @@ impl Engine {
 
     /// Keeps the picture of a read that found no name and what OCR made of it
     /// (`debug/name_<window>_<time>_<what>.png/.txt`): a client without a name for a minute
-    /// shows why, also on a friend's PC. Only the window read, never the whole picture.
+    /// shows why, also on a friend's PC. Only the window read, never the whole picture, and none
+    /// with another window in front (`shows_other`).
     fn name_diag(&mut self, id: isize, what: &str, img: &Rgba, lines: &[TextLine], note: String, now: f64) {
+        if self.shows_other(id) {
+            return;
+        }
         let Some(c) = self.clients.get_mut(&id) else { return };
         if c.name.is_some() || now - c.first_seen < NAME_DIAG_AFTER || self.name_saves >= NAME_SAVES {
             return;
@@ -6734,7 +6776,8 @@ impl Engine {
         }
         if let Some(w) = self.win(id) {
             let (cw, ch) = (960u32.min(w.w), 760u32.min(w.h));
-            if let Some(img) = self.grabber.grab(id, (w.w - cw) as i32 / 2, (w.h - ch) as i32 / 2, cw, ch) {
+            let (x, y) = ((w.w - cw) as i32 / 2, (w.h - ch) as i32 / 2);
+            if let Some(img) = self.grabber.grab(id, x, y, cw, ch).filter(|_| !self.grabber.foreign(id, x, y, cw, ch)) {
                 let _ = save_png_rgba(&data_dir().join("debug").join("burst").join(format!("f{:03}.png", n)), &img);
             }
         }
@@ -6846,7 +6889,7 @@ impl Engine {
         let _ = std::fs::remove_file(&flag);
         let mut txt = String::new();
         for (i, w) in self.wins.clone().iter().enumerate() {
-            if let Some(img) = self.grabber.grab(w.id, 0, 0, w.w, w.h) {
+            if let Some(img) = self.grabber.grab(w.id, 0, 0, w.w, w.h).filter(|_| !self.shows_other(w.id)) {
                 let _ = save_png_rgba(&dir.join(format!("win{}.png", i)), &img);
             }
             if let Some(c) = self.clients.get(&w.id) {
