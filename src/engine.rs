@@ -1196,6 +1196,9 @@ struct Client {
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
+    /// Where the minimap was when its coordinates were last read, for this size of the picture:
+    /// read there first (the market scans of an open store come five times a second).
+    minimap_at: Option<((u32, u32), (u32, u32))>,
     /// `map` came from the minimap's picture, not from its name: good enough for hunting maps,
     /// but two maps may look alike (Sograt Desert and Prontera Market Street did).
     map_by_minimap: bool,
@@ -1460,6 +1463,7 @@ impl Client {
             map_fresh: false,
             minimap_learnt: None,
             label_at: None,
+            minimap_at: None,
             map_by_minimap: false,
             autohunt: None,
             loading: false,
@@ -3906,6 +3910,14 @@ impl Engine {
         let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         watch.hunting = hunting;
+        // Where the character stands (the coordinates under the minimap): a store read in this
+        // scan goes out with it, its merchant within sight of there. Read where the minimap was
+        // last (exact or nothing: the digits are only there with the minimap), else looked for.
+        let size = (frame.w, frame.h);
+        let last = c.minimap_at.filter(|(sz, _)| *sz == size).map(|(_, at)| at);
+        let coords = last.and_then(|at| grindwatch::minimap::position(frame, at).map(|xy| (at, xy))).or_else(|| grindwatch::minimap::coordinates(frame));
+        watch.position = coords.map(|(_, xy)| xy);
+        let position = watch.position;
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
         // Test mode for the market reading (`debug/markt-test.flag`): the scans are recorded as a
         // walk to replay in `debug/markt-test/` (`grindwatch::marketrec`, `examples/walkreplay.rs`).
@@ -3951,6 +3963,7 @@ impl Engine {
                         affixes: o.row.affixes,
                         cards: o.row.cards,
                         source: grindwatch::market::SEARCH.to_string(),
+                        pos: None,
                         seen_at: at,
                     })
                     .collect(),
@@ -3977,6 +3990,7 @@ impl Engine {
                 slot: self.order.iter().position(|o| *o == id).unwrap_or(self.order.len()),
                 char: self.clients.get(&id).and_then(|c| c.name.clone()),
                 map: map.clone(),
+                position,
                 run: self.wall0.format("%Y-%m-%d %H:%M:%S").to_string(),
                 wall: chrono::Local::now(),
                 tick: now,
@@ -3991,7 +4005,7 @@ impl Engine {
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
-            let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
+            let (shop, merchant, pos) = (out.shop.clone(), out.merchant.clone(), out.pos);
             let checked = std::mem::take(&mut out.checked);
             obs = std::mem::take(&mut out.rows)
                 .into_iter()
@@ -4008,11 +4022,15 @@ impl Engine {
                     affixes: r.affixes,
                     cards: r.cards,
                     source: String::new(),
+                    pos,
                     seen_at: at,
                 })
                 .collect();
         }
         if let Some(c) = self.clients.get_mut(&id) {
+            if let Some((at, _)) = coords {
+                c.minimap_at = Some((size, at));
+            }
             match &map {
                 Some(m) => {
                     let waited = c.market_held.take(m, now);

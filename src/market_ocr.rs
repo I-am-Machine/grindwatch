@@ -3137,6 +3137,10 @@ struct Look {
     slots: Option<SlotRead>,
 }
 
+/// A row of a store whose session ended, to go out in this scan or never: the store's kind,
+/// title, merchant and place with it (see [`end_session`]).
+type Parting = (StoreKind, Option<String>, Option<String>, StoreRow, Option<(u16, u16)>);
+
 /// The store window being looked at: what was handed on already, and (for the player's own
 /// store) what waits for a second look.
 #[derive(Clone, Debug)]
@@ -3176,8 +3180,11 @@ struct Session {
     /// its rows and which of them count, taken once the descriptions are there.
     undecided: Vec<(StoreRow, bool)>,
     /// Rows of this store that waited for an outcome of their own (another store's pieces went
-    /// out in the same scan): its title and merchant with each.
-    carry: Vec<(Option<String>, Option<String>, StoreRow)>,
+    /// out in the same scan): its title, merchant and place with each.
+    carry: Vec<(Option<String>, Option<String>, StoreRow, Option<(u16, u16)>)>,
+    /// Where the character stood when the store was read last (`ShopWatch::position`; an earlier
+    /// read's while a read finds the coordinates covered).
+    pos: Option<(u16, u16)>,
     /// Whether its pieces go out only with their slots read (see [`Piece::slots_needed`]).
     slots_needed: bool,
 }
@@ -3214,9 +3221,10 @@ struct Piece {
     sent: Option<Vec<String>>,
     /// When its item window was matched to it or it got an enchantment, last.
     news_at: f64,
-    /// The store's title and merchant as the last read that showed its row had them.
+    /// The store's title, merchant and place as the last read that showed its row had them.
     shop: Option<String>,
     merchant: Option<String>,
+    pos: Option<(u16, u16)>,
 }
 
 /// What an enchantment's window may belong to: a piece of the store, a window of something else
@@ -3932,6 +3940,7 @@ fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
     out.kind = Some(s.kind);
     out.shop = p.shop.clone();
     out.merchant = p.merchant.clone();
+    out.pos = p.pos;
     true
 }
 
@@ -3943,10 +3952,9 @@ fn releasable(s: &Session, now: f64) -> bool {
 
 /// A store's session ends (its window gone, or another store's read): its pieces never matched
 /// to an item window go nowhere; those matched and not out yet, and its rows that waited, go
-/// out now (returned with the store's kind, title and merchant) when the store was there a
-/// moment ago, else nowhere.
-#[allow(clippy::type_complexity)]
-fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, Option<String>, Option<String>, StoreRow)> {
+/// out now (returned with the store's kind, title, merchant and place) when the store was there
+/// a moment ago, else nowhere.
+fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
     let held: Vec<&Piece> = s.pieces.iter().filter(|p| !complete(p)).collect();
     if !held.is_empty() {
         let text: Vec<String> = held
@@ -3972,14 +3980,14 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, O
     let mut parting = Vec::new();
     let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
     if releasable(&s, now) {
-        for (shop, merchant, r) in std::mem::take(&mut s.carry) {
-            parting.push((s.kind, shop, merchant, r));
+        for (shop, merchant, r, pos) in std::mem::take(&mut s.carry) {
+            parting.push((s.kind, shop, merchant, r, pos));
         }
         for id in due {
             let mut one = Outcome::default();
             if hand_piece(&mut s, id, &mut one) {
                 out.notes.extend(one.notes);
-                parting.extend(one.rows.into_iter().map(|r| (s.kind, one.shop.clone(), one.merchant.clone(), r)));
+                parting.extend(one.rows.into_iter().map(|r| (s.kind, one.shop.clone(), one.merchant.clone(), r, one.pos)));
             }
         }
     } else {
@@ -3988,7 +3996,7 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<(StoreKind, O
             .iter()
             .filter(|p| due.contains(&p.id))
             .map(|p| format!("{} ({} z)", p.row.item, zeny(p.row.price)))
-            .chain(s.carry.iter().map(|(_, _, r)| format!("{} ({} z)", r.item, zeny(r.price))))
+            .chain(s.carry.iter().map(|(_, _, r, _)| format!("{} ({} z)", r.item, zeny(r.price))))
             .collect();
         if !lost.is_empty() {
             out.notes.push(format!("verworfen: {} Zeilen, der Laden ist nicht mehr zu sehen: {}", lost.len(), lost.join(", ")));
@@ -4004,14 +4012,14 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
     let maker = |c: &Option<crate::market::Crafted>| c.as_ref().map(|c| maker_key(&c.maker));
     // The store as the last read that showed the row had it: a merchant that read did not read
     // is none (the session may go on for another store in the same place).
-    let (shop, merchant) = (s.title.clone(), s.merchant.clone());
+    let (shop, merchant, pos) = (s.title.clone(), s.merchant.clone(), s.pos);
     if let Some(p) = s.pieces.iter_mut().find(|p| p.row.item == r.item && p.row.price == r.price && p.nth == nth && maker(&p.crafted) == maker(&crafted)) {
         p.row.lines = r.lines;
         p.row.amount = r.amount.or(p.row.amount);
         if p.row.cards.is_empty() {
             p.row.cards = r.cards;
         }
-        (p.shop, p.merchant) = (shop, merchant);
+        (p.shop, p.merchant, p.pos) = (shop, merchant, pos);
         return p.id;
     }
     *next += 1;
@@ -4037,6 +4045,7 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
         news_at: 0.0,
         shop,
         merchant,
+        pos,
     });
     *next
 }
@@ -4174,6 +4183,8 @@ pub struct Outcome {
     pub shop: Option<String>,
     /// Its merchant, from the window's title.
     pub merchant: Option<String>,
+    /// Where the character stood when the store was read (`ShopWatch::position`), if known.
+    pub pos: Option<(u16, u16)>,
     /// Rows to hand on now.
     pub rows: Vec<StoreRow>,
     /// A tuning picture and its text, when one was asked for and something looked like a store.
@@ -4239,6 +4250,11 @@ pub struct ShopWatch {
     last_capture: Option<u64>,
     /// Keep every picture read and its lines in `Outcome::dev` (tests from real reads).
     pub dev: bool,
+    /// Where the character stands in this scan's frame: the map cells under the minimap
+    /// (`minimap::position`), set by the caller before each scan. A store read in the scan goes
+    /// out with it (`Outcome::pos`): its window opens on a click on its merchant, who stands
+    /// within sight of there.
+    pub position: Option<(u16, u16)>,
     /// The character is hunting (autohunt on): a window not known to be a store's is read by
     /// OCR only when its title bar shows another player's store or the Shop Search by its
     /// pixels ([`store_title_drawn`]), unless a store is being looked at (its item windows
@@ -4262,8 +4278,7 @@ pub struct ShopWatch {
     sights: Vec<(Rect, f64, Option<u64>)>,
     /// The rows of a store whose session ended in this scan: they go out in this scan or never
     /// (see [`end_session`]).
-    #[allow(clippy::type_complexity)]
-    parting: Vec<(StoreKind, Option<String>, Option<String>, StoreRow)>,
+    parting: Vec<Parting>,
     /// Whether the client's descriptions are still being read (`None`: as `itemdesc` says, or
     /// never with `equipment` given).
     pub(crate) loading: Option<fn() -> bool>,
@@ -4447,14 +4462,14 @@ impl ShopWatch {
         // The rows of an ended session first: they cannot wait. The current store's rows of
         // this scan wait for the next one.
         let parting = std::mem::take(&mut self.parting);
-        if let Some((kind, shop, merchant, _)) = parting.first().cloned() {
+        if let Some((kind, shop, merchant, _, pos)) = parting.first().cloned() {
             let rows = std::mem::take(&mut out.rows);
             match self.session.as_mut() {
-                Some(s) => s.carry.extend(rows.into_iter().map(|r| (out.shop.clone(), out.merchant.clone(), r))),
+                Some(s) => s.carry.extend(rows.into_iter().map(|r| (out.shop.clone(), out.merchant.clone(), r, out.pos))),
                 None if !rows.is_empty() => out.notes.push(format!("verworfen: {} Zeilen ohne Laden", rows.len())),
                 None => {}
             }
-            let (one, other): (Vec<_>, Vec<_>) = parting.into_iter().partition(|(k, sh, m, _)| *k == kind && *sh == shop && *m == merchant);
+            let (one, other): (Vec<_>, Vec<_>) = parting.into_iter().partition(|(k, sh, m, _, _)| *k == kind && *sh == shop && *m == merchant);
             if !other.is_empty() {
                 out.notes.push(format!("verworfen: {} Zeilen eines anderen Händlers desselben Ladens", other.len()));
             }
@@ -4462,7 +4477,7 @@ impl ShopWatch {
             // Its pieces went with their item window read, as the carried rows below (see
             // `end_session`): without saying so the server refuses them as gear unseen.
             out.checked.extend(out.rows.iter().map(|r| (r.item.clone(), r.price)));
-            (out.kind, out.shop, out.merchant) = (Some(kind), shop, merchant);
+            (out.kind, out.shop, out.merchant, out.pos) = (Some(kind), shop, merchant, pos);
             return;
         }
         let held: Vec<u64> = self
@@ -4481,20 +4496,20 @@ impl ShopWatch {
             let before = out.rows.len();
             take_rows(s, eq, true, &rows, &fresh, &[], &mut self.next_piece, out);
             if out.rows.len() > before && before == 0 {
-                (out.kind, out.shop, out.merchant) = (Some(s.kind), s.title.clone(), s.merchant.clone());
+                (out.kind, out.shop, out.merchant, out.pos) = (Some(s.kind), s.title.clone(), s.merchant.clone(), s.pos);
             }
         }
         // Into this outcome: the rows of the store it holds already, else of the first that waits.
         let kind = s.kind;
         let group = |out: &Outcome, shop: &Option<String>, merchant: &Option<String>| out.rows.is_empty() || (out.kind == Some(kind) && out.shop == *shop && out.merchant == *merchant);
-        for (shop, merchant, r) in std::mem::take(&mut s.carry) {
+        for (shop, merchant, r, pos) in std::mem::take(&mut s.carry) {
             if group(out, &shop, &merchant) {
                 // A piece of an ended session goes out with its window read (see `end_session`).
                 out.checked.push((r.item.clone(), r.price));
                 out.rows.push(r);
-                (out.kind, out.shop, out.merchant) = (Some(kind), shop, merchant);
+                (out.kind, out.shop, out.merchant, out.pos) = (Some(kind), shop, merchant, pos);
             } else {
-                s.carry.push((shop, merchant, r));
+                s.carry.push((shop, merchant, r, pos));
             }
         }
         let due: Vec<u64> = s
@@ -4638,6 +4653,7 @@ impl ShopWatch {
                         seen_at: now,
                         undecided: Vec::new(),
                         carry: Vec::new(),
+                        pos: None,
                         slots_needed: !self.slots_off && enchant_pictures().is_some(),
                     }
                 }
@@ -4648,6 +4664,9 @@ impl ShopWatch {
             s.seen_at = now;
             // Only what this read showed: a merchant not read is none rather than the last.
             s.merchant = scan.merchant.clone();
+            // Where the character stands: the same store stands where it stood at an earlier
+            // read, when this frame's coordinates are covered.
+            s.pos = self.position.or(s.pos);
             if scan.title.is_some() {
                 s.title = scan.title.clone();
             }
@@ -4681,6 +4700,7 @@ impl ShopWatch {
             out.kind = Some(kind);
             out.shop = s.title.clone();
             out.merchant = s.merchant.clone();
+            out.pos = s.pos;
             let held = s.pieces.iter().filter(|p| !complete(p)).count();
             // The merchant with how he was read: from the title bar's pixels, or by the OCR.
             let merchant = match (&s.merchant, title.as_ref().is_some_and(|t| t.pixels)) {
@@ -4690,13 +4710,15 @@ impl ShopWatch {
                 (None, false) => "nicht gelesen".to_string(),
             };
             out.notes.push(format!(
-                "{}: Händler {}, {} Zeilen, {} neu{}{}",
+                "{}: Händler {}, {} Zeilen, {} neu{}{}{}",
                 if kind == StoreKind::Vending { "Verkaufsstand" } else { "Kauf-Shop" },
                 merchant,
                 scan.rows.len() + crafted.len(),
                 out.rows.len() - before,
                 if held > 0 { format!(", {held} Ausrüstung zurückgehalten") } else { String::new() },
-                s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default()
+                s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default(),
+                // Where the character stood (the coordinates under the minimap).
+                s.pos.map(|(x, y)| format!(", gelesen bei {x}, {y}")).unwrap_or_default()
             ));
             self.session = Some(s);
             // The windows that appeared or changed in this frame did so beside the rows as this
@@ -4856,6 +4878,7 @@ impl ShopWatch {
                         out.kind = Some(s.kind);
                         out.shop = s.title.clone();
                         out.merchant = s.merchant.clone();
+                        out.pos = s.pos;
                     }
                     look_tied = Some((r.item.clone(), r.price));
                     to
@@ -5119,6 +5142,8 @@ impl SearchPiece {
             news_at: now,
             shop: Some(o.shop.clone()),
             merchant: None,
+            // A hit of the Shop Search: its store stands elsewhere.
+            pos: None,
         };
         SearchPiece { kind: o.kind, shop: o.shop.clone(), pick, sig, at: now, piece }
     }
@@ -8791,6 +8816,7 @@ mod tests {
             cards: Vec::new(),
             source: String::new(),
             checked,
+            pos: None,
             seen_at: now - 60,
         };
         let refused = server.insert("subju00000000000", &[obs(false, Vec::new())], now).unwrap();

@@ -104,6 +104,10 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
     // The Arc Wands are pieces of equipment (as the client's descriptions say), the cards none.
     let mut watch = ShopWatch::default();
     watch.equipment = Some(|item| Some(item.contains("Wand")));
+    // Where the character stands, as the tracker reads it before each scan: the coordinates
+    // under the minimap, on Prontera Market Street.
+    watch.position = grindwatch::minimap::coordinates(&frame).map(|(_, xy)| xy);
+    assert_eq!(watch.position, Some((155, 151)));
     let mut read = ocr;
     // The merchant as the picture shows him (the stand-in of the OCR stub, see `testdata::real`).
     let merchant = grindwatch::testdata::real("Haendler_1");
@@ -113,6 +117,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
     let a = watch.scan(&frame, 100.0, &mut db, false, &mut read);
     assert_eq!(a.kind, Some(StoreKind::Vending));
     assert_eq!(a.merchant.as_deref(), Some(merchant.as_str()), "from the title bar read on its own");
+    assert_eq!(a.pos, Some((155, 151)), "where the store was read");
     let rows: Vec<(&str, u64)> = a.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
     assert!(rows.contains(&("Isis Card", 189_999)) && !rows.iter().any(|r| r.0 == "Arc Wand"), "{rows:?}");
     // Five Arc Wands, two of them at the same price: each a piece of its own.
@@ -133,6 +138,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
     assert_eq!((d.rows[0].item.as_str(), d.rows[0].price), ("Arc Wand", 2_599_999));
     assert_eq!(d.rows[0].affixes, ["MATK +23", "Variable Casting Time -10%", "Magical Damage to Demon Monsters +10%"]);
     assert_eq!(d.merchant.as_deref(), Some(merchant.as_str()));
+    assert_eq!(d.pos, Some((155, 151)), "the piece with the place of its store's read");
     assert!(watch.scan(&frame, 203.0, &mut db, false, &mut read).rows.is_empty());
 
     // On the server: stored with merchant and options, found by them, and only by them.
@@ -156,6 +162,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 cards: r.cards.clone(),
                 source: String::new(),
                 checked: true,
+                pos: o.pos,
                 seen_at: now - 5,
             })
         })
@@ -175,5 +182,8 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
     assert_eq!(offers.len(), 1, "the picked Arc Wand only");
     assert!(offers.iter().all(|o| !o.affixes.is_empty()), "with its options");
     assert!(offers.iter().all(|o| o.merchant == merchant));
+    assert!(offers.iter().all(|o| o.pos == Some((155, 151))), "with where the store stands");
+    let cards = server.offers("Isis Card", 7, "", now, 60).unwrap().unwrap();
+    assert_eq!(cards.iter().map(|o| o.pos).collect::<Vec<_>>(), [Some((155, 151))]);
     let _ = std::fs::remove_dir_all(&dir);
 }
