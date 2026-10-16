@@ -3921,15 +3921,22 @@ impl Engine {
                 ocr_dur = t.elapsed();
                 perf::add(Stage::OcrMap, ocr_dur);
                 let read = hud::clean_map_name(&lines?.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "))?;
-                // The map's full name ("Prontera Market S" is cut, "Wrontera" misread); from the
-                // remembered place only what surely is a map's name.
-                match grindwatch::mapnames::canonical(&read) {
-                    Some(full) => Some(full),
-                    None if remembered.is_none() => Some(read),
-                    None => None,
-                }
+                // The map's full name ("Prontera Market S" is cut, "Wrontera" misread), and only
+                // a map of the game: a dark box of something else read as one ("Arrow of Wind
+                // 955", 16.10.2026) kept that player's store rows waiting for a map for hours.
+                grindwatch::mapnames::canonical(&read)
             })
         };
+        // A box that held a map now, or the same pixels as at the last read: only such a box is
+        // remembered as the place of the map's name.
+        let box_unchanged = label.is_some() && map_known && known_fp == map_fp;
+        let box_good = map.is_some() || box_unchanged;
+        // A box that holds no map: the usual place and the place under the minimap, as without one.
+        let usual = match (label.is_some() && !box_good, loading || confirming) {
+            (true, false) => hud::usual_map_label(&frame).or_else(|| minimap.and_then(|at| hud::map_label_under(&frame, at))),
+            _ => usual,
+        };
+        let map = map.or_else(|| usual.clone().filter(|_| label.is_some() && !box_good));
         // The remembered place held nothing readable: the minimap's picture, as without the box.
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
@@ -3991,7 +3998,7 @@ impl Engine {
         };
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.map_fp = map_fp;
-        if let Some(r) = found_box {
+        if let (Some(r), true) = (found_box, box_good) {
             c.label_at = Some((size, r));
         }
         (c.disconnected, c.box_misses) = box_after(frozen, c.disconnected, lost, c.box_misses);
