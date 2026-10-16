@@ -1,6 +1,6 @@
 //! The client's window font, read letter by letter from the pixels: the merchant in a vending
 //! window's title bar ("Merchant Shop - Name"), the stores' titles in the Shop Search's list, the
-//! signs above the merchants. The OCR gets 54 of the 106 merchants of the market captures right
+//! signs above the merchants, the items' names in a store's rows (`market_ocr::pixel_name_lines`). The OCR gets 54 of the 106 merchants of the market captures right
 //! (it reads "Æroterwerb" for "~Broterwerb~", "OePhiltns" for "DePhiltris" and nothing at all for
 //! "MoneyInTheBank"); the pixels give 105 of them exactly, and the one left (4136_panel.png) has
 //! a tooltip over its title bar.
@@ -442,9 +442,12 @@ impl Table {
 /// The depth-first decode of one cell's columns: every glyph that matches at the pen is followed
 /// until the end gap, and every full decode is kept; `cut` once the decode gave up on a text
 /// (`MAX_DECODES` reached or `MAX_CHARS` glyphs deep), so that the decodes kept are not all.
+/// `unsure`: ink that may be the text's or another drawing's under it (bits of `cols`, by the same
+/// columns; none where it is shorter), which the glyphs may take or leave.
 struct Decode<'a> {
     t: &'static Table,
     cols: &'a [u16],
+    unsure: &'a [u16],
     origin: i32,
     x_end: i32,
     acc: Vec<char>,
@@ -462,9 +465,20 @@ impl Decode<'_> {
         }
     }
 
-    /// Whether `END_GAP` blank columns begin at `x` (the columns from `x_end` on count as blank).
+    /// The unsure ink in column `x`.
+    fn unsure_at(&self, x: i32) -> u16 {
+        usize::try_from(x - self.origin).ok().and_then(|i| self.unsure.get(i)).copied().unwrap_or(0)
+    }
+
+    /// Whether the glyphs' ink `drawn` is the ink of column `x`, the unsure ink taken or left.
+    fn same(&self, drawn: u16, x: i32) -> bool {
+        (drawn ^ self.at(x)) & !self.unsure_at(x) == 0
+    }
+
+    /// Whether `END_GAP` blank columns begin at `x` (the columns from `x_end` on count as blank,
+    /// unsure ink as well).
     fn gap_at(&self, x: i32) -> bool {
-        (x..(x + END_GAP).min(self.x_end)).all(|x| self.at(x) == 0)
+        (x..(x + END_GAP).min(self.x_end)).all(|x| self.same(0, x))
     }
 
     /// Whether glyph `g` drawn at pen `p` matches the columns, given the ink `pend` the glyphs
@@ -483,7 +497,7 @@ impl Decode<'_> {
         for (i, &c) in g.cols.iter().enumerate() {
             buf[(g.x0 + LEFT) as usize + i] |= c;
         }
-        if (0..a).any(|i| buf[i] != self.at(lo + i as i32)) || (a..a + OPEN).any(|i| buf[i] & !self.at(lo + i as i32) != 0) {
+        if (0..a).any(|i| !self.same(buf[i], lo + i as i32)) || (a..a + OPEN).any(|i| buf[i] & !self.at(lo + i as i32) != 0) {
             return None;
         }
         let mut next = [0u16; OPEN];
@@ -495,7 +509,7 @@ impl Decode<'_> {
     /// `END_GAP` blank columns follow the last ink.
     fn ends(&self, p: i32, pend: &[u16; OPEN]) -> bool {
         let lo = p - LEFT;
-        if (0..OPEN).any(|i| pend[i] != self.at(lo + i as i32)) {
+        if (0..OPEN).any(|i| !self.same(pend[i], lo + i as i32)) {
             return false;
         }
         let ink_end = (0..OPEN).rev().find(|&i| pend[i] != 0).map_or(p, |i| lo + i as i32 + 1);
@@ -514,7 +528,10 @@ impl Decode<'_> {
             return;
         }
         let t = self.t;
-        for i in t.candidates(|x| self.at(x), p, &pend) {
+        // Unsure ink near the pen may hide the column a glyph is keyed by: every glyph then.
+        let unsure = (p - LEFT..=p + t.key_max).any(|x| self.unsure_at(x) != 0);
+        let tried: Box<dyn Iterator<Item = usize>> = if unsure { Box::new(t.order.iter().copied()) } else { t.candidates(|x| self.at(x), p, &pend) };
+        for i in tried {
             let g = &t.glyphs[i];
             if let Some(next) = self.fits(g, p, &pend) {
                 self.acc.push(g.ch);
@@ -534,10 +551,10 @@ impl Decode<'_> {
 }
 
 /// Every text the columns `cols` (the first standing at x `origin`) show from pen `pen` on in the
-/// glyphs of `t`, in their own characters (not their twins); None when the decode gave up before it had them
-/// all.
-fn decodes(t: &'static Table, cols: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
-    let mut d = Decode { t, cols, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
+/// glyphs of `t`, in their own characters (not their twins), the ink `unsure` taken or left (see
+/// [`Decode`]); None when the decode gave up before it had them all.
+fn decodes(t: &'static Table, cols: &[u16], unsure: &[u16], origin: i32, pen: i32, x_end: i32) -> Option<Vec<String>> {
+    let mut d = Decode { t, cols, unsure, origin, x_end, acc: Vec::new(), out: Vec::new(), cut: false };
     d.step(pen, [0; OPEN]);
     (!d.cut).then_some(d.out)
 }
@@ -654,23 +671,39 @@ fn choose(texts: Vec<Option<(u32, Option<String>)>>) -> Option<String> {
 /// than `MAX_DECODES` texts, `MAX_CHARS` glyphs), since the decodes it has then are not all of
 /// them, and for one whose twins its letters do not settle ([`resolve`]).
 pub fn read(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
-    read_in(table(), img, pen, top, x_end, ink)
+    read_in(table(), img, pen, top, x_end, ink, None)
 }
 
 /// [`read`] for a character's name, in the glyphs of printable ASCII alone ([`name_char`]): a
 /// name with anything else ("Jürgen", "★Silk", the Cyrillic "ВОВА" as well) reads as nothing,
 /// where [`read`] would give it or its look-alikes.
 pub fn read_name(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
-    read_in(name_table(), img, pen, top, x_end, ink)
+    read_in(name_table(), img, pen, top, x_end, ink, None)
 }
 
-fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+/// [`read`] where some of the ink may as well be another drawing's under the text or over it:
+/// `unsure(x, y)` for those pixels (a store's stack count, whose last digit the client draws
+/// under the first letter of the item's name: the "0" of "200" under the "O" of "Oridecon"). The
+/// glyphs may take that ink or leave it; all other ink they explain exactly, as for [`read`], and
+/// two texts that differ only in the unsure pixels ("nail" and "hail" with the "h"'s stem unsure)
+/// read as nothing.
+pub fn read_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Option<String> {
+    read_in(table(), img, pen, top, x_end, ink, Some(unsure))
+}
+
+fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: Option<&dyn Fn(i32, i32) -> bool>) -> Option<String> {
     let x_end = x_end.min(img.w as i32);
     if pen < 0 || pen >= x_end {
         return None;
     }
     let origin = pen - LEFT;
-    let texts = decodes(t, &ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
+    let cols = ink_columns(img, top, origin, x_end, ink);
+    // The unsure ink: only where there is ink.
+    let doubt: Vec<u16> = match unsure {
+        Some(u) => cols.iter().enumerate().map(|(i, &c)| (0..CELL as i32).filter(|&r| c >> r & 1 == 1 && u(origin + i as i32, top + r)).fold(0, |m, r| m | 1 << r)).collect(),
+        None => Vec::new(),
+    };
+    let texts = decodes(t, &cols, &doubt, origin, pen, x_end)?;
     choose(texts.iter().map(|text| resolve(t, text)).collect())
 }
 
@@ -714,7 +747,7 @@ pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &d
         let Some(first) = band.cols.iter().position(|&c| c != 0) else { continue };
         let first = xa + first as i32;
         for pen in (first - lead).max(0)..=first + LEFT {
-            for text in decodes(table(), &band.cols, xa, pen, xb)? {
+            for text in decodes(table(), &band.cols, &[], xa, pen, xb)? {
                 if !hits.iter().any(|h| h.0 == text) && !spills(&text, pen, top) {
                     hits.push((text, pen, top));
                 }
@@ -765,7 +798,7 @@ fn readable_in(t: &'static Table, text: &str) -> bool {
     let pen = LEFT + 2;
     let mut img = Rgba { w: (pen + w + RIGHT + END_GAP + 2) as u32, h: CELL + 2, data: Vec::new() };
     img.data = vec![255; (img.w * img.h * 4) as usize];
-    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read_in(t, &img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
+    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read_in(t, &img, pen, 1, img.w as i32, &is_black, None).as_deref() == Some(text)
 }
 
 fn put(img: &mut Rgba, x: i32, y: i32, c: [u8; 4]) {
@@ -1232,7 +1265,7 @@ mod tests {
         let mut all = vec![0u16; LEFT as usize];
         all.extend_from_slice(&cols);
         all.extend(std::iter::repeat(0).take(END_GAP as usize));
-        decodes(table(), &all, origin, 0, origin + all.len() as i32)
+        decodes(table(), &all, &[], origin, 0, origin + all.len() as i32)
     }
 
     /// The ink of a text drawn at pen 0: its first ink column and the columns from there to its
