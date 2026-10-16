@@ -1,6 +1,8 @@
 use grindwatch::imageops::Rgba;
 use grindwatch::mobbars::Pixels;
 #[cfg(windows)]
+use std::collections::HashSet;
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug)]
@@ -20,6 +22,10 @@ pub struct Grabber {
     /// Why there is no background capture at all (old Windows, no Direct3D 11).
     #[cfg(windows)]
     unavailable: Option<String>,
+    /// Windows whose last read came from the visible screen instead of the window capture: their
+    /// pixels show whatever lies in front of the game there.
+    #[cfg(windows)]
+    from_screen: HashSet<isize>,
     #[cfg(not(windows))]
     fake: Option<fake::Fake>,
 }
@@ -43,7 +49,7 @@ impl Grabber {
                 Err("Windows meldet, dass es hier keine Fensteraufnahme anbietet".into())
             };
             let unavailable = wgc.as_ref().err().cloned();
-            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable }
+            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable, from_screen: HashSet::new() }
         }
         #[cfg(not(windows))]
         {
@@ -55,7 +61,7 @@ impl Grabber {
     pub fn share(&self) -> Grabber {
         #[cfg(windows)]
         {
-            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone() }
+            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone(), from_screen: HashSet::new() }
         }
         #[cfg(not(windows))]
         {
@@ -84,6 +90,8 @@ impl Grabber {
         #[cfg(windows)]
         {
             self.wins = grindwatch::win::capture::find_game_windows();
+            let alive: HashSet<isize> = self.wins.iter().map(|g| g.hwnd).collect();
+            self.from_screen.retain(|id| alive.contains(id));
             if let Some(w) = self.wgc.as_ref() {
                 w.lock().unwrap().retain(&self.wins.iter().map(|g| g.hwnd).collect::<Vec<_>>());
             }
@@ -134,7 +142,10 @@ impl Grabber {
         {
             if let Some(wgc) = self.wgc.as_ref() {
                 match wgc.lock().unwrap().grab_client(id, x, y, w, h) {
-                    Ok(img) => return img,
+                    Ok(img) => {
+                        self.from_screen.remove(&id);
+                        return img;
+                    }
                     Err(_) => {}
                 }
             }
@@ -142,11 +153,32 @@ impl Grabber {
             if g.minimized {
                 return None;
             }
+            self.from_screen.insert(id);
             grindwatch::win::capture::capture(g.x + x, g.y + y, w, h).ok()
         }
         #[cfg(not(windows))]
         {
             self.fake.as_mut()?.grab(id, x, y, w, h)
+        }
+    }
+
+    /// Whether the part `(x, y, w, h)` of the client area last read from window `id` shows
+    /// another window instead of the game: it was read from the visible screen (no window
+    /// capture for it), and something lies in front of the game there. The window capture sees
+    /// the game behind other windows too.
+    pub fn foreign(&self, id: isize, x: i32, y: i32, w: u32, h: u32) -> bool {
+        #[cfg(windows)]
+        {
+            if !self.from_screen.contains(&id) {
+                return false;
+            }
+            let Some(at) = grindwatch::win::capture::client_area(id) else { return false };
+            grindwatch::win::capture::area_shows_other(id, (at.x + x, at.y + y, w.min(at.w), h.min(at.h)))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (id, x, y, w, h);
+            false
         }
     }
 }
@@ -165,13 +197,18 @@ impl Grabber {
                 let mut f = Some(f);
                 let r = wgc.lock().unwrap().with_region(id, x, y, w, h, |data, w, h, pitch| (f.take().unwrap())(Pixels { data, w, h, stride: pitch, bgra: true }));
                 match r {
-                    Ok(r) => return r,
+                    Ok(r) => {
+                        self.from_screen.remove(&id);
+                        return r;
+                    }
                     Err(_) => {
+                        self.from_screen.insert(id);
                         let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
                         return Some((f.take()?)(Pixels::packed(&img.data, img.w, img.h, false)));
                     }
                 }
             }
+            self.from_screen.insert(id);
             let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
             Some(f(Pixels::packed(&img.data, img.w, img.h, false)))
         }
