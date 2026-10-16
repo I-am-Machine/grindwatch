@@ -56,6 +56,8 @@ pub(super) struct MarketUi {
     detail_at: Option<Instant>,
     /// All stores of the open item are listed, not only the latest.
     all_offers: bool,
+    /// The order of the stores of the open item and of the pieces of the affix search.
+    offer_sort: OfferSort,
     /// The piece opened from the offers (or a search by options): its card shows it like the
     /// game's item window. Kept as clicked, so it still shows when a refresh no longer lists it.
     piece: Option<Offer>,
@@ -144,6 +146,35 @@ fn sorted_maps(maps: &[MapRank], by: MapSort) -> Vec<&MapRank> {
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => b.hours.total_cmp(&a.hours),
+    });
+    v
+}
+
+/// The order of a list of offers: newest first (as the server sends them), or by price.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum OfferSort {
+    #[default]
+    Newest,
+    PriceUp,
+    PriceDown,
+}
+
+const OFFER_SORTS: [(&str, OfferSort, &str); 3] = [
+    ("Neueste zuerst", OfferSort::Newest, "Zuletzt gesehen oben"),
+    ("Preis aufsteigend", OfferSort::PriceUp, "Günstigster Preis oben, bei gleichem Preis das neueste"),
+    ("Preis absteigend", OfferSort::PriceDown, "Höchster Preis oben, bei gleichem Preis das neueste"),
+];
+
+/// The offers in that order; at the same price the newest first.
+fn sorted_offers(offers: &[Offer], by: OfferSort) -> Vec<Offer> {
+    let mut v = offers.to_vec();
+    v.sort_by(|a, b| {
+        let price = match by {
+            OfferSort::Newest => std::cmp::Ordering::Equal,
+            OfferSort::PriceUp => a.price.cmp(&b.price),
+            OfferSort::PriceDown => b.price.cmp(&a.price),
+        };
+        price.then(b.seen_at.cmp(&a.seen_at))
     });
     v
 }
@@ -628,21 +659,7 @@ impl App {
             ("Kills/h", MapSort::Kills, "Kills pro Stunde und Char"),
             ("Daten", MapSort::Hours, "Wo am längsten gemessen wurde"),
         ];
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new("Sortiert nach").font(reg(11.5)).color(MUTED));
-            for (label, sort, tip) in sorts {
-                let on = self.market.map_sort == sort;
-                let galley = ui.painter().layout_no_wrap(label.to_string(), reg(11.5), Color32::PLACEHOLDER);
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 16.0, 22.0), Sense::click());
-                let p = ui.painter();
-                p.rect_filled(r, CornerRadius::same(11), if on { LINE } else if resp.hovered() { SURFACE } else { Color32::TRANSPARENT });
-                p.galley(r.center() - galley.size() / 2.0, galley, if on { TEXT } else { MUTED });
-                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.market.map_sort = sort;
-                }
-            }
-        });
+        Self::sort_chips(ui, &sorts, &mut self.market.map_sort);
         ui.add_space(4.0);
         let by = self.market.map_sort;
         for m in sorted_maps(maps, by) {
@@ -1053,7 +1070,11 @@ impl App {
             Some(Ok(h)) => h,
         };
         ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
+        if hits.len() > 1 {
+            Self::sort_chips(ui, &OFFER_SORTS, &mut self.market.offer_sort);
+        }
         ui.add_space(2.0);
+        let hits = sorted_offers(hits, self.market.offer_sort);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let tex = self.market.item_icon(ui.ctx(), &o.item);
@@ -1259,20 +1280,26 @@ impl MarketUi {
         });
     }
 
-    /// Every price the item was seen at lately, newest first, as a table: the exact price, who
-    /// sells or buys (the merchant, or the store's title of the Shop Search) and where, the day
-    /// and time, and the piece's cards, enchantments and options under the merchant (descriptions
-    /// on hover). A click on a row or "Details" opens the piece's card below the table.
+    /// Every price the item was seen at lately, newest first or by price as picked above it, as a
+    /// table: the exact price, who sells or buys (the merchant, or the store's title of the Shop
+    /// Search) and where, the day and time, and the piece's cards, enchantments and options under
+    /// the merchant (descriptions on hover). A click on a row or "Details" opens the piece's card
+    /// below the table.
     fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer]) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
-            ui.label(RichText::new("letzte 7 Tage, neueste zuerst").font(reg(11.5)).color(MUTED));
+            ui.label(RichText::new("letzte 7 Tage").font(reg(11.5)).color(MUTED));
         });
         ui.add_space(4.0);
         if offers.is_empty() {
             ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
             return;
         }
+        if offers.len() > 1 {
+            App::sort_chips(ui, &OFFER_SORTS, &mut self.offer_sort);
+            ui.add_space(4.0);
+        }
+        let offers = &sorted_offers(offers, self.offer_sort)[..];
         let all = self.all_offers;
         let shown = if all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
         let open = self.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
@@ -1565,6 +1592,26 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(colour)).wrap());
             })
             .response
+    }
+
+    /// "Sortiert nach" and a chip per order (label, order, tooltip), the one in `by` filled; a
+    /// click picks another.
+    fn sort_chips<T: Copy + PartialEq>(ui: &mut egui::Ui, sorts: &[(&str, T, &str)], by: &mut T) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("Sortiert nach").font(reg(11.5)).color(MUTED));
+            for &(label, sort, tip) in sorts {
+                let on = *by == sort;
+                let galley = ui.painter().layout_no_wrap(label.to_string(), reg(11.5), Color32::PLACEHOLDER);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 16.0, 22.0), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(r, CornerRadius::same(11), if on { LINE } else if resp.hovered() { SURFACE } else { Color32::TRANSPARENT });
+                p.galley(r.center() - galley.size() / 2.0, galley, if on { TEXT } else { MUTED });
+                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    *by = sort;
+                }
+            }
+        });
     }
 
     /// A rounded chip with a name in its colour, filled while `on`.
@@ -2073,6 +2120,12 @@ mod tests {
         let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         let path = std::path::PathBuf::from(path);
         grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
+        // The same, the cheapest first (the pictures loaded anew, as below).
+        m.offer_sort = OfferSort::PriceUp;
+        m.icons.clear();
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("preis.png"), &img).unwrap();
+        m.offer_sort = OfferSort::Newest;
         // The search's list: the +9 armor with a Pupa Card, without card and options, and a piece
         // with options of its own, each its own entry with its own price, beside a material.
         const ARMOR: &str = "+9 Subjugation Team's Armor";
@@ -2163,6 +2216,16 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    #[test]
+    fn offers_by_time_or_price() {
+        let offers = vec![offer("Old", 500, &[], 10), offer("Dear", 900, &[], 30), offer("New", 500, &[], 40), offer("Cheap", 100, &[], 20)];
+        let names = |by: OfferSort| sorted_offers(&offers, by).into_iter().map(|o| o.merchant).collect::<Vec<_>>();
+        assert_eq!(names(OfferSort::Newest), ["New", "Dear", "Cheap", "Old"]);
+        // The same price: the newest first.
+        assert_eq!(names(OfferSort::PriceUp), ["Cheap", "New", "Old", "Dear"]);
+        assert_eq!(names(OfferSort::PriceDown), ["Dear", "New", "Old", "Cheap"]);
     }
 
     /// On the server's PC: whether players reach it, as the Funnel watch saw from outside, in the
