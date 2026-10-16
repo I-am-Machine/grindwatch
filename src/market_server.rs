@@ -161,23 +161,38 @@ fn note_refused(dir: Option<&std::path::Path>, lines: &[String]) {
             let _ = std::fs::write(&path, &old[from..]);
         }
     }
-    use std::io::Write;
+    use std::io::{Read, Write};
+    // A file begun before the column of the version: its head line gets it.
+    let mut head = vec![0u8; REFUSED_HEAD_OLD.len()];
+    if std::fs::File::open(&path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == REFUSED_HEAD_OLD.as_bytes() {
+        if let Ok(old) = std::fs::read_to_string(&path) {
+            let _ = std::fs::write(&path, format!("{REFUSED_HEAD}{}", &old[REFUSED_HEAD_OLD.len()..]));
+        }
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if fresh {
-            let _ = f.write_all("Vom Marktserver abgelehnt: Zeit (UTC);Installation;Was;Item;Art;Preis;Map;Händler;Grund\r\n".as_bytes());
+            let _ = f.write_all(REFUSED_HEAD.as_bytes());
         }
         let _ = f.write_all(lines.concat().as_bytes());
     }
 }
+
+const REFUSED_HEAD: &str = "Vom Marktserver abgelehnt: Zeit (UTC);Installation;Was;Item;Art;Preis;Map;Händler;Grund;Version\r\n";
+const REFUSED_HEAD_OLD: &str = "Vom Marktserver abgelehnt: Zeit (UTC);Installation;Was;Item;Art;Preis;Map;Händler;Grund\r\n";
 
 /// Text in a line of `markt-abgelehnt.txt`: no separators, no control characters.
 fn refused_text(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() && *c != ';').take(60).collect()
 }
 
-fn refused_line(install: &str, o: &Observation, why: &str) -> String {
+/// The tracker version an upload names (`Upload::client`), for `markt-abgelehnt.txt`.
+fn refused_version(client: &str) -> String {
+    refused_text(client).chars().take(20).collect()
+}
+
+fn refused_line(install: &str, client: &str, o: &Observation, why: &str) -> String {
     format!(
-        "{};{};Preis;{};{};{};{};{};{}\r\n",
+        "{};{};Preis;{};{};{};{};{};{};{}\r\n",
         chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"),
         install.chars().take(8).collect::<String>(),
         refused_text(&o.item),
@@ -185,12 +200,20 @@ fn refused_line(install: &str, o: &Observation, why: &str) -> String {
         o.price,
         refused_text(o.map.as_deref().unwrap_or("")),
         refused_text(o.merchant.as_deref().unwrap_or("")),
-        why
+        why,
+        refused_version(client)
     )
 }
 
-fn refused_piece_line(install: &str, p: &Piece, why: &str) -> String {
-    format!("{};{};Map-Stück;;;;{};;{}\r\n", chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"), install.chars().take(8).collect::<String>(), refused_text(&p.map), why)
+fn refused_piece_line(install: &str, client: &str, p: &Piece, why: &str) -> String {
+    format!(
+        "{};{};Map-Stück;;;;{};;{};{}\r\n",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"),
+        install.chars().take(8).collect::<String>(),
+        refused_text(&p.map),
+        why,
+        refused_version(client)
+    )
 }
 
 fn kind_code(k: StoreKind) -> i64 {
@@ -207,12 +230,14 @@ fn label(s: Option<&str>, max: usize) -> Option<String> {
     ok.then_some(t)
 }
 
-/// A map as kept: its full name where the tracker sent a cut or misread one ("Prontera Market S"
-/// from the name box), see `mapnames::canonical`; else as `label` keeps it.
+/// A map as kept: a map of the game under its full name, lower case, also where the tracker sent
+/// a cut, misread or translated one ("Prontera Market S" from the name box, "Sograt-W ste" from a
+/// German client), see `mapnames::canonical`; "" for none. `None` for a name that is no map of
+/// the game or fits several ("Proht a Market S", "Nordfeld Cave"): it is neither kept nor shown.
 fn map_label(s: Option<&str>) -> Option<String> {
-    match s.and_then(crate::mapnames::canonical) {
-        Some(full) => Some(full.to_lowercase()),
-        None => label(s, 40),
+    match s.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => crate::mapnames::canonical(s).map(|full| full.to_lowercase()),
+        None => Some(String::new()),
     }
 }
 
@@ -347,31 +372,86 @@ fn clean_up(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Prices and map values stored under a map's cut or misread name ("prontera market s",
-/// "wrontera market", "northern cave lu") go under its full name, as trackers from 1.3.11 send it.
+/// Prices and map values stored under a map's cut, misread or translated name ("prontera market
+/// s", "wrontera market", "Sograt-W ste" of a German client) go under its full name, as trackers
+/// from 1.3.11 send it. Those stored under a name that is no map of the game or fits several
+/// ("proht a market s", "Nordfeld-H hle" for the 1. or 2. Ebene) go, after a copy of the database
+/// (`markt-vor-mapnamen-<date>.sqlite`); `markt-mapnamen.txt` beside it says what went where.
 /// Runs at every start; what is right already stays as it is.
-fn full_map_names(conn: &Connection) -> Result<(), String> {
-    let names = |sql: &str| -> Result<Vec<String>, String> {
-        conn.prepare(sql).and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect())).map_err(|e| e.to_string())
+fn full_map_names(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let names = |sql: &str| -> Result<Vec<(String, i64)>, String> {
+        conn.prepare(sql).and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect())).map_err(|e| e.to_string())
     };
-    for old in names("SELECT DISTINCT map FROM obs WHERE map != ''")? {
-        if let Some(new) = crate::mapnames::canonical(&old).map(|f| f.to_lowercase()).filter(|n| *n != old) {
-            // A row that is there under both names already stays once.
-            conn.execute("UPDATE OR IGNORE obs SET map = ?1 WHERE map = ?2", params![new, old]).map_err(|e| e.to_string())?;
-            conn.execute("DELETE FROM obs WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+    // A stored map's full name: itself when it is one, else what its read stands for.
+    let full = |old: &str| crate::mapnames::full_name(old).or_else(|| crate::mapnames::canonical(old));
+    // (table, name stored, rows, full name or none)
+    let mut changes: Vec<(&str, String, i64, Option<String>)> = Vec::new();
+    for (old, n) in names("SELECT map, COUNT(*) FROM obs WHERE map != '' GROUP BY map")? {
+        let new = full(&old).map(|f| f.to_lowercase());
+        if new.as_ref() != Some(&old) {
+            changes.push(("obs", old, n, new));
         }
     }
     let has_hunts = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'hunts'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
     if has_hunts {
-        for old in names("SELECT DISTINCT map FROM hunts")? {
-            if let Some(new) = crate::mapnames::canonical(&old).filter(|n| *n != old) {
-                conn.execute("UPDATE OR IGNORE hunts SET map = ?1, map_key = ?2 WHERE map = ?3", params![new, new.to_lowercase(), old]).map_err(|e| e.to_string())?;
-                conn.execute("DELETE FROM hunts WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+        for (old, n) in names("SELECT map, COUNT(*) FROM hunts GROUP BY map")? {
+            let new = full(&old);
+            if new.as_ref() != Some(&old) {
+                changes.push(("hunts", old, n, new));
             }
         }
     }
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let backup = dir.join(format!("markt-vor-mapnamen-{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+    if changes.iter().any(|c| c.3.is_none()) && !backup.exists() && path.exists() {
+        conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+    }
+    let mut report = String::new();
+    for (table, old, n, new) in &changes {
+        let what = if *table == "obs" { "Preise" } else { "Map-Stücke" };
+        match (table, new) {
+            (&"obs", Some(new)) => {
+                // A row that is there under both names already stays once.
+                conn.execute("UPDATE OR IGNORE obs SET map = ?1 WHERE map = ?2", params![new, old]).map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM obs WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+            }
+            (_, Some(new)) => {
+                conn.execute("UPDATE OR IGNORE hunts SET map = ?1, map_key = ?2 WHERE map = ?3", params![new, new.to_lowercase(), old]).map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM hunt_items WHERE hunt IN (SELECT id FROM hunts WHERE map = ?1)", params![old]).map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM hunts WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+            }
+            (&"obs", None) => {
+                conn.execute("DELETE FROM obs WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+            }
+            (_, None) => {
+                conn.execute("DELETE FROM hunt_items WHERE hunt IN (SELECT id FROM hunts WHERE map = ?1)", params![old]).map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM hunts WHERE map = ?1", params![old]).map_err(|e| e.to_string())?;
+            }
+        }
+        report.push_str(&format!("{what};{old};{n};{}\r\n", new.as_deref().unwrap_or("herausgenommen (keine Map des Spiels oder mehrere)")));
+    }
+    if changes.iter().any(|c| c.0 == "obs" && c.3.is_none()) {
+        conn.execute_batch(
+            "DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let saved = if backup.exists() { format!(", vorher gesichert in {}", backup.file_name().unwrap_or_default().to_string_lossy()) } else { String::new() };
+    let head = format!("Map-Namen bereinigt am {}{saved}:\r\nWas;Map vorher;Zeilen;Map jetzt\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M"));
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(MAP_NAMES_REPORT)) {
+        let _ = f.write_all((head + &report).as_bytes());
+    }
     Ok(())
 }
+
+/// What `full_map_names` changed, beside the database.
+pub const MAP_NAMES_REPORT: &str = "markt-mapnamen.txt";
 
 /// Gear kept from before 1.3.14 without its item window read: rows with options (the window
 /// was read for them) are marked so, the rest goes, once, with a copy of the database before
@@ -477,11 +557,8 @@ fn mend_merchant_names(conn: &Connection, path: &std::path::Path) -> Result<(), 
 /// than an autohunt makes, an item the item list does not know) are left out of it, the rest of
 /// the piece stays. Returns the map as kept and the items with amount and NPC value.
 fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Vec<(String, u64, u64)>)> {
-    let map = map_label(Some(&p.map)).filter(|m| !m.is_empty())?;
-    // The map as the game names it, else as it was sent (names are shown), but only harmless
-    // characters.
-    let shown: String = crate::mapnames::canonical(&p.map).unwrap_or_else(|| p.map.split_whitespace().collect::<Vec<_>>().join(" "));
-    let map = if shown.to_lowercase() == map { shown } else { map };
+    // The map as the game names it (names are shown); none that is no map of the game.
+    let map = crate::mapnames::canonical(&p.map)?;
     if !mapshare::valid_char_key(&p.char_key) || p.to < p.from || p.to - p.from > mapshare::MAX_PIECE_SPAN || p.to > now + 600 || p.from < now - mapshare::MAX_AGE_SECS {
         return None;
     }
@@ -767,7 +844,7 @@ impl Db {
         )
         .map_err(|e| e.to_string())?;
         clean_up(&conn, path)?;
-        full_map_names(&conn)?;
+        full_map_names(&conn, path)?;
         gear_needs_window(&conn, path)?;
         mend_merchant_names(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
@@ -812,20 +889,31 @@ impl Db {
     /// Checks and stores the map values of one upload. A piece sent again (the answer to the
     /// first try got lost) is kept once.
     pub fn insert_hunts(&mut self, install: &str, server: Option<&str>, pieces: &[Piece], now: i64) -> Result<UploadReply, String> {
+        self.insert_hunts_from(install, "", server, pieces, now)
+    }
+
+    /// `insert_hunts` for an upload of the tracker version `client`, which `markt-abgelehnt.txt`
+    /// names with what the server refused.
+    pub fn insert_hunts_from(&mut self, install: &str, client: &str, server: Option<&str>, pieces: &[Piece], now: i64) -> Result<UploadReply, String> {
         let mut rep = UploadReply::default();
         let mut refused: Vec<String> = Vec::new();
         let Some(server) = label(server, 30) else {
             rep.rejected = pieces.len() as u32;
-            refused.extend(pieces.iter().map(|p| refused_piece_line(install, p, "Server-Label unbrauchbar")));
+            refused.extend(pieces.iter().map(|p| refused_piece_line(install, client, p, "Server-Label unbrauchbar")));
             note_refused(self.dir.as_deref(), &refused);
             self.counts.rejected += rep.rejected as u64;
             return Ok(rep);
         };
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         for p in pieces {
+            if crate::mapnames::canonical(&p.map).is_none() {
+                rep.rejected += 1;
+                refused.push(refused_piece_line(install, client, p, "keine Map des Spiels"));
+                continue;
+            }
             let Some((p, map, items)) = check_piece(p, &self.items, now) else {
                 rep.rejected += 1;
-                refused.push(refused_piece_line(install, p, "Map, Zeit oder Zahlen unbrauchbar"));
+                refused.push(refused_piece_line(install, client, p, "Map, Zeit oder Zahlen unbrauchbar"));
                 continue;
             };
             let n = tx
@@ -1024,6 +1112,12 @@ impl Db {
     /// Checks and stores the prices of one upload. The same store row seen by several players
     /// within the same hour is kept once (the unique index): it is one price, not several.
     pub fn insert(&mut self, install: &str, obs: &[Observation], now: i64) -> Result<UploadReply, String> {
+        self.insert_from(install, "", obs, now)
+    }
+
+    /// `insert` for an upload of the tracker version `client`, which `markt-abgelehnt.txt` names
+    /// with what the server refused.
+    pub fn insert_from(&mut self, install: &str, client: &str, obs: &[Observation], now: i64) -> Result<UploadReply, String> {
         let mut rep = UploadReply::default();
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         let mut inserted: Vec<Inserted> = Vec::new();
@@ -1043,7 +1137,7 @@ impl Db {
                 if o.seen_at > now + 600 {
                     return Err("Zeit in der Zukunft (Uhr des PCs)");
                 }
-                let map = map_label(o.map.as_deref()).ok_or("Map unbrauchbar")?;
+                let map = map_label(o.map.as_deref()).ok_or("keine Map des Spiels")?;
                 let server = label(o.server.as_deref(), 30).ok_or("Server-Label unbrauchbar")?;
                 Ok((item, map, server))
             })();
@@ -1053,7 +1147,7 @@ impl Db {
                 Ok(v) => v,
                 Err(why) => {
                     rep.rejected += 1;
-                    refused.push(refused_line(install, o, why));
+                    refused.push(refused_line(install, client, o, why));
                     continue;
                 }
             };
@@ -1062,7 +1156,7 @@ impl Db {
             // without the window read says nothing and is not kept, from the shop search either.
             if crate::gear::is_gear(&item) && !o.checked {
                 rep.rejected += 1;
-                refused.push(refused_line(install, o, "Ausrüstung ohne gelesenes Itemfenster"));
+                refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
             }
             let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
@@ -1088,7 +1182,7 @@ impl Db {
             };
             if let Some(why) = lacks {
                 rep.rejected += 1;
-                refused.push(refused_line(install, o, why));
+                refused.push(refused_line(install, client, o, why));
                 continue;
             }
             let source = if search { market::SEARCH } else { "" };
@@ -2029,7 +2123,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(w) = take(format!("obsip:{}", ip), n, lim.obs_per_hour_ip as f64, lim.obs_per_hour_ip as f64 / 3600.0) {
                 return Response::limited(w);
             }
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert(&up.install, &up.observations, unix)) {
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_from(&up.install, &up.client, &up.observations, unix)) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -2124,7 +2218,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(w) = take(format!("pieces:{}", up.install), n, lim.pieces_per_hour_install as f64, lim.pieces_per_hour_install as f64 / 3600.0) {
                 return Response::limited(w);
             }
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_hunts(&up.install, up.server.as_deref(), &up.pieces, unix)) {
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -2508,8 +2602,8 @@ mod tests {
         let log = std::fs::read_to_string(std::env::temp_dir().join(format!("grindwatch_market_srv_api_{}", std::process::id())).join(REFUSED_FILE)).unwrap();
         let lines: Vec<&str> = log.lines().skip(1).collect();
         assert_eq!(lines.len(), 7, "{log}");
-        assert!(lines[0].ends_with(";01234567;Preis;Elunlum;Verkauf;100000;prontera;Annex;Item unbekannt"), "{log}");
-        for why in ["Preis außerhalb", "Menge außerhalb", "Zeit in der Zukunft", "zu alt", "Map unbrauchbar"] {
+        assert!(lines[0].ends_with(";01234567;Preis;Elunlum;Verkauf;100000;prontera;Annex;Item unbekannt;test"), "{log}");
+        for why in ["Preis außerhalb", "Menge außerhalb", "Zeit in der Zukunft", "zu alt", "keine Map des Spiels"] {
             assert!(log.contains(why), "{why}: {log}");
         }
         let health: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/health").body).unwrap();
@@ -3091,6 +3185,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// Only maps of the game are kept: a German client's name goes under the English one, a read
+    /// that is no map or fits several is refused, with the tracker's version in the log. Such
+    /// names kept by an older version are renamed or go, after a copy of the database.
+    #[test]
+    fn only_maps_of_the_game() {
+        let path = temp_db("realmaps");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        // A log begun before the column of the version.
+        std::fs::write(dir.join(REFUSED_FILE), format!("{REFUSED_HEAD_OLD}2026-10-16 01:11:48;cbedea42;Preis;Pupa Card;Verkauf;480000;;Picotto;keine Map\r\n")).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let maps = |db: &Db, sql: &str| -> Vec<String> { db.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect() };
+        let key = |name: &str| crate::mapshare::char_key("s", name);
+        {
+            let mut db = Db::open(&path).unwrap();
+            let at = |map: &str, price: u64| Observation { map: Some(map.into()), seen_at: now - 60, ..o("Elunium", price, StoreKind::Vending, 60) };
+            let rep = db.insert_from(INSTALL, "1.3.12", &[at("Sograt-W ste", 100_000), at("Proht a Market S", 110_000), at("Nordfeld Cave", 120_000)], now).unwrap();
+            assert_eq!((rep.accepted, rep.rejected), (1, 2));
+            assert_eq!(maps(&db, "SELECT DISTINCT map FROM obs"), ["sograt desert"]);
+            let log = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
+            assert!(log.starts_with(&format!("{REFUSED_HEAD}2026-10-16 01:11:48;cbedea42;")), "{log}");
+            assert!(log.contains(";Proht a Market S;Annex;keine Map des Spiels;1.3.12\r\n") && log.contains(";Nordfeld Cave;Annex;keine Map des Spiels;1.3.12\r\n"), "{log}");
+            let pieces = [piece("Nordfeld-H hle 2", "anna", 1.0, &[("Jellopy", 10)], 60, false), piece("Nordfeld-H hle", "bert", 1.0, &[("Jellopy", 10)], 60, false)];
+            let rep = db.insert_hunts_from(INSTALL, "1.3.12", None, &pieces, now).unwrap();
+            assert_eq!((rep.accepted, rep.rejected), (1, 1));
+            assert_eq!(maps(&db, "SELECT map FROM hunts"), ["Nordfeld Cave 2F"]);
+            assert!(std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap().contains(";Map-Stück;;;;Nordfeld-H hle;;keine Map des Spiels;1.3.12\r\n"));
+            // As an older version kept them: under the name read.
+            assert_eq!(db.insert(INSTALL, &[at("Prontera Market Street", 130_000), at("Prontera Market Street", 140_000)], now).unwrap().accepted, 2);
+            let more = [piece("Sograt Desert", "carl", 1.0, &[("Jellopy", 10)], 60, false), piece("Nordfeld Cave 1F", "bert", 1.0, &[("Jellopy", 10)], 60, false), piece("Prontera Field", "dora", 1.0, &[("Jellopy", 10)], 60, false)];
+            assert_eq!(db.insert_hunts(INSTALL, None, &more, now).unwrap().accepted, 3);
+            db.conn
+                .execute_batch(&format!(
+                    "UPDATE obs SET map = 'proht a market s' WHERE price = 130000;
+                     UPDATE obs SET map = 'sograt-w ste' WHERE price = 140000;
+                     UPDATE hunts SET map = 'Sograt-W ste', map_key = 'sograt-w ste' WHERE char_key = '{}';
+                     UPDATE hunts SET map = 'Nordfeld-H hle', map_key = 'nordfeld-h hle' WHERE char_key = '{}';
+                     UPDATE hunts SET map = 'Nordfeld Cave', map_key = 'nordfeld cave' WHERE char_key = '{}';",
+                    key("carl"),
+                    key("bert"),
+                    key("dora")
+                ))
+                .unwrap();
+            assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM hunt_items", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(maps(&db, "SELECT map FROM obs ORDER BY price"), ["sograt desert", "sograt desert"], "the German name renamed, the misread gone");
+        assert_eq!(maps(&db, "SELECT map || '/' || map_key FROM hunts ORDER BY map"), ["Nordfeld Cave 2F/nordfeld cave 2f", "Sograt Desert/sograt desert"]);
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM hunt_items", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "the items of the pieces gone go too");
+        let backup = dir.join(format!("markt-vor-mapnamen-{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+        let copy = Connection::open(&backup).unwrap();
+        assert_eq!(copy.query_row("SELECT COUNT(*) FROM obs", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(copy.query_row("SELECT COUNT(*) FROM hunts", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        drop(copy);
+        let report = std::fs::read_to_string(dir.join(MAP_NAMES_REPORT)).unwrap();
+        for line in ["Preise;proht a market s;1;herausgenommen", "Preise;sograt-w ste;1;sograt desert", "Map-Stücke;Sograt-W ste;1;Sograt Desert", "Map-Stücke;Nordfeld-H hle;1;herausgenommen", "Map-Stücke;Nordfeld Cave;1;herausgenommen"] {
+            assert!(report.contains(line), "{line}: {report}");
+        }
+        drop(db);
+        drop(Db::open(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(dir.join(MAP_NAMES_REPORT)).unwrap(), report, "opening again changes nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_taken_port_is_reported() {
         let first = Server::start(opts("port1", "", Limits::default())).unwrap();
@@ -3134,7 +3292,7 @@ mod tests {
         let url = format!("http://{}", srv.addr());
         // Elunium goes for 100k in the stores; the NPC pays far less.
         assert_eq!(upload(&url, Some("geheim"), INSTALL, vec![o("Elunium", 100_000, StoreKind::Vending, 600)]).status, 200);
-        let field = "Prontera Field 08";
+        let field = "Prontera Field";
         let mut bad_key = piece(field, "x", 0.5, &[], 50, false);
         bad_key.char_key = "Khabib".into();
         let mut future = piece(field, "y", 0.5, &[], 50, false);
@@ -3187,7 +3345,7 @@ mod tests {
         let low: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?level_max=55").body).unwrap();
         assert_eq!(low.maps.iter().find(|m| m.map == field).map(|m| m.chars), Some(1));
 
-        let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field%2008").body).unwrap();
+        let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field").body).unwrap();
         assert_eq!(d.rank.map, field);
         let items: Vec<&str> = d.items.iter().map(|i| i.item.as_str()).collect();
         assert_eq!(items, ["Elunium", "Jellopy"], "the market price puts Elunium first");
@@ -3212,7 +3370,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = crate::config::MarketConfig { server_url: url.clone(), upload_key: "k".into(), share_maps: false, ..Default::default() };
         let mut w = market::Worker::new(cfg.clone(), None, dir.clone());
-        let p = |name: &str| (name.to_string(), Piece { char_key: String::new(), ..piece("Prontera Field 08", "x", 0.5, &[("Jellopy", 50)], 60, false) });
+        let p = |name: &str| (name.to_string(), Piece { char_key: String::new(), ..piece("Prontera Field", "x", 0.5, &[("Jellopy", 50)], 60, false) });
         w.command(market::Cmd::MapPieces(vec![p("Khabib")]));
         assert_eq!(w.maps_pending(), 0, "switched off: dropped");
         let secret = w.state().lock().unwrap().cfg.map_secret.clone();

@@ -3955,7 +3955,9 @@ impl Engine {
         let hunting = c.autohunt == Some(AutoHunt::On);
         // Only a map read since the last warp or relog: a stale one put prices on the old farm map.
         // Stores stand in towns: a map known only by its minimap's picture counts when it is one.
-        let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m)));
+        // And only a map of the game, under its full name: a read that is none ("Proht a Market S",
+        // 15.10.2026) or fits several ("Nordfeld Cave") keeps the rows waiting like no map.
+        let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
         // The client's market reading ran before this scan (the test mode's record notes it).
         let known = self.shops.contains_key(&id);

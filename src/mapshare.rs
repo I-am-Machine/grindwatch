@@ -94,6 +94,19 @@ pub struct MapUpload {
     pub pieces: Vec<Piece>,
 }
 
+/// Whether the piece may go out as the market server keeps it: only on a map of the game, which
+/// it then names in full (`mapnames::canonical`, "Nordfeld-H hle 2" of a German client →
+/// "Nordfeld Cave 2F"); a read that is no map or fits several ("Nordfeld Cave") stays here.
+pub fn full_map(p: &mut Piece) -> bool {
+    match crate::mapnames::canonical(&p.map) {
+        Some(m) => {
+            p.map = m;
+            true
+        }
+        None => false,
+    }
+}
+
 /// The key a character goes by: the first 16 hex digits of SHA-256 over the secret of this
 /// installation and the name (case aside). Without the secret nobody can tell which name it is.
 pub fn char_key(secret: &str, name: &str) -> String {
@@ -525,6 +538,21 @@ mod tests {
         assert_ne!(a, char_key("geheim", "OnlySage"));
         assert!(!valid_char_key("Khabib"));
         assert!(!valid_char_key(&a.to_uppercase()));
+    }
+
+    /// A piece goes out only on a map of the game, under its full name.
+    #[test]
+    fn pieces_go_out_only_on_a_map_of_the_game() {
+        for (read, full) in [("Nordfeld-H hle 2", "Nordfeld Cave 2F"), ("Sograt-W ste", "Sograt Desert"), ("Northern Cave Lu", "Northern Cave Luanda"), ("Sograt Desert", "Sograt Desert")] {
+            let mut p = Piece { map: read.into(), ..Default::default() };
+            assert!(full_map(&mut p), "{read}");
+            assert_eq!(p.map, full);
+        }
+        // No map, or one name for two (the floor of the German "Nordfeld-Höhle" read as "l"
+        // and dropped, 16.10.2026).
+        for read in ["Nordfeld-H hle", "Nordfeld Cave", "Westh hle Karu", "Proht a Market S", ""] {
+            assert!(!full_map(&mut Piece { map: read.into(), ..Default::default() }), "{read}");
+        }
     }
 
     #[test]
