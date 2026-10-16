@@ -206,14 +206,17 @@ fn shows_pos(o: &Offer) -> bool {
 }
 
 /// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
-/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`),
-/// " · " between.
+/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`;
+/// where that is not recorded, all of them as recorded in `UNSORTED`), " · " between.
 fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
     let fmt = |color: Color32| egui::TextFormat { font_id: reg(11.5), color, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
-    let (options, slots) = market::options_and_enchants(affixes, enchants);
-    let all = options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT)));
-    for (i, (a, colour)) in all.enumerate() {
+    // Not recorded which is which: as recorded, in the colour of neither.
+    let all: Vec<(&str, Color32)> = match market::options_and_enchants(affixes, enchants) {
+        Some((options, slots)) => options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT))).collect(),
+        None => affixes.iter().map(|a| (a.as_str(), UNSORTED)).collect(),
+    };
+    for (i, (a, colour)) in all.into_iter().enumerate() {
         if i > 0 {
             job.append(" · ", 0.0, fmt(MUTED));
         }
@@ -275,6 +278,10 @@ const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 const CARD: Color32 = Color32::from_rgb(238, 196, 120);
 /// The enchantments in a piece's slots (see `market::options_and_enchants`).
 const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
+/// Affixes of a row that does not say which are options and which enchantments (trackers before
+/// 1.3.52): neither colour, and no slot.
+const UNSORTED: Color32 = Color32::from_rgb(214, 214, 224);
+const UNSORTED_TIP: &str = "Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: \"DEF +17\" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.";
 
 /// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
 fn card_counts(cards: &[String]) -> Vec<(&str, usize)> {
@@ -1147,6 +1154,20 @@ impl MarketUi {
         }
     }
 
+    /// A card in a slot of the piece card, its description on hover and unfolded on a click
+    /// (`unfold`); "Poring Card / Lunatic Card": the name of the item fits either.
+    fn card_chips<'a>(&mut self, ui: &mut egui::Ui, c: &'a str, unfold: &mut Vec<(&'a str, Color32)>) {
+        let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
+        for (i, n) in either.iter().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED)).on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+            }
+            if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
+                unfold.push((n, CARD));
+            }
+        }
+    }
+
     fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, pick: &market::Pick) {
         let item = pick.item.as_str();
         let detail = (st.detail.key == pick.key()).then_some(&st.detail);
@@ -1321,13 +1342,21 @@ impl MarketUi {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
                     // The random options, then the enchantments in the slots (as read, see
-                    // `market::options_and_enchants`).
-                    let (options, slots) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
-                    for a in options {
-                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
-                    }
-                    for a in slots {
-                        ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
+                    // `market::options_and_enchants`); not recorded which is which: as recorded.
+                    match market::options_and_enchants(&o.affixes, o.enchants.as_deref()) {
+                        Some((options, slots)) => {
+                            for a in options {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                            }
+                            for a in slots {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
+                            }
+                        }
+                        None => {
+                            for a in &o.affixes {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(UNSORTED)).on_hover_text(UNSORTED_TIP);
+                            }
+                        }
                     }
                     let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
                     if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1421,47 +1450,86 @@ impl MarketUi {
         // The boxes under the window: the piece's random options, one box each as the game
         // draws them. Gear without any says so (its window showed none, or was not read: the
         // options are read from the item window opened over the store, nothing else shows them).
-        let (options, enchants) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+        // Where the row does not say which affixes are options and which enchantments, they stand
+        // as recorded, in no box and no slot.
+        let split = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+        let unsorted = split.is_none() && !o.affixes.is_empty();
+        let (options, enchants) = split.unwrap_or_default();
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for a in &options {
                 App::option_box(ui, a, AFFIX);
             }
-            if options.is_empty() && gear {
+            if unsorted {
+                ui.label(RichText::new("Affixe, nicht aufgezeichnet ob Option oder Enchant:").font(reg(11.5)).color(MUTED)).on_hover_text(UNSORTED_TIP);
+                ui.horizontal_wrapped(|ui| {
+                    for a in &o.affixes {
+                        App::chip(ui, a, UNSORTED, false).on_hover_text(UNSORTED_TIP);
+                    }
+                });
+            } else if options.is_empty() && gear {
                 App::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
             }
         });
-        // The slots: cards, then enchantments, then what is free (when the client knows how
-        // many the item has).
+        // The slots in their places as the item window showed them, where that was recorded:
+        // empty, a card, an enchantment by its name (its description on hover, unfolded on a
+        // click; the game shows only the picture). Else the cards, then the enchantments, then
+        // the free card slots (when the client knows how many the item has).
         let free = slots.map_or(0, |s| (s as usize).saturating_sub(o.cards.len()));
+        let layout = o.slots.as_ref().filter(|l| {
+            let named: Vec<&str> = l.iter().map(String::as_str).filter(|x| *x != market::SLOT_EMPTY && *x != market::SLOT_OTHER).collect();
+            !unsorted && named == enchants
+        });
         let mut unfold: Vec<(&str, Color32)> = Vec::new();
-        if !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
+        if layout.is_some() || !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
             ui.add_space(6.0);
             egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    for c in &o.cards {
-                        // "Poring Card / Lunatic Card": the name of the item fits either.
-                        let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
-                        for (i, n) in either.iter().enumerate() {
-                            if i > 0 {
-                                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED))
-                                    .on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+                    match layout {
+                        Some(l) => {
+                            let mut cards = o.cards.iter();
+                            for slot in l {
+                                match slot.as_str() {
+                                    market::SLOT_EMPTY => {
+                                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant");
+                                    }
+                                    market::SLOT_OTHER => match cards.next() {
+                                        Some(c) => self.card_chips(ui, c, &mut unfold),
+                                        None => {
+                                            App::chip(ui, "Karte", CARD, false).on_hover_text("Im Slot steckt ein Bild, das kein Enchant ist; welche Karte, sagt der Name des Items nicht.");
+                                        }
+                                    },
+                                    e => {
+                                        if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| *u == e) {
+                                            unfold.push((e, ENCHANT));
+                                        }
+                                    }
+                                }
                             }
-                            if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
-                                unfold.push((*n, CARD));
+                            for c in cards {
+                                self.card_chips(ui, c, &mut unfold);
                             }
                         }
-                    }
-                    for e in &enchants {
-                        if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| u == e) {
-                            unfold.push((*e, ENCHANT));
+                        None => {
+                            for c in &o.cards {
+                                self.card_chips(ui, c, &mut unfold);
+                            }
+                            for e in &enchants {
+                                if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| u == e) {
+                                    unfold.push((*e, ENCHANT));
+                                }
+                            }
+                            for _ in 0..free {
+                                if unsorted {
+                                    App::chip(ui, "?", MUTED, false).on_hover_text(UNSORTED_TIP);
+                                } else {
+                                    App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
+                                }
+                            }
                         }
-                    }
-                    for _ in 0..free {
-                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
                     }
                 });
             });
@@ -1965,6 +2033,7 @@ mod tests {
             merchant: merchant.into(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
             enchants: None,
+            slots: None,
             cards: Vec::new(),
             source: source.into(),
             kind: StoreKind::Vending,
@@ -2021,7 +2090,7 @@ mod tests {
         let hits = [
             hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 1, 300),
             hit(ARMOR, true, &[], &[], 9_500_000, 2, 600),
-            hit(ARMOR, true, &[], &["MaxHP +2%", "Magical Damage to Demon Monsters +10%", "INT +1"], 12_000_000, 1, 1200),
+            hit("Subjugation Team's Ring", true, &[], &["INT +1"], 990_000, 1, 1200),
             hit("Elunium", false, &[], &[], 110_000, 14, 60),
         ];
         let _ = grindwatch::itemicons::get_now(ARMOR);
@@ -2032,18 +2101,30 @@ mod tests {
             }
         });
         grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
-        // A piece with the option "DEF +15" and the enchantment "DEF +15" in a slot: the option in
-        // its box, the enchantment in the slot (as read, not by its name).
+        // The piece of a recorded item window (1015-1203086-w0_panel.png): a Nordfeld Soldier's
+        // Armor with "MHP +313", "DEF +17" in the middle box and "MSP +25", its slots empty.
         const SOLDIER: &str = "Nordfeld Soldier's Armor";
         let _ = grindwatch::itemicons::get_now(SOLDIER);
         let soldier = Offer {
-            affixes: vec!["DEF +15".into(), "MHP +100".into(), "DEF +15".into()],
-            enchants: Some(vec!["DEF +15".into()]),
-            ..ring("Petrov", "", 399_999, &[], "", "prontera market street", 300)
+            affixes: vec!["MHP +313".into(), "DEF +17".into(), "MSP +25".into()],
+            enchants: Some(Vec::new()),
+            slots: Some(vec!["-".to_string(); 4]),
+            ..ring("Seller_1", "", 399_999, &[], "", "prontera market street", 300)
         };
         let mut card = MarketUi::default();
         let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
         grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
+        // The ring of another recorded window (1016-1016171-w0_panel.png): no option boxes, "INT
+        // +1" in the fourth slot, the three before it empty.
+        let int_ring = Offer {
+            affixes: vec!["INT +1".into()],
+            enchants: Some(vec!["INT +1".into()]),
+            slots: Some(["-", "-", "-", "INT +1"].iter().map(|x| x.to_string()).collect()),
+            ..ring("Seller_2", "", 990_000, &[], "", "prontera market street", 600)
+        };
+        let mut card = MarketUi::default();
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("ring.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
         m.piece = None;
@@ -2059,6 +2140,7 @@ mod tests {
             merchant: merchant.into(),
             affixes: Vec::new(),
             enchants: None,
+            slots: None,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             source: String::new(),
             kind: StoreKind::Vending,
@@ -2156,8 +2238,9 @@ mod tests {
         let mut height = 0.0;
         // No window takes the textures (the fonts' atlas): dropped on purpose.
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            // The check itself: the game's "─" is in none of the fonts (`itemdesc` makes it "-").
-            assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '─')));
+            // The check itself: a sign of the private plane is in none of the fonts. (The game's
+            // "─", which `itemdesc` makes "-", has been in Segoe UI since 1.3.58.)
+            assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '\u{10fffd}')));
             for item in d.items() {
                 for t in &item.texts {
                     for l in &t.lines {
@@ -2181,5 +2264,126 @@ mod tests {
         out.textures_delta.clear();
         assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
         assert!(height > 100.0, "{}", height);
+    }
+
+    /// The release notes of 1.3.54 in the update panel, as they reached the players ("H├ñnger")
+    /// and as the market server gives them now, next to lines of the Telegram "Verlauf" with
+    /// their emoji and names in other scripts. The emoji from Segoe UI Emoji leave ink, and the
+    /// variation selector after "⚖" takes no room (no empty box). `GRINDWATCH_UI_SHOT=<file.png>`
+    /// saves the picture as `<file>.umlaute.png`.
+    #[test]
+    fn umlauts_emoji_and_names_draw() {
+        let offered = "## Neu in 1.3.54\n\n- H\u{251c}\u{f1}nger: Ein stillstehendes Bild allein ist kein h\u{251c}\u{f1}ngender Client mehr. \"Client h\u{251c}\u{f1}ngt\" kommt jetzt nur noch, wenn Windows das Fenster zus\u{251c}\u{f1}tzlich als \"Keine R\u{251c}\u{255d}ckmeldung\" f\u{251c}\u{255d}hrt.\n";
+        let now = grindwatch::textfile::unmangle(offered);
+        assert!(now.contains("Hänger") && now.contains("Rückmeldung") && now.contains("führt"), "{now}");
+        let history = [
+            "⚖️ Holycashcow: Gewicht 50 % (2917/5800) · Inventar voll in etwa 2 h 28 min (gegen 21:59) · Northern Cave Lu",
+            "🔌 ThisIsNuts!: Client reagiert nicht · Undersea Cave 1F · 18:58",
+            "🧪 Fiese_Hexe: Pots reichen noch ~40 min · 🧺 Übergewicht · 🏹 Pfeile leer · 🗓️ Storage Plan",
+        ];
+        let names = "김민준 · สมชาย · Արմեն · გიორგი · Μαρία · Мария · Łukasz · Đorđe";
+        let img = draw_offscreen(560.0, 3, |ui| {
+            for (title, body) in [("Vorher (1.3.54 wie ausgeliefert)", offered), ("Jetzt (vom Marktserver)", now.as_str())] {
+                egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(title).font(semi(15.0)).color(TEXT));
+                    ui.push_id(title, |ui| super::super::update_ui::release_notes(ui, body));
+                });
+                ui.add_space(8.0);
+            }
+            for h in history {
+                ui.add(egui::Label::new(RichText::new(h).font(reg(12.5)).color(TEXT)).wrap());
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new(names).font(semi(13.0)).color(TEXT));
+        });
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("umlaute.png"), &img).unwrap();
+        }
+        // Ink of one sign: the pixels that differ from the page's ground.
+        let ink = |s: &str| {
+            let one = draw_offscreen(120.0, 2, |ui| {
+                ui.label(RichText::new(s).font(reg(20.0)).color(TEXT));
+            });
+            one.data.chunks_exact(4).filter(|p| p[..3] != one.data[..3]).count()
+        };
+        for c in ["🧪", "🧺", "🏹", "🗓", "🔌", "김", "ส", "Ä"] {
+            assert!(ink(c) > 20, "{c}: {}", ink(c));
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::font_definitions());
+        let mut widths = (0.0, 0.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let w = |s: &str| ui.painter().layout_no_wrap(s.to_string(), reg(12.5), TEXT).size().x;
+            widths = (w("⚖ Gewicht"), w("⚖\u{fe0f} Gewicht"));
+        });
+        out.textures_delta.clear();
+        assert!((widths.0 - widths.1).abs() < 0.5, "{widths:?}");
+    }
+
+    /// Every sign the program writes in its window draws with the app's fonts, regular and
+    /// semibold: the umlauts, „“, –, …, € and the other signs of all texts in the code (without
+    /// the tests) and of the guide. With the fonts of Windows (`system_fallbacks`) also the emoji
+    /// of the Telegram messages, which "Verlauf" shows, and names in the scripts the game writes:
+    /// Hangul, Thai, Armenian, Georgian, next to Greek and Cyrillic, which Inter has.
+    #[test]
+    fn texts_of_the_program_draw_with_the_app_fonts() {
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut text = std::fs::read_to_string(src_dir.parent().unwrap().join("Anleitung.txt")).unwrap();
+        for e in std::fs::read_dir(&src_dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+            let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for l in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                text.push_str(l);
+            }
+        }
+        // Not drawn: what `itemdesc` turns into "-", the full-width plus that `equip` reads
+        // ("＋5"), the byte order mark.
+        let mut chars: std::collections::BTreeSet<char> = text.chars().filter(|c| !c.is_ascii() && !"─＋\u{feff}".contains(*c)).collect();
+        assert!(chars.len() > 80 && "äöüÄÖÜß„“–…•·×≈🔌🎒".chars().all(|c| chars.contains(&c)), "{chars:?}");
+        let windows = super::super::system_fallbacks().len() == 4;
+        let emoji = |c: &char| *c as u32 >= 0x2300 && !('\u{2500}'..'\u{2600}').contains(c) || *c == '\u{fe0f}';
+        if !windows {
+            chars.retain(|c| !emoji(c));
+        }
+        chars.extend("€‚‘’‹›«»°±²³µ¼½¾¡¿ÀÉÈÊÑÇØÅÆŒœŠšŽžŸ".chars());
+        if windows {
+            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი".chars().filter(|c| !c.is_whitespace()));
+        }
+        chars.extend("Μαρία Мария Łukasz Şükrü Đorđe".chars().filter(|c| !c.is_whitespace() && !c.is_ascii()));
+        let ctx = egui::Context::default();
+        let started = Instant::now();
+        ctx.set_fonts(super::super::font_definitions());
+        let mut missing = std::collections::BTreeSet::new();
+        let mut from = std::collections::BTreeMap::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for font in [reg(12.0), semi(12.0)] {
+                // By the fonts' own lists: `has_glyph` says no for whatever the font with egui's
+                // empty box "◻" has (its emoji font).
+                let have = ui.painter().fonts_mut(|f| f.fonts.font(&font.family).characters().clone());
+                for &c in &chars {
+                    match have.get(&c) {
+                        Some(fonts) => {
+                            from.insert(c, fonts[0].clone());
+                        }
+                        None => {
+                            missing.insert(format!("U+{:04X} {c}", c as u32));
+                        }
+                    }
+                }
+            }
+        });
+        out.textures_delta.clear();
+        if let Some(p) = std::env::var_os("GRINDWATCH_GLYPH_FONTS") {
+            std::fs::write(p, from.iter().map(|(c, f)| format!("U+{:04X} {c} {f}\n", *c as u32)).collect::<String>()).unwrap();
+        }
+        assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        #[cfg(windows)]
+        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
     }
 }

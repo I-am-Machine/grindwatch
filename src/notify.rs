@@ -19,6 +19,10 @@ pub const WEIGHT_CONFIRM_GAP: f64 = 120.0;
 /// Seconds autohunt has to stay off after running before it counts as stopped (the icon
 /// flickers during teleports and loading screens).
 pub const AUTOHUNT_OFF_SECS: f64 = 60.0;
+/// Autohunt read off for the first time, and the player pressed a key or used the mouse on its
+/// window since the last read that showed it on (or this much before it, the icon changes a
+/// moment after the click): clicked off by hand, which is no stop to report.
+pub const PLAYER_OFF_MARGIN: f64 = 3.0;
 /// Fresh HP reads of 0 in a row before the character counts as dead, and the longest gap
 /// between two of them.
 pub const HP_ZERO_READS: u32 = 2;
@@ -438,7 +442,7 @@ impl Event {
                 Incident::HpZero => format!("☠️ {} ist tot (HP 0){} · {}", c, on_map, at),
                 Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
-                Incident::Frozen => format!("🔌 {}: Bild steht still (Client hängt oder Verbindung getrennt){} · {}", c, on_map, at),
+                Incident::Frozen => format!("🔌 {}: Client hängt (Bild steht still, Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
                 Incident::NoProgress { since } => format!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
@@ -533,6 +537,10 @@ pub struct CharWatch {
     on_reads: u32,
     off_since: Option<f64>,
     off_reads: u32,
+    /// The player's last key press or mouse action on this character's window, and whether
+    /// autohunt went off while they were at it (clicked off by hand: no incident).
+    player_at: Option<f64>,
+    off_by_player: bool,
     incident: Option<Incident>,
     /// Since when the client window is gone (while the character hunted).
     gone_since: Option<f64>,
@@ -573,6 +581,8 @@ impl CharWatch {
             on_reads: 0,
             off_since: None,
             off_reads: 0,
+            player_at: None,
+            off_by_player: false,
             incident: None,
             gone_since: None,
             cards: VecDeque::new(),
@@ -749,7 +759,13 @@ impl CharWatch {
         self.streak = None;
         self.off_since = None;
         self.off_reads = 0;
+        self.off_by_player = false;
         self.cause = None;
+    }
+
+    /// The player pressed a key or used the mouse on this character's window at `at`.
+    pub fn player_input(&mut self, at: f64) {
+        self.player_at = Some(self.player_at.map_or(at, |t| t.max(at)));
     }
 
     /// The character's client went to a lobby screen (title, login, character select): nothing
@@ -876,6 +892,7 @@ impl CharWatch {
                 self.on_reads += 1;
                 self.off_since = None;
                 self.off_reads = 0;
+                self.off_by_player = false;
                 // Hunting again: the next incident may send a message.
                 let in_town = self.map.as_deref().and_then(town_of).is_some();
                 if self.incident.is_some() && self.on_reads >= 2 && !self.hp_dead && !in_town {
@@ -897,8 +914,16 @@ impl CharWatch {
                         self.moved = None;
                     }
                 }
+                if self.off_since.is_none() {
+                    let last_on = self.last_on.unwrap_or(now);
+                    self.off_by_player = self.player_at.is_some_and(|t| t >= last_on - PLAYER_OFF_MARGIN);
+                }
                 let since = *self.off_since.get_or_insert(now);
                 self.off_reads += 1;
+                // Clicked off by hand: the player knows, until it runs again.
+                if self.off_by_player {
+                    return None;
+                }
                 (now - since >= AUTOHUNT_OFF_SECS && self.off_reads >= 2).then(|| self.start(now, Incident::AutohuntOff { since })).flatten()
             }
         }
@@ -1453,6 +1478,30 @@ mod tests {
         }
         assert!(l.hp(9.0, Some(Vital { cur: 0, max: 0 }), true).is_none());
         assert!(l.hp(10.0, Some(Vital { cur: 0, max: 0 }), true).is_none());
+    }
+
+    #[test]
+    fn autohunt_clicked_off_by_hand_is_no_stop() {
+        let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
+        w.autohunt(20.0, AutoHunt::On);
+        // The player clicks in the game window, the next read shows autohunt off.
+        w.player_input(23.0);
+        assert!(w.autohunt(26.0, AutoHunt::Off).is_none());
+        assert!(w.autohunt(90.0, AutoHunt::Off).is_none());
+        assert!(w.autohunt(400.0, AutoHunt::Off).is_none(), "clicked off by hand");
+        assert_eq!(w.status(&clock), None);
+        // Running again; the click long ago says nothing about the next stop.
+        w.autohunt(500.0, AutoHunt::On);
+        w.autohunt(505.0, AutoHunt::On);
+        assert!(w.autohunt(520.0, AutoHunt::Off).is_none());
+        let e = w.autohunt(590.0, AutoHunt::Off).expect("stopped by itself");
+        assert_eq!(e.what, What::Incident(Incident::AutohuntOff { since: 520.0 }));
+        // A click a moment before the last read that still showed it on counts too: the icon
+        // changes a moment after the click.
+        let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
+        w.player_input(4.0);
+        assert!(w.autohunt(12.0, AutoHunt::Off).is_none());
+        assert!(w.autohunt(200.0, AutoHunt::Off).is_none());
     }
 
     #[test]

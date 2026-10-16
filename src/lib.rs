@@ -56,6 +56,7 @@ pub mod rozero;
 pub mod session;
 pub mod storageplan;
 pub mod telegram;
+pub mod textfile;
 #[doc(hidden)]
 pub mod testdata;
 pub mod setup;
@@ -76,6 +77,7 @@ pub mod whatsapp;
 pub mod win;
 
 pub mod accesslog;
+pub mod csvlog;
 pub mod autodetect;
 
 #[derive(Clone, Debug, PartialEq)]

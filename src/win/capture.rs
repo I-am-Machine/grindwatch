@@ -200,6 +200,30 @@ pub fn foreground() -> Option<isize> {
     (!h.0.is_null()).then_some(h.0 as isize)
 }
 
+/// Whether Windows counts the game window as not responding ("Keine Rückmeldung": its thread
+/// took no messages for several seconds). Read-only: `IsHungAppWindow` asks the window manager
+/// and sends nothing to the game.
+pub fn not_responding(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow;
+    unsafe { IsHungAppWindow(HWND(hwnd as *mut _)).as_bool() }
+}
+
+/// Seconds since the player last pressed a key or moved or clicked the mouse, anywhere on this
+/// desktop (`GetLastInputInfo`). Read-only, no hook: Windows keeps that time anyway.
+pub fn input_idle_secs() -> Option<f64> {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        if !GetLastInputInfo(&mut info).as_bool() {
+            return None;
+        }
+        // Both are milliseconds since the start, wrapping after 49 days.
+        Some(GetTickCount().wrapping_sub(info.dwTime) as f64 / 1000.0)
+    }
+}
+
 /// Where the client area of the game window `hwnd` lies right now; `None` once it is gone.
 /// Read-only: these calls only ask the window manager, nothing is sent to the game window.
 pub fn client_area(hwnd: isize) -> Option<ClientArea> {
