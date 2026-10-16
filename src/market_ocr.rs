@@ -2066,11 +2066,12 @@ const TITLE_PEN_MAX: i32 = 60;
 /// for column in the client's window font ([`uifont::find`]) in the crop's left part above
 /// `bottom`, the top of the rows (the title bar stands wherever the window does in the crop: at
 /// cell top 80 in 11935_panel.png, at 120 in 183254 with the character's status window above the
-/// store), and the name decoded glyph by glyph after it in ASCII ([`uifont::read_name`]). The line stands where
+/// store), and the name decoded glyph by glyph after it in the characters a name may have
+/// ([`uifont::read_name`]: ASCII, Latin-1, the code page 1252, Latin Extended-A). The line stands where
 /// the OCR's does: from the pen, from the capitals' top row (cell row 2; the OCR's line tops are
 /// 82 and 122 there) 12 rows down to the descenders, as wide as the text's advance. Where the
 /// title is found but the name after it does not decode exactly (a tooltip or the cursor over it,
-/// a character no name has: names are ASCII only, see `uifont::read_name`), or would not
+/// a character no name has, see `uifont::read_name`), or would not
 /// come out of the title unchanged (see `market::merchant_in_title`), the line is the title alone
 /// ("Merchant Shop - "), as wide as the title and the name's ink: the window is another player's
 /// store and its merchant unknown. The OCR is not asked then: a name the pixels cannot read it

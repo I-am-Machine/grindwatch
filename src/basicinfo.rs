@@ -303,6 +303,33 @@ fn weight(row: &str) -> Option<(u32, u32)> {
     (max > 0 && cur <= 2 * max).then_some((cur, max))
 }
 
+/// Where the full window draws the character's name, from the pen and cell top of its title
+/// "Basic Information": 7 columns left, 20 rows down (werte_0_102340.png of the user's client: the
+/// title's "B" at x 17, the name's first glyph at x 10, their capitals from rows 3 and 23).
+const NAME_FROM_TITLE: (i32, i32) = (-7, 20);
+
+/// The character's name from the window's pixels, as the client draws it in its window font
+/// (black Tahoma 12, `uifont`), for a window that OCR read as the full one (`short` false) or
+/// the short one: in the full window the row under the title, found from the title (`uifont::find`)
+/// and read glyph by glyph from its pen (`uifont::read_name`); in the short one the title bar,
+/// read after the round button at its left end (`uifont::read_name_line`). `None` when the window
+/// is not to be found in the pixels (a tooltip over the title, a window drawn otherwise), the
+/// caller then has OCR's name only; `Some(None)` when it is found but its name reads as nothing
+/// (the cursor over it, a letter no name has, two letters drawn alike): no name, and no guess.
+pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
+    let (w, h) = (img.w as i32, img.h as i32);
+    let ink = &crate::uifont::is_black;
+    if !short {
+        let (pen, top) = crate::uifont::find(img, "Basic Information", (0, w), (0, h), ink)?;
+        return Some(crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + NAME_FROM_TITLE.1, w, ink));
+    }
+    // The ring of the left button (its window origin is `FROM_BUTTON` from it): the name starts
+    // after it, its cell top a few rows above the ring's top.
+    let (ox, oy) = windows(img).into_iter().next()?;
+    let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+    Some(crate::uifont::read_name_line(img, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
+}
+
 /// Reads the window from OCR lines of a picture that holds it; `None` without it. In the full
 /// window the first row under the title is the name and the second the job; the short one has
 /// the name in its title.
@@ -495,6 +522,64 @@ mod tests {
             }
         }
         assert_eq!(windows(&moved), vec![(448 + FROM_BUTTON.0, 337 + FROM_BUTTON.1)]);
+    }
+
+    /// The name from the window's pixels on the user's client, in the full window and in the short
+    /// one (exact pixels, `werte_*.png` of his debug folder): his name, where OCR reads
+    /// "This1sAFK!" in all 30 pictures of the folder; then names with umlauts, accents and the
+    /// other letters a name may have painted in its place ("Hödr" as a player's on 2026-10-16). A
+    /// letter no name has, two letters drawn alike or a stray pixel give no name; a window whose
+    /// title the pixels do not show, nothing to go by (OCR's name then).
+    #[test]
+    fn the_name_reads_from_the_windows_pixels() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        let (full, short) = (load("basicinfo_full_exact.png"), load("basicinfo_short_exact.png"));
+        let me = crate::testdata::real("ThatIsAFK!");
+        assert_eq!(pixel_name(&full, false), Some(Some(me.clone())));
+        assert_eq!(pixel_name(&short, true), Some(Some(me)));
+        // The name painted where the client draws it: the full window's name row is white, the
+        // short one's title bar a gradient from top to bottom (its colours from a column without
+        // text).
+        let put = |img: &mut Rgba, x: u32, y: u32, p: [u8; 4]| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 4].copy_from_slice(&p);
+        };
+        let named = |name: &str| {
+            let mut f = full.clone();
+            for (x, y) in (8..200).flat_map(|x| (20..34).map(move |y| (x, y))) {
+                put(&mut f, x, y, [255, 255, 255, 255]);
+            }
+            crate::uifont::paint(&mut f, 10, 20, name, [0, 0, 0, 255]).expect(name);
+            let mut s = short.clone();
+            for (x, y) in (16..150).flat_map(|x| (0..14).map(move |y| (x, y))) {
+                let p = short.px(160, y);
+                put(&mut s, x, y, p);
+            }
+            crate::uifont::paint(&mut s, 18, 0, name, [0, 0, 0, 255]).expect(name);
+            (f, s)
+        };
+        for name in ["Hödr", "Ödin", "Jürgen", "Ärger", "Übel", "Straße", "Éowyn", "Señor", "Şükrü", "Łukasz", "Ægir", "~Ölf~", "Zoë", "Hö dr", "Ça_va"] {
+            let (f, s) = named(name);
+            assert_eq!(pixel_name(&f, false), Some(Some(name.to_string())), "{name}");
+            assert_eq!(pixel_name(&s, true), Some(Some(name.to_string())), "{name}");
+        }
+        for name in ["Мария", "Ðuro", "Đuro", "★Silk"] {
+            let (f, s) = named(name);
+            assert_eq!((pixel_name(&f, false), pixel_name(&s, true)), (Some(None), Some(None)), "{name}");
+        }
+        // A pixel three columns after the "r".
+        let (mut f, mut s) = named("Hödr");
+        let end = crate::uifont::width("Hödr").unwrap() as u32;
+        put(&mut f, 10 + end + 3, 26, [0, 0, 0, 255]);
+        put(&mut s, 18 + end + 3, 6, [0, 0, 0, 255]);
+        assert_eq!((pixel_name(&f, false), pixel_name(&s, true)), (Some(None), Some(None)), "a stray pixel");
+        // The title covered: the full window is not to be found in the pixels.
+        let mut f = full.clone();
+        for (x, y) in (15..40).flat_map(|x| (2..12).map(move |y| (x, y))) {
+            put(&mut f, x, y, [250, 250, 225, 255]);
+        }
+        assert_eq!(pixel_name(&f, false), None);
     }
 
     /// Windows OCR of the full window on the user's PC (only the black letters): no "HP" and "SP"

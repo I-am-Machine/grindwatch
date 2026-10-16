@@ -28,14 +28,19 @@
 //! ([`resolve`]): "Ёлка" is Cyrillic, "Ëlise" Latin. U+00A0 and U+00AD draw like the space and the
 //! "-" and are not in the table.
 //!
-//! A character's name is ASCII only: the client tells a player choosing one "Only alphabet and
-//! numbers are available." (`MSI_BAD_CHAR` of its message table, `data\msgstringtable_ml.csv` in
-//! the data.grf), and the names seen have letters, digits and "- _ ~ !" besides (the 37 merchants
-//! of the market captures, 14 characters of the player), none a letter beyond ASCII.
-//! [`read_name`] reads with the ASCII glyphs alone, so a name never comes out in another script's
-//! look-alikes or with a symbol of the window font: a title bar whose name shows anything else
-//! reads as no name. The stores' titles are free text ("★Silk", "B>Evil", "162|103") and the
-//! items' names have signs too ("★ Stiletto"): [`read`] and [`read_line`] take every glyph.
+//! A character's name may have letters beyond ASCII: a player of the server has a Rogue named
+//! "Hödr" (his Basic Information window on 2026-10-16). The client's message table
+//! (`data\msgstringtable_ml.csv` in the data.grf) still says "Only alphabet and numbers are
+//! available." (`MSI_BAD_CHAR`), but the client is one for ten languages (German, French, Spanish,
+//! Turkish, Thai, Chinese, Korean ...) and the server decides; which letters it takes is not to be
+//! found in the client. [`read_name`] reads with the glyphs of the characters a name may have
+//! ([`name_char`]): printable ASCII, Latin-1 and the rest of the code page 1252 (what a western
+//! Windows types: "ö", "ß", "é", "ñ", "€"), and the letters of Latin Extended-A ("ş", "ğ", "ł",
+//! "č"). A name in another script (Cyrillic, Greek, Thai, Hangul, Chinese) or with a symbol of the
+//! second font reads as no name, never as look-alike letters, and so does one with a letter that
+//! another one draws alike ("Ð" and "Đ"). The stores' titles are free text ("★Silk", "B>Evil",
+//! "162|103") and the items' names have signs too ("★ Stiletto"): [`read`] and [`read_line`] take
+//! every glyph. The character's line over its HP bar is drawn in a bold font ([`read_bold`]).
 //!
 //! The reading is exact or nothing: [`find`] looks for a known text (the title bar's "Merchant
 //! Shop - ") with every column of its advance matching, which stands at pen x 16 and cell top 80
@@ -117,10 +122,11 @@ impl Glyph {
     }
 }
 
-/// The parsed table: the glyphs in the table's order, each character's glyph (twins too), the
-/// space, the ink glyphs that reach left of their pen leave in the two columns before it, and
-/// the glyphs to try at a pen ([`Table::candidates`]).
+/// The parsed table: the height of its cells, the glyphs in the table's order, each character's
+/// glyph (twins too), the space, the ink glyphs that reach left of their pen leave in the two
+/// columns before it, and the glyphs to try at a pen ([`Table::candidates`]).
 struct Table {
+    cell: u32,
     glyphs: Vec<Glyph>,
     by_char: HashMap<char, usize>,
     space: Option<usize>,
@@ -140,33 +146,81 @@ struct Table {
 /// Every glyph of the table: the stores' titles and the items' names ([`read`], [`read_line`]).
 fn table() -> &'static Table {
     static PARSED: OnceLock<Table> = OnceLock::new();
-    PARSED.get_or_init(|| build(parse(TABLE)))
-}
-
-/// Whether a character's name may have `c`: printable ASCII (see the module's doc).
-pub fn name_char(c: char) -> bool {
-    (' '..='~').contains(&c)
-}
-
-/// The glyphs a character's name may have ([`name_char`]), their twins beyond ASCII left out:
-/// the names in title bars ([`read_name`]).
-fn name_table() -> &'static Table {
-    static PARSED: OnceLock<Table> = OnceLock::new();
     PARSED.get_or_init(|| {
-        let glyphs = parse(TABLE)
-            .into_iter()
-            .filter(|g| name_char(g.ch))
-            .map(|mut g| {
-                g.twins.retain(|&c| name_char(c));
-                g
-            })
-            .collect();
-        build(glyphs)
+        let (cell, glyphs) = parse(TABLE);
+        build(cell, glyphs)
     })
 }
 
-/// The lookups of a set of glyphs.
-fn build(glyphs: Vec<Glyph>) -> Table {
+/// The characters of the code page 1252 beyond Latin-1 (its bytes 0x80 to 0x9F).
+const CP1252_EXTRA: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+
+/// Whether a character's name may have `c`: a printable character of ASCII, of Latin-1 or of the
+/// code page 1252 (the "ö" of "Hödr", "ß", "é", "ñ", "Ø", "€", "Œ"), or a letter of Latin
+/// Extended-A ("ş", "ğ", "ı", "ł", "č"). See the module's doc for what is known of the names the
+/// game allows; a name with anything else (Cyrillic, Greek, Hangul, Thai) reads as nothing.
+pub fn name_char(c: char) -> bool {
+    matches!(c as u32, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0x17F) || CP1252_EXTRA.contains(c)
+}
+
+/// The glyphs a character's name may have ([`name_char`]), each as the one name character that
+/// draws it: a glyph two name characters draw alike ("Ð" and "Đ"; in the window font also "Ĕ" and
+/// "Ě", "ĕ" and "ě") is left out, so that a name with it reads as nothing rather than as the
+/// other one; its twins beyond the names' characters ("Α", "А" of the "A") are no reading.
+fn names_of(glyphs: Vec<Glyph>) -> Vec<Glyph> {
+    glyphs
+        .into_iter()
+        .filter_map(|g| {
+            let chars: Vec<char> = std::iter::once(g.ch).chain(g.twins.iter().copied()).filter(|&c| name_char(c)).collect();
+            match chars[..] {
+                [c] => Some(Glyph { ch: c, twins: Vec::new(), ..g }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The window font's glyphs of the names: the merchant in a title bar ([`read_name`]), the name in
+/// the character window ([`read_name_line`]).
+fn name_table() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(TABLE);
+        build(cell, names_of(glyphs))
+    })
+}
+
+/// The bold font of the character's line over its HP bar ("Lv.52 Name", white with a black
+/// outline): Tahoma Bold at lfHeight -13, glyphs of 2 px stems in a cell of 16 rows (ascent 13,
+/// descent 3), as the client draws it (the "v" of "Lv" 7 columns wide, the "5" 20 columns after
+/// the "L" in header_win0.png, which Tahoma Bold at -12 draws 6 wide and 19 after). The table has
+/// the characters a name may have ([`name_char`]) and no others (`tools/tahoma12.ps1` makes it
+/// again, see there).
+const BOLD: &str = include_str!("../assets/tahomabold13.txt");
+
+/// Height of a text cell of the bold font: 13 rows above the baseline and 3 below.
+pub const BOLD_CELL: u32 = 16;
+
+/// The bold font as the client draws it ([`paint_bold`]).
+fn bold_all() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(BOLD);
+        build(cell, glyphs)
+    })
+}
+
+/// The bold font's glyphs of the names ([`read_bold`]): all of the table but the twins "Ð" and "Đ".
+fn bold_table() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(BOLD);
+        build(cell, names_of(glyphs))
+    })
+}
+
+/// The lookups of a set of glyphs in cells of `cell` rows.
+fn build(cell: u32, glyphs: Vec<Glyph>) -> Table {
     let mut by_char = HashMap::new();
     for (i, g) in glyphs.iter().enumerate() {
         for c in std::iter::once(g.ch).chain(g.twins.iter().copied()) {
@@ -191,13 +245,19 @@ fn build(glyphs: Vec<Glyph>) -> Table {
             None => loose.push(i),
         }
     }
-    Table { glyphs, by_char, space, overhangs, keyed, loose, key_max, order }
+    Table { cell, glyphs, by_char, space, overhangs, keyed, loose, key_max, order }
 }
 
-/// The glyphs of a table text: one per drawing, the characters that draw like an earlier glyph
-/// its twins; glyphs the reader cannot take (ink outside the cell, more than `LEFT` columns before
-/// the pen or `RIGHT` past the advance, no advance, too wide) are left out.
-fn parse(text: &str) -> Vec<Glyph> {
+/// The height of a table text's cells (its header "# font ... : cell 14 ...", at most 16: a
+/// column is a `u16`) and its glyphs: one per drawing, the characters that draw like an earlier
+/// glyph its twins; glyphs the reader cannot take (ink outside the cell, more than `LEFT` columns
+/// before the pen or `RIGHT` past the advance, no advance, too wide) are left out.
+fn parse(text: &str) -> (u32, Vec<Glyph>) {
+    let cell = text
+        .lines()
+        .find_map(|l| l.strip_prefix("# font ")?.split(" : cell ").nth(1)?.split_whitespace().next()?.parse::<u32>().ok())
+        .filter(|c| (1..=16).contains(c))
+        .unwrap_or(CELL);
     let mut out: Vec<Glyph> = Vec::new();
     for line in text.lines() {
         let line = line.trim_end();
@@ -212,7 +272,7 @@ fn parse(text: &str) -> Vec<Glyph> {
         let (Some(ch), Ok(adv)) = (u32::from_str_radix(code, 16).ok().and_then(char::from_u32), adv.parse::<i32>()) else { continue };
         let bbox: Vec<i32> = bbox.trim_end_matches(['|', ' ']).split_whitespace().filter_map(|v| v.parse().ok()).collect();
         let [x0, y0, w, h] = bbox[..] else { continue };
-        let inside = w == 0 || (x0 >= -LEFT && x0 + w <= adv + RIGHT && y0 >= 0 && y0 + h <= CELL as i32);
+        let inside = w == 0 || (x0 >= -LEFT && x0 + w <= adv + RIGHT && y0 >= 0 && y0 + h <= cell as i32);
         if !(1..=MAX_ADV).contains(&adv) || !inside {
             continue;
         }
@@ -231,7 +291,7 @@ fn parse(text: &str) -> Vec<Glyph> {
             None => out.push(g),
         }
     }
-    out
+    (cell, out)
 }
 
 /// All glyphs of the table, in its order (ASCII first), one per drawing.
@@ -241,7 +301,15 @@ pub fn glyphs() -> &'static [Glyph] {
 
 /// The glyph of a character, if the table has it (a twin's is the glyph it draws like).
 pub fn glyph(ch: char) -> Option<&'static Glyph> {
-    let t = table();
+    glyph_in(table(), ch)
+}
+
+/// The glyph of a character in the bold font ([`BOLD`]), if it has it.
+pub fn bold_glyph(ch: char) -> Option<&'static Glyph> {
+    glyph_in(bold_all(), ch)
+}
+
+fn glyph_in(t: &'static Table, ch: char) -> Option<&'static Glyph> {
     t.by_char.get(&ch).map(|&i| &t.glyphs[i])
 }
 
@@ -260,8 +328,13 @@ fn ink_at(img: &Rgba, x: i32, y: i32, ink: &dyn Fn([u8; 4]) -> bool) -> bool {
 /// The ink of the columns `x0..x1` over the cell rows `top..top+14`, coded as the glyphs' columns
 /// are (bit `r` = ink in cell row `r`); columns and rows outside the picture are blank.
 pub fn ink_columns(img: &Rgba, top: i32, x0: i32, x1: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Vec<u16> {
+    columns(CELL, img, top, x0, x1, ink)
+}
+
+/// [`ink_columns`] over cells of `cell` rows.
+fn columns(cell: u32, img: &Rgba, top: i32, x0: i32, x1: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Vec<u16> {
     let mut cols = vec![0u16; (x1 - x0).max(0) as usize];
-    for r in 0..CELL as i32 {
+    for r in 0..cell as i32 {
         let y = top + r;
         if !(0..img.h as i32).contains(&y) {
             continue;
@@ -281,38 +354,52 @@ pub fn ink_columns(img: &Rgba, top: i32, x0: i32, x1: i32, ink: &dyn Fn([u8; 4])
 struct Band<'a> {
     img: &'a Rgba,
     ink: &'a dyn Fn([u8; 4]) -> bool,
+    cell: u32,
     x0: i32,
     top: i32,
     cols: Vec<u16>,
 }
 
 impl<'a> Band<'a> {
-    fn new(img: &'a Rgba, ink: &'a dyn Fn([u8; 4]) -> bool, x0: i32, x1: i32, top: i32) -> Self {
-        Self { img, ink, x0, top, cols: ink_columns(img, top, x0, x1, ink) }
+    fn new(cell: u32, img: &'a Rgba, ink: &'a dyn Fn([u8; 4]) -> bool, x0: i32, x1: i32, top: i32) -> Self {
+        Self { img, ink, cell, x0, top, cols: columns(cell, img, top, x0, x1, ink) }
     }
 
     fn down(&mut self) {
         self.top += 1;
-        let y = self.top + CELL as i32 - 1;
+        let y = self.top + self.cell as i32 - 1;
         for (i, c) in self.cols.iter_mut().enumerate() {
-            *c = (*c >> 1) | ((ink_at(self.img, self.x0 + i as i32, y, self.ink) as u16) << (CELL - 1));
+            *c = (*c >> 1) | ((ink_at(self.img, self.x0 + i as i32, y, self.ink) as u16) << (self.cell - 1));
         }
     }
 }
 
 /// The advance of a text: how far the pen moves over it. None for a character the table lacks.
 pub fn width(text: &str) -> Option<i32> {
-    text.chars().map(|c| glyph(c).map(|g| g.adv)).sum()
+    width_in(table(), text)
+}
+
+/// [`width`] in the bold font ([`BOLD`]).
+pub fn width_bold(text: &str) -> Option<i32> {
+    width_in(bold_all(), text)
+}
+
+fn width_in(t: &'static Table, text: &str) -> Option<i32> {
+    text.chars().map(|c| glyph_in(t, c).map(|g| g.adv)).sum()
 }
 
 /// A text drawn at pen 0: the first column it touches (`lo`, below 0 when it starts with a glyph
 /// that reaches left), its columns from there to the end of its advance or its ink, whichever
 /// is farther, and its advance.
 fn composite(text: &str) -> Option<(i32, Vec<u16>, i32)> {
+    composite_in(table(), text)
+}
+
+fn composite_in(t: &'static Table, text: &str) -> Option<(i32, Vec<u16>, i32)> {
     let mut placed = Vec::new();
     let (mut pen, mut lo, mut hi) = (0, 0, 0);
     for c in text.chars() {
-        let g = glyph(c)?;
+        let g = glyph_in(t, c)?;
         lo = lo.min(pen + g.x0);
         hi = hi.max(pen + g.adv).max(pen + g.x0 + g.w());
         placed.push((pen, g));
@@ -349,7 +436,7 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
     let overhangs = &table().overhangs;
     // The columns a following glyph may draw into, from the composite's first column.
     let zone = ((adv - LEFT - lo).max(0) as usize)..((adv - lo).min(n) as usize);
-    let mut band = Band::new(img, ink, xa + lo, xb - 1 + lo + n, ta);
+    let mut band = Band::new(CELL, img, ink, xa + lo, xb - 1 + lo + n, ta);
     for top in ta..tb {
         if top > ta {
             band.down();
@@ -550,7 +637,7 @@ fn script(c: char) -> Option<u8> {
         return None;
     }
     Some(match c as u32 {
-        0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0x2AF | 0x1D00..=0x1D25 | 0x1D2C..=0x1DBF | 0x1E00..=0x1EFF | 0x2071 | 0x207F | 0x2090..=0x209C | 0x212A | 0x212B | 0x2132 | 0x214E | 0x2160..=0x2188 | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F | 0xFB00..=0xFB06 | 0xFF21..=0xFF3A | 0xFF41..=0xFF5A => 0,
+        0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xB5 | 0xBA | 0xC0..=0x2FF | 0x1D00..=0x1D25 | 0x1D2C..=0x1DBF | 0x1E00..=0x1EFF | 0x2071 | 0x207F | 0x2090..=0x209C | 0x212A | 0x212B | 0x2132 | 0x214E | 0x2160..=0x2188 | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F | 0xFB00..=0xFB06 | 0xFF21..=0xFF3A | 0xFF41..=0xFF5A => 0,
         0x370..=0x3FF | 0x1D26..=0x1D2A | 0x1F00..=0x1FFF | 0x2126 => 1,
         0x400..=0x52F | 0x1C80..=0x1C8F | 0x1D2B | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => 2,
         0x530..=0x58F | 0xFB13..=0xFB17 => 3,
@@ -657,11 +744,19 @@ pub fn read(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) ->
     read_in(table(), img, pen, top, x_end, ink)
 }
 
-/// [`read`] for a character's name, in the glyphs of printable ASCII alone ([`name_char`]): a
-/// name with anything else ("Jürgen", "★Silk", the Cyrillic "ВОВА" as well) reads as nothing,
-/// where [`read`] would give it or its look-alikes.
+/// [`read`] for a character's name, in the glyphs of the names' characters alone ([`name_char`],
+/// [`names_of`]): "Jürgen", "Hödr" or "Łukasz" reads as it is, a name with anything else ("★Silk",
+/// the Cyrillic "Мария", the "Ð" that "Đ" draws alike) as nothing, where [`read`] would give it
+/// or a look-alike. A Cyrillic "ВОВА" reads as the "BOBA" it looks like, in both.
 pub fn read_name(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
     read_in(name_table(), img, pen, top, x_end, ink)
+}
+
+/// [`read_name`] in the bold font of the character's line over its HP bar ([`BOLD`]): "Lv.52
+/// Hödr" from the pen of its "L", the glyphs' ink being what `ink` takes (the white letters inside
+/// their black outline). Its cell has [`BOLD_CELL`] rows.
+pub fn read_bold(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+    read_in(bold_table(), img, pen, top, x_end, ink)
 }
 
 fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
@@ -670,7 +765,7 @@ fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &
         return None;
     }
     let origin = pen - LEFT;
-    let texts = decodes(t, &ink_columns(img, top, origin, x_end, ink), origin, pen, x_end)?;
+    let texts = decodes(t, &columns(t.cell, img, top, origin, x_end, ink), origin, pen, x_end)?;
     choose(texts.iter().map(|text| resolve(t, text)).collect())
 }
 
@@ -690,38 +785,49 @@ fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &
 /// border; it has to begin before the text, since a text cut by its first column would read as
 /// its rest.
 pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
+    read_line_in(table(), img, x_range, top_range, ink)
+}
+
+/// [`read_line`] for a character's name, in the glyphs of [`read_name`]: the name in the character
+/// window, whose pen and cell top OCR gives only roughly.
+pub fn read_name_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
+    read_line_in(name_table(), img, x_range, top_range, ink)
+}
+
+fn read_line_in(t: &'static Table, img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
     let (xa, xb) = (x_range.0.max(0), x_range.1.min(img.w as i32));
     let (ta, tb) = top_range;
     if xa >= xb || ta >= tb {
         return None;
     }
-    let lead = table().glyphs.iter().map(|g| g.x0).max().unwrap_or(0);
+    let cell = t.cell as i32;
+    let lead = t.glyphs.iter().map(|g| g.x0).max().unwrap_or(0);
     // Whether the text drawn at (pen, top) leaves ink just above or below its cell.
     let spills = |text: &str, pen: i32, top: i32| {
-        let Some((lo, cols, _)) = composite(text) else { return true };
+        let Some((lo, cols, _)) = composite_in(t, text) else { return true };
         let (x0, x1) = ((pen + lo).max(xa), (pen + lo + cols.len() as i32).min(xb));
-        (x0..x1).any(|x| ink_at(img, x, top - 1, ink) || ink_at(img, x, top + CELL as i32, ink))
+        (x0..x1).any(|x| ink_at(img, x, top - 1, ink) || ink_at(img, x, top + cell, ink))
     };
-    let mut band = Band::new(img, ink, xa, xb, ta);
+    let mut band = Band::new(t.cell, img, ink, xa, xb, ta);
     let mut hits: Vec<(String, i32, i32)> = Vec::new();
     for top in ta..tb {
         if top > ta {
             band.down();
         }
-        if hits.first().is_some_and(|h| top >= h.2 + CELL as i32) {
+        if hits.first().is_some_and(|h| top >= h.2 + cell) {
             break;
         }
         let Some(first) = band.cols.iter().position(|&c| c != 0) else { continue };
         let first = xa + first as i32;
         for pen in (first - lead).max(0)..=first + LEFT {
-            for text in decodes(table(), &band.cols, xa, pen, xb)? {
+            for text in decodes(t, &band.cols, xa, pen, xb)? {
                 if !hits.iter().any(|h| h.0 == text) && !spills(&text, pen, top) {
                     hits.push((text, pen, top));
                 }
             }
         }
     }
-    let texts: Vec<Option<(u32, Option<String>)>> = hits.iter().map(|h| resolve(table(), &h.0)).collect();
+    let texts: Vec<Option<(u32, Option<String>)>> = hits.iter().map(|h| resolve(t, &h.0)).collect();
     let text = choose(texts.clone())?;
     let hit = &hits[texts.iter().position(|t| t.as_ref().and_then(|t| t.1.as_deref()) == Some(&text))?];
     Some((text, hit.1, hit.2))
@@ -731,12 +837,22 @@ pub fn read_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &d
 /// glyphs' ink at pens advancing by the advance, over whatever is there. The pen after the text;
 /// None, and nothing drawn, for a character the table lacks. For tests and tuning pictures.
 pub fn paint(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> Option<i32> {
-    width(text)?;
+    paint_in(table(), img, pen, top, text, color)
+}
+
+/// [`paint`] in the bold font ([`BOLD`]), the glyphs' ink only (the client draws a black outline
+/// around it first). For tests.
+pub fn paint_bold(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> Option<i32> {
+    paint_in(bold_all(), img, pen, top, text, color)
+}
+
+fn paint_in(t: &'static Table, img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> Option<i32> {
+    width_in(t, text)?;
     let mut p = pen;
     for c in text.chars() {
-        let g = glyph(c)?;
+        let g = glyph_in(t, c)?;
         for (i, &col) in g.cols.iter().enumerate() {
-            for r in 0..CELL as i32 {
+            for r in 0..t.cell as i32 {
                 if (col >> r) & 1 == 1 {
                     put(img, p + g.x0 + i as i32, top + r, color);
                 }
@@ -752,20 +868,27 @@ pub fn paint(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> 
 /// another one or to none ("Đuro" reads "Ðuro", "Ĕva" nothing, a text with two spaces in a row
 /// nothing).
 pub fn readable(text: &str) -> bool {
-    readable_in(table(), text)
+    readable_in(table(), table(), text)
 }
 
-/// [`readable`] for a character's name ([`read_name`]): printable ASCII only.
+/// [`readable`] for a character's name ([`read_name`]): only the names' characters, and neither
+/// "Ðuro" nor "Đuro" (the two draw alike).
 pub fn readable_name(text: &str) -> bool {
-    text.chars().all(name_char) && readable_in(name_table(), text)
+    text.chars().all(name_char) && readable_in(table(), name_table(), text)
 }
 
-fn readable_in(t: &'static Table, text: &str) -> bool {
-    let Some(w) = width(text) else { return false };
+/// [`readable_name`] in the bold font ([`read_bold`]).
+pub fn readable_bold(text: &str) -> bool {
+    text.chars().all(name_char) && readable_in(bold_all(), bold_table(), text)
+}
+
+/// Whether `text`, drawn in the glyphs of `drawn`, reads back as itself in those of `t`.
+fn readable_in(drawn: &'static Table, t: &'static Table, text: &str) -> bool {
+    let Some(w) = width_in(drawn, text) else { return false };
     let pen = LEFT + 2;
-    let mut img = Rgba { w: (pen + w + RIGHT + END_GAP + 2) as u32, h: CELL + 2, data: Vec::new() };
+    let mut img = Rgba { w: (pen + w + RIGHT + END_GAP + 2) as u32, h: drawn.cell + 2, data: Vec::new() };
     img.data = vec![255; (img.w * img.h * 4) as usize];
-    paint(&mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read_in(t, &img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
+    paint_in(drawn, &mut img, pen, 1, text, [0, 0, 0, 255]).is_some() && read_in(t, &img, pen, 1, img.w as i32, &is_black).as_deref() == Some(text)
 }
 
 fn put(img: &mut Rgba, x: i32, y: i32, c: [u8; 4]) {
@@ -945,50 +1068,150 @@ mod tests {
         assert_eq!(read_line(&img, (0, 60), (0, 12), &is_black), None);
     }
 
-    /// Names with characters beyond ASCII, as the game allows them, drawn after the title and read
-    /// back exactly: Latin-1 and Latin Extended, other scripts, the symbols of the second font, the
-    /// glyphs whose ink reaches past their advance ("ď") or two columns before their pen ("ȉ").
+    /// Every character a name may have but the space ([`name_char`]): printable ASCII, Latin-1
+    /// without the soft hyphen, the code page 1252's own (the "€", the quotes and dashes), the
+    /// letters of Latin Extended-A.
+    fn name_chars() -> Vec<char> {
+        let mut chars: Vec<char> = (' '..='\u{17f}').chain(CP1252_EXTRA.chars()).filter(|&c| name_char(c) && c != ' ').collect();
+        chars.sort_unstable();
+        chars.dedup();
+        chars
+    }
+
+    /// The name characters that another one draws alike: no reading of a name with one of them.
+    const WINDOW_TWINS: &str = "ÐĐĔĚĕě";
+    const BOLD_TWINS: &str = "ÐĐ";
+
+    /// Names with characters beyond ASCII drawn after the title and read back exactly: the umlauts
+    /// and the "ß" of German, the accents of French and Spanish, the letters of Turkish, Polish and
+    /// Czech, the signs of the code page 1252, the glyphs whose ink reaches past their advance
+    /// ("ď", "ĩ"). Names in other scripts or with a symbol of the second font read as nothing
+    /// (where [`read`] gives them), as do names with a letter another one draws alike ("Ðuro" and
+    /// "Đuro").
     #[test]
     fn names_with_special_characters_read_back_exactly() {
         let names = [
-            "Jürgen", "Łukasz", "Café'Bar", "Ðark★", "☆Lumi☆", "Øystein", "Şükrü", "Ďuro", "Ťďa", "Tĩnh", "Žofie-ȉ", "ßlade", "Ёлка",
-            "Мария", "Сергей", "Μαρία", "Ἠλίας", "Արամ", "김민준", "♥Love♥", "€uro", "Café ♪ Bar", "x_Ølaf_x", "Ŧhe~Ŋight",
+            "Hödr", "Jürgen", "Ärger", "Öhrli", "Übel", "ßlade", "Straße", "Café'Bar", "Zoë", "Señor", "Ñoño", "Ça_va", "Øystein", "Ægir", "Åsa", "Łukasz",
+            "Şükrü", "Ğüneş", "Iİıi", "Žofie", "Œuvre", "€uro", "Ťďa", "Ďuro", "Tĩnh", "x_Ølaf_x", "Ŧhe~Ŋight", "Ÿvonne", "ƒoo", "Hö dr", "~Ölf~", "Ëlise",
         ];
         for (i, name) in names.iter().enumerate() {
             let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
-            assert_eq!(find(&img, TITLE, (0, 40), (0, 20), &is_black), Some((16, 8)), "{name}");
-            assert_eq!(read(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(*name), "{name}");
-            // As a character's name it is none: names are ASCII only.
-            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black), None, "{name}");
-            assert!(readable(name) && !readable_name(name), "{name}");
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(*name), "{name}");
+            assert!(readable(name) && readable_name(name), "{name}");
             let (pen, top) = (5 + i as i32 % 7, 3 + i as i32 % 5);
             let img = picture(300, 30, &[(pen, top, name)]);
-            assert_eq!(read_line(&img, (0, 300), (0, 12), &is_black), Some((name.to_string(), pen, top)), "{name}");
+            assert_eq!(read_name_line(&img, (0, 300), (0, 12), &is_black), Some((name.to_string(), pen, top)), "{name}");
+        }
+        for name in ["Ðark★", "☆Lumi☆", "Ёлка", "Мария", "Μαρία", "Ἠλίας", "Արամ", "김민준", "♥Love♥", "Café ♪ Bar", "Žofie-ȉ", "Đuro", "Ðuro", "Ěva", "Ĕva"] {
+            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black), None, "{name}");
+            assert!(!readable_name(name), "{name}");
+            let img = picture(300, 30, &[(5, 3, name)]);
+            assert_eq!(read_name_line(&img, (0, 300), (0, 12), &is_black), None, "{name}");
         }
     }
 
-    /// A character's name in ASCII alone: every printable ASCII character reads as itself, the
-    /// look-alikes of other scripts as nothing (where [`read`] gives them or their ASCII twins).
+    /// Every character a name may have, a dozen to a name, each after an "a" (two of them in a row
+    /// are the next test's), read back exactly in the window font after the title and in the bold
+    /// font of the character's line, but the twins; a Cyrillic "ВОВА" reads as the "BOBA" it looks
+    /// like letter for letter, as the client shows it, and one with a letter that has no twin among
+    /// the names' characters as nothing.
     #[test]
-    fn a_name_is_read_in_ascii_alone() {
-        let ascii: String = (' '..='~').filter(|c| *c != ' ').collect();
-        for (i, chunk) in ascii.as_bytes().chunks(12).enumerate() {
-            let name = format!("x{}", std::str::from_utf8(chunk).unwrap());
-            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
+    fn every_name_character_reads_back_in_both_fonts() {
+        let chars = name_chars();
+        // 94 of ASCII, 94 of Latin-1, 20 of the code page 1252 beyond it, 128 of Latin Extended-A.
+        assert_eq!(chars.len(), 336);
+        let (window, bold): (Vec<char>, Vec<char>) = (
+            chars.iter().copied().filter(|c| !WINDOW_TWINS.contains(*c)).collect(),
+            chars.iter().copied().filter(|c| !BOLD_TWINS.contains(*c)).collect(),
+        );
+        let name_of = |chunk: &[char]| chunk.iter().map(|c| format!("a{c}")).collect::<String>();
+        for (i, chunk) in window.chunks(12).enumerate() {
+            let name = name_of(chunk);
+            let img = picture(400, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
             assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(name.as_str()), "chunk {i}");
             assert!(readable_name(&name), "{name}");
         }
-        for name in ["~Broterwerb~", "Deal_with_Chipi", "Merchant-Seller", "ThisIsSeller!", "-Sandra-", "Van2Merc", "Two Words"] {
-            let img = picture(300, 30, &[(16, 8, &format!("{TITLE}{name}"))]);
-            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(name), "{name}");
+        for (i, chunk) in bold.chunks(12).enumerate() {
+            let name = name_of(chunk);
+            let mut img = Rgba { w: 400, h: 30, data: vec![255; 400 * 30 * 4] };
+            paint_bold(&mut img, 9, 5, &name, [0, 0, 0, 255]).expect(&name);
+            assert_eq!(read_bold(&img, 9, 5, img.w as i32, &is_black).as_deref(), Some(name.as_str()), "chunk {i}");
+            assert!(readable_bold(&name), "{name}");
         }
-        // Drawn in Cyrillic, "ВОВА" looks like "BOBA" letter for letter: the name reads as the
-        // ASCII it looks like, as the client shows it; one letter without an ASCII twin, nothing.
+        for c in WINDOW_TWINS.chars() {
+            assert!(!readable_name(&format!("x{c}y")), "{c}");
+        }
+        for c in BOLD_TWINS.chars() {
+            assert!(!readable_bold(&format!("x{c}y")), "{c}");
+        }
+        assert!(readable_bold("ĔaĚaĕaě"), "four glyphs of their own in bold");
+        // Only the names' characters, in either font.
+        for name in ["Мария", "김민준", "★Silk", "Tab\there", ""] {
+            assert!(!readable_name(name) && !readable_bold(name), "{name}");
+        }
         let back = |text: &str| read_name(&picture(200, 20, &[(5, 3, text)]), 5, 3, 200, &is_black);
         assert_eq!(back("ВОВА").as_deref(), Some("BOBA"));
         assert_eq!(back("ВОВАж"), None);
-        assert_eq!(back("Đuro"), None);
-        assert!(!readable_name("Jürgen") && !readable_name("Tab	here") && !readable_name(""));
+    }
+
+    /// Every text of two name characters (112 896 of them) in either font, decoded as a name: it
+    /// reads as drawn, or as nothing (one of the twins in it, or two dashes that draw alike in
+    /// either order), or as the plainer text drawing pixel for pixel alike where the second
+    /// glyph's ink covers what tells the first one apart (the accent of an "ì" on the bar of an
+    /// "f") or a character draws like two others (the "…" like "..."). Those are listed: what the
+    /// reader cannot tell apart, it gives as the least rare reading ([`choose`]).
+    #[test]
+    fn texts_of_two_name_characters_read_back_or_as_their_pixel_twin() {
+        let chars = name_chars();
+        // The ink columns of a text, without blank ones at either end.
+        let ink = |c: Vec<u16>| {
+            let (a, b) = (c.iter().position(|&x| x != 0).unwrap_or(0), c.iter().rposition(|&x| x != 0).map_or(0, |i| i + 1));
+            c[a..b.max(a)].to_vec()
+        };
+        for (font, drawn, names, twins) in [("Fenster", table(), name_table(), WINDOW_TWINS), ("fett", bold_all(), bold_table(), BOLD_TWINS)] {
+            let (mut as_drawn, mut nothing, mut none, mut other) = (0, 0, Vec::new(), Vec::new());
+            for &a in &chars {
+                for &b in &chars {
+                    let text = format!("{a}{b}");
+                    let (lo, cols, _) = composite_in(drawn, &text).unwrap();
+                    let origin = lo - LEFT;
+                    let mut all = vec![0u16; LEFT as usize];
+                    all.extend_from_slice(&cols);
+                    all.extend(std::iter::repeat(0).take(END_GAP as usize));
+                    let got = decodes(names, &all, origin, 0, origin + all.len() as i32).and_then(|d| choose(d.iter().map(|t| resolve(names, t)).collect()));
+                    match got {
+                        Some(g) if g == text => as_drawn += 1,
+                        None if text.chars().any(|c| twins.contains(c)) => nothing += 1,
+                        None => none.push(text),
+                        Some(g) => {
+                            assert_eq!(composite_in(drawn, &g).map(|c| ink(c.1)), Some(ink(cols)), "{font}: {text:?} -> {g:?} draws otherwise");
+                            other.push(format!("{text}>{g}"));
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "{font}: {as_drawn} wie gezeichnet, {nothing} nichts (Zwillinge), {} nichts sonst: {}, {} als pixelgleicher anderer Text: {}",
+                none.len(),
+                none.join(" "),
+                other.len(),
+                other.join(" ")
+            );
+            if font == "Fenster" {
+                // An accented "i" next to another "i" or after a "ď" or "ĩ" (the accents meet),
+                // the long s before them, the dashes in either order.
+                assert_eq!(none.join(" "), "iì íi íì ďî ďï ďī ĩî ĩï ĩī ſî ſï –— —– —€");
+                // The ink of a final "’" stands where the caron of "ď" and "ľ" does, the bar of an
+                // "f" (and of others) covers the accent of a "ì", an "í" before a "ĩ" or "ĭ" meets
+                // its accent, the dotless "ı" after a glyph whose ink reaches into its dot's place.
+                assert_eq!(other.join(" "), "d’>ď fì>fi l’>ľ ¯ì>¯i íĩ>iĩ íĭ>iĭ ďı>ďi ĩı>ĩi ĭì>ĭi ľì>ľi ľ’>l” řì>ři ťì>ťi ſì>ſi ––>—-");
+            } else {
+                assert_eq!(none.join(" "), "tŉ ťn –— —–");
+                // In bold the "…" is three dots with their gaps: it reads as "...".
+                assert!(other.len() == chars.len() - 2 && other.iter().all(|o| o.ends_with("…>") || o.contains("…>") && o.ends_with("...")), "{other:?}");
+            }
+        }
     }
 
     /// Twins settled by the other letters of the text, ASCII where every letter has one, and
