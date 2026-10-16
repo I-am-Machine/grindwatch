@@ -577,16 +577,8 @@ fn record(state: &Mutex<TgState>, char: &str, text: &str, result: SendResult) {
     let entry = Sent { at: now.format("%d.%m.%Y %H:%M:%S").to_string(), char: char.to_string(), text: text.to_string(), result };
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(path) = &s.log {
-        use std::io::Write;
-        let new = !path.exists();
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            if new {
-                let _ = f.write_all("Datum;Uhrzeit;Charakter;Ergebnis;Nachricht\r\n".as_bytes());
-            }
-            let _ = f.write_all(
-                format!("{};{};{};{};{}\r\n", now.format("%d.%m.%Y"), now.format("%H:%M:%S"), csv_field(char), csv_field(&entry.result.label()), csv_field(text)).as_bytes(),
-            );
-        }
+        let line = format!("{};{};{};{};{}\r\n", now.format("%d.%m.%Y"), now.format("%H:%M:%S"), csv_field(char), csv_field(&entry.result.label()), csv_field(text));
+        let _ = crate::csvlog::append(path, "Datum;Uhrzeit;Charakter;Ergebnis;Nachricht\r\n", &line);
     }
     s.history.push_back(entry);
     while s.history.len() > HISTORY {

@@ -926,6 +926,7 @@ dependencies = [
  "chrono",
  "eframe",
  "flate2",
+ "memmap2",
  "png",
  "regex",
  "rusqlite",

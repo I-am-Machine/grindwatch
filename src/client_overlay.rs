@@ -1599,7 +1599,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::ui::font_definitions());
         let mut bad: Vec<String> = Vec::new();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
             let w = |s: &str, font: FontId| ui.painter().layout_no_wrap(s.to_string(), font, TEXT).size().x;
             let mut fits = |what: &str, width: f32, room: f32| {
                 if width > room {
@@ -1648,7 +1648,10 @@ mod tests {
             // The calculator button and its tip.
             fits(BUTTON_LABEL, 10.0 + 10.0 + 6.0 + w(BUTTON_LABEL, semi(12.0)) + 8.0, BUTTON_W);
             fits(TIP_TEXT, w(TIP_TEXT, reg(F_TIP)), 260.0);
-        });
+        })
+        // No window takes the textures (the fonts' atlas): dropped on purpose.
+        .textures_delta
+        .clear();
         assert!(bad.is_empty(), "{bad:#?}");
     }
 

@@ -810,12 +810,42 @@ pub struct App {
     update: update_ui::UpdateUi,
 }
 
+/// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
+/// may have (the game writes them with Tahoma and a second font, see `uifont`), Segoe UI for
+/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul; and
+/// Segoe UI Emoji for the emoji of the Telegram messages in "Verlauf" (🔌, 🎒, 🏠). Without them
+/// a Korean merchant or character showed as a row of empty boxes. Mapped from the file once for
+/// the whole run, not read: only the pages egui reads are loaded, shared with the file cache of
+/// Windows (the four together are 28 MB), and egui copies the bytes of a font that is not
+/// `'static` for every window.
+fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
+    static FONTS: std::sync::OnceLock<Vec<(&'static str, &'static [u8])>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let dir = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts")).unwrap_or_else(|| "C:\\Windows\\Fonts".into());
+        let map = |file: &str| -> Option<&'static [u8]> {
+            let f = std::fs::File::open(dir.join(file)).ok()?;
+            // Safety: the fonts of Windows are not written while Windows runs (an update replaces
+            // them at the restart), so the mapped bytes do not change under egui.
+            let m = unsafe { memmap2::Mmap::map(&f) }.ok()?;
+            Some(&**Box::leak(Box::new(m)))
+        };
+        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("segoe-ui-emoji", "seguiemj.ttf")]
+            .into_iter()
+            .filter_map(|(name, file)| Some((name, map(file)?)))
+            .collect()
+    })
+}
+
 /// Inter for all text: regular as the proportional font, semibold as the family "semi" (see
-/// `semi`).
+/// `semi`). After egui's own fonts come those of Windows for other scripts (`system_fallbacks`).
 fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(REGULAR)));
     fonts.font_data.insert("inter-semi".into(), Arc::new(egui::FontData::from_static(SEMIBOLD)));
+    for &(name, data) in system_fallbacks() {
+        fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(data)));
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().push(name.into());
+    }
     fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "inter".into());
     let mut semi_fam = vec!["inter-semi".to_string()];
     semi_fam.extend(fonts.families.get(&FontFamily::Proportional).unwrap().iter().skip(1).cloned());
