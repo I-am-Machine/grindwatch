@@ -3500,6 +3500,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(u.state().available.as_ref().map(|r| r.version.to_string()), Some("9.9.9".to_string()));
+        // Automatic updates: since when it is on offer is known; with a store open, or in a run
+        // begun by an update before the half hour, nothing starts.
+        assert!(u.state().newer_since.is_some());
+        assert!(!u.auto(Instant::now(), true, false), "a store is open");
+        assert!(!u.auto(Instant::now(), false, true), "begun by an update: it waits");
+        assert_eq!(u.state().install, update::Install::Idle);
 
         let t = Instant::now();
         let older = line("1.3.84").join().unwrap();
