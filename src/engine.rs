@@ -1748,8 +1748,8 @@ impl Client {
         self.weight_raw = None;
         self.loot_watch.reset();
         self.stats.loot_clock = None;
-        // "No EXP since …" starts over with the first EXP after the return.
-        self.stats.rt.hunt.last_gain = None;
+        // "No EXP since …" starts over with the first EXP (or loot) after the return.
+        self.stats.rt.hunt.forget_signs();
     }
 
     /// Keeps the market reading's `notes` of a scan for the report to the market server, as the
@@ -2681,6 +2681,13 @@ fn hunt_line(
             let ago = last_gain.map_or(0.0, |g| now - g);
             (Tone::Good, if ago < 60.0 { "Läuft".into() } else { format!("Läuft, letzte EXP vor {}", mins(ago)) })
         }
+        HuntStatus::Looting => (
+            Tone::Good,
+            match last_gain {
+                Some(g) => format!("Läuft, sammelt ohne EXP (letzte EXP vor {})", mins(now - g)),
+                None => "Läuft, sammelt ohne EXP".into(),
+            },
+        ),
         HuntStatus::Warning(_, since) => (Tone::Warn, format!("EXP/h eingebrochen seit {} ({})", at(*since), mins(now - since))),
         HuntStatus::Problem(k, since) => {
             let what = match k {
@@ -2688,6 +2695,7 @@ fn hunt_line(
                 IncidentKind::Death => "Keine EXP",
                 IncidentKind::NotVisible => "Balken nicht lesbar",
                 IncidentKind::RateDrop => "EXP/h eingebrochen",
+                IncidentKind::NoLoot => "Keine EXP und keine Beute",
             };
             (Tone::Bad, format!("{} seit {} ({})", what, at(*since), mins(now - since)))
         }
@@ -5388,7 +5396,8 @@ impl Engine {
             log_incident(&name, inc.kind.label(), wa, wb);
         }
         // Never through the time outside the game: after a lobby screen it counts from the return.
-        let quiet_since = st.rt.hunt.last_gain.or(st.chat_since).unwrap_or(now).max(c.back_at);
+        // Loot picked up counts like EXP: a character hunting where it gets none still hunts.
+        let quiet_since = st.rt.hunt.last_sign().or(st.chat_since).unwrap_or(now).max(c.back_at);
         // A dead character also lies still without EXP, with the icon on: that is no hanging
         // autohunt.
         let dead = self.watches.get(&name).is_some_and(|w| w.dead());
@@ -5507,6 +5516,10 @@ impl Engine {
         }
         while st.loot_times.front().map_or(false, |l| l.0 < now - RATE_WINDOW - 60.0) {
             st.loot_times.pop_front();
+        }
+        // Without EXP the loot shows the hunt goes on (the status line, see `HuntMonitor::loot`).
+        if looted {
+            st.rt.hunt.loot(now, &self.hunt_cfg);
         }
         // EXP or loot this tick: a long steady run that stops for 5 minutes is reported.
         let gained = st.rt.hunt.last_gain.is_some() && st.rt.hunt.last_gain != gain_before;
