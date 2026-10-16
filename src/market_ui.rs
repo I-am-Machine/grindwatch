@@ -26,8 +26,6 @@ const LIST_EVERY: Duration = Duration::from_secs(30);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
-/// Pieces of equipment not stored for want of their item window are named this long after.
-const UNCHECKED_SHOWN_SECS: i64 = 2 * 3600;
 /// What the name in an offer is: a vending window names its merchant, the Shop Search the store.
 const WHO_MERCHANT_TIP: &str = "Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.";
 const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.";
@@ -313,29 +311,6 @@ fn has_server(st: &MarketState) -> bool {
     matches!(st.server, ServerStatus::Running { .. }) || market::server_url(&st.cfg, None).is_some()
 }
 
-/// The pieces of equipment the stores showed lately (`now - UNCHECKED_SHOWN_SECS` on) that went
-/// nowhere because they were not told completely, newest first, as the market page names them:
-/// item, merchant, price, enchantments, when, what was missing.
-fn unchecked_text(st: &MarketState, now: i64) -> Option<String> {
-    let pieces: Vec<String> = st
-        .unchecked
-        .iter()
-        .rev()
-        .filter(|(at, _)| now - at <= UNCHECKED_SHOWN_SECS)
-        .map(|(at, u)| {
-            let merchant = match (&u.merchant, &u.search_shop) {
-                (Some(m), _) => format!(" bei {m}"),
-                (None, Some(shop)) => format!(" im Laden „{shop}“ (Shop-Suche)"),
-                (None, None) => String::new(),
-            };
-            let enchants = if u.enchants.is_empty() { String::new() } else { format!(", mit {}", u.enchants.join(", ")) };
-            let missing = if u.missing.is_empty() { String::new() } else { format!(", {}", u.missing) };
-            format!("{}{merchant} für {} z{enchants} ({}{missing})", u.item, fmt_int(u.price), seen_when(*at))
-        })
-        .collect();
-    (!pieces.is_empty()).then(|| pieces.join("; "))
-}
-
 /// Title and text of the notice while players do not reach the own server through Funnel
 /// (`funnel::watch` saw it from outside); `None` while they do.
 fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
@@ -363,11 +338,10 @@ fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
 /// The small status beside the title: word, colour of the dot, and the details on hover.
 fn status(st: &MarketState) -> (&'static str, Color32, String) {
     let mine = format!(
-        "Von dir seit dem Start: {} Preise gelesen, {} gesendet{}{}, {} warten.",
+        "Von dir seit dem Start: {} Preise gelesen, {} gesendet{}, {} warten.",
         fmt_int(st.taken),
         fmt_int(st.sent),
         if st.rejected > 0 { format!(", {} vom Server abgelehnt", fmt_int(st.rejected)) } else { String::new() },
-        if st.unchecked_total > 0 { format!(", {} Ausrüstung nicht vollständig erkannt und nicht gespeichert", fmt_int(st.unchecked_total)) } else { String::new() },
         fmt_int(st.pending as u64)
     );
     match &st.server {
@@ -482,7 +456,6 @@ impl App {
             ui.add_space(10.0);
             self.market.market_detail(ui, &st, &item);
         }
-        Self::unchecked_notice(ui, &st);
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
         }
@@ -1737,18 +1710,6 @@ impl App {
         }
     }
 
-    /// Pieces of equipment the stores showed lately that went nowhere because they were not told
-    /// completely: what was seen and what is missing, so a search that finds nothing is not taken
-    /// for data that got lost.
-    fn unchecked_notice(ui: &mut egui::Ui, st: &MarketState) {
-        let Some(pieces) = unchecked_text(st, chrono::Utc::now().timestamp()) else { return };
-        ui.add_space(12.0);
-        let body = format!(
-            "{pieces}. Ausrüstung kommt nur vollständig erkannt in den Markt: Affixe und jeder Enchant eindeutig. Klick im Shop oder in der Shop-Suche die Zeile an und öffne das Item-Fenster des Stücks. Zeigt ein Slot einen Enchant, fahr mit der Maus darüber, bis sein Name erscheint (oder öffne sein Fenster aus dem Slot): am Bild allein ist er meist nicht eindeutig (Class-Essences schon)."
-        );
-        Self::notice(ui, "Ausrüstung nicht gespeichert: nicht vollständig erkannt", &body, WARN);
-    }
-
     /// Only on the PC that is the market server, and only while something is in the way of the
     /// others reaching it.
     fn server_notice(ui: &mut egui::Ui, st: &MarketState) {
@@ -1985,44 +1946,6 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
-    }
-
-    #[test]
-    fn equipment_not_told_completely_is_named_with_what_was_missing() {
-        let now = 1_792_080_000;
-        let piece = |item: &str, price: u64, merchant: Option<&str>, enchants: &[&str]| grindwatch::market_ocr::Unchecked {
-            item: item.into(),
-            price,
-            merchant: merchant.map(String::from),
-            search_shop: None,
-            enchants: enchants.iter().map(|e| e.to_string()).collect(),
-            missing: if enchants.is_empty() { "Enchant nicht gelesen".into() } else { "Item-Fenster fehlte".into() },
-        };
-        let mut st = MarketState::default();
-        assert_eq!(unchecked_text(&st, now), None, "nothing seen: no notice");
-        st.unchecked = vec![
-            (now - 3 * 3600, piece("Hill Patrol Boots", 420_000, None, &[])),
-            (now - 600, piece("Nordium Plate", 950_000, None, &[])),
-            (now - 300, grindwatch::market_ocr::Unchecked { search_shop: Some("ALDI NORD".into()), ..piece("Subjugation Team's Ring", 2_999_999, None, &[]) }),
-            (now - 60, piece("+9 Subjugation Team's Armor", 14_000_000, Some("Bandito"), &["Swordsman's Essence Lv.1"])),
-        ];
-        // The newest first, with merchant (or the store's title of the Shop Search), price and
-        // enchantment; the boots of three hours ago no more.
-        let text = unchecked_text(&st, now).unwrap();
-        let when = |at: i64| seen_when(at);
-        assert_eq!(
-            text,
-            format!(
-                "+9 Subjugation Team's Armor bei Bandito für 14.000.000 z, mit Swordsman's Essence Lv.1 ({}, Item-Fenster fehlte); Subjugation Team's Ring im Laden „ALDI NORD“ (Shop-Suche) für 2.999.999 z ({}, Enchant nicht gelesen); Nordium Plate für 950.000 z ({}, Enchant nicht gelesen)",
-                when(now - 60),
-                when(now - 300),
-                when(now - 600)
-            )
-        );
-        // Beside the counts of a player's tracker (not the server's).
-        st.unchecked_total = 3;
-        st.cfg.server_url = "http://127.0.0.1:1".into();
-        assert!(status(&st).2.contains(", 3 Ausrüstung nicht vollständig erkannt und nicht gespeichert, "), "{}", status(&st).2);
     }
 
     /// On the server's PC: whether players reach it, as the Funnel watch saw from outside, in the
