@@ -260,56 +260,72 @@ pub fn client_area(hwnd: isize) -> Option<ClientArea> {
 /// tells that the client hangs). Read-only: `WindowFromPoint` sends nothing to windows of other
 /// threads, and neither do the queries about the window found.
 pub fn area_covered(hwnd: isize, (x, y, w, h): (i32, i32, u32, u32)) -> bool {
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, WS_EX_TOPMOST,
-    };
-
     // A few pixels inside, so a neighbour's invisible resize border (part of its window for
     // Windows) does not count.
     const INSET: i32 = 4;
     let (x0, y0) = (x + INSET, y + INSET);
     let (x1, y1) = ((x + w as i32 - 1 - INSET).max(x0), (y + h as i32 - 1 - INSET).max(y0));
     let points = [(x0, y0), (x1, y0), (x0, y1), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2)];
+    points.iter().any(|&p| other_at(hwnd, p, false))
+}
+
+/// Whether a picture of the screen area `(x, y, w, h)` inside the game window `hwnd`, read from
+/// the visible screen, shows another window than the game somewhere: as `area_covered`, on a
+/// grid of 7 x 7 points, and the tracker's own windows count too (they are in the screen's
+/// picture, and its overview names other characters' lost connections). Read-only.
+pub fn area_shows_other(hwnd: isize, (x, y, w, h): (i32, i32, u32, u32)) -> bool {
+    const INSET: i32 = 4;
+    const STEPS: i32 = 6;
+    let (x0, y0) = (x + INSET, y + INSET);
+    let (dx, dy) = ((w as i32 - 1 - 2 * INSET).max(0), (h as i32 - 1 - 2 * INSET).max(0));
+    (0..=STEPS).any(|i| (0..=STEPS).any(|j| other_at(hwnd, (x0 + dx * i / STEPS, y0 + dy * j / STEPS), true)))
+}
+
+/// Whether a mouse click at the screen point `p` would reach something else than the game
+/// window `hwnd` (`WindowFromPoint`, see `area_covered`): windows of the game's own process and
+/// the stand-in for a client that stopped responding are the game; the tracker's own windows on
+/// top are not counted unless `own_counts`.
+fn other_at(hwnd: isize, (px, py): (i32, i32), own_counts: bool) -> bool {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, WS_EX_TOPMOST,
+    };
+
     let own = std::process::id();
     unsafe {
         let game = HWND(hwnd as *mut _);
-        let mut game_pid = 0u32;
-        GetWindowThreadProcessId(game, Some(&mut game_pid));
-        for (px, py) in points {
-            let at = WindowFromPoint(POINT { x: px, y: py });
-            if at.is_invalid() {
-                return true;
-            }
-            let top = GetAncestor(at, GA_ROOT);
-            let top = if top.is_invalid() { at } else { top };
-            if top == game {
-                continue;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(top, Some(&mut pid));
-            if game_pid != 0 && pid == game_pid {
-                continue;
-            }
-            if pid == own && GetWindowLongPtrW(top, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
-                continue;
-            }
-            let mut class = [0u16; 16];
-            let n = GetClassNameW(top, &mut class);
-            if n > 0 && String::from_utf16_lossy(&class[..n as usize]) == "Ghost" {
-                continue;
-            }
+        let at = WindowFromPoint(POINT { x: px, y: py });
+        if at.is_invalid() {
             return true;
         }
+        let top = GetAncestor(at, GA_ROOT);
+        let top = if top.is_invalid() { at } else { top };
+        if top == game {
+            return false;
+        }
+        let (mut game_pid, mut pid) = (0u32, 0u32);
+        GetWindowThreadProcessId(game, Some(&mut game_pid));
+        GetWindowThreadProcessId(top, Some(&mut pid));
+        if game_pid != 0 && pid == game_pid {
+            return false;
+        }
+        if !own_counts && pid == own && GetWindowLongPtrW(top, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            return false;
+        }
+        let mut class = [0u16; 16];
+        let n = GetClassNameW(top, &mut class);
+        !(n > 0 && String::from_utf16_lossy(&class[..n as usize]) == "Ghost")
     }
-    false
 }
 
 /// Window classes of programs that show a "Ragnarok…" title without being the game: Explorer,
 /// Notepad, Chromium and Electron apps (Chrome, Edge, Discord, VS Code), Firefox, Store apps,
-/// consoles and terminals.
+/// consoles and terminals, and the stand-in Windows puts in front of a client that stopped
+/// responding ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window
+/// itself stays shown behind it).
 pub fn is_game_class(class: &str) -> bool {
-    const OTHERS: [&str; 9] = [
+    const OTHERS: [&str; 10] = [
+        "Ghost",
         "CabinetWClass",
         "ExploreWClass",
         "Notepad",
@@ -352,5 +368,19 @@ pub fn display_state(hwnd: isize) -> Option<crate::display::WindowState> {
         let covers_monitor = GetMonitorInfoW(monitor, &mut info).as_bool() && rect == info.rcMonitor;
         let d3d_fullscreen = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
         Some(crate::display::WindowState { stretch, exclusive_fullscreen: covers_monitor && d3d_fullscreen })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stand_in_for_a_hung_client_is_no_game_window() {
+        // Measured 16.10.2026 on Windows 11: 5 s after a window stops taking messages, Windows
+        // shows a window of class "Ghost" with the same title in front of it.
+        assert!(!is_game_class("Ghost"));
+        assert!(!is_game_class("Chrome_WidgetWin_1"));
+        assert!(is_game_class("Ragnarok"));
     }
 }
