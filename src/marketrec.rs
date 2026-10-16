@@ -20,7 +20,7 @@
 //! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". The replay needs no full frame:
 //! it builds each scan's frame from the panels' pictures ([`rebuild`]). Only the first scan of
 //! each store a client opens keeps its whole frame (`<stem>_bild.png`, `Meta::whole`, since
-//! 1.3.58): the signs over the merchants and the mouse pointer are in no window. The first record of a
+//! 1.3.59): the signs over the merchants and the mouse pointer are in no window. The first record of a
 //! resumed recording (see below) keeps the pictures of its other windows too
 //! (`<stem>_fenster<n>.png`).
 //!
@@ -191,7 +191,7 @@ pub struct Meta {
     /// The whole frame ("<stem>_bild.png"), kept for the first scan of each store a client opens
     /// (another merchant than its last): the signs over the merchants and the game's mouse
     /// pointer, which tell the store's title (the sign clicked) that its window does not show.
-    /// Empty in other scans and in records made before 1.3.58; the replay does not need it.
+    /// Empty in other scans and in records made before 1.3.59; the replay does not need it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub whole: String,
     /// Every OCR call of the scan in order.

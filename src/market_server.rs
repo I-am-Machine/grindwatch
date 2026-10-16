@@ -767,7 +767,7 @@ fn spread_title(conn: &Connection, pair: &Pair, fresh: &std::collections::BTreeS
     Ok(gone)
 }
 
-/// Version 6: links of the shop search made before 1.3.58 gave the title only to the rows found
+/// Version 6: links of the shop search made before 1.3.59 gave the title only to the rows found
 /// in both; the merchant's other rows of the same look get it now (`spread_title`), and hits of
 /// the search that one piece ties to a title known for a merchant are linked (`known_link`), as
 /// rows sent from now on are. Once, with a copy of the database before
