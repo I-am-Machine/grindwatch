@@ -610,6 +610,13 @@ impl PriceInfo {
     pub fn value(&self) -> Option<u64> {
         self.vending.week.as_ref().or(self.buying.week.as_ref()).map(|s| s.median)
     }
+
+    /// The best price of the last 7 days, as the market page shows it: the lowest of the vending
+    /// shops, else the highest of the buying stores (prices more than ten times off the median
+    /// left out, see [`stats`]).
+    pub fn best(&self) -> Option<u64> {
+        self.vending.week.as_ref().map(|s| s.min).or_else(|| self.buying.week.as_ref().map(|s| s.max))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -637,8 +644,8 @@ pub struct ItemHit {
     pub item: String,
     pub count: u64,
     pub last_seen: i64,
-    /// What it goes for: the median of the vending shops of the last 7 days, else of the buying
-    /// stores (servers before 1.2.2 do not send it).
+    /// What it goes for: the lowest price of the vending shops of the last 7 days, else the
+    /// highest of the buying stores (older servers send the median; before 1.2.2 none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<u64>,
     /// The price is from buying stores (nobody sold it in the last 7 days).

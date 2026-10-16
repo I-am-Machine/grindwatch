@@ -2435,12 +2435,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 for h in hits.iter_mut() {
                     let variant = h.variant.then(|| Variant { cards: h.cards.clone(), affixes: h.affixes.clone() });
                     if let Ok(Some(p)) = db.prices_of(&h.item, variant.as_ref(), &server, unix) {
-                        h.price = p.value();
+                        h.price = p.best();
                         h.buying = p.vending.week.is_none() && p.buying.week.is_some();
-                        // Of one kind: its median, how many prices and when last, of the 7 days.
+                        // Of one kind: its best price (lowest sold, highest bought), how many prices
+                        // and when last, of the 7 days.
                         if let Some(k) = kind {
                             let ks = if k == StoreKind::Buying { &p.buying } else { &p.vending };
-                            h.price = ks.week.as_ref().map(|s| s.median);
+                            h.price = ks.week.as_ref().map(|s| if k == StoreKind::Buying { s.max } else { s.min });
                             h.count = ks.week.as_ref().map_or(0, |s| s.count as u64);
                             h.last_seen = ks.last_seen.unwrap_or(h.last_seen);
                             h.buying = k == StoreKind::Buying;
@@ -3574,9 +3575,10 @@ mod tests {
         );
         assert_eq!(r.status, 200, "{}", r.body);
         let items = |q: &str| -> Vec<market::ItemHit> { serde_json::from_value(serde_json::from_str::<serde_json::Value>(&get(&url, q).body).unwrap()["items"].clone()).unwrap() };
-        // As before: one entry per item, the armor's median over all four pieces.
+        // As before: one entry per item, priced with the lowest of all four pieces (the median
+        // up to 1.3.83: 11.000.000 z).
         let plain = items("/api/v1/items?q=subjugation");
-        assert_eq!(plain.iter().map(|h| (h.item.as_str(), h.variant, h.price)).collect::<Vec<_>>(), [(ARMOR, false, Some(11_000_000))]);
+        assert_eq!(plain.iter().map(|h| (h.item.as_str(), h.variant, h.price)).collect::<Vec<_>>(), [(ARMOR, false, Some(9_000_000))]);
         // Asked for: the armor with the Pupa Card, the plain ones and the piece with options
         // apart, newest first, each priced alone.
         let split = items("/api/v1/items?q=subjugation&variants=1");
@@ -3586,14 +3588,14 @@ mod tests {
             got,
             [
                 (strings(&["Pupa Card"]), vec![], 1, Some(16_000_000)),
-                (vec![], vec![], 2, Some(9_500_000)),
+                (vec![], vec![], 2, Some(9_000_000)),
                 (vec![], strings(&["Thief's Essence Lv.1"]), 1, Some(12_000_000)),
             ]
         );
         assert!(split.iter().all(|h| h.variant && h.item == ARMOR));
         // Materials stay one entry.
         let elu = items("/api/v1/items?q=elunium&variants=1");
-        assert_eq!(elu.iter().map(|h| (h.variant, h.count, h.price)).collect::<Vec<_>>(), [(false, 2, Some(110_000))]);
+        assert_eq!(elu.iter().map(|h| (h.variant, h.count, h.price)).collect::<Vec<_>>(), [(false, 2, Some(100_000))]);
         // The entry's prices, history and offers are its pieces' alone.
         let q = |path: &str, pick: &market::Pick| format!("{path}?{}", pick.query());
         let hard = market::Pick::of(&split[0]);
