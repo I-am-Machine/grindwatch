@@ -439,7 +439,7 @@ fn full_tip_plain(c: &CharView) -> String {
     // Pots mode: the inventory is full by the weight without the autopot's potions.
     let pots = match (c.loot_weight, free_without_pots(c), c.pot_weight) {
         (Some(l), Some(free), Some((w, _))) => format!(
-            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht.",
+            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht. Die Zunahme oben ist nur, was er aufhebt: Pots, die er dazubekommt (etwa aus dem Lager), zählen nicht.",
             fmt_int(l as u64),
             c.weight.map_or(0.0, |(_, max, _)| l as f64 * 100.0 / max.max(1) as f64),
             fmt_int(free as u64),
@@ -1403,6 +1403,11 @@ impl App {
                 });
                 ui.add_space(4.0);
                 changed |= ui.checkbox(&mut cfg.plan_show, RichText::new("In der Übersicht anzeigen").font(reg(12.5)).color(MUTED)).changed();
+                // The blinking taskbar button at a warning, also on the Telegram and WhatsApp pages.
+                changed |= ui
+                    .checkbox(&mut cfg.flash_taskbar, RichText::new("Symbol in der Taskleiste blinkt bei einer Warnung").font(reg(12.5)).color(MUTED))
+                    .on_hover_text("Das Grindwatch-Symbol in der Taskleiste blinkt bei einer Warnung, bis das Fenster geöffnet wird.")
+                    .changed();
             }
         });
         if changed {
@@ -1418,6 +1423,7 @@ impl App {
                 s.cfg.away_days = cfg.away_days;
                 s.cfg.woe_on = cfg.woe_on;
                 s.cfg.woe_sea = cfg.woe_sea;
+                s.cfg.flash_taskbar = cfg.flash_taskbar;
             }
             self.notifier.send(Cmd::Save);
         }
