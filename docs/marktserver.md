@@ -55,7 +55,7 @@ Alles JSON, optional `server=` für ein Server-Label.
 
 | Anfrage | Inhalt |
 |---|---|
-| `POST /api/v1/observations` | `{"install": "<id>", "client": "1.0.0", "observations": [{"item", "price", "amount", "kind": "vending"/"buying", "map", "pos": [x, y], "seen_at"}]}`, Schlüssel im Header `X-Market-Key`; `pos` (seit 1.3.47, darf fehlen) ist, wo der Char beim Lesen des Ladens stand |
+| `POST /api/v1/observations` | `{"install": "<id>", "client": "1.0.0", "observations": [{"item", "price", "amount", "kind": "vending"/"buying", "map", "pos": [x, y], "seen_at"}]}`, Schlüssel im Header `X-Market-Key`; `pos` (seit 1.3.48, darf fehlen) ist, wo der Char beim Lesen des Ladens stand |
 | `GET /api/v1/prices?item=Elunium` | Median, Min, Max, Anzahl für 24 Std. und 7 Tage, zuletzt gesehen; Verkaufsstände und Kauf-Shops getrennt |
 | `GET /api/v1/prices/batch?item=A&item=B` | dasselbe für bis zu 100 Items |
 | `GET /api/v1/history?item=Elunium&days=30` | Tagesmediane (UTC) |
@@ -64,7 +64,7 @@ Alles JSON, optional `server=` für ein Server-Label.
 
 Jede Antwort nennt im Header `X-Grindwatch-Version` die Version, die der Server als Update anbietet (fehlt, solange keine angeboten wird). Tracker ab 1.3.31 prüfen damit sofort auf das Update statt erst zur stündlichen Prüfung (`docs/RELEASE.md`).
 
-Gespeichert werden Item, Preis, Menge, Art des Shops, Map, wo der Char beim Lesen des Ladens stand (Spalten `pos_x`, `pos_y`, die Koordinaten unter seiner Minimap; leer bei Treffern der Shop-Suche und von Trackern vor 1.3.47), Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
+Gespeichert werden Item, Preis, Menge, Art des Shops, Map, wo der Char beim Lesen des Ladens stand (Spalten `pos_x`, `pos_y`, die Koordinaten unter seiner Minimap; leer bei Treffern der Shop-Suche und von Trackern vor 1.3.48), Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
 
 ## Map-Werte
 

@@ -686,7 +686,7 @@ impl Db {
         )
         .map_err(|e| e.to_string())?;
         // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards, and
-        // up to 1.3.46 no place where the store was read (`pos_x`, `pos_y`, NULL when not known):
+        // up to 1.3.47 no place where the store was read (`pos_x`, `pos_y`, NULL when not known):
         // the columns come in.
         // The same price of two merchants within the hour is two offers.
         for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER")] {
@@ -2739,7 +2739,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let now = chrono::Utc::now().timestamp();
         {
-            // A database as up to 1.3.46: no place, an offer of before.
+            // A database as up to 1.3.47: no place, an offer of before.
             let c = Connection::open(&path).unwrap();
             c.execute_batch(
                 "CREATE TABLE obs (id INTEGER PRIMARY KEY, item TEXT NOT NULL, item_key TEXT NOT NULL, kind INTEGER NOT NULL,
@@ -2765,7 +2765,7 @@ mod tests {
         let r = upload(&url, None, INSTALL, vec![at("Seller_1", Some((152, 87))), at("Seller_2", None), at("Seller_3", Some((1000, 87))), hit]);
         assert_eq!(r.status, 200, "{}", r.body);
         // A tracker before the place was sent: the same JSON without it.
-        let old = format!(r#"{{"install":"{INSTALL}","client":"1.3.46","observations":[{{"item":"Oridecon","price":70000,"kind":"vending","map":"Prontera Market Street","merchant":"Seller_4","seen_at":{}}}]}}"#, now - 30);
+        let old = format!(r#"{{"install":"{INSTALL}","client":"1.3.47","observations":[{{"item":"Oridecon","price":70000,"kind":"vending","map":"Prontera Market Street","merchant":"Seller_4","seen_at":{}}}]}}"#, now - 30);
         let no_key: [(&str, &str); 0] = [];
         assert_eq!(market_net::post_json(&format!("{url}/api/v1/observations"), &no_key, old.as_bytes(), Duration::from_secs(5)).unwrap().status, 200);
         let body = get(&url, "/api/v1/offers?item=Oridecon&days=7").body;
