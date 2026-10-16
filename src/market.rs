@@ -40,8 +40,12 @@ const MAX_PENDING: usize = 5000;
 pub const UNCHECKED_KEPT: usize = 5;
 /// Prices per upload.
 pub const BATCH: usize = 200;
-/// Upload as soon as this many wait, else every `UPLOAD_EVERY`.
-const UPLOAD_SOON: usize = 100;
+/// Waiting prices go out this long after the last upload at the latest: a store just read is in
+/// the market page while the player still stands at it (up to 1.3.83 they waited up to two
+/// minutes, 16.10.2026: four of five stores read missed in the market page). At most six uploads
+/// a minute, below the server's ten (`market_server::Limits::uploads_per_min`).
+const UPLOAD_GAP: Duration = Duration::from_secs(10);
+/// After a failed upload the next comes this long after (or later, see `backoff`).
 const UPLOAD_EVERY: Duration = Duration::from_secs(120);
 const BACKOFF_MAX: Duration = Duration::from_secs(1800);
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -1427,9 +1431,8 @@ impl Worker {
         if self.queue_dirty && now >= self.next_save {
             self.save_queue();
         }
-        // Many waiting (a big store, or a server back after a while): no need to wait for the
-        // next turn, unless the server is having trouble.
-        let soon = self.queue.pending.len() >= UPLOAD_SOON && !self.failing && self.last_try.is_none_or(|t| now >= t + Duration::from_secs(10));
+        // New prices go out within `UPLOAD_GAP`, unless the server is having trouble.
+        let soon = !self.failing && self.last_try.is_none_or(|t| now >= t + UPLOAD_GAP);
         if (now >= self.next_upload || soon) && self.cfg.share && !self.queue.pending.is_empty() {
             if let Some(url) = self.url() {
                 self.upload(&url);
