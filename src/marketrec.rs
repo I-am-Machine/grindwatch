@@ -17,7 +17,11 @@
 //! scan that read a panel keeps its picture too (`<stem>_panel.png`, its parsed lines in
 //! `<stem>_panel.txt` for `examples/panelparse.rs`) and the merchant's title bar
 //! (`<stem>_titel.png`): the market reading names them "<stamp>_panel" and "<stamp>_titel" in
-//! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". The replay needs no full frame:
+//! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". A scan that looked for the
+//! store's picked row (a window appeared beside the store, `Outcome::picked_at`) keeps the store
+//! window's picture as well (`<stem>_laden.png`) when its pixels were not kept yet: the store is
+//! mostly not read in that scan, and the market reading takes the pick from its pixels (an item
+//! window goes with the row picked when it appeared). The replay needs no full frame:
 //! it builds each scan's frame from the panels' pictures ([`rebuild`]). Only the first scan of
 //! each store a client opens keeps its whole frame (`<stem>_bild.png`, `Meta::whole`, since
 //! 1.3.59): the signs over the merchants and the mouse pointer are in no window. The first record of a
@@ -50,7 +54,7 @@ use crate::loot::Prices;
 use crate::market_ocr::{find_panels, read_area, Outcome, Rect, ShopWatch, StoreRow};
 use crate::TextLine;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The end of a record's file name.
@@ -74,6 +78,8 @@ pub struct DevScan {
     pub read: Option<Rect>,
     /// Every OCR call of the scan in order, with the lines exactly as they came.
     pub ocr: Vec<DevOcr>,
+    /// Where the scan looked for the store's picked row (`Outcome::picked_at`), if it did.
+    pub picked: Option<Rect>,
 }
 
 /// A light panel of a frame as the market reading looks at it.
@@ -148,7 +154,8 @@ pub fn scan(watch: &mut ShopWatch, frame: &Rgba, now: f64, db: &mut Prices, capt
         let e = exact(pic);
         panels.iter().find(|p| (p.area.w, p.area.h) == (pic.w, pic.h) && p.exact == e).map(|p| p.area)
     });
-    (out, Some(DevScan { frame: (frame.w, frame.h), panels, crops, read, ocr: calls }))
+    let picked = out.picked_at;
+    (out, Some(DevScan { frame: (frame.w, frame.h), panels, crops, read, ocr: calls, picked }))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -213,8 +220,10 @@ pub struct MetaPanel {
     /// Every bit of the area's pixels ([`exact`], hex; empty in records made before).
     pub exact: String,
     /// This record's picture of the area, if it keeps one: "<stem>_panel.png" for the area read,
-    /// "<stem>_fenster<n>.png" for the other windows of a resumed recording's first scan (empty
-    /// in records made before: the area read's picture is the "_panel.png" of `Meta::files`).
+    /// "<stem>_fenster<n>.png" for the other windows of a resumed recording's first scan,
+    /// "<stem>_laden.png" for the store looked at for its picked row (see [`Recorder::record`];
+    /// empty in records made before: the area read's picture is the "_panel.png" of
+    /// `Meta::files`).
     pub pic: String,
 }
 
@@ -333,8 +342,8 @@ pub struct ScanRecord {
     pub meta: Meta,
     /// The pictures read and their parsed lines (file name without ".png", "<stem>_...").
     pub pictures: Vec<(String, Rgba, String)>,
-    /// The pictures of windows not read, kept when a recording resumes (file name without
-    /// ".png").
+    /// The pictures of windows not read, kept when a recording resumes and of the store looked at
+    /// for its picked row (file name without ".png").
     pub windows: Vec<(String, Rgba)>,
     /// The whole frame, when the record keeps it (`Meta::whole`).
     pub whole: Option<Rgba>,
@@ -404,6 +413,9 @@ pub struct Recorder {
     begun: Vec<(isize, bool)>,
     /// The last stems given (records in flight are not on disk yet).
     stems: VecDeque<String>,
+    /// Every bit ([`exact`]) of the pictures of panels kept so far: a store's picture looked at
+    /// for its picked row is kept only when it is not among them.
+    kept: BTreeSet<u64>,
 }
 
 /// How many stems the [`Recorder`] remembers: more than the records of one tenth of a second.
@@ -411,7 +423,7 @@ const STEMS: usize = 64;
 
 impl Recorder {
     pub const fn new() -> Self {
-        Recorder { last: Vec::new(), begun: Vec::new(), stems: VecDeque::new() }
+        Recorder { last: Vec::new(), begun: Vec::new(), stems: VecDeque::new(), kept: BTreeSet::new() }
     }
 
     /// The recording of `client` begins with its next scan (the test mode turned on, or the
@@ -428,7 +440,9 @@ impl Recorder {
     /// began the client's recording, or the frame's panels are not those of the client's last
     /// record. (A scan whose OCR call failed changed nothing: the reading tries again.) The first
     /// record of a resumed recording keeps the pictures of all its windows: live may know them
-    /// from before, unchanged, and read none of them again.
+    /// from before, unchanged, and read none of them again. A scan that looked for the store's
+    /// picked row keeps the picture of the store's window (the panel holding `DevScan::picked`)
+    /// when no record kept those very pixels yet: the replay finds the pick in it as live did.
     pub fn record(&mut self, info: ScanInfo, scan: DevScan, dev: Vec<(String, Rgba, String)>, live: Live) -> Option<ScanRecord> {
         let sig = signature(&scan);
         let at = self.last.iter().position(|(c, _)| *c == info.client);
@@ -453,14 +467,27 @@ impl Recorder {
         let mut panels: Vec<MetaPanel> = scan.panels.iter().map(MetaPanel::of).collect();
         if let Some(i) = scan.read.and_then(|r| scan.panels.iter().position(|p| p.area == r)).filter(|_| pictures.iter().any(|(n, _, _)| n.ends_with("_panel"))) {
             panels[i].pic = format!("{stem}_panel.png");
+            self.kept.insert(scan.panels[i].exact);
         }
         let mut windows = Vec::new();
+        // The store looked at for its picked row, not read in this scan.
+        let holds = |a: &Rect, r: &Rect| (a.x..a.x + a.w).contains(&(r.x + r.w / 2)) && (a.y..a.y + a.h).contains(&(r.y + r.h / 2));
+        if let Some(i) = scan.picked.and_then(|r| scan.panels.iter().position(|p| holds(&p.area, &r))) {
+            if panels[i].pic.is_empty() && self.kept.insert(scan.panels[i].exact) {
+                if let Some(crop) = scan.crops.get(i) {
+                    let name = format!("{stem}_laden");
+                    panels[i].pic = format!("{name}.png");
+                    windows.push((name, crop.clone()));
+                }
+            }
+        }
         if resumed {
-            for (n, (p, crop)) in panels.iter_mut().zip(scan.crops).enumerate() {
+            for (n, ((p, crop), d)) in panels.iter_mut().zip(scan.crops).zip(&scan.panels).enumerate() {
                 if p.pic.is_empty() {
                     let name = format!("{stem}_fenster{}", n + 1);
                     p.pic = format!("{name}.png");
                     windows.push((name, crop));
+                    self.kept.insert(d.exact);
                 }
             }
         }
@@ -1027,6 +1054,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A click picks a row and opens its item window; the store is read again only after that
+    /// window was closed. The market reading takes the pick from the store's pixels in the scan
+    /// the window appears in, where only the window is read: the record keeps the store's picture
+    /// of that scan ("_laden"), once, and the replay matches the window as live did. Without it
+    /// the replay showed the store grey there and matched no window (the tour of 16.10.2026: 36
+    /// windows matched by old and new reading alike).
+    #[test]
+    fn the_store_beside_a_new_item_window_is_kept_for_its_picked_row() {
+        let dir = temp_dir("walkpick");
+        let mut db = Prices::embedded();
+        let mut ocr = |img: &Rgba| -> Option<Vec<TextLine>> {
+            if img.h < 60 {
+                return Some(vec![TextLine { text: "Merchant Shop - Bandito".into(), x: 15.0, y: 2.0, w: 160.0, h: 13.0 }]);
+            }
+            Some(if img.h < 200 {
+                rows(&[&[("Merchant Shop - Bandito", 20.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[(ARMOR, 20.0), ("1,250,000 z", 200.0)], &[("Buying Items", 250.0)]])
+            } else {
+                vec![
+                    TextLine { text: ARMOR.into(), x: 168.0, y: 46.0, w: 190.0, h: 11.0 },
+                    TextLine { text: "Armor for Soldiers made by a".into(), x: 172.0, y: 69.0, w: 190.0, h: 13.0 },
+                    TextLine { text: "Type : Armor".into(), x: 172.0, y: 143.0, w: 84.0, h: 12.0 },
+                    TextLine { text: "Weight :".into(), x: 172.0, y: 179.0, w: 56.0, h: 13.0 },
+                    TextLine { text: OPTION.into(), x: 90.0, y: 368.0, w: 49.0, h: 10.0 },
+                ]
+            })
+        };
+        // The second armor row picked: the client's blue over it, its price in the price font.
+        let store = panels(&frame(&[STORE])).into_iter().find(|p| (p.area.x..p.area.x + p.area.w).contains(&(STORE.0 + 10)) && (p.area.y..p.area.y + p.area.h).contains(&(STORE.1 + 10))).unwrap().area;
+        let picked = |mut f: Rgba| {
+            let y0 = store.y + 80 - 3;
+            for y in y0..y0 + 20 {
+                for x in STORE.0 + 30..STORE.0 + 300 {
+                    let i = ((y * f.w + x) * 4) as usize;
+                    f.data[i..i + 3].copy_from_slice(&[115, 156, 239]);
+                }
+            }
+            crate::market_ocr::tests::draw_price(&mut f, store.x + 200, y0 + 6, "1,250,000 Z", [0, 0, 0], None);
+            f
+        };
+        let walk = [(10.0, frame(&[STORE])), (11.0, picked(frame(&[STORE, ITEM]))), (12.0, picked(frame(&[STORE]))), (13.0, picked(frame(&[STORE, ITEM])))];
+        let mut w = dev_watch();
+        let mut rec = Recorder::new();
+        rec.begin(100, false);
+        let mut lives = Vec::new();
+        for (tick, f) in &walk {
+            let (mut out, dev_scan) = scan(&mut w, f, *tick, &mut db, false, &mut ocr);
+            let notes = std::mem::take(&mut out.notes);
+            let dev = std::mem::take(&mut out.dev);
+            let live = Live::of(&out, &notes);
+            if let Some(r) = dev_scan.and_then(|s| rec.record(info(0, *tick), s, dev, live.clone())) {
+                r.write(&dir).unwrap();
+            }
+            lives.push(live);
+        }
+        assert!(lives[1].notes.iter().any(|n| n.contains("an die beim Öffnen markierte Zeile +7 Nordfeld Soldier's Armor (1.250.000 z)")), "{:?}", lives[1].notes);
+        assert_eq!(lives[2].rows.iter().map(|r| (r.item.as_str(), r.price, r.affixes.clone())).collect::<Vec<_>>(), [(ARMOR, 1_250_000, strings(&[OPTION]))], "{lives:?}");
+        // The scan the window appeared in read the window; the store's picture is kept beside
+        // it, once: the same store again with the window (13.0) keeps none.
+        let scans = load(&dir).unwrap();
+        let at = |t: f64| scans.iter().find(|s| s.meta.tick == t).unwrap();
+        let s11 = at(11.0);
+        let store_rec = s11.meta.panels.iter().find(|p| p.area == [store.x, store.y, store.w, store.h]).unwrap();
+        assert_ne!(s11.meta.read, Some(store_rec.area), "the window was read, not the store");
+        assert_eq!(store_rec.pic, format!("{}_laden.png", s11.stem));
+        assert!(dir.join(&store_rec.pic).exists());
+        let laden = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with("_laden.png")).count();
+        assert_eq!(laden, 1);
+        // The replay: every panel with its picture, every scan as live.
+        let seen = replay_all(&dir, &mut db, &mut |_| None);
+        for s in &seen {
+            assert!(s.same, "{}: {:?}", s.tick, s.replayed);
+            assert_eq!((s.missing, s.rebuilt), (0, true), "{}", s.tick);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_recording_leaves_the_market_reading_as_it_is() {
         let mut db = Prices::embedded();
@@ -1205,8 +1308,23 @@ mod tests {
         let mut db = Prices::embedded();
         let mut w = dev_watch();
         let mut rec = Recorder::new();
-        // The store read; then the same store with one pixel of other low bits (not read: the
-        // same to the reading) and a second window read beside it.
+        // An item window read (no store); then the same window with one pixel of other low bits
+        // (not read: the same to the reading) and a second window read beside it.
+        let first = frame(&[ITEM]);
+        let next = low_bits(frame(&[ITEM, ENCHANT]), ITEM.0, ITEM.1);
+        for (tick, f) in [(10.0, &first), (11.0, &next)] {
+            live_scan(&mut w, &mut rec, &dir, 0, tick, f, &mut db);
+        }
+        let seen = replay_all(&dir, &mut db, &mut |_| None);
+        let got: Vec<(usize, usize, bool, bool)> = seen.iter().map(|s| (s.missing, s.approx, s.rebuilt, s.same)).collect();
+        assert_eq!(got, [(0, 0, true, true), (0, 1, true, true)]);
+        let _ = std::fs::remove_dir_all(&dir);
+        // A store instead: a window appearing beside it has the reading look for the store's
+        // picked row, so the record keeps the store's very pixels ("_laden") and nothing is
+        // approximate.
+        let dir = temp_dir("walkrec-approx-store");
+        let mut w = dev_watch();
+        let mut rec = Recorder::new();
         let first = frame(&[STORE]);
         let next = low_bits(frame(&[STORE, (40, 420, 320, 160)]), 200, 100);
         for (tick, f) in [(10.0, &first), (11.0, &next)] {
@@ -1214,7 +1332,7 @@ mod tests {
         }
         let seen = replay_all(&dir, &mut db, &mut |_| None);
         let got: Vec<(usize, usize, bool, bool)> = seen.iter().map(|s| (s.missing, s.approx, s.rebuilt, s.same)).collect();
-        assert_eq!(got, [(0, 0, true, true), (0, 1, true, true)]);
+        assert_eq!(got, [(0, 0, true, true), (0, 0, true, true)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
