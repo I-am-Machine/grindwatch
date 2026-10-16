@@ -1,6 +1,7 @@
 //! The character names the tracker reads from saved pictures without OCR: the line over the HP
 //! bar ("Lv.52 Name", `names::read_header_exact`) and the Basic Information window
-//! (`basicinfo::pixel_name`, its level `basicinfo::pixel_level`; the OCR lines in the `.txt` beside a picture of the debug folder,
+//! (`basicinfo::pixel_name`, its level `basicinfo::pixel_level`, its HP, SP and weight
+//! `basicinfo::pixel_values`; the OCR lines in the `.txt` beside a picture of the debug folder,
 //! "x y wxh text" after a first line of notes, tell the full window from the short one, and
 //! without them both are tried). Usage: nameprobe <picture.png>...
 use grindwatch::imageops::load_png_rgba;
@@ -35,6 +36,10 @@ fn main() {
             Some(b) => format!("OCR {:?} Stufe {:?} ({}), Pixel {:?} Stufe {:?}", b.name, b.level, if b.short { "klein" } else { "groß" }, basicinfo::pixel_name(&img, b.short), basicinfo::pixel_level(&img)),
             None => format!("Pixel groß {:?}, klein {:?}", basicinfo::pixel_name(&img, false), basicinfo::pixel_name(&img, true)),
         };
-        println!("{path}: Zeile {line:?}, Fenster {window}");
+        let values = match basicinfo::pixel_values(&img) {
+            Some(v) => format!("HP {:?}, SP {:?}, Gewicht {:?}, Leiste darüber {}", v.hp, v.sp, v.weight, v.bar_over),
+            None => "kein Titel".to_string(),
+        };
+        println!("{path}: Zeile {line:?}, Fenster {window}, Werte aus den Pixeln: {values}");
     }
 }

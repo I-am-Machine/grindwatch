@@ -290,6 +290,37 @@ pub fn paint_small(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4
     paint_in(small_text(), img, pen, top, text, color)
 }
 
+/// [`read_line`] in the Basic Information window's small font ([`SMALL_TEXT`]): the percentage
+/// right of its HP and SP bars ("41%"), its weight row ("Weight: 894 / 5000 Zeny: 346,211").
+pub fn read_small_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
+    read_line_in(small_text(), img, x_range, top_range, ink)
+}
+
+/// The numbers inside the HP and SP bars of the Basic Information window ("823 / 1980"): Arial at
+/// -10, a size smaller than the rows around them (OnlySage's window of 2026-10-17 01:04: the "9"
+/// with its closed belly, the 3 columns of the "/", 7 rows of cap height where Arial 11 has 8),
+/// black over the bar's blue and grey. Digits, "/" and the space. `tools/tahoma12.ps1` makes the
+/// table again, see there.
+const BAR_NUMBERS: &str = include_str!("../assets/arial10.txt");
+
+fn bar_numbers() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(BAR_NUMBERS);
+        build(cell, glyphs)
+    })
+}
+
+/// [`read_line`] in the font of the numbers inside the HP and SP bars ([`BAR_NUMBERS`]).
+pub fn read_bar_line(img: &Rgba, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)> {
+    read_line_in(bar_numbers(), img, x_range, top_range, ink)
+}
+
+/// [`paint`] in the font of the numbers inside the HP and SP bars ([`BAR_NUMBERS`]), for tests.
+pub fn paint_bar(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> Option<i32> {
+    paint_in(bar_numbers(), img, pen, top, text, color)
+}
+
 /// The lookups of a set of glyphs in cells of `cell` rows.
 fn build(cell: u32, glyphs: Vec<Glyph>) -> Table {
     let mut by_char = HashMap::new();

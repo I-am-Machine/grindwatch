@@ -10,7 +10,7 @@
 //! does not get into the pictures the tracker reads; only the screen copy used on PCs without it
 //! would see the overlay where it covers a game window.
 
-use super::{arrows_cell, conv_cell, duration_short, inv_hint, pots_cell, reg, run_when_at, semi, tone_color, weight_share, App, ARROWS, BAD, BASE, BG, CONV, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
+use super::{arrows_cell, conv_cell, duration_short, inv_hint, inv_short, pots_cell, reg, run_when_at, semi, tone_color, weight_share, App, ARROWS, BAD, BASE, BG, CONV, GOOD, HP, JOB, LINE, MUTED, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, ClientState, Tone};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::config::{OverlayAnchor, OverlayConfig};
@@ -248,10 +248,20 @@ fn row(c: &CharView) -> Row {
         let (value, _, color, _) = arrows_cell(c);
         (value, color)
     });
-    // A closed inventory: nothing about potions or weight can be told then. A setting in the
-    // game that keeps the tracker from reading (battle log, name, minimap) as on the panels.
+    // A closed inventory: nothing about potions or weight can be told then; in the classic look a
+    // hidden weight row of the Basic Information window. A setting in the game that keeps the
+    // tracker from reading (battle log, name, minimap) as on the panels.
     let status = full_status(&c.hunt, c)
-        .or_else(|| inv_hint(c).map(|_| (if c.pots_active || c.conv_on { "Inventar zu oder falscher Tab" } else { "Inventar zu" }.to_string(), WARN)))
+        .or_else(|| {
+            inv_hint(c).map(|_| {
+                let s = match () {
+                    _ if c.weight_hidden => inv_short(c),
+                    _ if c.pots_active || c.conv_on => "Inventar zu oder falscher Tab",
+                    _ => "Inventar zu",
+                };
+                (s.to_string(), WARN)
+            })
+        })
         .or_else(|| c.chat_hint.first().map(|h| (h.0.clone(), WARN)));
     let warn = status.is_some() || heavy || [&pots, &heal, &conv, &arrows].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
     Row {

@@ -425,6 +425,10 @@ pub struct CharView {
     pub inv_view: InvView,
     /// The character window is the short Basic Information window: no weight anywhere on screen.
     pub basic_short: bool,
+    /// The full Basic Information window is where it was at its last read (open and big).
+    pub basic_open: bool,
+    /// The game's hotkey bar lies over the full Basic Information window: its weight row is hidden.
+    pub basic_bar_over: bool,
     /// The classic look, where the weight shows only in the full Basic Information window, and
     /// it has not been readable for a minute.
     pub weight_hidden: bool,
@@ -1400,6 +1404,8 @@ struct Client {
     /// last, and the reads in a row that did not find it.
     basic_read: Option<grindwatch::basicinfo::Basic>,
     basic_weight: Option<(u32, u32)>,
+    /// The game's hotkey bar lies over the full window (`basicinfo::bar_over`), as of its last read.
+    basic_bar_over: bool,
     basic_misses: u32,
     /// HP and SP maximum of the read before: a value of the big window counts only when its
     /// maximum shows twice in a row (a digit OCR got wrong rarely does so twice).
@@ -1661,6 +1667,7 @@ impl Client {
             ui_full_at: 0.0,
             basic_read: None,
             basic_weight: None,
+            basic_bar_over: false,
             basic_misses: 0,
             basic_max: (None, None),
             basic_bars: None,
@@ -4634,7 +4641,7 @@ impl Engine {
                 c.inv_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::Inventory { tab: view == InvView::OtherTab, pots: active },
+                    what: What::Inventory { tab: view == InvView::OtherTab, pots: active, weight: !classic_look && !loot_off },
                     map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
@@ -4645,7 +4652,7 @@ impl Engine {
                 c.weight_hidden_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::WeightHidden { short: c.basic_short },
+                    what: What::WeightHidden { short: c.basic_short, bar: c.basic_bar_over },
                     map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
@@ -5239,10 +5246,18 @@ impl Engine {
             Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
             None => "",
         };
+        // HP, SP and weight from the pixels too where they show the full window: OCR loses them
+        // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
+        // Where the pixels show the window, only they count; a row they do not read is not read.
+        let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&img));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
                 _ => b,
+            };
+            let b = match values_px {
+                Some(v) => grindwatch::basicinfo::Basic { hp: v.hp, sp: v.sp, weight: v.weight, ..b },
+                None => b,
             };
             match level_px {
                 Some(level) => grindwatch::basicinfo::Basic { level, ..b },
@@ -5251,9 +5266,9 @@ impl Engine {
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
-        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
-            // Name read, but no HP or SP: one picture per client and run shows why (never one with
-            // another window in front).
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none() || (!b.short && b.weight.is_none())) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
+            // Name read, but no HP, SP or weight: one picture per client and run shows why (never
+            // one with another window in front).
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
                 c.vitals_diag = true;
                 self.name_saves += 1;
@@ -5316,8 +5331,15 @@ impl Engine {
             }
         }
         text.push_str(&format!(", {}", step_text(&step, c, now)));
-        // The short window shows no weight: the last one read is no longer to be seen.
-        c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
+        // The short window shows no weight: the last one read is no longer to be seen. Where the
+        // pixels show the window, a weight they do not read is gone (the hotkey bar over it): the
+        // last one must not go on as if it were read. OCR keeps the last one over a read it lost.
+        c.basic_weight = match values_px {
+            _ if b.short => None,
+            Some(_) => b.weight,
+            None => b.weight.or(c.basic_weight),
+        };
+        c.basic_bar_over = values_px.is_some_and(|v| v.bar_over);
         c.basic_short = b.short;
         // The EXP bars: the short window prints the base share, the full one draws both bars.
         c.basic_bars = match b.exp {
@@ -6528,6 +6550,8 @@ impl Engine {
             pot_weight,
             inv_view: c.inv_view.0,
             basic_short: c.basic_at.is_some() && c.basic_short,
+            basic_open: c.basic_at.is_some() && !c.basic_short,
+            basic_bar_over: c.basic_at.is_some() && c.basic_bar_over,
             weight_hidden: c.weight_hidden_since.is_some(),
             weight_basic: c.basic_at.is_some() && !c.basic_short && c.basic_weight.is_some(),
             inv_since: now - c.inv_view.1,

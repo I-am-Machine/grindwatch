@@ -190,6 +190,10 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
     if c.weight_hidden {
         return Some(if c.basic_short {
             "Gewicht nicht lesbar: das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster)."
+        } else if c.basic_bar_over {
+            "Gewicht verdeckt: die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben, so dass die Zeile mit dem Gewicht frei ist."
+        } else if c.basic_open {
+            "Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen."
         } else {
             "Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V)."
         });
@@ -300,7 +304,11 @@ fn after_pots(c: &CharView) -> Option<(String, String, Color32, Option<f64>, Str
 
 /// The inventory hint in two words, for the overview row.
 fn inv_short(c: &CharView) -> &'static str {
-    if c.weight_hidden {
+    if c.weight_hidden && c.basic_bar_over {
+        "Skill-Leiste über Gewicht"
+    } else if c.weight_hidden && c.basic_open && !c.basic_short {
+        "Gewicht verdeckt"
+    } else if c.weight_hidden {
         "Gewicht nicht lesbar"
     } else if c.inv_view == InvView::Closed {
         "Inventar zu"
@@ -2741,9 +2749,17 @@ impl App {
             Some(w) if c.weight_hidden => (
                 Tone::Warn,
                 format!(
-                    "zuletzt {}, jetzt nicht lesbar: Basic Information {}",
+                    "zuletzt {}, jetzt nicht lesbar: {}",
                     weight_text(w),
-                    if c.basic_short { "groß machen (runder Knopf oben rechts)" } else { "groß offen lassen (Alt+V)" }
+                    if c.basic_short {
+                        "Basic Information groß machen (runder Knopf oben rechts)"
+                    } else if c.basic_bar_over {
+                        "die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben"
+                    } else if c.basic_open {
+                        "über der Gewichtszeile im Basic-Information-Fenster liegt etwas"
+                    } else {
+                        "Basic Information groß offen lassen (Alt+V)"
+                    }
                 ),
             ),
             Some(w) => {

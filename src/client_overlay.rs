@@ -28,7 +28,7 @@
 
 use super::super::{level_up_text, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{arrows_cell, conv_cell, duration_short, full_status, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
+use super::{arrows_cell, conv_cell, duration_short, full_status, inv_hint, inv_short, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -290,6 +290,8 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         // The weight from the full Basic Information window, or none needed (loot off).
         let no_weight = c.weight_basic || c.loot_off;
         let s = match c.inv_view {
+            // The classic look: the inventory is not what hides the weight.
+            _ if c.weight_hidden => inv_short(c),
             InvView::Closed if no_weight && c.pots_active => "Inventar zu: Pots unbekannt",
             InvView::Closed if no_weight && c.conv_on => "Inventar zu: Converter unbekannt",
             InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
