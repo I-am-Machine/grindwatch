@@ -441,7 +441,7 @@ fn full_tip_plain(c: &CharView) -> String {
             fmt_int(loot as u64),
             loot as f64 * 100.0 / max_f,
             when,
-            // (Less a hair: 5.500 times 0.7 is 3.849,99… in floating point.)
+            // (Less a hair against floating point: 5.500 times 0.7 is 3.849,99….)
             fmt_int((cur as f64 - max_f * c.weight_full - 1e-6).ceil().max(1.0) as u64)
         );
     }
@@ -2077,7 +2077,7 @@ impl App {
         let mut changed = false;
         Self::tg_card(ui, "Nachricht bei", Some(sub), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
-            let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 70 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
+            let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
             Self::tg_rule(ui);
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_66, Some(&mut cfg.weight_high_pct));
@@ -3714,7 +3714,7 @@ mod tests {
             pots_on: true,
             conv_on: true,
             weight: Some((3998, 5500, 0.0)),
-            weight_full: 0.70,
+            weight_full: 0.68,
             weight_warn: 0.6,
             weight_soon: 0.5,
             inv_view: InvView::Potions,
@@ -3725,7 +3725,7 @@ mod tests {
     #[test]
     fn the_farmers_pots_line() {
         // Before: the Cheese was taken out as loot, Blue Herbs listed only: not seen, the potions
-        // not counted, the whole weight over the limit (70 %).
+        // not counted, the whole weight over 68 %.
         let mut c = farmer();
         c.pot_weight_gap = Some(PotWeightGap::Uncounted);
         c.weight_full_secs = Some(0.0);
@@ -3743,12 +3743,12 @@ mod tests {
         assert_eq!((share.as_str(), of.as_str()), ("14 %", "753/5.500"));
         assert_ne!(full_cell(&c).0, "voll");
         // Over the limit only by the Cheese (72,7 % with 3.245 of it): nothing is picked up
-        // (none from 18:01 to 18:57), full by the potions, free again once 148 are drunk.
+        // (none from 18:01 to 18:57), full by the potions, under 68 % once 258 are drunk.
         c.pot_weight = Some((3245.0, 192.0 * 5.0));
-        c.pots_over = Some(Some((3998.0 - 5500.0 * 0.70) / (192.0 * 5.0) * 3600.0));
+        c.pots_over = Some(Some((3998.0 - 5500.0 * 0.68) / (192.0 * 5.0) * 3600.0));
         assert_eq!(full_cell(&c), ("voll".to_string(), WARN));
         let tip = full_tip_plain(&c);
-        assert!(tip.starts_with("Voll durch die Pots") && tip.contains("(73 %)") && tip.contains("in etwa 9 min") && tip.contains("148 weniger") && tip.contains("wiegen 3.245"), "{tip}");
+        assert!(tip.starts_with("Voll durch die Pots") && tip.contains("(73 %)") && tip.contains("Grenze von 68 %") && tip.contains("in etwa 16 min") && tip.contains("258 weniger") && tip.contains("wiegen 3.245"), "{tip}");
         c.pots_over = None;
         // The Blue Herbs gone and no other SP item in the whole potion tab: none left, not
         // "not seen yet".

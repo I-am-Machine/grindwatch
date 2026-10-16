@@ -79,11 +79,10 @@ pub struct AppConfig {
     pub hunt_flash: bool,
     pub hunt_sound: bool,
     pub compact: bool,
-    /// Weight share (in %) at which the inventory counts as full: from there on the autohunt
-    /// picks nothing up. 70 by what the characters picked up (`gewicht-protokoll.csv` and
-    /// `loot-protokoll.csv` up to 16.10.2026, the whole weight read just before each find): 135
-    /// finds at 68 to 70 %, 3 just over 70 % (weight falling while drinking), none above 72 % in
-    /// about 850 readings while hunting there. Until 1.3.96 it was 68.
+    /// Weight share (in %) at which the inventory counts as full, as set for autohunt in the game.
+    /// The player sets 68 there on purpose: above 70 % the game stops HP and SP regeneration, and
+    /// a heavy find must not take a character over it (it would die). Never changed by the
+    /// tracker on its own.
     pub weight_full_pct: f64,
     /// From this weight share (in %) the full warning (alert) comes.
     pub weight_warn_pct: f64,
@@ -791,7 +790,7 @@ impl Default for AppConfig {
             hunt_flash: true,
             hunt_sound: false,
             compact: false,
-            weight_full_pct: WEIGHT_FULL_PCT,
+            weight_full_pct: 68.0,
             weight_warn_pct: 67.0,
             weight_red_pct: default_weight_red(),
             weight_yellow_pct: default_weight_yellow(),
@@ -820,9 +819,10 @@ impl AppConfig {
             cfg.base_exp_table = default_base_table();
         }
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
-        // The old default, never set by the player (there is no switch for it): the real limit.
-        if cfg.weight_full_pct == OLD_WEIGHT_FULL_PCT {
-            cfg.weight_full_pct = WEIGHT_FULL_PCT;
+        // 1.3.98 to 1.3.100 turned the player's 68 into 70 by themselves (there is no switch
+        // for it, so a 70 is theirs): back to what the player set.
+        if cfg.weight_full_pct == 70.0 {
+            cfg.weight_full_pct = 68.0;
         }
         cfg.ocr.scale = cfg.ocr.scale.clamp(1, 6);
         // Before the single SP potion of the oldest files joins the lists: that one the player
@@ -1019,7 +1019,7 @@ mod tests {
         let p = dir.join("config.json");
         // A config.json of an earlier version: no "telegram" yet, all switches default on.
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 70.0}"#).unwrap();
+        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 65.0}"#).unwrap();
         let old = AppConfig::load(&p);
         assert_eq!(old.telegram, TelegramConfig::default());
         assert!(!old.telegram.connected());
@@ -1042,12 +1042,13 @@ mod tests {
         let back = AppConfig::load(&p);
         assert_eq!(back.telegram, tg);
         assert_eq!(back.poll_ms, 700);
-        assert_eq!(back.weight_full_pct, 70.0);
-        // The old default of 68 % becomes the limit the characters show.
+        assert_eq!(back.weight_full_pct, 65.0);
+        // The player's 68 % stays; the 70 that 1.3.98 to 1.3.100 made of it goes back to 68.
         std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 68.0}"#).unwrap();
-        assert_eq!(AppConfig::load(&p).weight_full_pct, 70.0);
-        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 65.0}"#).unwrap();
-        assert_eq!(AppConfig::load(&p).weight_full_pct, 65.0);
+        assert_eq!(AppConfig::load(&p).weight_full_pct, 68.0);
+        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 70.0}"#).unwrap();
+        assert_eq!(AppConfig::load(&p).weight_full_pct, 68.0);
+        assert_eq!(AppConfig::default().weight_full_pct, 68.0);
         tg.set_muted("Bandito", false);
         assert!(tg.muted.is_empty());
         tg.set_loots_nothing("V4nilla", false);
@@ -1230,10 +1231,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
-/// See `AppConfig::weight_full_pct`.
-pub const WEIGHT_FULL_PCT: f64 = 70.0;
-const OLD_WEIGHT_FULL_PCT: f64 = 68.0;
 
 fn default_weight_red() -> f64 {
     60.0

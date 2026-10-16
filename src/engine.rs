@@ -534,7 +534,7 @@ pub struct CharView {
     /// Pots mode: the whole weight is at the limit only because of the potions, so nothing is
     /// picked up; with the seconds until the autopot has drunk it below (at its usual pace).
     pub pots_over: Option<Option<f64>>,
-    /// Weight share at which the inventory counts as full (the autohunt's limit, 70 %).
+    /// Weight share at which the inventory counts as full (the autohunt setting, 68 %).
     pub weight_full: f64,
     /// Weight shares for the red warning and the yellow "almost full".
     pub weight_warn: f64,
@@ -5723,7 +5723,7 @@ impl Engine {
         // Corrected by how the "inventory full" forecasts of this character did so far.
         let full_factor = self.forecasts.factor(vname, grindwatch::prognose::Kind::Full).unwrap_or(1.0);
         let weight_rate = weight_per_h.map(|(r, _)| r / 3600.0 / full_factor);
-        // Counted down to the autohunt's limit (70 %), and only while autohunt runs: without it
+        // Counted down to the autohunt's limit (68 %), and only while autohunt runs: without it
         // nothing is picked up and the inventory never fills.
         let full = self.cfg.weight_full_pct / 100.0;
         // A character that picks nothing up while hunting never fills its inventory either (not
@@ -7027,14 +7027,14 @@ mod tests {
     fn potions_over_the_limit_keep_the_autohunt_from_picking_up() {
         // I-Farm-Everything at 18:25: 3.998 of 5.500, 3.245 of it Cheese, drunk at 960 an hour.
         let w = Some((3998, 5500, 0.0));
-        let s = full_by_pots(w, Some(753), 0.70, Some(960.0)).unwrap().unwrap();
-        assert!((s - 148.0 / 960.0 * 3600.0).abs() < 1.0, "{s}");
+        let s = full_by_pots(w, Some(753), 0.68, Some(960.0)).unwrap().unwrap();
+        assert!((s - 258.0 / 960.0 * 3600.0).abs() < 1.0, "{s}");
         // The pace not known: full by the potions all the same.
-        assert_eq!(full_by_pots(w, Some(753), 0.70, None), Some(None));
+        assert_eq!(full_by_pots(w, Some(753), 0.68, None), Some(None));
         // Below the limit, the loot itself over it (full as ever), or no potions counted.
-        assert_eq!(full_by_pots(Some((3800, 5500, 0.0)), Some(555), 0.70, Some(960.0)), None);
-        assert_eq!(full_by_pots(w, Some(3900), 0.70, Some(960.0)), None);
-        assert_eq!(full_by_pots(w, None, 0.70, Some(960.0)), None);
+        assert_eq!(full_by_pots(Some((3700, 5500, 0.0)), Some(455), 0.68, Some(960.0)), None);
+        assert_eq!(full_by_pots(w, Some(3800), 0.68, Some(960.0)), None);
+        assert_eq!(full_by_pots(w, None, 0.68, Some(960.0)), None);
     }
 
     #[test]
