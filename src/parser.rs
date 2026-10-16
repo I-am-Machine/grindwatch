@@ -52,13 +52,44 @@ enum RoKind {
 const SEP: &[char] = &['.', ',', ';', ':', '\'', '’', ')', '/'];
 /// Characters OCR returns for the quotes around RO Zero EXP numbers.
 const QUOTES: &[char] = &['\'', '’', '‘', '`', '´', '"', '“', '”'];
-/// RO Zero battle log: the number (opened and closed by quotes, which OCR may drop or garble) at the
-/// very start, then the words. Chat lines always start with a name, so they never match.
-const RO_ZERO: &str = r"^[^\p{L}\p{N}]{0,3}(\d{1,3}(?:[.,] ?\d{3})+|\d+)[^\p{L}\p{N}\s]{0,3}\s*([^\d\s].*)$";
-/// Letters of the two RO Zero EXP messages.
-const RO_BASE: &str = "expreceived";
-const RO_JOB: &str = "jobexpreceived";
-/// OCR edits tolerated in the message words (insertions, deletions, swaps).
+/// RO Zero battle log: the words before the number (none in English and German), the number
+/// (opened and closed by quotes, which OCR may drop or garble), the words after it.
+const RO_ZERO: &str = r"^([^\d]*?)[^\p{L}\p{N}\s]{0,3}(\d{1,3}(?:[.,] ?\d{3})+|\d+)[^\p{L}\p{N}\s]{0,3}\s*([^\d\s].*)?$";
+/// Letters of the RO Zero EXP messages in every language of the client written in Latin letters,
+/// before and after the number, accents dropped: English as the client prints it ("1056' EXP
+/// received"), the others from its message table (`MSI_GOT_EXPERIENCE_POINT_INT64` and
+/// `MSI_GOT_JOB_EXPERIENCE_POINT_INT64` of `data\msgstringtable_ml.csv`; the German client prints
+/// "7884' EXP erhalten." as written there).
+const RO_LINES: &[(&str, &str, RoKind)] = &[
+    ("", "expreceived", RoKind::Base),
+    ("", "jobexpreceived", RoKind::Job),
+    // The table's English.
+    ("gained", "exp", RoKind::Base),
+    ("gained", "jobexp", RoKind::Job),
+    // German: "%lld EXP erhalten.", "%lld Job-EXP erhalten."
+    ("", "experhalten", RoKind::Base),
+    ("", "jobexperhalten", RoKind::Job),
+    // French: "Expérience %lld obtenue", "Expérience de métier %lld obtenue".
+    ("experience", "obtenue", RoKind::Base),
+    ("experiencedemetier", "obtenue", RoKind::Job),
+    // Spanish: "Has obtenido %lld de EXP", "Has obtenido %lld de EXP de oficio".
+    ("hasobtenido", "deexp", RoKind::Base),
+    ("hasobtenido", "deexpdeoficio", RoKind::Job),
+    // Latin American Spanish: "EXP base %lld obtenida", "EXP de oficio %lld obtenida".
+    ("expbase", "obtenida", RoKind::Base),
+    ("expdeoficio", "obtenida", RoKind::Job),
+    // Portuguese: "EXP %lld obtida", "EXP de Classe %lld obtida".
+    ("exp", "obtida", RoKind::Base),
+    ("expdeclasse", "obtida", RoKind::Job),
+    // Indonesian: "Mendapatkan %lld EXP", "Mendapatkan %lld Job EXP".
+    ("mendapatkan", "exp", RoKind::Base),
+    ("mendapatkan", "jobexp", RoKind::Job),
+    // Turkish: "%lld EXP kazandınız", "Meslek EXP +%lld".
+    ("", "expkazandiniz", RoKind::Base),
+    ("meslekexp", "", RoKind::Job),
+];
+/// OCR edits tolerated in the message words (insertions, deletions, swaps); one more for every
+/// eight letters beyond sixteen.
 const RO_MAX_EDITS: usize = 2;
 const NUM: &str = r"(\d{1,3}(?:(?:\s?[.,;:'’)/]\s?|\s{1,2})\d{3})+|\d+)";
 
@@ -83,6 +114,23 @@ fn opt_regex(s: &str, what: &str) -> Result<Option<Regex>, String> {
         Regex::new(s)
             .map(Some)
             .map_err(|e| format!("{}: {}", what, e))
+    }
+}
+
+/// A lowercase letter without its accent ("é" "e", "ı" "i"), as the messages in `RO_LINES` are
+/// written; OCR reads the accents now and then and leaves them out at other times.
+fn plain(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' | 'ı' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ş' => 's',
+        'ğ' => 'g',
+        _ => c,
     }
 }
 
@@ -198,22 +246,42 @@ impl ExpParser {
         })
     }
 
-    /// Recognises an RO Zero EXP line (`1056' EXP received`, `'212' Job EXP received`) and returns its
-    /// number text and kind. The words are matched by edit distance so OCR slips stay readable.
+    /// Recognises an RO Zero EXP line in any language of the client (`1056' EXP received`, `'212'
+    /// Job EXP received`, `7884' EXP erhalten.`, `RO_LINES`) and returns its number text and kind.
+    /// The words before and after the number are matched by edit distance so OCR slips stay
+    /// readable; a line that fits a base and a job message alike is none. A line that starts with
+    /// a name (chat) has letters before its number that no message has.
     fn ro_zero<'a>(&self, line: &'a str) -> Option<(&'a str, RoKind)> {
         let caps = self.ro_zero.captures(line)?;
-        let rest = caps.get(2)?.as_str();
+        let num = caps.get(2)?;
+        let rest = caps.get(3).map_or("", |m| m.as_str());
         if rest.chars().filter(|c| c.is_ascii_digit()).count() > 1 {
             return None;
         }
-        let letters: String = rest.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
-        let (base, job) = (strsim::osa_distance(&letters, RO_BASE), strsim::osa_distance(&letters, RO_JOB));
+        let letters = |s: &str| -> String { s.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).map(plain).collect() };
+        let ahead = &line[..num.start()];
+        let (head, tail) = (letters(ahead), letters(rest));
+        // The fewest edits to a base and to a job message.
+        let (mut base, mut job) = (usize::MAX, usize::MAX);
+        for &(pre, post, kind) in RO_LINES {
+            // Without words before the number only its quotes stand there.
+            if pre.is_empty() && (!head.is_empty() || ahead.chars().count() > 3) {
+                continue;
+            }
+            let d = strsim::osa_distance(&head, pre) + strsim::osa_distance(&tail, post);
+            if d > RO_MAX_EDITS + (pre.len() + post.len()).saturating_sub(16) / 8 {
+                continue;
+            }
+            let best = if kind == RoKind::Base { &mut base } else { &mut job };
+            *best = (*best).min(d);
+        }
         let kind = match base.min(job) {
-            d if d > RO_MAX_EDITS || base == job => return None,
+            usize::MAX => return None,
+            _ if base == job => return None,
             d if d == base => RoKind::Base,
             _ => RoKind::Job,
         };
-        Some((caps.get(1)?.as_str(), kind))
+        Some((num.as_str(), kind))
     }
 
     fn first(re: &Regex, s: &str, after_mode: bool) -> Result<Option<u64>, ()> {
@@ -464,6 +532,55 @@ mod tests {
         }
         assert!(!p().is_ignored("1056' EXP received :"));
         assert!(p().is_ignored("Robert : 1056' EXP received"));
+    }
+
+    /// The battle log of the clients in other languages: the German one as Windows OCR read the
+    /// user's I-Farm-Everything on 2026-10-17 01:04 (the "Kampfmeldung" window; none of its lines
+    /// counted before), the others as the client's message table writes them, with and without
+    /// accents. The loot and buff lines around them, chat and Zeny count nothing.
+    #[test]
+    fn ro_zero_battle_log_in_every_language() {
+        let cases: &[(&str, Option<ExpGain>)] = &[
+            ("8168' EXP erhalten.", g(8168, 0)),
+            ("1561' Job-EXP erhalten.", g(0, 1561)),
+            ("1561' Job-EXP erhalten,", g(0, 1561)),
+            ("11408' EXP erhalten.", g(11408, 0)),
+            ("766' Job-EXP erhalten.", g(0, 766)),
+            ("'7884' EXP erhaIten", g(7884, 0)),
+            ("1.234.567' EXP erhalten.", g(1_234_567, 0)),
+            ("Expérience 1234 obtenue", g(1234, 0)),
+            ("Experience 1234 obtenue", g(1234, 0)),
+            ("Expérience de métier 567 obtenue", g(0, 567)),
+            ("Has obtenido 1234 de EXP", g(1234, 0)),
+            ("Has obtenido 567 de EXP de oficio", g(0, 567)),
+            ("EXP base 1234 obtenida", g(1234, 0)),
+            ("EXP de oficio 567 obtenida", g(0, 567)),
+            ("EXP 1234 obtida", g(1234, 0)),
+            ("EXP de Classe 567 obtida", g(0, 567)),
+            ("Mendapatkan 1234 EXP", g(1234, 0)),
+            ("Mendapatkan 567 Job EXP", g(0, 567)),
+            ("1234 EXP kazandınız", g(1234, 0)),
+            ("1234 EXP kazandiniz", g(1234, 0)),
+            ("Meslek EXP +567", g(0, 567)),
+            ("Gained 1234 EXP", g(1234, 0)),
+            ("Gained 567 Job EXP", g(0, 567)),
+            ("Blaues Kraut x 1 erhalten", None),
+            ("Hochrangiges Zeichen des Felsenzwergs x 1 erhalten", None),
+            ("von Holycashcow Die SP-Regenerationsgeschwindigkeit wurde erhöht.", None),
+            ("Bitte versuchen Sie es erneut, nachdem Sie die laufende Aktion (NPC-Dialog, Herstellung usw.)", None),
+            ("1000' Zeny erhalten.", None),
+            ("Robert : 7884' EXP erhalten.", None),
+            ("Robert : Expérience 1234 obtenue", None),
+            ("Robert : Has obtenido 1234 de EXP", None),
+            ("8168' EXP erhalten. 1561' Job-EXP erhalten.", None),
+            ("074' Job-EXP erhalten.", None),
+        ];
+        for (l, want) in cases {
+            assert_eq!(p().parse(l), *want, "{}", l);
+        }
+        assert!(p().is_battle_log("8168' EXP erhalten."));
+        assert!(!p().is_ignored("8168' EXP erhalten. :"));
+        assert!(p().is_ignored("Robert : 8168' EXP erhalten."));
     }
 
     #[test]
