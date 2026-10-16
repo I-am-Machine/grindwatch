@@ -584,6 +584,81 @@ pub struct ItemHit {
     /// The price is from buying stores (nobody sold it in the last 7 days).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buying: bool,
+    /// The entry stands for the pieces of the item with exactly `cards` and `affixes` (also
+    /// none), not for all of it: a search with `variants=1` lists every combination of cards of a
+    /// piece of gear, and every set of random options and enchants, as an entry of its own, with
+    /// its own price (servers before 1.3.51 list each item once).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub variant: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affixes: Vec<String>,
+}
+
+/// What the market page opens from its search: an item, or (`variant`) only its pieces with
+/// exactly these cards and options (see `ItemHit::variant`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Pick {
+    pub item: String,
+    pub variant: bool,
+    pub cards: Vec<String>,
+    pub affixes: Vec<String>,
+}
+
+impl Pick {
+    /// All of an item.
+    pub fn item(item: &str) -> Pick {
+        Pick { item: item.to_string(), ..Default::default() }
+    }
+
+    pub fn of(h: &ItemHit) -> Pick {
+        Pick { item: h.item.clone(), variant: h.variant, cards: h.cards.clone(), affixes: h.affixes.clone() }
+    }
+
+    /// The pieces of an offer alike to it: its item with its cards and, for a piece of gear,
+    /// its options.
+    pub fn of_piece(item: &str, o: &Offer) -> Pick {
+        if crate::gear::is_gear(item) {
+            Pick { item: item.to_string(), variant: true, cards: o.cards.clone(), affixes: o.affixes.clone() }
+        } else {
+            Pick::item(item)
+        }
+    }
+
+    /// What the answer is kept under (`MarketState::detail.key`): the item's name for all of it.
+    pub fn key(&self) -> String {
+        if self.variant {
+            format!("{}\u{1}{}\u{1}{}", self.item, self.cards.join("\u{2}"), self.affixes.join("\u{2}"))
+        } else {
+            self.item.clone()
+        }
+    }
+
+    /// The query of the item's prices, history and offers on the server: the item, and for a
+    /// variant its cards and options.
+    pub fn query(&self) -> String {
+        let mut q = format!("item={}", enc(&self.item));
+        if self.variant {
+            q.push_str("&variant=1");
+            for c in &self.cards {
+                q.push_str(&format!("&card={}", enc(c)));
+            }
+            for a in &self.affixes {
+                q.push_str(&format!("&affix={}", enc(a)));
+            }
+        }
+        q
+    }
+
+    /// The name the page shows: as the game names the piece with its card ("+9 Hard Subjugation
+    /// Team's Armor", see `cards::name`), else the item with its cards in brackets.
+    pub fn name(&self) -> String {
+        if self.cards.is_empty() {
+            return self.item.clone();
+        }
+        crate::cards::name(&self.item, &self.cards).unwrap_or_else(|| format!("{} [{}]", self.item, self.cards.join(", ")))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -943,7 +1018,7 @@ pub enum Cmd {
     /// Pieces whose options contain the words.
     /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`.
     AffixSearch(String, String),
-    Detail(String),
+    Detail(Pick),
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
     Flush,
@@ -1232,7 +1307,7 @@ impl Worker {
             }
             Cmd::Search(q) => self.query_search(q),
             Cmd::AffixSearch(item, words) => self.query_affixes(item, words),
-            Cmd::Detail(item) => self.query_detail(item),
+            Cmd::Detail(pick) => self.query_detail(pick),
             Cmd::Batch(items) => self.query_batch(items),
             Cmd::Flush => self.next_upload = Instant::now(),
             Cmd::Stop => return false,
@@ -1447,7 +1522,7 @@ impl Worker {
     fn query_search(&self, q: String) {
         let text = q.trim().to_string();
         self.ask(q, |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}", url, enc(&text)))?;
+            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1", url, enc(&text)))?;
             Ok(v.items)
         });
     }
@@ -1463,13 +1538,13 @@ impl Worker {
         });
     }
 
-    fn query_detail(&self, item: String) {
-        let it = item.clone();
-        self.ask(item, |s| &mut s.detail, move |url| {
-            let prices: PriceInfo = get_json(&format!("{}/api/v1/prices?item={}", url, enc(&it)))?;
-            let history: History = get_json(&format!("{}/api/v1/history?item={}&days=30", url, enc(&it)))?;
+    fn query_detail(&self, pick: Pick) {
+        let q = pick.query();
+        self.ask(pick.key(), |s| &mut s.detail, move |url| {
+            let prices: PriceInfo = get_json(&format!("{}/api/v1/prices?{}", url, q))?;
+            let history: History = get_json(&format!("{}/api/v1/history?{}&days=30", url, q))?;
             // Servers before 1.2.2 do not know the stores yet.
-            let offers = get_json::<OffersReply>(&format!("{}/api/v1/offers?item={}&days=7", url, enc(&it))).map_or_else(|_| Vec::new(), |r| r.offers);
+            let offers = get_json::<OffersReply>(&format!("{}/api/v1/offers?{}&days=7", url, q)).map_or_else(|_| Vec::new(), |r| r.offers);
             Ok(ItemDetail { prices, history: history.days, offers })
         });
     }
@@ -1696,8 +1771,9 @@ pub fn search(q: &str) {
     send(Cmd::Search(q.to_string()));
 }
 
-pub fn detail(item: &str) {
-    send(Cmd::Detail(item.to_string()));
+/// The prices, history and offers of an item or of its pieces alike (see [`Pick`]).
+pub fn detail(pick: &Pick) {
+    send(Cmd::Detail(pick.clone()));
 }
 
 /// Market prices for these items (the price list); asked again only after a while.
@@ -2105,6 +2181,28 @@ mod tests {
         assert_eq!(parse_default_server(r#"{"server_url": "http://unsicher.example"}"#), None);
         assert_eq!(parse_default_server(r#"{"server_url": "https://x.example/<script>"}"#), None);
         assert_eq!(parse_default_server("kaputt"), None);
+    }
+
+    /// What the page asks the server for an entry of the search, and how it names it.
+    #[test]
+    fn an_entry_of_the_search_and_its_query() {
+        let hit = ItemHit { item: "+9 Subjugation Team's Armor".into(), variant: true, cards: vec!["Pupa Card".into()], ..Default::default() };
+        let pick = Pick::of(&hit);
+        assert_eq!(pick.name(), "+9 Hard Subjugation Team's Armor");
+        assert_eq!(pick.query(), "item=%2B9%20Subjugation%20Team%27s%20Armor&variant=1&card=Pupa%20Card");
+        assert_ne!(pick.key(), Pick::item(&hit.item).key(), "another answer than all of the item");
+        assert_eq!(Pick::item("Elunium").query(), "item=Elunium");
+        assert_eq!(Pick::item("Elunium").key(), "Elunium");
+        // Two different cards: the item with its cards in brackets.
+        let two = Pick { cards: vec!["Hydra Card".into(), "Pupa Card".into()], ..pick.clone() };
+        assert_eq!(two.name(), "+9 Subjugation Team's Armor [Hydra Card, Pupa Card]");
+        // A piece of the search by options opens the pieces alike to it; a card stays all of it.
+        let o = Offer { item: String::new(), shop: String::new(), merchant: "X".into(), affixes: vec!["INT +1".into()], cards: Vec::new(), source: String::new(), kind: StoreKind::Vending, price: 1, amount: None, map: String::new(), pos: None, seen_at: 0 };
+        assert_eq!(Pick::of_piece("Subjugation Team's Ring", &o), Pick { item: "Subjugation Team's Ring".into(), variant: true, cards: vec![], affixes: vec!["INT +1".into()] });
+        assert_eq!(Pick::of_piece("Hydra Card", &o), Pick::item("Hydra Card"));
+        // Older servers' answers have none of it.
+        let old: ItemHit = serde_json::from_str(r#"{"item":"Elunium","count":3,"last_seen":1}"#).unwrap();
+        assert!(!old.variant && old.cards.is_empty() && old.affixes.is_empty());
     }
 
     #[test]

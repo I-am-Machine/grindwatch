@@ -12,7 +12,9 @@
 //!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
-//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first.
+//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first;
+//!   with `variants=1` a piece of gear once per combination of cards and per set of options
+//!   (`variant`, `cards`, `affixes`), its price only over the pieces alike.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map and where on it the store was read, last seen,
 //!   options of the piece), newest first.
@@ -26,6 +28,8 @@
 //!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
 //! - `GET /api/v1/health`.
+//! `prices`, `history` and `offers` take `variant=1` with `card=…` and `affix=…` (as often as the
+//! piece has them) for the pieces alike of an entry of the search alone.
 //! All take an optional `server=` (the server label of the prices). Every answer names the
 //! version players can update to in `X-Grindwatch-Version` (none while nothing is on offer), so a
 //! tracker hears of a release with its next upload (see `update::hint`).
@@ -60,6 +64,11 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most items per batch price request, and search results.
 const MAX_BATCH_ITEMS: usize = 100;
 const SEARCH_LIMIT: usize = 20;
+/// The search's entries with the pieces of gear split by cards and options (`Db::variants`): of
+/// one item, of all, and how far back.
+const VARIANTS_PER_ITEM: usize = 20;
+const VARIANTS_LIMIT: usize = 60;
+const VARIANT_DAYS: i64 = 30;
 /// Stores listed for one item.
 const OFFERS_LIMIT: usize = 60;
 /// Daily copies of the database kept.
@@ -633,6 +642,39 @@ fn split_list(text: &str) -> Vec<String> {
     text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
 }
 
+/// The pieces of a piece of gear that count as alike (`ItemHit::variant`): the same cards, in
+/// whatever order, and the same random options and enchants. Materials and cards are one entry
+/// per item.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Variant {
+    pub cards: Vec<String>,
+    pub affixes: Vec<String>,
+}
+
+impl Variant {
+    /// From the columns `cards` and `affixes` of a row.
+    fn of(cards: &str, affixes: &str) -> Variant {
+        let mut cards = split_list(cards);
+        cards.sort();
+        Variant { cards, affixes: split_list(affixes) }
+    }
+
+    /// From a request's `variant=1` with its `card=` and `affix=` (each as often as there are),
+    /// spelt as rows keep them; `None` without `variant=1` (all pieces of the item).
+    fn asked(req: &Request) -> Option<Variant> {
+        if req.param("variant") != Some("1") {
+            return None;
+        }
+        let all = |name: &str| -> Vec<String> { req.query.iter().filter(|(k, _)| k == name).map(|(_, v)| v.clone()).take(10).collect() };
+        let cards: Vec<String> = all("card").iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+        Some(Variant::of(&cards.join(AFFIX_SEP), &affix_text(&all("affix"))))
+    }
+
+    fn holds(v: Option<&Variant>, cards: &str, affixes: &str) -> bool {
+        v.is_none_or(|v| *v == Variant::of(cards, affixes))
+    }
+}
+
 /// The options of a piece as one text: at most 6, each at most 60 characters.
 fn affix_text(affixes: &[String]) -> String {
     affixes
@@ -1133,9 +1175,30 @@ impl Db {
 
     /// Current prices of an item; `None` when nobody has seen it in a store yet.
     pub fn prices(&self, item: &str, server: &str, now: i64) -> Result<Option<PriceInfo>, String> {
+        self.prices_of(item, None, server, now)
+    }
+
+    /// [`Db::prices`] of the item's pieces alike to `variant` only (all of them for `None`).
+    pub fn prices_of(&self, item: &str, variant: Option<&Variant>, server: &str, now: i64) -> Result<Option<PriceInfo>, String> {
         let Some(name) = self.item_name(item)? else { return Ok(None) };
         let key = name.to_lowercase();
         let kind_stats = |kind: StoreKind| -> Result<KindStats, String> {
+            if let Some(v) = variant {
+                let mut q = self
+                    .conn
+                    .prepare("SELECT seen_at, price, cards, affixes FROM obs WHERE item_key = ?1 AND kind = ?2 AND (?3 = '' OR server = ?3) ORDER BY seen_at DESC LIMIT 50000")
+                    .map_err(|e| e.to_string())?;
+                let rows: Vec<(i64, i64)> = q
+                    .query_map(params![key, kind_code(kind), server], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+                    .map_err(|e| e.to_string())?
+                    .filter_map(Result::ok)
+                    .filter(|r| Variant::holds(Some(v), &r.2, &r.3))
+                    .map(|r| (r.0, r.1))
+                    .collect();
+                let week: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 7 * 86_400).map(|r| r.1 as u64).collect();
+                let day: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 86_400).map(|r| r.1 as u64).collect();
+                return Ok(KindStats { day: stats(&day), week: stats(&week), last_seen: rows.iter().map(|r| r.0).max() });
+            }
             let mut q = self
                 .conn
                 .prepare(
@@ -1163,6 +1226,11 @@ impl Db {
     /// merchant, store, kind, price and map, with the amount of its last sighting and the
     /// options of the piece once read.
     pub fn offers(&self, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Option<Vec<market::Offer>>, String> {
+        self.offers_of(item, None, days, server, now, limit)
+    }
+
+    /// [`Db::offers`] of the item's pieces alike to `variant` only (all of them for `None`).
+    pub fn offers_of(&self, item: &str, variant: Option<&Variant>, days: u32, server: &str, now: i64, limit: usize) -> Result<Option<Vec<market::Offer>>, String> {
         let Some(name) = self.item_name(item)? else { return Ok(None) };
         let mut q = self
             .conn
@@ -1193,6 +1261,9 @@ impl Db {
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
         for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos) in rows {
+            if !Variant::holds(variant, &cards, &affixes) {
+                continue;
+            }
             let cards = split_list(&cards);
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
             let price = price.max(0) as u64;
@@ -1275,16 +1346,23 @@ impl Db {
     /// Daily medians of the last `days` days (today included), oldest first; days without
     /// prices are left out.
     pub fn history(&self, item: &str, days: u32, server: &str, now: i64) -> Result<Option<market::History>, String> {
+        self.history_of(item, None, days, server, now)
+    }
+
+    /// [`Db::history`] of the item's pieces alike to `variant` only (all of them for `None`).
+    pub fn history_of(&self, item: &str, variant: Option<&Variant>, days: u32, server: &str, now: i64) -> Result<Option<market::History>, String> {
         let Some(name) = self.item_name(item)? else { return Ok(None) };
         let since = (day_of(now) - days.clamp(1, 365) as i64 + 1) * 86_400;
         let mut q = self
             .conn
-            .prepare("SELECT seen_at, price, kind FROM obs WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3) ORDER BY seen_at LIMIT 500000")
+            .prepare("SELECT seen_at, price, kind, cards, affixes FROM obs WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3) ORDER BY seen_at LIMIT 500000")
             .map_err(|e| e.to_string())?;
         let rows: Vec<(i64, i64, i64)> = q
-            .query_map(params![name.to_lowercase(), since, server], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_map(params![name.to_lowercase(), since, server], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
+            .filter(|r| Variant::holds(variant, &r.3, &r.4))
+            .map(|r| (r.0, r.1, r.2))
             .collect();
         let per_kind = |k: i64| -> Vec<(i64, market::DayStat)> {
             let v: Vec<(i64, u64)> = rows.iter().filter(|r| r.2 == k).map(|r| (r.0, r.1 as u64)).collect();
@@ -1313,7 +1391,7 @@ impl Db {
         if !q.is_empty() {
             let mut st = self.conn.prepare("SELECT item, count, last_seen FROM items").map_err(|e| e.to_string())?;
             let mut all: std::collections::HashMap<String, ItemHit> = st
-                .query_map([], |r| Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, price: None, buying: false }))
+                .query_map([], |r| Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, ..Default::default() }))
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
                 .map(|h| (h.item.clone(), h))
@@ -1331,12 +1409,45 @@ impl Db {
             .map_err(|e| e.to_string())?;
         let hits = st
             .query_map(params![format!("%{}%", esc), limit as i64], |r| {
-                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, price: None, buying: false })
+                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, ..Default::default() })
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .collect();
         Ok(hits)
+    }
+
+    /// The entries of a search (`/api/v1/items?variants=1`): each piece of gear of `hits` split
+    /// into its pieces alike ([`Variant`]) seen in the last `VARIANT_DAYS` days, the newest first,
+    /// at most `per_item` of an item; the other items, and gear not seen in that time, as they
+    /// are. "+9 Subjugation Team's Armor" with a Pupa Card is another entry than without, and so
+    /// is every piece with options of its own.
+    pub fn variants(&self, hits: Vec<ItemHit>, now: i64, per_item: usize) -> Result<Vec<ItemHit>, String> {
+        let mut st = self.conn.prepare("SELECT cards, affixes, seen_at FROM obs WHERE item_key = ?1 AND seen_at >= ?2").map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for h in hits {
+            if !crate::gear::is_gear(&h.item) {
+                out.push(h);
+                continue;
+            }
+            let mut seen: std::collections::BTreeMap<Variant, (u64, i64)> = std::collections::BTreeMap::new();
+            let rows = st
+                .query_map(params![h.item.to_lowercase(), now - VARIANT_DAYS * 86_400], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+                .map_err(|e| e.to_string())?;
+            for (cards, affixes, at) in rows.filter_map(Result::ok) {
+                let e = seen.entry(Variant::of(&cards, &affixes)).or_insert((0, at));
+                e.0 += 1;
+                e.1 = e.1.max(at);
+            }
+            if seen.is_empty() {
+                out.push(h);
+                continue;
+            }
+            let mut all: Vec<(Variant, (u64, i64))> = seen.into_iter().collect();
+            all.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+            out.extend(all.into_iter().take(per_item).map(|(v, (count, last_seen))| ItemHit { item: h.item.clone(), count, last_seen, price: None, buying: false, variant: true, cards: v.cards, affixes: v.affixes }));
+        }
+        Ok(out)
     }
 
     /// A copy of the database (`VACUUM INTO`: consistent while the server runs).
@@ -1891,7 +2002,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         }
         ("GET", "/api/v1/prices") => {
             let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.prices(item, &server, unix)) {
+            let variant = Variant::asked(req);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.prices_of(item, variant.as_ref(), &server, unix)) {
                 Ok(Some(p)) => Response::json(200, &p),
                 Ok(None) => Response::error(404, "no prices for this item"),
                 Err(_) => Response::error(500, "storage failed"),
@@ -1909,7 +2021,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         ("GET", "/api/v1/history") => {
             let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 365);
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.history(item, days, &server, unix)) {
+            let variant = Variant::asked(req);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.history_of(item, variant.as_ref(), days, &server, unix)) {
                 Ok(Some(h)) => Response::json(200, &h),
                 Ok(None) => Response::error(404, "no prices for this item"),
                 Err(_) => Response::error(500, "storage failed"),
@@ -1918,7 +2031,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         ("GET", "/api/v1/offers") => {
             let Some(item) = req.param("item").filter(|i| !i.trim().is_empty() && i.len() <= 100) else { return Response::error(400, "item missing") };
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(7).clamp(1, 30);
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.offers(item, days, &server, unix, OFFERS_LIMIT)) {
+            let variant = Variant::asked(req);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.offers_of(item, variant.as_ref(), days, &server, unix, OFFERS_LIMIT)) {
                 Ok(Some(offers)) => Response::json(200, &serde_json::json!({ "offers": offers })),
                 Ok(None) => Response::error(404, "no prices for this item"),
                 Err(_) => Response::error(500, "storage failed"),
@@ -1937,9 +2051,16 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
             let found = shared.db.lock().map_err(|e| e.to_string()).and_then(|db| {
                 let mut hits = db.search(&q, SEARCH_LIMIT)?;
+                // Trackers from 1.3.51 on list the pieces of gear alike apart (older ones would
+                // show one item's name several times).
+                if req.param("variants") == Some("1") {
+                    hits = db.variants(hits, unix, VARIANTS_PER_ITEM)?;
+                    hits.truncate(VARIANTS_LIMIT);
+                }
                 // What each goes for, so the list shows prices without opening every item.
                 for h in hits.iter_mut() {
-                    if let Ok(Some(p)) = db.prices(&h.item, &server, unix) {
+                    let variant = h.variant.then(|| Variant { cards: h.cards.clone(), affixes: h.affixes.clone() });
+                    if let Ok(Some(p)) = db.prices_of(&h.item, variant.as_ref(), &server, unix) {
                         h.price = p.value();
                         h.buying = p.vending.week.is_none() && p.buying.week.is_some();
                     }
@@ -2795,6 +2916,78 @@ mod tests {
         assert_eq!(linked.iter().map(|x| (x.shop.as_str(), x.merchant.as_str(), x.pos)).collect::<Vec<_>>(), [("Dungeon Stuff", "Seller_1", Some((152, 87)))]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A piece of gear with a card is another entry of the search than without, and so is every
+    /// piece with options of its own, each with its own price and offers; materials stay one
+    /// entry. A tracker that does not ask for it gets the list as before.
+    #[test]
+    fn pieces_alike_are_entries_of_their_own() {
+        let srv = Server::start(opts("variants", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        const ARMOR: &str = "+9 Subjugation Team's Armor";
+        let piece = |merchant: &str, cards: &[&str], affixes: &[&str], price: u64, ago: i64| Observation {
+            merchant: Some(merchant.into()),
+            cards: cards.iter().map(|c| c.to_string()).collect(),
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            ..o(ARMOR, price, StoreKind::Vending, ago)
+        };
+        let r = upload(
+            &url,
+            None,
+            INSTALL,
+            vec![
+                piece("Seller_1", &["Pupa Card"], &[], 16_000_000, 300),
+                piece("Seller_2", &[], &[], 9_000_000, 600),
+                piece("Seller_3", &[], &[], 10_000_000, 900),
+                piece("Seller_4", &[], &["MaxHP +2%", "INT +1"], 12_000_000, 1200),
+                o("Elunium", 100_000, StoreKind::Vending, 60),
+                Observation { merchant: Some("Seller_5".into()), ..o("Elunium", 120_000, StoreKind::Vending, 120) },
+            ],
+        );
+        assert_eq!(r.status, 200, "{}", r.body);
+        let items = |q: &str| -> Vec<market::ItemHit> { serde_json::from_value(serde_json::from_str::<serde_json::Value>(&get(&url, q).body).unwrap()["items"].clone()).unwrap() };
+        // As before: one entry per item, the armor's median over all four pieces.
+        let plain = items("/api/v1/items?q=subjugation");
+        assert_eq!(plain.iter().map(|h| (h.item.as_str(), h.variant, h.price)).collect::<Vec<_>>(), [(ARMOR, false, Some(11_000_000))]);
+        // Asked for: the armor with the Pupa Card, the plain ones and the piece with options
+        // apart, newest first, each priced alone.
+        let split = items("/api/v1/items?q=subjugation&variants=1");
+        let got: Vec<(Vec<String>, Vec<String>, u64, Option<u64>)> = split.iter().map(|h| (h.cards.clone(), h.affixes.clone(), h.count, h.price)).collect();
+        let strings = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                (strings(&["Pupa Card"]), vec![], 1, Some(16_000_000)),
+                (vec![], vec![], 2, Some(9_500_000)),
+                (vec![], strings(&["MaxHP +2%", "INT +1"]), 1, Some(12_000_000)),
+            ]
+        );
+        assert!(split.iter().all(|h| h.variant && h.item == ARMOR));
+        // Materials stay one entry.
+        let elu = items("/api/v1/items?q=elunium&variants=1");
+        assert_eq!(elu.iter().map(|h| (h.variant, h.count, h.price)).collect::<Vec<_>>(), [(false, 2, Some(110_000))]);
+        // The entry's prices, history and offers are its pieces' alone.
+        let q = |path: &str, pick: &market::Pick| format!("{path}?{}", pick.query());
+        let hard = market::Pick::of(&split[0]);
+        assert_eq!(hard.name(), "+9 Hard Subjugation Team's Armor");
+        let p: PriceInfo = serde_json::from_str(&get(&url, &q("/api/v1/prices", &hard)).body).unwrap();
+        assert_eq!(p.vending.week.map(|s| (s.median, s.count)), Some((16_000_000, 1)));
+        let offers: serde_json::Value = serde_json::from_str(&get(&url, &format!("{}&days=7", q("/api/v1/offers", &hard))).body).unwrap();
+        assert_eq!(offers["offers"].as_array().unwrap().iter().map(|o| o["merchant"].as_str().unwrap()).collect::<Vec<_>>(), ["Seller_1"]);
+        let bare = market::Pick::of(&split[1]);
+        let offers: serde_json::Value = serde_json::from_str(&get(&url, &format!("{}&days=7", q("/api/v1/offers", &bare))).body).unwrap();
+        let mut who: Vec<&str> = offers["offers"].as_array().unwrap().iter().map(|o| o["merchant"].as_str().unwrap()).collect();
+        who.sort();
+        assert_eq!(who, ["Seller_2", "Seller_3"], "no card, no options: those two alone");
+        let h: market::History = serde_json::from_str(&get(&url, &format!("{}&days=7", q("/api/v1/history", &market::Pick::of(&split[2])))).body).unwrap();
+        assert_eq!(h.days.iter().filter_map(|d| d.vending.as_ref()).map(|v| (v.median, v.count)).collect::<Vec<_>>(), [(12_000_000, 1)]);
+        // Without `variant=1` all pieces, as for older trackers.
+        let all: PriceInfo = serde_json::from_str(&get(&url, &format!("/api/v1/prices?item={}", market_net::enc(ARMOR))).body).unwrap();
+        assert_eq!(all.vending.week.map(|s| s.count), Some(4));
+        // The cards in any order are the same entry.
+        assert_eq!(Variant::of("Pupa Card | Hydra Card", ""), Variant::of("Hydra Card | Pupa Card", ""));
+        srv.stop();
     }
 
     /// Maps under their full names: sent cut or misread, and stored so by an older version.

@@ -229,6 +229,48 @@ pub fn split_cut_title(name: &str) -> Option<(Vec<String>, String)> {
     Some((cards, orig[from..].join(" ")))
 }
 
+/// The name the game gives a piece of `item` (with its refine in front, "+9 Subjugation Team's
+/// Armor") with `cards` in it, where they are one card, once or more often: "+9 Hard Subjugation
+/// Team's Armor", "Double Kingbird Gakkung Bow", "Blade of Champion". `None` for different cards
+/// (in which order the game puts their words is not known here), for more than four, and for a
+/// card without a word of its own; the name has to read back as these cards and this item
+/// ([`split`]).
+pub fn name(item: &str, cards: &[String]) -> Option<String> {
+    let card = cards.first()?;
+    if cards.len() > TIMES.len() + 1 || cards.iter().any(|c| c != card) {
+        return None;
+    }
+    // The word of the card (of all the cards a stored "Poring Card / Lunatic Card" stands for).
+    let mut by_word: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
+        let mut f = line.split('\t');
+        let (Some(text), Some(c), Some(kind)) = (f.next(), f.next(), f.next()) else { continue };
+        match by_word.iter_mut().find(|(t, k, _)| *t == text && *k == kind.trim()) {
+            Some(e) => e.2.push(c),
+            None => by_word.push((text, kind.trim(), vec![c])),
+        }
+    }
+    let mut found = by_word.iter().filter(|(_, _, cs)| card_text(cs) == *card);
+    let (text, kind, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    let (refine, base) = match item.split_once(' ') {
+        Some((r, rest)) if r.starts_with('+') && r[1..].chars().all(|c| c.is_ascii_digit()) && r.len() > 1 => (format!("{r} "), rest),
+        _ => (String::new(), item),
+    };
+    let times = match cards.len() {
+        1 => "",
+        n => TIMES.iter().find(|(_, k)| *k as usize == n).map(|(t, _)| *t)?,
+    };
+    let times = if times.is_empty() { String::new() } else { format!("{}{} ", times[..1].to_uppercase(), &times[1..]) };
+    let named = match (*kind, text.strip_prefix("of ")) {
+        ("post", Some(rest)) => format!("{base} of {times}{rest}"),
+        _ => format!("{times}{text} {base}"),
+    };
+    (split(&named) == (cards.to_vec(), base.to_string())).then(|| format!("{refine}{named}"))
+}
+
 /// Whether `text` is a card word of a piece's name, before or after the item.
 pub fn is_card_word(text: &str) -> bool {
     let k = norm(text);
@@ -253,6 +295,23 @@ mod tests {
         assert_eq!(split("Gakkung Bow"), (vec![], "Gakkung Bow".to_string()));
         assert_eq!(split("Bloody"), (vec![], "Bloody".to_string()));
         assert!(is_card_word("Kingbird") && is_card_word("of Champion") && !is_card_word("Gakkung"));
+    }
+
+    /// A piece's name as the game gives it, from its item and its card, and back.
+    #[test]
+    fn names_of_pieces_with_cards() {
+        let cards = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(name("+9 Subjugation Team's Armor", &cards(&["Pupa Card"])).as_deref(), Some("+9 Hard Subjugation Team's Armor"));
+        assert_eq!(name("Gakkung Bow", &cards(&["Archer Skeleton Card", "Archer Skeleton Card"])).as_deref(), Some("Double Kingbird Gakkung Bow"));
+        assert_eq!(name("Blade", &cards(&["Roda Frog Card"])).as_deref(), Some("Blade of Champion"));
+        assert_eq!(name("+7 Blade", &cards(&["Hydra Card"])).as_deref(), Some("+7 Bloody Blade"));
+        // A word for several cards: the piece as stored with all of them.
+        let lucky = split("Lucky Sandals").0;
+        assert_eq!(name("Sandals", &lucky).as_deref(), Some("Lucky Sandals"));
+        // Different cards, none, or a card the table has no word for: no name.
+        assert_eq!(name("Blade", &cards(&["Hydra Card", "Roda Frog Card"])), None);
+        assert_eq!(name("Blade", &[]), None);
+        assert_eq!(name("Blade", &cards(&["Nonexistent Card"])), None);
     }
 
     #[test]
