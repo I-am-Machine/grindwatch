@@ -562,6 +562,9 @@ pub struct CharWatch {
     incident_at: f64,
     reminders: u32,
     last_note: f64,
+    /// Incidents ended since the engine last asked, as (`incident_at`, end): their line in the
+    /// autohunt protocol gets the end.
+    ended: Vec<(f64, f64)>,
 }
 
 impl CharWatch {
@@ -595,6 +598,7 @@ impl CharWatch {
             incident_at: 0.0,
             reminders: 0,
             last_note: 0.0,
+            ended: Vec::new(),
         }
     }
 
@@ -606,10 +610,23 @@ impl CharWatch {
         Event { char: self.name.clone(), what, map: self.map.clone(), at: now, cause: None, since: None }
     }
 
+    /// Ends the open incident at `now`, noted for the protocol however it ended.
+    fn end(&mut self, now: f64) -> Option<Incident> {
+        let was = self.incident.take()?;
+        self.ended.push((self.incident_at, now));
+        Some(was)
+    }
+
+    /// Incidents that ended since the last call, as (start, end). The start is the `at` of the
+    /// incident's first event, which tells the incidents of a character apart.
+    pub fn take_ended(&mut self) -> Vec<(f64, f64)> {
+        std::mem::take(&mut self.ended)
+    }
+
     /// Ends the open incident: a message that all is green again, unless it lasted only a
     /// moment (a quick blip is not worth two messages).
     fn resolve(&mut self, now: f64) -> Option<Event> {
-        let was = self.incident.take()?;
+        let was = self.end(now)?;
         (now - self.incident_at >= RESOLVED_MIN).then(|| self.event(now, What::Resolved { was, since: self.incident_at }))
     }
 
@@ -750,9 +767,10 @@ impl CharWatch {
         self.start(now, Incident::NoProgress { since: last })
     }
 
-    /// The character logged out (another one took its client): nothing of it stays open.
-    pub fn clear(&mut self) {
-        self.incident = None;
+    /// The character logged out (another one took its client) at `now`: nothing of it stays
+    /// open.
+    pub fn clear(&mut self, now: f64) {
+        self.end(now);
         self.hp_dead = false;
         self.hp_zero = 0;
         self.moved = None;
@@ -771,8 +789,8 @@ impl CharWatch {
     /// The character's client went to a lobby screen (title, login, character select): nothing
     /// stays open, and hunting has to be seen again before a stop or a death counts. A relog
     /// on purpose ends with autohunt off; only a hunt started after it can stop.
-    pub fn left_game(&mut self) {
-        self.clear();
+    pub fn left_game(&mut self, now: f64) {
+        self.clear(now);
         self.last_on = None;
         self.on_reads = 0;
         self.progress_seen = None;
@@ -1538,6 +1556,41 @@ mod tests {
     }
 
     #[test]
+    fn every_incident_end_is_noted_for_the_protocol() {
+        // Autohunt stopped at 10 s, told at 70 s, running again from 200 s (two reads).
+        let mut w = hunting("Fiese_Hexe", "Nordfeld Cave 2F");
+        w.autohunt(10.0, AutoHunt::Off);
+        let ev = w.autohunt(70.0, AutoHunt::Off).expect("stop told");
+        assert!(w.take_ended().is_empty(), "still open");
+        w.autohunt(200.0, AutoHunt::On);
+        assert!(w.autohunt(205.0, AutoHunt::On).is_some_and(|e| matches!(e.what, What::Resolved { .. })));
+        // The start is the moment of the first event, which the engine logged the line with.
+        assert_eq!(w.take_ended(), vec![(ev.at, 205.0)]);
+        assert!(w.take_ended().is_empty(), "handed out once");
+        // Over within a minute: no "all green" message, but the end all the same.
+        let ev = w.lost(300.0, true).expect("disconnected");
+        w.autohunt(320.0, AutoHunt::On);
+        assert_eq!(w.autohunt(325.0, AutoHunt::On), None);
+        assert_eq!(w.take_ended(), vec![(ev.at, 325.0)]);
+        // Logged out to another character, and off to the character select.
+        let ev = w.lost(400.0, false).expect("frozen");
+        w.clear(450.0);
+        let ev2 = hunting_again(&mut w, 500.0).lost(600.0, true).expect("disconnected again");
+        w.left_game(700.0);
+        assert_eq!(w.take_ended(), vec![(ev.at, 450.0), (ev2.at, 700.0)]);
+        // Nothing open: nothing ends.
+        w.clear(800.0);
+        w.left_game(900.0);
+        assert!(w.take_ended().is_empty());
+    }
+
+    fn hunting_again(w: &mut CharWatch, t: f64) -> &mut CharWatch {
+        w.autohunt(t, AutoHunt::On);
+        w.autohunt(t + 5.0, AutoHunt::On);
+        w
+    }
+
+    #[test]
     fn back_from_a_lobby_screen_nothing_is_counted_through() {
         let mut w = hunting("JustSage", "Nordfeld Cave 2F");
         let mut t = 0.0;
@@ -1547,7 +1600,7 @@ mod tests {
         }
         // Autohunt switched off, then off to the character select.
         assert!(w.autohunt(1210.0, AutoHunt::Off).is_none());
-        w.left_game();
+        w.left_game(1215.0);
         // Back after 10 minutes, autohunt still off: no stop, no "no EXP since".
         for k in 0..20 {
             let now = 1810.0 + k as f64 * 10.0;

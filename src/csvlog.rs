@@ -30,6 +30,40 @@ pub fn append(path: &Path, header: &str, lines: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(out.as_bytes())
 }
 
+/// Replaces the last line of the protocol at `path` that reads `old` with `new` (both without
+/// their line end), through a file beside it, so a crash midway leaves the old one whole. All
+/// other bytes stay as they are. Without such a line (the file was moved away, or the line never
+/// got in while Excel held the file) `new` is appended. Fails while Excel holds the file open.
+pub fn replace_line(path: &Path, header: &str, old: &str, new: &str) -> std::io::Result<()> {
+    let text = match std::fs::read(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    let mut found = None;
+    let mut pos = 0;
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        let body = line.strip_suffix(b"\n").unwrap_or(line);
+        let body = body.strip_suffix(b"\r").unwrap_or(body);
+        if body == old.as_bytes() {
+            found = Some(pos..pos + body.len());
+        }
+        pos += line.len();
+    }
+    let Some(at) = found else { return append(path, header, &format!("{new}\r\n")) };
+    let mut out = Vec::with_capacity(text.len() + new.len());
+    out.extend_from_slice(&text[..at.start]);
+    out.extend_from_slice(new.as_bytes());
+    out.extend_from_slice(&text[at.end..]);
+    let mut name = path.as_os_str().to_owned();
+    name.push(".neu");
+    let tmp = std::path::PathBuf::from(name);
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 /// Puts the mark in front of a protocol that has none, through a file beside it, so a crash
 /// midway leaves the old one whole. Nothing happens to a missing or empty file, or while Excel
 /// holds the file open (the line then waits as before).
@@ -101,6 +135,31 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{BOM}{longer}z\r\n"));
         upgrade_header(&path, longer);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{BOM}{longer}z\r\n"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_line_is_completed_where_it_stands() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_csvlog_replace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("autohunt-protokoll.csv");
+        let open = "16.10.2026;Größe;Verbindung getrennt;02:41:10;;";
+        append(&path, HEADER, &format!("{open}\r\n16.10.2026;Bandito;Tot (HP 0);02:50:00;;\r\n{open}\r\n")).unwrap();
+        // Excel saves with its own line ends: a line without "\r" counts as well.
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"16.10.2026;Bandito;Keine EXP mehr;03:00:00;03:05:00;5,0\n").unwrap();
+        // The last of two equal lines gets the end, all else stays byte for byte.
+        let done = "16.10.2026;Größe;Verbindung getrennt;02:41:10;07:57:08;316,0";
+        replace_line(&path, HEADER, open, done).unwrap();
+        let want = format!("{BOM}{HEADER}{open}\r\n16.10.2026;Bandito;Tot (HP 0);02:50:00;;\r\n{done}\r\n16.10.2026;Bandito;Keine EXP mehr;03:00:00;03:05:00;5,0\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), want);
+        assert!(!dir.join("autohunt-protokoll.csv.neu").exists());
+        // The line is not there (never got in, or the file was moved away): appended.
+        let other = "16.10.2026;Bandito;Client hängt;04:00:00;04:10:00;10,0";
+        replace_line(&path, HEADER, "16.10.2026;Bandito;Client hängt;04:00:00;;", other).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{want}{other}\r\n"));
+        std::fs::remove_file(&path).unwrap();
+        replace_line(&path, HEADER, open, done).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{BOM}{HEADER}{done}\r\n"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
