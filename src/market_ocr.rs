@@ -4746,6 +4746,11 @@ pub struct Outcome {
     /// completely: they went nowhere (the market page names them, so the player knows to open
     /// the window or hover over the slot).
     pub unchecked: Vec<Unchecked>,
+    /// The store's rows in the frame where this scan looked for the picked row (see
+    /// [`picked_price`]), when it did: a window appeared or changed beside the store. The test
+    /// mode keeps the store window's picture of this scan, which is mostly not read in it, so the
+    /// replay sees the pick as live did (`marketrec`).
+    pub picked_at: Option<Rect>,
 }
 
 /// A piece of equipment of a store or of the Shop Search that went nowhere because it was not
@@ -4907,7 +4912,11 @@ impl ShopWatch {
             };
             match (changed, self.sights.iter().position(|x| same_place(&x.0, area))) {
                 (true, None) => {
-                    let pick = *pick_now.get_or_insert_with(|| self.session.as_ref().and_then(|s| picked_price(frame, s)));
+                    let pick = *pick_now.get_or_insert_with(|| {
+                        let s = self.session.as_ref()?;
+                        out.picked_at = parts_box(&s.content);
+                        picked_price(frame, s)
+                    });
                     self.sights.push((*area, now, store_fp, pick));
                 }
                 (false, Some(k)) => {
@@ -6258,7 +6267,7 @@ pub fn tuning_picture(crop: &Rgba, lines: &[TextLine], scan: &StoreScan) -> (Rgb
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// A picture from rows of characters: '.' white, '#' black, the letters the colours of
     /// [`PRICE_COPIES`] and the window's own: g green, y yellow-grey, Y yellow, r red, c cyan,
@@ -6328,7 +6337,7 @@ mod tests {
 
     /// Draws a price in the client's price font (`inventory::GLYPHS`, the comma, the "Z"), each
     /// glyph pixel in `glyph` over a copy one pixel right in `copy`, spaced as the client does.
-    fn draw_price(img: &mut Rgba, x: u32, y: u32, text: &str, glyph: [u8; 3], copy: Option<[u8; 3]>) {
+    pub(crate) fn draw_price(img: &mut Rgba, x: u32, y: u32, text: &str, glyph: [u8; 3], copy: Option<[u8; 3]>) {
         let mut ink: Vec<(u32, u32)> = Vec::new();
         let mut cx = x;
         let put = |cx: u32, dy: u32, rows: &[&str], ink: &mut Vec<(u32, u32)>| {
