@@ -126,6 +126,19 @@ pub fn not_responding(id: isize) -> bool {
     }
 }
 
+/// Seconds since the player's last key press or mouse move (see
+/// `grindwatch::win::capture::input_idle_secs`). Without Windows nothing is known.
+pub fn input_idle_secs() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        grindwatch::win::capture::input_idle_secs()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Where the client area of a game window (`GameWin::id`) lies right now; `None` once it is gone.
 /// Only reads the window's position (see `grindwatch::win::capture::client_area`). Without Windows,
 /// the test windows of `GRINDWATCH_FAKE_WINDOWS` are laid out on a grid, see `fake_area`.
