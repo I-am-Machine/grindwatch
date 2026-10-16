@@ -2398,18 +2398,120 @@ fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u3
     let _ = grindwatch::csvlog::append(&data_dir().join("gewicht-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n", &line);
 }
 
-pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Local>, end: Option<chrono::DateTime<chrono::Local>>) {
+fn incident_log_path() -> PathBuf {
+    data_dir().join("autohunt-protokoll.csv")
+}
+
+const INCIDENT_HEADER: &str = "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n";
+
+/// A line of `autohunt-protokoll.csv`, without its line end; without `end` the last two cells
+/// stay empty.
+fn incident_line(name: &str, kind: &str, start: chrono::DateTime<chrono::Local>, end: Option<chrono::DateTime<chrono::Local>>) -> String {
     let dur = end.map(|e| format!("{:.1}", (e - start).num_seconds() as f64 / 60.0).replace('.', ",")).unwrap_or_default();
-    let line = format!(
-        "{};{};{};{};{};{}\r\n",
+    format!(
+        "{};{};{};{};{};{}",
         start.format("%d.%m.%Y"),
         name.replace(';', ","),
         kind,
         start.format("%H:%M:%S"),
         end.map(|e| e.format("%H:%M:%S").to_string()).unwrap_or_default(),
         dur
-    );
-    let _ = grindwatch::csvlog::append(&data_dir().join("autohunt-protokoll.csv"), "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n", &line);
+    )
+}
+
+pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Local>, end: Option<chrono::DateTime<chrono::Local>>) {
+    let _ = grindwatch::csvlog::append(&incident_log_path(), INCIDENT_HEADER, &format!("{}\r\n", incident_line(name, kind, start, end)));
+}
+
+/// How long a completed line waits when Excel held the protocol open.
+const INCIDENT_RETRY_SECS: f64 = 30.0;
+
+/// The incidents of the notifications (`CharWatch`: disconnected, dead, autohunt stopped …) in
+/// the autohunt protocol, one line each with start, end and duration, as Excel sorts, filters and
+/// adds them up. The line is written when the incident goes out, with the end empty, and
+/// completed where it stands when the incident ends. An incident still open when the tracker
+/// ends or crashes keeps its line with an empty end.
+struct IncidentRows {
+    path: PathBuf,
+    open: Vec<OpenRow>,
+    /// Incidents that ended while their message was still held back (character, the `at` of its
+    /// first event, end): the line is written with the end when it goes out.
+    ended: Vec<(String, f64, chrono::DateTime<chrono::Local>)>,
+    /// No write before this: Excel held the file open.
+    retry: f64,
+}
+
+/// A line written with an empty end.
+struct OpenRow {
+    char: String,
+    /// The `at` of the incident's first event.
+    at: f64,
+    kind: &'static str,
+    start: chrono::DateTime<chrono::Local>,
+    /// When it ended, the line not yet completed in the file.
+    end: Option<chrono::DateTime<chrono::Local>>,
+}
+
+impl OpenRow {
+    fn line(&self, end: Option<chrono::DateTime<chrono::Local>>) -> String {
+        incident_line(&self.char, self.kind, self.start, end)
+    }
+}
+
+impl IncidentRows {
+    fn new(path: PathBuf) -> Self {
+        Self { path, open: Vec::new(), ended: Vec::new(), retry: f64::MIN }
+    }
+
+    /// The incident of `char` whose first event came at `at` goes out: its line, complete if it
+    /// ended already.
+    fn started(&mut self, char: &str, at: f64, kind: &'static str, start: chrono::DateTime<chrono::Local>) {
+        let row = OpenRow { char: char.to_string(), at, kind, start, end: None };
+        match self.ended.iter().position(|(c, a, _)| c == char && *a == at) {
+            Some(i) => {
+                let (_, _, end) = self.ended.remove(i);
+                let _ = grindwatch::csvlog::append(&self.path, INCIDENT_HEADER, &format!("{}\r\n", row.line(Some(end))));
+            }
+            None => {
+                let _ = grindwatch::csvlog::append(&self.path, INCIDENT_HEADER, &format!("{}\r\n", row.line(None)));
+                self.open.push(row);
+            }
+        }
+    }
+
+    /// The incident of `char` whose first event came at `at` ended.
+    fn ended(&mut self, char: &str, at: f64, end: chrono::DateTime<chrono::Local>) {
+        match self.open.iter_mut().find(|r| r.char == char && r.at == at && r.end.is_none()) {
+            Some(r) => r.end = Some(end),
+            None => self.ended.push((char.to_string(), at, end)),
+        }
+    }
+
+    /// The character is no longer followed (its name was removed): its open lines end now.
+    fn forget(&mut self, char: &str, end: chrono::DateTime<chrono::Local>) {
+        for r in self.open.iter_mut().filter(|r| r.char == char && r.end.is_none()) {
+            r.end = Some(end);
+        }
+        self.ended.retain(|(c, ..)| c != char);
+    }
+
+    /// Completes the lines of ended incidents in the file. Ends of incidents that never went out
+    /// and wait for nothing (`held` says which still wait) are dropped: a character change, not an
+    /// incident.
+    fn settle(&mut self, now: f64, held: impl Fn(&str, f64) -> bool) {
+        self.ended.retain(|(c, at, _)| held(c, *at));
+        if now < self.retry {
+            return;
+        }
+        while let Some(i) = self.open.iter().position(|r| r.end.is_some()) {
+            let r = &self.open[i];
+            if grindwatch::csvlog::replace_line(&self.path, INCIDENT_HEADER, &r.line(None), &r.line(r.end)).is_err() {
+                self.retry = now + INCIDENT_RETRY_SECS;
+                return;
+            }
+            self.open.remove(i);
+        }
+    }
 }
 
 /// One line in `debug/tod-protokoll.txt`: HP 0 read and alive again, and incidents dropped
@@ -2757,6 +2859,8 @@ struct Engine {
     events: Vec<NotifyEvent>,
     /// Incidents waiting for the client to show what they were (see `flush_events`), with when they came.
     held: Vec<(NotifyEvent, f64)>,
+    /// The incidents' lines in the autohunt protocol, completed when they end.
+    incident_rows: IncidentRows,
     notifier: Option<Notifier>,
     /// The version of the name book last checked for removed names (see `drop_removed_names`).
     names_version: u64,
@@ -2889,6 +2993,7 @@ impl Engine {
             kills,
             watches: HashMap::new(),
             held: Vec::new(),
+            incident_rows: IncidentRows::new(incident_log_path()),
             events: Vec::new(),
             notifier,
             names_version: 0,
@@ -2913,7 +3018,12 @@ impl Engine {
 
     /// Engine time as time of day ("14:32").
     fn clock(&self, t: f64) -> String {
-        (self.wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64)).format("%H:%M").to_string()
+        self.wall(t).format("%H:%M").to_string()
+    }
+
+    /// Engine time as the time of day.
+    fn wall(&self, t: f64) -> chrono::DateTime<chrono::Local> {
+        self.wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64)
     }
 
     fn now(&self) -> f64 {
@@ -3044,7 +3154,7 @@ impl Engine {
                     let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
                 }
             }
-            self.drop_removed_names();
+            self.drop_removed_names(now);
             self.map_values.close(chrono::Utc::now().timestamp(), false);
             self.hand_on_pieces();
             self.publish(now);
@@ -3664,7 +3774,7 @@ impl Engine {
             // autohunt stop counted through the lobby time. Thrown out while hunting, it is told
             // below.
             if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
-                w.left_game();
+                w.left_game(now);
             }
         }
         // Market test mode: every way out of the game and back in goes to
@@ -4858,7 +4968,7 @@ impl Engine {
         // The character logged out to another one: what was open for it is no incident.
         if switched {
             if let Some(w) = before.and_then(|b| self.watches.get_mut(&b)) {
-                w.clear();
+                w.clear(now);
             }
         }
         // The kill total continues after a restart of the tracker.
@@ -5925,7 +6035,7 @@ impl Engine {
             };
             if changing || gone || undone == Some(true) {
                 if let Some(w) = self.watches.get_mut(&e.char) {
-                    w.clear();
+                    w.clear(now);
                 }
                 let why = if changing {
                     "anderer Char im Fenster"
@@ -5972,7 +6082,9 @@ impl Engine {
                     Incident::AutohuntOff { since } | Incident::NoProgress { since } => *since,
                     _ => e.at,
                 };
-                log_incident(&e.char, kind, self.wall0 + chrono::Duration::milliseconds((start * 1000.0) as i64), None);
+                // With the end empty: it is filled in when the incident ends.
+                let start = self.wall(start);
+                self.incident_rows.started(&e.char, e.at, kind, start);
             }
             if let Some(n) = &self.notifier {
                 // Short and to the point: the event, then in one or two lines what else is wrong
@@ -5985,6 +6097,16 @@ impl Engine {
                 n.send(Cmd::Note(note));
             }
         }
+        // Incidents that ended (all green again, logged out, back in the lobby): their line in
+        // the protocol gets the end.
+        for (name, w) in self.watches.iter_mut() {
+            for (at, end) in w.take_ended() {
+                let end = self.wall0 + chrono::Duration::milliseconds((end * 1000.0) as i64);
+                self.incident_rows.ended(name, at, end);
+            }
+        }
+        let held = &self.held;
+        self.incident_rows.settle(now, |c, at| held.iter().any(|(e, _)| e.char == c && e.at == at));
     }
 
     /// The inventories of all hunting characters, for the storage plan.
@@ -6189,8 +6311,9 @@ impl Engine {
     }
 
     /// A name the player removed from the name book leaves its client at once: nothing more is
-    /// kept for it, its open reports are dropped, and the header is read anew.
-    fn drop_removed_names(&mut self) {
+    /// kept for it, its open reports are dropped, and the header is read anew. Its incidents in
+    /// the protocol end now.
+    fn drop_removed_names(&mut self, now: f64) {
         let names = {
             let s = self.shared.lock().unwrap();
             if s.names.version == self.names_version {
@@ -6199,10 +6322,17 @@ impl Engine {
             self.names_version = s.names.version;
             s.names.names.clone()
         };
+        let wall0 = self.wall0;
+        let wall = |t: f64| wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64);
         for c in self.clients.values_mut() {
             let Some(n) = c.name.clone().filter(|n| !names.contains(n)) else { continue };
             c.forget_name();
-            self.watches.remove(&n);
+            if let Some(mut w) = self.watches.remove(&n) {
+                for (at, end) in w.take_ended() {
+                    self.incident_rows.ended(&n, at, wall(end));
+                }
+            }
+            self.incident_rows.forget(&n, wall(now));
             self.held.retain(|(e, _)| e.char != n);
         }
     }
@@ -6602,6 +6732,76 @@ mod tests {
         assert_eq!(reminders, vec![685.0, 1885.0, 5485.0, 9085.0, 12685.0, 16285.0]);
         // The box gone (two reads miss it), then autohunt seen on twice: connected again.
         assert_eq!(resolved, vec![END + 10.0]);
+    }
+
+    #[test]
+    fn incidents_stand_in_the_protocol_with_their_end() {
+        use chrono::TimeZone;
+        let dir = std::env::temp_dir().join(format!("grindwatch_vorfaelle_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("autohunt-protokoll.csv");
+        let t0 = chrono::Local.with_ymd_and_hms(2026, 10, 16, 2, 40, 0).unwrap();
+        let wall = |t: f64| t0 + chrono::Duration::milliseconds((t * 1000.0) as i64);
+        let lines = || std::fs::read_to_string(&path).unwrap().lines().skip(1).map(String::from).collect::<Vec<_>>();
+        let none_held = |_: &str, _: f64| false;
+        let mut rows = IncidentRows::new(path.clone());
+        // Fiese_Hexe disconnected at 02:41:10, Bandito dead at 02:46:40: both lines stand at once,
+        // the end empty while it lasts (and so after a crash or the end of the tracker).
+        rows.started("Fiese_Hexe", 70.0, "Verbindung getrennt", wall(70.0));
+        rows.started("Bandito", 400.0, "Tot (HP 0)", wall(400.0));
+        rows.settle(500.0, none_held);
+        assert_eq!(lines(), ["16.10.2026;Fiese_Hexe;Verbindung getrennt;02:41:10;;", "16.10.2026;Bandito;Tot (HP 0);02:46:40;;"]);
+        // Connected again five hours later: the same line gets end and duration, not a new one.
+        rows.ended("Fiese_Hexe", 70.0, wall(19030.0));
+        rows.settle(19031.0, none_held);
+        assert_eq!(lines(), ["16.10.2026;Fiese_Hexe;Verbindung getrennt;02:41:10;07:57:10;316,0", "16.10.2026;Bandito;Tot (HP 0);02:46:40;;"]);
+        // Over while its message was still held back (autohunt on again within the hold): the
+        // line comes complete when it goes out, from when autohunt went off.
+        rows.ended("Holycashcow", 20000.0, wall(20030.0));
+        rows.settle(20031.0, |c, at| c == "Holycashcow" && at == 20000.0);
+        rows.started("Holycashcow", 20000.0, "Autohunt gestoppt", wall(19940.0));
+        rows.settle(20046.0, none_held);
+        assert_eq!(lines()[2], "16.10.2026;Holycashcow;Autohunt gestoppt;08:12:20;08:13:50;1,5");
+        // A character change undid the held message: no line, nothing kept.
+        rows.ended("OnlySage", 21000.0, wall(21010.0));
+        rows.settle(21011.0, none_held);
+        assert!(rows.ended.is_empty() && rows.open.len() == 1);
+        // A name removed from the name book: its open line ends then.
+        rows.started("Khabib", 22000.0, "Client hängt", wall(22000.0));
+        rows.forget("Khabib", wall(22060.0));
+        rows.settle(22061.0, none_held);
+        assert_eq!(lines()[3], "16.10.2026;Khabib;Client hängt;08:46:40;08:47:40;1,0");
+        // Excel holds the file open: the end waits and is written 30 s later.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let excel = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            rows.ended("Bandito", 400.0, wall(1000.0));
+            rows.settle(23000.0, none_held);
+            assert_eq!(rows.open.len(), 1, "waits while the file is held");
+            drop(excel);
+            rows.settle(23010.0, none_held);
+            assert_eq!(rows.open.len(), 1, "not again at once");
+            rows.settle(23030.0, none_held);
+        }
+        #[cfg(not(windows))]
+        {
+            rows.ended("Bandito", 400.0, wall(1000.0));
+            rows.settle(23000.0, none_held);
+        }
+        assert!(rows.open.is_empty());
+        assert_eq!(
+            lines(),
+            [
+                "16.10.2026;Fiese_Hexe;Verbindung getrennt;02:41:10;07:57:10;316,0",
+                "16.10.2026;Bandito;Tot (HP 0);02:46:40;02:56:40;10,0",
+                "16.10.2026;Holycashcow;Autohunt gestoppt;08:12:20;08:13:50;1,5",
+                "16.10.2026;Khabib;Client hängt;08:46:40;08:47:40;1,0",
+            ]
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("\u{feff}Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n") && text.matches("\r\n").count() == 5, "{text:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
