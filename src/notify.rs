@@ -6,6 +6,7 @@
 
 use crate::config::TelegramConfig;
 use crate::hud::AutoHunt;
+use crate::lobby::Lobby;
 use crate::names;
 use crate::vitals::Vital;
 use std::collections::{HashMap, VecDeque};
@@ -230,6 +231,18 @@ pub enum Incident {
     Closed,
     /// No EXP and no loot since `since`, after a long steady run before.
     NoProgress { since: f64 },
+    /// Out of the game while autohunt ran, not by the player's hand: the client shows a lobby
+    /// screen (`kind`: login or server list, character select, or not told by its words).
+    LeftGame { kind: Lobby },
+}
+
+/// Where a character thrown out of the game stands now.
+fn left_words(kind: Lobby) -> &'static str {
+    match kind {
+        Lobby::Login => "aus dem Spiel geworfen, der Client steht beim Login",
+        Lobby::CharSelect => "ausgeloggt, steht in der Char-Auswahl",
+        Lobby::Unknown => "nicht mehr im Spiel",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -295,6 +308,7 @@ fn resolved_label(was: &Incident) -> &'static str {
         Incident::Disconnected | Incident::Frozen => "Wieder verbunden, der Autohunt läuft",
         Incident::Closed => "Der Client läuft wieder, Autohunt an",
         Incident::NoProgress { .. } => "Es kommt wieder EXP",
+        Incident::LeftGame { .. } => "Wieder im Spiel, der Autohunt läuft",
     }
 }
 
@@ -334,6 +348,8 @@ impl Event {
             What::Weight { step, .. } => format!("w{}", step),
             // A death right after "autohunt stopped" or "no EXP" still goes out.
             What::Incident(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }) => "dead".into(),
+            // Thrown out after "autohunt hangs" or "no EXP" still goes out.
+            What::Incident(Incident::LeftGame { .. }) => "out".into(),
             What::Incident(_) => "stop".into(),
             What::Card(item) => format!("card:{}", key(item)),
             What::Plan(_) => "plan".into(),
@@ -442,6 +458,7 @@ impl Event {
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
                 Incident::Frozen => format!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
+                Incident::LeftGame { kind } => format!("🔌 {}: {}{} · {}", c, left_words(*kind), on_map, at),
                 Incident::NoProgress { since } => format!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
                     c,
@@ -491,6 +508,7 @@ impl Event {
                 Incident::HpZero => Some(format!("{} ist tot", c)),
                 Incident::AutohuntOff { .. } => Some(format!("{}: Autohunt läuft nicht mehr", c)),
                 Incident::Closed => Some(format!("{}: Client geschlossen oder abgestürzt", c)),
+                Incident::LeftGame { kind } => Some(format!("{}: {}", c, left_words(*kind))),
                 Incident::NoProgress { .. } => Some(format!("{}: seit 5 Minuten keine EXP und kein Zeny mehr", c)),
                 Incident::Disconnected | Incident::Frozen => None,
             },
@@ -545,6 +563,9 @@ pub struct CharWatch {
     /// autohunt went off while they were at it (clicked off by hand: no incident).
     player_at: Option<f64>,
     off_by_player: bool,
+    /// Thrown out of the game (see `left_game`): the message waits until the lobby screen is
+    /// told (see `lobby`).
+    left_pending: bool,
     incident: Option<Incident>,
     /// Since when the client window is gone (while the character hunted).
     gone_since: Option<f64>,
@@ -590,6 +611,7 @@ impl CharWatch {
             off_reads: 0,
             player_at: None,
             off_by_player: false,
+            left_pending: false,
             incident: None,
             gone_since: None,
             cards: VecDeque::new(),
@@ -802,6 +824,7 @@ impl CharWatch {
         self.off_since = None;
         self.off_reads = 0;
         self.off_by_player = false;
+        self.left_pending = false;
         self.cause = None;
     }
 
@@ -813,11 +836,32 @@ impl CharWatch {
     /// The character's client went to a lobby screen (title, login, character select): nothing
     /// stays open, and hunting has to be seen again before a stop or a death counts. A relog
     /// on purpose ends with autohunt off; only a hunt started after it can stop.
+    /// The character left the game for a lobby screen. While autohunt ran and the player gave
+    /// its window no key or mouse since autohunt was last seen on (a relog by hand is theirs),
+    /// it was thrown out: the message follows once the screen is told (see `lobby`). A lost
+    /// connection found before stays open as it is (the box was clicked away). Everything else
+    /// of it ends: no "no EXP since", no autohunt stop counted through the lobby time.
     pub fn left_game(&mut self) {
+        let thrown = self.hunt_last == Some(AutoHunt::On) && self.last_on.is_some_and(|on| !self.player_at.is_some_and(|t| t >= on - PLAYER_OFF_MARGIN));
+        let lost = self.incident.take().filter(|i| *i == Incident::Disconnected);
         self.clear();
         self.last_on = None;
         self.on_reads = 0;
         self.progress_seen = None;
+        self.left_pending = thrown && lost.is_none();
+        self.incident = lost;
+    }
+
+    /// Called every scan while the character is out of the game, with what the lobby screen is
+    /// (`told`: the reads so far are all there will be for a while). Thrown out (see
+    /// `left_game`): the incident starts once the screen is known, and stays open until it hunts
+    /// again.
+    pub fn lobby(&mut self, now: f64, kind: Lobby, told: bool) -> Option<Event> {
+        if !self.left_pending || (kind == Lobby::Unknown && !told) {
+            return None;
+        }
+        self.left_pending = false;
+        self.start(now, Incident::LeftGame { kind })
     }
 
     /// How the last death came about, while it shows.
@@ -1099,7 +1143,7 @@ impl CharWatch {
             Incident::Respawn { map, .. } => (self.map.as_deref() == Some(map.as_str())).then(|| format!("Vermutlich tot · jetzt auf {}", map)),
             Incident::AutohuntOff { since } => (self.hunt_last == Some(AutoHunt::Off)).then(|| format!("Autohunt gestoppt seit {}", clock(*since))),
             Incident::NoProgress { since } => Some(format!("Keine EXP/Zeny seit {}", clock(*since))),
-            Incident::Disconnected | Incident::Frozen | Incident::Closed => None,
+            Incident::Disconnected | Incident::Frozen | Incident::Closed | Incident::LeftGame { .. } => None,
         }
     }
 }
@@ -1843,6 +1887,53 @@ mod tests {
         let mut idle = CharWatch::new("I");
         idle.gone(10.0);
         assert!(idle.present(40.0, false).is_none());
+    }
+
+    #[test]
+    fn thrown_out_of_the_game_is_told_a_relog_by_hand_is_not() {
+        // Hunting, nobody at its window: out to the character select. Told once the screen's
+        // words say where, once, and open until it hunts again.
+        let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
+        w.left_game();
+        assert!(w.lobby(20.0, Lobby::Unknown, false).is_none(), "the screen is not told yet");
+        let e = w.lobby(25.0, Lobby::CharSelect, false).unwrap();
+        assert_eq!(e.telegram_text(&clock), "🔌 Lisel_Hexe: ausgeloggt, steht in der Char-Auswahl · Nordfeld Cave 2F · 14:30");
+        assert_eq!(e.alert_text().as_deref(), Some("Lisel_Hexe: ausgeloggt, steht in der Char-Auswahl"));
+        assert!(w.lobby(30.0, Lobby::CharSelect, false).is_none(), "once");
+        assert!(w.autohunt(300.0, AutoHunt::On).is_none());
+        assert!(matches!(w.autohunt(305.0, AutoHunt::On).map(|e| e.what), Some(What::Resolved { was: Incident::LeftGame { kind: Lobby::CharSelect }, .. })));
+        // The login screen, and one whose words never tell it (two reads said nothing).
+        let mut l = hunting("L", "Nordfeld Cave 2F");
+        l.left_game();
+        assert!(l.lobby(20.0, Lobby::Login, false).unwrap().telegram_text(&clock).starts_with("🔌 L: aus dem Spiel geworfen, der Client steht beim Login"));
+        let mut u = hunting("U", "Nordfeld Cave 2F");
+        u.left_game();
+        assert!(u.lobby(20.0, Lobby::Unknown, false).is_none());
+        assert_eq!(kinds(&u.lobby(25.0, Lobby::Unknown, true).into_iter().collect::<Vec<_>>()), vec![What::Incident(Incident::LeftGame { kind: Lobby::Unknown })]);
+        // A relog by hand: a key or click on its window since autohunt was last seen on (5 s).
+        let mut r = hunting("R", "Nordfeld Cave 2F");
+        r.player_input(6.0);
+        r.left_game();
+        assert!(r.lobby(20.0, Lobby::CharSelect, false).is_none());
+        // Input long before autohunt ran on is not the relog.
+        let mut o = CharWatch::new("O");
+        o.set_map("Nordfeld Cave 2F");
+        o.player_input(1.0);
+        o.autohunt(10.0, AutoHunt::On);
+        o.autohunt(15.0, AutoHunt::On);
+        o.left_game();
+        assert!(o.lobby(30.0, Lobby::CharSelect, false).is_some());
+        // Autohunt off (leeching, played by hand): no message.
+        let mut f = hunting("F", "Nordfeld Cave 2F");
+        f.autohunt(10.0, AutoHunt::Off);
+        f.left_game();
+        assert!(f.lobby(20.0, Lobby::CharSelect, false).is_none());
+        // A lost connection found before stays the one incident when its box is clicked away.
+        let mut d = hunting("D", "Nordfeld Cave 2F");
+        assert!(d.lost(10.0, true).is_some());
+        d.left_game();
+        assert!(d.lobby(20.0, Lobby::Login, false).is_none());
+        assert_eq!(d.incident(), Some(&Incident::Disconnected));
     }
 
     #[test]

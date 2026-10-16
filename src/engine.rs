@@ -2765,6 +2765,8 @@ struct Engine {
     /// saved (see `save_lobby`).
     lobby_tried: HashSet<isize>,
     lobby_saves: usize,
+    /// "Connection lost" boxes kept this run (see `BOX_SAVES`).
+    box_saves: usize,
     /// Pictures kept of character windows whose name could not be read, this run.
     name_saves: usize,
     /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
@@ -2786,6 +2788,8 @@ struct Engine {
 
 /// Pictures of a character select saved per run, for tuning the lobby detection.
 const LOBBY_SAVES: usize = 3;
+/// "Connection lost" boxes kept per run in the market test mode (see `scan_client`).
+const BOX_SAVES: usize = 5;
 /// Calculator: how often the status window and the job level are looked for while the
 /// calculator shows a character (often at first, then now and then), and how many debug pictures
 /// of a status window one run saves.
@@ -2884,6 +2888,7 @@ impl Engine {
             status_since: None,
             lobby_tried: HashSet::new(),
             lobby_saves: 0,
+            box_saves: 0,
             name_saves: 0,
             name_reports: 0,
             calc_reads: HashMap::new(),
@@ -3569,15 +3574,34 @@ impl Engine {
             && !self.grabber.foreign(id, bx, by, cw, ch);
         let lost = if check {
             let crop = frame.crop(bx, by, cw, ch);
-            self.ocr_lines(&crop, 2, Some(true)).map(|l| {
-                let text = l.iter().map(|t| t.text.to_lowercase()).collect::<Vec<_>>().join(" ");
+            let read = self.ocr_lines(&crop, 2, Some(true)).map(|l| l.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join("\n"));
+            let lost = read.as_ref().map(|raw| {
+                let text = raw.to_lowercase();
                 // The server list of a lobby screen names servers all along.
                 if lobby_look {
                     lobby::disconnect_text(&text)
                 } else {
                     text.contains("connection") || text.contains("disconnect") || text.contains("verbindung") || text.contains("server")
                 }
-            })
+            });
+            // Market test mode: the first box of each lost connection in the game is kept with
+            // its words, to check what the box really says (no picture of it existed on
+            // 16.10.2026). Never one over a lobby screen: that may show login data.
+            if let (Some(true), Some(raw), false) = (lost, &read, lobby_look) {
+                if self.market_test.0 && self.clients.get(&id).is_some_and(|c| c.disconnected != Some(true)) && self.box_saves < BOX_SAVES {
+                    self.box_saves += 1;
+                    let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+                    let stem = format!("trennbox_{}_{}", chrono::Local::now().format("%H%M%S"), win);
+                    let dir = data_dir().join("debug");
+                    let text = raw.clone();
+                    std::thread::spawn(move || {
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &crop);
+                        let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
+                    });
+                }
+            }
+            lost
         } else {
             None
         };
@@ -3622,7 +3646,8 @@ impl Engine {
         let step = c.lobby_step(now, seen);
         if step == LobbyStep::Entered {
             // Nothing of the character stays open while it is out: no "no EXP since", no
-            // autohunt stop counted through the lobby time.
+            // autohunt stop counted through the lobby time. Thrown out while hunting, it is told
+            // below.
             if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
                 w.left_game();
             }
@@ -3641,6 +3666,11 @@ impl Engine {
         }
         if let Some((kind, _)) = &mut c.lobby {
             *kind = c.lobby_kind;
+            // Thrown out of the game: told where to once the screen's words say it, or two reads
+            // said nothing.
+            if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
+                self.events.extend(w.lobby(now, c.lobby_kind, c.lobby_reads >= 2));
+            }
         }
         // A character select seen for a while: one picture for tuning, never with login data. The
         // words go with the very pixels they were read from.
@@ -5768,10 +5798,10 @@ impl Engine {
         // were: a character change (logging out to another character) looks like a death or a
         // stop for a moment. Another name in the header or the character gone: a change. The
         // same character read again, and the map since: it stands. HP 0 is seen, not guessed,
-        // and no change shows it: it goes out at once.
+        // and no change shows it: it goes out at once. So does a lobby screen after the game.
         let mut ready = Vec::new();
         for e in std::mem::take(&mut self.events) {
-            if matches!(e.what, What::Incident(ref i) if *i != Incident::HpZero) && e.since.is_none() {
+            if matches!(e.what, What::Incident(ref i) if !matches!(i, Incident::HpZero | Incident::LeftGame { .. })) && e.since.is_none() {
                 self.held.push((e, now));
             } else {
                 ready.push(e);
@@ -5831,6 +5861,9 @@ impl Engine {
                     Incident::Disconnected => "Verbindung getrennt",
                     Incident::Frozen => "Client hängt",
                     Incident::Closed => "Client geschlossen",
+                    Incident::LeftGame { kind: Lobby::Login } => "Aus dem Spiel geworfen (Login)",
+                    Incident::LeftGame { kind: Lobby::CharSelect } => "Ausgeloggt (Char-Auswahl)",
+                    Incident::LeftGame { kind: Lobby::Unknown } => "Nicht mehr im Spiel",
                     Incident::NoProgress { .. } => "Keine EXP/Zeny seit 5 Minuten",
                 };
                 let start = match i {

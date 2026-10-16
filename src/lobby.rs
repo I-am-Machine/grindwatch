@@ -122,7 +122,9 @@ const LOGIN_WORDS: &[&str] = &[
     "anmelden",
     "anmeldung",
 ];
-const LOGIN_PHRASES: &[&str] = &["terms of service", "please wait", "bitte warten", "e mail"];
+/// "Select Service" is the title of the server list of Ragnarok Zero Global (read on OnlySage's
+/// client, 16.10.2026 07:54, with "Smooth Skadi" and "Confirm Cancel" beneath it).
+const LOGIN_PHRASES: &[&str] = &["terms of service", "please wait", "bitte warten", "e mail", "select service"];
 /// Words the server list and the login form show; the character select may show a server or
 /// account name too, so they decide only when nothing else does.
 const WEAK_LOGIN_WORDS: &[&str] = &["login", "logon", "server", "account"];
@@ -283,6 +285,10 @@ mod tests {
             "Ragnarok Zero Global\nServer\nOK Cancel",
             "Select Server",
             "Server auswählen",
+            // As OCR read the server list on 16.10.2026 07:54 (debug/lobby_075455_0): until
+            // then "nicht im Spiel".
+            "O Select Service.\nSmooth Skadi\nConfirm Cancel\nReplay",
+            "Z EJRYo : G L o\nSelect Service.\nSmooth Skadi\nReplay\nConfirm Cancel\nGRÄVITY",
         ] {
             assert_eq!(classify(text), Login, "{text:?}");
         }
@@ -298,6 +304,9 @@ mod tests {
             "Str 40 Agi 71 Vit 1 Int 30 Dex 15 Luk 1\nServer: Ragnarok Zero",
             "Charakter löschen\nStarten",
             "Make Character",
+            // As OCR read two character selects on 16.10.2026 (debug/lobby_083844_0, lobby_101644_0).
+            "Map\nProntera Market ...\nJOB\nMerchant\nExp\n4223\n154\nKhabib_Norm...\nSellStuffToVe...\n49\nStr\n25\nVit\nInt\nDex\nLuk\nScheduled for Deletion\nStart Gune\nCharacter List",
+            "Map\nProntera Market ...\nJOB\nMerchant\n18\nExp\n43575\n136\nThisIsSparta!\nThisIsSeller!\nThis1sAFK!\n45\nStr\n33\nAgi\n11\nVit\nInt\nDex\nLuk\nScheduled for Deletion\nStart Gune\nCharacter List",
         ] {
             assert_eq!(classify(text), CharSelect, "{text:?}");
         }
