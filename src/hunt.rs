@@ -1,11 +1,18 @@
 use std::collections::VecDeque;
 
+/// A character that picks up loot without EXP waits this long at least for the next pickup.
+/// Not every monster drops, so pickups come unevenly: on 16.10.2026 Fiese_Hexe's in Western Cave
+/// Karu came a median 22 s apart, but 2 to 3 minutes several times.
+pub const LOOT_QUIET_MIN: f64 = 300.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentKind {
     NoExp,
     Death,
     RateDrop,
     NotVisible,
+    /// A character hunting without EXP (only picking up loot) stopped picking up.
+    NoLoot,
 }
 
 impl IncidentKind {
@@ -15,6 +22,7 @@ impl IncidentKind {
             IncidentKind::Death => "Tod erkannt",
             IncidentKind::RateDrop => "EXP/h eingebrochen",
             IncidentKind::NotVisible => "Spiel nicht sichtbar",
+            IncidentKind::NoLoot => "Keine Beute mehr (jagt ohne EXP)",
         }
     }
 
@@ -41,6 +49,8 @@ impl Incident {
 pub enum HuntStatus {
     Unknown,
     Ok,
+    /// Hunts without EXP: no EXP for longer than usual, but the loot keeps coming.
+    Looting,
     Warning(IncidentKind, f64),
     Problem(IncidentKind, f64),
     Off,
@@ -77,20 +87,77 @@ pub struct HuntInput {
 pub struct HuntMonitor {
     gains: VecDeque<f64>,
     pub last_gain: Option<f64>,
+    /// Loot picked up while autohunt runs (see `loot`).
+    pickups: VecDeque<f64>,
+    pub last_loot: Option<f64>,
+    /// The first pickup since the last EXP.
+    loot_since: Option<f64>,
     pub incidents: Vec<Incident>,
     unreadable_since: Option<f64>,
     pub new_problem: Option<IncidentKind>,
 }
 
+/// The median gap between `times`, times the gap factor, at least `min`.
+fn gap_threshold(times: &VecDeque<f64>, cfg: &HuntConfig, min: f64) -> f64 {
+    if times.len() < 4 {
+        return min;
+    }
+    let mut gaps: Vec<f64> = times.iter().zip(times.iter().skip(1)).map(|(a, b)| b - a).collect();
+    gaps.sort_by(|a, b| a.total_cmp(b));
+    let med = gaps[gaps.len() / 2];
+    (med * cfg.gap_factor).max(min)
+}
+
 impl HuntMonitor {
     pub fn threshold(&self, cfg: &HuntConfig) -> f64 {
-        if self.gains.len() < 4 {
-            return cfg.min_alarm_secs;
+        gap_threshold(&self.gains, cfg, cfg.min_alarm_secs)
+    }
+
+    /// How long a character hunting without EXP may go without a pickup.
+    pub fn loot_threshold(&self, cfg: &HuntConfig) -> f64 {
+        gap_threshold(&self.pickups, cfg, LOOT_QUIET_MIN.max(cfg.min_alarm_secs))
+    }
+
+    /// Hunts without EXP: loot was picked up when the EXP was already overdue (after the last
+    /// EXP, or the first pickup, by more than the usual EXP pause). A character whose autohunt
+    /// stalls picks up the last drops seconds after its last kill, never that late.
+    pub fn looting(&self, cfg: &HuntConfig) -> bool {
+        match (self.loot_since, self.last_loot) {
+            (Some(first), Some(last)) => last - self.last_gain.unwrap_or(first) > self.threshold(cfg),
+            _ => false,
         }
-        let mut gaps: Vec<f64> = self.gains.iter().zip(self.gains.iter().skip(1)).map(|(a, b)| b - a).collect();
-        gaps.sort_by(|a, b| a.total_cmp(b));
-        let med = gaps[gaps.len() / 2];
-        (med * cfg.gap_factor).max(cfg.min_alarm_secs)
+    }
+
+    /// The last sign of hunting: EXP, or loot picked up.
+    pub fn last_sign(&self) -> Option<f64> {
+        match (self.last_gain, self.last_loot) {
+            (Some(g), Some(l)) => Some(g.max(l)),
+            (g, l) => g.or(l),
+        }
+    }
+
+    /// Back from the lobby: EXP and loot count from the return.
+    pub fn forget_signs(&mut self) {
+        self.last_gain = None;
+        self.last_loot = None;
+        self.loot_since = None;
+    }
+
+    /// Loot picked up at `now` while autohunt runs. On a map that gives no EXP (Fiese_Hexe on
+    /// 16.10.2026 in Western Cave Karu, picking up Organization's Honor and Guild Flames) that is
+    /// what shows the hunt goes on.
+    pub fn loot(&mut self, now: f64, cfg: &HuntConfig) {
+        self.pickups.push_back(now);
+        while self.pickups.len() > 30 {
+            self.pickups.pop_front();
+        }
+        self.last_loot = Some(now);
+        self.loot_since.get_or_insert(now);
+        if self.looting(cfg) {
+            self.close(IncidentKind::NoExp, now);
+            self.close(IncidentKind::NoLoot, now);
+            self.close(IncidentKind::RateDrop, now);
+        }
     }
 
     fn open(&self, kind: IncidentKind) -> Option<usize> {
@@ -113,7 +180,7 @@ impl HuntMonitor {
     }
 
     fn close_all(&mut self, at: f64) {
-        for k in [IncidentKind::NoExp, IncidentKind::Death, IncidentKind::RateDrop, IncidentKind::NotVisible] {
+        for k in [IncidentKind::NoExp, IncidentKind::Death, IncidentKind::RateDrop, IncidentKind::NotVisible, IncidentKind::NoLoot] {
             self.close(k, at);
         }
     }
@@ -126,6 +193,9 @@ impl HuntMonitor {
             if !inp.active {
                 self.last_gain = None;
                 self.gains.clear();
+                self.last_loot = None;
+                self.loot_since = None;
+                self.pickups.clear();
             }
             return;
         }
@@ -135,7 +205,9 @@ impl HuntMonitor {
                 self.gains.pop_front();
             }
             self.last_gain = Some(inp.now);
+            self.loot_since = None;
             self.close(IncidentKind::NoExp, inp.now);
+            self.close(IncidentKind::NoLoot, inp.now);
             self.close(IncidentKind::Death, inp.now);
         }
         if inp.death && self.last_gain.is_some() {
@@ -144,18 +216,26 @@ impl HuntMonitor {
         if inp.readable {
             self.unreadable_since = None;
             self.close(IncidentKind::NotVisible, inp.now);
-        } else if self.last_gain.is_some() {
+        } else if self.last_sign().is_some() {
             let since = *self.unreadable_since.get_or_insert(inp.now);
             if inp.now - since >= cfg.not_visible_secs {
                 self.start(IncidentKind::NotVisible, since);
             }
         }
-        if let Some(lg) = self.last_gain {
+        let looting = self.looting(cfg);
+        if looting {
+            // Hunting without EXP: as long as the loot keeps coming.
+            if let Some(ll) = self.last_loot.filter(|ll| inp.readable && inp.now - ll > self.loot_threshold(cfg)) {
+                self.start(IncidentKind::NoLoot, ll);
+            }
+        } else if let Some(lg) = self.last_gain {
             if inp.readable && inp.now - lg > self.threshold(cfg) {
                 self.start(IncidentKind::NoExp, lg);
             }
         }
         match (inp.rate_recent, inp.rate_avg) {
+            // Without EXP on purpose, the EXP rate tells nothing.
+            _ if looting => self.close(IncidentKind::RateDrop, inp.now),
             (Some(r), Some(a)) if a > 0.0 && inp.active_secs >= 1200.0 => {
                 if r < cfg.rate_drop_ratio * a {
                     self.start(IncidentKind::RateDrop, inp.now);
@@ -171,10 +251,13 @@ impl HuntMonitor {
         if !cfg.enabled {
             return HuntStatus::Off;
         }
-        for k in [IncidentKind::NotVisible, IncidentKind::Death, IncidentKind::NoExp] {
+        for k in [IncidentKind::NotVisible, IncidentKind::Death, IncidentKind::NoExp, IncidentKind::NoLoot] {
             if let Some(i) = self.open(k) {
                 return HuntStatus::Problem(k, self.incidents[i].start);
             }
+        }
+        if self.looting(cfg) {
+            return HuntStatus::Looting;
         }
         if let Some(i) = self.open(IncidentKind::RateDrop) {
             return HuntStatus::Warning(IncidentKind::RateDrop, self.incidents[i].start);
@@ -322,5 +405,81 @@ mod tests {
         }
         assert_eq!(m.incidents.len(), 1);
         assert_eq!(m.incidents[0].end, Some(510.0));
+    }
+
+    /// Fiese_Hexe on 16.10.2026: EXP until 20:29, from 20:33 on in Western Cave Karu only
+    /// Organization's Honor and Guild Flames, a median 22 s apart, once 7 minutes none.
+    #[test]
+    fn loot_without_exp_is_hunting() {
+        let cfg = HuntConfig::default();
+        let mut m = HuntMonitor::default();
+        let mut alerts = Vec::new();
+        for t in 0..=2400 {
+            let now = t as f64;
+            let gained = t <= 300 && t % 10 == 0;
+            // Pickups every 30 s from 450 on, none between 1200 and 1640.
+            let loot = t >= 450 && t % 30 == 0 && !(1200 < t && t < 1640);
+            let rate = if t <= 300 { 100.0 } else { 0.0 };
+            m.update(HuntInput { rate_recent: Some(rate), rate_avg: Some(100.0), active_secs: 1500.0 + now, ..inp(now, gained) }, &cfg);
+            if loot {
+                m.loot(now, &cfg);
+            }
+            alerts.extend(m.new_problem);
+            match t {
+                // No EXP, nothing picked up yet: that is an incident.
+                440 => assert_eq!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoExp, 300.0)),
+                // Loot when the EXP is long overdue: hunting without EXP.
+                450 | 1000 | 1450 | 2400 => assert_eq!(m.status(&cfg), HuntStatus::Looting, "{}", t),
+                // Five minutes without a pickup.
+                1520 => assert_eq!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoLoot, 1200.0)),
+                _ => {}
+            }
+        }
+        assert_eq!(alerts, vec![IncidentKind::NoExp, IncidentKind::NoLoot]);
+        let spans: Vec<(IncidentKind, f64, Option<f64>)> = m.incidents.iter().filter(|i| i.kind.is_problem()).map(|i| (i.kind, i.start, i.end)).collect();
+        assert_eq!(spans, vec![(IncidentKind::NoExp, 300.0, Some(450.0)), (IncidentKind::NoLoot, 1200.0, Some(1650.0))]);
+        // EXP again: back to normal.
+        m.update(inp(2401.0, true), &cfg);
+        assert_eq!(m.status(&cfg), HuntStatus::Ok);
+        assert!(!m.looting(&cfg));
+    }
+
+    /// A stalled autohunt picks up the last drop seconds after its last kill: that keeps
+    /// nothing going.
+    #[test]
+    fn last_drop_after_a_stall_is_no_hunting() {
+        let cfg = HuntConfig::default();
+        let mut m = HuntMonitor::default();
+        for t in 0..=600 {
+            let now = t as f64;
+            m.update(inp(now, t <= 300 && t % 10 == 0), &cfg);
+            if t == 304 || t == 306 {
+                m.loot(now, &cfg);
+            }
+            if t == 421 {
+                assert_eq!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoExp, 300.0));
+            }
+        }
+        assert!(!m.looting(&cfg));
+        assert_eq!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoExp, 300.0));
+    }
+
+    /// Without any EXP since the start: loot over more than two minutes is hunting too.
+    #[test]
+    fn loot_only_from_the_start() {
+        let cfg = HuntConfig::default();
+        let mut m = HuntMonitor::default();
+        for t in 0..=200 {
+            let now = t as f64;
+            m.update(inp(now, false), &cfg);
+            if t % 40 == 0 {
+                m.loot(now, &cfg);
+            }
+            if t == 100 {
+                assert_eq!(m.status(&cfg), HuntStatus::Unknown);
+            }
+        }
+        assert_eq!(m.status(&cfg), HuntStatus::Looting);
+        assert!(m.incidents.is_empty());
     }
 }
