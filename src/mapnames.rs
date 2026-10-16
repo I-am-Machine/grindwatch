@@ -5,28 +5,47 @@
 //! Market Street, "Northern Cave Lu"), and OCR slips now and then ("Wrontera Market"). `canonical`
 //! takes such a read to the map's full name, and only when exactly one map fits: a price or a
 //! hunt must never land on a wrong map.
+//!
+//! A client in another language shows the map in it ("Sograt-Wüste", "Rue du marché de
+//! Prontera"; `assets/roz_maps_lang.tsv`, from the same tool), and the read keeps only the
+//! letters of ASCII ("Sograt-W ste", `hud::clean_map_name`). Such a read stands for the map's
+//! English name too, the one the market server and the logs keep.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../assets/roz_maps.tsv");
+/// The same maps under their names in the client's other languages: code, language, name.
+const OTHER_LANGUAGES: &str = include_str!("../assets/roz_maps_lang.tsv");
 
 /// A name read shorter than this is no basis for completing it.
 const MIN_PREFIX: usize = 6;
 
 struct Maps {
-    /// Every name once, with its key (`key`) and its kind (village, field, dungeon, ...).
+    /// Every English name once, with its key (`key`) and its kind (village, field, dungeon, ...).
     names: Vec<(String, &'static str, &'static str)>,
     by_key: HashMap<String, usize>,
+    /// Every name the client shows, in any of its languages, by its key, with the English names
+    /// (indexes into `names`) it stands for: more than one when maps share a name in a language
+    /// ("Westhöhle Karu" is West Cave Karu and Western Cave Karu).
+    shown: Vec<(String, Vec<usize>)>,
+    by_shown: HashMap<String, usize>,
 }
 
 fn maps() -> &'static Maps {
     static M: OnceLock<Maps> = OnceLock::new();
-    M.get_or_init(|| {
-        let mut m = Maps { names: Vec::new(), by_key: HashMap::new() };
-        for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
+    M.get_or_init(|| Maps::new(TABLE, OTHER_LANGUAGES))
+}
+
+impl Maps {
+    /// The maps of `table` (code, English name, kind) with their names in `other` (code,
+    /// language, name).
+    fn new(table: &'static str, other: &'static str) -> Maps {
+        let mut m = Maps { names: Vec::new(), by_key: HashMap::new(), shown: Vec::new(), by_shown: HashMap::new() };
+        let mut by_code: HashMap<&str, usize> = HashMap::new();
+        for line in table.lines().filter(|l| !l.starts_with('#')) {
             let mut f = line.split('\t');
-            let (Some(_code), Some(name)) = (f.next(), f.next()) else { continue };
+            let (Some(code), Some(name)) = (f.next(), f.next()) else { continue };
             let kind = f.next().unwrap_or("").trim();
             let k = key(name);
             match m.by_key.get(&k) {
@@ -35,16 +54,71 @@ fn maps() -> &'static Maps {
                     if m.names[i].2.is_empty() {
                         m.names[i].2 = kind;
                     }
+                    by_code.insert(code.trim(), i);
                 }
                 None if !k.is_empty() => {
+                    by_code.insert(code.trim(), m.names.len());
                     m.by_key.insert(k.clone(), m.names.len());
                     m.names.push((k, name.trim(), kind));
                 }
                 None => {}
             }
         }
+        for i in 0..m.names.len() {
+            let k = m.names[i].0.clone();
+            m.show(k, i);
+        }
+        for line in other.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = line.split('\t');
+            let (Some(code), Some(_lang), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+            let Some(&i) = by_code.get(code.trim()) else { continue };
+            // As the read keeps it ("Sograt-W ste"), and as an OCR that knows no "ü" reads it.
+            // Not where that is the English name of another map: the game's own language goes
+            // first, and its reads stay what they were ("Prontera", not Turkish "Prontera - İç"
+            // for Inside Prontera; Thai "West Cave Karu" for Western Cave Karu).
+            for k in [key(name), key(&plain_letters(name))] {
+                if m.by_key.get(&k).is_none_or(|&e| e == i) {
+                    m.show(k, i);
+                }
+            }
+        }
         m
-    })
+    }
+
+    /// The client shows the map `names[i]` under a name with key `k`.
+    fn show(&mut self, k: String, i: usize) {
+        if k.is_empty() {
+            return;
+        }
+        match self.by_shown.get(&k) {
+            Some(&s) if !self.shown[s].1.contains(&i) => self.shown[s].1.push(i),
+            Some(_) => {}
+            None => {
+                self.by_shown.insert(k.clone(), self.shown.len());
+                self.shown.push((k, vec![i]));
+            }
+        }
+    }
+}
+
+/// The name with its accented letters as the plain ones: "Sograt-Wüste" → "Sograt-Wuste",
+/// "Prontera-Marktstraße" → "Prontera-Marktstrasse". Other letters outside ASCII stay.
+fn plain_letters(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => "a".to_string(),
+            'ç' | 'Ç' => "c".to_string(),
+            'è' | 'é' | 'ê' | 'ë' | 'É' => "e".to_string(),
+            'ì' | 'í' | 'î' | 'ï' | 'ı' | 'Î' | 'İ' => "i".to_string(),
+            'ñ' => "n".to_string(),
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => "o".to_string(),
+            'ù' | 'ú' | 'û' | 'ü' => "u".to_string(),
+            'ğ' => "g".to_string(),
+            'ş' | 'Ş' => "s".to_string(),
+            'ß' => "ss".to_string(),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 /// Every map code of the client with the name it shows: ("moc_fild13", "Sograt Desert"), the
@@ -60,10 +134,11 @@ pub fn codes() -> impl Iterator<Item = (&'static str, &'static str)> {
         .filter(|(c, n)| !c.is_empty() && !n.is_empty())
 }
 
-/// Lower case, letters and digits, single spaces: "Morroc, the Desert City" → "morroc the desert city".
+/// Lower case, ASCII letters and digits, single spaces: "Morroc, the Desert City" → "morroc the
+/// desert city". Other letters part words as the read does: "Sograt-Wüste" → "sograt w ste".
 fn key(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -76,50 +151,87 @@ fn slips(len: usize) -> usize {
     (len / 6).min(2)
 }
 
-/// The full name of the map `read` stands for: the same name (case and signs aside), else the
-/// one name it is the start of (cut off by the field), else the one name whose start it is with
-/// an OCR slip or two. `None` when nothing fits or several maps would.
+/// The full (English) name of the map `read` stands for: the same name (case and signs aside),
+/// in any language of the client, else the one map whose name it is the start of (cut off by the
+/// field), else the one map whose name starts with it but for an OCR slip or two. `None` when
+/// nothing fits or several maps would.
 pub fn canonical(read: &str) -> Option<String> {
-    let m = maps();
-    let r = key(read.trim_end_matches(['.', '…', ' ']));
-    if r.is_empty() {
-        return None;
+    // The market reading asks for the same few names at every scan, the server for every row.
+    static SEEN: std::sync::Mutex<Option<HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(HashMap::new);
+    if let Some(full) = seen.get(read) {
+        return full.clone();
     }
-    if let Some(&i) = m.by_key.get(&r) {
-        return Some(m.names[i].1.to_string());
+    if seen.len() >= 1000 {
+        seen.clear();
     }
-    if r.chars().count() < MIN_PREFIX {
-        return None;
-    }
-    let only = |hits: Vec<usize>| -> Option<String> {
-        match hits.as_slice() {
-            [i] => Some(m.names[*i].1.to_string()),
-            _ => None,
+    let full = maps().canonical(read);
+    seen.insert(read.to_string(), full.clone());
+    full
+}
+
+impl Maps {
+    fn canonical(&self, read: &str) -> Option<String> {
+        let m = self;
+        let r = key(read.trim_end_matches(['.', '…', ' ']));
+        if r.is_empty() {
+            return None;
         }
-    };
-    // Cut off: the names it starts.
-    let starts: Vec<usize> = (0..m.names.len()).filter(|&i| m.names[i].0.starts_with(&r)).collect();
-    if !starts.is_empty() {
-        return only(starts);
-    }
-    // Misread: the names whose start (as long as the read) is a slip or two away; only the
-    // closest count, and only when one map is closest.
-    let len = r.chars().count();
-    let allowed = slips(len);
-    if allowed == 0 {
-        return None;
-    }
-    let mut best: Vec<(usize, usize)> = Vec::new();
-    for (i, (k, _, _)) in m.names.iter().enumerate() {
-        let head: String = k.chars().take(len).collect();
-        // A whole name shorter than the read compares as a whole.
-        let d = strsim::levenshtein(&r, &head);
-        if d <= allowed {
-            best.push((d, i));
+        // The map all `hits` (indexes into `shown`) stand for, if it is one.
+        let only = |hits: &mut dyn Iterator<Item = usize>| -> Option<String> {
+            let mut maps: Vec<usize> = hits.flat_map(|s| m.shown[s].1.iter().copied()).collect();
+            maps.sort_unstable();
+            maps.dedup();
+            match maps.as_slice() {
+                [i] => Some(m.names[*i].1.to_string()),
+                _ => None,
+            }
+        };
+        // The English names first, the game's own language: what an English client's read
+        // stood for, it still stands for.
+        if let Some(&i) = m.by_key.get(&r) {
+            return Some(m.names[i].1.to_string());
         }
+        if r.chars().count() < MIN_PREFIX {
+            return None;
+        }
+        // Cut off: the names it starts, English ones first.
+        let english: Vec<usize> = (0..m.names.len()).filter(|&i| m.names[i].0.starts_with(&r)).collect();
+        match english.as_slice() {
+            [i] => return Some(m.names[*i].1.to_string()),
+            [_, _, ..] => return None,
+            [] => {}
+        }
+        let starts: Vec<usize> = (0..m.shown.len()).filter(|&s| m.shown[s].0.starts_with(&r)).collect();
+        if !starts.is_empty() {
+            return only(&mut starts.into_iter());
+        }
+        // Misread: the names whose start (as long as the read) is a slip or two away; only the
+        // closest count, and only when one map is closest.
+        let len = r.chars().count();
+        let allowed = slips(len);
+        if allowed == 0 {
+            return None;
+        }
+        let mut best: Vec<(usize, usize)> = Vec::new();
+        for (s, (k, _)) in m.shown.iter().enumerate() {
+            let head: String = k.chars().take(len).collect();
+            // A whole name shorter than the read compares as a whole.
+            let d = strsim::levenshtein(&r, &head);
+            if d <= allowed {
+                best.push((d, s));
+            }
+        }
+        let min = best.iter().map(|b| b.0).min()?;
+        only(&mut best.into_iter().filter(|b| b.0 == min).map(|b| b.1))
     }
-    let min = best.iter().map(|b| b.0).min()?;
-    only(best.into_iter().filter(|b| b.0 == min).map(|b| b.1).collect())
+}
+
+/// The full English name of a map, if `name` is one (case and signs aside): "sograt desert" →
+/// "Sograt Desert". Unlike `canonical` it never completes, corrects or translates.
+pub fn full_name(name: &str) -> Option<String> {
+    maps().by_key.get(&key(name)).map(|&i| maps().names[i].1.to_string())
 }
 
 /// The kind of a map by its full name: "village", "field", "dungeon", "siege", "noname" or ""
@@ -157,6 +269,119 @@ mod tests {
         assert_eq!(canonical("Pront"), None, "too short to complete");
         assert_eq!(canonical("Zzzzzzzzzzzz"), None);
         assert_eq!(canonical(""), None);
+        // Reads of the own tracker that are no map (15.10.2026): never sent, never kept.
+        assert_eq!(canonical("Proht a Market S"), None);
+        assert_eq!(canonical("Como the Bea"), None);
+        assert_eq!(canonical("Cave 2F"), None);
+    }
+
+    #[test]
+    fn reads_of_clients_in_other_languages() {
+        // As the market server got them from German clients (16.10.2026), the umlauts dropped by
+        // the read (`hud::clean_map_name`).
+        assert_eq!(canonical("Nordfeld-H hle 2").as_deref(), Some("Nordfeld Cave 2F"));
+        assert_eq!(canonical("Sograt-W ste").as_deref(), Some("Sograt Desert"));
+        assert_eq!(canonical("Prontera-Marktst").as_deref(), Some("Prontera Market Street"));
+        // An OCR that reads "ü" as "u", "ß" as "ss".
+        assert_eq!(canonical("Sograt-Wuste").as_deref(), Some("Sograt Desert"));
+        assert_eq!(canonical("Nordfeld-Hohle 2").as_deref(), Some("Nordfeld Cave 2F"));
+        assert_eq!(canonical("Prontera-Marktstrasse").as_deref(), Some("Prontera Market Street"));
+        // French, Spanish.
+        assert_eq!(canonical("Rue du march de Pr").as_deref(), Some("Prontera Market Street"));
+        assert_eq!(canonical("D sert de Sograt").as_deref(), Some("Sograt Desert"));
+        assert_eq!(canonical("Desierto Sograt").as_deref(), Some("Sograt Desert"));
+        // One name for two maps: cut off before the town or the floor, or two maps under one
+        // German name.
+        assert_eq!(canonical("Rue du march de"), None, "Payon or Prontera");
+        assert_eq!(canonical("Nordfeld-H hle"), None, "1. or 2. Ebene");
+        assert_eq!(canonical("Westh hle Karu"), None, "West Cave Karu or Western Cave Karu");
+        // English reads stay as they were.
+        assert_eq!(canonical("Western Cave Karu").as_deref(), Some("Western Cave Karu"));
+        assert_eq!(canonical("West Cave Karu").as_deref(), Some("West Cave Karu"));
+    }
+
+    /// Every name of the client, in every language, cut as the field shows it and with the
+    /// letters the read drops: its own map or none, never another one.
+    #[test]
+    fn no_name_reads_as_another_map() {
+        let english: HashMap<&str, &str> = TABLE.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).map(|(c, rest)| (c, rest.split('\t').next().unwrap_or("").trim())).collect();
+        let read = |name: &str, n: usize| -> String { name.chars().take(n).map(|c| if c.is_ascii() { c } else { ' ' }).collect() };
+        // Per language: names, and those that name their map cut to 16 characters.
+        let mut known: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
+        let other = OTHER_LANGUAGES.lines().filter(|l| !l.starts_with('#')).filter_map(|l| {
+            let mut f = l.split('\t');
+            Some((f.next()?, f.next()?, f.next()?))
+        });
+        let m = maps();
+        // The maps whose own name (in some language) the read is: cut to "Orc Underground Cave",
+        // "Orc Underground Cave 2F" is that map, nothing tells them apart.
+        let named = |r: &str| -> Vec<&str> {
+            let k = key(r);
+            let shown = m.by_shown.get(&k).map(|&s| m.shown[s].1.clone()).unwrap_or_default();
+            m.by_key.get(&k).into_iter().copied().chain(shown).map(|i| m.names[i].1).collect()
+        };
+        // What an English client's read stands for goes first: Turkish "Alberta - İç" (Inside
+        // Alberta) reads "Alberta -", the start of Alberta, the Port City, as it always did.
+        let only_english = Maps::new(TABLE, "");
+        let mut english_first = 0;
+        let mut seen = std::collections::HashSet::new();
+        for (code, lang, name) in english.iter().map(|(c, n)| (*c, "en", *n)).chain(other) {
+            let want = english[code];
+            if !seen.insert((lang, name)) {
+                continue;
+            }
+            let mut ok = false;
+            for n in [12, 16, 20, usize::MAX] {
+                for r in [read(name, n), read(&plain_letters(name), n)] {
+                    let other_map = named(&r);
+                    if !other_map.is_empty() && !other_map.contains(&want) {
+                        continue;
+                    }
+                    if only_english.canonical(&r).is_some_and(|e| e != want) {
+                        english_first += 1;
+                        continue;
+                    }
+                    match canonical(&r) {
+                        Some(got) if got != want => panic!("{name:?} read as {r:?} gave {got:?}, is {want:?}"),
+                        Some(_) => ok |= n == 16,
+                        None => {}
+                    }
+                }
+            }
+            let k = known.entry(lang).or_default();
+            (k.0, k.1) = (k.0 + 1, k.1 + ok as usize);
+        }
+        println!("named cut to 16 characters (names, of them their map): {known:?}; {english_first} reads are an English name's");
+        // English names cut to 16 characters mostly name their map, as before (162 of 203 names
+        // on 16.10.2026; the rest are cut before the floor or the town that tells them apart).
+        assert!(known["en"].1 * 4 >= known["en"].0 * 3, "{:?}", known["en"]);
+    }
+
+    /// The other languages change no read of an English client: every English name, cut
+    /// anywhere, and the misreads above, give exactly what the English names alone give.
+    #[test]
+    fn english_reads_stay_as_they_were() {
+        let english = Maps::new(TABLE, "");
+        let mut reads: Vec<String> = ["Wrontera Market", "wrontera market", "Morroc the Deser", "Northern Cave Lu", "Nordfeld Cave", "Proht a Market S", "Como the Bea"].map(String::from).to_vec();
+        for (_, name) in codes() {
+            let chars: Vec<char> = name.chars().collect();
+            reads.extend((MIN_PREFIX..=chars.len()).map(|n| chars[..n].iter().collect::<String>()));
+            // A slip in the first letter, as "Wrontera".
+            reads.push(std::iter::once('W').chain(chars.iter().skip(1).take(15).copied()).collect());
+        }
+        let mut same = 0;
+        for r in &reads {
+            match english.canonical(r) {
+                Some(was) => {
+                    assert_eq!(canonical(r).as_deref(), Some(was.as_str()), "{r:?}");
+                    same += 1;
+                }
+                // A read the English names leave open stays open: Turkish "Payon - İç" (Inside
+                // Payon) reads "Payon", which an English client shows of no map.
+                None => assert_eq!(canonical(r), None, "{r:?}"),
+            }
+        }
+        assert!(same > 5_000, "{same}");
     }
 
     #[test]
