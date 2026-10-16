@@ -7,7 +7,9 @@ replay that also uses the picture): {"file": ".../X_panel.txt", "store": {...}, 
 {...}, "enchant_window": "...", "search": {"rows": [...]}}. The truth is `X_truth.json` next to
 the captures in grindwatch-data/fixtures/market (what each window really shows, labelled from
 the pictures and checked a second time). Prints the hit rate per field and the captures that
-went wrong. The rows of the Shop Search count by refine, item and price; one read with other
+went wrong. A store's rows count by item and price, forged and brewed pieces ("crafted") as their
+plain item, with a wrong maker as a wrong row; the rows of other players' stores are given apart
+(NPC shops and the player's own store go to no market). The rows of the Shop Search count by refine, item and price; one read with other
 cards than the window shows, or where no Shop Search is, is a wrong one. Their stores' titles
 count by the row's place on the page (truth "shop_name"); a row the pixels confirmed ("sure",
 row and title letter by letter) under another title than the window shows is a wrong title.
@@ -100,13 +102,41 @@ def main():
                 k = (key(base), row["price"])
                 got[k] += row.get("amount") or 1
                 got_names[k] = row["item"]
+            # Forged and brewed pieces ("crafted" of panelparse): the tracker sends each as the
+            # plain item with its maker, a row like the others. A maker other than the one the
+            # window shows is a wrong row.
+            makers = {}
+            for row in r.get("crafted") or []:
+                ref, base = split_refine(row["item"])
+                k = (key(base), row["price"])
+                got[k] += row.get("amount") or 1
+                got_names[k] = f"{row['item']} von {row['maker']}"
+                makers.setdefault(k, []).append(row["maker"])
+            shown = {}
+            for row in w["rows"]:
+                m = re.search(r"maker=([^;]+)", row.get("forged") or "")
+                if row["price"] > 0 and row["base_item"] and row.get("forged"):
+                    shown[(key(row["base_item"]), row["price"])] = (m.group(1) if m else row["forged"]).strip()
+            for k, ms in makers.items():
+                c["crafted_read"] += 1
+                if all(x == shown.get(k) for x in ms):
+                    c["crafted_maker_ok"] += 1
+                else:
+                    c["crafted_maker_wrong"] += 1
+                    fail("crafted_maker", stem, f"{k[0]} {k[1]}: maker read {ms}, the window shows {shown.get(k)!r}")
+            player = w["kind"] == "vending"
             for k, n in want.items():
                 c["rows_total"] += 1
                 c["pieces_total"] += n
+                c["prows_total"] += player
+                c["crafted_total"] += k in shown
                 if k in got:
                     c["rows_found"] += 1
+                    c["prows_found"] += player
+                    c["crafted_found"] += k in shown
                     if got[k] == n:
                         c["pieces_ok"] += 1
+                        c["ppieces_ok"] += player
                     else:
                         fail("amount", stem, f"{k[0]} {k[1]}: {n} pieces, read {got[k]}")
                 else:
@@ -235,6 +265,10 @@ def main():
     print("Händlername            ", rate("merchant_ok", "merchant_total"))
     print("Zeilen (Item + Preis)  ", rate("rows_found", "rows_total"))
     print("Stückzahl je Zeile     ", rate("pieces_ok", "rows_total"))
+    print("  Läden von Spielern   ", rate("prows_found", "prows_total"), "(ohne NPC-Läden und eigenen Laden)")
+    print("  Stückzahl dort       ", rate("ppieces_ok", "prows_total"))
+    print("  davon geschmiedet    ", rate("crafted_found", "crafted_total"))
+    print(f"  falsche Hersteller    {c['crafted_maker_wrong']:>4} von {c['crafted_read']} gelesenen")
     print(f"Falsche Zeilen          {c['rows_wrong']:>4} von {c['rows_read']} gelesenen")
     print(f"Läden, wo keiner ist    {c['store_false']:>4}")
     print("Itemfenster erkannt    ", rate("item_found", "item_total"))
