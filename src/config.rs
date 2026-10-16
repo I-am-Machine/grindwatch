@@ -79,7 +79,11 @@ pub struct AppConfig {
     pub hunt_flash: bool,
     pub hunt_sound: bool,
     pub compact: bool,
-    /// Weight share (in %) at which the inventory counts as full, as set for autohunt in the game.
+    /// Weight share (in %) at which the inventory counts as full: from there on the autohunt
+    /// picks nothing up. 70 by what the characters picked up (`gewicht-protokoll.csv` and
+    /// `loot-protokoll.csv` up to 16.10.2026, the whole weight read just before each find): 135
+    /// finds at 68 to 70 %, 3 just over 70 % (weight falling while drinking), none above 72 % in
+    /// about 850 readings while hunting there. Until 1.3.96 it was 68.
     pub weight_full_pct: f64,
     /// From this weight share (in %) the full warning (alert) comes.
     pub weight_warn_pct: f64,
@@ -787,7 +791,7 @@ impl Default for AppConfig {
             hunt_flash: true,
             hunt_sound: false,
             compact: false,
-            weight_full_pct: 68.0,
+            weight_full_pct: WEIGHT_FULL_PCT,
             weight_warn_pct: 67.0,
             weight_red_pct: default_weight_red(),
             weight_yellow_pct: default_weight_yellow(),
@@ -816,6 +820,10 @@ impl AppConfig {
             cfg.base_exp_table = default_base_table();
         }
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
+        // The old default, never set by the player (there is no switch for it): the real limit.
+        if cfg.weight_full_pct == OLD_WEIGHT_FULL_PCT {
+            cfg.weight_full_pct = WEIGHT_FULL_PCT;
+        }
         cfg.ocr.scale = cfg.ocr.scale.clamp(1, 6);
         // Before the single SP potion of the oldest files joins the lists: that one the player
         // chose. Until the next save writes the marker, the file still holds the old lists only,
@@ -1035,6 +1043,11 @@ mod tests {
         assert_eq!(back.telegram, tg);
         assert_eq!(back.poll_ms, 700);
         assert_eq!(back.weight_full_pct, 70.0);
+        // The old default of 68 % becomes the limit the characters show.
+        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 68.0}"#).unwrap();
+        assert_eq!(AppConfig::load(&p).weight_full_pct, 70.0);
+        std::fs::write(&p, r#"{"poll_ms": 700, "weight_full_pct": 65.0}"#).unwrap();
+        assert_eq!(AppConfig::load(&p).weight_full_pct, 65.0);
         tg.set_muted("Bandito", false);
         assert!(tg.muted.is_empty());
         tg.set_loots_nothing("V4nilla", false);
@@ -1217,6 +1230,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// See `AppConfig::weight_full_pct`.
+pub const WEIGHT_FULL_PCT: f64 = 70.0;
+const OLD_WEIGHT_FULL_PCT: f64 = 68.0;
 
 fn default_weight_red() -> f64 {
     60.0

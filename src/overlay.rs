@@ -217,6 +217,15 @@ fn status_line(hunt: &(Tone, String), autohunt: Option<bool>, full_secs: Option<
     }
 }
 
+/// `status_line` of a character: an inventory full only by its potions says so (nothing is
+/// picked up, but the autopot frees it by itself).
+fn full_status(hunt: &(Tone, String), c: &CharView) -> Option<(String, Color32)> {
+    if c.pots_over.is_some() && c.autohunt != Some(false) && !matches!(hunt.0, Tone::Bad | Tone::Warn) {
+        return Some(("Inventar voll durch Pots".into(), WARN));
+    }
+    status_line(hunt, c.autohunt, c.weight_full_secs)
+}
+
 fn row(c: &CharView) -> Row {
     let exp = match c.base_per_h {
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED),
@@ -241,7 +250,7 @@ fn row(c: &CharView) -> Row {
     });
     // A closed inventory: nothing about potions or weight can be told then. A setting in the
     // game that keeps the tracker from reading (battle log, name, minimap) as on the panels.
-    let status = status_line(&c.hunt, c.autohunt, c.weight_full_secs)
+    let status = full_status(&c.hunt, c)
         .or_else(|| inv_hint(c).map(|_| (if c.pots_active || c.conv_on { "Inventar zu oder falscher Tab" } else { "Inventar zu" }.to_string(), WARN)))
         .or_else(|| c.chat_hint.first().map(|h| (h.0.clone(), WARN)));
     let warn = status.is_some() || heavy || [&pots, &heal, &conv, &arrows].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
