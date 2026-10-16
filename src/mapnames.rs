@@ -9,7 +9,9 @@
 //! A client in another language shows the map in it ("Sograt-Wüste", "Rue du marché de
 //! Prontera"; `assets/roz_maps_lang.tsv`, from the same tool), and the read keeps only the
 //! letters of ASCII ("Sograt-W ste", `hud::clean_map_name`). Such a read stands for the map's
-//! English name too, the one the market server and the logs keep.
+//! English name too, the one the market server and the logs keep. The box read from its pixels
+//! (`hud::read_map_label`) keeps the letters and the client's cut ("Nordfeld-Höhle 2....") and
+//! takes the same way.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

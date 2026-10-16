@@ -59,6 +59,9 @@ pub(super) struct MarketUi {
     all_offers: bool,
     /// The order of the stores of the open item and of the pieces of the affix search.
     offer_sort: OfferSort,
+    /// Only vending shops or only buying stores, in the search, the affix search and the open
+    /// item's stores (`None`: both).
+    kind_filter: Option<StoreKind>,
     /// The piece opened from the offers (or a search by options): its card shows it like the
     /// game's item window. Kept as clicked, so it still shows when a refresh no longer lists it.
     piece: Option<Offer>,
@@ -165,6 +168,24 @@ const OFFER_SORTS: [(&str, OfferSort, &str); 3] = [
     ("Preis aufsteigend", OfferSort::PriceUp, "Günstigster Preis oben, bei gleichem Preis das neueste"),
     ("Preis absteigend", OfferSort::PriceDown, "Höchster Preis oben, bei gleichem Preis das neueste"),
 ];
+
+/// The choices of `MarketUi::kind_filter`: label, kind, tooltip.
+const KIND_FILTERS: [(&str, Option<StoreKind>, &str); 3] = [
+    ("Alle Läden", None, "Verkaufsstände und Kauf-Shops"),
+    ("Verkaufsstände", Some(StoreKind::Vending), "Nur wer das Item verkauft („bietet an“): dort kaufst du es"),
+    ("Kauf-Shops", Some(StoreKind::Buying), "Nur wer das Item ankauft („kauft an“): dort verkaufst du es"),
+];
+
+/// The background of a buying store's row: it buys, there is nothing to buy there.
+const BUY_ROW: Color32 = Color32::from_rgb(33, 62, 80);
+
+/// "in Kauf-Shops", for texts about what a filter of one kind found.
+fn kind_place(kind: StoreKind) -> &'static str {
+    match kind {
+        StoreKind::Vending => "in Verkaufsständen",
+        StoreKind::Buying => "in Kauf-Shops",
+    }
+}
 
 /// The offers in that order; at the same price the newest first.
 fn sorted_offers(offers: &[Offer], by: OfferSort) -> Vec<Offer> {
@@ -982,6 +1003,23 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(format!("Gesucht: {text}")).font(reg(11.5)).color(MUTED)).wrap()).on_hover_text(AFFIX_QUERY_TIP);
             }
         }
+        // Who: everyone, only who sells or only who buys; in the colours of their prices.
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new("Zeigen").font(reg(11.5)).color(MUTED));
+            for (label, kind, tip) in KIND_FILTERS {
+                let color = match kind {
+                    None => TEXT,
+                    Some(StoreKind::Vending) => BASE,
+                    Some(StoreKind::Buying) => JOB,
+                };
+                let on = self.market.kind_filter == kind;
+                if Self::chip(ui, label, color, on).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.market.kind_filter = kind;
+                }
+            }
+        });
         if changed {
             self.market.typed_at = Some(Instant::now());
             if self.market.selected.as_ref().map(|p| p.item.as_str()) != Some(self.market.query.trim()) {
@@ -991,8 +1029,9 @@ impl App {
         let q = self.market.query.trim().to_string();
         let affix = if self.market.affix_on { self.market.affix.trim().to_string() } else { String::new() };
         let by_affix = !affix.is_empty();
-        let key = market::affix_key(&q, &affix);
-        let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q) } else { market::affix_search(q, affix) };
+        let kind = self.market.kind_filter;
+        let key = if by_affix { market::affix_key(&q, &affix, kind) } else { market::search_key(&q, kind) };
+        let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q, kind) } else { market::affix_search(q, affix, kind) };
         // The server is asked for the names it has prices of: all of them (the most priced
         // first) when the page opens, then what matches the typed text once the typing paused.
         // The suggestions are ranked here, so a typo still finds the item. With options typed,
@@ -1041,16 +1080,22 @@ impl App {
             None if st.search.busy => muted(ui, "Suche…"),
             None => muted(ui, "Verbinde mit dem Markt…"),
             Some(Err(_)) => muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
-            Some(Ok(hits)) if hits.is_empty() && q.is_empty() => {
-                muted(ui, "Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier.")
-            }
-            Some(Ok(hits)) if hits.is_empty() => muted(ui, "Kein Item mit Preisen gefunden."),
+            Some(Ok(hits)) if hits.is_empty() && q.is_empty() => match kind {
+                None => muted(ui, "Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier."),
+                Some(StoreKind::Vending) => muted(ui, "In den letzten 7 Tagen hat niemand mit Grindwatch einen Verkaufsstand geöffnet."),
+                Some(StoreKind::Buying) => muted(ui, "In den letzten 7 Tagen hat niemand mit Grindwatch einen Kauf-Shop geöffnet. Sobald jemand im Spiel einen öffnet, steht hier, was dort angekauft wird."),
+            },
+            Some(Ok(hits)) if hits.is_empty() => match kind {
+                None => muted(ui, "Kein Item mit Preisen gefunden."),
+                Some(k) => muted(ui, &format!("Kein passendes Item {} der letzten 7 Tage.", kind_place(k))),
+            },
             Some(Ok(hits)) => {
                 // Without a search: what was seen last first. A search keeps the server's ranking.
                 let mut hits: Vec<_> = hits.iter().collect();
                 if q.is_empty() {
                     hits.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                    ui.label(RichText::new("Zuletzt gesehen").font(semi(11.5)).color(MUTED));
+                    let head = kind.map_or("Zuletzt gesehen".to_string(), |k| format!("Zuletzt {} gesehen", kind_place(k)));
+                    ui.label(RichText::new(head).font(semi(11.5)).color(MUTED));
                     ui.add_space(2.0);
                 }
                 for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
@@ -1067,28 +1112,44 @@ impl App {
         };
         // Only the answer to what is typed now (an older one stays while the same is asked again).
         let result = st.affix_search.result.as_ref().filter(|_| st.affix_search.key == key);
-        let hits = match result {
+        let all = match result {
             None if st.affix_search.busy || st.affix_search.key != key => return muted(ui, "Suche…"),
             None => return muted(ui, "Verbinde mit dem Markt…"),
             Some(Err(_)) => return muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
-            Some(Ok(h)) if h.is_empty() && item.is_empty() => return muted(ui, "Kein Stück mit diesen Affixen oder Karten gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."),
-            Some(Ok(h)) if h.is_empty() => return muted(ui, &format!("Kein {} mit diesen Affixen oder Karten gesehen.", item)),
             Some(Ok(h)) => h,
         };
-        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
+        // Of one kind of store only (the server asked does that too).
+        let kind = self.market.kind_filter;
+        let place = kind.map_or(String::new(), |k| format!(" {}", kind_place(k)));
+        let mut hits = sorted_offers(all, self.market.offer_sort);
+        hits.retain(|o| kind.is_none_or(|k| o.kind == k));
+        if hits.is_empty() && item.is_empty() {
+            return muted(ui, &format!("Kein Stück mit diesen Affixen oder Karten{place} gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."));
+        }
+        if hits.is_empty() {
+            return muted(ui, &format!("Kein {item} mit diesen Affixen oder Karten{place} gesehen."));
+        }
+        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten{place}", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
         if hits.len() > 1 {
             Self::sort_chips(ui, &OFFER_SORTS, &mut self.market.offer_sort);
         }
         ui.add_space(2.0);
-        let hits = sorted_offers(hits, self.market.offer_sort);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let tex = self.market.item_icon(ui.ctx(), &o.item);
             let p = ui.painter();
-            if row.hovered() {
-                p.rect_filled(r, CornerRadius::same(8), SURFACE);
-            }
             let selling = o.kind == StoreKind::Vending;
+            // A buying store on its own background: there is nothing to buy there.
+            if !selling {
+                p.rect_filled(r, CornerRadius::same(8), BUY_ROW);
+            }
+            if row.hovered() {
+                if selling {
+                    p.rect_filled(r, CornerRadius::same(8), SURFACE);
+                } else {
+                    p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, JOB.gamma_multiply(0.6)), StrokeKind::Inside);
+                }
+            }
             let color = if selling { BASE } else { JOB };
             let price = zeny_short(o.price as f64);
             let room = ((r.width() - 72.0 - price.chars().count() as f32 * 9.0) / 7.4).max(8.0) as usize;
@@ -1102,7 +1163,11 @@ impl App {
                 (c, _) => (c.into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join(" · "), AFFIX),
             };
             p.text(Pos2::new(x, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 56.0) / 6.4) as usize), reg(11.0), color);
-            let mut parts = vec![if selling { "bietet an" } else { "kauft an" }.to_string()];
+            // "kauft an" in the colour of the buying stores, the rest muted.
+            let what = p.layout_no_wrap(if selling { "bietet an" } else { "kauft an" }.to_string(), if selling { reg(11.0) } else { semi(11.0) }, if selling { MUTED } else { JOB });
+            let what_w = what.size().x;
+            p.galley(Pos2::new(x, top + 33.0 - what.size().y / 2.0), what, MUTED);
+            let mut parts = Vec::new();
             match (o.merchant.trim(), o.shop.trim()) {
                 ("", "") => {}
                 ("", s) => parts.push(cut(s, 24)),
@@ -1112,7 +1177,7 @@ impl App {
                 parts.push(place);
             }
             parts.push(ago(o.seen_at));
-            p.text(Pos2::new(x, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
+            p.text(Pos2::new(x + what_w, top + 33.0), Align2::LEFT_CENTER, format!(" · {}", parts.join(" · ")), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
             if shows_pos(o) {
                 tip.push(POS_TIP.into());
@@ -1148,8 +1213,17 @@ impl MarketUi {
         let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
         let tex = self.item_icon(ui.ctx(), &h.item);
         let p = ui.painter();
-        if selected || row.hovered() {
-            p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
+        // A price of buying stores on their background, as in the offers.
+        let buying = h.buying && h.price.is_some();
+        if selected {
+            p.rect_filled(r, CornerRadius::same(8), LINE);
+        } else if buying {
+            p.rect_filled(r, CornerRadius::same(8), BUY_ROW);
+            if row.hovered() {
+                p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, JOB.gamma_multiply(0.6)), StrokeKind::Inside);
+            }
+        } else if row.hovered() {
+            p.rect_filled(r, CornerRadius::same(8), SURFACE);
         }
         let mid = r.top() + 21.0;
         App::paint_icon(p, tex, r.left() + 8.0, mid);
@@ -1159,16 +1233,24 @@ impl MarketUi {
         if let Some(g) = options {
             p.galley(Pos2::new(x, mid + 1.0), g, AFFIX);
         }
-        let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, seen_when(h.last_seen), ago(h.last_seen));
+        // Of one kind of store the server counts its prices of the 7 days, else all ever seen.
+        let prices = match self.kind_filter {
+            None => if h.count == 1 { "Preis" } else { "Preise" },
+            Some(StoreKind::Vending) => if h.count == 1 { "Verkaufspreis in 7 Tagen" } else { "Verkaufspreise in 7 Tagen" },
+            Some(StoreKind::Buying) => if h.count == 1 { "Ankaufpreis in 7 Tagen" } else { "Ankaufpreise in 7 Tagen" },
+        };
+        let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), prices, seen_when(h.last_seen), ago(h.last_seen));
         p.text(Pos2::new(x, mid + 9.0 + extra), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
-        // What it goes for: sellers' median, or buyers' when nobody sells it.
-        let right = Pos2::new(r.right() - 12.0, mid);
+        // What it goes for: sellers' median, or buyers' when nobody sells it; which, under it.
+        let right = r.right() - 12.0;
         match h.price {
             Some(v) => {
-                p.text(right, Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), if h.buying { JOB } else { BASE });
+                let (color, word) = if h.buying { (JOB, "Ankauf") } else { (BASE, "Verkauf") };
+                p.text(Pos2::new(right, mid - 8.0), Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), color);
+                p.text(Pos2::new(right, mid + 9.0), Align2::RIGHT_CENTER, word, reg(10.5), color);
             }
             None => {
-                p.text(right, Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
+                p.text(Pos2::new(right, mid), Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
             }
         }
         let row = if pick.variant { row.on_hover_text(variant_tip(&pick)) } else { row };
@@ -1206,6 +1288,8 @@ impl MarketUi {
         }
         ui.ctx().request_repaint_after(due);
         let tex = self.item_icon(ui.ctx(), item);
+        // A piece open and shown (the filter of the kind of store can hide it).
+        let piece_shown = self.piece.as_ref().is_some_and(|p| self.kind_filter.is_none_or(|k| p.kind == k));
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1224,7 +1308,7 @@ impl MarketUi {
                     // The item's text; an open piece card shows it already.
                     let open = self.item_desc_open;
                     let label = RichText::new("Beschreibung").font(reg(12.5)).color(if open { TEXT } else { MUTED });
-                    if self.piece.is_none() && ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
+                    if !piece_shown && ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
                         self.item_desc_open = !open;
                     }
                 });
@@ -1244,7 +1328,7 @@ impl MarketUi {
             }
             // The item's text from the game, also when nobody offers it; with a piece open its card
             // shows it.
-            if self.item_desc_open && self.piece.is_none() {
+            if self.item_desc_open && !piece_shown {
                 ui.add_space(6.0);
                 egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1274,7 +1358,9 @@ impl MarketUi {
                     ui.add_space(8.0);
                     self.offers_list(ui, &d.offers);
                     // The piece opened: as listed now, else as it was clicked.
-                    let piece = self.piece.as_ref().map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
+                    // Not while the filter hides its kind of store (it shows again with it).
+                    let kind = self.kind_filter;
+                    let piece = self.piece.as_ref().filter(|p| kind.is_none_or(|k| p.kind == k)).map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
                     if let Some(piece) = piece {
                         ui.add_space(10.0);
                         self.piece_card(ui, item, &piece);
@@ -1292,20 +1378,36 @@ impl MarketUi {
     /// the merchant (descriptions on hover). A click on a row or "Details" opens the piece's card
     /// below the table.
     fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer]) {
+        let kind = self.kind_filter;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
-            ui.label(RichText::new("letzte 7 Tage").font(reg(11.5)).color(MUTED));
+            let sub = match kind {
+                None => "letzte 7 Tage",
+                Some(StoreKind::Vending) => "letzte 7 Tage, nur Verkaufsstände",
+                Some(StoreKind::Buying) => "letzte 7 Tage, nur Kauf-Shops",
+            };
+            ui.label(RichText::new(sub).font(reg(11.5)).color(MUTED));
         });
         ui.add_space(4.0);
         if offers.is_empty() {
             ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
             return;
         }
-        if offers.len() > 1 {
+        let mut list = sorted_offers(offers, self.offer_sort);
+        list.retain(|o| kind.is_none_or(|k| o.kind == k));
+        if list.is_empty() {
+            let text = match kind {
+                Some(StoreKind::Buying) => "Kein Kauf-Shop mit diesem Item in den letzten 7 Tagen, nur Verkaufsstände. „Alle Läden“ oben zeigt sie.",
+                _ => "Kein Verkaufsstand mit diesem Item in den letzten 7 Tagen, nur Kauf-Shops. „Alle Läden“ oben zeigt sie.",
+            };
+            ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(MUTED)).wrap());
+            return;
+        }
+        if list.len() > 1 {
             App::sort_chips(ui, &OFFER_SORTS, &mut self.offer_sort);
             ui.add_space(4.0);
         }
-        let offers = &sorted_offers(offers, self.offer_sort)[..];
+        let offers = &list[..];
         let all = self.all_offers;
         let shown = if all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
         let open = self.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
@@ -1315,9 +1417,12 @@ impl MarketUi {
         let head = |ui: &mut egui::Ui, t: &str| {
             ui.label(RichText::new(t).font(semi(11.0)).color(MUTED));
         };
-        // Striped, the open piece's row (the header is row 0) stands out.
+        // Striped, a buying store's row on its own background, the open piece's row (the header
+        // is row 0) stands out.
+        let buying: Vec<bool> = offers[..shown].iter().map(|o| o.kind == StoreKind::Buying).collect();
         let rows = move |row: usize, style: &egui::Style| match row {
             r if open.is_some_and(|i| i + 1 == r) => Some(LINE),
+            r if r >= 1 && buying.get(r - 1) == Some(&true) => Some(BUY_ROW),
             r if r % 2 == 1 => Some(style.visuals.faint_bg_color),
             _ => None,
         };
@@ -1340,7 +1445,8 @@ impl MarketUi {
                     if let Some(a) = o.amount.filter(|a| *a > 1) {
                         sub.push_str(&format!(" · {} Stk.", fmt_int(a as u64)));
                     }
-                    ui.add(egui::Label::new(RichText::new(sub).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
+                    let sub = if selling { RichText::new(sub).font(reg(10.5)).color(MUTED) } else { RichText::new(sub).font(semi(10.5)).color(JOB) };
+                    ui.add(egui::Label::new(sub).wrap_mode(egui::TextWrapMode::Extend));
                 });
                 if opens(price.response) {
                     clicked = Some(i);
@@ -2132,6 +2238,12 @@ mod tests {
         let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         grindwatch::imageops::save_png_rgba(&path.with_extension("preis.png"), &img).unwrap();
         m.offer_sort = OfferSort::Newest;
+        // Only the buying stores.
+        m.kind_filter = Some(StoreKind::Buying);
+        m.icons.clear();
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("kauf.png"), &img).unwrap();
+        m.kind_filter = None;
         // The search's list: the +9 armor with a Pupa Card, without card and options, and a piece
         // with options of its own, each its own entry with its own price, beside a material.
         const ARMOR: &str = "+9 Subjugation Team's Armor";
@@ -2151,6 +2263,8 @@ mod tests {
             hit(ARMOR, true, &[], &[], 9_500_000, 2, 600),
             hit("Subjugation Team's Ring", true, &[], &["INT +1"], 990_000, 1, 1200),
             hit("Elunium", false, &[], &[], 110_000, 14, 60),
+            // Nobody sells it, a buying store pays this much.
+            market::ItemHit { buying: true, ..hit("Oridecon", false, &[], &[], 90_000, 3, 900) },
         ];
         let _ = grindwatch::itemicons::get_now(ARMOR);
         let mut list = MarketUi::default();

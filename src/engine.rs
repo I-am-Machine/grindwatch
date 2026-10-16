@@ -74,6 +74,12 @@ const HUD_L: (i32, i32) = (48, 7);
 const NAME_DIAG_AFTER: f64 = 60.0;
 const NAME_DIAG_EVERY: f64 = 900.0;
 const NAME_SAVES: usize = 24;
+/// The name log in the debug folder (`Engine::name_log`): a line per read of a client without a
+/// name, the same line again only after `NAME_LOG_EVERY` seconds; past `NAME_LOG_MAX` bytes the
+/// file starts over (the old one kept as `namen-protokoll.alt.txt`).
+const NAME_LOG: &str = "namen-protokoll.txt";
+const NAME_LOG_EVERY: f64 = 30.0;
+const NAME_LOG_MAX: u64 = 1 << 20;
 /// Seconds between reads of the big window: it carries the HP and SP numbers.
 const BASIC_EVERY: f64 = 1.5;
 /// Level readings kept, and how many must agree before the level shown changes.
@@ -234,9 +240,9 @@ fn plan_text(plan: &[grindwatch::storageplan::Run], _invs: &[grindwatch::storage
     text
 }
 
-/// Seconds an incident waits before it goes out (a character change must not look like a death):
-/// at least this long and until the header shows the same character again, at most the second.
-const INCIDENT_HOLD: f64 = 45.0;
+/// An incident whose character the header has not shown again since goes out after this many
+/// seconds anyway: a header that stays unreadable must not swallow it. Nothing is ever dropped
+/// because of time, only because of what the client showed (see `flush_events`).
 const INCIDENT_HOLD_MAX: f64 = 180.0;
 /// A new portrait must be seen this often, over at least this many seconds, before it replaces
 /// the stored one (the first portrait of a character is taken at once).
@@ -1363,6 +1369,8 @@ struct Client {
     /// whether one of the Basic Information window without HP or SP was kept this run.
     name_diag_from: f64,
     vitals_diag: bool,
+    /// The last line of the name log for this client and when it was written (`Engine::name_log`).
+    name_log: Option<(String, f64)>,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1402,6 +1410,9 @@ struct Client {
     /// When the HUD came back after the client was out of the game. Waits (no EXP, SP dry,
     /// standing still) count from here, never through the time outside.
     back_at: f64,
+    /// The autohunt icon on the last live picture of the confirmed map (whether it hunted there
+    /// when it leaves it).
+    hunt_on_map: Option<AutoHunt>,
     /// The open equipment window (x, y, w, h in client pixels, see `equip::window_rect`), and
     /// the place (`portrait::equip_panel`) it was last seen at, kept after it closed: the game
     /// opens it there again (see `equip_probe`).
@@ -1469,6 +1480,19 @@ enum NameStep {
     Took { switched: bool },
     /// A new name held: the client takes it once the name book confirms it.
     Confirm(String),
+}
+
+/// What became of a name read, in words for the name log (`Engine::name_log`).
+fn step_text(step: &NameStep, c: &Client, now: f64) -> String {
+    match step {
+        NameStep::Junk => "kein Name".into(),
+        NameStep::Took { .. } => format!("übernommen: „{}“", c.name.as_deref().unwrap_or("?")),
+        NameStep::Kept => match &c.switch {
+            Some(p) => format!("Lesung {} von {} über {:.0} Sekunden für „{}“", p.reads, namebook::CONFIRM_READS, now - p.first, p.name),
+            None => "bleibt".into(),
+        },
+        NameStep::Confirm(n) => format!("„{n}“ zu bestätigen"),
+    }
 }
 
 impl Client {
@@ -1574,6 +1598,7 @@ impl Client {
             inv_search_at: 0.0,
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
+            name_log: None,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -1593,6 +1618,7 @@ impl Client {
             charselect_text: None,
             confirm: false,
             back_at: f64::NEG_INFINITY,
+            hunt_on_map: None,
             equip_win: None,
             equip_at: None,
         }
@@ -1655,6 +1681,7 @@ impl Client {
         self.map_fresh = false;
         self.market_held.clear();
         self.autohunt = None;
+        self.hunt_on_map = None;
         self.hp = None;
         self.sp = None;
         self.position = None;
@@ -1680,6 +1707,7 @@ impl Client {
         self.map_fp = None;
         self.map_scan = 0;
         self.autohunt = None;
+        self.hunt_on_map = None;
         self.position = None;
         self.hp = None;
         self.sp = None;
@@ -2019,24 +2047,16 @@ fn typical_bar_len(counts: &HashMap<u32, u32>) -> Option<u32> {
     (best.saturating_sub(1)..=best + 1).filter(|k| counts.contains_key(k)).max_by_key(|k| counts[k])
 }
 
-/// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
-/// Lut" are one map read slightly differently).
-/// Whether a reported death turned out to be none, from what the client showed after it (`at`):
-/// hunting again, or back on the map it was on (a relog shows the same signs as a death for a
-/// moment: HP gone, another or no map name, autohunt off). `None` while the map was not read
-/// since; other incidents are never undone here.
-///
-/// HP 0 itself is seen, not guessed: only a relog since (out of the game and back) undoes it,
-/// when the character is back alive on its map. Without one, alive again on the spot is a
-/// resurrection (a priest, a leaf), and the autohunt icon keeps showing on while the
-/// character lies dead: both once dropped every such death (I-Farm-Everything, 16.10.2026).
-fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) -> Option<bool> {
+/// Whether a death guessed from a map change turned out to be none, from what the client showed
+/// after it (`at`) and after a relog since: hunting again, or back on the map it was on (a
+/// relog shows the same signs as a death for a moment: another or no map name, autohunt off).
+/// `None` while the map was not read since. HP 0 is never held (it is seen, not guessed), other
+/// incidents are never undone here.
+fn death_undone(inc: &Incident, c: &Client, at: f64) -> Option<bool> {
     let from = match inc {
         Incident::Respawn { from, .. } | Incident::Town { from, full: None, .. } => from.as_str(),
-        Incident::HpZero if c.back_at > at => event_map?,
         _ => return Some(false),
     };
-    // What the client showed after the report, and after a relog since.
     let after = at.max(c.back_at);
     if c.hud_at > after && c.autohunt == Some(AutoHunt::On) {
         return Some(true);
@@ -2044,11 +2064,11 @@ fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) ->
     if c.map_at <= after {
         return None;
     }
-    let back = c.map.as_deref().is_some_and(|m| same_map(m, from));
-    let alive = c.hp.is_some_and(|h| h.cur > 0);
-    Some(back && (alive || !matches!(inc, Incident::HpZero)))
+    Some(c.map.as_deref().is_some_and(|m| same_map(m, from)))
 }
 
+/// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
+/// Lut" are one map read slightly differently).
 fn same_map(a: &str, b: &str) -> bool {
     let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (key(a), key(b));
@@ -2688,7 +2708,7 @@ struct Engine {
     /// of this tick, handed to the alerts and the Telegram thread in `publish`.
     watches: HashMap<String, CharWatch>,
     events: Vec<NotifyEvent>,
-    /// Incidents waiting for `INCIDENT_HOLD` seconds before they go out, with when they came.
+    /// Incidents waiting for the client to show what they were (see `flush_events`), with when they came.
     held: Vec<(NotifyEvent, f64)>,
     notifier: Option<Notifier>,
     /// The version of the name book last checked for removed names (see `drop_removed_names`).
@@ -3470,6 +3490,11 @@ impl Engine {
                     return None;
                 }
                 map_fp = Some(fp);
+                // The name in the window font, read exactly: the floor of "Nordfeld-Höhle 2...."
+                // the OCR loses, and no OCR time. The OCR only where the pixels give no map.
+                if let Some(full) = hud::read_map_label(&crop).and_then(|t| grindwatch::mapnames::canonical(&t)) {
+                    return Some(full);
+                }
                 let t = Instant::now();
                 let lines = self.ocr_lines(&crop, scale, None);
                 ocr_dur = t.elapsed();
@@ -3599,13 +3624,27 @@ impl Engine {
         if !frozen {
             c.hud_at = now;
         }
-        if let Some(state) = hud::autohunt_state(&frame) {
+        let hunt_state = hud::autohunt_state(&frame);
+        if let Some(state) = hunt_state {
             c.autohunt = Some(state);
             // A frozen picture keeps showing the last state, so does one behind the "connection
             // lost" box: no news about hunting (an "on" there would end the lost connection).
             if let (true, Some(n)) = (picture_live(frozen, c.disconnected), &c.name) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 self.events.extend(w.autohunt(now, state));
+            }
+        }
+        if let (Some(m), true) = (&map, picture_live(frozen, c.disconnected)) {
+            // The icon on a picture of the confirmed map: whether it hunted there, for when it
+            // leaves (pictures of the next map come before that one is confirmed).
+            if let (Some(state), true) = (hunt_state, c.map.as_ref().is_some_and(|cur| same_map(cur, m))) {
+                c.hunt_on_map = Some(state);
+            }
+            // Alive again (HP read since the death) on the map it died on: resurrected there.
+            if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
+                if w.died_on().is_some_and(|d| same_map(d, m)) {
+                    w.alive_on_death_map();
+                }
             }
         }
         if let Some(sig) = hud::position_signature(&frame).or_else(|| minimap.and_then(|at| grindwatch::minimap::position_signature(&frame, at))) {
@@ -3645,11 +3684,12 @@ impl Engine {
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
                 }
-                // From a farm map into a town: respawned at the save point.
+                // From a farm map where it hunted into a town: respawned at the save point.
+                let hunt_there = if left.is_some() { c.hunt_on_map.take() } else { None };
                 if let (Some(n), Some(b)) = (&c.name, &best) {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                     match &left {
-                        Some(old) => self.events.extend(w.map_changed(now, old, b, self.cfg.weight_full_pct / 100.0)),
+                        Some(old) => self.events.extend(w.map_changed(now, old, b, self.cfg.weight_full_pct / 100.0, hunt_there)),
                         None => w.set_map(b),
                     }
                 }
@@ -4275,8 +4315,13 @@ impl Engine {
         if let Some((lv, raw)) = names::read_header_exact(&img) {
             let Some(c) = self.clients.get_mut(&id) else { return };
             let before = c.name.clone();
-            let step = c.header_read(lv, &raw, true, &mut self.shared.lock().unwrap().names, now);
+            let mut shared = self.shared.lock().unwrap();
+            let why = shared.names.explain(&raw, true);
+            let step = c.header_read(lv, &raw, true, &mut shared.names, now);
+            drop(shared);
+            let text = format!("Zeile über der HP-Leiste aus den Pixeln: Lv.{lv} „{raw}“ ({why}), {}", step_text(&step, c, now));
             self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+            self.name_log(id, text, now);
             return;
         }
         self.ocr_left = self.ocr_left.saturating_sub(1);
@@ -4307,13 +4352,28 @@ impl Engine {
         if read.is_none() && anchors.is_empty() {
             self.find_character_window(id, w, now);
         }
+        let ocr: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let mut text = format!("Zeile über der HP-Leiste mit OCR {ocr:?}: ");
         let Some(c) = self.clients.get_mut(&id) else { return };
         let before = c.name.clone();
-        let step = match read {
-            Some((lv, raw)) => c.header_read(lv, &raw, false, &mut self.shared.lock().unwrap().names, now),
-            None => NameStep::Junk,
+        let step = match &read {
+            Some((lv, raw)) => {
+                let mut shared = self.shared.lock().unwrap();
+                text.push_str(&format!("Lv.{lv} „{raw}“ ({})", shared.names.explain(raw, false)));
+                c.header_read(*lv, raw, false, &mut shared.names, now)
+            }
+            None if anchors.is_empty() => {
+                text.push_str("keine Zeile „Lv.“ zu sehen");
+                NameStep::Junk
+            }
+            None => {
+                text.push_str("Zeile da, Name nicht sicher lesbar");
+                NameStep::Junk
+            }
         };
+        text.push_str(&format!(", {}", step_text(&step, c, now)));
         self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+        self.name_log(id, text, now);
     }
 
     /// Reads the big "Basic Information" window at `at`: name and level like the small line, and
@@ -4339,17 +4399,24 @@ impl Engine {
         // The name from the window's pixels where they show the window (exact, every letter a
         // name may have), OCR's only where they do not; a window whose name the pixels do not
         // give has none (no OCR guess at a name with letters OCR cannot tell).
-        let named: Option<(String, bool)> = match read.as_ref().map(|b| (b, grindwatch::basicinfo::pixel_name(&img, b.short))) {
-            Some((_, Some(Some(n)))) if names::plausible_exact(&n) => Some((n, true)),
-            Some((b, None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
+        let pixel = read.as_ref().map(|b| grindwatch::basicinfo::pixel_name(&img, b.short));
+        let named: Option<(String, bool)> = match (&read, &pixel) {
+            (Some(_), Some(Some(Some(n)))) if names::plausible_exact(n) => Some((n.clone(), true)),
+            (Some(b), Some(None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
             _ => None,
+        };
+        let pixel_text = match &pixel {
+            Some(Some(Some(n))) => format!("„{n}“"),
+            Some(Some(None)) => "nicht lesbar".to_string(),
+            Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
+            None => "-".to_string(),
         };
         let read = read.map(|b| match &named {
             Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
             _ => b,
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
-            self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
+            self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
         } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
             // Name read, but no HP or SP: one picture per client and run shows why.
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
@@ -4369,8 +4436,10 @@ impl Engine {
                 });
             }
         }
+        let ocr: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
         let Some(c) = self.clients.get_mut(&id) else { return };
         let Some(b) = read else {
+            let text = format!("Basic Information bei {at:?}: nicht erkannt (OCR {ocr:?}), Fehlversuch {}", c.basic_misses + 1);
             // Not there on a few reads in a row (closed, switched to the small line, dragged
             // away, or a tooltip over it): looked for anew.
             c.basic_misses += 1;
@@ -4382,14 +4451,26 @@ impl Engine {
                 c.header_fp = None;
                 c.basic_weight = None;
             }
+            self.name_log(id, text, now);
             return;
         };
         c.basic_misses = 0;
         let before = c.name.clone();
+        let mut text = format!(
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}, Name aus den Pixeln: {pixel_text}",
+            if b.short { "klein" } else { "groß" },
+            b.name,
+            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
+        );
         let step = match (b.level, &named) {
-            (Some(lv), Some((n, exact))) => c.header_read(lv, n, *exact, &mut self.shared.lock().unwrap().names, now),
+            (Some(lv), Some((n, exact))) => {
+                let mut shared = self.shared.lock().unwrap();
+                text.push_str(&format!(" ({})", shared.names.explain(n, *exact)));
+                c.header_read(lv, n, *exact, &mut shared.names, now)
+            }
             _ => NameStep::Junk,
         };
+        text.push_str(&format!(", {}", step_text(&step, c, now)));
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
         c.basic_short = b.short;
@@ -4420,6 +4501,7 @@ impl Engine {
         let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        self.name_log(id, text, now);
         if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
             c.header_fp = None;
         }
@@ -4445,22 +4527,27 @@ impl Engine {
                 if let Some(c) = self.clients.get_mut(&id) {
                     (c.win_at, c.header_fp, c.next_header) = (at, None, now);
                 }
+                self.name_log(id, format!("Suche: Zeile über der HP-Leiste bei {at:?} gefunden"), now);
                 return;
             }
         }
         // The classic windows by their title button, each read until one is the character window.
         let (bw, bh) = grindwatch::basicinfo::SIZE;
-        for at in grindwatch::basicinfo::windows(&frame).into_iter().take(6) {
+        let buttons = grindwatch::basicinfo::windows(&frame);
+        let mut others = Vec::new();
+        for at in buttons.iter().copied().take(6) {
             self.ocr_left = self.ocr_left.saturating_sub(1);
             let crop = frame.crop(at.0, at.1, bw, bh);
             let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&crop), 3, Some(true)).unwrap_or_default();
             if grindwatch::basicinfo::parse(&lines).is_none() {
                 self.name_diag(id, "kandidat", &crop, &lines, format!("Fenster mit Titelknopf bei {:?}, kein Charakterfenster", at), now);
+                others.push(lines.first().map_or(String::new(), |l| l.text.clone()));
                 continue;
             }
             if let Some(c) = self.clients.get_mut(&id) {
                 (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
             }
+            self.name_log(id, format!("Suche: Basic Information am Titelknopf bei {at:?} gefunden"), now);
             return;
         }
         // Else OCR of the top left, and more rarely of the whole picture.
@@ -4473,11 +4560,45 @@ impl Engine {
             }
             lines = self.ocr_tiles(&frame, true);
         }
-        let Some(t) = grindwatch::basicinfo::title(&lines) else { return };
+        let Some(t) = grindwatch::basicinfo::title(&lines) else {
+            let text = format!("Suche: kein Charakterfenster ({} Fenster mit Titelknopf, keins davon: {others:?}; OCR oben links ohne Titel)", buttons.len());
+            self.name_log(id, text, now);
+            return;
+        };
         let (dx, dy) = grindwatch::basicinfo::FROM_TITLE;
         let at = (t.x.round() as i32 + dx, t.y.round() as i32 + dy);
         if let Some(c) = self.clients.get_mut(&id) {
             (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+        }
+        self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
+    }
+
+    /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
+    /// confirming one after a lobby screen: which way its name was read this time, what OCR and
+    /// the pixels gave, what the name book made of it. The same line again only after
+    /// `NAME_LOG_EVERY` seconds. A player whose character stays at "Name wird erkannt…" sends this
+    /// one file: it says where the name got lost.
+    fn name_log(&mut self, id: isize, what: String, now: f64) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if c.name.is_some() && !c.confirm {
+            c.name_log = None;
+            return;
+        }
+        if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
+            return;
+        }
+        c.name_log = Some((what.clone(), now));
+        let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+        let line = format!("{}  {}  Client {}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), win + 1, what);
+        let dir = data_dir().join("debug");
+        let path = dir.join(NAME_LOG);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
+            let _ = std::fs::rename(&path, dir.join(NAME_LOG.replace(".txt", ".alt.txt")));
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
         }
     }
 
@@ -5551,13 +5672,14 @@ impl Engine {
         for w in self.watches.values_mut() {
             self.events.extend(w.remind(now));
         }
-        // Incidents wait a little before they go out: a character change on a client (logging
-        // out to another character) looks like a death or a stop for a moment. If the
-        // character is no longer on its client by then, or another name shows in the header,
-        // it was a change, not an incident.
+        // Incidents guessed from a map change or a stop wait until the client shows what they
+        // were: a character change (logging out to another character) looks like a death or a
+        // stop for a moment. Another name in the header or the character gone: a change. The
+        // same character read again, and the map since: it stands. HP 0 is seen, not guessed,
+        // and no change shows it: it goes out at once.
         let mut ready = Vec::new();
         for e in std::mem::take(&mut self.events) {
-            if matches!(e.what, What::Incident(_)) && e.since.is_none() {
+            if matches!(e.what, What::Incident(ref i) if *i != Incident::HpZero) && e.since.is_none() {
                 self.held.push((e, now));
             } else {
                 ready.push(e);
@@ -5570,11 +5692,11 @@ impl Engine {
             let closed = matches!(e.what, What::Incident(Incident::Closed));
             let gone = client.is_none() && !closed;
             // Still the same character after the incident: its name read again in the header.
-            let confirmed = closed || client.is_some_and(|c| c.name_seen > at + 1.0);
+            let confirmed = closed || client.is_some_and(|c| c.name_seen > at);
             // A death is checked against what the client shows since: back on its map and alive,
             // or hunting again, it was a relog (or a misread map), not a death.
             let undone = match (&e.what, client) {
-                (What::Incident(inc), Some(c)) => death_undone(inc, e.map.as_deref(), c, at),
+                (What::Incident(inc), Some(c)) => death_undone(inc, c, at),
                 _ => Some(false),
             };
             if changing || gone || undone == Some(true) {
@@ -5589,7 +5711,7 @@ impl Engine {
                     "zurück auf der Map oder jagt wieder (Relog)"
                 };
                 death_note(&e.char, &format!("verworfen: {:?} ({})", e.what, why));
-            } else if now - at >= INCIDENT_HOLD && (confirmed || now - at >= INCIDENT_HOLD_MAX) && (undone == Some(false) || now - at >= INCIDENT_HOLD_MAX) {
+            } else if (confirmed && undone == Some(false)) || now - at >= INCIDENT_HOLD_MAX {
                 ready.push(e);
             } else {
                 keep.push((e, at));
@@ -6475,50 +6597,41 @@ mod tests {
         c.autohunt = Some(AutoHunt::Off);
         c.hud_at = 90.0;
         // Nothing read since the report: wait.
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), None);
+        assert_eq!(death_undone(&respawn, &c, 100.0), None);
         // Logged out and in again: back on the same map.
         c.map_at = 130.0;
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(true));
         // Respawned in a town: a death.
         c.map = Some("Prontera".into());
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(false));
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(false));
         // Hunting again: no death, wherever it is.
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
-        // HP 0 on the map: undone only by a relog that brings it back alive there.
-        let mut d = Client::new(2);
-        d.map = Some("Payon Forest".into());
-        d.map_at = 130.0;
-        d.hp = Some(Vital { cur: 0, max: 3000 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false));
-        d.back_at = 120.0;
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false), "relogged, still dead");
-        d.hp = Some(Vital { cur: 2400, max: 3000 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(true));
-        d.map_at = 110.0;
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), None, "map not read since the relog");
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(true));
+        // Out of the game since: only what it showed after coming back counts.
+        c.back_at = 128.0;
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(false), "icon read before the relog");
+        c.map_at = 127.0;
+        assert_eq!(death_undone(&respawn, &c, 100.0), None, "map read before the relog");
         // Other incidents are not checked here.
-        assert_eq!(death_undone(&Incident::Disconnected, None, &d, 100.0), Some(false));
+        assert_eq!(death_undone(&Incident::Disconnected, &c, 100.0), Some(false));
     }
 
     #[test]
-    fn resurrection_on_the_spot_is_still_a_death() {
+    fn hp_zero_is_never_undone() {
         // I-Farm-Everything, 16.10.2026 in Nordfeld Cave 2F: HP 0, the autohunt icon still on
-        // while it lay there, resurrected on the spot within the hold. Only "Autohunt gestoppt"
-        // went out a minute later.
+        // while it lay there, resurrected on the spot. The death was held 45 s and dropped as
+        // "hunting again" or "alive on its map"; only "Autohunt gestoppt" went out. HP 0 is no
+        // longer held at all, and nothing the client shows afterwards takes it back.
         let mut c = Client::new(1);
         c.map = Some("Nordfeld Cave 2F".into());
         c.map_at = 130.0;
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
-        c.hp = Some(Vital { cur: 0, max: 3393 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "icon on while dead");
-        c.autohunt = Some(AutoHunt::Off);
         c.hp = Some(Vital { cur: 340, max: 3393 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected");
-        c.autohunt = Some(AutoHunt::On);
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected, hunting again");
+        assert_eq!(death_undone(&Incident::HpZero, &c, 100.0), Some(false));
+        c.back_at = 120.0;
+        assert_eq!(death_undone(&Incident::HpZero, &c, 100.0), Some(false));
     }
 
     #[test]
