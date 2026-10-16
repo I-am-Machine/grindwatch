@@ -195,6 +195,27 @@ impl PaceLog {
         })
     }
 
+    /// Takes out the pieces with EXP the server would not take (`mapshare::exp_implausible`) and
+    /// returns them with character and map, so the own map values can give their EXP back. Until
+    /// 16.10.2026 two windows under one name could add up to such a piece (see
+    /// `mapshare::Collector`).
+    pub fn drop_implausible(&mut self) -> Vec<(String, String, Quarter)> {
+        let mut out = Vec::new();
+        for (char, maps) in &mut self.chars {
+            for (map, qs) in maps.iter_mut() {
+                qs.retain(|q| {
+                    let bad = crate::mapshare::exp_implausible(q.exp, q.secs);
+                    if bad {
+                        out.push((char.clone(), map.clone(), *q));
+                    }
+                    !bad
+                });
+            }
+        }
+        self.dirty |= !out.is_empty();
+        out
+    }
+
     pub fn reset_all(&mut self) {
         self.chars.clear();
         self.dirty = true;
@@ -279,6 +300,49 @@ mod tests {
             few.add("A", &Piece { map: "M".into(), level: Some(60), to: i * 900, exp_secs: 900.0, base_exp: 1e6, ..Default::default() });
         }
         assert_eq!(few.prior("A", "M", 60).unwrap().spread(900.0), None);
+    }
+
+    /// OnlyAutoHunt's quarter hours on Nordfeld Cave 2F at level 63 (16.10.2026, 03:18 to 07:48,
+    /// `tempo-verlauf.json`, EXP), and the one of 08:03 two windows under its name made.
+    const ONLY: [f64; 19] = [
+        1632259.0, 1758167.0, 1587126.0, 1803231.0, 1549865.0, 1613298.0, 1537584.0, 1557200.0, 1506040.0, 1922608.0, 2050901.0, 1833487.0, 1619353.0, 1614011.0, 1656634.0, 2050818.0, 1988520.0,
+        1994919.0, 1839594.0,
+    ];
+    const ONLY_BAD: (f64, f64) = (880.6047788999967, 4395408749.76447);
+
+    #[test]
+    fn a_quarter_hour_the_server_would_not_take_goes() {
+        let piece = |i: usize, secs: f64, exp: f64| Piece { map: "Nordfeld Cave 2F".into(), level: Some(63), to: 1_792_116_000 + 900 * i as i64, exp_secs: secs, base_exp: exp, ..Default::default() };
+        let mut log = PaceLog::default();
+        let mut own = crate::mapshare::OwnMaps::default();
+        for (i, e) in ONLY.iter().enumerate() {
+            log.add("OnlyAutoHunt", &piece(i, 901.0, *e));
+            own.add("OnlyAutoHunt", &piece(i, 901.0, *e));
+        }
+        let bad = piece(ONLY.len(), ONLY_BAD.0, ONLY_BAD.1);
+        log.add("OnlyAutoHunt", &bad);
+        own.add("OnlyAutoHunt", &bad);
+        // With it these 20 quarter hours make 886 M EXP/h (the 61 of level 63 in the file made
+        // 314 M EXP/h: "Level-Up in 17 min" for 88 M EXP left).
+        let before = log.prior("OnlyAutoHunt", "Nordfeld Cave 2F", 63).unwrap();
+        assert!(before.rate > 8e8, "{}", before.rate);
+        let dropped = log.drop_implausible();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!((dropped[0].0.as_str(), dropped[0].1.as_str(), dropped[0].2.exp), ("OnlyAutoHunt", "Nordfeld Cave 2F", ONLY_BAD.1));
+        assert!(log.dirty && log.drop_implausible().is_empty());
+        for (char, map, q) in &dropped {
+            own.take_back(char, map, q.secs, q.exp);
+        }
+        let after = log.prior("OnlyAutoHunt", "Nordfeld Cave 2F", 63).unwrap();
+        let mean = ONLY.iter().sum::<f64>() / (ONLY.len() as f64 * 901.0) * 3600.0;
+        assert!((after.rate - mean).abs() < 1.0 && (after.rate / 1e6 - 7.0).abs() < 0.1, "{}", after.rate);
+        assert_eq!(after.pieces, ONLY.len());
+        assert!((own.rates("Nordfeld Cave 2F").0.unwrap() - mean).abs() < 1.0);
+        // 46.1 % of level 63 left (190,464,100 EXP), two hours of the session at 5.4 M EXP/h:
+        // about 15 hours, not 17 minutes.
+        let left = 0.461 * 190_464_100.0;
+        let (rate, _) = blend(Some((5.4e6, 2.0 * 3600.0)), Some(&after)).unwrap();
+        assert!(left / rate > 12.0 && left / rate < 16.0, "{} h", left / rate);
     }
 
     #[test]

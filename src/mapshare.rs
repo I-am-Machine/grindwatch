@@ -44,6 +44,14 @@ pub const MAX_EXP_PER_H: f64 = 1e10;
 pub const MAX_WEIGHT_GAIN: f64 = 30_000.0;
 pub const MAX_PIECES: usize = 200;
 
+/// Base EXP the server does not take (faster than `MAX_EXP_PER_H`, or measured in under a
+/// second): a counting error, not hunting. The tracker drops it as well before it goes into the
+/// own map values and the pace history.
+pub fn exp_implausible(base_exp: f64, exp_secs: f64) -> bool {
+    let per_h = if exp_secs > 0.0 { base_exp / exp_secs * 3600.0 } else { f64::INFINITY };
+    base_exp > 0.0 && per_h > MAX_EXP_PER_H || exp_secs > 0.0 && exp_secs < 1.0
+}
+
 /// One character on one map for a while.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -107,9 +115,13 @@ struct Open {
     piece: Piece,
     /// Unix seconds of the last value added.
     touched: i64,
+    /// Engine time of the last tick whose EXP seconds and kill seconds were counted: two windows
+    /// under one name count the time once.
+    exp_at: f64,
+    kill_at: f64,
 }
 
-/// What the character's counters were at the last update, to take the difference.
+/// What the character's counters on one window were at the last update, to take the difference.
 #[derive(Clone, Debug, PartialEq)]
 struct Mark {
     map: String,
@@ -122,20 +134,37 @@ struct Mark {
 /// The pieces of every character being farmed, by (character, map); closed ones wait in
 /// `done` for the market thread. The engine feeds it with the same values and under the same
 /// conditions as the loot and weight logs.
+///
+/// The counters it takes the difference of belong to one client window: for a while two windows
+/// can show the same name (the character logged in on another window while the old one still
+/// shows it, 16.10.2026: OnlyAutoHunt), each with counters of its own. A difference between the
+/// counters of two windows is no EXP: taken by name alone, the old window's session total against
+/// the new one's came to 4.4 billion EXP in one quarter hour, and "Level-Up in" of a level with
+/// 88 million EXP left said 17 minutes.
 #[derive(Default)]
 pub struct Collector {
     open: BTreeMap<(String, String), Open>,
-    marks: BTreeMap<String, Mark>,
+    /// By (character, client window).
+    marks: BTreeMap<(String, isize), Mark>,
     /// Closed pieces with the character's name (it becomes a key in the market thread).
     pub done: Vec<(String, Piece)>,
 }
 
 impl Collector {
-    fn open(&mut self, char: &str, map: &str, unix: i64) -> &mut Piece {
-        let o = self.open.entry((char.to_string(), map.to_string())).or_insert_with(|| Open { piece: Piece { map: map.to_string(), from: unix, to: unix, ..Default::default() }, touched: unix });
+    fn open_entry(&mut self, char: &str, map: &str, unix: i64) -> &mut Open {
+        let o = self.open.entry((char.to_string(), map.to_string())).or_insert_with(|| Open {
+            piece: Piece { map: map.to_string(), from: unix, to: unix, ..Default::default() },
+            touched: unix,
+            exp_at: f64::NEG_INFINITY,
+            kill_at: f64::NEG_INFINITY,
+        });
         o.touched = unix;
         o.piece.to = unix;
-        &mut o.piece
+        o
+    }
+
+    fn open(&mut self, char: &str, map: &str, unix: i64) -> &mut Piece {
+        &mut self.open_entry(char, map, unix).piece
     }
 
     /// Hunting time counted in the loot log (`dt` seconds).
@@ -159,13 +188,15 @@ impl Collector {
         }
     }
 
-    /// The character's counters this tick: base EXP gained this session (`None` while the
-    /// battle log delivers no EXP lines), all its kills and the seconds they were counted in.
-    /// What grew since the last tick on the same map counts while it hunts.
+    /// The character's counters on client window `client` this tick (`now`, the same for every
+    /// window of the tick): base EXP gained this session (`None` while the battle log delivers no
+    /// EXP lines), all its kills and the seconds they were counted in. What grew since the last
+    /// tick of the same window on the same map counts while it hunts; the seconds of a tick count
+    /// once however many windows show the name.
     #[allow(clippy::too_many_arguments)]
-    pub fn progress(&mut self, char: &str, map: &str, now: f64, unix: i64, hunting: bool, base: Option<f64>, kills: u64, kill_secs: f64, level: Option<u32>, party: bool) {
+    pub fn progress(&mut self, char: &str, client: isize, map: &str, now: f64, unix: i64, hunting: bool, base: Option<f64>, kills: u64, kill_secs: f64, level: Option<u32>, party: bool) {
         let mark = Mark { map: map.to_string(), at: now, base: base.unwrap_or(f64::NAN), kills, kill_secs };
-        let prev = self.marks.insert(char.to_string(), mark);
+        let prev = self.marks.insert((char.to_string(), client), mark);
         let Some(prev) = prev.filter(|p| p.map == map && hunting) else { return };
         let dt = now - prev.at;
         if dt <= 0.0 || dt > MAX_GAP {
@@ -177,27 +208,36 @@ impl Collector {
         if d_exp.is_none() && !(d_kills.is_some() && d_kill_secs > 0.0) {
             return;
         }
-        let p = self.open(char, map, unix);
+        let o = self.open_entry(char, map, unix);
         if let Some(d) = d_exp {
-            p.exp_secs += dt;
-            p.base_exp += d;
+            if o.exp_at != now {
+                o.exp_at = now;
+                o.piece.exp_secs += dt;
+            }
+            o.piece.base_exp += d;
         }
         if let (Some(k), true) = (d_kills, d_kill_secs > 0.0 && d_kill_secs <= MAX_GAP) {
-            p.kill_secs += d_kill_secs;
-            p.kills += k;
+            if o.kill_at != now {
+                o.kill_at = now;
+                o.piece.kill_secs += d_kill_secs;
+            }
+            o.piece.kills += k;
         }
         if level.is_some() {
-            p.level = level;
+            o.piece.level = level;
         }
-        p.party |= party;
+        o.piece.party |= party;
     }
 
     /// Closes the pieces that are long enough or got nothing for a while; `all` closes every
-    /// one (the tracker ends).
+    /// one (the tracker ends). EXP the server would not take is dropped here already.
     pub fn close(&mut self, unix: i64, all: bool) {
         let ripe: Vec<(String, String)> = self.open.iter().filter(|(_, o)| all || unix - o.piece.from >= PIECE_SECS || unix - o.touched >= IDLE_SECS).map(|(k, _)| k.clone()).collect();
         for k in ripe {
-            if let Some(o) = self.open.remove(&k) {
+            if let Some(mut o) = self.open.remove(&k) {
+                if exp_implausible(o.piece.base_exp, o.piece.exp_secs) {
+                    (o.piece.base_exp, o.piece.exp_secs) = (0.0, 0.0);
+                }
                 if o.piece.secs() >= MIN_PIECE_SECS {
                     self.done.push((k.0, o.piece));
                 }
@@ -258,6 +298,15 @@ impl OwnMaps {
             t.level = p.level;
         }
         t.last = t.last.max(p.to);
+    }
+
+    /// Takes the EXP of a piece added earlier out again (a piece with EXP the server would not
+    /// take, see `pace::PaceLog::drop_implausible`).
+    pub fn take_back(&mut self, char: &str, map: &str, exp_secs: f64, base_exp: f64) {
+        if let Some(t) = self.maps.get_mut(map).and_then(|m| m.get_mut(char)) {
+            t.exp_secs = (t.exp_secs - exp_secs).max(0.0);
+            t.base_exp = (t.base_exp - base_exp).max(0.0);
+        }
     }
 
     /// Base EXP and kills per hour and character on a map (all own characters together), once
@@ -483,18 +532,18 @@ mod tests {
         let mut c = Collector::default();
         let t0 = 1_800_000_000;
         // First tick: only the mark.
-        c.progress("Anna", "Prontera Field", 0.0, t0, true, Some(1000.0), 10, 100.0, Some(60), false);
+        c.progress("Anna", 1, "Prontera Field", 0.0, t0, true, Some(1000.0), 10, 100.0, Some(60), false);
         for i in 1..=60 {
             let now = i as f64 * 5.0;
-            c.progress("Anna", "Prontera Field", now, t0 + i * 5, true, Some(1000.0 + i as f64 * 500.0), 10 + i as u64, 100.0 + now, Some(60), false);
+            c.progress("Anna", 1, "Prontera Field", now, t0 + i * 5, true, Some(1000.0 + i as f64 * 500.0), 10 + i as u64, 100.0 + now, Some(60), false);
             c.loot_time("Anna", "Prontera Field", 5.0, t0 + i * 5);
         }
         c.pickup("Anna", "Prontera Field", "Jellopy", 7, t0 + 300);
         c.weight("Anna", "Prontera Field", 300.0, 12.0, t0 + 300); // gap too long: not counted
         c.weight("Anna", "Prontera Field", 60.0, 12.0, t0 + 300);
         // Autohunt off: nothing counts, and the next tick starts from the new mark.
-        c.progress("Anna", "Prontera Field", 305.0, t0 + 305, false, Some(99_000.0), 500, 405.0, Some(60), false);
-        c.progress("Anna", "Prontera Field", 310.0, t0 + 310, true, Some(99_100.0), 501, 410.0, Some(61), true);
+        c.progress("Anna", 1, "Prontera Field", 305.0, t0 + 305, false, Some(99_000.0), 500, 405.0, Some(60), false);
+        c.progress("Anna", 1, "Prontera Field", 310.0, t0 + 310, true, Some(99_100.0), 501, 410.0, Some(61), true);
         c.close(t0 + 310, false);
         assert!(c.done.is_empty(), "not ripe yet");
         c.close(t0 + PIECE_SECS, false);
@@ -516,17 +565,66 @@ mod tests {
     fn a_map_change_or_a_new_session_starts_over() {
         let mut c = Collector::default();
         let t = 1_800_000_000;
-        c.progress("Bert", "A", 0.0, t, true, Some(0.0), 0, 0.0, None, false);
+        c.progress("Bert", 1, "A", 0.0, t, true, Some(0.0), 0, 0.0, None, false);
         // Another map: no difference taken across.
-        c.progress("Bert", "B", 5.0, t + 5, true, Some(5000.0), 5, 5.0, None, false);
+        c.progress("Bert", 1, "B", 5.0, t + 5, true, Some(5000.0), 5, 5.0, None, false);
         // The session restarted: its counters went down.
-        c.progress("Bert", "B", 10.0, t + 10, true, Some(10.0), 6, 10.0, None, false);
+        c.progress("Bert", 1, "B", 10.0, t + 10, true, Some(10.0), 6, 10.0, None, false);
         // The battle log stopped delivering EXP: kills still count.
-        c.progress("Bert", "B", 15.0, t + 15, true, None, 7, 15.0, None, false);
+        c.progress("Bert", 1, "B", 15.0, t + 15, true, None, 7, 15.0, None, false);
         c.close(t + 15, true);
         let done = c.take();
         // Only 10 s of kills: below the minimum, not sent.
         assert!(done.is_empty());
+    }
+
+    /// 16.10.2026, 07:55: OnlyAutoHunt logged in on a second window while the old one still
+    /// showed the name, with its session total of the night. Every tick the engine goes through
+    /// the windows in another order (`Engine::run` rotates them).
+    #[test]
+    fn two_windows_under_one_name_count_only_what_each_gained() {
+        let mut c = Collector::default();
+        let t = 1_792_130_100;
+        let n = 1200;
+        for i in 0..n {
+            let now = i as f64 * 0.75;
+            let unix = t + (now as i64);
+            let order: [isize; 2] = if (i / 5) % 2 == 0 { [1, 2] } else { [2, 1] };
+            for w in order {
+                // Window 1: the old one, its counters stand. Window 2: the new one, from 0.
+                let (base, kills, kill_secs) = if w == 1 { (51_000_000.0, 9000, 40_000.0) } else { (1500.0 * i as f64, 9000 + i as u64 / 10, now) };
+                c.progress("OnlyAutoHunt", w, "Nordfeld Cave 2F", now, unix, true, Some(base), kills, kill_secs, Some(63), false);
+            }
+        }
+        c.close(t + PIECE_SECS, false);
+        let done = c.take();
+        assert_eq!(done.len(), 1);
+        let p = &done[0].1;
+        // Only window 2's gains, and the time once.
+        assert_eq!(p.base_exp, 1500.0 * (n - 1) as f64);
+        assert!((p.exp_secs - 0.75 * (n - 1) as f64).abs() < 1e-6, "{}", p.exp_secs);
+        assert_eq!(p.kills, (n as u64 - 1) / 10);
+        assert!((p.kill_secs - 0.75 * (n - 1) as f64).abs() < 1e-6, "{}", p.kill_secs);
+    }
+
+    #[test]
+    fn exp_the_server_would_not_take_is_not_kept() {
+        assert!(exp_implausible(4_395_408_749.8, 880.6));
+        assert!(!exp_implausible(1_839_594.0, 901.0));
+        assert!(exp_implausible(10.0, 0.5) && exp_implausible(10.0, 0.0) && !exp_implausible(0.0, 0.0));
+        let mut c = Collector::default();
+        let t = 1_800_000_000;
+        for i in 0..=120 {
+            let now = i as f64 * 5.0;
+            // One read of 5 billion in the middle.
+            let base = if i < 60 { i as f64 * 2000.0 } else { 5e9 + i as f64 * 2000.0 };
+            c.progress("Anna", 1, "Map", now, t + i * 5, true, Some(base), i as u64, now, Some(60), false);
+        }
+        c.close(t + PIECE_SECS, false);
+        let done = c.take();
+        let p = &done[0].1;
+        assert_eq!((p.base_exp, p.exp_secs), (0.0, 0.0));
+        assert_eq!((p.kills, p.kill_secs), (120, 600.0), "the kills stay");
     }
 
     #[test]
@@ -557,6 +655,11 @@ mod tests {
         assert_eq!(kills, Some(600.0 / 1200.0 * 3600.0));
         assert_eq!((level, last), (Some(71), 20));
         assert_eq!(own.rates("Other"), (None, None, None, 0));
+        // A piece taken back: its EXP and time, not its kills.
+        own.take_back("Bert", "Map", 600.0, 4_000_000.0);
+        let (exp, kills, _, _) = own.rates("Map");
+        assert_eq!((exp, kills), (Some(2_000_000.0 / 600.0 * 3600.0), Some(600.0 / 1200.0 * 3600.0)));
+        own.take_back("Nobody", "Map", 1.0, 1.0);
         own.reset_map("Map");
         assert!(own.maps.is_empty());
     }
