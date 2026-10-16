@@ -234,9 +234,9 @@ fn plan_text(plan: &[grindwatch::storageplan::Run], _invs: &[grindwatch::storage
     text
 }
 
-/// Seconds an incident waits before it goes out (a character change must not look like a death):
-/// at least this long and until the header shows the same character again, at most the second.
-const INCIDENT_HOLD: f64 = 45.0;
+/// An incident whose character the header has not shown again since goes out after this many
+/// seconds anyway: a header that stays unreadable must not swallow it. Nothing is ever dropped
+/// because of time, only because of what the client showed (see `flush_events`).
 const INCIDENT_HOLD_MAX: f64 = 180.0;
 /// A new portrait must be seen this often, over at least this many seconds, before it replaces
 /// the stored one (the first portrait of a character is taken at once).
@@ -1402,6 +1402,9 @@ struct Client {
     /// When the HUD came back after the client was out of the game. Waits (no EXP, SP dry,
     /// standing still) count from here, never through the time outside.
     back_at: f64,
+    /// The autohunt icon on the last live picture of the confirmed map (whether it hunted there
+    /// when it leaves it).
+    hunt_on_map: Option<AutoHunt>,
     /// The open equipment window (x, y, w, h in client pixels, see `equip::window_rect`), and
     /// the place (`portrait::equip_panel`) it was last seen at, kept after it closed: the game
     /// opens it there again (see `equip_probe`).
@@ -1593,6 +1596,7 @@ impl Client {
             charselect_text: None,
             confirm: false,
             back_at: f64::NEG_INFINITY,
+            hunt_on_map: None,
             equip_win: None,
             equip_at: None,
         }
@@ -1655,6 +1659,7 @@ impl Client {
         self.map_fresh = false;
         self.market_held.clear();
         self.autohunt = None;
+        self.hunt_on_map = None;
         self.hp = None;
         self.sp = None;
         self.position = None;
@@ -1680,6 +1685,7 @@ impl Client {
         self.map_fp = None;
         self.map_scan = 0;
         self.autohunt = None;
+        self.hunt_on_map = None;
         self.position = None;
         self.hp = None;
         self.sp = None;
@@ -2019,24 +2025,16 @@ fn typical_bar_len(counts: &HashMap<u32, u32>) -> Option<u32> {
     (best.saturating_sub(1)..=best + 1).filter(|k| counts.contains_key(k)).max_by_key(|k| counts[k])
 }
 
-/// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
-/// Lut" are one map read slightly differently).
-/// Whether a reported death turned out to be none, from what the client showed after it (`at`):
-/// hunting again, or back on the map it was on (a relog shows the same signs as a death for a
-/// moment: HP gone, another or no map name, autohunt off). `None` while the map was not read
-/// since; other incidents are never undone here.
-///
-/// HP 0 itself is seen, not guessed: only a relog since (out of the game and back) undoes it,
-/// when the character is back alive on its map. Without one, alive again on the spot is a
-/// resurrection (a priest, a leaf), and the autohunt icon keeps showing on while the
-/// character lies dead: both once dropped every such death (I-Farm-Everything, 16.10.2026).
-fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) -> Option<bool> {
+/// Whether a death guessed from a map change turned out to be none, from what the client showed
+/// after it (`at`) and after a relog since: hunting again, or back on the map it was on (a
+/// relog shows the same signs as a death for a moment: another or no map name, autohunt off).
+/// `None` while the map was not read since. HP 0 is never held (it is seen, not guessed), other
+/// incidents are never undone here.
+fn death_undone(inc: &Incident, c: &Client, at: f64) -> Option<bool> {
     let from = match inc {
         Incident::Respawn { from, .. } | Incident::Town { from, full: None, .. } => from.as_str(),
-        Incident::HpZero if c.back_at > at => event_map?,
         _ => return Some(false),
     };
-    // What the client showed after the report, and after a relog since.
     let after = at.max(c.back_at);
     if c.hud_at > after && c.autohunt == Some(AutoHunt::On) {
         return Some(true);
@@ -2044,11 +2042,11 @@ fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) ->
     if c.map_at <= after {
         return None;
     }
-    let back = c.map.as_deref().is_some_and(|m| same_map(m, from));
-    let alive = c.hp.is_some_and(|h| h.cur > 0);
-    Some(back && (alive || !matches!(inc, Incident::HpZero)))
+    Some(c.map.as_deref().is_some_and(|m| same_map(m, from)))
 }
 
+/// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
+/// Lut" are one map read slightly differently).
 fn same_map(a: &str, b: &str) -> bool {
     let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (key(a), key(b));
@@ -2688,7 +2686,7 @@ struct Engine {
     /// of this tick, handed to the alerts and the Telegram thread in `publish`.
     watches: HashMap<String, CharWatch>,
     events: Vec<NotifyEvent>,
-    /// Incidents waiting for `INCIDENT_HOLD` seconds before they go out, with when they came.
+    /// Incidents waiting for the client to show what they were (see `flush_events`), with when they came.
     held: Vec<(NotifyEvent, f64)>,
     notifier: Option<Notifier>,
     /// The version of the name book last checked for removed names (see `drop_removed_names`).
@@ -3604,13 +3602,27 @@ impl Engine {
         if !frozen {
             c.hud_at = now;
         }
-        if let Some(state) = hud::autohunt_state(&frame) {
+        let hunt_state = hud::autohunt_state(&frame);
+        if let Some(state) = hunt_state {
             c.autohunt = Some(state);
             // A frozen picture keeps showing the last state, so does one behind the "connection
             // lost" box: no news about hunting (an "on" there would end the lost connection).
             if let (true, Some(n)) = (picture_live(frozen, c.disconnected), &c.name) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 self.events.extend(w.autohunt(now, state));
+            }
+        }
+        if let (Some(m), true) = (&map, picture_live(frozen, c.disconnected)) {
+            // The icon on a picture of the confirmed map: whether it hunted there, for when it
+            // leaves (pictures of the next map come before that one is confirmed).
+            if let (Some(state), true) = (hunt_state, c.map.as_ref().is_some_and(|cur| same_map(cur, m))) {
+                c.hunt_on_map = Some(state);
+            }
+            // Alive again (HP read since the death) on the map it died on: resurrected there.
+            if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
+                if w.died_on().is_some_and(|d| same_map(d, m)) {
+                    w.alive_on_death_map();
+                }
             }
         }
         if let Some(sig) = hud::position_signature(&frame).or_else(|| minimap.and_then(|at| grindwatch::minimap::position_signature(&frame, at))) {
@@ -3650,11 +3662,12 @@ impl Engine {
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
                 }
-                // From a farm map into a town: respawned at the save point.
+                // From a farm map where it hunted into a town: respawned at the save point.
+                let hunt_there = if left.is_some() { c.hunt_on_map.take() } else { None };
                 if let (Some(n), Some(b)) = (&c.name, &best) {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                     match &left {
-                        Some(old) => self.events.extend(w.map_changed(now, old, b, self.cfg.weight_full_pct / 100.0)),
+                        Some(old) => self.events.extend(w.map_changed(now, old, b, self.cfg.weight_full_pct / 100.0, hunt_there)),
                         None => w.set_map(b),
                     }
                 }
@@ -5556,13 +5569,14 @@ impl Engine {
         for w in self.watches.values_mut() {
             self.events.extend(w.remind(now));
         }
-        // Incidents wait a little before they go out: a character change on a client (logging
-        // out to another character) looks like a death or a stop for a moment. If the
-        // character is no longer on its client by then, or another name shows in the header,
-        // it was a change, not an incident.
+        // Incidents guessed from a map change or a stop wait until the client shows what they
+        // were: a character change (logging out to another character) looks like a death or a
+        // stop for a moment. Another name in the header or the character gone: a change. The
+        // same character read again, and the map since: it stands. HP 0 is seen, not guessed,
+        // and no change shows it: it goes out at once.
         let mut ready = Vec::new();
         for e in std::mem::take(&mut self.events) {
-            if matches!(e.what, What::Incident(_)) && e.since.is_none() {
+            if matches!(e.what, What::Incident(ref i) if *i != Incident::HpZero) && e.since.is_none() {
                 self.held.push((e, now));
             } else {
                 ready.push(e);
@@ -5575,11 +5589,11 @@ impl Engine {
             let closed = matches!(e.what, What::Incident(Incident::Closed));
             let gone = client.is_none() && !closed;
             // Still the same character after the incident: its name read again in the header.
-            let confirmed = closed || client.is_some_and(|c| c.name_seen > at + 1.0);
+            let confirmed = closed || client.is_some_and(|c| c.name_seen > at);
             // A death is checked against what the client shows since: back on its map and alive,
             // or hunting again, it was a relog (or a misread map), not a death.
             let undone = match (&e.what, client) {
-                (What::Incident(inc), Some(c)) => death_undone(inc, e.map.as_deref(), c, at),
+                (What::Incident(inc), Some(c)) => death_undone(inc, c, at),
                 _ => Some(false),
             };
             if changing || gone || undone == Some(true) {
@@ -5594,7 +5608,7 @@ impl Engine {
                     "zurück auf der Map oder jagt wieder (Relog)"
                 };
                 death_note(&e.char, &format!("verworfen: {:?} ({})", e.what, why));
-            } else if now - at >= INCIDENT_HOLD && (confirmed || now - at >= INCIDENT_HOLD_MAX) && (undone == Some(false) || now - at >= INCIDENT_HOLD_MAX) {
+            } else if (confirmed && undone == Some(false)) || now - at >= INCIDENT_HOLD_MAX {
                 ready.push(e);
             } else {
                 keep.push((e, at));
@@ -6480,50 +6494,41 @@ mod tests {
         c.autohunt = Some(AutoHunt::Off);
         c.hud_at = 90.0;
         // Nothing read since the report: wait.
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), None);
+        assert_eq!(death_undone(&respawn, &c, 100.0), None);
         // Logged out and in again: back on the same map.
         c.map_at = 130.0;
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(true));
         // Respawned in a town: a death.
         c.map = Some("Prontera".into());
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(false));
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(false));
         // Hunting again: no death, wherever it is.
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
-        assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
-        // HP 0 on the map: undone only by a relog that brings it back alive there.
-        let mut d = Client::new(2);
-        d.map = Some("Payon Forest".into());
-        d.map_at = 130.0;
-        d.hp = Some(Vital { cur: 0, max: 3000 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false));
-        d.back_at = 120.0;
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false), "relogged, still dead");
-        d.hp = Some(Vital { cur: 2400, max: 3000 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(true));
-        d.map_at = 110.0;
-        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), None, "map not read since the relog");
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(true));
+        // Out of the game since: only what it showed after coming back counts.
+        c.back_at = 128.0;
+        assert_eq!(death_undone(&respawn, &c, 100.0), Some(false), "icon read before the relog");
+        c.map_at = 127.0;
+        assert_eq!(death_undone(&respawn, &c, 100.0), None, "map read before the relog");
         // Other incidents are not checked here.
-        assert_eq!(death_undone(&Incident::Disconnected, None, &d, 100.0), Some(false));
+        assert_eq!(death_undone(&Incident::Disconnected, &c, 100.0), Some(false));
     }
 
     #[test]
-    fn resurrection_on_the_spot_is_still_a_death() {
+    fn hp_zero_is_never_undone() {
         // I-Farm-Everything, 16.10.2026 in Nordfeld Cave 2F: HP 0, the autohunt icon still on
-        // while it lay there, resurrected on the spot within the hold. Only "Autohunt gestoppt"
-        // went out a minute later.
+        // while it lay there, resurrected on the spot. The death was held 45 s and dropped as
+        // "hunting again" or "alive on its map"; only "Autohunt gestoppt" went out. HP 0 is no
+        // longer held at all, and nothing the client shows afterwards takes it back.
         let mut c = Client::new(1);
         c.map = Some("Nordfeld Cave 2F".into());
         c.map_at = 130.0;
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
-        c.hp = Some(Vital { cur: 0, max: 3393 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "icon on while dead");
-        c.autohunt = Some(AutoHunt::Off);
         c.hp = Some(Vital { cur: 340, max: 3393 });
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected");
-        c.autohunt = Some(AutoHunt::On);
-        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected, hunting again");
+        assert_eq!(death_undone(&Incident::HpZero, &c, 100.0), Some(false));
+        c.back_at = 120.0;
+        assert_eq!(death_undone(&Incident::HpZero, &c, 100.0), Some(false));
     }
 
     #[test]
