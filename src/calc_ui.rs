@@ -38,7 +38,7 @@ fn known_lines(name: &str) -> Vec<(String, bool)> {
     let job = d.job_level.map_or(String::new(), |j| format!(" Job Lv {}.", j));
     let stats = match d.stats_at {
         Some(at) => (sentence(format!("Stats: {}", ago(now - at))) + &job, false),
-        None => (format!("Stats: im Spiel Alt+A öffnen, während der Rechner offen ist.{}", job), true),
+        None => (format!("Stats: im Spiel einmal das Statusfenster öffnen (Alt+A).{}", job), true),
     };
     vec![equip, stats]
 }

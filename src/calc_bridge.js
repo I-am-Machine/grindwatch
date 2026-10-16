@@ -97,6 +97,10 @@
 #ro-tracker .rt-small { font-size: 11px; color: var(--rt-muted); }
 #ro-tracker .rt-small.warn { color: var(--rt-warn); }
 #ro-tracker .rt-small.good { color: var(--rt-good); }
+#ro-tracker .rt-need { margin-top: 7px; padding: 6px 8px; border-radius: 7px; background: rgba(255, 196, 92, .1);
+  border: 1px solid rgba(255, 196, 92, .45); color: var(--rt-warn); font-size: 11.5px; }
+#ro-tracker .rt-need b { display: block; margin-bottom: 2px; color: var(--rt-text); font-weight: 600; }
+#ro-tracker .rt-need .rt-small { margin-top: 3px; }
 #ro-tracker .rt-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin: 7px 0 3px; }
 #ro-tracker .rt-stat { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 6px; border-radius: 5px;
   background: var(--rt-surface); font-variant-numeric: tabular-nums; }
@@ -884,6 +888,18 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
             if (v && T.lastName === p.name && v.status.classid && v.status.classid !== p.classid && p.classid) {
                 body.appendChild(el('div', { class: 'rt-btns' }, [button('Diese Klasse für ' + p.name + ' merken', function () { T.keepClass = v.status.classid; render(); })]));
             }
+            // What the tracker has not read yet: the player opens it once in the game, the
+            // character then goes in by itself.
+            var need = [];
+            if (!p.stats) need.push('Statusfenster (Alt+A)');
+            if (!p.equip) need.push('Ausrüstungsfenster (Alt+Q)');
+            if (need.length) {
+                body.appendChild(el('div', { class: 'rt-need' }, [
+                    el('b', {}, ['Im Spiel bei ' + p.name + ' einmal öffnen:']),
+                    el('div', {}, [need.join(' und ')]),
+                    small('Sobald ' + (need.length > 1 ? 'beides' : 'es') + ' gelesen ist, übernimmt der Rechner den Char von selbst.')
+                ]));
+            }
             if (p.stats) {
                 body.appendChild(el('div', { class: 'rt-stats' }, STATS.map(function (k) {
                     var s = p.stats[k];
@@ -892,8 +908,6 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                 body.appendChild(small('Stats aus dem Spiel, ' + ago(p.statsAge)));
                 totalsEl = el('div', { class: 'rt-small' });
                 body.appendChild(totalsEl);
-            } else {
-                body.appendChild(el('div', { class: 'rt-small warn', style: 'margin-top:6px' }, ['Für die Stats im Spiel einmal Alt+A öffnen.']));
             }
             if (p.equip) {
                 body.appendChild(el('div', { class: 'rt-sec' }, ['Ausrüstung', el('span', {}, [ago(p.equipAge)])]));
@@ -908,8 +922,6 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                     ]));
                 });
                 if (missing) body.appendChild(el('div', { class: 'rt-small', style: 'margin-top:3px' }, ['„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.']));
-            } else {
-                body.appendChild(el('div', { class: 'rt-small warn', style: 'margin-top:6px' }, ['Für die Ausrüstung im Spiel einmal Alt+Q öffnen.']));
             }
         }
         var btns = el('div', { class: 'rt-btns' });

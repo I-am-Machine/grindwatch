@@ -1182,11 +1182,6 @@ struct CalcRead {
     /// once the next scan shows the same pixels (the window stood still, no half-drawn frame).
     equip_fp: Option<u64>,
     equip_read: bool,
-    /// Since when the calculator wants the stats of this character, the next look and how many
-    /// were made.
-    wanted_since: Option<f64>,
-    next_probe: f64,
-    probes: u32,
 }
 
 /// Everything known about one client window.
@@ -2762,10 +2757,8 @@ struct Engine {
     box_saves: usize,
     /// Pictures kept of character windows whose name could not be read, this run.
     name_saves: usize,
-    /// What the calculator reads per client window (see `calc_scan`), and the debug pictures of
-    /// the status window saved in this run (with the last time).
+    /// What the calculator reads per client window (see `calc_scan`).
     calc_reads: HashMap<isize, CalcRead>,
-    status_saves: (usize, f64),
     /// Store windows per client window (market prices, see `market_scan`), and the tuning
     /// pictures of them saved in this run (with the last time).
     shops: HashMap<isize, grindwatch::market_ocr::ShopWatch>,
@@ -2781,12 +2774,6 @@ struct Engine {
 const LOBBY_SAVES: usize = 3;
 /// "Connection lost" boxes kept per run in the market test mode (see `scan_client`).
 const BOX_SAVES: usize = 5;
-/// Calculator: how often the status window and the job level are looked for while the
-/// calculator shows a character (often at first, then now and then), and how many debug pictures
-/// of a status window one run saves.
-const STATUS_PROBE_EVERY: (f64, f64) = (8.0, 30.0);
-const STATUS_PROBE_FAST: f64 = 120.0;
-const STATUS_SAVES: usize = 3;
 /// Tuning pictures of store windows per run (one a minute at most).
 const SHOP_SAVES: usize = 10;
 /// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
@@ -2882,7 +2869,6 @@ impl Engine {
             box_saves: 0,
             name_saves: 0,
             calc_reads: HashMap::new(),
-            status_saves: (0, -1e9),
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
             market_test: (false, None),
@@ -3151,10 +3137,9 @@ impl Engine {
     /// - its base level, and its job level from the label of the EXP strip (pixels),
     /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns from
     ///   their pixels, once the next scan shows the same pixels,
-    /// - while the calculator shows this character: the status window (Alt+A), looked for in the
-    ///   whole picture by OCR.
+    /// - the status window (Alt+A) whenever it is open: the six stats from its pixels.
     /// Nothing is sent to the game; it is all read from the picture.
-    fn calc_scan(&mut self, id: isize, frame: &Rgba, now: f64) -> Duration {
+    fn calc_scan(&mut self, id: isize, frame: &Rgba) -> Duration {
         use grindwatch::equip;
         let mut dur = Duration::ZERO;
         let Some(c) = self.clients.get_mut(&id) else { return dur };
@@ -3205,29 +3190,10 @@ impl Engine {
                 st.equip_read = false;
             }
         }
-        let want_stats = grindwatch::calc::wants_stats(&name);
-        let Some(st) = self.calc_reads.get_mut(&id) else { return dur };
-        if !want_stats {
-            st.wanted_since = None;
-            return dur;
-        }
-        let since = *st.wanted_since.get_or_insert(now);
-        if now < st.next_probe {
-            return dur;
-        }
-        st.next_probe = now + if now - since < STATUS_PROBE_FAST { STATUS_PROBE_EVERY.0 } else { STATUS_PROBE_EVERY.1 };
-        st.probes += 1;
-        // Black text on white like the equipment window; now and then the other way, should a
-        // skin draw it light on dark.
-        let dark = st.probes % 4 != 0;
+        // The status window whenever it is open: the six stats from its pixels.
         let t = Instant::now();
-        let lines = self.ocr_tiles(frame, dark);
-        let scan = equip::parse_status(&lines);
-        if let Some(read) = scan.read.clone() {
+        if let Some(read) = equip::pixel_status(frame) {
             grindwatch::calc::note_status(&name, read);
-        }
-        if let Some(area) = scan.area {
-            self.save_status(frame, area, &lines, &scan, now);
         }
         dur + t.elapsed()
     }
@@ -3306,35 +3272,6 @@ impl Engine {
             }
         }
         out
-    }
-
-    /// Saves the part of the picture around stat labels (`debug/status_<time>.png` with the OCR
-    /// text), at most `STATUS_SAVES` per run and one a minute: real status windows to tune the
-    /// reading with. Only that part, not the whole picture (chat and names stay out).
-    fn save_status(&mut self, frame: &Rgba, (l, t, r, b): (f32, f32, f32, f32), lines: &[TextLine], scan: &grindwatch::equip::StatusScan, now: f64) {
-        if self.status_saves.0 >= STATUS_SAVES || now - self.status_saves.1 < 60.0 {
-            return;
-        }
-        self.status_saves = (self.status_saves.0 + 1, now);
-        let x0 = (l - 40.0).max(0.0) as i32;
-        let y0 = (t - 80.0).max(0.0) as i32;
-        let x1 = (r + 360.0).max(l + 440.0).min(frame.w as f32) as i32;
-        let y1 = (b + 140.0).min(frame.h as f32) as i32;
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        let crop = frame.crop(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32);
-        let mut text = format!("Statusfenster: {} Werte-Namen, gelesen: {:?}\n\n", scan.labels, scan.read);
-        for ln in lines.iter().filter(|ln| ln.x >= x0 as f32 && ln.y >= y0 as f32 && ln.x < x1 as f32 && ln.y < y1 as f32) {
-            text.push_str(&format!("{:>5.0} {:>5.0}  {}\n", ln.x - x0 as f32, ln.y - y0 as f32, ln.text));
-        }
-        let stem = format!("status_{}", chrono::Local::now().format("%H%M%S"));
-        let dir = data_dir().join("debug");
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &crop);
-            let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
-        });
     }
 
     /// The words in the middle of a lobby screen, read at most every `lobby::OCR_EVERY` seconds
@@ -4105,7 +4042,7 @@ impl Engine {
         // The arrows on the shortcut bars.
         self.arrows_scan(id, &frame, now);
         // The calculator's data from the game (equipment window, status window).
-        let calc_dur = self.calc_scan(id, &frame, now);
+        let calc_dur = self.calc_scan(id, &frame);
         perf::add(Stage::OcrMap, calc_dur);
         // Prices in player stores (market).
         let shop_dur = self.market_scan(id, &frame, now);

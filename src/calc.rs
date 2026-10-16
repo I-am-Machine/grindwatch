@@ -44,9 +44,6 @@ pub const LICENSE_URL: &str = "https://github.com/Landgris/ROCalculator/blob/gh-
 /// The page title the bridge sets: how the tracker finds the calculator's window.
 pub const WINDOW_TITLE: &str = "Landgris Rechner (Grindwatch)";
 const BRIDGE: &str = include_str!("calc_bridge.js");
-/// The stats are read again after this long while the calculator shows the character (a stat
-/// point may have gone in).
-const REREAD_SECS: i64 = 120;
 /// A started browser has this long to show its DevTools port and the page.
 const LAUNCH_WAIT: Duration = Duration::from_secs(25);
 /// The window's size when no game window is given. The compact page shows all four columns from
@@ -153,11 +150,15 @@ pub fn note_class(name: &str, classid: &str) {
     update(name, |d| d.classid = Some(classid.to_string()));
 }
 
+/// The stats read from the status window (it is read at every scan while open): kept with the time
+/// of the read, the same stats again only every minute, so the file is not written at every scan.
 pub fn note_status(name: &str, read: StatusRead) {
     let now = now_secs();
     update(name, |d| {
-        d.stats = Some(read);
-        d.stats_at = Some(now);
+        if d.stats.as_ref() != Some(&read) || d.stats_at.is_none_or(|t| now - t >= 60) {
+            d.stats = Some(read);
+            d.stats_at = Some(now);
+        }
     });
 }
 
@@ -179,16 +180,6 @@ fn add_seen(seen: &mut Vec<EquipItem>, items: &[EquipItem]) {
         seen.insert(0, it.clone());
     }
     seen.truncate(SEEN_MAX);
-}
-
-/// Whether the calculator should get the stats of `name` read in the game now (an OCR of the
-/// whole picture): only while the calculator shows that character, and not again for a while
-/// once read.
-pub fn wants_stats(name: &str) -> bool {
-    if showing().as_deref() != Some(name) {
-        return false;
-    }
-    char_data(name).unwrap_or_default().stats_at.map_or(true, |t| now_secs() - t >= REREAD_SECS)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -473,6 +464,9 @@ struct Worker {
     place: Option<ScreenRect>,
     /// An open request waits for its payload to be applied.
     apply_pending: bool,
+    /// The payload of this seq went in without the stats or the equipment (not read yet): once
+    /// both are read, the character goes in once more by itself.
+    incomplete: Option<u64>,
     /// When the connection to the page broke: it is tried again for a moment (a reload, a busy page).
     dropped: Option<Instant>,
 }
@@ -496,6 +490,7 @@ impl Worker {
             front_since: None,
             place: None,
             apply_pending: false,
+            incomplete: None,
             dropped: None,
         }
     }
@@ -530,6 +525,7 @@ impl Worker {
         self.want = Some(name);
         self.seq += 1;
         self.apply_pending = true;
+        self.incomplete = None;
         self.front = true;
         self.front_since = Some(Instant::now());
         if let Some(g) = game {
@@ -683,6 +679,13 @@ impl Worker {
                 self.seq = self.seq.max(st.applied + 1);
                 self.apply_pending = false;
             }
+            let d = char_data(&name).unwrap_or_default();
+            let complete = d.stats.is_some() && d.equip.is_some();
+            // What the calculator asked the player to open in the game is read now: once more in.
+            if complete && self.incomplete == Some(self.seq) && st.applied == self.seq {
+                self.seq += 1;
+                self.incomplete = None;
+            }
             let ver = version();
             let due = st.have != self.seq
                 || match self.pushed {
@@ -690,10 +693,12 @@ impl Worker {
                     Some((v, q, t)) => v != ver || q != self.seq || t.elapsed() > Duration::from_secs(60),
                 };
             if due {
-                let d = char_data(&name).unwrap_or_default();
                 let p = payload(&name, &d, &self.db, self.seq, now_secs());
                 s.eval(&format!("__roTracker.receive({})", p))?;
                 self.pushed = Some((ver, self.seq, Instant::now()));
+                if !complete {
+                    self.incomplete = Some(self.seq);
+                }
             }
             if st.ready {
                 format!("Rechner offen mit {}.", name)

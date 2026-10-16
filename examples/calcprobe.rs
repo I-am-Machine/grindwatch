@@ -1,6 +1,7 @@
 //! What the calculator gets read from a client picture, the way the engine reads it (Windows
-//! only): the job level from the label of the EXP strip and the item names of an open equipment
-//! window (Alt+Q). Usage: calcprobe <frame.png>...
+//! only): the job level from the label of the EXP strip, the stats of an open status window
+//! (Alt+A) and the item names of an open equipment window (Alt+Q). Usage: calcprobe <frame.png>...
+//! (CALCPROBE_FIND=1 also looks for words of the status window in the window font.)
 #[cfg(windows)]
 fn main() {
     use grindwatch::equip;
@@ -26,6 +27,20 @@ fn main() {
         let text = ls.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
         println!("  EXP-Leiste (OCR): {:?} -> Job {:?}", text, equip::parse_job_level(&text));
         println!("  EXP-Leiste (Pixel): {:?}", equip::strip_levels(&frame));
+        let t = std::time::Instant::now();
+        let status = equip::pixel_status(&frame);
+        println!("  Statusfenster: {:?} ({:.1} ms)", status.map(|s| s.stats), t.elapsed().as_secs_f64() * 1000.0);
+        if std::env::var_os("CALCPROBE_FIND").is_some() {
+            let dark = |p: [u8; 4]| p[0] < 70 && p[1] < 70 && p[2] < 70;
+            let light = |p: [u8; 4]| p[0] > 200 && p[1] > 200 && p[2] > 200;
+            for text in ["Str", "STR", "Agi", "AGI", "Status", "Luk", "LUK", "Atk", "ATK", "Matk", "MATK", "Def", "DEF", "Hit", "HIT", "Flee", "FLEE", "Aspd", "ASPD", "Crit", "CRIT"] {
+                for (kind, ink) in [("dunkel", &dark as &dyn Fn([u8; 4]) -> bool), ("hell", &light)] {
+                    if let Some(at) = grindwatch::uifont::find(&frame, text, (0, frame.w as i32), (0, frame.h as i32 - 14), ink) {
+                        println!("  {text:?} {kind} bei {at:?}");
+                    }
+                }
+            }
+        }
         if let Some((bx, top)) = grindwatch::portrait::equip_panel(&frame) {
             let h = (equip::ROWS as f32 * equip::ROW_H).round() as u32;
             let left = frame.crop(bx as i32 + equip::LEFT_TEXT.0, top as i32, equip::LEFT_TEXT.1, h);

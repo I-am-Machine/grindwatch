@@ -127,6 +127,25 @@ fn calculator_gets_the_character() {
     load(&mut s);
     wait_for("the set loaded", 10, || eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.equipspartlist[7].equipname])") == "[52,\"+7 Hill Patrol Boots\"]");
 
+    // A character without stats and equipment read: the panel asks for both windows, and once
+    // the game has shown them the character goes in by itself.
+    let fresh = "Neuling";
+    calc::note_level(fresh, 31);
+    calc::open(fresh, true);
+    wait_for("the request for the windows", 30, || {
+        eval_str(&mut s, "document.getElementById('ro-tracker').innerText").contains("Statusfenster (Alt+A) und Ausrüstungsfenster (Alt+Q)")
+    });
+    let applied = eval_str(&mut s, "String(__roTracker.applied)");
+    let mut st = StatusRead::default();
+    st.stats = [Some((33, 4)), Some((20, 1)), Some((10, 0)), Some((1, 0)), Some((25, 3)), Some((5, 0))];
+    calc::note_status(fresh, st);
+    calc::note_equipment(fresh, vec![EquipItem { slot: Slot::Armor, name: "Nordium Plate".into(), refine: Some(4), cut: false }]);
+    wait_for("the character applied by itself", 30, || eval_str(&mut s, "String(__roTracker.applied)") != applied);
+    let got = eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.status.STR, evue.status.DEX, evue.equipspartlist[5].equipname])");
+    println!("by itself: {}", got);
+    assert_eq!(got, "[31,33,25,\"+4 Nordium Plate\"]");
+    assert!(!eval_str(&mut s, "document.getElementById('ro-tracker').innerText").contains("einmal öffnen"));
+
     let _ = s.call("Browser.close", serde_json::json!({}), Duration::from_secs(5));
     drop(s);
     wait_for("the window closed", 20, || !calc::status().open);
