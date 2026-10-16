@@ -613,12 +613,28 @@ struct Inserted {
     enchants: Option<String>,
     /// The slots in their places (`Observation::slots`), as stored.
     slots: Option<String>,
+    /// When it was seen (Unix seconds).
+    seen_at: i64,
 }
 
 /// `source` of a row known from the shop search and from the store opened in the game.
 const SEARCH_AND_STORE: &str = "search+store";
 /// How far back a hit of the shop search and an opened store are taken for the same store.
 const LINK_SECS: i64 = 24 * 3600;
+/// How far apart in time rows of one merchant are still one look at his store. A store shows one
+/// title (the sign over the merchant) the whole time it is open, so the title the shop search
+/// tells for some of its rows is the title of the others read then too.
+const VISIT_SECS: i64 = 600;
+
+/// A store's title and its merchant found to be one store, and when rows of it were seen.
+struct Pair {
+    server: String,
+    kind: i64,
+    merchant: String,
+    map: String,
+    title: String,
+    times: Vec<i64>,
+}
 
 /// A place kept in `pos_x`, `pos_y`: both or none.
 fn cell(x: Option<i64>, y: Option<i64>) -> Option<(u16, u16)> {
@@ -643,14 +659,16 @@ fn longer(a: &str, b: &str) -> String {
 
 /// The same store seen both ways: the shop search shows its title but no merchant and no map, the
 /// store opened in the game its merchant and map but no title. Rows just stored (`inserted`) of
-/// the one kind are matched against rows of the last `LINK_SECS` of the other kind, by item and
-/// price: the one store (title, or merchant and map) whose rows all lie among the others and share
-/// at least two of them, or one with the same options, gets what it lacked, and the rows just
-/// stored for it go again. Two stores that fit, or none: nothing is linked. Returns how many rows
-/// just stored went.
-fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], now: i64) -> Result<u32, String> {
+/// the one kind are matched against rows of the other kind seen within `window` (from, to; on an
+/// upload the last `LINK_SECS`), by item and price: the one store (title, or merchant and map)
+/// whose rows all lie among the others and share at least two of them, or one with the same
+/// options, gets what it lacked, and the rows just stored for it go again. Two stores that fit,
+/// or none: nothing is linked, unless the title is that merchant's already (`known_link`, one
+/// piece in common is enough then). A linked store's other rows of the same look get its title
+/// too (`spread_title`). Returns how many rows just stored went.
+fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], window: (i64, i64)) -> Result<u32, String> {
     use std::collections::{BTreeMap, BTreeSet};
-    let since = now - LINK_SECS;
+    let fresh: BTreeSet<i64> = inserted.iter().map(|r| r.id).collect();
     let mut gone = 0u32;
     // One store per upload group: by title for search hits, by merchant and map for opened stores.
     let mut groups: BTreeMap<(bool, String, String, String, i64), Vec<&Inserted>> = BTreeMap::new();
@@ -660,21 +678,23 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], now:
     }
     for ((search, _, _, server, kind), rows) in groups {
         let mine: BTreeMap<(String, i64), &Inserted> = rows.iter().map(|r| ((r.key.clone(), r.price), *r)).collect();
-        // The other kind's rows, by their store: (id, item, price, options).
+        // The other kind's rows, by their store: (id, item, price, options, seen).
         let sql = if search {
-            "SELECT id, merchant || '|' || map, item_key, price, affixes FROM obs
-             WHERE source = '' AND shop = '' AND merchant != '' AND server = ?1 AND kind = ?2 AND seen_at >= ?3"
+            "SELECT id, merchant || '|' || map, item_key, price, affixes, seen_at FROM obs
+             WHERE source = '' AND shop = '' AND merchant != '' AND server = ?1 AND kind = ?2 AND seen_at BETWEEN ?3 AND ?4"
         } else {
-            "SELECT id, shop, item_key, price, affixes FROM obs
-             WHERE source = 'search' AND merchant = '' AND shop != '' AND server = ?1 AND kind = ?2 AND seen_at >= ?3"
+            "SELECT id, shop, item_key, price, affixes, seen_at FROM obs
+             WHERE source = 'search' AND merchant = '' AND shop != '' AND server = ?1 AND kind = ?2 AND seen_at BETWEEN ?3 AND ?4"
         };
-        let mut stores: BTreeMap<String, Vec<(i64, String, i64, String)>> = BTreeMap::new();
+        let mut stores: BTreeMap<String, Vec<(i64, String, i64, String, i64)>> = BTreeMap::new();
         let mut st = tx.prepare(sql).map_err(|e| e.to_string())?;
         let found = st
-            .query_map(params![server, kind, since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))
+            .query_map(params![server, kind, window.0, window.1], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))
+            })
             .map_err(|e| e.to_string())?;
         for f in found.filter_map(Result::ok) {
-            stores.entry(f.1).or_default().push((f.0, f.2, f.3, f.4));
+            stores.entry(f.1).or_default().push((f.0, f.2, f.3, f.4, f.5));
         }
         drop(st);
         // Which of them fit: for an opened store, a title whose rows all are in it; for a search
@@ -692,8 +712,16 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], now:
             })
             .map(|(k, _)| k)
             .collect();
-        let [store] = fits.as_slice() else { continue };
-        for (id, key, price, affixes) in &stores[*store] {
+        let theirs: Vec<(i64, String, i64, String, i64)> = match fits.as_slice() {
+            [store] => stores[*store].clone(),
+            [] => known_link(tx, search, &rows, &server, kind, window)?,
+            _ => continue,
+        };
+        let theirs: Vec<_> = theirs.into_iter().filter(|t| mine.contains_key(&(t.1.clone(), t.2))).collect();
+        if theirs.is_empty() {
+            continue;
+        }
+        for (id, key, price, affixes, _) in &theirs {
             let Some(m) = mine.get(&(key.clone(), *price)) else { continue };
             let options = longer(affixes, &m.affixes);
             // Which of them are enchantments, and the slots: as the row whose options are taken says.
@@ -714,14 +742,177 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], now:
             .map_err(|e| e.to_string())?;
         }
         // The rows just stored for that store were the same pieces: they go.
-        let linked: BTreeSet<(String, i64)> = stores[*store].iter().map(|t| (t.1.clone(), t.2)).collect();
+        let linked: BTreeSet<(String, i64)> = theirs.iter().map(|t| (t.1.clone(), t.2)).collect();
         for r in rows.iter().filter(|r| linked.contains(&(r.key.clone(), r.price))) {
             tx.execute("DELETE FROM obs WHERE id = ?1", params![r.id]).map_err(|e| e.to_string())?;
             tx.execute("UPDATE items SET count = max(count - 1, 0) WHERE item_key = ?1", params![r.key]).map_err(|e| e.to_string())?;
             gone += 1;
         }
+        // Which store it was: the merchant's other rows of then get its title.
+        let (merchant, map, title) = if search {
+            let (merchant, map): (String, String) = tx.query_row("SELECT merchant, map FROM obs WHERE id = ?1", params![theirs[0].0], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+            (merchant, map, rows[0].shop.clone())
+        } else {
+            let title: String = tx.query_row("SELECT shop FROM obs WHERE id = ?1", params![theirs[0].0], |r| r.get(0)).map_err(|e| e.to_string())?;
+            (rows[0].merchant.clone(), rows[0].map.clone(), title)
+        };
+        let times = rows.iter().map(|r| r.seen_at).chain(theirs.iter().map(|t| t.4)).collect();
+        gone += spread_title(tx, &Pair { server: server.clone(), kind, merchant, map, title, times }, &fresh)?;
     }
     Ok(gone)
+}
+
+/// A title that is one merchant's already (linked before; the only title he had and he the only
+/// merchant with it within `window`) needs no second piece in common: the other kind's rows of
+/// that store are the same pieces where item and price are those of `rows`. For hits of the shop
+/// search, that merchant's rows of opened stores (with the title already or without); for an
+/// opened store, the title's hits without a merchant. Rows as in `link_search_and_store`: (id,
+/// item, price, options, seen).
+fn known_link(tx: &rusqlite::Transaction, search: bool, rows: &[&Inserted], server: &str, kind: i64, window: (i64, i64)) -> Result<Vec<(i64, String, i64, String, i64)>, String> {
+    let list = |sql: &str, a: &str, b: Option<&str>| -> Result<Vec<String>, String> {
+        let mut st = tx.prepare(sql).map_err(|e| e.to_string())?;
+        let get = |r: &rusqlite::Row| r.get::<_, String>(0);
+        let rows = match b {
+            Some(b) => st.query_map(params![a, b, server, kind, window.0, window.1], get).map(|rows| rows.filter_map(Result::ok).collect()),
+            None => st.query_map(params![a, server, kind, window.0, window.1], get).map(|rows| rows.filter_map(Result::ok).collect()),
+        };
+        rows.map_err(|e| e.to_string())
+    };
+    let titles_of = |merchant: &str, map: &str| list("SELECT DISTINCT shop FROM obs WHERE merchant = ?1 AND map = ?2 AND shop != '' AND server = ?3 AND kind = ?4 AND seen_at BETWEEN ?5 AND ?6", merchant, Some(map));
+    let merchants_of = |title: &str| list("SELECT DISTINCT merchant || '|' || map FROM obs WHERE shop = ?1 AND merchant != '' AND server = ?2 AND kind = ?3 AND seen_at BETWEEN ?4 AND ?5", title, None);
+    let only = |v: Vec<String>| if v.len() == 1 { v.into_iter().next() } else { None };
+    let title = if search { Some(rows[0].shop.clone()) } else { only(titles_of(&rows[0].merchant, &rows[0].map)?) };
+    let Some(title) = title else { return Ok(Vec::new()) };
+    let Some(store) = only(merchants_of(&title)?) else { return Ok(Vec::new()) };
+    let Some((merchant, map)) = store.rsplit_once('|') else { return Ok(Vec::new()) };
+    if titles_of(merchant, map)? != [title.clone()] {
+        return Ok(Vec::new());
+    }
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?));
+    let found: Vec<(i64, String, i64, String, i64)> = if search {
+        let mut st = tx
+            .prepare("SELECT id, item_key, price, affixes, seen_at FROM obs WHERE merchant = ?1 AND map = ?2 AND source != 'search' AND server = ?3 AND kind = ?4 AND seen_at BETWEEN ?5 AND ?6")
+            .map_err(|e| e.to_string())?;
+        let v = st.query_map(params![merchant, map, server, kind, window.0, window.1], row).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
+        v
+    } else {
+        let mut st = tx
+            .prepare("SELECT id, item_key, price, affixes, seen_at FROM obs WHERE source = 'search' AND merchant = '' AND shop = ?1 AND server = ?2 AND kind = ?3 AND seen_at BETWEEN ?4 AND ?5")
+            .map_err(|e| e.to_string())?;
+        let v = st.query_map(params![title, server, kind, window.0, window.1], row).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
+        v
+    };
+    Ok(found)
+}
+
+/// The rows of a store's merchant (opened in the game, no title yet) read within `VISIT_SECS` of
+/// any of `pair.times` get the store's title: the same look at the same store. A row that is
+/// there with the title already (the same offer within the hour) goes instead. Returns how many
+/// of `fresh` (rows just stored) went.
+fn spread_title(conn: &Connection, pair: &Pair, fresh: &std::collections::BTreeSet<i64>) -> Result<u32, String> {
+    let (Some(lo), Some(hi)) = (pair.times.iter().min(), pair.times.iter().max()) else { return Ok(0) };
+    if pair.title.is_empty() || pair.merchant.is_empty() {
+        return Ok(0);
+    }
+    let rows: Vec<(i64, String, i64, i64, i64)> = conn
+        .prepare(
+            "SELECT id, item_key, price, hour, seen_at FROM obs
+             WHERE merchant = ?1 AND map = ?2 AND server = ?3 AND kind = ?4 AND shop = '' AND source = '' AND seen_at BETWEEN ?5 AND ?6",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![pair.merchant, pair.map, pair.server, pair.kind, lo - VISIT_SECS, hi + VISIT_SECS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+        })
+        .map_err(|e| e.to_string())?;
+    let mut gone = 0;
+    for (id, key, price, hour, seen) in rows {
+        if !pair.times.iter().any(|t| (t - seen).abs() <= VISIT_SECS) {
+            continue;
+        }
+        let twin = conn
+            .prepare("SELECT 1 FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8")
+            .and_then(|mut s| s.exists(params![key, pair.kind, price, pair.map, pair.server, pair.title, pair.merchant, hour]))
+            .map_err(|e| e.to_string())?;
+        if twin {
+            conn.execute("DELETE FROM obs WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+            conn.execute("UPDATE items SET count = max(count - 1, 0) WHERE item_key = ?1", params![key]).map_err(|e| e.to_string())?;
+            gone += fresh.contains(&id) as u32;
+        } else {
+            conn.execute("UPDATE obs SET shop = ?1 WHERE id = ?2", params![pair.title, id]).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(gone)
+}
+
+/// Version 6: links of the shop search made before 1.3.59 gave the title only to the rows found
+/// in both; the merchant's other rows of the same look get it now (`spread_title`), and hits of
+/// the search that one piece ties to a title known for a merchant are linked (`known_link`), as
+/// rows sent from now on are. Once, with a copy of the database before
+/// (`markt-vor-ladentitel.sqlite`).
+fn settle_titles(conn: &Connection, path: &std::path::Path, now: i64) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 6 {
+        return Ok(());
+    }
+    let searched: i64 = conn.query_row("SELECT COUNT(*) FROM obs WHERE source != ''", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if searched > 0 {
+        let backup = path.with_file_name("markt-vor-ladentitel.sqlite");
+        if !backup.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // The links made: each merchant's rows of then.
+        let mut pairs: std::collections::BTreeMap<(String, i64, String, String, String), Vec<i64>> = std::collections::BTreeMap::new();
+        let linked: Vec<(String, i64, String, String, String, i64)> = tx
+            .prepare("SELECT server, kind, merchant, map, shop, seen_at FROM obs WHERE source = ?1 AND merchant != '' AND shop != ''")
+            .and_then(|mut s| s.query_map(params![SEARCH_AND_STORE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).map(|rows| rows.filter_map(Result::ok).collect()))
+            .map_err(|e| e.to_string())?;
+        for (server, kind, merchant, map, title, seen) in linked {
+            pairs.entry((server, kind, merchant, map, title)).or_default().push(seen);
+        }
+        let none = std::collections::BTreeSet::new();
+        for ((server, kind, merchant, map, title), times) in pairs {
+            spread_title(&tx, &Pair { server, kind, merchant, map, title, times }, &none)?;
+        }
+        // The hits without a merchant, upload by upload as if sent now.
+        let hits: Vec<(i64, Inserted)> = tx
+            .prepare("SELECT id, item_key, price, kind, server, shop, affixes, enchants, seen_at, received_at, slots FROM obs WHERE source = ?1 AND merchant = '' AND shop != '' AND seen_at >= ?2 ORDER BY received_at, id")
+            .and_then(|mut s| {
+                s.query_map(params![market::SEARCH, now - market::MAX_AGE_SECS], |r| {
+                    Ok((
+                        r.get::<_, i64>(9)?,
+                        Inserted {
+                            id: r.get(0)?,
+                            key: r.get(1)?,
+                            price: r.get(2)?,
+                            kind: r.get(3)?,
+                            server: r.get(4)?,
+                            shop: r.get(5)?,
+                            merchant: String::new(),
+                            map: String::new(),
+                            affixes: r.get(6)?,
+                            search: true,
+                            pos: None,
+                            enchants: r.get(7)?,
+                            slots: r.get(10)?,
+                            seen_at: r.get(8)?,
+                        },
+                    ))
+                })
+                .map(|rows| rows.filter_map(Result::ok).collect())
+            })
+            .map_err(|e| e.to_string())?;
+        let mut batches: std::collections::BTreeMap<i64, Vec<Inserted>> = std::collections::BTreeMap::new();
+        for (received, hit) in hits {
+            batches.entry(received).or_default().push(hit);
+        }
+        for batch in batches.values() {
+            let at = batch.iter().map(|h| h.seen_at).max().unwrap_or(now);
+            link_search_and_store(&tx, batch, (at - LINK_SECS, at + LINK_SECS))?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    conn.execute_batch("PRAGMA user_version = 6;").map_err(|e| e.to_string())
 }
 
 /// A list kept as one text (`AFFIX_SEP` between), as a list.
@@ -852,6 +1043,7 @@ impl Db {
         full_map_names(&conn, path)?;
         gear_needs_window(&conn, path)?;
         mend_merchant_names(&conn, path)?;
+        settle_titles(&conn, path, chrono::Utc::now().timestamp())?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -1277,7 +1469,7 @@ impl Db {
                 continue;
             }
             rep.accepted += 1;
-            inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search, pos, enchants: enchants.clone(), slots: slots.clone() });
+            inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search, pos, enchants: enchants.clone(), slots: slots.clone(), seen_at: o.seen_at });
             tx.execute(
                 "INSERT INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)
                  ON CONFLICT(item_key) DO UPDATE SET count = count + 1, last_seen = max(last_seen, excluded.last_seen)",
@@ -1285,7 +1477,7 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
-        let merged = link_search_and_store(&tx, &inserted, now)?;
+        let merged = link_search_and_store(&tx, &inserted, (now - LINK_SECS, i64::MAX))?;
         rep.accepted -= merged;
         rep.duplicates += merged;
         tx.commit().map_err(|e| e.to_string())?;
@@ -2577,7 +2769,8 @@ mod tests {
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        // 5 for the names, then 6 for the stores' titles (`settle_titles`).
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 6);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -3007,6 +3200,8 @@ mod tests {
         let r = rows(&db);
         assert_eq!(r.len(), 3);
         assert!(r.iter().filter(|x| x.0 != "jellopy").all(|x| x.1 == "Dungeon Stuff" && x.2 == "Seller_1" && x.3 == SEARCH_AND_STORE), "{r:?}");
+        // The Jellopy was in the same store at the same look: its title too, as seen in the store.
+        assert!(r.iter().any(|x| x.0 == "jellopy" && x.1 == "Dungeon Stuff" && x.2 == "Seller_1" && x.3.is_empty()), "{r:?}");
         drop(db);
         // The store first, then the search: the store's rows get the title.
         let path2 = temp_db("link2");
@@ -3016,7 +3211,7 @@ mod tests {
         assert_eq!((rep.accepted, rep.duplicates), (0, 2));
         let r = rows(&db);
         assert_eq!(r.len(), 3);
-        assert!(r.iter().filter(|x| x.0 != "jellopy").all(|x| x.1 == "Dungeon Stuff" && x.2 == "Seller_1"), "{r:?}");
+        assert!(r.iter().all(|x| x.1 == "Dungeon Stuff" && x.2 == "Seller_1"), "the Jellopy too: {r:?}");
         drop(db);
         // Two titles with the same rows: which one is the opened store cannot be told.
         let path3 = temp_db("link3");
@@ -3034,6 +3229,129 @@ mod tests {
         for p in [path, path2, path3, path4] {
             let _ = std::fs::remove_dir_all(p.parent().unwrap());
         }
+    }
+
+    /// A store's title found by the shop search goes to every row of the merchant read at that
+    /// look, in later uploads too; a title known for one merchant needs one piece in common with
+    /// a later hit; without a piece in common, or with a title two merchants had, nothing moves.
+    #[test]
+    fn a_stores_title_reaches_all_its_rows() {
+        let now = chrono::Utc::now().timestamp();
+        let path = temp_db("titles");
+        let mut db = Db::open(&path).unwrap();
+        let opened = |merchant: &str, item: &str, price: u64, ago: i64| Observation {
+            merchant: Some(merchant.into()),
+            map: Some("Prontera Market Street".into()),
+            pos: Some((152, 87)),
+            seen_at: now - ago,
+            ..o(item, price, StoreKind::Vending, ago)
+        };
+        let hit = |shop: &str, item: &str, price: u64, ago: i64| Observation { shop: Some(shop.into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - ago, ..o(item, price, StoreKind::Vending, ago) };
+        let row = |db: &Db, item: &str, price: i64| -> Vec<(String, String, String, Option<i64>)> {
+            db.conn
+                .prepare("SELECT shop, merchant, source, pos_x FROM obs WHERE item_key = ?1 AND price = ?2 ORDER BY seen_at")
+                .unwrap()
+                .query_map(params![item.to_lowercase(), price], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        // One look at Seller_1's store, sent in two uploads (two scans), then two hits of its title.
+        db.insert(INSTALL, &[opened("Seller_1", "Elunium", 95_000, 7200), opened("Seller_1", "Oridecon", 80_000, 7200)], now).unwrap();
+        db.insert(INSTALL, &[opened("Seller_1", "Jellopy", 10, 7170), opened("Seller_1", "Phracon", 500, 7170)], now).unwrap();
+        // Seller_2 sells a Jellopy for 10 too.
+        db.insert(INSTALL, &[opened("Seller_2", "Jellopy", 10, 7000), opened("Seller_2", "Emperium", 9_000_000, 7000)], now).unwrap();
+        db.insert(INSTALL, &[hit("Dungeon Stuff", "Elunium", 95_000, 3600), hit("Dungeon Stuff", "Oridecon", 80_000, 3600)], now).unwrap();
+        for item in ["Elunium", "Oridecon"] {
+            assert_eq!(row(&db, item, if item == "Elunium" { 95_000 } else { 80_000 }), [("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), Some(152))]);
+        }
+        assert_eq!(row(&db, "Phracon", 500), [("Dungeon Stuff".to_string(), "Seller_1".to_string(), String::new(), Some(152))], "the same look, another upload");
+        assert!(row(&db, "Emperium", 9_000_000).iter().all(|r| r.0.is_empty()), "another merchant's store keeps no title");
+        // A later hit of the title with one piece: Seller_1's Jellopy, not Seller_2's.
+        let rep = db.insert(INSTALL, &[hit("Dungeon Stuff", "Jellopy", 10, 600)], now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (0, 1), "the same piece");
+        let j = row(&db, "Jellopy", 10);
+        assert_eq!(j.len(), 2);
+        assert!(j.contains(&("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), Some(152))), "{j:?}");
+        assert!(j.contains(&(String::new(), "Seller_2".to_string(), String::new(), Some(152))), "{j:?}");
+        // A hit of the title with a piece the merchant did not have: stays a hit.
+        db.insert(INSTALL, &[hit("Dungeon Stuff", "Steel", 24_000, 600)], now).unwrap();
+        assert_eq!(row(&db, "Steel", 24_000), [("Dungeon Stuff".to_string(), String::new(), market::SEARCH.to_string(), None)]);
+        // Seller_1 opened again hours later: no hit says what the store is called now.
+        db.insert(INSTALL, &[opened("Seller_1", "Elunium", 96_000, 60)], now).unwrap();
+        assert_eq!(row(&db, "Elunium", 96_000), [(String::new(), "Seller_1".to_string(), String::new(), Some(152))]);
+        // One piece only, and the title known for nobody: nothing linked.
+        db.insert(INSTALL, &[hit("Cheap Stuff", "Emperium", 9_000_000, 60)], now).unwrap();
+        assert!(row(&db, "Emperium", 9_000_000).iter().any(|r| r.0 == "Cheap Stuff" && r.1.is_empty()));
+        assert!(row(&db, "Emperium", 9_000_000).iter().any(|r| r.0.is_empty() && r.1 == "Seller_2"));
+        drop(db);
+        // A title two merchants had: one piece says nothing.
+        let path2 = temp_db("titles2");
+        let mut db = Db::open(&path2).unwrap();
+        for (seller, ago) in [("Seller_1", 7200), ("Seller_2", 7100)] {
+            db.insert(INSTALL, &[opened(seller, "Elunium", 95_000 + ago as u64, ago), opened(seller, "Oridecon", 80_000 + ago as u64, ago), opened(seller, "Jellopy", 10, ago)], now).unwrap();
+            db.insert(INSTALL, &[hit("Cards", "Elunium", 95_000 + ago as u64, ago - 50), hit("Cards", "Oridecon", 80_000 + ago as u64, ago - 50)], now).unwrap();
+        }
+        db.insert(INSTALL, &[hit("Cards", "Jellopy", 10, 60)], now).unwrap();
+        assert_eq!(row(&db, "Jellopy", 10).iter().filter(|r| r.2 == market::SEARCH).count(), 1, "{:?}", row(&db, "Jellopy", 10));
+        drop(db);
+        for p in [path, path2] {
+            let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        }
+    }
+
+    /// Links made before the title went to the whole look: once at the start, the merchant's
+    /// other rows of then get it and a hit with one piece of a known title is linked, with a copy
+    /// of the database before. As in the database of 16.10.2026 (Alabasta, "Nordfeldshop b...").
+    #[test]
+    fn titles_of_earlier_links_reach_their_rows_once() {
+        let now = chrono::Utc::now().timestamp();
+        let path = temp_db("settle");
+        drop(Db::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            let t = now - 3 * 3600;
+            let add = |item: &str, price: i64, seen: i64, shop: &str, merchant: &str, map: &str, source: &str, received: i64| {
+                c.execute(
+                    "INSERT INTO obs (item, item_key, kind, price, amount, map, seen_at, hour, received_at, install, shop, merchant, source, checked)
+                     VALUES (?1, ?2, 0, ?3, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
+                    params![item, item.to_lowercase(), price, map, seen, seen.div_euclid(3600), received, INSTALL, shop, merchant, source],
+                )
+                .unwrap();
+                c.execute("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)", params![item.to_lowercase(), item, seen]).unwrap();
+            };
+            let street = "prontera market street";
+            for (item, price) in [("Nordium Golem Card", 250_000), ("Pickaxe Boulder Dwarf Card", 750_000), ("Cannon Boulder Dwarf Card", 750_000)] {
+                add(item, price, t, "Nordfeldshop b...", "Alabasta", street, SEARCH_AND_STORE, t + 60);
+            }
+            for (item, price, seen) in [("Peco Peco Card", 425_000, t), ("Advanced Boulder Dwarf Token", 950, t), ("+5 Hill Patrol Boots", 450_000, t + 12)] {
+                add(item, price, seen, "", "Alabasta", street, "", t + 60);
+            }
+            // Alabasta read again two hours later, and the hit of the token since.
+            add("Alligator Card", 550_000, t + 7200, "", "Alabasta", street, "", t + 7260);
+            add("Advanced Boulder Dwarf Token", 950, now - 600, "Nordfeldshop b...", "", "", market::SEARCH, now - 590);
+            c.execute_batch("PRAGMA user_version = 5;").unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let all: Vec<(String, String, String, String)> = db
+            .conn
+            .prepare("SELECT item, shop, merchant, source FROM obs ORDER BY item")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let of = |item: &str| all.iter().find(|r| r.0 == item).map(|r| (r.1.as_str(), r.2.as_str(), r.3.as_str()));
+        assert_eq!(all.len(), 7, "the hit is the token: {all:?}");
+        assert_eq!(of("Advanced Boulder Dwarf Token"), Some(("Nordfeldshop b...", "Alabasta", SEARCH_AND_STORE)));
+        assert_eq!(of("Peco Peco Card"), Some(("Nordfeldshop b...", "Alabasta", "")));
+        assert_eq!(of("+5 Hill Patrol Boots"), Some(("Nordfeldshop b...", "Alabasta", "")));
+        assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
+        assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
+        let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 6);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// Where the store was read goes with its offers, from the upload to `/api/v1/offers`: in a
