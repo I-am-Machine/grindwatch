@@ -1,6 +1,7 @@
 //! Forecasts against what then happened. "Inventar voll in", "reicht ~" of the potions and
-//! converters and "Level-Up in" are noted every few minutes; when the inventory gets full, the
-//! potions run out or the level comes, every note is matched with the time it really took. Each
+//! "Level-Up in" are noted every few minutes; when the inventory gets full, the potions run out
+//! or the level comes, every note is matched with the time it really took. (The converters
+//! last as long as the game says, `pots::CONVERTER_SECS`: nothing to learn about them.) Each
 //! match goes to `prognose-protokoll.csv`, and per character and kind the last events are kept
 //! with their ratio of real to forecast time. Its median corrects the next forecasts of that
 //! kind: a character whose potions always ran out sooner than said gets a shorter "reicht ~",

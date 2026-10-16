@@ -33,6 +33,12 @@ const SIG_SIDE: i32 = 18;
 const SAME_ITEM: u32 = 27 * 14;
 /// Reads of one slot further apart than this say nothing about what was used in between.
 const MAX_GAP: f64 = 60.0;
+/// Pieces a count goes down (the autopot drinks) or up (the autohunt picks up) between two reads
+/// at most. A bigger step is no use and no pickup: stock bought or taken from the storage, items
+/// moved by the player, or a misread digit. On 16.10.2026 at 18:20 I-Farm-Everything got more
+/// Cheese while autohunt was already on; counted as picked up, the Cheese was taken for loot and
+/// left the SP-Pots.
+const MAX_STEP: u32 = 5;
 
 /// Mean colours of 3 x 3 blocks of an icon: enough to tell items apart, and robust against
 /// the count digits changing next to it.
@@ -151,9 +157,34 @@ pub fn distance(a: &Sig, b: &Sig) -> u32 {
     a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u32).sum()
 }
 
-/// Whether two signatures are the same item.
+/// Whether two signatures are the same item: alike, and not two different items by the client's
+/// data (see `item_name`).
 pub fn same(a: &Sig, b: &Sig) -> bool {
-    distance(a, b) <= SAME_ITEM
+    alike(a, item_name(a), b, item_name(b))
+}
+
+/// Whether two icons, with the item each is by the client's data, can be the same item. Icons of
+/// different items lie closer than `SAME_ITEM` now and then: in I-Farm-Everything's inventory
+/// (16.10.2026) an Orange Potion lay 375 from Cheese, so the tracker counted the Orange Potions
+/// as the Cheese of the autopot, and a Cheese stack bought later took the place of the Orange
+/// Potions gone meanwhile and was never known as Cheese.
+fn alike(a: &Sig, a_name: Option<&str>, b: &Sig, b_name: Option<&str>) -> bool {
+    distance(a, b) <= SAME_ITEM && (a_name.is_none() || b_name.is_none() || a_name == b_name)
+}
+
+/// The item the client's data says the icon is, where it says so clearly: the entry of `KNOWN`
+/// or `POT_WEIGHTS` within `KNOWN_NEAR` when no entry of another name is as near, or the
+/// element of a converter.
+pub fn item_name(sig: &Sig) -> Option<&'static str> {
+    static NAMED: std::sync::OnceLock<Vec<(Sig, &'static str)>> = std::sync::OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        KNOWN.iter().map(|k| (k.0, k.2)).chain(POT_WEIGHTS.iter().map(|p| (p.0, p.1))).filter_map(|(h, n)| Some((sig_from_hex(h)?, n))).collect()
+    });
+    let mut near = named.iter().filter(|(s, _)| distance(s, sig) <= KNOWN_NEAR).map(|(_, n)| *n);
+    match near.next() {
+        Some(first) => near.all(|n| n == first).then_some(first),
+        None => converter(sig).map(Element::name),
+    }
 }
 
 pub fn sig_hex(s: &Sig) -> String {
@@ -304,12 +335,12 @@ pub fn looks_like_sp(sig: &Sig) -> bool {
 /// Whether one of the hex signatures in `list` is the item `sig` (variants of one icon differ a
 /// little, depending on what is drawn next to it).
 pub fn listed(list: &[String], sig: &Sig) -> bool {
-    list.iter().filter_map(|h| sig_from_hex(h)).any(|s| distance(&s, sig) <= SAME_ITEM)
+    list.iter().filter_map(|h| sig_from_hex(h)).any(|s| same(&s, sig))
 }
 
 /// Removes every signature of the item `sig` from `list`.
 pub fn unlist(list: &mut Vec<String>, sig: &Sig) {
-    list.retain(|h| sig_from_hex(h).is_none_or(|s| distance(&s, sig) > SAME_ITEM));
+    list.retain(|h| sig_from_hex(h).is_none_or(|s| !same(&s, sig)));
 }
 
 /// What an item used up while hunting is, by what its uses do to the HP and SP bars.
@@ -512,9 +543,10 @@ const CONVERTERS: [(Element, &str); 4] = [
 /// inventories or of the player's ten clients comes closer than 128.
 const CONVERTER_NEAR: u32 = 60;
 const CONVERTER_BYTES: usize = 18;
-/// Converters used closer together than this (taken by hand right after the autohunt's) give no
-/// pace yet.
-const CONVERTER_MIN_SPAN: f64 = 300.0;
+/// How long one converter lasts: "Applying this grants the user's weapon the Fire-property for
+/// 20 minutes." (the item text of the client, `System\iteminfo_enUS.lub`, 16.10.2026). While
+/// hunting, the autohunt takes the next one when it runs out: three an hour.
+pub const CONVERTER_SECS: f64 = 1200.0;
 
 /// Which elemental converter the item is, if it is one.
 pub fn converter(sig: &Sig) -> Option<Element> {
@@ -636,7 +668,9 @@ struct Tracked {
     at: f64,
     icon: Rgba,
     votes: Votes,
-    /// The weight of one piece where the icon is a known item (`piece_weight`).
+    /// The item the client's data says it is (`item_name`), and the weight of one piece where
+    /// it is a known item (`piece_weight`).
+    name: Option<&'static str>,
     piece: Option<u32>,
     /// For any other item: how often each weight per piece was seen when only this item went
     /// down (see `weight`).
@@ -646,7 +680,8 @@ struct Tracked {
     /// A drop seen at the last read, counted as use once the next read confirms it (a misread
     /// count bounces back): (from, at, count before, pieces).
     pending: Option<(f64, f64, u32, u32)>,
-    /// When the count went up while hunting: picked up, so loot rather than the autopot's.
+    /// When the count went up while hunting, by a pickup's few pieces: picked up, so loot rather
+    /// than the autopot's.
     gains: Vec<f64>,
 }
 
@@ -795,6 +830,16 @@ pub struct PotWatch {
     /// since the last `take_watched`: what the consumption log learns from.
     watched: f64,
     fresh: Vec<(Sig, u32)>,
+    /// When the potion tab was last read whole (see `whole_tab`).
+    whole_at: Option<f64>,
+}
+
+/// Whether a read of the inventory grid (`icons`: the slots that hold an item, `classic`: the
+/// classic look with five rows) shows the whole potion tab: a row of it is empty, so nothing is
+/// scrolled away below or above.
+pub fn whole_tab(icons: &[Sig], classic: bool) -> bool {
+    let rows = if classic { CLASSIC_ROWS } else { ROWS };
+    (icons.len() as i32) <= (rows - 1) * COLS
 }
 
 /// How long the uses of the last hours are looked at.
@@ -838,16 +883,19 @@ impl PotWatch {
             self.watched += now - l;
         }
         for s in slots {
-            let same_slot = self.items.iter().position(|t| t.index == s.index && distance(&t.sig, &s.sig) <= SAME_ITEM).filter(|&i| !used[i]);
-            let nearest = || {
-                (0..self.items.len())
-                    .filter(|&i| !used[i] && distance(&self.items[i].sig, &s.sig) <= SAME_ITEM)
-                    .min_by_key(|&i| distance(&self.items[i].sig, &s.sig))
-            };
+            // Never an item the client's data says is another one (see `alike`).
+            let name = item_name(&s.sig);
+            let fits = |t: &Tracked| alike(&t.sig, t.name, &s.sig, name);
+            let same_slot = self.items.iter().position(|t| t.index == s.index && fits(t)).filter(|&i| !used[i]);
+            let nearest = || (0..self.items.len()).filter(|&i| !used[i] && fits(&self.items[i])).min_by_key(|&i| distance(&self.items[i].sig, &s.sig));
             match same_slot.or_else(nearest) {
                 Some(i) => {
                     used[i] = true;
                     let t = &mut self.items[i];
+                    // First read unclear, now clearly a known item: it is that one from now on.
+                    if t.name.is_none() && name.is_some() {
+                        (t.sig, t.name, t.piece) = (s.sig, name, piece_weight(&s.sig));
+                    }
                     if s.count < t.count {
                         drops += 1;
                         self.last_drops.push((t.id, t.count - s.count));
@@ -861,9 +909,9 @@ impl PotWatch {
                         }
                         t.pending = None;
                     }
-                    if hunting && s.count < t.count && t.count - s.count <= 5 && now - t.at <= MAX_GAP {
+                    if hunting && s.count < t.count && t.count - s.count <= MAX_STEP && now - t.at <= MAX_GAP {
                         t.pending = Some((t.at, now, t.count, t.count - s.count));
-                    } else if hunting && s.count > t.count && now - t.at <= MAX_GAP {
+                    } else if hunting && s.count > t.count && s.count - t.count <= MAX_STEP && now - t.at <= MAX_GAP {
                         t.gains.push(now);
                     }
                     t.gains.retain(|g| now - g <= RATE_WINDOW);
@@ -882,6 +930,7 @@ impl PotWatch {
                         at: now,
                         icon: s.icon.clone(),
                         votes: Votes::default(),
+                        name,
                         piece: piece_weight(&s.sig),
                         unit_votes: Vec::new(),
                         missing: None,
@@ -898,13 +947,14 @@ impl PotWatch {
         // Only when its icon is gone too, and on three reads in a row over 20 s at least: one
         // unreadable count or a tooltip over the slot is no used-up stack.
         if back >= 3 && back * 2 >= recent.len() {
+            let icons: Vec<(&Sig, Option<&str>)> = icons.iter().map(|s| (s, item_name(s))).collect();
             for &i in &recent {
                 if used[i] {
                     self.items[i].missing = None;
                     continue;
                 }
                 let t = &mut self.items[i];
-                if icons.iter().any(|s| distance(s, &t.sig) <= SAME_ITEM) {
+                if icons.iter().any(|(s, n)| alike(s, *n, &t.sig, t.name)) {
                     t.missing = None;
                     continue;
                 }
@@ -1090,7 +1140,13 @@ impl PotWatch {
 
     /// The tracked item that is `sig`.
     fn find(&self, sig: &Sig) -> Option<&Tracked> {
-        self.items.iter().filter(|t| distance(&t.sig, sig) <= SAME_ITEM).min_by_key(|t| distance(&t.sig, sig))
+        let name = item_name(sig);
+        self.items.iter().filter(|t| alike(&t.sig, t.name, sig, name)).min_by_key(|t| distance(&t.sig, sig))
+    }
+
+    /// Pieces of the item `sig` used up and pickups of it while hunting lately.
+    pub fn uses_and_finds(&self, sig: &Sig) -> (u32, u32) {
+        self.find(sig).map_or((0, 0), |t| (self.used(t), t.gains.len() as u32))
     }
 
     /// The item `sig`: (an id that tells items apart, icon, count) as last read.
@@ -1110,6 +1166,22 @@ impl PotWatch {
         self.stock_of(&found, now)
     }
 
+    /// The potion tab was read whole now (`whole_tab`).
+    pub fn saw_whole_tab(&mut self, now: f64) {
+        self.whole_at = Some(now);
+    }
+
+    /// Like `stock`, and none of them left where the whole potion tab was read lately without
+    /// any of them: used up or taken out. Not "not seen yet": I-Farm-Everything's Blue Herbs
+    /// were gone, and after a restart of the tracker its SP-Pots said "noch nicht gesehen" with
+    /// the inventory open in front of it.
+    pub fn stock_seen(&self, sigs: &[Sig], now: f64) -> Option<Stock> {
+        self.stock(sigs, now).or_else(|| {
+            let at = self.whole_at.filter(|at| !sigs.is_empty() && now - at <= 120.0)?;
+            Some(Stock { count: 0, rate: None, age: now - at, parts: Vec::new(), weight: Some(0.0), weight_per_h: None, uses: 0, span: 0.0 })
+        })
+    }
+
     /// The elemental converters seen lately, by element: (icon, count as last read, pieces used
     /// while hunting). The four scrolls look too much alike for `find`, so they go by the
     /// element each icon shows.
@@ -1127,22 +1199,16 @@ impl PotWatch {
         out
     }
 
-    /// The converters of the `elements` taken together, like `stock`. One lasts 20 minutes, so
-    /// there are only a few uses an hour: the rate goes by the time between the first and the
-    /// last use (counting from the first use until now would make two uses look like twice the
-    /// real pace, and warn too early).
+    /// The converters of the `elements` taken together, like `stock`. Their pace is fixed by the
+    /// game: one lasts `CONVERTER_SECS`, so the autohunt takes three an hour while hunting. A
+    /// pace measured from the uses said one per 24 minutes for I-Farm-Everything (18 in 7.1
+    /// hours, 16.10.2026), and 49 converters "reicht ~19 h" where the game gives 16 h 20 min.
     pub fn converter_stock(&self, elements: &[Element], now: f64) -> Option<Stock> {
         let found: Vec<&Tracked> = self.items.iter().filter(|t| converter(&t.sig).is_some_and(|e| elements.contains(&e))).collect();
         let mut stock = self.stock_of(&found, now)?;
-        let mut uses: Vec<&Use> = self.uses.iter().filter(|u| found.iter().any(|t| t.id == u.id)).collect();
-        uses.sort_by(|a, b| a.at.total_cmp(&b.at));
-        (stock.rate, stock.uses, stock.span) = match (uses.first(), uses.last()) {
-            (Some(a), Some(b)) if b.at - a.at >= CONVERTER_MIN_SPAN => {
-                let after_first: u32 = uses.iter().skip(1).map(|u| u.n).sum();
-                (Some(after_first as f64 / (b.at - a.at) * 3600.0), after_first, b.at - a.at)
-            }
-            _ => (None, 0, 0.0),
-        };
+        stock.rate = Some(3600.0 / CONVERTER_SECS);
+        stock.weight_per_h = None;
+        (stock.uses, stock.span) = (0, 0.0);
         Some(stock)
     }
 
@@ -1510,8 +1576,9 @@ mod tests {
         // Items of the player's clients that come closest: an orange potion and a Wind-coloured one.
         assert_eq!(converter(&sig("fffffffbf7f5fcfbfaffffffddc5b3dac4bbcdb9affdcd9beaa17a")), None);
         assert_eq!(converter(&sig("fffffff4efe2f9f9f6fbf4f3c3b3b3eeeae7dee0e9dccec4e3ddd8")), None);
-        // The four scrolls are one item to `same`: only `converter` tells them apart.
-        assert!(same(&sig(CONVERTERS[0].1), &sig(CONVERTERS[1].1)));
+        // The four scrolls lie closer than `SAME_ITEM`, `same` tells them apart by `converter`.
+        assert!(distance(&sig(CONVERTERS[0].1), &sig(CONVERTERS[1].1)) <= SAME_ITEM);
+        assert!(!same(&sig(CONVERTERS[0].1), &sig(CONVERTERS[1].1)));
         // No potion is a converter, and no converter a potion.
         for h in [BLUE_HERB, RED_POTION, CARROT, FLY_WING, BLUE_POTION, "fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd99"] {
             assert_eq!(converter(&sig(h)), None, "{h}");
@@ -1540,11 +1607,12 @@ mod tests {
     }
 
     #[test]
-    fn converters_are_counted_and_their_pace_measured() {
+    fn converters_are_counted_and_last_as_long_as_the_game_says() {
         let slot = |index, hex: &str, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
         let (fire, wind) = (FIRE_CONVERTER, CONVERTERS[3].1);
         let mut w = PotWatch::default();
-        // Two elements side by side, both read on their own slot although `same` mixes them up.
+        // Two elements side by side, each read on its own slot: `same` tells them apart by the
+        // element their icons show.
         let mut inv = vec![slot(0, BLUE_HERB, 100), slot(1, fire, 6), slot(2, wind, 4)];
         // One Fire Converter every 20 minutes while hunting, read every 10 s; the SP rises each
         // time (a teleport, regeneration): it must not become an SP potion.
@@ -1563,8 +1631,9 @@ mod tests {
         assert_eq!(conv.iter().map(|c| (c.0, c.2, c.3)).collect::<Vec<_>>(), vec![(Element::Fire, 3, 3), (Element::Wind, 4, 0)]);
         let s = w.converter_stock(&[Element::Fire], 3600.0).unwrap();
         assert_eq!(s.count, 3);
-        // Three an hour: the pace between the first and the last use.
-        assert!((s.rate.unwrap() - 3.0).abs() < 0.01, "{:?}", s.rate);
+        // Three an hour: one lasts 20 minutes.
+        assert!((s.rate.unwrap() - 3.0).abs() < 1e-9, "{:?}", s.rate);
+        assert!(!same(&sig(fire), &sig(wind)) && same(&sig(fire), &sig(FIRE_CONVERTER)));
         assert_eq!(w.converter_stock(&[Element::Fire, Element::Wind], 3600.0).unwrap().count, 7);
         assert_eq!(w.converter_stock(&[Element::Water], 3600.0), None);
         assert!(w.consumables().iter().all(|c| converter(&c.sig).is_none() || c.kind == Some(PotKind::Other)));
@@ -1577,14 +1646,19 @@ mod tests {
             w2.observe(k as f64 * 10.0, &inv, true);
         }
         assert_eq!(w2.converter_stock(&[Element::Fire], 40.0).unwrap().count, 0);
-        // After two uses only a few seconds apart there is no pace yet.
+        // The pace is the game's from the first read on, whatever was used: I-Farm-Everything's
+        // 49 last 16 h 20 min of hunting (a pace measured from its uses said one per 24 minutes,
+        // "reicht ~19 h").
         let mut w3 = PotWatch::default();
-        let mut inv = vec![slot(0, fire, 5)];
-        for (k, n) in [(0, 5), (1, 4), (2, 3)] {
+        let mut inv = vec![slot(0, fire, 49)];
+        w3.observe(0.0, &inv, true);
+        let s = w3.converter_stock(&[Element::Fire], 0.0).unwrap();
+        assert!((s.count as f64 / s.rate.unwrap() * 3600.0 - 49.0 * 20.0 * 60.0).abs() < 1e-6);
+        for (k, n) in [(1, 48), (2, 47), (3, 47)] {
             inv[0].count = n;
             w3.observe(k as f64 * 10.0, &inv, true);
         }
-        assert_eq!(w3.converter_stock(&[Element::Fire], 20.0).unwrap().rate, None);
+        assert_eq!(w3.converter_stock(&[Element::Fire], 30.0).unwrap().rate, Some(3.0));
     }
 
     #[test]
@@ -1808,7 +1882,9 @@ mod tests {
                     names.push(n);
                 }
             }
-            let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 300, icon: Rgba::new(24, 24) }).collect();
+            // Enough of everything for the whole hunt: three hours of teleports every 20 s take
+            // more than 500 Fly Wings.
+            let mut slots: Vec<Slot> = names.iter().enumerate().map(|(i, h)| Slot { index: i, sig: sig(h), count: 1000, icon: Rgba::new(24, 24) }).collect();
             let at = |h: &str| names.iter().position(|n| *n == h).unwrap();
             // Something found only: a few of it.
             if let Some((f, _)) = self.found.filter(|f| !self.sp_items.iter().any(|i| i.0 == f.0)) {
@@ -2007,6 +2083,101 @@ mod tests {
         inv[1].count += 1;
         w.observe(126.0, &inv, true);
         assert!(!w.known_in_stock(126.0).iter().any(|(s, _)| distance(s, &sig(BLUE_HERB)) <= KNOWN_NEAR));
+    }
+
+    #[test]
+    fn items_the_client_knows_apart_are_never_one() {
+        crate::skip_without_fixtures!();
+        // I-Farm-Everything, 16.10.2026: at 17:46 seven Orange Potions and no Cheese; at 18:35,
+        // after shopping, 649 Cheese and the Orange Potions gone. The two icons lie 375 apart,
+        // inside `SAME_ITEM`.
+        let before = read_slots(&fixture("inventory_ifarm_orange.png"));
+        let after = read_slots(&fixture("inventory_ifarm_cheese.png"));
+        let orange = before.iter().find(|s| s.count == 7).unwrap().sig;
+        let cheese = after.iter().find(|s| s.count == 649).unwrap().sig;
+        assert!(distance(&orange, &cheese) <= SAME_ITEM, "{}", distance(&orange, &cheese));
+        assert_eq!((item_name(&orange), item_name(&cheese)), (Some("Orange Potion"), Some("Cheese")));
+        assert!(!same(&orange, &cheese) && same(&cheese, &sig(CHEESE)));
+        assert!(!listed(&[sig_hex(&sig(CHEESE))], &orange));
+        let sp = [sig(BLUE_HERB), sig(CHEESE)];
+        let mut w = PotWatch::default();
+        let icons_before: Vec<Sig> = before.iter().map(|s| s.sig).collect();
+        for k in 0..10 {
+            w.observe_with(k as f64 * 2.0, &before, &icons_before, true);
+        }
+        // The Orange Potions are no Cheese: the tracker said "noch 7 SP-Pots" at 17:48.
+        assert_eq!(w.stock(&sp, 20.0), None);
+        // The Cheese comes and the Orange Potions go while autohunt is on: the Cheese is an item
+        // of its own, known as Cheese, no loot.
+        let icons_after: Vec<Sig> = after.iter().map(|s| s.sig).collect();
+        for k in 10..40 {
+            w.observe_with(k as f64 * 2.0, &after, &icons_after, true);
+        }
+        assert_eq!(w.stock(&sp, 80.0).map(|s| s.count), Some(649));
+        assert!(w.known_in_stock(80.0).iter().any(|(s, k)| *k == PotKind::Sp && same(s, &cheese)), "{:?}", w.known_in_stock(80.0));
+        assert!(w.looted().is_empty());
+    }
+
+    #[test]
+    fn stock_brought_while_hunting_is_no_loot() {
+        let slot = |index, hex: &str, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        // The autopot drinks Cheese; at 18:20 more Cheese comes in while autohunt is already on.
+        let mut inv = vec![slot(0, CHEESE, 456), slot(1, FLY_WING, 2)];
+        let mut w = PotWatch::default();
+        let mut now = 0.0;
+        for k in 0..30 {
+            if k % 3 == 2 {
+                inv[0].count -= 1;
+            }
+            w.observe(now, &inv, true);
+            now += 5.0;
+        }
+        // (The last drop counts once the next read confirms it.)
+        w.observe(now, &inv, true);
+        now += 5.0;
+        inv[0].count += 193;
+        for _ in 0..5 {
+            w.observe(now, &inv, true);
+            now += 5.0;
+        }
+        assert!(w.looted().is_empty());
+        assert_eq!(w.uses_and_finds(&sig(CHEESE)), (10, 0));
+        assert!(w.known_in_stock(now).iter().any(|(s, _)| same(s, &sig(CHEESE))));
+        // A digit misread for a moment (the 9 of 649 under the next icon) is no use and no
+        // pickup either.
+        let at = inv[0].count;
+        for n in [at, at / 10, at, at] {
+            inv[0].count = n;
+            w.observe(now, &inv, true);
+            now += 5.0;
+        }
+        assert_eq!(w.uses_and_finds(&sig(CHEESE)), (10, 0));
+        // A pickup of a few pieces still is one.
+        inv[0].count += 1;
+        w.observe(now, &inv, true);
+        assert_eq!(w.uses_and_finds(&sig(CHEESE)).1, 1);
+    }
+
+    #[test]
+    fn listed_potions_missing_from_the_whole_tab_are_none_left() {
+        let slot = |index, hex: &str, count| Slot { index, sig: sig(hex), count, icon: Rgba::new(24, 24) };
+        // The Blue Herbs used up, then the tracker restarted: the inventory is open on the potion
+        // tab, two rows empty, no Blue Herb in it.
+        let inv = vec![slot(0, FLY_WING, 2), slot(1, RED_POTION, 30)];
+        let icons: Vec<Sig> = inv.iter().map(|s| s.sig).collect();
+        let mut w = PotWatch::default();
+        w.observe_with(0.0, &inv, &icons, true);
+        assert_eq!(w.stock_seen(&[sig(BLUE_HERB)], 1.0), None);
+        assert!(whole_tab(&icons, false) && whole_tab(&[sig(CARROT); 21], false) && !whole_tab(&[sig(CARROT); 22], false));
+        assert!(whole_tab(&[sig(CARROT); 28], true) && !whole_tab(&[sig(CARROT); 29], true));
+        w.saw_whole_tab(0.0);
+        let s = w.stock_seen(&[sig(BLUE_HERB)], 1.0).unwrap();
+        assert_eq!((s.count, s.rate, s.weight_now()), (0, None, Some(0.0)));
+        // The listed item there: its own count; nothing asked for, nothing to tell; two minutes
+        // without a whole read: not known any more.
+        assert_eq!(w.stock_seen(&[sig(RED_POTION)], 1.0).map(|s| s.count), Some(30));
+        assert_eq!(w.stock_seen(&[], 1.0), None);
+        assert_eq!(w.stock_seen(&[sig(BLUE_HERB)], 121.0), None);
     }
 
     #[test]

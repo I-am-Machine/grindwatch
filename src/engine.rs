@@ -2526,6 +2526,28 @@ fn death_note(name: &str, text: &str) {
     }
 }
 
+/// One line in `debug/pots-protokoll.txt`: an item the tracker put into or took out of a
+/// character's SP or heal potions by itself, and why. What a missing or wrong pots cell rested
+/// on, readable afterwards (on 16.10.2026 I-Farm-Everything's Cheese left the SP-Pots unseen).
+fn pots_note(name: &str, text: &str) {
+    use std::io::Write;
+    let dir = data_dir().join("debug");
+    let _ = std::fs::create_dir_all(&dir);
+    let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("pots-protokoll.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// An item for the pots protocol: its name by the client's data, else the start of its icon's
+/// signature.
+fn pot_label(sig: &grindwatch::pots::Sig) -> String {
+    match grindwatch::pots::item_name(sig) {
+        Some(n) => n.to_string(),
+        None => format!("Item {}", &grindwatch::pots::sig_hex(sig)[18..30]),
+    }
+}
+
 fn hunt_line(
     st: &HuntStatus,
     autohunt: Option<AutoHunt>,
@@ -4055,6 +4077,9 @@ impl Engine {
                     Some(f) => grindwatch::pots::grid_icons(&frame, f, grindwatch::pots::CLASSIC_ROWS),
                 };
                 c.pots.observe_with(now, &slots, &icons, hunting);
+                if grindwatch::pots::whole_tab(&icons, first.is_some()) {
+                    c.pots.saw_whole_tab(now);
+                }
                 c.pots.weight(now, weight_read.map(|w| w.0));
                 if let Some(n) = &self.notifier {
                     let mut st = n.state();
@@ -4067,6 +4092,8 @@ impl Engine {
                             if grindwatch::pots::listed(st.cfg.pot_items(&name, hp), &sig) {
                                 st.cfg.unlist_pot_item(&name, hp, &sig);
                                 added = true;
+                                let (used, found) = c.pots.uses_and_finds(&sig);
+                                pots_note(&name, &format!("{} aus den {}: beim Farmen {}-mal aufgehoben, {} verbraucht, also Loot", pot_label(&sig), if hp { "Heal-Pots" } else { "SP-Pots" }, found, used));
                             }
                         }
                     }
@@ -4079,8 +4106,9 @@ impl Engine {
                             Some(grindwatch::pots::PotKind::Hp) => true,
                             _ => continue,
                         };
-                        if !st.cfg.pot_removed(&name, hp, &u.sig) {
-                            added |= st.cfg.add_pot_item(&name, hp, &u.sig);
+                        if !st.cfg.pot_removed(&name, hp, &u.sig) && st.cfg.add_pot_item(&name, hp, &u.sig) {
+                            added = true;
+                            pots_note(&name, &format!("{} zu den {}: beim Farmen {}-mal verbraucht, die {}-Leiste stieg dabei", pot_label(&u.sig), if hp { "Heal-Pots" } else { "SP-Pots" }, u.uses, if hp { "HP" } else { "SP" }));
                         }
                     }
                     // Known potions of a kind its autopot is seen to drink count with them, before
@@ -4089,8 +4117,9 @@ impl Engine {
                     for (sig, kind) in c.pots.known_in_stock(now) {
                         let hp = kind == grindwatch::pots::PotKind::Hp;
                         let drinks = !st.cfg.pot_items(&name, hp).is_empty();
-                        if drinks && !st.cfg.pot_removed(&name, hp, &sig) && !grindwatch::pots::listed(st.cfg.pot_items(&name, hp), &sig) {
-                            added |= st.cfg.add_pot_item(&name, hp, &sig);
+                        if drinks && !st.cfg.pot_removed(&name, hp, &sig) && !grindwatch::pots::listed(st.cfg.pot_items(&name, hp), &sig) && st.cfg.add_pot_item(&name, hp, &sig) {
+                            added = true;
+                            pots_note(&name, &format!("{} zu den {}: bekanntes {}-Item im Inventar, der Autopot nimmt solche", pot_label(&sig), if hp { "Heal-Pots" } else { "SP-Pots" }, if hp { "Heil" } else { "SP" }));
                         }
                     }
                     // A converter used up while hunting: the character's autohunt uses it. One use
@@ -4160,12 +4189,13 @@ impl Engine {
                 }
                 // The converters the same way (all elements it uses together).
                 let elements = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.conv_elements(&name));
-                if let Some(mut stock) = c.pots.converter_stock(&elements, now) {
+                // Their pace is the game's (see `pots::CONVERTER_SECS`): nothing logged or learnt
+                // changes it.
+                if let Some(stock) = c.pots.converter_stock(&elements, now) {
                     let used = used_of(&|s| grindwatch::pots::converter(s).is_some_and(|e| elements.contains(&e)));
                     if watched > 0.0 && (stock.count > 0 || used > 0) && self.usage.add(&name, grindwatch::verbrauch::CONV, c.map.as_deref(), watched, used) {
                         self.usage_dirty = true;
                     }
-                    learned_stock(&self.usage, &self.forecasts, &name, c.map.as_deref(), grindwatch::prognose::Kind::Conv, &mut stock);
                     let grindwatch::pots::Stock { count, rate, .. } = stock;
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
                     let stage = conv_stage(count, left);
@@ -5340,8 +5370,10 @@ impl Engine {
         // The forecasts by the plain calculation, before the correction learnt from earlier
         // ones (see `learn_forecasts`).
         let mut forecast_raw: [Option<f64>; 5] = [None; 5];
-        let mut sp_stock = c.pots.stock(&sp_sigs, now);
-        let mut hp_stock = c.pots.stock(&hp_sigs, now);
+        // None of them in the potion tab read whole: none left (shown only, no message: after
+        // every restart of the tracker it would come again).
+        let mut sp_stock = c.pots.stock_seen(&sp_sigs, now);
+        let mut hp_stock = c.pots.stock_seen(&hp_sigs, now);
         for (stock, kind) in [(&mut sp_stock, grindwatch::prognose::Kind::Sp), (&mut hp_stock, grindwatch::prognose::Kind::Hp)] {
             if let Some(s) = stock.as_mut() {
                 forecast_raw[kind.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map.as_deref(), kind, s);
@@ -5395,8 +5427,8 @@ impl Engine {
                 ConvItem { element: *e, icon: s.map(|s| Arc::new(s.1.clone())), count: s.map(|s| s.2), uses: s.map_or(0, |s| s.3) }
             })
             .collect();
-        let conv = c.pots.converter_stock(&elements, now).map(|mut s| {
-            forecast_raw[grindwatch::prognose::Kind::Conv.index()] = learned_stock(&self.usage, &self.forecasts, vname, c.map.as_deref(), grindwatch::prognose::Kind::Conv, &mut s);
+        let conv = c.pots.converter_stock(&elements, now).map(|s| {
+            forecast_raw[grindwatch::prognose::Kind::Conv.index()] = s.rate.filter(|r| *r > 0.0).map(|r| s.count as f64 / r * 3600.0);
             (s.count, s.rate, s.age)
         });
         let pots = sp_stock.as_ref().map(|s| (s.count, s.rate, s.age));
@@ -5852,7 +5884,8 @@ impl Engine {
                 }
             } else if was.is_some_and(|w| count > w) {
                 self.forecasts.void(&v.name, kind);
-            } else if hunting {
+            } else if hunting && kind != Kind::Conv {
+                // The converters' pace is the game's (`pots::CONVERTER_SECS`): nothing to learn.
                 if let (Some(raw), Some(r)) = (v.forecast_raw[kind.index()], rate.filter(|r| *r > 0.0)) {
                     self.forecasts.note(now, unix, &v.name, kind, raw, count as f64 / r * 3600.0, "");
                 }

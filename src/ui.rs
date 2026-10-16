@@ -93,10 +93,16 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
     stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what), learnt_line(c, kind))
 }
 
-/// The converter cell, like the potion cells: all elements the autohunt uses together.
+/// The converter cell, like the potion cells: all elements the autohunt uses together. How
+/// long they last is the game's: one lasts 20 minutes.
 fn conv_cell(c: &CharView) -> (String, String, Color32, String) {
     let parts: Vec<String> = c.conv_items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.element.short(), fmt_int(n as u64)))).collect();
-    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string(), learnt_line(c, grindwatch::prognose::Kind::Conv))
+    let mins = grindwatch::pots::CONVERTER_SECS / 60.0;
+    let why = format!(
+        "Ein Converter hält {mins:.0} Minuten (Item-Text des Spiels), beim Farmen nimmt der Autohunt also {:.0} pro Stunde. Dazu kommt der Rest des gerade laufenden.",
+        60.0 / mins
+    );
+    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string(), Some(why))
 }
 
 /// The arrow cell: the arrows on the shortcut bar, all slots together, like the potion cells.
@@ -3659,5 +3665,61 @@ impl eframe::App for App {
         });
         self.overlay_window(&ctx, &views);
         ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// I-Farm-Everything at 18:25 on 16.10.2026: hunting in pots mode, 3.998 of 5.500, the
+    /// inventory open on the potion tab with 649 Cheese and 49 Fire Converters, its SP-Pots
+    /// Blue Herb (none left) and, once seen again, Cheese.
+    fn farmer() -> CharView {
+        CharView {
+            name: "I-Farm-Everything".into(),
+            autohunt: Some(true),
+            pots_active: true,
+            pots_on: true,
+            conv_on: true,
+            weight: Some((3998, 5500, 0.0)),
+            weight_full: 0.68,
+            weight_warn: 0.6,
+            weight_soon: 0.5,
+            inv_view: InvView::Potions,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_farmers_pots_line() {
+        // Before: the Cheese was taken out as loot, Blue Herbs listed only: not seen, the potions
+        // not counted, the whole weight over 68 %.
+        let mut c = farmer();
+        c.pot_weight_gap = Some(PotWeightGap::Uncounted);
+        c.weight_full_secs = Some(0.0);
+        assert_eq!(pots_cell(&c, false).1, "noch nicht gesehen");
+        assert_eq!(after_pots(&c).map(|a| a.0), Some("ungezählt".to_string()));
+        assert_eq!(full_cell(&c).0, "voll");
+        // After: the Cheese counts, 649 of them at 5 each; at the logged pace (192 an hour)
+        // they last 3:23 h, and without them the inventory is at 14 %.
+        let mut c = farmer();
+        c.pots = Some((649, Some(192.0), 0.0));
+        c.loot_weight = Some(3998 - 649 * 5);
+        let (count, sub, ..) = pots_cell(&c, false);
+        assert_eq!((count.as_str(), sub.as_str()), ("649", "reicht ~3:23 h"));
+        let (share, of, ..) = after_pots(&c).unwrap();
+        assert_eq!((share.as_str(), of.as_str()), ("14 %", "753/5.500"));
+        assert_ne!(full_cell(&c).0, "voll");
+        // The Blue Herbs gone and no other SP item in the whole potion tab: none left, not
+        // "not seen yet".
+        c.pots = Some((0, None, 0.0));
+        let (count, sub, color, _) = pots_cell(&c, false);
+        assert_eq!((count.as_str(), sub.as_str(), color), ("0", "alle", BAD));
+        // The 49 Fire Converters: 20 minutes each, 16 h 20 min.
+        c.conv = Some((49, Some(3600.0 / grindwatch::pots::CONVERTER_SECS), 0.0));
+        let (count, sub, _, tip) = conv_cell(&c);
+        assert_eq!((count.as_str(), sub.as_str()), ("49", "reicht ~16 h"));
+        assert!(tip.contains("20 Minuten") && !tip.contains("Gelernt"), "{tip}");
     }
 }
