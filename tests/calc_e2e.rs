@@ -127,14 +127,50 @@ fn calculator_gets_the_character() {
     load(&mut s);
     wait_for("the set loaded", 10, || eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.equipspartlist[7].equipname])") == "[52,\"+7 Hill Patrol Boots\"]");
 
+    // A character without stats and equipment read: the panel asks for both windows, and once
+    // the game has shown them the character goes in by itself.
+    let fresh = "Neuling";
+    calc::note_level(fresh, 31);
+    calc::open(fresh, true);
+    wait_for("the request for the windows", 30, || {
+        eval_str(&mut s, "document.getElementById('ro-tracker').innerText").contains("Statusfenster (Alt+A) und Ausrüstungsfenster (Alt+Q)")
+    });
+    let applied = eval_str(&mut s, "String(__roTracker.applied)");
+    let mut st = StatusRead::default();
+    st.stats = [Some((33, 4)), Some((20, 1)), Some((10, 0)), Some((1, 0)), Some((25, 3)), Some((5, 0))];
+    calc::note_status(fresh, st);
+    calc::note_equipment(fresh, vec![EquipItem { slot: Slot::Armor, name: "Nordium Plate".into(), refine: Some(4), cut: false }]);
+    wait_for("the character applied by itself", 30, || eval_str(&mut s, "String(__roTracker.applied)") != applied);
+    let got = eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.status.STR, evue.status.DEX, evue.equipspartlist[5].equipname])");
+    println!("by itself: {}", got);
+    assert_eq!(got, "[31,33,25,\"+4 Nordium Plate\"]");
+    assert!(!eval_str(&mut s, "document.getElementById('ro-tracker').innerText").contains("einmal öffnen"));
+
+    // The second tab of the equipment window: the costumes go into the calculator's one costume
+    // place, under their names one after the other.
+    calc::note_special(
+        fresh,
+        vec![
+            EquipItem { slot: Slot::CostumeTop, name: "[Costume] Drooping Argio".into(), refine: None, cut: false },
+            EquipItem { slot: Slot::CostumeGarment, name: "[Costume] Baby Shark Bag".into(), refine: None, cut: false },
+        ],
+    );
+    wait_for("the costumes in the page", 20, || eval_str(&mut s, "String(!!(__roTracker.payload && __roTracker.payload.special))") == "true");
+    let panel = eval_str(&mut s, "document.getElementById('ro-tracker').innerText");
+    assert!(panel.contains("[Costume] Drooping Argio + [Costume] Baby Shark Bag") && !panel.contains("Reiter"), "{panel}");
+    eval_str(&mut s, &format!("{}; panelButton('Charakter übernehmen').click(); 'ok'", HELPERS));
+    let costume = eval_str(&mut s, "evue.equipspartlist.filter(function (e) { return e.id === 'costume'; })[0].equipname");
+    println!("costume: {}", costume);
+    assert_eq!(costume, "[Costume] Drooping Argio + [Costume] Baby Shark Bag");
+
     let _ = s.call("Browser.close", serde_json::json!({}), Duration::from_secs(5));
     drop(s);
     wait_for("the window closed", 20, || !calc::status().open);
 
     // A new browser profile (another PC, a deleted folder) gets the copy back: the saved helm is
     // there and matched again.
-    std::thread::sleep(Duration::from_secs(2));
-    std::fs::remove_dir_all(home.join("rechner/browser")).unwrap();
+    // The browser lets go of its profile a moment after its window closed.
+    wait_for("the old profile deleted", 20, || std::fs::remove_dir_all(home.join("rechner/browser")).is_ok());
     calc::open(name, true);
     wait_for("the calculator again", 90, || calc::status().line.contains("offen mit"));
     let mut s = page(&home);
