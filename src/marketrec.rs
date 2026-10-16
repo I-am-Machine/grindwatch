@@ -17,8 +17,10 @@
 //! scan that read a panel keeps its picture too (`<stem>_panel.png`, its parsed lines in
 //! `<stem>_panel.txt` for `examples/panelparse.rs`) and the merchant's title bar
 //! (`<stem>_titel.png`): the market reading names them "<stamp>_panel" and "<stamp>_titel" in
-//! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". No full frame is kept: the replay
-//! builds each scan's frame from the panels' pictures ([`rebuild`]). The first record of a
+//! `Outcome::dev`, the record "<stem>_panel" and "<stem>_titel". The replay needs no full frame:
+//! it builds each scan's frame from the panels' pictures ([`rebuild`]). Only the first scan of
+//! each store a client opens keeps its whole frame (`<stem>_bild.png`, `Meta::whole`, since
+//! 1.3.58): the signs over the merchants and the mouse pointer are in no window. The first record of a
 //! resumed recording (see below) keeps the pictures of its other windows too
 //! (`<stem>_fenster<n>.png`).
 //!
@@ -186,6 +188,12 @@ pub struct Meta {
     pub read: Option<[u32; 4]>,
     /// The pictures of this scan's read: "<stem>_panel.png", "<stem>_titel.png".
     pub files: Vec<String>,
+    /// The whole frame ("<stem>_bild.png"), kept for the first scan of each store a client opens
+    /// (another merchant than its last): the signs over the merchants and the game's mouse
+    /// pointer, which tell the store's title (the sign clicked) that its window does not show.
+    /// Empty in other scans and in records made before 1.3.58; the replay does not need it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub whole: String,
     /// Every OCR call of the scan in order.
     pub ocr: Vec<MetaOcr>,
     /// What the tracker made of the scan.
@@ -328,6 +336,8 @@ pub struct ScanRecord {
     /// The pictures of windows not read, kept when a recording resumes (file name without
     /// ".png").
     pub windows: Vec<(String, Rgba)>,
+    /// The whole frame, when the record keeps it (`Meta::whole`).
+    pub whole: Option<Rgba>,
 }
 
 impl ScanRecord {
@@ -350,8 +360,16 @@ impl ScanRecord {
         for (pic, img) in &self.windows {
             save_png_rgba(&dir.join(format!("{}.png", name(pic))), img)?;
         }
+        let whole = match &self.whole {
+            Some(img) => {
+                let file = format!("{stem}_bild.png");
+                save_png_rgba(&dir.join(&file), img)?;
+                file
+            }
+            None => String::new(),
+        };
         let panels = self.meta.panels.iter().map(|p| MetaPanel { pic: if p.pic.is_empty() { String::new() } else { name(&p.pic) }, ..p.clone() }).collect();
-        let meta = Meta { files: self.meta.files.iter().map(|f| name(f)).collect(), panels, ..self.meta.clone() };
+        let meta = Meta { files: self.meta.files.iter().map(|f| name(f)).collect(), panels, whole, ..self.meta.clone() };
         let json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(format!("{stem}{META}")), json).map_err(|e| e.to_string())?;
         Ok(stem)
@@ -460,10 +478,11 @@ impl Recorder {
             panels,
             read: scan.read.map(arr),
             files: pictures.iter().map(|(n, _, _)| format!("{n}.png")).collect(),
+            whole: String::new(),
             ocr: scan.ocr.iter().map(MetaOcr::of).collect(),
             live,
         };
-        Some(ScanRecord { stem, meta, pictures, windows })
+        Some(ScanRecord { stem, meta, pictures, windows, whole: None })
     }
 
     /// `stem`, or "<stem>-2", "<stem>-3", ... when it was given lately.
@@ -1099,6 +1118,36 @@ mod tests {
             assert!(s.meta.files.iter().all(|f| dir.join(f).exists()), "{:?}", s.meta.files);
             assert!(dir.join(format!("{}_panel.txt", s.stem)).exists());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A record that keeps its whole frame writes it under its own stem and names it in the meta;
+    /// the others name none, and loading the recording takes both.
+    #[test]
+    fn a_record_keeps_its_whole_frame_when_asked() {
+        let dir = temp_dir("walkrec-whole");
+        let mut db = Prices::embedded();
+        let mut rec = Recorder::new();
+        let f = frame(&[STORE]);
+        let mut written = Vec::new();
+        for (n, client) in [7, 8].into_iter().enumerate() {
+            let mut w = dev_watch();
+            let (mut out, d) = scan(&mut w, &f, 10.0, &mut db, false, &mut fake_ocr);
+            let dev = std::mem::take(&mut out.dev);
+            let live = Live::of(&out, &out.notes);
+            let mut r = rec.record(ScanInfo { client, ..info(3, 10.0) }, d.unwrap(), dev, live).unwrap();
+            if n == 0 {
+                r.whole = Some(f.clone());
+            }
+            written.push(r.write(&dir).unwrap());
+        }
+        let scans = load(&dir).unwrap();
+        let of = |stem: &str| scans.iter().find(|s| s.stem == stem).unwrap();
+        assert_eq!(of(&written[0]).meta.whole, format!("{}_bild.png", written[0]));
+        let back = load_png_rgba(&dir.join(&of(&written[0]).meta.whole)).unwrap();
+        assert_eq!((back.w, back.h, back.data == f.data), (f.w, f.h, true));
+        assert_eq!(of(&written[1]).meta.whole, "");
+        assert!(!std::fs::read_to_string(dir.join(format!("{}{META}", written[1]))).unwrap().contains("whole"), "not written when empty");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

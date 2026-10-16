@@ -2608,6 +2608,9 @@ struct Engine {
     shop_saves: (usize, f64),
     /// Test mode of the market reading is on, and when that was last looked at.
     market_test: (bool, Option<f64>),
+    /// Test mode: whole frames kept in this run (`marketrec::Meta::whole`), and the merchant
+    /// whose store each client window showed last.
+    whole_frames: (usize, HashMap<isize, String>),
 }
 
 /// Pictures of a character select saved per run, for tuning the lobby detection.
@@ -2620,6 +2623,8 @@ const STATUS_PROBE_FAST: f64 = 120.0;
 const STATUS_SAVES: usize = 3;
 /// Tuning pictures of store windows per run (one a minute at most).
 const SHOP_SAVES: usize = 10;
+/// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
+const WHOLE_FRAMES: usize = 300;
 
 impl Engine {
     fn new(shared: Arc<Mutex<Shared>>, cfg: AppConfig, kills: Arc<Mutex<KillShared>>, notifier: Option<Notifier>) -> Self {
@@ -2705,6 +2710,7 @@ impl Engine {
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
             market_test: (false, None),
+            whole_frames: (0, HashMap::new()),
         }
     }
 
@@ -4030,6 +4036,19 @@ impl Engine {
             };
             let live = grindwatch::marketrec::Live::of(&out, &notes);
             recorder.record(info, scan, dev, live)
+        });
+        // Test mode: the whole frame of the first scan of each store the client opens, with the
+        // signs over the merchants and the mouse pointer, which no window shows: what ties a
+        // store's title (the sign clicked) to its window can be measured on them.
+        let rec = rec.map(|mut r| {
+            if let Some(m) = out.merchant.as_ref().filter(|_| out.kind.is_some()) {
+                if self.whole_frames.0 < WHOLE_FRAMES && self.whole_frames.1.get(&id) != Some(m) {
+                    self.whole_frames.1.insert(id, m.clone());
+                    self.whole_frames.0 += 1;
+                    r.whole = Some(frame.clone());
+                }
+            }
+            r
         });
         // The rows read, for the market thread. Without the map (not read since the last warp
         // or relog) they wait for it in `market_held` and go out with it, unless the character
