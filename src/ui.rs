@@ -1,5 +1,5 @@
 use grindwatch::telegram::SendResult;
-use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, Shared, Tone, WeightSource};
+use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, Tone, WeightSource};
 use grindwatch::pricebook::PriceBook;
 use grindwatch::config::TelegramConfig;
 use grindwatch::telegram::{Cmd, Notifier, Status};
@@ -228,19 +228,26 @@ fn free_without_pots(c: &CharView) -> Option<u32> {
 }
 
 /// In pots mode: the weight without the autopot's potions, for tooltips ("ohne Pots 40 %, 1.400"),
-/// or that it is still being learnt.
+/// or why it is not known yet.
 fn weight_without_pots(c: &CharView) -> Option<String> {
     let (_, max, _) = c.weight?;
     match c.loot_weight {
         Some(l) => Some(format!("Ohne Pots: {:.0} % ({} / {})", l as f64 * 100.0 / max.max(1) as f64, fmt_int(l as u64), fmt_int(max as u64))),
-        None if c.pot_weight_learning => Some("Pots-Gewicht wird noch gelernt: bis dahin zählt das ganze Gewicht.".into()),
-        None => None,
+        None => c.pot_weight_gap.map(|g| pot_gap_text(g).into()),
+    }
+}
+
+/// Why the weight of the potions is not known yet, in one line.
+fn pot_gap_text(gap: PotWeightGap) -> &'static str {
+    match gap {
+        PotWeightGap::Uncounted => "Pots noch nicht gezählt (Inventar im Tab mit den Tränken öffnen): bis dahin zählt das ganze Gewicht.",
+        PotWeightGap::Measuring => "Ein Pot ist kein Item mit bekanntem Gewicht, sein Stückgewicht wird gemessen: bis dahin zählt das ganze Gewicht.",
     }
 }
 
 /// In pots mode: the weight once the autopot has drunk all its potions, for a line of its own
 /// under the weight: share, current / max, colour like the weight, its share as bar (`None` while
-/// the potions' weight is still being learnt), and a tooltip.
+/// the potions' weight is not known yet), and a tooltip.
 fn after_pots(c: &CharView) -> Option<(String, String, Color32, Option<f64>, String)> {
     if !c.pots_active {
         return None;
@@ -266,14 +273,22 @@ fn after_pots(c: &CharView) -> Option<(String, String, Color32, Option<f64>, Str
             );
             Some((format!("{:.0} %", share * 100.0), format!("{}/{}", fmt_int(l as u64), fmt_int(max as u64)), color, Some(share), tip))
         }
-        None if c.pot_weight_learning => Some((
-            "lernt…".into(),
-            String::new(),
-            MUTED,
-            None,
-            "Das Gewicht der Pots wird noch gelernt: Es steht fest, sobald der Autopot einen Pot nimmt und sich das Gewicht im Inventar genau um dessen Gewicht ändert.".into(),
-        )),
-        None => None,
+        None => c.pot_weight_gap.map(|g| match g {
+            PotWeightGap::Uncounted => (
+                "ungezählt".into(),
+                String::new(),
+                MUTED,
+                None,
+                "Die Pots sind noch nicht gezählt: Sobald das Inventar im Tab mit den Tränken offen ist, steht ihr Gewicht fest (Anzahl mal Stückgewicht aus den Item-Daten des Spiels).".into(),
+            ),
+            PotWeightGap::Measuring => (
+                "misst…".into(),
+                String::new(),
+                MUTED,
+                None,
+                "Ein Pot ist kein Item, dessen Gewicht der Tracker kennt: Sein Stückgewicht steht fest, sobald der Autopot einen nimmt und sich das Gewicht im Inventar genau darum ändert. Bekannte Pots (Blue Herb, Blue Potion, Cheese, Red Potion und die anderen Heil- und SP-Items des Spiels) wiegen sofort Anzahl mal Stückgewicht.".into(),
+            ),
+        }),
     }
 }
 
@@ -421,14 +436,15 @@ fn full_tip_plain(c: &CharView) -> String {
             fmt_int(free as u64),
             w
         ),
-        _ if c.pot_weight_learning => "\nPots-Gewicht wird noch gelernt: bis dahin zählt das ganze Gewicht.".to_string(),
-        // The potions the autopot drinks free weight while they last: counted in.
-        _ => c.pot_weight.map_or(String::new(), |(w, per_h)| {
-            format!(
+        _ => match (c.pot_weight_gap, c.pot_weight) {
+            (Some(g), _) => format!("\n{}", pot_gap_text(g)),
+            // The potions the autopot drinks free weight while they last: counted in.
+            (None, Some((w, per_h))) => format!(
                 "\nMit eingerechnet: die Pots des Autopots wiegen {:.0} und werden mit etwa {:.0} pro Stunde verbraucht. Das macht Gewicht frei, bis sie alle sind.",
                 w, per_h
-            )
-        }),
+            ),
+            (None, None) => String::new(),
+        },
     };
     format!(
         "Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}",
