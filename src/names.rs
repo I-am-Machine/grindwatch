@@ -1,9 +1,11 @@
 //! Exact character name and base level from a client's header line ("Lv.53 I-Loot-Everything").
 //!
-//! The header is white bitmap text (2 px stems, 1 px black outline) at a fixed size. OCR only
-//! supplies character identities. The pixels decide which glyphs exist and where the name ends,
-//! and they settle what OCR gets wrong: underscores, letter case (glyph height), the look-alikes
-//! `I l 1 | i ! .` (glyph shape) and partial reads (glyphs no OCR character explains).
+//! The header is white bitmap text (2 px stems, 1 px black outline) at a fixed size: Tahoma Bold
+//! at -13. `read_header_exact` reads it glyph by glyph from the pixels alone, with every letter a
+//! name may have ("Lv.50 Hödr"). Where that gives nothing, `read_header` takes OCR for character
+//! identities: the pixels decide which glyphs exist and where the name ends, and they settle what
+//! OCR gets wrong: underscores, letter case (glyph height), the look-alikes `I l 1 | i ! .` (glyph
+//! shape) and partial reads (glyphs no OCR character explains). That way gives ASCII names only.
 
 use std::collections::{HashMap, HashSet};
 
@@ -83,15 +85,41 @@ fn read_header_checked(header: &Rgba, ocr_lines: &[TextLine], strict: bool) -> O
     Some((level, name))
 }
 
+/// Reads `(base level, character name)` from the header crop's pixels alone: the line "Lv.52 Hödr"
+/// in the client's bold font (`uifont::read_bold`, Tahoma Bold at -13), its white glyphs inside
+/// their black outline (`text_only`), from the pen of each outlined capital "L" in the picture.
+/// No OCR: every glyph is matched column for column, so a name reads with whatever characters a
+/// name may have ("Hödr", "Ödin", "Señor", "Şükrü") or not at all (a tooltip or white ground
+/// touching the line, a letter the table lacks, two letters drawn alike). `read_header` with OCR
+/// is for what this one cannot read.
+pub fn read_header_exact(header: &Rgba) -> Option<(u32, String)> {
+    let l = crate::uifont::bold_glyph('L')?;
+    let l_row = l.cols.first()?.trailing_zeros() as i32;
+    let px = text_pixels(header);
+    let ink = black_on_white(header, &px);
+    let comps: Vec<Glyph> = components(&px).into_iter().filter_map(Glyph::new).collect();
+    let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| is_capital_l(g)).collect();
+    anchors.sort_by_key(|g| (g.top, g.x0));
+    anchors.into_iter().find_map(|g| {
+        let text = crate::uifont::read_bold(&ink, g.x0 as i32 - l.x0, g.top as i32 - l_row, ink.w as i32, &crate::uifont::is_black)?;
+        let rest = text.strip_prefix("Lv.")?;
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let level: u32 = rest[..digits].parse().ok().filter(|l| *l > 0 && (1..=3).contains(&digits))?;
+        let name = rest[digits..].strip_prefix(' ')?;
+        plausible_exact(name).then(|| (level, name.to_string()))
+    })
+}
+
 /// Longest character name the game allows.
 const MAX_NAME: usize = 23;
-/// Symbols a name may hold besides ASCII letters and digits (and single spaces between words).
-/// Every other symbol and every accented letter in a read is OCR making something out of glyph
-/// edges and outlines ("I-Loot-Every&hiQÖ", "Goldpiggiës", "•sel_Hexe", "0'andito").
+/// Symbols an OCR read of a name may hold besides ASCII letters and digits (and single spaces
+/// between words). Every other symbol and every accented letter in an OCR read is OCR making
+/// something out of glyph edges and outlines ("I-Loot-Every&hiQÖ", "Goldpiggiës", "•sel_Hexe",
+/// "0'andito"); a name that really has one ("Hödr") is read from the pixels (`plausible_exact`).
 const NAME_SYMBOLS: &str = "-_!.";
 
-/// Whether a read can be a character name at all: 2 to 23 characters, at least one letter, only
-/// ASCII letters, digits, `- _ ! .` and single spaces between words.
+/// Whether an OCR read can be a character name at all: 2 to 23 characters, at least one letter,
+/// only ASCII letters, digits, `- _ ! .` and single spaces between words.
 pub fn plausible(name: &str) -> bool {
     let len = name.chars().count();
     (2..=MAX_NAME).contains(&len)
@@ -99,6 +127,20 @@ pub fn plausible(name: &str) -> bool {
         && !name.contains("  ")
         && name.chars().any(|c| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || NAME_SYMBOLS.contains(c))
+}
+
+/// Whether a read from the pixels alone (`read_header_exact`, `uifont::read_name_line`) can be a
+/// character name: 2 to 23 characters a name may have (`uifont::name_char`: ASCII, Latin-1, the
+/// code page 1252, the letters of Latin Extended-A), at least one letter, no space at either end
+/// or two in a row. Unlike an OCR read, every letter and sign of those counts: the pixels showed
+/// it ("Hödr", "~Ölf~").
+pub fn plausible_exact(name: &str) -> bool {
+    let len = name.chars().count();
+    (2..=MAX_NAME).contains(&len)
+        && name == name.trim()
+        && !name.contains("  ")
+        && name.chars().any(char::is_alphabetic)
+        && name.chars().all(crate::uifont::name_char)
 }
 
 /// Edit distance an OCR read may be from a confirmed name's identity key (by the key's length)
@@ -381,9 +423,14 @@ fn layout(img: &Rgba, strict: bool) -> Option<Layout> {
 /// Only the outlined white glyphs of `img`, black on white: what OCR reads best, whatever was
 /// behind the text (a bright town, a shop sign).
 pub fn text_only(img: &Rgba) -> Rgba {
+    black_on_white(img, &text_pixels(img))
+}
+
+/// The pixels `px` of `img` black on white.
+fn black_on_white(img: &Rgba, px: &[(u32, u32)]) -> Rgba {
     let mut out = Rgba::new(img.w, img.h);
     out.data.fill(255);
-    for (x, y) in text_pixels(img) {
+    for &(x, y) in px {
         let i = ((y * img.w + x) * 4) as usize;
         out.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
     }
@@ -471,7 +518,13 @@ fn layout_at(l: &Glyph, comps: &[Glyph], strict: bool) -> Option<Layout> {
     let cut = comps.iter().any(|g| {
         !(band.contains(&g.top) && band.contains(&g.bottom)) && g.x1 > l.x1 && g.x0 <= x_end && g.px.iter().any(|p| band.contains(&p.1))
     });
-    if cut && strict {
+    // The accents of capitals ("Ö", "É", "Å") stand in the three rows above the band, apart from
+    // their letter: an "Ö" without them is an "O", and OCR's "Ödin" (or "Odin") would be read as
+    // "Odin". Outlined white there over the name is no safe read (`read_header_exact` reads such
+    // a name).
+    let first = name.first().map_or(prev.x0, |g| g.x0);
+    let accents = comps.iter().any(|g| g.bottom < *band.start() && g.bottom + 3 >= *band.start() && g.x1 >= first && g.x0 <= prev.x1);
+    if (cut || accents) && strict {
         return None;
     }
     Some(Layout { metrics, x0: l.x0, digits, name, space_before })
@@ -945,6 +998,87 @@ mod tests {
             let lines = [on_row(&format!("Lv.{level} {name}"), 47.0, 240.0)];
             assert_eq!(read(i, &lines), named(level, name), "win{i}");
         }
+    }
+
+    /// Every header of the user's clients read from its pixels alone, level and name, no OCR.
+    #[test]
+    fn every_header_reads_exactly_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let levels = [52, 66, 63, 53, 66, 65, 66, 66, 65, 66];
+        for (i, (name, level)) in TRUTH.iter().zip(levels).enumerate() {
+            assert_eq!(read_header_exact(&header(i)), named(level, name), "win{i}");
+        }
+        // The line where the HP and SP lines are read too.
+        let hud = load_png_rgba(&crate::testdata::path().join("vitals_win0.png")).unwrap();
+        assert_eq!(read_header_exact(&hud), named(52, TRUTH[0]));
+        assert_eq!(read_header_exact(&Rgba::new(640, 48)), None);
+    }
+
+    /// A header line as the client draws it: the text in the bold font at pen 48 and cell top 3,
+    /// white, every pixel next to it (also diagonally) black, on a ground neither white nor dark.
+    fn drawn_header(text: &str) -> Rgba {
+        let (w, h) = (640u32, 48u32);
+        let mut glyphs = Rgba::new(w, h);
+        glyphs.data.fill(255);
+        crate::uifont::paint_bold(&mut glyphs, 48, 3, text, [0, 0, 0, 255]).expect(text);
+        let mut img = Rgba::new(w, h);
+        for p in img.data.chunks_mut(4) {
+            p.copy_from_slice(&[96, 104, 118, 255]);
+        }
+        let set = |img: &mut Rgba, x: u32, y: u32, v: u8| {
+            let i = ((y * w + x) * 4) as usize;
+            img.data[i..i + 3].fill(v);
+        };
+        let inked: Vec<(u32, u32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| glyphs.px(x, y)[0] == 0).collect();
+        for &(x, y) in &inked {
+            for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                set(&mut img, x.saturating_add_signed(dx), y.saturating_add_signed(dy), 0);
+            }
+        }
+        for &(x, y) in &inked {
+            set(&mut img, x, y, 255);
+        }
+        img
+    }
+
+    /// Names with umlauts, accents and the other letters a name may have, drawn as the client
+    /// draws the line, read exactly from the pixels; the OCR way reads them as nothing, never as
+    /// the plain letters ("Ödin" as "Odin": the dots of a capital stand above the line's band).
+    #[test]
+    fn names_with_special_characters_read_exactly_from_the_line() {
+        let names = [
+            "Hödr", "Ödin", "Éowyn", "Ñandú", "Straße", "Şükrü", "Łukasz", "Ægir", "Åsa", "Zoë", "François", "Ÿvonne", "Ìlario", "Ûrsel_Ü", "~Ölf~", "Hö dr",
+            "Jürgen", "Ärger", "Übel", "Çelik", "Œuvre", "İsmail", "Øystein",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let level = 1 + 7 * i as u32;
+            let text = format!("Lv.{level} {name}");
+            let img = drawn_header(&text);
+            assert_eq!(read_header_exact(&img), Some((level, name.to_string())), "{name}");
+            // OCR with the accents, without them, or with the plain letters: never a name.
+            let plain: String = name.chars().map(|c| plain_letter(c).unwrap_or(c)).collect();
+            for ocr in [text.clone(), format!("Lv.{level} {plain}")] {
+                let line = TextLine { text: ocr.clone(), x: 47.0, y: 5.0, w: 240.0, h: 14.0 };
+                assert_eq!(read_header(&img, &[line]), None, "{name}: OCR {ocr:?}");
+            }
+        }
+        // ASCII names read as before, from the pixels and from OCR.
+        for name in ["ThatIsAFK!", "I-Loot-Everything", "Lisel_Hexe", "x"] {
+            let img = drawn_header(&format!("Lv.66 {name}"));
+            let want = (name.len() >= 2).then(|| (66, name.to_string()));
+            assert_eq!(read_header_exact(&img), want, "{name}");
+        }
+        // "Ð" and "Đ" draw alike: no name. Ink no glyph explains beside the name: no name.
+        assert_eq!(read_header_exact(&drawn_header("Lv.50 Ðuro")), None);
+        assert_eq!(read_header_exact(&drawn_header("Lv.50 Đuro")), None);
+        let mut img = drawn_header("Lv.50 Hödr");
+        let end = 48 + crate::uifont::width_bold("Lv.50 Hödr").unwrap() as u32;
+        // An outlined white dot three columns after the "r" (the edge of a tooltip, a cursor).
+        for (x, y) in (end + 2..=end + 4).flat_map(|x| (8..=10).map(move |y| (x, y))) {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 3].fill(if (x, y) == (end + 3, 9) { 255 } else { 0 });
+        }
+        assert_eq!(read_header_exact(&img), None);
     }
 
     #[test]

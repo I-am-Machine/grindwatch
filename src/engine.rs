@@ -1674,14 +1674,16 @@ impl Client {
     /// Takes a pixel-checked header read. The name book says what it stands for: a confirmed
     /// name (also when the read is an OCR variant of one), a name to be confirmed, or nothing.
     /// A new name is confirmed in the book once it held (see `observe_name`), never by one read.
-    fn header_read(&mut self, level: u32, raw: &str, book: &mut NameBook, now: f64) -> NameStep {
-        let (name, known) = match book.classify(raw) {
+    /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
+    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`).
+    fn header_read(&mut self, level: u32, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
+        let (name, known) = match book.classify_as(raw, exact) {
             namebook::Read::Known(n) => (n, true),
             namebook::Read::New(n) => (n, false),
             namebook::Read::Junk => return NameStep::Junk,
         };
         match self.observe_name(level, name, known, now) {
-            NameStep::Confirm(n) if book.confirm(&n) => NameStep::Took { switched: self.take(level, n) },
+            NameStep::Confirm(n) if book.confirm_as(&n, exact) => NameStep::Took { switched: self.take(level, n) },
             NameStep::Confirm(_) => {
                 self.switch = None;
                 NameStep::Kept
@@ -2027,7 +2029,7 @@ fn portrait_take(cand: (u64, f64, u32), stored: Option<u64>, name_seen: f64, swi
 
 /// Front portraits are kept per character so they survive restarts.
 fn portrait_path(name: &str) -> PathBuf {
-    let key: String = names::ident(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let key: String = names::ident(name).chars().filter(|c| c.is_alphanumeric()).collect();
     data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { &key }))
 }
 
@@ -4165,6 +4167,15 @@ impl Engine {
         if let (Some(&(lx, ly)), Some(c)) = (anchors.first(), self.clients.get_mut(&id)) {
             c.win_at = (ox + lx as i32 - HUD_L.0, oy + ly as i32 - HUD_L.1);
         }
+        // The line read glyph by glyph from its pixels: the exact name with every letter a name
+        // may have ("Hödr"), and no OCR needed.
+        if let Some((lv, raw)) = names::read_header_exact(&img) {
+            let Some(c) = self.clients.get_mut(&id) else { return };
+            let before = c.name.clone();
+            let step = c.header_read(lv, &raw, true, &mut self.shared.lock().unwrap().names, now);
+            self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+            return;
+        }
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let t = Instant::now();
         let lines = self.ocr_lines(&img, 3, Some(false));
@@ -4196,7 +4207,7 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return };
         let before = c.name.clone();
         let step = match read {
-            Some((lv, raw)) => c.header_read(lv, &raw, &mut self.shared.lock().unwrap().names, now),
+            Some((lv, raw)) => c.header_read(lv, &raw, false, &mut self.shared.lock().unwrap().names, now),
             None => NameStep::Junk,
         };
         self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
@@ -4222,7 +4233,19 @@ impl Engine {
         perf::add(Stage::OcrHeader, t.elapsed());
         let Some(lines) = lines else { return };
         let read = grindwatch::basicinfo::parse(&lines);
-        if read.as_ref().is_none_or(|b| b.level.is_none() || !names::plausible(&b.name)) {
+        // The name from the window's pixels where they show the window (exact, every letter a
+        // name may have), OCR's only where they do not; a window whose name the pixels do not
+        // give has none (no OCR guess at a name with letters OCR cannot tell).
+        let named: Option<(String, bool)> = match read.as_ref().map(|b| (b, grindwatch::basicinfo::pixel_name(&img, b.short))) {
+            Some((_, Some(Some(n)))) if names::plausible_exact(&n) => Some((n, true)),
+            Some((b, None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
+            _ => None,
+        };
+        let read = read.map(|b| match &named {
+            Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
+            _ => b,
+        });
+        if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
         } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
             // Name read, but no HP or SP: one picture per client and run shows why.
@@ -4260,9 +4283,9 @@ impl Engine {
         };
         c.basic_misses = 0;
         let before = c.name.clone();
-        let step = match b.level.filter(|_| names::plausible(&b.name)) {
-            Some(lv) => c.header_read(lv, &b.name, &mut self.shared.lock().unwrap().names, now),
-            None => NameStep::Junk,
+        let step = match (b.level, &named) {
+            (Some(lv), Some((n, exact))) => c.header_read(lv, n, *exact, &mut self.shared.lock().unwrap().names, now),
+            _ => NameStep::Junk,
         };
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
@@ -6130,7 +6153,37 @@ mod tests {
     /// One header read at `now` through the name book; whether another character took the
     /// client.
     fn read(c: &mut Client, book: &mut NameBook, level: u32, raw: &str, now: f64) -> bool {
-        c.header_read(level, raw, book, now) == NameStep::Took { switched: true }
+        c.header_read(level, raw, false, book, now) == NameStep::Took { switched: true }
+    }
+
+    /// A name with umlauts read from the pixels ("Hödr", 2026-10-16: the Basic Information window
+    /// open, the card stuck at "Name wird erkannt…") becomes the client's name like any other:
+    /// three identical reads over ten seconds. It is never the confirmed "Hodr" of another
+    /// character, and an OCR read with the umlaut is still nothing, as before.
+    #[test]
+    fn an_exact_read_with_umlauts_becomes_the_name() {
+        let mut book = NameBook::with_names(&["Hodr"]);
+        let mut c = Client::new(1);
+        for t in [0.0, 2.0, 4.0] {
+            c.header_read(50, "Hödr", true, &mut book, t);
+        }
+        assert_eq!(c.name, None, "three reads within a moment");
+        c.header_read(50, "Hödr", true, &mut book, 12.0);
+        assert_eq!(c.name.as_deref(), Some("Hödr"));
+        assert!(book.contains("Hödr") && book.contains("Hodr"));
+        // The other character is still taken for itself, and an exact read is never a slip of it.
+        let mut d = Client::new(2);
+        d.header_read(60, "Hodr", true, &mut book, 0.0);
+        assert_eq!(d.name.as_deref(), Some("Hodr"));
+        let mut e = Client::new(3);
+        for k in 0..10 {
+            read(&mut e, &mut book, 40, "Jürgen", k as f64 * 5.0);
+        }
+        assert_eq!(e.name, None, "OCR: no name with an umlaut");
+        for k in 0..4 {
+            e.header_read(40, "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
+        }
+        assert_eq!(e.name.as_deref(), Some("Jürgen"));
     }
 
     #[test]
