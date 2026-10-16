@@ -2307,7 +2307,10 @@ pub fn pixel_name_lines(crop: &Rgba, c: &PriceCell) -> Option<NameLines> {
             (text, p)
         };
         let end = p + uifont::width(&text)?;
-        if mark.is_some_and(|at| at != end + 2) {
+        // The client cuts after a space too: the mark a space further on ("[Costume] Black" over
+        // "Witch Hat ...", NyaruVT 16.10.2026, whose name the pixels then did not give).
+        let space = uifont::glyph(' ').map_or(0, |g| g.adv);
+        if mark.is_some_and(|at| at != end + 2 && at != end + space + 2) {
             return None;
         }
         *pic = read;
@@ -9325,6 +9328,27 @@ pub(crate) mod tests {
         assert!(d.rows.is_empty() && d.notes.iter().any(|n| n.contains("an eine von 2 gleichen Zeilen (1.150.000 z)")), "{:?}", d.notes);
     }
 
+    /// "[Costume] Black" over "Witch Hat ..." (NyaruVT, 16.10.2026): the client cut the name after
+    /// a space, the dots a space further on. Its pixels give the name, cut short, and of the items
+    /// that go on so only the client's tradable one is it: not the NPC list's "Costume Black Witch
+    /// Hat" (no item of this game, stored so that day without its window), not its bound twin.
+    #[test]
+    fn a_costume_cut_after_a_space_is_the_clients_item() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let img = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join("kostuem_nyaru_panel.png")).unwrap();
+        let cells = price_cells(&img);
+        let hat = cells.iter().find(|c| c.value == 500_000_000).expect("the hat's price");
+        let n = pixel_name_lines(&img, hat).expect("the hat's name from its pixels");
+        assert_eq!((n.lines.clone(), n.cut), (strings(&["[Costume] Black", " Witch Hat"]), true));
+        let name = pixel_name(&n, &mut db, &|names: &[&str]| row_icon_item(&img, hat, names));
+        assert_eq!(name.as_deref(), Some("[Costume] Black Witch Hat..."));
+        let item = crate::market::market_piece_in_row(&row_name(&name.unwrap()), &mut db).map(|p| p.0);
+        assert_eq!(item.as_deref(), Some("[Costume] Black Witch Hat with Earflaps"));
+        assert!(crate::gear::is_gear("[Costume] Black Witch Hat with Earflaps"));
+        assert_eq!(db.items_cut_from("[Costume] Black Witch Hat"), ["[Costume] Black Witch Hat with Earflaps"]);
+    }
+
     /// A store and the item window of one of its rows opened in the same scan (16.10.2026
     /// 15:53:09, the store closed again before the next scan): the store goes first, its title bar
     /// drawn as the client draws it; the window, read next, goes with its row.
@@ -11506,3 +11530,4 @@ mod search_tests {
         assert!(o.row.affixes.is_empty(), "{:?}\n{notes:#?}", o.row.affixes);
     }
 }
+
