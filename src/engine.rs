@@ -1905,8 +1905,10 @@ impl Client {
     /// name (also when the read is an OCR variant of one), a name to be confirmed, or nothing.
     /// A new name is confirmed in the book once it held (see `observe_name`), never by one read.
     /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
-    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`).
-    fn header_read(&mut self, level: u32, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
+    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`). `level` `None`: the
+    /// name was to be seen but not the level (the hotkey bar over the character window's level
+    /// row).
+    fn header_read(&mut self, level: Option<u32>, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
         let (name, known) = match book.classify_as(raw, exact) {
             namebook::Read::Known(n) => (n, true),
             namebook::Read::New(n) => (n, false),
@@ -1926,11 +1928,13 @@ impl Client {
     /// name keeps it; another name has to hold first: a confirmed one at once on a client without
     /// a character or back from a lobby screen, else for `SWITCH_READS` reads in a row; a new
     /// one for `CONFIRM_READS` identical reads over `CONFIRM_SECS` seconds at least.
-    fn observe_name(&mut self, level: u32, name: String, known: bool, now: f64) -> NameStep {
+    fn observe_name(&mut self, level: Option<u32>, name: String, known: bool, now: f64) -> NameStep {
         if self.name.as_deref() == Some(name.as_str()) {
             self.switch = None;
             self.confirm = false;
-            self.observe_level(level);
+            if let Some(level) = level {
+                self.observe_level(level);
+            }
             return NameStep::Kept;
         }
         let p = match self.switch.take() {
@@ -1953,8 +1957,9 @@ impl Client {
         NameStep::Took { switched: self.take(level, name) }
     }
 
-    /// The client shows `name` from now on; returns whether another character had it before.
-    fn take(&mut self, level: u32, name: String) -> bool {
+    /// The client shows `name` from now on (at `level`, `None` while it is not to be seen);
+    /// returns whether another character had it before.
+    fn take(&mut self, level: Option<u32>, name: String) -> bool {
         let switched = self.name.is_some();
         if switched {
             self.forget_scene();
@@ -2092,12 +2097,12 @@ impl Client {
         self.level.map_or(false, |l| self.level_reads.iter().filter(|r| **r == l).count() >= LEVEL_AGREE)
     }
 
-    fn adopt(&mut self, level: u32, name: String) {
+    fn adopt(&mut self, level: Option<u32>, name: String) {
         self.confirm = false;
         self.name = Some(name);
-        self.level = Some(level);
+        self.level = level;
         self.level_reads.clear();
-        self.level_reads.push_back(level);
+        self.level_reads.extend(level);
         self.switch = None;
         self.portrait_tried = false;
         self.avatar = None;
@@ -2117,7 +2122,9 @@ impl Client {
         self.loot_watch.reset();
         self.no_loot = false;
         self.stuck_since = None;
-        self.stats = Stats::new(level);
+        // Without a level the EXP table waits for one (`Engine::read_basic` gives it the one the
+        // character's level run holds).
+        self.stats = Stats::new(level.unwrap_or(0));
         self.restart_kills();
         self.reset_kill_totals();
         self.exp_log.clear();
@@ -4820,7 +4827,7 @@ impl Engine {
             let before = c.name.clone();
             let mut shared = self.shared.lock().unwrap();
             let why = shared.names.explain(&raw, true);
-            let step = c.header_read(lv, &raw, true, &mut shared.names, now);
+            let step = c.header_read(Some(lv), &raw, true, &mut shared.names, now);
             drop(shared);
             let text = format!("Zeile über der HP-Leiste aus den Pixeln: Lv.{lv} „{raw}“ ({why}), {}", step_text(&step, c, now));
             self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
@@ -4863,7 +4870,7 @@ impl Engine {
             Some((lv, raw)) => {
                 let mut shared = self.shared.lock().unwrap();
                 text.push_str(&format!("Lv.{lv} „{raw}“ ({})", shared.names.explain(raw, false)));
-                c.header_read(*lv, raw, false, &mut shared.names, now)
+                c.header_read(Some(*lv), raw, false, &mut shared.names, now)
             }
             None if anchors.is_empty() => {
                 text.push_str("keine Zeile „Lv.“ zu sehen");
@@ -4914,9 +4921,23 @@ impl Engine {
             Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
             None => "-".to_string(),
         };
-        let read = read.map(|b| match &named {
-            Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
-            _ => b,
+        // The level from the pixels too where they show its label (the full window): OCR reads
+        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level.
+        let level_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_level(&img));
+        let level_from = match level_px {
+            Some(Some(_)) => " (aus den Pixeln)",
+            Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
+            None => "",
+        };
+        let read = read.map(|b| {
+            let b = match &named {
+                Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
+                _ => b,
+            };
+            match level_px {
+                Some(level) => grindwatch::basicinfo::Basic { level, ..b },
+                None => b,
+            }
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
@@ -4961,19 +4982,29 @@ impl Engine {
         c.basic_misses = 0;
         let before = c.name.clone();
         let mut text = format!(
-            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}, Name aus den Pixeln: {pixel_text}",
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}",
             if b.short { "klein" } else { "groß" },
             b.name,
             b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
         );
         let step = match (b.level, &named) {
-            (Some(lv), Some((n, exact))) => {
+            // A name read exactly counts also while the level row is not to be seen (the user's
+            // hotkey bar over the lower half of the window: -Sandra- and ThisIsAFK! without a name
+            // for half an hour on 2026-10-16); OCR's name only with its level.
+            (level, Some((n, exact))) if level.is_some() || *exact => {
                 let mut shared = self.shared.lock().unwrap();
                 text.push_str(&format!(" ({})", shared.names.explain(n, *exact)));
-                c.header_read(lv, n, *exact, &mut shared.names, now)
+                c.header_read(level, n, *exact, &mut shared.names, now)
             }
             _ => NameStep::Junk,
         };
+        // Taken without a level: the EXP table counts with the level the character's run holds
+        // until the window shows one.
+        if matches!(step, NameStep::Took { .. }) && c.level.is_none() {
+            if let Some(lv) = c.name.as_ref().and_then(|n| self.level_runs.runs.get(n)).map(|r| r.level) {
+                c.stats.level = lv;
+            }
+        }
         text.push_str(&format!(", {}", step_text(&step, c, now)));
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
@@ -5152,7 +5183,7 @@ impl Engine {
         let run = if process.is_some() && e.pid != 0 { "derselbe Spielprozess" } else { "dasselbe Spielfenster" };
         self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen ({}, Karte {}, EXP-Leiste wie vor {} s)", e.name, run, map, age), now);
         let Some(c) = self.clients.get_mut(&id) else { return };
-        let step = NameStep::Took { switched: c.take(e.level, e.name.clone()) };
+        let step = NameStep::Took { switched: c.take(Some(e.level), e.name.clone()) };
         self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
     }
 
@@ -7392,7 +7423,7 @@ mod tests {
     /// One header read at `now` through the name book; whether another character took the
     /// client.
     fn read(c: &mut Client, book: &mut NameBook, level: u32, raw: &str, now: f64) -> bool {
-        c.header_read(level, raw, false, book, now) == NameStep::Took { switched: true }
+        c.header_read(Some(level), raw, false, book, now) == NameStep::Took { switched: true }
     }
 
     /// A name with umlauts read from the pixels ("Hödr", 2026-10-16: the Basic Information window
@@ -7404,15 +7435,15 @@ mod tests {
         let mut book = NameBook::with_names(&["Hodr"]);
         let mut c = Client::new(1);
         for t in [0.0, 2.0, 4.0] {
-            c.header_read(50, "Hödr", true, &mut book, t);
+            c.header_read(Some(50), "Hödr", true, &mut book, t);
         }
         assert_eq!(c.name, None, "three reads within a moment");
-        c.header_read(50, "Hödr", true, &mut book, 12.0);
+        c.header_read(Some(50), "Hödr", true, &mut book, 12.0);
         assert_eq!(c.name.as_deref(), Some("Hödr"));
         assert!(book.contains("Hödr") && book.contains("Hodr"));
         // The other character is still taken for itself, and an exact read is never a slip of it.
         let mut d = Client::new(2);
-        d.header_read(60, "Hodr", true, &mut book, 0.0);
+        d.header_read(Some(60), "Hodr", true, &mut book, 0.0);
         assert_eq!(d.name.as_deref(), Some("Hodr"));
         let mut e = Client::new(3);
         for k in 0..10 {
@@ -7420,9 +7451,37 @@ mod tests {
         }
         assert_eq!(e.name, None, "OCR: no name with an umlaut");
         for k in 0..4 {
-            e.header_read(40, "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
+            e.header_read(Some(40), "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
         }
         assert_eq!(e.name.as_deref(), Some("Jürgen"));
+    }
+
+    /// The user's -Sandra- and ThisIsAFK! (2026-10-16 23:17 to 23:59): the hotkey bar over the
+    /// level row of the Basic Information window, the name read exactly every half minute but no
+    /// level, and the card stayed at "Name wird erkannt…". A confirmed name read exactly is the
+    /// character without its level too; the level comes once readings of it agree, and a read
+    /// without one leaves it as it is.
+    #[test]
+    fn an_exact_name_counts_without_its_level() {
+        let mut book = book();
+        let mut c = Client::new(1);
+        assert_eq!(c.header_read(None, "-Bianca-", true, &mut book, 0.0), NameStep::Took { switched: false });
+        assert_eq!((c.name.as_deref(), c.level), (Some("-Bianca-"), None));
+        for t in [2.0, 4.0] {
+            c.header_read(Some(68), "-Bianca-", true, &mut book, t);
+        }
+        assert_eq!(c.level, None, "two readings of the level");
+        c.header_read(Some(68), "-Bianca-", true, &mut book, 6.0);
+        assert_eq!(c.level, Some(68));
+        assert!(c.level_confirmed());
+        c.header_read(None, "-Bianca-", true, &mut book, 8.0);
+        assert_eq!((c.name.as_deref(), c.level), (Some("-Bianca-"), Some(68)));
+        // A new name without its level is confirmed like any other, over ten seconds.
+        let mut d = Client::new(2);
+        for t in [0.0, 5.0, 11.0] {
+            d.header_read(None, "Hödr", true, &mut book, t);
+        }
+        assert_eq!((d.name.as_deref(), d.level), (Some("Hödr"), None));
     }
 
     #[test]
@@ -7836,7 +7895,7 @@ mod tests {
 
     fn hunting(name: &str) -> Client {
         let mut c = Client::new(1);
-        c.observe_name(99, name.into(), true, 0.0);
+        c.observe_name(Some(99), name.into(), true, 0.0);
         c.map = Some("Nordfeld Cave 2F".into());
         c.map_reads = ["Nordfeld Cave 2F".to_string(), "Nordfeld Cave 2F".to_string()].into_iter().collect();
         c.autohunt = Some(AutoHunt::On);
