@@ -7,6 +7,9 @@
 //!   the last ETag costs nothing, a rate limit is waited out, and after any other failure the
 //!   next try comes in a quarter hour). A newer version only shows a button; nothing is
 //!   installed without the player's click.
+//! * Line: the tracker keeps one request to the market server open (`listen`), which the server
+//!   answers the moment another version is on offer; the tracker checks at once and the button
+//!   shows within seconds of a release, also on a tracker that sends nothing to the market.
 //! * Hint: every answer of the market server names the version on offer (`VERSION_HEADER`).
 //!   The market thread passes it on with each upload or query (`hint`), and a newer one than
 //!   known starts a check at once, so the button shows within minutes of a release instead of
@@ -71,6 +74,12 @@ pub const HINT_GAP: Duration = Duration::from_secs(5 * 60);
 pub const INSTALL_RETRIES: [Duration; 6] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(240)];
 /// Longest wait for any single step of a request (connect, answer, next piece of a download).
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest the market server keeps an update line open without news (`listen`): then it answers
+/// "nothing new" and the tracker opens the next one at once.
+pub const LINE_HOLD: Duration = Duration::from_secs(55);
+/// First pause before the line is opened again after a failure (the server restarting for a
+/// release, no connection); it doubles up to `RETRY_AFTER_ERROR`.
+const LINE_RETRY: Duration = Duration::from_secs(5);
 /// Far above any real tracker exe (about 15 MB), far below anything that would hurt.
 const MAX_EXE: u64 = 256 << 20;
 const MAX_JSON: u64 = 2 << 20;
@@ -854,8 +863,14 @@ impl Updater {
         let Some(url) = opts.url.clone() else { return Updater { state, tx: None, hint_gap } };
         let (tx, rx) = sync_channel(4);
         let st = state.clone();
+        let line = line_url(&url).map(|l| (l, opts.log.clone()));
         let spawned = std::thread::Builder::new().name("update".into()).spawn(move || worker(rx, st, url, opts));
-        Updater { state, tx: spawned.ok().map(|_| tx), hint_gap }
+        let updater = Updater { state, tx: spawned.ok().map(|_| tx), hint_gap };
+        if let (Some((line, log)), Some(_)) = (line, &updater.tx) {
+            let u = updater.clone();
+            let _ = std::thread::Builder::new().name("update-leitung".into()).spawn(move || listen(&line, &u, log.as_deref()));
+        }
+        updater
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
@@ -913,9 +928,77 @@ impl Updater {
         true
     }
 
+    /// The update line named `v` (`listen`): true once a check found it or a newer one (the button
+    /// shows it), at once or with a check started now and waited for, a minute at most.
+    fn learn(&self, v: &Version, log: Option<&Path>) -> bool {
+        let found = || self.state().available.as_ref().is_some_and(|r| r.version >= *v);
+        if found() {
+            return true;
+        }
+        note(log, &format!("Leitung zum Marktserver: Version {} im Angebot", v));
+        self.check_now();
+        let until = Instant::now() + Duration::from_secs(60);
+        while self.state().checking && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        found()
+    }
+
     /// Makes this the updater `hint` reaches (the window's, once per process).
     pub fn take_hints(&self) {
         let _ = HINTS.set(self.clone());
+    }
+}
+
+/// The update line of a market server's release address ("…/api/v1/update/wait"); another source
+/// (a release repository) has none.
+fn line_url(url: &str) -> Option<String> {
+    url.ends_with("/api/v1/update").then(|| format!("{}/wait", url))
+}
+
+/// Keeps the update line open: one request at a time, which the market server answers once the
+/// version on offer is another than `have`, else after `LINE_HOLD`, and the next goes out at
+/// once. A newer version than this one starts a check (as "Nach Updates suchen" does); only when
+/// the check found it is it taken as known, so a check that fails because the server is just
+/// restarting for that release is tried again. A server without the line (404, before 1.3.85)
+/// leaves it to the hourly check; after a failure the pause grows from `LINE_RETRY`.
+fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
+    let current = updater.state().current.clone();
+    let mut have = current.clone();
+    let mut pause = LINE_RETRY;
+    let failed = |pause: &mut Duration| {
+        let p = *pause;
+        *pause = (*pause * 2).min(RETRY_AFTER_ERROR);
+        p
+    };
+    loop {
+        let asked = Instant::now();
+        let reply = crate::market_net::get(&format!("{}?have={}", url, crate::market_net::enc(&have.to_string())), &[], LINE_HOLD + TIMEOUT);
+        let wait = match reply {
+            Ok(r) if r.status == 200 || r.status == 204 => match r.version.as_deref().and_then(Version::parse).filter(|v| *v != have) {
+                // A newer version than this one, not found by the check (the server restarting).
+                Some(v) if v > current && !updater.learn(&v, log) => failed(&mut pause),
+                Some(v) => {
+                    pause = LINE_RETRY;
+                    have = v;
+                    Duration::ZERO
+                }
+                // Nothing new after the hold. An answer at once without news (something in
+                // between that does not hold) must not turn into a request per moment.
+                None if asked.elapsed() < LINE_HOLD / 2 => failed(&mut pause),
+                None => {
+                    pause = LINE_RETRY;
+                    Duration::ZERO
+                }
+            },
+            Ok(r) if r.status == 404 || r.status == 405 => {
+                note(log, "Leitung zum Marktserver: der Server kennt sie nicht, es bleibt bei der stündlichen Prüfung");
+                CHECK_EVERY
+            }
+            Ok(r) if r.status == 429 => Duration::from_secs(r.retry_after.unwrap_or(60).clamp(5, 3600)),
+            _ => failed(&mut pause),
+        };
+        std::thread::sleep(wait);
     }
 }
 
