@@ -83,6 +83,8 @@ fn readers(frame: &Rgba) -> Vec<(&'static str, String)> {
         ("usual", format!("{usual:?}")),
         ("under", format!("{under:?}")),
         ("icons", format!("{icons:?}")),
+        // Where the box's yellow text is, as the map report says it (`hud::label_ink_rows`).
+        ("ink", format!("{:?}", hud::label_ink_rows(frame))),
     ]
 }
 
