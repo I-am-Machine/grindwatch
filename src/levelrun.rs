@@ -281,32 +281,12 @@ impl LevelRuns {
     }
 }
 
-/// A protocol written before its last columns came gets the new header line; its old lines keep
-/// those columns empty.
-pub fn upgrade_header(path: &Path, header: &str) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    let first = text.lines().next().unwrap_or("");
-    let want = header.trim_end();
-    if first.is_empty() || first == want || !want.starts_with(first) {
-        return;
-    }
-    let rest = text.split_once('\n').map_or("", |(_, r)| r);
-    let _ = std::fs::write(path, format!("{header}{rest}"));
-}
-
-/// Appends a finished level to the protocol file (with the header when the file is new).
+/// Appends a finished level to the protocol file (with the header when the file is new; a file
+/// written before its last columns came gets the new header, its old lines keep those columns
+/// empty).
 pub fn append_csv(path: &Path, char: &str, done: &Done) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    upgrade_header(path, CSV_HEADER);
-    let mut out = String::new();
-    if !path.exists() {
-        out.push_str(CSV_HEADER);
-    }
-    out.push_str(&done.csv_line(char));
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(out.as_bytes())
+    crate::csvlog::upgrade_header(path, CSV_HEADER);
+    crate::csvlog::append(path, CSV_HEADER, &done.csv_line(char))
 }
 
 #[cfg(test)]
@@ -428,7 +408,7 @@ mod tests {
         std::fs::write(&path, format!("{old}alt\r\n")).unwrap();
         append_csv(&path, "A", &d).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with(CSV_HEADER) && text.lines().nth(1) == Some("alt") && text.lines().count() == 3, "{text}");
+        assert!(text.starts_with(&format!("\u{feff}{CSV_HEADER}")) && text.lines().nth(1) == Some("alt") && text.lines().count() == 3, "{text}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

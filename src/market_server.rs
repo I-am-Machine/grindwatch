@@ -1911,7 +1911,10 @@ const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
 
 /// The version on offer: `release/` next to the database holds `Grindwatch.exe`,
 /// `version.txt` ("1.3.3") and `notizen.md` (what is new), put there by
-/// `tools/release-local.ps1`.
+/// `tools/release-local.ps1`. The text files are read as their bytes say (`textfile::read`: a
+/// byte order mark, UTF-16 or ANSI from PowerShell would otherwise make the version unreadable or
+/// the notes empty), and notes that went through a console's code page get their umlauts back
+/// (`textfile::unmangle`; up to 1.3.57 every release's notes came out so).
 struct ReleaseFiles {
     version: String,
     exe: PathBuf,
@@ -1921,12 +1924,13 @@ struct ReleaseFiles {
 }
 
 fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
-    let version = std::fs::read_to_string(dir.join("version.txt")).ok()?.trim().to_string();
+    use crate::textfile;
+    let version = textfile::read(&dir.join("version.txt")).ok()?.trim().to_string();
     crate::update::Version::parse(&version)?;
     let exe = dir.join(crate::update::EXE_ASSET);
     let size = std::fs::metadata(&exe).ok()?.len();
-    let sha256 = crate::update::find_sha256(&std::fs::read_to_string(dir.join(crate::update::SHA_ASSET)).ok()?)?;
-    let notes = std::fs::read_to_string(dir.join("notizen.md")).unwrap_or_default();
+    let sha256 = crate::update::find_sha256(&textfile::read(&dir.join(crate::update::SHA_ASSET)).ok()?)?;
+    let notes = textfile::unmangle(&textfile::read(&dir.join("notizen.md")).unwrap_or_default());
     Some(ReleaseFiles { version, exe, size, sha256, notes })
 }
 
@@ -2912,6 +2916,43 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The release notes reach the tracker with every umlaut, through the server and the
+    /// updater's own download (WinHTTP on Windows), into the text the update panel shows: written
+    /// right, as release 1.3.54 offered them (UTF-8 read in code page 850: "H├ñnger"), and as
+    /// PowerShell 5.1 writes files with `>` (UTF-16) and `Set-Content` (ANSI). A byte order mark
+    /// before the version keeps the release on offer.
+    #[test]
+    fn release_notes_keep_their_umlauts() {
+        use crate::update;
+        let o = opts("release-umlaute", "", Limits::default());
+        let rel = o.db.parent().unwrap().join("release");
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let api = format!("{}/api/v1/update", url);
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        let mut h = update::sha256::Sha256::new();
+        h.update(&exe);
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::hex(&h.finish()))).unwrap();
+        std::fs::write(rel.join("version.txt"), "\u{feff}9.9.9\r\n").unwrap();
+        let notes = "## Neu in 9.9.9\n\n- Hänger: „Client hängt“ nur noch, wenn Windows „Keine Rückmeldung“ führt – Größe … 5 € · ÄÖÜß éàç\n- Ökonomie: Übersicht\n";
+        let shown = "Neu in 9.9.9\n\n• Hänger: „Client hängt“ nur noch, wenn Windows „Keine Rückmeldung“ führt – Größe … 5 € · ÄÖÜß éàç\n• Ökonomie: Übersicht";
+        let cp850 = crate::textfile::as_console_850(notes);
+        assert!(cp850.contains("H\u{251c}\u{f1}nger"), "{cp850}");
+        let utf16: Vec<u8> = [0xff, 0xfe].into_iter().chain(notes.replace('\n', "\r\n").encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+        for (how, bytes) in [("UTF-8", notes.as_bytes().to_vec()), ("Codepage 850", cp850.into_bytes()), ("UTF-16", utf16), ("ANSI", crate::textfile::as_ansi(notes))] {
+            std::fs::write(rel.join("notizen.md"), &bytes).unwrap();
+            let found = update::Checker::new(&api, update::Version::parse("1.3.54").unwrap()).check().unwrap();
+            let update::Found::Newer(r) = found else { panic!("{how}: {:?}", found) };
+            assert_eq!(r.version.to_string(), "9.9.9", "{how}");
+            assert_eq!(update::notes_plain(&r.body), shown, "{how}");
+            let page = get(&url, "/download").body;
+            assert!(page.contains("<meta charset=utf-8>") && page.contains("• Hänger: „Client hängt“") && page.contains("• Ökonomie: Übersicht"), "{how}: {page}");
+        }
+        srv.stop();
     }
 
     /// Every answer names the version on offer, so the market traffic of trackers brings a

@@ -2099,35 +2099,15 @@ fn learned_stock(
 
 const FORECAST_HEADER: &str = "Datum;Uhrzeit;Charakter;Was;Gerechnet (min);Angezeigt (min);Tatsächlich (min);Abweichung (%);Eingetreten;Grundlage\r\n";
 
-/// A protocol written before its last column came gets the new header line; its old lines keep
-/// that column empty.
-fn upgrade_header(path: &std::path::Path, header: &str) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    let first = text.lines().next().unwrap_or("");
-    let want = header.trim_end();
-    if first.is_empty() || first == want || !want.starts_with(first) {
-        return;
-    }
-    let rest = text.split_once('\n').map_or("", |(_, r)| r);
-    let _ = std::fs::write(path, format!("{header}{rest}"));
-}
-
 /// One line per forecast matched with its event in `prognose-protokoll.csv`, readable in Excel:
 /// when it was made, what the plain calculation and the shown (corrected) time said, what it
 /// really took, when the event came, and what the forecast rested on.
 fn log_forecast(r: &grindwatch::prognose::Resolved) {
-    use std::io::Write;
     let path = data_dir().join("prognose-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    upgrade_header(&path, FORECAST_HEADER);
-    let mut out = String::new();
-    if new {
-        out.push_str(FORECAST_HEADER);
-    }
+    grindwatch::csvlog::upgrade_header(&path, FORECAST_HEADER);
     let de = |v: f64| format!("{:.1}", v).replace('.', ",");
     let noted = chrono::DateTime::from_timestamp(r.noted_at, 0).map(|t| t.with_timezone(&chrono::Local));
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{};{};{};{}\r\n",
         noted.map_or(String::new(), |t| t.format("%d.%m.%Y").to_string()),
         noted.map_or(String::new(), |t| t.format("%H:%M:%S").to_string()),
@@ -2139,10 +2119,8 @@ fn log_forecast(r: &grindwatch::prognose::Resolved) {
         de((r.actual - r.shown) / r.shown.max(1.0) * 100.0),
         chrono::Local::now().format("%H:%M:%S"),
         r.basis.replace(';', ",")
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&path, FORECAST_HEADER, &line);
 }
 
 fn map_book_path() -> PathBuf {
@@ -2270,16 +2248,8 @@ fn load_kill_totals() -> BTreeMap<String, KillTotal> {
 
 /// One line per pickup in `loot-protokoll.csv`, readable in Excel.
 fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>) {
-    use std::io::Write;
-    let path = data_dir().join("loot-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n");
-    }
     let now = chrono::Local::now();
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{}\r\n",
         now.format("%d.%m.%Y"),
         now.format("%H:%M:%S"),
@@ -2288,29 +2258,19 @@ fn log_pickup(name: &str, map: &str, item: &str, amount: u32, zeny: Option<u64>)
         item.replace(';', ","),
         amount,
         zeny.map_or(String::new(), |z| z.to_string())
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("loot-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n", &line);
 }
 
 /// One line per character and minute in `gewicht-protokoll.csv`, readable in Excel.
 fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u32, max: u32) {
-    use std::io::Write;
-    let path = data_dir().join("gewicht-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n");
-    }
     let now = chrono::Local::now();
     let ah = match autohunt {
         Some(AutoHunt::On) => "an",
         Some(AutoHunt::Off) => "aus",
         None => "",
     };
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{};{};{}\r\n",
         now.format("%d.%m.%Y"),
         now.format("%H:%M:%S"),
@@ -2320,23 +2280,13 @@ fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u3
         cur,
         max,
         format!("{:.1}", cur as f64 * 100.0 / max.max(1) as f64).replace('.', ",")
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("gewicht-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n", &line);
 }
 
 pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Local>, end: Option<chrono::DateTime<chrono::Local>>) {
-    use std::io::Write;
-    let path = data_dir().join("autohunt-protokoll.csv");
-    let new = !path.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let mut out = String::new();
-    if new {
-        out.push_str("Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n");
-    }
     let dur = end.map(|e| format!("{:.1}", (e - start).num_seconds() as f64 / 60.0).replace('.', ",")).unwrap_or_default();
-    out.push_str(&format!(
+    let line = format!(
         "{};{};{};{};{};{}\r\n",
         start.format("%d.%m.%Y"),
         name.replace(';', ","),
@@ -2344,10 +2294,8 @@ pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Loca
         start.format("%H:%M:%S"),
         end.map(|e| e.format("%H:%M:%S").to_string()).unwrap_or_default(),
         dur
-    ));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(out.as_bytes());
-    }
+    );
+    let _ = grindwatch::csvlog::append(&data_dir().join("autohunt-protokoll.csv"), "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n", &line);
 }
 
 fn hunt_line(

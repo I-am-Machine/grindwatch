@@ -2238,8 +2238,9 @@ mod tests {
         let mut height = 0.0;
         // No window takes the textures (the fonts' atlas): dropped on purpose.
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            // The check itself: the game's "─" is in none of the fonts (`itemdesc` makes it "-").
-            assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '─')));
+            // The check itself: a sign of the private plane is in none of the fonts. (The game's
+            // "─", which `itemdesc` makes "-", has been in Segoe UI since 1.3.58.)
+            assert!(!ui.painter().fonts_mut(|f| f.has_glyph(&reg(12.0), '\u{10fffd}')));
             for item in d.items() {
                 for t in &item.texts {
                     for l in &t.lines {
@@ -2263,5 +2264,126 @@ mod tests {
         out.textures_delta.clear();
         assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
         assert!(height > 100.0, "{}", height);
+    }
+
+    /// The release notes of 1.3.54 in the update panel, as they reached the players ("H├ñnger")
+    /// and as the market server gives them now, next to lines of the Telegram "Verlauf" with
+    /// their emoji and names in other scripts. The emoji from Segoe UI Emoji leave ink, and the
+    /// variation selector after "⚖" takes no room (no empty box). `GRINDWATCH_UI_SHOT=<file.png>`
+    /// saves the picture as `<file>.umlaute.png`.
+    #[test]
+    fn umlauts_emoji_and_names_draw() {
+        let offered = "## Neu in 1.3.54\n\n- H\u{251c}\u{f1}nger: Ein stillstehendes Bild allein ist kein h\u{251c}\u{f1}ngender Client mehr. \"Client h\u{251c}\u{f1}ngt\" kommt jetzt nur noch, wenn Windows das Fenster zus\u{251c}\u{f1}tzlich als \"Keine R\u{251c}\u{255d}ckmeldung\" f\u{251c}\u{255d}hrt.\n";
+        let now = grindwatch::textfile::unmangle(offered);
+        assert!(now.contains("Hänger") && now.contains("Rückmeldung") && now.contains("führt"), "{now}");
+        let history = [
+            "⚖️ Holycashcow: Gewicht 50 % (2917/5800) · Inventar voll in etwa 2 h 28 min (gegen 21:59) · Northern Cave Lu",
+            "🔌 ThisIsNuts!: Client reagiert nicht · Undersea Cave 1F · 18:58",
+            "🧪 Fiese_Hexe: Pots reichen noch ~40 min · 🧺 Übergewicht · 🏹 Pfeile leer · 🗓️ Storage Plan",
+        ];
+        let names = "김민준 · สมชาย · Արմեն · გიორგი · Μαρία · Мария · Łukasz · Đorđe";
+        let img = draw_offscreen(560.0, 3, |ui| {
+            for (title, body) in [("Vorher (1.3.54 wie ausgeliefert)", offered), ("Jetzt (vom Marktserver)", now.as_str())] {
+                egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(title).font(semi(15.0)).color(TEXT));
+                    ui.push_id(title, |ui| super::super::update_ui::release_notes(ui, body));
+                });
+                ui.add_space(8.0);
+            }
+            for h in history {
+                ui.add(egui::Label::new(RichText::new(h).font(reg(12.5)).color(TEXT)).wrap());
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new(names).font(semi(13.0)).color(TEXT));
+        });
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("umlaute.png"), &img).unwrap();
+        }
+        // Ink of one sign: the pixels that differ from the page's ground.
+        let ink = |s: &str| {
+            let one = draw_offscreen(120.0, 2, |ui| {
+                ui.label(RichText::new(s).font(reg(20.0)).color(TEXT));
+            });
+            one.data.chunks_exact(4).filter(|p| p[..3] != one.data[..3]).count()
+        };
+        for c in ["🧪", "🧺", "🏹", "🗓", "🔌", "김", "ส", "Ä"] {
+            assert!(ink(c) > 20, "{c}: {}", ink(c));
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::font_definitions());
+        let mut widths = (0.0, 0.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let w = |s: &str| ui.painter().layout_no_wrap(s.to_string(), reg(12.5), TEXT).size().x;
+            widths = (w("⚖ Gewicht"), w("⚖\u{fe0f} Gewicht"));
+        });
+        out.textures_delta.clear();
+        assert!((widths.0 - widths.1).abs() < 0.5, "{widths:?}");
+    }
+
+    /// Every sign the program writes in its window draws with the app's fonts, regular and
+    /// semibold: the umlauts, „“, –, …, € and the other signs of all texts in the code (without
+    /// the tests) and of the guide. With the fonts of Windows (`system_fallbacks`) also the emoji
+    /// of the Telegram messages, which "Verlauf" shows, and names in the scripts the game writes:
+    /// Hangul, Thai, Armenian, Georgian, next to Greek and Cyrillic, which Inter has.
+    #[test]
+    fn texts_of_the_program_draw_with_the_app_fonts() {
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut text = std::fs::read_to_string(src_dir.parent().unwrap().join("Anleitung.txt")).unwrap();
+        for e in std::fs::read_dir(&src_dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+            let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for l in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                text.push_str(l);
+            }
+        }
+        // Not drawn: what `itemdesc` turns into "-", the full-width plus that `equip` reads
+        // ("＋5"), the byte order mark.
+        let mut chars: std::collections::BTreeSet<char> = text.chars().filter(|c| !c.is_ascii() && !"─＋\u{feff}".contains(*c)).collect();
+        assert!(chars.len() > 80 && "äöüÄÖÜß„“–…•·×≈🔌🎒".chars().all(|c| chars.contains(&c)), "{chars:?}");
+        let windows = super::super::system_fallbacks().len() == 4;
+        let emoji = |c: &char| *c as u32 >= 0x2300 && !('\u{2500}'..'\u{2600}').contains(c) || *c == '\u{fe0f}';
+        if !windows {
+            chars.retain(|c| !emoji(c));
+        }
+        chars.extend("€‚‘’‹›«»°±²³µ¼½¾¡¿ÀÉÈÊÑÇØÅÆŒœŠšŽžŸ".chars());
+        if windows {
+            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი".chars().filter(|c| !c.is_whitespace()));
+        }
+        chars.extend("Μαρία Мария Łukasz Şükrü Đorđe".chars().filter(|c| !c.is_whitespace() && !c.is_ascii()));
+        let ctx = egui::Context::default();
+        let started = Instant::now();
+        ctx.set_fonts(super::super::font_definitions());
+        let mut missing = std::collections::BTreeSet::new();
+        let mut from = std::collections::BTreeMap::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for font in [reg(12.0), semi(12.0)] {
+                // By the fonts' own lists: `has_glyph` says no for whatever the font with egui's
+                // empty box "◻" has (its emoji font).
+                let have = ui.painter().fonts_mut(|f| f.fonts.font(&font.family).characters().clone());
+                for &c in &chars {
+                    match have.get(&c) {
+                        Some(fonts) => {
+                            from.insert(c, fonts[0].clone());
+                        }
+                        None => {
+                            missing.insert(format!("U+{:04X} {c}", c as u32));
+                        }
+                    }
+                }
+            }
+        });
+        out.textures_delta.clear();
+        if let Some(p) = std::env::var_os("GRINDWATCH_GLYPH_FONTS") {
+            std::fs::write(p, from.iter().map(|(c, f)| format!("U+{:04X} {c} {f}\n", *c as u32)).collect::<String>()).unwrap();
+        }
+        assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        #[cfg(windows)]
+        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
     }
 }
