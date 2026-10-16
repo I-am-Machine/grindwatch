@@ -1182,6 +1182,9 @@ struct CalcRead {
     /// once the next scan shows the same pixels (the window stood still, no half-drawn frame).
     equip_fp: Option<u64>,
     equip_read: bool,
+    /// The same for the window's second tab (costumes, shadow gear).
+    special_fp: Option<u64>,
+    special_read: bool,
 }
 
 /// Everything known about one client window.
@@ -3136,7 +3139,8 @@ impl Engine {
     /// time. Only while the header shows that character (no switch, no lobby confirmation):
     /// - its base level, and its job level from the label of the EXP strip (pixels),
     /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns from
-    ///   their pixels, once the next scan shows the same pixels,
+    ///   their pixels, once the next scan shows the same pixels; on its second tab the costumes
+    ///   and the shadow gear,
     /// - the status window (Alt+A) whenever it is open: the six stats from its pixels.
     /// Nothing is sent to the game; it is all read from the picture.
     fn calc_scan(&mut self, id: isize, frame: &Rgba) -> Duration {
@@ -3188,6 +3192,39 @@ impl Engine {
             None => {
                 st.equip_fp = None;
                 st.equip_read = false;
+            }
+        }
+        // The second tab, costumes and shadow gear: no striped preview there, the window is found
+        // by its title (about 2 ms where no window is open).
+        let special = if panel.is_none_or(|p| !p.2) {
+            let t = Instant::now();
+            let found = equip::find_own_window(frame).filter(|&(bx, top)| equip::open_tab(frame, bx, top) == Some(1));
+            dur += t.elapsed();
+            found
+        } else {
+            None
+        };
+        let Some(st) = self.calc_reads.get_mut(&id) else { return dur };
+        match special {
+            Some((bx, top)) => {
+                let [left, right] = equip::text_areas(bx, top).map(|(x, y, w, h)| frame.crop(x, y, w, h));
+                let fp = left.fingerprint() ^ right.fingerprint().rotate_left(17);
+                if st.special_fp != Some(fp) {
+                    st.special_fp = Some(fp);
+                    st.special_read = false;
+                } else if !st.special_read {
+                    st.special_read = true;
+                    let t = Instant::now();
+                    let items = equip::pixel_special(frame, bx, top);
+                    dur += t.elapsed();
+                    if let Some(items) = items {
+                        grindwatch::calc::note_special(&name, items);
+                    }
+                }
+            }
+            None => {
+                st.special_fp = None;
+                st.special_read = false;
             }
         }
         // The status window whenever it is open: the six stats from its pixels.

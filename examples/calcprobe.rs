@@ -30,6 +30,14 @@ fn main() {
         let t = std::time::Instant::now();
         let status = equip::pixel_status(&frame);
         println!("  Statusfenster: {:?} ({:.1} ms)", status.map(|s| s.stats), t.elapsed().as_secs_f64() * 1000.0);
+        let t = std::time::Instant::now();
+        let own = equip::find_own_window(&frame);
+        println!("  Ausrüstungsfenster am Titel: {:?}, Reiter {:?} ({:.1} ms)", own, own.and_then(|(bx, top)| equip::open_tab(&frame, bx, top)), t.elapsed().as_secs_f64() * 1000.0);
+        if let Some((bx, top)) = own.filter(|&(bx, top)| equip::open_tab(&frame, bx, top) == Some(1)) {
+            for it in equip::pixel_special(&frame, bx, top).unwrap_or_default() {
+                println!("    Kostüm/Schatten {:<18} {}", it.slot.label(), it.shown());
+            }
+        }
         if std::env::var_os("CALCPROBE_FIND").is_some() {
             let dark = |p: [u8; 4]| p[0] < 70 && p[1] < 70 && p[2] < 70;
             let light = |p: [u8; 4]| p[0] > 200 && p[1] > 200 && p[2] > 200;

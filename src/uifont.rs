@@ -838,8 +838,21 @@ pub fn read_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8;
 /// there or not, whatever the picture shows. For a line another drawing may have inked or wiped
 /// (the second line of a wrapped item name in the equipment window, whose ink the first line's
 /// white shadow wipes where it falls on it). Two texts that differ only there read as nothing.
+/// In the printable ASCII of the item names ([`item_table`]): the open rows over a line hold the
+/// accents of all the other letters, whose decodes would be more than the decode follows.
 pub fn read_open(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, open: &dyn Fn(i32, i32) -> bool) -> Option<String> {
-    read_in(table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
+    read_in(item_table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
+}
+
+/// The window font's glyphs of the item names of the English client, printable ASCII: for the
+/// reads whose doubtful pixels would let accented look-alikes in ([`read_open`],
+/// [`read_unsure_all`]). A name with another letter reads as nothing there.
+fn item_table() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(TABLE);
+        build(cell, glyphs.into_iter().filter(|g| (' '..='~').contains(&g.ch)).map(|g| Glyph { twins: Vec::new(), ..g }).collect())
+    })
 }
 
 /// Pixels a decode does not hold the glyphs to: ink that may be another drawing's
@@ -858,10 +871,10 @@ fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &
 /// Every text [`read_unsure`] could take the pixels for, each in the characters it shows
 /// ([`resolve`]) and with how rare they are (summed, see [`rarity`]; [`read_unsure`] takes the
 /// least rare), for a caller that tells them apart by other pixels: the first line of a wrapped
-/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. Empty when
-/// nothing fits or the decode gave up.
+/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. In the
+/// item names' ASCII ([`item_table`]). Empty when nothing fits or the decode gave up.
 pub fn read_unsure_all(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Vec<(String, u32)> {
-    let t = table();
+    let t = item_table();
     let mut out: Vec<(String, u32)> = Vec::new();
     for text in decodes_at(t, img, pen, top, x_end, ink, Some(Doubt::Ink(unsure))).unwrap_or_default() {
         if let Some((rare, Some(r))) = resolve(t, &text) {

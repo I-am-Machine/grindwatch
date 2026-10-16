@@ -94,11 +94,57 @@ pub fn own_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> bool {
     true
 }
 
+/// The character's own equipment window found by its title ("Equipped Items", see [`own_window`])
+/// anywhere in the picture, as `portrait::equip_panel` gives it (`bx`, `top`): for the tabs
+/// without the striped preview that `equip_panel` looks for ("Special Eq...", the costumes).
+/// First a coarse look for the title bar's light blue (every 8th column of every 4th row, runs of
+/// at least `TITLE_RUN` of those points in a row), then the title is looked for exactly only
+/// around such runs: under a millisecond for a picture without one.
+pub fn find_own_window(frame: &crate::imageops::Rgba) -> Option<(u32, u32)> {
+    const STEP: (u32, u32) = (8, 4);
+    const TITLE_RUN: u32 = 12;
+    let blue = |p: [u8; 4]| p[2] > 190 && p[2] as i32 > p[0] as i32 + 20 && p[1] > 150;
+    let (dx, dy) = (WINDOW_LEFT + OWN_TITLE_AT.0, WINDOW_TOP + OWN_TITLE_AT.1);
+    let (tw, th) = (OWN_TITLE[0].len() as i32, OWN_TITLE.len() as i32);
+    let mut tried = std::collections::HashSet::new();
+    for y in (0..frame.h).step_by(STEP.1 as usize) {
+        let mut run = 0;
+        for x in (0..frame.w).step_by(STEP.0 as usize) {
+            run = if blue(frame.px(x, y)) { run + 1 } else { 0 };
+            if run < TITLE_RUN {
+                continue;
+            }
+            // A stretch of title bar: its left end is the window's, the title text a few rows
+            // around this row.
+            let x0 = (x as i32 - (STEP.0 * TITLE_RUN) as i32 - STEP.0 as i32).max(0);
+            if !tried.insert((x0 / 64, y / 16)) {
+                continue;
+            }
+            for ty in (y as i32 - TITLE_H - th).max(0)..(y as i32 + TITLE_H).min(frame.h as i32 - th) {
+                for tx in (x0 - 24).max(0)..(x0 + 40).min(frame.w as i32 - tw) {
+                    let (bx, top) = (tx - dx, ty - dy);
+                    if bx >= 0 && top >= 0 && own_window(frame, bx as u32, top as u32) {
+                        return Some((bx as u32, top as u32));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Which tab of the equipment window is open, from the line under the tab strip (a few rows above
 /// the item list at `top`). `Some(true)`: the first tab, the worn equipment; `Some(false)`:
 /// another tab (costumes, shadow gear, titles), whose names are no gear for the calculator;
 /// `None`: the line is not to be seen (covered, another skin), so nothing can be told.
 pub fn normal_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<bool> {
+    open_tab(frame, bx, top).map(|t| t == 0)
+}
+
+/// Which of the four tabs of the equipment window is open (0 the worn gear, 1 "Special Eq..." with
+/// the costumes and the shadow gear), from the line under the tab strip; `None` where it is not to
+/// be seen.
+pub fn open_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<usize> {
     let left = bx as i32 + WINDOW_LEFT;
     for y in (top as i32 - 6).max(0)..top as i32 {
         // Share of line pixels under each tab, without its edge columns.
@@ -115,7 +161,7 @@ pub fn normal_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<bo
             .collect();
         let gaps: Vec<usize> = (0..4).filter(|&t| shares[t] < 0.2).collect();
         if gaps.len() == 1 && shares.iter().filter(|&&v| v > 0.8).count() == 3 {
-            return Some(gaps[0] == 0);
+            return Some(gaps[0]);
         }
     }
     None
@@ -134,6 +180,20 @@ pub enum Slot {
     Shield,
     Shoes,
     AccRight,
+    /// The second tab ("Special Eq..."): the costumes in the head and garment places, the shadow
+    /// gear in the others, as on the first tab (Drooping Argiope top left, Baby Shark Bag in the
+    /// garment's row in portrait_equip_special.png). The calculator has one place for all
+    /// costumes and one for all shadow gear.
+    CostumeTop,
+    CostumeLow,
+    ShadowWeapon,
+    CostumeGarment,
+    ShadowAccLeft,
+    CostumeMid,
+    ShadowArmor,
+    ShadowShield,
+    ShadowShoes,
+    ShadowAccRight,
 }
 
 impl Slot {
@@ -143,6 +203,29 @@ impl Slot {
     /// The slot at `row` (0..5) of the left (`right == false`) or right column.
     pub fn at(right: bool, row: usize) -> Option<Slot> {
         (row < ROWS).then(|| Self::ALL[row + if right { ROWS } else { 0 }])
+    }
+
+    pub const SPECIAL: [Slot; 10] = [
+        Slot::CostumeTop,
+        Slot::CostumeLow,
+        Slot::ShadowWeapon,
+        Slot::CostumeGarment,
+        Slot::ShadowAccLeft,
+        Slot::CostumeMid,
+        Slot::ShadowArmor,
+        Slot::ShadowShield,
+        Slot::ShadowShoes,
+        Slot::ShadowAccRight,
+    ];
+
+    /// The slot at `row` of a column of the second tab.
+    pub fn special_at(right: bool, row: usize) -> Option<Slot> {
+        (row < ROWS).then(|| Self::SPECIAL[row + if right { ROWS } else { 0 }])
+    }
+
+    /// A costume (the calculator's one place for all of them).
+    pub fn costume(self) -> bool {
+        matches!(self, Slot::CostumeTop | Slot::CostumeMid | Slot::CostumeLow | Slot::CostumeGarment)
     }
 
     /// Index of the slot in the calculator's `equipspartlist`, and its id there.
@@ -158,6 +241,8 @@ impl Slot {
             Slot::Shoes => (7, "shoes"),
             Slot::AccLeft => (8, "acc1"),
             Slot::AccRight => (9, "acc2"),
+            Slot::ShadowWeapon | Slot::ShadowShield | Slot::ShadowArmor | Slot::ShadowShoes | Slot::ShadowAccLeft | Slot::ShadowAccRight => (10, "shadow"),
+            Slot::CostumeTop | Slot::CostumeMid | Slot::CostumeLow | Slot::CostumeGarment => (11, "costume"),
         }
     }
 
@@ -173,6 +258,15 @@ impl Slot {
             Slot::Shoes => "Schuhe",
             Slot::AccLeft => "Accessoire 1",
             Slot::AccRight => "Accessoire 2",
+            Slot::CostumeTop => "Kostüm oben",
+            Slot::CostumeMid => "Kostüm Mitte",
+            Slot::CostumeLow => "Kostüm unten",
+            Slot::CostumeGarment => "Kostüm Umhang",
+            Slot::ShadowWeapon => "Schatten Waffe",
+            Slot::ShadowShield => "Schatten Schild",
+            Slot::ShadowArmor => "Schatten Rüstung",
+            Slot::ShadowShoes => "Schatten Schuhe",
+            Slot::ShadowAccLeft | Slot::ShadowAccRight => "Schatten Accessoire",
         }
     }
 
@@ -186,6 +280,8 @@ impl Slot {
             "armor" => 4,
             "robe" => 5,
             "shoes" => 6,
+            "shadow" => 7,
+            "costume" => 8,
             _ => 0,
         }
     }
@@ -329,7 +425,13 @@ fn one_per_item(items: Vec<EquipItem>) -> Vec<EquipItem> {
         let twin = out.iter().any(|o| {
             let pair = matches!(
                 (o.slot, it.slot),
-                (Slot::HeadTop, Slot::HeadMid) | (Slot::HeadTop, Slot::HeadLow) | (Slot::HeadMid, Slot::HeadLow) | (Slot::Weapon, Slot::Shield)
+                (Slot::HeadTop, Slot::HeadMid)
+                    | (Slot::HeadTop, Slot::HeadLow)
+                    | (Slot::HeadMid, Slot::HeadLow)
+                    | (Slot::Weapon, Slot::Shield)
+                    | (Slot::CostumeTop, Slot::CostumeMid)
+                    | (Slot::CostumeTop, Slot::CostumeLow)
+                    | (Slot::CostumeMid, Slot::CostumeLow)
             );
             pair && norm(&o.name) == norm(&it.name)
         });
@@ -491,6 +593,15 @@ pub fn text_areas(bx: u32, top: u32) -> [(i32, i32, u32, u32); 2] {
 /// any slot's pixels do not give its name exactly (the cursor or a tooltip over the window); the
 /// next scan reads it again.
 pub fn pixel_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<Vec<EquipItem>> {
+    pixel_tab(frame, bx, top, Slot::at)
+}
+
+/// [`pixel_window`] for the second tab, the costumes and the shadow gear ([`Slot::special_at`]).
+pub fn pixel_special(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<Vec<EquipItem>> {
+    pixel_tab(frame, bx, top, Slot::special_at)
+}
+
+fn pixel_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32, slot_at: fn(bool, usize) -> Option<Slot>) -> Option<Vec<EquipItem>> {
     let mut items = Vec::new();
     for (right, (x0, x1)) in [(false, PIXEL_LEFT), (true, PIXEL_RIGHT)] {
         let (xa, xb) = (bx as i32 + x0, bx as i32 + x1);
@@ -504,7 +615,7 @@ pub fn pixel_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<
             let joined = join_lines(&lines);
             let (refine, rest) = split_refine(&joined);
             let (name, cut) = clean_name(&rest);
-            if let (Some(slot), false) = (Slot::at(right, row), name.is_empty()) {
+            if let (Some(slot), false) = (slot_at(right, row), name.is_empty()) {
                 items.push(EquipItem { slot, name, refine, cut });
             }
         }
@@ -941,6 +1052,29 @@ mod tests {
             cursor.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
         }
         assert_eq!(pixel_window(&cursor, bx, top), None);
+    }
+
+    #[test]
+    fn costume_tab_read_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        // Holycashcow's equipment window on its second tab: no striped preview, found by its title.
+        let f = crate::imageops::load_png_rgba(&crate::testdata::path().join("portrait_equip_special.png")).unwrap();
+        assert_eq!(crate::portrait::equip_panel(&f), None);
+        let (bx, top) = find_own_window(&f).expect("window");
+        assert_eq!(open_tab(&f, bx, top), Some(1));
+        let items = pixel_special(&f, bx, top).expect("costumes");
+        let shown: Vec<(Slot, String)> = items.iter().map(|i| (i.slot, i.shown())).collect();
+        assert_eq!(shown, vec![(Slot::CostumeTop, "[Costume] Drooping Argio".to_string()), (Slot::CostumeGarment, "[Costume] Baby Shark Bag".into())]);
+        // The first tab's windows are found by their title as well, where equip_panel finds them.
+        for name in ["portrait_equip0.png", "portrait_equip3.png"] {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            assert_eq!(find_own_window(&f), crate::portrait::equip_panel(&f), "{name}");
+            let (bx, top) = find_own_window(&f).unwrap();
+            assert_eq!(open_tab(&f, bx, top), Some(0), "{name}");
+        }
+        // No equipment window: none found.
+        let other = crate::imageops::load_png_rgba(&crate::testdata::path().join("status_window.png")).unwrap();
+        assert_eq!(find_own_window(&other), None);
     }
 
     #[test]

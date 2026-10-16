@@ -745,6 +745,13 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
         return !!uuid && v.StoreDB_Equip.some(function (x) { return x.uuid === uuid; });
     }
 
+    // The calculator's place of an item: by its id there ("costume", "shadow" ..), the index the
+    // tracker gives where the id is not found.
+    function partIndex(v, it) {
+        for (var i = 0; i < v.equipspartlist.length; i++) if (v.equipspartlist[i].id === it.slot) return i;
+        return it.idx;
+    }
+
     // One item into its slot: the player's own entry with its effects when there is one,
     // else the name alone for the player to fill in.
     function place(v, it) {
@@ -757,8 +764,8 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
             }
             return true;
         }
-        var cur = v.equipspartlist[it.idx];
-        v.$set(v.equipspartlist, it.idx, { id: cur.id, label: cur.label, equipname: it.shown, effectlist: [], targetId: null, targetName: null });
+        var at = partIndex(v, it), cur = v.equipspartlist[at];
+        v.$set(v.equipspartlist, at, { id: cur.id, label: cur.label, equipname: it.shown, effectlist: [], targetId: null, targetName: null });
         return false;
     }
 
@@ -784,6 +791,15 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                 if (id !== 'other' && id !== 'other2') v.onClearEquipPart(j);
             }
             p.equip.forEach(function (it) {
+                try { place(v, it); } catch (e) { T.note = 'Ein Teil ließ sich nicht übernehmen: ' + it.shown; }
+            });
+            v.CombineEquipsAttribute();
+        }
+        if (p.special) {
+            // The second tab: all costumes into the calculator's costume place, all shadow gear
+            // into its shadow place (one each).
+            ['shadow', 'costume'].forEach(function (id) { v.onClearEquipPart(partIndex(v, { slot: id, idx: -1 })); });
+            p.special.forEach(function (it) {
                 try { place(v, it); } catch (e) { T.note = 'Ein Teil ließ sich nicht übernehmen: ' + it.shown; }
             });
             v.CombineEquipsAttribute();
@@ -922,6 +938,19 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                     ]));
                 });
                 if (missing) body.appendChild(el('div', { class: 'rt-small', style: 'margin-top:3px' }, ['„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.']));
+            }
+            if (p.special && p.special.length) {
+                body.appendChild(el('div', { class: 'rt-sec' }, ['Kostüme und Schatten', el('span', {}, [ago(p.specialAge)])]));
+                p.special.forEach(function (it) {
+                    var known = v && inDb(v, it.uuid);
+                    body.appendChild(el('div', { class: 'rt-eq' }, [
+                        el('span', {}, [it.label]),
+                        el('span', { title: it.shown }, [it.shown]),
+                        el('span', { class: known ? 'ok' : 'no' }, [known ? 'mit Werten' : 'ohne Werte'])
+                    ]));
+                });
+            } else if (p.equip) {
+                body.appendChild(small('Kostüme und Schattenausrüstung: im Ausrüstungsfenster einmal den Reiter „Special Eq…“ öffnen.'));
             }
         }
         var btns = el('div', { class: 'rt-btns' });
