@@ -219,6 +219,42 @@ fn bold_table() -> &'static Table {
     })
 }
 
+/// The fonts of the status window (Alt+A), as GDI draws them on this PC: its labels ("Str", "Agi",
+/// "Vit", "Int", "Dex", "Luk") in Arial Bold at lfHeight -11, its numbers ("40", "+23") in Arial at
+/// -11, not in the window font. Measured on Holycashcow's window of 2026-10-16 17:46: all six
+/// labels and all nine characters of its numbers (0-5, 7, 9, "+") pixel for pixel, no other face
+/// of tools/tahoma12.ps1 (Tahoma, Verdana, Segoe UI, Microsoft Sans Serif .. at -10 to -13). The
+/// client asks for some face Windows draws as Arial (Gulim and Dotum, not installed here, give the
+/// same pixels). `tools/tahoma12.ps1` makes the tables again, see there.
+const STATUS_LABELS: &str = include_str!("../assets/arialbold11.txt");
+const STATUS_NUMBERS: &str = include_str!("../assets/arial11.txt");
+
+fn status_labels() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(STATUS_LABELS);
+        build(cell, glyphs)
+    })
+}
+
+fn status_numbers() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(STATUS_NUMBERS);
+        build(cell, glyphs)
+    })
+}
+
+/// [`read`] for a number of the status window ("40", "+23"), in its font ([`STATUS_NUMBERS`]).
+pub fn read_status_number(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+    read_in(status_numbers(), img, pen, top, x_end, ink, None)
+}
+
+/// [`paint`] in the status window's fonts, for tests: its labels (`bold`) or its numbers.
+pub fn paint_status(img: &mut Rgba, pen: i32, top: i32, text: &str, bold: bool, color: [u8; 4]) -> Option<i32> {
+    paint_in(if bold { status_labels() } else { status_numbers() }, img, pen, top, text, color)
+}
+
 /// The lookups of a set of glyphs in cells of `cell` rows.
 fn build(cell: u32, glyphs: Vec<Glyph>) -> Table {
     let mut by_char = HashMap::new();
@@ -422,7 +458,17 @@ fn composite_in(t: &'static Table, text: &str) -> Option<(i32, Vec<u16>, i32)> {
 /// the first column that differs: the title bar's region of 300 x 160 takes well under a
 /// millisecond.
 pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
-    let (lo, comp, adv) = composite(text)?;
+    find_in(table(), img, text, x_range, top_range, ink)
+}
+
+/// [`find`] for a label of the status window ("Str", "Agi" ..), in its bold font
+/// ([`STATUS_LABELS`]).
+pub fn find_status_label(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
+    find_in(status_labels(), img, text, x_range, top_range, ink)
+}
+
+fn find_in(t: &'static Table, img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
+    let (lo, comp, adv) = composite_in(t, text)?;
     let n = comp.len() as i32;
     if comp.iter().all(|&c| c == 0) {
         return None;
@@ -433,10 +479,10 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
     if xa >= xb || ta >= tb {
         return None;
     }
-    let overhangs = &table().overhangs;
+    let overhangs = &t.overhangs;
     // The columns a following glyph may draw into, from the composite's first column.
     let zone = ((adv - LEFT - lo).max(0) as usize)..((adv - lo).min(n) as usize);
-    let mut band = Band::new(CELL, img, ink, xa + lo, xb - 1 + lo + n, ta);
+    let mut band = Band::new(t.cell, img, ink, xa + lo, xb - 1 + lo + n, ta);
     for top in ta..tb {
         if top > ta {
             band.down();
@@ -792,8 +838,21 @@ pub fn read_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8;
 /// there or not, whatever the picture shows. For a line another drawing may have inked or wiped
 /// (the second line of a wrapped item name in the equipment window, whose ink the first line's
 /// white shadow wipes where it falls on it). Two texts that differ only there read as nothing.
+/// In the printable ASCII of the item names ([`item_table`]): the open rows over a line hold the
+/// accents of all the other letters, whose decodes would be more than the decode follows.
 pub fn read_open(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, open: &dyn Fn(i32, i32) -> bool) -> Option<String> {
-    read_in(table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
+    read_in(item_table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
+}
+
+/// The window font's glyphs of the item names of the English client, printable ASCII: for the
+/// reads whose doubtful pixels would let accented look-alikes in ([`read_open`],
+/// [`read_unsure_all`]). A name with another letter reads as nothing there.
+fn item_table() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(TABLE);
+        build(cell, glyphs.into_iter().filter(|g| (' '..='~').contains(&g.ch)).map(|g| Glyph { twins: Vec::new(), ..g }).collect())
+    })
 }
 
 /// Pixels a decode does not hold the glyphs to: ink that may be another drawing's
@@ -812,10 +871,10 @@ fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &
 /// Every text [`read_unsure`] could take the pixels for, each in the characters it shows
 /// ([`resolve`]) and with how rare they are (summed, see [`rarity`]; [`read_unsure`] takes the
 /// least rare), for a caller that tells them apart by other pixels: the first line of a wrapped
-/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. Empty when
-/// nothing fits or the decode gave up.
+/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. In the
+/// item names' ASCII ([`item_table`]). Empty when nothing fits or the decode gave up.
 pub fn read_unsure_all(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Vec<(String, u32)> {
-    let t = table();
+    let t = item_table();
     let mut out: Vec<(String, u32)> = Vec::new();
     for text in decodes_at(t, img, pen, top, x_end, ink, Some(Doubt::Ink(unsure))).unwrap_or_default() {
         if let Some((rare, Some(r))) = resolve(t, &text) {
