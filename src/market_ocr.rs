@@ -2016,7 +2016,10 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     with_pixel_prices(&mut lines, &prices);
     let equipped = equipped_areas(crop);
     lines.retain(|l| !on_equipped(crop, &equipped, l));
-    read_option_boxes(crop, &mut lines, ocr);
+    // The item window's option boxes, under its "Type" line or a scrolled description's end.
+    if let Some(t) = item_types(&lines).first().map(|t| (*t).clone()).or_else(|| scrolled_window(&lines, db).map(|(_, end, _)| end.clone())) {
+        read_option_boxes(crop, &mut lines, &t, ocr);
+    }
     with_pixel_counts(&mut lines, &counts);
     with_unread_tails(&pic, &mut lines, &prices);
     // Above the first price (and the name a wrapped row draws a little higher).
@@ -2979,8 +2982,7 @@ fn small_boxes(crop: &Rgba) -> Vec<Rect> {
 /// other nothing; a box whose reads differ, or that shows more rows than were read (an option
 /// wrapped over two rows, its second row lost), gives none. The box's lines of the first read
 /// make way for one line with that text.
-fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) {
-    let Some(t) = item_types(lines).first().map(|t| (*t).clone()) else { return };
+fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) {
     let mut boxes: Vec<Rect> = small_boxes(crop).into_iter().filter(|b| b.y as f32 > t.y && b.y as f32 <= t.y + 400.0 && (t.x - b.x as f32 - BOX_DX).abs() <= 10.0).collect();
     boxes.sort_by_key(|b| b.y);
     // The boxes one under the other from the first: 9 px between them.
@@ -2995,6 +2997,11 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, ocr: &mut dyn FnMut
     if stack.is_empty() {
         return;
     }
+    // From the pixels first: the OCR reads only what they do not give. A box without dark ink has
+    // no text to read (the slots' box, its diamonds grey); one with ink the pixels do not give
+    // (another colour than the font's black, the cursor) goes to the OCR.
+    let inked = |b: &Rect| (b.y..b.y + b.h).any(|y| (b.x..b.x + b.w).any(|x| crop.px(x, y)[..3].iter().all(|&c| c < 150)));
+    let exact: Vec<Option<String>> = stack.iter().map(|b| if inked(b) { exact_box(crop, b) } else { Some(String::new()) }).collect();
     const MARGIN: (u32, u32) = BOX_MARGIN;
     let x0 = stack.iter().map(|b| b.x).min().unwrap_or(0);
     let x1 = stack.iter().map(|b| b.x + b.w).max().unwrap_or(0);
@@ -3010,13 +3017,19 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, ocr: &mut dyn FnMut
         }
     }
     let shift = |l: TextLine| TextLine { x: l.x + x0 as f32 - MARGIN.0 as f32, y: l.y + y0 as f32 - MARGIN.1 as f32, ..l };
-    let again: Vec<TextLine> = ocr(&pic).unwrap_or_default().into_iter().map(shift).collect();
+    let again: Vec<TextLine> = if exact.iter().all(Option::is_some) { Vec::new() } else { ocr(&pic).unwrap_or_default().into_iter().map(shift).collect() };
     let inside = |l: &TextLine, b: &Rect| {
         let (cx, cy) = (l.x + l.w / 2.0, l.y + l.h / 2.0);
         cx >= b.x as f32 && cx <= (b.x + b.w) as f32 && cy >= b.y as f32 && cy <= (b.y + b.h) as f32
     };
     let mut decided = Vec::new();
-    for b in &stack {
+    for (b, exact) in stack.iter().zip(exact) {
+        if let Some(o) = exact {
+            if !o.is_empty() {
+                decided.push(TextLine { w: 7.0 * o.chars().count() as f32, text: o, x: b.x as f32 + 8.0, y: b.y as f32 + 4.0, h: b.h as f32 - 8.0 });
+            }
+            continue;
+        }
         let rows_in = |read: &[TextLine]| -> Vec<Vec<TextLine>> {
             let mut pieces: Vec<&TextLine> = read.iter().filter(|l| inside(l, b) && !l.text.trim().is_empty()).collect();
             pieces.sort_by(|a, b| (a.y + a.h / 2.0).total_cmp(&(b.y + b.h / 2.0)));
@@ -3077,6 +3090,32 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, ocr: &mut dyn FnMut
     }
     lines.retain(|l| !stack.iter().any(|b| inside(l, b)));
     lines.extend(decided);
+}
+
+/// An option box's text from its pixels: the client draws an option in its window font, black on
+/// the box's white (19022_panel.png: "MSP +48", "FLEE +9"), which `uifont` reads exactly, so no
+/// OCR slip makes another value of it ("MHP +5%" read as "MHP +506" in 158245_panel.png). A box
+/// of two rows (36 px inside) has its rows joined as the OCR's are ([`join_option`]). Each row
+/// read is painted white before the next: a row's descenders reach into the next row's cell (the
+/// "y" of "Physical" over "-8%", 19143_panel.png), which the reader takes for other ink. `None`
+/// where the pixels do not give it exactly (the cursor over it, another colour) or ink is left
+/// in the box once its rows are read.
+fn exact_box(crop: &Rgba, b: &Rect) -> Option<String> {
+    use crate::uifont::{is_black, paint, read_line, width, CELL};
+    const M: u32 = 4;
+    let mut pic = crop.crop(b.x as i32, b.y as i32 - M as i32, b.w, b.h + 2 * M);
+    let mut rows = Vec::new();
+    let mut tops = (M as i32 - 3, M as i32 + 6);
+    for _ in 0..(b.h + 8) / 15 {
+        let (text, pen, top) = read_line(&pic, (0, b.w as i32), tops, &is_black)?;
+        paint(&mut pic, pen, top, &text, [255, 255, 255, 255]);
+        tops = (top + CELL as i32 - 2, top + CELL as i32 + 3);
+        rows.push(TextLine { w: width(&text).unwrap_or(0) as f32, text, x: (b.x as i32 + pen) as f32, y: (b.y as i32 - M as i32 + top) as f32, h: 12.0 });
+    }
+    if (M..M + b.h).any(|y| (0..b.w).any(|x| is_black(pic.px(x, y)))) {
+        return None;
+    }
+    join_option(&rows.iter().map(|r| vec![r]).collect::<Vec<_>>())
 }
 
 /// White around the pictures of option boxes for the OCR: where the boxes' frames stand, and a
@@ -7692,8 +7731,13 @@ mod tests {
         let boxes = small_boxes(&img);
         let at = |y: u32, h: u32| Rect { x: 130, y, w: 272, h };
         assert_eq!(boxes, [at(437, 21), at(466, 36), at(510, 21), at(539, 21)]);
-        // The window's read missed "MHP +307"; the read of the boxes alone (in the picture made of
-        // them: 15 px of white left of them, 14 px above) has it.
+        // The pixels give every box exactly, no OCR needed (the window's read missed "MHP +307").
+        let mut read = lines.clone();
+        boxes_under_type(&img, &mut read, &mut |_: &Rgba| -> Option<Vec<TextLine>> { panic!("the pixels give them") });
+        assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["MHP +307", "Physical Damage Taken from Neutral Enemies -8%", "Damage Taken from Formless Monsters -3%"]);
+        let img = no_ink(&img);
+        // Where they do not (the black made grey here), the OCR decides: the read of the boxes
+        // alone (in the picture made of them: 15 px of white left of them, 14 px above).
         let mut reads = 0;
         let mut again = |pic: &Rgba| {
             reads += 1;
@@ -7702,7 +7746,7 @@ mod tests {
             Some(vec![l(138.0, 440.0, "MHP +307"), l(138.0, 469.0, "Physical Damage Taken from Neutral Enemies"), l(138.0, 484.0, "-8%"), l(138.0, 513.0, "Damage Taken from Formless Monsters -3%")])
         };
         let mut read = lines.clone();
-        read_option_boxes(&img, &mut read, &mut again);
+        boxes_under_type(&img, &mut read, &mut again);
         assert_eq!(reads, 1, "one read more, for all boxes");
         let info = parse_item_info(&read, &mut db).expect("the plate's item window");
         assert_eq!(info.item, "+7 Nordium Plate");
@@ -7710,7 +7754,7 @@ mod tests {
         // Two reads that differ: neither is sure, the box gives no option.
         let mut differ = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Formless Monsters -8%".into(), x: 23.0, y: 90.0, w: 240.0, h: 12.0 }]);
         let mut read = lines.clone();
-        read_option_boxes(&img, &mut read, &mut differ);
+        boxes_under_type(&img, &mut read, &mut differ);
         assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["Physical Damage Taken from Neutral Enemies -8%"]);
         // A read that lost the "%" differs from one that has it: no option either (a read without
         // the "%" counts as a read, not as nothing).
@@ -7719,18 +7763,18 @@ mod tests {
             Some(vec![l(440.0, "MHP +307"), l(469.0, "Physical Damage Taken from Neutral Enemies"), l(484.0, "-8"), l(513.0, "Damage Taken from Formless Monsters -3%")])
         };
         let mut read = lines.clone();
-        read_option_boxes(&img, &mut read, &mut lost);
+        boxes_under_type(&img, &mut read, &mut lost);
         assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["MHP +307", "Damage Taken from Formless Monsters -3%"]);
         // Both reads without it: the option as read is no option.
         let mut lost_twice = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Formless Monsters -3".into(), x: 23.0, y: 90.0, w: 240.0, h: 12.0 }]);
         let mut read: Vec<TextLine> = lines.iter().map(|l| TextLine { text: l.text.replace("Monsters -3%", "Monsters -3"), ..l.clone() }).collect();
         assert!(read.iter().any(|l| l.text.ends_with("Formless Monsters -3")), "{read:?}");
-        read_option_boxes(&img, &mut read, &mut lost_twice);
+        boxes_under_type(&img, &mut read, &mut lost_twice);
         assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["Physical Damage Taken from Neutral Enemies -8%"]);
         // No item window, no read more.
         let mut none = |_: &Rgba| -> Option<Vec<TextLine>> { panic!("no item window here") };
         let (store, mut l) = capture("21550");
-        read_option_boxes(&store, &mut l, &mut none);
+        boxes_under_type(&store, &mut l, &mut none);
     }
 
     #[test]
@@ -7738,11 +7782,17 @@ mod tests {
         crate::skip_without_fixtures!();
         let mut db = Prices::embedded();
         // 14248_panel.png: "Damage Taken from Demi-Human Monsters -7" and, on a second row of its
-        // box, "%": both reads lost the "%". The box is two rows high, the text one: no option.
+        // box, "%": the pixels give both rows.
         let (img, lines) = capture("14248");
+        let mut read = lines.clone();
+        boxes_under_type(&img, &mut read, &mut |_: &Rgba| -> Option<Vec<TextLine>> { panic!("the pixels give them") });
+        assert_eq!(parse_item_info(&read, &mut db).unwrap().affixes, ["MHP +227", "FLEE +11", "Damage Taken from Demi-Human Monsters -7%"]);
+        // By the OCR alone both reads lost the "%". The box is two rows high, the text one: no
+        // option.
+        let img = no_ink(&img);
         let mut same = |_: &Rgba| Some(vec![TextLine { text: "Damage Taken from Demi-Human Monsters -7".into(), x: 23.0, y: 74.0, w: 252.0, h: 13.0 }]);
         let mut read = lines.clone();
-        read_option_boxes(&img, &mut read, &mut same);
+        boxes_under_type(&img, &mut read, &mut same);
         let info = parse_item_info(&read, &mut db).expect("the muffler's item window");
         assert_eq!(info.item, "+7 Muffler", "its title read \"+7 Muffer\"");
         assert_eq!(info.affixes, ["MHP +227", "FLEE +11"]);
@@ -7752,13 +7802,19 @@ mod tests {
     fn a_two_row_box_read_as_one_row() {
         crate::skip_without_fixtures!();
         let mut db = Prices::embedded();
-        // 4622_panel.png: "Magical Damage Taken from Earth Enemies -1" over "0%"; both reads lost
-        // the "0%". The box once more as one row (16 px high in its picture) gives "-10%".
+        // 4622_panel.png: "Magical Damage Taken from Earth Enemies -1" over "0%": the pixels give
+        // both rows.
         let (img, lines) = capture("4622");
+        let mut both = lines.clone();
+        boxes_under_type(&img, &mut both, &mut |_: &Rgba| -> Option<Vec<TextLine>> { panic!("the pixels give them") });
+        assert_eq!(parse_item_info(&both, &mut db).unwrap().affixes, ["MHP +3%", "Magical Damage Taken from Earth Enemies -10%", "MHP +230"]);
+        // By the OCR alone both reads lost the "0%". The box once more as one row (16 px high in
+        // its picture) gives "-10%".
+        let img = no_ink(&img);
         let mut read = |whole: &'static str| {
             let mut pictures = Vec::new();
             let mut read = lines.clone();
-            read_option_boxes(&img, &mut read, &mut |pic: &Rgba| {
+            boxes_under_type(&img, &mut read, &mut |pic: &Rgba| {
                 pictures.push((pic.w, pic.h));
                 Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 15.0, y: 17.0, w: 268.0, h: 13.0 }] } else { Vec::new() })
             });
@@ -7782,16 +7838,17 @@ mod tests {
         // both reads (as the OCR read them); the box once more as one row reads "+80/o".
         let (img, lines) = capture("18236");
         let mut read = lines.clone();
-        read_option_boxes(&img, &mut read, &mut |pic: &Rgba| {
+        boxes_under_type(&img, &mut read, &mut |pic: &Rgba| {
             let l = |y: f32, t: &str| TextLine { text: t.into(), x: 23.0, y, w: 7.0 * t.len() as f32, h: 10.0 };
             Some(if pic.h == 16 + 28 { vec![TextLine { h: 13.0, ..l(17.0, "Physical Damage to Demi-Human Monsters +80/o") }] } else { vec![l(18.0, "ATK +23"), l(47.0, "FLEE +20"), TextLine { h: 13.0, ..l(76.0, "Physical Damage to Demi-Human Monsters +8") }] })
         });
         let title = read.iter().find(|l| l.text.starts_with("+7 Double")).expect("the title").clone();
         assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20", "Physical Damage to Demi-Human Monsters +8%"]);
-        // "o/o" or "0/x" are no "%".
+        // By the OCR alone (the pixels' black made grey), "o/o" or "0/x" are no "%".
+        let img = no_ink(&img);
         for whole in ["Physical Damage to Demi-Human Monsters +8o/o", "Physical Damage to Demi-Human Monsters +80/x"] {
             let mut read = lines.clone();
-            read_option_boxes(&img, &mut read, &mut |pic: &Rgba| Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 23.0, y: 17.0, w: 261.0, h: 13.0 }] } else { Vec::new() }));
+            boxes_under_type(&img, &mut read, &mut |pic: &Rgba| Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 23.0, y: 17.0, w: 261.0, h: 13.0 }] } else { Vec::new() }));
             assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20"], "{whole}");
         }
     }
@@ -8704,7 +8761,10 @@ mod tests {
         assert!(d.rows.is_empty(), "{:?}", d.rows);
         let (f, mut ocr) = scene(&[("18955", 10, 10)]);
         let e = w.scan(&f, 14.0, &mut db, false, &mut ocr);
-        let mut want = plate.affixes.clone();
+        // The plate's options as its boxes' pixels give them: "MHP +307" too, which the OCR's
+        // read of the window missed.
+        let mut want = vec!["MHP +307".to_string()];
+        want.extend(plate.affixes.clone());
         want.push(ESSENCE.to_string());
         assert_eq!(got(&e), [(plate.item.clone(), 32_999_999, want)]);
     }
@@ -8844,6 +8904,25 @@ mod tests {
             assert_eq!(got, [(SUBJU, 14_000_000, &strings(&["MHP +200", SWORDSMAN])[..])], "{words:?} {item:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The picture with its black made grey: the option boxes' text no longer reads from the pixels
+    /// ([`exact_box`]), so what the OCR gives decides, as for a box the cursor covers.
+    fn no_ink(img: &Rgba) -> Rgba {
+        let mut out = img.clone();
+        for px in out.data.chunks_mut(4) {
+            if crate::uifont::is_black([px[0], px[1], px[2], px[3]]) {
+                px[..3].copy_from_slice(&[100, 100, 100]);
+            }
+        }
+        out
+    }
+
+    /// [`read_option_boxes`] under the read's "Type" line.
+    fn boxes_under_type(img: &Rgba, read: &mut Vec<TextLine>, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) {
+        if let Some(t) = item_types(read).first().map(|t| (*t).clone()) {
+            read_option_boxes(img, read, &t, ocr);
+        }
     }
 
     /// The client's item pictures and texts are there (`data.grf`, `iteminfo_enUS.lub`), else
