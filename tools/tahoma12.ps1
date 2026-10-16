@@ -15,6 +15,9 @@
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arialbold11.txt -Face "Arial" -Height -11 -Weight 700 -Only "0020,0041-005A,0061-007A" -NoFallback
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arial11.txt -Face "Arial" -Height -11 -Only "0020,002B,0030-0039" -NoFallback
 #
+# The rows of the Basic Information window below the job ("Base Lv. 64"), Arial at -11 too:
+#   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arial11text.txt -Face "Arial" -Height -11 -Only "0020-007E" -NoFallback
+#
 # Two parts:
 # 1. Every character Tahoma has a glyph for (its cmap, GetFontUnicodeRanges), drawn in Tahoma:
 #    ASCII, Latin-1, Latin Extended-A/B and Additional, IPA, Greek, Cyrillic, Armenian, Georgian,
