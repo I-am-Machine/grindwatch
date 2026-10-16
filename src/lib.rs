@@ -44,6 +44,7 @@ pub mod mapshare;
 pub mod maptex;
 pub mod mobbars;
 pub mod namebook;
+pub mod namereport;
 pub mod names;
 pub mod notify;
 pub mod ocrlang;

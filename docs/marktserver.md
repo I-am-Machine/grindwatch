@@ -60,6 +60,7 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/prices/batch?item=A&item=B` | dasselbe für bis zu 100 Items |
 | `GET /api/v1/history?item=Elunium&days=30` | Tagesmediane (UTC) |
 | `GET /api/v1/items?q=elu` | Items mit Preisen |
+| `POST /api/v1/name-report` | `{"install", "client", "window": [w, h], "what": "fenster"/"zeile", "log": [...], "png": "<base64>"}`, Schlüssel wie bei Preisen: Meldung eines Trackers, bei dem ein Char drei Minuten ohne lesbaren Namen blieb (seit 1.3.74). Abgelegt als Bild und Text in `namen-meldungen\` neben der Datenbank, höchstens 500, höchstens 10 pro Installation und Stunde |
 | `GET /api/v1/health` | Status, Anzahl gespeicherter Preise und Map-Stücke, unter `since_start` seit dem Start angenommene, bereits bekannte und abgelehnte Einträge |
 
 Jede Antwort nennt im Header `X-Grindwatch-Version` die Version, die der Server als Update anbietet (fehlt, solange keine angeboten wird). Tracker ab 1.3.31 prüfen damit sofort auf das Update statt erst zur stündlichen Prüfung (`docs/RELEASE.md`).

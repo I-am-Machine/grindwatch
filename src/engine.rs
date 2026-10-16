@@ -19,6 +19,7 @@ use grindwatch::hud::{self, AutoHunt};
 use grindwatch::hunt::{HuntConfig, HuntStatus, IncidentKind};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
 use grindwatch::namebook::{self, NameBook};
+use grindwatch::namereport;
 use grindwatch::names;
 use grindwatch::notify::{card_name, CharWatch, Event as NotifyEvent, Incident, What};
 use grindwatch::parser::ExpParser;
@@ -1371,6 +1372,10 @@ struct Client {
     vitals_diag: bool,
     /// The last line of the name log for this client and when it was written (`Engine::name_log`).
     name_log: Option<(String, f64)>,
+    /// The client's last lines of the name log, for a report to the market server
+    /// (`namereport`), and whether it sent one this run.
+    name_lines: VecDeque<String>,
+    name_reported: bool,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1599,6 +1604,8 @@ impl Client {
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
             name_log: None,
+            name_lines: VecDeque::new(),
+            name_reported: false,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -2725,6 +2732,8 @@ struct Engine {
     lobby_saves: usize,
     /// Pictures kept of character windows whose name could not be read, this run.
     name_saves: usize,
+    /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
+    name_reports: usize,
     /// What the calculator reads per client window (see `calc_scan`), and the debug pictures of
     /// the status window saved in this run (with the last time).
     calc_reads: HashMap<isize, CalcRead>,
@@ -2841,6 +2850,7 @@ impl Engine {
             lobby_tried: HashSet::new(),
             lobby_saves: 0,
             name_saves: 0,
+            name_reports: 0,
             calc_reads: HashMap::new(),
             status_saves: (0, -1e9),
             shops: HashMap::new(),
@@ -4573,6 +4583,28 @@ impl Engine {
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
 
+    /// Sends what a client without a name for `namereport::AFTER_SECS` read to the market server
+    /// (`namereport`), once per client and run: its last lines of the name log and a picture of
+    /// the Basic Information window where it was found, else of the strip with the line over the
+    /// HP bar. A name the reader misses on a player's PC is seen on the server PC without asking
+    /// him for files.
+    fn name_report(&mut self, id: isize, now: f64) {
+        let Some(w) = self.win(id) else { return };
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        c.name_reported = true;
+        self.name_reports += 1;
+        let lines: Vec<String> = c.name_lines.iter().cloned().collect();
+        let (what, (x, y), (pw, ph)) = match c.basic_at {
+            Some(at) => ("fenster", at, grindwatch::basicinfo::SIZE),
+            None => ("zeile", c.win_at, (HEADER.0.min(w.w), HEADER.1.min(w.h))),
+        };
+        let Some(img) = self.grab(id, x, y, pw, ph) else { return };
+        let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+        grindwatch::market::name_report(namereport::NameReport::new((w.w, w.h), what, &lines, &png));
+        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, Bild {}, {} s ohne Namen)", lines.len(), what, (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
+        self.name_log(id, text, now);
+    }
+
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
     /// confirming one after a lobby screen: which way its name was read this time, what OCR and
     /// the pixels gave, what the name book made of it. The same line again only after
@@ -4582,14 +4614,26 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return };
         if c.name.is_some() && !c.confirm {
             c.name_log = None;
+            c.name_lines.clear();
             return;
         }
+        let report = c.name.is_none() && !c.name_reported && !c.name_lines.is_empty() && now - c.first_seen >= namereport::AFTER_SECS && self.name_reports < namereport::PER_RUN;
         if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
+            if report {
+                self.name_report(id, now);
+            }
             return;
         }
         c.name_log = Some((what.clone(), now));
         let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
         let line = format!("{}  {}  Client {}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), win + 1, what);
+        c.name_lines.push_back(line.trim_end().to_string());
+        while c.name_lines.len() > namereport::MAX_LINES {
+            c.name_lines.pop_front();
+        }
+        if report {
+            self.name_report(id, now);
+        }
         let dir = data_dir().join("debug");
         let path = dir.join(NAME_LOG);
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
