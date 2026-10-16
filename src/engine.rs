@@ -1749,6 +1749,29 @@ impl Client {
         self.stats.rt.hunt.last_gain = None;
     }
 
+    /// Keeps the market reading's `notes` of a scan for the report to the market server, as the
+    /// market log writes them. Its clock starts with a store read: an item window alone ("kein
+    /// Shop offen") or the Shop Search, whose rows go out without a map, is no store.
+    fn keep_market_notes(&mut self, notes: &[String], stamp: &str, map_label: &str, now: f64) {
+        if notes.iter().any(|n| n.starts_with("Verkaufsstand") || n.starts_with("Kauf-Shop")) {
+            self.market_since.get_or_insert(now);
+        }
+        // The Shop Search notes every page several times a second: its last ones only.
+        let search = |l: &String| l.contains("  Shop-Suche");
+        for n in notes {
+            let line = format!("{stamp}  ({map_label})  {n}");
+            if search(&line) && self.market_lines.iter().filter(|l| search(l)).count() >= marketreport::SEARCH_LINES {
+                if let Some(i) = self.market_lines.iter().position(search) {
+                    self.market_lines.remove(i);
+                }
+            }
+            self.market_lines.push_back(line);
+        }
+        while self.market_lines.len() > marketreport::MAX_LINES {
+            self.market_lines.pop_front();
+        }
+    }
+
     /// Drops the rows waiting for the map (read somewhere else than where the character is now),
     /// with a line for the market log: they never reach the server, so the log says it.
     fn drop_held(&mut self, why: &str) {
@@ -3712,12 +3735,13 @@ impl Engine {
         // restart no place is remembered: on 16.10.2026 the shopping character's store rows
         // waited for the map from 15:57 on (5 of 19 pictures of the market found the box, the
         // usual place read 19).
+        // Nor there: under the minimap where it was found (a picture with more above the game's).
+        let minimap = grindwatch::minimap::find(&frame);
         let usual = match (label, loading || confirming) {
-            (None, false) => hud::usual_map_label(&frame),
+            (None, false) => hud::usual_map_label(&frame).or_else(|| minimap.and_then(|at| hud::map_label_under(&frame, at))),
             _ => None,
         };
         // Without the name box (the classic look): the map by its minimap, if it is known.
-        let minimap = grindwatch::minimap::find(&frame);
         let by_minimap = match (label, &usual, loading || confirming) {
             (None, None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
@@ -4048,7 +4072,13 @@ impl Engine {
         }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
-        let Some(name) = c.name.clone() else { return };
+        let Some(name) = c.name.clone() else {
+            // Stores need no name: a character whose name is not read (yet) has its stores read
+            // here too, not only while its window is in front (`market_front`).
+            let shop_dur = self.market_scan(id, &frame, now);
+            perf::add(Stage::OcrMap, shop_dur);
+            return;
+        };
         if !c.portrait_tried {
             c.portrait_tried = true;
             if let Ok(img) = load_png_rgba(&portrait_path(&name)) {
@@ -4530,13 +4560,7 @@ impl Engine {
         let map_label = map.clone().unwrap_or_default();
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_out += obs.len();
-            if !notes.is_empty() {
-                c.market_since.get_or_insert(now);
-                c.market_lines.extend(notes.iter().map(|n| format!("{stamp}  ({map_label})  {n}")));
-                while c.market_lines.len() > marketreport::MAX_LINES {
-                    c.market_lines.pop_front();
-                }
-            }
+            c.keep_market_notes(&notes, &stamp, &map_label, now);
             if let Some((img, _)) = &out.capture {
                 c.market_picture = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok();
             }
@@ -5005,11 +5029,24 @@ impl Engine {
             format!("Erster Eintrag im Markt-Protokoll vor {} s", (now - c.market_since.unwrap_or(now)) as i64),
         ];
         let lines: Vec<String> = c.market_lines.iter().cloned().collect();
-        let picture = c.market_picture.take();
-        let r = marketreport::MarketReport::new((w.w, w.h), &state, &lines, picture.as_deref());
-        let with_picture = !r.png.is_empty();
+        let store_picture = c.market_picture.take();
+        // Rows waiting for the map: the top right corner (minimap, map box, coordinates) says why
+        // the map was not read; else the newest store window.
+        let no_map = !(c.map.is_some() && c.map_fresh) || !c.market_held.is_empty();
+        let (kind, picture) = if no_map {
+            let (cw, ch) = (marketreport::CORNER.0.min(w.w), marketreport::CORNER.1.min(w.h));
+            let corner = self.grab(id, (w.w - cw) as i32, 0, cw, ch).and_then(|img| grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok());
+            (marketreport::PICTURE_CORNER, corner)
+        } else {
+            (marketreport::PICTURE_STORE, store_picture)
+        };
+        let mut r = marketreport::MarketReport::new((w.w, w.h), &state, &lines, picture.as_deref());
+        if !r.png.is_empty() {
+            r.picture = kind.to_string();
+        }
+        let with_picture = if r.png.is_empty() { "ohne Bild" } else if no_map { "mit Bild der Minimap-Ecke" } else { "mit Ladenbild" };
         grindwatch::market::market_report(r);
-        Some(format!("Meldung an den Marktserver geschickt ({} Zeilen, {}, noch keine Ladenzeile rausgegangen)", lines.len(), if with_picture { "mit Ladenbild" } else { "ohne Bild" }))
+        Some(format!("Meldung an den Marktserver geschickt ({} Zeilen, {with_picture}, noch keine Ladenzeile rausgegangen)", lines.len()))
     }
 
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
@@ -7711,6 +7748,28 @@ mod tests {
         c.lobby_step(300.0, Seen::Lobby);
         c.lobby_step(306.0, Seen::Lobby);
         assert_eq!(c.market_drops.len(), 1);
+    }
+
+    /// The report's clock starts with a store read, not with an item window of the own gear or
+    /// the Shop Search (16.10.2026 19:14: the own tracker reported its Hill Patrol Boots in
+    /// Nordfeld Cave 2F); the Shop Search's many lines leave room for the store's.
+    #[test]
+    fn the_market_report_waits_for_a_store() {
+        let mut c = hunting("JustSage");
+        let window = "Item-Fenster: Hill Patrol Boots, Affixe: FLEE +15, kein Shop offen, nicht zugeordnet".to_string();
+        c.keep_market_notes(&[window], "16.10. 19:11:18", "Nordfeld Cave 2F", 10.0);
+        let search = |i: u32| format!("Shop-Suche (Verkauf): {i} Zeilen gelesen");
+        for i in 0..30 {
+            c.keep_market_notes(&[search(i)], "16.10. 19:25:13", "", 20.0 + i as f64);
+        }
+        assert_eq!(c.market_since, None);
+        c.keep_market_notes(&["Verkaufsstand: Händler Marty (Pixel), 3 Zeilen, 0 neu".to_string()], "16.10. 19:25:34", "", 60.0);
+        c.keep_market_notes(&["Map nicht frisch gelesen: 23 Zeilen warten auf sie".to_string()], "16.10. 19:25:55", "", 61.0);
+        assert_eq!(c.market_since, Some(60.0));
+        let lines: Vec<&String> = c.market_lines.iter().collect();
+        assert_eq!(lines.iter().filter(|l| l.contains("Shop-Suche")).count(), marketreport::SEARCH_LINES);
+        assert!(lines[1].ends_with(&search(10)), "the oldest search lines went: {lines:?}");
+        assert!(lines[0].contains("Hill Patrol Boots") && lines.last().unwrap().contains("23 Zeilen warten"));
     }
 
     #[test]
