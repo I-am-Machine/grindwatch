@@ -121,11 +121,17 @@ fn full_title(l: &TextLine) -> bool {
     })
 }
 
-/// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %"
-/// (OCR often loses the thin slashes or reads them as "!").
+/// The level before its number in each language of the client (`MSI_BASICINFO_LEVEL`): "Lv"
+/// ("Ly" as OCR reads it now and then), in Portuguese and Latin American Spanish "Nv.", in
+/// French "Niv", in Turkish "Sv".
+const LEVEL_WORDS: [&str; 6] = ["Lv", "Ly", "LV", "Niv", "Nv", "Sv"];
+
+/// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %",
+/// in French "Niv.66 / … / Exp. 78.4 %" (`LEVEL_WORDS`; OCR often loses the thin slashes or reads
+/// them as "!").
 fn level_row(text: &str) -> bool {
     let s = squash(text);
-    (s.starts_with("lv") || s.starts_with("ly")) && s.contains("exp")
+    LEVEL_WORDS.iter().any(|w| s.starts_with(&w.to_ascii_lowercase())) && s.contains("exp")
 }
 
 /// The window's text, black on white and nothing else: its letters are pure black, so the light
@@ -237,16 +243,17 @@ fn vital(row: &str) -> Option<Vital> {
     (cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
 }
 
-/// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O"). Windows OCR also makes
+/// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O"; "Niv.66" and the other
+/// languages' `LEVEL_WORDS` in the short window's level row). Windows OCR also makes
 /// the "v" a quote and a slash ("Base L\"/. 61"), or the "Lv" a number ("Base 14/.64" for "Base
 /// Lv. 64", OnlyAutoHunt on the user's PC on 2026-10-16, taken for level 14 for an hour): then the
 /// last number after "Base" or "Job", the level being the last thing in the row.
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
     let like_digit = |c: char| c.is_ascii_digit() || "OoDlI".contains(c);
-    let read: String = match ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min() {
+    let read: String = match LEVEL_WORDS.iter().filter_map(|p| s.find(p).map(|at| (at, p.len()))).min() {
         // OCR garbles the dot now and then ("Lv¥.66").
-        Some(at) => s[at + 2..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| like_digit(*c)).collect(),
+        Some((at, len)) => s[at + len..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| like_digit(*c)).collect(),
         None => {
             let low = s.to_ascii_lowercase();
             let label = ["base", "job"].iter().find_map(|p| low.find(p).map(|at| at + p.len()))?;
@@ -268,15 +275,17 @@ fn pair(text: &str) -> Option<Vital> {
     (max > 0 && cur <= max).then_some(Vital { cur, max })
 }
 
-/// "HP. 2981 / 2981 | SP. 767 / 767" (the bar between them may be read as "l", "I" or "!").
+/// "HP. 2981 / 2981 | SP. 767 / 767" (the bar between them may be read as "l", "I" or "!"); in
+/// the French client "PV. 2981 / 2981 | PM. 767 / 767" (`MSI_BASICINFO_HP`, `MSI_BASICINFO_SP`).
 fn short_vitals(row: &str) -> (Option<Vital>, Option<Vital>) {
     let up = row.to_ascii_uppercase();
-    let Some(at) = up.find("SP") else { return (None, None) };
+    let Some(at) = ["SP", "PM"].iter().filter_map(|l| up.find(l)).min() else { return (None, None) };
     let (hp, sp) = row.split_at(at);
     // The bar before "SP" (read as "|", "l", "I" or "!"), not a digit of the HP.
     let hp = hp.trim_end();
     let hp = hp.strip_suffix(['|', 'l', 'I', '!']).unwrap_or(hp);
-    (if up.trim_start().starts_with("HP") { pair(hp) } else { None }, pair(sp))
+    let head = up.trim_start();
+    (if head.starts_with("HP") || head.starts_with("PV") { pair(hp) } else { None }, pair(sp))
 }
 
 /// "Exp. 78.4 %" at the end of the short window's level row: the share of the base level.
@@ -552,6 +561,26 @@ mod tests {
         assert_eq!((b.level, b.hp, b.sp), (Some(66), Some(Vital { cur: 2696, max: 2981 }), Some(Vital { cur: 842, max: 842 })));
         // Without the level row it is no window (a chat line, a party member).
         assert_eq!(parse(&[line("ThatIsAFK! : hi", 4.0, 3.0, 90.0), line("HP. 2981 / 2981 | SP. 767 / 767", 6.0, 20.0, 147.0)]), None);
+    }
+
+    /// The short window of the clients whose level word is not "Lv" (`LEVEL_WORDS`: French "Niv",
+    /// Portuguese "Nv.", Turkish "Sv") and whose HP and SP are "PV" and "PM" (French): the same
+    /// window, read alike.
+    #[test]
+    fn reads_the_short_window_in_other_languages() {
+        for (row, vitals) in [
+            ("Niv.66 / Prêtre / Niv.67 / Exp. 78.4 %", "PV. 2981 / 2981 | PM. 767 / 767"),
+            ("Nv.66 / Sacerdote / Nv.67 / Exp. 78.4 %", "HP. 2981 / 2981 | SP. 767 / 767"),
+            ("Sv.66 / Rahip / Sv.67 / Exp. 78.4 %", "HP. 2981 / 2981 | SP. 767 / 767"),
+            ("Niv.66 Pretre Niv.67 Exp. 78.4 %", "PV. 2981 2981 | PM. 767 767"),
+        ] {
+            let mut w = short(0.0, 0.0);
+            w[1].text = row.into();
+            w[2].text = vitals.into();
+            let b = parse(&w).unwrap_or_else(|| panic!("{row}"));
+            assert_eq!((b.name.as_str(), b.level, b.exp, b.short), ("ThatIsAFK!", Some(66), Some(0.784), true), "{row}");
+            assert_eq!((b.hp, b.sp), (Some(Vital { cur: 2981, max: 2981 }), Some(Vital { cur: 767, max: 767 })), "{row}");
+        }
     }
 
     #[test]
