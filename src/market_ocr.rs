@@ -4294,9 +4294,10 @@ pub struct ShopWatch {
 }
 
 impl ShopWatch {
-    /// Whether a store is being looked at (its window read and not closed since).
+    /// Whether a store or the Shop Search is being looked at (its window read and not closed
+    /// since): their item windows open and close within a second.
     pub fn at_store(&self) -> bool {
-        self.session.is_some()
+        self.session.is_some() || self.search.key.is_some()
     }
 
     /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
@@ -4372,13 +4373,13 @@ impl ShopWatch {
         for (k, (area, _, fp)) in panels.iter().enumerate() {
             let li = self.looks.iter().position(|l| same_place(&l.key, area));
             let Some(i) = li else {
-                // A window opening beside the store being looked at is most likely the item
-                // window of a row just clicked: it is read before the store's rows again, which
+                // A window opening beside the store or the Shop Search being looked at is most
+                // likely the item window of a row just clicked: it is read before the store's rows again, which
                 // the cursor over them keeps changing (16.10.2026: item windows open for two
                 // seconds went unread while the store was read anew every scan, others were
                 // read five seconds late, the pick gone by then). Its piece comes from the pick
                 // the store's next read shows (see `ShopWatch::read_panel`).
-                let item_like = self.session.is_some() && area.w >= ITEM_WINDOW_MIN.0 && area.h >= ITEM_WINDOW_MIN.1;
+                let item_like = self.at_store() && area.w >= ITEM_WINDOW_MIN.0 && area.h >= ITEM_WINDOW_MIN.1;
                 due.push((if item_like { 0 } else { 1 }, f64::MIN, k, None));
                 continue;
             };

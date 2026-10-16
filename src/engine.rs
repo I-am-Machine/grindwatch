@@ -48,10 +48,11 @@ const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 const SCAN_MIN_GAP: f64 = 4.0;
 /// How often the game window in front is looked at for stores (see `Engine::market_front`).
 const MARKET_FRONT_GAP: f64 = 1.5;
-/// ... and while a store is open in it: every tick. An item window looked at for a moment and
-/// closed again went unseen at 1.5 s (16.10.2026: of about 13 item windows the player opened in
-/// six minutes on the market, 6 were never read).
-const MARKET_FRONT_SHOP_GAP: f64 = 0.7;
+/// ... and while a store is open in it: five times a second, between the ticks too. An item
+/// window looked at for a moment and closed again went unseen at 1.5 s (16.10.2026: of about 13
+/// item windows the player opened in six minutes on the market, 6 were never read; the player
+/// keeps many open for less than a second).
+const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -308,9 +309,10 @@ pub struct PotItem {
     pub removed: bool,
 }
 
-/// The weight of the autopot's potions a character carries now: in pots mode, once the weight of
-/// one piece of each is known. They are drunk while hunting, so they never fill the inventory.
-/// `None` otherwise (pots mode off, no potion known yet, weights still being learnt).
+/// The weight of the autopot's potions a character carries now: in pots mode, their counts times
+/// the weight of one piece (see `pots::piece_weight`). They are drunk while hunting, so they never
+/// fill the inventory. `None` otherwise (pots mode off, no potion known yet, not counted yet, or
+/// one whose weight is still being measured).
 fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::TelegramConfig, name: &str, now: f64) -> Option<f64> {
     if !cfg.pots_active(name) {
         return None;
@@ -318,6 +320,16 @@ fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::Telegra
     let stocks: Vec<grindwatch::pots::Stock> = [false, true].into_iter().map(|hp| cfg.pot_sigs(name, hp)).filter(|s| !s.is_empty()).map(|s| pots.stock(&s, now)).collect::<Option<_>>()?;
     let load = stocks.iter().map(|s| s.weight_now()).sum::<Option<f64>>()?;
     (!stocks.is_empty()).then_some(load)
+}
+
+/// Why the weight of the autopot's potions is not known in pots mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotWeightGap {
+    /// The inventory has not shown them since the start: their counts are not known.
+    Uncounted,
+    /// One of them is no item the tracker knows the weight of (`pots::piece_weight`): the weight
+    /// of one piece is measured from the inventory weight while the autopot takes them.
+    Measuring,
 }
 
 /// An elemental converter the character's autohunt uses: icon and count once the inventory
@@ -393,9 +405,9 @@ pub struct CharView {
     pub pots_auto: bool,
     pub pots_active: bool,
     /// In pots mode: the weight without the autopot's potions once their weight is known, and
-    /// whether it is still being learnt (potions known, the weight of one piece not yet).
+    /// why it is not known yet where the potions are.
     pub loot_weight: Option<u32>,
-    pub pot_weight_learning: bool,
+    pub pot_weight_gap: Option<PotWeightGap>,
     /// What that weight gains per hour: the loot alone (what drinking takes off is added back).
     pub loot_per_h: Option<f64>,
     /// (current, max, seconds since read) from the inventory window.
@@ -2829,11 +2841,18 @@ impl Engine {
                     Err(e) => self.ocr_error = Some(e),
                 }
             }
-            let mut left = TICK.saturating_sub(tick.elapsed());
-            while left > Duration::ZERO && !stop.load(Ordering::Relaxed) {
-                let step = left.min(Duration::from_millis(50));
-                std::thread::sleep(step);
-                left = left.saturating_sub(step);
+            // The rest of the tick; the game window in front is looked at for its open store
+            // meanwhile (`market_front` decides by its own gap, so nothing else runs faster).
+            while !stop.load(Ordering::Relaxed) {
+                let left = TICK.saturating_sub(tick.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+                if tick.elapsed() < TICK {
+                    let now = self.now();
+                    self.market_front(now);
+                }
             }
         }
         // The open pieces of map values: into the own maps, and to the market thread, which saves
@@ -4798,7 +4817,7 @@ impl Engine {
         // the weight of each is known (each list with what it holds now, see `pot_load`).
         let pot_lists: Vec<&Option<grindwatch::pots::Stock>> = [(&sp_sigs, &sp_stock), (&hp_sigs, &hp_stock)].into_iter().filter(|(s, _)| !s.is_empty()).map(|(_, st)| st).collect();
         let load = pot_lists.iter().map(|s| s.as_ref().and_then(|s| s.weight_now())).sum::<Option<f64>>().filter(|_| !pot_lists.is_empty());
-        let pot_weight_learning = !pot_lists.is_empty() && load.is_none();
+        let pot_weight_gap = (!pot_lists.is_empty() && load.is_none()).then(|| if pot_lists.iter().any(|s| s.is_none()) { PotWeightGap::Uncounted } else { PotWeightGap::Measuring });
         let loot_weight = c.weight.zip(load).map(|((cur, _, _), l)| (cur as f64 - l).max(0.0).round() as u32);
         // What drinking takes off per hour while potions are left: added back, the rest is loot.
         let drunk_per_h: f64 = [&sp_stock, &hp_stock].into_iter().flatten().filter(|s| s.count > 0).filter_map(|s| s.weight_per_h).sum();
@@ -5090,7 +5109,7 @@ impl Engine {
             pots_auto,
             pots_active,
             loot_weight,
-            pot_weight_learning,
+            pot_weight_gap,
             loot_per_h: loot_rate.map(|r| r * 3600.0),
             weight: c.weight.map(|(cur, max, at)| (cur, max, now - at)),
             hp: c.hp.filter(|_| lobby.is_none()),
