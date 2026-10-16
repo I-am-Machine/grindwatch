@@ -1,6 +1,7 @@
 //! Runs the market reading on the OCR lines the test mode saved (`debug/markt-test/*_panel.txt`,
 //! "x y w h | text" per line) and prints one JSON line per file: the store window read from
-//! them (kind, merchant, rows with refine, cards and options), the item window, the title of
+//! them (kind, merchant, rows with refine, cards and options), the forged and brewed pieces among
+//! its rows ("crafted": item, maker, price), the item window, the title of
 //! an enchantment's description window ("enchant_window") and the rows of the Shop Search
 //! ("search": shop, item, price, amount, cards), if any. No OCR is run again, so the output is
 //! exactly what the tracker made of those lines. The watcher reads the search's stores' titles
@@ -13,7 +14,7 @@
 //! title, "shop_sure": the title letter by letter), else null.
 //! `cargo run --release --example panelparse -- file_panel.txt ...`
 use grindwatch::imageops::{load_png_rgba, Rgba};
-use grindwatch::market_ocr::{panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
+use grindwatch::market_ocr::{crafted_rows, panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
 use grindwatch::TextLine;
 use std::path::Path;
 
@@ -43,6 +44,8 @@ fn main() {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let l = lines(&text);
         let scan = parse_store(&l, &mut db);
+        // Forged and brewed pieces, which the tracker takes from a store's rows besides.
+        let crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&l, &scan, &mut db) } else { Vec::new() };
         let info = parse_item_info(&l, &mut db);
         let lined = parse_search(&l, &mut db);
         // With the picture the titles and names come from its pixels, as the tracker reads them.
@@ -64,6 +67,7 @@ fn main() {
                 "priced": scan.priced,
                 "rows": scan.rows.iter().map(|r| serde_json::json!({"item": r.item, "price": r.price, "amount": r.amount, "cards": r.cards, "affixes": r.affixes, "lines": r.lines})).collect::<Vec<_>>(),
             },
+            "crafted": crafted.iter().map(|(r, c)| serde_json::json!({"item": r.item, "maker": c.maker, "stars": c.stars, "element": c.element, "price": r.price, "amount": r.amount})).collect::<Vec<_>>(),
             "item_window": info.map(|i| serde_json::json!({"item": i.item, "cards": i.cards, "affixes": i.affixes, "maker": i.maker, "stars": i.stars, "element": i.element})),
             "enchant_window": parse_enchant_window(&l),
             "search": search.map(|s| serde_json::json!({

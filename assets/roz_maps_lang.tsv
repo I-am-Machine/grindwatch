@@ -1,0 +1,4487 @@
+# Map names of the Ragnarok Zero client in its other languages (tools/map_names.py): code, language, name
+1@ant01	de	Ameisenhölle
+1@ant01	es	Infierno de Hormigas
+1@ant01	fr	Enfer des fourmis
+1@ant01	tr	Karınca Cehennemi
+1@begi	de	Poring-Dorf
+1@begi	es	Aldea de Poring
+1@begi	fr	Village des Porings
+1@begi	tr	Poring Köyü
+1@nraid	de	Verteidigung von Nordfeld
+1@nraid	es	Defensa de Nordfeld
+1@nraid	fr	Défense de Nordfeld
+1@nraid	th	Nordfeld Defense Line
+1@nraid	tr	Nordfeld Savunması
+1@orcs	de	Ork-Untergrundhöhle
+1@orcs	es	Cueva subterránea de los orcos
+1@orcs	fr	Grotte souterraine des orcs
+1@orcs	th	Orc Cave
+1@orcs	tr	Ork Yeraltı Mağarası
+1@pbs	de	Baby-Hai-Spielplatz
+1@pbs	es	Parque infantil de Tiburón Bebé
+1@pbs	fr	Aire de jeux de Baby Shark
+1@pbs	tr	Bebek Köpekbalığı Oyun Alanı
+1@sewb2	de	Unterirdischer Wasserweg
+1@sewb2	es	Canal Subterráneo
+1@sewb2	fr	Égouts
+1@sewb2	tr	Yeraltı Suyu Yolu
+alb2trea	de	Insel nahe dem Schiffswrack
+alb2trea	es	Isla cercana al Barco hundido
+alb2trea	fr	Île près de l’épave
+alb2trea	tr	Gemi Enkazı Yakınındaki Ada
+alb_ship	de	Alberta - Schiffsinneres
+alb_ship	es	Interior del barco de Alberta
+alb_ship	fr	Intérieur du navire d’Alberta
+alb_ship	tr	Alberta Gemisi - İç
+alberta	de	Hafenstadt Alberta
+alberta	es	Alberta, la ciudad portuaria
+alberta	fr	Alberta, la ville portuaire
+alberta	tr	Liman Şehri Alberta
+alberta_in	de	Alberta - Innenbereich
+alberta_in	es	Interior de Alberta
+alberta_in	fr	Intérieur d’Alberta
+alberta_in	tr	Alberta - İç
+alde_alche	de	Alchemisten-Jobwechsel
+alde_alche	es	Lugar de cambio de clase a Alquimista
+alde_alche	fr	Changement de classe Alchimiste
+alde_alche	tr	Simyacı İş Değişimi
+alde_dun01	de	Uhrturm U1
+alde_dun01	es	Torre del Reloj, sótano 1
+alde_dun01	fr	Tour de l'horloge – SS1
+alde_dun01	tr	Saat Kulesi B1
+alde_dun02	de	Uhrturm U2
+alde_dun02	es	Torre del Reloj, sótano 2
+alde_dun02	fr	Tour de l'horloge – SS2
+alde_dun02	tr	Saat Kulesi B2
+alde_dun03	de	Uhrturm U3
+alde_dun03	es	Torre del Reloj, sótano 3
+alde_dun03	fr	Tour de l'horloge – SS3
+alde_dun03	tr	Saat Kulesi B3
+alde_dun04	de	Uhrturm U4
+alde_dun04	es	Torre del Reloj, sótano 4
+alde_dun04	fr	Tour de l'horloge – SS4
+alde_dun04	tr	Saat Kulesi B4
+alde_gld	de	Luina, die Satellitenstadt
+alde_gld	es	Luina, la ciudad satélite
+alde_gld	fr	Luina, la ville satellite
+alde_gld	tr	Uydu Şehri Luina
+aldeba_in	de	Aldebaran - Innenbereich
+aldeba_in	es	Interior de Aldebaran
+aldeba_in	fr	Intérieur d’Aldebaran
+aldeba_in	tr	Aldebaran - İç
+aldebaran	de	Al De Baran, die Grenzstadt
+aldebaran	es	Aldebaran, la ciudad fronteriza
+aldebaran	fr	Aldebaran, Ville frontalière
+aldebaran	tr	Sınır Şehri Aldebaran
+aldeg_cas03	de	Nürnberg
+aldeg_cas03	es	Núremberg
+aldeg_cas03	fr	Nuremberg
+aldeg_cas03	tr	Nürnberg
+aldeg_cas04	de	Würzburg
+aldeg_cas04	es	Würzburg
+aldeg_cas04	fr	Wurtzbourg
+aldeg_cas04	th	Wurzburg
+aldeg_cas04	tr	Würzburg
+aldeg_cas05	es	Rotenburg
+an_d01_a	de	Ameisenhölle-Dungeon U1
+an_d01_a	es	Infierno de hormigas de Morroc, piso 1
+an_d01_a	fr	Donjon de l’Enfer des fourmis – SS1
+an_d01_a	tr	Karınca Cehennemi 1K
+an_d01_b	de	Ameisenhölle-Dungeon U1
+an_d01_b	es	Infierno de hormigas de Morroc, piso 1
+an_d01_b	fr	Donjon de l’Enfer des fourmis – SS1
+an_d01_b	tr	Karınca Cehennemi 1K
+an_d01_c	de	Ameisenhölle-Dungeon U1
+an_d01_c	es	Infierno de hormigas de Morroc, piso 1
+an_d01_c	fr	Enfer des Fourmis – Étage 1
+an_d01_c	tr	Karınca Cehennemi 1K
+an_d01_d	de	Ameisenhölle-Dungeon U1
+an_d01_d	es	Infierno de hormigas de Morroc, piso 1
+an_d01_d	fr	Enfer des Fourmis – Étage 1
+an_d01_d	tr	Karınca Cehennemi 1K
+an_d01_y	de	Ameisenhölle-Dungeon U1
+an_d01_y	es	Infierno de hormigas de Morroc, piso 1
+an_d01_y	fr	Enfer des Fourmis – Étage 1
+an_d01_y	tr	Karınca Cehennemi 1K
+an_d01_z	de	Ameisenhölle-Dungeon U1
+an_d01_z	es	Infierno de hormigas de Morroc, piso 1
+an_d01_z	fr	Donjon de l’Enfer des fourmis – SS1
+an_d01_z	tr	Karınca Cehennemi 1K
+an_d02_a	de	Ameisenhölle-Dungeon U2
+an_d02_a	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_a	fr	Donjon de l’Enfer des fourmis – SS2
+an_d02_a	tr	Karınca Cehennemi 2K
+an_d02_b	de	Ameisenhölle-Dungeon U2
+an_d02_b	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_b	fr	Donjon de l’Enfer des fourmis – SS2
+an_d02_b	tr	Karınca Cehennemi 2K
+an_d02_c	de	Ameisenhölle-Dungeon U2
+an_d02_c	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_c	fr	Enfer des Fourmis – Étage 2
+an_d02_c	tr	Karınca Cehennemi 2K
+an_d02_d	de	Ameisenhölle-Dungeon U2
+an_d02_d	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_d	fr	Enfer des Fourmis – Étage 2
+an_d02_d	tr	Karınca Cehennemi 2K
+an_d02_y	de	Ameisenhölle-Dungeon U2
+an_d02_y	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_y	fr	Enfer des Fourmis – Étage 2
+an_d02_y	tr	Karınca Cehennemi 2K
+an_d02_z	de	Ameisenhölle-Dungeon U2
+an_d02_z	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+an_d02_z	fr	Donjon de l’Enfer des fourmis – SS2
+an_d02_z	tr	Karınca Cehennemi 2K
+anthell01	de	Ameisenhölle-Dungeon U1
+anthell01	es	Infierno de hormigas de Morroc, piso 1
+anthell01	fr	Donjon de l’Enfer des fourmis – SS1
+anthell01	tr	Karınca Cehennemi 1K
+anthell02	de	Ameisenhölle-Dungeon U2
+anthell02	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+anthell02	fr	Donjon de l’Enfer des fourmis – SS2
+anthell02	tr	Karınca Cehennemi 2K
+b_gef_d01	de	Geffen-Untergrund-Dungeon U2
+b_gef_d01	es	Mazmorra subterránea de Geffen, piso 2
+b_gef_d01	fr	Donjon de Geffen – Sous-sol 2
+b_gef_d01	th	Geffen Dungeon 2F
+b_gef_d01	tr	Geffen Zindanı B 2. Kat
+b_gef_d01_z	de	Geffen-Untergrund-Dungeon U2
+b_gef_d01_z	es	Mazmorra subterránea de Geffen, piso 2
+b_gef_d01_z	fr	Donjon de Geffen – Sous-sol 2
+b_gef_d01_z	th	Geffen Dungeon 2F
+b_gef_d01_z	tr	Geffen Zindanı B 2. Kat
+b_gef_d02	de	Geffen-Untergrund-Dungeon U3
+b_gef_d02	es	Mazmorra subterránea de Geffen, piso 3
+b_gef_d02	fr	Donjon de Geffen – Sous-sol 3
+b_gef_d02	th	Geffen Dungeon 3F
+b_gef_d02	tr	Geffen Zindanı B 3. Kat
+b_gef_d02_y	de	Geffen-Untergrund-Dungeon U3
+b_gef_d02_y	es	Mazmorra subterránea de Geffen, piso 3
+b_gef_d02_y	fr	Donjon de Geffen – Sous-sol 3
+b_gef_d02_y	th	Geffen Dungeon 3F
+b_gef_d02_y	tr	Geffen Zindanı B 3. Kat
+b_gef_d02_z	de	Geffen-Untergrund-Dungeon U3
+b_gef_d02_z	es	Mazmorra subterránea de Geffen, piso 3
+b_gef_d02_z	fr	Donjon de Geffen – Sous-sol 3
+b_gef_d02_z	th	Geffen Dungeon 3F
+b_gef_d02_z	tr	Geffen Zindanı B 3. Kat
+b_gef_f03	de	Geffen-Feld
+b_gef_f03	es	Campo de Geffen
+b_gef_f03	fr	Plaine de Geffen
+b_gef_f03	tr	Geffen Düzlüğü
+b_gef_f03_z	de	Geffen-Feld
+b_gef_f03_z	es	Campo de Geffen
+b_gef_f03_z	fr	Plaine de Geffen
+b_gef_f03_z	tr	Geffen Düzlüğü
+b_gef_f10	de	Ork-Dorf
+b_gef_f10	es	Pueblo de Orco
+b_gef_f10	fr	Village des orcs
+b_gef_f10	tr	Ork Köyü
+b_gef_f10_z	de	Ork-Dorf
+b_gef_f10_z	es	Pueblo de Orco
+b_gef_f10_z	fr	Village des orcs
+b_gef_f10_z	tr	Ork Köyü
+b_maz_d03	de	Labyrinthwald E3
+b_maz_d03	es	Bosque de laberinto, piso 3
+b_maz_d03	fr	Forêt du Labyrinthe – Étage 3
+b_maz_d03	tr	Labirent Orman 3. Kat
+b_maz_d03_z	de	Labyrinthwald E3
+b_maz_d03_z	es	Bosque de laberinto, piso 3
+b_maz_d03_z	fr	Forêt du Labyrinthe – Étage 3
+b_maz_d03_z	tr	Labirent Orman 3. Kat
+b_pay_d04	de	Payon-Höhle U5 (Verlassenes Dorf)
+b_pay_d04	es	Cueva de Payon, piso 5 (aldea abandonada)
+b_pay_d04	fr	Grotte de Payon – SS5 (Village abandonné)
+b_pay_d04	th	Payon Cave 5F - Abandoned Village
+b_pay_d04	tr	Payon Mağarası 5K - Metruk Köy
+b_pay_d04_z	de	Payon-Höhle U5 (Verlassenes Dorf)
+b_pay_d04_z	es	Cueva de Payon, piso 5 (aldea abandonada)
+b_pay_d04_z	fr	Grotte de Payon – SS5 (Village abandonné)
+b_pay_d04_z	th	Payon Cave 5F - Abandoned Village
+b_pay_d04_z	tr	Payon Mağarası 5K - Metruk Köy
+b_prt_d04	de	Unterirdischer Wasserweg U4
+b_prt_d04	es	Canal Subterráneo, piso 4
+b_prt_d04	fr	Égouts – SS4
+b_prt_d04	tr	Yeraltı Suyu Yolu 4K
+b_prt_d04_z	de	Unterirdischer Wasserweg U4
+b_prt_d04_z	es	Canal Subterráneo, piso 4
+b_prt_d04_z	fr	Égouts – SS4
+b_prt_d04_z	tr	Yeraltı Suyu Yolu 4K
+b_pry_d04	de	Pyramide E4
+b_pry_d04	es	Pirámide, piso 4
+b_pry_d04	fr	Pyramide – Étage 4
+b_pry_d04	tr	Piramit 4. Kat
+b_pry_d04_z	de	Pyramide E4
+b_pry_d04_z	es	Pirámide, piso 4
+b_pry_d04_z	fr	Pyramide – Étage 4
+b_pry_d04_z	tr	Piramit 4. Kat
+b_pry_d06	de	Pyramide U2
+b_pry_d06	es	Pirámide subterránea de Morroc, piso 2
+b_pry_d06	fr	Pyramide – Sous-sol 2
+b_pry_d06	tr	Piramit B 2. Kat
+b_pry_d06_z	de	Pyramide U2
+b_pry_d06_z	es	Pirámide subterránea de Morroc, piso 2
+b_pry_d06_z	fr	Pyramide – Sous-sol 2
+b_pry_d06_z	tr	Piramit B 2. Kat
+bea_d01_a	de	Westhöhle Karu
+bea_d01_a	es	Cueva de Karu al oeste de Comodo
+bea_d01_a	fr	Grotte ouest - Karu
+bea_d01_a	tr	Batı Karu Mağarası
+bea_d01_b	de	Westhöhle Karu
+bea_d01_b	es	Cueva de Karu al oeste de Comodo
+bea_d01_b	fr	Grotte ouest - Karu
+bea_d01_b	tr	Batı Karu Mağarası
+bea_d01_z	de	Westhöhle Karu
+bea_d01_z	es	Cueva de Karu al oeste de Comodo
+bea_d01_z	fr	Grotte ouest - Karu
+bea_d01_z	tr	Batı Karu Mağarası
+bea_d02_a	de	Nördliche Höhle Luanda
+bea_d02_a	es	Cueva Norte de Luanda
+bea_d02_a	fr	Grotte nord - Luanda
+bea_d02_a	tr	Luanda - Kuzey Mağarası
+bea_d02_b	de	Nördliche Höhle Luanda
+bea_d02_b	es	Cueva Norte de Luanda
+bea_d02_b	fr	Grotte nord - Luanda
+bea_d02_b	tr	Luanda - Kuzey Mağarası
+bea_d02_c	de	Nördliche Höhle Luanda
+bea_d02_c	es	Cueva Norte de Luanda
+bea_d02_c	fr	Grotte nord - Luanda
+bea_d02_c	tr	Luanda - Kuzey Mağarası
+bea_d02_d	de	Nördliche Höhle Luanda
+bea_d02_d	es	Cueva Norte de Luanda
+bea_d02_d	fr	Grotte nord - Luanda
+bea_d02_d	tr	Luanda - Kuzey Mağarası
+bea_d02_y	de	Nördliche Höhle Luanda
+bea_d02_y	es	Cueva Norte de Luanda
+bea_d02_y	fr	Grotte nord - Luanda
+bea_d02_y	tr	Luanda - Kuzey Mağarası
+bea_d02_z	de	Nördliche Höhle Luanda
+bea_d02_z	es	Cueva Norte de Luanda
+bea_d02_z	fr	Grotte nord - Luanda
+bea_d02_z	tr	Luanda - Kuzey Mağarası
+bea_d03_a	de	Osthöhle: Mao
+bea_d03_a	es	Cueva de Mao al este
+bea_d03_a	fr	Grotte Est : Mao
+bea_d03_a	th	East Cave Mao
+bea_d03_a	tr	Doğu Mağarası Mao
+bea_d03_b	de	Osthöhle: Mao
+bea_d03_b	es	Cueva de Mao al este
+bea_d03_b	fr	Grotte Est : Mao
+bea_d03_b	th	East Cave Mao
+bea_d03_b	tr	Doğu Mağarası Mao
+bea_d03_c	de	Osthöhle: Mao
+bea_d03_c	es	Cueva de Mao al este
+bea_d03_c	fr	Grotte Est : Mao
+bea_d03_c	th	East Cave Mao
+bea_d03_c	tr	Doğu Mağarası Mao
+bea_d03_d	de	Osthöhle: Mao
+bea_d03_d	es	Cueva de Mao al este
+bea_d03_d	fr	Grotte Est : Mao
+bea_d03_d	th	East Cave Mao
+bea_d03_d	tr	Doğu Mağarası Mao
+bea_d03_y	de	Osthöhle: Mao
+bea_d03_y	es	Cueva de Mao al este
+bea_d03_y	fr	Grotte Est : Mao
+bea_d03_y	th	East Cave Mao
+bea_d03_y	tr	Doğu Mağarası Mao
+bea_d03_z	de	Osthöhle: Mao
+bea_d03_z	es	Cueva de Mao al este
+bea_d03_z	fr	Grotte Est : Mao
+bea_d03_z	th	East Cave Mao
+bea_d03_z	tr	Doğu Mağarası Mao
+beach_dun	de	Westhöhle Karu
+beach_dun	es	Cueva de Karu al oeste de Comodo
+beach_dun	fr	Grotte ouest - Karu
+beach_dun	th	West Cave Karu
+beach_dun	tr	Batı Karu Mağarası
+beach_dun2	de	Nördliche Höhle Luanda
+beach_dun2	es	Cueva Norte de Luanda
+beach_dun2	fr	Grotte nord - Luanda
+beach_dun2	tr	Luanda - Kuzey Mağarası
+beach_dun3	de	Osthöhle: Mao
+beach_dun3	es	Cueva de Mao al este
+beach_dun3	fr	Grotte Est : Mao
+beach_dun3	tr	Doğu Mağarası Mao
+c_tower1	de	Uhrturm E1
+c_tower1	es	Torre del Reloj, piso 1
+c_tower1	fr	Tour de l'horloge – 1E
+c_tower1	tr	Saat Kulesi 1K
+c_tower2	de	Uhrturm E2
+c_tower2	es	Torre del Reloj, piso 2
+c_tower2	fr	Tour de l'horloge – 2E
+c_tower2	tr	Saat Kulesi 2K
+c_tower3	de	Uhrturm E3
+c_tower3	es	Torre del Reloj, piso 3
+c_tower3	fr	Tour de l'horloge – 3E
+c_tower3	tr	Saat Kulesi 3K
+c_tower4	de	Uhrturm E4
+c_tower4	es	Torre del Reloj, piso 4
+c_tower4	fr	Tour de l'horloge – 4E
+c_tower4	tr	Saat Kulesi 4K
+clb_kuma	de	Kumamoto-Erlebnisbauernhof
+clb_kuma	es	Granja Experimental de Kumamoto
+clb_kuma	fr	Ferme Découverte de Kumamoto
+clb_kuma	tr	Kumamoto Deneyim Çiftliği
+cmd_f01_a	de	Papuchicha-Wald
+cmd_f01_a	es	Bosque de Papuchicha
+cmd_f01_a	fr	Forêt de Papuchicha
+cmd_f01_a	tr	Papuchicha Ormanı
+cmd_f01_b	de	Papuchicha-Wald
+cmd_f01_b	es	Bosque de Papuchicha
+cmd_f01_b	fr	Forêt de Papuchicha
+cmd_f01_b	tr	Papuchicha Ormanı
+cmd_f01_c	de	Papuchicha-Wald
+cmd_f01_c	es	Bosque de Papuchicha
+cmd_f01_c	fr	Forêt de Papuchicha
+cmd_f01_c	tr	Papuchicha Ormanı
+cmd_f01_d	de	Papuchicha-Wald
+cmd_f01_d	es	Bosque de Papuchicha
+cmd_f01_d	fr	Forêt de Papuchicha
+cmd_f01_d	tr	Papuchicha Ormanı
+cmd_f01_y	de	Papuchicha-Wald
+cmd_f01_y	es	Bosque de Papuchicha
+cmd_f01_y	fr	Forêt de Papuchicha
+cmd_f01_y	tr	Papuchicha Ormanı
+cmd_f01_z	de	Papuchicha-Wald
+cmd_f01_z	es	Bosque de Papuchicha
+cmd_f01_z	fr	Forêt de Papuchicha
+cmd_f01_z	tr	Papuchicha Ormanı
+cmd_f02_a	de	Kokomo-Strand
+cmd_f02_a	es	Playa de Kokomo
+cmd_f02_a	fr	Plage de Kokomo
+cmd_f02_a	tr	Kokomo Plajı
+cmd_f02_b	de	Kokomo-Strand
+cmd_f02_b	es	Playa de Kokomo
+cmd_f02_b	fr	Plage de Kokomo
+cmd_f02_b	tr	Kokomo Plajı
+cmd_f02_c	de	Kokomo-Strand
+cmd_f02_c	es	Playa de Kokomo
+cmd_f02_c	fr	Plage de Kokomo
+cmd_f02_c	tr	Kokomo Plajı
+cmd_f02_d	de	Kokomo-Strand
+cmd_f02_d	es	Playa de Kokomo
+cmd_f02_d	fr	Plage de Kokomo
+cmd_f02_d	tr	Kokomo Plajı
+cmd_f02_y	de	Kokomo-Strand
+cmd_f02_y	es	Playa de Kokomo
+cmd_f02_y	fr	Plage de Kokomo
+cmd_f02_y	tr	Kokomo Plajı
+cmd_f02_z	de	Kokomo-Strand
+cmd_f02_z	es	Playa de Kokomo
+cmd_f02_z	fr	Plage de Kokomo
+cmd_f02_z	tr	Kokomo Plajı
+cmd_f03_a	de	Zenhai-Sumpf
+cmd_f03_a	es	Pantano de Zenhai
+cmd_f03_a	fr	Marais de Zenhai
+cmd_f03_a	tr	Zenhai Bataklığı
+cmd_f03_b	de	Zenhai-Sumpf
+cmd_f03_b	es	Pantano de Zenhai
+cmd_f03_b	fr	Marais de Zenhai
+cmd_f03_b	tr	Zenhai Bataklığı
+cmd_f03_c	de	Zenhai-Sumpf
+cmd_f03_c	es	Pantano de Zenhai
+cmd_f03_c	fr	Marais de Zenhai
+cmd_f03_c	tr	Zenhai Bataklığı
+cmd_f03_d	de	Zenhai-Sumpf
+cmd_f03_d	es	Pantano de Zenhai
+cmd_f03_d	fr	Marais de Zenhai
+cmd_f03_d	tr	Zenhai Bataklığı
+cmd_f03_y	de	Zenhai-Sumpf
+cmd_f03_y	es	Pantano de Zenhai
+cmd_f03_y	fr	Marais de Zenhai
+cmd_f03_y	tr	Zenhai Bataklığı
+cmd_f03_z	de	Zenhai-Sumpf
+cmd_f03_z	es	Pantano de Zenhai
+cmd_f03_z	fr	Marais de Zenhai
+cmd_f03_z	tr	Zenhai Bataklığı
+cmd_f04_a	de	Kokomo-Strand
+cmd_f04_a	es	Playa de Kokomo
+cmd_f04_a	fr	Plage de Kokomo
+cmd_f04_a	tr	Kokomo Plajı
+cmd_f04_b	de	Kokomo-Strand
+cmd_f04_b	es	Playa de Kokomo
+cmd_f04_b	fr	Plage de Kokomo
+cmd_f04_b	tr	Kokomo Plajı
+cmd_f04_c	de	Kokomo-Strand
+cmd_f04_c	es	Playa de Kokomo
+cmd_f04_c	fr	Plage de Kokomo
+cmd_f04_c	tr	Kokomo Plajı
+cmd_f04_d	de	Kokomo-Strand
+cmd_f04_d	es	Playa de Kokomo
+cmd_f04_d	fr	Plage de Kokomo
+cmd_f04_d	tr	Kokomo Plajı
+cmd_f04_y	de	Kokomo-Strand
+cmd_f04_y	es	Playa de Kokomo
+cmd_f04_y	fr	Plage de Kokomo
+cmd_f04_y	tr	Kokomo Plajı
+cmd_f04_z	de	Kokomo-Strand
+cmd_f04_z	es	Playa de Kokomo
+cmd_f04_z	fr	Plage de Kokomo
+cmd_f04_z	tr	Kokomo Plajı
+cmd_f06_a	de	Sankt Darmain - Westbereich
+cmd_f06_a	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_a	fr	Saint-Darmain (Zone ouest)
+cmd_f06_a	th	Fortress Saint Darmain (West)
+cmd_f06_a	tr	Sandarman - Batı Bölgesi
+cmd_f06_b	de	Sankt Darmain - Westbereich
+cmd_f06_b	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_b	fr	Saint-Darmain (Zone ouest)
+cmd_f06_b	th	Fortress Saint Darmain (West)
+cmd_f06_b	tr	Sandarman - Batı Bölgesi
+cmd_f06_c	de	Sankt Darmain - Westbereich
+cmd_f06_c	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_c	fr	Saint-Darmain (Zone ouest)
+cmd_f06_c	th	Fortress Saint Darmain (West)
+cmd_f06_c	tr	Sandarman - Batı Bölgesi
+cmd_f06_d	de	Sankt Darmain - Westbereich
+cmd_f06_d	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_d	fr	Saint-Darmain (Zone ouest)
+cmd_f06_d	th	Fortress Saint Darmain (West)
+cmd_f06_d	tr	Sandarman - Batı Bölgesi
+cmd_f06_y	de	Sankt Darmain - Westbereich
+cmd_f06_y	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_y	fr	Saint-Darmain (Zone ouest)
+cmd_f06_y	th	Fortress Saint Darmain (West)
+cmd_f06_y	tr	Sandarman - Batı Bölgesi
+cmd_f06_z	de	Sankt Darmain - Westbereich
+cmd_f06_z	es	Fortaleza de Saint Darmain, lado oeste
+cmd_f06_z	fr	Saint-Darmain (Zone ouest)
+cmd_f06_z	th	Fortress Saint Darmain (West)
+cmd_f06_z	tr	Sandarman - Batı Bölgesi
+cmd_f07_a	de	Pharos-Leuchtturm-Insel
+cmd_f07_a	es	Isla del Faro de Pharos
+cmd_f07_a	fr	Île du phare de Pharos
+cmd_f07_a	tr	Pharos Deniz Feneri Adası
+cmd_f07_b	de	Pharos-Leuchtturm-Insel
+cmd_f07_b	es	Isla del Faro de Pharos
+cmd_f07_b	fr	Île du phare de Pharos
+cmd_f07_b	tr	Pharos Deniz Feneri Adası
+cmd_f07_c	de	Pharos-Leuchtturm-Insel
+cmd_f07_c	es	Isla del Faro de Pharos
+cmd_f07_c	fr	Île du phare de Pharos
+cmd_f07_c	tr	Pharos Deniz Feneri Adası
+cmd_f07_d	de	Pharos-Leuchtturm-Insel
+cmd_f07_d	es	Isla del Faro de Pharos
+cmd_f07_d	fr	Île du phare de Pharos
+cmd_f07_d	tr	Pharos Deniz Feneri Adası
+cmd_f07_y	de	Pharos-Leuchtturm-Insel
+cmd_f07_y	es	Isla del Faro de Pharos
+cmd_f07_y	fr	Île du phare de Pharos
+cmd_f07_y	tr	Pharos Deniz Feneri Adası
+cmd_f07_z	de	Pharos-Leuchtturm-Insel
+cmd_f07_z	es	Isla del Faro de Pharos
+cmd_f07_z	fr	Île du phare de Pharos
+cmd_f07_z	tr	Pharos Deniz Feneri Adası
+cmd_f08_a	de	Sankt Darmain - Ostbereich
+cmd_f08_a	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_a	fr	Saint-Darmain (Zone est)
+cmd_f08_a	th	Fortress Saint Darmain (East)
+cmd_f08_a	tr	Sandarman - Doğu Bölgesi
+cmd_f08_b	de	Sankt Darmain - Ostbereich
+cmd_f08_b	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_b	fr	Saint-Darmain (Zone est)
+cmd_f08_b	th	Fortress Saint Darmain (East)
+cmd_f08_b	tr	Sandarman - Doğu Bölgesi
+cmd_f08_c	de	Sankt Darmain - Ostbereich
+cmd_f08_c	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_c	fr	Saint-Darmain (Zone est)
+cmd_f08_c	th	Fortress Saint Darmain (East)
+cmd_f08_c	tr	Sandarman - Doğu Bölgesi
+cmd_f08_d	de	Sankt Darmain - Ostbereich
+cmd_f08_d	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_d	fr	Saint-Darmain (Zone est)
+cmd_f08_d	th	Fortress Saint Darmain (East)
+cmd_f08_d	tr	Sandarman - Doğu Bölgesi
+cmd_f08_y	de	Sankt Darmain - Ostbereich
+cmd_f08_y	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_y	fr	Saint-Darmain (Zone est)
+cmd_f08_y	th	Fortress Saint Darmain (East)
+cmd_f08_y	tr	Sandarman - Doğu Bölgesi
+cmd_f08_z	de	Sankt Darmain - Ostbereich
+cmd_f08_z	es	Fortaleza de Saint Darmain, lado este
+cmd_f08_z	fr	Saint-Darmain (Zone est)
+cmd_f08_z	th	Fortress Saint Darmain (East)
+cmd_f08_z	tr	Sandarman - Doğu Bölgesi
+cmd_f09_a	de	Sankt Darmain - Südbereich
+cmd_f09_a	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_a	fr	Saint-Darmain - Zone sud
+cmd_f09_a	th	Fortress Saint Darmain (South)
+cmd_f09_a	tr	Sandarman - Güney Bölgesi
+cmd_f09_b	de	Sankt Darmain - Südbereich
+cmd_f09_b	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_b	fr	Saint-Darmain - Zone sud
+cmd_f09_b	th	Fortress Saint Darmain (South)
+cmd_f09_b	tr	Sandarman - Güney Bölgesi
+cmd_f09_c	de	Sankt Darmain - Südbereich
+cmd_f09_c	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_c	fr	Saint-Darmain - Zone sud
+cmd_f09_c	th	Fortress Saint Darmain (South)
+cmd_f09_c	tr	Sandarman - Güney Bölgesi
+cmd_f09_d	de	Sankt Darmain - Südbereich
+cmd_f09_d	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_d	fr	Saint-Darmain - Zone sud
+cmd_f09_d	th	Fortress Saint Darmain (South)
+cmd_f09_d	tr	Sandarman - Güney Bölgesi
+cmd_f09_y	de	Sankt Darmain - Südbereich
+cmd_f09_y	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_y	fr	Saint-Darmain - Zone sud
+cmd_f09_y	th	Fortress Saint Darmain (South)
+cmd_f09_y	tr	Sandarman - Güney Bölgesi
+cmd_f09_z	de	Sankt Darmain - Südbereich
+cmd_f09_z	es	Fortaleza de Saint Darmain, lado sur
+cmd_f09_z	fr	Saint-Darmain - Zone sud
+cmd_f09_z	th	Fortress Saint Darmain (South)
+cmd_f09_z	tr	Sandarman - Güney Bölgesi
+cmd_fild01	de	Papuchicha-Wald
+cmd_fild01	es	Bosque de Papuchicha
+cmd_fild01	fr	Forêt de Papuchicha
+cmd_fild01	tr	Papuchicha Ormanı
+cmd_fild02	de	Kokomo-Strand
+cmd_fild02	es	Playa de Kokomo
+cmd_fild02	fr	Plage de Kokomo
+cmd_fild02	tr	Kokomo Plajı
+cmd_fild03	de	Zenhai-Sumpf
+cmd_fild03	es	Pantano de Zenhai
+cmd_fild03	fr	Marais de Zenhai
+cmd_fild03	tr	Zenhai Bataklığı
+cmd_fild04	de	Kokomo-Strand
+cmd_fild04	es	Playa de Kokomo
+cmd_fild04	fr	Plage de Kokomo
+cmd_fild04	tr	Kokomo Plajı
+cmd_fild06	de	Sankt Darmain - Westbereich
+cmd_fild06	es	Fortaleza de Saint Darmain, lado oeste
+cmd_fild06	fr	Saint-Darmain - Zone ouest
+cmd_fild06	th	Fortress Saint Darmain (West)
+cmd_fild06	tr	Sandarman - Batı Bölgesi
+cmd_fild07	de	Pharos-Leuchtturm-Insel
+cmd_fild07	es	Isla del Faro de Pharos
+cmd_fild07	fr	Île du phare de Pharos
+cmd_fild07	tr	Pharos Deniz Feneri Adası
+cmd_fild08	de	Sankt Darmain - Ostbereich
+cmd_fild08	es	Fortaleza de Saint Darmain, lado este
+cmd_fild08	fr	Saint-Darmain - Zone est
+cmd_fild08	th	Fortress Saint Darmain (East)
+cmd_fild08	tr	Sandarman - Doğu Bölgesi
+cmd_fild09	de	Sankt Darmain - Südbereich
+cmd_fild09	es	Fortaleza de Saint Darmain, lado sur
+cmd_fild09	fr	Saint-Darmain - Zone sud
+cmd_fild09	th	Fortress Saint Darmain (South)
+cmd_fild09	tr	Sandarman - Güney Bölgesi
+cmd_in01	de	Comodo - Innenbereich
+cmd_in01	es	Interior de Comodo
+cmd_in01	fr	Intérieur de Comodo
+cmd_in01	tr	Comodo - İç
+cmd_in02	de	Comodo - Innenbereich
+cmd_in02	es	Interior de Comodo
+cmd_in02	fr	Intérieur de Comodo
+cmd_in02	tr	Comodo - İç
+comodo	de	Comodo, die Strandstadt
+comodo	es	Comodo, la ciudad costera
+comodo	fr	Comodo, la ville balnéaire
+comodo	tr	Sahil Şehri Comodo
+gef_d00_a	de	Geffen-Untergrund-Dungeon U1
+gef_d00_a	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_a	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_a	th	Geffen Dungeon 1F
+gef_d00_a	tr	Geffen Zindanı B 1. Kat
+gef_d00_b	de	Geffen-Untergrund-Dungeon U1
+gef_d00_b	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_b	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_b	th	Geffen Dungeon 1F
+gef_d00_b	tr	Geffen Zindanı B 1. Kat
+gef_d00_c	de	Geffen-Untergrund-Dungeon U1
+gef_d00_c	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_c	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_c	th	Geffen Dungeon 1F
+gef_d00_c	tr	Geffen Zindanı B 1. Kat
+gef_d00_d	de	Geffen-Untergrund-Dungeon U1
+gef_d00_d	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_d	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_d	th	Geffen Dungeon 1F
+gef_d00_d	tr	Geffen Zindanı B 1. Kat
+gef_d00_y	de	Geffen-Untergrund-Dungeon U1
+gef_d00_y	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_y	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_y	th	Geffen Dungeon 1F
+gef_d00_y	tr	Geffen Zindanı B 1. Kat
+gef_d00_z	de	Geffen-Untergrund-Dungeon U1
+gef_d00_z	es	Mazmorra subterránea de Geffen, piso 1
+gef_d00_z	fr	Donjon de Geffen – Sous-sol 1
+gef_d00_z	th	Geffen Dungeon 1F
+gef_d00_z	tr	Geffen Zindanı B 1. Kat
+gef_d01_a	de	Geffen-Untergrund-Dungeon U2
+gef_d01_a	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_a	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_a	th	Geffen Dungeon 2F
+gef_d01_a	tr	Geffen Zindanı B 2. Kat
+gef_d01_b	de	Geffen-Untergrund-Dungeon U2
+gef_d01_b	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_b	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_b	th	Geffen Dungeon 2F
+gef_d01_b	tr	Geffen Zindanı B 2. Kat
+gef_d01_c	de	Geffen-Untergrund-Dungeon U2
+gef_d01_c	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_c	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_c	th	Geffen Dungeon 2F
+gef_d01_c	tr	Geffen Zindanı B 2. Kat
+gef_d01_d	de	Geffen-Untergrund-Dungeon U2
+gef_d01_d	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_d	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_d	th	Geffen Dungeon 2F
+gef_d01_d	tr	Geffen Zindanı B 2. Kat
+gef_d01_y	de	Geffen-Untergrund-Dungeon U2
+gef_d01_y	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_y	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_y	th	Geffen Dungeon 2F
+gef_d01_y	tr	Geffen Zindanı B 2. Kat
+gef_d01_z	de	Geffen-Untergrund-Dungeon U2
+gef_d01_z	es	Mazmorra subterránea de Geffen, piso 2
+gef_d01_z	fr	Donjon de Geffen – Sous-sol 2
+gef_d01_z	th	Geffen Dungeon 2F
+gef_d01_z	tr	Geffen Zindanı B 2. Kat
+gef_d02_a	de	Geffen-Untergrund-Dungeon U3
+gef_d02_a	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_a	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_a	th	Geffen Dungeon 3F
+gef_d02_a	tr	Geffen Zindanı B 3. Kat
+gef_d02_b	de	Geffen-Untergrund-Dungeon U3
+gef_d02_b	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_b	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_b	th	Geffen Dungeon 3F
+gef_d02_b	tr	Geffen Zindanı B 3. Kat
+gef_d02_c	de	Geffen-Untergrund-Dungeon U3
+gef_d02_c	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_c	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_c	th	Geffen Dungeon 3F
+gef_d02_c	tr	Geffen Zindanı B 3. Kat
+gef_d02_d	de	Geffen-Untergrund-Dungeon U3
+gef_d02_d	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_d	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_d	th	Geffen Dungeon 3F
+gef_d02_d	tr	Geffen Zindanı B 3. Kat
+gef_d02_y	de	Geffen-Untergrund-Dungeon U3
+gef_d02_y	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_y	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_y	th	Geffen Dungeon 3F
+gef_d02_y	tr	Geffen Zindanı B 3. Kat
+gef_d02_z	de	Geffen-Untergrund-Dungeon U3
+gef_d02_z	es	Mazmorra subterránea de Geffen, piso 3
+gef_d02_z	fr	Donjon de Geffen – Sous-sol 3
+gef_d02_z	th	Geffen Dungeon 3F
+gef_d02_z	tr	Geffen Zindanı B 3. Kat
+gef_dun00	de	Geffen-Untergrund-Dungeon U1
+gef_dun00	es	Mazmorra subterránea de Geffen, piso 1
+gef_dun00	fr	Donjon de Geffen – Sous-sol 1
+gef_dun00	th	Geffen Dungeon 1F
+gef_dun00	tr	Geffen Zindanı B 1. Kat
+gef_dun01	de	Geffen-Untergrund-Dungeon U2
+gef_dun01	es	Mazmorra subterránea de Geffen, piso 2
+gef_dun01	fr	Donjon de Geffen – Sous-sol 2
+gef_dun01	th	Geffen Dungeon 2F
+gef_dun01	tr	Geffen Zindanı B 2. Kat
+gef_dun02	de	Geffen-Untergrund-Dungeon U3
+gef_dun02	es	Mazmorra subterránea de Geffen, piso 3
+gef_dun02	fr	Donjon de Geffen – Sous-sol 3
+gef_dun02	th	Geffen Dungeon 3F
+gef_dun02	tr	Geffen Zindanı B 3. Kat
+gef_f00_a	de	Geffen-Feld
+gef_f00_a	es	Campo de Geffen
+gef_f00_a	fr	Plaine de Geffen
+gef_f00_a	tr	Geffen Düzlüğü
+gef_f00_b	de	Geffen-Feld
+gef_f00_b	es	Campo de Geffen
+gef_f00_b	fr	Plaine de Geffen
+gef_f00_b	tr	Geffen Düzlüğü
+gef_f00_c	de	Geffen-Feld
+gef_f00_c	es	Campo de Geffen
+gef_f00_c	fr	Plaine de Geffen
+gef_f00_c	tr	Geffen Düzlüğü
+gef_f00_d	de	Geffen-Feld
+gef_f00_d	es	Campo de Geffen
+gef_f00_d	fr	Plaine de Geffen
+gef_f00_d	tr	Geffen Düzlüğü
+gef_f00_y	de	Geffen-Feld
+gef_f00_y	es	Campo de Geffen
+gef_f00_y	fr	Plaine de Geffen
+gef_f00_y	tr	Geffen Düzlüğü
+gef_f00_z	de	Geffen-Feld
+gef_f00_z	es	Campo de Geffen
+gef_f00_z	fr	Plaine de Geffen
+gef_f00_z	tr	Geffen Düzlüğü
+gef_f01_a	de	Geffen-Feld
+gef_f01_a	es	Campo de Geffen
+gef_f01_a	fr	Plaine de Geffen
+gef_f01_a	tr	Geffen Düzlüğü
+gef_f01_b	de	Geffen-Feld
+gef_f01_b	es	Campo de Geffen
+gef_f01_b	fr	Plaine de Geffen
+gef_f01_b	tr	Geffen Düzlüğü
+gef_f01_c	de	Geffen-Feld
+gef_f01_c	es	Campo de Geffen
+gef_f01_c	fr	Plaine de Geffen
+gef_f01_c	tr	Geffen Düzlüğü
+gef_f01_d	de	Geffen-Feld
+gef_f01_d	es	Campo de Geffen
+gef_f01_d	fr	Plaine de Geffen
+gef_f01_d	tr	Geffen Düzlüğü
+gef_f01_y	de	Geffen-Feld
+gef_f01_y	es	Campo de Geffen
+gef_f01_y	fr	Plaine de Geffen
+gef_f01_y	tr	Geffen Düzlüğü
+gef_f01_z	de	Geffen-Feld
+gef_f01_z	es	Campo de Geffen
+gef_f01_z	fr	Plaine de Geffen
+gef_f01_z	tr	Geffen Düzlüğü
+gef_f02_a	de	Geffen-Feld
+gef_f02_a	es	Campo de Geffen
+gef_f02_a	fr	Plaine de Geffen
+gef_f02_a	tr	Geffen Düzlüğü
+gef_f02_b	de	Geffen-Feld
+gef_f02_b	es	Campo de Geffen
+gef_f02_b	fr	Plaine de Geffen
+gef_f02_b	tr	Geffen Düzlüğü
+gef_f02_c	de	Geffen-Feld
+gef_f02_c	es	Campo de Geffen
+gef_f02_c	fr	Plaine de Geffen
+gef_f02_c	tr	Geffen Düzlüğü
+gef_f02_d	de	Geffen-Feld
+gef_f02_d	es	Campo de Geffen
+gef_f02_d	fr	Plaine de Geffen
+gef_f02_d	tr	Geffen Düzlüğü
+gef_f02_y	de	Geffen-Feld
+gef_f02_y	es	Campo de Geffen
+gef_f02_y	fr	Plaine de Geffen
+gef_f02_y	tr	Geffen Düzlüğü
+gef_f02_z	de	Geffen-Feld
+gef_f02_z	es	Campo de Geffen
+gef_f02_z	fr	Plaine de Geffen
+gef_f02_z	tr	Geffen Düzlüğü
+gef_f03_a	de	Geffen-Feld
+gef_f03_a	es	Campo de Geffen
+gef_f03_a	fr	Plaine de Geffen
+gef_f03_a	tr	Geffen Düzlüğü
+gef_f03_b	de	Geffen-Feld
+gef_f03_b	es	Campo de Geffen
+gef_f03_b	fr	Plaine de Geffen
+gef_f03_b	tr	Geffen Düzlüğü
+gef_f03_c	de	Geffen-Feld
+gef_f03_c	es	Campo de Geffen
+gef_f03_c	fr	Plaine de Geffen
+gef_f03_c	tr	Geffen Düzlüğü
+gef_f03_d	de	Geffen-Feld
+gef_f03_d	es	Campo de Geffen
+gef_f03_d	fr	Plaine de Geffen
+gef_f03_d	tr	Geffen Düzlüğü
+gef_f03_y	de	Geffen-Feld
+gef_f03_y	es	Campo de Geffen
+gef_f03_y	fr	Plaine de Geffen
+gef_f03_y	tr	Geffen Düzlüğü
+gef_f03_z	de	Geffen-Feld
+gef_f03_z	es	Campo de Geffen
+gef_f03_z	fr	Plaine de Geffen
+gef_f03_z	tr	Geffen Düzlüğü
+gef_f04_a	de	Geffen-Feld
+gef_f04_a	es	Campo de Geffen
+gef_f04_a	fr	Plaine de Geffen
+gef_f04_a	tr	Geffen Düzlüğü
+gef_f04_b	de	Geffen-Feld
+gef_f04_b	es	Campo de Geffen
+gef_f04_b	fr	Plaine de Geffen
+gef_f04_b	tr	Geffen Düzlüğü
+gef_f04_c	de	Geffen-Feld
+gef_f04_c	es	Campo de Geffen
+gef_f04_c	fr	Plaine de Geffen
+gef_f04_c	tr	Geffen Düzlüğü
+gef_f04_d	de	Geffen-Feld
+gef_f04_d	es	Campo de Geffen
+gef_f04_d	fr	Plaine de Geffen
+gef_f04_d	tr	Geffen Düzlüğü
+gef_f04_y	de	Geffen-Feld
+gef_f04_y	es	Campo de Geffen
+gef_f04_y	fr	Plaine de Geffen
+gef_f04_y	tr	Geffen Düzlüğü
+gef_f04_z	de	Geffen-Feld
+gef_f04_z	es	Campo de Geffen
+gef_f04_z	fr	Plaine de Geffen
+gef_f04_z	tr	Geffen Düzlüğü
+gef_f05_a	de	Nomadendorf
+gef_f05_a	es	Aldea gitana
+gef_f05_a	fr	Village gitan
+gef_f05_a	tr	Roman Köyü
+gef_f05_b	de	Nomadendorf
+gef_f05_b	es	Aldea gitana
+gef_f05_b	fr	Village gitan
+gef_f05_b	tr	Roman Köyü
+gef_f05_c	de	Nomadendorf
+gef_f05_c	es	Aldea gitana
+gef_f05_c	fr	Village gitan
+gef_f05_c	tr	Roman Köyü
+gef_f05_d	de	Nomadendorf
+gef_f05_d	es	Aldea gitana
+gef_f05_d	fr	Village gitan
+gef_f05_d	tr	Roman Köyü
+gef_f05_y	de	Nomadendorf
+gef_f05_y	es	Aldea gitana
+gef_f05_y	fr	Village gitan
+gef_f05_y	tr	Roman Köyü
+gef_f05_z	de	Nomadendorf
+gef_f05_z	es	Aldea gitana
+gef_f05_z	fr	Village gitan
+gef_f05_z	tr	Roman Köyü
+gef_f06_a	de	Geffen-Feld
+gef_f06_a	es	Campo de Geffen
+gef_f06_a	fr	Plaine de Geffen
+gef_f06_a	tr	Geffen Düzlüğü
+gef_f06_b	de	Geffen-Feld
+gef_f06_b	es	Campo de Geffen
+gef_f06_b	fr	Plaine de Geffen
+gef_f06_b	tr	Geffen Düzlüğü
+gef_f06_c	de	Geffen-Feld
+gef_f06_c	es	Campo de Geffen
+gef_f06_c	fr	Plaine de Geffen
+gef_f06_c	tr	Geffen Düzlüğü
+gef_f06_d	de	Geffen-Feld
+gef_f06_d	es	Campo de Geffen
+gef_f06_d	fr	Plaine de Geffen
+gef_f06_d	tr	Geffen Düzlüğü
+gef_f06_y	de	Geffen-Feld
+gef_f06_y	es	Campo de Geffen
+gef_f06_y	fr	Plaine de Geffen
+gef_f06_y	tr	Geffen Düzlüğü
+gef_f06_z	de	Geffen-Feld
+gef_f06_z	es	Campo de Geffen
+gef_f06_z	fr	Plaine de Geffen
+gef_f06_z	tr	Geffen Düzlüğü
+gef_f07_a	de	Geffen-Feld
+gef_f07_a	es	Campo de Geffen
+gef_f07_a	fr	Plaine de Geffen
+gef_f07_a	tr	Geffen Düzlüğü
+gef_f07_b	de	Geffen-Feld
+gef_f07_b	es	Campo de Geffen
+gef_f07_b	fr	Plaine de Geffen
+gef_f07_b	tr	Geffen Düzlüğü
+gef_f07_c	de	Geffen-Feld
+gef_f07_c	es	Campo de Geffen
+gef_f07_c	fr	Plaine de Geffen
+gef_f07_c	tr	Geffen Düzlüğü
+gef_f07_d	de	Geffen-Feld
+gef_f07_d	es	Campo de Geffen
+gef_f07_d	fr	Plaine de Geffen
+gef_f07_d	tr	Geffen Düzlüğü
+gef_f07_y	de	Geffen-Feld
+gef_f07_y	es	Campo de Geffen
+gef_f07_y	fr	Plaine de Geffen
+gef_f07_y	tr	Geffen Düzlüğü
+gef_f07_z	de	Geffen-Feld
+gef_f07_z	es	Campo de Geffen
+gef_f07_z	fr	Plaine de Geffen
+gef_f07_z	tr	Geffen Düzlüğü
+gef_f08_a	de	Geffen-Feld
+gef_f08_a	es	Campo de Geffen
+gef_f08_a	fr	Plaine de Geffen
+gef_f08_a	tr	Geffen Düzlüğü
+gef_f08_b	de	Geffen-Feld
+gef_f08_b	es	Campo de Geffen
+gef_f08_b	fr	Plaine de Geffen
+gef_f08_b	tr	Geffen Düzlüğü
+gef_f08_c	de	Geffen-Feld
+gef_f08_c	es	Campo de Geffen
+gef_f08_c	fr	Plaine de Geffen
+gef_f08_c	tr	Geffen Düzlüğü
+gef_f08_d	de	Geffen-Feld
+gef_f08_d	es	Campo de Geffen
+gef_f08_d	fr	Plaine de Geffen
+gef_f08_d	tr	Geffen Düzlüğü
+gef_f08_y	de	Geffen-Feld
+gef_f08_y	es	Campo de Geffen
+gef_f08_y	fr	Plaine de Geffen
+gef_f08_y	tr	Geffen Düzlüğü
+gef_f08_z	de	Geffen-Feld
+gef_f08_z	es	Campo de Geffen
+gef_f08_z	fr	Plaine de Geffen
+gef_f08_z	tr	Geffen Düzlüğü
+gef_f09_a	de	Geffen-Feld
+gef_f09_a	es	Campo de Geffen
+gef_f09_a	fr	Plaine de Geffen
+gef_f09_a	tr	Geffen Düzlüğü
+gef_f09_b	de	Geffen-Feld
+gef_f09_b	es	Campo de Geffen
+gef_f09_b	fr	Plaine de Geffen
+gef_f09_b	tr	Geffen Düzlüğü
+gef_f09_c	de	Geffen-Feld
+gef_f09_c	es	Campo de Geffen
+gef_f09_c	fr	Plaine de Geffen
+gef_f09_c	tr	Geffen Düzlüğü
+gef_f09_d	de	Geffen-Feld
+gef_f09_d	es	Campo de Geffen
+gef_f09_d	fr	Plaine de Geffen
+gef_f09_d	tr	Geffen Düzlüğü
+gef_f09_y	de	Geffen-Feld
+gef_f09_y	es	Campo de Geffen
+gef_f09_y	fr	Plaine de Geffen
+gef_f09_y	tr	Geffen Düzlüğü
+gef_f09_z	de	Geffen-Feld
+gef_f09_z	es	Campo de Geffen
+gef_f09_z	fr	Plaine de Geffen
+gef_f09_z	tr	Geffen Düzlüğü
+gef_f10_a	de	Ork-Dorf
+gef_f10_a	es	Pueblo de Orco
+gef_f10_a	fr	Village des orcs
+gef_f10_a	tr	Ork Köyü
+gef_f10_b	de	Ork-Dorf
+gef_f10_b	es	Pueblo de Orco
+gef_f10_b	fr	Village des orcs
+gef_f10_b	tr	Ork Köyü
+gef_f10_c	de	Ork-Dorf
+gef_f10_c	es	Pueblo de Orco
+gef_f10_c	fr	Village des orcs
+gef_f10_c	tr	Ork Köyü
+gef_f10_d	de	Ork-Dorf
+gef_f10_d	es	Pueblo de Orco
+gef_f10_d	fr	Village des orcs
+gef_f10_d	tr	Ork Köyü
+gef_f10_y	de	Ork-Dorf
+gef_f10_y	es	Pueblo de Orco
+gef_f10_y	fr	Village des orcs
+gef_f10_y	tr	Ork Köyü
+gef_f10_z	de	Ork-Dorf
+gef_f10_z	es	Pueblo de Orco
+gef_f10_z	fr	Village des orcs
+gef_f10_z	tr	Ork Köyü
+gef_f11_a	de	Geffen-Feld
+gef_f11_a	es	Campo de Geffen
+gef_f11_a	fr	Plaine de Geffen
+gef_f11_a	tr	Geffen Düzlüğü
+gef_f11_b	de	Geffen-Feld
+gef_f11_b	es	Campo de Geffen
+gef_f11_b	fr	Plaine de Geffen
+gef_f11_b	tr	Geffen Düzlüğü
+gef_f11_c	de	Geffen-Feld
+gef_f11_c	es	Campo de Geffen
+gef_f11_c	fr	Plaine de Geffen
+gef_f11_c	tr	Geffen Düzlüğü
+gef_f11_d	de	Geffen-Feld
+gef_f11_d	es	Campo de Geffen
+gef_f11_d	fr	Plaine de Geffen
+gef_f11_d	tr	Geffen Düzlüğü
+gef_f11_y	de	Geffen-Feld
+gef_f11_y	es	Campo de Geffen
+gef_f11_y	fr	Plaine de Geffen
+gef_f11_y	tr	Geffen Düzlüğü
+gef_f11_z	de	Geffen-Feld
+gef_f11_z	es	Campo de Geffen
+gef_f11_z	fr	Plaine de Geffen
+gef_f11_z	tr	Geffen Düzlüğü
+gef_fild00	de	Geffen-Feld
+gef_fild00	es	Campo de Geffen
+gef_fild00	fr	Plaine de Geffen
+gef_fild00	tr	Geffen Düzlüğü
+gef_fild01	de	Geffen-Feld
+gef_fild01	es	Campo de Geffen
+gef_fild01	fr	Plaine de Geffen
+gef_fild01	tr	Geffen Düzlüğü
+gef_fild02	de	Geffen-Feld
+gef_fild02	es	Campo de Geffen
+gef_fild02	fr	Plaine de Geffen
+gef_fild02	tr	Geffen Düzlüğü
+gef_fild03	de	Geffen-Feld
+gef_fild03	es	Campo de Geffen
+gef_fild03	fr	Plaine de Geffen
+gef_fild03	tr	Geffen Düzlüğü
+gef_fild04	de	Geffen-Feld
+gef_fild04	es	Campo de Geffen
+gef_fild04	fr	Plaine de Geffen
+gef_fild04	tr	Geffen Düzlüğü
+gef_fild05	de	Nomadendorf
+gef_fild05	es	Aldea gitana
+gef_fild05	fr	Village gitan
+gef_fild05	tr	Roman Köyü
+gef_fild06	de	Geffen-Feld
+gef_fild06	es	Campo de Geffen
+gef_fild06	fr	Plaine de Geffen
+gef_fild06	tr	Geffen Düzlüğü
+gef_fild07	de	Geffen-Feld
+gef_fild07	es	Campo de Geffen
+gef_fild07	fr	Plaine de Geffen
+gef_fild07	tr	Geffen Düzlüğü
+gef_fild08	de	Geffen-Feld
+gef_fild08	es	Campo de Geffen
+gef_fild08	fr	Plaine de Geffen
+gef_fild08	tr	Geffen Düzlüğü
+gef_fild09	de	Geffen-Feld
+gef_fild09	es	Campo de Geffen
+gef_fild09	fr	Plaine de Geffen
+gef_fild09	tr	Geffen Düzlüğü
+gef_fild10	de	Ork-Dorf
+gef_fild10	es	Pueblo de Orco
+gef_fild10	fr	Village des orcs
+gef_fild10	tr	Ork Köyü
+gef_fild11	de	Geffen-Feld
+gef_fild11	es	Campo de Geffen
+gef_fild11	fr	Plaine de Geffen
+gef_fild11	tr	Geffen Düzlüğü
+gef_fild13	es	Britonia
+gef_tower	de	Geffen-Zentralturm
+gef_tower	es	Torre de Geffen
+gef_tower	fr	Tour centrale de Geffen
+gef_tower	tr	Geffen Kulesi
+geffen	de	Geffen, die Stadt der Magie
+geffen	es	Geffen, la ciudad mágica
+geffen	fr	Geffen, Ville de la Magie
+geffen	tr	Büyü Şehri Geffen
+geffen_in	de	Geffen - Innenbereich
+geffen_in	es	Interior de Geffen
+geffen_in	fr	Intérieur de Geffen
+geffen_in	tr	Geffen - İç
+gefg_cas01	de	Leprion
+gefg_cas01	es	Leprion
+gefg_cas01	fr	Leprion
+gefg_cas01	th	Leprion
+gefg_cas02	es	Eeyolbriggar
+gefg_cas02	th	Jyolbriger
+gefg_cas03	es	Isnelph
+gefg_cas03	th	Yssnelf
+gefg_cas04	es	Saffran
+gefg_cas05	th	Melcedez
+gl_c01_a	de	Glast Heim - Schloss E1
+gl_c01_a	es	Castillo de Glastheim, piso 1
+gl_c01_a	fr	Château de Glast Heim – 1E
+gl_c01_a	tr	Glast Heim Kalesi 1K
+gl_c01_b	de	Glast Heim - Schloss E1
+gl_c01_b	es	Castillo de Glastheim, piso 1
+gl_c01_b	fr	Château de Glast Heim – 1E
+gl_c01_b	tr	Glast Heim Kalesi 1K
+gl_c01_z	de	Glast Heim - Schloss E1
+gl_c01_z	es	Castillo de Glastheim, piso 1
+gl_c01_z	fr	Château de Glast Heim – 1E
+gl_c01_z	tr	Glast Heim Kalesi 1K
+gl_c02_a	de	Glast Heim - Schloss E2
+gl_c02_a	es	Castillo de Glastheim, piso 2
+gl_c02_a	fr	Château de Glast Heim – 2E
+gl_c02_a	tr	Glast Heim Kalesi 2K
+gl_c02_b	de	Glast Heim - Schloss E2
+gl_c02_b	es	Castillo de Glastheim, piso 2
+gl_c02_b	fr	Château de Glast Heim – 2E
+gl_c02_b	tr	Glast Heim Kalesi 2K
+gl_c02_z	de	Glast Heim - Schloss E2
+gl_c02_z	es	Castillo de Glastheim, piso 2
+gl_c02_z	fr	Château de Glast Heim – 2E
+gl_c02_z	tr	Glast Heim Kalesi 2K
+gl_cas01	de	Glast Heim - Schloss E1
+gl_cas01	es	Castillo de Glastheim, piso 1
+gl_cas01	fr	Château de Glast Heim – 1E
+gl_cas01	tr	Glast Heim Kalesi 1K
+gl_cas02	de	Glast Heim - Schloss E2
+gl_cas02	es	Castillo de Glastheim, piso 2
+gl_cas02	fr	Château de Glast Heim – 2E
+gl_cas02	tr	Glast Heim Kalesi 2K
+gl_chu_a	de	Kloster
+gl_chu_a	es	Monasterio
+gl_chu_a	fr	Monastère
+gl_chu_a	tr	Manastır
+gl_chu_b	de	Kloster
+gl_chu_b	es	Monasterio
+gl_chu_b	fr	Monastère
+gl_chu_b	tr	Manastır
+gl_chu_z	de	Kloster
+gl_chu_z	es	Monasterio
+gl_chu_z	fr	Monastère
+gl_chu_z	tr	Manastır
+gl_church	de	Kloster
+gl_church	es	Monasterio
+gl_church	fr	Monastère
+gl_church	tr	Manastır
+gl_chy_a	de	Katakomben
+gl_chy_a	es	Catacumbas
+gl_chy_a	fr	Catacombes
+gl_chy_a	th	Churchyard
+gl_chy_a	tr	Katakomblar
+gl_chy_b	de	Katakomben
+gl_chy_b	es	Catacumbas
+gl_chy_b	fr	Catacombes
+gl_chy_b	th	Churchyard
+gl_chy_b	tr	Katakomblar
+gl_chy_z	de	Katakomben
+gl_chy_z	es	Catacumbas
+gl_chy_z	fr	Catacombes
+gl_chy_z	th	Churchyard
+gl_chy_z	tr	Katakomblar
+gl_chyard	de	Katakomben
+gl_chyard	es	Catacumbas
+gl_chyard	fr	Catacombes
+gl_chyard	th	Churchyard
+gl_chyard	tr	Katakomblar
+gl_d02_a	de	Unterirdische Höhle U2
+gl_d02_a	es	Cueva Subterránea, piso 2
+gl_d02_a	fr	Grotte souterraine – SS2
+gl_d02_a	tr	Yeraltı Mağarası 2K
+gl_d02_b	de	Unterirdische Höhle U2
+gl_d02_b	es	Cueva Subterránea, piso 2
+gl_d02_b	fr	Grotte souterraine – SS2
+gl_d02_b	tr	Yeraltı Mağarası 2K
+gl_d02_z	de	Unterirdische Höhle U2
+gl_d02_z	es	Cueva Subterránea, piso 2
+gl_d02_z	fr	Grotte souterraine – SS2
+gl_d02_z	tr	Yeraltı Mağarası 2K
+gl_dun01	de	Unterirdische Höhle U1
+gl_dun01	es	Cueva Subterránea, piso 1
+gl_dun01	fr	Grotte souterraine – SS1
+gl_dun01	tr	Yeraltı Mağarası 1K
+gl_dun02	de	Unterirdische Höhle U2
+gl_dun02	es	Cueva Subterránea, piso 2
+gl_dun02	fr	Grotte souterraine – SS2
+gl_dun02	tr	Yeraltı Mağarası 2K
+gl_in01	de	Glast Heim - Innenbereich
+gl_in01	es	Interior de Glastheim
+gl_in01	fr	Intérieur de Glast Heim
+gl_in01	tr	Glast Heim - İç
+gl_k01_a	de	Ritterhalle E1
+gl_k01_a	es	Caballería, piso 1
+gl_k01_a	fr	Salle des Chevaliers – 1E
+gl_k01_a	th	Glast Heim Chivalry 1F
+gl_k01_a	tr	Şövalyeler Salonu 1K
+gl_k01_b	de	Ritterhalle E1
+gl_k01_b	es	Caballería, piso 1
+gl_k01_b	fr	Salle des Chevaliers – 1E
+gl_k01_b	th	Glast Heim Chivalry 1F
+gl_k01_b	tr	Şövalyeler Salonu 1K
+gl_k01_z	de	Ritterhalle E1
+gl_k01_z	es	Caballería, piso 1
+gl_k01_z	fr	Salle des Chevaliers – 1E
+gl_k01_z	th	Glast Heim Chivalry 1F
+gl_k01_z	tr	Şövalyeler Salonu 1K
+gl_knt01	de	Ritterhalle E1
+gl_knt01	es	Caballería, piso 1
+gl_knt01	fr	Salle des Chevaliers – 1E
+gl_knt01	th	Glast Heim Chivalry 1F
+gl_knt01	tr	Şövalyeler Salonu 1K
+gl_knt02	de	Ritterhalle E2
+gl_knt02	es	Caballería, piso 2
+gl_knt02	fr	Salle des Chevaliers – 2E
+gl_knt02	th	Glast Heim Chivalry 2F
+gl_knt02	tr	Şövalyeler Salonu 2K
+gl_pri_a	de	Unterirdisches Gefängnis U1
+gl_pri_a	es	Prisión Subterránea, piso 1
+gl_pri_a	fr	Prison souterraine – SS1
+gl_pri_a	th	Glast Heim Underground Prison 1F
+gl_pri_a	tr	Yeraltı Hapishanesi 1K
+gl_pri_b	de	Unterirdisches Gefängnis U1
+gl_pri_b	es	Prisión Subterránea, piso 1
+gl_pri_b	fr	Prison souterraine – SS1
+gl_pri_b	th	Glast Heim Underground Prison 1F
+gl_pri_b	tr	Yeraltı Hapishanesi 1K
+gl_pri_z	de	Unterirdisches Gefängnis U1
+gl_pri_z	es	Prisión Subterránea, piso 1
+gl_pri_z	fr	Prison souterraine – SS1
+gl_pri_z	th	Glast Heim Underground Prison 1F
+gl_pri_z	tr	Yeraltı Hapishanesi 1K
+gl_prison	de	Unterirdisches Gefängnis U1
+gl_prison	es	Prisión Subterránea, piso 1
+gl_prison	fr	Prison souterraine – SS1
+gl_prison	th	Glast Heim Underground Prison 1F
+gl_prison	tr	Yeraltı Hapishanesi 1K
+gl_prison1	de	Unterirdisches Gefängnis U2
+gl_prison1	es	Prisión Subterránea, piso 1
+gl_prison1	fr	Prison souterraine – SS2
+gl_prison1	th	Glast Heim Underground Prison 2F
+gl_prison1	tr	Yeraltı Hapishanesi 2K
+gl_sew01	de	Abwasserkanal U1
+gl_sew01	es	Canal Subterráneo, piso 1
+gl_sew01	fr	Égouts – SS1
+gl_sew01	tr	Yeraltı Suyu Kanalı 1K
+gl_sew02	de	Abwasserkanal U2
+gl_sew02	es	Canal Subterráneo, piso 2
+gl_sew02	fr	Égouts – SS2
+gl_sew02	tr	Yeraltı Suyu Kanalı 2K
+gl_sew03	de	Abwasserkanal U3
+gl_sew03	es	Canal Subterráneo, piso 3
+gl_sew03	fr	Égouts – SS3
+gl_sew03	tr	Yeraltı Suyu Kanalı 3K
+gl_sew04	de	Abwasserkanal U4
+gl_sew04	es	Canal Subterráneo, piso 4
+gl_sew04	fr	Égouts – SS4
+gl_sew04	tr	Yeraltı Suyu Kanalı 4K
+gl_step	de	Treppen-Dungeon
+gl_step	es	Mazmorra de las escaleras
+gl_step	fr	Donjon des escaliers
+gl_step	th	Staircase Dungeon
+gl_step	tr	Merdivenli Zindan
+glast_01	es	Glastheim
+gld_dun01	de	Greenwood-See-Dungeon E1
+gld_dun01	es	Mazmorra del Lago Greenwood, piso 1
+gld_dun01	fr	Donjon du lac Greenwood – 1E
+gld_dun01	tr	Greenwood Gölü Zindanı 1K
+gld_dun01_2	de	Greenwood-See-Dungeon E2
+gld_dun01_2	es	Mazmorra del Lago Greenwood, piso 2
+gld_dun01_2	fr	Donjon du lac Greenwood – 2E
+gld_dun01_2	tr	Greenwood Gölü Zindanı 2K
+gld_dun02	de	Luina-Dungeon E1
+gld_dun02	es	Mazmorra de Luina, piso 1
+gld_dun02	fr	Donjon de Luina – 1E
+gld_dun02	tr	Luina Zindanı 1K
+gld_dun02_2	de	Luina-Dungeon E2
+gld_dun02_2	es	Mazmorra de Luina, piso 2
+gld_dun02_2	fr	Donjon de Luina – 2E
+gld_dun02_2	tr	Luina Zindanı 2K
+gld_dun03	de	Valkyrie-Reich-Dungeon E1
+gld_dun03	es	Mazmorra del reino de Valkiria, piso 1
+gld_dun03	fr	Donjon du Royaume des Valkyries – 1E
+gld_dun03	tr	Valkyrie Diyarı Zindanı 1K
+gld_dun03_2	de	Valkyrie-Reich-Dungeon E2
+gld_dun03_2	es	Mazmorra del reino de Valkiria, piso 2
+gld_dun03_2	fr	Donjon du Royaume des Valkyries – 2E
+gld_dun03_2	tr	Valkyrie Diyarı Zindanı 2K
+gld_dun04	de	Britoniah-Dungeon E1
+gld_dun04	es	Mazmorra de Britonia, piso 1
+gld_dun04	fr	Donjon de Britoniah – 1E
+gld_dun04	tr	Britoniah Zindanı 1K
+gld_dun04_2	de	Britoniah-Dungeon E2
+gld_dun04_2	es	Mazmorra de Britonia, piso 2
+gld_dun04_2	fr	Donjon de Britoniah – 2E
+gld_dun04_2	tr	Britoniah Zindanı 2K
+in_hunter	de	Jäger-Gilde
+in_hunter	es	Gremio de Cazadores
+in_hunter	fr	Guilde des Hunters
+in_hunter	tr	Avcı Loncası
+in_moc_16	de	Assassinen-Gilde
+in_moc_16	es	Gremio de Asesinos
+in_moc_16	fr	Guilde des assassins
+in_moc_16	tr	Suikastçı Loncası
+in_orcs01	de	Ork-Dorf - Innenbereich
+in_orcs01	es	Dentro del Pueblo de Orco
+in_orcs01	fr	Intérieur du village orc
+in_orcs01	tr	Ork Köyü - İç
+in_rogue	de	In der Schurkengilde
+in_rogue	es	Interior del Gremio de Pícaros
+in_rogue	fr	Intérieur de la guilde des Rogues
+in_rogue	tr	Haydut Loncası İçerisinde
+in_sphinx1	de	Sphinx U1
+in_sphinx1	es	Mazmorra de la esfinge, piso 1
+in_sphinx1	fr	Sphinx – SS1
+in_sphinx1	tr	Sfenks B1
+in_sphinx2	de	Sphinx U2
+in_sphinx2	es	Mazmorra de la esfinge, piso 2
+in_sphinx2	fr	Sphinx – SS2
+in_sphinx2	tr	Sfenks B2
+in_sphinx3	de	Sphinx U3
+in_sphinx3	es	Mazmorra de la esfinge, piso 3
+in_sphinx3	fr	Sphinx – SS3
+in_sphinx3	tr	Sfenks B3
+in_sphinx4	de	Sphinx U4
+in_sphinx4	es	Mazmorra de la esfinge, piso 4
+in_sphinx4	fr	Sphinx – SS4
+in_sphinx4	tr	Sfenks B4
+in_sphinx5	de	Sphinx U5
+in_sphinx5	es	Mazmorra de la esfinge, piso 5
+in_sphinx5	fr	Sphinx – SS5
+in_sphinx5	tr	Sfenks B5
+itemmall	de	Item-Shop
+itemmall	es	Centro comercial de objetos
+itemmall	fr	Boutique d’objets
+itemmall	tr	İtem Pazarı
+iz_ac01	de	Akademie E1
+iz_ac01	es	Academia, piso 1
+iz_ac01	fr	Académie – 1E
+iz_ac01	tr	Akademi 1K
+iz_ac02	de	Akademie E2
+iz_ac02	es	Academia, piso 2
+iz_ac02	fr	Académie – 2E
+iz_ac02	tr	Akademi 2K
+iz_d00_a	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_a	es	Cueva submarina, piso 1
+iz_d00_a	fr	Donjon de la grotte sous-marine – SS1
+iz_d00_a	th	Undersea Tunnel 1F
+iz_d00_a	tr	Denizaltı Mağarası Zindanı 1K
+iz_d00_b	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_b	es	Cueva submarina, piso 1
+iz_d00_b	fr	Donjon de la grotte sous-marine – SS1
+iz_d00_b	th	Undersea Tunnel 1F
+iz_d00_b	tr	Denizaltı Mağarası Zindanı 1K
+iz_d00_c	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_c	es	Cueva submarina, piso 1
+iz_d00_c	fr	Grotte sous-marine – Étage 1
+iz_d00_c	th	Undersea Tunnel 1F
+iz_d00_c	tr	Denizaltı Mağarası Zindanı 1K
+iz_d00_d	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_d	es	Cueva submarina, piso 1
+iz_d00_d	fr	Grotte sous-marine – Étage 1
+iz_d00_d	th	Undersea Tunnel 1F
+iz_d00_d	tr	Denizaltı Mağarası Zindanı 1K
+iz_d00_y	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_y	es	Cueva submarina, piso 1
+iz_d00_y	fr	Grotte sous-marine – Étage 1
+iz_d00_y	th	Undersea Tunnel 1F
+iz_d00_y	tr	Denizaltı Mağarası Zindanı 1K
+iz_d00_z	de	Unterwasserhöhlen-Dungeon U1
+iz_d00_z	es	Cueva submarina, piso 1
+iz_d00_z	fr	Donjon de la grotte sous-marine – SS1
+iz_d00_z	th	Undersea Tunnel 1F
+iz_d00_z	tr	Denizaltı Mağarası Zindanı 1K
+iz_d01_a	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_a	es	Cueva submarina, piso 2
+iz_d01_a	fr	Donjon de la grotte sous-marine – SS2
+iz_d01_a	th	Undersea Tunnel 2F
+iz_d01_a	tr	Denizaltı Mağarası Zindanı 2K
+iz_d01_b	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_b	es	Cueva submarina, piso 2
+iz_d01_b	fr	Donjon de la grotte sous-marine – SS2
+iz_d01_b	th	Undersea Tunnel 2F
+iz_d01_b	tr	Denizaltı Mağarası Zindanı 2K
+iz_d01_c	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_c	es	Cueva submarina, piso 2
+iz_d01_c	fr	Grotte sous-marine – Étage 2
+iz_d01_c	th	Undersea Tunnel 2F
+iz_d01_c	tr	Denizaltı Mağarası Zindanı 2K
+iz_d01_d	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_d	es	Cueva submarina, piso 2
+iz_d01_d	fr	Grotte sous-marine – Étage 2
+iz_d01_d	th	Undersea Tunnel 2F
+iz_d01_d	tr	Denizaltı Mağarası Zindanı 2K
+iz_d01_y	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_y	es	Cueva submarina, piso 2
+iz_d01_y	fr	Grotte sous-marine – Étage 2
+iz_d01_y	th	Undersea Tunnel 2F
+iz_d01_y	tr	Denizaltı Mağarası Zindanı 2K
+iz_d01_z	de	Unterwasserhöhlen-Dungeon U2
+iz_d01_z	es	Cueva submarina, piso 2
+iz_d01_z	fr	Donjon de la grotte sous-marine – SS2
+iz_d01_z	th	Undersea Tunnel 2F
+iz_d01_z	tr	Denizaltı Mağarası Zindanı 2K
+iz_d02_a	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_a	es	Cueva submarina, piso 3
+iz_d02_a	fr	Donjon de la grotte sous-marine – SS3
+iz_d02_a	th	Undersea Tunnel 3F
+iz_d02_a	tr	Denizaltı Mağarası Zindanı 3K
+iz_d02_b	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_b	es	Cueva submarina, piso 3
+iz_d02_b	fr	Donjon de la grotte sous-marine – SS3
+iz_d02_b	th	Undersea Tunnel 3F
+iz_d02_b	tr	Denizaltı Mağarası Zindanı 3K
+iz_d02_c	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_c	es	Cueva submarina, piso 3
+iz_d02_c	fr	Grotte sous-marine – Étage 3
+iz_d02_c	th	Undersea Tunnel 3F
+iz_d02_c	tr	Denizaltı Mağarası Zindanı 3K
+iz_d02_d	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_d	es	Cueva submarina, piso 3
+iz_d02_d	fr	Grotte sous-marine – Étage 3
+iz_d02_d	th	Undersea Tunnel 3F
+iz_d02_d	tr	Denizaltı Mağarası Zindanı 3K
+iz_d02_y	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_y	es	Cueva submarina, piso 3
+iz_d02_y	fr	Grotte sous-marine – Étage 3
+iz_d02_y	th	Undersea Tunnel 3F
+iz_d02_y	tr	Denizaltı Mağarası Zindanı 3K
+iz_d02_z	de	Unterwasserhöhlen-Dungeon U3
+iz_d02_z	es	Cueva submarina, piso 3
+iz_d02_z	fr	Donjon de la grotte sous-marine – SS3
+iz_d02_z	th	Undersea Tunnel 3F
+iz_d02_z	tr	Denizaltı Mağarası Zindanı 3K
+iz_d03_a	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_a	es	Cueva submarina, piso 4
+iz_d03_a	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_a	th	Undersea Tunnel 4F
+iz_d03_a	tr	Denizaltı Mağarası Zindanı 4K
+iz_d03_b	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_b	es	Cueva submarina, piso 4
+iz_d03_b	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_b	th	Undersea Tunnel 4F
+iz_d03_b	tr	Denizaltı Mağarası Zindanı 4K
+iz_d03_z	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_z	es	Cueva submarina, piso 4
+iz_d03_z	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_z	th	Undersea Tunnel 4F
+iz_d03_z	tr	Denizaltı Mağarası Zindanı 4K
+iz_d04_a	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_a	es	Cueva submarina, piso 5
+iz_d04_a	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_a	th	Undersea Tunnel 5F
+iz_d04_a	tr	Denizaltı Mağarası Zindanı 5K
+iz_d04_b	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_b	es	Cueva submarina, piso 5
+iz_d04_b	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_b	th	Undersea Tunnel 5F
+iz_d04_b	tr	Denizaltı Mağarası Zindanı 5K
+iz_d04_z	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_z	es	Cueva submarina, piso 5
+iz_d04_z	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_z	th	Undersea Tunnel 5F
+iz_d04_z	tr	Denizaltı Mağarası Zindanı 5K
+iz_dun00	de	Unterwasserhöhlen-Dungeon U1
+iz_dun00	es	Cueva submarina, piso 1
+iz_dun00	fr	Donjon de la grotte sous-marine – SS1
+iz_dun00	th	Undersea Tunnel 1F
+iz_dun00	tr	Denizaltı Mağarası Zindanı 1K
+iz_dun01	de	Unterwasserhöhlen-Dungeon U2
+iz_dun01	es	Cueva submarina, piso 2
+iz_dun01	fr	Donjon de la grotte sous-marine – SS2
+iz_dun01	th	Undersea Tunnel 2F
+iz_dun01	tr	Denizaltı Mağarası Zindanı 2K
+iz_dun02	de	Unterwasserhöhlen-Dungeon U3
+iz_dun02	es	Cueva submarina, piso 3
+iz_dun02	fr	Donjon de la grotte sous-marine – SS3
+iz_dun02	th	Undersea Tunnel 3F
+iz_dun02	tr	Denizaltı Mağarası Zindanı 3K
+iz_dun03	de	Unterwasserhöhlen-Dungeon U4
+iz_dun03	es	Cueva submarina, piso 4
+iz_dun03	fr	Donjon de la grotte sous-marine – SS4
+iz_dun03	th	Undersea Tunnel 4F
+iz_dun03	tr	Denizaltı Mağarası Zindanı 4K
+iz_dun04	de	Unterwasserhöhlen-Dungeon U5
+iz_dun04	es	Cueva submarina, piso 5
+iz_dun04	fr	Donjon de la grotte sous-marine – SS5
+iz_dun04	th	Undersea Tunnel 5F
+iz_dun04	tr	Denizaltı Mağarası Zindanı 5K
+izlu2dun	de	Byalan-Insel
+izlu2dun	es	Isla Byalan
+izlu2dun	fr	Île de Byalan
+izlu2dun	tr	Byalan Adası
+izlude	de	Izlude, die Satellitenstadt
+izlude	es	Izlude, la ciudad satélite
+izlude	fr	Izlude, la ville satellite
+izlude	tr	Uydu Şehir Izlude
+izlude_in	de	Izlude - Innenbereich
+izlude_in	es	Interior de Izlude
+izlude_in	fr	Intérieur d’Izlude
+izlude_in	tr	İzlude - İç
+job_duncer	de	Kleines Theater von Comodo
+job_duncer	es	Pequeño Teatro de Comodo
+job_duncer	fr	Petit théâtre de Comodo
+job_duncer	tr	Comodo Küçük Tiyatrosu
+job_thief1	de	Dieb-Wechselstelle
+job_thief1	es	Centro de cambio de clase de Ladrón
+job_thief1	fr	Centre de changement de classe Voleur
+job_thief1	th	Thief Job Change Center
+job_thief1	tr	Hırsız Meslek Değişim Yeri
+maz_d01_a	de	Labyrinthwald E1
+maz_d01_a	es	Bosque de laberinto, piso 1
+maz_d01_a	fr	Forêt du Labyrinthe – 1E
+maz_d01_a	tr	Labirent Ormanı 1K
+maz_d01_b	de	Labyrinthwald E1
+maz_d01_b	es	Bosque de laberinto, piso 1
+maz_d01_b	fr	Forêt du Labyrinthe – 1E
+maz_d01_b	tr	Labirent Ormanı 1K
+maz_d01_c	de	Labyrinthwald E1
+maz_d01_c	es	Bosque de laberinto, piso 1
+maz_d01_c	fr	Forêt du Labyrinthe – 1E
+maz_d01_c	tr	Labirent Ormanı 1K
+maz_d01_d	de	Labyrinthwald E1
+maz_d01_d	es	Bosque de laberinto, piso 1
+maz_d01_d	fr	Forêt du Labyrinthe – 1E
+maz_d01_d	tr	Labirent Ormanı 1K
+maz_d01_y	de	Labyrinthwald E1
+maz_d01_y	es	Bosque de laberinto, piso 1
+maz_d01_y	fr	Forêt du Labyrinthe – 1E
+maz_d01_y	tr	Labirent Ormanı 1K
+maz_d01_z	de	Labyrinthwald E1
+maz_d01_z	es	Bosque de laberinto, piso 1
+maz_d01_z	fr	Forêt du Labyrinthe – 1E
+maz_d01_z	tr	Labirent Ormanı 1K
+maz_d02_a	de	Labyrinthwald E2
+maz_d02_a	es	Bosque de laberinto, piso 2
+maz_d02_a	fr	Forêt du Labyrinthe – 2E
+maz_d02_a	tr	Labirent Ormanı 2K
+maz_d02_b	de	Labyrinthwald E2
+maz_d02_b	es	Bosque de laberinto, piso 2
+maz_d02_b	fr	Forêt du Labyrinthe – 2E
+maz_d02_b	tr	Labirent Ormanı 2K
+maz_d02_c	de	Labyrinthwald E2
+maz_d02_c	es	Bosque de laberinto, piso 2
+maz_d02_c	fr	Forêt du Labyrinthe – 2E
+maz_d02_c	tr	Labirent Ormanı 2K
+maz_d02_d	de	Labyrinthwald E2
+maz_d02_d	es	Bosque de laberinto, piso 2
+maz_d02_d	fr	Forêt du Labyrinthe – 2E
+maz_d02_d	tr	Labirent Ormanı 2K
+maz_d02_y	de	Labyrinthwald E2
+maz_d02_y	es	Bosque de laberinto, piso 2
+maz_d02_y	fr	Forêt du Labyrinthe – 2E
+maz_d02_y	tr	Labirent Ormanı 2K
+maz_d02_z	de	Labyrinthwald E2
+maz_d02_z	es	Bosque de laberinto, piso 2
+maz_d02_z	fr	Forêt du Labyrinthe – 2E
+maz_d02_z	tr	Labirent Ormanı 2K
+maz_d03_a	de	Labyrinthwald E3
+maz_d03_a	es	Bosque de laberinto, piso 3
+maz_d03_a	fr	Forêt du Labyrinthe – 3E
+maz_d03_a	tr	Labirent Ormanı 3K
+maz_d03_b	de	Labyrinthwald E3
+maz_d03_b	es	Bosque de laberinto, piso 3
+maz_d03_b	fr	Forêt du Labyrinthe – 3E
+maz_d03_b	tr	Labirent Ormanı 3K
+maz_d03_c	de	Labyrinthwald E3
+maz_d03_c	es	Bosque de laberinto, piso 3
+maz_d03_c	fr	Forêt du Labyrinthe – 3E
+maz_d03_c	tr	Labirent Ormanı 3K
+maz_d03_d	de	Labyrinthwald E3
+maz_d03_d	es	Bosque de laberinto, piso 3
+maz_d03_d	fr	Forêt du Labyrinthe – Étage 3
+maz_d03_d	tr	Labirent Ormanı 3. Kat
+maz_d03_y	de	Labyrinthwald E3
+maz_d03_y	es	Bosque de laberinto, piso 3
+maz_d03_y	fr	Forêt du Labyrinthe – 3E
+maz_d03_y	tr	Labirent Ormanı 3K
+maz_d03_z	de	Labyrinthwald E3
+maz_d03_z	es	Bosque de laberinto, piso 3
+maz_d03_z	fr	Forêt du Labyrinthe – 3E
+maz_d03_z	tr	Labirent Ormanı 3K
+mjo_d01_a	de	Mjolnir - Verlassene Mine U1
+mjo_d01_a	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_a	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_a	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d01_b	de	Mjolnir - Verlassene Mine U1
+mjo_d01_b	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_b	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_b	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d01_c	de	Mjolnir - Verlassene Mine U1
+mjo_d01_c	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_c	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_c	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d01_d	de	Mjolnir - Verlassene Mine U1
+mjo_d01_d	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_d	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_d	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d01_y	de	Mjolnir - Verlassene Mine U1
+mjo_d01_y	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_y	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_y	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d01_z	de	Mjolnir - Verlassene Mine U1
+mjo_d01_z	es	Fosa abandonada de Mjolnir, piso 1
+mjo_d01_z	fr	Mine abandonnée de Mjolnir – SS1
+mjo_d01_z	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_d02_a	de	Mjolnir - Verlassene Mine U2
+mjo_d02_a	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_a	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_a	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d02_b	de	Mjolnir - Verlassene Mine U2
+mjo_d02_b	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_b	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_b	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d02_c	de	Mjolnir - Verlassene Mine U2
+mjo_d02_c	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_c	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_c	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d02_d	de	Mjolnir - Verlassene Mine U2
+mjo_d02_d	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_d	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_d	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d02_y	de	Mjolnir - Verlassene Mine U2
+mjo_d02_y	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_y	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_y	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d02_z	de	Mjolnir - Verlassene Mine U2
+mjo_d02_z	es	Fosa abandonada de Mjolnir, piso 2
+mjo_d02_z	fr	Mine abandonnée de Mjolnir – SS2
+mjo_d02_z	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_d03_a	de	Mjolnir - Verlassene Mine U3
+mjo_d03_a	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_a	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_a	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_d03_b	de	Mjolnir - Verlassene Mine U3
+mjo_d03_b	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_b	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_b	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_d03_c	de	Mjolnir - Verlassene Mine U3
+mjo_d03_c	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_c	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_c	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_d03_d	de	Mjolnir - Verlassene Mine U3
+mjo_d03_d	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_d	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_d	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_d03_y	de	Mjolnir - Verlassene Mine U3
+mjo_d03_y	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_y	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_y	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_d03_z	de	Mjolnir - Verlassene Mine U3
+mjo_d03_z	es	Fosa abandonada de Mjolnir, piso 3
+mjo_d03_z	fr	Mine abandonnée de Mjolnir – SS3
+mjo_d03_z	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_dun01	de	Mjolnir - Verlassene Mine U1
+mjo_dun01	es	Fosa abandonada de Mjolnir, piso 1
+mjo_dun01	fr	Mine abandonnée de Mjolnir – SS1
+mjo_dun01	tr	Mjolnir Terk Edilmiş Maden 1K
+mjo_dun02	de	Mjolnir - Verlassene Mine U2
+mjo_dun02	es	Fosa abandonada de Mjolnir, piso 2
+mjo_dun02	fr	Mine abandonnée de Mjolnir – SS2
+mjo_dun02	tr	Mjolnir Terk Edilmiş Maden 2K
+mjo_dun03	de	Mjolnir - Verlassene Mine U3
+mjo_dun03	es	Fosa abandonada de Mjolnir, piso 3
+mjo_dun03	fr	Mine abandonnée de Mjolnir – SS3
+mjo_dun03	tr	Mjolnir Terk Edilmiş Maden 3K
+mjo_f01_a	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_a	es	Monte Mjolnir, lado norte
+mjo_f01_a	fr	Mont Mjolnir, zone nord
+mjo_f01_a	th	Mt.Mjolnir (North)
+mjo_f01_a	tr	Mjolnir Dağları - Kuzey
+mjo_f01_b	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_b	es	Monte Mjolnir, lado norte
+mjo_f01_b	fr	Mont Mjolnir, zone nord
+mjo_f01_b	th	Mt.Mjolnir (North)
+mjo_f01_b	tr	Mjolnir Dağları - Kuzey
+mjo_f01_c	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_c	es	Monte Mjolnir, lado norte
+mjo_f01_c	fr	Mont Mjolnir, zone nord
+mjo_f01_c	th	Mt.Mjolnir (North)
+mjo_f01_c	tr	Mjolnir Dağları - Kuzey
+mjo_f01_d	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_d	es	Monte Mjolnir, lado norte
+mjo_f01_d	fr	Mont Mjolnir, zone nord
+mjo_f01_d	th	Mt.Mjolnir (North)
+mjo_f01_d	tr	Mjolnir Dağları - Kuzey
+mjo_f01_y	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_y	es	Monte Mjolnir, lado norte
+mjo_f01_y	fr	Mont Mjolnir, zone nord
+mjo_f01_y	th	Mt.Mjolnir (North)
+mjo_f01_y	tr	Mjolnir Dağları - Kuzey
+mjo_f01_z	de	Mt. Mjolnir - Nordgebiet
+mjo_f01_z	es	Monte Mjolnir, lado norte
+mjo_f01_z	fr	Mont Mjolnir, zone nord
+mjo_f01_z	th	Mt.Mjolnir (North)
+mjo_f01_z	tr	Mjolnir Dağları - Kuzey
+mjo_f02_a	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_a	es	Monte Mjolnir, lado norte
+mjo_f02_a	fr	Mont Mjolnir, zone nord
+mjo_f02_a	th	Mt.Mjolnir (North)
+mjo_f02_a	tr	Mjolnir Dağları - Kuzey
+mjo_f02_b	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_b	es	Monte Mjolnir, lado norte
+mjo_f02_b	fr	Mont Mjolnir, zone nord
+mjo_f02_b	th	Mt.Mjolnir (North)
+mjo_f02_b	tr	Mjolnir Dağları - Kuzey
+mjo_f02_c	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_c	es	Monte Mjolnir, lado norte
+mjo_f02_c	fr	Mont Mjolnir, zone nord
+mjo_f02_c	th	Mt.Mjolnir (North)
+mjo_f02_c	tr	Mjolnir Dağları - Kuzey
+mjo_f02_d	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_d	es	Monte Mjolnir, lado norte
+mjo_f02_d	fr	Mont Mjolnir, zone nord
+mjo_f02_d	th	Mt.Mjolnir (North)
+mjo_f02_d	tr	Mjolnir Dağları - Kuzey
+mjo_f02_y	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_y	es	Monte Mjolnir, lado norte
+mjo_f02_y	fr	Mont Mjolnir, zone nord
+mjo_f02_y	th	Mt.Mjolnir (North)
+mjo_f02_y	tr	Mjolnir Dağları - Kuzey
+mjo_f02_z	de	Mt. Mjolnir - Nordgebiet
+mjo_f02_z	es	Monte Mjolnir, lado norte
+mjo_f02_z	fr	Mont Mjolnir, zone nord
+mjo_f02_z	th	Mt.Mjolnir (North)
+mjo_f02_z	tr	Mjolnir Dağları - Kuzey
+mjo_f03_a	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_a	es	Monte Mjolnir, lado norte
+mjo_f03_a	fr	Mont Mjolnir, zone nord
+mjo_f03_a	th	Mt.Mjolnir (North)
+mjo_f03_a	tr	Mjolnir Dağları - Kuzey
+mjo_f03_b	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_b	es	Monte Mjolnir, lado norte
+mjo_f03_b	fr	Mont Mjolnir, zone nord
+mjo_f03_b	th	Mt.Mjolnir (North)
+mjo_f03_b	tr	Mjolnir Dağları - Kuzey
+mjo_f03_c	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_c	es	Monte Mjolnir, lado norte
+mjo_f03_c	fr	Mont Mjolnir, zone nord
+mjo_f03_c	th	Mt.Mjolnir (North)
+mjo_f03_c	tr	Mjolnir Dağları - Kuzey
+mjo_f03_d	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_d	es	Monte Mjolnir, lado norte
+mjo_f03_d	fr	Mont Mjolnir, zone nord
+mjo_f03_d	th	Mt.Mjolnir (North)
+mjo_f03_d	tr	Mjolnir Dağları - Kuzey
+mjo_f03_y	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_y	es	Monte Mjolnir, lado norte
+mjo_f03_y	fr	Mont Mjolnir, zone nord
+mjo_f03_y	th	Mt.Mjolnir (North)
+mjo_f03_y	tr	Mjolnir Dağları - Kuzey
+mjo_f03_z	de	Mt. Mjolnir - Nordgebiet
+mjo_f03_z	es	Monte Mjolnir, lado norte
+mjo_f03_z	fr	Mont Mjolnir, zone nord
+mjo_f03_z	th	Mt.Mjolnir (North)
+mjo_f03_z	tr	Mjolnir Dağları - Kuzey
+mjo_f04_a	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_a	es	Monte Mjolnir, lado norte
+mjo_f04_a	fr	Mont Mjolnir, zone nord
+mjo_f04_a	th	Mt.Mjolnir (North)
+mjo_f04_a	tr	Mjolnir Dağları - Kuzey
+mjo_f04_b	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_b	es	Monte Mjolnir, lado norte
+mjo_f04_b	fr	Mont Mjolnir, zone nord
+mjo_f04_b	th	Mt.Mjolnir (North)
+mjo_f04_b	tr	Mjolnir Dağları - Kuzey
+mjo_f04_c	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_c	es	Monte Mjolnir, lado norte
+mjo_f04_c	fr	Mont Mjolnir, zone nord
+mjo_f04_c	th	Mt.Mjolnir (North)
+mjo_f04_c	tr	Mjolnir Dağları - Kuzey
+mjo_f04_d	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_d	es	Monte Mjolnir, lado norte
+mjo_f04_d	fr	Mont Mjolnir, zone nord
+mjo_f04_d	th	Mt.Mjolnir (North)
+mjo_f04_d	tr	Mjolnir Dağları - Kuzey
+mjo_f04_y	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_y	es	Monte Mjolnir, lado norte
+mjo_f04_y	fr	Mont Mjolnir, zone nord
+mjo_f04_y	th	Mt.Mjolnir (North)
+mjo_f04_y	tr	Mjolnir Dağları - Kuzey
+mjo_f04_z	de	Mt. Mjolnir - Nordgebiet
+mjo_f04_z	es	Monte Mjolnir, lado norte
+mjo_f04_z	fr	Mont Mjolnir, zone nord
+mjo_f04_z	th	Mt.Mjolnir (North)
+mjo_f04_z	tr	Mjolnir Dağları - Kuzey
+mjo_f05_a	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_a	es	Monte Mjolnir, lado norte
+mjo_f05_a	fr	Mont Mjolnir, zone nord
+mjo_f05_a	th	Mt.Mjolnir (North)
+mjo_f05_a	tr	Mjolnir Dağları - Kuzey
+mjo_f05_b	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_b	es	Monte Mjolnir, lado norte
+mjo_f05_b	fr	Mont Mjolnir, zone nord
+mjo_f05_b	th	Mt.Mjolnir (North)
+mjo_f05_b	tr	Mjolnir Dağları - Kuzey
+mjo_f05_c	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_c	es	Monte Mjolnir, lado norte
+mjo_f05_c	fr	Mont Mjolnir, zone nord
+mjo_f05_c	th	Mt.Mjolnir (North)
+mjo_f05_c	tr	Mjolnir Dağları - Kuzey
+mjo_f05_d	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_d	es	Monte Mjolnir, lado norte
+mjo_f05_d	fr	Mont Mjolnir, zone nord
+mjo_f05_d	th	Mt.Mjolnir (North)
+mjo_f05_d	tr	Mjolnir Dağları - Kuzey
+mjo_f05_y	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_y	es	Monte Mjolnir, lado norte
+mjo_f05_y	fr	Mont Mjolnir, zone nord
+mjo_f05_y	th	Mt.Mjolnir (North)
+mjo_f05_y	tr	Mjolnir Dağları - Kuzey
+mjo_f05_z	de	Mt. Mjolnir - Nordgebiet
+mjo_f05_z	es	Monte Mjolnir, lado norte
+mjo_f05_z	fr	Mont Mjolnir, zone nord
+mjo_f05_z	th	Mt.Mjolnir (North)
+mjo_f05_z	tr	Mjolnir Dağları - Kuzey
+mjo_f06_a	de	Mt. Mjolnir - Südgebiet
+mjo_f06_a	es	Monte Mjolnir, lado sur
+mjo_f06_a	fr	Mont Mjolnir, zone sud
+mjo_f06_a	th	Mt.Mjolnir (South)
+mjo_f06_a	tr	Mjolnir Dağları - Güney
+mjo_f06_b	de	Mt. Mjolnir - Südgebiet
+mjo_f06_b	es	Monte Mjolnir, lado sur
+mjo_f06_b	fr	Mont Mjolnir, zone sud
+mjo_f06_b	th	Mt.Mjolnir (South)
+mjo_f06_b	tr	Mjolnir Dağları - Güney
+mjo_f06_c	de	Mt. Mjolnir - Südgebiet
+mjo_f06_c	es	Monte Mjolnir, lado sur
+mjo_f06_c	fr	Mont Mjolnir, zone sud
+mjo_f06_c	th	Mt.Mjolnir (South)
+mjo_f06_c	tr	Mjolnir Dağları - Güney
+mjo_f06_d	de	Mt. Mjolnir - Südgebiet
+mjo_f06_d	es	Monte Mjolnir, lado sur
+mjo_f06_d	fr	Mont Mjolnir, zone sud
+mjo_f06_d	th	Mt.Mjolnir (South)
+mjo_f06_d	tr	Mjolnir Dağları - Güney
+mjo_f06_y	de	Mt. Mjolnir - Südgebiet
+mjo_f06_y	es	Monte Mjolnir, lado sur
+mjo_f06_y	fr	Mont Mjolnir, zone sud
+mjo_f06_y	th	Mt.Mjolnir (South)
+mjo_f06_y	tr	Mjolnir Dağları - Güney
+mjo_f06_z	de	Mt. Mjolnir - Südgebiet
+mjo_f06_z	es	Monte Mjolnir, lado sur
+mjo_f06_z	fr	Mont Mjolnir, zone sud
+mjo_f06_z	th	Mt.Mjolnir (South)
+mjo_f06_z	tr	Mjolnir Dağları - Güney
+mjo_f07_a	de	Mt. Mjolnir - Südgebiet
+mjo_f07_a	es	Monte Mjolnir, lado sur
+mjo_f07_a	fr	Mont Mjolnir, zone sud
+mjo_f07_a	th	Mt.Mjolnir (South)
+mjo_f07_a	tr	Mjolnir Dağları - Güney
+mjo_f07_b	de	Mt. Mjolnir - Südgebiet
+mjo_f07_b	es	Monte Mjolnir, lado sur
+mjo_f07_b	fr	Mont Mjolnir, zone sud
+mjo_f07_b	th	Mt.Mjolnir (South)
+mjo_f07_b	tr	Mjolnir Dağları - Güney
+mjo_f07_c	de	Mt. Mjolnir - Südgebiet
+mjo_f07_c	es	Monte Mjolnir, lado sur
+mjo_f07_c	fr	Mont Mjolnir, zone sud
+mjo_f07_c	th	Mt.Mjolnir (South)
+mjo_f07_c	tr	Mjolnir Dağları - Güney
+mjo_f07_d	de	Mt. Mjolnir - Südgebiet
+mjo_f07_d	es	Monte Mjolnir, lado sur
+mjo_f07_d	fr	Mont Mjolnir, zone sud
+mjo_f07_d	th	Mt.Mjolnir (South)
+mjo_f07_d	tr	Mjolnir Dağları - Güney
+mjo_f07_y	de	Mt. Mjolnir - Südgebiet
+mjo_f07_y	es	Monte Mjolnir, lado sur
+mjo_f07_y	fr	Mont Mjolnir, zone sud
+mjo_f07_y	th	Mt.Mjolnir (South)
+mjo_f07_y	tr	Mjolnir Dağları - Güney
+mjo_f07_z	de	Mt. Mjolnir - Südgebiet
+mjo_f07_z	es	Monte Mjolnir, lado sur
+mjo_f07_z	fr	Mont Mjolnir, zone sud
+mjo_f07_z	th	Mt.Mjolnir (South)
+mjo_f07_z	tr	Mjolnir Dağları - Güney
+mjo_f08_a	de	Mt. Mjolnir - Südgebiet
+mjo_f08_a	es	Monte Mjolnir, lado sur
+mjo_f08_a	fr	Mont Mjolnir, zone sud
+mjo_f08_a	th	Mt.Mjolnir (South)
+mjo_f08_a	tr	Mjolnir Dağları - Güney
+mjo_f08_b	de	Mt. Mjolnir - Südgebiet
+mjo_f08_b	es	Monte Mjolnir, lado sur
+mjo_f08_b	fr	Mont Mjolnir, zone sud
+mjo_f08_b	th	Mt.Mjolnir (South)
+mjo_f08_b	tr	Mjolnir Dağları - Güney
+mjo_f08_c	de	Mt. Mjolnir - Südgebiet
+mjo_f08_c	es	Monte Mjolnir, lado sur
+mjo_f08_c	fr	Mont Mjolnir, zone sud
+mjo_f08_c	th	Mt.Mjolnir (South)
+mjo_f08_c	tr	Mjolnir Dağları - Güney
+mjo_f08_d	de	Mt. Mjolnir - Südgebiet
+mjo_f08_d	es	Monte Mjolnir, lado sur
+mjo_f08_d	fr	Mont Mjolnir, zone sud
+mjo_f08_d	th	Mt.Mjolnir (South)
+mjo_f08_d	tr	Mjolnir Dağları - Güney
+mjo_f08_y	de	Mt. Mjolnir - Südgebiet
+mjo_f08_y	es	Monte Mjolnir, lado sur
+mjo_f08_y	fr	Mont Mjolnir, zone sud
+mjo_f08_y	th	Mt.Mjolnir (South)
+mjo_f08_y	tr	Mjolnir Dağları - Güney
+mjo_f08_z	de	Mt. Mjolnir - Südgebiet
+mjo_f08_z	es	Monte Mjolnir, lado sur
+mjo_f08_z	fr	Mont Mjolnir, zone sud
+mjo_f08_z	th	Mt.Mjolnir (South)
+mjo_f08_z	tr	Mjolnir Dağları - Güney
+mjo_f09_a	de	Mt. Mjolnir - Südhang
+mjo_f09_a	es	Ladera sur del monte Mjolnir
+mjo_f09_a	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_a	th	Mt.Mjolnir Foot (South)
+mjo_f09_a	tr	Mjolnir Dağları - Güney Eteği
+mjo_f09_b	de	Mt. Mjolnir - Südhang
+mjo_f09_b	es	Ladera sur del monte Mjolnir
+mjo_f09_b	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_b	th	Mt.Mjolnir Foot (South)
+mjo_f09_b	tr	Mjolnir Dağları - Güney Eteği
+mjo_f09_c	de	Mt. Mjolnir - Südhang
+mjo_f09_c	es	Ladera sur del monte Mjolnir
+mjo_f09_c	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_c	th	Mt.Mjolnir Foot (South)
+mjo_f09_c	tr	Mjolnir Dağları - Güney Eteği
+mjo_f09_d	de	Mt. Mjolnir - Südhang
+mjo_f09_d	es	Ladera sur del monte Mjolnir
+mjo_f09_d	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_d	th	Mt.Mjolnir Foot (South)
+mjo_f09_d	tr	Mjolnir Dağları - Güney Eteği
+mjo_f09_y	de	Mt. Mjolnir - Südhang
+mjo_f09_y	es	Ladera sur del monte Mjolnir
+mjo_f09_y	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_y	th	Mt.Mjolnir Foot (South)
+mjo_f09_y	tr	Mjolnir Dağları - Güney Eteği
+mjo_f09_z	de	Mt. Mjolnir - Südhang
+mjo_f09_z	es	Ladera sur del monte Mjolnir
+mjo_f09_z	fr	Mont Mjolnir (Contreforts sud)
+mjo_f09_z	th	Mt.Mjolnir Foot (South)
+mjo_f09_z	tr	Mjolnir Dağları - Güney Eteği
+mjo_f10_a	de	Mt. Mjolnir - Südgebiet
+mjo_f10_a	es	Monte Mjolnir, lado sur
+mjo_f10_a	fr	Mont Mjolnir, zone sud
+mjo_f10_a	th	Mt.Mjolnir (South)
+mjo_f10_a	tr	Mjolnir Dağları - Güney
+mjo_f10_b	de	Mt. Mjolnir - Südgebiet
+mjo_f10_b	es	Monte Mjolnir, lado sur
+mjo_f10_b	fr	Mont Mjolnir, zone sud
+mjo_f10_b	th	Mt.Mjolnir (South)
+mjo_f10_b	tr	Mjolnir Dağları - Güney
+mjo_f10_c	de	Mt. Mjolnir - Südgebiet
+mjo_f10_c	es	Monte Mjolnir, lado sur
+mjo_f10_c	fr	Mont Mjolnir, zone sud
+mjo_f10_c	th	Mt.Mjolnir (South)
+mjo_f10_c	tr	Mjolnir Dağları - Güney
+mjo_f10_d	de	Mt. Mjolnir - Südgebiet
+mjo_f10_d	es	Monte Mjolnir, lado sur
+mjo_f10_d	fr	Mont Mjolnir, zone sud
+mjo_f10_d	th	Mt.Mjolnir (South)
+mjo_f10_d	tr	Mjolnir Dağları - Güney
+mjo_f10_y	de	Mt. Mjolnir - Südgebiet
+mjo_f10_y	es	Monte Mjolnir, lado sur
+mjo_f10_y	fr	Mont Mjolnir, zone sud
+mjo_f10_y	th	Mt.Mjolnir (South)
+mjo_f10_y	tr	Mjolnir Dağları - Güney
+mjo_f10_z	de	Mt. Mjolnir - Südgebiet
+mjo_f10_z	es	Monte Mjolnir, lado sur
+mjo_f10_z	fr	Mont Mjolnir, zone sud
+mjo_f10_z	th	Mt.Mjolnir (South)
+mjo_f10_z	tr	Mjolnir Dağları - Güney
+mjo_f11_a	de	Mt. Mjolnir - Südgebiet
+mjo_f11_a	es	Monte Mjolnir, lado sur
+mjo_f11_a	fr	Mont Mjolnir, zone sud
+mjo_f11_a	th	Mt.Mjolnir (South)
+mjo_f11_a	tr	Mjolnir Dağları - Güney
+mjo_f11_b	de	Mt. Mjolnir - Südgebiet
+mjo_f11_b	es	Monte Mjolnir, lado sur
+mjo_f11_b	fr	Mont Mjolnir, zone sud
+mjo_f11_b	th	Mt.Mjolnir (South)
+mjo_f11_b	tr	Mjolnir Dağları - Güney
+mjo_f11_c	de	Mt. Mjolnir - Südgebiet
+mjo_f11_c	es	Monte Mjolnir, lado sur
+mjo_f11_c	fr	Mont Mjolnir, zone sud
+mjo_f11_c	th	Mt.Mjolnir (South)
+mjo_f11_c	tr	Mjolnir Dağları - Güney
+mjo_f11_d	de	Mt. Mjolnir - Südgebiet
+mjo_f11_d	es	Monte Mjolnir, lado sur
+mjo_f11_d	fr	Mont Mjolnir, zone sud
+mjo_f11_d	th	Mt.Mjolnir (South)
+mjo_f11_d	tr	Mjolnir Dağları - Güney
+mjo_f11_y	de	Mt. Mjolnir - Südgebiet
+mjo_f11_y	es	Monte Mjolnir, lado sur
+mjo_f11_y	fr	Mont Mjolnir, zone sud
+mjo_f11_y	th	Mt.Mjolnir (South)
+mjo_f11_y	tr	Mjolnir Dağları - Güney
+mjo_f11_z	de	Mt. Mjolnir - Südgebiet
+mjo_f11_z	es	Monte Mjolnir, lado sur
+mjo_f11_z	fr	Mont Mjolnir, zone sud
+mjo_f11_z	th	Mt.Mjolnir (South)
+mjo_f11_z	tr	Mjolnir Dağları - Güney
+mjo_f12_a	de	Mt. Mjolnir - Nordhang
+mjo_f12_a	es	Ladera norte del monte Mjolnir
+mjo_f12_a	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_a	th	Mt.Mjolnir Foot (North)
+mjo_f12_a	tr	Mjolnir Dağları - Kuzey Eteği
+mjo_f12_b	de	Mt. Mjolnir - Nordhang
+mjo_f12_b	es	Ladera norte del monte Mjolnir
+mjo_f12_b	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_b	th	Mt.Mjolnir Foot (North)
+mjo_f12_b	tr	Mjolnir Dağları - Kuzey Eteği
+mjo_f12_c	de	Mt. Mjolnir - Nordhang
+mjo_f12_c	es	Ladera norte del monte Mjolnir
+mjo_f12_c	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_c	th	Mt.Mjolnir Foot (North)
+mjo_f12_c	tr	Mjolnir Dağları - Kuzey Eteği
+mjo_f12_d	de	Mt. Mjolnir - Nordhang
+mjo_f12_d	es	Ladera norte del monte Mjolnir
+mjo_f12_d	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_d	th	Mt.Mjolnir Foot (North)
+mjo_f12_d	tr	Mjolnir Dağları - Kuzey Eteği
+mjo_f12_y	de	Mt. Mjolnir - Nordhang
+mjo_f12_y	es	Ladera norte del monte Mjolnir
+mjo_f12_y	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_y	th	Mt.Mjolnir Foot (North)
+mjo_f12_y	tr	Mjolnir Dağları - Kuzey Eteği
+mjo_f12_z	de	Mt. Mjolnir - Nordhang
+mjo_f12_z	es	Ladera norte del monte Mjolnir
+mjo_f12_z	fr	Mont Mjolnir (Contreforts nord)
+mjo_f12_z	th	Mt.Mjolnir Foot (North)
+mjo_f12_z	tr	Mjolnir Dağları - Kuzey Eteği
+mjolnir_01	de	Mt. Mjolnir - Nordgebiet
+mjolnir_01	es	Monte Mjolnir, lado norte
+mjolnir_01	fr	Mont Mjolnir, zone nord
+mjolnir_01	th	Mt.Mjolnir (North)
+mjolnir_01	tr	Mjolnir Dağları - Kuzey
+mjolnir_02	de	Mt. Mjolnir - Nordgebiet
+mjolnir_02	es	Monte Mjolnir, lado norte
+mjolnir_02	fr	Mont Mjolnir, zone nord
+mjolnir_02	th	Mt.Mjolnir (North)
+mjolnir_02	tr	Mjolnir Dağları - Kuzey
+mjolnir_03	de	Mt. Mjolnir - Nordgebiet
+mjolnir_03	es	Monte Mjolnir, lado norte
+mjolnir_03	fr	Mont Mjolnir, zone nord
+mjolnir_03	th	Mt.Mjolnir (North)
+mjolnir_03	tr	Mjolnir Dağları - Kuzey
+mjolnir_04	de	Mt. Mjolnir - Nordgebiet
+mjolnir_04	es	Monte Mjolnir, lado norte
+mjolnir_04	fr	Mont Mjolnir, zone nord
+mjolnir_04	th	Mt.Mjolnir (North)
+mjolnir_04	tr	Mjolnir Dağları - Kuzey
+mjolnir_05	de	Mt. Mjolnir - Nordgebiet
+mjolnir_05	es	Monte Mjolnir, lado norte
+mjolnir_05	fr	Mont Mjolnir, zone nord
+mjolnir_05	th	Mt.Mjolnir (North)
+mjolnir_05	tr	Mjolnir Dağları - Kuzey
+mjolnir_06	de	Mt. Mjolnir - Südgebiet
+mjolnir_06	es	Monte Mjolnir, lado sur
+mjolnir_06	fr	Mont Mjolnir, zone sud
+mjolnir_06	th	Mt.Mjolnir (South)
+mjolnir_06	tr	Mjolnir Dağları - Güney
+mjolnir_07	de	Mt. Mjolnir - Südgebiet
+mjolnir_07	es	Monte Mjolnir, lado sur
+mjolnir_07	fr	Mont Mjolnir, zone sud
+mjolnir_07	th	Mt.Mjolnir (South)
+mjolnir_07	tr	Mjolnir Dağları - Güney
+mjolnir_08	de	Mt. Mjolnir - Südgebiet
+mjolnir_08	es	Monte Mjolnir, lado sur
+mjolnir_08	fr	Mont Mjolnir, zone sud
+mjolnir_08	th	Mt.Mjolnir (South)
+mjolnir_08	tr	Mjolnir Dağları - Güney
+mjolnir_09	de	Mt. Mjolnir - Südhang
+mjolnir_09	es	Monte Mjolnir, pie sur
+mjolnir_09	fr	Contreforts sud du mont Mjolnir
+mjolnir_09	th	Mt.Mjolnir Foot (South)
+mjolnir_09	tr	Mjolnir Dağları - Güney Eteği
+mjolnir_10	de	Mt. Mjolnir - Südgebiet
+mjolnir_10	es	Monte Mjolnir, lado sur
+mjolnir_10	fr	Mont Mjolnir, zone sud
+mjolnir_10	th	Mt.Mjolnir (South)
+mjolnir_10	tr	Mjolnir Dağları - Güney
+mjolnir_11	de	Mt. Mjolnir - Südgebiet
+mjolnir_11	es	Monte Mjolnir, lado sur
+mjolnir_11	fr	Mont Mjolnir, zone sud
+mjolnir_11	th	Mt.Mjolnir (South)
+mjolnir_11	tr	Mjolnir Dağları - Güney
+mjolnir_12	de	Mt. Mjolnir - Nordhang
+mjolnir_12	es	Monte Mjolnir, pie norte
+mjolnir_12	fr	Contreforts nord du mont Mjolnir
+mjolnir_12	th	Mt.Mjolnir Foot (North)
+mjolnir_12	tr	Mjolnir Dağları - Kuzey Eteği
+moc_f01_a	de	Sograt-Wüste
+moc_f01_a	es	Desierto Sograt
+moc_f01_a	fr	Désert de Sograt
+moc_f01_a	tr	Sograt Çölü
+moc_f01_b	de	Sograt-Wüste
+moc_f01_b	es	Desierto Sograt
+moc_f01_b	fr	Désert de Sograt
+moc_f01_b	tr	Sograt Çölü
+moc_f01_c	de	Sograt-Wüste
+moc_f01_c	es	Desierto Sograt
+moc_f01_c	fr	Désert de Sograt
+moc_f01_c	tr	Sograt Çölü
+moc_f01_d	de	Sograt-Wüste
+moc_f01_d	es	Desierto Sograt
+moc_f01_d	fr	Désert de Sograt
+moc_f01_d	tr	Sograt Çölü
+moc_f01_y	de	Sograt-Wüste
+moc_f01_y	es	Desierto Sograt
+moc_f01_y	fr	Désert de Sograt
+moc_f01_y	tr	Sograt Çölü
+moc_f01_z	de	Sograt-Wüste
+moc_f01_z	es	Desierto Sograt
+moc_f01_z	fr	Désert de Sograt
+moc_f01_z	tr	Sograt Çölü
+moc_f02_a	de	Sograt-Wüste
+moc_f02_a	es	Desierto Sograt
+moc_f02_a	fr	Désert de Sograt
+moc_f02_a	tr	Sograt Çölü
+moc_f02_b	de	Sograt-Wüste
+moc_f02_b	es	Desierto Sograt
+moc_f02_b	fr	Désert de Sograt
+moc_f02_b	tr	Sograt Çölü
+moc_f02_c	de	Sograt-Wüste
+moc_f02_c	es	Desierto Sograt
+moc_f02_c	fr	Désert de Sograt
+moc_f02_c	tr	Sograt Çölü
+moc_f02_d	de	Sograt-Wüste
+moc_f02_d	es	Desierto Sograt
+moc_f02_d	fr	Désert de Sograt
+moc_f02_d	tr	Sograt Çölü
+moc_f02_y	de	Sograt-Wüste
+moc_f02_y	es	Desierto Sograt
+moc_f02_y	fr	Désert de Sograt
+moc_f02_y	tr	Sograt Çölü
+moc_f02_z	de	Sograt-Wüste
+moc_f02_z	es	Desierto Sograt
+moc_f02_z	fr	Désert de Sograt
+moc_f02_z	tr	Sograt Çölü
+moc_f03_a	de	Sograt-Wüste
+moc_f03_a	es	Desierto Sograt
+moc_f03_a	fr	Désert de Sograt
+moc_f03_a	tr	Sograt Çölü
+moc_f03_b	de	Sograt-Wüste
+moc_f03_b	es	Desierto Sograt
+moc_f03_b	fr	Désert de Sograt
+moc_f03_b	tr	Sograt Çölü
+moc_f03_c	de	Sograt-Wüste
+moc_f03_c	es	Desierto Sograt
+moc_f03_c	fr	Désert de Sograt
+moc_f03_c	tr	Sograt Çölü
+moc_f03_d	de	Sograt-Wüste
+moc_f03_d	es	Desierto Sograt
+moc_f03_d	fr	Désert de Sograt
+moc_f03_d	tr	Sograt Çölü
+moc_f03_y	de	Sograt-Wüste
+moc_f03_y	es	Desierto Sograt
+moc_f03_y	fr	Désert de Sograt
+moc_f03_y	tr	Sograt Çölü
+moc_f03_z	de	Sograt-Wüste
+moc_f03_z	es	Desierto Sograt
+moc_f03_z	fr	Désert de Sograt
+moc_f03_z	tr	Sograt Çölü
+moc_f07_a	de	Sograt-Wüste
+moc_f07_a	es	Desierto Sograt
+moc_f07_a	fr	Désert de Sograt
+moc_f07_a	tr	Sograt Çölü
+moc_f07_b	de	Sograt-Wüste
+moc_f07_b	es	Desierto Sograt
+moc_f07_b	fr	Désert de Sograt
+moc_f07_b	tr	Sograt Çölü
+moc_f07_c	de	Sograt-Wüste
+moc_f07_c	es	Desierto Sograt
+moc_f07_c	fr	Désert de Sograt
+moc_f07_c	tr	Sograt Çölü
+moc_f07_d	de	Sograt-Wüste
+moc_f07_d	es	Desierto Sograt
+moc_f07_d	fr	Désert de Sograt
+moc_f07_d	tr	Sograt Çölü
+moc_f07_y	de	Sograt-Wüste
+moc_f07_y	es	Desierto Sograt
+moc_f07_y	fr	Désert de Sograt
+moc_f07_y	tr	Sograt Çölü
+moc_f07_z	de	Sograt-Wüste
+moc_f07_z	es	Desierto Sograt
+moc_f07_z	fr	Désert de Sograt
+moc_f07_z	tr	Sograt Çölü
+moc_f11_a	de	Sograt-Wüste
+moc_f11_a	es	Desierto Sograt
+moc_f11_a	fr	Désert de Sograt
+moc_f11_a	tr	Sograt Çölü
+moc_f11_b	de	Sograt-Wüste
+moc_f11_b	es	Desierto Sograt
+moc_f11_b	fr	Désert de Sograt
+moc_f11_b	tr	Sograt Çölü
+moc_f11_c	de	Sograt-Wüste
+moc_f11_c	es	Desierto Sograt
+moc_f11_c	fr	Désert de Sograt
+moc_f11_c	tr	Sograt Çölü
+moc_f11_d	de	Sograt-Wüste
+moc_f11_d	es	Desierto Sograt
+moc_f11_d	fr	Désert de Sograt
+moc_f11_d	tr	Sograt Çölü
+moc_f11_y	de	Sograt-Wüste
+moc_f11_y	es	Desierto Sograt
+moc_f11_y	fr	Désert de Sograt
+moc_f11_y	tr	Sograt Çölü
+moc_f11_z	de	Sograt-Wüste
+moc_f11_z	es	Desierto Sograt
+moc_f11_z	fr	Désert de Sograt
+moc_f11_z	tr	Sograt Çölü
+moc_f12_a	de	Sograt-Wüste
+moc_f12_a	es	Desierto Sograt
+moc_f12_a	fr	Désert de Sograt
+moc_f12_a	tr	Sograt Çölü
+moc_f12_b	de	Sograt-Wüste
+moc_f12_b	es	Desierto Sograt
+moc_f12_b	fr	Désert de Sograt
+moc_f12_b	tr	Sograt Çölü
+moc_f12_c	de	Sograt-Wüste
+moc_f12_c	es	Desierto Sograt
+moc_f12_c	fr	Désert de Sograt
+moc_f12_c	tr	Sograt Çölü
+moc_f12_d	de	Sograt-Wüste
+moc_f12_d	es	Desierto Sograt
+moc_f12_d	fr	Désert de Sograt
+moc_f12_d	tr	Sograt Çölü
+moc_f12_y	de	Sograt-Wüste
+moc_f12_y	es	Desierto Sograt
+moc_f12_y	fr	Désert de Sograt
+moc_f12_y	tr	Sograt Çölü
+moc_f12_z	de	Sograt-Wüste
+moc_f12_z	es	Desierto Sograt
+moc_f12_z	fr	Désert de Sograt
+moc_f12_z	tr	Sograt Çölü
+moc_f13_a	de	Sograt-Wüste
+moc_f13_a	es	Desierto Sograt
+moc_f13_a	fr	Désert de Sograt
+moc_f13_a	tr	Sograt Çölü
+moc_f13_b	de	Sograt-Wüste
+moc_f13_b	es	Desierto Sograt
+moc_f13_b	fr	Désert de Sograt
+moc_f13_b	tr	Sograt Çölü
+moc_f13_c	de	Sograt-Wüste
+moc_f13_c	es	Desierto Sograt
+moc_f13_c	fr	Désert de Sograt
+moc_f13_c	tr	Sograt Çölü
+moc_f13_d	de	Sograt-Wüste
+moc_f13_d	es	Desierto Sograt
+moc_f13_d	fr	Désert de Sograt
+moc_f13_d	tr	Sograt Çölü
+moc_f13_y	de	Sograt-Wüste
+moc_f13_y	es	Desierto Sograt
+moc_f13_y	fr	Désert de Sograt
+moc_f13_y	tr	Sograt Çölü
+moc_f13_z	de	Sograt-Wüste
+moc_f13_z	es	Desierto Sograt
+moc_f13_z	fr	Désert de Sograt
+moc_f13_z	tr	Sograt Çölü
+moc_f16_a	de	Sograt-Wüste
+moc_f16_a	es	Desierto Sograt
+moc_f16_a	fr	Désert de Sograt
+moc_f16_a	tr	Sograt Çölü
+moc_f16_b	de	Sograt-Wüste
+moc_f16_b	es	Desierto Sograt
+moc_f16_b	fr	Désert de Sograt
+moc_f16_b	tr	Sograt Çölü
+moc_f16_c	de	Sograt-Wüste
+moc_f16_c	es	Desierto Sograt
+moc_f16_c	fr	Désert de Sograt
+moc_f16_c	tr	Sograt Çölü
+moc_f16_d	de	Sograt-Wüste
+moc_f16_d	es	Desierto Sograt
+moc_f16_d	fr	Désert de Sograt
+moc_f16_d	tr	Sograt Çölü
+moc_f16_y	de	Sograt-Wüste
+moc_f16_y	es	Desierto Sograt
+moc_f16_y	fr	Désert de Sograt
+moc_f16_y	tr	Sograt Çölü
+moc_f16_z	de	Sograt-Wüste
+moc_f16_z	es	Desierto Sograt
+moc_f16_z	fr	Désert de Sograt
+moc_f16_z	tr	Sograt Çölü
+moc_f17_a	de	Sograt-Wüste
+moc_f17_a	es	Desierto Sograt
+moc_f17_a	fr	Désert de Sograt
+moc_f17_a	tr	Sograt Çölü
+moc_f17_b	de	Sograt-Wüste
+moc_f17_b	es	Desierto Sograt
+moc_f17_b	fr	Désert de Sograt
+moc_f17_b	tr	Sograt Çölü
+moc_f17_c	de	Sograt-Wüste
+moc_f17_c	es	Desierto Sograt
+moc_f17_c	fr	Désert de Sograt
+moc_f17_c	tr	Sograt Çölü
+moc_f17_d	de	Sograt-Wüste
+moc_f17_d	es	Desierto Sograt
+moc_f17_d	fr	Désert de Sograt
+moc_f17_d	tr	Sograt Çölü
+moc_f17_y	de	Sograt-Wüste
+moc_f17_y	es	Desierto Sograt
+moc_f17_y	fr	Désert de Sograt
+moc_f17_y	tr	Sograt Çölü
+moc_f17_z	de	Sograt-Wüste
+moc_f17_z	es	Desierto Sograt
+moc_f17_z	fr	Désert de Sograt
+moc_f17_z	tr	Sograt Çölü
+moc_f18_a	de	Sograt-Wüste
+moc_f18_a	es	Desierto Sograt
+moc_f18_a	fr	Désert de Sograt
+moc_f18_a	tr	Sograt Çölü
+moc_f18_b	de	Sograt-Wüste
+moc_f18_b	es	Desierto Sograt
+moc_f18_b	fr	Désert de Sograt
+moc_f18_b	tr	Sograt Çölü
+moc_f18_c	de	Sograt-Wüste
+moc_f18_c	es	Desierto Sograt
+moc_f18_c	fr	Désert de Sograt
+moc_f18_c	tr	Sograt Çölü
+moc_f18_d	de	Sograt-Wüste
+moc_f18_d	es	Desierto Sograt
+moc_f18_d	fr	Désert de Sograt
+moc_f18_d	tr	Sograt Çölü
+moc_f18_y	de	Sograt-Wüste
+moc_f18_y	es	Desierto Sograt
+moc_f18_y	fr	Désert de Sograt
+moc_f18_y	tr	Sograt Çölü
+moc_f18_z	de	Sograt-Wüste
+moc_f18_z	es	Desierto Sograt
+moc_f18_z	fr	Désert de Sograt
+moc_f18_z	tr	Sograt Çölü
+moc_fild01	de	Sograt-Wüste
+moc_fild01	es	Desierto Sograt
+moc_fild01	fr	Désert de Sograt
+moc_fild01	tr	Sograt Çölü
+moc_fild02	de	Sograt-Wüste
+moc_fild02	es	Desierto Sograt
+moc_fild02	fr	Désert de Sograt
+moc_fild02	tr	Sograt Çölü
+moc_fild03	de	Sograt-Wüste
+moc_fild03	es	Desierto Sograt
+moc_fild03	fr	Désert de Sograt
+moc_fild03	tr	Sograt Çölü
+moc_fild07	de	Sograt-Wüste
+moc_fild07	es	Desierto Sograt
+moc_fild07	fr	Désert de Sograt
+moc_fild07	tr	Sograt Çölü
+moc_fild11	de	Sograt-Wüste
+moc_fild11	es	Desierto Sograt
+moc_fild11	fr	Désert de Sograt
+moc_fild11	tr	Sograt Çölü
+moc_fild12	de	Sograt-Wüste
+moc_fild12	es	Desierto Sograt
+moc_fild12	fr	Désert de Sograt
+moc_fild12	tr	Sograt Çölü
+moc_fild13	de	Sograt-Wüste
+moc_fild13	es	Desierto Sograt
+moc_fild13	fr	Désert de Sograt
+moc_fild13	tr	Sograt Çölü
+moc_fild16	de	Sograt-Wüste
+moc_fild16	es	Desierto Sograt
+moc_fild16	fr	Désert de Sograt
+moc_fild16	tr	Sograt Çölü
+moc_fild17	de	Sograt-Wüste
+moc_fild17	es	Desierto Sograt
+moc_fild17	fr	Désert de Sograt
+moc_fild17	tr	Sograt Çölü
+moc_fild18	de	Sograt-Wüste
+moc_fild18	es	Desierto Sograt
+moc_fild18	fr	Désert de Sograt
+moc_fild18	tr	Sograt Çölü
+moc_fild19	de	Sograt-Wüste
+moc_fild19	es	Desierto Sograt
+moc_fild19	fr	Désert de Sograt
+moc_fild19	tr	Sograt Çölü
+moc_para01	de	Inneres der Eden-Gruppe in Morroc
+moc_para01	es	Interior del Grupo Eden de Morroc
+moc_para01	fr	Intérieur du Groupe Eden de Morroc
+moc_para01	tr	Morroc Eden Grubu İçi
+moc_pryd01	de	Pyramide E1
+moc_pryd01	es	Pirámide, piso 1
+moc_pryd01	fr	Pyramide – Étage 1
+moc_pryd01	tr	Piramit 1. Kat
+moc_pryd02	de	Pyramide E2
+moc_pryd02	es	Pirámide, piso 2
+moc_pryd02	fr	Pyramide – Étage 2
+moc_pryd02	tr	Piramit 2. Kat
+moc_pryd03	de	Pyramide E3
+moc_pryd03	es	Pirámide, piso 3
+moc_pryd03	fr	Pyramide – Étage 3
+moc_pryd03	tr	Piramit 3. Kat
+moc_pryd04	de	Pyramide E4
+moc_pryd04	es	Pirámide, piso 4
+moc_pryd04	fr	Pyramide – Étage 4
+moc_pryd04	tr	Piramit 4. Kat
+moc_pryd05	de	Pyramide U1
+moc_pryd05	es	Pirámide subterránea de Morroc, piso 1
+moc_pryd05	fr	Pyramide – Sous-sol 1
+moc_pryd05	tr	Piramit B 1. Kat
+moc_pryd06	de	Pyramide U2
+moc_pryd06	es	Pirámide subterránea de Morroc, piso 2
+moc_pryd06	fr	Pyramide – Sous-sol 2
+moc_pryd06	tr	Piramit B 2. Kat
+moc_prydb1	de	Diebesgilde
+moc_prydb1	es	Gremio de Ladrones
+moc_prydb1	fr	Guilde des voleurs
+moc_prydb1	tr	Hırsız Loncası
+moc_ruins	de	Morroc - Ruinen
+moc_ruins	es	Ruinas de Morroc
+moc_ruins	fr	Ruines de Morroc
+moc_ruins	tr	Morroc Harabeleri
+monk_in	de	Abtei St. Capitolina - Innenbereich
+monk_in	es	Interior de la Abadía de Santa Capitolina
+monk_in	fr	Intérieur de l'abbaye Sainte-Capitolina
+monk_in	tr	Aziz Capitolina Manastırı - İç
+morocc	de	Morroc, die Wüstenstadt
+morocc	es	Morroc, la ciudad del desierto
+morocc	fr	Morroc, la ville du désert
+morocc	tr	Çöl Şehri Morroc
+morocc_in	de	Morroc - Innenbereich
+morocc_in	es	Interior de Morroc
+morocc_in	fr	Intérieur de Morroc
+morocc_in	tr	Morroc - İç
+nrd_d01_a	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_a	es	Cueva de Nordfeld 1.º piso
+nrd_d01_a	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_a	tr	Nordfeld Mağarası 1K
+nrd_d01_b	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_b	es	Cueva de Nordfeld 1.º piso
+nrd_d01_b	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_b	tr	Nordfeld Mağarası 1K
+nrd_d01_c	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_c	es	Cueva de Nordfeld 1.º piso
+nrd_d01_c	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_c	tr	Nordfeld Mağarası 1K
+nrd_d01_d	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_d	es	Cueva de Nordfeld 1.º piso
+nrd_d01_d	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_d	tr	Nordfeld Mağarası 1K
+nrd_d01_y	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_y	es	Cueva de Nordfeld 1.º piso
+nrd_d01_y	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_y	tr	Nordfeld Mağarası 1K
+nrd_d01_z	de	Nordfeld-Höhle 1. Ebene
+nrd_d01_z	es	Cueva de Nordfeld 1.º piso
+nrd_d01_z	fr	Grotte de Nordfeld - 1er étage
+nrd_d01_z	tr	Nordfeld Mağarası 1K
+nrd_d02_a	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_a	es	Cueva de Nordfeld 2.º piso
+nrd_d02_a	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_a	tr	Nordfeld Mağarası 2K
+nrd_d02_b	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_b	es	Cueva de Nordfeld 2.º piso
+nrd_d02_b	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_b	tr	Nordfeld Mağarası 2K
+nrd_d02_c	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_c	es	Cueva de Nordfeld 2.º piso
+nrd_d02_c	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_c	tr	Nordfeld Mağarası 2K
+nrd_d02_d	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_d	es	Cueva de Nordfeld 2.º piso
+nrd_d02_d	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_d	tr	Nordfeld Mağarası 2K
+nrd_d02_y	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_y	es	Cueva de Nordfeld 2.º piso
+nrd_d02_y	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_y	tr	Nordfeld Mağarası 2K
+nrd_d02_z	de	Nordfeld-Höhle 2. Ebene
+nrd_d02_z	es	Cueva de Nordfeld 2.º piso
+nrd_d02_z	fr	Grotte de Nordfeld - 2e étage
+nrd_d02_z	tr	Nordfeld Mağarası 2K
+nrd_dun01	de	Nordfeld-Höhle 1. Ebene
+nrd_dun01	es	Cueva de Nordfeld 1.º piso
+nrd_dun01	fr	Grotte de Nordfeld - 1er étage
+nrd_dun01	tr	Nordfeld Mağarası 1. Kat
+nrd_dun02	de	Nordfeld-Höhle 2. Ebene
+nrd_dun02	es	Cueva de Nordfeld 2.º piso
+nrd_dun02	fr	Grotte de Nordfeld - 2e étage
+nrd_dun02	tr	Nordfeld Mağarası 2. Kat
+nrd_f01_a	de	Nordfeld-Grasland
+nrd_f01_a	es	Pradera de Nordfeld
+nrd_f01_a	fr	Prairie de Nordfeld
+nrd_f01_a	tr	Nordfeld Çayırı
+nrd_f01_b	de	Nordfeld-Grasland
+nrd_f01_b	es	Pradera de Nordfeld
+nrd_f01_b	fr	Prairie de Nordfeld
+nrd_f01_b	tr	Nordfeld Çayırı
+nrd_f01_c	de	Nordfeld-Grasland
+nrd_f01_c	es	Pradera de Nordfeld
+nrd_f01_c	fr	Prairie de Nordfeld
+nrd_f01_c	tr	Nordfeld Çayırı
+nrd_f01_d	de	Nordfeld-Grasland
+nrd_f01_d	es	Pradera de Nordfeld
+nrd_f01_d	fr	Prairie de Nordfeld
+nrd_f01_d	tr	Nordfeld Çayırı
+nrd_f01_y	de	Nordfeld-Grasland
+nrd_f01_y	es	Pradera de Nordfeld
+nrd_f01_y	fr	Prairie de Nordfeld
+nrd_f01_y	tr	Nordfeld Çayırı
+nrd_f01_z	de	Nordfeld-Grasland
+nrd_f01_z	es	Pradera de Nordfeld
+nrd_f01_z	fr	Prairie de Nordfeld
+nrd_f01_z	tr	Nordfeld Çayırı
+nrd_f02_a	de	Nordfeld-Hügel
+nrd_f02_a	es	Colina de Nordfeld
+nrd_f02_a	fr	Colline de Nordfeld
+nrd_f02_a	tr	Nordfeld Tepesi
+nrd_f02_b	de	Nordfeld-Hügel
+nrd_f02_b	es	Colina de Nordfeld
+nrd_f02_b	fr	Colline de Nordfeld
+nrd_f02_b	tr	Nordfeld Tepesi
+nrd_f02_c	de	Nordfeld-Hügel
+nrd_f02_c	es	Colina de Nordfeld
+nrd_f02_c	fr	Colline de Nordfeld
+nrd_f02_c	tr	Nordfeld Tepesi
+nrd_f02_d	de	Nordfeld-Hügel
+nrd_f02_d	es	Colina de Nordfeld
+nrd_f02_d	fr	Colline de Nordfeld
+nrd_f02_d	tr	Nordfeld Tepesi
+nrd_f02_y	de	Nordfeld-Hügel
+nrd_f02_y	es	Colina de Nordfeld
+nrd_f02_y	fr	Colline de Nordfeld
+nrd_f02_y	tr	Nordfeld Tepesi
+nrd_f02_z	de	Nordfeld-Hügel
+nrd_f02_z	es	Colina de Nordfeld
+nrd_f02_z	fr	Colline de Nordfeld
+nrd_f02_z	tr	Nordfeld Tepesi
+nrd_fild01	de	Nordfeld-Grasland
+nrd_fild01	es	Pradera de Nordfeld
+nrd_fild01	fr	Prairie de Nordfeld
+nrd_fild01	tr	Nordfeld Çayırı
+nrd_fild02	de	Nordfeld-Hügel
+nrd_fild02	es	Colina de Nordfeld
+nrd_fild02	fr	Colline de Nordfeld
+nrd_fild02	tr	Nordfeld Tepesi
+nrd_in	de	Inneres von Nordfeld
+nrd_in	es	Interior de Nordfeld
+nrd_in	fr	Intérieur de Nordfeld
+nrd_in	tr	Nordfeld İçi
+orc_d01_a	de	Ork-Untergrundhöhle U1
+orc_d01_a	es	Cueva de Orcos, piso 1
+orc_d01_a	fr	Grotte souterraine des orcs – SS1
+orc_d01_a	th	Orc Dungeon 1F
+orc_d01_a	tr	Ork Yeraltı Mağarası 1K
+orc_d01_b	de	Ork-Untergrundhöhle U1
+orc_d01_b	es	Cueva de Orcos, piso 1
+orc_d01_b	fr	Grotte souterraine des orcs – SS1
+orc_d01_b	th	Orc Dungeon 1F
+orc_d01_b	tr	Ork Yeraltı Mağarası 1K
+orc_d01_c	de	Ork-Untergrundhöhle U1
+orc_d01_c	es	Cueva de Orcos, piso 1
+orc_d01_c	fr	Grotte souterraine des orcs – SS1
+orc_d01_c	th	Orc Dungeon 1F
+orc_d01_c	tr	Ork Yeraltı Mağarası 1K
+orc_d01_d	de	Ork-Untergrundhöhle U1
+orc_d01_d	es	Cueva de Orcos, piso 1
+orc_d01_d	fr	Grotte souterraine des orcs – SS1
+orc_d01_d	th	Orc Dungeon 1F
+orc_d01_d	tr	Ork Yeraltı Mağarası 1K
+orc_d01_y	de	Ork-Untergrundhöhle U1
+orc_d01_y	es	Cueva de Orcos, piso 1
+orc_d01_y	fr	Grotte souterraine des orcs – SS1
+orc_d01_y	th	Orc Dungeon 1F
+orc_d01_y	tr	Ork Yeraltı Mağarası 1K
+orc_d01_z	de	Ork-Untergrundhöhle U1
+orc_d01_z	es	Cueva de Orcos, piso 1
+orc_d01_z	fr	Grotte souterraine des orcs – SS1
+orc_d01_z	th	Orc Dungeon 1F
+orc_d01_z	tr	Ork Yeraltı Mağarası 1K
+orc_d02_a	de	Ork-Untergrundhöhle U2
+orc_d02_a	es	Cueva de Orcos, piso 2
+orc_d02_a	fr	Grotte souterraine des orcs – SS2
+orc_d02_a	th	Orc Dungeon 2F
+orc_d02_a	tr	Ork Yeraltı Mağarası 2K
+orc_d02_b	de	Ork-Untergrundhöhle U2
+orc_d02_b	es	Cueva de Orcos, piso 2
+orc_d02_b	fr	Grotte souterraine des orcs – SS2
+orc_d02_b	th	Orc Dungeon 2F
+orc_d02_b	tr	Ork Yeraltı Mağarası 2K
+orc_d02_c	de	Ork-Untergrundhöhle U2
+orc_d02_c	es	Cueva de Orcos, piso 2
+orc_d02_c	fr	Grotte souterraine des orcs – SS2
+orc_d02_c	th	Orc Dungeon 2F
+orc_d02_c	tr	Ork Yeraltı Mağarası 2K
+orc_d02_d	de	Ork-Untergrundhöhle U2
+orc_d02_d	es	Cueva de Orcos, piso 2
+orc_d02_d	fr	Grotte souterraine des orcs – SS2
+orc_d02_d	th	Orc Dungeon 2F
+orc_d02_d	tr	Ork Yeraltı Mağarası 2K
+orc_d02_y	de	Ork-Untergrundhöhle U2
+orc_d02_y	es	Cueva de Orcos, piso 2
+orc_d02_y	fr	Grotte souterraine des orcs – SS2
+orc_d02_y	th	Orc Dungeon 2F
+orc_d02_y	tr	Ork Yeraltı Mağarası 2K
+orc_d02_z	de	Ork-Untergrundhöhle U2
+orc_d02_z	es	Cueva de Orcos, piso 2
+orc_d02_z	fr	Grotte souterraine des orcs – SS2
+orc_d02_z	th	Orc Dungeon 2F
+orc_d02_z	tr	Ork Yeraltı Mağarası 2K
+orcsdun01	de	Ork-Untergrundhöhle U1
+orcsdun01	es	Cueva de Orcos, piso 1
+orcsdun01	fr	Grotte souterraine des orcs – SS1
+orcsdun01	th	Orc Dungeon 1F
+orcsdun01	tr	Ork Yeraltı Mağarası 1K
+orcsdun02	de	Ork-Untergrundhöhle U2
+orcsdun02	es	Cueva de Orcos, piso 2
+orcsdun02	fr	Grotte souterraine des orcs – SS2
+orcsdun02	th	Orc Dungeon 2F
+orcsdun02	tr	Ork Yeraltı Mağarası 2K
+pay_arche	de	Payon-Bogenschützendorf
+pay_arche	es	Aldea de los Arqueros de Payon
+pay_arche	fr	Village des archers de Payon
+pay_arche	tr	Payon Okçu Köyü
+pay_d00_a	de	Payon-Höhle U1
+pay_d00_a	es	Cueva de Payon, piso 1
+pay_d00_a	fr	Grotte de Payon – SS1
+pay_d00_a	tr	Payon Mağarası 1K
+pay_d00_b	de	Payon-Höhle U1
+pay_d00_b	es	Cueva de Payon, piso 1
+pay_d00_b	fr	Grotte de Payon – SS1
+pay_d00_b	tr	Payon Mağarası 1K
+pay_d00_c	de	Payon-Höhle U1
+pay_d00_c	es	Cueva de Payon, piso 1
+pay_d00_c	fr	Grotte de Payon – Étage 1
+pay_d00_c	tr	Payon Mağarası 1K
+pay_d00_d	de	Payon-Höhle U1
+pay_d00_d	es	Cueva de Payon, piso 1
+pay_d00_d	fr	Grotte de Payon – Étage 1
+pay_d00_d	tr	Payon Mağarası 1K
+pay_d00_y	de	Payon-Höhle U1
+pay_d00_y	es	Cueva de Payon, piso 1
+pay_d00_y	fr	Grotte de Payon – Étage 1
+pay_d00_y	tr	Payon Mağarası 1K
+pay_d00_z	de	Payon-Höhle U1
+pay_d00_z	es	Cueva de Payon, piso 1
+pay_d00_z	fr	Grotte de Payon – SS1
+pay_d00_z	tr	Payon Mağarası 1K
+pay_d01_a	de	Payon-Höhle U2
+pay_d01_a	es	Cueva de Payon, piso 2
+pay_d01_a	fr	Grotte de Payon – SS2
+pay_d01_a	tr	Payon Mağarası 2K
+pay_d01_b	de	Payon-Höhle U2
+pay_d01_b	es	Cueva de Payon, piso 2
+pay_d01_b	fr	Grotte de Payon – SS2
+pay_d01_b	tr	Payon Mağarası 2K
+pay_d01_c	de	Payon-Höhle U2
+pay_d01_c	es	Cueva de Payon, piso 2
+pay_d01_c	fr	Grotte de Payon – Étage 2
+pay_d01_c	tr	Payon Mağarası 2K
+pay_d01_d	de	Payon-Höhle U2
+pay_d01_d	es	Cueva de Payon, piso 2
+pay_d01_d	fr	Grotte de Payon – Étage 2
+pay_d01_d	tr	Payon Mağarası 2K
+pay_d01_y	de	Payon-Höhle U2
+pay_d01_y	es	Cueva de Payon, piso 2
+pay_d01_y	fr	Grotte de Payon – Étage 2
+pay_d01_y	tr	Payon Mağarası 2K
+pay_d01_z	de	Payon-Höhle U2
+pay_d01_z	es	Cueva de Payon, piso 2
+pay_d01_z	fr	Grotte de Payon – SS2
+pay_d01_z	tr	Payon Mağarası 2K
+pay_d02_a	de	Payon-Höhle U3
+pay_d02_a	es	Cueva de Payon, piso 3
+pay_d02_a	fr	Grotte de Payon – SS3
+pay_d02_a	tr	Payon Mağarası 3K
+pay_d02_b	de	Payon-Höhle U3
+pay_d02_b	es	Cueva de Payon, piso 3
+pay_d02_b	fr	Grotte de Payon – SS3
+pay_d02_b	tr	Payon Mağarası 3K
+pay_d02_c	de	Payon-Höhle U3
+pay_d02_c	es	Cueva de Payon, piso 3
+pay_d02_c	fr	Grotte de Payon – Étage 3
+pay_d02_c	tr	Payon Mağarası 3K
+pay_d02_d	de	Payon-Höhle U3
+pay_d02_d	es	Cueva de Payon, piso 3
+pay_d02_d	fr	Grotte de Payon – Étage 3
+pay_d02_d	tr	Payon Mağarası 3K
+pay_d02_y	de	Payon-Höhle U3
+pay_d02_y	es	Cueva de Payon, piso 3
+pay_d02_y	fr	Grotte de Payon – Étage 3
+pay_d02_y	tr	Payon Mağarası 3K
+pay_d02_z	de	Payon-Höhle U3
+pay_d02_z	es	Cueva de Payon, piso 3
+pay_d02_z	fr	Grotte de Payon – SS3
+pay_d02_z	tr	Payon Mağarası 3K
+pay_d03_a	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_a	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_a	fr	Grotte de Payon – SS4 (Village abandonné)
+pay_d03_a	th	Payon Cave 4F - Abandoned Village
+pay_d03_a	tr	Payon Mağarası 4K - Metruk Köy
+pay_d03_b	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_b	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_b	fr	Grotte de Payon – SS4 (Village abandonné)
+pay_d03_b	th	Payon Cave 4F - Abandoned Village
+pay_d03_b	tr	Payon Mağarası 4K - Metruk Köy
+pay_d03_c	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_c	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_c	fr	Grotte de Payon (Village abandonné) – Étage 4
+pay_d03_c	th	Payon Cave 4F - Abandoned Village
+pay_d03_c	tr	Payon Mağarası 4K - Metruk Köy
+pay_d03_d	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_d	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_d	fr	Grotte de Payon (Village abandonné) – Étage 4
+pay_d03_d	th	Payon Cave 4F - Abandoned Village
+pay_d03_d	tr	Payon Mağarası 4K - Metruk Köy
+pay_d03_y	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_y	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_y	fr	Grotte de Payon (Village abandonné) – Étage 4
+pay_d03_y	th	Payon Cave 4F - Abandoned Village
+pay_d03_y	tr	Payon Mağarası 4K - Metruk Köy
+pay_d03_z	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_d03_z	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_d03_z	fr	Grotte de Payon – SS4 (Village abandonné)
+pay_d03_z	th	Payon Cave 4F - Abandoned Village
+pay_d03_z	tr	Payon Mağarası 4K - Metruk Köy
+pay_d04_a	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_a	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_a	fr	Grotte de Payon – SS5 (Village abandonné)
+pay_d04_a	th	Payon Cave 5F - Abandoned Village
+pay_d04_a	tr	Payon Mağarası 5K - Metruk Köy
+pay_d04_b	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_b	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_b	fr	Grotte de Payon – SS5 (Village abandonné)
+pay_d04_b	th	Payon Cave 5F - Abandoned Village
+pay_d04_b	tr	Payon Mağarası 5K - Metruk Köy
+pay_d04_c	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_c	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_c	fr	Grotte de Payon (Village abandonné) – Étage 5
+pay_d04_c	th	Payon Cave 5F - Abandoned Village
+pay_d04_c	tr	Payon Mağarası 5K - Metruk Köy
+pay_d04_d	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_d	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_d	fr	Grotte de Payon (Village abandonné) – Étage 5
+pay_d04_d	th	Payon Cave 5F - Abandoned Village
+pay_d04_d	tr	Payon Mağarası 5K - Metruk Köy
+pay_d04_y	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_y	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_y	fr	Grotte de Payon (Village abandonné) – Étage 5
+pay_d04_y	th	Payon Cave 5F - Abandoned Village
+pay_d04_y	tr	Payon Mağarası 5K - Metruk Köy
+pay_d04_z	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_d04_z	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_d04_z	fr	Grotte de Payon – SS5 (Village abandonné)
+pay_d04_z	th	Payon Cave 5F - Abandoned Village
+pay_d04_z	tr	Payon Mağarası 5K - Metruk Köy
+pay_dc01	de	Payon-Höhle U1
+pay_dc01	es	Cueva de Payon, piso 1
+pay_dc01	fr	Grotte de Payon – SS1
+pay_dc01	tr	Payon Mağarası 1K
+pay_dc02	de	Geheimer Ort
+pay_dc02	es	Lugar Secreto
+pay_dc02	fr	Lieu secret
+pay_dc02	tr	Gizli Mekân
+pay_dun00	de	Payon-Höhle U1
+pay_dun00	es	Cueva de Payon, piso 1
+pay_dun00	fr	Grotte de Payon – SS1
+pay_dun00	tr	Payon Mağarası 1K
+pay_dun01	de	Payon-Höhle U2
+pay_dun01	es	Cueva de Payon, piso 2
+pay_dun01	fr	Grotte de Payon – SS2
+pay_dun01	tr	Payon Mağarası 2K
+pay_dun02	de	Payon-Höhle U3
+pay_dun02	es	Cueva de Payon, piso 3
+pay_dun02	fr	Grotte de Payon – SS3
+pay_dun02	tr	Payon Mağarası 3K
+pay_dun03	de	Payon-Höhle U4 (Verlassenes Dorf)
+pay_dun03	es	Cueva de Payon, piso 4 (aldea abandonada)
+pay_dun03	fr	Grotte de Payon – SS4 (Village abandonné)
+pay_dun03	th	Payon Cave 4F - Abandoned Village
+pay_dun03	tr	Payon Mağarası 4K - Metruk Köy
+pay_dun04	de	Payon-Höhle U5 (Verlassenes Dorf)
+pay_dun04	es	Cueva de Payon, piso 5 (aldea abandonada)
+pay_dun04	fr	Grotte de Payon – SS5 (Village abandonné)
+pay_dun04	th	Payon Cave 5F - Abandoned Village
+pay_dun04	tr	Payon Mağarası 5K - Metruk Köy
+pay_f01_a	de	Payon-Wald
+pay_f01_a	es	Bosque de Payon
+pay_f01_a	fr	Forêt de Payon
+pay_f01_a	tr	Payon Ormanı
+pay_f01_b	de	Payon-Wald
+pay_f01_b	es	Bosque de Payon
+pay_f01_b	fr	Forêt de Payon
+pay_f01_b	tr	Payon Ormanı
+pay_f01_c	de	Payon-Wald
+pay_f01_c	es	Bosque de Payon
+pay_f01_c	fr	Forêt de Payon
+pay_f01_c	tr	Payon Ormanı
+pay_f01_d	de	Payon-Wald
+pay_f01_d	es	Bosque de Payon
+pay_f01_d	fr	Forêt de Payon
+pay_f01_d	tr	Payon Ormanı
+pay_f01_y	de	Payon-Wald
+pay_f01_y	es	Bosque de Payon
+pay_f01_y	fr	Forêt de Payon
+pay_f01_y	tr	Payon Ormanı
+pay_f01_z	de	Payon-Wald
+pay_f01_z	es	Bosque de Payon
+pay_f01_z	fr	Forêt de Payon
+pay_f01_z	tr	Payon Ormanı
+pay_f02_a	de	Payon-Wald
+pay_f02_a	es	Bosque de Payon
+pay_f02_a	fr	Forêt de Payon
+pay_f02_a	tr	Payon Ormanı
+pay_f02_b	de	Payon-Wald
+pay_f02_b	es	Bosque de Payon
+pay_f02_b	fr	Forêt de Payon
+pay_f02_b	tr	Payon Ormanı
+pay_f02_c	de	Payon-Wald
+pay_f02_c	es	Bosque de Payon
+pay_f02_c	fr	Forêt de Payon
+pay_f02_c	tr	Payon Ormanı
+pay_f02_d	de	Payon-Wald
+pay_f02_d	es	Bosque de Payon
+pay_f02_d	fr	Forêt de Payon
+pay_f02_d	tr	Payon Ormanı
+pay_f02_y	de	Payon-Wald
+pay_f02_y	es	Bosque de Payon
+pay_f02_y	fr	Forêt de Payon
+pay_f02_y	tr	Payon Ormanı
+pay_f02_z	de	Payon-Wald
+pay_f02_z	es	Bosque de Payon
+pay_f02_z	fr	Forêt de Payon
+pay_f02_z	tr	Payon Ormanı
+pay_f03_a	de	Payon-Wald
+pay_f03_a	es	Bosque de Payon
+pay_f03_a	fr	Forêt de Payon
+pay_f03_a	tr	Payon Ormanı
+pay_f03_b	de	Payon-Wald
+pay_f03_b	es	Bosque de Payon
+pay_f03_b	fr	Forêt de Payon
+pay_f03_b	tr	Payon Ormanı
+pay_f03_c	de	Payon-Wald
+pay_f03_c	es	Bosque de Payon
+pay_f03_c	fr	Forêt de Payon
+pay_f03_c	tr	Payon Ormanı
+pay_f03_d	de	Payon-Wald
+pay_f03_d	es	Bosque de Payon
+pay_f03_d	fr	Forêt de Payon
+pay_f03_d	tr	Payon Ormanı
+pay_f03_y	de	Payon-Wald
+pay_f03_y	es	Bosque de Payon
+pay_f03_y	fr	Forêt de Payon
+pay_f03_y	tr	Payon Ormanı
+pay_f03_z	de	Payon-Wald
+pay_f03_z	es	Bosque de Payon
+pay_f03_z	fr	Forêt de Payon
+pay_f03_z	tr	Payon Ormanı
+pay_f04_a	de	Sograt-Wüste
+pay_f04_a	es	Desierto Sograt
+pay_f04_a	fr	Désert de Sograt
+pay_f04_a	tr	Sograt Çölü
+pay_f04_b	de	Sograt-Wüste
+pay_f04_b	es	Desierto Sograt
+pay_f04_b	fr	Désert de Sograt
+pay_f04_b	tr	Sograt Çölü
+pay_f04_c	de	Sograt-Wüste
+pay_f04_c	es	Desierto Sograt
+pay_f04_c	fr	Désert de Sograt
+pay_f04_c	tr	Sograt Çölü
+pay_f04_d	de	Sograt-Wüste
+pay_f04_d	es	Desierto Sograt
+pay_f04_d	fr	Désert de Sograt
+pay_f04_d	tr	Sograt Çölü
+pay_f04_y	de	Sograt-Wüste
+pay_f04_y	es	Desierto Sograt
+pay_f04_y	fr	Désert de Sograt
+pay_f04_y	tr	Sograt Çölü
+pay_f04_z	de	Sograt-Wüste
+pay_f04_z	es	Desierto Sograt
+pay_f04_z	fr	Désert de Sograt
+pay_f04_z	tr	Sograt Çölü
+pay_f06_a	de	Payon-Wald
+pay_f06_a	es	Bosque de Payon
+pay_f06_a	fr	Forêt de Payon
+pay_f06_a	tr	Payon Ormanı
+pay_f06_b	de	Payon-Wald
+pay_f06_b	es	Bosque de Payon
+pay_f06_b	fr	Forêt de Payon
+pay_f06_b	tr	Payon Ormanı
+pay_f06_c	de	Payon-Wald
+pay_f06_c	es	Bosque de Payon
+pay_f06_c	fr	Forêt de Payon
+pay_f06_c	tr	Payon Ormanı
+pay_f06_d	de	Payon-Wald
+pay_f06_d	es	Bosque de Payon
+pay_f06_d	fr	Forêt de Payon
+pay_f06_d	tr	Payon Ormanı
+pay_f06_y	de	Payon-Wald
+pay_f06_y	es	Bosque de Payon
+pay_f06_y	fr	Forêt de Payon
+pay_f06_y	tr	Payon Ormanı
+pay_f06_z	de	Payon-Wald
+pay_f06_z	es	Bosque de Payon
+pay_f06_z	fr	Forêt de Payon
+pay_f06_z	tr	Payon Ormanı
+pay_f07_a	de	Payon-Wald
+pay_f07_a	es	Bosque de Payon
+pay_f07_a	fr	Forêt de Payon
+pay_f07_a	tr	Payon Ormanı
+pay_f07_b	de	Payon-Wald
+pay_f07_b	es	Bosque de Payon
+pay_f07_b	fr	Forêt de Payon
+pay_f07_b	tr	Payon Ormanı
+pay_f07_c	de	Payon-Wald
+pay_f07_c	es	Bosque de Payon
+pay_f07_c	fr	Forêt de Payon
+pay_f07_c	tr	Payon Ormanı
+pay_f07_d	de	Payon-Wald
+pay_f07_d	es	Bosque de Payon
+pay_f07_d	fr	Forêt de Payon
+pay_f07_d	tr	Payon Ormanı
+pay_f07_y	de	Payon-Wald
+pay_f07_y	es	Bosque de Payon
+pay_f07_y	fr	Forêt de Payon
+pay_f07_y	tr	Payon Ormanı
+pay_f07_z	de	Payon-Wald
+pay_f07_z	es	Bosque de Payon
+pay_f07_z	fr	Forêt de Payon
+pay_f07_z	tr	Payon Ormanı
+pay_f08_a	de	Payon-Wald
+pay_f08_a	es	Bosque de Payon
+pay_f08_a	fr	Forêt de Payon
+pay_f08_a	tr	Payon Ormanı
+pay_f08_b	de	Payon-Wald
+pay_f08_b	es	Bosque de Payon
+pay_f08_b	fr	Forêt de Payon
+pay_f08_b	tr	Payon Ormanı
+pay_f08_c	de	Payon-Wald
+pay_f08_c	es	Bosque de Payon
+pay_f08_c	fr	Forêt de Payon
+pay_f08_c	tr	Payon Ormanı
+pay_f08_d	de	Payon-Wald
+pay_f08_d	es	Bosque de Payon
+pay_f08_d	fr	Forêt de Payon
+pay_f08_d	tr	Payon Ormanı
+pay_f08_y	de	Payon-Wald
+pay_f08_y	es	Bosque de Payon
+pay_f08_y	fr	Forêt de Payon
+pay_f08_y	tr	Payon Ormanı
+pay_f08_z	de	Payon-Wald
+pay_f08_z	es	Bosque de Payon
+pay_f08_z	fr	Forêt de Payon
+pay_f08_z	tr	Payon Ormanı
+pay_f09_a	de	Payon-Wald
+pay_f09_a	es	Bosque de Payon
+pay_f09_a	fr	Forêt de Payon
+pay_f09_a	tr	Payon Ormanı
+pay_f09_b	de	Payon-Wald
+pay_f09_b	es	Bosque de Payon
+pay_f09_b	fr	Forêt de Payon
+pay_f09_b	tr	Payon Ormanı
+pay_f09_c	de	Payon-Wald
+pay_f09_c	es	Bosque de Payon
+pay_f09_c	fr	Forêt de Payon
+pay_f09_c	tr	Payon Ormanı
+pay_f09_d	de	Payon-Wald
+pay_f09_d	es	Bosque de Payon
+pay_f09_d	fr	Forêt de Payon
+pay_f09_d	tr	Payon Ormanı
+pay_f09_y	de	Payon-Wald
+pay_f09_y	es	Bosque de Payon
+pay_f09_y	fr	Forêt de Payon
+pay_f09_y	tr	Payon Ormanı
+pay_f09_z	de	Payon-Wald
+pay_f09_z	es	Bosque de Payon
+pay_f09_z	fr	Forêt de Payon
+pay_f09_z	tr	Payon Ormanı
+pay_f10_a	de	Payon-Wald
+pay_f10_a	es	Bosque de Payon
+pay_f10_a	fr	Forêt de Payon
+pay_f10_a	tr	Payon Ormanı
+pay_f10_b	de	Payon-Wald
+pay_f10_b	es	Bosque de Payon
+pay_f10_b	fr	Forêt de Payon
+pay_f10_b	tr	Payon Ormanı
+pay_f10_c	de	Payon-Wald
+pay_f10_c	es	Bosque de Payon
+pay_f10_c	fr	Forêt de Payon
+pay_f10_c	tr	Payon Ormanı
+pay_f10_d	de	Payon-Wald
+pay_f10_d	es	Bosque de Payon
+pay_f10_d	fr	Forêt de Payon
+pay_f10_d	tr	Payon Ormanı
+pay_f10_y	de	Payon-Wald
+pay_f10_y	es	Bosque de Payon
+pay_f10_y	fr	Forêt de Payon
+pay_f10_y	tr	Payon Ormanı
+pay_f10_z	de	Payon-Wald
+pay_f10_z	es	Bosque de Payon
+pay_f10_z	fr	Forêt de Payon
+pay_f10_z	tr	Payon Ormanı
+pay_fild01	de	Payon-Wald
+pay_fild01	es	Bosque de Payon
+pay_fild01	fr	Forêt de Payon
+pay_fild01	tr	Payon Ormanı
+pay_fild02	de	Payon-Wald
+pay_fild02	es	Bosque de Payon
+pay_fild02	fr	Forêt de Payon
+pay_fild02	tr	Payon Ormanı
+pay_fild03	de	Payon-Wald
+pay_fild03	es	Bosque de Payon
+pay_fild03	fr	Forêt de Payon
+pay_fild03	tr	Payon Ormanı
+pay_fild04	de	Sograt-Wüste
+pay_fild04	es	Desierto Sograt
+pay_fild04	fr	Désert de Sograt
+pay_fild04	tr	Sograt Çölü
+pay_fild06	de	Payon-Wald
+pay_fild06	es	Bosque de Payon
+pay_fild06	fr	Forêt de Payon
+pay_fild06	tr	Payon Ormanı
+pay_fild07	de	Payon-Wald
+pay_fild07	es	Bosque de Payon
+pay_fild07	fr	Forêt de Payon
+pay_fild07	tr	Payon Ormanı
+pay_fild08	de	Payon-Wald
+pay_fild08	es	Bosque de Payon
+pay_fild08	fr	Forêt de Payon
+pay_fild08	tr	Payon Ormanı
+pay_fild09	de	Payon-Wald
+pay_fild09	es	Bosque de Payon
+pay_fild09	fr	Forêt de Payon
+pay_fild09	tr	Payon Ormanı
+pay_fild10	de	Payon-Wald
+pay_fild10	es	Bosque de Payon
+pay_fild10	fr	Forêt de Payon
+pay_fild10	tr	Payon Ormanı
+pay_gld	de	Greenwood-See
+pay_gld	es	Lago Greenwood
+pay_gld	fr	Lac de Greenwood
+pay_gld	tr	Greenwood Gölü
+pay_mk	de	Payon-Marktstraße
+pay_mk	es	Payon Centro comercial
+pay_mk	fr	Rue du marché de Payon
+pay_mk	tr	Payon Pazar Sokağı
+payg_cas01	de	Myeongjeong (Pavillon)
+payg_cas01	es	Palacio del Sol
+payg_cas01	fr	Myeongjeong (Pavillon)
+payg_cas01	th	Arbor of Light
+payg_cas01	tr	Aydınlık Çardak
+payg_cas02	de	Heiliger Palast
+payg_cas02	es	Palácio do Lago Sagrado
+payg_cas02	fr	Autel céleste
+payg_cas02	th	Garden of Heaven
+payg_cas02	tr	Cennet Sunağı
+payg_cas03	de	Heiliger Schatten
+payg_cas03	es	Palacio de las Sombras
+payg_cas03	fr	Ombre sacrée
+payg_cas03	th	Shadow of Buddha
+payg_cas03	tr	Kutsal Gölge
+payg_cas04	de	Scharlachpalast
+payg_cas04	es	Palacio Escarlata
+payg_cas04	fr	Palais écarlate
+payg_cas04	th	Red Palace
+payg_cas04	tr	Kızıl Saray
+payg_cas05	de	Bambushain-Hügel
+payg_cas05	es	Palacio de la Colina
+payg_cas05	fr	Colline du bosquet de bambous
+payg_cas05	th	Bamboo Forest Hermitage
+payg_cas05	tr	Bambu Korusu Tepesi
+payon	de	Bergstadt Payon
+payon	es	Payon, Aldea de la Montaña
+payon	fr	Payon, la ville de montagne
+payon	tr	Dağ Şehri Payon
+payon_in01	de	Payon - Innenbereich
+payon_in01	es	Interior de Payon
+payon_in01	fr	Intérieur de Payon
+payon_in01	tr	Payon - İç
+payon_in02	de	Payon - Innenbereich
+payon_in02	es	Interior de Payon
+payon_in02	fr	Intérieur de Payon
+payon_in02	tr	Payon - İç
+payon_in03	de	Payon - Innenbereich
+payon_in03	es	Interior de Payon
+payon_in03	fr	Intérieur de Payon
+payon_in03	tr	Payon - İç
+pbse	de	Baby-Hai-Spielplatz
+pbse	es	Parque infantil de Tiburón Bebé
+pbse	fr	Aire de jeux de Baby Shark
+pbse	tr	Bebek Köpekbalığı Oyun Alanı
+prt_ca01	de	Prontera-Schloss U1
+prt_ca01	es	Sótano del castillo de Prontera, piso 1
+prt_ca01	fr	Château de Prontera – SS1
+prt_ca01	th	Underground Prison 1F
+prt_ca01	tr	Prontera Kalesi B1
+prt_ca02	de	Prontera-Schloss U2
+prt_ca02	es	Sótano del castillo de Prontera, piso 2
+prt_ca02	fr	Château de Prontera – SS2
+prt_ca02	th	Underground Prison 2F
+prt_ca02	tr	Prontera Kalesi B2
+prt_cas	de	Zentralpalast von Prontera
+prt_cas	es	Palacio de Prontera
+prt_cas	fr	Palais central de Prontera
+prt_cas	th	Prontera Central Palace
+prt_cas	tr	Prontera Merkez Sarayı
+prt_cas_q	de	Prontera-Nebenpalast
+prt_cas_q	es	Palacio Anexo de Prontera
+prt_cas_q	fr	Palais annexe de Prontera
+prt_cas_q	tr	Prontera Ek Sarayı
+prt_castle	de	Prontera-Schloss - Innenbereich
+prt_castle	es	Interior del castillo de Prontera
+prt_castle	fr	Intérieur du château de Prontera
+prt_castle	tr	Prontera Kalesi - İç
+prt_church	de	Prontera-Kathedrale - Innenbereich
+prt_church	es	Interior del santuario de Prontera
+prt_church	fr	Intérieur de la cathédrale de Prontera
+prt_church	th	Inside The Sanctuary
+prt_church	tr	Prontera Katedrali - İç
+prt_d01_a	de	Unterirdischer Wasserweg U1
+prt_d01_a	es	Canal Subterráneo, piso 1
+prt_d01_a	fr	Égouts – SS1
+prt_d01_a	tr	Yeraltı Suyu Yolu 1K
+prt_d01_b	de	Unterirdischer Wasserweg U1
+prt_d01_b	es	Canal Subterráneo, piso 1
+prt_d01_b	fr	Égouts – SS1
+prt_d01_b	tr	Yeraltı Suyu Yolu 1K
+prt_d01_c	de	Unterirdischer Wasserweg U1
+prt_d01_c	es	Canal Subterráneo, piso 1
+prt_d01_c	fr	Égouts – Sous-sol 1
+prt_d01_c	tr	Yeraltı Suyu Yolu 1K
+prt_d01_d	de	Unterirdischer Wasserweg U1
+prt_d01_d	es	Canal Subterráneo, piso 1
+prt_d01_d	fr	Égouts – Sous-sol 1
+prt_d01_d	tr	Yeraltı Suyu Yolu 1K
+prt_d01_y	de	Unterirdischer Wasserweg U1
+prt_d01_y	es	Canal Subterráneo, piso 1
+prt_d01_y	fr	Égouts – Sous-sol 1
+prt_d01_y	tr	Yeraltı Suyu Yolu 1K
+prt_d01_z	de	Unterirdischer Wasserweg U1
+prt_d01_z	es	Canal Subterráneo, piso 1
+prt_d01_z	fr	Égouts – SS1
+prt_d01_z	tr	Yeraltı Suyu Yolu 1K
+prt_d02_a	de	Unterirdischer Wasserweg U2
+prt_d02_a	es	Canal Subterráneo, piso 2
+prt_d02_a	fr	Égouts – SS2
+prt_d02_a	tr	Yeraltı Suyu Yolu 2K
+prt_d02_b	de	Unterirdischer Wasserweg U2
+prt_d02_b	es	Canal Subterráneo, piso 2
+prt_d02_b	fr	Égouts – SS2
+prt_d02_b	tr	Yeraltı Suyu Yolu 2K
+prt_d02_c	de	Unterirdischer Wasserweg U2
+prt_d02_c	es	Canal Subterráneo, piso 2
+prt_d02_c	fr	Égouts – Sous-sol 2
+prt_d02_c	tr	Yeraltı Suyu Yolu 2K
+prt_d02_d	de	Unterirdischer Wasserweg U2
+prt_d02_d	es	Canal Subterráneo, piso 2
+prt_d02_d	fr	Égouts – Sous-sol 2
+prt_d02_d	tr	Yeraltı Suyu Yolu 2K
+prt_d02_y	de	Unterirdischer Wasserweg U2
+prt_d02_y	es	Canal Subterráneo, piso 2
+prt_d02_y	fr	Égouts – Sous-sol 2
+prt_d02_y	tr	Yeraltı Suyu Yolu 2K
+prt_d02_z	de	Unterirdischer Wasserweg U2
+prt_d02_z	es	Canal Subterráneo, piso 2
+prt_d02_z	fr	Égouts – SS2
+prt_d02_z	tr	Yeraltı Suyu Yolu 2K
+prt_d03_a	de	Unterirdischer Wasserweg U3
+prt_d03_a	es	Canal Subterráneo, piso 3
+prt_d03_a	fr	Égouts – SS3
+prt_d03_a	tr	Yeraltı Suyu Yolu 3K
+prt_d03_b	de	Unterirdischer Wasserweg U3
+prt_d03_b	es	Canal Subterráneo, piso 3
+prt_d03_b	fr	Égouts – SS3
+prt_d03_b	tr	Yeraltı Suyu Yolu 3K
+prt_d03_c	de	Unterirdischer Wasserweg U3
+prt_d03_c	es	Canal Subterráneo, piso 3
+prt_d03_c	fr	Égouts – Sous-sol 3
+prt_d03_c	tr	Yeraltı Suyu Yolu 3K
+prt_d03_d	de	Unterirdischer Wasserweg U3
+prt_d03_d	es	Canal Subterráneo, piso 3
+prt_d03_d	fr	Égouts – Sous-sol 3
+prt_d03_d	tr	Yeraltı Suyu Yolu 3K
+prt_d03_y	de	Unterirdischer Wasserweg U3
+prt_d03_y	es	Canal Subterráneo, piso 3
+prt_d03_y	fr	Égouts – Sous-sol 3
+prt_d03_y	tr	Yeraltı Suyu Yolu 3K
+prt_d03_z	de	Unterirdischer Wasserweg U3
+prt_d03_z	es	Canal Subterráneo, piso 3
+prt_d03_z	fr	Égouts – SS3
+prt_d03_z	tr	Yeraltı Suyu Yolu 3K
+prt_d04_a	de	Unterirdischer Wasserweg U4
+prt_d04_a	es	Canal Subterráneo, piso 4
+prt_d04_a	fr	Égouts – SS4
+prt_d04_a	tr	Yeraltı Suyu Yolu 4K
+prt_d04_b	de	Unterirdischer Wasserweg U4
+prt_d04_b	es	Canal Subterráneo, piso 4
+prt_d04_b	fr	Égouts – SS4
+prt_d04_b	tr	Yeraltı Suyu Yolu 4K
+prt_d04_c	de	Unterirdischer Wasserweg U4
+prt_d04_c	es	Canal Subterráneo, piso 4
+prt_d04_c	fr	Égouts – Sous-sol 4
+prt_d04_c	tr	Yeraltı Suyu Yolu 4K
+prt_d04_d	de	Unterirdischer Wasserweg U4
+prt_d04_d	es	Canal Subterráneo, piso 4
+prt_d04_d	fr	Égouts – Sous-sol 4
+prt_d04_d	tr	Yeraltı Suyu Yolu 4K
+prt_d04_y	de	Unterirdischer Wasserweg U4
+prt_d04_y	es	Canal Subterráneo, piso 4
+prt_d04_y	fr	Égouts – Sous-sol 4
+prt_d04_y	tr	Yeraltı Suyu Yolu 4K
+prt_d04_z	de	Unterirdischer Wasserweg U4
+prt_d04_z	es	Canal Subterráneo, piso 4
+prt_d04_z	fr	Égouts – SS4
+prt_d04_z	tr	Yeraltı Suyu Yolu 4K
+prt_f00_a	de	Prontera-Feld
+prt_f00_a	es	Campo de Prontera
+prt_f00_a	fr	Plaine de Prontera
+prt_f00_a	tr	Prontera Düzlüğü
+prt_f00_b	de	Prontera-Feld
+prt_f00_b	es	Campo de Prontera
+prt_f00_b	fr	Plaine de Prontera
+prt_f00_b	tr	Prontera Düzlüğü
+prt_f00_c	de	Prontera-Feld
+prt_f00_c	es	Campo de Prontera
+prt_f00_c	fr	Plaine de Prontera
+prt_f00_c	tr	Prontera Düzlüğü
+prt_f00_d	de	Prontera-Feld
+prt_f00_d	es	Campo de Prontera
+prt_f00_d	fr	Plaine de Prontera
+prt_f00_d	tr	Prontera Düzlüğü
+prt_f00_y	de	Prontera-Feld
+prt_f00_y	es	Campo de Prontera
+prt_f00_y	fr	Plaine de Prontera
+prt_f00_y	tr	Prontera Düzlüğü
+prt_f00_z	de	Prontera-Feld
+prt_f00_z	es	Campo de Prontera
+prt_f00_z	fr	Plaine de Prontera
+prt_f00_z	tr	Prontera Düzlüğü
+prt_f01_a	de	Prontera-Feld
+prt_f01_a	es	Campo de Prontera
+prt_f01_a	fr	Plaine de Prontera
+prt_f01_a	tr	Prontera Düzlüğü
+prt_f01_b	de	Prontera-Feld
+prt_f01_b	es	Campo de Prontera
+prt_f01_b	fr	Plaine de Prontera
+prt_f01_b	tr	Prontera Düzlüğü
+prt_f01_c	de	Prontera-Feld
+prt_f01_c	es	Campo de Prontera
+prt_f01_c	fr	Plaine de Prontera
+prt_f01_c	tr	Prontera Düzlüğü
+prt_f01_d	de	Prontera-Feld
+prt_f01_d	es	Campo de Prontera
+prt_f01_d	fr	Plaine de Prontera
+prt_f01_d	tr	Prontera Düzlüğü
+prt_f01_y	de	Prontera-Feld
+prt_f01_y	es	Campo de Prontera
+prt_f01_y	fr	Plaine de Prontera
+prt_f01_y	tr	Prontera Düzlüğü
+prt_f01_z	de	Prontera-Feld
+prt_f01_z	es	Campo de Prontera
+prt_f01_z	fr	Plaine de Prontera
+prt_f01_z	tr	Prontera Düzlüğü
+prt_f02_a	de	Prontera-Feld
+prt_f02_a	es	Campo de Prontera
+prt_f02_a	fr	Plaine de Prontera
+prt_f02_a	tr	Prontera Düzlüğü
+prt_f02_b	de	Prontera-Feld
+prt_f02_b	es	Campo de Prontera
+prt_f02_b	fr	Plaine de Prontera
+prt_f02_b	tr	Prontera Düzlüğü
+prt_f02_c	de	Prontera-Feld
+prt_f02_c	es	Campo de Prontera
+prt_f02_c	fr	Plaine de Prontera
+prt_f02_c	tr	Prontera Düzlüğü
+prt_f02_d	de	Prontera-Feld
+prt_f02_d	es	Campo de Prontera
+prt_f02_d	fr	Plaine de Prontera
+prt_f02_d	tr	Prontera Düzlüğü
+prt_f02_y	de	Prontera-Feld
+prt_f02_y	es	Campo de Prontera
+prt_f02_y	fr	Plaine de Prontera
+prt_f02_y	tr	Prontera Düzlüğü
+prt_f02_z	de	Prontera-Feld
+prt_f02_z	es	Campo de Prontera
+prt_f02_z	fr	Plaine de Prontera
+prt_f02_z	tr	Prontera Düzlüğü
+prt_f03_a	de	Prontera-Feld
+prt_f03_a	es	Campo de Prontera
+prt_f03_a	fr	Plaine de Prontera
+prt_f03_a	tr	Prontera Düzlüğü
+prt_f03_b	de	Prontera-Feld
+prt_f03_b	es	Campo de Prontera
+prt_f03_b	fr	Plaine de Prontera
+prt_f03_b	tr	Prontera Düzlüğü
+prt_f03_c	de	Prontera-Feld
+prt_f03_c	es	Campo de Prontera
+prt_f03_c	fr	Plaine de Prontera
+prt_f03_c	tr	Prontera Düzlüğü
+prt_f03_d	de	Prontera-Feld
+prt_f03_d	es	Campo de Prontera
+prt_f03_d	fr	Plaine de Prontera
+prt_f03_d	tr	Prontera Düzlüğü
+prt_f03_y	de	Prontera-Feld
+prt_f03_y	es	Campo de Prontera
+prt_f03_y	fr	Plaine de Prontera
+prt_f03_y	tr	Prontera Düzlüğü
+prt_f03_z	de	Prontera-Feld
+prt_f03_z	es	Campo de Prontera
+prt_f03_z	fr	Plaine de Prontera
+prt_f03_z	tr	Prontera Düzlüğü
+prt_f04_a	de	Prontera-Feld
+prt_f04_a	es	Campo de Prontera
+prt_f04_a	fr	Plaine de Prontera
+prt_f04_a	tr	Prontera Düzlüğü
+prt_f04_b	de	Prontera-Feld
+prt_f04_b	es	Campo de Prontera
+prt_f04_b	fr	Plaine de Prontera
+prt_f04_b	tr	Prontera Düzlüğü
+prt_f04_c	de	Prontera-Feld
+prt_f04_c	es	Campo de Prontera
+prt_f04_c	fr	Plaine de Prontera
+prt_f04_c	tr	Prontera Düzlüğü
+prt_f04_d	de	Prontera-Feld
+prt_f04_d	es	Campo de Prontera
+prt_f04_d	fr	Plaine de Prontera
+prt_f04_d	tr	Prontera Düzlüğü
+prt_f04_y	de	Prontera-Feld
+prt_f04_y	es	Campo de Prontera
+prt_f04_y	fr	Plaine de Prontera
+prt_f04_y	tr	Prontera Düzlüğü
+prt_f04_z	de	Prontera-Feld
+prt_f04_z	es	Campo de Prontera
+prt_f04_z	fr	Plaine de Prontera
+prt_f04_z	tr	Prontera Düzlüğü
+prt_f05_a	de	Prontera-Feld
+prt_f05_a	es	Campo de Prontera
+prt_f05_a	fr	Plaine de Prontera
+prt_f05_a	tr	Prontera Düzlüğü
+prt_f05_b	de	Prontera-Feld
+prt_f05_b	es	Campo de Prontera
+prt_f05_b	fr	Plaine de Prontera
+prt_f05_b	tr	Prontera Düzlüğü
+prt_f05_c	de	Prontera-Feld
+prt_f05_c	es	Campo de Prontera
+prt_f05_c	fr	Plaine de Prontera
+prt_f05_c	tr	Prontera Düzlüğü
+prt_f05_d	de	Prontera-Feld
+prt_f05_d	es	Campo de Prontera
+prt_f05_d	fr	Plaine de Prontera
+prt_f05_d	tr	Prontera Düzlüğü
+prt_f05_y	de	Prontera-Feld
+prt_f05_y	es	Campo de Prontera
+prt_f05_y	fr	Plaine de Prontera
+prt_f05_y	tr	Prontera Düzlüğü
+prt_f05_z	de	Prontera-Feld
+prt_f05_z	es	Campo de Prontera
+prt_f05_z	fr	Plaine de Prontera
+prt_f05_z	tr	Prontera Düzlüğü
+prt_f06_a	de	Prontera-Feld
+prt_f06_a	es	Campo de Prontera
+prt_f06_a	fr	Plaine de Prontera
+prt_f06_a	tr	Prontera Düzlüğü
+prt_f06_b	de	Prontera-Feld
+prt_f06_b	es	Campo de Prontera
+prt_f06_b	fr	Plaine de Prontera
+prt_f06_b	tr	Prontera Düzlüğü
+prt_f06_c	de	Prontera-Feld
+prt_f06_c	es	Campo de Prontera
+prt_f06_c	fr	Plaine de Prontera
+prt_f06_c	tr	Prontera Düzlüğü
+prt_f06_d	de	Prontera-Feld
+prt_f06_d	es	Campo de Prontera
+prt_f06_d	fr	Plaine de Prontera
+prt_f06_d	tr	Prontera Düzlüğü
+prt_f06_y	de	Prontera-Feld
+prt_f06_y	es	Campo de Prontera
+prt_f06_y	fr	Plaine de Prontera
+prt_f06_y	tr	Prontera Düzlüğü
+prt_f06_z	de	Prontera-Feld
+prt_f06_z	es	Campo de Prontera
+prt_f06_z	fr	Plaine de Prontera
+prt_f06_z	tr	Prontera Düzlüğü
+prt_f07_a	de	Prontera-Feld
+prt_f07_a	es	Campo de Prontera
+prt_f07_a	fr	Plaine de Prontera
+prt_f07_a	tr	Prontera Düzlüğü
+prt_f07_b	de	Prontera-Feld
+prt_f07_b	es	Campo de Prontera
+prt_f07_b	fr	Plaine de Prontera
+prt_f07_b	tr	Prontera Düzlüğü
+prt_f07_c	de	Prontera-Feld
+prt_f07_c	es	Campo de Prontera
+prt_f07_c	fr	Plaine de Prontera
+prt_f07_c	tr	Prontera Düzlüğü
+prt_f07_d	de	Prontera-Feld
+prt_f07_d	es	Campo de Prontera
+prt_f07_d	fr	Plaine de Prontera
+prt_f07_d	tr	Prontera Düzlüğü
+prt_f07_y	de	Prontera-Feld
+prt_f07_y	es	Campo de Prontera
+prt_f07_y	fr	Plaine de Prontera
+prt_f07_y	tr	Prontera Düzlüğü
+prt_f07_z	de	Prontera-Feld
+prt_f07_z	es	Campo de Prontera
+prt_f07_z	fr	Plaine de Prontera
+prt_f07_z	tr	Prontera Düzlüğü
+prt_f08_a	de	Prontera-Feld
+prt_f08_a	es	Campo de Prontera
+prt_f08_a	fr	Plaine de Prontera
+prt_f08_a	tr	Prontera Düzlüğü
+prt_f08_b	de	Prontera-Feld
+prt_f08_b	es	Campo de Prontera
+prt_f08_b	fr	Plaine de Prontera
+prt_f08_b	tr	Prontera Düzlüğü
+prt_f08_c	de	Prontera-Feld
+prt_f08_c	es	Campo de Prontera
+prt_f08_c	fr	Plaine de Prontera
+prt_f08_c	tr	Prontera Düzlüğü
+prt_f08_d	de	Prontera-Feld
+prt_f08_d	es	Campo de Prontera
+prt_f08_d	fr	Plaine de Prontera
+prt_f08_d	tr	Prontera Düzlüğü
+prt_f08_y	de	Prontera-Feld
+prt_f08_y	es	Campo de Prontera
+prt_f08_y	fr	Plaine de Prontera
+prt_f08_y	tr	Prontera Düzlüğü
+prt_f08_z	de	Prontera-Feld
+prt_f08_z	es	Campo de Prontera
+prt_f08_z	fr	Plaine de Prontera
+prt_f08_z	tr	Prontera Düzlüğü
+prt_f09_a	de	Prontera-Feld
+prt_f09_a	es	Campo de Prontera
+prt_f09_a	fr	Plaine de Prontera
+prt_f09_a	tr	Prontera Düzlüğü
+prt_f09_b	de	Prontera-Feld
+prt_f09_b	es	Campo de Prontera
+prt_f09_b	fr	Plaine de Prontera
+prt_f09_b	tr	Prontera Düzlüğü
+prt_f09_c	de	Prontera-Feld
+prt_f09_c	es	Campo de Prontera
+prt_f09_c	fr	Plaine de Prontera
+prt_f09_c	tr	Prontera Düzlüğü
+prt_f09_d	de	Prontera-Feld
+prt_f09_d	es	Campo de Prontera
+prt_f09_d	fr	Plaine de Prontera
+prt_f09_d	tr	Prontera Düzlüğü
+prt_f09_y	de	Prontera-Feld
+prt_f09_y	es	Campo de Prontera
+prt_f09_y	fr	Plaine de Prontera
+prt_f09_y	tr	Prontera Düzlüğü
+prt_f09_z	de	Prontera-Feld
+prt_f09_z	es	Campo de Prontera
+prt_f09_z	fr	Plaine de Prontera
+prt_f09_z	tr	Prontera Düzlüğü
+prt_f10_a	de	Prontera-Feld
+prt_f10_a	es	Campo de Prontera
+prt_f10_a	fr	Plaine de Prontera
+prt_f10_a	tr	Prontera Düzlüğü
+prt_f10_b	de	Prontera-Feld
+prt_f10_b	es	Campo de Prontera
+prt_f10_b	fr	Plaine de Prontera
+prt_f10_b	tr	Prontera Düzlüğü
+prt_f10_c	de	Prontera-Feld
+prt_f10_c	es	Campo de Prontera
+prt_f10_c	fr	Plaine de Prontera
+prt_f10_c	tr	Prontera Düzlüğü
+prt_f10_d	de	Prontera-Feld
+prt_f10_d	es	Campo de Prontera
+prt_f10_d	fr	Plaine de Prontera
+prt_f10_d	tr	Prontera Düzlüğü
+prt_f10_y	de	Prontera-Feld
+prt_f10_y	es	Campo de Prontera
+prt_f10_y	fr	Plaine de Prontera
+prt_f10_y	tr	Prontera Düzlüğü
+prt_f10_z	de	Prontera-Feld
+prt_f10_z	es	Campo de Prontera
+prt_f10_z	fr	Plaine de Prontera
+prt_f10_z	tr	Prontera Düzlüğü
+prt_f11_a	de	Prontera-Feld
+prt_f11_a	es	Campo de Prontera
+prt_f11_a	fr	Plaine de Prontera
+prt_f11_a	tr	Prontera Düzlüğü
+prt_f11_b	de	Prontera-Feld
+prt_f11_b	es	Campo de Prontera
+prt_f11_b	fr	Plaine de Prontera
+prt_f11_b	tr	Prontera Düzlüğü
+prt_f11_c	de	Prontera-Feld
+prt_f11_c	es	Campo de Prontera
+prt_f11_c	fr	Plaine de Prontera
+prt_f11_c	tr	Prontera Düzlüğü
+prt_f11_d	de	Prontera-Feld
+prt_f11_d	es	Campo de Prontera
+prt_f11_d	fr	Plaine de Prontera
+prt_f11_d	tr	Prontera Düzlüğü
+prt_f11_y	de	Prontera-Feld
+prt_f11_y	es	Campo de Prontera
+prt_f11_y	fr	Plaine de Prontera
+prt_f11_y	tr	Prontera Düzlüğü
+prt_f11_z	de	Prontera-Feld
+prt_f11_z	es	Campo de Prontera
+prt_f11_z	fr	Plaine de Prontera
+prt_f11_z	tr	Prontera Düzlüğü
+prt_fild00	de	Prontera-Feld
+prt_fild00	es	Campo de Prontera
+prt_fild00	fr	Plaine de Prontera
+prt_fild00	tr	Prontera Düzlüğü
+prt_fild01	de	Prontera-Feld
+prt_fild01	es	Campo de Prontera
+prt_fild01	fr	Plaine de Prontera
+prt_fild01	tr	Prontera Düzlüğü
+prt_fild02	de	Prontera-Feld
+prt_fild02	es	Campo de Prontera
+prt_fild02	fr	Plaine de Prontera
+prt_fild02	tr	Prontera Düzlüğü
+prt_fild03	de	Prontera-Feld
+prt_fild03	es	Campo de Prontera
+prt_fild03	fr	Plaine de Prontera
+prt_fild03	tr	Prontera Düzlüğü
+prt_fild04	de	Prontera-Feld
+prt_fild04	es	Campo de Prontera
+prt_fild04	fr	Plaine de Prontera
+prt_fild04	tr	Prontera Düzlüğü
+prt_fild05	de	Prontera-Feld
+prt_fild05	es	Campo de Prontera
+prt_fild05	fr	Plaine de Prontera
+prt_fild05	tr	Prontera Düzlüğü
+prt_fild06	de	Prontera-Feld
+prt_fild06	es	Campo de Prontera
+prt_fild06	fr	Plaine de Prontera
+prt_fild06	tr	Prontera Düzlüğü
+prt_fild07	de	Prontera-Feld
+prt_fild07	es	Campo de Prontera
+prt_fild07	fr	Plaine de Prontera
+prt_fild07	tr	Prontera Düzlüğü
+prt_fild08	de	Prontera-Feld
+prt_fild08	es	Campo de Prontera
+prt_fild08	fr	Plaine de Prontera
+prt_fild08	tr	Prontera Düzlüğü
+prt_fild09	de	Prontera-Feld
+prt_fild09	es	Campo de Prontera
+prt_fild09	fr	Plaine de Prontera
+prt_fild09	tr	Prontera Düzlüğü
+prt_fild10	de	Prontera-Feld
+prt_fild10	es	Campo de Prontera
+prt_fild10	fr	Plaine de Prontera
+prt_fild10	tr	Prontera Düzlüğü
+prt_fild11	de	Prontera-Feld
+prt_fild11	es	Campo de Prontera
+prt_fild11	fr	Plaine de Prontera
+prt_fild11	tr	Prontera Düzlüğü
+prt_gld	de	Valkyrien-Reich
+prt_gld	es	Reino de Valkiria
+prt_gld	fr	Royaume des Valkyries
+prt_gld	tr	Valkyrie Diyarı
+prt_in	de	Prontera - Innenbereich
+prt_in	es	Interior de Prontera
+prt_in	fr	Intérieur de Prontera
+prt_in	tr	Prontera - İç
+prt_maze01	de	Labyrinthwald E1
+prt_maze01	es	Bosque de laberinto, piso 1
+prt_maze01	fr	Forêt du Labyrinthe – 1E
+prt_maze01	tr	Labirent Ormanı 1K
+prt_maze02	de	Labyrinthwald E2
+prt_maze02	es	Bosque de laberinto, piso 2
+prt_maze02	fr	Forêt du Labyrinthe – 2E
+prt_maze02	tr	Labirent Ormanı 2K
+prt_maze03	de	Labyrinthwald E3
+prt_maze03	es	Bosque de laberinto, piso 3
+prt_maze03	fr	Forêt du Labyrinthe – 3E
+prt_maze03	tr	Labirent Ormanı 3K
+prt_mk	de	Prontera-Marktstraße
+prt_mk	es	Centro comercial de Prontera
+prt_mk	fr	Rue du marché de Prontera
+prt_mk	tr	Prontera Pazar Sokağı
+prt_mk_g1	de	Prontera-Marktstraße
+prt_mk_g1	es	Centro comercial de Prontera
+prt_mk_g1	fr	Rue du marché de Prontera
+prt_mk_g1	tr	Prontera Pazar Sokağı
+prt_mk_g2	de	Prontera-Marktstraße
+prt_mk_g2	es	Centro comercial de Prontera
+prt_mk_g2	fr	Rue du marché de Prontera
+prt_mk_g2	tr	Prontera Pazar Sokağı
+prt_monk	de	Sankt Capitolina-Abtei
+prt_monk	es	Abadía de Santa Capitolina
+prt_monk	fr	Abbaye de Sainte-Capitolina
+prt_monk	tr	Azize Capitolina Manastırı
+prt_pri00	de	Prontera-Gefängnis
+prt_pri00	es	Cárcel de Prontera
+prt_pri00	fr	Prison de Prontera
+prt_pri00	th	Prontera Prison
+prt_pri00	tr	Prontera Hapishanesi
+prt_sewb1	de	Unterirdischer Wasserweg U1
+prt_sewb1	es	Canal Subterráneo, piso 1
+prt_sewb1	fr	Égouts – SS1
+prt_sewb1	th	Culvert 1F
+prt_sewb1	tr	Yeraltı Suyu Yolu 1K
+prt_sewb2	de	Unterirdischer Wasserweg U2
+prt_sewb2	es	Canal Subterráneo, piso 2
+prt_sewb2	fr	Égouts – SS2
+prt_sewb2	th	Culvert 2F
+prt_sewb2	tr	Yeraltı Suyu Yolu 2K
+prt_sewb3	de	Unterirdischer Wasserweg U3
+prt_sewb3	es	Canal Subterráneo, piso 3
+prt_sewb3	fr	Égouts – SS3
+prt_sewb3	th	Culvert 3F
+prt_sewb3	tr	Yeraltı Suyu Yolu 3K
+prt_sewb4	de	Unterirdischer Wasserweg U4
+prt_sewb4	es	Canal Subterráneo, piso 4
+prt_sewb4	fr	Égouts – SS4
+prt_sewb4	th	Culvert 4F
+prt_sewb4	tr	Yeraltı Suyu Yolu 4K
+prtg_cas03	es	Fadhgridh
+prtg_cas04	es	Skoegul
+prtg_cas04	th	Skoegul
+prtg_cas05	th	Kendul
+pry_d01_a	de	Pyramide E1
+pry_d01_a	es	Pirámide, piso 1
+pry_d01_a	fr	Pyramide – Étage 1
+pry_d01_a	tr	Piramit 1. Kat
+pry_d01_b	de	Pyramide E1
+pry_d01_b	es	Pirámide, piso 1
+pry_d01_b	fr	Pyramide – Étage 1
+pry_d01_b	tr	Piramit 1. Kat
+pry_d01_c	de	Pyramide E1
+pry_d01_c	es	Pirámide, piso 1
+pry_d01_c	fr	Pyramide – Étage 1
+pry_d01_c	tr	Piramit 1. Kat
+pry_d01_d	de	Pyramide E1
+pry_d01_d	es	Pirámide, piso 1
+pry_d01_d	fr	Pyramide – Étage 1
+pry_d01_d	tr	Piramit 1. Kat
+pry_d01_y	de	Pyramide E1
+pry_d01_y	es	Pirámide, piso 1
+pry_d01_y	fr	Pyramide – Étage 1
+pry_d01_y	tr	Piramit 1. Kat
+pry_d01_z	de	Pyramide E1
+pry_d01_z	es	Pirámide, piso 1
+pry_d01_z	fr	Pyramide – Étage 1
+pry_d01_z	tr	Piramit 1. Kat
+pry_d02_a	de	Pyramide E2
+pry_d02_a	es	Pirámide, piso 2
+pry_d02_a	fr	Pyramide – Étage 2
+pry_d02_a	tr	Piramit 2. Kat
+pry_d02_b	de	Pyramide E2
+pry_d02_b	es	Pirámide, piso 2
+pry_d02_b	fr	Pyramide – Étage 2
+pry_d02_b	tr	Piramit 2. Kat
+pry_d02_c	de	Pyramide E2
+pry_d02_c	es	Pirámide, piso 2
+pry_d02_c	fr	Pyramide – Étage 2
+pry_d02_c	tr	Piramit 2. Kat
+pry_d02_d	de	Pyramide E2
+pry_d02_d	es	Pirámide, piso 2
+pry_d02_d	fr	Pyramide – Étage 2
+pry_d02_d	tr	Piramit 2. Kat
+pry_d02_y	de	Pyramide E2
+pry_d02_y	es	Pirámide, piso 2
+pry_d02_y	fr	Pyramide – Étage 2
+pry_d02_y	tr	Piramit 2. Kat
+pry_d02_z	de	Pyramide E2
+pry_d02_z	es	Pirámide, piso 2
+pry_d02_z	fr	Pyramide – Étage 2
+pry_d02_z	tr	Piramit 2. Kat
+pry_d03_a	de	Pyramide E3
+pry_d03_a	es	Pirámide, piso 3
+pry_d03_a	fr	Pyramide – Étage 3
+pry_d03_a	tr	Piramit 3. Kat
+pry_d03_b	de	Pyramide E3
+pry_d03_b	es	Pirámide, piso 3
+pry_d03_b	fr	Pyramide – Étage 3
+pry_d03_b	tr	Piramit 3. Kat
+pry_d03_c	de	Pyramide E3
+pry_d03_c	es	Pirámide, piso 3
+pry_d03_c	fr	Pyramide – Étage 3
+pry_d03_c	tr	Piramit 3. Kat
+pry_d03_d	de	Pyramide E3
+pry_d03_d	es	Pirámide, piso 3
+pry_d03_d	fr	Pyramide – Étage 3
+pry_d03_d	tr	Piramit 3. Kat
+pry_d03_y	de	Pyramide E3
+pry_d03_y	es	Pirámide, piso 3
+pry_d03_y	fr	Pyramide – Étage 3
+pry_d03_y	tr	Piramit 3. Kat
+pry_d03_z	de	Pyramide E3
+pry_d03_z	es	Pirámide, piso 3
+pry_d03_z	fr	Pyramide – Étage 3
+pry_d03_z	tr	Piramit 3. Kat
+pry_d04_a	de	Pyramide E4
+pry_d04_a	es	Pirámide, piso 4
+pry_d04_a	fr	Pyramide – Étage 4
+pry_d04_a	tr	Piramit 4. Kat
+pry_d04_b	de	Pyramide E4
+pry_d04_b	es	Pirámide, piso 4
+pry_d04_b	fr	Pyramide – Étage 4
+pry_d04_b	tr	Piramit 4. Kat
+pry_d04_c	de	Pyramide E4
+pry_d04_c	es	Pirámide, piso 4
+pry_d04_c	fr	Pyramide – Étage 4
+pry_d04_c	tr	Piramit 4. Kat
+pry_d04_d	de	Pyramide E4
+pry_d04_d	es	Pirámide, piso 4
+pry_d04_d	fr	Pyramide – Étage 4
+pry_d04_d	tr	Piramit 4. Kat
+pry_d04_y	de	Pyramide E4
+pry_d04_y	es	Pirámide, piso 4
+pry_d04_y	fr	Pyramide – Étage 4
+pry_d04_y	tr	Piramit 4. Kat
+pry_d04_z	de	Pyramide E4
+pry_d04_z	es	Pirámide, piso 4
+pry_d04_z	fr	Pyramide – Étage 4
+pry_d04_z	tr	Piramit 4. Kat
+pry_d05_a	de	Pyramide U1
+pry_d05_a	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_a	fr	Pyramide – Sous-sol 1
+pry_d05_a	tr	Piramit B 1. Kat
+pry_d05_b	de	Pyramide U1
+pry_d05_b	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_b	fr	Pyramide – Sous-sol 1
+pry_d05_b	tr	Piramit B 1. Kat
+pry_d05_c	de	Pyramide U1
+pry_d05_c	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_c	fr	Pyramide – Sous-sol 1
+pry_d05_c	tr	Piramit B 1. Kat
+pry_d05_d	de	Pyramide U1
+pry_d05_d	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_d	fr	Pyramide – Sous-sol 1
+pry_d05_d	tr	Piramit B 1. Kat
+pry_d05_y	de	Pyramide U1
+pry_d05_y	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_y	fr	Pyramide – Sous-sol 1
+pry_d05_y	tr	Piramit B 1. Kat
+pry_d05_z	de	Pyramide U1
+pry_d05_z	es	Pirámide subterránea de Morroc, piso 1
+pry_d05_z	fr	Pyramide – Sous-sol 1
+pry_d05_z	tr	Piramit B 1. Kat
+pry_d06_a	de	Pyramide U2
+pry_d06_a	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_a	fr	Pyramide – Sous-sol 2
+pry_d06_a	tr	Piramit B 2. Kat
+pry_d06_b	de	Pyramide U2
+pry_d06_b	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_b	fr	Pyramide – Sous-sol 2
+pry_d06_b	tr	Piramit B 2. Kat
+pry_d06_c	de	Pyramide U2
+pry_d06_c	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_c	fr	Pyramide – Sous-sol 2
+pry_d06_c	tr	Piramit B 2. Kat
+pry_d06_d	de	Pyramide U2
+pry_d06_d	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_d	fr	Pyramide – Sous-sol 2
+pry_d06_d	tr	Piramit B 2. Kat
+pry_d06_y	de	Pyramide U2
+pry_d06_y	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_y	fr	Pyramide – Sous-sol 2
+pry_d06_y	tr	Piramit B 2. Kat
+pry_d06_z	de	Pyramide U2
+pry_d06_z	es	Pirámide subterránea de Morroc, piso 2
+pry_d06_z	fr	Pyramide – Sous-sol 2
+pry_d06_z	tr	Piramit B 2. Kat
+sec_in01	de	Valhalla-Palast - Innenbereich
+sec_in01	es	Interior de Valhalla
+sec_in01	fr	Intérieur du palais du Valhalla
+sec_in01	tr	Valhalla Sarayı - İç
+sec_in02	de	Valhalla-Palast - Innenbereich
+sec_in02	es	Interior de Valhalla
+sec_in02	fr	Intérieur du palais du Valhalla
+sec_in02	tr	Valhalla Sarayı - İç
+sec_pri	de	Valhalla-Palast - Raum der Reue (Gefängnis)
+sec_pri	es	Sala de meditación (prisión de Valhalla)
+sec_pri	fr	Palais du Valhalla - Chambre d’expiation (Prison)
+sec_pri	th	Room of Meditation (Valhalla Prison)
+sec_pri	tr	Valhalla Sarayı - Kefaret Odası - Hapishane
+sp_d01_a	de	Sphinx U1
+sp_d01_a	es	Mazmorra de la esfinge, piso 1
+sp_d01_a	fr	Sphinx – SS1
+sp_d01_a	tr	Sfenks B1
+sp_d01_b	de	Sphinx U1
+sp_d01_b	es	Mazmorra de la esfinge, piso 1
+sp_d01_b	fr	Sphinx – SS1
+sp_d01_b	tr	Sfenks B1
+sp_d01_c	de	Sphinx U1
+sp_d01_c	es	Mazmorra de la esfinge, piso 1
+sp_d01_c	fr	Sphinx – SS1
+sp_d01_c	tr	Sfenks B1
+sp_d01_d	de	Sphinx U1
+sp_d01_d	es	Mazmorra de la esfinge, piso 1
+sp_d01_d	fr	Sphinx – SS1
+sp_d01_d	tr	Sfenks B1
+sp_d01_y	de	Sphinx U1
+sp_d01_y	es	Mazmorra de la esfinge, piso 1
+sp_d01_y	fr	Sphinx – SS1
+sp_d01_y	tr	Sfenks B1
+sp_d01_z	de	Sphinx U1
+sp_d01_z	es	Mazmorra de la esfinge, piso 1
+sp_d01_z	fr	Sphinx – SS1
+sp_d01_z	tr	Sfenks B1
+sp_d02_a	de	Sphinx U2
+sp_d02_a	es	Mazmorra de la esfinge, piso 2
+sp_d02_a	fr	Sphinx – SS2
+sp_d02_a	tr	Sfenks B2
+sp_d02_b	de	Sphinx U2
+sp_d02_b	es	Mazmorra de la esfinge, piso 2
+sp_d02_b	fr	Sphinx – SS2
+sp_d02_b	tr	Sfenks B2
+sp_d02_c	de	Sphinx U2
+sp_d02_c	es	Mazmorra de la esfinge, piso 2
+sp_d02_c	fr	Sphinx – SS2
+sp_d02_c	tr	Sfenks B2
+sp_d02_d	de	Sphinx U2
+sp_d02_d	es	Mazmorra de la esfinge, piso 2
+sp_d02_d	fr	Sphinx – SS2
+sp_d02_d	tr	Sfenks B2
+sp_d02_y	de	Sphinx U2
+sp_d02_y	es	Mazmorra de la esfinge, piso 2
+sp_d02_y	fr	Sphinx – SS2
+sp_d02_y	tr	Sfenks B2
+sp_d02_z	de	Sphinx U2
+sp_d02_z	es	Mazmorra de la esfinge, piso 2
+sp_d02_z	fr	Sphinx – SS2
+sp_d02_z	tr	Sfenks B2
+sp_d03_a	de	Sphinx U3
+sp_d03_a	es	Mazmorra de la esfinge, piso 3
+sp_d03_a	fr	Sphinx – SS3
+sp_d03_a	tr	Sfenks B3
+sp_d03_b	de	Sphinx U3
+sp_d03_b	es	Mazmorra de la esfinge, piso 3
+sp_d03_b	fr	Sphinx – SS3
+sp_d03_b	tr	Sfenks B3
+sp_d03_c	de	Sphinx U3
+sp_d03_c	es	Mazmorra de la esfinge, piso 3
+sp_d03_c	fr	Sphinx – SS3
+sp_d03_c	tr	Sfenks B3
+sp_d03_d	de	Sphinx U3
+sp_d03_d	es	Mazmorra de la esfinge, piso 3
+sp_d03_d	fr	Sphinx – SS3
+sp_d03_d	tr	Sfenks B3
+sp_d03_y	de	Sphinx U3
+sp_d03_y	es	Mazmorra de la esfinge, piso 3
+sp_d03_y	fr	Sphinx – SS3
+sp_d03_y	tr	Sfenks B3
+sp_d03_z	de	Sphinx U3
+sp_d03_z	es	Mazmorra de la esfinge, piso 3
+sp_d03_z	fr	Sphinx – SS3
+sp_d03_z	tr	Sfenks B3
+sp_d04_a	de	Sphinx U4
+sp_d04_a	es	Mazmorra de la esfinge, piso 4
+sp_d04_a	fr	Sphinx – SS4
+sp_d04_a	tr	Sfenks B4
+sp_d04_b	de	Sphinx U4
+sp_d04_b	es	Mazmorra de la esfinge, piso 4
+sp_d04_b	fr	Sphinx – SS4
+sp_d04_b	tr	Sfenks B4
+sp_d04_c	de	Sphinx U4
+sp_d04_c	es	Mazmorra de la esfinge, piso 4
+sp_d04_c	fr	Sphinx – SS4
+sp_d04_c	tr	Sfenks B4
+sp_d04_d	de	Sphinx U4
+sp_d04_d	es	Mazmorra de la esfinge, piso 4
+sp_d04_d	fr	Sphinx – SS4
+sp_d04_d	tr	Sfenks B4
+sp_d04_y	de	Sphinx U4
+sp_d04_y	es	Mazmorra de la esfinge, piso 4
+sp_d04_y	fr	Sphinx – SS4
+sp_d04_y	tr	Sfenks B4
+sp_d04_z	de	Sphinx U4
+sp_d04_z	es	Mazmorra de la esfinge, piso 4
+sp_d04_z	fr	Sphinx – SS4
+sp_d04_z	tr	Sfenks B4
+sp_d05_a	de	Sphinx U5
+sp_d05_a	es	Mazmorra de la esfinge, piso 5
+sp_d05_a	fr	Sphinx – SS5
+sp_d05_a	tr	Sfenks B5
+sp_d05_b	de	Sphinx U5
+sp_d05_b	es	Mazmorra de la esfinge, piso 5
+sp_d05_b	fr	Sphinx – SS5
+sp_d05_b	tr	Sfenks B5
+sp_d05_c	de	Sphinx U5
+sp_d05_c	es	Mazmorra de la esfinge, piso 5
+sp_d05_c	fr	Sphinx – SS5
+sp_d05_c	tr	Sfenks B5
+sp_d05_d	de	Sphinx U5
+sp_d05_d	es	Mazmorra de la esfinge, piso 5
+sp_d05_d	fr	Sphinx – SS5
+sp_d05_d	tr	Sfenks B5
+sp_d05_y	de	Sphinx U5
+sp_d05_y	es	Mazmorra de la esfinge, piso 5
+sp_d05_y	fr	Sphinx – SS5
+sp_d05_y	tr	Sfenks B5
+sp_d05_z	de	Sphinx U5
+sp_d05_z	es	Mazmorra de la esfinge, piso 5
+sp_d05_z	fr	Sphinx – SS5
+sp_d05_z	tr	Sfenks B5
+tra_fild	de	Prontera-Trainingsgelände
+tra_fild	es	Campo de entrenamiento de Prontera
+tra_fild	fr	Terrain d'entraînement extérieur de Prontera
+tra_fild	tr	Prontera Dış Bölge Eğitim Alanı
+tre_d01_a	de	Versunkenes Schiff U1
+tre_d01_a	es	Barco hundido de Izlude, piso 1
+tre_d01_a	fr	Épave – SS1
+tre_d01_a	tr	Batık Gemi 1K
+tre_d01_b	de	Versunkenes Schiff U1
+tre_d01_b	es	Barco hundido de Izlude, piso 1
+tre_d01_b	fr	Épave – SS1
+tre_d01_b	tr	Batık Gemi 1K
+tre_d01_c	de	Versunkenes Schiff U1
+tre_d01_c	es	Barco hundido de Izlude, piso 1
+tre_d01_c	fr	Épave – Étage 1
+tre_d01_c	tr	Batık Gemi 1K
+tre_d01_d	de	Versunkenes Schiff U1
+tre_d01_d	es	Barco hundido de Izlude, piso 1
+tre_d01_d	fr	Épave – Étage 1
+tre_d01_d	tr	Batık Gemi 1K
+tre_d01_y	de	Versunkenes Schiff U1
+tre_d01_y	es	Barco hundido de Izlude, piso 1
+tre_d01_y	fr	Épave – Étage 1
+tre_d01_y	tr	Batık Gemi 1K
+tre_d01_z	de	Versunkenes Schiff U1
+tre_d01_z	es	Barco hundido de Izlude, piso 1
+tre_d01_z	fr	Épave – SS1
+tre_d01_z	tr	Batık Gemi 1K
+tre_d02_a	de	Versunkenes Schiff U2
+tre_d02_a	es	Barco hundido de Izlude, piso 2
+tre_d02_a	fr	Épave – SS2
+tre_d02_a	tr	Batık Gemi 2K
+tre_d02_b	de	Versunkenes Schiff U2
+tre_d02_b	es	Barco hundido de Izlude, piso 2
+tre_d02_b	fr	Épave – SS2
+tre_d02_b	tr	Batık Gemi 2K
+tre_d02_c	de	Versunkenes Schiff U2
+tre_d02_c	es	Barco hundido de Izlude, piso 2
+tre_d02_c	fr	Épave – Étage 2
+tre_d02_c	tr	Batık Gemi 2K
+tre_d02_d	de	Versunkenes Schiff U2
+tre_d02_d	es	Barco hundido de Izlude, piso 2
+tre_d02_d	fr	Épave – Étage 2
+tre_d02_d	tr	Batık Gemi 2K
+tre_d02_y	de	Versunkenes Schiff U2
+tre_d02_y	es	Barco hundido de Izlude, piso 2
+tre_d02_y	fr	Épave – Étage 2
+tre_d02_y	tr	Batık Gemi 2K
+tre_d02_z	de	Versunkenes Schiff U2
+tre_d02_z	es	Barco hundido de Izlude, piso 2
+tre_d02_z	fr	Épave – SS2
+tre_d02_z	tr	Batık Gemi 2K
+treasure01	de	Versunkenes Schiff U1
+treasure01	es	Barco hundido de Izlude, piso 1
+treasure01	fr	Épave – SS1
+treasure01	tr	Batık Gemi 1K
+treasure02	de	Versunkenes Schiff U2
+treasure02	es	Barco hundido de Izlude, piso 2
+treasure02	fr	Épave – SS2
+treasure02	tr	Batık Gemi 2K
+treasure_n1	de	Izlude-Schiffswrack U1
+treasure_n1	es	Barco hundido de Izlude, piso 1
+treasure_n1	fr	Épave d’Izlude – SS1
+treasure_n1	th	Sunken Ship 1F
+treasure_n1	tr	İzlude Gemi Enkazı 1K
+treasure_n2	de	Izlude-Schiffswrack U2
+treasure_n2	es	Barco hundido de Izlude, piso 2
+treasure_n2	fr	Épave d’Izlude – SS2
+treasure_n2	th	Sunken Ship 2F
+treasure_n2	tr	İzlude Gemi Enkazı 2K
+tu_ac01_a	de	Akademie E1
+tu_ac01_a	es	Academia, piso 1
+tu_ac01_a	fr	Académie – 1E
+tu_ac01_a	tr	Akademi 1K
+tu_ac01_b	de	Akademie E1
+tu_ac01_b	es	Academia, piso 1
+tu_ac01_b	fr	Académie – 1E
+tu_ac01_b	tr	Akademi 1K
+tu_ac01_c	de	Akademie E1
+tu_ac01_c	es	Academia, piso 1
+tu_ac01_c	fr	Académie – 1E
+tu_ac01_c	tr	Akademi 1K
+tu_ac01_d	de	Akademie E1
+tu_ac01_d	es	Academia, piso 1
+tu_ac01_d	fr	Académie – 1E
+tu_ac01_d	tr	Akademi 1K
+tu_ac01_e	de	Akademie E1
+tu_ac01_e	es	Academia, piso 1
+tu_ac01_e	fr	Académie – 1E
+tu_ac01_e	tr	Akademi 1K
+tu_ac01_f	de	Akademie E1
+tu_ac01_f	es	Academia, piso 1
+tu_ac01_f	fr	Académie – 1E
+tu_ac01_f	tr	Akademi 1K
+tu_ac01_g	de	Akademie E1
+tu_ac01_g	es	Academia, piso 1
+tu_ac01_g	fr	Académie – 1E
+tu_ac01_g	tr	Akademi 1K
+tu_ac01_h	de	Akademie E1
+tu_ac01_h	es	Academia, piso 1
+tu_ac01_h	fr	Académie – 1E
+tu_ac01_h	tr	Akademi 1K
+tu_ac01_i	de	Akademie E1
+tu_ac01_i	es	Academia, piso 1
+tu_ac01_i	fr	Académie – 1E
+tu_ac01_i	tr	Akademi 1K
+tu_ac01_j	de	Akademie E1
+tu_ac01_j	es	Academia, piso 1
+tu_ac01_j	fr	Académie – 1E
+tu_ac01_j	tr	Akademi 1K
+tu_ac02_a	de	Akademie E2
+tu_ac02_a	es	Academia, piso 2
+tu_ac02_a	fr	Académie – 2E
+tu_ac02_a	tr	Akademi 2K
+tu_ac02_b	de	Akademie E2
+tu_ac02_b	es	Academia, piso 2
+tu_ac02_b	fr	Académie – 2E
+tu_ac02_b	tr	Akademi 2K
+tu_ac02_c	de	Akademie E2
+tu_ac02_c	es	Academia, piso 2
+tu_ac02_c	fr	Académie – 2E
+tu_ac02_c	tr	Akademi 2K
+tu_ac02_d	de	Akademie E2
+tu_ac02_d	es	Academia, piso 2
+tu_ac02_d	fr	Académie – 2E
+tu_ac02_d	tr	Akademi 2K
+tu_ac02_e	de	Akademie E2
+tu_ac02_e	es	Academia, piso 2
+tu_ac02_e	fr	Académie – 2E
+tu_ac02_e	tr	Akademi 2K
+tu_ac02_f	de	Akademie E2
+tu_ac02_f	es	Academia, piso 2
+tu_ac02_f	fr	Académie – 2E
+tu_ac02_f	tr	Akademi 2K
+tu_ac02_g	de	Akademie E2
+tu_ac02_g	es	Academia, piso 2
+tu_ac02_g	fr	Académie – 2E
+tu_ac02_g	tr	Akademi 2K
+tu_ac02_h	de	Akademie E2
+tu_ac02_h	es	Academia, piso 2
+tu_ac02_h	fr	Académie – 2E
+tu_ac02_h	tr	Akademi 2K
+tu_ac02_i	de	Akademie E2
+tu_ac02_i	es	Academia, piso 2
+tu_ac02_i	fr	Académie – 2E
+tu_ac02_i	tr	Akademi 2K
+tu_ac02_j	de	Akademie E2
+tu_ac02_j	es	Academia, piso 2
+tu_ac02_j	fr	Académie – 2E
+tu_ac02_j	tr	Akademi 2K
+tu_arche_a	de	Payon-Bogenschützendorf
+tu_arche_a	es	Aldea de los Arqueros de Payon
+tu_arche_a	fr	Village des archers de Payon
+tu_arche_a	tr	Payon Okçu Köyü
+tu_arche_b	de	Payon-Bogenschützendorf
+tu_arche_b	es	Aldea de los Arqueros de Payon
+tu_arche_b	fr	Village des archers de Payon
+tu_arche_b	tr	Payon Okçu Köyü
+tu_arche_c	de	Payon-Bogenschützendorf
+tu_arche_c	es	Aldea de los Arqueros de Payon
+tu_arche_c	fr	Village des archers de Payon
+tu_arche_c	tr	Payon Okçu Köyü
+tu_arche_d	de	Payon-Bogenschützendorf
+tu_arche_d	es	Aldea de los Arqueros de Payon
+tu_arche_d	fr	Village des archers de Payon
+tu_arche_d	tr	Payon Okçu Köyü
+tu_arche_e	de	Payon-Bogenschützendorf
+tu_arche_e	es	Aldea de los Arqueros de Payon
+tu_arche_e	fr	Village des archers de Payon
+tu_arche_e	tr	Payon Okçu Köyü
+tu_arche_f	de	Payon-Bogenschützendorf
+tu_arche_f	es	Aldea de los Arqueros de Payon
+tu_arche_f	fr	Village des archers de Payon
+tu_arche_f	tr	Payon Okçu Köyü
+tu_arche_g	de	Payon-Bogenschützendorf
+tu_arche_g	es	Aldea de los Arqueros de Payon
+tu_arche_g	fr	Village des archers de Payon
+tu_arche_g	tr	Payon Okçu Köyü
+tu_arche_h	de	Payon-Bogenschützendorf
+tu_arche_h	es	Aldea de los Arqueros de Payon
+tu_arche_h	fr	Village des archers de Payon
+tu_arche_h	tr	Payon Okçu Köyü
+tu_arche_i	de	Payon-Bogenschützendorf
+tu_arche_i	es	Aldea de los Arqueros de Payon
+tu_arche_i	fr	Village des archers de Payon
+tu_arche_i	tr	Payon Okçu Köyü
+tu_arche_j	de	Payon-Bogenschützendorf
+tu_arche_j	es	Aldea de los Arqueros de Payon
+tu_arche_j	fr	Village des archers de Payon
+tu_arche_j	tr	Payon Okçu Köyü
+tu_dc01_a	de	Payon-Höhle U1
+tu_dc01_a	es	Cueva de Payon, piso 1
+tu_dc01_a	fr	Grotte de Payon – SS1
+tu_dc01_a	tr	Payon Mağarası 1K
+tu_dc01_b	de	Payon-Höhle U1
+tu_dc01_b	es	Cueva de Payon, piso 1
+tu_dc01_b	fr	Grotte de Payon – SS1
+tu_dc01_b	tr	Payon Mağarası 1K
+tu_dc01_c	de	Payon-Höhle U1
+tu_dc01_c	es	Cueva de Payon, piso 1
+tu_dc01_c	fr	Grotte de Payon – SS1
+tu_dc01_c	tr	Payon Mağarası 1K
+tu_dc01_d	de	Payon-Höhle U1
+tu_dc01_d	es	Cueva de Payon, piso 1
+tu_dc01_d	fr	Grotte de Payon – SS1
+tu_dc01_d	tr	Payon Mağarası 1K
+tu_dc01_e	de	Payon-Höhle U1
+tu_dc01_e	es	Cueva de Payon, piso 1
+tu_dc01_e	fr	Grotte de Payon – SS1
+tu_dc01_e	tr	Payon Mağarası 1K
+tu_dc01_f	de	Payon-Höhle U1
+tu_dc01_f	es	Cueva de Payon, piso 1
+tu_dc01_f	fr	Grotte de Payon – SS1
+tu_dc01_f	tr	Payon Mağarası 1K
+tu_dc01_g	de	Payon-Höhle U1
+tu_dc01_g	es	Cueva de Payon, piso 1
+tu_dc01_g	fr	Grotte de Payon – SS1
+tu_dc01_g	tr	Payon Mağarası 1K
+tu_dc01_h	de	Payon-Höhle U1
+tu_dc01_h	es	Cueva de Payon, piso 1
+tu_dc01_h	fr	Grotte de Payon – SS1
+tu_dc01_h	tr	Payon Mağarası 1K
+tu_dc01_i	de	Payon-Höhle U1
+tu_dc01_i	es	Cueva de Payon, piso 1
+tu_dc01_i	fr	Grotte de Payon – SS1
+tu_dc01_i	tr	Payon Mağarası 1K
+tu_dc01_j	de	Payon-Höhle U1
+tu_dc01_j	es	Cueva de Payon, piso 1
+tu_dc01_j	fr	Grotte de Payon – SS1
+tu_dc01_j	tr	Payon Mağarası 1K
+tu_dc02_a	de	Geheimer Ort
+tu_dc02_a	es	Lugar Secreto
+tu_dc02_a	fr	Lieu secret
+tu_dc02_a	tr	Gizli Mekân
+tu_dc02_b	de	Geheimer Ort
+tu_dc02_b	es	Lugar Secreto
+tu_dc02_b	fr	Lieu secret
+tu_dc02_b	tr	Gizli Mekân
+tu_dc02_c	de	Geheimer Ort
+tu_dc02_c	es	Lugar Secreto
+tu_dc02_c	fr	Lieu secret
+tu_dc02_c	tr	Gizli Mekân
+tu_dc02_d	de	Geheimer Ort
+tu_dc02_d	es	Lugar Secreto
+tu_dc02_d	fr	Lieu secret
+tu_dc02_d	tr	Gizli Mekân
+tu_dc02_e	de	Geheimer Ort
+tu_dc02_e	es	Lugar Secreto
+tu_dc02_e	fr	Lieu secret
+tu_dc02_e	tr	Gizli Mekân
+tu_dc02_f	de	Geheimer Ort
+tu_dc02_f	es	Lugar Secreto
+tu_dc02_f	fr	Lieu secret
+tu_dc02_f	tr	Gizli Mekân
+tu_dc02_g	de	Geheimer Ort
+tu_dc02_g	es	Lugar Secreto
+tu_dc02_g	fr	Lieu secret
+tu_dc02_g	tr	Gizli Mekân
+tu_dc02_h	de	Geheimer Ort
+tu_dc02_h	es	Lugar Secreto
+tu_dc02_h	fr	Lieu secret
+tu_dc02_h	tr	Gizli Mekân
+tu_dc02_i	de	Geheimer Ort
+tu_dc02_i	es	Lugar Secreto
+tu_dc02_i	fr	Lieu secret
+tu_dc02_i	tr	Gizli Mekân
+tu_dc02_j	de	Geheimer Ort
+tu_dc02_j	es	Lugar Secreto
+tu_dc02_j	fr	Lieu secret
+tu_dc02_j	tr	Gizli Mekân
+tu_f01_a	de	Payon-Wald
+tu_f01_a	es	Bosque de Payon
+tu_f01_a	fr	Forêt de Payon
+tu_f01_a	tr	Payon Ormanı
+tu_f01_b	de	Payon-Wald
+tu_f01_b	es	Bosque de Payon
+tu_f01_b	fr	Forêt de Payon
+tu_f01_b	tr	Payon Ormanı
+tu_f01_c	de	Payon-Wald
+tu_f01_c	es	Bosque de Payon
+tu_f01_c	fr	Forêt de Payon
+tu_f01_c	tr	Payon Ormanı
+tu_f01_d	de	Payon-Wald
+tu_f01_d	es	Bosque de Payon
+tu_f01_d	fr	Forêt de Payon
+tu_f01_d	tr	Payon Ormanı
+tu_f01_e	de	Payon-Wald
+tu_f01_e	es	Bosque de Payon
+tu_f01_e	fr	Forêt de Payon
+tu_f01_e	tr	Payon Ormanı
+tu_f01_f	de	Payon-Wald
+tu_f01_f	es	Bosque de Payon
+tu_f01_f	fr	Forêt de Payon
+tu_f01_f	tr	Payon Ormanı
+tu_f01_g	de	Payon-Wald
+tu_f01_g	es	Bosque de Payon
+tu_f01_g	fr	Forêt de Payon
+tu_f01_g	tr	Payon Ormanı
+tu_f01_h	de	Payon-Wald
+tu_f01_h	es	Bosque de Payon
+tu_f01_h	fr	Forêt de Payon
+tu_f01_h	tr	Payon Ormanı
+tu_f01_i	de	Payon-Wald
+tu_f01_i	es	Bosque de Payon
+tu_f01_i	fr	Forêt de Payon
+tu_f01_i	tr	Payon Ormanı
+tu_f01_j	de	Payon-Wald
+tu_f01_j	es	Bosque de Payon
+tu_f01_j	fr	Forêt de Payon
+tu_f01_j	tr	Payon Ormanı
+tu_fild_a	de	Criatura-Region
+tu_fild_a	es	Zona de Criaturas
+tu_fild_a	fr	Région de Criatura
+tu_fild_a	th	Criatura Area
+tu_fild_a	tr	Mahluk Bölgesi
+tu_fild_b	de	Criatura-Region
+tu_fild_b	es	Zona de Criaturas
+tu_fild_b	fr	Région de Criatura
+tu_fild_b	th	Criatura Area
+tu_fild_b	tr	Mahluk Bölgesi
+tu_fild_c	de	Criatura-Region
+tu_fild_c	es	Zona de Criaturas
+tu_fild_c	fr	Région de Criatura
+tu_fild_c	th	Criatura Area
+tu_fild_c	tr	Mahluk Bölgesi
+tu_fild_d	de	Criatura-Region
+tu_fild_d	es	Zona de Criaturas
+tu_fild_d	fr	Région de Criatura
+tu_fild_d	th	Criatura Area
+tu_fild_d	tr	Mahluk Bölgesi
+tu_fild_e	de	Criatura-Region
+tu_fild_e	es	Zona de Criaturas
+tu_fild_e	fr	Région de Criatura
+tu_fild_e	th	Criatura Area
+tu_fild_e	tr	Mahluk Bölgesi
+tu_fild_f	de	Criatura-Region
+tu_fild_f	es	Zona de Criaturas
+tu_fild_f	fr	Région de Criatura
+tu_fild_f	th	Criatura Area
+tu_fild_f	tr	Mahluk Bölgesi
+tu_fild_g	de	Criatura-Region
+tu_fild_g	es	Zona de Criaturas
+tu_fild_g	fr	Région de Criatura
+tu_fild_g	th	Criatura Area
+tu_fild_g	tr	Mahluk Bölgesi
+tu_fild_h	de	Criatura-Region
+tu_fild_h	es	Zona de Criaturas
+tu_fild_h	fr	Région de Criatura
+tu_fild_h	th	Criatura Area
+tu_fild_h	tr	Mahluk Bölgesi
+tu_fild_i	de	Criatura-Region
+tu_fild_i	es	Zona de Criaturas
+tu_fild_i	fr	Région de Criatura
+tu_fild_i	th	Criatura Area
+tu_fild_i	tr	Mahluk Bölgesi
+tu_fild_j	de	Criatura-Region
+tu_fild_j	es	Zona de Criaturas
+tu_fild_j	fr	Région de Criatura
+tu_fild_j	th	Criatura Area
+tu_fild_j	tr	Mahluk Bölgesi
+tu_pay_a	de	Bergstadt Payon
+tu_pay_a	es	Payon, Aldea de la Montaña
+tu_pay_a	fr	Payon, la ville de montagne
+tu_pay_a	tr	Dağ Şehri Payon
+tu_pay_b	de	Bergstadt Payon
+tu_pay_b	es	Payon, Aldea de la Montaña
+tu_pay_b	fr	Payon, la ville de montagne
+tu_pay_b	tr	Dağ Şehri Payon
+tu_pay_c	de	Bergstadt Payon
+tu_pay_c	es	Payon, Aldea de la Montaña
+tu_pay_c	fr	Payon, la ville de montagne
+tu_pay_c	tr	Dağ Şehri Payon
+tu_pay_d	de	Bergstadt Payon
+tu_pay_d	es	Payon, Aldea de la Montaña
+tu_pay_d	fr	Payon, la ville de montagne
+tu_pay_d	tr	Dağ Şehri Payon
+tu_pay_e	de	Bergstadt Payon
+tu_pay_e	es	Payon, Aldea de la Montaña
+tu_pay_e	fr	Payon, la ville de montagne
+tu_pay_e	tr	Dağ Şehri Payon
+tu_pay_f	de	Bergstadt Payon
+tu_pay_f	es	Payon, Aldea de la Montaña
+tu_pay_f	fr	Payon, la ville de montagne
+tu_pay_f	tr	Dağ Şehri Payon
+tu_pay_g	de	Bergstadt Payon
+tu_pay_g	es	Payon, Aldea de la Montaña
+tu_pay_g	fr	Payon, la ville de montagne
+tu_pay_g	tr	Dağ Şehri Payon
+tu_pay_h	de	Bergstadt Payon
+tu_pay_h	es	Payon, Aldea de la Montaña
+tu_pay_h	fr	Payon, la ville de montagne
+tu_pay_h	tr	Dağ Şehri Payon
+tu_pay_i	de	Bergstadt Payon
+tu_pay_i	es	Payon, Aldea de la Montaña
+tu_pay_i	fr	Payon, la ville de montagne
+tu_pay_i	tr	Dağ Şehri Payon
+tu_pay_j	de	Bergstadt Payon
+tu_pay_j	es	Payon, Aldea de la Montaña
+tu_pay_j	fr	Payon, la ville de montagne
+tu_pay_j	tr	Dağ Şehri Payon
+tu_town_a	de	Izlude, die Satellitenstadt
+tu_town_a	es	Izlude, la ciudad satélite
+tu_town_a	fr	Izlude, la ville satellite
+tu_town_a	tr	Uydu Şehir Izlude
+tu_town_b	de	Izlude, die Satellitenstadt
+tu_town_b	es	Izlude, la ciudad satélite
+tu_town_b	fr	Izlude, la ville satellite
+tu_town_b	tr	Uydu Şehir Izlude
+tu_town_c	de	Izlude, die Satellitenstadt
+tu_town_c	es	Izlude, la ciudad satélite
+tu_town_c	fr	Izlude, la ville satellite
+tu_town_c	tr	Uydu Şehir Izlude
+tu_town_d	de	Izlude, die Satellitenstadt
+tu_town_d	es	Izlude, la ciudad satélite
+tu_town_d	fr	Izlude, la ville satellite
+tu_town_d	tr	Uydu Şehir Izlude
+tu_town_e	de	Izlude, die Satellitenstadt
+tu_town_e	es	Izlude, la ciudad satélite
+tu_town_e	fr	Izlude, la ville satellite
+tu_town_e	tr	Uydu Şehir Izlude
+tu_town_f	de	Izlude, die Satellitenstadt
+tu_town_f	es	Izlude, la ciudad satélite
+tu_town_f	fr	Izlude, la ville satellite
+tu_town_f	tr	Uydu Şehir Izlude
+tu_town_g	de	Izlude, die Satellitenstadt
+tu_town_g	es	Izlude, la ciudad satélite
+tu_town_g	fr	Izlude, la ville satellite
+tu_town_g	tr	Uydu Şehir Izlude
+tu_town_h	de	Izlude, die Satellitenstadt
+tu_town_h	es	Izlude, la ciudad satélite
+tu_town_h	fr	Izlude, la ville satellite
+tu_town_h	tr	Uydu Şehir Izlude
+tu_town_i	de	Izlude, die Satellitenstadt
+tu_town_i	es	Izlude, la ciudad satélite
+tu_town_i	fr	Izlude, la ville satellite
+tu_town_i	tr	Uydu Şehir Izlude
+tu_town_j	de	Izlude, die Satellitenstadt
+tu_town_j	es	Izlude, la ciudad satélite
+tu_town_j	fr	Izlude, la ville satellite
+tu_town_j	tr	Uydu Şehir Izlude
+um_dun01	de	Schreinerei im Baum
+um_dun01	es	Carpintería en el árbol
+um_dun01	fr	Échoppe de charpentier dans l’arbre
+um_dun01	tr	Ağaçta Marangoz Atölyesi
+um_dun02	de	Anderswelt-Pfad im Baum
+um_dun02	es	Pasaje a un mundo extranjero
+um_dun02	fr	Passage vers un autre monde dans l'arbre
+um_dun02	tr	Ağaç İçindeki Yabancı Dünya Geçidi
+um_f01_a	de	Umbala - Luluka-Wald
+um_f01_a	es	Bosque de Luluka en Umbala
+um_f01_a	fr	Forêt de Luluka à Umbala
+um_f01_a	tr	Umbala Luluka Ormanı
+um_f01_b	de	Umbala - Luluka-Wald
+um_f01_b	es	Bosque de Luluka en Umbala
+um_f01_b	fr	Forêt de Luluka à Umbala
+um_f01_b	tr	Umbala Luluka Ormanı
+um_f01_c	de	Umbala - Luluka-Wald
+um_f01_c	es	Bosque de Luluka en Umbala
+um_f01_c	fr	Forêt de Luluka à Umbala
+um_f01_c	tr	Umbala Luluka Ormanı
+um_f01_d	de	Umbala - Luluka-Wald
+um_f01_d	es	Bosque de Luluka en Umbala
+um_f01_d	fr	Forêt de Luluka à Umbala
+um_f01_d	tr	Umbala Luluka Ormanı
+um_f01_y	de	Umbala - Luluka-Wald
+um_f01_y	es	Bosque de Luluka en Umbala
+um_f01_y	fr	Forêt de Luluka à Umbala
+um_f01_y	tr	Umbala Luluka Ormanı
+um_f01_z	de	Umbala - Luluka-Wald
+um_f01_z	es	Bosque de Luluka en Umbala
+um_f01_z	fr	Forêt de Luluka à Umbala
+um_f01_z	tr	Umbala Luluka Ormanı
+um_f02_a	de	Umbala - Hoomga-Wald
+um_f02_a	es	Bosque de Hoomga en Umbala
+um_f02_a	fr	Forêt de Hoomga à Umbala
+um_f02_a	tr	Umbala Hoomga Ormanı
+um_f02_b	de	Umbala - Hoomga-Wald
+um_f02_b	es	Bosque de Hoomga en Umbala
+um_f02_b	fr	Forêt de Hoomga à Umbala
+um_f02_b	tr	Umbala Hoomga Ormanı
+um_f02_c	de	Umbala - Hoomga-Wald
+um_f02_c	es	Bosque de Hoomga en Umbala
+um_f02_c	fr	Forêt de Hoomga à Umbala
+um_f02_c	tr	Umbala Hoomga Ormanı
+um_f02_d	de	Umbala - Hoomga-Wald
+um_f02_d	es	Bosque de Hoomga en Umbala
+um_f02_d	fr	Forêt de Hoomga à Umbala
+um_f02_d	tr	Umbala Hoomga Ormanı
+um_f02_y	de	Umbala - Hoomga-Wald
+um_f02_y	es	Bosque de Hoomga en Umbala
+um_f02_y	fr	Forêt de Hoomga à Umbala
+um_f02_y	tr	Umbala Hoomga Ormanı
+um_f02_z	de	Umbala - Hoomga-Wald
+um_f02_z	es	Bosque de Hoomga en Umbala
+um_f02_z	fr	Forêt de Hoomga à Umbala
+um_f02_z	tr	Umbala Hoomga Ormanı
+um_f03_a	de	Umbala - Kalala-Sumpf
+um_f03_a	es	Pantano de Kalala en Umbala
+um_f03_a	fr	Marais de Kalala à Umbala
+um_f03_a	tr	Umbala Kalala Bataklığı
+um_f03_b	de	Umbala - Kalala-Sumpf
+um_f03_b	es	Pantano de Kalala en Umbala
+um_f03_b	fr	Marais de Kalala à Umbala
+um_f03_b	tr	Umbala Kalala Bataklığı
+um_f03_c	de	Umbala - Kalala-Sumpf
+um_f03_c	es	Pantano de Kalala en Umbala
+um_f03_c	fr	Marais de Kalala à Umbala
+um_f03_c	tr	Umbala Kalala Bataklığı
+um_f03_d	de	Umbala - Kalala-Sumpf
+um_f03_d	es	Pantano de Kalala en Umbala
+um_f03_d	fr	Marais de Kalala à Umbala
+um_f03_d	tr	Umbala Kalala Bataklığı
+um_f03_y	de	Umbala - Kalala-Sumpf
+um_f03_y	es	Pantano de Kalala en Umbala
+um_f03_y	fr	Marais de Kalala à Umbala
+um_f03_y	tr	Umbala Kalala Bataklığı
+um_f03_z	de	Umbala - Kalala-Sumpf
+um_f03_z	es	Pantano de Kalala en Umbala
+um_f03_z	fr	Marais de Kalala à Umbala
+um_f03_z	tr	Umbala Kalala Bataklığı
+um_f04_a	de	Umbala - Hoomga-Dschungel
+um_f04_a	es	Selva de Hoomga en Umbala
+um_f04_a	fr	Jungle de Hoomga à Umbala
+um_f04_a	tr	Umbala Hoomga Sık Ormanı
+um_f04_b	de	Umbala - Hoomga-Dschungel
+um_f04_b	es	Selva de Hoomga en Umbala
+um_f04_b	fr	Jungle de Hoomga à Umbala
+um_f04_b	tr	Umbala Hoomga Sık Ormanı
+um_f04_c	de	Umbala - Hoomga-Dschungel
+um_f04_c	es	Selva de Hoomga en Umbala
+um_f04_c	fr	Jungle de Hoomga à Umbala
+um_f04_c	tr	Umbala Hoomga Sık Ormanı
+um_f04_d	de	Umbala - Hoomga-Dschungel
+um_f04_d	es	Selva de Hoomga en Umbala
+um_f04_d	fr	Jungle de Hoomga à Umbala
+um_f04_d	tr	Umbala Hoomga Sık Ormanı
+um_f04_y	de	Umbala - Hoomga-Dschungel
+um_f04_y	es	Selva de Hoomga en Umbala
+um_f04_y	fr	Jungle de Hoomga à Umbala
+um_f04_y	tr	Umbala Hoomga Sık Ormanı
+um_f04_z	de	Umbala - Hoomga-Dschungel
+um_f04_z	es	Selva de Hoomga en Umbala
+um_f04_z	fr	Jungle de Hoomga à Umbala
+um_f04_z	tr	Umbala Hoomga Sık Ormanı
+um_fild01	de	Umbala - Luluka-Wald
+um_fild01	es	Bosque de Luluka en Umbala
+um_fild01	fr	Forêt de Luluka à Umbala
+um_fild01	tr	Umbala Luluka Ormanı
+um_fild02	de	Umbala - Hoomga-Wald
+um_fild02	es	Bosque de Hoomga en Umbala
+um_fild02	fr	Forêt de Hoomga d'Umbala
+um_fild02	tr	Umbala Hoomga Ormanı
+um_fild03	de	Umbala - Kalala-Sumpf
+um_fild03	es	Pantano de Kalala en Umbala
+um_fild03	fr	Marais de Kalala à Umbala
+um_fild03	tr	Umbala Kalala Bataklığı
+um_fild04	de	Umbala - Hoomga-Dschungel
+um_fild04	es	Selva de Hoomga en Umbala
+um_fild04	fr	Jungle de Hoomga à Umbala
+um_fild04	tr	Umbala Hoomga Sık Ormanı
+um_in	de	Umbala - Innenbereich
+um_in	es	Interior de Umbala
+um_in	fr	Intérieur d’Umbala
+um_in	tr	Umbala - İç
+umbala	de	Umbala - Dorf des Utan-Stamms
+umbala	es	Aldea de la tribu Wootan, Umbala
+umbala	fr	Village de la tribu Utan - Umbala
+umbala	th	Wootan Tribe's Village, Umbala
+umbala	tr	Utan Kabilesi Köyü - Umbala
+xma_d01_a	de	Spielzeugfabrik-Lager
+xma_d01_a	es	Depósito de la fábrica de juguetes
+xma_d01_a	fr	Entrepôt de l'usine de jouets
+xma_d01_a	th	Toy Factory Warehouse
+xma_d01_a	tr	Oyuncak Fabrikası Deposu
+xma_d01_b	de	Spielzeugfabrik-Lager
+xma_d01_b	es	Depósito de la fábrica de juguetes
+xma_d01_b	fr	Entrepôt de l'usine de jouets
+xma_d01_b	th	Toy Factory Warehouse
+xma_d01_b	tr	Oyuncak Fabrikası Deposu
+xma_d01_z	de	Spielzeugfabrik-Lager
+xma_d01_z	es	Depósito de la fábrica de juguetes
+xma_d01_z	fr	Entrepôt de l'usine de jouets
+xma_d01_z	th	Toy Factory Warehouse
+xma_d01_z	tr	Oyuncak Fabrikası Deposu
+xma_d02_a	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_a	es	Sala de control de juguetes
+xma_d02_a	fr	Centre de tri de jouets
+xma_d02_a	th	Toy Monitoring Room
+xma_d02_a	tr	Oyuncak Fabrikası Tasnif Odası
+xma_d02_b	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_b	es	Sala de control de juguetes
+xma_d02_b	fr	Centre de tri de jouets
+xma_d02_b	th	Toy Monitoring Room
+xma_d02_b	tr	Oyuncak Fabrikası Tasnif Odası
+xma_d02_z	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_z	es	Sala de control de juguetes
+xma_d02_z	fr	Centre de tri de jouets
+xma_d02_z	th	Toy Monitoring Room
+xma_d02_z	tr	Oyuncak Fabrikası Tasnif Odası
+xma_f01_a	de	Lutie-Feld
+xma_f01_a	es	Llanura de Lutie
+xma_f01_a	fr	Plaine de Lutie
+xma_f01_a	tr	Lutie Düzlüğü
+xma_f01_b	de	Lutie-Feld
+xma_f01_b	es	Llanura de Lutie
+xma_f01_b	fr	Plaine de Lutie
+xma_f01_b	tr	Lutie Düzlüğü
+xma_f01_z	de	Lutie-Feld
+xma_f01_z	es	Llanura de Lutie
+xma_f01_z	fr	Plaine de Lutie
+xma_f01_z	tr	Lutie Düzlüğü
+xmas	de	Lutie, das Schneedorf
+xmas	es	Lutie, la aldea de la nieve
+xmas	fr	Lutie, le village enneigé
+xmas	th	Snow Village
+xmas	tr	Kar Köyü Lutie
+xmas_dun01	de	Spielzeugfabrik-Lager
+xmas_dun01	es	Depósito de la fábrica de juguetes
+xmas_dun01	fr	Entrepôt de l'usine de jouets
+xmas_dun01	th	Toy Factory Warehouse
+xmas_dun01	tr	Oyuncak Fabrikası Deposu
+xmas_dun02	de	Spielzeugfabrik-Sortierzentrum
+xmas_dun02	es	Sala de control de juguetes
+xmas_dun02	fr	Centre de tri de jouets
+xmas_dun02	th	Toy Monitoring Room
+xmas_dun02	tr	Oyuncak Fabrikası Tasnif Odası
+xmas_fild01	de	Lutie-Feld
+xmas_fild01	es	Llanura de Lutie
+xmas_fild01	fr	Plaine de Lutie
+xmas_fild01	tr	Lutie Düzlüğü
+xmas_in	de	Lutie - Innenbereich
+xmas_in	es	Interior de Lutie
+xmas_in	fr	Intérieur de Lutie
+xmas_in	tr	Lutie - İç
+ztw_e01_a	de	Sommerfestival-Gelände
+ztw_e01_a	es	Recinto del Festival de Verano
+ztw_e01_a	fr	Terrain du festival d’été
+ztw_e01_a	tr	Yaz Festivali Alanı
+ztw_e01_b	de	Sommerfestival-Gelände
+ztw_e01_b	es	Recinto del Festival de Verano
+ztw_e01_b	fr	Terrain du festival d’été
+ztw_e01_b	tr	Yaz Festivali Alanı
+ztw_e01_z	de	Sommerfestival-Gelände
+ztw_e01_z	es	Recinto del Festival de Verano
+ztw_e01_z	fr	Terrain du festival d’été
+ztw_e01_z	tr	Yaz Festivali Alanı
+ztw_e03_a	de	Lutie-Platz
+ztw_e03_a	es	Plaza de Lutie
+ztw_e03_a	fr	Place de Lutie
+ztw_e03_a	tr	Lutie Meydanı
+ztw_e03_b	de	Lutie-Platz
+ztw_e03_b	es	Plaza de Lutie
+ztw_e03_b	fr	Place de Lutie
+ztw_e03_b	tr	Lutie Meydanı
+ztw_e03_z	de	Lutie-Platz
+ztw_e03_z	es	Plaza de Lutie
+ztw_e03_z	fr	Place de Lutie
+ztw_e03_z	tr	Lutie Meydanı
+ztw_evt01	de	Sommerfestival-Gelände
+ztw_evt01	es	Recinto del Festival de Verano
+ztw_evt01	fr	Terrain du festival d’été
+ztw_evt01	tr	Yaz Festivali Alanı
+ztw_evt03	de	Lutie-Platz
+ztw_evt03	es	Plaza de Lutie
+ztw_evt03	fr	Place de Lutie
+ztw_evt03	tr	Lutie Meydanı
