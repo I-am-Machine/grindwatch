@@ -44,16 +44,17 @@ pub struct NameReport {
 }
 
 impl NameReport {
-    /// A report of the picture `png` (PNG bytes) and the log `lines`, cut to the limits (the last
-    /// `MAX_LINES` lines, each to `MAX_LINE` characters).
+    /// A report of the picture `png` (PNG bytes; empty for none, when the game window was read
+    /// from the visible screen) and the log `lines`, cut to the limits (the last `MAX_LINES`
+    /// lines, each to `MAX_LINE` characters).
     pub fn new(window: (u32, u32), what: &str, lines: &[String], png: &[u8]) -> NameReport {
         let log = lines[lines.len().saturating_sub(MAX_LINES)..].iter().map(|l| l.chars().take(MAX_LINE).collect()).collect();
         NameReport { install: String::new(), client: env!("CARGO_PKG_VERSION").to_string(), window, what: what.to_string(), log, png: base64_encode(png) }
     }
 
     /// Whether the server keeps it: a proper installation id and version, a known kind of
-    /// picture, the log within its limits, the picture a PNG within its size. The picture's
-    /// bytes.
+    /// picture, the log within its limits, no picture or a PNG within its size. The picture's
+    /// bytes (empty without one).
     pub fn check(&self) -> Result<Vec<u8>, &'static str> {
         if !(8..=64).contains(&self.install.len()) || !self.install.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err("bad install id");
@@ -67,6 +68,9 @@ impl NameReport {
         if self.log.len() > MAX_LINES || self.log.iter().any(|l| l.chars().count() > MAX_LINE || l.chars().any(|c| c.is_control())) {
             return Err("bad log");
         }
+        if self.png.is_empty() {
+            return Ok(Vec::new());
+        }
         if self.png.len() > MAX_PICTURE * 4 / 3 + 4 {
             return Err("picture too large");
         }
@@ -78,9 +82,9 @@ impl NameReport {
     }
 }
 
-/// Keeps a checked report in `dir`: `<date>_<time>_<install's first 8>.png` and `.txt` (when it
-/// came, version, installation, window size, picture, then the log). Beyond `KEEP` reports the
-/// oldest go. The stem of the files.
+/// Keeps a checked report in `dir`: `<date>_<time>_<install's first 8>.txt` (when it came,
+/// version, installation, window size, picture, then the log) and `.png` beside it when there is
+/// a picture. Beyond `KEEP` reports the oldest go. The stem of the files.
 pub fn store(dir: &Path, r: &NameReport, png: &[u8], now: chrono::DateTime<chrono::Local>) -> std::io::Result<String> {
     std::fs::create_dir_all(dir)?;
     let base = format!("{}_{}", now.format("%Y-%m-%d_%H%M%S"), &r.install[..8.min(r.install.len())]);
@@ -90,7 +94,9 @@ pub fn store(dir: &Path, r: &NameReport, png: &[u8], now: chrono::DateTime<chron
         stem = format!("{base}_{n}");
         n += 1;
     }
-    std::fs::write(dir.join(format!("{stem}.png")), png)?;
+    if !png.is_empty() {
+        std::fs::write(dir.join(format!("{stem}.png")), png)?;
+    }
     let mut text = format!(
         "Gekommen: {}\r\nVersion: {}\r\nInstallation: {}\r\nSpielfenster: {} x {}\r\nBild: {}\r\n\r\n",
         now.format("%d.%m.%Y %H:%M:%S"),
@@ -98,7 +104,11 @@ pub fn store(dir: &Path, r: &NameReport, png: &[u8], now: chrono::DateTime<chron
         r.install,
         r.window.0,
         r.window.1,
-        if r.what == "fenster" { "Fenster Basic Information" } else { "Zeile über der HP-Leiste" }
+        match (png.is_empty(), r.what.as_str()) {
+            (true, _) => "keins",
+            (false, "fenster") => "Fenster Basic Information",
+            _ => "Zeile über der HP-Leiste",
+        }
     );
     for l in &r.log {
         text.push_str(l);
@@ -199,6 +209,13 @@ mod tests {
         // The same second again: a second file, not over the first.
         let again = store(&dir, &r, &png, now).unwrap();
         assert_ne!(again, stem);
+        // Without a picture (the game window read from the screen): the text alone.
+        let bare = NameReport::new((1024, 768), "zeile", &lines, &[]);
+        let bare = NameReport { install: r.install.clone(), ..bare };
+        assert_eq!(bare.check(), Ok(Vec::new()));
+        let alone = store(&dir, &bare, &[], now).unwrap();
+        assert!(!dir.join(format!("{alone}.png")).exists());
+        assert!(std::fs::read_to_string(dir.join(format!("{alone}.txt"))).unwrap().contains("Bild: keins"));
         // Refused: another kind of picture, no PNG, a control character in the log.
         for bad in [
             NameReport { what: "bild".into(), ..r.clone() },

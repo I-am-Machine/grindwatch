@@ -26,6 +26,11 @@ pub struct Grabber {
     /// pixels show whatever lies in front of the game there.
     #[cfg(windows)]
     from_screen: HashSet<isize>,
+    /// Windows read from the visible screen at least once this run (`from_screen` forgets it at
+    /// the next read through the window capture). A picture of them may show another program,
+    /// so none goes to the market server.
+    #[cfg(windows)]
+    screen_ever: HashSet<isize>,
     #[cfg(not(windows))]
     fake: Option<fake::Fake>,
 }
@@ -49,7 +54,7 @@ impl Grabber {
                 Err("Windows meldet, dass es hier keine Fensteraufnahme anbietet".into())
             };
             let unavailable = wgc.as_ref().err().cloned();
-            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable, from_screen: HashSet::new() }
+            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable, from_screen: HashSet::new(), screen_ever: HashSet::new() }
         }
         #[cfg(not(windows))]
         {
@@ -61,7 +66,7 @@ impl Grabber {
     pub fn share(&self) -> Grabber {
         #[cfg(windows)]
         {
-            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone(), from_screen: HashSet::new() }
+            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone(), from_screen: HashSet::new(), screen_ever: HashSet::new() }
         }
         #[cfg(not(windows))]
         {
@@ -92,6 +97,7 @@ impl Grabber {
             self.wins = grindwatch::win::capture::find_game_windows();
             let alive: HashSet<isize> = self.wins.iter().map(|g| g.hwnd).collect();
             self.from_screen.retain(|id| alive.contains(id));
+            self.screen_ever.retain(|id| alive.contains(id));
             if let Some(w) = self.wgc.as_ref() {
                 w.lock().unwrap().retain(&self.wins.iter().map(|g| g.hwnd).collect::<Vec<_>>());
             }
@@ -153,8 +159,9 @@ impl Grabber {
             if g.minimized {
                 return None;
             }
-            self.from_screen.insert(id);
-            grindwatch::win::capture::capture(g.x + x, g.y + y, w, h).ok()
+            let (gx, gy) = (g.x, g.y);
+            self.mark_screen(id);
+            grindwatch::win::capture::capture(gx + x, gy + y, w, h).ok()
         }
         #[cfg(not(windows))]
         {
@@ -181,6 +188,27 @@ impl Grabber {
             false
         }
     }
+
+    /// Whether window `id` was read from the visible screen at any time this run, not only
+    /// through the window capture: then no picture of it leaves this PC, whether or not
+    /// something lay in front just then.
+    pub fn screen_read(&self, id: isize) -> bool {
+        #[cfg(windows)]
+        {
+            self.screen_ever.contains(&id)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    #[cfg(windows)]
+    fn mark_screen(&mut self, id: isize) {
+        self.from_screen.insert(id);
+        self.screen_ever.insert(id);
+    }
 }
 
 impl Grabber {
@@ -202,13 +230,13 @@ impl Grabber {
                         return r;
                     }
                     Err(_) => {
-                        self.from_screen.insert(id);
+                        self.mark_screen(id);
                         let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
                         return Some((f.take()?)(Pixels::packed(&img.data, img.w, img.h, false)));
                     }
                 }
             }
-            self.from_screen.insert(id);
+            self.mark_screen(id);
             let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
             Some(f(Pixels::packed(&img.data, img.w, img.h, false)))
         }
@@ -278,5 +306,26 @@ mod fake {
             }
             Some(self.cache[i].as_ref()?.1.crop(x, y, w, h))
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// A read from the visible screen (no window capture) marks the window for the rest of the
+    /// run: no picture of it leaves the PC, even after reads through the window capture again.
+    #[test]
+    fn a_read_from_the_screen_marks_the_window_for_good() {
+        let win = grindwatch::win::capture::GameWindow { hwnd: 4242, title: "Ragnarok".into(), x: 0, y: 0, w: 32, h: 32, minimized: false };
+        let mut g = Grabber { wgc: None, wins: vec![win], unavailable: None, from_screen: HashSet::new(), screen_ever: HashSet::new() };
+        assert!(!g.screen_read(4242));
+        assert!(g.grab(4242, 0, 0, 8, 8).is_some(), "the screen is readable");
+        assert!(g.screen_read(4242) && g.from_screen.contains(&4242));
+        // What a read through the window capture does: the last read no longer came from the
+        // screen, the mark stays.
+        g.from_screen.remove(&4242);
+        assert!(g.screen_read(4242));
+        assert!(!g.screen_read(7), "another window was never read from the screen");
     }
 }
