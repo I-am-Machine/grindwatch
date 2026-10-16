@@ -93,6 +93,9 @@ pub const LINE_HOLD: Duration = Duration::from_secs(55);
 /// First pause before the line is opened again after a failure (the server restarting for a
 /// release, no connection); it doubles up to `RETRY_AFTER_ERROR`.
 const LINE_RETRY: Duration = Duration::from_secs(5);
+/// Versions taken back: their window hangs at the start (they held its lock through the update
+/// line, see `listen`). A market server never offers them, a tracker never installs them.
+pub const BANNED: [&str; 2] = ["1.3.109", "1.3.110"];
 /// Far above any real tracker exe (about 15 MB), far below anything that would hurt.
 const MAX_EXE: u64 = 256 << 20;
 const MAX_JSON: u64 = 2 << 20;
@@ -133,6 +136,11 @@ pub struct Version {
 }
 
 impl Version {
+    /// One of the versions taken back (`BANNED`).
+    pub fn banned(&self) -> bool {
+        BANNED.iter().any(|b| Version::parse(b).as_ref() == Some(self))
+    }
+
     /// `1.2.3`, also as a tag (`v1.2.3`); missing minor or patch count as 0.
     pub fn parse(s: &str) -> Option<Version> {
         let s = s.trim();
@@ -535,7 +543,8 @@ impl Checker {
             s @ 500..=599 => return Err(UpdError::Server(s)),
             s => return Err(UpdError::Http(s)),
         };
-        Ok(if release.version <= self.current {
+        // A version taken back is no update, whoever offers it.
+        Ok(if release.version <= self.current || release.version.banned() {
             Found::Current
         } else if release.exe.is_some() {
             Found::Newer(release)
@@ -1283,6 +1292,14 @@ mod tests {
             line_query(url, &v("1.3.108"), &v("1.3.108"), Some(("b382af66".into(), true))),
             "https://x.example/api/v1/update/wait?have=1.3.108&mine=1.3.108&install=b382af66&auto=1"
         );
+    }
+
+    /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.
+    #[test]
+    fn the_versions_that_hang_are_banned() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(v("1.3.109").banned() && v("v1.3.110").banned());
+        assert!(!v("1.3.108").banned() && !v("1.3.111").banned() && !v("1.3.1").banned());
     }
 
     /// While the market server holds the update line, the state stays free: the window takes it
