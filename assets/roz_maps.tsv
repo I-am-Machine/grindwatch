@@ -45,12 +45,16 @@ b_gef_f03	Geffen Field	field
 b_gef_f03_z	Geffen Field	field
 b_gef_f10	Orc Village	field
 b_gef_f10_z	Orc Village	field
+b_maz_d03	Labyrinth Forest 3F	dungeon
+b_maz_d03_z	Labyrinth Forest 3F	dungeon
 b_pay_d04	Payon Cave 5F (Abandoned Village)	dungeon
 b_pay_d04_z	Payon Cave 5F (Abandoned Village)	dungeon
 b_prt_d04	Culvert 4F	dungeon
 b_prt_d04_z	Culvert 4F	dungeon
 b_pry_d04	Pyramid 4F	dungeon
 b_pry_d04_z	Pyramid 4F	dungeon
+b_pry_d06	Pyramid B2F	dungeon
+b_pry_d06_z	Pyramid B2F	dungeon
 bea_d01_a	West Cave Karu	dungeon
 bea_d01_b	West Cave Karu	dungeon
 bea_d01_z	West Cave Karu	dungeon
