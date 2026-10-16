@@ -1241,7 +1241,8 @@ impl MarketUi {
         };
         let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), prices, seen_when(h.last_seen), ago(h.last_seen));
         p.text(Pos2::new(x, mid + 9.0 + extra), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
-        // What it goes for: sellers' median, or buyers' when nobody sells it; which, under it.
+        // What it goes for: the lowest price sold for, or the highest bought for when nobody
+        // sells it; which, under it.
         let right = r.right() - 12.0;
         match h.price {
             Some(v) => {
@@ -1885,8 +1886,8 @@ impl App {
         ui.label(RichText::new("Preise").font(semi(14.0)).color(TEXT));
         ui.add_space(2.0);
         ui.columns(2, |cols| {
-            Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler bieten an", &d.prices.vending, BASE);
-            Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB);
+            Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler bieten an", &d.prices.vending, BASE, false);
+            Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB, true);
         });
         // A line needs prices on two days at least; one dot in an empty chart says nothing.
         if d.history.iter().filter(|h| h.vending.is_some() || h.buying.is_some()).count() < 2 {
@@ -1903,9 +1904,10 @@ impl App {
         Self::history_chart(ui, &d.history);
     }
 
-    /// One kind of store's prices in a box: the 7 days' median large, under it a small table of
-    /// the last 24 hours, the count, the range and the last sighting.
-    fn kind_card(ui: &mut egui::Ui, title: &str, sub: &str, k: &KindStats, color: Color32) {
+    /// One kind of store's prices in a box: the 7 days' best price large (the lowest of the
+    /// vending stores, the highest of the buying stores: `buying`), under it a small table of the
+    /// last 24 hours, the count, the median, the range and the last sighting.
+    fn kind_card(ui: &mut egui::Ui, title: &str, sub: &str, k: &KindStats, color: Color32, buying: bool) {
         egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title).font(semi(12.5)).color(color)).on_hover_text(sub);
@@ -1917,9 +1919,13 @@ impl App {
                 }
                 return;
             };
-            ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(week.median))).font(semi(18.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend))
-                .on_hover_text("Median der letzten 7 Tage");
-            ui.label(RichText::new("Median, 7 Tage").font(reg(10.5)).color(MUTED));
+            // The best price of the week large: the lowest a store sells for, the highest one buys
+            // for (the user asked for the lowest instead of the median, 16.10.2026). Prices more
+            // than ten times off the median stay out (see `market::stats`).
+            let (best, what) = if buying { (week.max, "Höchster Ankaufspreis") } else { (week.min, "Niedrigster Preis") };
+            ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(best))).font(semi(18.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend))
+                .on_hover_text(format!("{what} der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen); Median {} z", fmt_int(week.median)));
+            ui.label(RichText::new(format!("{}, 7 Tage", if buying { "Höchster" } else { "Niedrigster" })).font(reg(10.5)).color(MUTED));
             ui.add_space(6.0);
             let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
             egui::Grid::new(ui.id().with(title)).num_columns(2).spacing(Vec2::new(10.0, 3.0)).show(ui, |ui| {
@@ -1936,14 +1942,16 @@ impl App {
                 };
                 match &k.day {
                     Some(day) => {
-                        row(ui, "24 Std.", format!("{} z", fmt_int(day.median)), count(day.count))
-                            .on_hover_text(format!("Median der letzten 24 Stunden; {} bis {} z", fmt_int(day.min), fmt_int(day.max)));
+                        let best = if buying { day.max } else { day.min };
+                        row(ui, "24 Std.", format!("{} z", fmt_int(best)), count(day.count))
+                            .on_hover_text(format!("{what} der letzten 24 Stunden; Median {} z, {} bis {} z", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max)));
                     }
                     None => {
                         row(ui, "24 Std.", "–".into(), "keine Preise".into());
                     }
                 }
                 row(ui, "7 Tage", count(week.count), String::new());
+                row(ui, "Median", format!("{} z", fmt_int(week.median)), String::new()).on_hover_text("Median der letzten 7 Tage");
                 if week.min != week.max {
                     row(ui, "Spanne", format!("{} – {} z", fmt_int(week.min), fmt_int(week.max)), String::new())
                         .on_hover_text("Niedrigster und höchster Preis der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen)");

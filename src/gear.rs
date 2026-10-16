@@ -41,6 +41,16 @@ pub fn is_gear(item: &str) -> bool {
     kind(item).is_some()
 }
 
+/// Gear that by the game's rules carries neither random options nor an enchantment: its price
+/// tells all without its item window, and it goes to the market as it is. Subjugation Team's
+/// Armor never has random options and takes an essence only from refine +9 on (the user, on
+/// 16.10.2026; in the market so far: essences only on +9 armors, the +0 one's window showed no
+/// option and empty slots). Its ring takes enchantments at any refine ("AGI +1"), so it is not.
+pub fn bare(item: &str) -> bool {
+    let (refine, rest) = crate::market::split_refine(item);
+    key(rest) == "subjugationteamsarmor" && refine.unwrap_or(0) < 9
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +67,13 @@ mod tests {
             assert!(!is_gear(not), "{not}");
         }
         assert!(table().len() > 1500);
+    }
+
+    #[test]
+    fn subjugation_armor_below_nine_is_bare() {
+        assert!(bare("Subjugation Team's Armor") && bare("+0 Subjugation Team's Armor") && bare("+8 Subjugation Team's Armor"));
+        assert!(!bare("+9 Subjugation Team's Armor") && !bare("+10 Subjugation Team's Armor"));
+        assert!(!bare("Subjugation Team's Ring") && !bare("Nordfeld Soldier's Armor"));
+        assert!(is_gear("Subjugation Team's Armor"));
     }
 }

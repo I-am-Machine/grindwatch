@@ -19,6 +19,8 @@ use grindwatch::hud::{self, AutoHunt};
 use grindwatch::hunt::{HuntConfig, HuntStatus, IncidentKind};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
 use grindwatch::namebook::{self, NameBook};
+use grindwatch::namereport;
+use grindwatch::windownames;
 use grindwatch::names;
 use grindwatch::notify::{card_name, CharWatch, Event as NotifyEvent, Incident, What};
 use grindwatch::parser::ExpParser;
@@ -1373,6 +1375,14 @@ struct Client {
     vitals_diag: bool,
     /// The last line of the name log for this client and when it was written (`Engine::name_log`).
     name_log: Option<(String, f64)>,
+    /// The client's last lines of the name log, for a report to the market server
+    /// (`namereport`), and whether it sent one this run.
+    name_lines: VecDeque<String>,
+    name_reported: bool,
+    /// The EXP strip's (filled, visible) pixels of the base and job half at the last read, and
+    /// the game process (id, start): what `windownames` keeps over a restart.
+    strip_px: Option<((u32, u32), (u32, u32))>,
+    process: Option<(u32, u64)>,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1602,6 +1612,10 @@ impl Client {
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
             name_log: None,
+            name_lines: VecDeque::new(),
+            name_reported: false,
+            strip_px: None,
+            process: None,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -2760,6 +2774,12 @@ struct Engine {
     box_saves: usize,
     /// Pictures kept of character windows whose name could not be read, this run.
     name_saves: usize,
+    /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
+    name_reports: usize,
+    /// The names the windows showed before the tracker restarted, still to be taken over
+    /// (`windownames`), and when they were last saved.
+    window_names: Vec<windownames::Entry>,
+    window_names_saved: f64,
     /// What the calculator reads per client window (see `calc_scan`).
     calc_reads: HashMap<isize, CalcRead>,
     /// Store windows per client window (market prices, see `market_scan`), and the tuning
@@ -2871,6 +2891,9 @@ impl Engine {
             lobby_saves: 0,
             box_saves: 0,
             name_saves: 0,
+            name_reports: 0,
+            window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
+            window_names_saved: f64::NEG_INFINITY,
             calc_reads: HashMap::new(),
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
@@ -2967,6 +2990,7 @@ impl Engine {
             for id in ids {
                 self.update_client(id, now);
             }
+            self.save_window_names(now);
             self.watch_fps();
             if now >= next_dump {
                 next_dump = now + 3.0;
@@ -3412,6 +3436,16 @@ impl Engine {
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_front_at = now;
         }
+        // The window the player works in leaves the game or comes back (a relog by hand): its
+        // full scan comes now, not when its turn comes round (every 7 s or so with nine clients,
+        // and leaving takes two scans 5 s apart; 16.10.2026: Fiese_Hexe's character select
+        // showed in the row only after a while). A lobby screen has no store.
+        let out = self.clients.get(&id).is_some_and(|c| c.lobby.is_some());
+        let changed = if out { lobby::hud_visible(&frame) } else { lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) };
+        if changed {
+            self.scan_client(id, now);
+            return;
+        }
         let dur = self.market_scan(id, &frame, now);
         perf::add(Stage::OcrMap, dur);
     }
@@ -3470,16 +3504,25 @@ impl Engine {
             _ => None,
         };
         let label = found_box.or(remembered);
+        // The box not found: its text at the place the box always has, read exactly. Over
+        // Prontera's light paving the box shows no dark fill and is not found, and after a
+        // restart no place is remembered: on 16.10.2026 the shopping character's store rows
+        // waited for the map from 15:57 on (5 of 19 pictures of the market found the box, the
+        // usual place read 19).
+        let usual = match (label, loading || confirming) {
+            (None, false) => hud::usual_map_label(&frame),
+            _ => None,
+        };
         // Without the name box (the classic look): the map by its minimap, if it is known.
         let minimap = grindwatch::minimap::find(&frame);
-        let by_minimap = match (label, loading || confirming) {
-            (None, false) => by_minimap_at(&frame, minimap, &self.map_book),
+        let by_minimap = match (label, &usual, loading || confirming) {
+            (None, None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
         };
         let map = if loading || confirming {
             None
         } else if label.is_none() {
-            by_minimap
+            usual.clone().or(by_minimap)
         } else {
             label.and_then(|(x, y, bw, bh)| {
                 let crop = frame.crop(x, y, bw, bh);
@@ -3510,7 +3553,7 @@ impl Engine {
         // The remembered place held nothing readable: the minimap's picture, as without the box.
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
-        let from_minimap = map.is_some() && (label.is_none() || !read_box);
+        let from_minimap = map.is_some() && usual.is_none() && (label.is_none() || !read_box);
         let still = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now());
         let frozen = still.is_some();
         // The message box sits in the middle of the window.
@@ -4599,6 +4642,107 @@ impl Engine {
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
 
+    /// Keeps, every 10 seconds, which character each window shows (`windownames`): name, level,
+    /// map and EXP strip of every window with a confirmed name in the game, and its game process
+    /// where Windows tells it (GameGuard hides it from the tracker, then 0). Names not taken over
+    /// yet after a restart stay in the file until they are too old or the window has a name.
+    fn save_window_names(&mut self, now: f64) {
+        if now < self.window_names_saved + 10.0 {
+            return;
+        }
+        self.window_names_saved = now;
+        let unix = chrono::Utc::now().timestamp();
+        let ids: Vec<isize> = self.clients.keys().copied().collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let known = self.clients.get(&id).and_then(|c| c.process);
+            let process = known.or_else(|| platform::window_process(id));
+            let Some(c) = self.clients.get_mut(&id) else { continue };
+            c.process = process;
+            if c.confirm || c.out_of_game() || c.loading {
+                continue;
+            }
+            let (Some(name), Some(level), Some(map), Some((base_px, job_px))) = (c.name.clone(), c.level, c.map.clone(), c.strip_px) else { continue };
+            let (pid, started) = c.process.unwrap_or((0, 0));
+            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
+        }
+        // A window that has its name again (read or taken over) needs no old one any more.
+        let named = |hwnd: isize| self.clients.get(&hwnd).is_some_and(|c| c.name.is_some());
+        let left: Vec<windownames::Entry> = self.window_names.iter().filter(|e| !named(e.hwnd) && unix - e.saved <= windownames::MAX_AGE_SECS).cloned().collect();
+        self.window_names = left;
+        for e in &self.window_names {
+            if !out.iter().any(|o| o.hwnd == e.hwnd) {
+                out.push(e.clone());
+            }
+        }
+        let _ = windownames::save(&data_dir().join(windownames::FILE), &out);
+    }
+
+    /// Gives a window without a name after a restart the name it showed before, when it still is
+    /// that character (`windownames::matches`): the same window (and game process, where Windows
+    /// tells it), the same map, the EXP strip as it was or a little further. Waits for the map and
+    /// a readable strip; anything that does not fit drops the old name, and the name is read as
+    /// always.
+    fn restore_name(&mut self, id: isize, w: &GameWin, now: f64) {
+        let Some(i) = self.window_names.iter().position(|e| e.hwnd == id) else { return };
+        let e = self.window_names[i].clone();
+        let age = chrono::Utc::now().timestamp() - e.saved;
+        let process = platform::window_process(id);
+        if !windownames::same_process(&e, process) || age > windownames::MAX_AGE_SECS {
+            self.window_names.remove(i);
+            self.name_log(id, format!("Nach dem Neustart: „{}“ nicht übernommen (anderer Spielprozess oder {} s Pause)", e.name, age), now);
+            return;
+        }
+        let Some(map) = self.clients.get(&id).and_then(|c| c.map.clone()) else { return };
+        let Some(bars) = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s)) else { return };
+        let map = if same_map(&map, &e.map) { e.map.clone() } else { map };
+        let known = self.shared.lock().unwrap().names.contains(&e.name);
+        self.window_names.remove(i);
+        if !known || !windownames::matches(&e, process, &map, bars.base_px, bars.job_px, age) {
+            let text = format!(
+                "Nach dem Neustart: „{}“ nicht übernommen (Karte {} statt {}, EXP-Leiste Base {:?} Job {:?} statt {:?} {:?} vor {} s{})",
+                e.name,
+                map,
+                e.map,
+                bars.base_px,
+                bars.job_px,
+                e.base_px,
+                e.job_px,
+                age,
+                if known { "" } else { ", nicht in der Namensliste" }
+            );
+            self.name_log(id, text, now);
+            return;
+        }
+        let run = if process.is_some() && e.pid != 0 { "derselbe Spielprozess" } else { "dasselbe Spielfenster" };
+        self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen ({}, Karte {}, EXP-Leiste wie vor {} s)", e.name, run, map, age), now);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let step = NameStep::Took { switched: c.take(e.level, e.name.clone()) };
+        self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
+    }
+
+    /// Sends what a client without a name for `namereport::AFTER_SECS` read to the market server
+    /// (`namereport`), once per client and run: its last lines of the name log and a picture of
+    /// the Basic Information window where it was found, else of the strip with the line over the
+    /// HP bar. A name the reader misses on a player's PC is seen on the server PC without asking
+    /// him for files.
+    fn name_report(&mut self, id: isize, now: f64) {
+        let Some(w) = self.win(id) else { return };
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        c.name_reported = true;
+        self.name_reports += 1;
+        let lines: Vec<String> = c.name_lines.iter().cloned().collect();
+        let (what, (x, y), (pw, ph)) = match c.basic_at {
+            Some(at) => ("fenster", at, grindwatch::basicinfo::SIZE),
+            None => ("zeile", c.win_at, (HEADER.0.min(w.w), HEADER.1.min(w.h))),
+        };
+        let Some(img) = self.grab(id, x, y, pw, ph) else { return };
+        let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+        grindwatch::market::name_report(namereport::NameReport::new((w.w, w.h), what, &lines, &png));
+        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, Bild {}, {} s ohne Namen)", lines.len(), what, (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
+        self.name_log(id, text, now);
+    }
+
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
     /// confirming one after a lobby screen: which way its name was read this time, what OCR and
     /// the pixels gave, what the name book made of it. The same line again only after
@@ -4608,14 +4752,26 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return };
         if c.name.is_some() && !c.confirm {
             c.name_log = None;
+            c.name_lines.clear();
             return;
         }
+        let report = c.name.is_none() && !c.name_reported && !c.name_lines.is_empty() && now - c.first_seen >= namereport::AFTER_SECS && self.name_reports < namereport::PER_RUN;
         if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
+            if report {
+                self.name_report(id, now);
+            }
             return;
         }
         c.name_log = Some((what.clone(), now));
         let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
         let line = format!("{}  {}  Client {}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), win + 1, what);
+        c.name_lines.push_back(line.trim_end().to_string());
+        while c.name_lines.len() > namereport::MAX_LINES {
+            c.name_lines.pop_front();
+        }
+        if report {
+            self.name_report(id, now);
+        }
         let dir = data_dir().join("debug");
         let path = dir.join(NAME_LOG);
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
@@ -4754,6 +4910,12 @@ impl Engine {
         if now >= c.next_header && self.ocr_left > 0 {
             self.read_header(id, &w, now);
         }
+        // After a restart of the tracker (every update): the name this window showed before, when
+        // the game, the map and the EXP strip still fit (see `windownames`).
+        let Some(c) = self.clients.get(&id) else { return };
+        if c.name.is_none() && !c.loading && !c.out_of_game() && self.window_names.iter().any(|e| e.hwnd == id) {
+            self.restore_name(id, &w, now);
+        }
         let Some(c) = self.clients.get(&id) else { return };
         // Nothing counts for the character until its name is read again after a lobby screen.
         if c.name.is_none() || c.loading || c.confirm {
@@ -4790,6 +4952,9 @@ impl Engine {
         let bars = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s));
         let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
+        if let Some(b) = &bars {
+            c.strip_px = Some((b.base_px, b.job_px));
+        }
         let name = c.name.clone().unwrap_or_default();
         let bars = bars.map(|b| {
             *c.bar_lens.entry(b.len).or_default() += 1;

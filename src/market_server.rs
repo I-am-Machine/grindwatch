@@ -28,12 +28,18 @@
 //! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`: the maps with the median Zeny/h
 //!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
+//! - `POST /api/v1/name-report`: a tracker whose character's name stays unreadable sends its
+//!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
+//!   prices; kept in `namen-meldungen/` next to the database, at most 10 an hour per installation.
 //! - `GET /api/v1/health`.
+//! - `GET /api/v1/update`: the version players update to; `GET /api/v1/update/wait?have=1.3.85`:
+//!   a tracker's update line, held until another version is on offer (see `wait_for_release`).
 //! `prices`, `history` and `offers` take `variant=1` with `card=…` and `affix=…` (as often as the
 //! piece has them) for the pieces alike of an entry of the search alone.
 //! All take an optional `server=` (the server label of the prices). Every answer names the
 //! version players can update to in `X-Grindwatch-Version` (none while nothing is on offer), so a
-//! tracker hears of a release with its next upload (see `update::hint`).
+//! tracker hears of a release on its update line at once and with its next upload (see
+//! `update::listen`, `update::hint`).
 //!
 //! Why a hand-written HTTP/1.1 server: the API is a handful of small requests, a tunnel or proxy
 //! in front speaks plain HTTP/1.1 to it, and the whole thing stays inside the tracker's one exe
@@ -1355,7 +1361,8 @@ impl Db {
             let key = item.to_lowercase();
             // A piece of gear may carry options or enchants only its item window shows: a price
             // without the window read says nothing and is not kept, from the shop search either.
-            if crate::gear::is_gear(&item) && !o.checked {
+            // Gear without options and enchantments by the game's rules needs no window.
+            if crate::gear::is_gear(&item) && !o.checked && !crate::gear::bare(&item) {
                 rep.rejected += 1;
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
@@ -1858,6 +1865,8 @@ struct Shared {
     limits: Limits,
     rate: Mutex<RateLimiter>,
     conns: AtomicUsize,
+    /// Update lines held (`Line`).
+    lines: AtomicUsize,
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
@@ -1865,6 +1874,8 @@ struct Shared {
     offer: OfferCache,
     /// One line per download of the program in `zugriffe` next to the database, without addresses.
     access: Option<crate::accesslog::AccessLog>,
+    /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
+    reports_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -1885,10 +1896,12 @@ impl Server {
             limits: opts.limits.clone(),
             rate: Mutex::new(RateLimiter::default()),
             conns: AtomicUsize::new(0),
+            lines: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
+            reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2050,11 +2063,12 @@ fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     Some(ReleaseFiles { version, exe, size, sha256, notes })
 }
 
-/// How long the version on offer is kept for the header before `release_files` reads it again.
-const OFFER_FRESH: Duration = Duration::from_secs(30);
+/// How long the version on offer is kept for the header before `release_files` reads it again;
+/// the open update lines hear of a release within this time.
+const OFFER_FRESH: Duration = Duration::from_secs(2);
 
 /// The version on offer, for the `X-Grindwatch-Version` header of every answer: trackers read
-/// it off their market traffic (uploads every two minutes, the "Markt" page) and check for the
+/// it off their update line (`wait_for_release`) and their market traffic and check for the
 /// update at once (`update::hint`) instead of up to an hour later. `release_files` reads several
 /// files, so its answer is kept for `OFFER_FRESH`.
 #[derive(Default)]
@@ -2077,6 +2091,49 @@ impl Shared {
     fn offered(&self) -> Option<String> {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
+}
+
+/// Update lines open at a time. They are not counted in `Limits::max_conns`, so trackers waiting
+/// for a release never take the places of uploads and questions.
+const MAX_LINES: usize = 1000;
+
+/// An open update line: while it is held, its connection counts here instead of in `conns`.
+struct Line<'a>(&'a Shared);
+
+impl<'a> Line<'a> {
+    fn open(shared: &'a Shared) -> Option<Line<'a>> {
+        if shared.lines.fetch_add(1, Ordering::SeqCst) >= MAX_LINES {
+            shared.lines.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        shared.conns.fetch_sub(1, Ordering::SeqCst);
+        Some(Line(shared))
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        self.0.conns.fetch_add(1, Ordering::SeqCst);
+        self.0.lines.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `GET /api/v1/update/wait?have=1.3.85`, a tracker's update line (`update::listen`): answered
+/// as soon as the version on offer is another than `have`, else after `update::LINE_HOLD`, both
+/// times "204" with the version in the header like every answer. Without a release on offer it
+/// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
+/// the new one.
+fn wait_for_release(req: &Request, shared: &Shared) -> Response {
+    let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
+    let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
+    let until = Instant::now() + crate::update::LINE_HOLD;
+    while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
+        if shared.offered().is_some_and(|v| Some(v) != have) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
 }
 
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
@@ -2428,12 +2485,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 for h in hits.iter_mut() {
                     let variant = h.variant.then(|| Variant { cards: h.cards.clone(), affixes: h.affixes.clone() });
                     if let Ok(Some(p)) = db.prices_of(&h.item, variant.as_ref(), &server, unix) {
-                        h.price = p.value();
+                        h.price = p.best();
                         h.buying = p.vending.week.is_none() && p.buying.week.is_some();
-                        // Of one kind: its median, how many prices and when last, of the 7 days.
+                        // Of one kind: its best price (lowest sold, highest bought), how many prices
+                        // and when last, of the 7 days.
                         if let Some(k) = kind {
                             let ks = if k == StoreKind::Buying { &p.buying } else { &p.vending };
-                            h.price = ks.week.as_ref().map(|s| s.median);
+                            h.price = ks.week.as_ref().map(|s| if k == StoreKind::Buying { s.max } else { s.min });
                             h.count = ks.week.as_ref().map_or(0, |s| s.count as u64);
                             h.last_seen = ks.last_seen.unwrap_or(h.last_seen);
                             h.buying = k == StoreKind::Buying;
@@ -2493,6 +2551,25 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", "/api/v1/name-report") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::namereport::NameReport>(&req.body) else { return Response::error(400, "bad json") };
+            let png = match r.check() {
+                Ok(png) => png,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("namereport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(dir) = shared.reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            match crate::namereport::store(dir, &r, &png, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
+        ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
@@ -2516,7 +2593,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -2551,6 +2628,40 @@ mod tests {
 
     fn get(url: &str, path: &str) -> market_net::Reply {
         market_net::get(&format!("{}{}", url, path), &[], Duration::from_secs(5)).unwrap()
+    }
+
+    /// A tracker's report of an unreadable name: kept as picture and text in `namen-meldungen`
+    /// next to the database, with the key where one is set; a wrong one refused; more than ten an
+    /// hour from one installation held off.
+    #[test]
+    fn name_reports_are_kept_next_to_the_database() {
+        let o = opts("namereport", "geheim", Limits::default());
+        let dir = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let img = crate::imageops::Rgba { w: 250, h: 150, data: vec![255; 250 * 150 * 4] };
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        let mut r = crate::namereport::NameReport::new((1024, 768), "fenster", &["Basic Information (groß) bei (-4, -2): Name aus den Pixeln: „Hödr“".to_string()], &png);
+        r.install = "test-install-1".into();
+        let post = |r: &crate::namereport::NameReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}/api/v1/name-report"), &[("X-Market-Key", key)], &body, Duration::from_secs(5)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        assert_eq!(post(&crate::namereport::NameReport { what: "bild".into(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        let txt = files.iter().find(|f| f.ends_with(".txt")).unwrap();
+        assert!(std::fs::read_to_string(dir.join(txt)).unwrap().contains("„Hödr“"));
+        assert_eq!(std::fs::read(dir.join(txt.replace(".txt", ".png"))).unwrap(), png);
+        // Ten an hour from one installation; the eleventh waits.
+        for _ in 1..10 {
+            assert_eq!(post(&r, "geheim"), 200);
+        }
+        assert_eq!(post(&r, "geheim"), 429);
+        assert_eq!(get(&url, "/api/v1/name-report").status, 405);
+        s.stop();
     }
 
     const INSTALL: &str = "0123456789abcdef0123456789abcdef";
@@ -3158,6 +3269,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(rel.parent().unwrap());
     }
 
+    /// The update line: a tracker whose first check is an hour away shows the button within
+    /// seconds of a release, with no market traffic. Lines are held while nothing else is on
+    /// offer, answered at once for an older version, and leave the places for uploads free.
+    #[test]
+    fn the_update_line_brings_a_release_at_once() {
+        use crate::update;
+        let with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        let rel = with.db.parent().unwrap().join("release");
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let line = |have: &str| {
+            let u = format!("{url}/api/v1/update/wait?have={have}");
+            std::thread::spawn(move || market_net::get(&u, &[], Duration::from_secs(30)).unwrap())
+        };
+        let u = update::Updater::spawn(update::Options {
+            url: Some(format!("{url}/api/v1/update")),
+            exe: rel.join("installiert").join(update::EXE_ASSET),
+            current: update::Version::parse("1.0.0").unwrap(),
+            first_check: Duration::from_secs(3600),
+            watch: Duration::from_secs(1),
+            wake: None,
+            log: None,
+            hint_gap: update::HINT_GAP,
+        });
+        // One after another, as trackers come: a connection takes one of the two places until
+        // its request is read.
+        let open = |n: usize| {
+            let t = Instant::now();
+            while srv.shared.lines.load(Ordering::SeqCst) < n {
+                assert!(t.elapsed() < Duration::from_secs(10), "{n} lines open");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        open(1);
+        let held: Vec<_> = (2..=4)
+            .map(|n| {
+                let h = line("9.9.9");
+                open(n);
+                h
+            })
+            .collect();
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]).status, 200, "uploads past two connections at a time");
+
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        let t = Instant::now();
+        while u.state().available.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(15), "{:?}", u.state());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(u.state().available.as_ref().map(|r| r.version.to_string()), Some("9.9.9".to_string()));
+
+        let t = Instant::now();
+        let older = line("1.3.84").join().unwrap();
+        assert_eq!((older.status, older.version.as_deref()), (204, Some("9.9.9")));
+        assert!(t.elapsed() < Duration::from_secs(5), "an older version is answered at once");
+        assert!(held.iter().all(|h| !h.is_finished()), "the version they have: held");
+        srv.stop();
+        for h in held {
+            let r = h.join().unwrap();
+            assert_eq!((r.status, r.version.as_deref()), (204, Some("9.9.9")), "stopping answers them");
+        }
+        let _ = std::fs::remove_dir_all(rel.parent().unwrap());
+    }
+
     /// A hit of the game's shop search: no merchant and no map, but the store's title.
     #[test]
     fn hits_of_the_shop_search() {
@@ -3188,6 +3367,9 @@ mod tests {
         let unchecked = |item: &str| Observation { checked: false, seen_at: now - 30, ..o(item, 100_000, StoreKind::Vending, 30) };
         let rep = db.insert(INSTALL, &[unchecked("+7 Blade"), unchecked("Guard"), unchecked("[Costume] Angel's Veil"), unchecked("Elunium")], now).unwrap();
         assert_eq!((rep.accepted, rep.rejected), (1, 3), "only the material");
+        // Gear without options or enchantments by the game's rules: no window needed.
+        let rep = db.insert(INSTALL, &[unchecked("Subjugation Team's Armor"), unchecked("+9 Subjugation Team's Armor")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 1), "below +9 it takes no essence");
         let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Guard") };
         assert_eq!(db.insert(INSTALL, &[hit], now).unwrap().rejected, 1, "the shop search shows no options either");
         // The window read: kept, also with no options at all.
@@ -3512,9 +3694,10 @@ mod tests {
         );
         assert_eq!(r.status, 200, "{}", r.body);
         let items = |q: &str| -> Vec<market::ItemHit> { serde_json::from_value(serde_json::from_str::<serde_json::Value>(&get(&url, q).body).unwrap()["items"].clone()).unwrap() };
-        // As before: one entry per item, the armor's median over all four pieces.
+        // As before: one entry per item, priced with the lowest of all four pieces (the median
+        // up to 1.3.83: 11.000.000 z).
         let plain = items("/api/v1/items?q=subjugation");
-        assert_eq!(plain.iter().map(|h| (h.item.as_str(), h.variant, h.price)).collect::<Vec<_>>(), [(ARMOR, false, Some(11_000_000))]);
+        assert_eq!(plain.iter().map(|h| (h.item.as_str(), h.variant, h.price)).collect::<Vec<_>>(), [(ARMOR, false, Some(9_000_000))]);
         // Asked for: the armor with the Pupa Card, the plain ones and the piece with options
         // apart, newest first, each priced alone.
         let split = items("/api/v1/items?q=subjugation&variants=1");
@@ -3524,14 +3707,14 @@ mod tests {
             got,
             [
                 (strings(&["Pupa Card"]), vec![], 1, Some(16_000_000)),
-                (vec![], vec![], 2, Some(9_500_000)),
+                (vec![], vec![], 2, Some(9_000_000)),
                 (vec![], strings(&["Thief's Essence Lv.1"]), 1, Some(12_000_000)),
             ]
         );
         assert!(split.iter().all(|h| h.variant && h.item == ARMOR));
         // Materials stay one entry.
         let elu = items("/api/v1/items?q=elunium&variants=1");
-        assert_eq!(elu.iter().map(|h| (h.variant, h.count, h.price)).collect::<Vec<_>>(), [(false, 2, Some(110_000))]);
+        assert_eq!(elu.iter().map(|h| (h.variant, h.count, h.price)).collect::<Vec<_>>(), [(false, 2, Some(100_000))]);
         // The entry's prices, history and offers are its pieces' alone.
         let q = |path: &str, pick: &market::Pick| format!("{path}?{}", pick.query());
         let hard = market::Pick::of(&split[0]);
@@ -3842,6 +4025,31 @@ mod tests {
         assert_eq!(keys, want);
         let dump: String = c.prepare("SELECT * FROM hunts").unwrap().query_map([], |r| Ok(format!("{:?}", (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).unwrap().map(|r| r.unwrap()).collect();
         assert!(!dump.contains("Khabib") && !dump.contains("OnlySage"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The engine hands a report of an unreadable name to the market worker without an
+    /// installation id; the worker fills it in and sends it with the key at its next tick.
+    #[test]
+    fn the_tracker_sends_a_name_report() {
+        let o = opts("worker_namereport", "k", Limits::default());
+        let reports = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_namereport_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: url, upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        let install = w.state().lock().unwrap().cfg.install_id.clone();
+        let img = crate::imageops::Rgba { w: 640, h: 48, data: vec![30; 640 * 48 * 4] };
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        w.command(market::Cmd::NameReport(crate::namereport::NameReport::new((1024, 768), "zeile", &["Zeile über der HP-Leiste: keine Zeile".to_string()], &png)));
+        w.tick();
+        let txt: Vec<String> = std::fs::read_dir(&reports).unwrap().flatten().map(|e| e.path().to_string_lossy().to_string()).filter(|p| p.ends_with(".txt")).collect();
+        assert_eq!(txt.len(), 1);
+        let text = std::fs::read_to_string(&txt[0]).unwrap();
+        assert!(text.contains(&format!("Installation: {install}")) && text.contains("Zeile über der HP-Leiste"), "{text}");
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

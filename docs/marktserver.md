@@ -60,9 +60,10 @@ Alles JSON, optional `server=` für ein Server-Label.
 | `GET /api/v1/prices/batch?item=A&item=B` | dasselbe für bis zu 100 Items |
 | `GET /api/v1/history?item=Elunium&days=30` | Tagesmediane (UTC) |
 | `GET /api/v1/items?q=elu` | Items mit Preisen |
+| `POST /api/v1/name-report` | `{"install", "client", "window": [w, h], "what": "fenster"/"zeile", "log": [...], "png": "<base64>"}`, Schlüssel wie bei Preisen: Meldung eines Trackers, bei dem ein Char drei Minuten ohne lesbaren Namen blieb (seit 1.3.80). Abgelegt als Bild und Text in `namen-meldungen\` neben der Datenbank, höchstens 500, höchstens 10 pro Installation und Stunde |
 | `GET /api/v1/health` | Status, Anzahl gespeicherter Preise und Map-Stücke, unter `since_start` seit dem Start angenommene, bereits bekannte und abgelehnte Einträge |
 
-Jede Antwort nennt im Header `X-Grindwatch-Version` die Version, die der Server als Update anbietet (fehlt, solange keine angeboten wird). Tracker ab 1.3.31 prüfen damit sofort auf das Update statt erst zur stündlichen Prüfung (`docs/RELEASE.md`).
+Jede Antwort nennt im Header `X-Grindwatch-Version` die Version, die der Server als Update anbietet (fehlt, solange keine angeboten wird). Tracker ab 1.3.31 prüfen damit sofort auf das Update statt erst zur stündlichen Prüfung (`docs/RELEASE.md`). Tracker ab 1.3.85 halten dafür `GET /api/v1/update/wait?have=<Version>` offen: die Antwort (204, Version im Header) kommt, sobald eine andere Version angeboten wird, sonst nach 55 Sekunden.
 
 Gespeichert werden Item, Preis, Menge, Art des Shops, Map, wo der Char beim Lesen des Ladens stand (Spalten `pos_x`, `pos_y`, die Koordinaten unter seiner Minimap; leer bei Treffern der Shop-Suche und von Trackern vor 1.3.48), welche der Affixe Enchants aus den Slots sind (Spalte `enchants`, seit 1.3.52; leer heißt unbekannt, dann trennt die Markt-Seite nach dem Namen), Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal.
 

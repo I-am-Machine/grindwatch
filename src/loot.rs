@@ -218,6 +218,25 @@ impl Prices {
         hits.into_iter().map(str::to_string).collect()
     }
 
+    /// The items a name that a window cut short may stand for: those of the client's list (what
+    /// its windows show, see [`Prices::client_item`]) whose names go on past `start` (a name that
+    /// fits is not cut), without the bound ones (no store sells those). "[Costume] Black Witch
+    /// Hat..." is "[Costume] Black Witch Hat with Earflaps": the NPC list's "Costume Black Witch
+    /// Hat" and "... with Ears" are no items of this game, "... (Bound)" no item of a store
+    /// (NyaruVT, 16.10.2026, stored as "Costume Black Witch Hat" without its item window).
+    pub fn items_cut_from(&self, start: &str) -> Vec<String> {
+        let k = key(start);
+        self.game_items_starting(start).into_iter().filter(|n| key(n) != k && self.client_item(n) && !n.ends_with(" (Bound)")).collect()
+    }
+
+    /// The one item of [`Prices::items_cut_from`].
+    pub fn item_cut_from(&self, start: &str) -> Option<String> {
+        match self.items_cut_from(start).as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether the game client names an item so (refine in front aside): a name of its list
     /// (`assets/roz_items.txt`), which is what its windows show. The price table and the NPC
     /// list name some items otherwise ("Subjugation Team's Boots" for the client's "Subjugation

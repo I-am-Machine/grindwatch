@@ -209,6 +209,27 @@ pub fn not_responding(hwnd: isize) -> bool {
     unsafe { IsHungAppWindow(HWND(hwnd as *mut _)).as_bool() }
 }
 
+/// The process of a game window: its id and when it started (FILETIME ticks). Together they name
+/// one run of the game: an id Windows hands out again belongs to a process started later. Read-only.
+pub fn window_process(hwnd: isize) -> Option<(u32, u64)> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let t = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        let _ = CloseHandle(process);
+        t.ok()?;
+        Some((pid, ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64))
+    }
+}
+
 /// Seconds since the player last pressed a key or moved or clicked the mouse, anywhere on this
 /// desktop (`GetLastInputInfo`). Read-only, no hook: Windows keeps that time anyway.
 pub fn input_idle_secs() -> Option<f64> {
