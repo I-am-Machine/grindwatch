@@ -166,6 +166,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 slots: r.slots.clone(),
                 pos: o.pos,
                 seen_at: now - 5,
+                reader: None,
             })
         })
         .collect();

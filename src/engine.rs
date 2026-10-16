@@ -4367,6 +4367,8 @@ impl Engine {
         // 15.10.2026) or fits several ("Nordfeld Cave") keeps the rows waiting like no map.
         let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
+        // The rows name the character that read them, for the server's operator.
+        let reader = c.name.clone();
         // The client's market reading ran before this scan (the test mode's record notes it).
         let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
@@ -4428,6 +4430,7 @@ impl Engine {
                         slots: o.row.slots,
                         pos: None,
                         seen_at: at,
+                        reader: reader.clone(),
                     })
                     .collect(),
             );
@@ -4502,6 +4505,7 @@ impl Engine {
                     slots: r.slots,
                     pos,
                     seen_at: at,
+                    reader: reader.clone(),
                 })
                 .collect();
         }
@@ -7700,6 +7704,7 @@ mod tests {
             slots: None,
             pos: None,
             seen_at: 0,
+            reader: None,
         };
         c.market_held.add([row.clone(), row], 90.0);
         c.lobby_step(100.0, Seen::Lobby);

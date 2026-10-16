@@ -86,6 +86,20 @@ const OFFERS_LIMIT: usize = 500;
 /// Daily copies of the database kept.
 const BACKUPS: usize = 7;
 
+/// The header with which the market page of the tracker that runs the server asks it (see
+/// [`owner_key`]).
+pub const OWNER_HEADER: &str = "X-Grindwatch-Owner";
+
+/// A key made anew at every start of the tracker and never written anywhere: its own market
+/// page sends it to its own server on this PC, and only a question with it is told who sent
+/// each price (`Offer::reader` and `Offer::install`), to find out whose tracker reads what. A
+/// question from the internet comes through the tunnel from this PC's address too, so the
+/// address alone does not tell the operator.
+pub fn owner_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(market::new_install_id)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
     /// Requests per minute from one address (every endpoint).
@@ -267,6 +281,22 @@ fn like_escape(s: &str) -> String {
 /// A character name: the game allows 23 characters.
 fn merchant_name(s: Option<&str>) -> String {
     s.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(24).collect()
+}
+
+/// The installation as the operator's market page names a sender: its id's first eight
+/// characters, as `markt-abgelehnt.txt` and the reports do.
+fn short_install(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+/// Who sent the offers stays with the server's operator (see [`owner_key`]).
+fn senders_for(offers: &mut [market::Offer], owner: bool) {
+    if !owner {
+        for o in offers {
+            o.reader.clear();
+            o.install.clear();
+        }
+    }
 }
 
 /// Separates the options of a piece in the database.
@@ -1010,7 +1040,8 @@ impl Db {
                 pos_x INTEGER,
                 pos_y INTEGER,
                 enchants TEXT,
-                slots TEXT
+                slots TEXT,
+                reader TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -1026,9 +1057,10 @@ impl Db {
         // 1.3.47 no place where the store was read (`pos_x`, `pos_y`, NULL when not known), and up
         // to 1.3.51 nothing told the enchantments among the options (`enchants`, the last of
         // `affixes`) nor up to 1.3.54 the slots in their places (`slots`; both NULL when not
-        // known): the columns come in.
+        // known), and up to 1.3.97 nothing named the character whose window read the row
+        // (`reader`, empty when not known): the columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT"), ("reader", "TEXT NOT NULL DEFAULT ''")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -1419,10 +1451,11 @@ impl Db {
                 fits.then(|| text.join(AFFIX_SEP))
             });
             let hour = o.seen_at.div_euclid(3600);
+            let reader = merchant_name(o.reader.as_deref());
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots, reader)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                     params![
                         item,
                         key,
@@ -1444,11 +1477,21 @@ impl Db {
                         pos_x,
                         pos_y,
                         enchants,
-                        slots
+                        slots,
+                        reader
                     ],
                 )
                 .map_err(|e| e.to_string())?;
             if n == 0 {
+                // The same row again from the tracker that sent it first, now with its character
+                // read: the row kept names it.
+                if !reader.is_empty() {
+                    tx.execute(
+                        "UPDATE obs SET reader = ?1 WHERE item_key = ?2 AND kind = ?3 AND price = ?4 AND map = ?5 AND server = ?6 AND shop = ?7 AND merchant = ?8 AND hour = ?9 AND install = ?10 AND reader = ''",
+                        params![reader, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour, install],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
                 // The same row again: where the store was read, if the row kept has no place yet.
                 if pos.is_some() {
                     tx.execute(
@@ -1574,7 +1617,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
+                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots, reader, install FROM obs
                  WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                  ORDER BY seen_at DESC LIMIT 20000",
             )
@@ -1596,12 +1639,13 @@ impl Db {
                     cell(r.get::<_, Option<i64>>(10)?, r.get::<_, Option<i64>>(11)?),
                     r.get::<_, Option<String>>(12)?.map(|e| split_list(&e)),
                     r.get::<_, Option<String>>(13)?.map(|e| split_list(&e)),
+                    (r.get::<_, String>(14)?, short_install(&r.get::<_, String>(15)?)),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
+        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots, (reader, install)) in rows {
             if !Variant::holds(variant, &cards, &affixes) {
                 continue;
             }
@@ -1621,12 +1665,16 @@ impl Db {
                     o.cards = cards;
                 }
                 o.pos = o.pos.or(pos);
+                // Its character, from an older sighting by the same tracker.
+                if o.reader.is_empty() && o.install == install {
+                    o.reader = reader;
+                }
                 continue;
             }
             if out.len() >= limit {
                 continue;
             }
-            out.push(market::Offer { item: String::new(), shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
+            out.push(market::Offer { item: String::new(), shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at, reader, install });
         }
         Ok(Some(out))
     }
@@ -1649,7 +1697,7 @@ impl Db {
         let mut st = self
             .conn
             .prepare(
-                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
+                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots, reader, install FROM obs
                  WHERE (affixes != '' OR cards != '') AND lower(affixes || ' ' || cards) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                    AND item_key LIKE ?4 ESCAPE '\\' AND (?5 < 0 OR kind = ?5)
                  ORDER BY seen_at DESC LIMIT 5000",
@@ -1674,12 +1722,13 @@ impl Db {
                     cell(r.get::<_, Option<i64>>(11)?, r.get::<_, Option<i64>>(12)?),
                     r.get::<_, Option<String>>(13)?.map(|e| split_list(&e)),
                     r.get::<_, Option<String>>(14)?.map(|e| split_list(&e)),
+                    (r.get::<_, String>(15)?, short_install(&r.get::<_, String>(16)?)),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
+        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots, (reader, install)) in rows {
             let (affixes, cards) = (split_list(&affixes), split_list(&cards));
             if !crate::affixquery::matches(&terms, affixes.iter().chain(&cards).map(String::as_str)) {
                 continue;
@@ -1689,7 +1738,7 @@ impl Db {
             if out.iter().any(|o| o.item == item && o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
                 continue;
             }
-            out.push(market::Offer { item, shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
+            out.push(market::Offer { item, shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at, reader, install });
             if out.len() >= limit {
                 break;
             }
@@ -2401,6 +2450,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         return Response::limited(wait);
     }
     let server = req.param("server").unwrap_or("").trim().to_lowercase();
+    // The operator's own market page (see `owner_key`): it is told who sent each price.
+    let owner = req.header(&OWNER_HEADER.to_ascii_lowercase()).is_some_and(|k| same_key(k, owner_key()));
     match (req.method.as_str(), req.path.trim_end_matches('/')) {
         ("POST", "/api/v1/observations") => {
             if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
@@ -2461,7 +2512,10 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(7).clamp(1, 30);
             let variant = Variant::asked(req);
             match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.offers_of(item, variant.as_ref(), days, &server, unix, OFFERS_LIMIT)) {
-                Ok(Some(offers)) => Response::json(200, &serde_json::json!({ "offers": offers })),
+                Ok(Some(mut offers)) => {
+                    senders_for(&mut offers, owner);
+                    Response::json(200, &serde_json::json!({ "offers": offers }))
+                }
                 Ok(None) => Response::error(404, "no prices for this item"),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -2473,7 +2527,10 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 90);
             let kind = req.param("kind").and_then(StoreKind::of_word);
             match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search_of(&q, &item, kind, days, &server, unix, OFFERS_LIMIT)) {
-                Ok(offers) => Response::json(200, &serde_json::json!({ "offers": offers })),
+                Ok(mut offers) => {
+                    senders_for(&mut offers, owner);
+                    Response::json(200, &serde_json::json!({ "offers": offers }))
+                }
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
@@ -2643,7 +2700,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, enchants: None, slots: None, pos: None, seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, enchants: None, slots: None, pos: None, seen_at: chrono::Utc::now().timestamp() - ago, reader: None }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -3121,6 +3178,43 @@ mod tests {
         assert_eq!(split.len(), 55);
         assert_eq!(split.iter().filter(|h| h["item"] == "Hill Patrol Boots").count(), 25);
         assert_eq!(entries("/api/v1/items?q=&variants=1&kind=vending").len(), 55);
+        srv.stop();
+    }
+
+    /// Who sent a price (the character whose window read it, the tracker) is told to the
+    /// server's own market page only, which asks with `owner_key`: everyone else, the tunnel's
+    /// questions from this PC's address too, gets the offers without it.
+    #[test]
+    fn senders_are_told_to_the_operator_only() {
+        let srv = Server::start(opts("senders", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let at = |o: Observation, reader: Option<&str>| Observation { reader: reader.map(String::from), ..o };
+        let r = upload(
+            &url,
+            None,
+            "d1aa89c6b2f902374ca2987ef5b2e443",
+            vec![at(o("Elunium", 100_000, StoreKind::Vending, 60), Some("Jaypee")), Observation { merchant: Some("Seller_2".into()), ..o("Elunium", 110_000, StoreKind::Vending, 120) }],
+        );
+        assert_eq!(serde_json::from_str::<UploadReply>(&r.body).unwrap().accepted, 2, "{}", r.body);
+        // The same row again from the same tracker, now with its character read: the row names it.
+        upload(&url, None, "d1aa89c6b2f902374ca2987ef5b2e443", vec![at(Observation { merchant: Some("Seller_2".into()), ..o("Elunium", 110_000, StoreKind::Vending, 120) }, Some("Jaypee"))]);
+        let offers = |headers: &[(&str, &str)]| -> Vec<market::Offer> {
+            let body = market_net::get(&format!("{url}/api/v1/offers?item=Elunium"), headers, Duration::from_secs(5)).unwrap().body;
+            serde_json::from_value(serde_json::from_str::<serde_json::Value>(&body).unwrap()["offers"].clone()).unwrap()
+        };
+        let mine = offers(&[(OWNER_HEADER, owner_key())]);
+        assert_eq!(mine.iter().map(|o| (o.price, o.reader.as_str(), o.install.as_str())).collect::<Vec<_>>(), [(100_000, "Jaypee", "d1aa89c6"), (110_000, "Jaypee", "d1aa89c6")]);
+        for others in [offers(&[]), offers(&[(OWNER_HEADER, "falsch")])] {
+            assert_eq!(others.len(), 2);
+            assert!(others.iter().all(|o| o.reader.is_empty() && o.install.is_empty()), "{others:?}");
+        }
+        let raw = get(&url, "/api/v1/offers?item=Elunium").body;
+        assert!(!raw.contains("Jaypee") && !raw.contains("d1aa89c6"), "{raw}");
+        // The search by options names them alike.
+        upload(&url, None, INSTALL, vec![Observation { affixes: vec!["MATK +23".into()], ..at(o("Arc Wand", 2_000_000, StoreKind::Vending, 30), Some("ThisIsAFK!")) }]);
+        let pieces = |headers: &[(&str, &str)]| market_net::get(&format!("{url}/api/v1/affixes?q=matk"), headers, Duration::from_secs(5)).unwrap().body;
+        assert!(pieces(&[(OWNER_HEADER, owner_key())]).contains("\"reader\":\"ThisIsAFK!\""));
+        assert!(!pieces(&[]).contains("ThisIsAFK!"));
         srv.stop();
     }
 

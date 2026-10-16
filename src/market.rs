@@ -136,6 +136,11 @@ pub struct Observation {
     pub pos: Option<(u16, u16)>,
     /// Unix seconds.
     pub seen_at: i64,
+    /// The character whose game window the row was read in, so the server's operator can tell
+    /// whose tracker sent what (`Offer::reader`, shown on the server's PC only). None while that
+    /// window's name is unread, and from older trackers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<String>,
 }
 
 /// A slot of `Observation::slots` without card or enchantment, and one with a card's picture.
@@ -1046,6 +1051,13 @@ pub struct Offer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<(u16, u16)>,
     pub seen_at: i64,
+    /// Who sent it, for the server's operator only (empty for everyone else): the character
+    /// whose window read it (`Observation::reader`, empty from older trackers) and the first
+    /// eight characters of the sending tracker's installation id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reader: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub install: String,
 }
 
 #[derive(Deserialize)]
@@ -1826,7 +1838,11 @@ fn heard(reply: &Result<market_net::Reply, NetError>) {
 }
 
 fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
-    let r = market_net::get(url, &[], TIMEOUT);
+    // A question to a server on this PC, the own one: with this tracker's owner key, so the
+    // operator's market page shows who sent each price (see `market_server::owner_key`).
+    let own = market_net::parse_url(url).is_some_and(|u| matches!(u.host.as_str(), "127.0.0.1" | "localhost" | "[::1]"));
+    let owner = [(crate::market_server::OWNER_HEADER, crate::market_server::owner_key())];
+    let r = market_net::get(url, if own { &owner } else { &[] }, TIMEOUT);
     heard(&r);
     let r = r.map_err(|e: NetError| e.german())?;
     match r.status {
@@ -2047,7 +2063,7 @@ mod tests {
     }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, enchants: None, slots: None, pos: None, seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, enchants: None, slots: None, pos: None, seen_at: t, reader: None }
     }
 
     /// A store's row goes out only with a map of the game, under its full name; a hit of the shop
@@ -2451,7 +2467,7 @@ mod tests {
         let two = Pick { cards: vec!["Hydra Card".into(), "Pupa Card".into()], ..pick.clone() };
         assert_eq!(two.name(), "+9 Subjugation Team's Armor [Hydra Card, Pupa Card]");
         // A piece of the search by options opens the pieces alike to it; a card stays all of it.
-        let o = Offer { item: String::new(), shop: String::new(), merchant: "X".into(), affixes: vec!["INT +1".into()], enchants: None, slots: None, cards: Vec::new(), source: String::new(), kind: StoreKind::Vending, price: 1, amount: None, map: String::new(), pos: None, seen_at: 0 };
+        let o = Offer { item: String::new(), shop: String::new(), merchant: "X".into(), affixes: vec!["INT +1".into()], enchants: None, slots: None, cards: Vec::new(), source: String::new(), kind: StoreKind::Vending, price: 1, amount: None, map: String::new(), pos: None, seen_at: 0, reader: String::new(), install: String::new() };
         assert_eq!(Pick::of_piece("Subjugation Team's Ring", &o), Pick { item: "Subjugation Team's Ring".into(), variant: true, cards: vec![], affixes: vec!["INT +1".into()], enchants: None });
         assert_eq!(Pick::of_piece("Hydra Card", &o), Pick::item("Hydra Card"));
         // Older servers' answers have none of it.

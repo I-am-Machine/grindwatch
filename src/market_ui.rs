@@ -23,7 +23,7 @@ const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
 /// The list of items seen (no search typed) is asked again this often.
 const LIST_EVERY: Duration = Duration::from_secs(30);
-pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
+pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
 const AFFIX_QUERY_TIP: &str = "Jede Bedingung muss passen, jede auf einem Affix des Stücks (ein Stück hat bis zu 4). Eine Zahl gehört zum Affix daneben und heißt „mindestens“: ATK 30 findet ATK +30 und mehr, aber nicht MATK +30. Bei Minus-Affixen zählt der Betrag (Demon 10 findet -10 %), mit % nur Prozentwerte. Ein Wort allein (MATK, Demon, Hydra) sucht ein Affix oder eine Karte mit diesem Wort.";
@@ -254,6 +254,28 @@ fn offer_place(o: &Offer) -> Option<String> {
             None => map_name(&o.map),
         })
     }
+}
+
+/// Who sent an offer, which the server tells its operator only (`Offer::reader`, `Offer::install`):
+/// "von Jaypee", the character whose game window read it; without one the sending tracker ("von
+/// deinem Tracker" for this PC's `own_install`); with the hover text. `None` on every other
+/// market page.
+fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
+    if o.install.is_empty() {
+        return None;
+    }
+    let own = own_install.starts_with(o.install.as_str());
+    let label = match (o.reader.trim(), own) {
+        ("", true) => "von deinem Tracker".to_string(),
+        ("", false) => format!("von Tracker {}", o.install),
+        (r, _) => format!("von {r}"),
+    };
+    let who = if own { format!("deinem Tracker ({})", o.install) } else { format!("dem Tracker {}", o.install) };
+    let char = match o.reader.trim() {
+        "" => "Den Char kennt der Server nicht: ältere Tracker schicken ihn nicht mit, und ohne gelesenen Namen gibt es keinen.".to_string(),
+        r => format!("Gelesen im Spielfenster von {r}."),
+    };
+    Some((label, format!("Gesendet von {who}. {char} Das siehst nur du, als Betreiber des Marktservers.")))
 }
 
 /// Whether [`offer_place`] names where the store was opened.
@@ -1186,11 +1208,15 @@ impl App {
                 parts.push(place);
             }
             parts.push(ago(o.seen_at));
+            // Whose tracker sent it: on the server's own PC only.
+            let sender = offer_sender(o, &st.cfg.install_id);
+            parts.extend(sender.as_ref().map(|s| s.0.clone()));
             p.text(Pos2::new(x + what_w, top + 33.0), Align2::LEFT_CENTER, format!(" · {}", parts.join(" · ")), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
             if shows_pos(o) {
                 tip.push(POS_TIP.into());
             }
+            tip.extend(sender.map(|s| s.1));
             tip.push("Klick zeigt das Stück mit allen Beschreibungen.".into());
             let row = row.on_hover_text(tip.join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1371,7 +1397,7 @@ impl MarketUi {
                 }
                 Some(Ok(d)) => {
                     ui.add_space(8.0);
-                    self.offers_list(ui, &d.offers);
+                    self.offers_list(ui, &d.offers, &st.cfg.install_id);
                     // The piece opened: as listed now, else as it was clicked.
                     // Not while the filter hides its kind of store (it shows again with it).
                     let kind = self.kind_filter;
@@ -1392,7 +1418,7 @@ impl MarketUi {
     /// Search) and where, the day and time, and the piece's cards, enchantments and options under
     /// the merchant (descriptions on hover). A click on a row or "Details" opens the piece's card
     /// below the table.
-    fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer]) {
+    fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer], own_install: &str) {
         let kind = self.kind_filter;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
@@ -1520,6 +1546,10 @@ impl MarketUi {
                 let seen = ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend));
                     ui.add(egui::Label::new(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
+                    // Whose tracker sent it: on the server's own PC only.
+                    if let Some((who, tip)) = offer_sender(o, own_install) {
+                        ui.add(egui::Label::new(RichText::new(who).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip);
+                    }
                 });
                 if opens(seen.response) {
                     clicked = Some(i);
@@ -2223,11 +2253,14 @@ mod tests {
             map: map.into(),
             pos: None,
             seen_at: now - ago,
+            reader: String::new(),
+            install: String::new(),
         };
         let offers = vec![
-            Offer { pos: Some((152, 87)), ..ring("MoneyInTheBank", "", 2_500_000, &["AGI +1"], "", "prontera market street", 600) },
+            // As the server's own page sees them: who sent each (a character, this PC's tracker).
+            Offer { pos: Some((152, 87)), reader: "Jaypee".into(), install: "d1aa89c6".into(), ..ring("MoneyInTheBank", "", 2_500_000, &["AGI +1"], "", "prontera market street", 600) },
             ring("", "ALDI NORD", 2_999_999, &["MHP +100"], market::SEARCH, "", 1800),
-            ring("Eitr", "", 900_000, &["Crit Lv.1"], "", "prontera market street", 7200),
+            Offer { install: "2389f8ca".into(), ..ring("Eitr", "", 900_000, &["Crit Lv.1"], "", "prontera market street", 7200) },
             Offer { kind: StoreKind::Buying, amount: Some(3), ..ring("Hayz", "", 450_000, &[], "", "prontera market street", 20_000) },
         ];
         let stats = |median: u64, min: u64, max: u64, count: u32| market::Stats { median, min, max, count };
@@ -2248,6 +2281,7 @@ mod tests {
             })
             .collect();
         let mut st = MarketState::default();
+        st.cfg.install_id = "2389f8caaa3bd90358ce53f0e42b3dbb".into();
         st.detail.key = RING.into();
         st.detail.result = Some(Ok(ItemDetail { prices, history, offers: offers.clone() }));
         let mut m = MarketUi { selected: Some(market::Pick::item(RING)), detail_at: Some(Instant::now()), item_desc_open: true, piece: Some(offers[0].clone()), ..Default::default() };
@@ -2344,6 +2378,8 @@ mod tests {
             map: "prontera".into(),
             pos: None,
             seen_at,
+            reader: String::new(),
+            install: String::new(),
         }
     }
 

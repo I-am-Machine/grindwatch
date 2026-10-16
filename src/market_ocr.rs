@@ -9915,6 +9915,7 @@ pub(crate) mod tests {
             slots: None,
             pos: None,
             seen_at: now - 60,
+            reader: None,
         };
         let refused = server.insert("subju00000000000", &[obs(false, Vec::new())], now).unwrap();
         assert_eq!((refused.accepted, refused.rejected), (0, 1));
