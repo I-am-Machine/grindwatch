@@ -3615,6 +3615,12 @@ struct Session {
     key: Rect,
     kind: StoreKind,
     sent: Vec<(String, u64)>,
+    /// Rows read only while the title bar was covered (the tooltip of a row under the mouse,
+    /// the "Sellable Item List" over a buying store): they wait for a read that shows them
+    /// with the merchant, since the server keeps no price without one.
+    nameless: Vec<(String, u64)>,
+    /// The player's own store, which names no merchant: its rows go as they are.
+    own: bool,
     pending: Vec<StoreRow>,
     fp: u64,
     at: f64,
@@ -3688,7 +3694,8 @@ struct Piece {
     sent: Option<Vec<String>>,
     /// When its item window was matched to it or it got an enchantment, last.
     news_at: f64,
-    /// The store's title, merchant and place as the last read that showed its row had them.
+    /// The store's title, merchant and place as the last read that showed its row had them; the
+    /// merchant of the last such read that named one (a tooltip over the title bar takes none).
     shop: Option<String>,
     merchant: Option<String>,
     pos: Option<(u16, u16)>,
@@ -4409,9 +4416,10 @@ fn slot_news(p: &mut Piece, read: &SlotRead, now: f64) -> String {
 /// A piece whose item window was matched goes out (with the title and merchant of its store's
 /// reads), and again whenever what it shows grew (an enchantment more after it went out: the
 /// server takes that only in a later hour). The caller decides when ([`ShopWatch::settle_out`]).
-/// Returns whether it went out.
+/// A piece no read of its row named the merchant with waits: the server keeps no price without
+/// one. Returns whether it went out.
 fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
-    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p)) else { return false };
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p) && (p.merchant.is_some() || s.own)) else { return false };
     let row = piece_row(p);
     if p.sent.as_ref() == Some(&row.affixes) {
         return false;
@@ -4469,8 +4477,19 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
     if !s.undecided.is_empty() {
         out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
     }
+    // Rows and pieces no read named the merchant with: the server keeps no price without one.
+    let unnamed: Vec<String> = s
+        .nameless
+        .iter()
+        .map(|(item, price)| (item, *price))
+        .chain(s.pieces.iter().filter(|p| !s.own && complete(p) && p.merchant.is_none()).map(|p| (&p.row.item, p.row.price)))
+        .map(|(item, price)| format!("{item} ({} z)", zeny(price)))
+        .collect();
+    if !unnamed.is_empty() {
+        out.notes.push(format!("verworfen: {} Zeilen ohne Händler, kein Lesen zeigte sie mit seinem Namen: {}", unnamed.len(), unnamed.join(", ")));
+    }
     let mut parting = Vec::new();
-    let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
+    let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && (p.merchant.is_some() || s.own) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
     if releasable(&s, now) {
         for (shop, merchant, r, pos) in std::mem::take(&mut s.carry) {
             parting.push((s.kind, shop, merchant, r, pos));
@@ -4502,8 +4521,10 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
 /// held. Returns its id.
 fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::market::Crafted>, next: &mut u64, out: &mut Outcome) -> u64 {
     let maker = |c: &Option<crate::market::Crafted>| c.as_ref().map(|c| maker_key(&c.maker));
-    // The store as the last read that showed the row had it: a merchant that read did not read
-    // is none (the session may go on for another store in the same place).
+    // The store as the last read that showed the row had it. A read that names no merchant (the
+    // tooltip of a row under the mouse over the title bar) keeps the one an earlier read of the
+    // row named: Darkiii's +5 Nordfeld Soldier's Armor went out without him on 16.10.2026 and
+    // was refused. A piece no read named a merchant with waits for one (see `hand_piece`).
     let (shop, merchant, pos) = (s.title.clone(), s.merchant.clone(), s.pos);
     if let Some(p) = s.pieces.iter_mut().find(|p| p.row.item == r.item && p.row.price == r.price && p.nth == nth && maker(&p.crafted) == maker(&crafted)) {
         p.row.lines = r.lines;
@@ -4511,7 +4532,8 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
         if p.row.cards.is_empty() {
             p.row.cards = r.cards;
         }
-        (p.shop, p.merchant, p.pos) = (shop, merchant, pos);
+        (p.shop, p.pos) = (shop, pos);
+        p.merchant = merchant.or(p.merchant.take());
         return p.id;
     }
     *next += 1;
@@ -4583,10 +4605,21 @@ fn take_rows(s: &mut Session, eq: Option<fn(&str) -> Option<bool>>, ready: bool,
             s.pieces.iter().find(|p| p.crafted.is_none() && p.row.item == r.item && p.row.price == r.price && p.nth == nth).map(|p| p.id)
         });
     }
+    // A row goes out with the merchant of a read that shows it; one read while the title bar
+    // was covered waits for the next read that names him. The server refuses a row without a
+    // merchant, and the row was never sent again (a buying store opens with the "Sellable Item
+    // List" over its title bar, Ragnar's on 16.10.2026).
     for r in merge_same(plain) {
-        if !s.sent.contains(&(r.item.clone(), r.price)) {
-            s.sent.push((r.item.clone(), r.price));
+        let key = (r.item.clone(), r.price);
+        if s.sent.contains(&key) {
+            continue;
+        }
+        if s.merchant.is_some() || s.own {
+            s.nameless.retain(|k| *k != key);
+            s.sent.push(key);
             out.rows.push(r);
+        } else if !s.nameless.contains(&key) {
+            s.nameless.push(key);
         }
     }
     let mut crafted_ids = Vec::new();
@@ -5222,6 +5255,8 @@ impl ShopWatch {
                         key: area,
                         kind,
                         sent: Vec::new(),
+                        nameless: Vec::new(),
+                        own: scan.own,
                         pending: Vec::new(),
                         fp,
                         at: now,
@@ -5288,6 +5323,7 @@ impl ShopWatch {
             out.merchant = s.merchant.clone();
             out.pos = s.pos;
             let held = s.pieces.iter().filter(|p| !complete(p)).count();
+            let unnamed = s.nameless.len() + s.pieces.iter().filter(|p| !s.own && complete(p) && p.merchant.is_none()).count();
             // The merchant with how he was read: from the title bar's pixels, or by the OCR.
             let merchant = match (&s.merchant, title.as_ref().is_some_and(|t| t.pixels)) {
                 (Some(m), true) => format!("{m} (Pixel)"),
@@ -5296,11 +5332,12 @@ impl ShopWatch {
                 (None, false) => "nicht gelesen".to_string(),
             };
             out.notes.push(format!(
-                "{}: Händler {}, {} Zeilen, {} neu{}{}{}",
+                "{}: Händler {}, {} Zeilen, {} neu{}{}{}{}",
                 if kind == StoreKind::Vending { "Verkaufsstand" } else { "Kauf-Shop" },
                 merchant,
                 scan.rows.len() + crafted.len(),
                 out.rows.len() - before,
+                if unnamed > 0 { format!(", {unnamed} warten auf den Händler") } else { String::new() },
                 if held > 0 { format!(", {held} Ausrüstung zurückgehalten") } else { String::new() },
                 s.picked.as_ref().map(|r| format!(", markiert: {} für {} z", r.item, zeny(r.price))).unwrap_or_default(),
                 // Where the character stood (the coordinates under the minimap).
@@ -5471,7 +5508,9 @@ impl ShopWatch {
                     } else {
                         "an die einzige Zeile dieses Items".to_string()
                     };
-                    if !s.affixed.contains(&(r.item.clone(), r.price)) {
+                    // With the merchant of the store's last read, as its plain rows (see
+                    // `take_rows`): without him, the window's next read hands it on.
+                    if (s.merchant.is_some() || s.own) && !s.affixed.contains(&(r.item.clone(), r.price)) {
                         s.affixed.push((r.item.clone(), r.price));
                         out.checked.push((r.item.clone(), r.price));
                         out.rows.push(with_window(r.clone(), i));
@@ -8128,7 +8167,7 @@ pub(crate) mod tests {
     fn watch_reads_once_and_hands_rows_on_once() {
         let mut db = Prices::embedded();
         let f = frame_with_window(200, 100, 320, 180);
-        let lines = window(&[&[("Vending", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)], &[("Buy", 150.0)]]);
+        let lines = window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)], &[("Buy", 150.0)]]);
         let mut reads = 0;
         let mut ocr = |_: &Rgba| {
             reads += 1;
@@ -9104,7 +9143,7 @@ pub(crate) mod tests {
         assert!(shows_slots(&lines, &StoreRow { lines: vec![0, 1], ..row("Qwx Thing", &[]) }));
         assert!(!shows_slots(&lines, &StoreRow { lines: vec![1], ..row("Qwx Thing", &[]) }));
         // A buying store's rows are no pieces: they go out at once.
-        let buying = window(&[&[("Buying Store", 20.0)], &[("+7 Nordfeld Soldier's Armor", 20.0), ("5 ea", 180.0), ("1,150,000 z", 240.0)], &[("Sell", 150.0)]]);
+        let buying = window(&[&[("Buying Shop - Ragnar", 20.0)], &[("+7 Nordfeld Soldier's Armor", 20.0), ("5 ea", 180.0), ("1,150,000 z", 240.0)], &[("Sell", 150.0)]]);
         let mut db = Prices::embedded();
         let mut w = watch();
         let a = w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut |_: &Rgba| Some(buying.clone()));
@@ -9465,6 +9504,68 @@ pub(crate) mod tests {
         assert_eq!(got(&g), [(boots.to_string(), 200_000, strings(&["MHP +167", "DEF +33"]))], "{:?}", g.notes);
     }
 
+    /// A buying store opens with the "Sellable Item List" over its title bar (Ragnar's,
+    /// 16.10.2026 1555518): rows read then wait for a read that shows them with the merchant
+    /// and go out with him, once; a row no read named him with goes nowhere when the store
+    /// closes (the server keeps no price without a merchant and was never asked again).
+    #[test]
+    fn rows_read_under_a_covered_title_bar_wait_for_the_merchant() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let steel: &[(&str, f32)] = &[("Steel", 20.0), ("220 ea", 180.0), ("15,000 z", 240.0)];
+        let elunium: &[(&str, f32)] = &[("Elunium", 20.0), ("5 ea", 180.0), ("80,000 z", 240.0)];
+        let sell: &[(&str, f32)] = &[("Sell", 150.0)];
+        let covered = window(&[&[("Sellable Item List", 20.0)], steel, elunium, sell]);
+        let a = look_at(&mut w, &mut db, &[(STORE, covered)], None, 10.0);
+        assert_eq!(a.kind, Some(StoreKind::Buying), "{:?}", a.notes);
+        assert!(got(&a).is_empty(), "{:?}", a.rows);
+        assert!(a.notes.contains(&"Kauf-Shop: Händler nicht gelesen, 2 Zeilen, 0 neu, 2 warten auf den Händler".to_string()), "{:?}", a.notes);
+        // The list moved away: the title bar shows the merchant, Elunium sold out meanwhile.
+        let named = window(&[&[("Buying Shop - Ragnar", 20.0)], steel, sell]);
+        let b = look_at(&mut w, &mut db, &[(STORE, named.clone())], None, 11.0);
+        assert_eq!((got(&b), b.merchant.as_deref()), (vec![("Steel".to_string(), 15_000, Vec::new())], Some("Ragnar")));
+        assert!(b.notes.contains(&"Kauf-Shop: Händler Ragnar, 1 Zeilen, 1 neu, 1 warten auf den Händler".to_string()), "{:?}", b.notes);
+        assert!(look_at(&mut w, &mut db, &[(STORE, named)], None, 11.5).rows.is_empty());
+        // Closed: the Elunium no read named Ragnar with goes nowhere.
+        let mut notes = Vec::new();
+        for t in [12.0, 12.5, 13.0] {
+            let o = look_at(&mut w, &mut db, &[], None, t);
+            assert!(o.rows.is_empty(), "{:?}", o.rows);
+            notes.extend(o.notes);
+        }
+        assert!(notes.contains(&"verworfen: 1 Zeilen ohne Händler, kein Lesen zeigte sie mit seinem Namen: Elunium (80.000 z)".to_string()), "{notes:?}");
+    }
+
+    /// The tooltip of a row under the mouse covers the title bar (Darkiii's store, 16.10.2026
+    /// 1612058): a piece keeps the merchant an earlier read of its row named and goes out with
+    /// him. A piece no read named a merchant with waits for one.
+    #[test]
+    fn a_piece_keeps_its_merchant_while_a_tooltip_covers_the_title_bar() {
+        let mut db = Prices::embedded();
+        let item = (ITEM, item_window(ARMOR, &["MSP +48"]));
+        let covered = window(&[&[("+7 Triple Malicious Gladius [3]", 40.0)], &[(ARMOR, 20.0), ("1,150,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        assert_eq!((got(&a), a.merchant.as_deref()), (vec![("Elunium".to_string(), 80_000, Vec::new())], Some("Bandito")));
+        let b = look_at(&mut w, &mut db, &[(STORE, covered.clone())], None, 11.0);
+        assert!(b.rows.is_empty() && b.notes.iter().any(|n| n.starts_with("Verkaufsstand: Händler nicht gelesen")), "{:?}", b.notes);
+        assert!(look_at(&mut w, &mut db, &[(STORE, covered.clone()), item.clone()], None, 12.0).rows.is_empty());
+        let c = look_at(&mut w, &mut db, &[(STORE, covered.clone())], None, 13.0);
+        assert_eq!((got(&c), c.merchant.as_deref()), (vec![(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], Some("Bandito")), "{:?}", c.notes);
+        // The title bar covered from the first read on: the Elunium and the armor told completely
+        // wait, and go out with the merchant of the first read that names him.
+        let mut w = watch();
+        let d = look_at(&mut w, &mut db, &[(STORE, covered.clone())], None, 10.0);
+        assert!(d.rows.is_empty() && d.notes.contains(&"Verkaufsstand: Händler nicht gelesen, 2 Zeilen, 0 neu, 1 warten auf den Händler, 1 Ausrüstung zurückgehalten".to_string()), "{:?}", d.notes);
+        look_at(&mut w, &mut db, &[(STORE, covered.clone()), item.clone()], None, 11.0);
+        let e = look_at(&mut w, &mut db, &[(STORE, covered)], None, 12.0);
+        assert!(e.rows.is_empty(), "{:?}", e.rows);
+        let f = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 13.0);
+        let mut both = got(&f);
+        both.sort();
+        assert_eq!((both, f.merchant.as_deref()), (vec![(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"])), ("Elunium".to_string(), 80_000, Vec::new())], Some("Bandito")), "{:?}", f.notes);
+    }
+
     #[test]
     fn another_store_in_the_same_place_is_another_session() {
         let mut db = Prices::embedded();
@@ -9472,10 +9573,11 @@ pub(crate) mod tests {
         look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
         // The next store opens where the last one was, its merchant not read and none of its rows
         // the last one's: the armor of the last one goes nowhere, and its window finds no row.
+        // Its Mithril Ore waits for a read that names its merchant.
         let other = window(&[&[("Hill Patrol Boots", 20.0), ("420,000 z", 200.0)], &[("Mithril Ore", 20.0), ("698,999 z", 200.0)], &[("Buying Items", 250.0)]]);
         let a = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other.clone())], None, 11.0);
         assert_eq!(a.notes.first().map(String::as_str), Some("verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld Soldier's Armor (1.150.000 z, Item-Fenster fehlte)"), "{:?}", a.notes);
-        assert_eq!(got(&a), [("Mithril Ore".to_string(), 698_999, Vec::new())]);
+        assert!(got(&a).is_empty() && a.notes.iter().any(|n| n.contains(", 1 warten auf den Händler")), "{:?}", a.notes);
         let b = look_at(&mut w, &mut db, &[((STORE.0, STORE.1, STORE.2, STORE.3 + 10), other), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 12.0);
         assert!(b.rows.is_empty(), "{:?}", b.rows);
         // The next store's rows not read at all (other pixels where the last one's rows were): the
