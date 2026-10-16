@@ -112,6 +112,20 @@ pub fn foreground() -> Option<isize> {
     }
 }
 
+/// Whether Windows counts the game window as not responding (see
+/// `grindwatch::win::capture::not_responding`). The test windows always respond.
+pub fn not_responding(id: isize) -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::capture::not_responding(id)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        false
+    }
+}
+
 /// Where the client area of a game window (`GameWin::id`) lies right now; `None` once it is gone.
 /// Only reads the window's position (see `grindwatch::win::capture::client_area`). Without Windows,
 /// the test windows of `GRINDWATCH_FAKE_WINDOWS` are laid out on a grid, see `fake_area`.
