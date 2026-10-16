@@ -439,7 +439,7 @@ fn full_tip_plain(c: &CharView) -> String {
     // Pots mode: the inventory is full by the weight without the autopot's potions.
     let pots = match (c.loot_weight, free_without_pots(c), c.pot_weight) {
         (Some(l), Some(free), Some((w, _))) => format!(
-            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht.",
+            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht. Die Zunahme oben ist nur, was er aufhebt: Pots, die er dazubekommt (etwa aus dem Lager), zählen nicht.",
             fmt_int(l as u64),
             c.weight.map_or(0.0, |(_, max, _)| l as f64 * 100.0 / max.max(1) as f64),
             fmt_int(free as u64),
