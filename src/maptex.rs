@@ -12,6 +12,9 @@
 //! correlation does not mind. A map is named when its picture correlates well with the minimap
 //! and clearly better than the best picture of every other map.
 //!
+//! Several fields share one name in the box ("Prontera Field" is each of prt_fild00 to
+//! prt_fild11), but each has its own picture: `field` tells which one the minimap shows.
+//!
 //! Nothing of the game is shipped: the pictures are read from the player's own `data.grf` once,
 //! in the background, and kept reduced to their cells in `minimap-bilder.json` next to the other
 //! data, to be read again only when the GRF changes.
@@ -43,6 +46,12 @@ const MAX_PICTURE: u32 = 1024;
 pub const CACHE_FILE: &str = "minimap-bilder.json";
 /// Goes up when the cells or the file change: an older file is then read again from the GRF.
 const CACHE_VERSION: u32 = 1;
+/// Pictures this alike are one picture: the copies of a map under other codes (prt_mk and
+/// prt_mk_g1, sp_d04_a to sp_d04_z). The fields of one name are at most 0.73 alike (Sograt
+/// Desert's moc_fild17 and moc_fild18; the Prontera fields 0.54).
+const TWINS: f32 = 0.95;
+/// A picture of another map this much closer than the best field: the minimap shows that map.
+const OTHER_MAP: f32 = 0.05;
 /// Without a GRF (no game found yet) the next look for one waits this long.
 const RETRY: Duration = Duration::from_secs(60);
 
@@ -57,6 +66,17 @@ pub struct Picture {
     gray: Vec<u8>,
     /// Whether the cell shows map (not the game behind the minimap).
     shown: Vec<bool>,
+}
+
+/// Which of the fields of one name the minimap shows (`Bank::field`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    /// The name is one map, or its maps all look the same: nothing to tell.
+    One,
+    /// This field, by its code ("prt_fild08").
+    Is(String),
+    /// Several fields, and the minimap does not say which (covered, zoomed, not found).
+    Open,
 }
 
 /// The pictures of one `data.grf`.
@@ -263,6 +283,59 @@ impl Bank {
         self.name(&cells(frame, at)?)
     }
 
+    /// Whether picture `b` is picture `a` again (another code drawn the same).
+    fn twins(&self, a: usize, b: usize) -> bool {
+        correlation(&self.pictures[a], &self.pictures[b].gray).is_some_and(|c| c >= TWINS)
+    }
+
+    /// The pictures of the maps the client names `name` by their own code, those that can be
+    /// compared at all.
+    fn of_name(&self, name: &str) -> Vec<usize> {
+        (0..self.pictures.len())
+            .filter(|&i| {
+                let p = &self.pictures[i];
+                crate::mapnames::name_of_code(&p.code.to_lowercase()) == Some(name) && p.shown.iter().filter(|s| **s).count() >= MIN_CELLS
+            })
+            .collect()
+    }
+
+    /// Whether the maps named `name` (the English name, "Prontera Field") look different:
+    /// several fields under one name.
+    pub fn several(&self, name: &str) -> bool {
+        self.differ(&self.of_name(name))
+    }
+
+    fn differ(&self, pictures: &[usize]) -> bool {
+        pictures.iter().any(|&a| pictures.iter().any(|&b| !self.twins(a, b)))
+    }
+
+    /// Which of the fields named `name` the minimap (`cells`) shows. The name is known (from the
+    /// box, or the minimap named it), so only its fields compete: the one whose picture it is,
+    /// close and clearly ahead of the others, with no other code drawn the same. Maps of other
+    /// names built on a field's picture (Summer Festival Grounds on Geffen Field's gef_fild01,
+    /// 0.88 alike) stay out, unless their picture fits clearly better: then the minimap shows
+    /// another map (right after a warp it may still show the one left).
+    pub fn field(&self, live: &[u8], name: &str) -> Field {
+        let fields = self.of_name(name);
+        if !self.differ(&fields) {
+            return Field::One;
+        }
+        let mut ranked: Vec<(f32, usize)> = fields.iter().filter_map(|&i| correlation(&self.pictures[i], live).map(|c| (c, i))).collect();
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let Some(&(best, i)) = ranked.first() else { return Field::Open };
+        if best < MIN_MATCH {
+            return Field::Open;
+        }
+        let next = ranked.get(1).copied();
+        if next.is_some_and(|(_, j)| self.twins(i, j)) || best - next.map_or(-1.0, |(s, _)| s) < MIN_LEAD {
+            return Field::Open;
+        }
+        if self.ranked(live).first().is_some_and(|&(s, j)| !fields.contains(&j) && s >= best + OTHER_MAP) {
+            return Field::Open;
+        }
+        Field::Is(self.pictures[i].code.to_lowercase())
+    }
+
     pub fn load(path: &Path) -> Option<Bank> {
         let s: Stored = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
         if s.version != CACHE_VERSION {
@@ -335,26 +408,42 @@ pub fn bank() -> Option<Arc<Bank>> {
     }
 }
 
+/// The pictures once they are read; the first call starts reading them, in the background.
+fn current() -> Option<Arc<Bank>> {
+    let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+    match &*s {
+        State::Ready(b) => Some(b.clone()),
+        State::Loading => None,
+        State::Missing(t) if t.elapsed() < RETRY => None,
+        State::Idle | State::Missing(_) => {
+            *s = State::Loading;
+            if std::thread::Builder::new().name("grindwatch-minimaps".into()).spawn(load).is_err() {
+                *s = State::Missing(Instant::now());
+            }
+            None
+        }
+    }
+}
+
 /// The map of the minimap at `at` in `frame` by the client's pictures. `None` while they are
 /// still being read (the first call starts reading them, in the background), without a game on
 /// this PC, and when no picture fits.
 pub fn lookup(frame: &Rgba, at: (u32, u32)) -> Option<String> {
-    let bank = {
-        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
-        match &*s {
-            State::Ready(b) => Some(b.clone()),
-            State::Loading => None,
-            State::Missing(t) if t.elapsed() < RETRY => None,
-            State::Idle | State::Missing(_) => {
-                *s = State::Loading;
-                if std::thread::Builder::new().name("grindwatch-minimaps".into()).spawn(load).is_err() {
-                    *s = State::Missing(Instant::now());
-                }
-                None
-            }
-        }
-    };
-    bank?.lookup(frame, at).map(str::to_string)
+    current()?.lookup(frame, at).map(str::to_string)
+}
+
+/// Which of the fields named `name` the minimap at `at` in `frame` shows (where the client
+/// draws it when not found, `minimap::usual_place`). `Field::One` while the pictures are still
+/// being read and without a game on this PC: then the name is all there is.
+pub fn field(frame: &Rgba, at: Option<(u32, u32)>, name: &str) -> Field {
+    let Some(bank) = current() else { return Field::One };
+    if !bank.several(name) {
+        return Field::One;
+    }
+    match at.or_else(|| crate::minimap::usual_place(frame)).and_then(|at| cells(frame, at)) {
+        Some(live) => bank.field(&live, name),
+        None => Field::Open,
+    }
 }
 
 #[cfg(test)]
@@ -418,11 +507,67 @@ mod tests {
             assert_eq!(bank.lookup(&f, at), Some(map), "{file}: {top:?}");
         }
         assert_eq!(bank.lookup(&Rgba::new(300, 300), (10, 10)), None, "nothing on screen");
+        // The field of the shared name, and nothing to tell for a name of one map.
+        let sograt = crate::imageops::load_png_rgba(&crate::testdata::path().join("minimap_zero_sograt.png")).unwrap();
+        let live = cells(&sograt, crate::minimap::find(&sograt).unwrap()).unwrap();
+        assert_eq!(bank.field(&live, "Sograt Desert"), Field::Is("moc_fild13".into()));
+        assert_eq!(bank.field(&live, "Nordfeld Cave 2F"), Field::One);
         let dir = std::env::temp_dir().join(format!("grindwatch-maptex-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(CACHE_FILE);
         bank.save(&file).unwrap();
         assert_eq!(Bank::load(&file).unwrap(), bank);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The picture as the client draws it as the minimap: 128 px, half transparent over the
+    /// game (a texture of its own), the game alone where the picture is transparent.
+    fn drawn(icon: &Icon) -> Rgba {
+        let mut f = Rgba::new(SIDE, SIDE);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let game = (40 + (x * 7 + y * 13) % 90) as u32;
+                let (sx, sy) = ((x * icon.w / SIDE) as usize, (y * icon.h / SIDE) as usize);
+                let p = &icon.rgba[(sy * icon.w as usize + sx) * 4..][..4];
+                let i = ((y * SIDE + x) * 4) as usize;
+                for c in 0..3 {
+                    f.data[i + c] = if p[3] == 0 { game as u8 } else { ((p[c] as u32 * 3 + game * 2) / 5) as u8 };
+                }
+                f.data[i + 3] = 255;
+            }
+        }
+        f
+    }
+
+    /// With the game installed: every field of a name several fields share is told apart from
+    /// its siblings by its minimap, and names whose maps all look the same tell nothing.
+    #[test]
+    fn fields_of_one_name_are_told_apart() {
+        let Some(path) = itemicons::grf_file() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        let (mut told, mut missed) = (Vec::new(), Vec::new());
+        for name in ["Prontera Field", "Geffen Field", "Sograt Desert", "Payon Forest", "Mt. Mjolnir North Side", "Mt. Mjolnir South Side", "Kokomo Beach"] {
+            assert!(bank.several(name), "{name}");
+            for i in bank.of_name(name) {
+                let p = &bank.pictures[i];
+                let mut file = MAP_DIR.to_vec();
+                file.extend_from_slice(p.code.as_bytes());
+                file.extend_from_slice(b".bmp");
+                let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
+                let live = cells(&drawn(&icon), (0, 0)).unwrap();
+                let top: Vec<String> = bank.ranked(&live).iter().take(3).map(|(s, j)| format!("{}={s:.3}", bank.pictures[*j].code)).collect();
+                if bank.field(&live, name) == Field::Is(p.code.to_lowercase()) {
+                    told.push(p.code.clone());
+                } else {
+                    missed.push(format!("{name} {}: {top:?}", p.code));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{missed:#?}");
+        assert_eq!(told.iter().filter(|c| c.starts_with("prt_fild")).count(), 12, "{told:?}");
+        for one in ["Prontera Market Street", "Payon Cave 1F", "Nordfeld Cave 2F", "Prontera"] {
+            assert!(!bank.several(one), "{one}");
+        }
     }
 }

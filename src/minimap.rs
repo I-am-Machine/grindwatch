@@ -156,8 +156,12 @@ const USUAL: (u32, u32) = (144, 16);
 /// take the magnifier's ring below the white `find` looks for, and a lower bar for it finds
 /// magnifiers in the lobby's pictures. The digits read exactly or not at all.
 pub fn coordinates(frame: &Rgba) -> Option<((u32, u32), (u16, u16))> {
-    let usual = frame.w.checked_sub(USUAL.0).map(|x| (x, USUAL.1));
-    find(frame).into_iter().chain(usual).find_map(|at| Some((at, position(frame, at)?)))
+    find(frame).into_iter().chain(usual_place(frame)).find_map(|at| Some((at, position(frame, at)?)))
+}
+
+/// Where the client draws the minimap in a picture of this size (`USUAL`).
+pub fn usual_place(frame: &Rgba) -> Option<(u32, u32)> {
+    frame.w.checked_sub(USUAL.0).map(|x| (x, USUAL.1))
 }
 
 /// "x  y" from the ink columns from `XY_FROM` on, every column explained, or nothing.
