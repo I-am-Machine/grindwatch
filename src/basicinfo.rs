@@ -304,24 +304,34 @@ fn weight(row: &str) -> Option<(u32, u32)> {
 }
 
 /// Where the full window draws the character's name, from the pen and cell top of its title
-/// "Basic Information": 7 columns left, 20 rows down (werte_0_102340.png of the user's client: the
-/// title's "B" at x 17, the name's first glyph at x 10, their capitals from rows 3 and 23).
-const NAME_FROM_TITLE: (i32, i32) = (-7, 20);
+/// "Basic Information": 7 columns left, and 20 rows down on the user's client (werte_0_102340.png:
+/// the title's "B" at x 17, the name's first glyph at x 10, their capitals from rows 3 and 23) but
+/// 19 on every other client seen (the name reports of 2026-10-16: "Jaypee" at 1920x1080, "Daemn"
+/// and ".Vaer" at 1600x900, and "Raging" of basicinfo_full.png; not the descenders, "Daemn" has
+/// none), and 21 for a step the other way. The name is read at each of these cell tops, exactly;
+/// it counts only when they give one name, two different reads give none.
+const NAME_FROM_TITLE: (i32, [i32; 3]) = (-7, [19, 20, 21]);
 
 /// The character's name from the window's pixels, as the client draws it in its window font
 /// (black Tahoma 12, `uifont`), for a window that OCR read as the full one (`short` false) or
 /// the short one: in the full window the row under the title, found from the title (`uifont::find`)
-/// and read glyph by glyph from its pen (`uifont::read_name`); in the short one the title bar,
-/// read after the round button at its left end (`uifont::read_name_line`). `None` when the window
-/// is not to be found in the pixels (a tooltip over the title, a window drawn otherwise), the
-/// caller then has OCR's name only; `Some(None)` when it is found but its name reads as nothing
-/// (the cursor over it, a letter no name has, two letters drawn alike): no name, and no guess.
+/// and read glyph by glyph from its pen at the cell tops of `NAME_FROM_TITLE` (`uifont::read_name`);
+/// in the short one the title bar, read after the round button at its left end
+/// (`uifont::read_name_line`). `None` when the window is not to be found in the pixels (a tooltip
+/// over the title, a window drawn otherwise), the caller then has OCR's name only; `Some(None)`
+/// when it is found but its name reads as nothing (the cursor over it, a letter no name has, two
+/// letters drawn alike, two names at two cell tops): no name, and no guess.
 pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     let (w, h) = (img.w as i32, img.h as i32);
     let ink = &crate::uifont::is_black;
     if !short {
         let (pen, top) = crate::uifont::find(img, "Basic Information", (0, w), (0, h), ink)?;
-        return Some(crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + NAME_FROM_TITLE.1, w, ink));
+        let mut reads: Vec<String> = NAME_FROM_TITLE.1.iter().filter_map(|dy| crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + dy, w, ink)).collect();
+        reads.dedup();
+        return Some(match reads.as_slice() {
+            [name] => Some(name.clone()),
+            _ => None,
+        });
     }
     // The ring of the left button (its window origin is `FROM_BUTTON` from it): the name starts
     // after it, its cell top a few rows above the ring's top.
@@ -580,6 +590,29 @@ mod tests {
             put(&mut f, x, y, [250, 250, 225, 255]);
         }
         assert_eq!(pixel_name(&f, false), None);
+    }
+
+    /// The full window of a colleague's client (1920x1080, the picture of his name report of
+    /// 2026-10-16 18:22) and of a friend's: the name one row higher than on the user's, at the
+    /// title's cell top +19, where the user's reads only at +20; all read. A name painted one row up
+    /// or down reads too.
+    #[test]
+    fn the_full_windows_name_reads_a_row_up_or_down() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        assert_eq!(pixel_name(&load("basicinfo_full_jaypee.png"), false), Some(Some("Jaypee".to_string())));
+        assert_eq!(pixel_name(&load("basicinfo_full.png"), false), Some(Some("Raging".to_string())));
+        let full = load("basicinfo_full_exact.png");
+        assert_eq!(pixel_name(&full, false), Some(Some(crate::testdata::real("ThatIsAFK!"))));
+        for top in [19, 20, 21] {
+            let mut f = full.clone();
+            for (x, y) in (8..200u32).flat_map(|x| (18..36u32).map(move |y| (x, y))) {
+                let i = ((y * f.w + x) * 4) as usize;
+                f.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+            crate::uifont::paint(&mut f, 10, top, "Jürgen", [0, 0, 0, 255]).unwrap();
+            assert_eq!(pixel_name(&f, false), Some(Some("Jürgen".to_string())), "{top}");
+        }
     }
 
     /// Windows OCR of the full window on the user's PC (only the black letters): no "HP" and "SP"
