@@ -12,6 +12,10 @@
 //! English name too, the one the market server and the logs keep. The box read from its pixels
 //! (`hud::read_map_label`) keeps the letters and the client's cut ("Nordfeld-Höhle 2....") and
 //! takes the same way.
+//!
+//! Several fields share one name: "Prontera Field" is each of prt_fild00 to prt_fild11. Only the
+//! minimap tells them apart (`maptex::Bank::field`), and Grindwatch then names the field with
+//! its code: "Prontera Field (prt_fild08)" (`with_field`), a name `canonical` keeps as it is.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -32,6 +36,8 @@ struct Maps {
     /// ("Westhöhle Karu" is West Cave Karu and Western Cave Karu).
     shown: Vec<(String, Vec<usize>)>,
     by_shown: HashMap<String, usize>,
+    /// Every map code, with its English name (an index into `names`).
+    by_code: HashMap<&'static str, usize>,
 }
 
 fn maps() -> &'static Maps {
@@ -43,8 +49,8 @@ impl Maps {
     /// The maps of `table` (code, English name, kind) with their names in `other` (code,
     /// language, name).
     fn new(table: &'static str, other: &'static str) -> Maps {
-        let mut m = Maps { names: Vec::new(), by_key: HashMap::new(), shown: Vec::new(), by_shown: HashMap::new() };
-        let mut by_code: HashMap<&str, usize> = HashMap::new();
+        let mut m = Maps { names: Vec::new(), by_key: HashMap::new(), shown: Vec::new(), by_shown: HashMap::new(), by_code: HashMap::new() };
+        let mut by_code: HashMap<&'static str, usize> = HashMap::new();
         for line in table.lines().filter(|l| !l.starts_with('#')) {
             let mut f = line.split('\t');
             let (Some(code), Some(name)) = (f.next(), f.next()) else { continue };
@@ -84,6 +90,7 @@ impl Maps {
                 }
             }
         }
+        m.by_code = by_code;
         m
     }
 
@@ -136,6 +143,41 @@ pub fn codes() -> impl Iterator<Item = (&'static str, &'static str)> {
         .filter(|(c, n)| !c.is_empty() && !n.is_empty())
 }
 
+/// The English name the client shows for the map `code`: "prt_fild08" → "Prontera Field".
+pub fn name_of_code(code: &str) -> Option<&'static str> {
+    maps().by_code.get(code).map(|&i| maps().names[i].1)
+}
+
+/// The name of one field among several of one name: "Prontera Field (prt_fild08)".
+pub fn with_field(name: &str, code: &str) -> String {
+    format!("{name} ({code})")
+}
+
+/// A name and the code of its field, if it names one: "Prontera Field (prt_fild08)" →
+/// ("Prontera Field", Some("prt_fild08")), "Prontera Field" → ("Prontera Field", None). Only a
+/// code of the game counts: "Payon Cave 4F (Abandoned Village)" is a name as it is.
+pub fn split_field(name: &str) -> (&str, Option<&str>) {
+    let code = name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).filter(|(base, code)| !base.trim().is_empty() && name_of_code(code).is_some());
+    match code {
+        Some((base, code)) => (base, Some(code)),
+        None => (name, None),
+    }
+}
+
+/// The name without the code of its field: "Prontera Field (prt_fild08)" → "Prontera Field".
+pub fn base(name: &str) -> &str {
+    split_field(name).0
+}
+
+/// Whether `new` is `old` with its field told: "Prontera Field" → "Prontera Field
+/// (prt_fild08)". The character stays where it was; only the name got more exact.
+pub fn refines(old: &str, new: &str) -> bool {
+    match (split_field(old), split_field(new)) {
+        ((old, None), (new, Some(_))) => key(old) == key(new) || canonical(old).is_some_and(|o| key(&o) == key(new)),
+        _ => false,
+    }
+}
+
 /// Lower case, ASCII letters and digits, single spaces: "Morroc, the Desert City" → "morroc the
 /// desert city". Other letters part words as the read does: "Sograt-Wüste" → "sograt w ste".
 fn key(s: &str) -> String {
@@ -156,7 +198,8 @@ fn slips(len: usize) -> usize {
 /// The full (English) name of the map `read` stands for: the same name (case and signs aside),
 /// in any language of the client, else the one map whose name it is the start of (cut off by the
 /// field), else the one map whose name starts with it but for an OCR slip or two. `None` when
-/// nothing fits or several maps would.
+/// nothing fits or several maps would. A field named with its code ("Prontera Field
+/// (prt_fild08)", `with_field`) stays as it is when the code is one of that map.
 pub fn canonical(read: &str) -> Option<String> {
     // The market reading asks for the same few names at every scan, the server for every row.
     static SEEN: std::sync::Mutex<Option<HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
@@ -175,6 +218,11 @@ pub fn canonical(read: &str) -> Option<String> {
 
 impl Maps {
     fn canonical(&self, read: &str) -> Option<String> {
+        if let (base, Some(code)) = split_field(read.trim()) {
+            let full = self.canonical(base)?;
+            let own = self.by_code.get(code).map(|&i| self.names[i].1);
+            return (own == Some(full.as_str())).then(|| with_field(&full, code));
+        }
         let m = self;
         let r = key(read.trim_end_matches(['.', '…', ' ']));
         if r.is_empty() {
@@ -233,13 +281,18 @@ impl Maps {
 /// The full English name of a map, if `name` is one (case and signs aside): "sograt desert" →
 /// "Sograt Desert". Unlike `canonical` it never completes, corrects or translates.
 pub fn full_name(name: &str) -> Option<String> {
-    maps().by_key.get(&key(name)).map(|&i| maps().names[i].1.to_string())
+    let (name, code) = split_field(name);
+    let full = maps().by_key.get(&key(name)).map(|&i| maps().names[i].1)?;
+    match code {
+        Some(c) => (name_of_code(c) == Some(full)).then(|| with_field(full, c)),
+        None => Some(full.to_string()),
+    }
 }
 
 /// The kind of a map by its full name: "village", "field", "dungeon", "siege", "noname" or ""
 /// (unknown, or not said in the client).
 pub fn kind(name: &str) -> &'static str {
-    maps().by_key.get(&key(name)).map_or("", |&i| maps().names[i].2)
+    maps().by_key.get(&key(base(name))).map_or("", |&i| maps().names[i].2)
 }
 
 /// Whether the map is a town (Prontera, Prontera Market Street, Morroc, ...).
@@ -384,6 +437,37 @@ mod tests {
             }
         }
         assert!(same > 5_000, "{same}");
+    }
+
+    /// One field of several of one name keeps its code, when the code is one of that map.
+    #[test]
+    fn fields_with_their_code() {
+        assert_eq!(name_of_code("prt_fild08"), Some("Prontera Field"));
+        assert_eq!(name_of_code("moc_fild13"), Some("Sograt Desert"));
+        assert_eq!(name_of_code("nirgendwo"), None);
+        let field = with_field("Prontera Field", "prt_fild08");
+        assert_eq!(field, "Prontera Field (prt_fild08)");
+        assert_eq!(split_field(&field), ("Prontera Field", Some("prt_fild08")));
+        assert_eq!(split_field("Prontera Field"), ("Prontera Field", None));
+        assert_eq!(split_field("Payon Cave 4F (Abandoned Village)"), ("Payon Cave 4F (Abandoned Village)", None));
+        assert_eq!(base(&field), "Prontera Field");
+        assert_eq!(canonical(&field).as_deref(), Some(field.as_str()));
+        assert_eq!(canonical("Sograt Desert (moc_fild13)").as_deref(), Some("Sograt Desert (moc_fild13)"));
+        // Not a code of that map: no map at all, never the field of another.
+        assert_eq!(canonical("Prontera Field (moc_fild13)"), None);
+        assert_eq!(canonical("Prontera (prt_fild08)"), None);
+        assert_eq!(canonical("Payon Cave 4F (Abandoned Village)").as_deref(), Some("Payon Cave 4F (Abandoned Village)"));
+        assert_eq!(full_name(&field).as_deref(), Some(field.as_str()));
+        assert_eq!(full_name("prontera field (prt_fild08)").as_deref(), Some(field.as_str()));
+        assert_eq!(full_name("Prontera Field (moc_fild13)"), None);
+        assert_eq!(kind(&field), "field");
+        assert!(!is_town(&field));
+        assert!(refines("Prontera Field", &field));
+        assert!(refines("prontera field", &field));
+        assert!(!refines("Prontera Field (prt_fild07)", &field));
+        assert!(!refines(&field, "Prontera Field"));
+        assert!(!refines("Prontera", &field));
+        assert!(!refines("Sograt Desert", &field));
     }
 
     #[test]

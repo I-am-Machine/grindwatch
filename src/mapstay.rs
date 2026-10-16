@@ -84,6 +84,13 @@ impl Stays {
             self.away.remove(char);
             return;
         }
+        // Its field told ("Prontera Field" → "Prontera Field (prt_fild08)"): the same stay.
+        if crate::mapnames::refines(&stay.map, map) {
+            stay.map = map.to_string();
+            self.away.remove(char);
+            self.dirty = true;
+            return;
+        }
         if stay.is_empty() {
             *stay = Stay::new(map, unix);
             self.away.remove(char);
@@ -91,7 +98,9 @@ impl Stays {
             return;
         }
         let away = self.away.entry(char.to_string()).or_insert_with(|| Away { left: now, here: Stay::new(map, unix) });
-        if !same(&away.here.map, map) {
+        if crate::mapnames::refines(&away.here.map, map) {
+            away.here.map = map.to_string();
+        } else if !same(&away.here.map, map) {
             away.here = Stay::new(map, unix);
         }
         if now - away.left >= AWAY_SECS {
@@ -250,6 +259,18 @@ mod tests {
         hunt(&mut s, "Payon Cave 2F", &mut t, 180.0);
         hunt(&mut s, "Payon Cave 1F", &mut t, 10.0);
         assert_eq!(kills(&s, t), ("Payon Cave 1F".into(), 31, None));
+    }
+
+    #[test]
+    fn the_field_told_later_keeps_the_stay() {
+        let (mut s, mut t) = (Stays::default(), 0.0);
+        hunt(&mut s, "Prontera Field", &mut t, 300.0);
+        // The minimap tells which field: the totals go on under the exact name.
+        hunt(&mut s, "Prontera Field (prt_fild08)", &mut t, 100.0);
+        assert_eq!(kills(&s, t), ("Prontera Field (prt_fild08)".into(), 40, None));
+        // Another field of the name is another map.
+        hunt(&mut s, "Prontera Field (prt_fild07)", &mut t, 100.0);
+        assert_eq!(kills(&s, t), ("Prontera Field (prt_fild08)".into(), 40, Some(90.0)));
     }
 
     #[test]
