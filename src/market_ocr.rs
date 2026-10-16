@@ -4937,9 +4937,19 @@ impl ShopWatch {
         }
         let ready = self.described();
         let mut due: Vec<(u8, f64, usize, Option<usize>)> = Vec::new();
-        for (k, (area, _, fp)) in panels.iter().enumerate() {
+        for (k, (area, crop, fp)) in panels.iter().enumerate() {
             let li = self.looks.iter().position(|l| same_place(&l.key, area));
             let Some(i) = li else {
+                // A store's window just opened goes first, its title bar drawn as the client
+                // draws another player's store: an item window opened from it at once is matched
+                // later (by the row picked when it appeared), a store closed before its read is
+                // lost. 16.10.2026 15:53:09: a store and the item window of its Sage's Diary
+                // appeared in one scan, the window was read, and the store was closed at the next
+                // scan 1.3 s later; neither ever went anywhere.
+                if store_title_drawn(crop) {
+                    due.push((0, f64::MIN, k, None));
+                    continue;
+                }
                 // A window opening beside the store or the Shop Search being looked at is most
                 // likely the item window of a row just clicked: it is read before the store's rows again, which
                 // the cursor over them keeps changing (16.10.2026: item windows open for two
@@ -4947,7 +4957,7 @@ impl ShopWatch {
                 // read five seconds late, the pick gone by then). Its piece comes from the pick
                 // the store's next read shows (see `ShopWatch::read_panel`).
                 let item_like = self.at_store() && area.w >= ITEM_WINDOW_MIN.0 && area.h >= ITEM_WINDOW_MIN.1;
-                due.push((if item_like { 0 } else { 1 }, f64::MIN, k, None));
+                due.push((if item_like { 1 } else { 2 }, f64::MIN, k, None));
                 continue;
             };
             let l = &self.looks[i];
@@ -4963,9 +4973,9 @@ impl ShopWatch {
             }
             let same = l.content_fp.is_some() && parts_fp(frame, &l.content) == l.content_fp;
             let rank = match (l.store, same) {
-                (true, false) if l.content_fp.is_some() => 0,
-                (true, _) => 2,
-                (false, _) if now - l.at >= RECHECK_SECS => 3,
+                (true, false) if l.content_fp.is_some() => 1,
+                (true, _) => 3,
+                (false, _) if now - l.at >= RECHECK_SECS => 4,
                 _ => continue,
             };
             due.push((rank, l.at, k, Some(i)));
@@ -5169,7 +5179,12 @@ impl ShopWatch {
         // in it nor a window over them (an item window may hide them): the store is not there as
         // it was (another one opened in its place, its rows not read). Its session ends; nothing
         // more goes with its rows.
+        // The same merchant's title over rows not read (the game's tooltip of the row under the
+        // mouse covers two rows: KiabMerch, 16.10.2026 15:52:54, whose armor's window then went
+        // with no store) is that store still.
+        let same_title = self.session.as_ref().is_some_and(|s| s.merchant.is_some() && s.merchant == scan.merchant);
         let gone = !store
+            && !same_title
             && info.is_none()
             && enchanted.is_none()
             && item_types(&lines).is_empty()
@@ -5292,8 +5307,10 @@ impl ShopWatch {
             // The windows that appeared or changed in this frame did so beside the rows as this
             // read shows them.
             let fp_now = self.session.as_ref().and_then(|s| s.content_fp);
+            let pick_now = self.session.as_ref().and_then(|s| s.picked.as_ref()).map(|r| r.price);
             for x in self.sights.iter_mut().filter(|x| x.1 == now) {
                 x.2 = fp_now;
+                x.3 = x.3.or(pick_now);
             }
             if let Some(x) = sight.as_mut().filter(|x| x.0 == now) {
                 x.1 = fp_now;
@@ -9306,6 +9323,56 @@ pub(crate) mod tests {
         look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
         let d = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 11.0);
         assert!(d.rows.is_empty() && d.notes.iter().any(|n| n.contains("an eine von 2 gleichen Zeilen (1.150.000 z)")), "{:?}", d.notes);
+    }
+
+    /// A store and the item window of one of its rows opened in the same scan (16.10.2026
+    /// 15:53:09, the store closed again before the next scan): the store goes first, its title bar
+    /// drawn as the client draws it; the window, read next, goes with its row.
+    #[test]
+    fn a_store_opened_with_an_item_window_is_read_first() {
+        let mut db = Prices::embedded();
+        let wins = [(STORE, armor_store(ARMOR)), (ITEM, item_window(ARMOR, &["MSP +48"]))];
+        let mut f = frame_of(&wins, None, 90);
+        uifont::paint(&mut f, STORE.0 as i32 + 16, STORE.1 as i32 + 16, "Merchant Shop - Bandito", [0, 0, 0, 255]).unwrap();
+        let mut w = watch();
+        let scan = |w: &mut ShopWatch, db: &mut Prices, f: &Rgba, now: f64| {
+            let mut ocr = reads_of(f, wins.iter().map(|(win, l)| ((win.0 + 40, win.1 + 40), l.clone())).collect());
+            w.scan(f, now, db, false, &mut ocr)
+        };
+        let a = scan(&mut w, &mut db, &f, 10.0);
+        assert!(a.notes.iter().any(|n| n.starts_with("Verkaufsstand: Händler Bandito")), "{:?}", a.notes);
+        let b = scan(&mut w, &mut db, &f, 10.3);
+        assert!(b.notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (1.150.000 z)")), "{:?}", b.notes);
+        let c = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 11.0);
+        assert_eq!(got(&c), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], "{:?}", c.notes);
+    }
+
+    /// The game's tooltip of the row under the mouse covers the rows: the read shows the same
+    /// merchant's title and no row (KiabMerch, 16.10.2026 15:52:54). The store stays; its armor
+    /// still waits for its window, which goes with it.
+    #[test]
+    fn a_store_under_a_tooltip_stays_the_same_store() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        let covered = window(&[&[("Merchant Shop - Bandito", 20.0)], &[("Buying Items", 250.0)]]);
+        let a = look_at(&mut w, &mut db, &[(STORE, covered)], None, 11.0);
+        assert!(!a.notes.iter().any(|n| n.starts_with("verworfen")), "{:?}", a.notes);
+        let b = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR)), (ITEM, item_window(ARMOR, &["MSP +48"]))], None, 12.0);
+        assert!(b.notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (1.150.000 z)")), "{:?}", b.notes);
+    }
+
+    /// A costume as the store's row names it without its brackets ("Costume 3D Glasses" of
+    /// "[Costume] 3D Glasses", 16.10.2026) is gear as the server takes it: it waits for its
+    /// item window instead of going out to be refused.
+    #[test]
+    fn a_costume_without_its_brackets_is_gear() {
+        let mut db = Prices::embedded();
+        let store = window(&[&[("Merchant Shop - SonnenTanz", 20.0)], &[("Costume 3D Glasses", 20.0), ("6,999,999 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, store)], None, 10.0);
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())], "{:?}", a.notes);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Costume 3D Glasses (6.999.999 z)".to_string()), "{:?}", a.notes);
     }
 
     /// Subjugation Team's Armor below +9 carries no options and no essence (`gear::bare`): it goes
