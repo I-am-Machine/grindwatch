@@ -219,6 +219,28 @@ pub fn clean_map_name(ocr_text: &str) -> Option<String> {
     Some(name.join(" "))
 }
 
+/// Whether a pixel of the map box is ink of the map's name: its yellow, (255, 239, 57) as drawn,
+/// a little less in 16-bit colour. The box's dark fill and the black shadow are far from it.
+fn label_ink(p: [u8; 4]) -> bool {
+    p[0] >= 200 && p[1] >= 190 && p[2] <= 120
+}
+
+/// The map's name as the box shows it, read exactly from the pixels of its text area
+/// (`map_label_box`): the client draws it in the window font (`uifont`, Tahoma at -12, the glyphs
+/// of the coordinates above it) in yellow over a black shadow one pixel right and down, centred,
+/// and a name too wide for the box cut to fit with "..." ("Northern Cave Lu...", every map box of
+/// the author's clients read so). Nothing when ink is left that no text explains (the mouse or a
+/// window over the box) or the edges are softened.
+///
+/// The OCR loses the floor of a German client's "Nordfeld-Höhle 2. Ebene", cut to
+/// "Nordfeld-Höhle 2...." or "Nordfeld-Höhle 2. ...": one installation's characters on that
+/// floor were read "Nordfeld-H hle 2" for a third of their time and "Nordfeld-H hle" for the
+/// rest, in the same quarter hours (market server, 15./16.10.2026). The pixels keep the digit.
+pub fn read_map_label(text_area: &Rgba) -> Option<String> {
+    let tops = (0, text_area.h as i32 - crate::uifont::CELL as i32 + 1);
+    crate::uifont::read_line(text_area, (0, text_area.w as i32), tops, &label_ink).map(|(text, _, _)| text)
+}
+
 /// State of the in-game autohunt toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoHunt {
@@ -482,6 +504,64 @@ mod tests {
         for i in 0..FIXTURES.len() {
             assert_eq!(map_label_box(&fixture(i)), Some(LABEL), "hud_win{i}");
         }
+    }
+
+    #[test]
+    fn reads_the_map_label_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        let (x, y, w, h) = LABEL;
+        for i in 0..FIXTURES.len() {
+            let want = if i == 2 { "Undersea Cave 1F" } else { "Nordfeld Cave 2F" };
+            assert_eq!(read_map_label(&fixture(i).crop(x, y, w, h)).as_deref(), Some(want), "hud_win{i}");
+        }
+    }
+
+    /// The text area of a map box with `text` as the client draws it: centred, yellow over a
+    /// black shadow one pixel right and down, on the box's dark fill (cell top 2 as in the
+    /// fixtures).
+    fn label_area(text: &str) -> Rgba {
+        let (_, _, w, h) = LABEL;
+        let mut area = filled(w, h, [30, 28, 22]);
+        let pen = (w as i32 - crate::uifont::width(text).unwrap()) / 2;
+        crate::uifont::paint(&mut area, pen + 1, 3, text, [0, 0, 0, 255]);
+        crate::uifont::paint(&mut area, pen, 2, text, [255, 239, 57, 255]);
+        area
+    }
+
+    /// A German client cuts "Nordfeld-Höhle 2. Ebene" to "Nordfeld-Höhle 2...." (or, were its box
+    /// a pixel wider, "Nordfeld-Höhle 2. ..."). No picture of one exists: the boxes are drawn as
+    /// the English ones are, glyph for glyph. The OCR read them "Nordfeld-H hle" for two thirds
+    /// of the time (the market server's pieces, 15./16.10.2026), no map; the pixels keep the floor.
+    #[test]
+    fn the_pixels_keep_the_floor_the_ocr_loses() {
+        for (shown, map) in [
+            ("Nordfeld-Höhle 1....", "Nordfeld Cave 1F"),
+            ("Nordfeld-Höhle 2....", "Nordfeld Cave 2F"),
+            ("Nordfeld-Höhle 1. ...", "Nordfeld Cave 1F"),
+            ("Nordfeld-Höhle 2. ...", "Nordfeld Cave 2F"),
+            ("Northern Cave Lu...", "Northern Cave Luanda"),
+            ("Sograt-Wüste", "Sograt Desert"),
+            ("Nordfeld Cave 2F", "Nordfeld Cave 2F"),
+        ] {
+            let read = read_map_label(&label_area(shown));
+            assert_eq!(read.as_deref(), Some(shown));
+            assert_eq!(read.as_deref().and_then(crate::mapnames::canonical).as_deref(), Some(map), "{shown}");
+        }
+        // Cut before the floor, the name stands for two maps: none of them.
+        let read = read_map_label(&label_area("Nordfeld-Höhle..."));
+        assert_eq!(read.as_deref(), Some("Nordfeld-Höhle..."));
+        assert_eq!(read.as_deref().and_then(crate::mapnames::canonical), None);
+    }
+
+    /// Ink no glyph explains (the mouse's tip, a window's yellow over the box): no text, so no
+    /// guess from the rest; the OCR is asked then.
+    #[test]
+    fn foreign_ink_in_the_box_reads_nothing() {
+        let mut area = label_area("Nordfeld-Höhle 1....");
+        let i = ((9 * area.w + 100) * 4) as usize;
+        area.data[i..i + 4].copy_from_slice(&[255, 239, 57, 255]);
+        assert_eq!(read_map_label(&area), None);
+        assert_eq!(read_map_label(&filled(119, 19, [30, 28, 22])), None);
     }
 
     #[test]
