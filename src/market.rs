@@ -40,8 +40,12 @@ const MAX_PENDING: usize = 5000;
 pub const UNCHECKED_KEPT: usize = 5;
 /// Prices per upload.
 pub const BATCH: usize = 200;
-/// Upload as soon as this many wait, else every `UPLOAD_EVERY`.
-const UPLOAD_SOON: usize = 100;
+/// Waiting prices go out this long after the last upload at the latest: a store just read is in
+/// the market page while the player still stands at it (up to 1.3.83 they waited up to two
+/// minutes, 16.10.2026: four of five stores read missed in the market page). At most six uploads
+/// a minute, below the server's ten (`market_server::Limits::uploads_per_min`).
+const UPLOAD_GAP: Duration = Duration::from_secs(10);
+/// After a failed upload the next comes this long after (or later, see `backoff`).
 const UPLOAD_EVERY: Duration = Duration::from_secs(120);
 const BACKOFF_MAX: Duration = Duration::from_secs(1800);
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -69,6 +73,11 @@ impl StoreKind {
             StoreKind::Vending => "vending",
             StoreKind::Buying => "buying",
         }
+    }
+
+    /// The kind named by `w` as `word` writes it ("vending", "buying").
+    pub fn of_word(w: &str) -> Option<Self> {
+        [StoreKind::Vending, StoreKind::Buying].into_iter().find(|k| k.word() == w)
     }
 }
 
@@ -202,7 +211,7 @@ pub fn vending_title(title: &str) -> bool {
 /// The titles as the client draws them, letter for letter: a vending window's and a buying
 /// store's. The title bar read from its pixels (`uifont`, see `market_ocr::read_window`) gives
 /// exactly these.
-const EXACT_TITLES: [(&str, bool); 2] = [("Merchant Shop - ", true), ("Buying Store - ", false)];
+const EXACT_TITLES: [(&str, bool); 3] = [("Merchant Shop - ", true), ("Buying Shop - ", false), ("Buying Store - ", false)];
 
 /// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
 /// than a buying store's; the name empty for the client's title alone (see [`store_title`]).
@@ -220,16 +229,19 @@ fn title_and_merchant(title: &str) -> Option<(bool, String)> {
         None => {
             let lower = t.to_lowercase();
             // Where a prefix starts, at most a few characters in.
-            let found = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
+            let found = ["merchant shop", "merchantshop", "buying shop", "buyingshop", "buying store", "buyingstore"]
                 .iter()
                 .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
                 .min_by_key(|x| x.0);
             // Lower case keeps the byte positions of these ASCII words.
             let (vending, rest) = match found {
                 Some((at, p)) => (p.starts_with("merchant"), t.get(at + p.len()..)?),
-                None => (true, t.get(garbled_shop_prefix(t)?..)?),
+                None => {
+                    let (at, vending) = garbled_shop_prefix(t)?;
+                    (vending, t.get(at..)?)
+                }
             };
-            (vending, rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '=')))
+            (vending, rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '=' | '\u{fffd}')))
         }
     };
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -237,16 +249,20 @@ fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((vending, name))
 }
 
-/// Where the dash after "Merchant Shop" ends when the OCR read the words a letter or two off
-/// ("Merchant op—Lisel_Hexe": the title bar's gradient cost it the "Sh"). Only with the dash, and
-/// only as close to "merchantshop" as two slips: "Merchant Bob - Cheap" is no title bar.
-fn garbled_shop_prefix(t: &str) -> Option<usize> {
-    const DASHES: [char; 7] = ['-', '–', '—', '‐', '−', '~', '='];
+/// Where the dash after "Merchant Shop" (or "Buying Shop") ends when the OCR read the words a
+/// letter or two off ("Merchant op—Lisel_Hexe": the title bar's gradient cost it the "Sh";
+/// "Buyinq Shop� Ragnar", 16.10.2026, the dash read as a sign of no font), and whether it is a
+/// vending window's. Only with the dash or such a sign, and only as close to the title as two
+/// slips: "Merchant Bob - Cheap" is no title bar.
+fn garbled_shop_prefix(t: &str) -> Option<(usize, bool)> {
+    const DASHES: [char; 8] = ['-', '–', '—', '‐', '−', '~', '=', '\u{fffd}'];
     t.char_indices().filter(|(_, c)| DASHES.contains(c)).map(|(i, _)| i).find_map(|i| {
         let head: String = t[..i].chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
         // A speck read in front ("s— Merchant op— X").
-        let from = head.find('m').filter(|&m| m <= 3)?;
-        (strsim::levenshtein(&head[from..], "merchantshop") <= 2).then_some(i)
+        [("merchantshop", 'm', true), ("buyingshop", 'b', false), ("buyingstore", 'b', false)].into_iter().find_map(|(title, first, vending)| {
+            let from = head.find(first).filter(|&m| m <= 3)?;
+            (strsim::levenshtein(&head[from..], title) <= 2).then_some((i, vending))
+        })
     })
 }
 
@@ -419,11 +435,11 @@ pub fn market_piece_in_row(raw: &str, db: &mut Prices) -> Option<(String, Vec<St
 }
 
 /// The pieces a name the window cut short may stand for where [`market_piece`] finds none for
-/// sure: the items of the game whose names start as the name does, each with the refine in front
-/// and the cards its words name. "Athletic Subjugation Team..." (10001_panel.png) is the start of
-/// Subjugation Team Boots, Subjugation Team's Armor, Ring and Shoulder Belt (and of the NPC
-/// list's "Subjugation Team's Boots", no name the client shows: `Prices::client_item`), each
-/// with a Kukre Card; "+9 Hard Subjugation Team..." the same at +9 with a Pupa Card. For a reader
+/// sure: the client's items whose names go on as the name starts (`Prices::items_cut_from`: not
+/// the NPC list's names, no bound items), each with the refine in front and the cards its words
+/// name. "Athletic Subjugation Team..." (10001_panel.png) is the start of Subjugation Team Boots,
+/// Subjugation Team's Armor, Ring and Shoulder Belt, each with a Kukre Card; "+9 Hard
+/// Subjugation Team..." the same at +9 with a Pupa Card. For a reader
 /// that tells them apart by something else the row shows: the item's picture left of a row of the
 /// Shop Search (see `market_ocr`). Empty for a name that is not cut, and for one of which not even
 /// the start of an item is shown ("Double Bloo...").
@@ -435,10 +451,10 @@ pub fn market_piece_choices(raw: &str, db: &mut Prices) -> Vec<(String, Vec<Stri
     }
     // The whole name the start of an item's, or card words and the start of the item's after
     // them (a card word cut short behind the item leaves the item whole, see `split_cut`).
-    let mut out: Vec<(String, Vec<String>)> = db.game_items_starting(&base).into_iter().map(|n| (with_refine(refine, &n), Vec::new())).collect();
+    let mut out: Vec<(String, Vec<String>)> = db.items_cut_from(&base).into_iter().map(|n| (with_refine(refine, &n), Vec::new())).collect();
     let (cards, rest, card_cut) = crate::cards::split_cut(&base);
     if !cards.is_empty() {
-        let items = if card_cut { db.game_item(&rest).into_iter().collect() } else { db.game_items_starting(&rest) };
+        let items = if card_cut { db.game_item(&rest).into_iter().collect() } else { db.items_cut_from(&rest) };
         out.extend(items.into_iter().map(|n| (with_refine(refine, &n), cards.clone())));
     }
     out
@@ -466,7 +482,7 @@ fn piece(raw: &str, db: &mut Prices, thin: bool) -> Option<(String, Vec<String>)
     let item = |db: &mut Prices, name: &str| {
         let stub = name.split_whitespace().count() >= 2 && name.split_whitespace().last().is_some_and(|w| w.chars().count() <= 3);
         if cut_short {
-            db.game_item_starting(name)
+            db.item_cut_from(name)
         } else {
             db.game_item(name).or_else(|| if stub { db.game_item_starting(name) } else { None }).or_else(|| if thin { db.game_item_thin(name) } else { None })
         }
@@ -594,6 +610,13 @@ impl PriceInfo {
     pub fn value(&self) -> Option<u64> {
         self.vending.week.as_ref().or(self.buying.week.as_ref()).map(|s| s.median)
     }
+
+    /// The best price of the last 7 days, as the market page shows it: the lowest of the vending
+    /// shops, else the highest of the buying stores (prices more than ten times off the median
+    /// left out, see [`stats`]).
+    pub fn best(&self) -> Option<u64> {
+        self.vending.week.as_ref().map(|s| s.min).or_else(|| self.buying.week.as_ref().map(|s| s.max))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -621,8 +644,8 @@ pub struct ItemHit {
     pub item: String,
     pub count: u64,
     pub last_seen: i64,
-    /// What it goes for: the median of the vending shops of the last 7 days, else of the buying
-    /// stores (servers before 1.2.2 do not send it).
+    /// What it goes for: the lowest price of the vending shops of the last 7 days, else the
+    /// highest of the buying stores (older servers send the median; before 1.2.2 none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<u64>,
     /// The price is from buying stores (nobody sold it in the last 7 days).
@@ -1088,10 +1111,11 @@ pub enum Cmd {
     /// Pieces of equipment that went nowhere for want of their item window.
     Unchecked(Vec<crate::market_ocr::Unchecked>),
     Config(MarketConfig),
-    Search(String),
-    /// Pieces whose options contain the words.
-    /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`.
-    AffixSearch(String, String),
+    /// Items whose name fits, of stores of that kind only when given.
+    Search(String, Option<StoreKind>),
+    /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`, of
+    /// stores of that kind only when given.
+    AffixSearch(String, String, Option<StoreKind>),
     Detail(Pick),
     Batch(Vec<String>),
     /// Upload now (tests, and a click on "Jetzt senden").
@@ -1101,6 +1125,8 @@ pub enum Cmd {
     RetryFunnel,
     /// Closed pieces of map values with the character's name (see `mapshare`).
     MapPieces(Vec<(String, Piece)>),
+    /// A character's name stayed unreadable: its name log and picture for the server.
+    NameReport(crate::namereport::NameReport),
     /// The ranking of the maps, with the query string of its filter ("days=30&solo=1").
     Ranking(String),
     /// One map's details, with the filter's query string.
@@ -1134,7 +1160,15 @@ pub struct Worker {
     maps_dirty: bool,
     next_maps_upload: Instant,
     maps_backoff: Duration,
+    /// Reports of unreadable names waiting for the server, with the tries so far (see
+    /// `send_name_report`), and when the next goes.
+    name_reports: Vec<(crate::namereport::NameReport, u32)>,
+    next_name_report: Instant,
 }
+
+/// Name reports kept waiting at most, and tries for each.
+const NAME_REPORTS_KEPT: usize = 3;
+const NAME_REPORT_TRIES: u32 = 5;
 
 impl Worker {
     /// `config_path`: where changed settings are saved (`None` in tests).
@@ -1182,6 +1216,8 @@ impl Worker {
             maps_dirty: false,
             next_maps_upload: now + Duration::from_secs(30),
             maps_backoff: Duration::from_secs(60),
+            name_reports: Vec::new(),
+            next_name_report: now,
         };
         w.apply_server();
         w
@@ -1349,6 +1385,13 @@ impl Worker {
                 st.ver += 1;
             }
             Cmd::MapPieces(_) => {}
+            Cmd::NameReport(mut r) => {
+                r.install = self.cfg.install_id.clone();
+                if self.name_reports.len() < NAME_REPORTS_KEPT {
+                    self.name_reports.push((r, 0));
+                }
+                self.next_name_report = Instant::now();
+            }
             Cmd::Ranking(filter) => self.query_ranking(filter),
             Cmd::MapDetail(map, filter) => self.query_map_detail(map, filter),
             Cmd::Config(cfg) => {
@@ -1385,8 +1428,8 @@ impl Worker {
                     st.ver += 1;
                 }
             }
-            Cmd::Search(q) => self.query_search(q),
-            Cmd::AffixSearch(item, words) => self.query_affixes(item, words),
+            Cmd::Search(q, kind) => self.query_search(q, kind),
+            Cmd::AffixSearch(item, words, kind) => self.query_affixes(item, words, kind),
             Cmd::Detail(pick) => self.query_detail(pick),
             Cmd::Batch(items) => self.query_batch(items),
             Cmd::Flush => self.next_upload = Instant::now(),
@@ -1402,9 +1445,8 @@ impl Worker {
         if self.queue_dirty && now >= self.next_save {
             self.save_queue();
         }
-        // Many waiting (a big store, or a server back after a while): no need to wait for the
-        // next turn, unless the server is having trouble.
-        let soon = self.queue.pending.len() >= UPLOAD_SOON && !self.failing && self.last_try.is_none_or(|t| now >= t + Duration::from_secs(10));
+        // New prices go out within `UPLOAD_GAP`, unless the server is having trouble.
+        let soon = !self.failing && self.last_try.is_none_or(|t| now >= t + UPLOAD_GAP);
         if (now >= self.next_upload || soon) && self.cfg.share && !self.queue.pending.is_empty() {
             if let Some(url) = self.url() {
                 self.upload(&url);
@@ -1416,6 +1458,11 @@ impl Worker {
         if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.pending.is_empty() {
             if let Some(url) = self.url() {
                 self.upload_maps(&url);
+            }
+        }
+        if now >= self.next_name_report && !self.name_reports.is_empty() {
+            if let Some(url) = self.url() {
+                self.send_name_report(&url);
             }
         }
         if now >= self.next_server_stats {
@@ -1505,6 +1552,26 @@ impl Worker {
         self.ask(format!("{}|{}", map, filter), |s| &mut s.map_detail, move |url| {
             get_json::<MapDetail>(&format!("{}/api/v1/maps/detail?map={}&{}", url, enc(&m), f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Noch keine Werte für diese Map".to_string() } else { e })
         });
+    }
+
+    /// Sends the oldest waiting report of an unreadable name. Taken or refused as wrong, it goes;
+    /// no answer, too many at once or a server without the address: tried again in five minutes,
+    /// `NAME_REPORT_TRIES` times at most.
+    fn send_name_report(&mut self, url: &str) {
+        let Some((r, tries)) = self.name_reports.first_mut() else { return };
+        *tries += 1;
+        let body = serde_json::to_vec(&*r).unwrap_or_default();
+        let key = self.key();
+        let mut headers = Vec::new();
+        if !key.is_empty() {
+            headers.push((KEY_HEADER, key.as_str()));
+        }
+        let reply = market_net::post_json(&format!("{}/api/v1/name-report", url), &headers, &body, TIMEOUT);
+        let done = matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413);
+        if done || self.name_reports[0].1 >= NAME_REPORT_TRIES {
+            self.name_reports.remove(0);
+        }
+        self.next_name_report = Instant::now() + if done { Duration::from_secs(5) } else { Duration::from_secs(300) };
     }
 
     /// Sends the oldest waiting prices. Waits longer after each failure; a batch the server
@@ -1599,21 +1666,24 @@ impl Worker {
             .ok();
     }
 
-    fn query_search(&self, q: String) {
+    /// Items whose name fits `q`; with a kind, only those of such stores in the last 7 days, with
+    /// their price, count and time of that kind (servers before 1.3.71 ignore it).
+    fn query_search(&self, q: String, kind: Option<StoreKind>) {
         let text = q.trim().to_string();
-        self.ask(q, |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1", url, enc(&text)))?;
+        self.ask(search_key(&q, kind), |s| &mut s.search, move |url| {
+            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1{}", url, enc(&text), kind_param(kind)))?;
             Ok(v.items)
         });
     }
 
-    /// Pieces whose options contain the words ("MATK", "Demon"), of items whose name contains
-    /// `item` when given. The answer is kept under the key `affix_key(item, words)`.
-    fn query_affixes(&self, item: String, words: String) {
-        let key = affix_key(&item, &words);
+    /// Pieces whose options meet the conditions ("MATK", "Demon", "ATK 30 CRIT 5"; see
+    /// [`crate::affixquery`]), of items whose name contains `item` when given. The answer is
+    /// kept under the key `affix_key(item, words, kind)`.
+    fn query_affixes(&self, item: String, words: String, kind: Option<StoreKind>) {
+        let key = affix_key(&item, &words, kind);
         let (item, words) = (item.trim().to_string(), words.trim().to_string());
         self.ask(key, |s| &mut s.affix_search, move |url| {
-            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&item={}&days=30", url, enc(&words), enc(&item)))?;
+            let v: OffersReply = get_json(&format!("{}/api/v1/affixes?q={}&item={}&days=30{}", url, enc(&words), enc(&item), kind_param(kind)))?;
             Ok(v.offers)
         });
     }
@@ -1823,6 +1893,12 @@ pub fn unchecked(pieces: Vec<crate::market_ocr::Unchecked>) {
     }
 }
 
+/// A character's name stayed unreadable: its name log and picture go to the market server (see
+/// `namereport`), when one is set.
+pub fn name_report(r: crate::namereport::NameReport) {
+    send(Cmd::NameReport(r));
+}
+
 /// Sets up Tailscale Funnel for the own server again.
 pub fn retry_funnel() {
     send(Cmd::RetryFunnel);
@@ -1837,18 +1913,33 @@ pub fn set_config(mut cfg: MarketConfig) {
     }
 }
 
-/// The search by options of the pieces, of items whose name contains `item` (empty: any).
-pub fn affix_search(item: &str, words: &str) {
-    send(Cmd::AffixSearch(item.to_string(), words.to_string()));
+/// The search by options of the pieces, of items whose name contains `item` (empty: any), of
+/// stores of that kind only when given.
+pub fn affix_search(item: &str, words: &str, kind: Option<StoreKind>) {
+    send(Cmd::AffixSearch(item.to_string(), words.to_string(), kind));
 }
 
 /// What an answer of `affix_search` is kept under (`MarketState::affix_search.key`).
-pub fn affix_key(item: &str, words: &str) -> String {
-    format!("{}\u{1}{}", item.trim(), words.trim())
+pub fn affix_key(item: &str, words: &str, kind: Option<StoreKind>) -> String {
+    format!("{}\u{1}{}\u{1}{}", item.trim(), words.trim(), kind.map_or("", StoreKind::word))
 }
 
-pub fn search(q: &str) {
-    send(Cmd::Search(q.to_string()));
+/// The search by name, of stores of that kind only when given.
+pub fn search(q: &str, kind: Option<StoreKind>) {
+    send(Cmd::Search(q.to_string(), kind));
+}
+
+/// What an answer of `search` is kept under (`MarketState::search.key`).
+pub fn search_key(q: &str, kind: Option<StoreKind>) -> String {
+    match kind {
+        None => q.to_string(),
+        Some(k) => format!("{}\u{1}{}", q, k.word()),
+    }
+}
+
+/// "&kind=buying" for a query of one kind of store, nothing for all.
+fn kind_param(kind: Option<StoreKind>) -> String {
+    kind.map_or(String::new(), |k| format!("&kind={}", k.word()))
 }
 
 /// The prices, history and offers of an item or of its pieces alike (see [`Pick`]).
@@ -1955,6 +2046,9 @@ mod tests {
         assert_eq!(merchant_in_title("Merchant Shop - ~Broterwerb~").as_deref(), Some("~Broterwerb~"));
         assert_eq!(merchant_in_title("Merchant Shop - _Deal-with Chipi 2_").as_deref(), Some("_Deal-with Chipi 2_"));
         assert_eq!(merchant_in_title("Buying Store - -=Testkaeufer=-").as_deref(), Some("-=Testkaeufer=-"));
+        // The client's buying store, from the pixels and as the OCR read it (16.10.2026).
+        assert_eq!(title_and_merchant("Buying Shop - Ragnar"), Some((false, "Ragnar".to_string())));
+        assert_eq!(title_and_merchant("Buyinq Shop\u{fffd} Ragnar"), Some((false, "Ragnar".to_string())));
         assert!(!vending_title("Buying Store - -=Testkaeufer=-"));
         assert_eq!(merchant_in_title("Merchant Shop - ~"), None, "no name of two letters or digits");
         // An OCR read off somewhere: a sign between the dash and the name is the OCR's.
@@ -2023,16 +2117,16 @@ mod tests {
     fn the_pieces_a_cut_name_may_be() {
         let mut db = Prices::embedded();
         let shown = |v: &[(String, Vec<String>)]| v.iter().map(|(i, c)| format!("{i} {}", c.join("+"))).collect::<Vec<_>>();
-        // 10001_panel.png: four items of the client start with "Subjugation Team", and the NPC
-        // list's name of the boots.
+        // 10001_panel.png: four items of the client start with "Subjugation Team" (the NPC list's
+        // "Subjugation Team's Boots" is no name the client shows, since 1.3.89 no choice).
         assert_eq!(market_piece("Athletic Subjugation Team...", &mut db), None);
         assert_eq!(
             shown(&market_piece_choices("Athletic Subjugation Team...", &mut db)),
-            ["Subjugation Team Boots Kukre Card", "Subjugation Team's Armor Kukre Card", "Subjugation Team's Boots Kukre Card", "Subjugation Team's Ring Kukre Card", "Subjugation Team's Shoulder Belt Kukre Card"]
+            ["Subjugation Team Boots Kukre Card", "Subjugation Team's Armor Kukre Card", "Subjugation Team's Ring Kukre Card", "Subjugation Team's Shoulder Belt Kukre Card"]
         );
         assert_eq!(market_piece("+9 Hard Subjugation Team...", &mut db), None);
         let hard = market_piece_choices("+9 Hard Subjugation Team...", &mut db);
-        assert_eq!(hard.len(), 5, "{hard:?}");
+        assert_eq!(hard.len(), 4, "{hard:?}");
         assert!(hard.iter().all(|(i, c)| i.starts_with("+9 Subjugation Team") && c == &["Pupa Card"]), "{hard:?}");
         // One item: what `market_piece` gives.
         assert_eq!(shown(&market_piece_choices("+9 Subjugation Team's Ar...", &mut db)), ["+9 Subjugation Team's Armor "]);

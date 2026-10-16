@@ -128,6 +128,9 @@ mod tests {
         assert_eq!(parse("2467/2660 50%"), None);
         assert_eq!(parse("2467 / 2660 92%"), Some(Vital { cur: 2467, max: 2660 }));
         assert_eq!(parse("3000/2660 100%"), None);
+        // A dead character in RO Zero: HP 1 or 0 of its maximum.
+        assert_eq!(parse("1 / 2781 0%"), Some(Vital { cur: 1, max: 2781 }));
+        assert_eq!(parse("0 / 2781 0%"), Some(Vital { cur: 0, max: 2781 }));
         assert_eq!(read_vitals(&Rgba::new(260, 60)), (None, None));
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::config::TelegramConfig;
 use crate::hud::AutoHunt;
+use crate::lobby::Lobby;
 use crate::names;
 use crate::vitals::Vital;
 use std::collections::{HashMap, VecDeque};
@@ -23,15 +24,10 @@ pub const AUTOHUNT_OFF_SECS: f64 = 60.0;
 /// window since the last read that showed it on (or this much before it, the icon changes a
 /// moment after the click): clicked off by hand, which is no stop to report.
 pub const PLAYER_OFF_MARGIN: f64 = 3.0;
-/// Fresh HP reads of 0 in a row before the character counts as dead, and the longest gap
-/// between two of them.
-pub const HP_ZERO_READS: u32 = 2;
-pub const HP_ZERO_GAP: f64 = 10.0;
-/// A change into a town counts as death only when autohunt ran this recently (or its icon was
-/// never read): walking into town by hand is no death.
-pub const HUNT_RECENT_SECS: f64 = 300.0;
-/// After leaving the farm map, autohunt read off on the new map within this time means death.
-pub const MOVED_SECS: f64 = 180.0;
+/// RO Zero shows a dead character with HP 0 or 1 ("1 / 2781"): at most this many HP read count
+/// as dead HP. 0 is a death at once; 1 also shows on a living character for a moment, so it is
+/// a death only with the EXP bar falling (the death penalty) since the last living HP read.
+pub const HP_DEAD_MAX: u32 = 1;
 /// A client window that vanished while its character hunted: seconds it has to stay gone.
 pub const GONE_SECS: f64 = 15.0;
 /// HP, SP and monster counts are kept this long; a death looks back this far for the moment the
@@ -227,13 +223,26 @@ pub enum Incident {
     HpZero,
     /// Autohunt was on and has been off since then.
     AutohuntOff { since: f64 },
-    /// The client lost the connection, or its picture stopped moving.
+    /// The client lost the connection (its box stands on the picture), or it hangs (Windows
+    /// counts its window as not responding).
     Disconnected,
     Frozen,
     /// The client window closed while the character hunted (crash or closed).
     Closed,
     /// No EXP and no loot since `since`, after a long steady run before.
     NoProgress { since: f64 },
+    /// Out of the game while autohunt ran, not by the player's hand: the client shows a lobby
+    /// screen (`kind`: login or server list, character select, or not told by its words).
+    LeftGame { kind: Lobby },
+}
+
+/// Where a character thrown out of the game stands now.
+fn left_words(kind: Lobby) -> &'static str {
+    match kind {
+        Lobby::Login => "aus dem Spiel geworfen, der Client steht beim Login",
+        Lobby::CharSelect => "ausgeloggt, steht in der Char-Auswahl",
+        Lobby::Unknown => "nicht mehr im Spiel",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,6 +308,7 @@ fn resolved_label(was: &Incident) -> &'static str {
         Incident::Disconnected | Incident::Frozen => "Wieder verbunden, der Autohunt läuft",
         Incident::Closed => "Der Client läuft wieder, Autohunt an",
         Incident::NoProgress { .. } => "Es kommt wieder EXP",
+        Incident::LeftGame { .. } => "Wieder im Spiel, der Autohunt läuft",
     }
 }
 
@@ -336,7 +346,11 @@ impl Event {
     fn cooldown_key(&self) -> String {
         match &self.what {
             What::Weight { step, .. } => format!("w{}", step),
-            What::Incident(_) => "dead".into(),
+            // A death right after "autohunt stopped" or "no EXP" still goes out.
+            What::Incident(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }) => "dead".into(),
+            // Thrown out after "autohunt hangs" or "no EXP" still goes out.
+            What::Incident(Incident::LeftGame { .. }) => "out".into(),
+            What::Incident(_) => "stop".into(),
             What::Card(item) => format!("card:{}", key(item)),
             What::Plan(_) => "plan".into(),
             What::Pots { hp: false, count: 0, .. } | What::SpDry { .. } => "pots0".into(),
@@ -439,11 +453,12 @@ impl Event {
                     format!("🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}", c, town, from, s * 100.0, at)
                 }
                 Incident::Respawn { map, from } => format!("☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}", c, map, from, at),
-                Incident::HpZero => format!("☠️ {} ist tot (HP 0){} · {}", c, on_map, at),
+                Incident::HpZero => format!("☠️ {} ist tot{} · {}", c, on_map, at),
                 Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
-                Incident::Frozen => format!("🔌 {}: Client hängt (Bild steht still, Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
+                Incident::Frozen => format!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
+                Incident::LeftGame { kind } => format!("🔌 {}: {}{} · {}", c, left_words(*kind), on_map, at),
                 Incident::NoProgress { since } => format!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
                     c,
@@ -490,9 +505,10 @@ impl Event {
                 Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
                 Incident::Town { town, full: Some(_), .. } => Some(format!("{} ist in die Stadt gewechselt ({}), das Inventar war voll", c, town)),
                 Incident::Respawn { map, from } => Some(format!("{} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus", c, map, from)),
-                Incident::HpZero => Some(format!("{} ist tot (HP 0)", c)),
+                Incident::HpZero => Some(format!("{} ist tot", c)),
                 Incident::AutohuntOff { .. } => Some(format!("{}: Autohunt läuft nicht mehr", c)),
                 Incident::Closed => Some(format!("{}: Client geschlossen oder abgestürzt", c)),
+                Incident::LeftGame { kind } => Some(format!("{}: {}", c, left_words(*kind))),
                 Incident::NoProgress { .. } => Some(format!("{}: seit 5 Minuten keine EXP und kein Zeny mehr", c)),
                 Incident::Disconnected | Incident::Frozen => None,
             },
@@ -525,10 +541,16 @@ pub struct CharWatch {
     weight_prev: Option<(f64, u32, u32)>,
     weight_share: Option<f64>,
     arms: [Arm; 2],
-    /// HP reads of 0 in a row and the time of the last one; the last fresh read was 0.
-    hp_zero: u32,
-    hp_zero_at: f64,
+    /// The last fresh HP read from a live picture was dead HP (0, or 1 confirmed).
     hp_dead: bool,
+    /// Since the last living HP read: HP 1 was read, and the EXP bar fell (the death penalty, or
+    /// a misread: alone it is no death). The dead HP read last, for the message.
+    hp_one: bool,
+    exp_dropped: bool,
+    dead_hp: Option<Vital>,
+    /// The map it died on (HP 0), and whether HP above 0 was read since that death.
+    died_on: Option<String>,
+    alive_again: bool,
     /// Autohunt: any read at all, the last read, the last time it was seen on, on-reads in a
     /// row, and since when (and how many reads) it is off after running.
     hunt_read: bool,
@@ -541,13 +563,16 @@ pub struct CharWatch {
     /// autohunt went off while they were at it (clicked off by hand: no incident).
     player_at: Option<f64>,
     off_by_player: bool,
+    /// Thrown out of the game (see `left_game`): the message waits until the lobby screen is
+    /// told (see `lobby`).
+    left_pending: bool,
     incident: Option<Incident>,
     /// Since when the client window is gone (while the character hunted).
     gone_since: Option<f64>,
     cards: VecDeque<(f64, String)>,
-    /// Left a farm map while hunting: (from, to, when). Autohunt off on the new map soon after
-    /// means it died and respawned.
-    moved: Option<(String, String, f64)>,
+    /// Left a farm map while hunting: (from, to). Autohunt read off on the new map then means it
+    /// died and respawned, read on that it moved on purpose.
+    moved: Option<(String, String)>,
     /// The last two minutes of HP and SP shares, and of monsters fighting the character (their
     /// HP bars on its screen), to tell how it died.
     vitals: VecDeque<(f64, Option<f64>, Option<f64>)>,
@@ -575,9 +600,12 @@ impl CharWatch {
             weight_prev: None,
             weight_share: None,
             arms: [Arm::Unknown; 2],
-            hp_zero: 0,
-            hp_zero_at: f64::MIN,
             hp_dead: false,
+            hp_one: false,
+            exp_dropped: false,
+            dead_hp: None,
+            died_on: None,
+            alive_again: false,
             hunt_read: false,
             hunt_last: None,
             last_on: None,
@@ -586,6 +614,7 @@ impl CharWatch {
             off_reads: 0,
             player_at: None,
             off_by_player: false,
+            left_pending: false,
             incident: None,
             gone_since: None,
             cards: VecDeque::new(),
@@ -630,13 +659,38 @@ impl CharWatch {
         (now - self.incident_at >= RESOLVED_MIN).then(|| self.event(now, What::Resolved { was, since: self.incident_at }))
     }
 
-    /// Starts an incident unless one is already open (one message per incident).
+    /// Starts an incident unless one is already open (one message per incident). A death is
+    /// what happened even while a lesser problem is open: it replaces "no EXP", and HP 0 seen
+    /// also "autohunt stopped" (a trip to town after a stop is no death).
     fn start(&mut self, now: f64, inc: Incident) -> Option<Event> {
-        if self.incident.is_some() {
-            return None;
-        }
         let death = matches!(inc, Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. });
+        match &self.incident {
+            None => {}
+            Some(Incident::NoProgress { .. }) if death => {}
+            Some(Incident::AutohuntOff { .. }) if inc == Incident::HpZero => {}
+            Some(_) => return None,
+        }
+        if inc == Incident::HpZero {
+            self.died_on = self.map.clone();
+        }
         self.cause = if death { self.death_cause(now) } else { None };
+        // What the death was seen by, so a wrong message can be told from a right one.
+        if inc == Incident::HpZero {
+            let mut seen = Vec::new();
+            if let Some(v) = self.dead_hp.filter(|_| self.hp_dead) {
+                seen.push(format!("HP {}/{} gelesen", v.cur, v.max));
+            }
+            if self.exp_dropped {
+                seen.push("EXP-Balken gefallen".to_string());
+            }
+            if !seen.is_empty() {
+                let seen = seen.join(", ");
+                self.cause = Some(match self.cause.take() {
+                    Some(c) => format!("{}; {}", c, seen),
+                    None => seen,
+                });
+            }
+        }
         self.incident = Some(inc.clone());
         self.incident_at = now;
         self.reminders = 0;
@@ -676,8 +730,10 @@ impl CharWatch {
     /// character's screen shows: kept for two minutes to tell how a death came about.
     pub fn observe(&mut self, now: f64, hp: Option<Vital>, sp: Option<Vital>, mobs: usize) {
         let share = |v: Option<Vital>| v.filter(|v| v.max > 0).map(|v| v.share());
+        // Dead HP shows as 1 too: it counts as 0 for when and how the character died.
+        let hp_share = hp.filter(|v| v.max > HP_DEAD_MAX).map(|v| if v.cur <= HP_DEAD_MAX { 0.0 } else { v.share() });
         if hp.is_some() || sp.is_some() {
-            self.vitals.push_back((now, share(hp), share(sp)));
+            self.vitals.push_back((now, hp_share, share(sp)));
         }
         self.mobs.push_back((now, mobs));
         while self.vitals.front().is_some_and(|v| v.0 < now - CAUSE_WINDOW) {
@@ -692,17 +748,21 @@ impl CharWatch {
     /// many monsters were fighting the character, an overloaded inventory. The game itself
     /// names no killer, so this is what can be seen.
     pub fn death_cause(&self, now: f64) -> Option<String> {
-        // The moment of death: the first HP 0 of the last run of zeros, else now (a respawn
-        // seen only through the map change).
-        let mut died = now;
+        // The moment of death: the first HP 0 of the last run of zeros, also when it was read
+        // alive again since (resurrected, respawned). Without any HP 0 read (a respawn seen
+        // only through the map change) the HP and SP before "now" are those after the respawn,
+        // and tell nothing.
+        let mut died = None;
         for (t, hp, _) in self.vitals.iter().rev() {
             match hp {
-                Some(h) if *h <= 0.0 => died = *t,
-                Some(_) => break,
-                None => {}
+                Some(h) if *h <= 0.0 => died = Some(*t),
+                Some(_) if died.is_some() => break,
+                _ => {}
             }
         }
-        let before: Vec<&(f64, Option<f64>, Option<f64>)> = self.vitals.iter().filter(|v| v.0 < died && v.0 >= died - CAUSE_LOOKBACK).collect();
+        let seen = died.is_some();
+        let died = died.unwrap_or(now);
+        let before: Vec<&(f64, Option<f64>, Option<f64>)> = self.vitals.iter().filter(|v| seen && v.0 < died && v.0 >= died - CAUSE_LOOKBACK).collect();
         let mut parts = Vec::new();
         // From the last time it was healthy (half HP or more), else from its best moment.
         let healthy = before.iter().rev().find(|v| v.1.is_some_and(|h| h >= 0.5));
@@ -725,7 +785,7 @@ impl CharWatch {
                 parts.push(format!("SP fast leer ({:.0} %)", sp * 100.0));
             }
         }
-        let mobs = self.mobs.iter().filter(|m| m.0 >= died - MOB_LOOKBACK && m.0 <= died + 1.0).map(|m| m.1).max().unwrap_or(0);
+        let mobs = self.mobs.iter().filter(|m| seen && m.0 >= died - MOB_LOOKBACK && m.0 <= died + 1.0).map(|m| m.1).max().unwrap_or(0);
         if mobs >= 2 {
             parts.push(format!("{} Monster gleichzeitig im Kampf", mobs));
         } else if mobs == 1 {
@@ -772,12 +832,17 @@ impl CharWatch {
     pub fn clear(&mut self, now: f64) {
         self.end(now);
         self.hp_dead = false;
-        self.hp_zero = 0;
+        self.hp_one = false;
+        self.exp_dropped = false;
+        self.dead_hp = None;
+        self.died_on = None;
+        self.alive_again = false;
         self.moved = None;
         self.streak = None;
         self.off_since = None;
         self.off_reads = 0;
         self.off_by_player = false;
+        self.left_pending = false;
         self.cause = None;
     }
 
@@ -789,16 +854,43 @@ impl CharWatch {
     /// The character's client went to a lobby screen (title, login, character select): nothing
     /// stays open, and hunting has to be seen again before a stop or a death counts. A relog
     /// on purpose ends with autohunt off; only a hunt started after it can stop.
+    /// The character left the game for a lobby screen at `now`. While autohunt ran and the
+    /// player gave its window no key or mouse since autohunt was last seen on (a relog by hand is
+    /// theirs), it was thrown out: the message follows once the screen is told (see `lobby`). A
+    /// lost connection found before stays open as it is (the box was clicked away). Everything
+    /// else of it ends: no "no EXP since", no autohunt stop counted through the lobby time.
     pub fn left_game(&mut self, now: f64) {
+        let thrown = self.hunt_last == Some(AutoHunt::On) && self.last_on.is_some_and(|on| !self.player_at.is_some_and(|t| t >= on - PLAYER_OFF_MARGIN));
+        // Out before `clear`, which ends any other incident.
+        let lost = self.incident.take_if(|i| *i == Incident::Disconnected);
         self.clear(now);
         self.last_on = None;
         self.on_reads = 0;
         self.progress_seen = None;
+        self.left_pending = thrown && lost.is_none();
+        self.incident = lost;
+    }
+
+    /// Called every scan while the character is out of the game, with what the lobby screen is
+    /// (`told`: the reads so far are all there will be for a while). Thrown out (see
+    /// `left_game`): the incident starts once the screen is known, and stays open until it hunts
+    /// again.
+    pub fn lobby(&mut self, now: f64, kind: Lobby, told: bool) -> Option<Event> {
+        if !self.left_pending || (kind == Lobby::Unknown && !told) {
+            return None;
+        }
+        self.left_pending = false;
+        self.start(now, Incident::LeftGame { kind })
     }
 
     /// How the last death came about, while it shows.
     pub fn cause(&self) -> Option<&str> {
         self.cause.as_deref()
+    }
+
+    /// The last fresh HP read from a live picture was 0.
+    pub fn dead(&self) -> bool {
+        self.hp_dead
     }
 
     fn hunted_recently(&self, now: f64, secs: f64) -> bool {
@@ -854,49 +946,108 @@ impl CharWatch {
         self.map = Some(map.to_string());
     }
 
-    /// The confirmed map changed. From a farm map into a town (while hunting) means the
-    /// character died and respawned at its save point; `full_share` is the weight share at
-    /// which the inventory counts as full.
-    pub fn map_changed(&mut self, now: f64, from: &str, to: &str, full_share: f64) -> Option<Event> {
+    /// The confirmed map changed. `hunt_there`: the autohunt icon on the last picture that still
+    /// showed the map it left (None: not read there). From a farm map where it hunted into a
+    /// town means the character died and respawned at its save point; `full_share` is the
+    /// weight share at which the inventory counts as full. Left with autohunt off (stopped,
+    /// walked by hand) it is no death; a death then shows by its HP 0.
+    pub fn map_changed(&mut self, now: f64, from: &str, to: &str, full_share: f64, hunt_there: Option<AutoHunt>) -> Option<Event> {
         self.map = Some(to.to_string());
         self.moved = None;
-        if town_of(from).is_some() || !self.hunted_recently(now, HUNT_RECENT_SECS) {
+        let town = town_of(to);
+        if self.incident == Some(Incident::HpZero) {
+            // Already reported dead (HP 0): now it shows where it respawned.
+            if let Some(t) = town {
+                self.incident = Some(Incident::Town { town: t.to_string(), from: from.to_string(), full: None });
+            }
             return None;
         }
-        let Some(town) = town_of(to) else {
+        let hunting = match hunt_there {
+            Some(state) => state == AutoHunt::On,
+            None => !self.hunt_read,
+        };
+        if town_of(from).is_some() || !hunting {
+            return None;
+        }
+        let Some(town) = town else {
             // Another map that is no town: decided by the autohunt icon on the new map.
-            self.moved = Some((from.to_string(), to.to_string(), now));
+            self.moved = Some((from.to_string(), to.to_string()));
             return None;
         };
-        if self.incident == Some(Incident::HpZero) {
-            // Already reported dead: now it shows where it respawned.
-            self.incident = Some(Incident::Town { town: town.to_string(), from: from.to_string(), full: None });
-            return None;
-        }
         let full = self.weight_share.filter(|s| *s >= full_share);
         self.start(now, Incident::Town { town: town.to_string(), from: from.to_string(), full })
     }
 
     /// A fresh HP read (`None`: unreadable this time). `live`: the client shows the game (not
-    /// loading, minimized or frozen); other reads never count.
+    /// loading, minimized or frozen); other reads never count. HP 0 is a death at once: the
+    /// digits are matched pixel for pixel and the printed percentage must agree, so "0 / 3393
+    /// 0%" is never a misread, and no relog or character change shows it. Nothing waits for a
+    /// second read: a resurrection may come before it.
     pub fn hp(&mut self, now: f64, hp: Option<Vital>, live: bool) -> Option<Event> {
         if !live {
-            self.hp_zero = 0;
             return None;
         }
-        let v = hp.filter(|v| v.max > 0)?;
+        let v = hp.filter(|v| v.max > HP_DEAD_MAX)?;
+        if v.cur > HP_DEAD_MAX {
+            // Alive: what the bar did before belongs to the time alive.
+            self.hp_one = false;
+            self.exp_dropped = false;
+            if std::mem::take(&mut self.hp_dead) {
+                self.alive_again = true;
+            }
+            return None;
+        }
+        // RO Zero shows a dead character with HP 1 too ("1 / 2781"), but a living one may stand
+        // at 1 for a moment: dead when the EXP bar fell since it was last read alive.
+        self.dead_hp = Some(v);
         if v.cur > 0 {
-            self.hp_zero = 0;
-            self.hp_dead = false;
+            self.hp_one = true;
+            if !self.exp_dropped {
+                return None;
+            }
+        }
+        self.died(now)
+    }
+
+    /// The EXP bar fell, two readings agreeing: the death penalty when HP 1 is read with no
+    /// living HP read in between. Alone it is no death (a bar partly covered or a loading screen
+    /// reads short too).
+    pub fn exp_drop(&mut self, now: f64) -> Option<Event> {
+        self.exp_dropped = true;
+        if self.hp_one && !self.hp_dead {
+            self.died(now)
+        } else {
+            None
+        }
+    }
+
+    /// Dead HP read (0, or 1 confirmed): a death, unless this one is told already.
+    fn died(&mut self, now: f64) -> Option<Event> {
+        if std::mem::replace(&mut self.hp_dead, true) {
             return None;
         }
-        if now - self.hp_zero_at > HP_ZERO_GAP {
-            self.hp_zero = 0;
+        // Dead again after it was alive since the last death: that one is over, this is new.
+        let death_open = matches!(self.incident, Some(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }));
+        if death_open && self.alive_again {
+            self.end(now);
         }
-        self.hp_zero += 1;
-        self.hp_zero_at = now;
-        self.hp_dead = true;
-        (self.hp_zero >= HP_ZERO_READS).then(|| self.start(now, Incident::HpZero)).flatten()
+        self.alive_again = false;
+        self.start(now, Incident::HpZero)
+    }
+
+    /// The map it died on, while that death is open.
+    pub fn died_on(&self) -> Option<&str> {
+        (self.incident == Some(Incident::HpZero)).then_some(self.died_on.as_deref()).flatten()
+    }
+
+    /// A picture shows the map it died on, after HP above 0 was read: resurrected there (a
+    /// priest, a leaf), not respawned elsewhere. What stays open is that autohunt is off, until
+    /// it hunts again.
+    pub fn alive_on_death_map(&mut self) {
+        if self.incident == Some(Incident::HpZero) && self.alive_again && !self.hp_dead {
+            self.incident = Some(Incident::AutohuntOff { since: self.incident_at });
+            self.cause = None;
+        }
     }
 
     /// A fresh read of the autohunt icon from a live (not frozen) picture.
@@ -921,15 +1072,10 @@ impl CharWatch {
             AutoHunt::Off => {
                 self.on_reads = 0;
                 self.last_on?;
-                // Just left the farm map while hunting, and autohunt is off here: respawned.
-                if let Some((from, to, at)) = self.moved.clone() {
-                    if now - at <= MOVED_SECS {
-                        self.moved = None;
-                        if let Some(ev) = self.start(now, Incident::Respawn { map: to, from }) {
-                            return Some(ev);
-                        }
-                    } else {
-                        self.moved = None;
+                // Left the farm map while hunting, and autohunt is off here: respawned.
+                if let Some((from, to)) = self.moved.take() {
+                    if let Some(ev) = self.start(now, Incident::Respawn { map: to, from }) {
+                        return Some(ev);
                     }
                 }
                 if self.off_since.is_none() {
@@ -947,7 +1093,8 @@ impl CharWatch {
         }
     }
 
-    /// The client lost its connection (`disconnected`) or its picture stopped moving.
+    /// The client lost its connection (`disconnected`) or hangs (Windows counts its window as not
+    /// responding).
     pub fn lost(&mut self, now: f64, disconnected: bool) -> Option<Event> {
         self.start(now, if disconnected { Incident::Disconnected } else { Incident::Frozen })
     }
@@ -1003,16 +1150,19 @@ impl CharWatch {
         match self.incident.as_ref()? {
             Incident::HpZero | Incident::Town { full: None, .. } => {
                 if self.hp_dead {
-                    Some("Tot (HP 0)".into())
+                    Some("Tot".into())
+                } else if let Some(t) = town {
+                    Some(format!("Tot · jetzt in {}", t))
                 } else {
-                    town.map(|t| format!("Tot · jetzt in {}", t))
+                    // Alive again, the picture has not told where yet.
+                    Some("Nach dem Tod wieder am Leben".into())
                 }
             }
             Incident::Town { full: Some(_), .. } => town.map(|t| format!("In der Stadt · {} (Inventar war voll)", t)),
             Incident::Respawn { map, .. } => (self.map.as_deref() == Some(map.as_str())).then(|| format!("Vermutlich tot · jetzt auf {}", map)),
             Incident::AutohuntOff { since } => (self.hunt_last == Some(AutoHunt::Off)).then(|| format!("Autohunt gestoppt seit {}", clock(*since))),
             Incident::NoProgress { since } => Some(format!("Keine EXP/Zeny seit {}", clock(*since))),
-            Incident::Disconnected | Incident::Frozen | Incident::Closed => None,
+            Incident::Disconnected | Incident::Frozen | Incident::Closed | Incident::LeftGame { .. } => None,
         }
     }
 }
@@ -1117,6 +1267,12 @@ mod tests {
     fn clock(t: f64) -> String {
         let m = 14 * 60 + 30 + (t / 60.0) as i64;
         format!("{:02}:{:02}", m / 60, m % 60)
+    }
+
+    /// A map change, the last picture of the old map showing the icon as last read.
+    fn left(w: &mut CharWatch, now: f64, from: &str, to: &str, full: f64) -> Option<Event> {
+        let there = w.hunt_last;
+        w.map_changed(now, from, to, full, there)
     }
 
     fn hunting(name: &str, map: &str) -> CharWatch {
@@ -1294,20 +1450,20 @@ mod tests {
     #[test]
     fn town_change_from_a_farm_map_is_death() {
         let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
-        let e = w.map_changed(60.0, "Nordfeld Cave 2F", "Prontera", FULL).expect("tot");
+        let e = left(&mut w, 60.0, "Nordfeld Cave 2F", "Prontera", FULL).expect("tot");
         assert_eq!(e.what, What::Incident(Incident::Town { town: "Prontera".into(), from: "Nordfeld Cave 2F".into(), full: None }));
         assert_eq!(e.telegram_text(&clock), "☠️ Lisel_Hexe ist vermutlich gestorben: jetzt in Prontera (vorher Nordfeld Cave 2F) · 14:31");
         assert_eq!(w.status(&clock).as_deref(), Some("Tot · jetzt in Prontera"));
         // Walking around in town, and back out: no further message.
-        assert!(w.map_changed(70.0, "Prontera", "Prontera Field", FULL).is_none());
-        assert!(w.map_changed(80.0, "Prontera Field", "Prontera", FULL).is_none());
+        assert!(left(&mut w, 70.0, "Prontera", "Prontera Field", FULL).is_none());
+        assert!(left(&mut w, 80.0, "Prontera Field", "Prontera", FULL).is_none());
         // Hunting again on the farm map re-arms.
-        w.map_changed(100.0, "Prontera", "Nordfeld Cave 2F", FULL);
+        left(&mut w, 100.0, "Prontera", "Nordfeld Cave 2F", FULL);
         w.autohunt(110.0, AutoHunt::On);
         assert!(w.incident().is_some(), "one read is not enough");
         w.autohunt(115.0, AutoHunt::On);
         assert!(w.incident().is_none());
-        assert!(w.map_changed(200.0, "Nordfeld Cave 2F", "Comodo the Bea", FULL).is_some());
+        assert!(left(&mut w, 200.0, "Nordfeld Cave 2F", "Comodo the Bea", FULL).is_some());
     }
 
     #[test]
@@ -1411,9 +1567,7 @@ mod tests {
         w.observe(30.0, v(850), v(30), 6);
         w.observe(31.0, v(400), v(20), 6);
         w.observe(32.0, v(0), v(20), 5);
-        assert_eq!(w.hp(32.0, v(0), true), None);
-        w.observe(33.0, v(0), v(20), 0);
-        let ev = w.hp(33.0, v(0), true).expect("dead");
+        let ev = w.hp(32.0, v(0), true).expect("dead");
         let cause = ev.cause.clone().unwrap();
         assert!(cause.contains("HP fast auf einen Schlag von 85 % auf 0 (2 s)"), "{cause}");
         assert!(cause.contains("SP fast leer (2 %)"), "{cause}");
@@ -1433,69 +1587,223 @@ mod tests {
     #[test]
     fn leaving_the_farm_map_with_autohunt_off_is_death() {
         let mut w = hunting("JustAutoHunt", "Nordfeld Cave 2F");
-        assert_eq!(w.map_changed(100.0, "Nordfeld Cave 2F", "Nordfeld Hills", 0.68), None);
+        assert_eq!(left(&mut w, 100.0, "Nordfeld Cave 2F", "Nordfeld Hills", 0.68), None);
         let ev = w.autohunt(110.0, AutoHunt::Off).expect("death");
         assert_eq!(ev.what, What::Incident(Incident::Respawn { map: "Nordfeld Hills".into(), from: "Nordfeld Cave 2F".into() }));
         assert!(ev.telegram_text(&clock).contains("vermutlich gestorben"));
         assert_eq!(w.status(&clock).as_deref(), Some("Vermutlich tot · jetzt auf Nordfeld Hills"));
+        // No time limit: the first read of the icon on the new map decides, however late.
+        let mut w = hunting("JustSage", "Nordfeld Cave 2F");
+        assert_eq!(left(&mut w, 100.0, "Nordfeld Cave 2F", "Nordfeld Hills", 0.68), None);
+        assert!(w.autohunt(2000.0, AutoHunt::Off).is_some());
         // Moved on purpose with autohunt still running: no message.
         let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
-        assert_eq!(w.map_changed(100.0, "Nordfeld Cave 2F", "Nordfeld Cave 1F", 0.68), None);
+        assert_eq!(left(&mut w, 100.0, "Nordfeld Cave 2F", "Nordfeld Cave 1F", 0.68), None);
         assert_eq!(w.autohunt(110.0, AutoHunt::On), None);
         assert_eq!(w.autohunt(120.0, AutoHunt::Off), None);
+        // Left with autohunt off (stopped by hand): no death, however soon after the stop.
+        let mut w = hunting("Bandito", "Nordfeld Cave 2F");
+        w.player_input(8.0);
+        w.autohunt(10.0, AutoHunt::Off);
+        assert_eq!(left(&mut w, 12.0, "Nordfeld Cave 2F", "Nordfeld Hills", 0.68), None);
+        assert_eq!(w.autohunt(14.0, AutoHunt::Off), None);
     }
 
     #[test]
     fn town_changes_that_are_no_death() {
         // Town to town.
         let mut a = hunting("A", "Prontera");
-        assert!(a.map_changed(10.0, "Prontera", "Izlude the Satellite", FULL).is_none());
+        assert!(left(&mut a, 10.0, "Prontera", "Izlude the Satellite", FULL).is_none());
         // Farm map to farm map.
         let mut b = hunting("B", "Nordfeld Cave 1F");
-        assert!(b.map_changed(10.0, "Nordfeld Cave 1F", "Nordfeld Cave 2F", FULL).is_none());
-        // Autohunt off for a long time: the player walked into town by hand.
+        assert!(left(&mut b, 10.0, "Nordfeld Cave 1F", "Nordfeld Cave 2F", FULL).is_none());
+        // Autohunt off on the last picture of the farm map: the player went to town by hand, a
+        // second after the stop as well as long after it.
         let mut c = hunting("C", "Payon Cave 1F");
         c.autohunt(10.0, AutoHunt::Off);
-        assert!(c.map_changed(400.0, "Payon Cave 1F", "Payon Archer Village", FULL).is_none());
+        assert!(left(&mut c, 11.0, "Payon Cave 1F", "Payon Archer Village", FULL).is_none());
+        let mut c = hunting("C", "Payon Cave 1F");
+        c.autohunt(10.0, AutoHunt::Off);
+        assert!(left(&mut c, 400.0, "Payon Cave 1F", "Payon Archer Village", FULL).is_none());
         // Inventory full: reported, but as a return to town.
         let mut d = hunting("D", "Nordfeld Cave 2F");
         d.weight(10.0, 2390, 3500, [55, 66]);
         d.weight(15.0, 2400, 3500, [55, 66]);
-        let e = d.map_changed(20.0, "Nordfeld Cave 2F", "Nordfeld", FULL).unwrap();
+        let e = left(&mut d, 20.0, "Nordfeld Cave 2F", "Nordfeld", FULL).unwrap();
         assert!(e.telegram_text(&clock).starts_with("🏠 D ist in die Stadt gewechselt: jetzt in Nordfeld (vorher Nordfeld Cave 2F), das Inventar war voll (69 %)"));
         assert_eq!(d.status(&clock).as_deref(), Some("In der Stadt · Nordfeld (Inventar war voll)"));
     }
 
     #[test]
-    fn hp_zero_needs_two_live_reads() {
+    fn hp_one_with_the_exp_penalty_is_death() {
+        // RO Zero shows a dead character with HP 1 ("1 / 2781"), and the death takes EXP off.
+        let v = |cur| Some(Vital { cur, max: 2781 });
+        let mut w = hunting("I-Farm-Everything", "Nordfeld Cave 2F");
+        assert!(w.hp(100.0, v(1), true).is_none(), "HP 1 alone may still be alive");
+        assert!(w.hp(100.75, v(1), true).is_none());
+        let e = w.exp_drop(101.5).expect("HP 1 and the EXP penalty: dead");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        assert_eq!(e.telegram_text(&clock), "☠️ I-Farm-Everything ist tot · Nordfeld Cave 2F · 14:31\nWie: HP 1/2781 gelesen, EXP-Balken gefallen");
+        assert!(w.exp_drop(103.0).is_none(), "one message per death");
+        assert!(w.hp(104.0, v(1), true).is_none());
+        // The bar falling first counts as well, with no living HP read in between (unreadable
+        // reads are none).
+        let mut d = hunting("Holycashcow", "Nordfeld Cave 2F");
+        assert!(d.exp_drop(50.0).is_none(), "a falling bar alone is no death");
+        assert!(d.hp(50.75, None, true).is_none());
+        assert_eq!(d.hp(51.5, v(1), true).map(|e| e.what), Some(What::Incident(Incident::HpZero)));
+        // A drop while it was still read alive belongs to that time; HP 1 without the bar
+        // falling is no death however long it is read (no clock decides).
+        let mut h = hunting("-Sandra-", "Nordfeld Cave 2F");
+        h.exp_drop(10.0);
+        assert!(h.hp(10.75, v(2400), true).is_none());
+        for k in 0..100 {
+            assert!(h.hp(11.5 + k as f64 * 0.75, v(1), true).is_none(), "{}", k);
+        }
+        assert_eq!(h.exp_drop(90.0).map(|e| e.what), Some(What::Incident(Incident::HpZero)), "the penalty seen now");
+        // HP 1 for a moment, then alive again: no death, and the bar falling then neither.
+        let mut a = hunting("Khabib_Normagomedov", "Nordfeld Cave 2F");
+        a.hp(10.0, v(1), true);
+        assert!(a.hp(11.5, v(900), true).is_none());
+        assert!(a.exp_drop(12.0).is_none());
+        assert!(a.incident().is_none());
+    }
+
+    #[test]
+    fn hp_zero_is_a_death_at_once() {
         let v = |cur| Some(Vital { cur, max: 3121 });
         let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
-        assert!(w.hp(10.0, v(0), true).is_none(), "one read");
-        assert!(w.hp(10.75, v(1200), true).is_none());
-        assert!(w.hp(11.5, v(0), true).is_none(), "not in a row");
-        assert!(w.hp(30.0, v(0), true).is_none(), "too far apart");
-        assert!(w.hp(30.75, v(0), false).is_none(), "loading/minimized/frozen");
-        assert!(w.hp(31.5, v(0), true).is_none());
-        assert!(w.hp(32.25, None, true).is_none(), "unreadable reads are skipped");
-        let e = w.hp(33.0, v(0), true).expect("tot");
-        assert_eq!(e.telegram_text(&clock), "☠️ Lisel_Hexe ist tot (HP 0) · Nordfeld Cave 2F · 14:30");
-        assert_eq!(w.status(&clock).as_deref(), Some("Tot (HP 0)"));
-        assert!(w.hp(34.0, v(0), true).is_none(), "one message per incident");
+        assert!(w.hp(10.0, v(1200), true).is_none());
+        assert!(w.hp(10.75, v(0), false).is_none(), "loading/minimized/frozen");
+        assert!(w.hp(11.5, None, true).is_none(), "unreadable");
+        let e = w.hp(12.25, v(0), true).expect("one read is enough");
+        assert_eq!(e.telegram_text(&clock), "☠️ Lisel_Hexe ist tot · Nordfeld Cave 2F · 14:30\nWie: HP 0/3121 gelesen");
+        assert_eq!(w.status(&clock).as_deref(), Some("Tot"));
+        assert!(w.hp(13.0, v(0), true).is_none(), "one message per death");
         // Autohunt still shows on while dead: no re-arm.
-        w.autohunt(35.0, AutoHunt::On);
-        w.autohunt(40.0, AutoHunt::On);
+        w.autohunt(14.0, AutoHunt::On);
+        w.autohunt(18.0, AutoHunt::On);
         assert!(w.incident().is_some());
-        // Respawn in town: no second message, the row shows where.
-        assert!(w.map_changed(60.0, "Nordfeld Cave 2F", "Prontera", FULL).is_none());
-        assert!(w.hp(61.0, v(1560), true).is_none());
+        assert!(w.hp(500.0, v(0), true).is_none(), "lying there for long");
+        // Respawn in town: no second message. Alive before the town is confirmed, then the
+        // row shows where.
+        assert!(w.hp(560.0, v(1560), true).is_none());
+        assert_eq!(w.status(&clock).as_deref(), Some("Nach dem Tod wieder am Leben"));
+        assert!(left(&mut w, 566.0, "Nordfeld Cave 2F", "Prontera", FULL).is_none());
         assert_eq!(w.status(&clock).as_deref(), Some("Tot · jetzt in Prontera"));
-        // Low HP is no death.
+        // Low HP is no death, nor a bar without a maximum.
         let mut l = hunting("L", "Nordfeld Cave 2F");
         for t in 0..5 {
             assert!(l.hp(t as f64, v(1), true).is_none());
         }
         assert!(l.hp(9.0, Some(Vital { cur: 0, max: 0 }), true).is_none());
-        assert!(l.hp(10.0, Some(Vital { cur: 0, max: 0 }), true).is_none());
+    }
+
+    #[test]
+    fn resurrected_on_the_spot_leaves_autohunt_off_open() {
+        // I-Farm-Everything, 16.10.2026: dies in Nordfeld Cave 2F, is resurrected there, autohunt
+        // stays off.
+        let v = |cur| Some(Vital { cur, max: 3393 });
+        let mut w = hunting("I-Farm-Everything", "Nordfeld Cave 2F");
+        let e = w.hp(100.0, v(0), true).expect("tot");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        assert_eq!(w.died_on(), Some("Nordfeld Cave 2F"));
+        w.autohunt(102.0, AutoHunt::On);
+        w.autohunt(106.0, AutoHunt::On);
+        assert_eq!(w.incident(), Some(&Incident::HpZero), "icon still on while dead");
+        // A picture of the map while it still lies there changes nothing.
+        w.alive_on_death_map();
+        assert_eq!(w.incident(), Some(&Incident::HpZero));
+        for k in 0..40 {
+            w.autohunt(110.0 + k as f64 * 4.0, AutoHunt::Off);
+        }
+        assert_eq!(w.incident(), Some(&Incident::HpZero), "no second message for the stop");
+        // Resurrected: HP read again, then a picture of the same map.
+        assert!(w.hp(140.0, v(340), true).is_none());
+        assert_eq!(w.incident(), Some(&Incident::HpZero), "where it lives is not seen yet");
+        w.alive_on_death_map();
+        assert_eq!(w.incident(), Some(&Incident::AutohuntOff { since: 100.0 }));
+        assert_eq!(w.status(&clock).as_deref(), Some("Autohunt gestoppt seit 14:31"));
+        let again = w.remind(720.0).expect("reminded after 10 minutes");
+        assert!(again.telegram_text(&clock).contains("Autohunt läuft nicht mehr"), "{}", again.telegram_text(&clock));
+        // It dies again: a new death message.
+        let e = w.hp(800.0, v(0), true).expect("again dead");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        // Alive again with the map box unreadable, and dead once more: a new death too.
+        w.hp(810.0, v(1500), true);
+        assert!(w.hp(820.0, v(0), true).is_some(), "dead a third time");
+        // Hunting again after the resurrection: all green.
+        w.hp(830.0, v(1500), true);
+        w.autohunt(890.0, AutoHunt::On);
+        let ok = w.autohunt(894.0, AutoHunt::On).expect("green");
+        assert!(matches!(ok.what, What::Resolved { was: Incident::HpZero, .. }));
+        // Respawned in town instead: the town shows, never a resurrection.
+        let mut t = hunting("Fiese_Hexe", "Nordfeld Cave 2F");
+        t.hp(100.0, v(0), true).expect("tot");
+        assert!(t.hp(130.0, v(1700), true).is_none());
+        assert!(left(&mut t, 136.0, "Nordfeld Cave 2F", "Nordfeld", FULL).is_none());
+        assert_eq!(t.died_on(), None, "the engine no longer looks for the death map");
+        assert_eq!(t.status(&clock).as_deref(), Some("Tot · jetzt in Nordfeld"));
+    }
+
+    #[test]
+    fn one_hp_zero_read_before_a_quick_resurrection_is_a_death() {
+        let v = |cur| Some(Vital { cur, max: 3393 });
+        let mut w = hunting("I-Farm-Everything", "Nordfeld Cave 2F");
+        for k in 0..10 {
+            w.observe(80.0 + k as f64, v(3000), v(700), 3);
+        }
+        w.observe(90.0, v(0), v(650), 3);
+        let e = w.hp(90.0, v(0), true).expect("death");
+        assert!(e.cause.as_deref().is_some_and(|c| c.starts_with("HP fast auf einen Schlag von 88 % auf 0 (1 s)")), "{:?}", e.cause);
+        w.observe(91.0, v(300), v(650), 3);
+        assert!(w.hp(91.0, v(300), true).is_none());
+        w.alive_on_death_map();
+        // Autohunt stays off: that is part of the death, no second message.
+        assert!(w.autohunt(92.0, AutoHunt::Off).is_none());
+        assert!(w.autohunt(152.0, AutoHunt::Off).is_none());
+        assert_eq!(w.incident(), Some(&Incident::AutohuntOff { since: 90.0 }));
+    }
+
+    #[test]
+    fn a_death_is_told_while_a_lesser_problem_is_open() {
+        let v = |cur| Some(Vital { cur, max: 3393 });
+        // No EXP for a while (the battle log covered), then it dies.
+        let mut w = hunting("Holycashcow", "Western Cave Karu");
+        let mut t = 0.0;
+        while t <= 1200.0 {
+            w.progress(t, true, true);
+            t += 10.0;
+        }
+        while t < 1500.0 {
+            w.progress(t, false, true);
+            t += 10.0;
+        }
+        w.progress(1500.0, false, true).expect("no progress");
+        let e = w.hp(1600.0, v(0), true).expect("death after no progress");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        // Autohunt stopped, then it dies.
+        let mut w = hunting("Knechtus_Maximus", "Nordfeld Cave 2F");
+        w.autohunt(10.0, AutoHunt::Off);
+        w.autohunt(80.0, AutoHunt::Off).expect("stopped");
+        assert_eq!(w.hp(100.0, v(0), true).map(|e| e.what), Some(What::Incident(Incident::HpZero)));
+        // But a trip to town after a stop is no death: the player went to buy pots.
+        let mut w = hunting("OnlyAutoHunt", "Nordfeld Cave 2F");
+        w.autohunt(10.0, AutoHunt::Off);
+        w.autohunt(80.0, AutoHunt::Off).expect("stopped");
+        assert!(left(&mut w, 120.0, "Nordfeld Cave 2F", "Prontera", FULL).is_none());
+    }
+
+    #[test]
+    fn respawn_without_hp_zero_tells_no_hp_story() {
+        // Only the map change shows the death; the HP read since are those after the respawn.
+        let v = |cur| Some(Vital { cur, max: 3393 });
+        let mut w = hunting("Holycashcow", "Western Cave Karu");
+        assert!(left(&mut w, 100.0, "Western Cave Karu", "Nordfeld Cave 1F", FULL).is_none());
+        w.observe(101.0, v(3393), v(700), 4);
+        let e = w.autohunt(102.0, AutoHunt::Off).expect("respawn");
+        assert!(matches!(e.what, What::Incident(Incident::Respawn { .. })));
+        assert_eq!(e.cause, None, "no 'HP von 100 % auf 0 (1 s)' from the reads after the respawn");
     }
 
     #[test]
@@ -1549,8 +1857,7 @@ mod tests {
         }
         // Already reported dead: autohunt going off adds nothing.
         let mut d = hunting("D", "Nordfeld Cave 2F");
-        d.hp(10.0, Some(Vital { cur: 0, max: 100 }), true);
-        assert!(d.hp(11.0, Some(Vital { cur: 0, max: 100 }), true).is_some());
+        assert!(d.hp(10.0, Some(Vital { cur: 0, max: 100 }), true).is_some());
         d.autohunt(12.0, AutoHunt::Off);
         assert!(d.autohunt(90.0, AutoHunt::Off).is_none());
     }
@@ -1575,13 +1882,18 @@ mod tests {
         // Logged out to another character, and off to the character select.
         let ev = w.lost(400.0, false).expect("frozen");
         w.clear(450.0);
-        let ev2 = hunting_again(&mut w, 500.0).lost(600.0, true).expect("disconnected again");
+        let ev2 = hunting_again(&mut w, 500.0).lost(600.0, false).expect("frozen again");
         w.left_game(700.0);
         assert_eq!(w.take_ended(), vec![(ev.at, 450.0), (ev2.at, 700.0)]);
         // Nothing open: nothing ends.
         w.clear(800.0);
         w.left_game(900.0);
         assert!(w.take_ended().is_empty());
+        // Dead, up again (resurrected), dead again: the first death ends where the second starts.
+        let first = w.hp(1000.0, Some(Vital { cur: 0, max: 100 }), true).expect("dead");
+        w.hp(1010.0, Some(Vital { cur: 80, max: 100 }), true);
+        let second = w.hp(1020.0, Some(Vital { cur: 0, max: 100 }), true).expect("dead again");
+        assert_eq!(w.take_ended(), vec![(first.at, second.at)]);
     }
 
     fn hunting_again(w: &mut CharWatch, t: f64) -> &mut CharWatch {
@@ -1608,7 +1920,7 @@ mod tests {
             assert_eq!(w.progress(now, false, true), None);
         }
         // A town is no death either while autohunt was not seen on since.
-        assert!(w.map_changed(2100.0, "Nordfeld Cave 2F", "Prontera", 0.68).is_none());
+        assert!(left(&mut w, 2100.0, "Nordfeld Cave 2F", "Prontera", 0.68).is_none());
         // Hunting again: a stop counts as before.
         w.autohunt(2200.0, AutoHunt::On);
         w.autohunt(2210.0, AutoHunt::Off);
@@ -1634,6 +1946,54 @@ mod tests {
         let mut idle = CharWatch::new("I");
         idle.gone(10.0);
         assert!(idle.present(40.0, false).is_none());
+    }
+
+    #[test]
+    fn thrown_out_of_the_game_is_told_a_relog_by_hand_is_not() {
+        // Hunting, nobody at its window: out to the character select. Told once the screen's
+        // words say where, once, and open until it hunts again.
+        let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
+        w.left_game(15.0);
+        assert!(w.lobby(20.0, Lobby::Unknown, false).is_none(), "the screen is not told yet");
+        let e = w.lobby(25.0, Lobby::CharSelect, false).unwrap();
+        assert_eq!(e.telegram_text(&clock), "🔌 Lisel_Hexe: ausgeloggt, steht in der Char-Auswahl · Nordfeld Cave 2F · 14:30");
+        assert_eq!(e.alert_text().as_deref(), Some("Lisel_Hexe: ausgeloggt, steht in der Char-Auswahl"));
+        assert!(w.lobby(30.0, Lobby::CharSelect, false).is_none(), "once");
+        assert!(w.autohunt(300.0, AutoHunt::On).is_none());
+        assert!(matches!(w.autohunt(305.0, AutoHunt::On).map(|e| e.what), Some(What::Resolved { was: Incident::LeftGame { kind: Lobby::CharSelect }, .. })));
+        // The login screen, and one whose words never tell it (two reads said nothing).
+        let mut l = hunting("L", "Nordfeld Cave 2F");
+        l.left_game(15.0);
+        assert!(l.lobby(20.0, Lobby::Login, false).unwrap().telegram_text(&clock).starts_with("🔌 L: aus dem Spiel geworfen, der Client steht beim Login"));
+        let mut u = hunting("U", "Nordfeld Cave 2F");
+        u.left_game(15.0);
+        assert!(u.lobby(20.0, Lobby::Unknown, false).is_none());
+        assert_eq!(kinds(&u.lobby(25.0, Lobby::Unknown, true).into_iter().collect::<Vec<_>>()), vec![What::Incident(Incident::LeftGame { kind: Lobby::Unknown })]);
+        // A relog by hand: a key or click on its window since autohunt was last seen on (5 s).
+        let mut r = hunting("R", "Nordfeld Cave 2F");
+        r.player_input(6.0);
+        r.left_game(15.0);
+        assert!(r.lobby(20.0, Lobby::CharSelect, false).is_none());
+        // Input long before autohunt ran on is not the relog.
+        let mut o = CharWatch::new("O");
+        o.set_map("Nordfeld Cave 2F");
+        o.player_input(1.0);
+        o.autohunt(10.0, AutoHunt::On);
+        o.autohunt(15.0, AutoHunt::On);
+        o.left_game(20.0);
+        assert!(o.lobby(30.0, Lobby::CharSelect, false).is_some());
+        // Autohunt off (leeching, played by hand): no message.
+        let mut f = hunting("F", "Nordfeld Cave 2F");
+        f.autohunt(10.0, AutoHunt::Off);
+        f.left_game(15.0);
+        assert!(f.lobby(20.0, Lobby::CharSelect, false).is_none());
+        // A lost connection found before stays the one incident when its box is clicked away.
+        let mut d = hunting("D", "Nordfeld Cave 2F");
+        assert!(d.lost(10.0, true).is_some());
+        d.left_game(15.0);
+        assert!(d.lobby(20.0, Lobby::Login, false).is_none());
+        assert_eq!(d.incident(), Some(&Incident::Disconnected));
+        assert!(d.take_ended().is_empty(), "its line in the protocol stays open too");
     }
 
     #[test]
@@ -1809,6 +2169,10 @@ mod tests {
         assert!(gate.pass(&note("Lisel_Hexe", What::Card("Hydra Card".into())), &c, 61.0), "other kind");
         assert!(gate.pass(&note("Bandito", dead()), &c, 62.0), "other char");
         assert!(gate.pass(&note("Lisel_Hexe", dead()), &c, 601.0), "after the cooldown");
+        // A death right after "autohunt stopped" goes out too.
+        assert!(gate.pass(&note("Fiese_Hexe", What::Incident(Incident::AutohuntOff { since: 600.0 })), &c, 650.0));
+        assert!(gate.pass(&note("Fiese_Hexe", dead()), &c, 660.0), "death after a stop");
+        assert!(!gate.pass(&note("Fiese_Hexe", What::Incident(Incident::Frozen)), &c, 670.0), "stops share one cooldown");
         // Cards: each card counts on its own.
         assert!(gate.pass(&note("Lisel_Hexe", What::Card("Poring Card".into())), &c, 700.0));
         assert!(gate.pass(&note("Lisel_Hexe", What::Card("Drops Card".into())), &c, 701.0));

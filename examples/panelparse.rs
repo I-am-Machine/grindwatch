@@ -1,7 +1,7 @@
 //! Runs the market reading on the OCR lines the test mode saved (`debug/markt-test/*_panel.txt`,
 //! "x y w h | text" per line) and prints one JSON line per file: the store window read from
 //! them (kind, merchant, rows with refine, cards and options), the forged and brewed pieces among
-//! its rows ("crafted": item, maker, price), the item window, the title of
+//! its rows ("crafted": item, maker, price, the count over the icon), the item window, the title of
 //! an enchantment's description window ("enchant_window") and the rows of the Shop Search
 //! ("search": shop, item, price, amount, cards), if any. No OCR is run again, so the output is
 //! exactly what the tracker made of those lines. The watcher reads the search's stores' titles
@@ -14,7 +14,9 @@
 //! title, "shop_sure": the title letter by letter), else null.
 //! `cargo run --release --example panelparse -- file_panel.txt ...`
 use grindwatch::imageops::{load_png_rgba, Rgba};
-use grindwatch::market_ocr::{crafted_rows, panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
+use grindwatch::market_ocr::{crafted_rows, fill_icon_counts, panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
+use grindwatch::market::StoreKind;
+use grindwatch::market_ocr::StoreScan;
 use grindwatch::TextLine;
 use std::path::Path;
 
@@ -45,7 +47,18 @@ fn main() {
         let l = lines(&text);
         let scan = parse_store(&l, &mut db);
         // Forged and brewed pieces, which the tracker takes from a store's rows besides.
-        let crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&l, &scan, &mut db) } else { Vec::new() };
+        let mut crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&l, &scan, &mut db) } else { Vec::new() };
+        // Their counts over the icons, as the tracker takes them in another player's vending window.
+        if !crafted.is_empty() && scan.kind == Some(StoreKind::Vending) && !scan.own && scan.words.contains(&"buying items") {
+            if let Some(pic) = picture(&path) {
+                let prices = price_cells(&panel_for_ocr(&pic, picked_band(&pic)));
+                let mut made = StoreScan { rows: crafted.iter().map(|c| c.0.clone()).collect(), ..Default::default() };
+                fill_icon_counts(&pic, &l, &prices, &mut made);
+                for (c, r) in crafted.iter_mut().zip(made.rows) {
+                    c.0.amount = r.amount;
+                }
+            }
+        }
         let info = parse_item_info(&l, &mut db);
         let lined = parse_search(&l, &mut db);
         // With the picture the titles and names come from its pixels, as the tracker reads them.

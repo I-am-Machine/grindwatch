@@ -126,6 +126,20 @@ pub fn not_responding(id: isize) -> bool {
     }
 }
 
+/// The game window's process id and start (see `grindwatch::win::capture::window_process`).
+/// Without Windows nothing is known.
+pub fn window_process(id: isize) -> Option<(u32, u64)> {
+    #[cfg(windows)]
+    {
+        grindwatch::win::capture::window_process(id)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        None
+    }
+}
+
 /// Seconds since the player's last key press or mouse move (see
 /// `grindwatch::win::capture::input_idle_secs`). Without Windows nothing is known.
 pub fn input_idle_secs() -> Option<f64> {

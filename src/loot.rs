@@ -196,8 +196,15 @@ impl Prices {
     /// and Shoulder Belt), each once, in the order of their names; none for a start of under
     /// four letters and digits.
     pub fn game_items_starting(&self, start: &str) -> Vec<String> {
+        self.game_items_starting_from(start, 4)
+    }
+
+    /// [`Prices::game_items_starting`] for a start of `least` letters and digits or more: a
+    /// shorter start ("Gl" of a forged "...SellroysGl...") names more items, for a caller that
+    /// tells them apart by something else (the row's icon, `market_ocr::row_icon_item`).
+    pub fn game_items_starting_from(&self, start: &str, least: usize) -> Vec<String> {
         let k = key(start);
-        if k.len() < 4 {
+        if k.len() < least.max(1) {
             return Vec::new();
         }
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
@@ -209,6 +216,25 @@ impl Prices {
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         hits.into_iter().map(str::to_string).collect()
+    }
+
+    /// The items a name that a window cut short may stand for: those of the client's list (what
+    /// its windows show, see [`Prices::client_item`]) whose names go on past `start` (a name that
+    /// fits is not cut), without the bound ones (no store sells those). "[Costume] Black Witch
+    /// Hat..." is "[Costume] Black Witch Hat with Earflaps": the NPC list's "Costume Black Witch
+    /// Hat" and "... with Ears" are no items of this game, "... (Bound)" no item of a store
+    /// (NyaruVT, 16.10.2026, stored as "Costume Black Witch Hat" without its item window).
+    pub fn items_cut_from(&self, start: &str) -> Vec<String> {
+        let k = key(start);
+        self.game_items_starting(start).into_iter().filter(|n| key(n) != k && self.client_item(n) && !n.ends_with(" (Bound)")).collect()
+    }
+
+    /// The one item of [`Prices::items_cut_from`].
+    pub fn item_cut_from(&self, start: &str) -> Option<String> {
+        match self.items_cut_from(start).as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
     }
 
     /// Whether the game client names an item so (refine in front aside): a name of its list
