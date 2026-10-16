@@ -48,10 +48,11 @@ const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 const SCAN_MIN_GAP: f64 = 4.0;
 /// How often the game window in front is looked at for stores (see `Engine::market_front`).
 const MARKET_FRONT_GAP: f64 = 1.5;
-/// ... and while a store is open in it: every tick. An item window looked at for a moment and
-/// closed again went unseen at 1.5 s (16.10.2026: of about 13 item windows the player opened in
-/// six minutes on the market, 6 were never read).
-const MARKET_FRONT_SHOP_GAP: f64 = 0.7;
+/// ... and while a store is open in it: five times a second, between the ticks too. An item
+/// window looked at for a moment and closed again went unseen at 1.5 s (16.10.2026: of about 13
+/// item windows the player opened in six minutes on the market, 6 were never read; the player
+/// keeps many open for less than a second).
+const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -2825,11 +2826,18 @@ impl Engine {
                     Err(e) => self.ocr_error = Some(e),
                 }
             }
-            let mut left = TICK.saturating_sub(tick.elapsed());
-            while left > Duration::ZERO && !stop.load(Ordering::Relaxed) {
-                let step = left.min(Duration::from_millis(50));
-                std::thread::sleep(step);
-                left = left.saturating_sub(step);
+            // The rest of the tick; the game window in front is looked at for its open store
+            // meanwhile (`market_front` decides by its own gap, so nothing else runs faster).
+            while !stop.load(Ordering::Relaxed) {
+                let left = TICK.saturating_sub(tick.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+                if tick.elapsed() < TICK {
+                    let now = self.now();
+                    self.market_front(now);
+                }
             }
         }
         // The open pieces of map values: into the own maps, and to the market thread, which saves
