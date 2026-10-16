@@ -267,11 +267,14 @@ pub enum What {
     Resolved { was: Incident, since: f64 },
     /// The inventory of a hunting character is closed (`tab`: open, but not on the potion tab),
     /// so its potions (and with it closed, its weight) cannot be read. `pots`: the character is in
-    /// pots mode (else only a closed inventory is told, for the weight).
-    Inventory { tab: bool, pots: bool },
+    /// pots mode (else only a closed inventory is told, for the weight). `weight`: the weight is
+    /// read from the inventory (not in the classic look, where the full Basic Information window
+    /// shows it and a closed inventory costs only the potions).
+    Inventory { tab: bool, pots: bool, weight: bool },
     /// In the game's classic look the weight shows only in the full Basic Information window: it
-    /// has not been readable for a while. `short`: the window is there, but made small.
-    WeightHidden { short: bool },
+    /// has not been readable for a while. `short`: the window is there, but made small; `bar`: the
+    /// game's hotkey bar lies over it.
+    WeightHidden { short: bool, bar: bool },
     /// The SP potions are probably used up, seen without the inventory: the SP ran dry and no
     /// EXP came since `since` although autohunt is on.
     SpDry { since: f64 },
@@ -436,14 +439,19 @@ impl Event {
                 on_map,
                 at
             ),
-            What::Inventory { tab: false, pots: true } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: false, pots: false } => format!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: true, weight: true } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: true, weight: false } => format!("🎒 {}: Inventar ist zu, die Pots werden nicht gezählt. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: false, .. } => format!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
             What::Inventory { tab: true, .. } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}", c, on_map, at),
-            What::WeightHidden { short: true } => format!(
+            What::WeightHidden { short: true, .. } => format!(
                 "🎒 {}: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster){} · {}",
                 c, on_map, at
             ),
-            What::WeightHidden { short: false } => format!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V){} · {}", c, on_map, at),
+            What::WeightHidden { short: false, bar: true } => format!(
+                "🎒 {}: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben{} · {}",
+                c, on_map, at
+            ),
+            What::WeightHidden { short: false, bar: false } => format!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
             What::SpDry { since } => format!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -503,10 +511,11 @@ impl Event {
             What::Converter { count, .. } => Some(format!("{}: nur noch {} Converter", c, count)),
             What::Arrows { count: 0, .. } => Some(format!("{}: Pfeile sind alle", c)),
             What::Arrows { count, .. } => Some(format!("{}: nur noch {} Pfeile", c, count)),
-            What::Inventory { tab: false, pots: true } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
-            What::Inventory { tab: false, pots: false } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
+            What::Inventory { tab: false, pots: true, .. } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
+            What::Inventory { tab: false, pots: false, .. } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
             What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
             What::Inventory { tab: true, .. } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
+            What::WeightHidden { bar: true, .. } => Some(format!("{}: Gewicht verdeckt (Skill-Leiste)", c)),
             What::WeightHidden { .. } => Some(format!("{}: Gewicht wird nicht gelesen", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
@@ -2072,15 +2081,21 @@ mod tests {
         assert_ne!(heal.note(&clock).key, empty.note(&clock).key);
         assert!(gate.pass(&heal.note(&clock), &c, 70.0));
         // The inventory closed: its own switch, quiet for a muted char.
-        let inv = ev(What::Inventory { tab: false, pots: true }, 80.0);
+        let inv = ev(What::Inventory { tab: false, pots: true, weight: true }, 80.0);
         assert!(inv.telegram_text(&clock).starts_with("🎒 JustSage: Inventar ist zu"), "{}", inv.telegram_text(&clock));
         assert_eq!(inv.category(), Category::Inventory);
         assert!(gate.pass(&inv.note(&clock), &c, 80.0));
         // Without pots mode only the weight is missed.
-        let plain = ev(What::Inventory { tab: false, pots: false }, 80.0).telegram_text(&clock);
+        let plain = ev(What::Inventory { tab: false, pots: false, weight: true }, 80.0).telegram_text(&clock);
         assert!(plain.starts_with("🎒 JustSage: Inventar ist zu, das Gewicht wird nicht gelesen") && !plain.contains("Pots"), "{plain}");
+        // The classic look: the weight is in the Basic Information window, the inventory only
+        // counts the potions.
+        let classic = ev(What::Inventory { tab: false, pots: true, weight: false }, 80.0).telegram_text(&clock);
+        assert!(classic.starts_with("🎒 JustSage: Inventar ist zu, die Pots werden nicht gezählt") && !classic.contains("Gewicht"), "{classic}");
         // The classic look: the weight is not to be seen.
-        let hidden = ev(What::WeightHidden { short: true }, 80.0);
+        let bar = ev(What::WeightHidden { short: false, bar: true }, 80.0).telegram_text(&clock);
+        assert!(bar.starts_with("🎒 JustSage: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster"), "{bar}");
+        let hidden = ev(What::WeightHidden { short: true, bar: false }, 80.0);
         assert!(hidden.telegram_text(&clock).starts_with("🎒 JustSage: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein"), "{}", hidden.telegram_text(&clock));
         assert_eq!(hidden.category(), Category::Inventory);
         assert_ne!(hidden.note(&clock).key, inv.note(&clock).key);
