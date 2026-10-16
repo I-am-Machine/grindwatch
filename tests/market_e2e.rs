@@ -162,6 +162,7 @@ fn a_piece_from_the_picture_to_the_search_by_its_options() {
                 cards: r.cards.clone(),
                 source: String::new(),
                 checked: true,
+                enchants: r.enchants.clone(),
                 pos: o.pos,
                 seen_at: now - 5,
             })

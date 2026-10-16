@@ -205,16 +205,19 @@ fn shows_pos(o: &Offer) -> bool {
     o.pos.is_some() && o.source != market::SEARCH && !o.map.trim().is_empty()
 }
 
-/// A piece's options on one line, wrapped at `width`: enchants and random options in their
-/// colours, " · " between.
-fn affix_job(affixes: &[String], width: f32) -> egui::text::LayoutJob {
+/// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
+/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`),
+/// " · " between.
+fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
     let fmt = |color: Color32| egui::TextFormat { font_id: reg(11.5), color, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
-    for (i, a) in affixes.iter().enumerate() {
+    let (options, slots) = market::options_and_enchants(affixes, enchants);
+    let all = options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT)));
+    for (i, (a, colour)) in all.enumerate() {
         if i > 0 {
             job.append(" · ", 0.0, fmt(MUTED));
         }
-        job.append(a, 0.0, fmt(if itemdesc::is_enchant(a) { ENCHANT } else { AFFIX }));
+        job.append(a, 0.0, fmt(colour));
     }
     job.wrap.max_width = width.max(80.0);
     job
@@ -270,7 +273,7 @@ fn cut(text: &str, max: usize) -> String {
 const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 /// The cards in a piece.
 const CARD: Color32 = Color32::from_rgb(238, 196, 120);
-/// The enchantments of a piece (affixes named like one of the game's, see `itemdesc::is_enchant`).
+/// The enchantments in a piece's slots (see `market::options_and_enchants`).
 const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
 
 /// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
@@ -1106,7 +1109,7 @@ impl MarketUi {
         let pick = market::Pick::of(h);
         let selected = self.selected.as_ref() == Some(&pick);
         let width = ui.available_width();
-        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, width - 42.0 - 110.0)));
+        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), width - 42.0 - 110.0)));
         let extra = options.as_ref().map_or(0.0, |g| g.size().y + 2.0);
         let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
         let tex = self.item_icon(ui.ctx(), &h.item);
@@ -1183,7 +1186,7 @@ impl MarketUi {
                 if pick.affixes.is_empty() {
                     ui.label(RichText::new(if pick.cards.is_empty() { "Nur Stücke ohne Karten und Affixe" } else { "Nur Stücke mit diesen Karten, ohne Affixe" }).font(reg(12.0)).color(MUTED));
                 } else {
-                    ui.add(egui::Label::new(affix_job(&pick.affixes, ui.available_width())).wrap());
+                    ui.add(egui::Label::new(affix_job(&pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
                 }
             }
             // The NPC price is always known: what the item brings at any NPC, as a floor.
@@ -1317,12 +1320,14 @@ impl MarketUi {
                     for (c, k) in card_counts(&o.cards) {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
-                    for a in &o.affixes {
-                        if itemdesc::is_enchant(a) {
-                            ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
-                        } else {
-                            ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
-                        }
+                    // The random options, then the enchantments in the slots (as read, see
+                    // `market::options_and_enchants`).
+                    let (options, slots) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+                    for a in options {
+                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                    }
+                    for a in slots {
+                        ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
                     }
                     let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
                     if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1416,8 +1421,7 @@ impl MarketUi {
         // The boxes under the window: the piece's random options, one box each as the game
         // draws them. Gear without any says so (its window showed none, or was not read: the
         // options are read from the item window opened over the store, nothing else shows them).
-        let enchants: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| itemdesc::is_enchant(a)).collect();
-        let options: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| !itemdesc::is_enchant(a)).collect();
+        let (options, enchants) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -1960,6 +1964,7 @@ mod tests {
             shop: shop.into(),
             merchant: merchant.into(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: None,
             cards: Vec::new(),
             source: source.into(),
             kind: StoreKind::Vending,
@@ -2011,6 +2016,7 @@ mod tests {
             variant,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: None,
         };
         let hits = [
             hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 1, 300),
@@ -2026,6 +2032,18 @@ mod tests {
             }
         });
         grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
+        // A piece with the option "DEF +15" and the enchantment "DEF +15" in a slot: the option in
+        // its box, the enchantment in the slot (as read, not by its name).
+        const SOLDIER: &str = "Nordfeld Soldier's Armor";
+        let _ = grindwatch::itemicons::get_now(SOLDIER);
+        let soldier = Offer {
+            affixes: vec!["DEF +15".into(), "MHP +100".into(), "DEF +15".into()],
+            enchants: Some(vec!["DEF +15".into()]),
+            ..ring("Petrov", "", 399_999, &[], "", "prontera market street", 300)
+        };
+        let mut card = MarketUi::default();
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
         m.piece = None;
@@ -2040,6 +2058,7 @@ mod tests {
             shop: "Cheap Stuff".into(),
             merchant: merchant.into(),
             affixes: Vec::new(),
+            enchants: None,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             source: String::new(),
             kind: StoreKind::Vending,
