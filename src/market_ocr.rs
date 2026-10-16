@@ -1877,8 +1877,20 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
 
 /// A word the OCR made of a price: digits in it, a lone z, or a few of the signs it reads the
 /// thin digits as ("1,15),", "I,", "ggg", "3,9ff)").
+/// A price the OCR garbled beyond its digits, groups of three kept: "agg,ggg" for "399,999"
+/// (1016-1014444), "lg,ggg" for "19,999", with or without its "z".
+fn garbled_price(word: &str) -> bool {
+    let w = word.trim_end_matches(['z', 'Z']);
+    let Some(i) = w.rfind([',', '.']) else { return false };
+    w.chars().count() >= 5
+        && w[i + 1..].chars().count() == 3
+        && w.chars().all(|c| c.is_ascii_digit() || ",.gqaoOlIi|sSbB'".contains(c))
+        && w.chars().filter(|c| c.is_ascii_digit() || "gq".contains(*c)).count() >= 3
+}
+
 fn priceish(word: &str) -> bool {
-    word.chars().any(|c| c.is_ascii_digit())
+    garbled_price(word)
+        || word.chars().any(|c| c.is_ascii_digit())
         || matches!(word.to_lowercase().as_str(), "z" | "zeny")
         || (word.chars().count() <= 4 && word.chars().all(|c| ",.)(/|Il1fgqoO-—'`~:;zZ".contains(c)))
 }
@@ -10403,6 +10415,26 @@ mod search_tests {
 
     /// Windows OCR as the tracker runs it on the market's pictures (`engine::market_scan`).
     #[cfg(windows)]
+    /// The OCR glued the price, garbled past its digits, to the name of the row (Petrov,
+    /// 16.10.2026 1014444: "Nordfeld Soldier's Arm agg,ggg Z" for 399,999 z): the name stays, the
+    /// price comes from the pixels. Three of the store's nine rows went missing before.
+    #[test]
+    fn a_price_garbled_onto_the_name_leaves_the_name() {
+        let mut lines = vec![
+            TextLine { text: "Nordfeld Soldier's Arm agg,ggg Z".into(), x: 76.0, y: 105.0, w: 186.0, h: 16.0 },
+            TextLine { text: "or".into(), x: 76.0, y: 121.0, w: 11.0, h: 8.0 },
+        ];
+        with_pixel_prices(&mut lines, &[PriceCell { rect: Rect { x: 205, y: 109, w: 56, h: 11 }, value: 399_999 }]);
+        assert_eq!(lines[0].text, "Nordfeld Soldier's Arm");
+        assert!(lines.iter().any(|l| l.text == "399,999 z"), "{lines:?}");
+        for w in ["agg,ggg", "lg,ggg", "129,ggg", "agg,gggZ"] {
+            assert!(garbled_price(w), "{w}");
+        }
+        for w in ["Armor", "Soldier's", "Lv.1", "+7", "(Fire)", "a,b"] {
+            assert!(!garbled_price(w), "{w}");
+        }
+    }
+
     fn windows_ocr() -> Option<impl FnMut(&Rgba) -> Option<Vec<TextLine>>> {
         use crate::Ocr;
         crate::win::ocr::init_thread();
