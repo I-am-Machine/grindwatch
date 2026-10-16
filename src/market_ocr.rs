@@ -1809,7 +1809,10 @@ const PRICE_COMMA: [&str; 4] = [".#", ".#", ".#", "#."];
 /// Prices drawn in the client's 1 px digit font (the weight line's, `inventory::GLYPHS`), in
 /// whatever colour: every price ends in " Z" and is read from there to the left, glyph by glyph,
 /// without its copy (see [`PRICE_COPIES`]). A glyph that is no digit or comma (a cursor or a
-/// tooltip over it) drops the whole price.
+/// tooltip over it) drops the whole price. The picked row's blue ([`PICKED`]) is ground, as white
+/// is, also where [`picked_band`] does not find the row: a tooltip over its name and the price's
+/// digits leave too little of the blue in the price's rows ("Taming Ring 1,349,000 Z" in
+/// 179708_panel.png), and no price is drawn in that blue.
 pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
     use crate::inventory::GLYPHS;
     let (w, h) = (crop.w as i32, crop.h as i32);
@@ -1819,7 +1822,8 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
     let mut ink = vec![false; (w * h) as usize];
     for y in 0..h {
         for x in 0..w {
-            ink[(y * w + x) as usize] = !is_light(crop.px(x as u32, y as u32)) && !price_copy(crop, x as u32, y as u32);
+            let p = crop.px(x as u32, y as u32);
+            ink[(y * w + x) as usize] = !is_light(p) && !is_picked(p) && !price_copy(crop, x as u32, y as u32);
         }
     }
     let at = |x: i32, y: i32| x >= 0 && y >= 0 && x < w && y < h && ink[(y * w + x) as usize];
@@ -2370,6 +2374,56 @@ pub fn pixel_name_lines(crop: &Rgba, c: &PriceCell) -> Option<NameLines> {
     Some(n)
 }
 
+/// Where a store row's icon stands by its price: its 24 x 24 picture 217 columns left of the
+/// price's right end and 8 rows above the price's top (every row of the market captures whose
+/// item's icon is known; the stack count's first digit 14 columns in, see [`COUNT_DX`]).
+const ROW_ICON: (i32, i32) = (-217, -8);
+
+/// Which of the items `choices` (names without refine) the icon of the store's row whose price
+/// the pixels show at `c` is: the one whose picture ([`itemicons::get_now`](crate::itemicons::get_now))
+/// the row shows pixel for pixel at [`ROW_ICON`], in the client's 16-bit colour or as the bitmap
+/// has it, but under the stack count drawn over its lower left: there the count's digits, as
+/// [`icon_count_digits`] read them, and the white rim around them stand instead (pure black or
+/// white). As the Shop Search's [`search_icon_item`]: `None` where none or several show so, where
+/// a choice's icon is not known (nothing rules it out) or has too few pixels to tell
+/// ([`SEARCH_ICON_MIN`]), and where anything else lies over the picture (the cursor, a tooltip) or
+/// the window is drawn see-through.
+pub fn row_icon_item(crop: &Rgba, c: &PriceCell, choices: &[&str]) -> Option<usize> {
+    if choices.is_empty() {
+        return None;
+    }
+    let (x0, y0) = ((c.rect.x + c.rect.w) as i32 + ROW_ICON.0, c.rect.y as i32 + ROW_ICON.1);
+    let icons: Vec<std::sync::Arc<crate::itemicons::Icon>> = choices.iter().map(|n| crate::itemicons::get_now(n)).collect::<Option<_>>()?;
+    let digits = icon_count_digits(crop, c).map(|(_, d)| count_ink(&d)).unwrap_or_default();
+    let counted = |x: i32, y: i32, q: [u8; 4]| (q[..3] == [0, 0, 0] || q[..3] == [255, 255, 255]) && digits.iter().any(|&(dx, dy)| (dx - x).abs() <= 1 && (dy - y).abs() <= 1);
+    let shows = |icon: &crate::itemicons::Icon, as_drawn: bool| -> bool {
+        let mut drawn = 0;
+        for y in 0..icon.h as i32 {
+            for x in 0..icon.w as i32 {
+                let p = &icon.rgba[((y as u32 * icon.w + x as u32) * 4) as usize..][..4];
+                if p[3] == 0 {
+                    continue;
+                }
+                drawn += 1;
+                let (cx, cy) = (x0 + x, y0 + y);
+                if cx < 0 || cy < 0 || cx >= crop.w as i32 || cy >= crop.h as i32 {
+                    return false;
+                }
+                let q = crop.px(cx as u32, cy as u32);
+                if (0..3).any(|i| q[i] != if as_drawn { crate::itemicons::drawn(p[i]) } else { p[i] }) && !counted(cx, cy, q) {
+                    return false;
+                }
+            }
+        }
+        drawn >= SEARCH_ICON_MIN
+    };
+    let shown: Vec<usize> = (0..choices.len()).filter(|&i| shows(&icons[i], true) || shows(&icons[i], false)).collect();
+    match shown.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
 /// The name of a store's row as its lines read from the pixels ([`pixel_name_lines`]) give it:
 /// the lines put together and "..." at the end of one cut short. A second line that begins with a
 /// space follows the first with it; one that begins with a letter follows it right on, or after a
@@ -2377,9 +2431,12 @@ pub fn pixel_name_lines(crop: &Rgba, c: &PriceCell) -> Option<NameLines> {
 /// item of the game, both alike when they name the same one. A name with a maker's blue in it is a
 /// forged or brewed piece's ([`crate::market::crafted_piece`]), whose maker has to be just the
 /// blue letters (and the spaces between them): "Very Very Very Str" over "ongSellroysSaber" is the
-/// Saber that Sellroy forged, not one of "Very Very Very Str ongSellroy". `None` when the ways
-/// name different items, and for a maker's piece that no way names so.
-fn pixel_name(n: &NameLines, db: &mut Prices) -> Option<String> {
+/// Saber that Sellroy forged, not one of "Very Very Very Str ongSellroy". A name cut so short that
+/// no item or several start so ("Very Very Very St" over "rongSellroysGl..." in 4257_panel.png:
+/// Gladius and Glaive) is the one item among them whose icon the row shows (`icon`, see
+/// [`row_icon_item`]), written out whole: "Very Very Very StrongSellroysGladius". `None` when the
+/// ways name different items, and for a maker's piece that no way names so.
+fn pixel_name(n: &NameLines, db: &mut Prices, icon: &dyn Fn(&[&str]) -> Option<usize>) -> Option<String> {
     let dots = if n.cut { "..." } else { "" };
     let (texts, masks): (Vec<String>, Vec<Vec<bool>>) = match (&n.lines[..], &n.blue[..]) {
         ([one], [m]) => (vec![one.clone()], vec![m.clone()]),
@@ -2408,6 +2465,43 @@ fn pixel_name(n: &NameLines, db: &mut Prices) -> Option<String> {
         named.push((name, item));
     }
     let items: Vec<&(String, Option<String>)> = named.iter().filter(|x| x.1.is_some()).collect();
+    if items.is_empty() && n.cut {
+        let mut whole: Vec<String> = Vec::new();
+        for (text, mask) in texts.iter().zip(&masks) {
+            if blue {
+                // The maker whole, the item cut after the genitive "s": the items of the client's
+                // list (what its windows name, see `Prices::client_item`) that start so and make a
+                // piece of that maker.
+                let chars: Vec<char> = text.chars().collect();
+                let (m, Some(b)) = (maker(text, mask), mask.iter().rposition(|&x| x)) else { continue };
+                if m.is_empty() || chars.get(b + 1) != Some(&'s') {
+                    continue;
+                }
+                let (head, start): (String, String) = (chars[..=b].iter().collect(), chars[b + 2..].iter().collect());
+                let mut ways: Vec<(String, String)> = Vec::new();
+                let starting: Vec<String> = db.game_items_starting_from(start.trim(), 1).into_iter().filter(|i| db.client_item(i)).collect();
+                for item in starting {
+                    let full = format!("{head}s{item}");
+                    if crate::market::crafted_piece(&full, db).is_some_and(|c| c.maker == m) {
+                        ways.push((full, item));
+                    }
+                }
+                let names: Vec<&str> = ways.iter().map(|w| w.1.as_str()).collect();
+                whole.extend(icon(&names).map(|i| ways[i].0.clone()));
+            } else {
+                // The items whose names start so, without cards (a card's word in front tells no
+                // icon apart).
+                let choices: Vec<String> = crate::market::market_piece_choices(&row_name(&format!("{text}{dots}")), db).into_iter().filter(|c| c.1.is_empty() && db.client_item(&c.0)).map(|c| c.0).collect();
+                let names: Vec<&str> = choices.iter().map(|c| crate::market::split_refine(c).1).collect();
+                whole.extend(icon(&names).map(|i| choices[i].clone()));
+            }
+        }
+        whole.sort();
+        whole.dedup();
+        if let [one] = &whole[..] {
+            return Some(one.clone());
+        }
+    }
     match items[..] {
         [] if blue => None,
         [] => Some(named[0].0.clone()),
@@ -2444,7 +2538,7 @@ fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell]
             continue;
         }
         let Some(n) = pixel_name_lines(crop, c) else { continue };
-        let Some(text) = pixel_name(&n, db) else { continue };
+        let Some(text) = pixel_name(&n, db, &|choices: &[&str]| row_icon_item(crop, c, choices)) else { continue };
         let nx = (c.rect.x + c.rect.w) as f32 - NAME_DX as f32;
         let (y0, y1) = (py + NAME_AREA.0 as f32, py + NAME_AREA.1 as f32);
         let on = |l: &TextLine| l.x < px - 1.0 && l.x + l.w > nx - 2.0 && (y0 - 2.0..=y1 + 2.0).contains(&cy(l));
@@ -2552,6 +2646,17 @@ fn icon_count_digits(img: &Rgba, price: &PriceCell) -> Option<(u32, (i32, i32, S
                     }
                     break;
                 }
+            }
+        }
+        // A count of one or two digits only where a third could not hide: its place, under the
+        // name's start, shows the row's ground or the name's ink, no box or cursor over it. The
+        // hovered name's dark box over "133" of "Nordfeld Beer" (1015-0837194-w0_panel.png) left
+        // the "1" alone to read, and "1" was taken for the count.
+        if dx == COUNT_DX && (1..3).contains(&s.len()) {
+            let open = |p: [u8; 4]| is_light(p) || is_picked(p) || uifont::is_black(p) || near(p, MAKER_BLUE);
+            let third = x0 + 14;
+            if (top..top + 9).any(|y| (third..third + 6).any(|x| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && !open(img.px(x as u32, y as u32)))) {
+                return None;
             }
         }
         if s.len() >= least {
@@ -8004,7 +8109,7 @@ mod tests {
                 }
             }
         };
-        let read = |img: &Rgba, db: &mut Prices| pixel_name_lines(img, &price).and_then(|n| pixel_name(&n, db).map(|t| (n.lines, n.top, n.cut, t)));
+        let read = |img: &Rgba, db: &mut Prices| pixel_name_lines(img, &price).and_then(|n| pixel_name(&n, db, &|_: &[&str]| None).map(|t| (n.lines, n.top, n.cut, t)));
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         // One line.
         let img = row(&[(76, 40, "Saber", black)]);
@@ -8073,6 +8178,17 @@ mod tests {
         assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Oridecon"));
         let img = counted(&[(76, 34, "Advanced Boulder D", black), (76, 47, "warf Token", black)], "412");
         assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Advanced Boulder Dwarf Token"));
+        // A count of two digits stands where the place of a third shows the ground; a box over
+        // that place (a hovered name's, over "133" of 1015-0837194-w0_panel.png) may hide one.
+        let mut img = counted(&[(76, 40, "Saber", black)], "13");
+        assert_eq!(icon_count(&img, &price), Some(13));
+        for y in 44..60u32 {
+            for x in 72..120u32 {
+                let i = ((y * img.w + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[90, 90, 90]);
+            }
+        }
+        assert_eq!(icon_count(&img, &price), None);
         // A stray pixel under the digits is still no part of anything.
         let mut img = counted(&[(76, 40, "Oridecon", black)], "200");
         let i = ((57 * img.w + 76) * 4) as usize;
@@ -8124,6 +8240,45 @@ mod tests {
         let s = parse_store(&r.lines, &mut db);
         let armors = s.rows.iter().filter(|r| r.item == "Subjugation Team's Armor" && r.price == 200_000).count();
         assert_eq!((armors, s.rows.len()), (6, 11));
+    }
+
+    #[test]
+    fn the_picked_rows_price_is_read_without_its_band() {
+        crate::skip_without_fixtures!();
+        // 179708_panel.png: the picked row "Taming Ring 1,349,000 Z" under the cursor, the name in
+        // a box of its own: too little blue is left in the price's rows for `picked_band`, and the
+        // price on the blue reads all the same.
+        let (img, _) = capture("179708");
+        assert_eq!(picked_band(&img), None);
+        let prices: Vec<u64> = price_cells(&img).iter().map(|c| c.value).collect();
+        assert_eq!(prices, [1_349_000, 349_000, 799_000]);
+    }
+
+    /// With the fixtures and the client's data.grf on this PC only.
+    #[test]
+    fn a_cut_forged_name_is_told_by_the_rows_icon() {
+        crate::skip_without_fixtures!();
+        if crate::itemicons::get_now("Gladius").is_none() {
+            eprintln!("kein data.grf des Clients: Test übersprungen");
+            return;
+        }
+        let mut db = Prices::embedded();
+        // 4749_panel.png: "Very Very Very StrongSellroysGl..." at 19,999,999 z, which Gladius and
+        // Glaive start alike; the row's icon is the Gladius' pixel for pixel (but the stack count
+        // "1" over it), the Glaive's is not.
+        let (img, lines) = capture("4749");
+        let cells: Vec<PriceCell> = price_cells(&img).into_iter().filter(|c| c.value == 19_999_999).collect();
+        assert_eq!(cells.len(), 2, "the armor's and the forged piece's");
+        assert_eq!(row_icon_item(&img, &cells[1], &["Gladius", "Glaive"]), Some(0));
+        assert_eq!(row_icon_item(&img, &cells[1], &["Glaive"]), None);
+        assert_eq!(row_icon_item(&img, &cells[0], &["Gladius", "Glaive"]), None, "the armor's row");
+        let first = std::cell::Cell::new(true);
+        let mut ocr = |_: &Rgba| Some(if first.replace(false) { lines.clone() } else { Vec::new() });
+        let r = read_window(&img, &mut db, &mut ocr).expect("a read");
+        assert!(r.lines.iter().any(|l| l.text == "Very Very Very StrongSellroysGladius"), "{:?}", r.lines);
+        let s = parse_store(&r.lines, &mut db);
+        let made: Vec<(String, String, u64)> = crafted_rows(&r.lines, &s, &mut db).into_iter().map(|(r, c)| (c.item, c.maker, r.price)).collect();
+        assert!(made.contains(&("Gladius".to_string(), "Sellroy".to_string(), 19_999_999)), "{made:?}");
     }
 
     #[test]
