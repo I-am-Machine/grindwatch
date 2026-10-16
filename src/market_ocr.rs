@@ -531,6 +531,11 @@ pub struct StoreRow {
     pub affixes: Vec<String>,
     /// The cards in the piece, from its name (see `market::market_piece`).
     pub cards: Vec<String>,
+    /// Which of `affixes` are the enchantments in the piece's slots: its last ones, in the slots'
+    /// order (the others are the random options of its item window's boxes, and what a crafted
+    /// piece's window says). Known where the item window was read (`piece_row`, `with_window`);
+    /// `None` for a row without it.
+    pub enchants: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -862,7 +867,7 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
     }
     let mut ids: Vec<usize> = cols.iter().flatten().copied().collect();
     ids.sort_unstable();
-    Some(SearchRow { shop, titled, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), cards }, index, name, named, pictured })
+    Some(SearchRow { shop, titled, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), enchants: None, cards }, index, name, named, pictured })
 }
 
 /// The price of the Shop Search's row `index` from the pixels of a picture `crop` of the window
@@ -1616,7 +1621,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         let Some((item, cards)) = market_piece_in_row(&name, db) else { continue };
         let amount = amount_tok.map(|(_, n)| n.value as u32);
         scan.keep.extend(row_lines.iter().copied());
-        scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new(), cards });
+        scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new(), enchants: None, cards });
     }
     for (i, l) in window.iter().enumerate() {
         if ui_line(&l.text) && !used_as_name.contains(&i) && !scan.keep.contains(&i) {
@@ -2366,7 +2371,7 @@ fn picked_row(lines: &[TextLine], band: &[usize], scan: &mut StoreScan) -> Optio
         .filter(|(sim, _, _)| *sim >= 0.75)
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, i, c)| (i, c))?;
-    scan.rows.push(StoreRow { item, price: p.value, amount: None, lines: band.to_vec(), affixes: Vec::new(), cards });
+    scan.rows.push(StoreRow { item, price: p.value, amount: None, lines: band.to_vec(), affixes: Vec::new(), enchants: None, cards });
     Some(scan.rows.len() - 1)
 }
 
@@ -2837,6 +2842,8 @@ fn tied_row(s: &Session, info: &ItemInfo, fresh: bool) -> Option<StoreRow> {
 /// keeps its name: the server knows it by that (see [`same_piece`]).
 fn with_window(mut row: StoreRow, info: &ItemInfo) -> StoreRow {
     row.affixes = info.affixes.clone();
+    // The window's option boxes: no enchantment among them.
+    row.enchants = Some(Vec::new());
     if row.cards.is_empty() {
         row.cards = info.cards.clone();
     }
@@ -3796,7 +3803,7 @@ fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Vec<(S
             row_lines.extend(rows[ri + 1].iter().copied());
         }
         used.extend(row_lines.iter().copied());
-        out.push((StoreRow { item: c.item.clone(), price, amount: None, lines: row_lines, affixes: Vec::new(), cards: Vec::new() }, c));
+        out.push((StoreRow { item: c.item.clone(), price, amount: None, lines: row_lines, affixes: Vec::new(), enchants: None, cards: Vec::new() }, c));
     }
     out
 }
@@ -3817,6 +3824,7 @@ fn piece_row(p: &Piece) -> StoreRow {
             row.cards = cards.clone();
         }
     }
+    let before = affixes.len();
     match &p.slot_names {
         // Each slot's enchantment, the same one in two slots twice.
         Some(names) => affixes.extend(names.iter().cloned()),
@@ -3828,6 +3836,9 @@ fn piece_row(p: &Piece) -> StoreRow {
             }
         }
     }
+    // The slots' enchantments apart from the options: an option "DEF +15" is no enchantment of
+    // the same name.
+    row.enchants = Some(affixes[before..].to_vec());
     row.affixes = affixes;
     row
 }
@@ -5180,7 +5191,7 @@ impl SearchPiece {
     fn new(o: &SearchOffer, pick: SearchPick, sig: String, slots_needed: bool, now: f64) -> Self {
         let piece = Piece {
             id: 0,
-            row: StoreRow { affixes: Vec::new(), lines: Vec::new(), ..o.row.clone() },
+            row: StoreRow { affixes: Vec::new(), enchants: None, lines: Vec::new(), ..o.row.clone() },
             nth: 0,
             crafted: None,
             window: Some((o.row.affixes.clone(), o.row.cards.clone())),
@@ -5504,7 +5515,7 @@ impl ShopWatch {
                     twins += 1;
                     continue;
                 }
-                ready.push(SearchOffer { kind, shop: r.shop.clone(), row: StoreRow { lines: Vec::new(), affixes: Vec::new(), ..r.row.clone() } });
+                ready.push(SearchOffer { kind, shop: r.shop.clone(), row: StoreRow { lines: Vec::new(), affixes: Vec::new(), enchants: None, ..r.row.clone() } });
             }
             out.notes.push(format!(
                 "Shop-Suche ({}): {} Zeilen gelesen ({} Ladentitel und {} Itemnamen aus den Pixeln, {} Items am Itembild erkannt), {} nicht sicher (davon {} der Ladentitel), {} unlesbar, {} Ausrüstung wartet aufs Item-Fenster, {} zweimal mit gleichem Titel, Item und Preis zurückgehalten{}",
@@ -6036,7 +6047,7 @@ mod tests {
 
     #[test]
     fn the_same_piece_counts_as_pieces() {
-        let r = |item: &str, price: u64| StoreRow { item: item.into(), price, amount: None, lines: vec![], affixes: vec![], cards: vec![] };
+        let r = |item: &str, price: u64| StoreRow { item: item.into(), price, amount: None, lines: vec![], affixes: vec![], enchants: None, cards: vec![] };
         let rows = vec![r("Guard's Boots", 400_000); 7].into_iter().chain([r("Nordfeld Platinum Helm", 550_000), r("Nordfeld Platinum Helm", 550_000), r("Nordfeld Platinum Helm", 400_000)]).collect();
         let m = merge_same(rows);
         let got: Vec<(&str, u64, Option<u32>)> = m.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
@@ -8307,7 +8318,7 @@ mod tests {
 
     #[test]
     fn equipment_is_held_by_what_the_client_says_or_by_refine_cards_and_slots() {
-        let row = |item: &str, cards: &[&str]| StoreRow { item: item.into(), price: 1, amount: None, lines: Vec::new(), affixes: Vec::new(), cards: strings(cards) };
+        let row = |item: &str, cards: &[&str]| StoreRow { item: item.into(), price: 1, amount: None, lines: Vec::new(), affixes: Vec::new(), enchants: None, cards: strings(cards) };
         let none: fn(&str) -> Option<bool> = |_| None;
         // The description decides.
         assert!(is_equipment(Some(kinds), &[], &row("Hill Patrol Boots", &[])));
@@ -8889,6 +8900,7 @@ mod tests {
             cards: Vec::new(),
             source: String::new(),
             checked,
+            enchants: None,
             pos: None,
             seen_at: now - 60,
         };
@@ -9152,6 +9164,7 @@ mod tests {
         let s = w.session.as_ref().unwrap();
         assert!(complete(&s.pieces[0]) && !complete(&s.pieces[1]));
         assert_eq!(piece_row(&s.pieces[0]).affixes, ["AGI +1"]);
+        assert_eq!(piece_row(&s.pieces[0]).enchants, Some(vec!["AGI +1".to_string()]), "the slot's, no option");
     }
 
     /// The Shop Search of 4809 (ALDI NORD's "Subjugation Team's Ring [1]" for 2,999,999 z picked)
@@ -10061,7 +10074,7 @@ mod search_tests {
         let row = |name: &str, item: &str, cards: &[&str]| SearchRow {
             shop: "Shop A".into(),
             titled: false,
-            row: StoreRow { item: item.into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: cards.iter().map(|c| c.to_string()).collect() },
+            row: StoreRow { item: item.into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), enchants: None, cards: cards.iter().map(|c| c.to_string()).collect() },
             index: 0,
             name: name.into(),
             named: false,
@@ -10115,7 +10128,7 @@ mod search_tests {
     fn the_store_title_letter_by_letter() {
         let head = (100.0, 40.0);
         let scan = SearchScan { head, ..Default::default() };
-        let row = |shop: &str| SearchRow { shop: shop.into(), titled: false, row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new() }, index: 1, name: "Hydra Card".into(), named: false, pictured: false };
+        let row = |shop: &str| SearchRow { shop: shop.into(), titled: false, row: StoreRow { item: "Hydra Card".into(), price: 1, amount: Some(1), lines: Vec::new(), affixes: Vec::new(), enchants: None, cards: Vec::new() }, index: 1, name: "Hydra Card".into(), named: false, pictured: false };
         // Row 1: from 15 + 25 px under the head, the title 18 px left of it, its baseline 16 px
         // under the row's top.
         let pic = |title: &str| {
@@ -10330,6 +10343,8 @@ mod search_tests {
         let c = w.scan(&f, 12.0, &mut db, false, &mut ocr);
         assert_eq!(c.search.len(), 1, "{:?}", c.search);
         assert_eq!(c.search[0].row.affixes, ["MDEF +2", "DEF +15"]);
+        // The enchantment apart from the window's option: "DEF +15" is also an option's name.
+        assert_eq!(c.search[0].row.enchants, Some(vec!["DEF +15".to_string()]));
         assert_eq!((c.search[0].shop.as_str(), c.search[0].row.price), ("Shop C", 850_000));
         // Nothing more without anything new.
         let d = w.scan(&f, 13.0, &mut db, false, &mut ocr);

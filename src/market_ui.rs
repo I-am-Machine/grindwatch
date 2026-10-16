@@ -51,7 +51,8 @@ pub(super) struct MarketUi {
     sent_query: Option<String>,
     sent_at: Option<Instant>,
     sent_with_server: bool,
-    selected: Option<String>,
+    /// The item opened from the search, or only its pieces alike (see `market::Pick`).
+    selected: Option<market::Pick>,
     detail_at: Option<Instant>,
     /// All stores of the open item are listed, not only the latest.
     all_offers: bool,
@@ -204,6 +205,37 @@ fn shows_pos(o: &Offer) -> bool {
     o.pos.is_some() && o.source != market::SEARCH && !o.map.trim().is_empty()
 }
 
+/// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
+/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`),
+/// " · " between.
+fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
+    let fmt = |color: Color32| egui::TextFormat { font_id: reg(11.5), color, ..Default::default() };
+    let mut job = egui::text::LayoutJob::default();
+    let (options, slots) = market::options_and_enchants(affixes, enchants);
+    let all = options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT)));
+    for (i, (a, colour)) in all.enumerate() {
+        if i > 0 {
+            job.append(" · ", 0.0, fmt(MUTED));
+        }
+        job.append(a, 0.0, fmt(colour));
+    }
+    job.wrap.max_width = width.max(80.0);
+    job
+}
+
+/// What an entry of the search for pieces alike is (see `market::Pick`).
+fn variant_tip(pick: &market::Pick) -> String {
+    let mut lines = vec![pick.name()];
+    lines.extend(card_lines(&pick.cards));
+    lines.extend(pick.affixes.iter().cloned());
+    lines.push(String::new());
+    lines.push(match (pick.cards.is_empty(), pick.affixes.is_empty()) {
+        (true, true) => "Nur Stücke ohne Karten und Affixe: Preis und Angebote dieser Stücke allein.".to_string(),
+        _ => "Nur Stücke mit genau diesen Karten und Affixen: Preis und Angebote dieser Stücke allein.".to_string(),
+    });
+    lines.join("\n")
+}
+
 /// The tooltip of a line that names an offer's place: `tip`, and what "bei x, y" is when shown.
 fn with_pos_tip(tip: &str, o: &Offer) -> String {
     if shows_pos(o) {
@@ -241,7 +273,7 @@ fn cut(text: &str, max: usize) -> String {
 const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 /// The cards in a piece.
 const CARD: Color32 = Color32::from_rgb(238, 196, 120);
-/// The enchantments of a piece (affixes named like one of the game's, see `itemdesc::is_enchant`).
+/// The enchantments in a piece's slots (see `market::options_and_enchants`).
 const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
 
 /// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
@@ -473,9 +505,9 @@ impl App {
         ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(10.0);
         self.market_search(ui, &st);
-        if let Some(item) = self.market.selected.clone() {
+        if let Some(pick) = self.market.selected.clone() {
             ui.add_space(10.0);
-            self.market.market_detail(ui, &st, &item);
+            self.market.market_detail(ui, &st, &pick);
         }
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
@@ -922,7 +954,7 @@ impl App {
         }
         if changed {
             self.market.typed_at = Some(Instant::now());
-            if self.market.selected.as_deref() != Some(self.market.query.trim()) {
+            if self.market.selected.as_ref().map(|p| p.item.as_str()) != Some(self.market.query.trim()) {
                 self.market.selected = None;
             }
         }
@@ -992,35 +1024,7 @@ impl App {
                     ui.add_space(2.0);
                 }
                 for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
-                    let selected = self.market.selected.as_deref() == Some(h.item.as_str());
-                    let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
-                    let tex = self.market.item_icon(ui.ctx(), &h.item);
-                    let p = ui.painter();
-                    if selected || row.hovered() {
-                        p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
-                    }
-                    Self::paint_icon(p, tex, r.left() + 8.0, r.center().y);
-                    let x = r.left() + 42.0;
-                    p.text(Pos2::new(x, r.center().y - 8.0), Align2::LEFT_CENTER, &h.item, reg(13.5), TEXT);
-                    let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, seen_when(h.last_seen), ago(h.last_seen));
-                    p.text(Pos2::new(x, r.center().y + 9.0), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
-                    // What it goes for: sellers' median, or buyers' when nobody sells it.
-                    let right = Pos2::new(r.right() - 12.0, r.center().y);
-                    match h.price {
-                        Some(v) => {
-                            p.text(right, Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), if h.buying { JOB } else { BASE });
-                        }
-                        None => {
-                            p.text(right, Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
-                        }
-                    }
-                    if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.market.selected = Some(h.item.clone());
-                        self.market.detail_at = Some(Instant::now());
-                        self.market.all_offers = false;
-                        self.market.piece = None;
-                        market::detail(&h.item);
-                    }
+                    self.market.hit_row(ui, h);
                 }
             }
         }
@@ -1082,13 +1086,14 @@ impl App {
             tip.push("Klick zeigt das Stück mit allen Beschreibungen.".into());
             let row = row.on_hover_text(tip.join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.market.selected = Some(o.item.clone());
+                // The piece's entry: the pieces alike to it, its card open.
+                let pick = market::Pick::of_piece(&o.item, o);
+                self.market.selected = Some(pick.clone());
                 self.market.detail_at = Some(Instant::now());
                 self.market.all_offers = false;
-                // The detail opens with this piece's card.
                 self.market.piece = Some(o.clone());
                 self.market.piece_scroll = true;
-                market::detail(&o.item);
+                market::detail(&pick);
             }
         }
     }
@@ -1096,13 +1101,60 @@ impl App {
 }
 
 impl MarketUi {
-    fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, item: &str) {
-        let detail = (st.detail.key == item).then_some(&st.detail);
+    /// One entry of the search's list: an item, or its pieces with these cards and options (each
+    /// combination an entry with its own price), with the name as the game gives it with its
+    /// card, the options right under it, how often and when it was seen, what it goes for. A
+    /// click opens it.
+    fn hit_row(&mut self, ui: &mut egui::Ui, h: &market::ItemHit) {
+        let pick = market::Pick::of(h);
+        let selected = self.selected.as_ref() == Some(&pick);
+        let width = ui.available_width();
+        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), width - 42.0 - 110.0)));
+        let extra = options.as_ref().map_or(0.0, |g| g.size().y + 2.0);
+        let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
+        let tex = self.item_icon(ui.ctx(), &h.item);
+        let p = ui.painter();
+        if selected || row.hovered() {
+            p.rect_filled(r, CornerRadius::same(8), if selected { LINE } else { SURFACE });
+        }
+        let mid = r.top() + 21.0;
+        App::paint_icon(p, tex, r.left() + 8.0, mid);
+        let x = r.left() + 42.0;
+        let name = pick.name();
+        p.text(Pos2::new(x, mid - 8.0), Align2::LEFT_CENTER, cut(&name, ((width - 42.0 - 110.0) / 7.4).max(12.0) as usize), reg(13.5), TEXT);
+        if let Some(g) = options {
+            p.galley(Pos2::new(x, mid + 1.0), g, AFFIX);
+        }
+        let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), if h.count == 1 { "Preis" } else { "Preise" }, seen_when(h.last_seen), ago(h.last_seen));
+        p.text(Pos2::new(x, mid + 9.0 + extra), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
+        // What it goes for: sellers' median, or buyers' when nobody sells it.
+        let right = Pos2::new(r.right() - 12.0, mid);
+        match h.price {
+            Some(v) => {
+                p.text(right, Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), if h.buying { JOB } else { BASE });
+            }
+            None => {
+                p.text(right, Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
+            }
+        }
+        let row = if pick.variant { row.on_hover_text(variant_tip(&pick)) } else { row };
+        if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.selected = Some(pick.clone());
+            self.detail_at = Some(Instant::now());
+            self.all_offers = false;
+            self.piece = None;
+            market::detail(&pick);
+        }
+    }
+
+    fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, pick: &market::Pick) {
+        let item = pick.item.as_str();
+        let detail = (st.detail.key == pick.key()).then_some(&st.detail);
         let failed = detail.is_some_and(|d| !d.busy && matches!(d.result, Some(Err(_))));
         let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
         if self.detail_at.is_none_or(|t| t.elapsed() >= due) {
             self.detail_at = Some(Instant::now());
-            market::detail(item);
+            market::detail(pick);
         }
         ui.ctx().request_repaint_after(due);
         let tex = self.item_icon(ui.ctx(), item);
@@ -1112,7 +1164,10 @@ impl MarketUi {
                 if let Some(id) = tex {
                     ui.add(egui::Image::new((id, Vec2::splat(24.0))));
                 }
-                ui.label(RichText::new(item).font(semi(16.0)).color(TEXT));
+                let title = ui.add(egui::Label::new(RichText::new(pick.name()).font(semi(16.0)).color(TEXT)).wrap());
+                if pick.variant {
+                    title.on_hover_text(variant_tip(pick));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
                         self.selected = None;
@@ -1126,6 +1181,14 @@ impl MarketUi {
                     }
                 });
             });
+            // Only the pieces alike: their options, or that they have none.
+            if pick.variant {
+                if pick.affixes.is_empty() {
+                    ui.label(RichText::new(if pick.cards.is_empty() { "Nur Stücke ohne Karten und Affixe" } else { "Nur Stücke mit diesen Karten, ohne Affixe" }).font(reg(12.0)).color(MUTED));
+                } else {
+                    ui.add(egui::Label::new(affix_job(&pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
+                }
+            }
             // The NPC price is always known: what the item brings at any NPC, as a floor.
             static NPC: std::sync::OnceLock<grindwatch::loot::Prices> = std::sync::OnceLock::new();
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
@@ -1257,12 +1320,14 @@ impl MarketUi {
                     for (c, k) in card_counts(&o.cards) {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
-                    for a in &o.affixes {
-                        if itemdesc::is_enchant(a) {
-                            ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
-                        } else {
-                            ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
-                        }
+                    // The random options, then the enchantments in the slots (as read, see
+                    // `market::options_and_enchants`).
+                    let (options, slots) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+                    for a in options {
+                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                    }
+                    for a in slots {
+                        ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
                     }
                     let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
                     if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1356,8 +1421,7 @@ impl MarketUi {
         // The boxes under the window: the piece's random options, one box each as the game
         // draws them. Gear without any says so (its window showed none, or was not read: the
         // options are read from the item window opened over the store, nothing else shows them).
-        let enchants: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| itemdesc::is_enchant(a)).collect();
-        let options: Vec<&str> = o.affixes.iter().map(String::as_str).filter(|a| !itemdesc::is_enchant(a)).collect();
+        let (options, enchants) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -1900,6 +1964,7 @@ mod tests {
             shop: shop.into(),
             merchant: merchant.into(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: None,
             cards: Vec::new(),
             source: source.into(),
             kind: StoreKind::Vending,
@@ -1935,15 +2000,55 @@ mod tests {
         let mut st = MarketState::default();
         st.detail.key = RING.into();
         st.detail.result = Some(Ok(ItemDetail { prices, history, offers: offers.clone() }));
-        let mut m = MarketUi { selected: Some(RING.into()), detail_at: Some(Instant::now()), item_desc_open: true, piece: Some(offers[0].clone()), ..Default::default() };
-        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, RING));
+        let mut m = MarketUi { selected: Some(market::Pick::item(RING)), detail_at: Some(Instant::now()), item_desc_open: true, piece: Some(offers[0].clone()), ..Default::default() };
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         let path = std::path::PathBuf::from(path);
         grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
+        // The search's list: the +9 armor with a Pupa Card, without card and options, and a piece
+        // with options of its own, each its own entry with its own price, beside a material.
+        const ARMOR: &str = "+9 Subjugation Team's Armor";
+        let hit = |item: &str, variant: bool, cards: &[&str], affixes: &[&str], price: u64, count: u64, ago: i64| market::ItemHit {
+            item: item.into(),
+            count,
+            last_seen: now - ago,
+            price: Some(price),
+            buying: false,
+            variant,
+            cards: cards.iter().map(|c| c.to_string()).collect(),
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: None,
+        };
+        let hits = [
+            hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 1, 300),
+            hit(ARMOR, true, &[], &[], 9_500_000, 2, 600),
+            hit(ARMOR, true, &[], &["MaxHP +2%", "Magical Damage to Demon Monsters +10%", "INT +1"], 12_000_000, 1, 1200),
+            hit("Elunium", false, &[], &[], 110_000, 14, 60),
+        ];
+        let _ = grindwatch::itemicons::get_now(ARMOR);
+        let mut list = MarketUi::default();
+        let img = draw_offscreen(560.0, 4, |ui| {
+            for h in &hits {
+                list.hit_row(ui, h);
+            }
+        });
+        grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
+        // A piece with the option "DEF +15" and the enchantment "DEF +15" in a slot: the option in
+        // its box, the enchantment in the slot (as read, not by its name).
+        const SOLDIER: &str = "Nordfeld Soldier's Armor";
+        let _ = grindwatch::itemicons::get_now(SOLDIER);
+        let soldier = Offer {
+            affixes: vec!["DEF +15".into(), "MHP +100".into(), "DEF +15".into()],
+            enchants: Some(vec!["DEF +15".into()]),
+            ..ring("Petrov", "", 399_999, &[], "", "prontera market street", 300)
+        };
+        let mut card = MarketUi::default();
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
         m.piece = None;
         m.icons.clear();
-        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, RING));
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         grindwatch::imageops::save_png_rgba(&path.with_extension("beschreibung.png"), &img).unwrap();
     }
 
@@ -1953,6 +2058,7 @@ mod tests {
             shop: "Cheap Stuff".into(),
             merchant: merchant.into(),
             affixes: Vec::new(),
+            enchants: None,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             source: String::new(),
             kind: StoreKind::Vending,
