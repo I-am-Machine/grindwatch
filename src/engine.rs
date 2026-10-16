@@ -3383,6 +3383,11 @@ impl Engine {
                     return None;
                 }
                 map_fp = Some(fp);
+                // The name in the window font, read exactly: the floor of "Nordfeld-Höhle 2...."
+                // the OCR loses, and no OCR time. The OCR only where the pixels give no map.
+                if let Some(full) = hud::read_map_label(&crop).and_then(|t| grindwatch::mapnames::canonical(&t)) {
+                    return Some(full);
+                }
                 let t = Instant::now();
                 let lines = self.ocr_lines(&crop, scale, None);
                 ocr_dur = t.elapsed();
