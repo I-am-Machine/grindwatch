@@ -218,6 +218,10 @@ pub struct TelegramConfig {
     pub away_days: u8,
     /// Characters the player marked as having the Gym Pass already (no hint about it).
     pub gym_pass: Vec<String>,
+    /// Characters the player marked as not looting (switch in the overview): no hints about
+    /// missing item messages or a closed inventory, no inventory forecast, no storage run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_loot: Vec<String>,
     /// Earlier versions counted SP potions only for the characters listed here; now every
     /// character's potions are counted. Kept so old files load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -287,6 +291,7 @@ impl Default for TelegramConfig {
             away_end_min: 17 * 60,
             away_days: 0b001_1111,
             gym_pass: Vec::new(),
+            no_loot: Vec::new(),
             sp_pots: Vec::new(),
             pots_msg: true,
             inv_msg: true,
@@ -748,6 +753,19 @@ impl TelegramConfig {
             self.muted.sort_by_key(|m| m.to_lowercase());
         }
     }
+
+    /// Whether the player marked the character as not looting.
+    pub fn loots_nothing(&self, name: &str) -> bool {
+        self.no_loot.iter().any(|m| crate::names::same_char(m, name))
+    }
+
+    pub fn set_loots_nothing(&mut self, name: &str, on: bool) {
+        self.no_loot.retain(|m| !crate::names::same_char(m, name));
+        if on {
+            self.no_loot.push(name.to_string());
+            self.no_loot.sort_by_key(|m| m.to_lowercase());
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -1007,6 +1025,11 @@ mod tests {
         tg.set_muted("bandito", true);
         assert_eq!(tg.muted, vec!["bandito".to_string()]);
         assert!(tg.is_muted("Bandito"));
+        // Marked as not looting: kept over a restart, one entry per character.
+        tg.set_loots_nothing("V4nilla", true);
+        tg.set_loots_nothing("v4nilla", true);
+        assert_eq!(tg.no_loot, vec!["v4nilla".to_string()]);
+        assert!(tg.loots_nothing("V4nilla") && !tg.loots_nothing("JustSage"));
         save_telegram(&p, &tg).unwrap();
         let back = AppConfig::load(&p);
         assert_eq!(back.telegram, tg);
@@ -1014,6 +1037,8 @@ mod tests {
         assert_eq!(back.weight_full_pct, 70.0);
         tg.set_muted("Bandito", false);
         assert!(tg.muted.is_empty());
+        tg.set_loots_nothing("V4nilla", false);
+        assert!(tg.no_loot.is_empty());
         // The token never shows in debug output.
         let dbg = format!("{:?} {:?}", back, back.telegram);
         assert!(!dbg.contains("ABCdef"), "{}", dbg);

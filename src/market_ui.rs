@@ -206,14 +206,17 @@ fn shows_pos(o: &Offer) -> bool {
 }
 
 /// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
-/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`),
-/// " · " between.
+/// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`;
+/// where that is not recorded, all of them as recorded in `UNSORTED`), " · " between.
 fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
     let fmt = |color: Color32| egui::TextFormat { font_id: reg(11.5), color, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
-    let (options, slots) = market::options_and_enchants(affixes, enchants);
-    let all = options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT)));
-    for (i, (a, colour)) in all.enumerate() {
+    // Not recorded which is which: as recorded, in the colour of neither.
+    let all: Vec<(&str, Color32)> = match market::options_and_enchants(affixes, enchants) {
+        Some((options, slots)) => options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT))).collect(),
+        None => affixes.iter().map(|a| (a.as_str(), UNSORTED)).collect(),
+    };
+    for (i, (a, colour)) in all.into_iter().enumerate() {
         if i > 0 {
             job.append(" · ", 0.0, fmt(MUTED));
         }
@@ -275,6 +278,10 @@ const AFFIX: Color32 = Color32::from_rgb(190, 166, 255);
 const CARD: Color32 = Color32::from_rgb(238, 196, 120);
 /// The enchantments in a piece's slots (see `market::options_and_enchants`).
 const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
+/// Affixes of a row that does not say which are options and which enchantments (trackers before
+/// 1.3.52): neither colour, and no slot.
+const UNSORTED: Color32 = Color32::from_rgb(214, 214, 224);
+const UNSORTED_TIP: &str = "Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: \"DEF +17\" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.";
 
 /// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
 fn card_counts(cards: &[String]) -> Vec<(&str, usize)> {
@@ -1147,6 +1154,20 @@ impl MarketUi {
         }
     }
 
+    /// A card in a slot of the piece card, its description on hover and unfolded on a click
+    /// (`unfold`); "Poring Card / Lunatic Card": the name of the item fits either.
+    fn card_chips<'a>(&mut self, ui: &mut egui::Ui, c: &'a str, unfold: &mut Vec<(&'a str, Color32)>) {
+        let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
+        for (i, n) in either.iter().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED)).on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+            }
+            if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
+                unfold.push((n, CARD));
+            }
+        }
+    }
+
     fn market_detail(&mut self, ui: &mut egui::Ui, st: &MarketState, pick: &market::Pick) {
         let item = pick.item.as_str();
         let detail = (st.detail.key == pick.key()).then_some(&st.detail);
@@ -1321,13 +1342,21 @@ impl MarketUi {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
                     // The random options, then the enchantments in the slots (as read, see
-                    // `market::options_and_enchants`).
-                    let (options, slots) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
-                    for a in options {
-                        ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
-                    }
-                    for a in slots {
-                        ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
+                    // `market::options_and_enchants`); not recorded which is which: as recorded.
+                    match market::options_and_enchants(&o.affixes, o.enchants.as_deref()) {
+                        Some((options, slots)) => {
+                            for a in options {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
+                            }
+                            for a in slots {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(ENCHANT)).on_hover_ui(|ui| App::desc_tooltip(ui, a));
+                            }
+                        }
+                        None => {
+                            for a in &o.affixes {
+                                ui.label(RichText::new(a).font(reg(11.5)).color(UNSORTED)).on_hover_text(UNSORTED_TIP);
+                            }
+                        }
                     }
                     let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
                     if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1421,47 +1450,86 @@ impl MarketUi {
         // The boxes under the window: the piece's random options, one box each as the game
         // draws them. Gear without any says so (its window showed none, or was not read: the
         // options are read from the item window opened over the store, nothing else shows them).
-        let (options, enchants) = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+        // Where the row does not say which affixes are options and which enchantments, they stand
+        // as recorded, in no box and no slot.
+        let split = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+        let unsorted = split.is_none() && !o.affixes.is_empty();
+        let (options, enchants) = split.unwrap_or_default();
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for a in &options {
                 App::option_box(ui, a, AFFIX);
             }
-            if options.is_empty() && gear {
+            if unsorted {
+                ui.label(RichText::new("Affixe, nicht aufgezeichnet ob Option oder Enchant:").font(reg(11.5)).color(MUTED)).on_hover_text(UNSORTED_TIP);
+                ui.horizontal_wrapped(|ui| {
+                    for a in &o.affixes {
+                        App::chip(ui, a, UNSORTED, false).on_hover_text(UNSORTED_TIP);
+                    }
+                });
+            } else if options.is_empty() && gear {
                 App::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
             }
         });
-        // The slots: cards, then enchantments, then what is free (when the client knows how
-        // many the item has).
+        // The slots in their places as the item window showed them, where that was recorded:
+        // empty, a card, an enchantment by its name (its description on hover, unfolded on a
+        // click; the game shows only the picture). Else the cards, then the enchantments, then
+        // the free card slots (when the client knows how many the item has).
         let free = slots.map_or(0, |s| (s as usize).saturating_sub(o.cards.len()));
+        let layout = o.slots.as_ref().filter(|l| {
+            let named: Vec<&str> = l.iter().map(String::as_str).filter(|x| *x != market::SLOT_EMPTY && *x != market::SLOT_OTHER).collect();
+            !unsorted && named == enchants
+        });
         let mut unfold: Vec<(&str, Color32)> = Vec::new();
-        if !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
+        if layout.is_some() || !o.cards.is_empty() || !enchants.is_empty() || free > 0 {
             ui.add_space(6.0);
             egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    for c in &o.cards {
-                        // "Poring Card / Lunatic Card": the name of the item fits either.
-                        let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
-                        for (i, n) in either.iter().enumerate() {
-                            if i > 0 {
-                                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED))
-                                    .on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+                    match layout {
+                        Some(l) => {
+                            let mut cards = o.cards.iter();
+                            for slot in l {
+                                match slot.as_str() {
+                                    market::SLOT_EMPTY => {
+                                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant");
+                                    }
+                                    market::SLOT_OTHER => match cards.next() {
+                                        Some(c) => self.card_chips(ui, c, &mut unfold),
+                                        None => {
+                                            App::chip(ui, "Karte", CARD, false).on_hover_text("Im Slot steckt ein Bild, das kein Enchant ist; welche Karte, sagt der Name des Items nicht.");
+                                        }
+                                    },
+                                    e => {
+                                        if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| *u == e) {
+                                            unfold.push((e, ENCHANT));
+                                        }
+                                    }
+                                }
                             }
-                            if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
-                                unfold.push((*n, CARD));
+                            for c in cards {
+                                self.card_chips(ui, c, &mut unfold);
                             }
                         }
-                    }
-                    for e in &enchants {
-                        if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| u == e) {
-                            unfold.push((*e, ENCHANT));
+                        None => {
+                            for c in &o.cards {
+                                self.card_chips(ui, c, &mut unfold);
+                            }
+                            for e in &enchants {
+                                if self.desc_chip(ui, e, ENCHANT) && !unfold.iter().any(|(u, _)| u == e) {
+                                    unfold.push((*e, ENCHANT));
+                                }
+                            }
+                            for _ in 0..free {
+                                if unsorted {
+                                    App::chip(ui, "?", MUTED, false).on_hover_text(UNSORTED_TIP);
+                                } else {
+                                    App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
+                                }
+                            }
                         }
-                    }
-                    for _ in 0..free {
-                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
                     }
                 });
             });
@@ -1965,6 +2033,7 @@ mod tests {
             merchant: merchant.into(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
             enchants: None,
+            slots: None,
             cards: Vec::new(),
             source: source.into(),
             kind: StoreKind::Vending,
@@ -2021,7 +2090,7 @@ mod tests {
         let hits = [
             hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 1, 300),
             hit(ARMOR, true, &[], &[], 9_500_000, 2, 600),
-            hit(ARMOR, true, &[], &["MaxHP +2%", "Magical Damage to Demon Monsters +10%", "INT +1"], 12_000_000, 1, 1200),
+            hit("Subjugation Team's Ring", true, &[], &["INT +1"], 990_000, 1, 1200),
             hit("Elunium", false, &[], &[], 110_000, 14, 60),
         ];
         let _ = grindwatch::itemicons::get_now(ARMOR);
@@ -2032,18 +2101,30 @@ mod tests {
             }
         });
         grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
-        // A piece with the option "DEF +15" and the enchantment "DEF +15" in a slot: the option in
-        // its box, the enchantment in the slot (as read, not by its name).
+        // The piece of a recorded item window (1015-1203086-w0_panel.png): a Nordfeld Soldier's
+        // Armor with "MHP +313", "DEF +17" in the middle box and "MSP +25", its slots empty.
         const SOLDIER: &str = "Nordfeld Soldier's Armor";
         let _ = grindwatch::itemicons::get_now(SOLDIER);
         let soldier = Offer {
-            affixes: vec!["DEF +15".into(), "MHP +100".into(), "DEF +15".into()],
-            enchants: Some(vec!["DEF +15".into()]),
-            ..ring("Petrov", "", 399_999, &[], "", "prontera market street", 300)
+            affixes: vec!["MHP +313".into(), "DEF +17".into(), "MSP +25".into()],
+            enchants: Some(Vec::new()),
+            slots: Some(vec!["-".to_string(); 4]),
+            ..ring("Seller_1", "", 399_999, &[], "", "prontera market street", 300)
         };
         let mut card = MarketUi::default();
         let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
         grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
+        // The ring of another recorded window (1016-1016171-w0_panel.png): no option boxes, "INT
+        // +1" in the fourth slot, the three before it empty.
+        let int_ring = Offer {
+            affixes: vec!["INT +1".into()],
+            enchants: Some(vec!["INT +1".into()]),
+            slots: Some(["-", "-", "-", "INT +1"].iter().map(|x| x.to_string()).collect()),
+            ..ring("Seller_2", "", 990_000, &[], "", "prontera market street", 600)
+        };
+        let mut card = MarketUi::default();
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("ring.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
         m.piece = None;
@@ -2059,6 +2140,7 @@ mod tests {
             merchant: merchant.into(),
             affixes: Vec::new(),
             enchants: None,
+            slots: None,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             source: String::new(),
             kind: StoreKind::Vending,

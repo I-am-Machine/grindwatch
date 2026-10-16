@@ -43,8 +43,8 @@ pub struct WinKills {
     /// Share of the fight zone around the character that game windows cover (median of the last
     /// looks): bars there cannot be seen.
     pub cover: f32,
-    /// Since when the picture has not changed at all: a live client always animates something,
-    /// a frozen one hangs or shows "connection lost".
+    /// Since when the picture has not changed at all: a frozen client hangs or shows "connection
+    /// lost", a live one may stand still where nothing moves.
     pub still_since: Option<Instant>,
 }
 

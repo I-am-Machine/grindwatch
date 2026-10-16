@@ -534,6 +534,8 @@ struct Inserted {
     pos: Option<(i64, i64)>,
     /// Which of `affixes` are enchantments (`Observation::enchants`), as stored.
     enchants: Option<String>,
+    /// The slots in their places (`Observation::slots`), as stored.
+    slots: Option<String>,
     /// When it was seen (Unix seconds).
     seen_at: i64,
 }
@@ -645,18 +647,19 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], wind
         for (id, key, price, affixes, _) in &theirs {
             let Some(m) = mine.get(&(key.clone(), *price)) else { continue };
             let options = longer(affixes, &m.affixes);
-            // Which of them are enchantments: as the row whose options are taken says.
-            let enchants = (options == m.affixes).then_some(m.enchants.clone()).flatten();
+            // Which of them are enchantments, and the slots: as the row whose options are taken says.
+            let taken = options == m.affixes;
+            let (enchants, slots) = (taken.then_some(m.enchants.clone()).flatten(), taken.then_some(m.slots.clone()).flatten());
             if search {
                 tx.execute(
-                    "UPDATE OR IGNORE obs SET shop = ?1, source = ?2, affixes = ?3, enchants = coalesce(?4, enchants) WHERE id = ?5",
-                    params![m.shop, SEARCH_AND_STORE, options, enchants, id],
+                    "UPDATE OR IGNORE obs SET shop = ?1, source = ?2, affixes = ?3, enchants = coalesce(?4, enchants), slots = coalesce(?5, slots) WHERE id = ?6",
+                    params![m.shop, SEARCH_AND_STORE, options, enchants, slots, id],
                 )
             } else {
                 let (x, y) = (m.pos.map(|p| p.0), m.pos.map(|p| p.1));
                 tx.execute(
-                    "UPDATE OR IGNORE obs SET merchant = ?1, map = ?2, source = ?3, affixes = ?4, pos_x = coalesce(?5, pos_x), pos_y = coalesce(?6, pos_y), enchants = coalesce(?7, enchants) WHERE id = ?8",
-                    params![m.merchant, m.map, SEARCH_AND_STORE, options, x, y, enchants, id],
+                    "UPDATE OR IGNORE obs SET merchant = ?1, map = ?2, source = ?3, affixes = ?4, pos_x = coalesce(?5, pos_x), pos_y = coalesce(?6, pos_y), enchants = coalesce(?7, enchants), slots = coalesce(?8, slots) WHERE id = ?9",
+                    params![m.merchant, m.map, SEARCH_AND_STORE, options, x, y, enchants, slots, id],
                 )
             }
             .map_err(|e| e.to_string())?;
@@ -796,7 +799,7 @@ fn settle_titles(conn: &Connection, path: &std::path::Path, now: i64) -> Result<
         }
         // The hits without a merchant, upload by upload as if sent now.
         let hits: Vec<(i64, Inserted)> = tx
-            .prepare("SELECT id, item_key, price, kind, server, shop, affixes, enchants, seen_at, received_at FROM obs WHERE source = ?1 AND merchant = '' AND shop != '' AND seen_at >= ?2 ORDER BY received_at, id")
+            .prepare("SELECT id, item_key, price, kind, server, shop, affixes, enchants, seen_at, received_at, slots FROM obs WHERE source = ?1 AND merchant = '' AND shop != '' AND seen_at >= ?2 ORDER BY received_at, id")
             .and_then(|mut s| {
                 s.query_map(params![market::SEARCH, now - market::MAX_AGE_SECS], |r| {
                     Ok((
@@ -814,6 +817,7 @@ fn settle_titles(conn: &Connection, path: &std::path::Path, now: i64) -> Result<
                             search: true,
                             pos: None,
                             enchants: r.get(7)?,
+                            slots: r.get(10)?,
                             seen_at: r.get(8)?,
                         },
                     ))
@@ -913,7 +917,8 @@ impl Db {
                 checked INTEGER NOT NULL DEFAULT 0,
                 pos_x INTEGER,
                 pos_y INTEGER,
-                enchants TEXT
+                enchants TEXT,
+                slots TEXT
             );
             CREATE INDEX IF NOT EXISTS obs_item ON obs(item_key, seen_at);
             CREATE TABLE IF NOT EXISTS items (
@@ -928,9 +933,10 @@ impl Db {
         // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards, up to
         // 1.3.47 no place where the store was read (`pos_x`, `pos_y`, NULL when not known), and up
         // to 1.3.51 nothing told the enchantments among the options (`enchants`, the last of
-        // `affixes`; NULL when not known): the columns come in.
+        // `affixes`) nor up to 1.3.54 the slots in their places (`slots`; both NULL when not
+        // known): the columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -1294,11 +1300,19 @@ impl Db {
                 let (all, end) = (split_list(&affixes), split_list(e));
                 end.len() <= all.len() && all[all.len() - end.len()..] == end[..]
             });
+            // The slots in their places: four at most, each empty, another picture, or one of the
+            // enchantments in their order; else not kept.
+            let slots = o.slots.as_ref().filter(|s| (1..=4).contains(&s.len())).and_then(|s| {
+                let text = s.iter().map(|x| x.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "/")).collect::<Vec<_>>();
+                let named: Vec<String> = text.iter().filter(|x| *x != market::SLOT_EMPTY && *x != market::SLOT_OTHER).cloned().collect();
+                let fits = enchants.as_deref().is_some_and(|e| split_list(e) == named) && text.iter().all(|x| !x.is_empty() && x.chars().count() <= 60);
+                fits.then(|| text.join(AFFIX_SEP))
+            });
             let hour = o.seen_at.div_euclid(3600);
             let n = tx
                 .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                     params![
                         item,
                         key,
@@ -1319,7 +1333,8 @@ impl Db {
                         o.checked,
                         pos_x,
                         pos_y,
-                        enchants
+                        enchants,
+                        slots
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1347,10 +1362,11 @@ impl Db {
                     if let Some((id, old_affixes, old_cards)) = kept {
                         let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
                         // The enchantments among them as the row whose options are kept says.
-                        let e = (a == affixes).then_some(enchants.clone()).flatten();
+                        let (e, sl) = ((a == affixes).then_some(enchants.clone()).flatten(), (a == affixes).then_some(slots.clone()).flatten());
                         tx.execute(
-                            "UPDATE obs SET affixes = ?1, cards = ?2, checked = max(checked, ?3), enchants = CASE WHEN ?5 IS NOT NULL THEN ?5 WHEN affixes = ?1 THEN enchants END WHERE id = ?4",
-                            params![a, c, o.checked, id, e],
+                            "UPDATE obs SET affixes = ?1, cards = ?2, checked = max(checked, ?3), enchants = CASE WHEN ?5 IS NOT NULL THEN ?5 WHEN affixes = ?1 THEN enchants END,
+                             slots = CASE WHEN ?6 IS NOT NULL THEN ?6 WHEN affixes = ?1 THEN slots END WHERE id = ?4",
+                            params![a, c, o.checked, id, e, sl],
                         )
                         .map_err(|e| e.to_string())?;
                     }
@@ -1359,7 +1375,7 @@ impl Db {
                 continue;
             }
             rep.accepted += 1;
-            inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search, pos, enchants: enchants.clone(), seen_at: o.seen_at });
+            inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search, pos, enchants: enchants.clone(), slots: slots.clone(), seen_at: o.seen_at });
             tx.execute(
                 "INSERT INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)
                  ON CONFLICT(item_key) DO UPDATE SET count = count + 1, last_seen = max(last_seen, excluded.last_seen)",
@@ -1448,7 +1464,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants FROM obs
+                "SELECT shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
                  WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                  ORDER BY seen_at DESC LIMIT 20000",
             )
@@ -1469,12 +1485,13 @@ impl Db {
                     r.get::<_, String>(9)?,
                     cell(r.get::<_, Option<i64>>(10)?, r.get::<_, Option<i64>>(11)?),
                     r.get::<_, Option<String>>(12)?.map(|e| split_list(&e)),
+                    r.get::<_, Option<String>>(13)?.map(|e| split_list(&e)),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants) in rows {
+        for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
             if !Variant::holds(variant, &cards, &affixes) {
                 continue;
             }
@@ -1486,9 +1503,9 @@ impl Db {
             if let Some(o) = out.iter_mut().find(|o| o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map && (o.cards == cards || o.cards.is_empty() || cards.is_empty())) {
                 if o.affixes.is_empty() && !affixes.is_empty() {
                     o.affixes = affixes;
-                    o.enchants = enchants;
+                    (o.enchants, o.slots) = (enchants, slots);
                 } else if o.enchants.is_none() && o.affixes == affixes {
-                    o.enchants = enchants;
+                    (o.enchants, o.slots) = (enchants, slots);
                 }
                 if o.cards.is_empty() && !cards.is_empty() {
                     o.cards = cards;
@@ -1499,7 +1516,7 @@ impl Db {
             if out.len() >= limit {
                 continue;
             }
-            out.push(market::Offer { item: String::new(), shop, merchant, affixes, enchants, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
+            out.push(market::Offer { item: String::new(), shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
         }
         Ok(Some(out))
     }
@@ -1514,7 +1531,7 @@ impl Db {
         let mut st = self
             .conn
             .prepare(
-                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants FROM obs
+                "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
                  WHERE (affixes != '' OR cards != '') AND lower(affixes || ' ' || cards) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
                    AND item_key LIKE ?4 ESCAPE '\\'
                  ORDER BY seen_at DESC LIMIT 5000",
@@ -1537,12 +1554,13 @@ impl Db {
                     r.get::<_, String>(10)?,
                     cell(r.get::<_, Option<i64>>(11)?, r.get::<_, Option<i64>>(12)?),
                     r.get::<_, Option<String>>(13)?.map(|e| split_list(&e)),
+                    r.get::<_, Option<String>>(14)?.map(|e| split_list(&e)),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
-        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants) in rows {
+        for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
             let lower = format!("{} {}", affixes, cards).to_lowercase();
             if !words.iter().all(|w| lower.contains(w.as_str())) {
                 continue;
@@ -1553,7 +1571,7 @@ impl Db {
                 continue;
             }
             let (affixes, cards) = (split_list(&affixes), split_list(&cards));
-            out.push(market::Offer { item, shop, merchant, affixes, enchants, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
+            out.push(market::Offer { item, shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
             if out.len() >= limit {
                 break;
             }
@@ -2383,7 +2401,7 @@ mod tests {
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, enchants: None, pos: None, seen_at: chrono::Utc::now().timestamp() - ago }
+        Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, enchants: None, slots: None, pos: None, seen_at: chrono::Utc::now().timestamp() - ago }
     }
 
     fn upload(url: &str, key: Option<&str>, install: &str, obs: Vec<Observation>) -> market_net::Reply {
@@ -3291,7 +3309,7 @@ mod tests {
                 piece("Seller_1", &["Pupa Card"], &[], 16_000_000, 300),
                 piece("Seller_2", &[], &[], 9_000_000, 600),
                 piece("Seller_3", &[], &[], 10_000_000, 900),
-                piece("Seller_4", &[], &["MaxHP +2%", "INT +1"], 12_000_000, 1200),
+                piece("Seller_4", &[], &["Thief's Essence Lv.1"], 12_000_000, 1200),
                 o("Elunium", 100_000, StoreKind::Vending, 60),
                 Observation { merchant: Some("Seller_5".into()), ..o("Elunium", 120_000, StoreKind::Vending, 120) },
             ],
@@ -3311,7 +3329,7 @@ mod tests {
             [
                 (strings(&["Pupa Card"]), vec![], 1, Some(16_000_000)),
                 (vec![], vec![], 2, Some(9_500_000)),
-                (vec![], strings(&["MaxHP +2%", "INT +1"]), 1, Some(12_000_000)),
+                (vec![], strings(&["Thief's Essence Lv.1"]), 1, Some(12_000_000)),
             ]
         );
         assert!(split.iter().all(|h| h.variant && h.item == ARMOR));
@@ -3341,25 +3359,29 @@ mod tests {
         srv.stop();
     }
 
-    /// Which options are enchantments goes with the offer as the tracker read it: an option "DEF
-    /// +15" stays an option beside an enchantment of the same name; rows of older trackers have
-    /// none, and a list that is not the end of the options is not kept.
+    /// Which affixes are enchantments goes with the offer as the tracker read it, with the pieces
+    /// of two recorded item windows: a Nordfeld Soldier's Armor with "MHP +313", "DEF +17" (its
+    /// middle option box) and "MSP +25" and empty slots (1015-1203086-w0_panel.png), a
+    /// Subjugation Team's Ring with "INT +1" in a slot (1016-1016171-w0_panel.png). Rows of older
+    /// trackers have nothing of it, and a list that is not the end of the affixes is not kept.
     #[test]
     fn enchantments_stay_apart_from_options() {
         let path = temp_db("enchants");
         let mut db = Db::open(&path).unwrap();
         let now = chrono::Utc::now().timestamp();
         const ARMOR: &str = "Nordfeld Soldier's Armor";
+        const RING: &str = "Subjugation Team's Ring";
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let piece = |merchant: &str, affixes: &[&str], enchants: Option<&[&str]>| Observation { merchant: Some(merchant.into()), affixes: s(affixes), enchants: enchants.map(s), seen_at: now - 60, ..o(ARMOR, 400_000, StoreKind::Vending, 60) };
+        let piece = |item: &str, merchant: &str, affixes: &[&str], enchants: Option<&[&str]>| Observation { merchant: Some(merchant.into()), affixes: s(affixes), enchants: enchants.map(s), seen_at: now - 60, ..o(item, 400_000, StoreKind::Vending, 60) };
+        let armor = ["MHP +313", "DEF +17", "MSP +25"];
         let rep = db
             .insert(
                 INSTALL,
                 &[
-                    piece("Petrov", &["DEF +15", "MHP +100", "DEF +15"], Some(&["DEF +15"])),
-                    piece("Old_Tracker", &["DEF +15"], None),
-                    piece("Liar", &["DEF +15"], Some(&["INT +1"])),
-                    piece("Plain", &["MHP +100"], Some(&[])),
+                    piece(ARMOR, "Seller_1", &armor, Some(&[])),
+                    piece(ARMOR, "Old_Tracker", &armor, None),
+                    piece(ARMOR, "Wrong_List", &armor, Some(&["INT +1"])),
+                    Observation { slots: Some(s(&["-", "-", "-", "INT +1"])), ..piece(RING, "Seller_2", &["INT +1"], Some(&["INT +1"])) },
                 ],
                 now,
             )
@@ -3367,22 +3389,31 @@ mod tests {
         assert_eq!(rep.accepted, 4);
         let offers = db.offers(ARMOR, 7, "", now, 60).unwrap().unwrap();
         let of = |who: &str| offers.iter().find(|x| x.merchant == who).unwrap().clone();
-        assert_eq!(of("Petrov").enchants, Some(s(&["DEF +15"])));
-        assert_eq!(market::options_and_enchants(&of("Petrov").affixes, of("Petrov").enchants.as_deref()), (vec!["DEF +15", "MHP +100"], vec!["DEF +15"]));
+        assert_eq!(of("Seller_1").enchants, Some(vec![]), "the three options, no enchantment");
+        assert_eq!(market::options_and_enchants(&of("Seller_1").affixes, of("Seller_1").enchants.as_deref()), Some((armor.to_vec(), vec![])));
         assert_eq!(of("Old_Tracker").enchants, None, "not known");
-        assert_eq!(of("Liar").enchants, None, "not the end of its options: not kept");
-        assert_eq!(of("Plain").enchants, Some(vec![]), "known: none");
+        assert_eq!(market::options_and_enchants(&of("Old_Tracker").affixes, None), None, "and not guessed");
+        assert_eq!(of("Wrong_List").enchants, None, "not the end of its affixes: not kept");
+        let ring = db.offers(RING, 7, "", now, 60).unwrap().unwrap();
+        assert_eq!(ring[0].enchants, Some(s(&["INT +1"])));
+        assert_eq!(ring[0].slots, Some(s(&["-", "-", "-", "INT +1"])), "the enchantment in the fourth slot, as read");
+        // Slots that do not hold the enchantments read are not kept.
+        let wrong = Observation { slots: Some(s(&["INT +1", "-", "-", "-", "-"])), merchant: Some("Seller_3".into()), ..piece(RING, "x", &["INT +1"], Some(&["INT +1"])) };
+        let other = Observation { slots: Some(s(&["-", "LUK +1", "-", "-"])), merchant: Some("Seller_4".into()), ..piece(RING, "x", &["INT +1"], Some(&["INT +1"])) };
+        db.insert(INSTALL, &[wrong, other], now).unwrap();
+        let ring = db.offers(RING, 7, "", now, 60).unwrap().unwrap();
+        assert!(ring.iter().filter(|x| x.merchant != "Seller_2").all(|x| x.slots.is_none()), "{ring:?}");
         // The old tracker's row seen again in the hour by a new one: now known.
-        db.insert(INSTALL, &[piece("Old_Tracker", &["DEF +15"], Some(&[]))], now).unwrap();
+        db.insert(INSTALL, &[piece(ARMOR, "Old_Tracker", &armor, Some(&[]))], now).unwrap();
         let offers = db.offers(ARMOR, 7, "", now, 60).unwrap().unwrap();
         assert_eq!(offers.iter().find(|x| x.merchant == "Old_Tracker").unwrap().enchants, Some(vec![]));
-        // The search by options finds both, and says which is which.
-        let found = db.affix_search("def +15", "", 30, "", now, 60).unwrap();
-        assert_eq!(found.iter().find(|x| x.merchant == "Petrov").map(|x| x.enchants.clone()), Some(Some(s(&["DEF +15"]))));
+        // The search by options finds options and enchantments, and says which is which.
+        let found = db.affix_search("int +1", "", 30, "", now, 60).unwrap();
+        assert!(found.len() == 3 && found.iter().all(|x| x.item == RING && x.enchants == Some(s(&["INT +1"]))), "{found:?}");
+        assert_eq!(db.affix_search("def +17", "", 30, "", now, 60).unwrap().len(), 3);
         // The search's entries know it too.
-        let hits = db.variants(db.search("nordfeld soldier", 20).unwrap(), now, 20).unwrap();
-        let petrov = hits.iter().find(|h| h.affixes == s(&["DEF +15", "MHP +100", "DEF +15"])).unwrap();
-        assert_eq!(petrov.enchants, Some(s(&["DEF +15"])));
+        let hits = db.variants(db.search("subjugation team's ring", 20).unwrap(), now, 20).unwrap();
+        assert_eq!(hits.iter().map(|h| h.enchants.clone()).collect::<Vec<_>>(), [Some(s(&["INT +1"]))]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
