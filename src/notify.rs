@@ -409,7 +409,15 @@ impl Event {
             What::Card(item) => format!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
             What::Plan(text) => format!("🧺 {}", text),
             What::Pots { hp, count: 0, .. } => format!("{} {}: {} sind alle{} · {}", pot_icon(*hp), c, pot_name(*hp), on_map, at),
-            What::Converter { count: 0, .. } => format!("📜 {}: Converter sind alle, die Waffe verliert ihr Element{} · {}", c, on_map, at),
+            // The last one was just taken: it lasts its 20 minutes, then the element is gone.
+            What::Converter { count: 0, .. } => format!(
+                "📜 {}: Converter sind alle. Der zuletzt genommene wirkt noch etwa {} (bis gegen {}), dann verliert die Waffe ihr Element{} · {}",
+                c,
+                duration_words(crate::pots::CONVERTER_SECS),
+                clock(self.at + crate::pots::CONVERTER_SECS),
+                on_map,
+                at
+            ),
             What::Converter { count, left } => match left {
                 Some(s) => format!("📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
                 None => format!("📜 {}: noch {} Converter{} · {}", c, count, on_map, at),
@@ -2130,6 +2138,8 @@ mod tests {
         assert!(text.contains("Stalactic Cave"), "{}", text);
         let empty = ev(What::Converter { count: 0, left: None }, 60.0);
         assert!(empty.telegram_text(&clock).starts_with("📜 Bandito: Converter sind alle"), "{}", empty.telegram_text(&clock));
+        // The stack is gone when the last one is taken: the weapon keeps its element 20 minutes.
+        assert!(empty.telegram_text(&clock).contains("wirkt noch etwa 20 min"), "{}", empty.telegram_text(&clock));
         assert_eq!(empty.alert_text().as_deref(), Some("Bandito: Converter sind alle"));
         assert_eq!(low.alert_text().as_deref(), Some("Bandito: nur noch 2 Converter"));
         // The potion switch, steps of their own beside the SP and heal potions.

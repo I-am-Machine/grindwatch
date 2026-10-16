@@ -28,7 +28,7 @@
 
 use super::super::{level_up_text, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
-use super::{arrows_cell, conv_cell, duration_short, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
+use super::{arrows_cell, conv_cell, duration_short, full_status, inv_hint, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -309,7 +309,7 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         found.extend(conv_warning(c));
         found.extend(arrows_warning(c));
     }
-    let full = status_line(&(Tone::Good, String::new()), c.autohunt, c.weight_full_secs);
+    let full = full_status(&(Tone::Good, String::new()), c);
     match (full, c.weight) {
         (Some(s), _) => found.push(s),
         (None, Some(w)) if c.autohunt != Some(false) && !c.no_loot => match weight_share(w, c).1 {
