@@ -287,9 +287,11 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         found.push((short.clone(), WARN));
     }
     if inv_hint(c).is_some() {
+        // The weight from the full Basic Information window, or none needed (loot off).
+        let no_weight = c.weight_basic || c.loot_off;
         let s = match c.inv_view {
-            InvView::Closed if c.weight_basic && c.pots_active => "Inventar zu: Pots unbekannt",
-            InvView::Closed if c.weight_basic && c.conv_on => "Inventar zu: Converter unbekannt",
+            InvView::Closed if no_weight && c.pots_active => "Inventar zu: Pots unbekannt",
+            InvView::Closed if no_weight && c.conv_on => "Inventar zu: Converter unbekannt",
             InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
             InvView::Closed if c.conv_on => "Inventar zu: Converter und Gewicht unbekannt",
             InvView::Closed => "Inventar zu: Gewicht unbekannt",
@@ -1779,6 +1781,13 @@ mod tests {
         assert_eq!(warnings(&c), vec![]);
         c.pots_active = true;
         c.weight_basic = false;
+        // Loot switched off by the player: the weight does not matter, the potions still do.
+        c.loot_off = true;
+        assert_eq!(warnings(&c), vec![w("Inventar zu: Pots unbekannt", WARN)]);
+        c.pots_active = false;
+        assert_eq!(warnings(&c), vec![]);
+        c.pots_active = true;
+        c.loot_off = false;
         c.inv_view = InvView::Potions;
         // Full in 20 minutes; almost full without a forecast; nothing while autohunt is off.
         c.weight_full_secs = Some(1200.0);
