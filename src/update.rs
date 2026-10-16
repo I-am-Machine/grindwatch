@@ -1038,7 +1038,10 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
     };
     loop {
         let asked = Instant::now();
-        let reply = crate::market_net::get(&line_query(url, &have, &current, updater.state().report.clone()), &[], LINE_HOLD + TIMEOUT);
+        // Taken on its own: a lock taken inside the request stays until the answer, the whole
+        // hold, and the window and the check wait for it (1.3.109 and 1.3.110 hung at the start).
+        let report = updater.state().report.clone();
+        let reply = crate::market_net::get(&line_query(url, &have, &current, report), &[], LINE_HOLD + TIMEOUT);
         let wait = match reply {
             Ok(r) if r.status == 200 || r.status == 204 => match r.version.as_deref().and_then(Version::parse).filter(|v| *v != have) {
                 // A newer version than this one, not found by the check (the server restarting).
@@ -1280,6 +1283,25 @@ mod tests {
             line_query(url, &v("1.3.108"), &v("1.3.108"), Some(("b382af66".into(), true))),
             "https://x.example/api/v1/update/wait?have=1.3.108&mine=1.3.108&install=b382af66&auto=1"
         );
+    }
+
+    /// While the market server holds the update line, the state stays free: the window takes it
+    /// every frame and the check to note what it found (1.3.109 and 1.3.110 held it the whole
+    /// 55 seconds, and the window hung at the start).
+    #[test]
+    fn the_update_line_leaves_the_state_free() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/v1/update/wait", server.local_addr().unwrap());
+        let mut opts = Options::for_this_exe();
+        opts.url = None;
+        let updater = Updater::spawn(opts);
+        updater.set_report("b382af6668ba9c4b", true);
+        let u = updater.clone();
+        std::thread::spawn(move || listen(&url, &u, None));
+        // The request is in and not answered, as the market server holds it.
+        let (conn, _) = server.accept().unwrap();
+        assert!(updater.state.try_lock().is_ok(), "the state is locked while the line waits");
+        drop(conn);
     }
 
     /// Found in the first minutes of a start by the player: at once. Found later, or after a
