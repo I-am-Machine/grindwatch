@@ -91,6 +91,10 @@ impl App {
             self.update.closing = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // What the update line tells the market server: this installation and the switch.
+        if let Some(install) = grindwatch::market::install_id() {
+            self.update.updater.set_report(&install, self.update.auto && !self.update.server_here);
+        }
         // Automatic updates: only while no store, no Shop Search and no store row waiting for
         // its map would be lost with the restart.
         if self.update.auto && !self.update.server_here {
