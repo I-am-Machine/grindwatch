@@ -2410,6 +2410,9 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
             let _ = db.seen(install, req.param("mine").unwrap_or(""), auto, chrono::Utc::now().timestamp());
         }
     }
+    if line_locks_window(req.param("mine")) {
+        return Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None };
+    }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
     while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
@@ -2419,6 +2422,15 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         std::thread::sleep(Duration::from_millis(500));
     }
     Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
+}
+
+/// Trackers 1.3.109 and 1.3.110 hold a lock of their window while their update line waits
+/// (`update::listen`), so a held line hangs their window. They are answered at once: their line
+/// asks again after a pause (5 seconds, doubling up to a quarter hour) with the window free in
+/// between, and still hears of a new version, which their window can then install.
+fn line_locks_window(mine: Option<&str>) -> bool {
+    let v = |s: &str| crate::update::Version::parse(s).expect("version");
+    mine.and_then(crate::update::Version::parse).is_some_and(|m| m >= v("1.3.109") && m <= v("1.3.110"))
 }
 
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
@@ -3021,6 +3033,19 @@ mod tests {
         s.shared.db.lock().unwrap().seen("b382af6668ba9c4b", "", None, chrono::Utc::now().timestamp()).unwrap();
         let again = s.installs().into_iter().find(|r| r.install == "b382af6668ba9c4b").unwrap();
         assert_eq!((again.version.as_str(), again.auto), ("1.3.109", Some(false)));
+        s.stop();
+    }
+
+    /// Trackers 1.3.109 and 1.3.110 hang their window while their line is held: theirs is
+    /// answered at once, also with nothing new on offer (the request gives up after 5 seconds).
+    #[test]
+    fn the_line_of_a_tracker_that_hangs_on_it_is_not_held() {
+        let s = Server::start(opts("line109", "", Limits::default())).unwrap();
+        let url = format!("http://{}", s.addr());
+        for mine in ["1.3.109", "1.3.110"] {
+            assert_eq!(get(&url, &format!("/api/v1/update/wait?have={mine}&mine={mine}&install=b382af6668ba9c4b&auto=1")).status, 204, "{mine}");
+        }
+        assert!([Some("1.3.108"), Some("1.3.111"), None].iter().all(|m| !line_locks_window(*m)));
         s.stop();
     }
 
