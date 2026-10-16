@@ -28,6 +28,9 @@
 //! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`: the maps with the median Zeny/h
 //!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
+//! - `POST /api/v1/name-report`: a tracker whose character's name stays unreadable sends its
+//!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
+//!   prices; kept in `namen-meldungen/` next to the database, at most 10 an hour per installation.
 //! - `GET /api/v1/health`.
 //! `prices`, `history` and `offers` take `variant=1` with `card=…` and `affix=…` (as often as the
 //! piece has them) for the pieces alike of an entry of the search alone.
@@ -1865,6 +1868,8 @@ struct Shared {
     offer: OfferCache,
     /// One line per download of the program in `zugriffe` next to the database, without addresses.
     access: Option<crate::accesslog::AccessLog>,
+    /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
+    reports_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -1889,6 +1894,7 @@ impl Server {
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
+            reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2493,6 +2499,24 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", "/api/v1/name-report") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::namereport::NameReport>(&req.body) else { return Response::error(400, "bad json") };
+            let png = match r.check() {
+                Ok(png) => png,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("namereport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(dir) = shared.reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            match crate::namereport::store(dir, &r, &png, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
@@ -2516,7 +2540,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -2551,6 +2575,40 @@ mod tests {
 
     fn get(url: &str, path: &str) -> market_net::Reply {
         market_net::get(&format!("{}{}", url, path), &[], Duration::from_secs(5)).unwrap()
+    }
+
+    /// A tracker's report of an unreadable name: kept as picture and text in `namen-meldungen`
+    /// next to the database, with the key where one is set; a wrong one refused; more than ten an
+    /// hour from one installation held off.
+    #[test]
+    fn name_reports_are_kept_next_to_the_database() {
+        let o = opts("namereport", "geheim", Limits::default());
+        let dir = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let img = crate::imageops::Rgba { w: 250, h: 150, data: vec![255; 250 * 150 * 4] };
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        let mut r = crate::namereport::NameReport::new((1024, 768), "fenster", &["Basic Information (groß) bei (-4, -2): Name aus den Pixeln: „Hödr“".to_string()], &png);
+        r.install = "test-install-1".into();
+        let post = |r: &crate::namereport::NameReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}/api/v1/name-report"), &[("X-Market-Key", key)], &body, Duration::from_secs(5)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        assert_eq!(post(&crate::namereport::NameReport { what: "bild".into(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        let txt = files.iter().find(|f| f.ends_with(".txt")).unwrap();
+        assert!(std::fs::read_to_string(dir.join(txt)).unwrap().contains("„Hödr“"));
+        assert_eq!(std::fs::read(dir.join(txt.replace(".txt", ".png"))).unwrap(), png);
+        // Ten an hour from one installation; the eleventh waits.
+        for _ in 1..10 {
+            assert_eq!(post(&r, "geheim"), 200);
+        }
+        assert_eq!(post(&r, "geheim"), 429);
+        assert_eq!(get(&url, "/api/v1/name-report").status, 405);
+        s.stop();
     }
 
     const INSTALL: &str = "0123456789abcdef0123456789abcdef";
@@ -3842,6 +3900,31 @@ mod tests {
         assert_eq!(keys, want);
         let dump: String = c.prepare("SELECT * FROM hunts").unwrap().query_map([], |r| Ok(format!("{:?}", (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).unwrap().map(|r| r.unwrap()).collect();
         assert!(!dump.contains("Khabib") && !dump.contains("OnlySage"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The engine hands a report of an unreadable name to the market worker without an
+    /// installation id; the worker fills it in and sends it with the key at its next tick.
+    #[test]
+    fn the_tracker_sends_a_name_report() {
+        let o = opts("worker_namereport", "k", Limits::default());
+        let reports = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_namereport_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: url, upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        let install = w.state().lock().unwrap().cfg.install_id.clone();
+        let img = crate::imageops::Rgba { w: 640, h: 48, data: vec![30; 640 * 48 * 4] };
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        w.command(market::Cmd::NameReport(crate::namereport::NameReport::new((1024, 768), "zeile", &["Zeile über der HP-Leiste: keine Zeile".to_string()], &png)));
+        w.tick();
+        let txt: Vec<String> = std::fs::read_dir(&reports).unwrap().flatten().map(|e| e.path().to_string_lossy().to_string()).filter(|p| p.ends_with(".txt")).collect();
+        assert_eq!(txt.len(), 1);
+        let text = std::fs::read_to_string(&txt[0]).unwrap();
+        assert!(text.contains(&format!("Installation: {install}")) && text.contains("Zeile über der HP-Leiste"), "{text}");
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

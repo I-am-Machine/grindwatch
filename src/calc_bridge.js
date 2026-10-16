@@ -973,6 +973,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
         var v = vm();
         var s = {
             v: T.v, ready: !!(v && skillsLoaded(v)), applied: T.applied, have: T.payload ? T.payload.seq : 0, name: T.lastName, dirty: T.dirty,
+            equips: v && v.StoreDB_Equip ? v.StoreDB_Equip.length : null,
             classid: v ? v.status.classid || null : null, job: v ? Number(v.status.JOBLevel) || null : null,
             keepClass: T.keepClass, url: location.href
         };

@@ -1107,6 +1107,8 @@ pub enum Cmd {
     RetryFunnel,
     /// Closed pieces of map values with the character's name (see `mapshare`).
     MapPieces(Vec<(String, Piece)>),
+    /// A character's name stayed unreadable: its name log and picture for the server.
+    NameReport(crate::namereport::NameReport),
     /// The ranking of the maps, with the query string of its filter ("days=30&solo=1").
     Ranking(String),
     /// One map's details, with the filter's query string.
@@ -1140,7 +1142,15 @@ pub struct Worker {
     maps_dirty: bool,
     next_maps_upload: Instant,
     maps_backoff: Duration,
+    /// Reports of unreadable names waiting for the server, with the tries so far (see
+    /// `send_name_report`), and when the next goes.
+    name_reports: Vec<(crate::namereport::NameReport, u32)>,
+    next_name_report: Instant,
 }
+
+/// Name reports kept waiting at most, and tries for each.
+const NAME_REPORTS_KEPT: usize = 3;
+const NAME_REPORT_TRIES: u32 = 5;
 
 impl Worker {
     /// `config_path`: where changed settings are saved (`None` in tests).
@@ -1188,6 +1198,8 @@ impl Worker {
             maps_dirty: false,
             next_maps_upload: now + Duration::from_secs(30),
             maps_backoff: Duration::from_secs(60),
+            name_reports: Vec::new(),
+            next_name_report: now,
         };
         w.apply_server();
         w
@@ -1355,6 +1367,13 @@ impl Worker {
                 st.ver += 1;
             }
             Cmd::MapPieces(_) => {}
+            Cmd::NameReport(mut r) => {
+                r.install = self.cfg.install_id.clone();
+                if self.name_reports.len() < NAME_REPORTS_KEPT {
+                    self.name_reports.push((r, 0));
+                }
+                self.next_name_report = Instant::now();
+            }
             Cmd::Ranking(filter) => self.query_ranking(filter),
             Cmd::MapDetail(map, filter) => self.query_map_detail(map, filter),
             Cmd::Config(cfg) => {
@@ -1422,6 +1441,11 @@ impl Worker {
         if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.pending.is_empty() {
             if let Some(url) = self.url() {
                 self.upload_maps(&url);
+            }
+        }
+        if now >= self.next_name_report && !self.name_reports.is_empty() {
+            if let Some(url) = self.url() {
+                self.send_name_report(&url);
             }
         }
         if now >= self.next_server_stats {
@@ -1511,6 +1535,26 @@ impl Worker {
         self.ask(format!("{}|{}", map, filter), |s| &mut s.map_detail, move |url| {
             get_json::<MapDetail>(&format!("{}/api/v1/maps/detail?map={}&{}", url, enc(&m), f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Noch keine Werte für diese Map".to_string() } else { e })
         });
+    }
+
+    /// Sends the oldest waiting report of an unreadable name. Taken or refused as wrong, it goes;
+    /// no answer, too many at once or a server without the address: tried again in five minutes,
+    /// `NAME_REPORT_TRIES` times at most.
+    fn send_name_report(&mut self, url: &str) {
+        let Some((r, tries)) = self.name_reports.first_mut() else { return };
+        *tries += 1;
+        let body = serde_json::to_vec(&*r).unwrap_or_default();
+        let key = self.key();
+        let mut headers = Vec::new();
+        if !key.is_empty() {
+            headers.push((KEY_HEADER, key.as_str()));
+        }
+        let reply = market_net::post_json(&format!("{}/api/v1/name-report", url), &headers, &body, TIMEOUT);
+        let done = matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413);
+        if done || self.name_reports[0].1 >= NAME_REPORT_TRIES {
+            self.name_reports.remove(0);
+        }
+        self.next_name_report = Instant::now() + if done { Duration::from_secs(5) } else { Duration::from_secs(300) };
     }
 
     /// Sends the oldest waiting prices. Waits longer after each failure; a batch the server
@@ -1830,6 +1874,12 @@ pub fn unchecked(pieces: Vec<crate::market_ocr::Unchecked>) {
     if !pieces.is_empty() {
         send(Cmd::Unchecked(pieces));
     }
+}
+
+/// A character's name stayed unreadable: its name log and picture go to the market server (see
+/// `namereport`), when one is set.
+pub fn name_report(r: crate::namereport::NameReport) {
+    send(Cmd::NameReport(r));
 }
 
 /// Sets up Tailscale Funnel for the own server again.

@@ -19,6 +19,7 @@ use grindwatch::hud::{self, AutoHunt};
 use grindwatch::hunt::{HuntConfig, HuntStatus, IncidentKind};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
 use grindwatch::namebook::{self, NameBook};
+use grindwatch::namereport;
 use grindwatch::names;
 use grindwatch::notify::{card_name, CharWatch, Event as NotifyEvent, Incident, What};
 use grindwatch::parser::ExpParser;
@@ -1178,10 +1179,10 @@ impl Stats {
 struct CalcRead {
     /// The character it was read for: another one starts over.
     name: String,
-    /// Pixels of the equipment window's text columns at the last read, and that read waiting for
-    /// the next scan to show the same pixels (the window stood still, no half-drawn frame).
+    /// Pixels of the equipment window's text columns at the last scan, and whether they were read:
+    /// once the next scan shows the same pixels (the window stood still, no half-drawn frame).
     equip_fp: Option<u64>,
-    pending: Option<Vec<grindwatch::equip::EquipItem>>,
+    equip_read: bool,
     /// Since when the calculator wants the stats of this character, the next look and how many
     /// were made.
     wanted_since: Option<f64>,
@@ -1375,6 +1376,10 @@ struct Client {
     vitals_diag: bool,
     /// The last line of the name log for this client and when it was written (`Engine::name_log`).
     name_log: Option<(String, f64)>,
+    /// The client's last lines of the name log, for a report to the market server
+    /// (`namereport`), and whether it sent one this run.
+    name_lines: VecDeque<String>,
+    name_reported: bool,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1604,6 +1609,8 @@ impl Client {
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
             name_log: None,
+            name_lines: VecDeque::new(),
+            name_reported: false,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -2762,6 +2769,8 @@ struct Engine {
     box_saves: usize,
     /// Pictures kept of character windows whose name could not be read, this run.
     name_saves: usize,
+    /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
+    name_reports: usize,
     /// What the calculator reads per client window (see `calc_scan`), and the debug pictures of
     /// the status window saved in this run (with the last time).
     calc_reads: HashMap<isize, CalcRead>,
@@ -2881,6 +2890,7 @@ impl Engine {
             lobby_saves: 0,
             box_saves: 0,
             name_saves: 0,
+            name_reports: 0,
             calc_reads: HashMap::new(),
             status_saves: (0, -1e9),
             shops: HashMap::new(),
@@ -3146,13 +3156,13 @@ impl Engine {
         o.engine.recognize_lines(&g).ok().map(|v| to_native(v, f))
     }
 
-    /// The calculator's data from the game for the character on client `id`; returns the OCR
+    /// The calculator's data from the game for the character on client `id`; returns the reading
     /// time. Only while the header shows that character (no switch, no lobby confirmation):
-    /// - its base level,
-    /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns, taken
-    ///   when the next scan shows the same pixels,
+    /// - its base level, and its job level from the label of the EXP strip (pixels),
+    /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns from
+    ///   their pixels, once the next scan shows the same pixels,
     /// - while the calculator shows this character: the status window (Alt+A), looked for in the
-    ///   whole picture, and the job level from the label of the EXP strip.
+    ///   whole picture by OCR.
     /// Nothing is sent to the game; it is all read from the picture.
     fn calc_scan(&mut self, id: isize, frame: &Rgba, now: f64) -> Duration {
         use grindwatch::equip;
@@ -3164,6 +3174,9 @@ impl Engine {
         };
         if let Some(lv) = c.level {
             grindwatch::calc::note_level(&name, lv);
+        }
+        if let (_, Some(job)) = equip::strip_levels(frame) {
+            grindwatch::calc::note_job_level(&name, job);
         }
         let st = self.calc_reads.entry(id).or_default();
         if st.name != name {
@@ -3180,36 +3193,31 @@ impl Engine {
         match panel {
             Some((_, _, false)) => {}
             Some((bx, top, true)) => {
-                let h = (equip::ROWS as f32 * equip::ROW_H).round() as u32;
-                let left = frame.crop(bx as i32 + equip::LEFT_TEXT.0, top as i32, equip::LEFT_TEXT.1, h);
-                let right = frame.crop(bx as i32 + equip::RIGHT_TEXT.0, top as i32, equip::RIGHT_TEXT.1, h);
+                let [left, right] = equip::text_areas(bx, top).map(|(x, y, w, h)| frame.crop(x, y, w, h));
                 let fp = left.fingerprint() ^ right.fingerprint().rotate_left(17);
                 if st.equip_fp != Some(fp) {
                     st.equip_fp = Some(fp);
-                    st.pending = None;
+                    st.equip_read = false;
+                } else if !st.equip_read {
+                    // Exact or nothing (a cursor over a name): read again once the pixels change.
+                    st.equip_read = true;
                     let t = Instant::now();
-                    // Only the black letters (no row lines, no icon edges).
-                    let (left, right) = (grindwatch::basicinfo::ink(&left), grindwatch::basicinfo::ink(&right));
-                    let read = (self.ocr_lines(&left, 3, Some(true)), self.ocr_lines(&right, 3, Some(true)));
+                    let items = equip::pixel_window(frame, bx, top);
                     dur += t.elapsed();
-                    if let (Some(l), Some(r)) = read {
-                        if let Some(st) = self.calc_reads.get_mut(&id) {
-                            st.pending = Some(equip::parse_window(&l, &r));
-                        }
+                    if let Some(items) = items {
+                        grindwatch::calc::note_equipment(&name, items);
                     }
-                } else if let Some(items) = st.pending.take() {
-                    grindwatch::calc::note_equipment(&name, items);
                 }
             }
             // Closed: opening it again reads it again (and tells the calculator it is current).
             None => {
                 st.equip_fp = None;
-                st.pending = None;
+                st.equip_read = false;
             }
         }
-        let (want_stats, want_job) = grindwatch::calc::wants_reads(&name);
+        let want_stats = grindwatch::calc::wants_stats(&name);
         let Some(st) = self.calc_reads.get_mut(&id) else { return dur };
-        if !want_stats && !want_job {
+        if !want_stats {
             st.wanted_since = None;
             return dur;
         }
@@ -3223,27 +3231,13 @@ impl Engine {
         // skin draw it light on dark.
         let dark = st.probes % 4 != 0;
         let t = Instant::now();
-        if want_job {
-            // "Base Lv. 53  Job Lv. 54": light text on the dark label in the middle of the strip.
-            // The label is 160 px wide, centred.
-            let lw = 190.min(frame.w);
-            let label = frame.crop((frame.w - lw) as i32 / 2, frame.h as i32 - STRIP_H as i32, lw, STRIP_H);
-            if let Some(lines) = self.ocr_lines(&label, 3, Some(false)) {
-                let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
-                if let Some(job) = equip::parse_job_level(&text) {
-                    grindwatch::calc::note_job_level(&name, job);
-                }
-            }
+        let lines = self.ocr_tiles(frame, dark);
+        let scan = equip::parse_status(&lines);
+        if let Some(read) = scan.read.clone() {
+            grindwatch::calc::note_status(&name, read);
         }
-        if want_stats {
-            let lines = self.ocr_tiles(frame, dark);
-            let scan = equip::parse_status(&lines);
-            if let Some(read) = scan.read.clone() {
-                grindwatch::calc::note_status(&name, read);
-            }
-            if let Some(area) = scan.area {
-                self.save_status(frame, area, &lines, &scan, now);
-            }
+        if let Some(area) = scan.area {
+            self.save_status(frame, area, &lines, &scan, now);
         }
         dur + t.elapsed()
     }
@@ -4651,6 +4645,28 @@ impl Engine {
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
 
+    /// Sends what a client without a name for `namereport::AFTER_SECS` read to the market server
+    /// (`namereport`), once per client and run: its last lines of the name log and a picture of
+    /// the Basic Information window where it was found, else of the strip with the line over the
+    /// HP bar. A name the reader misses on a player's PC is seen on the server PC without asking
+    /// him for files.
+    fn name_report(&mut self, id: isize, now: f64) {
+        let Some(w) = self.win(id) else { return };
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        c.name_reported = true;
+        self.name_reports += 1;
+        let lines: Vec<String> = c.name_lines.iter().cloned().collect();
+        let (what, (x, y), (pw, ph)) = match c.basic_at {
+            Some(at) => ("fenster", at, grindwatch::basicinfo::SIZE),
+            None => ("zeile", c.win_at, (HEADER.0.min(w.w), HEADER.1.min(w.h))),
+        };
+        let Some(img) = self.grab(id, x, y, pw, ph) else { return };
+        let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+        grindwatch::market::name_report(namereport::NameReport::new((w.w, w.h), what, &lines, &png));
+        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, Bild {}, {} s ohne Namen)", lines.len(), what, (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
+        self.name_log(id, text, now);
+    }
+
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
     /// confirming one after a lobby screen: which way its name was read this time, what OCR and
     /// the pixels gave, what the name book made of it. The same line again only after
@@ -4660,14 +4676,26 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return };
         if c.name.is_some() && !c.confirm {
             c.name_log = None;
+            c.name_lines.clear();
             return;
         }
+        let report = c.name.is_none() && !c.name_reported && !c.name_lines.is_empty() && now - c.first_seen >= namereport::AFTER_SECS && self.name_reports < namereport::PER_RUN;
         if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
+            if report {
+                self.name_report(id, now);
+            }
             return;
         }
         c.name_log = Some((what.clone(), now));
         let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
         let line = format!("{}  {}  Client {}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), win + 1, what);
+        c.name_lines.push_back(line.trim_end().to_string());
+        while c.name_lines.len() > namereport::MAX_LINES {
+            c.name_lines.pop_front();
+        }
+        if report {
+            self.name_report(id, now);
+        }
         let dir = data_dir().join("debug");
         let path = dir.join(NAME_LOG);
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {

@@ -89,6 +89,44 @@ fn calculator_gets_the_character() {
     let panel = eval_str(&mut s, "document.getElementById('ro-tracker').innerText");
     println!("panel:\n{}", panel);
     assert!(panel.contains("Brutalus") && panel.contains("mit Werten") && panel.contains("ohne Werte"));
+
+    // Saving a wish set the way the player does: the panel's "Set speichern", a name in the
+    // calculator's own dialog, its save button. The dialog must be on screen (not hidden with the
+    // donation parts) and the set must reach the tracker's copy.
+    eval_str(&mut s, &format!("{}; panelButton('Set speichern').click(); 'ok'", HELPERS));
+    wait_for("the save dialog", 10, || eval_str(&mut s, &format!("{}; String(!!openDialog('input'))", HELPERS)) == "true");
+    let saved = eval_str(
+        &mut s,
+        &format!(
+            "{}; var d = openDialog('input'), i = d.querySelector('input'); i.value = 'Brutalus Wunsch'; i.dispatchEvent(new Event('input')); 'ok'",
+            HELPERS
+        ),
+    );
+    assert_eq!(saved, "ok");
+    wait_for("the save button", 10, || {
+        eval_str(&mut s, &format!("{}; var b = openDialog('input').querySelector('.el-button--success'); b && shown(b) ? (b.click(), 'ok') : ''", HELPERS)) == "ok"
+    });
+    wait_for("the set in the page's storage", 10, || eval_str(&mut s, "String((localStorage.getItem('StoreDB_AllSet') || '').indexOf('Brutalus Wunsch') >= 0)") == "true");
+    wait_for("the set in the tracker's copy", 20, || std::fs::read_to_string(&backup).is_ok_and(|t| t.contains("Brutalus Wunsch")));
+
+    // Loading it back: change the character in the calculator, then "Wunschsets" and the set's
+    // load button in the calculator's list.
+    let load = |s: &mut Session| {
+        eval_str(s, &format!("{}; panelButton('Wunschsets').click(); 'ok'", HELPERS));
+        wait_for("the set list", 10, || eval_str(s, &format!("{}; String(!!openDialog('Brutalus Wunsch'))", HELPERS)) == "true");
+        let clicked = eval_str(
+            s,
+            &format!(
+                "{}; var d = openDialog('Brutalus Wunsch'); var row = Array.prototype.filter.call(d.querySelectorAll('.el-row'), function (r) {{ return r.innerText.indexOf('Brutalus Wunsch') >= 0 && r.querySelector('.el-button--success, .el-button--primary'); }}).pop(); var b = row && row.querySelector('.el-button--success, .el-button--primary'); b && shown(b) ? (b.click(), 'ok') : 'kein Knopf'",
+                HELPERS
+            ),
+        );
+        assert_eq!(clicked, "ok");
+    };
+    eval_str(&mut s, "evue.status.Level = 1; evue.onClearEquipPart(7); 'ok'");
+    load(&mut s);
+    wait_for("the set loaded", 10, || eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.equipspartlist[7].equipname])") == "[52,\"+7 Hill Patrol Boots\"]");
+
     let _ = s.call("Browser.close", serde_json::json!({}), Duration::from_secs(5));
     drop(s);
     wait_for("the window closed", 20, || !calc::status().open);
@@ -101,9 +139,20 @@ fn calculator_gets_the_character() {
     wait_for("the calculator again", 90, || calc::status().line.contains("offen mit"));
     let mut s = page(&home);
     wait_for("the apply in the new profile", 60, || eval_str(&mut s, "String(__roTracker.applied)") != "0");
-    let again = eval_str(&mut s, "JSON.stringify([evue.StoreDB_Equip.length, evue.equipspartlist[2].effectlist.length, evue.uiLocale])");
+    let again = eval_str(&mut s, "JSON.stringify([evue.StoreDB_Equip.length, evue.equipspartlist[2].effectlist.length, evue.uiLocale, evue.StoreDB_AllSet.length])");
     println!("restored: {}", again);
-    assert_eq!(again, "[1,1,\"de\"]");
+    assert_eq!(again, "[1,1,\"de\",1]");
+    // The restored set loads like before.
+    eval_str(&mut s, "evue.status.Level = 1; evue.onClearEquipPart(7); 'ok'");
+    load(&mut s);
+    wait_for("the restored set loaded", 10, || eval_str(&mut s, "JSON.stringify([evue.status.Level, evue.equipspartlist[7].equipname])") == "[52,\"+7 Hill Patrol Boots\"]");
     let _ = s.call("Browser.close", serde_json::json!({}), Duration::from_secs(5));
 }
+
+/// Page helpers for the tests: a button of the tracker's panel by its text, the calculator's open
+/// dialog that holds `what` (a selector or a text), and whether an element is on screen.
+const HELPERS: &str = "\
+function shown(e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }\
+function panelButton(t) { return Array.prototype.filter.call(document.querySelectorAll('#ro-tracker .rt-btn'), function (b) { return b.textContent === t; })[0]; }\
+function openDialog(what) { return Array.prototype.filter.call(document.querySelectorAll('.el-dialog__wrapper'), function (w) { var d = w.querySelector('.el-dialog'); return d && shown(d) && (w.querySelector(what.match(/^[a-z.#]/) ? what : '_') || w.innerText.indexOf(what) >= 0); })[0]; }";
 

@@ -529,8 +529,9 @@ impl Table {
 /// The depth-first decode of one cell's columns: every glyph that matches at the pen is followed
 /// until the end gap, and every full decode is kept; `cut` once the decode gave up on a text
 /// (`MAX_DECODES` reached or `MAX_CHARS` glyphs deep), so that the decodes kept are not all.
-/// `unsure`: ink that may be the text's or another drawing's under it (bits of `cols`, by the same
-/// columns; none where it is shorter), which the glyphs may take or leave.
+/// `unsure`: pixels the glyphs are not held to (by the same columns; none where it is shorter):
+/// ink that may be the text's or another drawing's under it, which the glyphs may take or leave,
+/// or pixels that may hold the text's ink or not ([`read_open`]).
 struct Decode<'a> {
     t: &'static Table,
     cols: &'a [u16],
@@ -584,7 +585,7 @@ impl Decode<'_> {
         for (i, &c) in g.cols.iter().enumerate() {
             buf[(g.x0 + LEFT) as usize + i] |= c;
         }
-        if (0..a).any(|i| !self.same(buf[i], lo + i as i32)) || (a..a + OPEN).any(|i| buf[i] & !self.at(lo + i as i32) != 0) {
+        if (0..a).any(|i| !self.same(buf[i], lo + i as i32)) || (a..a + OPEN).any(|i| buf[i] & !(self.at(lo + i as i32) | self.unsure_at(lo + i as i32)) != 0) {
             return None;
         }
         let mut next = [0u16; OPEN];
@@ -784,23 +785,64 @@ pub fn read_bold(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4
 /// two texts that differ only in the unsure pixels ("nail" and "hail" with the "h"'s stem unsure)
 /// read as nothing.
 pub fn read_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Option<String> {
-    read_in(table(), img, pen, top, x_end, ink, Some(unsure))
+    read_in(table(), img, pen, top, x_end, ink, Some(Doubt::Ink(unsure)))
 }
 
-fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: Option<&dyn Fn(i32, i32) -> bool>) -> Option<String> {
+/// [`read_unsure`] where the pixels `open(x, y)` say nothing either way: the glyphs may have ink
+/// there or not, whatever the picture shows. For a line another drawing may have inked or wiped
+/// (the second line of a wrapped item name in the equipment window, whose ink the first line's
+/// white shadow wipes where it falls on it). Two texts that differ only there read as nothing.
+pub fn read_open(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, open: &dyn Fn(i32, i32) -> bool) -> Option<String> {
+    read_in(table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
+}
+
+/// Pixels a decode does not hold the glyphs to: ink that may be another drawing's
+/// ([`read_unsure`]), or pixels that may hold ink or not ([`read_open`]).
+#[derive(Clone, Copy)]
+enum Doubt<'a> {
+    Ink(&'a dyn Fn(i32, i32) -> bool),
+    Open(&'a dyn Fn(i32, i32) -> bool),
+}
+
+fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: Option<Doubt>) -> Option<String> {
+    let texts = decodes_at(t, img, pen, top, x_end, ink, unsure)?;
+    choose(texts.iter().map(|text| resolve(t, text)).collect())
+}
+
+/// Every text [`read_unsure`] could take the pixels for, each in the characters it shows
+/// ([`resolve`]) and with how rare they are (summed, see [`rarity`]; [`read_unsure`] takes the
+/// least rare), for a caller that tells them apart by other pixels: the first line of a wrapped
+/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. Empty when
+/// nothing fits or the decode gave up.
+pub fn read_unsure_all(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Vec<(String, u32)> {
+    let t = table();
+    let mut out: Vec<(String, u32)> = Vec::new();
+    for text in decodes_at(t, img, pen, top, x_end, ink, Some(Doubt::Ink(unsure))).unwrap_or_default() {
+        if let Some((rare, Some(r))) = resolve(t, &text) {
+            if !out.iter().any(|o| o.0 == r) {
+                out.push((r, rare));
+            }
+        }
+    }
+    out
+}
+
+/// The decodes of the cell at `pen` and `top` (see [`read`]), not yet settled.
+fn decodes_at(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: Option<Doubt>) -> Option<Vec<String>> {
     let x_end = x_end.min(img.w as i32);
     if pen < 0 || pen >= x_end {
         return None;
     }
     let origin = pen - LEFT;
     let cols = columns(t.cell, img, top, origin, x_end, ink);
-    // The unsure ink: only where there is ink.
+    let mask = |c: u16, i: usize, u: &dyn Fn(i32, i32) -> bool, inked: bool| (0..t.cell as i32).filter(|&r| (!inked || c >> r & 1 == 1) && u(origin + i as i32, top + r)).fold(0, |m, r| m | 1 << r);
     let doubt: Vec<u16> = match unsure {
-        Some(u) => cols.iter().enumerate().map(|(i, &c)| (0..t.cell as i32).filter(|&r| c >> r & 1 == 1 && u(origin + i as i32, top + r)).fold(0, |m, r| m | 1 << r)).collect(),
+        // The unsure ink: only where there is ink.
+        Some(Doubt::Ink(u)) => cols.iter().enumerate().map(|(i, &c)| mask(c, i, u, true)).collect(),
+        Some(Doubt::Open(u)) => cols.iter().enumerate().map(|(i, &c)| mask(c, i, u, false)).collect(),
         None => Vec::new(),
     };
-    let texts = decodes(t, &cols, &doubt, origin, pen, x_end)?;
-    choose(texts.iter().map(|text| resolve(t, text)).collect())
+    decodes(t, &cols, &doubt, origin, pen, x_end)
 }
 
 /// The text in a cell whose pen is unknown (a row of the Shop Search): from the first ink column
