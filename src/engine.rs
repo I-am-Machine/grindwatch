@@ -74,6 +74,12 @@ const HUD_L: (i32, i32) = (48, 7);
 const NAME_DIAG_AFTER: f64 = 60.0;
 const NAME_DIAG_EVERY: f64 = 900.0;
 const NAME_SAVES: usize = 24;
+/// The name log in the debug folder (`Engine::name_log`): a line per read of a client without a
+/// name, the same line again only after `NAME_LOG_EVERY` seconds; past `NAME_LOG_MAX` bytes the
+/// file starts over (the old one kept as `namen-protokoll.alt.txt`).
+const NAME_LOG: &str = "namen-protokoll.txt";
+const NAME_LOG_EVERY: f64 = 30.0;
+const NAME_LOG_MAX: u64 = 1 << 20;
 /// Seconds between reads of the big window: it carries the HP and SP numbers.
 const BASIC_EVERY: f64 = 1.5;
 /// Level readings kept, and how many must agree before the level shown changes.
@@ -1363,6 +1369,8 @@ struct Client {
     /// whether one of the Basic Information window without HP or SP was kept this run.
     name_diag_from: f64,
     vitals_diag: bool,
+    /// The last line of the name log for this client and when it was written (`Engine::name_log`).
+    name_log: Option<(String, f64)>,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1474,6 +1482,19 @@ enum NameStep {
     Confirm(String),
 }
 
+/// What became of a name read, in words for the name log (`Engine::name_log`).
+fn step_text(step: &NameStep, c: &Client, now: f64) -> String {
+    match step {
+        NameStep::Junk => "kein Name".into(),
+        NameStep::Took { .. } => format!("übernommen: „{}“", c.name.as_deref().unwrap_or("?")),
+        NameStep::Kept => match &c.switch {
+            Some(p) => format!("Lesung {} von {} über {:.0} Sekunden für „{}“", p.reads, namebook::CONFIRM_READS, now - p.first, p.name),
+            None => "bleibt".into(),
+        },
+        NameStep::Confirm(n) => format!("„{n}“ zu bestätigen"),
+    }
+}
+
 impl Client {
     /// The header shows this client's character: its name, no other one coming, no lobby and no
     /// loading screen. The calculator's reads (and the button at the equipment window) need it.
@@ -1577,6 +1598,7 @@ impl Client {
             inv_search_at: 0.0,
             name_diag_from: f64::NEG_INFINITY,
             vitals_diag: false,
+            name_log: None,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -4293,8 +4315,13 @@ impl Engine {
         if let Some((lv, raw)) = names::read_header_exact(&img) {
             let Some(c) = self.clients.get_mut(&id) else { return };
             let before = c.name.clone();
-            let step = c.header_read(lv, &raw, true, &mut self.shared.lock().unwrap().names, now);
+            let mut shared = self.shared.lock().unwrap();
+            let why = shared.names.explain(&raw, true);
+            let step = c.header_read(lv, &raw, true, &mut shared.names, now);
+            drop(shared);
+            let text = format!("Zeile über der HP-Leiste aus den Pixeln: Lv.{lv} „{raw}“ ({why}), {}", step_text(&step, c, now));
             self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+            self.name_log(id, text, now);
             return;
         }
         self.ocr_left = self.ocr_left.saturating_sub(1);
@@ -4325,13 +4352,28 @@ impl Engine {
         if read.is_none() && anchors.is_empty() {
             self.find_character_window(id, w, now);
         }
+        let ocr: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let mut text = format!("Zeile über der HP-Leiste mit OCR {ocr:?}: ");
         let Some(c) = self.clients.get_mut(&id) else { return };
         let before = c.name.clone();
-        let step = match read {
-            Some((lv, raw)) => c.header_read(lv, &raw, false, &mut self.shared.lock().unwrap().names, now),
-            None => NameStep::Junk,
+        let step = match &read {
+            Some((lv, raw)) => {
+                let mut shared = self.shared.lock().unwrap();
+                text.push_str(&format!("Lv.{lv} „{raw}“ ({})", shared.names.explain(raw, false)));
+                c.header_read(*lv, raw, false, &mut shared.names, now)
+            }
+            None if anchors.is_empty() => {
+                text.push_str("keine Zeile „Lv.“ zu sehen");
+                NameStep::Junk
+            }
+            None => {
+                text.push_str("Zeile da, Name nicht sicher lesbar");
+                NameStep::Junk
+            }
         };
+        text.push_str(&format!(", {}", step_text(&step, c, now)));
         self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+        self.name_log(id, text, now);
     }
 
     /// Reads the big "Basic Information" window at `at`: name and level like the small line, and
@@ -4357,17 +4399,24 @@ impl Engine {
         // The name from the window's pixels where they show the window (exact, every letter a
         // name may have), OCR's only where they do not; a window whose name the pixels do not
         // give has none (no OCR guess at a name with letters OCR cannot tell).
-        let named: Option<(String, bool)> = match read.as_ref().map(|b| (b, grindwatch::basicinfo::pixel_name(&img, b.short))) {
-            Some((_, Some(Some(n)))) if names::plausible_exact(&n) => Some((n, true)),
-            Some((b, None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
+        let pixel = read.as_ref().map(|b| grindwatch::basicinfo::pixel_name(&img, b.short));
+        let named: Option<(String, bool)> = match (&read, &pixel) {
+            (Some(_), Some(Some(Some(n)))) if names::plausible_exact(n) => Some((n.clone(), true)),
+            (Some(b), Some(None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
             _ => None,
+        };
+        let pixel_text = match &pixel {
+            Some(Some(Some(n))) => format!("„{n}“"),
+            Some(Some(None)) => "nicht lesbar".to_string(),
+            Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
+            None => "-".to_string(),
         };
         let read = read.map(|b| match &named {
             Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
             _ => b,
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
-            self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
+            self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
         } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
             // Name read, but no HP or SP: one picture per client and run shows why.
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
@@ -4387,8 +4436,10 @@ impl Engine {
                 });
             }
         }
+        let ocr: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
         let Some(c) = self.clients.get_mut(&id) else { return };
         let Some(b) = read else {
+            let text = format!("Basic Information bei {at:?}: nicht erkannt (OCR {ocr:?}), Fehlversuch {}", c.basic_misses + 1);
             // Not there on a few reads in a row (closed, switched to the small line, dragged
             // away, or a tooltip over it): looked for anew.
             c.basic_misses += 1;
@@ -4400,14 +4451,26 @@ impl Engine {
                 c.header_fp = None;
                 c.basic_weight = None;
             }
+            self.name_log(id, text, now);
             return;
         };
         c.basic_misses = 0;
         let before = c.name.clone();
+        let mut text = format!(
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}, Name aus den Pixeln: {pixel_text}",
+            if b.short { "klein" } else { "groß" },
+            b.name,
+            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
+        );
         let step = match (b.level, &named) {
-            (Some(lv), Some((n, exact))) => c.header_read(lv, n, *exact, &mut self.shared.lock().unwrap().names, now),
+            (Some(lv), Some((n, exact))) => {
+                let mut shared = self.shared.lock().unwrap();
+                text.push_str(&format!(" ({})", shared.names.explain(n, *exact)));
+                c.header_read(lv, n, *exact, &mut shared.names, now)
+            }
             _ => NameStep::Junk,
         };
+        text.push_str(&format!(", {}", step_text(&step, c, now)));
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
         c.basic_short = b.short;
@@ -4438,6 +4501,7 @@ impl Engine {
         let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        self.name_log(id, text, now);
         if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
             c.header_fp = None;
         }
@@ -4463,22 +4527,27 @@ impl Engine {
                 if let Some(c) = self.clients.get_mut(&id) {
                     (c.win_at, c.header_fp, c.next_header) = (at, None, now);
                 }
+                self.name_log(id, format!("Suche: Zeile über der HP-Leiste bei {at:?} gefunden"), now);
                 return;
             }
         }
         // The classic windows by their title button, each read until one is the character window.
         let (bw, bh) = grindwatch::basicinfo::SIZE;
-        for at in grindwatch::basicinfo::windows(&frame).into_iter().take(6) {
+        let buttons = grindwatch::basicinfo::windows(&frame);
+        let mut others = Vec::new();
+        for at in buttons.iter().copied().take(6) {
             self.ocr_left = self.ocr_left.saturating_sub(1);
             let crop = frame.crop(at.0, at.1, bw, bh);
             let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&crop), 3, Some(true)).unwrap_or_default();
             if grindwatch::basicinfo::parse(&lines).is_none() {
                 self.name_diag(id, "kandidat", &crop, &lines, format!("Fenster mit Titelknopf bei {:?}, kein Charakterfenster", at), now);
+                others.push(lines.first().map_or(String::new(), |l| l.text.clone()));
                 continue;
             }
             if let Some(c) = self.clients.get_mut(&id) {
                 (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
             }
+            self.name_log(id, format!("Suche: Basic Information am Titelknopf bei {at:?} gefunden"), now);
             return;
         }
         // Else OCR of the top left, and more rarely of the whole picture.
@@ -4491,11 +4560,45 @@ impl Engine {
             }
             lines = self.ocr_tiles(&frame, true);
         }
-        let Some(t) = grindwatch::basicinfo::title(&lines) else { return };
+        let Some(t) = grindwatch::basicinfo::title(&lines) else {
+            let text = format!("Suche: kein Charakterfenster ({} Fenster mit Titelknopf, keins davon: {others:?}; OCR oben links ohne Titel)", buttons.len());
+            self.name_log(id, text, now);
+            return;
+        };
         let (dx, dy) = grindwatch::basicinfo::FROM_TITLE;
         let at = (t.x.round() as i32 + dx, t.y.round() as i32 + dy);
         if let Some(c) = self.clients.get_mut(&id) {
             (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+        }
+        self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
+    }
+
+    /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
+    /// confirming one after a lobby screen: which way its name was read this time, what OCR and
+    /// the pixels gave, what the name book made of it. The same line again only after
+    /// `NAME_LOG_EVERY` seconds. A player whose character stays at "Name wird erkannt…" sends this
+    /// one file: it says where the name got lost.
+    fn name_log(&mut self, id: isize, what: String, now: f64) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if c.name.is_some() && !c.confirm {
+            c.name_log = None;
+            return;
+        }
+        if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
+            return;
+        }
+        c.name_log = Some((what.clone(), now));
+        let win = self.order.iter().position(|o| *o == id).unwrap_or(0);
+        let line = format!("{}  {}  Client {}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), win + 1, what);
+        let dir = data_dir().join("debug");
+        let path = dir.join(NAME_LOG);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
+            let _ = std::fs::rename(&path, dir.join(NAME_LOG.replace(".txt", ".alt.txt")));
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
         }
     }
 
