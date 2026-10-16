@@ -20,6 +20,7 @@ use grindwatch::hunt::{HuntConfig, HuntStatus, IncidentKind};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
 use grindwatch::namebook::{self, NameBook};
 use grindwatch::namereport;
+use grindwatch::windownames;
 use grindwatch::names;
 use grindwatch::notify::{card_name, CharWatch, Event as NotifyEvent, Incident, What};
 use grindwatch::parser::ExpParser;
@@ -1380,6 +1381,10 @@ struct Client {
     /// (`namereport`), and whether it sent one this run.
     name_lines: VecDeque<String>,
     name_reported: bool,
+    /// The EXP strip's (filled, visible) pixels of the base and job half at the last read, and
+    /// the game process (id, start): what `windownames` keeps over a restart.
+    strip_px: Option<((u32, u32), (u32, u32))>,
+    process: Option<(u32, u64)>,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1611,6 +1616,8 @@ impl Client {
             name_log: None,
             name_lines: VecDeque::new(),
             name_reported: false,
+            strip_px: None,
+            process: None,
             map_fp: None,
             disconnected: None,
             box_misses: 0,
@@ -2771,6 +2778,10 @@ struct Engine {
     name_saves: usize,
     /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
     name_reports: usize,
+    /// The names the windows showed before the tracker restarted, still to be taken over
+    /// (`windownames`), and when they were last saved.
+    window_names: Vec<windownames::Entry>,
+    window_names_saved: f64,
     /// What the calculator reads per client window (see `calc_scan`), and the debug pictures of
     /// the status window saved in this run (with the last time).
     calc_reads: HashMap<isize, CalcRead>,
@@ -2891,6 +2902,8 @@ impl Engine {
             box_saves: 0,
             name_saves: 0,
             name_reports: 0,
+            window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
+            window_names_saved: f64::NEG_INFINITY,
             calc_reads: HashMap::new(),
             status_saves: (0, -1e9),
             shops: HashMap::new(),
@@ -2988,6 +3001,7 @@ impl Engine {
             for id in ids {
                 self.update_client(id, now);
             }
+            self.save_window_names(now);
             self.watch_fps();
             if now >= next_dump {
                 next_dump = now + 3.0;
@@ -4635,6 +4649,77 @@ impl Engine {
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
 
+    /// Keeps, every 10 seconds, which character each window shows (`windownames`): the game
+    /// process, name, level, map and EXP strip of every window with a confirmed name in the game.
+    /// Names not taken over yet after a restart stay in the file until they are too old.
+    fn save_window_names(&mut self, now: f64) {
+        if now < self.window_names_saved + 10.0 {
+            return;
+        }
+        self.window_names_saved = now;
+        let unix = chrono::Utc::now().timestamp();
+        let ids: Vec<isize> = self.clients.keys().copied().collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let known = self.clients.get(&id).and_then(|c| c.process);
+            let process = known.or_else(|| platform::window_process(id));
+            let Some(c) = self.clients.get_mut(&id) else { continue };
+            c.process = process;
+            if c.confirm || c.out_of_game() || c.loading {
+                continue;
+            }
+            let (Some(name), Some(level), Some(map), Some((base_px, job_px)), Some((pid, started))) = (c.name.clone(), c.level, c.map.clone(), c.strip_px, c.process) else { continue };
+            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
+        }
+        for e in &self.window_names {
+            if !out.iter().any(|o| o.hwnd == e.hwnd) && unix - e.saved <= windownames::MAX_AGE_SECS {
+                out.push(e.clone());
+            }
+        }
+        let _ = windownames::save(&data_dir().join(windownames::FILE), &out);
+    }
+
+    /// Gives a window without a name after a restart the name it showed before, when it still is
+    /// that character (`windownames::matches`): the same run of the game, the same map, the EXP
+    /// strip as it was or a little further. Waits for the map and a readable strip; anything that
+    /// does not fit drops the old name, and the name is read as always.
+    fn restore_name(&mut self, id: isize, w: &GameWin, now: f64) {
+        let Some(i) = self.window_names.iter().position(|e| e.hwnd == id) else { return };
+        let e = self.window_names[i].clone();
+        let age = chrono::Utc::now().timestamp() - e.saved;
+        let process = platform::window_process(id);
+        if process != Some((e.pid, e.started)) || age > windownames::MAX_AGE_SECS {
+            self.window_names.remove(i);
+            self.name_log(id, format!("Nach dem Neustart: „{}“ nicht übernommen (anderer Spielprozess oder {} s Pause)", e.name, age), now);
+            return;
+        }
+        let Some(map) = self.clients.get(&id).and_then(|c| c.map.clone()) else { return };
+        let Some(bars) = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s)) else { return };
+        let map = if same_map(&map, &e.map) { e.map.clone() } else { map };
+        let known = self.shared.lock().unwrap().names.contains(&e.name);
+        self.window_names.remove(i);
+        if !known || !windownames::matches(&e, (e.pid, e.started), &map, bars.base_px, bars.job_px, age) {
+            let text = format!(
+                "Nach dem Neustart: „{}“ nicht übernommen (Karte {} statt {}, EXP-Leiste Base {:?} Job {:?} statt {:?} {:?} vor {} s{})",
+                e.name,
+                map,
+                e.map,
+                bars.base_px,
+                bars.job_px,
+                e.base_px,
+                e.job_px,
+                age,
+                if known { "" } else { ", nicht in der Namensliste" }
+            );
+            self.name_log(id, text, now);
+            return;
+        }
+        self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen (derselbe Spielprozess, Karte {}, EXP-Leiste wie vor {} s)", e.name, map, age), now);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let step = NameStep::Took { switched: c.take(e.level, e.name.clone()) };
+        self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
+    }
+
     /// Sends what a client without a name for `namereport::AFTER_SECS` read to the market server
     /// (`namereport`), once per client and run: its last lines of the name log and a picture of
     /// the Basic Information window where it was found, else of the strip with the line over the
@@ -4824,6 +4909,12 @@ impl Engine {
         if now >= c.next_header && self.ocr_left > 0 {
             self.read_header(id, &w, now);
         }
+        // After a restart of the tracker (every update): the name this window showed before, when
+        // the game, the map and the EXP strip still fit (see `windownames`).
+        let Some(c) = self.clients.get(&id) else { return };
+        if c.name.is_none() && !c.loading && !c.out_of_game() && self.window_names.iter().any(|e| e.hwnd == id) {
+            self.restore_name(id, &w, now);
+        }
         let Some(c) = self.clients.get(&id) else { return };
         // Nothing counts for the character until its name is read again after a lobby screen.
         if c.name.is_none() || c.loading || c.confirm {
@@ -4860,6 +4951,9 @@ impl Engine {
         let bars = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s));
         let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
+        if let Some(b) = &bars {
+            c.strip_px = Some((b.base_px, b.job_px));
+        }
         let name = c.name.clone().unwrap_or_default();
         let bars = bars.map(|b| {
             *c.bar_lens.entry(b.len).or_default() += 1;
