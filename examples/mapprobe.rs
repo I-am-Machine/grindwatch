@@ -37,12 +37,17 @@ fn main() {
                     .ranked(&live)
                     .iter()
                     .take(4)
-                    .map(|(s, i)| format!("{}={:.3}", b.pictures[*i].map.clone().unwrap_or_else(|| b.pictures[*i].code.clone()), s))
+                    .map(|(s, i)| format!("{}({})={:.3}", b.pictures[*i].code, b.pictures[*i].map.as_deref().unwrap_or("-"), s))
                     .collect();
                 (b.name(&live).map(str::to_string), top.join(" "))
             }
             _ => (None, String::new()),
         };
         println!("{name}: minimap at {at:?}, learnt {learnt:?}, pictures {named:?} [{top}]");
+        // Which field, where several share the name the box shows (or the minimap names).
+        let shown = fixed.flatten().and_then(|t| grindwatch::mapnames::canonical(&t)).or(named);
+        if let (Some(b), Some(live), Some(map)) = (&bank, maptex::cells(&frame, at), shown) {
+            println!("{name}: field of {map}: {:?}", b.field(&live, &map));
+        }
     }
 }

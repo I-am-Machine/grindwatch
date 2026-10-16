@@ -1263,6 +1263,9 @@ struct Client {
     map_fresh: bool,
     /// The map whose minimap was learnt on this visit.
     minimap_learnt: Option<String>,
+    /// Where several fields share the name the box shows ("Prontera Field"): what the minimap
+    /// told of the field on this visit (`which_field`).
+    field: Option<FieldSeen>,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -1574,6 +1577,7 @@ impl Client {
             map_reads: VecDeque::new(),
             map_fresh: false,
             minimap_learnt: None,
+            field: None,
             label_at: None,
             minimap_at: None,
             map_by_minimap: false,
@@ -1739,6 +1743,7 @@ impl Client {
         self.map_reads.clear();
         self.map_fp = None;
         self.map_fresh = false;
+        self.field = None;
         self.drop_held("Lobby (ausgeloggt)");
         self.autohunt = None;
         self.hunt_on_map = None;
@@ -1795,6 +1800,7 @@ impl Client {
         self.map = None;
         self.map_reads.clear();
         self.map_fresh = false;
+        self.field = None;
         self.drop_held("ein anderer Char im Fenster");
         self.map_fp = None;
         self.map_scan = 0;
@@ -2162,6 +2168,11 @@ fn death_undone(inc: &Incident, c: &Client, at: f64) -> Option<bool> {
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
 /// Lut" are one map read slightly differently).
 fn same_map(a: &str, b: &str) -> bool {
+    // One field of a name shared by several ("Prontera Field (prt_fild08)") is that field only.
+    let ((a, field_a), (b, field_b)) = (grindwatch::mapnames::split_field(a), grindwatch::mapnames::split_field(b));
+    if field_a != field_b {
+        return false;
+    }
     let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (key(a), key(b));
     if a == b {
@@ -2174,6 +2185,78 @@ fn same_map(a: &str, b: &str) -> bool {
     }
     let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
     (short.len() >= 6 && long.starts_with(short.as_str()) && long.len() - short.len() <= 3) || strsim::normalized_levenshtein(&a, &b) >= 0.88
+}
+
+/// What the minimap told of the field on a visit to a name several fields share.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FieldSeen {
+    /// The name in the box ("Prontera Field").
+    name: String,
+    /// The field taken, shown by the minimap twice in a row ("prt_fild08").
+    code: Option<String>,
+    /// A field the minimap showed once: taken when it shows it again (right after a warp it may
+    /// still show the map left, and one picture may fit badly).
+    maybe: Option<String>,
+    /// Scans whose minimap told no field.
+    open: u32,
+}
+
+/// Scans with a name several fields share ("Prontera Field") whose minimap did not tell which
+/// field before the name alone counts: covered, zoomed or not drawn, it may stay silent all visit.
+const FIELD_WAIT: u32 = 3;
+
+/// The map of this scan with its field where several fields share the name in the box (`read`:
+/// the name read now, `None` when the box was not read again): "Prontera Field (prt_fild08)"
+/// when the minimap shows prt_fild08 (twice in a row), or showed it since the last loading
+/// screen. Without the field the name waits `FIELD_WAIT` scans for it, and a field shown once
+/// waits for the next scan (then `true`: the box is read again next time), so a visit does not
+/// start under the bare name or a wrong field and change map a moment later. `look` asks the
+/// minimap about a name (`maptex::field`).
+fn which_field(c: &mut Client, read: Option<String>, look: impl FnOnce(&str) -> grindwatch::maptex::Field) -> (Option<String>, bool) {
+    use grindwatch::mapnames::{base, split_field, with_field};
+    use grindwatch::maptex::Field;
+    if read.as_deref().is_some_and(|r| split_field(r).1.is_some()) {
+        return (read, false);
+    }
+    // The box unchanged: the name of this visit, else of the confirmed map.
+    let name = match (&read, &c.field, &c.map) {
+        (Some(r), _, _) => base(r).to_string(),
+        (None, Some(f), _) => f.name.clone(),
+        (None, None, Some(m)) => base(m).to_string(),
+        (None, None, None) => return (None, false),
+    };
+    let found = look(&name);
+    if found == Field::One {
+        c.field = None;
+        return (read, false);
+    }
+    if c.field.as_ref().is_none_or(|f| f.name != name) {
+        c.field = Some(FieldSeen { name: name.clone(), ..Default::default() });
+    }
+    let Some(seen) = c.field.as_mut() else { return (read, false) };
+    match found {
+        Field::Is(code) if seen.code.as_ref() == Some(&code) => seen.maybe = None,
+        Field::Is(code) if seen.maybe.as_ref() == Some(&code) => (seen.code, seen.maybe) = (Some(code), None),
+        Field::Is(code) => seen.maybe = Some(code),
+        _ => {
+            seen.open += 1;
+            seen.maybe = None;
+        }
+    }
+    if seen.maybe.is_some() {
+        return (None, read.is_some());
+    }
+    match (&seen.code, read) {
+        (Some(code), read) => {
+            let full = with_field(&name, code);
+            // The box unchanged: news only when the confirmed map is another field.
+            let news = read.is_some() || c.map.as_deref() != Some(full.as_str());
+            (news.then_some(full), false)
+        }
+        (None, Some(r)) if seen.open >= FIELD_WAIT => (Some(r), false),
+        (None, Some(_)) => (None, true),
+        (None, None) => (None, false),
+    }
 }
 
 /// The spelling already in use for a map (by another client or in the logs), so one map never
@@ -3800,6 +3883,19 @@ impl Engine {
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
         let from_minimap = map.is_some() && usual.is_none() && (label.is_none() || !read_box);
+        // Fields that share the name in the box ("Prontera Field" is each of prt_fild00 to
+        // prt_fild11): which one, by the minimap. A read that waits for it is read again.
+        let (map, from_minimap) = match (loading || confirming, self.clients.get_mut(&id)) {
+            (false, Some(c)) => {
+                let read_now = map.is_some();
+                let (map, waits) = which_field(c, map, |name| grindwatch::maptex::field(&frame, minimap, name));
+                if waits {
+                    map_fp = None;
+                }
+                (map, if read_now { from_minimap } else { c.map_by_minimap })
+            }
+            _ => (map, from_minimap),
+        };
         let still = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now());
         let frozen = still.is_some();
         // The message box sits in the middle of the window.
@@ -3930,6 +4026,7 @@ impl Engine {
             // store rows waiting for the map were read on the one left.
             c.map_reads.clear();
             c.map_fresh = false;
+            c.field = None;
             c.drop_held("Ladebildschirm");
             return;
         }
@@ -3971,7 +4068,7 @@ impl Engine {
             // Another map than the one shown: a warp whose loading screen fell between two scans
             // (with many clients each is looked at only every few seconds). Store prices wait
             // until the new map is confirmed.
-            if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m)) {
+            if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m) && !grindwatch::mapnames::refines(cur, &m)) {
                 c.map_fresh = false;
             }
             c.map_reads.push_back(m);
@@ -3990,7 +4087,8 @@ impl Engine {
                 let best = best.map(|b| canonical_map(b, &known_maps));
                 // Zeny/h and the kill score belong to the map: another map starts a new
                 // measurement (the totals stay).
-                let left = c.map.clone().filter(|m| best.as_ref().map_or(true, |b| !same_map(m, b)));
+                // Its field told ("Prontera Field" → "Prontera Field (prt_fild08)") it left nothing.
+                let left = c.map.clone().filter(|m| best.as_ref().map_or(true, |b| !same_map(m, b) && !grindwatch::mapnames::refines(m, b)));
                 if left.is_some() {
                     c.stats.reset_loot(now);
                     c.restart_kills();
@@ -7406,6 +7504,56 @@ mod tests {
         let known = vec!["Northern Cave Lu".to_string()];
         assert_eq!(canonical_map("Northern Cave Lut".into(), &known), "Northern Cave Lu");
         assert_eq!(canonical_map("Undersea Cave 1F".into(), &known), "Undersea Cave 1F");
+        // Fields of one name: each its own map, the bare name none of them.
+        assert!(same_map("Prontera Field (prt_fild08)", "Prontera Field (prt_fild08)"));
+        assert!(!same_map("Prontera Field (prt_fild08)", "Prontera Field (prt_fild07)"));
+        assert!(!same_map("Prontera Field (prt_fild08)", "Prontera Field"));
+        let known = vec!["Prontera Field".to_string(), "Prontera Field (prt_fild07)".to_string()];
+        assert_eq!(canonical_map("Prontera Field (prt_fild08)".into(), &known), "Prontera Field (prt_fild08)");
+    }
+
+    /// The field of "Prontera Field" from the minimap: taken when the minimap shows it twice in
+    /// a row, kept while the minimap is covered, the bare name only after `FIELD_WAIT` silent
+    /// scans, forgotten on a read of another map.
+    #[test]
+    fn fields_of_one_name_by_the_minimap() {
+        use grindwatch::maptex::Field;
+        let pf = || Some("Prontera Field".to_string());
+        let field = |code: &str| Some(format!("Prontera Field ({code})"));
+        let is = |code: &str| {
+            let code = code.to_string();
+            move |_: &str| Field::Is(code)
+        };
+        let mut c = Client::new(1);
+        // Shown once: the box waits whether the minimap stays (after a warp it may show the map left).
+        assert_eq!(which_field(&mut c, pf(), is("prt_fild08")), (None, true));
+        assert_eq!(which_field(&mut c, pf(), is("prt_fild08")), (field("prt_fild08"), false));
+        // Covered: the field seen on this visit.
+        assert_eq!(which_field(&mut c, pf(), |_| Field::Open), (field("prt_fild08"), false));
+        c.map = field("prt_fild08");
+        // The box unchanged: nothing new, unless the minimap shows another field twice.
+        assert_eq!(which_field(&mut c, None, is("prt_fild08")), (None, false));
+        assert_eq!(which_field(&mut c, None, is("prt_fild07")), (None, false));
+        assert_eq!(which_field(&mut c, None, is("prt_fild07")), (field("prt_fild07"), false));
+        c.map = field("prt_fild07");
+        // Another field once is no change.
+        assert_eq!(which_field(&mut c, pf(), is("prt_fild02")), (None, true));
+        assert_eq!(which_field(&mut c, pf(), is("prt_fild07")), (field("prt_fild07"), false));
+        // A name of one map goes as it is, and the field is forgotten.
+        assert_eq!(which_field(&mut c, Some("Prontera".into()), |_| Field::One), (Some("Prontera".into()), false));
+        assert_eq!(c.field, None);
+        // Back on a field with the minimap silent: the box waits, then the bare name counts.
+        c.map = Some("Prontera".into());
+        for _ in 0..FIELD_WAIT - 1 {
+            assert_eq!(which_field(&mut c, pf(), |_| Field::Open), (None, true));
+        }
+        assert_eq!(which_field(&mut c, pf(), |_| Field::Open), (pf(), false));
+        c.map = pf();
+        // The minimap tells it later: the confirmed map gets its field without a new box read.
+        assert_eq!(which_field(&mut c, None, is("prt_fild03")), (None, false));
+        assert_eq!(which_field(&mut c, None, is("prt_fild03")), (field("prt_fild03"), false));
+        // A name read with its field already (a minimap learnt so) stays as it is.
+        assert_eq!(which_field(&mut c, Some("Sograt Desert (moc_fild13)".into()), |_| unreachable!()), (Some("Sograt Desert (moc_fild13)".into()), false));
     }
 
     #[test]

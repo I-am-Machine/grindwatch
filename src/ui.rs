@@ -3261,7 +3261,7 @@ impl App {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         Self::autohunt_tag(ui, c.autohunt);
                         if let Some(m) = &c.map {
-                            ui.add(egui::Label::new(RichText::new(m).font(reg(10.5)).color(MUTED)).truncate());
+                            ui.add(egui::Label::new(RichText::new(m).font(reg(10.5)).color(MUTED)).truncate()).on_hover_text(m);
                         }
                     });
                 });
