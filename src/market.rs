@@ -1606,7 +1606,7 @@ impl Worker {
     }
 
     /// Items whose name fits `q`; with a kind, only those of such stores in the last 7 days, with
-    /// their price, count and time of that kind (servers before 1.3.69 ignore it).
+    /// their price, count and time of that kind (servers before 1.3.70 ignore it).
     fn query_search(&self, q: String, kind: Option<StoreKind>) {
         let text = q.trim().to_string();
         self.ask(search_key(&q, kind), |s| &mut s.search, move |url| {

@@ -2411,7 +2411,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         }
         ("GET", "/api/v1/items") => {
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
-            // Only items of vending shops or of buying stores ("kind=buying", trackers from 1.3.69).
+            // Only items of vending shops or of buying stores ("kind=buying", trackers from 1.3.70).
             let kind = req.param("kind").and_then(StoreKind::of_word);
             let found = shared.db.lock().map_err(|e| e.to_string()).and_then(|db| {
                 let mut hits = db.search_of(&q, SEARCH_LIMIT, kind, unix)?;
