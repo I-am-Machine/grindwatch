@@ -369,8 +369,6 @@ pub struct ConvItem {
 pub struct CharView {
     /// Stable per client window; used by the UI for selection.
     pub id: isize,
-    /// The client's frame rate and its gaps (`fpswatch`), once its pictures are watched.
-    pub fps: Option<crate::fpswatch::FpsView>,
     pub name: String,
     pub level: Option<u32>,
     pub map: Option<String>,
@@ -5594,7 +5592,6 @@ impl Engine {
         };
         CharView {
             id: c.id,
-            fps: self.fps.view(c.id),
             name: c.name.clone().unwrap_or_else(|| UNNAMED.into()),
             level: c.level,
             map: c.map.clone(),
