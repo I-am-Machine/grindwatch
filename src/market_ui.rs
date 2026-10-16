@@ -1070,7 +1070,7 @@ impl App {
                 (c, _) => (c.into_iter().chain(o.affixes.iter().cloned()).collect::<Vec<_>>().join(" · "), AFFIX),
             };
             p.text(Pos2::new(x, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 56.0) / 6.4) as usize), reg(11.0), color);
-            let mut parts = vec![if selling { "verkauft" } else { "kauft an" }.to_string()];
+            let mut parts = vec![if selling { "bietet an" } else { "kauft an" }.to_string()];
             match (o.merchant.trim(), o.shop.trim()) {
                 ("", "") => {}
                 ("", s) => parts.push(cut(s, 24)),
@@ -1222,7 +1222,7 @@ impl MarketUi {
                 // The price on one line: a number broken over three is no price to read.
                 let price = ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color)).wrap_mode(egui::TextWrapMode::Extend));
-                    let mut sub = if selling { "verkauft" } else { "kauft an" }.to_string();
+                    let mut sub = if selling { "bietet an" } else { "kauft an" }.to_string();
                     if let Some(a) = o.amount.filter(|a| *a > 1) {
                         sub.push_str(&format!(" · {} Stk.", fmt_int(a as u64)));
                     }
@@ -1331,7 +1331,7 @@ impl MarketUi {
                         // The price, then who, where and when on a line of their own.
                         let selling = o.kind == StoreKind::Vending;
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(if selling { "Verkauf " } else { "Ankauf " }, 0.0, egui::TextFormat { font_id: reg(12.0), color: MUTED, ..Default::default() });
+                        job.append(if selling { "Angebot " } else { "Ankauf " }, 0.0, egui::TextFormat { font_id: reg(12.0), color: MUTED, ..Default::default() });
                         job.append(&format!("{} z", fmt_int(o.price)), 0.0, egui::TextFormat { font_id: semi(12.0), color: if selling { BASE } else { JOB }, ..Default::default() });
                         ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                         let mut rest = Vec::new();
@@ -1594,7 +1594,7 @@ impl App {
         ui.label(RichText::new("Preise").font(semi(14.0)).color(TEXT));
         ui.add_space(2.0);
         ui.columns(2, |cols| {
-            Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler verkaufen", &d.prices.vending, BASE);
+            Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler bieten an", &d.prices.vending, BASE);
             Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB);
         });
         // A line needs prices on two days at least; one dot in an empty chart says nothing.
@@ -1731,7 +1731,7 @@ impl App {
             let n = (first + (((pos.x - plot.left()) / plot.width()) * 29.0).round() as i64).clamp(first, today);
             p.line_segment([Pos2::new(x_of(n), plot.top()), Pos2::new(x_of(n), plot.bottom())], Stroke::new(1.0, MUTED));
             let part = |s: &[(i64, u64, u32)], word: &str| s.iter().find(|x| x.0 == n).map(|x| format!("{} {} ({})", word, zeny_short(x.1 as f64), x.2));
-            let text = [part(&vend, "Verkauf"), part(&buy, "Ankauf")].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let text = [part(&vend, "Angebote"), part(&buy, "Ankauf")].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let text = if text.is_empty() { format!("{}: keine Preise", date(n)) } else { format!("{}: {}", date(n), text) };
             p.text(Pos2::new(rect.right() - 8.0, rect.top() + 10.0), Align2::RIGHT_CENTER, text, reg(11.0), TEXT);
         }
