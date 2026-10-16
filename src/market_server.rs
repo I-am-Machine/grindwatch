@@ -12,7 +12,8 @@
 //!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
-//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first;
+//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, all matches, the
+//!   best first; without `q` every item, the one seen last first;
 //!   with `variants=1` a piece of gear once per combination of cards and per set of options
 //!   (`variant`, `cards`, `affixes`), its price only over the pieces alike.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
@@ -68,16 +69,20 @@ use std::time::{Duration, Instant};
 /// Largest request head.
 const MAX_HEAD: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-/// Most items per batch price request, and search results.
+/// Most items per batch price request.
 const MAX_BATCH_ITEMS: usize = 100;
-const SEARCH_LIMIT: usize = 20;
+/// Items of a search, and of the list without one: every item the market has, this only keeps
+/// the answer bounded (well under the 2 MB a tracker reads). It was 20: on 16.10.2026 the market
+/// had 146 items and every tracker listed the 20 seen last, the rest only when searched by name,
+/// and a search for "card" gave 20 of 64 cards.
+const SEARCH_LIMIT: usize = 2000;
 /// The search's entries with the pieces of gear split by cards and options (`Db::variants`): of
 /// one item, of all, and how far back.
-const VARIANTS_PER_ITEM: usize = 20;
-const VARIANTS_LIMIT: usize = 60;
+const VARIANTS_PER_ITEM: usize = 200;
+const VARIANTS_LIMIT: usize = 3000;
 const VARIANT_DAYS: i64 = 30;
-/// Stores listed for one item.
-const OFFERS_LIMIT: usize = 60;
+/// Stores listed for one item, and pieces of a search by options: all of the days asked.
+const OFFERS_LIMIT: usize = 500;
 /// Daily copies of the database kept.
 const BACKUPS: usize = 7;
 
@@ -3038,6 +3043,37 @@ mod tests {
         assert_eq!(get(&url, "/api/v1/health").status, 200);
         assert_eq!(get(&url, "/nope").status, 404);
         assert_eq!(get(&url, "/api/v1/observations").status, 405);
+        srv.stop();
+    }
+
+    /// The list without a search and a search give every item the market has, and every piece
+    /// alike of a piece of gear; until 16.10.2026 both stopped at 20 (20 of 146 items listed).
+    #[test]
+    fn lists_hold_every_item() {
+        let srv = Server::start(opts("everyitem", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let cards = [
+            "Alligator Card", "Andre Card", "Archer Skeleton Card", "Baby Shark Card", "Baphomet Jr. Card", "Bigfoot Card", "Bongun Card", "Boulder Dwarf Captain Card",
+            "Boulder Dwarf Siege Trooper Card", "Boulder Dwarf Squad Leader Card", "Cannon Boulder Dwarf Card", "Caramel Card", "Coco Card", "Creamy Card", "Dokebi Card",
+            "Drainliar Card", "Driller Card", "Dryad Card", "Earth Petite Card", "Fabre Card", "Familiar Card", "Goblin Card", "Greatest General Card", "Horong Card",
+            "Hunter Fly Card", "Hydra Card", "Isis Card", "Lunatic Card", "Mandragora Card", "Marc Card",
+        ];
+        let mut obs: Vec<Observation> = cards.iter().enumerate().map(|(i, c)| o(c, 10_000 + i as u64, StoreKind::Vending, 600 + i as i64)).collect();
+        // One piece of gear seen 25 times, each with options of its own.
+        obs.extend((1..=25).map(|n| Observation { affixes: vec![format!("ATK +{n}")], ..o("Hill Patrol Boots", 100_000 + n, StoreKind::Vending, 60 + n as i64) }));
+        let r = upload(&url, None, INSTALL, obs);
+        let rep: UploadReply = serde_json::from_str(&r.body).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (55, 0), "{}", r.body);
+        let entries = |path: &str| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&get(&url, path).body).unwrap()["items"].as_array().unwrap().clone() };
+        let all = entries("/api/v1/items?q=");
+        assert_eq!(all.len(), 31);
+        assert_eq!(all[0]["item"], "Hill Patrol Boots", "the one seen last first");
+        assert_eq!(entries("/api/v1/items?q=card").len(), 30);
+        // The boots split into their 25 pieces alike, the cards as they are.
+        let split = entries("/api/v1/items?q=&variants=1");
+        assert_eq!(split.len(), 55);
+        assert_eq!(split.iter().filter(|h| h["item"] == "Hill Patrol Boots").count(), 25);
+        assert_eq!(entries("/api/v1/items?q=&variants=1&kind=vending").len(), 55);
         srv.stop();
     }
 

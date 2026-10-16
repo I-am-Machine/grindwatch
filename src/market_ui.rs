@@ -67,6 +67,9 @@ pub(super) struct MarketUi {
     piece: Option<Offer>,
     /// The piece card was just opened and is scrolled into view on its next frame.
     piece_scroll: bool,
+    /// An entry of the list was just opened: on the next frame the list, then a few rows over the
+    /// item's prices, is scrolled to its top (it held every item, the click may have been far down).
+    list_scroll: bool,
     /// Card and enchantment descriptions unfolded in the piece card, by name.
     open_desc: std::collections::HashSet<String>,
     /// The item's own description is shown in its detail.
@@ -408,8 +411,8 @@ fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
     }
 }
 
-/// Pieces listed for a search by options.
-const OFFERS_LIMIT_SHOWN: usize = 30;
+/// On the head of the list without a search.
+const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items.";
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -1094,11 +1097,17 @@ impl App {
                 let mut hits: Vec<_> = hits.iter().collect();
                 if q.is_empty() {
                     hits.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                    let head = kind.map_or("Zuletzt gesehen".to_string(), |k| format!("Zuletzt {} gesehen", kind_place(k)));
-                    ui.label(RichText::new(head).font(semi(11.5)).color(MUTED));
+                    let place = kind.map_or(String::new(), |k| format!(" {}", kind_place(k)));
+                    let items = hits.iter().map(|h| h.item.as_str()).collect::<std::collections::HashSet<_>>().len();
+                    let head = format!("Zuletzt{place} gesehen · {} {}", fmt_int(items as u64), if items == 1 { "Item" } else { "Items" });
+                    ui.label(RichText::new(head).font(semi(11.5)).color(MUTED)).on_hover_text(LIST_TIP);
                     ui.add_space(2.0);
                 }
-                for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { 20 }) {
+                // All of them; with an item open only the first few, its prices below.
+                if self.market.selected.is_some() && std::mem::take(&mut self.market.list_scroll) {
+                    ui.scroll_to_cursor(Some(egui::Align::TOP));
+                }
+                for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { usize::MAX }) {
                     self.market.hit_row(ui, h);
                 }
             }
@@ -1129,12 +1138,12 @@ impl App {
         if hits.is_empty() {
             return muted(ui, &format!("Kein {item} mit diesen Affixen oder Karten{place} gesehen."));
         }
-        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten{place}", hits.len().min(OFFERS_LIMIT_SHOWN), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
+        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten{place}", hits.len(), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
         if hits.len() > 1 {
             Self::sort_chips(ui, &OFFER_SORTS, &mut self.market.offer_sort);
         }
         ui.add_space(2.0);
-        for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { OFFERS_LIMIT_SHOWN }) {
+        for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { usize::MAX }) {
             let (r, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let tex = self.market.item_icon(ui.ctx(), &o.item);
             let p = ui.painter();
@@ -1211,6 +1220,10 @@ impl MarketUi {
         let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), width - 42.0 - 110.0)));
         let extra = options.as_ref().map_or(0.0, |g| g.size().y + 2.0);
         let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
+        // The list holds every item: rows scrolled out of sight only take their room.
+        if !ui.is_rect_visible(r) {
+            return;
+        }
         let tex = self.item_icon(ui.ctx(), &h.item);
         let p = ui.painter();
         // A price of buying stores on their background, as in the offers.
@@ -1260,6 +1273,7 @@ impl MarketUi {
             self.detail_at = Some(Instant::now());
             self.all_offers = false;
             self.piece = None;
+            self.list_scroll = true;
             market::detail(&pick);
         }
     }

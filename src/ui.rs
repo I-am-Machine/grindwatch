@@ -40,7 +40,6 @@ const ARROWS: Color32 = Color32::from_rgb(214, 170, 96);
 
 const ALL: &str = "Alle Charaktere";
 /// How a character gets its picture.
-const FPS_TIP: &str = "Wie viele Bilder der Client pro Sekunde zeigt, gemessen an der Fensteraufnahme von Windows (es werden dafür keine Pixel gelesen). Ein Aussetzer: mindestens 0,15 s kein neues Bild. Jede Minute und jeder Aussetzer stehen in debug\\fps-protokoll.csv im Datenordner (%APPDATA%\\Grindwatch), mit dem, was Grindwatch in dem Moment tat, und welche Clients zur selben Zeit stockten.";
 const PORTRAIT_HOW: &str = "Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.";
 /// Width the buttons and the character list on the right of the header take, with some space.
 const HEADER_RIGHT: f32 = 440.0;
@@ -2755,15 +2754,6 @@ impl App {
         }
         ui.add_space(2.0);
         let _ = Self::status_row(ui, "Kontrolle", &c.control);
-        if let Some(f) = &c.fps {
-            ui.add_space(2.0);
-            let tone = match (f.recent.frozen, f.recent.gaps) {
-                (Some(_), _) => Tone::Bad,
-                (None, 0) => Tone::Good,
-                _ => Tone::Warn,
-            };
-            Self::status_row(ui, "Bildrate", &(tone, f.text())).on_hover_text(FPS_TIP);
-        }
         if !c.cards.is_empty() {
             ui.add_space(2.0);
             let list: Vec<String> = c.cards.iter().rev().map(|(at, name)| format!("{} ({})", name, at)).collect();
@@ -3183,23 +3173,6 @@ impl App {
                         .on_hover_text(format!("Wert des Loots aller Chars seit {} (eigene Preise, sonst NPC-Preis)", since_text(since)));
                 }
             });
-        }
-        // Clients whose picture stood still for a moment in the last minute (frame rate).
-        let jerky: Vec<&CharView> = views.iter().filter(|v| v.fps.as_ref().is_some_and(|f| f.troubled())).collect();
-        if !jerky.is_empty() {
-            let longest = jerky.iter().filter_map(|v| v.fps.as_ref()).map(|f| f.recent.frozen.unwrap_or(0).max(f.recent.longest)).max().unwrap_or(0);
-            let tip: Vec<String> = views.iter().filter_map(|v| Some(format!("{}: {}", v.name, v.fps.as_ref()?.text()))).collect();
-            ui.label(
-                RichText::new(format!(
-                    "Bildrate: {} von {} Clients mit Aussetzern in der letzten Minute, längster {} s",
-                    jerky.len(),
-                    views.iter().filter(|v| v.fps.is_some()).count(),
-                    format!("{:.1}", longest as f64 / grindwatch::fps::SEC as f64).replace('.', ",")
-                ))
-                .font(reg(12.0))
-                .color(MUTED),
-            )
-            .on_hover_text(format!("{}\n\n{}", tip.join("\n"), FPS_TIP));
         }
         // The next storage run: when, and whom to empty so that runs are as rare as possible.
         self.plan_card(ui, views);

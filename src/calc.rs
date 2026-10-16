@@ -44,9 +44,6 @@ pub const LICENSE_URL: &str = "https://github.com/Landgris/ROCalculator/blob/gh-
 /// The page title the bridge sets: how the tracker finds the calculator's window.
 pub const WINDOW_TITLE: &str = "Landgris Rechner (Grindwatch)";
 const BRIDGE: &str = include_str!("calc_bridge.js");
-/// The stats are read again after this long while the calculator shows the character (a stat
-/// point may have gone in).
-const REREAD_SECS: i64 = 120;
 /// A started browser has this long to show its DevTools port and the page.
 const LAUNCH_WAIT: Duration = Duration::from_secs(25);
 /// The window's size when no game window is given. The compact page shows all four columns from
@@ -77,6 +74,10 @@ pub struct CharData {
     pub stats_at: Option<i64>,
     pub equip: Option<Vec<EquipItem>>,
     pub equip_at: Option<i64>,
+    /// The second tab of the equipment window ("Special Eq..."): costumes and shadow gear, and
+    /// when it was read.
+    pub special: Option<Vec<EquipItem>>,
+    pub special_at: Option<i64>,
     /// Items seen in the equipment window over time, newest first: the player's own items, for
     /// wish sets.
     pub seen: Vec<EquipItem>,
@@ -153,11 +154,15 @@ pub fn note_class(name: &str, classid: &str) {
     update(name, |d| d.classid = Some(classid.to_string()));
 }
 
+/// The stats read from the status window (it is read at every scan while open): kept with the time
+/// of the read, the same stats again only every minute, so the file is not written at every scan.
 pub fn note_status(name: &str, read: StatusRead) {
     let now = now_secs();
     update(name, |d| {
-        d.stats = Some(read);
-        d.stats_at = Some(now);
+        if d.stats.as_ref() != Some(&read) || d.stats_at.is_none_or(|t| now - t >= 60) {
+            d.stats = Some(read);
+            d.stats_at = Some(now);
+        }
     });
 }
 
@@ -171,6 +176,15 @@ pub fn note_equipment(name: &str, items: Vec<EquipItem>) {
     });
 }
 
+/// A confirmed read of the equipment window's second tab (costumes, shadow gear).
+pub fn note_special(name: &str, items: Vec<EquipItem>) {
+    let now = now_secs();
+    update(name, |d| {
+        d.special = Some(items);
+        d.special_at = Some(now);
+    });
+}
+
 /// Adds a read to the items seen; an earlier read of the same item (also one with an OCR slip)
 /// gives way to the new one.
 fn add_seen(seen: &mut Vec<EquipItem>, items: &[EquipItem]) {
@@ -179,16 +193,6 @@ fn add_seen(seen: &mut Vec<EquipItem>, items: &[EquipItem]) {
         seen.insert(0, it.clone());
     }
     seen.truncate(SEEN_MAX);
-}
-
-/// Whether the calculator should get the stats of `name` read in the game now (an OCR of the
-/// whole picture): only while the calculator shows that character, and not again for a while
-/// once read.
-pub fn wants_stats(name: &str) -> bool {
-    if showing().as_deref() != Some(name) {
-        return false;
-    }
-    char_data(name).unwrap_or_default().stats_at.map_or(true, |t| now_secs() - t >= REREAD_SECS)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -204,6 +208,25 @@ fn item_json(i: &EquipItem, db: &[DbItem]) -> Value {
         "refine": i.refine,
         "uuid": equip::best_match(i, db).map(|m| m.uuid.clone()),
     })
+}
+
+/// The costumes, or the shadow gear, of the second tab as the one calculator place they go to:
+/// their names one after the other ("[Costume] Drooping Argio + [Costume] Baby Shark Bag"), found
+/// in the calculator's list under that name once the player saved the place with its effects.
+fn special_json(items: &[EquipItem], costume: bool, db: &[DbItem]) -> Option<Value> {
+    let group: Vec<&EquipItem> = items.iter().filter(|i| i.slot.costume() == costume).collect();
+    let first = group.first()?;
+    let (idx, id) = first.slot.calc();
+    let shown = group.iter().map(|i| i.shown()).collect::<Vec<_>>().join(" + ");
+    let all = EquipItem { slot: first.slot, name: shown.clone(), refine: None, cut: false };
+    Some(json!({
+        "slot": id,
+        "idx": idx,
+        "label": if costume { "Kostüme" } else { "Schatten" },
+        "shown": shown,
+        "refine": Value::Null,
+        "uuid": equip::best_match(&all, db).map(|m| m.uuid.clone()),
+    }))
 }
 
 /// A character for the bridge (`__roTracker.receive`): what the panel shows and what
@@ -231,6 +254,8 @@ pub fn payload(name: &str, d: &CharData, db: &[DbItem], seq: u64, now: i64) -> V
         "statsAge": d.stats_at.map(|t| (now - t).max(0)),
         "equip": d.equip.as_ref().map(|v| v.iter().map(|i| item_json(i, db)).collect::<Vec<_>>()),
         "equipAge": d.equip_at.map(|t| (now - t).max(0)),
+        "special": d.special.as_ref().map(|v| [true, false].iter().filter_map(|&c| special_json(v, c, db)).collect::<Vec<_>>()),
+        "specialAge": d.special_at.map(|t| (now - t).max(0)),
         "seen": seen.into_iter().map(|i| item_json(i, db)).collect::<Vec<_>>(),
     })
 }
@@ -473,6 +498,9 @@ struct Worker {
     place: Option<ScreenRect>,
     /// An open request waits for its payload to be applied.
     apply_pending: bool,
+    /// The payload of this seq went in without the stats or the equipment (not read yet): once
+    /// both are read, the character goes in once more by itself.
+    incomplete: Option<u64>,
     /// When the connection to the page broke: it is tried again for a moment (a reload, a busy page).
     dropped: Option<Instant>,
 }
@@ -496,6 +524,7 @@ impl Worker {
             front_since: None,
             place: None,
             apply_pending: false,
+            incomplete: None,
             dropped: None,
         }
     }
@@ -530,6 +559,7 @@ impl Worker {
         self.want = Some(name);
         self.seq += 1;
         self.apply_pending = true;
+        self.incomplete = None;
         self.front = true;
         self.front_since = Some(Instant::now());
         if let Some(g) = game {
@@ -683,6 +713,13 @@ impl Worker {
                 self.seq = self.seq.max(st.applied + 1);
                 self.apply_pending = false;
             }
+            let d = char_data(&name).unwrap_or_default();
+            let complete = d.stats.is_some() && d.equip.is_some();
+            // What the calculator asked the player to open in the game is read now: once more in.
+            if complete && self.incomplete == Some(self.seq) && st.applied == self.seq {
+                self.seq += 1;
+                self.incomplete = None;
+            }
             let ver = version();
             let due = st.have != self.seq
                 || match self.pushed {
@@ -690,10 +727,12 @@ impl Worker {
                     Some((v, q, t)) => v != ver || q != self.seq || t.elapsed() > Duration::from_secs(60),
                 };
             if due {
-                let d = char_data(&name).unwrap_or_default();
                 let p = payload(&name, &d, &self.db, self.seq, now_secs());
                 s.eval(&format!("__roTracker.receive({})", p))?;
                 self.pushed = Some((ver, self.seq, Instant::now()));
+                if !complete {
+                    self.incomplete = Some(self.seq);
+                }
             }
             if st.ready {
                 format!("Rechner offen mit {}.", name)
@@ -918,6 +957,7 @@ mod tests {
             equip: Some(items()),
             equip_at: Some(1100),
             seen: items(),
+            ..Default::default()
         };
         let db = vec![DbItem { uuid: "u-1".into(), part: "shoes".into(), name: "Hill Patrol Boots".into() }];
         let p = payload("Brutalus", &d, &db, 3, 1200);
@@ -937,6 +977,27 @@ mod tests {
         // The items seen come in slot order (weapon first, as in the calculator).
         let seen: Vec<&str> = p["seen"].as_array().unwrap().iter().map(|i| i["slot"].as_str().unwrap()).collect();
         assert_eq!(seen, vec!["weaponr", "helm", "shoes"]);
+    }
+
+    #[test]
+    fn costumes_and_shadow_gear_go_to_one_place_each() {
+        let items = vec![
+            EquipItem { slot: Slot::CostumeTop, name: "[Costume] Drooping Argio".into(), refine: None, cut: false },
+            EquipItem { slot: Slot::ShadowArmor, name: "Shadow Armor".into(), refine: Some(5), cut: false },
+            EquipItem { slot: Slot::CostumeGarment, name: "[Costume] Baby Shark Bag".into(), refine: None, cut: false },
+        ];
+        let db = vec![DbItem { uuid: "c-1".into(), part: "costume".into(), name: "[Costume] Drooping Argio + [Costume] Baby Shark Bag".into() }];
+        let d = CharData { special: Some(items), special_at: Some(1000), ..Default::default() };
+        let p = payload("Holycashcow", &d, &db, 1, 1060);
+        assert_eq!(
+            p["special"],
+            json!([
+                { "slot": "costume", "idx": 11, "label": "Kostüme", "shown": "[Costume] Drooping Argio + [Costume] Baby Shark Bag", "refine": null, "uuid": "c-1" },
+                { "slot": "shadow", "idx": 10, "label": "Schatten", "shown": "+5 Shadow Armor", "refine": null, "uuid": null },
+            ])
+        );
+        assert_eq!(p["specialAge"], 60);
+        assert!(payload("Neu", &CharData::default(), &[], 1, 0)["special"].is_null());
     }
 
     #[test]

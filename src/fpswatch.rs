@@ -4,7 +4,7 @@
 
 use crate::perf;
 use grindwatch::config::data_dir;
-use grindwatch::fps::{self, FrameTimes, Gap, Meter, Recent, Summary, GAP, SEC};
+use grindwatch::fps::{self, FrameTimes, Gap, Meter, Summary, GAP, SEC};
 use std::collections::{HashMap, VecDeque};
 
 /// A gap's line waits this long after it ended: by then the other clients' gaps of the same
@@ -36,8 +36,6 @@ struct Pending {
 
 pub struct FpsWatch {
     meters: HashMap<isize, Meter>,
-    /// The last minute of each client, for the display.
-    minutes: HashMap<isize, Summary>,
     /// Visible share of each window in the running minute: sum and count of the looks.
     shown: HashMap<isize, (f32, u32)>,
     pending: Vec<Pending>,
@@ -56,7 +54,6 @@ impl FpsWatch {
         let into = now.second() as i64 * SEC + (now.nanosecond() % 1_000_000_000) as i64 / 100;
         Self {
             meters: HashMap::new(),
-            minutes: HashMap::new(),
             shown: HashMap::new(),
             pending: Vec::new(),
             written: HashMap::new(),
@@ -71,7 +68,6 @@ impl FpsWatch {
         let now = fps::clock();
         let mut lines = String::new();
         self.meters.retain(|id, _| batches.iter().any(|b| b.hwnd == *id));
-        self.minutes.retain(|id, _| batches.iter().any(|b| b.hwnd == *id));
         self.shown.retain(|id, _| batches.iter().any(|b| b.hwnd == *id));
         let share = |id: isize| shares.iter().find(|(h, _)| *h == id).map(|(_, s)| *s);
         for b in &batches {
@@ -115,7 +111,6 @@ impl FpsWatch {
                 let shown = self.shown.remove(&id).filter(|s| s.1 > 0).map(|(sum, n)| sum / n as f32);
                 let Some(s) = self.meters.get_mut(&id).and_then(|m| m.summary(until)) else { continue };
                 lines.push_str(&minute_line(&who(id), id, wall(until - 60 * SEC, now), shown, &s));
-                self.minutes.insert(id, s);
             }
             self.minute_end += 60 * SEC;
             self.written.clear();
@@ -123,16 +118,6 @@ impl FpsWatch {
         if !lines.is_empty() {
             write(&lines);
         }
-    }
-
-    /// What the display shows of client `id`: the rate now and the gaps of the last minute,
-    /// and the last whole minute.
-    pub fn view(&self, id: isize) -> Option<FpsView> {
-        let recent = self.meters.get(&id)?.recent(fps::clock());
-        if recent.fps.is_none() && recent.gaps == 0 && recent.frozen.is_none() {
-            return None;
-        }
-        Some(FpsView { recent, minute: self.minutes.get(&id).cloned() })
     }
 
     fn gap_line(&self, p: &Pending, now: i64) -> String {
@@ -160,40 +145,6 @@ impl FpsWatch {
             cell(&other),
             cell(&others.join(", ")),
         )
-    }
-}
-
-/// What the display shows of one client.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FpsView {
-    pub recent: Recent,
-    /// The last whole minute.
-    pub minute: Option<Summary>,
-}
-
-impl FpsView {
-    /// Gaps in the last minute, or a client that shows nothing right now.
-    pub fn troubled(&self) -> bool {
-        self.recent.gaps > 0 || self.recent.frozen.is_some()
-    }
-
-    /// The display's line: the rate now, the worst second of the last minute, its gaps.
-    pub fn text(&self) -> String {
-        let secs = |d: i64| dec(d as f64 / SEC as f64, 1);
-        let r = &self.recent;
-        if let Some(f) = r.frozen {
-            return format!("kein neues Bild seit {} s", secs(f));
-        }
-        let mut t = r.fps.map_or("–".to_string(), |f| format!("{:.0} Bilder/s", f));
-        if let Some(w) = self.minute.as_ref().and_then(|m| m.worst) {
-            t.push_str(&format!(", schlechteste Sekunde {}", w));
-        }
-        match r.gaps {
-            0 => t.push_str(", keine Aussetzer"),
-            1 => t.push_str(&format!(", 1 Aussetzer ({} s)", secs(r.longest))),
-            n => t.push_str(&format!(", {} Aussetzer (längster {} s)", n, secs(r.longest))),
-        }
-        t
     }
 }
 
@@ -262,19 +213,5 @@ mod tests {
         let line = minute_line(&Who::default(), 0x1a, at, None, &Summary { gaps: 0, longest: 0, ..s });
         let cells: Vec<&str> = line.trim_end().split(';').collect();
         assert_eq!(&cells[3..10], &["Client 1a", "", "", "50,0", "31", "0", ""]);
-    }
-
-    #[test]
-    fn the_display_line_says_rate_worst_second_and_gaps() {
-        let ms = SEC / 1000;
-        let minute = Some(Summary { frames: 3000, watched: 60.0, worst: Some(31), gaps: 2, longest: 820 * ms });
-        let v = FpsView { recent: Recent { fps: Some(57.6), gaps: 2, longest: 820 * ms, frozen: None }, minute: minute.clone() };
-        assert_eq!(v.text(), "58 Bilder/s, schlechteste Sekunde 31, 2 Aussetzer (längster 0,8 s)");
-        assert!(v.troubled());
-        let calm = FpsView { recent: Recent { fps: Some(55.0), ..Default::default() }, minute: None };
-        assert_eq!(calm.text(), "55 Bilder/s, keine Aussetzer");
-        assert!(!calm.troubled());
-        let frozen = FpsView { recent: Recent { fps: Some(55.0), frozen: Some(2100 * ms), ..Default::default() }, minute };
-        assert_eq!(frozen.text(), "kein neues Bild seit 2,1 s");
     }
 }

@@ -94,11 +94,57 @@ pub fn own_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> bool {
     true
 }
 
+/// The character's own equipment window found by its title ("Equipped Items", see [`own_window`])
+/// anywhere in the picture, as `portrait::equip_panel` gives it (`bx`, `top`): for the tabs
+/// without the striped preview that `equip_panel` looks for ("Special Eq...", the costumes).
+/// First a coarse look for the title bar's light blue (every 8th column of every 4th row, runs of
+/// at least `TITLE_RUN` of those points in a row), then the title is looked for exactly only
+/// around such runs: under a millisecond for a picture without one.
+pub fn find_own_window(frame: &crate::imageops::Rgba) -> Option<(u32, u32)> {
+    const STEP: (u32, u32) = (8, 4);
+    const TITLE_RUN: u32 = 12;
+    let blue = |p: [u8; 4]| p[2] > 190 && p[2] as i32 > p[0] as i32 + 20 && p[1] > 150;
+    let (dx, dy) = (WINDOW_LEFT + OWN_TITLE_AT.0, WINDOW_TOP + OWN_TITLE_AT.1);
+    let (tw, th) = (OWN_TITLE[0].len() as i32, OWN_TITLE.len() as i32);
+    let mut tried = std::collections::HashSet::new();
+    for y in (0..frame.h).step_by(STEP.1 as usize) {
+        let mut run = 0;
+        for x in (0..frame.w).step_by(STEP.0 as usize) {
+            run = if blue(frame.px(x, y)) { run + 1 } else { 0 };
+            if run < TITLE_RUN {
+                continue;
+            }
+            // A stretch of title bar: its left end is the window's, the title text a few rows
+            // around this row.
+            let x0 = (x as i32 - (STEP.0 * TITLE_RUN) as i32 - STEP.0 as i32).max(0);
+            if !tried.insert((x0 / 64, y / 16)) {
+                continue;
+            }
+            for ty in (y as i32 - TITLE_H - th).max(0)..(y as i32 + TITLE_H).min(frame.h as i32 - th) {
+                for tx in (x0 - 24).max(0)..(x0 + 40).min(frame.w as i32 - tw) {
+                    let (bx, top) = (tx - dx, ty - dy);
+                    if bx >= 0 && top >= 0 && own_window(frame, bx as u32, top as u32) {
+                        return Some((bx as u32, top as u32));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Which tab of the equipment window is open, from the line under the tab strip (a few rows above
 /// the item list at `top`). `Some(true)`: the first tab, the worn equipment; `Some(false)`:
 /// another tab (costumes, shadow gear, titles), whose names are no gear for the calculator;
 /// `None`: the line is not to be seen (covered, another skin), so nothing can be told.
 pub fn normal_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<bool> {
+    open_tab(frame, bx, top).map(|t| t == 0)
+}
+
+/// Which of the four tabs of the equipment window is open (0 the worn gear, 1 "Special Eq..." with
+/// the costumes and the shadow gear), from the line under the tab strip; `None` where it is not to
+/// be seen.
+pub fn open_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<usize> {
     let left = bx as i32 + WINDOW_LEFT;
     for y in (top as i32 - 6).max(0)..top as i32 {
         // Share of line pixels under each tab, without its edge columns.
@@ -115,7 +161,7 @@ pub fn normal_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<bo
             .collect();
         let gaps: Vec<usize> = (0..4).filter(|&t| shares[t] < 0.2).collect();
         if gaps.len() == 1 && shares.iter().filter(|&&v| v > 0.8).count() == 3 {
-            return Some(gaps[0] == 0);
+            return Some(gaps[0]);
         }
     }
     None
@@ -134,6 +180,20 @@ pub enum Slot {
     Shield,
     Shoes,
     AccRight,
+    /// The second tab ("Special Eq..."): the costumes in the head and garment places, the shadow
+    /// gear in the others, as on the first tab (Drooping Argiope top left, Baby Shark Bag in the
+    /// garment's row in portrait_equip_special.png). The calculator has one place for all
+    /// costumes and one for all shadow gear.
+    CostumeTop,
+    CostumeLow,
+    ShadowWeapon,
+    CostumeGarment,
+    ShadowAccLeft,
+    CostumeMid,
+    ShadowArmor,
+    ShadowShield,
+    ShadowShoes,
+    ShadowAccRight,
 }
 
 impl Slot {
@@ -143,6 +203,29 @@ impl Slot {
     /// The slot at `row` (0..5) of the left (`right == false`) or right column.
     pub fn at(right: bool, row: usize) -> Option<Slot> {
         (row < ROWS).then(|| Self::ALL[row + if right { ROWS } else { 0 }])
+    }
+
+    pub const SPECIAL: [Slot; 10] = [
+        Slot::CostumeTop,
+        Slot::CostumeLow,
+        Slot::ShadowWeapon,
+        Slot::CostumeGarment,
+        Slot::ShadowAccLeft,
+        Slot::CostumeMid,
+        Slot::ShadowArmor,
+        Slot::ShadowShield,
+        Slot::ShadowShoes,
+        Slot::ShadowAccRight,
+    ];
+
+    /// The slot at `row` of a column of the second tab.
+    pub fn special_at(right: bool, row: usize) -> Option<Slot> {
+        (row < ROWS).then(|| Self::SPECIAL[row + if right { ROWS } else { 0 }])
+    }
+
+    /// A costume (the calculator's one place for all of them).
+    pub fn costume(self) -> bool {
+        matches!(self, Slot::CostumeTop | Slot::CostumeMid | Slot::CostumeLow | Slot::CostumeGarment)
     }
 
     /// Index of the slot in the calculator's `equipspartlist`, and its id there.
@@ -158,6 +241,8 @@ impl Slot {
             Slot::Shoes => (7, "shoes"),
             Slot::AccLeft => (8, "acc1"),
             Slot::AccRight => (9, "acc2"),
+            Slot::ShadowWeapon | Slot::ShadowShield | Slot::ShadowArmor | Slot::ShadowShoes | Slot::ShadowAccLeft | Slot::ShadowAccRight => (10, "shadow"),
+            Slot::CostumeTop | Slot::CostumeMid | Slot::CostumeLow | Slot::CostumeGarment => (11, "costume"),
         }
     }
 
@@ -173,6 +258,15 @@ impl Slot {
             Slot::Shoes => "Schuhe",
             Slot::AccLeft => "Accessoire 1",
             Slot::AccRight => "Accessoire 2",
+            Slot::CostumeTop => "Kostüm oben",
+            Slot::CostumeMid => "Kostüm Mitte",
+            Slot::CostumeLow => "Kostüm unten",
+            Slot::CostumeGarment => "Kostüm Umhang",
+            Slot::ShadowWeapon => "Schatten Waffe",
+            Slot::ShadowShield => "Schatten Schild",
+            Slot::ShadowArmor => "Schatten Rüstung",
+            Slot::ShadowShoes => "Schatten Schuhe",
+            Slot::ShadowAccLeft | Slot::ShadowAccRight => "Schatten Accessoire",
         }
     }
 
@@ -186,6 +280,8 @@ impl Slot {
             "armor" => 4,
             "robe" => 5,
             "shoes" => 6,
+            "shadow" => 7,
+            "costume" => 8,
             _ => 0,
         }
     }
@@ -329,7 +425,13 @@ fn one_per_item(items: Vec<EquipItem>) -> Vec<EquipItem> {
         let twin = out.iter().any(|o| {
             let pair = matches!(
                 (o.slot, it.slot),
-                (Slot::HeadTop, Slot::HeadMid) | (Slot::HeadTop, Slot::HeadLow) | (Slot::HeadMid, Slot::HeadLow) | (Slot::Weapon, Slot::Shield)
+                (Slot::HeadTop, Slot::HeadMid)
+                    | (Slot::HeadTop, Slot::HeadLow)
+                    | (Slot::HeadMid, Slot::HeadLow)
+                    | (Slot::Weapon, Slot::Shield)
+                    | (Slot::CostumeTop, Slot::CostumeMid)
+                    | (Slot::CostumeTop, Slot::CostumeLow)
+                    | (Slot::CostumeMid, Slot::CostumeLow)
             );
             pair && norm(&o.name) == norm(&it.name)
         });
@@ -491,6 +593,15 @@ pub fn text_areas(bx: u32, top: u32) -> [(i32, i32, u32, u32); 2] {
 /// any slot's pixels do not give its name exactly (the cursor or a tooltip over the window); the
 /// next scan reads it again.
 pub fn pixel_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<Vec<EquipItem>> {
+    pixel_tab(frame, bx, top, Slot::at)
+}
+
+/// [`pixel_window`] for the second tab, the costumes and the shadow gear ([`Slot::special_at`]).
+pub fn pixel_special(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<Vec<EquipItem>> {
+    pixel_tab(frame, bx, top, Slot::special_at)
+}
+
+fn pixel_tab(frame: &crate::imageops::Rgba, bx: u32, top: u32, slot_at: fn(bool, usize) -> Option<Slot>) -> Option<Vec<EquipItem>> {
     let mut items = Vec::new();
     for (right, (x0, x1)) in [(false, PIXEL_LEFT), (true, PIXEL_RIGHT)] {
         let (xa, xb) = (bx as i32 + x0, bx as i32 + x1);
@@ -504,7 +615,7 @@ pub fn pixel_window(frame: &crate::imageops::Rgba, bx: u32, top: u32) -> Option<
             let joined = join_lines(&lines);
             let (refine, rest) = split_refine(&joined);
             let (name, cut) = clean_name(&rest);
-            if let (Some(slot), false) = (Slot::at(right, row), name.is_empty()) {
+            if let (Some(slot), false) = (slot_at(right, row), name.is_empty()) {
                 items.push(EquipItem { slot, name, refine, cut });
             }
         }
@@ -646,182 +757,67 @@ impl StatusRead {
     }
 }
 
-/// OCR lines on the same text row merged into one, left to right: a label and its value often
-/// come as separate lines.
-pub fn merge_rows(lines: &[TextLine]) -> Vec<TextLine> {
-    let mut ls: Vec<TextLine> = lines.iter().filter(|l| !l.text.trim().is_empty()).cloned().collect();
-    ls.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let mut rows: Vec<Vec<TextLine>> = Vec::new();
-    for l in ls {
-        let cy = l.y + l.h / 2.0;
-        let row = rows.iter_mut().find(|r| {
-            let last = r.last().unwrap();
-            let rc = last.y + last.h / 2.0;
-            let gap = l.x - (last.x + last.w);
-            (rc - cy).abs() <= last.h.max(l.h) * 0.45 && gap < 70.0 && gap > -10.0
-        });
-        match row {
-            Some(r) => r.push(l),
-            None => rows.push(vec![l]),
-        }
-    }
-    rows.into_iter()
-        .map(|r| {
-            let x = r.iter().map(|l| l.x).fold(f32::MAX, f32::min);
-            let y = r.iter().map(|l| l.y).fold(f32::MAX, f32::min);
-            let x1 = r.iter().map(|l| l.x + l.w).fold(f32::MIN, f32::max);
-            let y1 = r.iter().map(|l| l.y + l.h).fold(f32::MIN, f32::max);
-            TextLine { text: r.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "), x, y, w: x1 - x, h: y1 - y }
-        })
-        .collect()
-}
+/// The status window (Alt+A) as the client draws it: the six labels ("Str" .. "Luk") in a column,
+/// navy in a bold font, one row every 16 px; right of each label a grey box with the base value
+/// and, from a fixed column, the bonus ("40+23", "1  +7"), in another font (see
+/// `uifont::find_status_label`, `uifont::read_status_number`). Measured on Holycashcow's window of
+/// 2026-10-16 17:46 (grindwatch-data fixtures/status_window.png): labels at pen x, the base 30
+/// columns after it, the "+" of the bonus 43 after it, the box's right border 68 after it; the
+/// numbers in the labels' cell rows. The bonus is drawn on its own (one column more than right
+/// after "40"), so the two are read apart; where the "+" stands is found, not assumed, should a
+/// base of three digits move it.
+const STAT_LABELS: [&str; 6] = ["Str", "Agi", "Vit", "Int", "Dex", "Luk"];
+const STAT_LABEL_INK: [u8; 3] = [41, 57, 99];
+const STAT_ROW: i32 = 16;
+const STAT_BASE_DX: i32 = 30;
+const STAT_BOX_END_DX: i32 = 68;
+/// The labels' 2 px strokes are hit by a look at every second column of every fourth row: where
+/// none is navy, there is no status window (the whole picture is not searched).
+const STAT_SAMPLE: (usize, usize) = (2, 4);
 
-/// Which stat a word is, allowing the usual OCR slips (l/1/| for I, 0 for O, 5 for S).
-fn stat_label(word: &str) -> Option<usize> {
-    let mut c: Vec<char> = word
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '|')
-        .map(|c| match c.to_ascii_uppercase() {
-            '0' => 'O',
-            '5' => 'S',
-            u => u,
-        })
-        .collect();
-    if c.len() != 3 {
-        return None;
-    }
-    // An I read as l, 1 or | ("lnt", "Vlt", "Ag1"); the L of LUK stays.
-    let is_i = |x: char| matches!(x, 'L' | '1' | '|');
-    if is_i(c[0]) && c[1] == 'N' {
-        c[0] = 'I';
-    }
-    if c[0] == 'V' && is_i(c[1]) {
-        c[1] = 'I';
-    }
-    if c[0] == 'A' && c[1] == 'G' && is_i(c[2]) {
-        c[2] = 'I';
-    }
-    let w: String = c.into_iter().collect();
-    STATS.iter().position(|s| *s == w)
-}
-
-/// "90 + 12", "90+12", "90 +12 3" (the cost of the next point may follow), "90".
-fn stat_value(rest: &str) -> Option<(u32, u32)> {
-    let t: String = rest.chars().map(|c| match c {
-        'O' | 'o' => '0',
-        'l' | 'I' | '|' => '1',
-        '＋' => '+',
-        c => c,
-    }).collect();
-    let mut nums = Vec::new();
-    let mut plus_at = None;
-    let mut cur = String::new();
-    for c in t.chars() {
-        if c.is_ascii_digit() {
-            cur.push(c);
-            continue;
-        }
-        if !cur.is_empty() {
-            nums.push(cur.parse::<u32>().ok()?);
-            cur.clear();
-        }
-        if c == '+' && plus_at.is_none() {
-            plus_at = Some(nums.len());
-        }
-        if c.is_alphabetic() {
-            break;
+/// The six stats of the status window, read from its pixels; `None` where no status window is
+/// open, and where any of the six does not read exactly (the cursor or another window over it).
+/// Nothing is guessed: the six labels must stand in their column one below the other, each value
+/// must be a number, the bonus one with its "+".
+pub fn pixel_status(frame: &crate::imageops::Rgba) -> Option<StatusRead> {
+    use crate::uifont;
+    let label = |p: [u8; 4]| p[0] == STAT_LABEL_INK[0] && p[1] == STAT_LABEL_INK[1] && p[2] == STAT_LABEL_INK[2];
+    let black = |p: [u8; 4]| uifont::is_black(p);
+    let (w, h) = (frame.w as i32, frame.h as i32);
+    // Where the labels' navy is: the search goes over that part of the picture only.
+    let mut navy: Option<(i32, i32, i32, i32)> = None;
+    for y in (0..frame.h).step_by(STAT_SAMPLE.1) {
+        for x in (0..frame.w).step_by(STAT_SAMPLE.0) {
+            if label(frame.px(x, y)) {
+                let (x, y) = (x as i32, y as i32);
+                navy = Some(navy.map_or((x, y, x, y), |(a, b, c, d)| (a.min(x), b.min(y), c.max(x), d.max(y))));
+            }
         }
     }
-    if !cur.is_empty() {
-        nums.push(cur.parse::<u32>().ok()?);
-    }
-    let base = *nums.first()?;
-    let bonus = match plus_at {
-        Some(1) => nums.get(1).copied().unwrap_or(0),
-        _ => 0,
-    };
-    ((1..=150).contains(&base) && bonus <= 300).then_some((base, bonus))
-}
-
-/// The result of looking for the status window in OCR lines of a whole client.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StatusScan {
-    /// All six (or five of them, the window partly covered) stats with values in one column.
-    pub read: Option<StatusRead>,
-    /// Where stat labels were seen (left, top, right, bottom), even without readable values:
-    /// the area a debug picture is cut from.
-    pub area: Option<(f32, f32, f32, f32)>,
-    /// How many different stat labels were seen.
-    pub labels: usize,
-}
-
-/// Looks for the six stat rows of the status window: label words at the start of rows that
-/// stand in one column, one below the other.
-pub fn parse_status(lines: &[TextLine]) -> StatusScan {
-    let rows = merge_rows(lines);
-    let mut hits: Vec<(usize, &TextLine, Option<(u32, u32)>)> = Vec::new();
-    for r in &rows {
-        let t = r.text.trim();
-        let mut words = t.split_whitespace();
-        let Some(first) = words.next() else { continue };
-        // "Str90" without a space.
-        let (label, rest) = match stat_label(first) {
-            Some(i) => (Some(i), t[first.len()..].to_string()),
-            None if first.len() > 3 && first.is_char_boundary(3) => (stat_label(&first[..3]), t[3..].to_string()),
-            None => (None, String::new()),
-        };
-        if let Some(i) = label {
-            hits.push((i, r, stat_value(&rest)));
-        }
-    }
-    let mut scan = StatusScan::default();
-    if hits.is_empty() {
-        return scan;
-    }
-    // The column with the most different labels: rows starting within a few pixels.
-    let mut best: Vec<&(usize, &TextLine, Option<(u32, u32)>)> = Vec::new();
-    for h in &hits {
-        let col: Vec<_> = hits.iter().filter(|o| (o.1.x - h.1.x).abs() <= 12.0).collect();
-        let distinct = |v: &Vec<&(usize, &TextLine, Option<(u32, u32)>)>| {
-            let mut s: Vec<usize> = v.iter().map(|x| x.0).collect();
-            s.sort();
-            s.dedup();
-            s.len()
-        };
-        if distinct(&col) > distinct(&best) {
-            best = col;
-        }
-    }
-    let mut labels: Vec<usize> = best.iter().map(|x| x.0).collect();
-    labels.sort();
-    labels.dedup();
-    scan.labels = labels.len();
-    let l = best.iter().map(|x| x.1.x).fold(f32::MAX, f32::min);
-    let t = best.iter().map(|x| x.1.y).fold(f32::MAX, f32::min);
-    let r = best.iter().map(|x| x.1.x + x.1.w).fold(f32::MIN, f32::max);
-    let b = best.iter().map(|x| x.1.y + x.1.h).fold(f32::MIN, f32::max);
-    if scan.labels >= 3 {
-        scan.area = Some((l, t, r, b));
-    }
-    // In window order (STR at the top, LUK at the bottom) and evenly spaced: not six stray words.
-    let mut ordered: Vec<_> = best.iter().filter(|x| x.2.is_some()).collect();
-    ordered.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-    let in_order = ordered.windows(2).all(|w| w[0].0 < w[1].0);
+    let (x0, y0, x1, _) = navy?;
+    let (pen, top) = uifont::find_status_label(frame, STAT_LABELS[0], ((x0 - 8).max(0), (x1 + 8).min(w)), ((y0 - 16).max(0), (y0 + 8).min(h - STAT_ROW * 6)), &label)?;
     let mut read = StatusRead::default();
-    for x in &ordered {
-        read.stats[x.0] = x.2;
+    for (i, name) in STAT_LABELS.iter().enumerate() {
+        let row = top + STAT_ROW * i as i32;
+        uifont::find_status_label(frame, name, (pen, pen + 1), (row, row + 1), &label)?;
+        read.stats[i] = Some(stat_value(frame, pen + STAT_BASE_DX, row, pen + STAT_BOX_END_DX, &black)?);
     }
-    if in_order && read.found() >= 5 {
-        let ys: Vec<f32> = ordered.iter().map(|x| x.1.y).collect();
-        let steps: Vec<f32> = ys.windows(2).map(|w| w[1] - w[0]).collect();
-        let min = steps.iter().copied().fold(f32::MAX, f32::min);
-        let max = steps.iter().copied().fold(f32::MIN, f32::max);
-        // A missing row doubles one step.
-        if min > 4.0 && max <= min * 2.3 {
-            scan.read = Some(read);
+    Some(read)
+}
+
+/// The base and the bonus in a stat's box, from the base's pen `pen` to the box's border `end`:
+/// the one place the box splits into a number and a "+" with a number.
+fn stat_value(frame: &crate::imageops::Rgba, pen: i32, row: i32, end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<(u32, u32)> {
+    let mut found = None;
+    for plus in pen + 6..end - 6 {
+        let Some(bonus) = crate::uifont::read_status_number(frame, plus, row, end, ink) else { continue };
+        let (Some(bonus), Some(base)) = (bonus.strip_prefix('+').and_then(|b| b.parse::<u32>().ok()), crate::uifont::read_status_number(frame, pen, row, plus, ink)) else { continue };
+        let Ok(base) = base.trim().parse::<u32>() else { continue };
+        if found.replace((base, bonus)).is_some_and(|f| f != (base, bonus)) {
+            return None;
         }
     }
-    scan
+    found
 }
 
 /// "Base Lv. 53  Job Lv. 54" (the label of the EXP strip) → 54. OCR mangles the small "Lv."
@@ -1059,6 +1055,29 @@ mod tests {
     }
 
     #[test]
+    fn costume_tab_read_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        // Holycashcow's equipment window on its second tab: no striped preview, found by its title.
+        let f = crate::imageops::load_png_rgba(&crate::testdata::path().join("portrait_equip_special.png")).unwrap();
+        assert_eq!(crate::portrait::equip_panel(&f), None);
+        let (bx, top) = find_own_window(&f).expect("window");
+        assert_eq!(open_tab(&f, bx, top), Some(1));
+        let items = pixel_special(&f, bx, top).expect("costumes");
+        let shown: Vec<(Slot, String)> = items.iter().map(|i| (i.slot, i.shown())).collect();
+        assert_eq!(shown, vec![(Slot::CostumeTop, "[Costume] Drooping Argio".to_string()), (Slot::CostumeGarment, "[Costume] Baby Shark Bag".into())]);
+        // The first tab's windows are found by their title as well, where equip_panel finds them.
+        for name in ["portrait_equip0.png", "portrait_equip3.png"] {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
+            assert_eq!(find_own_window(&f), crate::portrait::equip_panel(&f), "{name}");
+            let (bx, top) = find_own_window(&f).unwrap();
+            assert_eq!(open_tab(&f, bx, top), Some(0), "{name}");
+        }
+        // No equipment window: none found.
+        let other = crate::imageops::load_png_rgba(&crate::testdata::path().join("status_window.png")).unwrap();
+        assert_eq!(find_own_window(&other), None);
+    }
+
+    #[test]
     fn levels_of_the_exp_strip_from_its_pixels() {
         // "Base Lv. 64" in white and "Job Lv. 65" in cyan on the label's dark tab.
         let mut f = crate::imageops::Rgba::new(1280, 960);
@@ -1156,31 +1175,66 @@ mod tests {
     }
 
     #[test]
-    fn status_window_rows() {
-        // Labels and values as separate OCR lines, as Windows OCR splits wide gaps.
-        let mut ls = Vec::new();
-        for (i, (l, v)) in [("Str", "90 + 12"), ("Agi", "1 + 3"), ("Vit", "50+7"), ("lnt", "1 + 0"), ("Dex", "45 + 10 5"), ("Luk", "1 + 0")].iter().enumerate() {
-            let y = 300.0 + i as f32 * 16.0;
-            ls.push(line(l, 410.0, y));
-            ls.push(line(v, 440.0, y + 1.0));
+    fn status_window_read_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        // Holycashcow's status window: Str 40+23, Agi 79+20, Vit 1+7, Int 22+27, Dex 13+25, Luk 4+2.
+        let f = crate::imageops::load_png_rgba(&crate::testdata::path().join("status_window.png")).unwrap();
+        let read = pixel_status(&f).expect("status window");
+        assert_eq!(read.stats, [Some((40, 23)), Some((79, 20)), Some((1, 7)), Some((22, 27)), Some((13, 25)), Some((4, 2))]);
+        // Something over a value: nothing rather than a wrong number.
+        let (pen, top) = crate::uifont::find_status_label(&f, "Str", (0, f.w as i32), (0, f.h as i32), &|p| p[..3] == STAT_LABEL_INK).unwrap();
+        let mut covered = f.clone();
+        for (x, y) in [(pen + STAT_BASE_DX + 2, top + 5), (pen + STAT_BASE_DX + 3, top + 5)] {
+            let i = ((y as u32 * covered.w + x as u32) * 4) as usize;
+            covered.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
         }
-        // Other text of the screen.
-        ls.push(line("Atk 120 + 30", 520.0, 300.0));
-        ls.push(line("str 5 in the chat", 10.0, 700.0));
-        let scan = parse_status(&ls);
-        let read = scan.read.expect("status read");
-        assert_eq!(read.stats, [Some((90, 12)), Some((1, 3)), Some((50, 7)), Some((1, 0)), Some((45, 10)), Some((1, 0))]);
-        assert_eq!(scan.labels, 6);
-        let (l, t, _, b) = scan.area.unwrap();
-        assert!(l <= 410.0 && t <= 300.0 && b >= 380.0);
+        assert_eq!(pixel_status(&covered), None);
+        // No status window: nothing.
+        let other = crate::imageops::load_png_rgba(&crate::testdata::path().join("portrait_equip0.png")).unwrap();
+        assert_eq!(pixel_status(&other), None);
     }
 
     #[test]
-    fn stray_stat_words_are_no_status_window() {
-        let ls = vec![line("Str 5", 10.0, 600.0), line("Int 9", 300.0, 610.0), line("Luk 2", 10.0, 200.0)];
-        let scan = parse_status(&ls);
-        assert!(scan.read.is_none());
-        assert!(scan.area.is_none());
+    fn status_window_drawn_in_its_fonts() {
+        // The window as the client draws it, with values the capture does not have (6, 8, 100;
+        // the "+" after a base of three digits a digit further right).
+        const STAT_BONUS_DX: i32 = 43;
+        let mut f = crate::imageops::Rgba::new(400, 200);
+        for p in f.data.chunks_exact_mut(4) {
+            p.copy_from_slice(&[247, 247, 247, 255]);
+        }
+        let ink = [STAT_LABEL_INK[0], STAT_LABEL_INK[1], STAT_LABEL_INK[2], 255];
+        let values = [("68", "+18"), ("9", "+0"), ("100", "+6"), ("6", "+86"), ("88", "+108"), ("1", "+1")];
+        for (i, (name, (base, bonus))) in STAT_LABELS.iter().zip(values).enumerate() {
+            let (pen, top) = (20, 30 + STAT_ROW * i as i32);
+            crate::uifont::paint_status(&mut f, pen, top, name, true, ink).unwrap();
+            crate::uifont::paint_status(&mut f, pen + STAT_BASE_DX, top, base, false, [0, 0, 0, 255]).unwrap();
+            crate::uifont::paint_status(&mut f, pen + STAT_BONUS_DX + if base.len() > 2 { 6 } else { 0 }, top, bonus, false, [0, 0, 0, 255]).unwrap();
+        }
+        assert_eq!(pixel_status(&f).unwrap().stats, [Some((68, 18)), Some((9, 0)), Some((100, 6)), Some((6, 86)), Some((88, 108)), Some((1, 1))]);
+        // A base of three digits that moves the bonus a column on.
+        let mut two = crate::imageops::Rgba::new(400, 200);
+        for p in two.data.chunks_exact_mut(4) {
+            p.copy_from_slice(&[247, 247, 247, 255]);
+        }
+        let values = [("68", "+18"), ("9", "+0"), ("99", "+6"), ("6", "+86"), ("88", "+108"), ("1", "+1")];
+        for (i, (name, (base, bonus))) in STAT_LABELS.iter().zip(values).enumerate() {
+            let (pen, top) = (20, 30 + STAT_ROW * i as i32);
+            crate::uifont::paint_status(&mut two, pen, top, name, true, ink).unwrap();
+            crate::uifont::paint_status(&mut two, pen + STAT_BASE_DX, top, base, false, [0, 0, 0, 255]).unwrap();
+            crate::uifont::paint_status(&mut two, pen + STAT_BONUS_DX, top, bonus, false, [0, 0, 0, 255]).unwrap();
+        }
+        assert_eq!(pixel_status(&two).unwrap().stats, [Some((68, 18)), Some((9, 0)), Some((99, 6)), Some((6, 86)), Some((88, 108)), Some((1, 1))]);
+        // A label out of its column: not the status window.
+        let mut moved = two.clone();
+        for y in 30 + STAT_ROW * 2..30 + STAT_ROW * 3 {
+            for x in 0..60 {
+                let i = ((y as u32 * moved.w + x) * 4) as usize;
+                moved.data[i..i + 4].copy_from_slice(&[247, 247, 247, 255]);
+            }
+        }
+        crate::uifont::paint_status(&mut moved, 22, 30 + STAT_ROW * 2, "Vit", true, ink).unwrap();
+        assert_eq!(pixel_status(&moved), None);
     }
 
     #[test]
