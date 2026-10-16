@@ -19,6 +19,7 @@ use grindwatch::hud::{self, AutoHunt};
 use grindwatch::hunt::{HuntConfig, HuntStatus, IncidentKind};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, save_png_rgba, Rgba, OCR_PAD};
 use grindwatch::namebook::{self, NameBook};
+use grindwatch::marketreport;
 use grindwatch::namereport;
 use grindwatch::windownames;
 use grindwatch::names;
@@ -363,14 +364,28 @@ pub struct ConvItem {
     pub uses: u32,
 }
 
+/// A character's stay on the map it farms (see `grindwatch::mapstay`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StayView {
+    pub map: String,
+    /// Since when (clock time: "14:05", or "15.10. 22:10" on another day).
+    pub since: String,
+    /// Its own kills with the seconds they were counted in, and the loot's value with the seconds
+    /// of hunting.
+    pub kills: u64,
+    pub kill_secs: f64,
+    pub zeny: u64,
+    pub zeny_secs: f64,
+    /// Seconds since it left that map, while it visits another one.
+    pub away: Option<f64>,
+}
+
 /// (`Default` only for tests: a character with nothing read yet.)
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub struct CharView {
     /// Stable per client window; used by the UI for selection.
     pub id: isize,
-    /// The client's frame rate and its gaps (`fpswatch`), once its pictures are watched.
-    pub fps: Option<crate::fpswatch::FpsView>,
     pub name: String,
     pub level: Option<u32>,
     pub map: Option<String>,
@@ -451,6 +466,8 @@ pub struct CharView {
     /// NPC value of all loot since the recording started (all maps, kept across restarts), and
     /// the day it started.
     pub zeny_total: Option<(u64, String, f64)>,
+    /// Kills and loot on the map it farms, since it came there (see `grindwatch::mapstay`).
+    pub stay: Option<StayView>,
     pub loot_zeny: u64,
     /// Monsters this character hit (each counted once, see `grindwatch::mobbars`), and per hour.
     /// Kills of the current measurement (the score), all kills since recording, when the
@@ -1219,6 +1236,17 @@ struct Client {
     market_front_at: f64,
     /// Store rows read while the map was not known: they go out with it (see `market::Held`).
     market_held: grindwatch::market::Held,
+    /// Rows of `market_held` dropped since the last market scan and why, for the market log.
+    market_drops: Vec<String>,
+    /// The client's lines of the market log this run (as in `debug/markt-protokoll.txt`), for a
+    /// report to the market server (`marketreport`), and when the first came; the store rows it
+    /// read and handed on; whether it reported; its newest tuning picture of a store (PNG).
+    market_lines: VecDeque<String>,
+    market_since: Option<f64>,
+    market_read: usize,
+    market_out: usize,
+    market_reported: bool,
+    market_picture: Option<Vec<u8>>,
     /// Every chat window of the client, each with its own line memory (see `grindwatch::chatwins`).
     chats: ChatWins,
     map: Option<String>,
@@ -1527,6 +1555,13 @@ impl Client {
             last_scan: -1e9,
             market_front_at: -1e9,
             market_held: Default::default(),
+            market_drops: Vec::new(),
+            market_lines: VecDeque::new(),
+            market_since: None,
+            market_read: 0,
+            market_out: 0,
+            market_reported: false,
+            market_picture: None,
             chats: ChatWins::default(),
             map: None,
             map_reads: VecDeque::new(),
@@ -1697,7 +1732,7 @@ impl Client {
         self.map_reads.clear();
         self.map_fp = None;
         self.map_fresh = false;
-        self.market_held.clear();
+        self.drop_held("Lobby (ausgeloggt)");
         self.autohunt = None;
         self.hunt_on_map = None;
         self.hp = None;
@@ -1714,6 +1749,15 @@ impl Client {
         self.stats.rt.hunt.last_gain = None;
     }
 
+    /// Drops the rows waiting for the map (read somewhere else than where the character is now),
+    /// with a line for the market log: they never reach the server, so the log says it.
+    fn drop_held(&mut self, why: &str) {
+        if !self.market_held.is_empty() {
+            self.market_drops.push(format!("verworfen: {} Zeilen, die auf die Map gewartet haben: {}", self.market_held.len(), why));
+        }
+        self.market_held.clear();
+    }
+
     /// Another character took over the client: nothing the client showed of the one before
     /// (map, autohunt, position, weight trend, kill bars) carries over, so no map change between
     /// the two counts as a death and no weight of one is logged for the other.
@@ -1721,7 +1765,7 @@ impl Client {
         self.map = None;
         self.map_reads.clear();
         self.map_fresh = false;
-        self.market_held.clear();
+        self.drop_held("ein anderer Char im Fenster");
         self.map_fp = None;
         self.map_scan = 0;
         self.autohunt = None;
@@ -2287,6 +2331,21 @@ fn loot_log_path() -> PathBuf {
 
 fn kills_path() -> PathBuf {
     data_dir().join("kills-gesamt.json")
+}
+
+fn stays_path() -> PathBuf {
+    data_dir().join("map-gesamt.json")
+}
+
+/// When a stay on a map began, as shown: the time of day, with the day when it was not today.
+fn stay_since(unix: i64) -> String {
+    use chrono::TimeZone;
+    let Some(t) = chrono::Local.timestamp_opt(unix, 0).single() else { return String::new() };
+    if t.date_naive() == chrono::Local::now().date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%d.%m. %H:%M").to_string()
+    }
 }
 
 /// The per-map loot log. Files of earlier versions know only the day the recording started;
@@ -2864,6 +2923,8 @@ struct Engine {
     /// All kills per character since the recording started, kept across restarts.
     kills_total: BTreeMap<String, KillTotal>,
     kills_total_dirty: bool,
+    /// Kills and loot of every character on the map it farms, kept across restarts.
+    stays: grindwatch::mapstay::Stays,
     /// Pieces of map values: kept for the own maps (EXP and kills, `maps-privat.json`) and sent
     /// to the market server while the player shares them.
     map_values: grindwatch::mapshare::Collector,
@@ -2902,6 +2963,8 @@ struct Engine {
     name_saves: usize,
     /// Reports of unreadable names sent to the market server this run (`namereport::PER_RUN`).
     name_reports: usize,
+    /// Reports of market reading without a store row sent this run (`marketreport::PER_RUN`).
+    market_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
     /// (`windownames`), and when they were last saved.
     window_names: Vec<windownames::Entry>,
@@ -2998,6 +3061,7 @@ impl Engine {
             book: PriceBook::load(&prices_path()),
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
+            stays: grindwatch::mapstay::Stays::load(&stays_path()),
             map_values: Default::default(),
             own_maps,
             own_maps_dirty: false,
@@ -3019,6 +3083,7 @@ impl Engine {
             box_saves: 0,
             name_saves: 0,
             name_reports: 0,
+            market_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
             calc_reads: HashMap::new(),
@@ -3075,6 +3140,9 @@ impl Engine {
                 // running measurement.
                 self.kills_total.clear();
                 self.kills_total_dirty = false;
+                self.stays.reset_all();
+                let _ = self.stays.save(&stays_path());
+                self.stays.dirty = false;
                 for c in self.clients.values_mut() {
                     c.reset_kill_totals();
                     c.restart_kills();
@@ -3131,7 +3199,7 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
@@ -3165,6 +3233,9 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.kills_total_dirty) {
                     let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
+                }
+                if std::mem::take(&mut self.stays.dirty) {
+                    let _ = self.stays.save(&stays_path());
                 }
             }
             self.drop_removed_names(now);
@@ -3816,7 +3887,7 @@ impl Engine {
             // store rows waiting for the map were read on the one left.
             c.map_reads.clear();
             c.map_fresh = false;
-            c.market_held.clear();
+            c.drop_held("Ladebildschirm");
             return;
         }
         if c.confirm {
@@ -3880,7 +3951,7 @@ impl Engine {
                 if left.is_some() {
                     c.stats.reset_loot(now);
                     c.restart_kills();
-                    c.market_held.clear();
+                    c.drop_held("eine andere Map bestätigt");
                 }
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
@@ -4435,6 +4506,8 @@ impl Engine {
                 .collect();
         }
         if let Some(c) = self.clients.get_mut(&id) {
+            c.market_read += obs.len();
+            notes.splice(0..0, c.market_drops.drain(..));
             if let Some((at, _)) = coords {
                 c.minimap_at = Some((size, at));
             }
@@ -4453,10 +4526,26 @@ impl Engine {
                 None => {}
             }
         }
+        let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
+        let map_label = map.clone().unwrap_or_default();
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.market_out += obs.len();
+            if !notes.is_empty() {
+                c.market_since.get_or_insert(now);
+                c.market_lines.extend(notes.iter().map(|n| format!("{stamp}  ({map_label})  {n}")));
+                while c.market_lines.len() > marketreport::MAX_LINES {
+                    c.market_lines.pop_front();
+                }
+            }
+            if let Some((img, _)) = &out.capture {
+                c.market_picture = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok();
+            }
+        }
+        if let Some(sent) = self.market_report(id, now) {
+            notes.push(sent);
+        }
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
-            let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
-            let map_label = map.clone().unwrap_or_default();
             std::thread::spawn(move || {
                 let _ = std::fs::create_dir_all(&dir);
                 let path = dir.join("markt-protokoll.txt");
@@ -4883,6 +4972,46 @@ impl Engine {
         self.name_log(id, text, now);
     }
 
+    /// Sends a client's market log to the market server (`marketreport`), once per client and
+    /// run: when its market reading has noted things for `marketreport::AFTER_SECS` and still not
+    /// one store row went out. Rows held back on a player's PC (no map, no merchant, gear without
+    /// its item window) never reach the server; so the server PC sees why without asking him for
+    /// files. The line for the market log when it went.
+    fn market_report(&mut self, id: isize, now: f64) -> Option<String> {
+        if self.market_reports >= marketreport::PER_RUN {
+            return None;
+        }
+        let w = self.win(id)?;
+        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+        let clients = self.clients.len();
+        let c = self.clients.get_mut(&id)?;
+        if c.market_reported || c.market_out > 0 || !c.market_since.is_some_and(|t| now - t >= marketreport::AFTER_SECS) {
+            return None;
+        }
+        c.market_reported = true;
+        self.market_reports += 1;
+        let map = match (&c.map, c.map_fresh, c.map_by_minimap) {
+            (None, _, _) => "noch keine gelesen".to_string(),
+            (Some(m), true, false) => format!("{m} (frisch, aus dem Namensfeld)"),
+            (Some(m), true, true) => format!("{m} (frisch, aus dem Bild der Minimap)"),
+            (Some(m), false, _) => format!("{m} (nicht frisch: seit dem letzten Warp oder Relog nicht bestätigt)"),
+        };
+        let reads: Vec<&str> = c.map_reads.iter().map(String::as_str).collect();
+        let state = vec![
+            format!("Client {slot} von {clients}, Name {}", if c.name.is_some() { "gelesen" } else { "nicht gelesen" }),
+            format!("Map: {map}"),
+            format!("Letzte Lesungen des Map-Namens: {}", if reads.is_empty() { "keine".to_string() } else { reads.join(" | ") }),
+            format!("Ladenzeilen gelesen: {}, rausgegangen: {}, warten gerade auf die Map: {}", c.market_read, c.market_out, c.market_held.len()),
+            format!("Erster Eintrag im Markt-Protokoll vor {} s", (now - c.market_since.unwrap_or(now)) as i64),
+        ];
+        let lines: Vec<String> = c.market_lines.iter().cloned().collect();
+        let picture = c.market_picture.take();
+        let r = marketreport::MarketReport::new((w.w, w.h), &state, &lines, picture.as_deref());
+        let with_picture = !r.png.is_empty();
+        grindwatch::market::market_report(r);
+        Some(format!("Meldung an den Marktserver geschickt ({} Zeilen, {}, noch keine Ladenzeile rausgegangen)", lines.len(), if with_picture { "mit Ladenbild" } else { "ohne Bild" }))
+    }
+
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
     /// confirming one after a lobby screen: which way its name was read this time, what OCR and
     /// the pixels gave, what the name book made of it. The same line again only after
@@ -5258,6 +5387,10 @@ impl Engine {
             (n, k, p)
         }).collect();
         let Some(c) = self.clients.get_mut(&id) else { return };
+        // Its stay on the map it farms: a short visit elsewhere, or a longer map change.
+        if let (Some(map), None) = (&c.map, &c.switch) {
+            self.stays.visit(&name, map, now, chrono::Utc::now().timestamp(), same_map);
+        }
         let st = &mut c.stats;
         // Hunting time on the map for the per-map loot log: battle log with item messages read,
         // autohunt on.
@@ -5265,6 +5398,9 @@ impl Engine {
         match (&c.map, hunting, st.loot_clock) {
             (Some(map), true, Some(t)) => {
                 self.loot_log_dirty |= self.loot_log.add_time(&name, map, now - t);
+                if c.switch.is_none() {
+                    self.stays.add_time(&name, now - t);
+                }
                 self.map_values.loot_time(&name, map, now - t, chrono::Utc::now().timestamp());
                 st.loot_clock = Some(now);
             }
@@ -5296,6 +5432,7 @@ impl Engine {
                 log_pickup(&name, map, item, amount, zeny);
                 if let Some(z) = zeny {
                     self.loot_log.add_pickup(&name, map, item, amount, z);
+                    self.stays.add_pickup(&name, item, amount, z);
                     self.map_values.pickup(&name, map, item, amount, chrono::Utc::now().timestamp());
                     self.loot_log_dirty = true;
                 }
@@ -5321,7 +5458,11 @@ impl Engine {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
             self.events.extend(w.progress(now, gained || looted, !c.minimized));
         }
+        let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
+        if c.switch.is_none() {
+            self.stays.add_kills(&name, c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
+        }
         // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map.
         if let (Some(name), Some(map)) = (&c.name, &c.map) {
             let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
@@ -5710,7 +5851,6 @@ impl Engine {
         };
         CharView {
             id: c.id,
-            fps: self.fps.view(c.id),
             name: c.name.clone().unwrap_or_else(|| UNNAMED.into()),
             level: c.level,
             map: c.map.clone(),
@@ -5761,6 +5901,15 @@ impl Engine {
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
             zeny_total: c.name.as_ref().and_then(|n| {
                 Some((self.loot_log.char_total(n, &self.book)?, self.loot_log.totals_since().unwrap_or_default(), self.loot_log.char_total_secs(n)))
+            }),
+            stay: c.name.as_ref().and_then(|n| self.stays.get(n, now)).map(|(s, away)| StayView {
+                map: s.map.clone(),
+                since: stay_since(s.since),
+                kills: s.kills,
+                kill_secs: s.kill_secs,
+                zeny: s.zeny(&self.book),
+                zeny_secs: s.loot.secs,
+                away,
             }),
             loot_zeny: st.loot_value(&self.book),
             kills: kill_count,
@@ -7527,6 +7676,41 @@ mod tests {
         assert_eq!((c.kill_total, c.kill_session, c.stats.loot_zeny), (120, 30, 5000));
         assert_eq!(c.map.as_deref(), Some("Nordfeld Cave 2F"));
         assert!(!c.map_fresh, "store prices wait for a fresh read of the map");
+    }
+
+    /// Rows waiting for the map that a logout drops leave a line for the market log (and so for
+    /// the report to the server): before, they went without a trace.
+    #[test]
+    fn held_rows_dropped_at_the_lobby_are_noted() {
+        let mut c = hunting("JustSage");
+        let row = grindwatch::market::Observation {
+            item: "Elunium".into(),
+            price: 20000,
+            amount: None,
+            kind: grindwatch::market::StoreKind::Vending,
+            map: None,
+            server: None,
+            shop: None,
+            merchant: Some("Merchant-Seller".into()),
+            affixes: Vec::new(),
+            cards: Vec::new(),
+            source: String::new(),
+            checked: false,
+            enchants: None,
+            slots: None,
+            pos: None,
+            seen_at: 0,
+        };
+        c.market_held.add([row.clone(), row], 90.0);
+        c.lobby_step(100.0, Seen::Lobby);
+        c.lobby_step(106.0, Seen::Lobby);
+        assert!(c.market_held.is_empty());
+        assert_eq!(c.market_drops, vec!["verworfen: 2 Zeilen, die auf die Map gewartet haben: Lobby (ausgeloggt)".to_string()]);
+        // Nothing waiting: no line.
+        c.lobby_step(200.0, Seen::Hud);
+        c.lobby_step(300.0, Seen::Lobby);
+        c.lobby_step(306.0, Seen::Lobby);
+        assert_eq!(c.market_drops.len(), 1);
     }
 
     #[test]

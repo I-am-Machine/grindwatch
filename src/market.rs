@@ -1127,6 +1127,8 @@ pub enum Cmd {
     MapPieces(Vec<(String, Piece)>),
     /// A character's name stayed unreadable: its name log and picture for the server.
     NameReport(crate::namereport::NameReport),
+    /// A client saw stores but not one store row went out: its market log for the server.
+    MarketReport(crate::marketreport::MarketReport),
     /// The ranking of the maps, with the query string of its filter ("days=30&solo=1").
     Ranking(String),
     /// One map's details, with the filter's query string.
@@ -1164,6 +1166,9 @@ pub struct Worker {
     /// `send_name_report`), and when the next goes.
     name_reports: Vec<(crate::namereport::NameReport, u32)>,
     next_name_report: Instant,
+    /// Reports of market reading where no store row went out, the same way.
+    market_reports: Vec<(crate::marketreport::MarketReport, u32)>,
+    next_market_report: Instant,
 }
 
 /// Name reports kept waiting at most, and tries for each.
@@ -1218,6 +1223,8 @@ impl Worker {
             maps_backoff: Duration::from_secs(60),
             name_reports: Vec::new(),
             next_name_report: now,
+            market_reports: Vec::new(),
+            next_market_report: now,
         };
         w.apply_server();
         w
@@ -1392,6 +1399,13 @@ impl Worker {
                 }
                 self.next_name_report = Instant::now();
             }
+            Cmd::MarketReport(mut r) => {
+                r.install = self.cfg.install_id.clone();
+                if self.market_reports.len() < NAME_REPORTS_KEPT {
+                    self.market_reports.push((r, 0));
+                }
+                self.next_market_report = Instant::now();
+            }
             Cmd::Ranking(filter) => self.query_ranking(filter),
             Cmd::MapDetail(map, filter) => self.query_map_detail(map, filter),
             Cmd::Config(cfg) => {
@@ -1463,6 +1477,11 @@ impl Worker {
         if now >= self.next_name_report && !self.name_reports.is_empty() {
             if let Some(url) = self.url() {
                 self.send_name_report(&url);
+            }
+        }
+        if now >= self.next_market_report && !self.market_reports.is_empty() {
+            if let Some(url) = self.url() {
+                self.send_market_report(&url);
             }
         }
         if now >= self.next_server_stats {
@@ -1561,17 +1580,35 @@ impl Worker {
         let Some((r, tries)) = self.name_reports.first_mut() else { return };
         *tries += 1;
         let body = serde_json::to_vec(&*r).unwrap_or_default();
+        let done = self.post_report(&format!("{}/api/v1/name-report", url), &body);
+        if done || self.name_reports[0].1 >= NAME_REPORT_TRIES {
+            self.name_reports.remove(0);
+        }
+        self.next_name_report = Instant::now() + if done { Duration::from_secs(5) } else { Duration::from_secs(300) };
+    }
+
+    /// Sends the oldest waiting market report, as `send_name_report` does.
+    fn send_market_report(&mut self, url: &str) {
+        let Some((r, tries)) = self.market_reports.first_mut() else { return };
+        *tries += 1;
+        let body = serde_json::to_vec(&*r).unwrap_or_default();
+        let done = self.post_report(&format!("{}/api/v1/market-report", url), &body);
+        if done || self.market_reports[0].1 >= NAME_REPORT_TRIES {
+            self.market_reports.remove(0);
+        }
+        self.next_market_report = Instant::now() + if done { Duration::from_secs(5) } else { Duration::from_secs(300) };
+    }
+
+    /// Posts a report with the upload key; whether it is done (taken, or refused as wrong).
+    fn post_report(&self, url: &str, body: &[u8]) -> bool {
         let key = self.key();
         let mut headers = Vec::new();
         if !key.is_empty() {
             headers.push((KEY_HEADER, key.as_str()));
         }
-        let reply = market_net::post_json(&format!("{}/api/v1/name-report", url), &headers, &body, TIMEOUT);
-        let done = matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413);
-        if done || self.name_reports[0].1 >= NAME_REPORT_TRIES {
-            self.name_reports.remove(0);
-        }
-        self.next_name_report = Instant::now() + if done { Duration::from_secs(5) } else { Duration::from_secs(300) };
+        let reply = market_net::post_json(url, &headers, body, TIMEOUT);
+        heard(&reply);
+        matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413)
     }
 
     /// Sends the oldest waiting prices. Waits longer after each failure; a batch the server
@@ -1897,6 +1934,11 @@ pub fn unchecked(pieces: Vec<crate::market_ocr::Unchecked>) {
 /// `namereport`), when one is set.
 pub fn name_report(r: crate::namereport::NameReport) {
     send(Cmd::NameReport(r));
+}
+
+/// A client saw stores but not one store row went out: its market log goes to the server.
+pub fn market_report(r: crate::marketreport::MarketReport) {
+    send(Cmd::MarketReport(r));
 }
 
 /// Sets up Tailscale Funnel for the own server again.

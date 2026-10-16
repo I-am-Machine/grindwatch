@@ -12,7 +12,8 @@
 //!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
-//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, best matches first;
+//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, all matches, the
+//!   best first; without `q` every item, the one seen last first;
 //!   with `variants=1` a piece of gear once per combination of cards and per set of options
 //!   (`variant`, `cards`, `affixes`), its price only over the pieces alike.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
@@ -68,16 +69,20 @@ use std::time::{Duration, Instant};
 /// Largest request head.
 const MAX_HEAD: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-/// Most items per batch price request, and search results.
+/// Most items per batch price request.
 const MAX_BATCH_ITEMS: usize = 100;
-const SEARCH_LIMIT: usize = 20;
+/// Items of a search, and of the list without one: every item the market has, this only keeps
+/// the answer bounded (well under the 2 MB a tracker reads). It was 20: on 16.10.2026 the market
+/// had 146 items and every tracker listed the 20 seen last, the rest only when searched by name,
+/// and a search for "card" gave 20 of 64 cards.
+const SEARCH_LIMIT: usize = 2000;
 /// The search's entries with the pieces of gear split by cards and options (`Db::variants`): of
 /// one item, of all, and how far back.
-const VARIANTS_PER_ITEM: usize = 20;
-const VARIANTS_LIMIT: usize = 60;
+const VARIANTS_PER_ITEM: usize = 200;
+const VARIANTS_LIMIT: usize = 3000;
 const VARIANT_DAYS: i64 = 30;
-/// Stores listed for one item.
-const OFFERS_LIMIT: usize = 60;
+/// Stores listed for one item, and pieces of a search by options: all of the days asked.
+const OFFERS_LIMIT: usize = 500;
 /// Daily copies of the database kept.
 const BACKUPS: usize = 7;
 
@@ -1876,6 +1881,8 @@ struct Shared {
     access: Option<crate::accesslog::AccessLog>,
     /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
     reports_dir: Option<PathBuf>,
+    /// Where the reports of market reading without a store row go (`markt-meldungen`).
+    market_reports_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -1902,6 +1909,7 @@ impl Server {
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
+            market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2569,6 +2577,24 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", "/api/v1/market-report") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::marketreport::MarketReport>(&req.body) else { return Response::error(400, "bad json") };
+            let png = match r.check() {
+                Ok(png) => png,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("marketreport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(dir) = shared.market_reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            match crate::marketreport::store(dir, &r, &png, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
@@ -2593,7 +2619,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -2661,6 +2687,32 @@ mod tests {
         }
         assert_eq!(post(&r, "geheim"), 429);
         assert_eq!(get(&url, "/api/v1/name-report").status, 405);
+        s.stop();
+    }
+
+    /// A tracker whose market reading sent no store row reports its market log; the server keeps
+    /// it in `markt-meldungen`, apart from the name reports.
+    #[test]
+    fn market_reports_are_kept_next_to_the_database() {
+        let o = opts("marketreport", "geheim", Limits::default());
+        let dir = o.db.parent().unwrap().join(crate::marketreport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let state = ["Map: keine frisch gelesen".to_string()];
+        let log = ["16.10. 18:20:01  (Prontera Market Street)  Map nicht frisch gelesen: 12 Zeilen warten auf sie".to_string()];
+        let mut r = crate::marketreport::MarketReport::new((1920, 1080), &state, &log, None);
+        r.install = "test-install-2".into();
+        let post = |r: &crate::marketreport::MarketReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}/api/v1/market-report"), &[("X-Market-Key", key)], &body, Duration::from_secs(5)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        assert_eq!(post(&crate::marketreport::MarketReport { log: Vec::new(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 1, "text only, no picture: {files:?}");
+        assert!(std::fs::read_to_string(dir.join(&files[0])).unwrap().contains("12 Zeilen warten auf sie"));
+        assert_eq!(get(&url, "/api/v1/market-report").status, 405);
         s.stop();
     }
 
@@ -3038,6 +3090,37 @@ mod tests {
         assert_eq!(get(&url, "/api/v1/health").status, 200);
         assert_eq!(get(&url, "/nope").status, 404);
         assert_eq!(get(&url, "/api/v1/observations").status, 405);
+        srv.stop();
+    }
+
+    /// The list without a search and a search give every item the market has, and every piece
+    /// alike of a piece of gear; until 16.10.2026 both stopped at 20 (20 of 146 items listed).
+    #[test]
+    fn lists_hold_every_item() {
+        let srv = Server::start(opts("everyitem", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let cards = [
+            "Alligator Card", "Andre Card", "Archer Skeleton Card", "Baby Shark Card", "Baphomet Jr. Card", "Bigfoot Card", "Bongun Card", "Boulder Dwarf Captain Card",
+            "Boulder Dwarf Siege Trooper Card", "Boulder Dwarf Squad Leader Card", "Cannon Boulder Dwarf Card", "Caramel Card", "Coco Card", "Creamy Card", "Dokebi Card",
+            "Drainliar Card", "Driller Card", "Dryad Card", "Earth Petite Card", "Fabre Card", "Familiar Card", "Goblin Card", "Greatest General Card", "Horong Card",
+            "Hunter Fly Card", "Hydra Card", "Isis Card", "Lunatic Card", "Mandragora Card", "Marc Card",
+        ];
+        let mut obs: Vec<Observation> = cards.iter().enumerate().map(|(i, c)| o(c, 10_000 + i as u64, StoreKind::Vending, 600 + i as i64)).collect();
+        // One piece of gear seen 25 times, each with options of its own.
+        obs.extend((1..=25).map(|n| Observation { affixes: vec![format!("ATK +{n}")], ..o("Hill Patrol Boots", 100_000 + n, StoreKind::Vending, 60 + n as i64) }));
+        let r = upload(&url, None, INSTALL, obs);
+        let rep: UploadReply = serde_json::from_str(&r.body).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (55, 0), "{}", r.body);
+        let entries = |path: &str| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&get(&url, path).body).unwrap()["items"].as_array().unwrap().clone() };
+        let all = entries("/api/v1/items?q=");
+        assert_eq!(all.len(), 31);
+        assert_eq!(all[0]["item"], "Hill Patrol Boots", "the one seen last first");
+        assert_eq!(entries("/api/v1/items?q=card").len(), 30);
+        // The boots split into their 25 pieces alike, the cards as they are.
+        let split = entries("/api/v1/items?q=&variants=1");
+        assert_eq!(split.len(), 55);
+        assert_eq!(split.iter().filter(|h| h["item"] == "Hill Patrol Boots").count(), 25);
+        assert_eq!(entries("/api/v1/items?q=&variants=1&kind=vending").len(), 55);
         srv.stop();
     }
 
