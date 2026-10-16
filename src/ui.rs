@@ -439,7 +439,7 @@ fn full_tip_plain(c: &CharView) -> String {
     // Pots mode: the inventory is full by the weight without the autopot's potions.
     let pots = match (c.loot_weight, free_without_pots(c), c.pot_weight) {
         (Some(l), Some(free), Some((w, _))) => format!(
-            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht.",
+            "\nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht. Die Zunahme oben ist nur, was er aufhebt: Pots, die er dazubekommt (etwa aus dem Lager), zählen nicht.",
             fmt_int(l as u64),
             c.weight.map_or(0.0, |(_, max, _)| l as f64 * 100.0 / max.max(1) as f64),
             fmt_int(free as u64),
@@ -1403,6 +1403,11 @@ impl App {
                 });
                 ui.add_space(4.0);
                 changed |= ui.checkbox(&mut cfg.plan_show, RichText::new("In der Übersicht anzeigen").font(reg(12.5)).color(MUTED)).changed();
+                // The blinking taskbar button at a warning, also on the Telegram and WhatsApp pages.
+                changed |= ui
+                    .checkbox(&mut cfg.flash_taskbar, RichText::new("Symbol in der Taskleiste blinkt bei einer Warnung").font(reg(12.5)).color(MUTED))
+                    .on_hover_text("Das Grindwatch-Symbol in der Taskleiste blinkt bei einer Warnung, bis das Fenster geöffnet wird.")
+                    .changed();
             }
         });
         if changed {
@@ -1418,6 +1423,7 @@ impl App {
                 s.cfg.away_days = cfg.away_days;
                 s.cfg.woe_on = cfg.woe_on;
                 s.cfg.woe_sea = cfg.woe_sea;
+                s.cfg.flash_taskbar = cfg.flash_taskbar;
             }
             self.notifier.send(Cmd::Save);
         }
@@ -1990,7 +1996,7 @@ impl App {
                 (
                     &mut cfg.dead_or_stopped,
                     "Tod oder Autohunt gestoppt",
-                    "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0, mit der Ursache. Autohunt gestoppt: über eine Minute aus, ohne dass du ihn selbst im Spielfenster ausgeklickt hast. Verbindung getrennt oder Client hängt (nur bei laufendem Autohunt geprüft, im Leech darf das Bild stillstehen), Client geschlossen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
+                    "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0 (auch wenn er gleich an Ort und Stelle wiederbelebt wird), mit der Ursache. Autohunt gestoppt: über eine Minute aus, ohne dass du ihn selbst im Spielfenster ausgeklickt hast. Verbindung getrennt oder Client hängt (nur bei laufendem Autohunt geprüft, im Leech darf das Bild stillstehen), Client geschlossen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
                 ),
                 (&mut cfg.no_progress, "5 Minuten keine EXP und kein Zeny", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt."),
                 (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),

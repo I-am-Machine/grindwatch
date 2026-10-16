@@ -417,7 +417,7 @@ pub struct CharView {
     /// why it is not known yet where the potions are.
     pub loot_weight: Option<u32>,
     pub pot_weight_gap: Option<PotWeightGap>,
-    /// What that weight gains per hour: the loot alone (what drinking takes off is added back).
+    /// What that weight gains per hour: the loot alone (learnt on the weight without potions).
     pub loot_per_h: Option<f64>,
     /// (current, max, seconds since read) from the inventory window.
     pub weight: Option<(u32, u32, f64)>,
@@ -1259,6 +1259,8 @@ struct Client {
     weight_hist: VecDeque<(f64, u32)>,
     /// Last weight read that the per-map log continues from.
     weight_prev: Option<(f64, u32, Option<String>)>,
+    /// Whether the two above follow the weight without the autopot's potions (pots mode).
+    weight_pots: bool,
     /// Whether the character picks anything up while hunting (see `loot::LootWatch`), and
     /// whether the last view said it does not (its weight then stays out of the per-map log).
     loot_watch: loot::LootWatch,
@@ -1516,6 +1518,7 @@ impl Client {
             weight: None,
             weight_hist: VecDeque::new(),
             weight_prev: None,
+            weight_pots: false,
             loot_watch: Default::default(),
             no_loot: false,
             weight_raw: None,
@@ -1685,6 +1688,62 @@ impl Client {
         self.weight_raw = None;
         self.loot_watch.reset();
         self.bar_seen = None;
+    }
+
+    /// A weight read (`cur` of `max`; `before`, the read before it): the live trend for
+    /// "inventory full in", the storage base and the per-map log. In pots mode (`potter`) they
+    /// follow the weight without the autopot's potions (`load`; `None` while their weight is not
+    /// known): drinking them empties no inventory, and potions taken out of storage while the
+    /// autohunt runs are no loot. Returns what was learnt for the map (seconds, gain) and
+    /// whether the storage base was set.
+    #[allow(clippy::too_many_arguments)]
+    fn track_weight(&mut self, now: f64, cur: u32, max: u32, before: Option<u32>, potter: bool, load: Option<f64>, log: &mut WeightLog) -> (Option<(f64, f64)>, bool) {
+        let track = if potter { load.map(|l| (cur as f64 - l).max(0.0).round() as u32) } else { Some(cur) };
+        // Pots mode switched on or off: both continue from fresh reads.
+        if self.weight_pots != potter {
+            self.weight_pots = potter;
+            self.weight_hist.clear();
+            self.weight_prev = None;
+        }
+        let step = |from: Option<u32>, to: Option<u32>, down: f64, up: f64| match (from, to) {
+            (Some(a), Some(b)) => (b as f64) < a as f64 - max as f64 * down || b as f64 > a as f64 + max as f64 * up,
+            _ => false,
+        };
+        let dropped = step(before, Some(cur), weightlog::BIG_DROP, f64::INFINITY);
+        // Storage, selling, buying, taken out of storage: no pickups, the live trend starts over.
+        if step(before, Some(cur), weightlog::BIG_DROP, weightlog::BIG_JUMP) || step(self.weight_prev.as_ref().map(|p| p.1), track, weightlog::BIG_DROP, weightlog::BIG_JUMP) {
+            self.weight_hist.clear();
+        }
+        // What stays after a storage run: where the inventory starts filling again.
+        let mut based = false;
+        if let (true, Some(n), true, Some(base)) = (dropped, &self.name, self.switch.is_none(), track) {
+            log.bases.insert(n.clone(), base);
+            based = true;
+        }
+        // The live trend only covers autohunt time: standing around says nothing about how
+        // fast the inventory fills while hunting.
+        if self.autohunt != Some(AutoHunt::On) || track.is_none() {
+            self.weight_hist.clear();
+        }
+        if let Some(w) = track {
+            self.weight_hist.push_back((now, w));
+        }
+        while self.weight_hist.front().map_or(false, |w| w.0 < now - WEIGHT_WINDOW) {
+            self.weight_hist.pop_front();
+        }
+        // Learn the gain per character and map, only while autohunt runs.
+        let mut learnt = None;
+        if let (Some(name), Some(map), Some((t, from, prev_map)), Some(to)) = (&self.name, &self.map, &self.weight_prev, track) {
+            // A character that loots nothing says nothing about what the map brings.
+            if self.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && self.switch.is_none() && !self.no_loot {
+                let added = if potter { log.add_loot(name, map, now - t, *from, to, max) } else { log.add(name, map, now - t, *from, to, max) };
+                if added {
+                    learnt = Some((now - t, to as f64 - *from as f64));
+                }
+            }
+        }
+        self.weight_prev = track.map(|w| (now, w, self.map.clone()));
+        (learnt, based)
     }
 
     /// Takes a pixel-checked header read. The name book says what it stands for: a confirmed
@@ -1963,19 +2022,26 @@ fn typical_bar_len(counts: &HashMap<u32, u32>) -> Option<u32> {
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
 /// Lut" are one map read slightly differently).
 /// Whether a reported death turned out to be none, from what the client showed after it (`at`):
-/// hunting again, or back on the map it was on and alive (a relog shows the same signs as a
-/// death for a moment: HP gone, another or no map name, autohunt off). `None` while the map
-/// was not read since; other incidents are never undone here.
+/// hunting again, or back on the map it was on (a relog shows the same signs as a death for a
+/// moment: HP gone, another or no map name, autohunt off). `None` while the map was not read
+/// since; other incidents are never undone here.
+///
+/// HP 0 itself is seen, not guessed: only a relog since (out of the game and back) undoes it,
+/// when the character is back alive on its map. Without one, alive again on the spot is a
+/// resurrection (a priest, a leaf), and the autohunt icon keeps showing on while the
+/// character lies dead: both once dropped every such death (I-Farm-Everything, 16.10.2026).
 fn death_undone(inc: &Incident, event_map: Option<&str>, c: &Client, at: f64) -> Option<bool> {
     let from = match inc {
         Incident::Respawn { from, .. } | Incident::Town { from, full: None, .. } => from.as_str(),
-        Incident::HpZero => event_map?,
+        Incident::HpZero if c.back_at > at => event_map?,
         _ => return Some(false),
     };
-    if c.hud_at > at && c.autohunt == Some(AutoHunt::On) {
+    // What the client showed after the report, and after a relog since.
+    let after = at.max(c.back_at);
+    if c.hud_at > after && c.autohunt == Some(AutoHunt::On) {
         return Some(true);
     }
-    if c.map_at <= at {
+    if c.map_at <= after {
         return None;
     }
     let back = c.map.as_deref().is_some_and(|m| same_map(m, from));
@@ -2306,6 +2372,18 @@ pub fn log_incident(name: &str, kind: &str, start: chrono::DateTime<chrono::Loca
         dur
     );
     let _ = grindwatch::csvlog::append(&data_dir().join("autohunt-protokoll.csv"), "Datum;Charakter;Problem;Beginn;Ende;Dauer (min)\r\n", &line);
+}
+
+/// One line in `debug/tod-protokoll.txt`: HP 0 read and alive again, and incidents dropped
+/// while held. What a missed or wrong death message was based on, without guessing.
+fn death_note(name: &str, text: &str) {
+    use std::io::Write;
+    let dir = data_dir().join("debug");
+    let _ = std::fs::create_dir_all(&dir);
+    let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tod-protokoll.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 fn hunt_line(
@@ -2679,6 +2757,15 @@ impl Engine {
             let _ = own_maps.save(&own_maps_path());
             pace.dirty = false;
         }
+        let mut weight_log = full_map_names(WeightLog::load(&weight_log_path()), &weight_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p));
+        // Characters in pots mode: their storage base held the potions they had taken out, and
+        // their drinking pulled the maps' rates down (once, see `WeightLog::without_pots`).
+        if let Some(n) = &notifier {
+            let cfg = n.state().cfg.clone();
+            if weight_log.without_pots(|c| cfg.pots_active(c)) {
+                let _ = weight_log.save(&weight_log_path());
+            }
+        }
         Self {
             hunt_cfg: cfg.hunt_cfg(),
             shared,
@@ -2698,7 +2785,7 @@ impl Engine {
             avatar_ver: 1,
             alerts: Vec::new(),
             ocr_left: OCR_PER_TICK,
-            weight_log: full_map_names(WeightLog::load(&weight_log_path()), &weight_log_path(), |l| l.rename_maps(grindwatch::mapnames::canonical), |l, p| l.save(p)),
+            weight_log,
             weight_log_dirty: false,
             usage: grindwatch::verbrauch::UsageLog::load(&usage_path()),
             usage_dirty: false,
@@ -3613,9 +3700,12 @@ impl Engine {
             let warn = self.cfg.weight_warn_pct / 100.0;
             // In pots mode the inventory is full by the weight without the autopot's potions:
             // drinking them frees what they weigh.
-            let load = match (&c.name, &self.notifier) {
-                (Some(n), Some(tg)) => pot_load(&c.pots, &tg.state().cfg, n, now),
-                _ => None,
+            let (potter, load) = match (&c.name, &self.notifier) {
+                (Some(n), Some(tg)) => {
+                    let st = tg.state();
+                    (st.cfg.pots_active(n), pot_load(&c.pots, &st.cfg, n, now))
+                }
+                _ => (false, None),
             };
             let loaded = |w: u32| (w as f64 - load.unwrap_or(0.0)).max(0.0) / max.max(1) as f64;
             let (full_was, full_now) = (c.weight.map_or(0.0, |w| loaded(w.0)), loaded(cur));
@@ -3630,41 +3720,18 @@ impl Engine {
                     }
                 }
             }
-            // Storage or selling: the live trend starts over.
-            if c.weight.map_or(false, |(prev, _, _)| (cur as f64) < prev as f64 - max as f64 * weightlog::BIG_DROP) {
-                c.weight_hist.clear();
-                // What stays after a storage run: where the inventory starts filling again.
-                if let (Some(n), true) = (&c.name, c.switch.is_none()) {
-                    self.weight_log.bases.insert(n.clone(), cur);
-                    self.weight_log_dirty = true;
-                }
-            }
+            let before = c.weight.map(|w| w.0);
             c.weight = Some((cur, max, now));
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 let steps = self.notifier.as_ref().map_or(grindwatch::notify::WEIGHT_STEPS, |n| n.state().cfg.weight_steps());
                 self.events.extend(w.weight_with_pots(now, cur, max, steps, load.map(|l| (l.round() as u32).min(cur))));
             }
-            // The live trend only covers autohunt time: standing around says nothing about how
-            // fast the inventory fills while hunting.
-            if c.autohunt != Some(AutoHunt::On) {
-                c.weight_hist.clear();
+            let (learnt, based) = c.track_weight(now, cur, max, before, potter, load, &mut self.weight_log);
+            self.weight_log_dirty |= based || learnt.is_some();
+            if let (Some((dt, gain)), Some(name), Some(map)) = (learnt, &c.name, &c.map) {
+                self.map_values.weight(name, map, dt, gain, chrono::Utc::now().timestamp());
             }
-            c.weight_hist.push_back((now, cur));
-            while c.weight_hist.front().map_or(false, |w| w.0 < now - WEIGHT_WINDOW) {
-                c.weight_hist.pop_front();
-            }
-            // Learn the gain per character and map, only while autohunt runs.
-            if let (Some(name), Some(map), Some((t, from, prev_map))) = (&c.name, &c.map, &c.weight_prev) {
-                // A character that loots nothing says nothing about what the map brings.
-                if c.autohunt == Some(AutoHunt::On) && prev_map.as_ref() == Some(map) && c.switch.is_none() && !c.no_loot {
-                    if self.weight_log.add(name, map, now - t, *from, cur, max) {
-                        self.weight_log_dirty = true;
-                        self.map_values.weight(name, map, now - t, cur as f64 - *from as f64, chrono::Utc::now().timestamp());
-                    }
-                }
-            }
-            c.weight_prev = Some((now, cur, c.map.clone()));
             if now >= c.next_weight_csv && c.switch.is_none() {
                 c.next_weight_csv = now + 60.0;
                 if let Some(name) = &c.name {
@@ -4598,7 +4665,12 @@ impl Engine {
         if !frozen && !c.loading {
             watch.observe(now, hp, sp, mobs);
         }
+        let was_dead = watch.dead();
         self.events.extend(watch.hp(now, hp, !frozen));
+        if watch.dead() != was_dead {
+            let what = if was_dead { "lebt wieder" } else { "HP 0 gelesen" };
+            death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
+        }
         let header_level = c.level.filter(|_| c.level_confirmed());
         let st = &mut c.stats;
         // The header's level, once readings agree, is what the EXP table uses.
@@ -4921,8 +4993,6 @@ impl Engine {
         let load = pot_lists.iter().map(|s| s.as_ref().and_then(|s| s.weight_now())).sum::<Option<f64>>().filter(|_| !pot_lists.is_empty());
         let pot_weight_gap = (!pot_lists.is_empty() && load.is_none()).then(|| if pot_lists.iter().any(|s| s.is_none()) { PotWeightGap::Uncounted } else { PotWeightGap::Measuring });
         let loot_weight = c.weight.zip(load).map(|((cur, _, _), l)| (cur as f64 - l).max(0.0).round() as u32);
-        // What drinking takes off per hour while potions are left: added back, the rest is loot.
-        let drunk_per_h: f64 = [&sp_stock, &hp_stock].into_iter().flatten().filter(|s| s.count > 0).filter_map(|s| s.weight_per_h).sum();
         // Zeny/h of this visit; until it is measured long enough, what was logged on the map.
         let zeny_live = c.stats.zeny_rate(now, &self.book);
         let zeny_hist = match (&c.name, &c.map) {
@@ -4971,13 +5041,14 @@ impl Engine {
         // Weight gain per hour: the character's long-term rate on this map from the weight log
         // (all earlier sessions, grows more reliable with every hour hunted there), refined by
         // the current session. Pickups come in bursts, so the live part counts in proportion to
-        // its length against an hour of history.
+        // its length against an hour of history. In pots mode both are of the weight without
+        // the autopot's potions: the loot alone (see `Client::track_weight`).
         let live = match (c.weight_hist.front(), c.weight_hist.back()) {
             (Some(a), Some(b)) if b.0 - a.0 >= 120.0 => Some((b.1 as f64 - a.1 as f64, b.0 - a.0)),
             _ => None,
         };
         let hist = match (&c.name, &c.map) {
-            (Some(name), Some(map)) => self.weight_log.rate_with_secs(name, map),
+            (Some(name), Some(map)) => self.weight_log.rate_with_secs(name, map, c.weight_pots),
             _ => None,
         };
         let weight_per_h = match (hist, live) {
@@ -5006,9 +5077,8 @@ impl Engine {
             .sum();
         let below_full = c.weight.is_some_and(|(cur, max, _)| (loot_weight.unwrap_or(cur) as f64) < max as f64 * full);
         let no_loot = loot_off || (c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h));
-        // The weight without the potions gains what is picked up: the measured change of the
-        // weight with what drinking took off added back.
-        let loot_rate = loot_weight.and(weight_rate).map(|r| r + drunk_per_h / 3600.0);
+        // The weight without the potions gains what is picked up.
+        let loot_rate = loot_weight.and(weight_rate).filter(|_| c.weight_pots);
         let weight_full_secs = match (c.autohunt, c.weight, weight_rate) {
             _ if no_loot => None,
             // Pots mode: full once the weight without the potions reaches the limit (what the
@@ -5021,9 +5091,10 @@ impl Engine {
                     loot_rate.filter(|r| *r > 0.0).map(|r| (limit - now_w) / r)
                 }
             }
-            // Until then: a character that pots a lot frees weight with the potions still to be
-            // drunk, so the time counts on until they are used up.
-            (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if !pot_flows.is_empty() => grindwatch::pots::time_to_limit(cur as f64, max as f64 * full, r, &pot_flows),
+            // Otherwise a character that pots a lot frees weight with the potions still to be
+            // drunk, so the time counts on until they are used up (in pots mode, until their
+            // weight is known, the whole weight counts against the loot).
+            (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if !pot_flows.is_empty() && !c.weight_pots => grindwatch::pots::time_to_limit(cur as f64, max as f64 * full, r, &pot_flows),
             (Some(AutoHunt::On), Some((cur, max, _)), _) if cur as f64 >= max as f64 * full => Some(0.0),
             (Some(AutoHunt::On), Some((cur, max, _)), Some(r)) if r > 0.0 => Some((max as f64 * full - cur as f64) / r),
             _ => None,
@@ -5515,6 +5586,14 @@ impl Engine {
                 if let Some(w) = self.watches.get_mut(&e.char) {
                     w.clear();
                 }
+                let why = if changing {
+                    "anderer Char im Fenster"
+                } else if gone {
+                    "Char nicht mehr im Fenster"
+                } else {
+                    "zurück auf der Map oder jagt wieder (Relog)"
+                };
+                death_note(&e.char, &format!("verworfen: {:?} ({})", e.what, why));
             } else if now - at >= INCIDENT_HOLD && (confirmed || now - at >= INCIDENT_HOLD_MAX) && (undone == Some(false) || now - at >= INCIDENT_HOLD_MAX) {
                 ready.push(e);
             } else {
@@ -5576,12 +5655,13 @@ impl Engine {
                 // In pots mode by the weight without the autopot's potions and the loot alone.
                 let rate = v.loot_per_h.or(v.weight_per_h.map(|r| r.0)).filter(|r| *r > 0.0)? / 3600.0;
                 let full = max as f64 * v.weight_full;
-                let pots = v.loot_weight.map_or(0.0, |l| cur.saturating_sub(l) as f64);
-                // After storage it keeps what it had after the last run, else about 15 %. Equipment
-                // always weighs something: a stored base near 0 was a misread.
-                let base = bases.get(&v.name).map(|b| *b as f64).filter(|b| *b >= max as f64 * 0.02).unwrap_or(max as f64 * 0.15);
-                let base = (base - pots).max(0.0).min(full * 0.8);
                 let now_w = v.loot_weight.unwrap_or(cur);
+                // After storage it keeps what it had after the last run (in pots mode without the
+                // potions), else about 15 %. Equipment always weighs something: a stored base near
+                // 0 was a misread. Without potions it cannot have kept more than it carries now.
+                let base = bases.get(&v.name).map(|b| *b as f64).filter(|b| *b >= max as f64 * 0.02).unwrap_or(max as f64 * 0.15);
+                let base = if v.loot_weight.is_some() { base.min(now_w as f64) } else { base };
+                let base = base.min(full * 0.8);
                 Some(grindwatch::storageplan::Inventory { name: v.name.clone(), full_in, refill: (full - base) / rate, share: now_w as f64 / max.max(1) as f64 })
             })
             .collect()
@@ -6411,16 +6491,39 @@ mod tests {
         c.autohunt = Some(AutoHunt::On);
         c.hud_at = 125.0;
         assert_eq!(death_undone(&respawn, None, &c, 100.0), Some(true));
-        // HP 0 on the map: undone only when it is alive again there.
+        // HP 0 on the map: undone only by a relog that brings it back alive there.
         let mut d = Client::new(2);
         d.map = Some("Payon Forest".into());
         d.map_at = 130.0;
         d.hp = Some(Vital { cur: 0, max: 3000 });
         assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false));
+        d.back_at = 120.0;
+        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(false), "relogged, still dead");
         d.hp = Some(Vital { cur: 2400, max: 3000 });
         assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), Some(true));
+        d.map_at = 110.0;
+        assert_eq!(death_undone(&Incident::HpZero, Some("Payon Forest"), &d, 100.0), None, "map not read since the relog");
         // Other incidents are not checked here.
         assert_eq!(death_undone(&Incident::Disconnected, None, &d, 100.0), Some(false));
+    }
+
+    #[test]
+    fn resurrection_on_the_spot_is_still_a_death() {
+        // I-Farm-Everything, 16.10.2026 in Nordfeld Cave 2F: HP 0, the autohunt icon still on
+        // while it lay there, resurrected on the spot within the hold. Only "Autohunt gestoppt"
+        // went out a minute later.
+        let mut c = Client::new(1);
+        c.map = Some("Nordfeld Cave 2F".into());
+        c.map_at = 130.0;
+        c.autohunt = Some(AutoHunt::On);
+        c.hud_at = 125.0;
+        c.hp = Some(Vital { cur: 0, max: 3393 });
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "icon on while dead");
+        c.autohunt = Some(AutoHunt::Off);
+        c.hp = Some(Vital { cur: 340, max: 3393 });
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected");
+        c.autohunt = Some(AutoHunt::On);
+        assert_eq!(death_undone(&Incident::HpZero, Some("Nordfeld Cave 2F"), &c, 100.0), Some(false), "resurrected, hunting again");
     }
 
     #[test]
@@ -6691,6 +6794,63 @@ mod tests {
         c.stats.loot_clock = Some(10.0);
         c.stats.rt.hunt.last_gain = Some(10.0);
         c
+    }
+
+    #[test]
+    fn pots_mode_weight_follows_the_loot() {
+        // I-Farm-Everything on 16.10.2026: about 190 Blue Herbs an hour drunk (22 weight a
+        // minute), one weight a minute picked up, and every two to three hours 3300 weight of
+        // potions taken out of storage while the autohunt runs.
+        let max = 5500;
+        let read = |c: &mut Client, log: &mut WeightLog, t: f64, pots: f64, counted: f64, loot: f64| {
+            let cur = (pots + loot).round() as u32;
+            let before = c.weight.map(|w| w.0);
+            c.weight = Some((cur, max, t));
+            c.track_weight(t, cur, max, before, true, Some(counted), log)
+        };
+        let live = |c: &Client| c.weight_hist.back().unwrap().1 as f64 - c.weight_hist.front().unwrap().1 as f64;
+        let mut c = hunting("I-Farm-Everything");
+        let mut log = WeightLog::default();
+        let mut t = 10.0;
+        let (mut pots, mut loot) = (1400.0, 1300.0);
+        for _ in 0..60 {
+            (t, pots, loot) = (t + 60.0, pots - 22.0, loot + 1.0);
+            read(&mut c, &mut log, t, pots, pots, loot);
+        }
+        // What the trend and the log saw is the loot alone: +60 an hour, not -1260.
+        assert_eq!(live(&c), 59.0);
+        let (rate, own) = log.rate("I-Farm-Everything", "Nordfeld Cave 2F", true).unwrap();
+        assert!(own && (rate - 60.0).abs() < 1e-6, "{rate}");
+        assert!(log.get("Nordfeld Cave 2F").unwrap().gain > 0.0);
+        assert!(log.chars.is_empty());
+        // Potions out of storage while hunting, their count read a moment later: no loot.
+        t += 60.0;
+        let (learnt, _) = read(&mut c, &mut log, t, pots + 3300.0, pots, loot + 1.0);
+        assert_eq!(learnt, None);
+        (t, pots, loot) = (t + 1.0, pots + 3300.0, loot + 1.0);
+        read(&mut c, &mut log, t, pots, pots, loot);
+        for _ in 0..30 {
+            (t, pots, loot) = (t + 60.0, pots - 22.0, loot + 1.0);
+            read(&mut c, &mut log, t, pots, pots, loot);
+        }
+        assert_eq!(live(&c), 30.0);
+        let (rate, _) = log.rate("I-Farm-Everything", "Nordfeld Cave 2F", true).unwrap();
+        assert!((rate - 60.0).abs() < 1.0, "{rate}");
+        // Storage run: the base is what it keeps without the potions.
+        (t, loot) = (t + 30.0, 700.0);
+        let (_, based) = read(&mut c, &mut log, t, pots, pots, loot);
+        assert!(based);
+        assert_eq!(log.bases["I-Farm-Everything"], 700);
+        // Without pots mode, taking 3300 out of storage while hunting starts the trend over too.
+        let mut c = hunting("Anna");
+        for k in 1..=10 {
+            let before = c.weight.map(|w| w.0);
+            let cur = if k < 10 { 1500 + k * 10 } else { 4900 };
+            c.weight = Some((cur, max, 10.0 + k as f64 * 60.0));
+            c.track_weight(10.0 + k as f64 * 60.0, cur, max, before, false, None, &mut log);
+        }
+        assert_eq!(c.weight_hist.len(), 1);
+        assert!(log.chars["Anna"]["Nordfeld Cave 2F"].gain < 100.0);
     }
 
     #[test]
