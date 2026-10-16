@@ -2167,6 +2167,9 @@ impl App {
                                 ui.add_space(8.0);
                                 let (version, color, tip) = match r.version.as_str() {
                                     "" => ("v?".to_string(), MUTED, "Dieser Tracker hat seine Version nie genannt.".to_string()),
+                                    v if grindwatch::update::Version::parse(v).is_some_and(|v| v.banned()) => {
+                                        (format!("v{v} gesperrt"), BAD, format!("Diese Version hängt beim Start und ist gesperrt. Der Tracker braucht v{current}: von selbst mit Auto-Update, sonst mit Klick des Spielers."))
+                                    }
                                     v if v == current => (format!("v{v}"), GOOD, "Die neueste Version.".to_string()),
                                     v => (format!("v{v}"), WARN, format!("Nicht die neueste (v{current}).")),
                                 };
@@ -2314,6 +2317,7 @@ mod tests {
             row("3e6f8a44c3a7bfa525f2836a465da94b", env!("CARGO_PKG_VERSION"), Some(true), 40, 22, 0, 3, &["Swallnetic"]),
             row("2389f8caaa3bd90358ce53f0e42b3dbb", env!("CARGO_PKG_VERSION"), Some(false), 60, 151, 20, 55, &["-Sandra-", "Knechtus_Maximus"]),
             row("b382af6668ba9c4b01d2e5ae0f295c61", "1.3.105", Some(false), 900, 0, 0, 10, &[]),
+            row("c13bad05b631a2e4f0d9e8c7b6a59483", "1.3.109", Some(true), 300, 0, 0, 0, &["Swallnetic"]),
             row("f9689651c19e0efe783098cb9d80713d", "", None, 7_200, 0, 0, 12, &[]),
         ];
         let img = draw_offscreen(560.0, 3, |ui| App::player_trackers(ui, &st));

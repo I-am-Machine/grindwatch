@@ -2328,7 +2328,8 @@ struct ReleaseFiles {
 fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     use crate::textfile;
     let version = textfile::read(&dir.join("version.txt")).ok()?.trim().to_string();
-    crate::update::Version::parse(&version)?;
+    // A version taken back is offered neither as update nor as download.
+    crate::update::Version::parse(&version).filter(|v| !v.banned())?;
     let exe = dir.join(crate::update::EXE_ASSET);
     let size = std::fs::metadata(&exe).ok()?.len();
     let sha256 = crate::update::find_sha256(&textfile::read(&dir.join(crate::update::SHA_ASSET)).ok()?)?;
@@ -2424,13 +2425,13 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
 }
 
-/// Trackers 1.3.109 and 1.3.110 hold a lock of their window while their update line waits
-/// (`update::listen`), so a held line hangs their window. They are answered at once: their line
-/// asks again after a pause (5 seconds, doubling up to a quarter hour) with the window free in
-/// between, and still hears of a new version, which their window can then install.
+/// The versions taken back (`update::BANNED`, 1.3.109 and 1.3.110) hold a lock of their window
+/// while their update line waits (`update::listen`), so a held line hangs their window. They are
+/// answered at once: their line asks again after a pause (5 seconds, doubling up to a quarter
+/// hour) with the window free in between, and still hears of a new version, which their window
+/// can then install.
 fn line_locks_window(mine: Option<&str>) -> bool {
-    let v = |s: &str| crate::update::Version::parse(s).expect("version");
-    mine.and_then(crate::update::Version::parse).is_some_and(|m| m >= v("1.3.109") && m <= v("1.3.110"))
+    mine.and_then(crate::update::Version::parse).is_some_and(|m| m.banned())
 }
 
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
@@ -3047,6 +3048,28 @@ mod tests {
         }
         assert!([Some("1.3.108"), Some("1.3.111"), None].iter().all(|m| !line_locks_window(*m)));
         s.stop();
+    }
+
+    /// A version taken back in the release folder is offered neither as update nor as download.
+    #[test]
+    fn a_banned_version_is_not_offered() {
+        use crate::update;
+        let o = opts("banned", "", Limits::default());
+        let rel = o.db.parent().unwrap().join("release");
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 1.3.110".to_vec();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "1.3.110\n").unwrap();
+        assert_eq!(get(&url, "/api/v1/update").status, 404);
+        assert!(get(&url, "/download").body.contains("keine Version"));
+        // The next one is offered again.
+        std::fs::write(rel.join("version.txt"), "1.3.111\n").unwrap();
+        std::thread::sleep(OFFER_FRESH);
+        assert_eq!(get(&url, "/api/v1/update").status, 200);
+        srv.stop();
     }
 
     /// A tracker whose market reading sent no store row reports its market log; the server keeps
