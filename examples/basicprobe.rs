@@ -29,6 +29,7 @@ fn main() {
             println!("    -> {:?}", b);
             if let Some(b) = b {
                 println!("    plausibel: {}, Balken: {:?}", grindwatch::names::plausible(&b.name), basicinfo::level_bars(&crop));
+                println!("    Name aus den Pixeln: {:?}", basicinfo::pixel_name(&crop, b.short));
             }
         }
     }

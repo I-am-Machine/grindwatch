@@ -126,6 +126,17 @@ pub fn spawn(shared: Arc<Mutex<KillShared>>, grabber: Grabber, stop: Arc<AtomicB
         .expect("Kill-Thread");
 }
 
+/// Since when the picture of a client has not changed, after a look with the fingerprint `look`
+/// (`last`: the one before). A look that shows another window in front of the game (read from
+/// the screen, see `Grabber::foreign`) tells nothing about the game: it never stands still, and
+/// the next look starts afresh. A window that only lies over the game says nothing about a hang.
+fn still_after(since: Option<Instant>, last: Option<u64>, look: u64, foreign: bool, at: Instant) -> Option<Instant> {
+    match last {
+        Some(l) if l == look && !foreign => since.or(Some(at)),
+        _ => None,
+    }
+}
+
 fn frame_writer() -> SyncSender<(std::path::PathBuf, Rgba)> {
     let (tx, rx) = sync_channel::<(std::path::PathBuf, Rgba)>(12);
     std::thread::spawn(move || {
@@ -198,6 +209,8 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             }) else {
                 continue;
             };
+            // Read from the screen with another window in front: that window's pixels.
+            let foreign = grabber.foreign(w.id, sx, sy, sw, sh);
             let g1 = Instant::now();
             crate::perf::add(crate::perf::Stage::Kills, g1 - g0);
             let t = g0.duration_since(t0).as_secs_f64();
@@ -216,8 +229,9 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             {
                 let mut s = shared.lock().unwrap();
                 let wk = s.wins.entry(w.id).or_insert_with(|| WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: None });
-                let last = looks.insert(w.id, look);
-                wk.still_since = if last == Some(look) { wk.still_since.or(Some(g0)) } else { None };
+                // A foreign look is no picture of the game to compare the next one with.
+                let last = if foreign { looks.remove(&w.id) } else { looks.insert(w.id, look) };
+                wk.still_since = still_after(wk.still_since, last, look, foreign, g0);
                 wk.total += born.len() as u64;
                 wk.died += died;
                 wk.visible = bars.len();
@@ -270,6 +284,21 @@ mod tests {
 
     fn track(id: u64, fill: f32) -> Track {
         Track { id, x: 100.0, y: 100.0, fill, first: 0.0, last: 0.0 }
+    }
+
+    #[test]
+    fn a_window_in_front_never_stands_still() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        // The game's own picture, twice the same: still since the second look.
+        assert_eq!(still_after(None, None, 7, false, t0), None);
+        assert_eq!(still_after(None, Some(7), 7, false, t0), Some(t0));
+        assert_eq!(still_after(Some(t0), Some(7), 7, false, t1), Some(t0));
+        assert_eq!(still_after(Some(t0), Some(7), 8, false, t1), None);
+        // Read from the screen with another window in front (a still one at that): no
+        // standstill, however long it lies there.
+        assert_eq!(still_after(Some(t0), Some(7), 7, true, t1), None);
+        assert_eq!(still_after(None, None, 7, true, t1), None);
     }
 
     #[test]

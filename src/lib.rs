@@ -1,4 +1,5 @@
 pub mod itemsearch;
+pub mod affixquery;
 pub mod bar;
 pub mod basicinfo;
 pub mod barsteps;
