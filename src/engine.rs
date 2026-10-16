@@ -90,8 +90,9 @@ const BARS_FRESH: f64 = 15.0;
 const ETA_RANGE_SHOWN: f64 = 0.3;
 /// Largest amount one pickup of a monster drop brings; more in one message is a trade or storage.
 const MAX_DROP_STACK: u32 = 2;
-/// Seconds without a single changed pixel before a client counts as hanging (a live client
-/// always animates something; a lost connection freezes the picture behind its message box).
+/// Seconds without a single changed pixel before a client's picture counts as standing still: a
+/// lost connection freezes it behind its message box, a hanging client stops drawing. A live
+/// client may stand still too (leeching where nothing moves), see `standstill`.
 const FROZEN_AFTER: f64 = 20.0;
 /// Seconds of chat reading without any EXP line before the battle-log hint is shown (once the
 /// bar moved more than `BAR_AFTER_LINE` seconds after the last EXP line: kills the chat did not
@@ -1351,6 +1352,10 @@ struct Client {
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found).
     disconnected: Option<bool>,
+    /// The picture stands still and Windows counts the window as not responding: the client
+    /// hangs. A still picture alone is none (a character leeching in a party stands still where
+    /// nothing moves).
+    hangs: bool,
     frozen_alerted: bool,
     /// Why the client's picture cannot be read (fullscreen, Windows display scaling), and the
     /// verdicts from its pixels that are not yet certain.
@@ -1554,6 +1559,7 @@ impl Client {
             vitals_diag: false,
             map_fp: None,
             disconnected: None,
+            hangs: false,
             frozen_alerted: false,
             display: None,
             display_seen: display::Persist::default(),
@@ -2501,6 +2507,19 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifi
 /// Since when the client's picture has not changed, once that is long enough to call it frozen.
 fn frozen_since(wk: Option<&WinKills>, now: Instant) -> Option<Instant> {
     wk?.still_since.filter(|t| now.saturating_duration_since(*t).as_secs_f64() >= FROZEN_AFTER)
+}
+
+/// What a picture that stands still is reported as: Some(true) the connection is lost (its box
+/// was found), Some(false) the client hangs, None nothing. A still picture alone is no hanging
+/// client: a character leeching in a party stands still on a map where nothing moves (V4nilla
+/// in Sograt Desert, 16.10.2026), so it hangs only when Windows counts the window as not
+/// responding too. Out of the game (a lobby screen may stand still for good) only the box counts.
+fn standstill(disconnected: Option<bool>, not_responding: bool, out_of_game: bool) -> Option<bool> {
+    match disconnected {
+        Some(true) => Some(true),
+        Some(false) if not_responding && !out_of_game => Some(false),
+        _ => None,
+    }
 }
 
 /// Kills of a character since it logged in on its client, and per hour over the same sliding
@@ -5079,7 +5098,7 @@ impl Engine {
             // A lobby screen may stand still: that is no hanging client.
             (ClientState::Lobby, _) => (Tone::Quiet, lobby.as_ref().map(|l| l.line.clone()).unwrap_or_default()),
             (_, Some(_)) if c.out_of_game() => (Tone::Quiet, "Lädt oder nicht im Spiel".to_string()),
-            (_, Some(t)) => (Tone::Bad, format!("Client hängt seit {}", at(t))),
+            (_, Some(t)) if c.hangs => (Tone::Bad, format!("Client hängt seit {}", at(t))),
             (_, _) if incident.is_some() => (Tone::Bad, incident.unwrap_or_default()),
             (ClientState::Loading, _) => (Tone::Quiet, "Lädt (Teleport)".to_string()),
             (ClientState::Live, _) if confirming => (Tone::Quiet, "Wieder im Spiel, liest den Namen".to_string()),
@@ -5329,23 +5348,19 @@ impl Engine {
         for id in self.order.clone() {
             let frozen = frozen_since(kills.get(&id), Instant::now()).is_some();
             let Some(c) = self.clients.get_mut(&id) else { continue };
-            // A lobby screen may stand still for good: only its "connection lost" box counts.
-            let report = match c.disconnected {
-                Some(true) => true,
-                Some(false) => !c.out_of_game(),
-                None => false,
-            };
-            if frozen && !c.frozen_alerted && report {
+            c.hangs = frozen && platform::not_responding(id);
+            let lost = standstill(c.disconnected, c.hangs, c.out_of_game()).filter(|_| frozen);
+            if let Some(disconnected) = lost.filter(|_| !c.frozen_alerted) {
                 c.frozen_alerted = true;
                 if let Some(n) = &c.name {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
-                    self.events.extend(w.lost(now, c.disconnected == Some(true)));
+                    self.events.extend(w.lost(now, disconnected));
                 }
                 let name = c.name.clone().unwrap_or_else(|| "Ein Client".into());
-                self.alerts.push(if c.disconnected == Some(true) {
+                self.alerts.push(if disconnected {
                     format!("{}: Verbindung zum Server getrennt", name)
                 } else {
-                    format!("{}: Client hängt, das Bild bewegt sich nicht mehr", name)
+                    format!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
                 });
             } else if !frozen {
                 c.frozen_alerted = false;
@@ -5931,6 +5946,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_picture_alone_is_no_hanging_client() {
+        // V4nilla leeching in Sograt Desert (16.10.2026): nothing moves, no box, Windows says
+        // the client responds.
+        assert_eq!(standstill(Some(false), false, false), None);
+        assert_eq!(standstill(None, false, false), None);
+        // Windows says it does not respond: it hangs, once the box was looked for.
+        assert_eq!(standstill(Some(false), true, false), Some(false));
+        assert_eq!(standstill(None, true, false), None);
+        // The "connection lost" box counts with or without an answer from the window.
+        assert_eq!(standstill(Some(true), false, false), Some(true));
+        assert_eq!(standstill(Some(true), true, true), Some(true));
+        // Out of the game only the box counts.
+        assert_eq!(standstill(Some(false), true, true), None);
+    }
 
     #[test]
     fn the_fullest_inventory_comes_first() {

@@ -438,7 +438,7 @@ impl Event {
                 Incident::HpZero => format!("☠️ {} ist tot (HP 0){} · {}", c, on_map, at),
                 Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
-                Incident::Frozen => format!("🔌 {}: Bild steht still (Client hängt oder Verbindung getrennt){} · {}", c, on_map, at),
+                Incident::Frozen => format!("🔌 {}: Client hängt (Bild steht still, Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
                 Incident::NoProgress { since } => format!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
