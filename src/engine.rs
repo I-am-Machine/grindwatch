@@ -96,6 +96,10 @@ const MAX_DROP_STACK: u32 = 2;
 /// lost connection freezes it behind its message box, a hanging client stops drawing. Only
 /// watched while autohunt runs (a live client may stand still too, see `still_hunting`).
 const FROZEN_AFTER: f64 = 20.0;
+/// Seconds Windows has to count a game window as not responding, without a break, before the
+/// client counts as hanging. Windows says so after 5 s without the window taking messages; a
+/// live client takes them with every picture it draws.
+const HUNG_AFTER: f64 = 20.0;
 /// Reads in a row that miss a "connection lost" box found before, until it counts as gone (a
 /// single read can fail).
 const BOX_MISSES: u8 = 2;
@@ -1369,8 +1373,9 @@ struct Client {
     disconnected: Option<bool>,
     box_misses: u8,
     box_since: Option<Instant>,
-    /// The picture stands still while autohunt runs and Windows counts the window as not
-    /// responding: the client hangs. A still picture alone is none (see `still_hunting`).
+    /// Since when Windows counts the window as not responding, without a break, and whether
+    /// that makes the client hang (see `hangs`). A still picture is none.
+    hung_since: Option<Instant>,
     hangs: bool,
     frozen_alerted: bool,
     /// Why the client's picture cannot be read (fullscreen, Windows display scaling), and the
@@ -1578,6 +1583,7 @@ impl Client {
             disconnected: None,
             box_misses: 0,
             box_since: None,
+            hung_since: None,
             hangs: false,
             frozen_alerted: false,
             display: None,
@@ -2561,16 +2567,45 @@ fn still_hunting(wk: Option<&WinKills>, autohunt: Option<AutoHunt>, now: Instant
     frozen_since(wk, now).filter(|_| autohunt == Some(AutoHunt::On))
 }
 
-/// What a hunting character's picture that stands still (see `still_hunting`) is reported as:
-/// Some(true) the connection is lost (its box was found), Some(false) the client hangs, None
-/// nothing. It hangs only when Windows counts the window as not responding too. Out of the game
-/// (a lobby screen may stand still for good) only the box counts.
-fn standstill(disconnected: Option<bool>, not_responding: bool, out_of_game: bool) -> Option<bool> {
-    match disconnected {
-        Some(true) => Some(true),
-        Some(false) if not_responding && !out_of_game => Some(false),
-        _ => None,
+/// Since when Windows counts a client's window as not responding, after this tick's answer
+/// (`not_responding`): one answer in between starts it over.
+fn hung_since(since: Option<Instant>, not_responding: bool, now: Instant) -> Option<Instant> {
+    not_responding.then(|| since.unwrap_or(now))
+}
+
+/// Whether a client hangs: Windows has counted its window as not responding for `HUNG_AFTER`
+/// seconds without a break, while autohunt ran (see `still_hunting`), in the game. Nothing of
+/// the picture counts. A still one may be a character standing (V4nilla leeching in Sograt
+/// Desert at Chris', 16.10.2026, version 1.3.53: "Client hängt" every time the party stood),
+/// and one read from the visible screen may show another window lying over the game, a still
+/// one or a moving one. Windows asks the window itself, covered or not.
+fn hangs(hung_since: Option<Instant>, autohunt: Option<AutoHunt>, out_of_game: bool, now: Instant) -> bool {
+    autohunt == Some(AutoHunt::On) && !out_of_game && hung_since.is_some_and(|t| now.saturating_duration_since(t).as_secs_f64() >= HUNG_AFTER)
+}
+
+/// What a client's standstill is reported as: Some(true) the connection is lost (the box was
+/// found on a hunting character's still picture, `boxed`), Some(false) the client hangs (see
+/// `hangs`), None nothing.
+fn standstill(boxed: bool, hangs: bool) -> Option<bool> {
+    if boxed {
+        Some(true)
+    } else {
+        hangs.then_some(false)
     }
+}
+
+/// One tick of a client's standstill watch (`frozen`: see `still_hunting`, `found`: the box,
+/// `hangs`: see `hangs`): what to report (see `standstill`), once per standstill. `alerted` is
+/// kept from tick to tick; it ends once the client answers again and its picture lives (see
+/// `picture_live`).
+fn standstill_alert(frozen: bool, found: Option<bool>, hangs: bool, alerted: &mut bool) -> Option<bool> {
+    let lost = standstill(frozen && found == Some(true), hangs).filter(|_| !*alerted);
+    if lost.is_some() {
+        *alerted = true;
+    } else if !hangs && picture_live(frozen, found) {
+        *alerted = false;
+    }
+    lost
 }
 
 /// Whether this scan reads the middle of the picture for the "connection lost" box. A hunting
@@ -3490,12 +3525,15 @@ impl Engine {
         let from_minimap = map.is_some() && (label.is_none() || !read_box);
         let still = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now());
         let frozen = still.is_some();
-        // Only while autohunt runs (see `still_hunting`), and until a box found is gone.
-        let check = self.clients.get(&id).is_some_and(|c| box_check(frozen, c.autohunt == Some(AutoHunt::On), c.disconnected, c.box_misses, lobby_look));
+        // The message box sits in the middle of the window.
+        let (cw, ch) = (900u32.min(frame.w), 500u32.min(frame.h));
+        let (bx, by) = ((frame.w - cw) as i32 / 2, (frame.h - ch) as i32 / 2);
+        // Only while autohunt runs (see `still_hunting`), and until a box found is gone. Read
+        // from the screen with another window in front, the middle shows that window's words.
+        let check = self.clients.get(&id).is_some_and(|c| box_check(frozen, c.autohunt == Some(AutoHunt::On), c.disconnected, c.box_misses, lobby_look))
+            && !self.grabber.foreign(id, bx, by, cw, ch);
         let lost = if check {
-            // The message box sits in the middle of the window.
-            let (cw, ch) = (900u32.min(frame.w), 500u32.min(frame.h));
-            let crop = frame.crop((frame.w - cw) as i32 / 2, (frame.h - ch) as i32 / 2, cw, ch);
+            let crop = frame.crop(bx, by, cw, ch);
             self.ocr_lines(&crop, 2, Some(true)).map(|l| {
                 let text = l.iter().map(|t| t.text.to_lowercase()).collect::<Vec<_>>().join(" ");
                 // The server list of a lobby screen names servers all along.
@@ -5235,7 +5273,7 @@ impl Engine {
             // A lobby screen may stand still: that is no hanging client.
             (ClientState::Lobby, _) => (Tone::Quiet, lobby.as_ref().map(|l| l.line.clone()).unwrap_or_default()),
             (_, Some(_)) if c.out_of_game() => (Tone::Quiet, "Lädt oder nicht im Spiel".to_string()),
-            (_, Some(t)) if c.hangs => (Tone::Bad, format!("Client hängt seit {}", at(t))),
+            (_, _) if c.hangs => (Tone::Bad, format!("Client hängt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
             (_, _) if incident.is_some() => (Tone::Bad, incident.unwrap_or_default()),
             (ClientState::Loading, _) => (Tone::Quiet, "Lädt (Teleport)".to_string()),
             (ClientState::Live, _) if confirming => (Tone::Quiet, "Wieder im Spiel, liest den Namen".to_string()),
@@ -5486,10 +5524,9 @@ impl Engine {
         for id in self.order.clone() {
             let Some(c) = self.clients.get_mut(&id) else { continue };
             let frozen = still_hunting(kills.get(&id), c.autohunt, Instant::now()).is_some();
-            c.hangs = frozen && platform::not_responding(id);
-            let lost = standstill(c.disconnected, c.hangs, c.out_of_game()).filter(|_| frozen);
-            if let Some(disconnected) = lost.filter(|_| !c.frozen_alerted) {
-                c.frozen_alerted = true;
+            c.hung_since = hung_since(c.hung_since, platform::not_responding(id), Instant::now());
+            c.hangs = hangs(c.hung_since, c.autohunt, c.out_of_game(), Instant::now());
+            if let Some(disconnected) = standstill_alert(frozen, c.disconnected, c.hangs, &mut c.frozen_alerted) {
                 if let Some(n) = &c.name {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                     self.events.extend(w.lost(now, disconnected));
@@ -5500,8 +5537,6 @@ impl Engine {
                 } else {
                     format!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
                 });
-            } else if picture_live(frozen, c.disconnected) {
-                c.frozen_alerted = false;
             }
         }
         self.flush_events(now);
@@ -6110,18 +6145,73 @@ mod tests {
 
     #[test]
     fn a_still_picture_alone_is_no_hanging_client() {
-        // V4nilla leeching in Sograt Desert (16.10.2026): nothing moves, no box, Windows says
-        // the client responds.
-        assert_eq!(standstill(Some(false), false, false), None);
-        assert_eq!(standstill(None, false, false), None);
-        // Windows says it does not respond: it hangs, once the box was looked for.
-        assert_eq!(standstill(Some(false), true, false), Some(false));
-        assert_eq!(standstill(None, true, false), None);
+        // V4nilla leeching in Sograt Desert (Chris, 16.10.2026, version 1.3.53): nothing moves,
+        // no box, Windows says the client responds.
+        assert_eq!(standstill(false, false), None);
+        // Windows says it does not respond (see `hangs`): it hangs, box or no box looked for.
+        assert_eq!(standstill(false, true), Some(false));
         // The "connection lost" box counts with or without an answer from the window.
-        assert_eq!(standstill(Some(true), false, false), Some(true));
-        assert_eq!(standstill(Some(true), true, true), Some(true));
-        // Out of the game only the box counts.
-        assert_eq!(standstill(Some(false), true, true), None);
+        assert_eq!(standstill(true, false), Some(true));
+        assert_eq!(standstill(true, true), Some(true));
+    }
+
+    #[test]
+    fn only_windows_saying_not_responding_makes_a_client_hang() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        // A tick a second; Windows says "not responding" from 10 s on: it hangs from 30 s on.
+        let (mut since, mut first) = (None, None);
+        for s in 0..60 {
+            since = hung_since(since, s >= 10, at(s));
+            if first.is_none() && hangs(since, Some(AutoHunt::On), false, at(s)) {
+                first = Some(s);
+            }
+        }
+        assert_eq!((since, first), (Some(at(10)), Some(30)));
+        // One answer in between starts over.
+        let mut since = None;
+        for s in 0..40 {
+            since = hung_since(since, s != 25, at(s));
+        }
+        assert_eq!(since, Some(at(26)));
+        assert!(!hangs(since, Some(AutoHunt::On), false, at(39)));
+        // Only while autohunt runs (a stopped leech shows as "no EXP"), only in the game.
+        let since = Some(at(0));
+        assert!(hangs(since, Some(AutoHunt::On), false, at(20)));
+        assert!(!hangs(since, Some(AutoHunt::Off), false, at(20)));
+        assert!(!hangs(since, None, false, at(20)));
+        assert!(!hangs(since, Some(AutoHunt::On), true, at(20)));
+        // A window that answers never hangs: whatever its picture does, whatever lies over it.
+        assert!(!hangs(None, Some(AutoHunt::On), false, at(3600)));
+    }
+
+    #[test]
+    fn a_hang_behind_a_window_is_reported_a_covered_window_is_not() {
+        // An hour, a tick a second, both clients hunting and read from the visible screen, where
+        // another window lies over them: their looks never stand still (`killwatch::still_after`),
+        // so `frozen` stays false. A hangs from 600 s to 900 s behind a window that keeps
+        // changing (Windows says so from 605 s on); B answers all along under a still window.
+        let t0 = Instant::now();
+        for (name, hang, want) in [("A", true, vec![(625, false)]), ("B", false, vec![])] {
+            let (mut since, mut alerted, mut alerts) = (None, false, Vec::new());
+            for s in 0..3600u64 {
+                let now = t0 + Duration::from_secs(s);
+                since = hung_since(since, hang && (605..900).contains(&s), now);
+                let hung = hangs(since, Some(AutoHunt::On), false, now);
+                if let Some(disconnected) = standstill_alert(false, None, hung, &mut alerted) {
+                    alerts.push((s, disconnected));
+                }
+            }
+            assert_eq!(alerts, want, "{}", name);
+        }
+        // Hanging with the picture standing still (the window capture sees it so): one report,
+        // not one per tick, and a new one only for a new hang after the picture moved again.
+        let mut alerted = false;
+        assert_eq!(standstill_alert(true, None, true, &mut alerted), Some(false));
+        assert_eq!(standstill_alert(true, None, true, &mut alerted), None);
+        assert_eq!(standstill_alert(true, None, false, &mut alerted), None);
+        assert_eq!(standstill_alert(false, None, false, &mut alerted), None);
+        assert_eq!(standstill_alert(true, None, true, &mut alerted), Some(false));
     }
 
     #[test]
@@ -6178,12 +6268,8 @@ mod tests {
             if picture_live(frozen, found) {
                 events.extend(w.autohunt(t, AutoHunt::On));
             }
-            let lost = standstill(found, false, false).filter(|_| frozen);
-            if let Some(disconnected) = lost.filter(|_| !alerted) {
-                alerted = true;
+            if let Some(disconnected) = standstill_alert(frozen, found, false, &mut alerted) {
                 events.extend(w.lost(t, disconnected));
-            } else if picture_live(frozen, found) {
-                alerted = false;
             }
             events.extend(w.remind(t));
             for e in events {

@@ -233,7 +233,8 @@ pub enum Incident {
     HpZero,
     /// Autohunt was on and has been off since then.
     AutohuntOff { since: f64 },
-    /// The client lost the connection, or its picture stopped moving.
+    /// The client lost the connection (its box stands on the picture), or it hangs (Windows
+    /// counts its window as not responding).
     Disconnected,
     Frozen,
     /// The client window closed while the character hunted (crash or closed).
@@ -450,7 +451,7 @@ impl Event {
                 Incident::HpZero => format!("☠️ {} ist tot (HP 0){} · {}", c, on_map, at),
                 Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
                 Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
-                Incident::Frozen => format!("🔌 {}: Client hängt (Bild steht still, Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
+                Incident::Frozen => format!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
                 Incident::NoProgress { since } => format!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
@@ -974,7 +975,8 @@ impl CharWatch {
         }
     }
 
-    /// The client lost its connection (`disconnected`) or its picture stopped moving.
+    /// The client lost its connection (`disconnected`) or hangs (Windows counts its window as not
+    /// responding).
     pub fn lost(&mut self, now: f64, disconnected: bool) -> Option<Event> {
         self.start(now, if disconnected { Incident::Disconnected } else { Incident::Frozen })
     }
