@@ -211,7 +211,7 @@ pub fn vending_title(title: &str) -> bool {
 /// The titles as the client draws them, letter for letter: a vending window's and a buying
 /// store's. The title bar read from its pixels (`uifont`, see `market_ocr::read_window`) gives
 /// exactly these.
-const EXACT_TITLES: [(&str, bool); 2] = [("Merchant Shop - ", true), ("Buying Store - ", false)];
+const EXACT_TITLES: [(&str, bool); 3] = [("Merchant Shop - ", true), ("Buying Shop - ", false), ("Buying Store - ", false)];
 
 /// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
 /// than a buying store's; the name empty for the client's title alone (see [`store_title`]).
@@ -229,16 +229,19 @@ fn title_and_merchant(title: &str) -> Option<(bool, String)> {
         None => {
             let lower = t.to_lowercase();
             // Where a prefix starts, at most a few characters in.
-            let found = ["merchant shop", "merchantshop", "buying store", "buyingstore"]
+            let found = ["merchant shop", "merchantshop", "buying shop", "buyingshop", "buying store", "buyingstore"]
                 .iter()
                 .filter_map(|p| lower.find(p).filter(|&i| lower[..i].chars().count() <= 4).map(|i| (i, *p)))
                 .min_by_key(|x| x.0);
             // Lower case keeps the byte positions of these ASCII words.
             let (vending, rest) = match found {
                 Some((at, p)) => (p.starts_with("merchant"), t.get(at + p.len()..)?),
-                None => (true, t.get(garbled_shop_prefix(t)?..)?),
+                None => {
+                    let (at, vending) = garbled_shop_prefix(t)?;
+                    (vending, t.get(at..)?)
+                }
             };
-            (vending, rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '=')))
+            (vending, rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '‐' | '−' | ':' | '~' | '_' | '=' | '\u{fffd}')))
         }
     };
     let name: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -246,16 +249,20 @@ fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((vending, name))
 }
 
-/// Where the dash after "Merchant Shop" ends when the OCR read the words a letter or two off
-/// ("Merchant op—Lisel_Hexe": the title bar's gradient cost it the "Sh"). Only with the dash, and
-/// only as close to "merchantshop" as two slips: "Merchant Bob - Cheap" is no title bar.
-fn garbled_shop_prefix(t: &str) -> Option<usize> {
-    const DASHES: [char; 7] = ['-', '–', '—', '‐', '−', '~', '='];
+/// Where the dash after "Merchant Shop" (or "Buying Shop") ends when the OCR read the words a
+/// letter or two off ("Merchant op—Lisel_Hexe": the title bar's gradient cost it the "Sh";
+/// "Buyinq Shop� Ragnar", 16.10.2026, the dash read as a sign of no font), and whether it is a
+/// vending window's. Only with the dash or such a sign, and only as close to the title as two
+/// slips: "Merchant Bob - Cheap" is no title bar.
+fn garbled_shop_prefix(t: &str) -> Option<(usize, bool)> {
+    const DASHES: [char; 8] = ['-', '–', '—', '‐', '−', '~', '=', '\u{fffd}'];
     t.char_indices().filter(|(_, c)| DASHES.contains(c)).map(|(i, _)| i).find_map(|i| {
         let head: String = t[..i].chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
         // A speck read in front ("s— Merchant op— X").
-        let from = head.find('m').filter(|&m| m <= 3)?;
-        (strsim::levenshtein(&head[from..], "merchantshop") <= 2).then_some(i)
+        [("merchantshop", 'm', true), ("buyingshop", 'b', false), ("buyingstore", 'b', false)].into_iter().find_map(|(title, first, vending)| {
+            let from = head.find(first).filter(|&m| m <= 3)?;
+            (strsim::levenshtein(&head[from..], title) <= 2).then_some((i, vending))
+        })
     })
 }
 
@@ -2032,6 +2039,9 @@ mod tests {
         assert_eq!(merchant_in_title("Merchant Shop - ~Broterwerb~").as_deref(), Some("~Broterwerb~"));
         assert_eq!(merchant_in_title("Merchant Shop - _Deal-with Chipi 2_").as_deref(), Some("_Deal-with Chipi 2_"));
         assert_eq!(merchant_in_title("Buying Store - -=Testkaeufer=-").as_deref(), Some("-=Testkaeufer=-"));
+        // The client's buying store, from the pixels and as the OCR read it (16.10.2026).
+        assert_eq!(title_and_merchant("Buying Shop - Ragnar"), Some((false, "Ragnar".to_string())));
+        assert_eq!(title_and_merchant("Buyinq Shop\u{fffd} Ragnar"), Some((false, "Ragnar".to_string())));
         assert!(!vending_title("Buying Store - -=Testkaeufer=-"));
         assert_eq!(merchant_in_title("Merchant Shop - ~"), None, "no name of two letters or digits");
         // An OCR read off somewhere: a sign between the dash and the name is the OCR's.

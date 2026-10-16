@@ -2061,8 +2061,10 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
 }
 
 /// The titles of another player's stores as the client draws them: a vending window's and a
-/// buying store's (no capture of one yet; it is read the same way).
-const PIXEL_TITLES: [&str; 2] = ["Merchant Shop - ", "Buying Store - "];
+/// buying store's ("Buying Shop - Ragnar", 16.10.2026; until then only "Buying Store" was
+/// looked for, without a capture, and the merchant of a buying store was never read: the server
+/// refused its rows).
+const PIXEL_TITLES: [&str; 3] = ["Merchant Shop - ", "Buying Shop - ", "Buying Store - "];
 
 /// How far into the crop the title's pen may stand: at 16 in every vending window of the market
 /// captures (the window's edge and the title bar's left end before it); another window at the
@@ -2118,7 +2120,7 @@ pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
 
 /// The titles that tell a window worth an OCR while the character hunts: another player's
 /// stores ([`PIXEL_TITLES`]) and the Shop Search.
-const HUNTING_TITLES: [&str; 3] = ["Merchant Shop - ", "Buying Store - ", "Shop Search"];
+const HUNTING_TITLES: [&str; 4] = ["Merchant Shop - ", "Buying Shop - ", "Buying Store - ", "Shop Search"];
 
 /// Whether a crop shows the title bar of another player's store or of the Shop Search drawn in
 /// the client's window font (one of [`HUNTING_TITLES`], found column for column like
@@ -7605,6 +7607,7 @@ mod tests {
         };
         assert!(store_title_drawn(&picture("Merchant Shop - Bandito")));
         assert!(store_title_drawn(&picture("Buying Store - Testkaeufer")));
+        assert!(store_title_drawn(&picture("Buying Shop - Testkaeufer")));
         assert!(store_title_drawn(&picture("Shop Search")));
         for other in ["Inventory", "Equipment", "Merchant Shop", "Status", "Basic Information"] {
             assert!(!store_title_drawn(&picture(other)), "{other}");
@@ -7665,6 +7668,19 @@ mod tests {
             let img = crate::imageops::load_png_rgba(&crate::testdata::path().join(name)).unwrap();
             assert!(!store_title_drawn(&img), "{name}");
         }
+    }
+
+    /// The client's buying store: "Buying Shop - Ragnar" (16.10.2026, the shopping character's
+    /// window): its title and merchant from the pixels, a buying store and who buys.
+    #[test]
+    fn a_buying_shop_and_its_merchant_from_the_title_bars_pixels() {
+        crate::skip_without_fixtures!();
+        let img = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join("kauf_ragnar_panel.png")).unwrap();
+        assert!(store_title_drawn(&img));
+        let t = pixel_title(&img, img.h as i32).expect("the title found");
+        assert_eq!(t.text, "Buying Shop - Ragnar");
+        assert_eq!(merchant_in_title(&t.text).as_deref(), Some("Ragnar"));
+        assert!(!crate::market::vending_title(&t.text));
     }
 
     #[test]
