@@ -32,11 +32,14 @@
 //!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
 //!   prices; kept in `namen-meldungen/` next to the database, at most 10 an hour per installation.
 //! - `GET /api/v1/health`.
+//! - `GET /api/v1/update`: the version players update to; `GET /api/v1/update/wait?have=1.3.85`:
+//!   a tracker's update line, held until another version is on offer (see `wait_for_release`).
 //! `prices`, `history` and `offers` take `variant=1` with `card=…` and `affix=…` (as often as the
 //! piece has them) for the pieces alike of an entry of the search alone.
 //! All take an optional `server=` (the server label of the prices). Every answer names the
 //! version players can update to in `X-Grindwatch-Version` (none while nothing is on offer), so a
-//! tracker hears of a release with its next upload (see `update::hint`).
+//! tracker hears of a release on its update line at once and with its next upload (see
+//! `update::listen`, `update::hint`).
 //!
 //! Why a hand-written HTTP/1.1 server: the API is a handful of small requests, a tunnel or proxy
 //! in front speaks plain HTTP/1.1 to it, and the whole thing stays inside the tracker's one exe
@@ -1862,6 +1865,8 @@ struct Shared {
     limits: Limits,
     rate: Mutex<RateLimiter>,
     conns: AtomicUsize,
+    /// Update lines held (`Line`).
+    lines: AtomicUsize,
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
@@ -1891,6 +1896,7 @@ impl Server {
             limits: opts.limits.clone(),
             rate: Mutex::new(RateLimiter::default()),
             conns: AtomicUsize::new(0),
+            lines: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
@@ -2057,11 +2063,12 @@ fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     Some(ReleaseFiles { version, exe, size, sha256, notes })
 }
 
-/// How long the version on offer is kept for the header before `release_files` reads it again.
-const OFFER_FRESH: Duration = Duration::from_secs(30);
+/// How long the version on offer is kept for the header before `release_files` reads it again;
+/// the open update lines hear of a release within this time.
+const OFFER_FRESH: Duration = Duration::from_secs(2);
 
 /// The version on offer, for the `X-Grindwatch-Version` header of every answer: trackers read
-/// it off their market traffic (uploads every two minutes, the "Markt" page) and check for the
+/// it off their update line (`wait_for_release`) and their market traffic and check for the
 /// update at once (`update::hint`) instead of up to an hour later. `release_files` reads several
 /// files, so its answer is kept for `OFFER_FRESH`.
 #[derive(Default)]
@@ -2084,6 +2091,49 @@ impl Shared {
     fn offered(&self) -> Option<String> {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
+}
+
+/// Update lines open at a time. They are not counted in `Limits::max_conns`, so trackers waiting
+/// for a release never take the places of uploads and questions.
+const MAX_LINES: usize = 1000;
+
+/// An open update line: while it is held, its connection counts here instead of in `conns`.
+struct Line<'a>(&'a Shared);
+
+impl<'a> Line<'a> {
+    fn open(shared: &'a Shared) -> Option<Line<'a>> {
+        if shared.lines.fetch_add(1, Ordering::SeqCst) >= MAX_LINES {
+            shared.lines.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        shared.conns.fetch_sub(1, Ordering::SeqCst);
+        Some(Line(shared))
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        self.0.conns.fetch_add(1, Ordering::SeqCst);
+        self.0.lines.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `GET /api/v1/update/wait?have=1.3.85`, a tracker's update line (`update::listen`): answered
+/// as soon as the version on offer is another than `have`, else after `update::LINE_HOLD`, both
+/// times "204" with the version in the header like every answer. Without a release on offer it
+/// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
+/// the new one.
+fn wait_for_release(req: &Request, shared: &Shared) -> Response {
+    let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
+    let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
+    let until = Instant::now() + crate::update::LINE_HOLD;
+    while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
+        if shared.offered().is_some_and(|v| Some(v) != have) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
 }
 
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
@@ -2519,6 +2569,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
@@ -3215,6 +3266,74 @@ mod tests {
         release("kaputt");
         assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3), None, "no version");
         assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4), None);
+        let _ = std::fs::remove_dir_all(rel.parent().unwrap());
+    }
+
+    /// The update line: a tracker whose first check is an hour away shows the button within
+    /// seconds of a release, with no market traffic. Lines are held while nothing else is on
+    /// offer, answered at once for an older version, and leave the places for uploads free.
+    #[test]
+    fn the_update_line_brings_a_release_at_once() {
+        use crate::update;
+        let with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        let rel = with.db.parent().unwrap().join("release");
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let line = |have: &str| {
+            let u = format!("{url}/api/v1/update/wait?have={have}");
+            std::thread::spawn(move || market_net::get(&u, &[], Duration::from_secs(30)).unwrap())
+        };
+        let u = update::Updater::spawn(update::Options {
+            url: Some(format!("{url}/api/v1/update")),
+            exe: rel.join("installiert").join(update::EXE_ASSET),
+            current: update::Version::parse("1.0.0").unwrap(),
+            first_check: Duration::from_secs(3600),
+            watch: Duration::from_secs(1),
+            wake: None,
+            log: None,
+            hint_gap: update::HINT_GAP,
+        });
+        // One after another, as trackers come: a connection takes one of the two places until
+        // its request is read.
+        let open = |n: usize| {
+            let t = Instant::now();
+            while srv.shared.lines.load(Ordering::SeqCst) < n {
+                assert!(t.elapsed() < Duration::from_secs(10), "{n} lines open");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        open(1);
+        let held: Vec<_> = (2..=4)
+            .map(|n| {
+                let h = line("9.9.9");
+                open(n);
+                h
+            })
+            .collect();
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]).status, 200, "uploads past two connections at a time");
+
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        let t = Instant::now();
+        while u.state().available.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(15), "{:?}", u.state());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(u.state().available.as_ref().map(|r| r.version.to_string()), Some("9.9.9".to_string()));
+
+        let t = Instant::now();
+        let older = line("1.3.84").join().unwrap();
+        assert_eq!((older.status, older.version.as_deref()), (204, Some("9.9.9")));
+        assert!(t.elapsed() < Duration::from_secs(5), "an older version is answered at once");
+        assert!(held.iter().all(|h| !h.is_finished()), "the version they have: held");
+        srv.stop();
+        for h in held {
+            let r = h.join().unwrap();
+            assert_eq!((r.status, r.version.as_deref()), (204, Some("9.9.9")), "stopping answers them");
+        }
         let _ = std::fs::remove_dir_all(rel.parent().unwrap());
     }
 

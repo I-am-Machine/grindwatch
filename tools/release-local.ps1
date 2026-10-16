@@ -6,8 +6,9 @@
 #   powershell -ExecutionPolicy Bypass -File tools\release-local.ps1 1.3.3
 #   powershell -ExecutionPolicy Bypass -File tools\release-local.ps1 1.3.3 -NoInstall
 #
-# Every running Grindwatch shows the update button within 6 hours (at once after a restart or
-# "Nach Updates suchen"). Needs cargo with the x86_64-pc-windows-gnu toolchain.
+# Every running Grindwatch from 1.3.85 on shows the update button within seconds (its update line,
+# see update::listen), older ones within the hour (at once after a restart or "Nach Updates
+# suchen"). Needs cargo with the x86_64-pc-windows-gnu toolchain.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$NoInstall
