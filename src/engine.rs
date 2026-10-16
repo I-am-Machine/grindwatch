@@ -96,6 +96,9 @@ const MAX_DROP_STACK: u32 = 2;
 /// lost connection freezes it behind its message box, a hanging client stops drawing. Only
 /// watched while autohunt runs (a live client may stand still too, see `still_hunting`).
 const FROZEN_AFTER: f64 = 20.0;
+/// Reads in a row that miss a "connection lost" box found before, until it counts as gone (a
+/// single read can fail).
+const BOX_MISSES: u8 = 2;
 /// Seconds of chat reading without any EXP line before the battle-log hint is shown (once the
 /// bar moved more than `BAR_AFTER_LINE` seconds after the last EXP line: kills the chat did not
 /// show).
@@ -1361,8 +1364,11 @@ struct Client {
     name_diag_from: f64,
     vitals_diag: bool,
     map_fp: Option<u64>,
-    /// The frozen picture was checked for the "connection lost" box: Some(found).
+    /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
+    /// reads in a row that missed it and since when it stands (see `box_after`).
     disconnected: Option<bool>,
+    box_misses: u8,
+    box_since: Option<Instant>,
     /// The picture stands still while autohunt runs and Windows counts the window as not
     /// responding: the client hangs. A still picture alone is none (see `still_hunting`).
     hangs: bool,
@@ -1570,6 +1576,8 @@ impl Client {
             vitals_diag: false,
             map_fp: None,
             disconnected: None,
+            box_misses: 0,
+            box_since: None,
             hangs: false,
             frozen_alerted: false,
             display: None,
@@ -1741,14 +1749,16 @@ impl Client {
     /// Takes a pixel-checked header read. The name book says what it stands for: a confirmed
     /// name (also when the read is an OCR variant of one), a name to be confirmed, or nothing.
     /// A new name is confirmed in the book once it held (see `observe_name`), never by one read.
-    fn header_read(&mut self, level: u32, raw: &str, book: &mut NameBook, now: f64) -> NameStep {
-        let (name, known) = match book.classify(raw) {
+    /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
+    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`).
+    fn header_read(&mut self, level: u32, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
+        let (name, known) = match book.classify_as(raw, exact) {
             namebook::Read::Known(n) => (n, true),
             namebook::Read::New(n) => (n, false),
             namebook::Read::Junk => return NameStep::Junk,
         };
         match self.observe_name(level, name, known, now) {
-            NameStep::Confirm(n) if book.confirm(&n) => NameStep::Took { switched: self.take(level, n) },
+            NameStep::Confirm(n) if book.confirm_as(&n, exact) => NameStep::Took { switched: self.take(level, n) },
             NameStep::Confirm(_) => {
                 self.switch = None;
                 NameStep::Kept
@@ -2094,7 +2104,7 @@ fn portrait_take(cand: (u64, f64, u32), stored: Option<u64>, name_seen: f64, swi
 
 /// Front portraits are kept per character so they survive restarts.
 fn portrait_path(name: &str) -> PathBuf {
-    let key: String = names::ident(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let key: String = names::ident(name).chars().filter(|c| c.is_alphanumeric()).collect();
     data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { &key }))
 }
 
@@ -2542,6 +2552,43 @@ fn standstill(disconnected: Option<bool>, not_responding: bool, out_of_game: boo
         Some(false) if not_responding && !out_of_game => Some(false),
         _ => None,
     }
+}
+
+/// Whether this scan reads the middle of the picture for the "connection lost" box. A hunting
+/// character's frozen picture is read at every scan until the box is found: it may come up only
+/// after the picture stopped, and a read can fail. A lobby screen may stand still for good: it is
+/// read once per standstill (a box coming up moves the picture). A box found is read again
+/// whenever the picture moves, and after a read that missed it, until it is gone: the client
+/// draws on behind it (Fiese_Hexe, 16.10.2026: the picture moved every one to three minutes for
+/// five hours).
+fn box_check(frozen: bool, hunting: bool, found: Option<bool>, misses: u8, lobby_look: bool) -> bool {
+    match found {
+        Some(true) => !frozen || misses > 0,
+        None => frozen && hunting,
+        Some(false) => frozen && hunting && !lobby_look,
+    }
+}
+
+/// The "connection lost" box after this scan's read (`read`: Some(found), None: not read), and
+/// the reads in a row that missed it. A picture that moves again ends a check without the box;
+/// a box found ends only when `BOX_MISSES` reads in a row miss it, never by the picture moving.
+fn box_after(frozen: bool, found: Option<bool>, read: Option<bool>, misses: u8) -> (Option<bool>, u8) {
+    match (found, read) {
+        (Some(true), Some(false)) if misses + 1 >= BOX_MISSES => (None, 0),
+        (Some(true), Some(false)) => (Some(true), misses + 1),
+        (Some(true), Some(true)) => (Some(true), 0),
+        (Some(true), None) => (Some(true), misses),
+        _ if !frozen => (None, 0),
+        (_, Some(found)) => (Some(found), 0),
+        (found, None) => (found, 0),
+    }
+}
+
+/// The picture moves and no "connection lost" box stands on it: what it shows is news (the
+/// autohunt icon), and a standstill after it is a new one. Behind the box the client may still
+/// draw a little, but everything on it is from before the connection was lost.
+fn picture_live(frozen: bool, found: Option<bool>) -> bool {
+    !frozen && found != Some(true)
 }
 
 /// Kills of a character since it logged in on its client, and per hour over the same sliding
@@ -3422,20 +3469,10 @@ impl Engine {
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
         let from_minimap = map.is_some() && (label.is_none() || !read_box);
-        let frozen = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now()).is_some();
-        // A frozen picture is read again at every scan until the "connection lost" box is found:
-        // it may come up only after the picture stopped, and a read can fail. A lobby screen may
-        // stand still for good: it is read once per standstill (a box coming up moves the picture).
-        // Only while autohunt runs (see `still_hunting`).
-        let check = frozen
-            && self.clients.get(&id).map_or(false, |c| {
-                c.autohunt == Some(AutoHunt::On)
-                    && match c.disconnected {
-                        None => true,
-                        Some(false) => !lobby_look,
-                        Some(true) => false,
-                    }
-            });
+        let still = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now());
+        let frozen = still.is_some();
+        // Only while autohunt runs (see `still_hunting`), and until a box found is gone.
+        let check = self.clients.get(&id).is_some_and(|c| box_check(frozen, c.autohunt == Some(AutoHunt::On), c.disconnected, c.box_misses, lobby_look));
         let lost = if check {
             // The message box sits in the middle of the window.
             let (cw, ch) = (900u32.min(frame.w), 500u32.min(frame.h));
@@ -3457,11 +3494,8 @@ impl Engine {
         if let Some(r) = found_box {
             c.label_at = Some((size, r));
         }
-        if !frozen {
-            c.disconnected = None;
-        } else if lost.is_some() {
-            c.disconnected = lost;
-        }
+        (c.disconnected, c.box_misses) = box_after(frozen, c.disconnected, lost, c.box_misses);
+        c.box_since = if c.disconnected == Some(true) { c.box_since.or(still).or_else(|| Some(Instant::now())) } else { None };
         c.last_scan = now;
         c.loading = loading;
         c.map_scan += 1;
@@ -3548,8 +3582,9 @@ impl Engine {
         }
         if let Some(state) = hud::autohunt_state(&frame) {
             c.autohunt = Some(state);
-            // A frozen picture keeps showing the last state: no news about hunting.
-            if let (false, Some(n)) = (frozen, &c.name) {
+            // A frozen picture keeps showing the last state, so does one behind the "connection
+            // lost" box: no news about hunting (an "on" there would end the lost connection).
+            if let (true, Some(n)) = (picture_live(frozen, c.disconnected), &c.name) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 self.events.extend(w.autohunt(now, state));
             }
@@ -3989,7 +4024,9 @@ impl Engine {
         let hunting = c.autohunt == Some(AutoHunt::On);
         // Only a map read since the last warp or relog: a stale one put prices on the old farm map.
         // Stores stand in towns: a map known only by its minimap's picture counts when it is one.
-        let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m)));
+        // And only a map of the game, under its full name: a read that is none ("Proht a Market S",
+        // 15.10.2026) or fits several ("Nordfeld Cave") keeps the rows waiting like no map.
+        let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
         // The client's market reading ran before this scan (the test mode's record notes it).
         let known = self.shops.contains_key(&id);
@@ -4214,6 +4251,15 @@ impl Engine {
         if let (Some(&(lx, ly)), Some(c)) = (anchors.first(), self.clients.get_mut(&id)) {
             c.win_at = (ox + lx as i32 - HUD_L.0, oy + ly as i32 - HUD_L.1);
         }
+        // The line read glyph by glyph from its pixels: the exact name with every letter a name
+        // may have ("Hödr"), and no OCR needed.
+        if let Some((lv, raw)) = names::read_header_exact(&img) {
+            let Some(c) = self.clients.get_mut(&id) else { return };
+            let before = c.name.clone();
+            let step = c.header_read(lv, &raw, true, &mut self.shared.lock().unwrap().names, now);
+            self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+            return;
+        }
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let t = Instant::now();
         let lines = self.ocr_lines(&img, 3, Some(false));
@@ -4245,7 +4291,7 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return };
         let before = c.name.clone();
         let step = match read {
-            Some((lv, raw)) => c.header_read(lv, &raw, &mut self.shared.lock().unwrap().names, now),
+            Some((lv, raw)) => c.header_read(lv, &raw, false, &mut self.shared.lock().unwrap().names, now),
             None => NameStep::Junk,
         };
         self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
@@ -4271,7 +4317,19 @@ impl Engine {
         perf::add(Stage::OcrHeader, t.elapsed());
         let Some(lines) = lines else { return };
         let read = grindwatch::basicinfo::parse(&lines);
-        if read.as_ref().is_none_or(|b| b.level.is_none() || !names::plausible(&b.name)) {
+        // The name from the window's pixels where they show the window (exact, every letter a
+        // name may have), OCR's only where they do not; a window whose name the pixels do not
+        // give has none (no OCR guess at a name with letters OCR cannot tell).
+        let named: Option<(String, bool)> = match read.as_ref().map(|b| (b, grindwatch::basicinfo::pixel_name(&img, b.short))) {
+            Some((_, Some(Some(n)))) if names::plausible_exact(&n) => Some((n, true)),
+            Some((b, None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
+            _ => None,
+        };
+        let read = read.map(|b| match &named {
+            Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
+            _ => b,
+        });
+        if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}", at, read), now);
         } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
             // Name read, but no HP or SP: one picture per client and run shows why.
@@ -4309,9 +4367,9 @@ impl Engine {
         };
         c.basic_misses = 0;
         let before = c.name.clone();
-        let step = match b.level.filter(|_| names::plausible(&b.name)) {
-            Some(lv) => c.header_read(lv, &b.name, &mut self.shared.lock().unwrap().names, now),
-            None => NameStep::Junk,
+        let step = match (b.level, &named) {
+            (Some(lv), Some((n, exact))) => c.header_read(lv, n, *exact, &mut self.shared.lock().unwrap().names, now),
+            _ => NameStep::Junk,
         };
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
@@ -5148,7 +5206,8 @@ impl Engine {
             (ClientState::Minimized, _) => (Tone::Quiet, "Fenster minimiert".to_string()),
             // A fullscreen client's capture stands still: not a hanging client.
             (_, _) if c.display.is_some() => (Tone::Bad, c.display.map(|p| p.remedy()).unwrap_or_default()),
-            (_, Some(t)) if c.disconnected == Some(true) => (Tone::Bad, format!("Verbindung getrennt seit {}", at(t))),
+            // Until the box is gone, even when the picture behind it moves a little.
+            (_, _) if c.disconnected == Some(true) => (Tone::Bad, format!("Verbindung getrennt seit {}", at(c.box_since.unwrap_or_else(Instant::now)))),
             // A lobby screen may stand still: that is no hanging client.
             (ClientState::Lobby, _) => (Tone::Quiet, lobby.as_ref().map(|l| l.line.clone()).unwrap_or_default()),
             (_, Some(_)) if c.out_of_game() => (Tone::Quiet, "Lädt oder nicht im Spiel".to_string()),
@@ -5417,7 +5476,7 @@ impl Engine {
                 } else {
                     format!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
                 });
-            } else if !frozen {
+            } else if picture_live(frozen, c.disconnected) {
                 c.frozen_alerted = false;
             }
         }
@@ -6034,6 +6093,86 @@ mod tests {
     }
 
     #[test]
+    fn a_box_found_ends_only_when_reads_miss_it() {
+        // A hunting character's frozen picture is read until the box is found; not hunting, not.
+        assert!(box_check(true, true, None, 0, false));
+        assert!(!box_check(true, false, None, 0, false));
+        assert!(!box_check(false, true, None, 0, false));
+        // Found: a frozen picture still shows it, one that moves is read again (also with
+        // autohunt off: after a relog the box has to be seen gone).
+        assert!(!box_check(true, true, Some(true), 0, false));
+        assert!(box_check(false, false, Some(true), 0, false));
+        // The picture moving ends no box found …
+        assert_eq!(box_after(false, Some(true), None, 0), (Some(true), 0));
+        assert_eq!(box_after(false, Some(true), Some(true), 0), (Some(true), 0));
+        // … one read that misses it neither, and it is followed up even on a still picture …
+        assert_eq!(box_after(false, Some(true), Some(false), 0), (Some(true), 1));
+        assert!(box_check(true, true, Some(true), 1, false));
+        assert_eq!(box_after(false, Some(true), Some(true), 1), (Some(true), 0));
+        // … two in a row do.
+        assert_eq!(box_after(true, Some(true), Some(false), 1), (None, 0));
+        // Without a box the picture moving starts over, as before.
+        assert_eq!(box_after(false, Some(false), None, 0), (None, 0));
+        assert_eq!(box_after(true, None, Some(false), 0), (Some(false), 0));
+        assert_eq!(box_after(true, Some(false), None, 0), (Some(false), 0));
+        assert!(!picture_live(false, Some(true)));
+        assert!(picture_live(false, Some(false)));
+        assert!(!picture_live(true, None));
+    }
+
+    #[test]
+    fn a_connection_lost_for_hours_stays_one_incident() {
+        // Fiese_Hexe, 16.10.2026 02:41–07:57: the box stood for five hours, but the client drew
+        // on behind it and the picture moved every one to three minutes. The autohunt icon behind
+        // the box read "on" then, ended the incident ("Wieder verbunden"), and the next standstill
+        // opened a new one: 181 in the log. Here: a scan every 5 s, the box from 60 s to 5 h, the
+        // picture moving once every 2 minutes, one read in between that misses the box.
+        const END: f64 = 18000.0;
+        let mut w = CharWatch::new("Fiese_Hexe");
+        w.set_map("Nordfeld Cave 2F");
+        let (mut found, mut misses, mut alerted, mut changed) = (None, 0u8, false, 0.0);
+        let (mut incidents, mut reminders, mut resolved) = (Vec::new(), Vec::new(), Vec::new());
+        let mut t = 0.0;
+        while t < END + 60.0 {
+            let shown = (60.0..END).contains(&t);
+            // Live, the picture changes all the time; behind the box only now and then.
+            if !shown || (t - 60.0) % 120.0 == 100.0 {
+                changed = t;
+            }
+            let frozen = t - changed >= FROZEN_AFTER;
+            let read = box_check(frozen, true, found, misses, false).then_some(shown && t != 1000.0);
+            (found, misses) = box_after(frozen, found, read, misses);
+            let mut events = Vec::new();
+            if picture_live(frozen, found) {
+                events.extend(w.autohunt(t, AutoHunt::On));
+            }
+            let lost = standstill(found, false, false).filter(|_| frozen);
+            if let Some(disconnected) = lost.filter(|_| !alerted) {
+                alerted = true;
+                events.extend(w.lost(t, disconnected));
+            } else if picture_live(frozen, found) {
+                alerted = false;
+            }
+            events.extend(w.remind(t));
+            for e in events {
+                match e.what {
+                    What::Incident(Incident::Disconnected) if e.since.is_none() => incidents.push(t),
+                    What::Incident(_) => reminders.push(t),
+                    What::Resolved { .. } => resolved.push(t),
+                    _ => {}
+                }
+            }
+            t += 5.0;
+        }
+        // Still for 20 s since the last change at 55 s, the box read: one incident.
+        assert_eq!(incidents, vec![75.0], "one incident");
+        // Reminders after 10 and 30 minutes, then every hour.
+        assert_eq!(reminders, vec![685.0, 1885.0, 5485.0, 9085.0, 12685.0, 16285.0]);
+        // The box gone (two reads miss it), then autohunt seen on twice: connected again.
+        assert_eq!(resolved, vec![END + 10.0]);
+    }
+
+    #[test]
     fn the_fullest_inventory_comes_first() {
         let v = |name: &str, weight: Option<(u32, u32, f64)>| CharView { name: name.into(), weight, ..Default::default() };
         let mut views = vec![
@@ -6200,7 +6339,37 @@ mod tests {
     /// One header read at `now` through the name book; whether another character took the
     /// client.
     fn read(c: &mut Client, book: &mut NameBook, level: u32, raw: &str, now: f64) -> bool {
-        c.header_read(level, raw, book, now) == NameStep::Took { switched: true }
+        c.header_read(level, raw, false, book, now) == NameStep::Took { switched: true }
+    }
+
+    /// A name with umlauts read from the pixels ("Hödr", 2026-10-16: the Basic Information window
+    /// open, the card stuck at "Name wird erkannt…") becomes the client's name like any other:
+    /// three identical reads over ten seconds. It is never the confirmed "Hodr" of another
+    /// character, and an OCR read with the umlaut is still nothing, as before.
+    #[test]
+    fn an_exact_read_with_umlauts_becomes_the_name() {
+        let mut book = NameBook::with_names(&["Hodr"]);
+        let mut c = Client::new(1);
+        for t in [0.0, 2.0, 4.0] {
+            c.header_read(50, "Hödr", true, &mut book, t);
+        }
+        assert_eq!(c.name, None, "three reads within a moment");
+        c.header_read(50, "Hödr", true, &mut book, 12.0);
+        assert_eq!(c.name.as_deref(), Some("Hödr"));
+        assert!(book.contains("Hödr") && book.contains("Hodr"));
+        // The other character is still taken for itself, and an exact read is never a slip of it.
+        let mut d = Client::new(2);
+        d.header_read(60, "Hodr", true, &mut book, 0.0);
+        assert_eq!(d.name.as_deref(), Some("Hodr"));
+        let mut e = Client::new(3);
+        for k in 0..10 {
+            read(&mut e, &mut book, 40, "Jürgen", k as f64 * 5.0);
+        }
+        assert_eq!(e.name, None, "OCR: no name with an umlaut");
+        for k in 0..4 {
+            e.header_read(40, "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
+        }
+        assert_eq!(e.name.as_deref(), Some("Jürgen"));
     }
 
     #[test]
