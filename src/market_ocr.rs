@@ -4279,6 +4279,11 @@ pub struct ShopWatch {
 }
 
 impl ShopWatch {
+    /// Whether a store is being looked at (its window read and not closed since).
+    pub fn at_store(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
     /// returns lines in its pixels). `capture`: a tuning picture may be made.
     ///

@@ -48,6 +48,10 @@ const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 const SCAN_MIN_GAP: f64 = 4.0;
 /// How often the game window in front is looked at for stores (see `Engine::market_front`).
 const MARKET_FRONT_GAP: f64 = 1.5;
+/// ... and while a store is open in it: every tick. An item window looked at for a moment and
+/// closed again went unseen at 1.5 s (16.10.2026: of about 13 item windows the player opened in
+/// six minutes on the market, 6 were never read).
+const MARKET_FRONT_SHOP_GAP: f64 = 0.7;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -3210,7 +3214,8 @@ impl Engine {
     fn market_front(&mut self, now: f64) {
         let Some(id) = platform::foreground().filter(|id| self.clients.contains_key(id)) else { return };
         let _client = perf::client(id);
-        let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= MARKET_FRONT_GAP && now - c.market_front_at >= MARKET_FRONT_GAP);
+        let gap = if self.shops.get(&id).is_some_and(|w| w.at_store()) { MARKET_FRONT_SHOP_GAP } else { MARKET_FRONT_GAP };
+        let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= gap && now - c.market_front_at >= gap);
         if !due {
             return;
         }
