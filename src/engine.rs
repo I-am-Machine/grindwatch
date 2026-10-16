@@ -4668,9 +4668,10 @@ impl Engine {
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
 
-    /// Keeps, every 10 seconds, which character each window shows (`windownames`): the game
-    /// process, name, level, map and EXP strip of every window with a confirmed name in the game.
-    /// Names not taken over yet after a restart stay in the file until they are too old.
+    /// Keeps, every 10 seconds, which character each window shows (`windownames`): name, level,
+    /// map and EXP strip of every window with a confirmed name in the game, and its game process
+    /// where Windows tells it (GameGuard hides it from the tracker, then 0). Names not taken over
+    /// yet after a restart stay in the file until they are too old or the window has a name.
     fn save_window_names(&mut self, now: f64) {
         if now < self.window_names_saved + 10.0 {
             return;
@@ -4687,11 +4688,16 @@ impl Engine {
             if c.confirm || c.out_of_game() || c.loading {
                 continue;
             }
-            let (Some(name), Some(level), Some(map), Some((base_px, job_px)), Some((pid, started))) = (c.name.clone(), c.level, c.map.clone(), c.strip_px, c.process) else { continue };
+            let (Some(name), Some(level), Some(map), Some((base_px, job_px))) = (c.name.clone(), c.level, c.map.clone(), c.strip_px) else { continue };
+            let (pid, started) = c.process.unwrap_or((0, 0));
             out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
         }
+        // A window that has its name again (read or taken over) needs no old one any more.
+        let named = |hwnd: isize| self.clients.get(&hwnd).is_some_and(|c| c.name.is_some());
+        let left: Vec<windownames::Entry> = self.window_names.iter().filter(|e| !named(e.hwnd) && unix - e.saved <= windownames::MAX_AGE_SECS).cloned().collect();
+        self.window_names = left;
         for e in &self.window_names {
-            if !out.iter().any(|o| o.hwnd == e.hwnd) && unix - e.saved <= windownames::MAX_AGE_SECS {
+            if !out.iter().any(|o| o.hwnd == e.hwnd) {
                 out.push(e.clone());
             }
         }
@@ -4699,15 +4705,16 @@ impl Engine {
     }
 
     /// Gives a window without a name after a restart the name it showed before, when it still is
-    /// that character (`windownames::matches`): the same run of the game, the same map, the EXP
-    /// strip as it was or a little further. Waits for the map and a readable strip; anything that
-    /// does not fit drops the old name, and the name is read as always.
+    /// that character (`windownames::matches`): the same window (and game process, where Windows
+    /// tells it), the same map, the EXP strip as it was or a little further. Waits for the map and
+    /// a readable strip; anything that does not fit drops the old name, and the name is read as
+    /// always.
     fn restore_name(&mut self, id: isize, w: &GameWin, now: f64) {
         let Some(i) = self.window_names.iter().position(|e| e.hwnd == id) else { return };
         let e = self.window_names[i].clone();
         let age = chrono::Utc::now().timestamp() - e.saved;
         let process = platform::window_process(id);
-        if process != Some((e.pid, e.started)) || age > windownames::MAX_AGE_SECS {
+        if !windownames::same_process(&e, process) || age > windownames::MAX_AGE_SECS {
             self.window_names.remove(i);
             self.name_log(id, format!("Nach dem Neustart: „{}“ nicht übernommen (anderer Spielprozess oder {} s Pause)", e.name, age), now);
             return;
@@ -4717,7 +4724,7 @@ impl Engine {
         let map = if same_map(&map, &e.map) { e.map.clone() } else { map };
         let known = self.shared.lock().unwrap().names.contains(&e.name);
         self.window_names.remove(i);
-        if !known || !windownames::matches(&e, (e.pid, e.started), &map, bars.base_px, bars.job_px, age) {
+        if !known || !windownames::matches(&e, process, &map, bars.base_px, bars.job_px, age) {
             let text = format!(
                 "Nach dem Neustart: „{}“ nicht übernommen (Karte {} statt {}, EXP-Leiste Base {:?} Job {:?} statt {:?} {:?} vor {} s{})",
                 e.name,
@@ -4733,7 +4740,8 @@ impl Engine {
             self.name_log(id, text, now);
             return;
         }
-        self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen (derselbe Spielprozess, Karte {}, EXP-Leiste wie vor {} s)", e.name, map, age), now);
+        let run = if process.is_some() && e.pid != 0 { "derselbe Spielprozess" } else { "dasselbe Spielfenster" };
+        self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen ({}, Karte {}, EXP-Leiste wie vor {} s)", e.name, run, map, age), now);
         let Some(c) = self.clients.get_mut(&id) else { return };
         let step = NameStep::Took { switched: c.take(e.level, e.name.clone()) };
         self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
