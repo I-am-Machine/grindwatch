@@ -34,6 +34,7 @@ pub mod loot;
 pub mod lub;
 pub mod legacy;
 pub mod lootlog;
+pub mod lootmap;
 pub mod minimap;
 pub mod market;
 pub mod market_net;

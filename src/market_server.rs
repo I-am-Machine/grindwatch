@@ -58,7 +58,7 @@ use crate::loot::Prices;
 use crate::mapshare::{self, CharTotals, MapDetail, MapItem, MapRank, MapUpload, Piece, RankingReply};
 use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -160,6 +160,9 @@ pub struct Db {
     dir: Option<PathBuf>,
     /// Prices and map pieces since the start: taken, known already, refused.
     pub counts: Counts,
+    /// Items the monster table lacks a dropper for somewhere (`lootmap::contradicted`): they name
+    /// no map for hunting put on a town.
+    distrust: HashSet<String>,
 }
 
 /// What came in since the server started.
@@ -494,6 +497,93 @@ fn full_map_names(conn: &Connection, path: &std::path::Path) -> Result<(), Strin
 
 /// What `full_map_names` changed, beside the database.
 pub const MAP_NAMES_REPORT: &str = "markt-mapnamen.txt";
+
+/// The items of every stored piece, by piece.
+fn hunt_items(conn: &Connection) -> Result<HashMap<i64, Vec<(String, u64)>>, String> {
+    let mut items: HashMap<i64, Vec<(String, u64)>> = HashMap::new();
+    let mut st = conn.prepare("SELECT hunt, item, amount FROM hunt_items").map_err(|e| e.to_string())?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(|e| e.to_string())?;
+    for (hunt, item, amount) in rows.filter_map(Result::ok) {
+        items.entry(hunt).or_default().push((item, amount.max(0) as u64));
+    }
+    Ok(items)
+}
+
+/// Items the monster table lacks a dropper for, by the pieces on farm maps (`lootmap::contradicted`):
+/// Gills of Western Cave Karu, Blue Herbs of Nordfeld Cave 2F.
+fn loot_distrust(conn: &Connection) -> Result<HashSet<String>, String> {
+    let maps: Vec<(i64, String)> = conn
+        .prepare("SELECT id, map FROM hunts")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let items = hunt_items(conn)?;
+    let mut out = HashSet::new();
+    for (id, map) in maps {
+        if let Some(loot) = items.get(&id) {
+            out.extend(crate::lootmap::contradicted(&map, loot.iter().map(|(i, _)| i.as_str())));
+        }
+    }
+    Ok(out)
+}
+
+/// Map values put on a town or on a name several fields share (see `lootmap::verdict`): the box
+/// of a town kept while the character farmed elsewhere ("Al De Baran, the Border City" for three
+/// hours of Mantis Scythes, 16.10.2026), "Geffen Field" without its field. Each piece goes under
+/// the map its loot names; a piece on a town whose loot names none goes, nobody hunts there. A
+/// copy of the database first (`markt-vor-lootmaps-<date>.sqlite`); `markt-mapnamen.txt` says
+/// what went where. Runs at every start; what stands on a farm map stays as it is.
+fn loot_map_names(conn: &Connection, path: &std::path::Path, distrust: &HashSet<String>) -> Result<(), String> {
+    let hunts: Vec<(i64, String, i64)> = conn
+        .prepare("SELECT id, map, kills FROM hunts")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let items = hunt_items(conn)?;
+    // (piece, map stored, map of its loot or none)
+    let mut changes: Vec<(i64, String, Option<String>)> = Vec::new();
+    for (id, map, kills) in hunts {
+        let loot = items.get(&id).map_or(&[][..], Vec::as_slice);
+        match crate::lootmap::verdict(&map, loot.iter().map(|(i, n)| (i.as_str(), *n)), kills.max(0) as u64, distrust) {
+            crate::lootmap::Verdict::Same => {}
+            crate::lootmap::Verdict::Map(new) => changes.push((id, map, Some(new))),
+            crate::lootmap::Verdict::Unknown => changes.push((id, map, None)),
+        }
+    }
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let backup = dir.join(format!("markt-vor-lootmaps-{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+    if !backup.exists() && path.exists() {
+        conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+    }
+    let mut counted: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for (id, old, new) in &changes {
+        // A piece there under its new name already (the same quarter hour sent twice) stays once.
+        let moved = match new {
+            Some(new) => conn.execute("UPDATE OR IGNORE hunts SET map = ?1, map_key = ?2 WHERE id = ?3", params![new, new.to_lowercase(), id]).map_err(|e| e.to_string())? > 0,
+            None => false,
+        };
+        if !moved {
+            conn.execute("DELETE FROM hunt_items WHERE hunt = ?1", params![id]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM hunts WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+        }
+        let to = new.clone().unwrap_or_else(|| "herausgenommen (Stadt ohne Monster, der Loot nennt keine Map)".into());
+        *counted.entry((old.clone(), to)).or_default() += 1;
+    }
+    let mut report = format!(
+        "Map-Namen nach dem Loot bestimmt am {}, vorher gesichert in {}:\r\nWas;Map vorher;Zeilen;Map jetzt\r\n",
+        chrono::Local::now().format("%d.%m.%Y %H:%M"),
+        backup.file_name().unwrap_or_default().to_string_lossy()
+    );
+    for ((old, to), n) in counted {
+        report.push_str(&format!("Map-Stücke (Loot);{old};{n};{to}\r\n"));
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(MAP_NAMES_REPORT)) {
+        let _ = f.write_all(report.as_bytes());
+    }
+    Ok(())
+}
 
 /// Gear kept from before 1.3.14 without its item window read: rows with options (the window
 /// was read for them) are marked so, the rest goes, once, with a copy of the database before
@@ -1127,7 +1217,9 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Db { conn, items: Prices::embedded(), dir: path.parent().map(std::path::Path::to_path_buf), counts: Counts::default() })
+        let distrust = loot_distrust(&conn)?;
+        loot_map_names(&conn, path, &distrust)?;
+        Ok(Db { conn, items: Prices::embedded(), dir: path.parent().map(std::path::Path::to_path_buf), counts: Counts::default(), distrust })
     }
 
     /// Checks and stores the map values of one upload. A piece sent again (the answer to the
@@ -1160,6 +1252,18 @@ impl Db {
                 refused.push(refused_piece_line(install, client, p, "Map, Zeit oder Zahlen unbrauchbar"));
                 continue;
             };
+            // Where the loot was picked up (`lootmap`): the box of a town kept while the
+            // character farmed elsewhere, one of several fields of a name.
+            let map = match crate::lootmap::verdict(&map, items.iter().map(|(i, n, _)| (i.as_str(), *n)), p.kills, &self.distrust) {
+                crate::lootmap::Verdict::Same => map,
+                crate::lootmap::Verdict::Map(m) => m,
+                crate::lootmap::Verdict::Unknown => {
+                    rep.rejected += 1;
+                    refused.push(refused_piece_line(install, client, &p, "Stadt ohne Monster, der Loot nennt keine Map"));
+                    continue;
+                }
+            };
+            self.distrust.extend(crate::lootmap::contradicted(&map, items.iter().map(|(i, _, _)| i.as_str())));
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO hunts (install, char_key, map, map_key, server, level, party, from_at, to_at, received_at,
@@ -4058,6 +4162,56 @@ mod tests {
         let report = std::fs::read_to_string(dir.join(MAP_NAMES_REPORT)).unwrap();
         for line in ["Preise;proht a market s;1;herausgenommen", "Preise;sograt-w ste;1;sograt desert", "Map-Stücke;Sograt-W ste;1;Sograt Desert", "Map-Stücke;Nordfeld-H hle;1;herausgenommen", "Map-Stücke;Nordfeld Cave;1;herausgenommen"] {
             assert!(report.contains(line), "{line}: {report}");
+        }
+        drop(db);
+        drop(Db::open(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(dir.join(MAP_NAMES_REPORT)).unwrap(), report, "opening again changes nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another player's character farmed Mantis and Hunter Fly for three hours on 16.10.2026 with
+    /// its box at "Al De Baran, the Border City", another one killed for an hour in "Comodo, the
+    /// Beach Town" without loot. Coming in, such pieces go under the map their loot names, or not
+    /// at all; kept by an older version, they move or go at the next start, after a copy.
+    #[test]
+    fn hunting_put_on_a_town_goes_where_its_loot_was() {
+        const ALDE: &str = "Al De Baran, the Border City";
+        let path = temp_db("lootmaps");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let maps = |db: &Db| -> Vec<String> { db.conn.prepare("SELECT map || '/' || map_key FROM hunts ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect() };
+        let mantis = [("Mantis Scythe", 36), ("Solid Shell", 18), ("Scell", 6), ("Zargon", 3), ("Dagger", 1)];
+        let quarter = |map: &str, who: &str, items: &[(&str, u64)]| Piece { kills: 112, ..piece(map, who, 0.25, items, 67, false) };
+        {
+            let mut db = Db::open(&path).unwrap();
+            let pieces = [quarter(ALDE, "anna", &mantis), quarter("Comodo, the Beach Town", "bert", &[]), quarter("Nordfeld Cave 2F", "carl", &[("Jellopy", 10)])];
+            let rep = db.insert_hunts_from(INSTALL, "1.3.94", None, &pieces, now).unwrap();
+            assert_eq!((rep.accepted, rep.rejected), (2, 1));
+            assert_eq!(maps(&db), ["Mt. Mjolnir Northern Foot/mt. mjolnir northern foot", "Nordfeld Cave 2F/nordfeld cave 2f"]);
+            let log = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
+            assert!(log.contains(";Map-Stück;;;;Comodo, the Beach Town;;Stadt ohne Monster, der Loot nennt keine Map;1.3.94\r\n"), "{log}");
+            // As a server up to 1.3.107 kept them: under the town.
+            let more = [quarter("Prontera Field", "bert", &[])];
+            assert_eq!(db.insert_hunts(INSTALL, None, &more, now).unwrap().accepted, 1);
+            db.conn
+                .execute_batch(&format!(
+                    "UPDATE hunts SET map = '{ALDE}', map_key = lower('{ALDE}') WHERE map = 'Mt. Mjolnir Northern Foot';
+                     UPDATE hunts SET map = 'Comodo, the Beach Town', map_key = 'comodo, the beach town' WHERE map = 'Prontera Field';"
+                ))
+                .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(maps(&db), ["Mt. Mjolnir Northern Foot/mt. mjolnir northern foot", "Nordfeld Cave 2F/nordfeld cave 2f"]);
+        let items: i64 = db.conn.query_row("SELECT COUNT(*) FROM hunt_items", [], |r| r.get(0)).unwrap();
+        assert_eq!(items, 6, "the Mantis piece's five items and the Jellopy");
+        let backup = dir.join(format!("markt-vor-lootmaps-{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+        let copy = Connection::open(&backup).unwrap();
+        assert_eq!(copy.query_row("SELECT COUNT(*) FROM hunts", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        drop(copy);
+        let report = std::fs::read_to_string(dir.join(MAP_NAMES_REPORT)).unwrap();
+        for line in [format!("Map-Stücke (Loot);{ALDE};1;Mt. Mjolnir Northern Foot"), "Map-Stücke (Loot);Comodo, the Beach Town;1;herausgenommen".to_string()] {
+            assert!(report.contains(&line), "{line}: {report}");
         }
         drop(db);
         drop(Db::open(&path).unwrap());
