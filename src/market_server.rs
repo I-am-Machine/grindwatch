@@ -742,7 +742,7 @@ impl Db {
         // Version 1 had no store titles, version 2 no merchants and options, 1.3.5 no cards, up to
         // 1.3.47 no place where the store was read (`pos_x`, `pos_y`, NULL when not known), and up
         // to 1.3.51 nothing told the enchantments among the options (`enchants`, the last of
-        // `affixes`) nor up to 1.3.52 the slots in their places (`slots`; both NULL when not
+        // `affixes`) nor up to 1.3.54 the slots in their places (`slots`; both NULL when not
         // known): the columns come in.
         // The same price of two merchants within the hour is two offers.
         for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT")] {

@@ -115,7 +115,7 @@ pub struct Observation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enchants: Option<Vec<String>>,
     /// The piece's slots as its item window shows them, left to right: `SLOT_EMPTY`, `SLOT_OTHER`
-    /// (a card's picture), or the enchantment in it by its name (since 1.3.53).
+    /// (a card's picture), or the enchantment in it by its name (since 1.3.55).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<Vec<String>>,
     /// Where the character stood when the store's window was read: the map cells (x, y) the
