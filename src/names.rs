@@ -6,8 +6,12 @@
 //! identities: the pixels decide which glyphs exist and where the name ends, and they settle what
 //! OCR gets wrong: underscores, letter case (glyph height), the look-alikes `I l 1 | i ! .` (glyph
 //! shape) and partial reads (glyphs no OCR character explains). That way gives ASCII names only.
+//!
+//! The Spanish and French clients start the line otherwise ("Nv. 53 Name", "Niv.53 Name",
+//! `LEVEL_PREFIXES`): the pixels read those too, OCR only "Lv.".
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::imageops::Rgba;
 use crate::TextLine;
@@ -93,21 +97,43 @@ fn read_header_checked(header: &Rgba, ocr_lines: &[TextLine], strict: bool) -> O
 /// touching the line, a letter the table lacks, two letters drawn alike). `read_header` with OCR
 /// is for what this one cannot read.
 pub fn read_header_exact(header: &Rgba) -> Option<(u32, String)> {
-    let l = crate::uifont::bold_glyph('L')?;
-    let l_row = l.cols.first()?.trailing_zeros() as i32;
     let px = text_pixels(header);
     let ink = black_on_white(header, &px);
     let comps: Vec<Glyph> = components(&px).into_iter().filter_map(Glyph::new).collect();
-    let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| is_capital_l(g)).collect();
+    let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| line_capital(g).is_some()).collect();
     anchors.sort_by_key(|g| (g.top, g.x0));
-    anchors.into_iter().find_map(|g| {
-        let text = crate::uifont::read_bold(&ink, g.x0 as i32 - l.x0, g.top as i32 - l_row, ink.w as i32, &crate::uifont::is_black)?;
-        let rest = text.strip_prefix("Lv.")?;
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        let level: u32 = rest[..digits].parse().ok().filter(|l| *l > 0 && (1..=3).contains(&digits))?;
-        let name = rest[digits..].strip_prefix(' ')?;
-        plausible_exact(name).then(|| (level, name.to_string()))
-    })
+    anchors.into_iter().find_map(|g| read_line_at(&ink, g))
+}
+
+/// How the line over the HP bar starts in each language of the client (`MSI_BASIC_INFO_LV_NAME`
+/// of its message table, "Lv.%d %s"): "Lv." in most, "Nv. " in Spanish, "Nv." in Latin American
+/// Spanish, "Niv." in French.
+const LEVEL_PREFIXES: [&str; 3] = ["Lv.", "Niv.", "Nv."];
+
+/// The capital a line over the HP bar starts with, if `g` is one: the "L" of "Lv." or the "N" of
+/// "Nv." and "Niv.".
+fn line_capital(g: &Glyph) -> Option<char> {
+    if is_capital_l(g) {
+        Some('L')
+    } else if is_capital_n(g) {
+        Some('N')
+    } else {
+        None
+    }
+}
+
+/// `(level, name)` of the line whose first capital is `g`, read glyph by glyph from the black on
+/// white `ink` (`text_only`).
+fn read_line_at(ink: &Rgba, g: &Glyph) -> Option<(u32, String)> {
+    let cap = crate::uifont::bold_glyph(line_capital(g)?)?;
+    let row = cap.cols.first()?.trailing_zeros() as i32;
+    let text = crate::uifont::read_bold(ink, g.x0 as i32 - cap.x0, g.top as i32 - row, ink.w as i32, &crate::uifont::is_black)?;
+    let rest = LEVEL_PREFIXES.iter().find_map(|p| text.strip_prefix(p))?;
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let level: u32 = rest[..digits].parse().ok().filter(|l| *l > 0 && (1..=3).contains(&digits))?;
+    let name = rest[digits..].strip_prefix(' ')?;
+    plausible_exact(name).then(|| (level, name.to_string()))
 }
 
 /// Longest character name the game allows.
@@ -439,30 +465,91 @@ fn black_on_white(img: &Rgba, px: &[(u32, u32)]) -> Rgba {
 
 /// Where "Lv.<level>" lines start in `img`: the left edge and top row of each "L", top to
 /// bottom. Any part of a client picture can be searched: a quick look for the 2 px stem of an
-/// outlined "L" first, then the whole line is checked glyph by glyph around each one found.
+/// outlined "L" first, then the whole line is checked glyph by glyph around each one found. A
+/// line of the Spanish or French client ("Nv. 53", "Niv.53") by its "N", read from the pixels,
+/// at the place its "L" would have.
 pub fn level_anchors(img: &Rgba) -> Vec<(u32, u32)> {
     let white = |x: u32, y: u32| img.px(x, y)[..3].iter().all(|&c| c >= WHITE);
     let stem = |x: u32, y: u32| white(x, y) && white(x + 1, y) && !white(x - 1, y) && !white(x + 2, y);
+    let n = n_shape();
+    // The "N"'s left ink column where the "L"'s would be, drawn from the same pen.
+    let n_shift = match (crate::uifont::bold_glyph('L'), crate::uifont::bold_glyph('N')) {
+        (Some(l), Some(n)) => l.x0 - n.x0,
+        _ => 0,
+    };
     let mut out = Vec::new();
     if img.w < 12 || img.h < CAP_H + 3 {
         return out;
     }
+    let inside = |x: u32, y: u32| x < img.w && y < img.h;
     for y in 1..img.h - CAP_H - 1 {
         for x in 1..img.w - 8 {
-            if white(x, y - 1) || !(y..y + CAP_H).all(|yy| stem(x, yy)) || !(x..x + 5).all(|xx| white(xx, y + CAP_H)) {
+            // Both capitals start with the white top of their stem.
+            if !white(x, y) || white(x, y - 1) {
+                continue;
+            }
+            let l = (y..y + CAP_H).all(|yy| stem(x, yy)) && (x..x + 5).all(|xx| white(xx, y + CAP_H));
+            // The "N": its white pixels, not white between its strokes nor left of its stem (no
+            // white ground).
+            let n = !l
+                && n.is_some_and(|(ink, gaps)| {
+                    ink.iter().all(|&(dx, dy)| inside(x + dx, y + dy) && white(x + dx, y + dy))
+                        && gaps.iter().all(|&(dx, dy)| !white(x + dx, y + dy))
+                        && (y..=y + CAP_H).all(|yy| !white(x - 1, yy))
+                });
+            if !l && !n {
                 continue;
             }
             // The line around it, as the header crop shows it.
             let (cx, cy) = (x as i32 - 8, y as i32 - 8);
             let crop = img.crop(cx, cy, 420, CAP_H + 20);
-            let comps: Vec<Glyph> = components(&text_pixels(&crop)).into_iter().filter_map(Glyph::new).collect();
-            let found = comps.iter().any(|l| (l.x0, l.top) == (8, 8) && is_capital_l(l) && layout_at(l, &comps, false).is_some());
-            if found {
+            let px = text_pixels(&crop);
+            let comps: Vec<Glyph> = components(&px).into_iter().filter_map(Glyph::new).collect();
+            let at = |g: &&Glyph| (g.x0, g.top) == (8, 8);
+            if l && comps.iter().filter(at).any(|g| is_capital_l(g) && layout_at(g, &comps, false).is_some()) {
                 out.push((x, y));
+            } else if n && comps.iter().filter(at).any(|g| is_capital_n(g) && read_line_at(&black_on_white(&crop, &px), g).is_some()) {
+                out.push(((x as i32 + n_shift).max(0) as u32, y));
             }
         }
     }
     out
+}
+
+/// The bold "N": its white pixels and the pixels of its box between its strokes, (column, row)
+/// from its first column and its top row.
+fn n_shape() -> Option<&'static (Vec<(u32, u32)>, Vec<(u32, u32)>)> {
+    static SHAPE: OnceLock<Option<(Vec<(u32, u32)>, Vec<(u32, u32)>)>> = OnceLock::new();
+    SHAPE
+        .get_or_init(|| {
+            let g = crate::uifont::bold_glyph('N')?;
+            let top = g.cols.iter().filter(|c| **c != 0).map(|c| c.trailing_zeros()).min()?;
+            let bottom = g.cols.iter().map(|c| 16 - c.leading_zeros()).max()?;
+            let (mut ink, mut gaps) = (Vec::new(), Vec::new());
+            for (i, &c) in g.cols.iter().enumerate() {
+                for r in top..bottom {
+                    let at = (i as u32, r - top);
+                    if c >> r & 1 == 1 {
+                        ink.push(at);
+                    } else {
+                        gaps.push(at);
+                    }
+                }
+            }
+            Some((ink, gaps))
+        })
+        .as_ref()
+}
+
+/// The capital N of "Nv." and "Niv.": exactly the bold font's "N".
+fn is_capital_n(g: &Glyph) -> bool {
+    let Some((n, _)) = n_shape() else { return false };
+    if g.top < 1 || g.px.len() != n.len() {
+        return false;
+    }
+    let mut px: Vec<(u32, u32)> = g.px.iter().map(|&(x, y)| (x - g.x0, y - g.top)).collect();
+    px.sort_unstable();
+    px == *n
 }
 
 /// The capital L of "Lv": a 2 px stem with a 1 px foot, 9 rows tall.
@@ -1263,5 +1350,25 @@ mod tests {
         // The header read there gives the name as at the usual place.
         let header = frame.crop(500, 400, 640, 48);
         assert_eq!(read_header(&header, &[on_row("Lv.52 JustAutoHunt", 47.0, 178.0)]), named(52, TRUTH[0]));
+    }
+
+    /// The line as the Spanish, Latin American and French clients write it ("Nv. %d %s", "Nv.%d
+    /// %s", "Niv.%d %s" in the client's message table), drawn as the client draws it: read from
+    /// the pixels like "Lv.", and found where its "L" would stand. An "N" that starts a name is no
+    /// line.
+    #[test]
+    fn the_line_reads_in_every_client_language() {
+        let l_at = level_anchors(&drawn_header("Lv.52 Hödr"));
+        assert_eq!(l_at.len(), 1);
+        for (text, level, name) in [("Lv.52 Hödr", 52, "Hödr"), ("Nv. 52 Hödr", 52, "Hödr"), ("Nv.52 Señor", 52, "Señor"), ("Niv.52 François", 52, "François"), ("Niv.52 Nora", 52, "Nora")] {
+            let img = drawn_header(text);
+            assert_eq!(read_header_exact(&img), Some((level, name.to_string())), "{text}");
+            assert_eq!(level_anchors(&img), l_at, "{text}");
+        }
+        assert_eq!(read_header_exact(&drawn_header("Niv.7 I-Farm-Everything")), Some((7, "I-Farm-Everything".to_string())));
+        for text in ["Nora", "Nv Nora", "Niv. Nora", "Nora 52"] {
+            assert_eq!(read_header_exact(&drawn_header(text)), None, "{text}");
+            assert!(level_anchors(&drawn_header(text)).is_empty(), "{text}");
+        }
     }
 }
