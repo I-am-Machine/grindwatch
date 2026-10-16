@@ -1245,6 +1245,10 @@ struct Client {
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
     market_drops: Vec<String>,
+    /// From when rows waiting for the map belong to the next map confirmed: the last loading
+    /// screen, else the first read of another map than the current one (a warp whose loading
+    /// screen fell between two scans). `None` once a map is confirmed.
+    held_from: Option<f64>,
     /// The client's lines of the market log this run (as in `debug/markt-protokoll.txt`), for a
     /// report to the market server (`marketreport`), and when the first came; the store rows it
     /// read and handed on; whether it reported; its newest tuning picture of a store (PNG).
@@ -1566,6 +1570,7 @@ impl Client {
             market_front_at: -1e9,
             market_held: Default::default(),
             market_drops: Vec::new(),
+            held_from: None,
             market_lines: VecDeque::new(),
             market_since: None,
             market_read: 0,
@@ -1791,6 +1796,30 @@ impl Client {
             self.market_drops.push(format!("verworfen: {} Zeilen, die auf die Map gewartet haben: {}", self.market_held.len(), why));
         }
         self.market_held.clear();
+    }
+
+    /// A loading screen: another map lies behind it. The rows waiting were read on the one left;
+    /// rows read from now on belong to the map read next.
+    fn loading_seen(&mut self, now: f64) {
+        self.map_reads.clear();
+        self.map_fresh = false;
+        self.field = None;
+        self.drop_held("Ladebildschirm");
+        self.held_from = Some(now);
+    }
+
+    /// Another map than the current one is confirmed: rows waiting for it since the loading
+    /// screen or since its first read go out with it, only older ones are dropped. On 16.10.2026
+    /// 22:27 a player warped to the market, read three stores in the 5 s before its name was
+    /// confirmed, and all 8 rows were dropped "for another map": the market itself.
+    fn other_map_confirmed(&mut self) {
+        let gone = match self.held_from {
+            Some(from) => self.market_held.drop_before(from),
+            None => std::mem::replace(&mut self.market_held, Default::default()).len(),
+        };
+        if gone > 0 {
+            self.market_drops.push(format!("verworfen: {gone} Zeilen, die auf die Map gewartet haben, gelesen vor dem Wechsel auf eine andere Map"));
+        }
     }
 
     /// Another character took over the client: nothing the client showed of the one before
@@ -4032,10 +4061,7 @@ impl Engine {
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
             // store rows waiting for the map were read on the one left.
-            c.map_reads.clear();
-            c.map_fresh = false;
-            c.field = None;
-            c.drop_held("Ladebildschirm");
+            c.loading_seen(now);
             return;
         }
         if c.confirm {
@@ -4078,6 +4104,7 @@ impl Engine {
             // until the new map is confirmed.
             if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m) && !grindwatch::mapnames::refines(cur, &m)) {
                 c.map_fresh = false;
+                c.held_from.get_or_insert(now);
             }
             c.map_reads.push_back(m);
             while c.map_reads.len() > 9 {
@@ -4100,8 +4127,9 @@ impl Engine {
                 if left.is_some() {
                     c.stats.reset_loot(now);
                     c.restart_kills();
-                    c.drop_held("eine andere Map bestätigt");
+                    c.other_map_confirmed();
                 }
+                c.held_from = None;
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
                 }
@@ -7953,6 +7981,51 @@ mod tests {
         c.lobby_step(300.0, Seen::Lobby);
         c.lobby_step(306.0, Seen::Lobby);
         assert_eq!(c.market_drops.len(), 1);
+    }
+
+    /// Rows read after the warp to the market, while its name was not confirmed yet, go out with
+    /// it (16.10.2026 22:27: 8 rows of three stores were dropped "for another map"); rows read
+    /// before a warp whose loading screen no scan saw are still dropped.
+    #[test]
+    fn rows_read_after_a_warp_wait_for_the_new_map() {
+        let row = |item: &str| grindwatch::market::Observation {
+            item: item.into(),
+            price: 20000,
+            amount: None,
+            kind: grindwatch::market::StoreKind::Vending,
+            map: None,
+            server: None,
+            shop: None,
+            merchant: Some("Deal_with_Chipi".into()),
+            affixes: Vec::new(),
+            cards: Vec::new(),
+            source: String::new(),
+            checked: false,
+            enchants: None,
+            slots: None,
+            pos: None,
+            seen_at: 0,
+            reader: None,
+        };
+        let mut c = hunting("JustSage");
+        c.loading_seen(100.0);
+        c.market_held.add([row("Elunium"), row("Oridecon")], 103.0);
+        c.other_map_confirmed();
+        assert_eq!(c.market_held.len(), 2, "read after the loading screen: on the new map");
+        assert!(c.market_drops.is_empty());
+        // No loading screen seen: only what was read since the first read of the new map.
+        let mut d = hunting("JustSage");
+        d.market_held.add([row("Steel")], 90.0);
+        d.held_from = Some(95.0);
+        d.market_held.add([row("Elunium")], 96.0);
+        d.other_map_confirmed();
+        assert_eq!(d.market_held.len(), 1);
+        assert_eq!(d.market_drops.len(), 1);
+        // Nothing known about when: all of it goes, as before.
+        let mut e = hunting("JustSage");
+        e.market_held.add([row("Steel")], 90.0);
+        e.other_map_confirmed();
+        assert!(e.market_held.is_empty());
     }
 
     /// The report's clock starts with a store read, not with an item window of the own gear or

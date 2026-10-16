@@ -915,6 +915,13 @@ impl Held {
         self.rows.clear();
     }
 
+    /// Drops the rows read before `at` (another map's); how many.
+    pub fn drop_before(&mut self, at: f64) -> usize {
+        let before = self.rows.len();
+        self.rows.retain(|(_, t)| *t >= at);
+        before - self.rows.len()
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
