@@ -95,6 +95,9 @@ pub struct AppConfig {
     pub telegram: TelegramConfig,
     /// Market prices from player stores: sharing them, the server (see `market`).
     pub market: MarketConfig,
+    /// New versions are installed without the click, while no store is open (see
+    /// `update::Updater::auto`). On unless the player turns it off.
+    pub auto_update: bool,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -796,6 +799,7 @@ impl Default for AppConfig {
             weight_yellow_pct: default_weight_yellow(),
             telegram: TelegramConfig::default(),
             market: MarketConfig::default(),
+            auto_update: true,
         }
     }
 }
@@ -867,6 +871,15 @@ pub fn save_telegram(path: &Path, tg: &TelegramConfig) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.telegram = tg.clone();
+    cfg.save(path)
+}
+
+/// Writes the setting of automatic updates into `config.json` and leaves everything else in it
+/// as it is.
+pub fn save_auto_update(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.auto_update = on;
     cfg.save(path)
 }
 

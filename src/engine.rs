@@ -612,6 +612,9 @@ pub struct Shared {
     pub notices: Vec<Notice>,
     /// Windows draws its yellow border around every game window the tracker reads (Windows 10).
     pub capture_border: bool,
+    /// A store or the Shop Search is open in a client, or store rows wait for their map: no time
+    /// for an automatic update (its restart would lose them).
+    pub market_busy: bool,
 }
 
 /// A problem with Windows or the PC, with what helps.
@@ -656,6 +659,7 @@ impl Shared {
             status_wanted: false,
             notices: Vec::new(),
             capture_border: false,
+            market_busy: false,
         }
     }
 }
@@ -6198,9 +6202,11 @@ impl Engine {
         let named = self.clients.values().filter(|c| c.name.is_some()).count();
         let capture = self.grabber.capture_info();
         let notices = self.notices(&capture);
+        let market_busy = self.shops.values().any(|w| w.at_store()) || self.clients.values().any(|c| !c.market_held.is_empty());
         let mut s = self.shared.lock().unwrap();
         s.notices = notices;
         s.capture_border = capture.border;
+        s.market_busy = market_busy;
         s.views = views;
         s.status = if self.wins.is_empty() {
             "Kein Ragnarok-Client geöffnet".into()

@@ -26,6 +26,13 @@
 //!   runs. Should the new one not start, the old exe gets its name back. A failure that may
 //!   pass (no connection, the server down, a release landing under the download) is tried again
 //!   by itself a few times (`INSTALL_RETRIES`), until "Später".
+//! * Automatic (`Updater::auto`, the setting "Neue Versionen automatisch installieren", on unless
+//!   the player turns it off): the same install without the click, only while no store or Shop
+//!   Search is open and no store row waits for its map (a restart there loses them). A version
+//!   found in the first minutes after the start goes in at once (`AUTO_START`); later one waits
+//!   `AUTO_AFTER` on offer, so a tracker restarts at most twice an hour on a day of many releases,
+//!   and a release mended within that time never reaches it. Not on the PC with the market
+//!   server, where the release script installs.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
@@ -72,6 +79,12 @@ pub const HINT_GAP: Duration = Duration::from_secs(5 * 60);
 /// eight minutes in all, with a fresh check of what is on offer before every try. The player
 /// clicked once; a short outage of the server must not leave the update to a second click.
 pub const INSTALL_RETRIES: [Duration; 6] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(240)];
+/// Automatic installs (`Updater::auto`): a newer version found this soon after the start goes in
+/// at once (the player is just starting, nothing of the tracker's is under way yet).
+pub const AUTO_START: Duration = Duration::from_secs(180);
+/// Later, one goes in once it has been on offer this long: on 16.10.2026 63 versions came out, one
+/// every quarter hour, and a tracker restarting for each would lose a little every time.
+pub const AUTO_AFTER: Duration = Duration::from_secs(30 * 60);
 /// Longest wait for any single step of a request (connect, answer, next piece of a download).
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest the market server keeps an update line open without news (`listen`): then it answers
@@ -761,6 +774,8 @@ pub struct State {
     pub checked: Option<(chrono::DateTime<chrono::Local>, Result<(), UpdError>)>,
     /// A newer version that can be installed.
     pub available: Option<Release>,
+    /// Since when a newer version is on offer (the first one found this run, see `auto_due`).
+    pub newer_since: Option<Instant>,
     pub install: Install,
     /// After a failed install that may pass (`UpdError::retryable`): when it is tried again by
     /// itself. `None` once the tries are used up or the player said "Später".
@@ -853,6 +868,7 @@ impl Updater {
             checking: false,
             checked: None,
             available: None,
+            newer_since: None,
             install: Install::Idle,
             retry_at: None,
             close_now: false,
@@ -902,6 +918,21 @@ impl Updater {
         }
     }
 
+    /// The automatic install: with a newer version on offer and nothing installing, it starts
+    /// when `auto_due` says so and the tracker is `quiet` (no store, no Shop Search, no store row
+    /// waiting for its map). `started`: when this run began; `fresh`: begun by the player or
+    /// Windows, not by an update. True when it started. Cheap: one lock.
+    pub fn auto(&self, started: Instant, fresh: bool, quiet: bool) -> bool {
+        let due = {
+            let s = self.state();
+            s.available.is_some() && s.install == Install::Idle && quiet && auto_due(s.newer_since, started, Instant::now(), fresh)
+        };
+        if due {
+            self.install();
+        }
+        due
+    }
+
     /// "Später" after a failed install: no more tries by themselves (the player decides when).
     pub fn cancel_retry(&self) {
         self.state().retry_at = None;
@@ -948,6 +979,15 @@ impl Updater {
     pub fn take_hints(&self) {
         let _ = HINTS.set(self.clone());
     }
+}
+
+/// Whether a newer version on offer since `since` (`State::newer_since`) goes in by itself now:
+/// found within `AUTO_START` of a `fresh` start, at once; else once it has been on offer
+/// `AUTO_AFTER`. A run begun by an update waits the whole time, so one release after another
+/// never restarts the tracker over and over.
+pub fn auto_due(since: Option<Instant>, started: Instant, now: Instant, fresh: bool) -> bool {
+    let Some(since) = since else { return false };
+    (fresh && since.saturating_duration_since(started) <= AUTO_START) || now.saturating_duration_since(since) >= AUTO_AFTER
 }
 
 /// The update line of a market server's release address ("…/api/v1/update/wait"); another source
@@ -1023,8 +1063,14 @@ fn check<'a>(checker: &mut Checker, lock: &impl Fn() -> MutexGuard<'a, State>, w
     let mut s = lock();
     s.checking = false;
     match &r {
-        Ok(Found::Newer(rel)) => s.available = Some(rel.clone()),
-        Ok(_) => s.available = None,
+        Ok(Found::Newer(rel)) => {
+            s.available = Some(rel.clone());
+            s.newer_since.get_or_insert_with(Instant::now);
+        }
+        Ok(_) => {
+            s.available = None;
+            s.newer_since = None;
+        }
         // A failed check keeps what the last one found.
         Err(_) => {}
     }
@@ -1197,6 +1243,22 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found in the first minutes of a start by the player: at once. Found later, or after a
+    /// start by an update: once it has been on offer half an hour. Nothing on offer: never.
+    #[test]
+    fn automatic_installs_wait_unless_just_started() {
+        let started = Instant::now();
+        let at = |secs: u64| started + Duration::from_secs(secs);
+        assert!(!auto_due(None, started, at(5000), true));
+        // Found 60 s after the start.
+        assert!(auto_due(Some(at(60)), started, at(61), true));
+        assert!(!auto_due(Some(at(60)), started, at(61), false), "a run begun by an update waits");
+        assert!(auto_due(Some(at(60)), started, at(60 + 30 * 60), false));
+        // Found an hour into the run: half an hour later, not before.
+        assert!(!auto_due(Some(at(3600)), started, at(3600 + 29 * 60), true));
+        assert!(auto_due(Some(at(3600)), started, at(3600 + 30 * 60), true));
+    }
 
     /// A release as `GET /repos/I-am-Machine/grindwatch/releases/latest` returns it
     /// (fields as documented by GitHub, values made up).

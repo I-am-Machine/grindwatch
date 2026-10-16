@@ -1,13 +1,13 @@
 //! The update in the window: a button in the header among the others only while a newer version
 //! is out (a green arrow with a dot; a click opens the panel), a panel under the header with its
-//! release notes and "Jetzt aktualisieren", the version in the footer (a click looks for updates),
-//! and after the restart a short note. The work itself (checking, downloading, swapping the exe)
-//! is `grindwatch::update` on a thread of its own.
+//! release notes, "Jetzt aktualisieren" and the switch for automatic updates, the version in the
+//! footer (a click looks for updates), and after the restart a short note. The work itself
+//! (checking, downloading, swapping the exe) is `grindwatch::update` on a thread of its own.
 
 use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Pos2, RichText, Sense, Vec2};
-use grindwatch::update::{notes_plain, Install, Options, Updater, AFTER_UPDATE};
+use grindwatch::update::{notes_plain, Install, Options, Updater, AFTER_UPDATE, AUTO_AFTER};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +29,14 @@ pub(super) struct UpdateUi {
     closing: bool,
     /// When the version in the footer was clicked: what the check found shows for a while.
     asked: Option<Instant>,
+    /// "Neue Versionen automatisch installieren" (`AppConfig::auto_update`).
+    auto: bool,
+    /// This PC runs the market server: its release script installs here, never the tracker.
+    server_here: bool,
+    /// When this run began, and whether the player or Windows began it (not an update).
+    started: Instant,
+    fresh: bool,
+    log: PathBuf,
 }
 
 impl UpdateUi {
@@ -38,13 +46,28 @@ impl UpdateUi {
         let c = ctx.clone();
         opts.wake = Some(Arc::new(move || c.request_repaint()));
         // What the update did and where it failed, for a player's report.
-        opts.log = Some(grindwatch::config::data_dir().join("update-verlauf.txt"));
+        let log = grindwatch::config::data_dir().join("update-verlauf.txt");
+        opts.log = Some(log.clone());
         let exe = opts.exe.clone();
         let after = std::env::args().any(|a| a == AFTER_UPDATE);
         let updater = Updater::spawn(opts);
         // The market thread passes on the version its server names (`update::hint`).
         updater.take_hints();
-        UpdateUi { updater, exe, panel: false, updated: after.then(Instant::now), cleaning: false, closing: false, asked: None }
+        let cfg = grindwatch::config::AppConfig::load(&grindwatch::config::config_path());
+        UpdateUi {
+            updater,
+            exe,
+            panel: false,
+            updated: after.then(Instant::now),
+            cleaning: false,
+            closing: false,
+            asked: None,
+            auto: cfg.auto_update,
+            server_here: cfg.market.server_on,
+            started: Instant::now(),
+            fresh: !after,
+            log,
+        }
     }
 }
 
@@ -68,6 +91,52 @@ impl App {
             self.update.closing = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // Automatic updates: only while no store, no Shop Search and no store row waiting for
+        // its map would be lost with the restart.
+        if self.update.auto && !self.update.server_here {
+            let quiet = !self.shared.lock().unwrap().market_busy;
+            if self.update.updater.auto(self.update.started, self.update.fresh, quiet) {
+                let version = self.update.updater.state().available.as_ref().map(|r| r.version.to_string()).unwrap_or_default();
+                grindwatch::update::note(Some(&self.update.log), &format!("automatisch: Version {} wird installiert (kein Laden offen)", version));
+                // The player sees what happens.
+                self.update.panel = true;
+            } else if self.update.updater.state().available.is_some() {
+                // Looked at again by itself, also with the window minimized and nothing else
+                // asking for a frame.
+                ctx.request_repaint_after(Duration::from_secs(20));
+            }
+        }
+    }
+
+    /// The switch for automatic updates and when the one on offer comes by itself.
+    fn auto_switch(&mut self, ui: &mut egui::Ui, install: &Install) {
+        if self.update.server_here {
+            ui.label(
+                RichText::new("Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker.")
+                    .font(reg(12.0))
+                    .color(MUTED),
+            );
+            return;
+        }
+        let tip = "Der Tracker installiert neue Versionen selbst, aber nie, während ein Laden oder die Shop-Suche offen ist. Gleich nach dem Start sofort, sonst wenn eine Version eine halbe Stunde da ist.";
+        let mut on = self.update.auto;
+        if ui.checkbox(&mut on, RichText::new("Neue Versionen automatisch installieren").font(reg(12.5)).color(TEXT)).on_hover_text(tip).changed() {
+            self.update.auto = on;
+            let _ = grindwatch::config::save_auto_update(&grindwatch::config::config_path(), on);
+            grindwatch::update::note(Some(&self.update.log), if on { "automatische Updates an" } else { "automatische Updates aus" });
+        }
+        if !on || *install != Install::Idle {
+            return;
+        }
+        let since = self.update.updater.state().newer_since;
+        let busy = self.shared.lock().unwrap().market_busy;
+        let text = match since.map(|t| AUTO_AFTER.saturating_sub(t.elapsed())) {
+            _ if busy => "Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.".to_string(),
+            Some(left) if left.as_secs() >= 60 => format!("Kommt von selbst in etwa {} Minuten, oder gleich mit dem Knopf.", left.as_secs().div_ceil(60)),
+            _ => "Kommt gleich von selbst.".to_string(),
+        };
+        ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
+        ui.ctx().request_repaint_after(Duration::from_secs(5));
     }
 
     /// The header button among the others, 28 x 28 like them, only while a newer version is
@@ -146,6 +215,8 @@ impl App {
                         }
                         ui.label(RichText::new("Der Tracker startet danach neu.").font(reg(12.0)).color(MUTED));
                     });
+                    ui.add_space(4.0);
+                    self.auto_switch(ui, &install);
                 }
                 Install::Download { done, total } => {
                     let part = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
