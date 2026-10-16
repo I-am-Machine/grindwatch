@@ -1744,7 +1744,7 @@ impl App {
         let Some(pieces) = unchecked_text(st, chrono::Utc::now().timestamp()) else { return };
         ui.add_space(12.0);
         let body = format!(
-            "{pieces}. Ausrüstung kommt nur vollständig erkannt in den Markt: Affixe und jeder Enchant eindeutig. Klick im Shop oder in der Shop-Suche die Zeile an und öffne das Item-Fenster des Stücks. Zeigt ein Slot einen Enchant, fahr mit der Maus darüber, bis sein Name erscheint (oder öffne sein Fenster aus dem Slot): am Bild allein ist er nicht eindeutig."
+            "{pieces}. Ausrüstung kommt nur vollständig erkannt in den Markt: Affixe und jeder Enchant eindeutig. Klick im Shop oder in der Shop-Suche die Zeile an und öffne das Item-Fenster des Stücks. Zeigt ein Slot einen Enchant, fahr mit der Maus darüber, bis sein Name erscheint (oder öffne sein Fenster aus dem Slot): am Bild allein ist er meist nicht eindeutig (Class-Essences schon)."
         );
         Self::notice(ui, "Ausrüstung nicht gespeichert: nicht vollständig erkannt", &body, WARN);
     }

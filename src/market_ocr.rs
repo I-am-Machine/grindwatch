@@ -3403,6 +3403,34 @@ struct EnchantPicture {
     names: Vec<&'static str>,
 }
 
+impl EnchantPicture {
+    /// The one enchantment the picture names by itself: the only one that has it, or the only one
+    /// of them the game hands out today ([`in_game`]): the picture of Thief's, Rogue's and
+    /// Assassin Essence Lv.1 and Lv.2 is Thief's Essence Lv.1 (2231323).
+    fn only(&self) -> Option<&'static str> {
+        if let [one] = self.names.as_slice() {
+            return Some(one);
+        }
+        match self.names.iter().copied().filter(|n| in_game(n)).collect::<Vec<_>>().as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+}
+
+/// The first classes, the only ones whose essences the game hands out (see [`in_game`]).
+const FIRST_CLASSES: [&str; 6] = ["Swordsman's", "Merchant's", "Thief's", "Acolyte's", "Archer's", "Mage's"];
+
+/// Whether the game hands out an enchantment today: the client knows more than the game gives.
+/// Of the class essences only the first classes' Lv.1 (the player on 16.10.2026: "Stand heute
+/// gibt es nur Lv.1 der 1st-class-Essences"; every essence of the market captures is one,
+/// Swordsman's and Merchant's Essence Lv.1), so a picture the first class shares with the second
+/// classes' and the Lv.2 names the first class's Lv.1. Every other enchantment counts as handed
+/// out; a tooltip or an enchantment's window names any of them.
+fn in_game(enchant: &str) -> bool {
+    !enchant.contains("Essence") || FIRST_CLASSES.iter().any(|c| enchant.strip_prefix(c) == Some(" Essence Lv.1"))
+}
+
 /// The enchantments of the game (`assets/roz_enchants.txt`).
 fn enchant_names() -> impl Iterator<Item = &'static str> {
     ENCHANTS.lines().map(str::trim).filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -3752,8 +3780,8 @@ fn missing(p: &Piece) -> Option<&'static str> {
 /// Names a piece's enchanted slots from what is known (see [`Piece::slot_names`]): the tooltip
 /// of each slot first (tooltips read before the slots go to the nearest slot whose picture is the
 /// enchantment's), then the enchantments' windows, each for one slot showing its picture, then a
-/// picture that only one enchantment has. An enchantment's window no slot shows the picture of
-/// belongs to another piece and names none.
+/// picture that names one enchantment by itself ([`EnchantPicture::only`]). An enchantment's
+/// window no slot shows the picture of belongs to another piece and names none.
 fn name_slots(p: &mut Piece) {
     p.slot_names = None;
     let (Some(slots), Some(pictures)) = (p.slots, enchant_pictures()) else { return };
@@ -3771,8 +3799,10 @@ fn name_slots(p: &mut Piece) {
             Some(n) => n,
             None => match pool.iter().position(|e| pic.names.contains(e)) {
                 Some(i) => pool.remove(i),
-                None if pic.names.len() == 1 => pic.names[0],
-                None => return,
+                None => match pic.only() {
+                    Some(n) => n,
+                    None => return,
+                },
             },
         };
         names.push(name.to_string());
@@ -8720,6 +8750,47 @@ mod tests {
     /// Subjugation Team's Rings of Eitr and MoneyInTheBank with an enchantment's picture in the
     /// fourth slot, and that slot's tooltip under the cursor ("Crit Lv.1" in 2231184, "MHP +100"
     /// in 2245159). Tracker 1.3.33 read the armor's window as none and the tooltips not at all.
+    /// Of the class essences the game hands out only the first classes' Lv.1 (the player, 16.10.2026).
+    #[test]
+    fn only_the_first_classes_essences_lv1_are_in_the_game() {
+        for e in ["Swordsman's Essence Lv.1", "Merchant's Essence Lv.1", "Thief's Essence Lv.1", "Acolyte's Essence Lv.1", "Archer's Essence Lv.1", "Mage's Essence Lv.1", "AGI +1", "Crit Lv.1", "MHP +100"] {
+            assert!(in_game(e), "{e}");
+        }
+        for e in ["Thief's Essence Lv.2", "Rogue's Essence Lv.1", "Assassin Essence Lv.1", "Knight's Essence Lv.1", "Alchemist Essence Lv.1", "Blacksmith's Essence II Lv.1", "Merchant's Essence Lv.2"] {
+            assert!(!in_game(e), "{e}");
+        }
+    }
+
+    /// The +9 Subjugation Team's Armor of livaievent6 (15.10.2026, 22:31, 2231323): its slot shows
+    /// the picture of Thief's, Rogue's and Assassin Essence Lv.1 and Lv.2, of which the game hands
+    /// out Thief's Essence Lv.1 alone: the armor is told completely by its window, no tooltip
+    /// needed, and goes out with it. The ring's Crit picture stands for nine enchantments the game
+    /// all has: it still needs its tooltip.
+    #[test]
+    fn an_essences_picture_names_the_first_class_essence() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        const ARMOR9: &str = "+9 Subjugation Team's Armor";
+        let store = window(&[&[("Merchant Shop - livaievent6", 20.0)], &[(ARMOR9, 20.0), ("29,999,999 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(ARMOR9, &[]))], None, 11.0);
+        let s = w.session.as_mut().unwrap();
+        let id = s.pieces[0].id;
+        let note = slots_to_piece(s, id, &slots_of("1015-2231323-w0"), 12.0);
+        assert!(note.ends_with(", Enchants: Thief's Essence Lv.1"), "{note}");
+        assert!(complete(&s.pieces[0]));
+        let c = look_at(&mut w, &mut db, &[(STORE, store)], None, 13.0);
+        assert_eq!(got(&c), [(ARMOR9.to_string(), 29_999_999, strings(&["Thief's Essence Lv.1"]))]);
+        assert_eq!(c.checked, [(ARMOR9.to_string(), 29_999_999)]);
+        let crit = slots_of("1015-2231209-w0").slots.unwrap()[3];
+        let Slot::Enchant(g) = crit else { panic!("{crit:?}") };
+        assert_eq!(enchant_pictures().unwrap()[g].only(), None);
+    }
+
     #[test]
     fn slots_and_their_tooltips_in_real_item_windows() {
         crate::skip_without_fixtures!();
