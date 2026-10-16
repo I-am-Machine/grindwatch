@@ -1317,6 +1317,10 @@ fn search_gear(r: &SearchRow, described: fn(&str) -> Option<bool>) -> Option<boo
     if crate::gear::bare(&r.row.item) && r.row.cards.is_empty() {
         return Some(false);
     }
+    // The server's list of gear, as for the stores' rows (see `is_equipment`).
+    if crate::gear::is_gear(&r.row.item) {
+        return Some(true);
+    }
     if r.row.item.starts_with('+') || r.name.contains('[') || !r.row.cards.is_empty() {
         return Some(true);
     }
@@ -4127,6 +4131,12 @@ fn enchant_part(lines: &[TextLine], e: &str, area: &Rect) -> Option<Rect> {
 /// client's description says (`equipment`; `None`: `itemdesc::equipment`), and for an item it
 /// does not describe, a piece with a refine, with cards or with its slots shown.
 fn is_equipment(equipment: Option<fn(&str) -> Option<bool>>, slotted: &[String], r: &StoreRow) -> bool {
+    // Gear by the game's list (`gear::is_gear`, what the server takes as gear): the client's
+    // descriptions do not know "Costume 3D Glasses" as the store names "[Costume] 3D Glasses",
+    // so its row went out without its window and the server refused it (16.10.2026).
+    if crate::gear::is_gear(&r.item) {
+        return true;
+    }
     let known = match equipment {
         Some(f) => f(&r.item),
         None => crate::itemdesc::equipment(&r.item),
