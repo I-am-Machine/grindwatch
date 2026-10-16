@@ -18,9 +18,10 @@
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map and where on it the store was read, last seen,
 //!   options of the piece), newest first.
-//! - `GET /api/v1/affixes?q=matk demon&item=wand&days=30`: pieces whose options contain all the
-//!   words (without words: all pieces with options), of items whose name contains `item` (when
-//!   given), newest first, with their item and store.
+//! - `GET /api/v1/affixes?q=atk 30 crit 5&item=wand&days=30`: pieces whose options and cards
+//!   meet every condition of `q` (see [`crate::affixquery`]: "matk demon" any amount, "atk 30"
+//!   ATK +30 or more; without conditions: all pieces with options), of items whose name contains
+//!   `item` (when given), newest first, with their item and store.
 //! - `POST /api/v1/maps`: `{"install": "<id>", "client": "1.3.0", "server": null, "pieces": [...]}`
 //!   (see [`crate::mapshare::Piece`]), the map values of the trackers that share them, with the
 //!   key like prices. Each piece is checked on its own, implausible values are left out of it.
@@ -1618,13 +1619,15 @@ impl Db {
         Ok(Some(out))
     }
 
-    /// Pieces of any item whose options or cards contain every word of `q` (case aside, "matk",
-    /// "hydra"), newest first: one row per item, merchant, store, kind, price and map.
+    /// Pieces of any item whose options or cards meet every condition of `q` (see
+    /// [`crate::affixquery`]: "matk", "hydra", "atk 30 crit 5"), newest first: one row per item,
+    /// merchant, store, kind, price and map.
     pub fn affix_search(&self, q: &str, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
-        let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
-        // Without words: the newest pieces with any options.
-        let first = words.first().cloned().unwrap_or_default();
-        let esc: String = first.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        let terms = crate::affixquery::parse(q);
+        // Without conditions: the newest pieces with any options. The database only narrows
+        // them down by the first word; the conditions are checked on each piece below.
+        let first = terms.iter().map(|t| t.word.as_str()).find(|w| !w.is_empty()).unwrap_or_default();
+        let esc = like_escape(first);
         let mut st = self
             .conn
             .prepare(
@@ -1658,8 +1661,8 @@ impl Db {
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
         for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
-            let lower = format!("{} {}", affixes, cards).to_lowercase();
-            if !words.iter().all(|w| lower.contains(w.as_str())) {
+            let (affixes, cards) = (split_list(&affixes), split_list(&cards));
+            if !crate::affixquery::matches(&terms, affixes.iter().chain(&cards).map(String::as_str)) {
                 continue;
             }
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
@@ -1667,7 +1670,6 @@ impl Db {
             if out.iter().any(|o| o.item == item && o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
                 continue;
             }
-            let (affixes, cards) = (split_list(&affixes), split_list(&cards));
             out.push(market::Offer { item, shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
             if out.len() >= limit {
                 break;
@@ -2383,7 +2385,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/affixes") => {
-            let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            // Four options with names of a few words each and their amounts.
+            let q: String = req.param("q").unwrap_or("").chars().take(160).collect();
             let item: String = req.param("item").unwrap_or("").chars().take(60).collect();
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 90);
             match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search(&q, &item, days, &server, unix, OFFERS_LIMIT)) {
@@ -2699,6 +2702,15 @@ mod tests {
         let hits = db.affix_search("skeleton", "", 30, "", now, 60).unwrap();
         assert_eq!(hits.iter().map(|o| (o.item.as_str(), o.price)).collect::<Vec<_>>(), [("+9 Gakkung Bow", 1_500_000)]);
         assert_eq!(db.affix_search("archer atk", "gakkung", 30, "", now, 60).unwrap().len(), 1);
+        // An amount goes with its option and is the least one; "atk" is not MATK.
+        let items = |q: &str| db.affix_search(q, "", 30, "", now, 60).unwrap().into_iter().map(|o| o.item).collect::<Vec<_>>();
+        assert_eq!(items("atk"), ["+9 Gakkung Bow"]);
+        assert_eq!(items("atk 29"), ["+9 Gakkung Bow"]);
+        assert!(items("30 atk").is_empty());
+        assert_eq!(items("matk 20"), ["Arc Wand"], "MATK +23, not the Staff's MATK +5%");
+        assert_eq!(items("matk 5% demon 5"), ["Staff"]);
+        assert_eq!(items("matk 20 variable casting 10"), ["Arc Wand"]);
+        assert!(items("matk 20 variable casting 11").is_empty());
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), merchant: None, seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();

@@ -26,6 +26,7 @@ const LIST_EVERY: Duration = Duration::from_secs(30);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
+const AFFIX_QUERY_TIP: &str = "Jede Bedingung muss passen, jede auf einem Affix des Stücks (ein Stück hat bis zu 4). Eine Zahl gehört zum Affix daneben und heißt „mindestens“: ATK 30 findet ATK +30 und mehr, aber nicht MATK +30. Bei Minus-Affixen zählt der Betrag (Demon 10 findet -10 %), mit % nur Prozentwerte. Ein Wort allein (MATK, Demon, Hydra) sucht ein Affix oder eine Karte mit diesem Wort.";
 /// What the name in an offer is: a vending window names its merchant, the Shop Search the store.
 const WHO_MERCHANT_TIP: &str = "Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.";
 const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.";
@@ -973,8 +974,13 @@ impl App {
         });
         if self.market.affix_on {
             ui.add_space(6.0);
-            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affix, z. B. MATK", full, true);
+            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affixe, z. B. ATK 30 CRIT 5 oder MATK", full, true);
             changed |= c;
+            // How the text was understood: which number goes with which option.
+            if let Some(text) = grindwatch::affixquery::describe(&grindwatch::affixquery::parse(&self.market.affix)) {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(format!("Gesucht: {text}")).font(reg(11.5)).color(MUTED)).wrap()).on_hover_text(AFFIX_QUERY_TIP);
+            }
         }
         if changed {
             self.market.typed_at = Some(Instant::now());

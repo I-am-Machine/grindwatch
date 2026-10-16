@@ -1607,8 +1607,8 @@ impl Worker {
         });
     }
 
-    /// Pieces whose options contain the words ("MATK", "Demon"), of items whose name contains
-    /// `item` when given. The answer is kept under the key `affix_key(item, words)`.
+    /// Pieces whose options meet the conditions ("MATK", "Demon", "ATK 30 CRIT 5"; see
+    /// [`crate::affixquery`]), of items whose name contains `item` when given. The answer is kept under the key `affix_key(item, words)`.
     fn query_affixes(&self, item: String, words: String) {
         let key = affix_key(&item, &words);
         let (item, words) = (item.trim().to_string(), words.trim().to_string());
