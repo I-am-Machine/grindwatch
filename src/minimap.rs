@@ -82,6 +82,113 @@ pub fn position_signature(frame: &Rgba, at: (u32, u32)) -> Option<u64> {
     (ink >= 15).then_some(hash)
 }
 
+/// The coordinates right of the magnifier, in the window font (`uifont`: Tahoma at -12, the same
+/// glyphs): the pen of their first digit this far right of the minimap's left edge, the cell top
+/// 3 rows above the magnifier's (a digit's ink starts in the cell's fourth row).
+const XY_PEN: u32 = 23;
+const XY_TOP: u32 = ABOVE - 3;
+/// The columns looked at: from right of the magnifier to the zoom buttons, whose "+" reaches
+/// left to column 72 (the column after a third digit of `y`, blank in every digit).
+const XY_FROM: u32 = 13;
+const XY_END: u32 = 72;
+
+/// What white and black the coordinates are told by (every channel from the first, every channel
+/// up to the second). The client draws them in pure black one column to the left and in pure
+/// white over that, so the column before every white pixel is either: in 220 frames of the
+/// author's clients (the game's own look and the classic one, Prontera's market, fields and
+/// dungeons) exactly so, nothing else that white there. 16-bit colour makes the white (248, 252,
+/// 248): `EXACT` still takes it. Softened edges (anti-aliasing forced by the graphics driver, 10 %
+/// from each pixel's neighbours) take the white down to about 230 and the black up to about 25:
+/// `SOFT` reads those; on Prontera's light paving it sees ink all around and reads nothing (where
+/// `EXACT` reads).
+const EXACT: (u8, u8) = (248, 7);
+const SOFT: (u8, u8) = (200, 70);
+
+/// Whether the pixel at (x, y) is ink of the coordinates: white, with white or black left of it.
+fn xy_ink(frame: &Rgba, x: u32, y: u32, (white, black): (u8, u8)) -> bool {
+    let rgb = |x: u32| {
+        let p = frame.px(x, y);
+        [p[0], p[1], p[2]]
+    };
+    let (here, left) = (rgb(x), rgb(x - 1));
+    here.iter().all(|&c| c >= white) && (left.iter().all(|&c| c >= white) || left.iter().all(|&c| c <= black))
+}
+
+/// The digit whose glyph the ink columns show from `pen` on, and its advance: exactly, over the
+/// whole advance (columns past the end of `cols` count as blank, as the last column of every
+/// digit's advance is).
+fn digit_at(cols: &[u16], pen: usize) -> Option<(u32, usize)> {
+    (0..10).find_map(|d| {
+        let g = crate::uifont::glyph(char::from_digit(d, 10)?)?;
+        let fits = (0..g.adv).all(|c| {
+            let i = c - g.x0;
+            let want = if (0..g.w()).contains(&i) { g.cols[i as usize] } else { 0 };
+            cols.get(pen + c as usize).map_or(want == 0, |&have| have == want)
+        });
+        fits.then_some((d, g.adv as usize))
+    })
+}
+
+/// The character's coordinates (map cells x, y) under the minimap at `at`, read exactly from
+/// the pixels: "x  y" (two spaces between) from the pen at `XY_PEN`, every column from the
+/// magnifier to the zoom buttons explained by the digits, or nothing (a window or the mouse over
+/// them, no minimap there). Read with the colours as drawn, else as softened edges leave them
+/// (see `EXACT`).
+pub fn position(frame: &Rgba, at: (u32, u32)) -> Option<(u16, u16)> {
+    let top = at.1 + XY_TOP;
+    if at.0 + XY_END > frame.w || top + crate::uifont::CELL > frame.h {
+        return None;
+    }
+    [EXACT, SOFT].into_iter().find_map(|colours| {
+        let cols: Vec<u16> = (at.0 + XY_FROM..at.0 + XY_END)
+            .map(|x| (0..crate::uifont::CELL).filter(|&r| xy_ink(frame, x, top + r, colours)).fold(0u16, |c, r| c | 1 << r))
+            .collect();
+        decode_xy(&cols)
+    })
+}
+
+/// Where the client draws the minimap: its left edge this far left of the picture's right edge,
+/// its top this far down (in every frame of the author's clients, both looks).
+const USUAL: (u32, u32) = (144, 16);
+
+/// The character's coordinates in a client picture and the minimap they were read under: where
+/// [`find`] finds it, else where the client draws it (`USUAL`): 16-bit colour and softened edges
+/// take the magnifier's ring below the white `find` looks for, and a lower bar for it finds
+/// magnifiers in the lobby's pictures. The digits read exactly or not at all.
+pub fn coordinates(frame: &Rgba) -> Option<((u32, u32), (u16, u16))> {
+    let usual = frame.w.checked_sub(USUAL.0).map(|x| (x, USUAL.1));
+    find(frame).into_iter().chain(usual).find_map(|at| Some((at, position(frame, at)?)))
+}
+
+/// "x  y" from the ink columns from `XY_FROM` on, every column explained, or nothing.
+fn decode_xy(cols: &[u16]) -> Option<(u16, u16)> {
+    let mut p = (XY_PEN - XY_FROM) as usize;
+    if cols[..p].iter().any(|&c| c != 0) {
+        return None;
+    }
+    let gap = 2 * crate::uifont::glyph(' ')?.adv as usize;
+    let mut xy = [0u32; 2];
+    for (k, v) in xy.iter_mut().enumerate() {
+        if k == 1 {
+            if cols.get(p..p + gap)?.iter().any(|&c| c != 0) {
+                return None;
+            }
+            p += gap;
+        }
+        let mut n = 0;
+        while let Some((d, adv)) = digit_at(cols, p) {
+            (*v, n, p) = (*v * 10 + d, n + 1, p + adv);
+        }
+        if !(1..=3).contains(&n) {
+            return None;
+        }
+    }
+    if cols.get(p..).is_some_and(|rest| rest.iter().any(|&c| c != 0)) {
+        return None;
+    }
+    Some((xy[0] as u16, xy[1] as u16))
+}
+
 /// The shape of the map: for each of 16 x 16 cells, how many of its pixels are clearly darker
 /// than the minimap as a whole.
 pub type Print = Vec<u8>;
@@ -277,6 +384,69 @@ mod tests {
         // No minimap, no map.
         assert_eq!(find(&Rgba::new(800, 600)), None);
         assert_eq!(MapBook::default().lookup(&prints[0]), None);
+    }
+
+    /// The coordinates under the minimap, read from the pixels of real clients: both looks,
+    /// two and three digits, on dark ground and on Prontera's light paving (the market frame).
+    #[test]
+    fn the_coordinates_under_the_minimap_read_exactly() {
+        crate::skip_without_fixtures!();
+        let truth = [
+            ("minimap_classic_northern.png", (115, 146)),
+            ("minimap_zero_nordfeld_a.png", (138, 218)),
+            ("minimap_zero_nordfeld_b.png", (96, 250)),
+            ("minimap_zero_northern.png", (109, 38)),
+            ("minimap_zero_sograt.png", (125, 277)),
+            ("hud_win0.png", (55, 158)),
+            ("hud_win1.png", (211, 44)),
+            ("hud_win2.png", (199, 197)),
+            ("hud_win3.png", (24, 217)),
+            ("hud_win4.png", (87, 204)),
+            ("hud_win5.png", (71, 70)),
+            ("hud_win6.png", (94, 250)),
+            ("hud_win7.png", (14, 218)),
+            ("hud_win8.png", (38, 51)),
+            ("hud_win9.png", (209, 44)),
+            ("shop_frame_affixes.png", (155, 151)),
+        ];
+        for (name, xy) in truth {
+            let f = fixture(name);
+            let at = find(&f).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(position(&f, at), Some(xy), "{name}");
+            assert_eq!(coordinates(&f), Some((at, xy)), "{name}");
+        }
+        // 16-bit colour (the white 248, 252, 248) on the market's light paving: read all the same,
+        // where the client draws the minimap (its magnifier's ring falls below `find`'s white).
+        let mut f16 = fixture("shop_frame_affixes.png");
+        for p in f16.data.chunks_exact_mut(4) {
+            for (c, bits) in [5, 6, 5].into_iter().enumerate() {
+                p[c] = p[c] >> (8 - bits) << (8 - bits);
+            }
+        }
+        assert_eq!(find(&f16), None);
+        assert_eq!(coordinates(&f16), Some(((f16.w - USUAL.0, USUAL.1), (155, 151))));
+        // Exact or nothing: a white speck in the gap, a digit cut short, the text one row off.
+        let put = |img: &mut Rgba, x: u32, y: u32, c: [u8; 4]| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 4].copy_from_slice(&c);
+        };
+        let f = fixture("hud_win5.png");
+        let at = find(&f).unwrap();
+        let mut speck = f.clone();
+        let (x, y) = (at.0 + XY_PEN + 2 * 7 + 3, at.1 + ABOVE + 4);
+        put(&mut speck, x - 1, y, [0, 0, 0, 255]);
+        put(&mut speck, x, y, [255; 4]);
+        assert_eq!(position(&speck, at), None, "ink no digit explains");
+        let mut cut = f.clone();
+        for dy in 0..12 {
+            for dx in XY_PEN..XY_PEN + 7 {
+                put(&mut cut, at.0 + dx, at.1 + ABOVE + dy, [40, 40, 40, 255]);
+            }
+        }
+        assert_eq!(position(&cut, at), None, "the first digit gone");
+        assert_eq!(position(&f, (at.0, at.1 + 1)), None);
+        assert_eq!(position(&f, (at.0 + 1, at.1)), None);
+        assert_eq!(position(&Rgba::new(800, 600), (600, 16)), None);
     }
 
     /// A picture learnt under a wrong name goes, names get their full form, the rest stays.

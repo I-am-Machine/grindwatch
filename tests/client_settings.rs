@@ -12,6 +12,7 @@ mod support;
 use grindwatch::display::{self, Problem};
 use grindwatch::hud::{self, AutoHunt};
 use grindwatch::imageops::{load_png_rgba, Rgba};
+use grindwatch::minimap;
 use grindwatch::mobbars::{self, Pixels};
 use grindwatch::rozero::{self, Bars};
 use grindwatch::vitals::{self, Vital};
@@ -45,12 +46,19 @@ struct Reading {
     autohunt: Option<AutoHunt>,
     loading: bool,
     position: Option<u64>,
+    /// The coordinates under the minimap.
+    coords: Option<(u16, u16)>,
     chat: Option<(i32, i32, u32, u32)>,
     chat_exp: Option<bool>,
     weight: Option<(u32, u32)>,
     portrait: Option<Rgba>,
     mobs: Vec<mobbars::Bar>,
 }
+
+/// The coordinates under the minimap in the ten `hud_win<i>.png` captures, and where they and
+/// the magnifier before them stand in it.
+const HUD_COORDS: [(u16, u16); 10] = [(55, 158), (211, 44), (199, 197), (24, 217), (87, 204), (71, 70), (94, 250), (14, 218), (38, 51), (209, 44)];
+const COORDS_AREA: (i32, i32, u32, u32) = (296, 142, 72, 16);
 
 /// The OCR result for the name line of client `index`, for a picture stretched by `scale`.
 fn name_ocr(index: usize, scale: f32) -> Vec<TextLine> {
@@ -73,6 +81,7 @@ fn read(frame: &Rgba, index: usize, scale: f32) -> Reading {
         autohunt: hud::autohunt_state(frame),
         loading: hud::is_loading_screen(frame),
         position: hud::position_signature(frame),
+        coords: minimap::coordinates(frame).map(|(_, xy)| xy),
         chat_exp: chat.map(|(x, y, cw, ch)| chatbox::has_exp_lines(&frame.crop(x, y, cw, ch))),
         chat,
         weight: inventory::read_weight(frame),
@@ -90,6 +99,8 @@ struct Expected {
     map_box: Option<(i32, i32, u32, u32)>,
     autohunt: Option<AutoHunt>,
     position: Option<u64>,
+    /// The coordinates the HUD shows, and whether nothing covers them.
+    coords: ((u16, u16), bool),
     chat: Option<(i32, i32, u32, u32)>,
     chat_exp: bool,
     weight: Option<(u32, u32)>,
@@ -142,6 +153,7 @@ fn expected(c: &Client, reference: &Reading) -> Expected {
         map_box: c.clear(Piece::Hud, map_area).then_some((hud.x + mx, my, mw, mh)),
         autohunt: Some(if AUTOHUNT_ON[c.index] { AutoHunt::On } else { AutoHunt::Off }),
         position: reference.position,
+        coords: (HUD_COORDS[c.index], c.clear(Piece::Hud, c.area(Piece::Hud, COORDS_AREA.0, COORDS_AREA.1, COORDS_AREA.2, COORDS_AREA.3))),
         chat: c.clear(Piece::Chat, chat).then(|| (c.place(Piece::Chat).x + cx, c.place(Piece::Chat).y + cy, cw, ch)),
         chat_exp: CHATS[c.chat].2,
         weight: c.clear(Piece::Inventory, inv).then_some(WEIGHT),
@@ -202,6 +214,11 @@ fn check(r: &Reading, e: &Expected, must: Must, what: &str) {
     if strict {
         assert!(!r.loading, "{what}: taken for a loading screen");
         assert!(r.position.is_some(), "{what}: no position signature");
+    }
+    // The coordinates: right or nothing, and read wherever nothing covers them.
+    assert!(r.coords.is_none() || r.coords == Some(e.coords.0), "{what}: coordinates {:?}, expected {:?}", r.coords, e.coords.0);
+    if strict && e.coords.1 {
+        assert_eq!(r.coords, Some(e.coords.0), "{what}: coordinates not read");
     }
     assert!(place_ok(r.chat, e.chat), "{what}: chat box {:?}, expected {:?}", r.chat, e.chat);
     if r.chat.is_some() {
@@ -430,6 +447,7 @@ fn full_captures_from_env() {
             assert_eq!((r.hp, r.sp), (native.hp, native.sp), "{name} {what}");
             assert_eq!(r.bars.map(|b| (b.base, b.job, b.len)), native.bars.map(|b| (b.base, b.job, b.len)), "{name} {what}");
             assert_eq!((r.map_box, r.autohunt, r.chat, r.weight), (native.map_box, native.autohunt, native.chat, native.weight), "{name} {what}");
+            assert_eq!(r.coords, native.coords, "{name} {what}: coordinates");
             assert_eq!(r.portrait.is_some(), native.portrait.is_some(), "{name} {what}");
         };
         for mode in [Depth16::Rgb565Zero, Depth16::Rgb565Replicate, Depth16::Rgb555Zero] {
@@ -444,6 +462,7 @@ fn full_captures_from_env() {
             map_box: native.map_box,
             autohunt: native.autohunt,
             position: native.position,
+            coords: (native.coords.unwrap_or_default(), false),
             chat: native.chat,
             chat_exp: native.chat_exp.unwrap_or(false),
             weight: native.weight,

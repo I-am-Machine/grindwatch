@@ -23,13 +23,15 @@ const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
 /// The list of items seen (no search typed) is asked again this often.
 const LIST_EVERY: Duration = Duration::from_secs(30);
-pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
+pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
 /// What the name in an offer is: a vending window names its merchant, the Shop Search the store.
 const WHO_MERCHANT_TIP: &str = "Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.";
 const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.";
 const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt das Stück.";
+/// What the place "bei x, y" after the map is.
+const POS_TIP: &str = "„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.";
 /// Why a piece card shows no options, and what reads them.
 const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
 const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
@@ -181,14 +183,33 @@ fn short_date(d: &str) -> String {
 }
 
 /// Where an offer was seen, as the lists show it in place of the map: "Shop-Suche" for a hit of
-/// the game's shop search (it names the store, but no map), else its map; `None` without one.
+/// the game's shop search (it names the store, but no map), else its map, with where the store
+/// was opened when that is known ("Prontera Market Street bei 152, 87", see [`POS_TIP`]); `None`
+/// without a map.
 fn offer_place(o: &Offer) -> Option<String> {
     if o.source == market::SEARCH {
         Some("Shop-Suche".to_string())
     } else if o.map.trim().is_empty() {
         None
     } else {
-        Some(map_name(&o.map))
+        Some(match o.pos {
+            Some((x, y)) => format!("{} bei {x}, {y}", map_name(&o.map)),
+            None => map_name(&o.map),
+        })
+    }
+}
+
+/// Whether [`offer_place`] names where the store was opened.
+fn shows_pos(o: &Offer) -> bool {
+    o.pos.is_some() && o.source != market::SEARCH && !o.map.trim().is_empty()
+}
+
+/// The tooltip of a line that names an offer's place: `tip`, and what "bei x, y" is when shown.
+fn with_pos_tip(tip: &str, o: &Offer) -> String {
+    if shows_pos(o) {
+        format!("{tip}\n\n{POS_TIP}")
+    } else {
+        tip.to_string()
     }
 }
 
@@ -1055,6 +1076,9 @@ impl App {
             parts.push(ago(o.seen_at));
             p.text(Pos2::new(x, top + 33.0), Align2::LEFT_CENTER, parts.join(" · "), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
+            if shows_pos(o) {
+                tip.push(POS_TIP.into());
+            }
             tip.push("Klick zeigt das Stück mit allen Beschreibungen.".into());
             let row = row.on_hover_text(tip.join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1228,7 +1252,7 @@ impl MarketUi {
                     };
                     sub.extend(offer_place(o));
                     if !sub.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(tip);
+                        ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(with_pos_tip(tip, o));
                     }
                     for (c, k) in card_counts(&o.cards) {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
@@ -1318,7 +1342,10 @@ impl MarketUi {
                             rest.push(place);
                         }
                         rest.push(ago(o.seen_at));
-                        ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
+                        let line = ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
+                        if shows_pos(o) {
+                            line.on_hover_text(POS_TIP);
+                        }
                     });
                 });
             });
@@ -1879,10 +1906,11 @@ mod tests {
             price,
             amount: Some(1),
             map: map.into(),
+            pos: None,
             seen_at: now - ago,
         };
         let offers = vec![
-            ring("MoneyInTheBank", "", 2_500_000, &["AGI +1"], "", "prontera market street", 600),
+            Offer { pos: Some((152, 87)), ..ring("MoneyInTheBank", "", 2_500_000, &["AGI +1"], "", "prontera market street", 600) },
             ring("", "ALDI NORD", 2_999_999, &["MHP +100"], market::SEARCH, "", 1800),
             ring("Eitr", "", 900_000, &["Crit Lv.1"], "", "prontera market street", 7200),
             Offer { kind: StoreKind::Buying, amount: Some(3), ..ring("Hayz", "", 450_000, &[], "", "prontera market street", 20_000) },
@@ -1931,6 +1959,7 @@ mod tests {
             price,
             amount: None,
             map: "prontera".into(),
+            pos: None,
             seen_at,
         }
     }
@@ -1986,6 +2015,11 @@ mod tests {
     fn a_hit_of_the_shop_search_stands_where_the_map_would() {
         let mut o = offer("", 850_000, &[], 10);
         assert_eq!(offer_place(&o).as_deref(), Some("Prontera"));
+        // Where the store was opened, after the map.
+        let at = Offer { pos: Some((152, 87)), ..o.clone() };
+        assert_eq!(offer_place(&at).as_deref(), Some("Prontera bei 152, 87"));
+        assert!(with_pos_tip("Der Händler.", &at).ends_with(POS_TIP));
+        assert_eq!(with_pos_tip("Der Händler.", &o), "Der Händler.");
         o.map.clear();
         assert_eq!(offer_place(&o), None);
         o.source = market::SEARCH.into();

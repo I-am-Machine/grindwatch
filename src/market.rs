@@ -108,6 +108,13 @@ pub struct Observation {
     /// is not kept by the server.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
+    /// Where the character stood when the store's window was read: the map cells (x, y) the
+    /// client prints under the minimap (`minimap::position`). A store's window opens on a click
+    /// on its merchant, who stands within sight of there. None for a hit of the Shop Search
+    /// (its store stands elsewhere), where the coordinates were not readable, and from older
+    /// trackers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(u16, u16)>,
     /// Unix seconds.
     pub seen_at: i64,
 }
@@ -862,6 +869,10 @@ pub struct Offer {
     pub amount: Option<u32>,
     #[serde(default)]
     pub map: String,
+    /// Where the character stood on `map` when the store's window was read (see
+    /// `Observation::pos`), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(u16, u16)>,
     pub seen_at: i64,
 }
 
@@ -1747,7 +1758,7 @@ mod tests {
     }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
-        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, seen_at: t }
+        Observation { item: item.into(), price, amount: Some(1), kind, map: Some(map.into()), server: None, shop: None, merchant: None, affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: false, pos: None, seen_at: t }
     }
 
     #[test]
@@ -2102,6 +2113,11 @@ mod tests {
         let j = serde_json::to_string(&o).unwrap();
         assert_eq!(j, r#"{"item":"+7 Blade","price":1500000,"amount":1,"kind":"buying","map":"prontera","seen_at":1760000000}"#);
         let back: Observation = serde_json::from_str(r#"{"item":"Elunium","price":5,"kind":"vending","seen_at":1}"#).unwrap();
-        assert_eq!((back.amount, back.map, back.server), (None, None, None));
+        assert_eq!((back.amount, back.map, back.server, back.pos), (None, None, None, None));
+        // Where the character stood: two numbers, which older servers leave aside.
+        let at = Observation { pos: Some((152, 87)), ..o };
+        let j = serde_json::to_string(&at).unwrap();
+        assert!(j.contains(r#""pos":[152,87]"#), "{j}");
+        assert_eq!(serde_json::from_str::<Observation>(&j).unwrap(), at);
     }
 }
