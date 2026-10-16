@@ -255,6 +255,41 @@ pub fn paint_status(img: &mut Rgba, pen: i32, top: i32, text: &str, bold: bool, 
     paint_in(if bold { status_labels() } else { status_numbers() }, img, pen, top, text, color)
 }
 
+/// The rows of the Basic Information window below the job ("Base Lv. 64", "Job Lv. 65"): Arial at
+/// -11 like the status window's numbers, not the window font (OnlyAutoHunt's window of 2026-10-16
+/// 23:58, `werte_7_235845.png`: "Base Lv. 64" pixel for pixel, cap height 8 where Tahoma 12 has
+/// 9), printable ASCII. `tools/tahoma12.ps1` makes the table again, see there.
+const SMALL_TEXT: &str = include_str!("../assets/arial11text.txt");
+
+fn small_text() -> &'static Table {
+    static PARSED: OnceLock<Table> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (cell, glyphs) = parse(SMALL_TEXT);
+        build(cell, glyphs)
+    })
+}
+
+/// [`find`] in the Basic Information window's small font ([`SMALL_TEXT`]): the label of its level
+/// row.
+pub fn find_small(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
+    find_in(small_text(), img, text, x_range, top_range, ink)
+}
+
+/// [`read`] in the Basic Information window's small font ([`SMALL_TEXT`]): the level after its label.
+pub fn read_small(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
+    read_in(small_text(), img, pen, top, x_end, ink, None)
+}
+
+/// [`width`] in the Basic Information window's small font ([`SMALL_TEXT`]).
+pub fn width_small(text: &str) -> Option<i32> {
+    width_in(small_text(), text)
+}
+
+/// [`paint`] in the Basic Information window's small font ([`SMALL_TEXT`]), for tests.
+pub fn paint_small(img: &mut Rgba, pen: i32, top: i32, text: &str, color: [u8; 4]) -> Option<i32> {
+    paint_in(small_text(), img, pen, top, text, color)
+}
+
 /// The lookups of a set of glyphs in cells of `cell` rows.
 fn build(cell: u32, glyphs: Vec<Glyph>) -> Table {
     let mut by_char = HashMap::new();

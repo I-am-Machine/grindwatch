@@ -165,6 +165,28 @@ pub struct Db {
     distrust: HashSet<String>,
 }
 
+/// One tracker of a player as the server knows it (`Db::installs`), for the market page of the
+/// server's PC.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstallRow {
+    /// The installation's random id.
+    pub install: String,
+    /// The version it last named; empty when it never did (trackers before 1.3.62 send none).
+    pub version: String,
+    /// Automatic updates on or off, as its update line said (trackers from 1.3.109); `None` when
+    /// it never said.
+    pub auto: Option<bool>,
+    /// First and last heard of (Unix seconds): update line, prices, map values or a report.
+    pub first_seen: i64,
+    pub last_seen: i64,
+    /// In the last 24 hours: store rows, Shop Search rows and map pieces taken from it.
+    pub stores_day: u64,
+    pub search_day: u64,
+    pub pieces_day: u64,
+    /// The characters whose windows read its prices in the week (trackers from 1.3.98).
+    pub chars: Vec<String>,
+}
+
 /// What came in since the server started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -1217,9 +1239,94 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
         )
         .map_err(|e| e.to_string())?;
+        // Every tracker heard of: its version and the switch for automatic updates (see
+        // `Db::seen`).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS installs (
+                install TEXT PRIMARY KEY,
+                version TEXT NOT NULL DEFAULT '',
+                auto INTEGER,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
+            );",
+        )
+        .map_err(|e| e.to_string())?;
         let distrust = loot_distrust(&conn)?;
         loot_map_names(&conn, path, &distrust)?;
         Ok(Db { conn, items: Prices::embedded(), dir: path.parent().map(std::path::Path::to_path_buf), counts: Counts::default(), distrust })
+    }
+
+    /// A tracker was heard of: its version (left as it was when it names none or no proper one)
+    /// and, from its update line, whether automatic updates are on.
+    pub fn seen(&self, install: &str, version: &str, auto: Option<bool>, now: i64) -> Result<(), String> {
+        if !valid_install(install) {
+            return Ok(());
+        }
+        let version = crate::update::Version::parse(version).map(|v| v.to_string()).unwrap_or_default();
+        self.conn
+            .execute(
+                "INSERT INTO installs (install, version, auto, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT(install) DO UPDATE SET version = CASE WHEN ?2 <> '' THEN ?2 ELSE version END, auto = COALESCE(?3, auto), last_seen = MAX(last_seen, ?4)",
+                params![install, version, auto.map(i64::from), now],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// The trackers heard of in the last week, the latest first: what each named of itself, and
+    /// what it sent in the last 24 hours. Also those that sent prices or map values but never
+    /// named themselves (before 1.3.109).
+    pub fn installs(&self, now: i64) -> Result<Vec<InstallRow>, String> {
+        let (day, week) = (now - 86_400, now - 7 * 86_400);
+        let e = |e: rusqlite::Error| e.to_string();
+        let mut all: BTreeMap<String, InstallRow> = BTreeMap::new();
+        let row = |all: &mut BTreeMap<String, InstallRow>, install: String, seen: i64| {
+            let r = all.entry(install.clone()).or_insert_with(|| InstallRow { install, first_seen: seen, last_seen: seen, ..Default::default() });
+            r.last_seen = r.last_seen.max(seen);
+            r.first_seen = r.first_seen.min(seen);
+        };
+        let mut q = self.conn.prepare("SELECT install, version, auto, first_seen, last_seen FROM installs WHERE last_seen >= ?1").map_err(e)?;
+        let named = q
+            .query_map([week], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))
+            .map_err(e)?;
+        for n in named.filter_map(Result::ok) {
+            all.insert(n.0.clone(), InstallRow { install: n.0, version: n.1, auto: n.2.map(|a| a != 0), first_seen: n.3, last_seen: n.4, ..Default::default() });
+        }
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT install, MIN(received_at), MAX(received_at), SUM(source = '' AND received_at >= ?2), SUM(source LIKE 'search%' AND received_at >= ?2)
+                 FROM obs WHERE received_at >= ?1 GROUP BY install",
+            )
+            .map_err(e)?;
+        let sent = q.query_map([week, day], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?))).map_err(e)?;
+        for (install, first, last, stores, search) in sent.filter_map(Result::ok) {
+            row(&mut all, install.clone(), last);
+            if let Some(r) = all.get_mut(&install) {
+                r.first_seen = r.first_seen.min(first);
+                r.stores_day = stores.max(0) as u64;
+                r.search_day = search.max(0) as u64;
+            }
+        }
+        let mut q = self.conn.prepare("SELECT install, MIN(received_at), MAX(received_at), SUM(received_at >= ?2) FROM hunts WHERE received_at >= ?1 GROUP BY install").map_err(e)?;
+        let pieces = q.query_map([week, day], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).map_err(e)?;
+        for (install, first, last, day_pieces) in pieces.filter_map(Result::ok) {
+            row(&mut all, install.clone(), last);
+            if let Some(r) = all.get_mut(&install) {
+                r.first_seen = r.first_seen.min(first);
+                r.pieces_day = day_pieces.max(0) as u64;
+            }
+        }
+        let mut q = self.conn.prepare("SELECT install, reader FROM obs WHERE received_at >= ?1 AND reader <> '' GROUP BY install, reader ORDER BY MAX(received_at) DESC").map_err(e)?;
+        let chars = q.query_map([week], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(e)?;
+        for (install, name) in chars.filter_map(Result::ok) {
+            if let Some(r) = all.get_mut(&install) {
+                r.chars.push(name);
+            }
+        }
+        let mut rows: Vec<InstallRow> = all.into_values().collect();
+        rows.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then_with(|| a.install.cmp(&b.install)));
+        Ok(rows)
     }
 
     /// Checks and stores the map values of one upload. A piece sent again (the answer to the
@@ -2094,6 +2201,11 @@ impl Server {
         self.shared.db.lock().map_or(0, |d| d.count())
     }
 
+    /// The trackers of the players (`Db::installs`).
+    pub fn installs(&self) -> Vec<InstallRow> {
+        self.shared.db.lock().ok().and_then(|d| d.installs(chrono::Utc::now().timestamp()).ok()).unwrap_or_default()
+    }
+
     pub fn stop(mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         // Wakes the accept loop, which then sees the flag.
@@ -2286,6 +2398,21 @@ impl Drop for Line<'_> {
 /// the new one.
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
+    // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
+    // list of trackers on this PC's market page.
+    if let Some(install) = req.param("install") {
+        let auto = match req.param("auto") {
+            Some("1") => Some(true),
+            Some("0") => Some(false),
+            _ => None,
+        };
+        if let Ok(db) = shared.db.lock() {
+            let _ = db.seen(install, req.param("mine").unwrap_or(""), auto, chrono::Utc::now().timestamp());
+        }
+    }
+    if line_locks_window(req.param("mine")) {
+        return Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None };
+    }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
     while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
@@ -2295,6 +2422,15 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         std::thread::sleep(Duration::from_millis(500));
     }
     Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
+}
+
+/// Trackers 1.3.109 and 1.3.110 hold a lock of their window while their update line waits
+/// (`update::listen`), so a held line hangs their window. They are answered at once: their line
+/// asks again after a pause (5 seconds, doubling up to a quarter hour) with the window free in
+/// between, and still hears of a new version, which their window can then install.
+fn line_locks_window(mine: Option<&str>) -> bool {
+    let v = |s: &str| crate::update::Version::parse(s).expect("version");
+    mine.and_then(crate::update::Version::parse).is_some_and(|m| m >= v("1.3.109") && m <= v("1.3.110"))
 }
 
 /// The address this server is reached at, as the request named it: through Tailscale Funnel
@@ -2578,7 +2714,10 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(w) = take(format!("obsip:{}", ip), n, lim.obs_per_hour_ip as f64, lim.obs_per_hour_ip as f64 / 3600.0) {
                 return Response::limited(w);
             }
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_from(&up.install, &up.client, &up.observations, unix)) {
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| {
+                let _ = db.seen(&up.install, &up.client, None, unix);
+                db.insert_from(&up.install, &up.client, &up.observations, unix)
+            }) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -2699,7 +2838,10 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(w) = take(format!("pieces:{}", up.install), n, lim.pieces_per_hour_install as f64, lim.pieces_per_hour_install as f64 / 3600.0) {
                 return Response::limited(w);
             }
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)) {
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| {
+                let _ = db.seen(&up.install, &up.client, None, unix);
+                db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)
+            }) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
             }
@@ -2733,6 +2875,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 return Response::limited(w);
             }
             let Some(dir) = shared.reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            if let Ok(db) = shared.db.lock() {
+                let _ = db.seen(&r.install, &r.client, None, unix);
+            }
             match crate::namereport::store(dir, &r, &png, chrono::Local::now()) {
                 Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
                 Err(_) => Response::error(500, "storage failed"),
@@ -2751,6 +2896,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 return Response::limited(w);
             }
             let Some(dir) = shared.market_reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            if let Ok(db) = shared.db.lock() {
+                let _ = db.seen(&r.install, &r.client, None, unix);
+            }
             match crate::marketreport::store(dir, &r, &png, chrono::Local::now()) {
                 Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
                 Err(_) => Response::error(500, "storage failed"),
@@ -2848,6 +2996,56 @@ mod tests {
         }
         assert_eq!(post(&r, "geheim"), 429);
         assert_eq!(get(&url, "/api/v1/name-report").status, 405);
+        s.stop();
+    }
+
+    /// The list of trackers: the update line names version and switch, uploads name the
+    /// version, and one that only sent prices before 1.3.109 is listed without them.
+    #[test]
+    fn trackers_name_themselves() {
+        let with = opts("installs", "", Limits::default());
+        // A release on offer that the lines below have not heard of: they are answered at once.
+        let rel = with.db.parent().unwrap().join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        std::fs::write(rel.join(crate::update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(crate::update::SHA_ASSET), format!("{}  Grindwatch.exe
+", crate::update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9
+").unwrap();
+        let s = Server::start(with).unwrap();
+        let url = format!("http://{}", s.addr());
+        // An update line, as a tracker from 1.3.109 opens it.
+        let line = get(&url, "/api/v1/update/wait?have=1.3.108&mine=1.3.108&install=b382af6668ba9c4b&auto=1");
+        assert_eq!(line.status, 204);
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]).status, 200);
+        // A broken one names nothing.
+        get(&url, "/api/v1/update/wait?have=1.3.108&install=x&auto=1");
+        let rows = s.installs();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let line_row = rows.iter().find(|r| r.install == "b382af6668ba9c4b").unwrap();
+        assert_eq!((line_row.version.as_str(), line_row.auto, line_row.stores_day), ("1.3.108", Some(true), 0));
+        let up = rows.iter().find(|r| r.install == INSTALL).unwrap();
+        // The test uploads name "test", no version.
+        assert_eq!((up.version.as_str(), up.auto, up.stores_day), ("", None, 1));
+        // Switched off later; an upload naming no proper version leaves the version as it was.
+        get(&url, "/api/v1/update/wait?have=1.3.108&mine=1.3.109&install=b382af6668ba9c4b&auto=0");
+        s.shared.db.lock().unwrap().seen("b382af6668ba9c4b", "", None, chrono::Utc::now().timestamp()).unwrap();
+        let again = s.installs().into_iter().find(|r| r.install == "b382af6668ba9c4b").unwrap();
+        assert_eq!((again.version.as_str(), again.auto), ("1.3.109", Some(false)));
+        s.stop();
+    }
+
+    /// Trackers 1.3.109 and 1.3.110 hang their window while their line is held: theirs is
+    /// answered at once, also with nothing new on offer (the request gives up after 5 seconds).
+    #[test]
+    fn the_line_of_a_tracker_that_hangs_on_it_is_not_held() {
+        let s = Server::start(opts("line109", "", Limits::default())).unwrap();
+        let url = format!("http://{}", s.addr());
+        for mine in ["1.3.109", "1.3.110"] {
+            assert_eq!(get(&url, &format!("/api/v1/update/wait?have={mine}&mine={mine}&install=b382af6668ba9c4b&auto=1")).status, 204, "{mine}");
+        }
+        assert!([Some("1.3.108"), Some("1.3.111"), None].iter().all(|m| !line_locks_window(*m)));
         s.stop();
     }
 
