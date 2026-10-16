@@ -3996,6 +3996,7 @@ impl Engine {
                         cards: o.row.cards,
                         source: grindwatch::market::SEARCH.to_string(),
                         enchants: o.row.enchants,
+                        slots: o.row.slots,
                         pos: None,
                         seen_at: at,
                     })
@@ -4056,6 +4057,7 @@ impl Engine {
                     cards: r.cards,
                     source: String::new(),
                     enchants: r.enchants,
+                    slots: r.slots,
                     pos,
                     seen_at: at,
                 })
