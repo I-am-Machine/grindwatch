@@ -18,9 +18,10 @@
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map and where on it the store was read, last seen,
 //!   options of the piece), newest first.
-//! - `GET /api/v1/affixes?q=matk demon&item=wand&days=30`: pieces whose options contain all the
-//!   words (without words: all pieces with options), of items whose name contains `item` (when
-//!   given), newest first, with their item and store.
+//! - `GET /api/v1/affixes?q=atk 30 crit 5&item=wand&days=30`: pieces whose options and cards
+//!   meet every condition of `q` (see [`crate::affixquery`]: "matk demon" any amount, "atk 30"
+//!   ATK +30 or more; without conditions: all pieces with options), of items whose name contains
+//!   `item` (when given), newest first, with their item and store.
 //! - `POST /api/v1/maps`: `{"install": "<id>", "client": "1.3.0", "server": null, "pieces": [...]}`
 //!   (see [`crate::mapshare::Piece`]), the map values of the trackers that share them, with the
 //!   key like prices. Each piece is checked on its own, implausible values are left out of it.
@@ -1621,25 +1622,34 @@ impl Db {
         Ok(Some(out))
     }
 
-    /// Pieces of any item whose options or cards contain every word of `q` (case aside, "matk",
-    /// "hydra"), newest first: one row per item, merchant, store, kind, price and map.
+    /// Pieces of any item whose options or cards meet every condition of `q` (see
+    /// [`crate::affixquery`]: "matk", "hydra", "atk 30 crit 5"), newest first: one row per item,
+    /// merchant, store, kind, price and map.
     pub fn affix_search(&self, q: &str, item: &str, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
-        let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).take(6).collect();
-        // Without words: the newest pieces with any options.
-        let first = words.first().cloned().unwrap_or_default();
-        let esc: String = first.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        self.affix_search_of(q, item, None, days, server, now, limit)
+    }
+
+    /// [`Db::affix_search`] of stores of `kind` only (all for `None`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn affix_search_of(&self, q: &str, item: &str, kind: Option<StoreKind>, days: u32, server: &str, now: i64, limit: usize) -> Result<Vec<market::Offer>, String> {
+        let terms = crate::affixquery::parse(q);
+        // Without conditions: the newest pieces with any options. The database only narrows
+        // them down by the first word; the conditions are checked on each piece below.
+        let first = terms.iter().map(|t| t.word.as_str()).find(|w| !w.is_empty()).unwrap_or_default();
+        let esc = like_escape(first);
         let mut st = self
             .conn
             .prepare(
                 "SELECT item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
                  WHERE (affixes != '' OR cards != '') AND lower(affixes || ' ' || cards) LIKE ?1 ESCAPE '\\' AND seen_at >= ?2 AND (?3 = '' OR server = ?3)
-                   AND item_key LIKE ?4 ESCAPE '\\'
+                   AND item_key LIKE ?4 ESCAPE '\\' AND (?5 < 0 OR kind = ?5)
                  ORDER BY seen_at DESC LIMIT 5000",
             )
             .map_err(|e| e.to_string())?;
         let since = now - days.clamp(1, 90) as i64 * 86_400;
+        let code = kind.map_or(-1, kind_code);
         let rows = st
-            .query_map(params![format!("%{}%", esc), since, server, format!("%{}%", like_escape(&item.trim().to_lowercase()))], |r| {
+            .query_map(params![format!("%{}%", esc), since, server, format!("%{}%", like_escape(&item.trim().to_lowercase())), code], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -1661,8 +1671,8 @@ impl Db {
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
         for (item, shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots) in rows {
-            let lower = format!("{} {}", affixes, cards).to_lowercase();
-            if !words.iter().all(|w| lower.contains(w.as_str())) {
+            let (affixes, cards) = (split_list(&affixes), split_list(&cards));
+            if !crate::affixquery::matches(&terms, affixes.iter().chain(&cards).map(String::as_str)) {
                 continue;
             }
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
@@ -1670,7 +1680,6 @@ impl Db {
             if out.iter().any(|o| o.item == item && o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map) {
                 continue;
             }
-            let (affixes, cards) = (split_list(&affixes), split_list(&cards));
             out.push(market::Offer { item, shop, merchant, affixes, enchants, slots, cards, source, kind, price, amount: amount.map(|a| a.clamp(0, u32::MAX as i64) as u32), map, pos, seen_at });
             if out.len() >= limit {
                 break;
@@ -1723,11 +1732,26 @@ impl Db {
     /// name, its start, a word's start, inside it, one typo), so "elu" finds Elunium, Rough Elunium
     /// and Enriched Elunium. An empty `q` gives the items seen last.
     pub fn search(&self, q: &str, limit: usize) -> Result<Vec<ItemHit>, String> {
+        self.search_of(q, limit, None, 0)
+    }
+
+    /// [`Db::search`] among the items seen in stores of `kind` in the last 7 days before `now`
+    /// only (all items for `None`). Without a search the most recently seen of that kind first.
+    pub fn search_of(&self, q: &str, limit: usize, kind: Option<StoreKind>, now: i64) -> Result<Vec<ItemHit>, String> {
         let q = q.trim().to_lowercase();
+        // -1: any kind.
+        let (code, since) = kind.map_or((-1, 0), |k| (kind_code(k), now - 7 * 86_400));
+        let hit = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ItemHit> { Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, ..Default::default() }) };
         if !q.is_empty() {
-            let mut st = self.conn.prepare("SELECT item, count, last_seen FROM items").map_err(|e| e.to_string())?;
+            let mut st = self
+                .conn
+                .prepare(
+                    "SELECT item, count, last_seen FROM items
+                     WHERE ?1 < 0 OR item_key IN (SELECT item_key FROM obs WHERE kind = ?1 AND seen_at >= ?2)",
+                )
+                .map_err(|e| e.to_string())?;
             let mut all: std::collections::HashMap<String, ItemHit> = st
-                .query_map([], |r| Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, ..Default::default() }))
+                .query_map(params![code, since], hit)
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
                 .map(|h| (h.item.clone(), h))
@@ -1735,21 +1759,16 @@ impl Db {
             let names: Vec<(String, u64)> = all.values().map(|h| (h.item.clone(), h.count)).collect();
             return Ok(crate::itemsearch::rank_in(&q, &names, limit).into_iter().filter_map(|(n, _)| all.remove(&n)).collect());
         }
-        let esc: String = q.chars().flat_map(|c| if matches!(c, '%' | '_' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
         let mut st = self
             .conn
             .prepare(
-                "SELECT item, count, last_seen FROM items WHERE item_key LIKE ?1 ESCAPE '\\'
-                 ORDER BY last_seen DESC, count DESC, item_key LIMIT ?2",
+                "SELECT i.item, i.count, CASE WHEN ?1 < 0 THEN i.last_seen ELSE (SELECT MAX(seen_at) FROM obs o WHERE o.item_key = i.item_key AND o.kind = ?1) END AS seen
+                 FROM items i
+                 WHERE ?1 < 0 OR i.item_key IN (SELECT item_key FROM obs WHERE kind = ?1 AND seen_at >= ?2)
+                 ORDER BY seen DESC, i.count DESC, i.item_key LIMIT ?3",
             )
             .map_err(|e| e.to_string())?;
-        let hits = st
-            .query_map(params![format!("%{}%", esc), limit as i64], |r| {
-                Ok(ItemHit { item: r.get(0)?, count: r.get::<_, i64>(1)?.max(0) as u64, last_seen: r.get(2)?, ..Default::default() })
-            })
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .collect();
+        let hits = st.query_map(params![code, since, limit as i64], hit).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
         Ok(hits)
     }
 
@@ -2389,18 +2408,22 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/affixes") => {
-            let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            // Four options with names of a few words each and their amounts.
+            let q: String = req.param("q").unwrap_or("").chars().take(160).collect();
             let item: String = req.param("item").unwrap_or("").chars().take(60).collect();
             let days = req.param("days").and_then(|d| d.parse::<u32>().ok()).unwrap_or(30).clamp(1, 90);
-            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search(&q, &item, days, &server, unix, OFFERS_LIMIT)) {
+            let kind = req.param("kind").and_then(StoreKind::of_word);
+            match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.affix_search_of(&q, &item, kind, days, &server, unix, OFFERS_LIMIT)) {
                 Ok(offers) => Response::json(200, &serde_json::json!({ "offers": offers })),
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
         ("GET", "/api/v1/items") => {
             let q: String = req.param("q").unwrap_or("").chars().take(60).collect();
+            // Only items of vending shops or of buying stores ("kind=buying", trackers from 1.3.71).
+            let kind = req.param("kind").and_then(StoreKind::of_word);
             let found = shared.db.lock().map_err(|e| e.to_string()).and_then(|db| {
-                let mut hits = db.search(&q, SEARCH_LIMIT)?;
+                let mut hits = db.search_of(&q, SEARCH_LIMIT, kind, unix)?;
                 // Trackers from 1.3.51 on list the pieces of gear alike apart (older ones would
                 // show one item's name several times).
                 if req.param("variants") == Some("1") {
@@ -2413,7 +2436,22 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     if let Ok(Some(p)) = db.prices_of(&h.item, variant.as_ref(), &server, unix) {
                         h.price = p.value();
                         h.buying = p.vending.week.is_none() && p.buying.week.is_some();
+                        // Of one kind: its median, how many prices and when last, of the 7 days.
+                        if let Some(k) = kind {
+                            let ks = if k == StoreKind::Buying { &p.buying } else { &p.vending };
+                            h.price = ks.week.as_ref().map(|s| s.median);
+                            h.count = ks.week.as_ref().map_or(0, |s| s.count as u64);
+                            h.last_seen = ks.last_seen.unwrap_or(h.last_seen);
+                            h.buying = k == StoreKind::Buying;
+                        }
+                    } else if kind.is_some() {
+                        h.price = None;
                     }
+                }
+                // Of one kind: only what such stores had in the 7 days (a piece of gear alike
+                // may have been seen in the other kind only).
+                if kind.is_some() {
+                    hits.retain(|h| h.price.is_some());
                 }
                 Ok(hits)
             });
@@ -2757,6 +2795,26 @@ mod tests {
         let hits = db.affix_search("skeleton", "", 30, "", now, 60).unwrap();
         assert_eq!(hits.iter().map(|o| (o.item.as_str(), o.price)).collect::<Vec<_>>(), [("+9 Gakkung Bow", 1_500_000)]);
         assert_eq!(db.affix_search("archer atk", "gakkung", 30, "", now, 60).unwrap().len(), 1);
+        // An amount goes with its option and is the least one; "atk" is not MATK.
+        let items = |q: &str| db.affix_search(q, "", 30, "", now, 60).unwrap().into_iter().map(|o| o.item).collect::<Vec<_>>();
+        assert_eq!(items("atk"), ["+9 Gakkung Bow"]);
+        assert_eq!(items("atk 29"), ["+9 Gakkung Bow"]);
+        assert!(items("30 atk").is_empty());
+        assert_eq!(items("matk 20"), ["Arc Wand"], "MATK +23, not the Staff's MATK +5%");
+        assert_eq!(items("matk 5% demon 5"), ["Staff"]);
+        assert_eq!(items("matk 20 variable casting 10"), ["Arc Wand"]);
+        assert!(items("matk 20 variable casting 11").is_empty());
+        // Of one kind of store: only the hammer has a buying store, the others are sold.
+        let names = |q: &str, k: Option<StoreKind>| db.search_of(q, 20, k, now).unwrap().into_iter().map(|h| h.item).collect::<Vec<_>>();
+        assert_eq!(names("", Some(StoreKind::Buying)), ["Hammer"]);
+        assert_eq!(names("hammer", Some(StoreKind::Buying)), ["Hammer"]);
+        assert!(names("staff", Some(StoreKind::Buying)).is_empty());
+        assert_eq!(names("staff", Some(StoreKind::Vending)), ["Staff"]);
+        let sold = names("", Some(StoreKind::Vending));
+        assert!(sold.len() == 4 && sold.contains(&"Hammer".to_string()), "{sold:?}");
+        assert_eq!(names("", None).len(), 4);
+        let pieces = |k: Option<StoreKind>| db.affix_search_of("matk", "", k, 30, "", now, 60).unwrap().len();
+        assert_eq!((pieces(None), pieces(Some(StoreKind::Vending)), pieces(Some(StoreKind::Buying))), (2, 2, 0));
         // An older tracker's upload: the window's title as the store's title.
         let old = Observation { shop: Some("Merchant Shop—Annex".into()), merchant: None, seen_at: now - 20, ..o("Arc Wand", 3_000_000, StoreKind::Vending, 20) };
         db.insert(INSTALL, &[old], now).unwrap();

@@ -1167,7 +1167,7 @@ mod tests {
             texts,
             vec![
                 TEST_TEXT.to_string(),
-                "☠️ Lisel_Hexe ist tot (HP 0) · Nordfeld Cave 2F · 14:32".to_string(),
+                "☠️ Lisel_Hexe ist tot · Nordfeld Cave 2F · 14:32".to_string(),
                 "🃏 Lisel_Hexe hat eine Karte gefunden: Poring Card · Nordfeld Cave 2F · 14:35".to_string(),
             ],
             "second death within the cooldown and the muted char are not sent"
