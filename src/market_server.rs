@@ -1876,6 +1876,8 @@ struct Shared {
     access: Option<crate::accesslog::AccessLog>,
     /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
     reports_dir: Option<PathBuf>,
+    /// Where the reports of market reading without a store row go (`markt-meldungen`).
+    market_reports_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -1902,6 +1904,7 @@ impl Server {
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
+            market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2569,6 +2572,24 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", "/api/v1/market-report") => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::marketreport::MarketReport>(&req.body) else { return Response::error(400, "bad json") };
+            let png = match r.check() {
+                Ok(png) => png,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("marketreport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(dir) = shared.market_reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            match crate::marketreport::store(dir, &r, &png, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
@@ -2593,7 +2614,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -2661,6 +2682,32 @@ mod tests {
         }
         assert_eq!(post(&r, "geheim"), 429);
         assert_eq!(get(&url, "/api/v1/name-report").status, 405);
+        s.stop();
+    }
+
+    /// A tracker whose market reading sent no store row reports its market log; the server keeps
+    /// it in `markt-meldungen`, apart from the name reports.
+    #[test]
+    fn market_reports_are_kept_next_to_the_database() {
+        let o = opts("marketreport", "geheim", Limits::default());
+        let dir = o.db.parent().unwrap().join(crate::marketreport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let state = ["Map: keine frisch gelesen".to_string()];
+        let log = ["16.10. 18:20:01  (Prontera Market Street)  Map nicht frisch gelesen: 12 Zeilen warten auf sie".to_string()];
+        let mut r = crate::marketreport::MarketReport::new((1920, 1080), &state, &log, None);
+        r.install = "test-install-2".into();
+        let post = |r: &crate::marketreport::MarketReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}/api/v1/market-report"), &[("X-Market-Key", key)], &body, Duration::from_secs(5)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        assert_eq!(post(&crate::marketreport::MarketReport { log: Vec::new(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 1, "text only, no picture: {files:?}");
+        assert!(std::fs::read_to_string(dir.join(&files[0])).unwrap().contains("12 Zeilen warten auf sie"));
+        assert_eq!(get(&url, "/api/v1/market-report").status, 405);
         s.stop();
     }
 
