@@ -241,6 +241,26 @@ pub fn read_map_label(text_area: &Rgba) -> Option<String> {
     crate::uifont::read_line(text_area, (0, text_area.w as i32), tops, &label_ink).map(|(text, _, _)| text)
 }
 
+/// The map box's text area where the game's own look always draws it: this far left of the
+/// picture's right edge, this far down, this wide and high (2 px right of and 146 px under the
+/// minimap, which every client draws 144 px left of the right edge and 16 px down).
+const USUAL_LABEL: (u32, u32, u32, u32) = (142, 162, 119, 19);
+
+/// The map's name read at the box's usual place (`USUAL_LABEL`), exactly from the pixels
+/// (`read_map_label`), and only a map of the game under its full name. The box is drawn half
+/// transparent: over Prontera's light paving its fill is no darker than grey 140, and
+/// `map_label_box`, which wants a dark fill, found it in 5 of 19 pictures of the market on
+/// 16.10.2026, while the text at this place read in all 19 (and in every farm window). Nothing
+/// in the classic look (no box), under a window or the mouse, or with softened edges.
+pub fn usual_map_label(frame: &Rgba) -> Option<String> {
+    let (right, y, w, h) = USUAL_LABEL;
+    let x = frame.w.checked_sub(right)?;
+    if y + h > frame.h {
+        return None;
+    }
+    read_map_label(&frame.crop(x as i32, y as i32, w, h)).and_then(|t| crate::mapnames::canonical(&t))
+}
+
 /// State of the in-game autohunt toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoHunt {
@@ -514,6 +534,23 @@ mod tests {
             let want = if i == 2 { "Undersea Cave 1F" } else { "Nordfeld Cave 2F" };
             assert_eq!(read_map_label(&fixture(i).crop(x, y, w, h)).as_deref(), Some(want), "hud_win{i}");
         }
+    }
+
+    /// The box over Prontera's light paving (the shopping character's window, 16.10.2026
+    /// 15:57:26, a store open): its half transparent fill is grey, not dark, and the box is not
+    /// found; its text at the usual place reads all the same. So do the farm windows'.
+    #[test]
+    fn reads_the_map_at_the_usual_place() {
+        crate::skip_without_fixtures!();
+        let market = load_png_rgba(&crate::testdata::path().join("hud_markt_hell.png")).unwrap();
+        assert_eq!(map_label_box(&market), None);
+        assert_eq!(usual_map_label(&market).as_deref(), Some("Prontera Market Street"));
+        for i in 0..FIXTURES.len() {
+            let want = if i == 2 { "Undersea Cave 1F" } else { "Nordfeld Cave 2F" };
+            assert_eq!(usual_map_label(&fixture(i)).as_deref(), Some(want), "hud_win{i}");
+        }
+        // No box there: no name (a plain picture, the box's place without text).
+        assert_eq!(usual_map_label(&filled(440, 240, [214, 209, 196])), None);
     }
 
     /// The text area of a map box with `text` as the client draws it: centred, yellow over a

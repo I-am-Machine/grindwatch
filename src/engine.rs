@@ -3530,16 +3530,25 @@ impl Engine {
             _ => None,
         };
         let label = found_box.or(remembered);
+        // The box not found: its text at the place the box always has, read exactly. Over
+        // Prontera's light paving the box shows no dark fill and is not found, and after a
+        // restart no place is remembered: on 16.10.2026 the shopping character's store rows
+        // waited for the map from 15:57 on (5 of 19 pictures of the market found the box, the
+        // usual place read 19).
+        let usual = match (label, loading || confirming) {
+            (None, false) => hud::usual_map_label(&frame),
+            _ => None,
+        };
         // Without the name box (the classic look): the map by its minimap, if it is known.
         let minimap = grindwatch::minimap::find(&frame);
-        let by_minimap = match (label, loading || confirming) {
-            (None, false) => by_minimap_at(&frame, minimap, &self.map_book),
+        let by_minimap = match (label, &usual, loading || confirming) {
+            (None, None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
         };
         let map = if loading || confirming {
             None
         } else if label.is_none() {
-            by_minimap
+            usual.clone().or(by_minimap)
         } else {
             label.and_then(|(x, y, bw, bh)| {
                 let crop = frame.crop(x, y, bw, bh);
@@ -3570,7 +3579,7 @@ impl Engine {
         // The remembered place held nothing readable: the minimap's picture, as without the box.
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
-        let from_minimap = map.is_some() && (label.is_none() || !read_box);
+        let from_minimap = map.is_some() && usual.is_none() && (label.is_none() || !read_box);
         let still = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now());
         let frozen = still.is_some();
         // The message box sits in the middle of the window.
