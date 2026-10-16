@@ -421,7 +421,7 @@ pub const NAMES_REPORT: &str = "markt-haendlernamen.txt";
 /// bar's gradient ("örnar-" for "Omar", "Monéi171iheBÅni<--" for "MoneyInTheBank"). Its misreads
 /// in ASCII cannot be told from names and stay ("OePhiltns" for "DePhiltris"); on the server PC
 /// the names in the database were checked by hand against the market captures on 2026-10-15.
-/// Since 1.3.58 the pixel reader gives names beyond ASCII too ("Jürgen", the "Hödr" of a player
+/// Since 1.3.61 the pixel reader gives names beyond ASCII too ("Jürgen", the "Hödr" of a player
 /// on 2026-10-16), but this migration only ever met rows from the OCR before it: there anything
 /// beyond printable ASCII is the OCR's.
 fn exact_name(name: &str) -> bool {
