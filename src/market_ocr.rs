@@ -3250,8 +3250,9 @@ const HOLD_SECS: f64 = 60.0;
 /// recently, and in the first scan without it: a warp in between would put them on the next map.
 const RELEASE_GAP_SECS: f64 = 8.0;
 /// An item window read before the store's read that shows its pick goes with that pick when it
-/// was read this recently (see `ShopWatch::read_panel`).
-const LATE_MATCH_SECS: f64 = 3.0;
+/// was read this recently (see `ShopWatch::read_panel`): the store's read came 3.7 s after the
+/// +9 Nordium Plate's window on 16.10.2026 (0834460).
+const LATE_MATCH_SECS: f64 = 6.0;
 /// The store's session ends after this many scans in a row without its window.
 const GONE_SCANS: u32 = 2;
 /// The least a panel holding an item window measures: its description column is 273 px wide,
