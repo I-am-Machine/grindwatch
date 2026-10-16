@@ -450,6 +450,14 @@ fn tidy_config(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
         }
         changed = true;
     }
+    let no_loot: Vec<String> = tg.no_loot.clone();
+    for (from, into) in plan(book, file, no_loot, changes) {
+        tg.no_loot.retain(|m| *m != from);
+        if let Some(into) = into.filter(|i| !tg.no_loot.contains(i)) {
+            tg.no_loot.push(into);
+        }
+        changed = true;
+    }
     for map in [&mut tg.sp_pot_items, &mut tg.sp_pot_removed, &mut tg.hp_pot_items, &mut tg.hp_pot_removed] {
         let keys: Vec<String> = map.keys().cloned().collect();
         for (from, into) in plan(book, file, keys, changes) {
