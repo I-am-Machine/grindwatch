@@ -93,6 +93,9 @@ pub const LINE_HOLD: Duration = Duration::from_secs(55);
 /// First pause before the line is opened again after a failure (the server restarting for a
 /// release, no connection); it doubles up to `RETRY_AFTER_ERROR`.
 const LINE_RETRY: Duration = Duration::from_secs(5);
+/// Versions taken back: their window hangs at the start (they held its lock through the update
+/// line, see `listen`). A market server never offers them, a tracker never installs them.
+pub const BANNED: [&str; 2] = ["1.3.109", "1.3.110"];
 /// Far above any real tracker exe (about 15 MB), far below anything that would hurt.
 const MAX_EXE: u64 = 256 << 20;
 const MAX_JSON: u64 = 2 << 20;
@@ -133,6 +136,11 @@ pub struct Version {
 }
 
 impl Version {
+    /// One of the versions taken back (`BANNED`).
+    pub fn banned(&self) -> bool {
+        BANNED.iter().any(|b| Version::parse(b).as_ref() == Some(self))
+    }
+
     /// `1.2.3`, also as a tag (`v1.2.3`); missing minor or patch count as 0.
     pub fn parse(s: &str) -> Option<Version> {
         let s = s.trim();
@@ -535,7 +543,8 @@ impl Checker {
             s @ 500..=599 => return Err(UpdError::Server(s)),
             s => return Err(UpdError::Http(s)),
         };
-        Ok(if release.version <= self.current {
+        // A version taken back is no update, whoever offers it.
+        Ok(if release.version <= self.current || release.version.banned() {
             Found::Current
         } else if release.exe.is_some() {
             Found::Newer(release)
@@ -786,6 +795,9 @@ pub struct State {
     hinted_at: Option<Instant>,
     /// A hinted version the check found not on offer: it asks no more.
     refuted: Option<Version>,
+    /// What the update line tells the market server besides (`Updater::set_report`): this
+    /// installation's random id and whether automatic updates are on.
+    report: Option<(String, bool)>,
 }
 
 pub struct Options {
@@ -874,6 +886,7 @@ impl Updater {
             close_now: false,
             hinted_at: None,
             refuted: None,
+            report: None,
         }));
         let hint_gap = opts.hint_gap;
         let Some(url) = opts.url.clone() else { return Updater { state, tx: None, hint_gap } };
@@ -931,6 +944,15 @@ impl Updater {
             self.install();
         }
         due
+    }
+
+    /// The installation's random id and whether automatic updates are on, for the update line:
+    /// the market server's PC lists every tracker with its version and this switch. Cheap.
+    pub fn set_report(&self, install: &str, auto: bool) {
+        let mut s = self.state();
+        if s.report.as_ref().is_none_or(|(i, a)| i != install || *a != auto) {
+            s.report = Some((install.to_string(), auto));
+        }
     }
 
     /// "Später" after a failed install: no more tries by themselves (the player decides when).
@@ -996,6 +1018,18 @@ fn line_url(url: &str) -> Option<String> {
     url.ends_with("/api/v1/update").then(|| format!("{}/wait", url))
 }
 
+/// One request of the update line: the version last heard of (`have`), and for the market
+/// server's list of trackers this one's version (`mine`), its installation and whether automatic
+/// updates are on (servers before 1.3.109 ignore them).
+fn line_query(url: &str, have: &Version, mine: &Version, report: Option<(String, bool)>) -> String {
+    let enc = crate::market_net::enc;
+    let mut q = format!("{}?have={}&mine={}", url, enc(&have.to_string()), enc(&mine.to_string()));
+    if let Some((install, auto)) = report {
+        q.push_str(&format!("&install={}&auto={}", enc(&install), if auto { 1 } else { 0 }));
+    }
+    q
+}
+
 /// Keeps the update line open: one request at a time, which the market server answers once the
 /// version on offer is another than `have`, else after `LINE_HOLD`, and the next goes out at
 /// once. A newer version than this one starts a check (as "Nach Updates suchen" does); only when
@@ -1013,7 +1047,10 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
     };
     loop {
         let asked = Instant::now();
-        let reply = crate::market_net::get(&format!("{}?have={}", url, crate::market_net::enc(&have.to_string())), &[], LINE_HOLD + TIMEOUT);
+        // Taken on its own: a lock taken inside the request stays until the answer, the whole
+        // hold, and the window and the check wait for it (1.3.109 and 1.3.110 hung at the start).
+        let report = updater.state().report.clone();
+        let reply = crate::market_net::get(&line_query(url, &have, &current, report), &[], LINE_HOLD + TIMEOUT);
         let wait = match reply {
             Ok(r) if r.status == 200 || r.status == 204 => match r.version.as_deref().and_then(Version::parse).filter(|v| *v != have) {
                 // A newer version than this one, not found by the check (the server restarting).
@@ -1243,6 +1280,46 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The update line names the tracker's own version, and once known its installation and
+    /// the switch; the version last heard of stays apart.
+    #[test]
+    fn the_update_line_says_who_asks() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        let url = "https://x.example/api/v1/update/wait";
+        assert_eq!(line_query(url, &v("1.3.110"), &v("1.3.108"), None), "https://x.example/api/v1/update/wait?have=1.3.110&mine=1.3.108");
+        assert_eq!(
+            line_query(url, &v("1.3.108"), &v("1.3.108"), Some(("b382af66".into(), true))),
+            "https://x.example/api/v1/update/wait?have=1.3.108&mine=1.3.108&install=b382af66&auto=1"
+        );
+    }
+
+    /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.
+    #[test]
+    fn the_versions_that_hang_are_banned() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(v("1.3.109").banned() && v("v1.3.110").banned());
+        assert!(!v("1.3.108").banned() && !v("1.3.111").banned() && !v("1.3.1").banned());
+    }
+
+    /// While the market server holds the update line, the state stays free: the window takes it
+    /// every frame and the check to note what it found (1.3.109 and 1.3.110 held it the whole
+    /// 55 seconds, and the window hung at the start).
+    #[test]
+    fn the_update_line_leaves_the_state_free() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/v1/update/wait", server.local_addr().unwrap());
+        let mut opts = Options::for_this_exe();
+        opts.url = None;
+        let updater = Updater::spawn(opts);
+        updater.set_report("b382af6668ba9c4b", true);
+        let u = updater.clone();
+        std::thread::spawn(move || listen(&url, &u, None));
+        // The request is in and not answered, as the market server holds it.
+        let (conn, _) = server.accept().unwrap();
+        assert!(updater.state.try_lock().is_ok(), "the state is locked while the line waits");
+        drop(conn);
+    }
 
     /// Found in the first minutes of a start by the player: at once. Found later, or after a
     /// start by an update: once it has been on offer half an hour. Nothing on offer: never.

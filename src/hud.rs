@@ -571,6 +571,17 @@ mod tests {
         assert_eq!(usual_map_label(&filled(440, 240, [214, 209, 196])), None);
     }
 
+    /// A dark box of something else that the box finder may take for the map's: its text is no map
+    /// of the game, so it gives none (16.10.2026: "Arrow of Wind 955" was a player's map for hours).
+    #[test]
+    fn a_box_of_something_else_is_no_map() {
+        for read in ["Arrow of Wind 955", "Arrow of Wind", "955"] {
+            let clean = clean_map_name(read);
+            assert_eq!(clean.as_deref().and_then(crate::mapnames::canonical), None, "{read} → {clean:?}");
+        }
+        assert_eq!(clean_map_name("Prontera Market S").as_deref().and_then(crate::mapnames::canonical).as_deref(), Some("Prontera Market Street"));
+    }
+
     /// The same market picture with 33 more rows above the game's (a picture of 1920 x 1113, a
     /// player's client on 16.10.2026): the usual place holds the minimap's foot, no name; under
     /// the minimap found, the name reads.

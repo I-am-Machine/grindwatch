@@ -26,6 +26,17 @@ $current = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select
 if ([version]$Version -lt [version]$current) { throw "$Version ist älter als $current in Cargo.toml" }
 $offered = Join-Path $release 'version.txt'
 if ((Test-Path $offered) -and ([version]$Version -le [version](Get-Content $offered -Raw).Trim())) { throw "$Version ist nicht neuer als die angebotene $((Get-Content $offered -Raw).Trim())" }
+# Never without the version on offer: a branch from before it would take back what is live, and
+# with it the fix of a version taken back (1.3.109 and 1.3.110 hung at the start, see
+# update::BANNED).
+if (Test-Path $offered) {
+    $live = 'v' + (Get-Content $offered -Raw).Trim()
+    git rev-parse -q --verify "$live^{commit}" | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        git merge-base --is-ancestor $live HEAD
+        if ($LASTEXITCODE -ne 0) { throw "$live ist live, aber nicht in diesem Stand: erst git merge $live" }
+    }
+}
 
 # 1. The version, committed and tagged (only Cargo.toml and Cargo.lock; what other sessions have
 #    not committed yet stays as it is and does not go out).

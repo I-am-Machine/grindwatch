@@ -47,6 +47,11 @@ fn capture_ro(dir: &std::path::Path, count: u32) -> i32 {
     }
     for n in 0..count {
         for (i, w) in wins.iter().enumerate().filter(|(_, w)| !w.minimized) {
+            // Read from the visible screen: with another window in front, no picture of it.
+            if grindwatch::win::capture::area_shows_other(w.hwnd, (w.x, w.y, w.w, w.h)) {
+                log.push_str(&format!("Fenster {} Aufnahme {}: anderes Fenster davor, kein Bild\r\n", i, n));
+                continue;
+            }
             match capture(w.x, w.y, w.w, w.h) {
                 Ok(img) => {
                     let _ = grindwatch::imageops::save_png_rgba(&dir.join(format!("fenster{}_{:02}.png", i, n)), &img);

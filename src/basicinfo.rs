@@ -72,16 +72,53 @@ pub struct Basic {
     pub short: bool,
 }
 
-fn squash(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+/// The full window's title in each language of the client written in Latin letters
+/// (`MSI_BASICINFOWND` of the client's `data\msgstringtable_ml.csv`): English, German (the
+/// user's I-Farm-Everything on 2026-10-16: "Grundinformationen", no name was read in it before),
+/// French, Spanish, Portuguese, Indonesian and Turkish. Its rows stay English in the German
+/// client ("Base Lv. 64", "Weight: 1881 / 5500").
+pub const TITLES: [&str; 7] = ["Basic Information", "Grundinformationen", "Informations de base", "Información básica", "Informação básica", "Info dasar", "Temel Bilgi"];
+
+/// The base level's label in the full window's level row: "Base Lv." as the English and the
+/// German client draw it, and what the client's message table has for it in the other languages
+/// (`MSI__BASIC_MSG_BASE`). The client draws the number apart from it, its first digit 2 columns
+/// after the label's advance (less than a space).
+const BASE_LABELS: [&str; 8] = ["Base Lv.", "Basis-Lv.", "Nv. Base", "Base Nv.", "Niveau :", "Tml Sv.", "Nv. base", "Base Level"];
+/// How far after the label's advance the level's first digit may start.
+const LEVEL_GAP: i32 = 8;
+
+/// A letter with an accent as the letter without it ("á" "a", "ç" "c"), for OCR, which reads
+/// accents now and then and leaves them out at other times.
+fn plain(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'ç' => 'c',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ñ' => 'n',
+        'ğ' => 'g',
+        'ş' => 's',
+        _ => c,
+    }
 }
 
-/// Whether a line is the title of the full window, "Basic Information" as OCR reads it ("Basic
-/// lnformation", "BasicInformation", the round buttons at its ends read as "o" or "e").
+fn squash(s: &str) -> String {
+    s.chars().map(plain).filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+/// Whether a line is the title of the full window in any language ([`TITLES`]) as OCR reads it
+/// ("Basic lnformation", "BasicInformation", "o Grundinformationen", the round buttons at its
+/// ends read as "o" or "e"): up to 3 letters off in a long title, 1 in a short one.
 fn full_title(l: &TextLine) -> bool {
     let s = squash(&l.text);
     let s = s.trim_start_matches(['o', 'e', 'c']);
-    s.len() >= 12 && strsim::levenshtein(&s[..s.len().min(16)], "basicinformation") <= 3
+    TITLES.iter().any(|t| {
+        let t = squash(t);
+        let slack = if t.len() >= 12 { 3 } else { 1 };
+        s.len() + slack >= t.len() && strsim::levenshtein(&s[..s.len().min(t.len())], &t) <= slack
+    })
 }
 
 /// Whether a line is the level row of the short window: "Lv.66 / Priest / Lv.67 / Exp. 78.4 %"
@@ -201,20 +238,19 @@ fn vital(row: &str) -> Option<Vital> {
 }
 
 /// The level after "Lv" in "Base Lv.60" ("Base Ly. 60", "BaseLv.6O"). Windows OCR also makes
-/// the "v" a quote and a slash ("Base L\"/. 61"): then the first number after "Base" or "Job".
+/// the "v" a quote and a slash ("Base L\"/. 61"), or the "Lv" a number ("Base 14/.64" for "Base
+/// Lv. 64", OnlyAutoHunt on the user's PC on 2026-10-16, taken for level 14 for an hour): then the
+/// last number after "Base" or "Job", the level being the last thing in the row.
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
-    let digits = |rest: &str| -> String {
+    let like_digit = |c: char| c.is_ascii_digit() || "OoDlI".contains(c);
+    let read: String = match ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min() {
         // OCR garbles the dot now and then ("Lv¥.66").
-        rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| c.is_ascii_digit() || "OoDlI".contains(*c)).collect()
-    };
-    let read = match ["Lv", "Ly", "LV"].iter().filter_map(|p| s.find(p)).min() {
-        Some(at) => digits(&s[at + 2..]),
+        Some(at) => s[at + 2..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| like_digit(*c)).collect(),
         None => {
             let low = s.to_ascii_lowercase();
             let label = ["base", "job"].iter().find_map(|p| low.find(p).map(|at| at + p.len()))?;
-            let rest = &s[label..];
-            digits(&rest[rest.find(|c: char| c.is_ascii_digit())?..])
+            s[label..].split(|c: char| !like_digit(c)).filter(|w| w.chars().any(|c| c.is_ascii_digit())).last()?.to_string()
         }
     };
     number(&read).filter(|l| (1..=999).contains(l))
@@ -325,7 +361,8 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     let (w, h) = (img.w as i32, img.h as i32);
     let ink = &crate::uifont::is_black;
     if !short {
-        let (pen, top) = crate::uifont::find(img, "Basic Information", (0, w), (0, h), ink)?;
+        // The title in the client's language; the name stands at the same place under each.
+        let (pen, top) = TITLES.iter().find_map(|t| crate::uifont::find(img, t, (0, w), (0, h), ink))?;
         let mut reads: Vec<String> = NAME_FROM_TITLE.1.iter().filter_map(|dy| crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + dy, w, ink)).collect();
         reads.dedup();
         return Some(match reads.as_slice() {
@@ -338,6 +375,24 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     let (ox, oy) = windows(img).into_iter().next()?;
     let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
     Some(crate::uifont::read_name_line(img, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
+}
+
+/// The base level of the full window from its pixels: the digits after the label of its level
+/// row ([`BASE_LABELS`] in the window's small font, Arial 11, found with every column matching,
+/// `uifont::find_small`), read glyph by glyph (`uifont::read_small`) up to the bar beside them.
+/// OCR misreads that row ("Base 14/.64" for "Base Lv. 64"); the pixels give the level exactly.
+/// `None` when the label is not to be seen (another window over the row, the user's hotkey bar
+/// over the lower half of the window); `Some(None)` when it is but what follows is no level (the
+/// cursor over the digits).
+pub fn pixel_level(img: &Rgba) -> Option<Option<u32>> {
+    let (w, h) = (img.w as i32, img.h as i32);
+    let ink = &crate::uifont::is_black;
+    let (label, (pen, top)) = BASE_LABELS.iter().find_map(|l| crate::uifont::find_small(img, l, (0, w), (0, h), ink).map(|at| (l, at)))?;
+    // The digits' ink starts at their pen ("0" to "9" alike).
+    let end = pen + crate::uifont::width_small(label)?;
+    let Some(gap) = crate::uifont::ink_columns(img, top, end, end + LEVEL_GAP, ink).iter().position(|&c| c != 0) else { return Some(None) };
+    let digits = crate::uifont::read_small(img, end + gap as i32, top, w, ink);
+    Some(digits.filter(|d| d.chars().all(|c| c.is_ascii_digit())).and_then(|d| d.parse().ok()).filter(|l| (1..=999).contains(l)))
 }
 
 /// Reads the window from OCR lines of a picture that holds it; `None` without it. In the full
@@ -663,5 +718,94 @@ mod tests {
         assert_eq!(level("Ly¥.66 / Priest"), Some(66));
         assert_eq!(exp_share("Lv.66 Priest Lv.67 Exp. 79.4 %"), Some(0.794));
         assert_eq!(exp_share("Lv.66 / Priest / Lv.67 / Exp. 0.0 %"), Some(0.0));
+    }
+
+    fn load(n: &str) -> Rgba {
+        crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap()
+    }
+
+    /// The full window of the user's German client (I-Farm-Everything, 2026-10-16 23:59, the
+    /// picture the tracker saved of it as a window that was no character window): titled
+    /// "Grundinformationen", its rows English. Before, neither OCR's title nor the pixels' took it
+    /// for the character window, and the character had no name for as long as it stayed open.
+    #[test]
+    fn the_german_window_is_the_character_window() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_full_german.png");
+        assert_eq!(pixel_name(&img, false), Some(Some(crate::testdata::real("I-Loot-Everything"))));
+        assert_eq!(pixel_level(&img), Some(Some(64)));
+        // Windows OCR of it (its .txt beside the picture).
+        let lines = vec![
+            line("Grundinformationen", 21.0, 4.0, 108.0),
+            line("I-Loot-Everything", 14.0, 24.0, 96.0),
+            line("Monk", 13.0, 38.0, 29.0),
+            line("10096", 177.0, 55.0, 28.0),
+            line("3686", 75.0, 56.0, 24.0),
+            line("3686", 114.0, 56.0, 24.0),
+            line("72%", 177.0, 70.0, 22.0),
+            line("685", 81.0, 71.0, 18.0),
+            line("gag", 114.0, 71.0, 18.0),
+            line("Base L\"/. 64", 21.0, 89.0, 57.0),
+            line("Job Lv. 65", 21.0, 101.0, 49.0),
+            line("VVeight: 1881 ! 5500 zeny: 3,8391558", 40.0, 121.0, 180.0),
+        ];
+        let b = parse(&lines).unwrap();
+        assert_eq!((b.name.as_str(), b.level, b.hp, b.short), ("I-Loot-Everything", Some(64), Some(Vital { cur: 3686, max: 3686 }), false));
+        // The title in every language of the client, and as OCR reads it now and then.
+        for t in TITLES.iter().copied().chain(["o Grundinformationen", "Grundlnformationen", "Informacion basica", "Informacao basica", "e Informations de base", "lnfo dasar"]) {
+            assert!(full_title(&line(t, 20.0, 4.0, 100.0)), "{t}");
+        }
+        for t in ["Inventory", "Grundeinstellungen", "Information", "Info", "Status", "Equipment"] {
+            assert!(!full_title(&line(t, 20.0, 4.0, 100.0)), "{t}");
+        }
+    }
+
+    /// OnlyAutoHunt's window on the user's PC (2026-10-16 23:58): Windows OCR read "Base Lv. 64"
+    /// as "Base 14/.64", and the tracker took level 14 for an hour (the EXP table of level 14,
+    /// the quarter hours of the pace at level 14). The pixels give 64, and that row by OCR now
+    /// gives 64 too. Levels painted in the client's small font read as painted; a stray pixel at
+    /// the digits gives none.
+    #[test]
+    fn the_level_reads_from_the_windows_pixels() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_full_level64.png");
+        assert_eq!(pixel_level(&img), Some(Some(64)));
+        assert_eq!(pixel_name(&img, false), Some(Some(crate::testdata::real("JustAutoHunt"))));
+        assert_eq!(level("Base 14/.64"), Some(64));
+        assert_eq!(level("Base l4/. 64"), Some(64));
+        assert_eq!(pixel_level(&load("basicinfo_full_exact.png")), Some(Some(66)), "the user's ThisIsAFK!");
+        // "Base Lv." at pen 17 and cell top 84, its first digit at 62.
+        let blank = img.px(70, 86);
+        let painted = |n: &str| {
+            let mut f = img.clone();
+            for (x, y) in (61..80u32).flat_map(|x| (84..98u32).map(move |y| (x, y))) {
+                let i = ((y * f.w + x) * 4) as usize;
+                f.data[i..i + 4].copy_from_slice(&blank);
+            }
+            crate::uifont::paint_small(&mut f, 62, 84, n, [0, 0, 0, 255]).unwrap();
+            f
+        };
+        for n in ["1", "7", "9", "10", "11", "99", "100", "175"] {
+            assert_eq!(pixel_level(&painted(n)), Some(Some(n.parse().unwrap())), "{n}");
+        }
+        let mut stray = painted("64");
+        let i = ((90 * stray.w + 75) * 4) as usize;
+        stray.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+        assert_eq!(pixel_level(&stray), Some(None), "a stray pixel");
+        assert_eq!(pixel_level(&painted("")), Some(None), "no digits");
+    }
+
+    /// The user's -Sandra- (2026-10-16 23:24, her name report): the hotkey bar lies over the lower
+    /// half of the window, the level row is not to be seen. The name reads; the level is not
+    /// there to be read, neither by the pixels nor by OCR.
+    #[test]
+    fn a_window_under_the_hotkey_bar_gives_the_name_and_no_level() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_full_hotbar.png");
+        assert_eq!(pixel_name(&img, false), Some(Some(crate::testdata::real("-Bianca-"))));
+        assert_eq!(pixel_level(&img), None);
+        let lines = vec![line("Basic Information", 17.0, 2.0, 93.0), line("-Bianca-", 10.0, 22.0, 45.0), line("Priest", 9.0, 36.0, 30.0), line("10096", 173.0, 53.0, 28.0), line("2500 2689", 71.0, 54.0, 63.0)];
+        let b = parse(&lines).unwrap();
+        assert_eq!((b.name.as_str(), b.level), ("-Bianca-", None));
     }
 }

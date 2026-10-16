@@ -1245,6 +1245,10 @@ struct Client {
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
     market_drops: Vec<String>,
+    /// From when rows waiting for the map belong to the next map confirmed: the last loading
+    /// screen, else the first read of another map than the current one (a warp whose loading
+    /// screen fell between two scans). `None` once a map is confirmed.
+    held_from: Option<f64>,
     /// The client's lines of the market log this run (as in `debug/markt-protokoll.txt`), for a
     /// report to the market server (`marketreport`), and when the first came; the store rows it
     /// read and handed on; whether it reported; its newest tuning picture of a store (PNG).
@@ -1566,6 +1570,7 @@ impl Client {
             market_front_at: -1e9,
             market_held: Default::default(),
             market_drops: Vec::new(),
+            held_from: None,
             market_lines: VecDeque::new(),
             market_since: None,
             market_read: 0,
@@ -1793,6 +1798,30 @@ impl Client {
         self.market_held.clear();
     }
 
+    /// A loading screen: another map lies behind it. The rows waiting were read on the one left;
+    /// rows read from now on belong to the map read next.
+    fn loading_seen(&mut self, now: f64) {
+        self.map_reads.clear();
+        self.map_fresh = false;
+        self.field = None;
+        self.drop_held("Ladebildschirm");
+        self.held_from = Some(now);
+    }
+
+    /// Another map than the current one is confirmed: rows waiting for it since the loading
+    /// screen or since its first read go out with it, only older ones are dropped. On 16.10.2026
+    /// 22:27 a player warped to the market, read three stores in the 5 s before its name was
+    /// confirmed, and all 8 rows were dropped "for another map": the market itself.
+    fn other_map_confirmed(&mut self) {
+        let gone = match self.held_from {
+            Some(from) => self.market_held.drop_before(from),
+            None => std::mem::replace(&mut self.market_held, Default::default()).len(),
+        };
+        if gone > 0 {
+            self.market_drops.push(format!("verworfen: {gone} Zeilen, die auf die Map gewartet haben, gelesen vor dem Wechsel auf eine andere Map"));
+        }
+    }
+
     /// Another character took over the client: nothing the client showed of the one before
     /// (map, autohunt, position, weight trend, kill bars) carries over, so no map change between
     /// the two counts as a death and no weight of one is logged for the other.
@@ -1876,8 +1905,10 @@ impl Client {
     /// name (also when the read is an OCR variant of one), a name to be confirmed, or nothing.
     /// A new name is confirmed in the book once it held (see `observe_name`), never by one read.
     /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
-    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`).
-    fn header_read(&mut self, level: u32, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
+    /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`). `level` `None`: the
+    /// name was to be seen but not the level (the hotkey bar over the character window's level
+    /// row).
+    fn header_read(&mut self, level: Option<u32>, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
         let (name, known) = match book.classify_as(raw, exact) {
             namebook::Read::Known(n) => (n, true),
             namebook::Read::New(n) => (n, false),
@@ -1897,11 +1928,13 @@ impl Client {
     /// name keeps it; another name has to hold first: a confirmed one at once on a client without
     /// a character or back from a lobby screen, else for `SWITCH_READS` reads in a row; a new
     /// one for `CONFIRM_READS` identical reads over `CONFIRM_SECS` seconds at least.
-    fn observe_name(&mut self, level: u32, name: String, known: bool, now: f64) -> NameStep {
+    fn observe_name(&mut self, level: Option<u32>, name: String, known: bool, now: f64) -> NameStep {
         if self.name.as_deref() == Some(name.as_str()) {
             self.switch = None;
             self.confirm = false;
-            self.observe_level(level);
+            if let Some(level) = level {
+                self.observe_level(level);
+            }
             return NameStep::Kept;
         }
         let p = match self.switch.take() {
@@ -1924,8 +1957,9 @@ impl Client {
         NameStep::Took { switched: self.take(level, name) }
     }
 
-    /// The client shows `name` from now on; returns whether another character had it before.
-    fn take(&mut self, level: u32, name: String) -> bool {
+    /// The client shows `name` from now on (at `level`, `None` while it is not to be seen);
+    /// returns whether another character had it before.
+    fn take(&mut self, level: Option<u32>, name: String) -> bool {
         let switched = self.name.is_some();
         if switched {
             self.forget_scene();
@@ -2063,12 +2097,12 @@ impl Client {
         self.level.map_or(false, |l| self.level_reads.iter().filter(|r| **r == l).count() >= LEVEL_AGREE)
     }
 
-    fn adopt(&mut self, level: u32, name: String) {
+    fn adopt(&mut self, level: Option<u32>, name: String) {
         self.confirm = false;
         self.name = Some(name);
-        self.level = Some(level);
+        self.level = level;
         self.level_reads.clear();
-        self.level_reads.push_back(level);
+        self.level_reads.extend(level);
         self.switch = None;
         self.portrait_tried = false;
         self.avatar = None;
@@ -2088,7 +2122,9 @@ impl Client {
         self.loot_watch.reset();
         self.no_loot = false;
         self.stuck_since = None;
-        self.stats = Stats::new(level);
+        // Without a level the EXP table waits for one (`Engine::read_basic` gives it the one the
+        // character's level run holds).
+        self.stats = Stats::new(level.unwrap_or(0));
         self.restart_kills();
         self.reset_kill_totals();
         self.exp_log.clear();
@@ -3123,6 +3159,9 @@ const BOX_SAVES: usize = 5;
 const SHOP_SAVES: usize = 10;
 /// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
 const WHOLE_FRAMES: usize = 300;
+/// The last line of a report to the market server that goes without its picture, because the
+/// game window was read from the visible screen (`Grabber::screen_read`).
+const SCREEN_NO_PICTURE: &str = "Kein Bild: dieses Spielfenster wird vom Bildschirm gelesen (keine Fensteraufnahme), ein Bild davon könnte andere Programme zeigen";
 
 impl Engine {
     fn new(shared: Arc<Mutex<Shared>>, cfg: AppConfig, kills: Arc<Mutex<KillShared>>, notifier: Option<Notifier>) -> Self {
@@ -3489,6 +3528,13 @@ impl Engine {
         self.wins.iter().find(|w| w.id == id).cloned()
     }
 
+    /// Whether the last picture of window `id` was read from the visible screen with another
+    /// window in front of the game somewhere in it (`Grabber::foreign` over the whole client
+    /// area). Such a picture is never kept: it may show another program.
+    fn shows_other(&self, id: isize) -> bool {
+        self.win(id).is_some_and(|w| self.grabber.foreign(id, 0, 0, w.w, w.h))
+    }
+
     fn ocr_lines(&mut self, img: &Rgba, scale: u32, dark_text: Option<bool>) -> Option<Vec<TextLine>> {
         let o = self.ocr.as_mut()?;
         let (g, f) = prepare_for_ocr_ex(img, scale, true, o.max_dim, dark_text);
@@ -3707,8 +3753,12 @@ impl Engine {
     /// Saves one character select per client and run (at most `LOBBY_SAVES`) with its OCR text
     /// to `debug/lobby_<time>_<window>.png/.txt`, to tune the detection later. The caller has
     /// checked the words of the middle (`text`); the whole picture is read once more, both text
-    /// polarities, and nothing is saved when any of it may be login data or cannot be read.
+    /// polarities, and nothing is saved when any of it may be login data or cannot be read, or
+    /// when another window lies in front (`shows_other`; a later look may be free).
     fn save_lobby(&mut self, id: isize, frame: &Rgba, text: &str) {
+        if self.shows_other(id) {
+            return;
+        }
         self.lobby_tried.insert(id);
         let mut all = String::new();
         for dark in [true, false] {
@@ -3878,15 +3928,22 @@ impl Engine {
                 ocr_dur = t.elapsed();
                 perf::add(Stage::OcrMap, ocr_dur);
                 let read = hud::clean_map_name(&lines?.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "))?;
-                // The map's full name ("Prontera Market S" is cut, "Wrontera" misread); from the
-                // remembered place only what surely is a map's name.
-                match grindwatch::mapnames::canonical(&read) {
-                    Some(full) => Some(full),
-                    None if remembered.is_none() => Some(read),
-                    None => None,
-                }
+                // The map's full name ("Prontera Market S" is cut, "Wrontera" misread), and only
+                // a map of the game: a dark box of something else read as one ("Arrow of Wind
+                // 955", 16.10.2026) kept that player's store rows waiting for a map for hours.
+                grindwatch::mapnames::canonical(&read)
             })
         };
+        // A box that held a map now, or the same pixels as at the last read: only such a box is
+        // remembered as the place of the map's name.
+        let box_unchanged = label.is_some() && map_known && known_fp == map_fp;
+        let box_good = map.is_some() || box_unchanged;
+        // A box that holds no map: the usual place and the place under the minimap, as without one.
+        let usual = match (label.is_some() && !box_good, loading || confirming) {
+            (true, false) => hud::usual_map_label(&frame).or_else(|| minimap.and_then(|at| hud::map_label_under(&frame, at))),
+            _ => usual,
+        };
+        let map = map.or_else(|| usual.clone().filter(|_| label.is_some() && !box_good));
         // The remembered place held nothing readable: the minimap's picture, as without the box.
         let read_box = map.is_some();
         let map = if map.is_none() && remembered.is_some() && !(map_known && known_fp == map_fp) { by_minimap_at(&frame, minimap, &self.map_book) } else { map };
@@ -3948,7 +4005,7 @@ impl Engine {
         };
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.map_fp = map_fp;
-        if let Some(r) = found_box {
+        if let (Some(r), true) = (found_box, box_good) {
             c.label_at = Some((size, r));
         }
         (c.disconnected, c.box_misses) = box_after(frozen, c.disconnected, lost, c.box_misses);
@@ -4028,14 +4085,13 @@ impl Engine {
             self.save_lobby(id, &frame, &text);
             return;
         }
+        // A portrait is cut only from a picture of the game alone.
+        let foreign_look = self.shows_other(id);
         let Some(c) = self.clients.get_mut(&id) else { return };
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
             // store rows waiting for the map were read on the one left.
-            c.map_reads.clear();
-            c.map_fresh = false;
-            c.field = None;
-            c.drop_held("Ladebildschirm");
+            c.loading_seen(now);
             return;
         }
         if c.confirm {
@@ -4078,6 +4134,7 @@ impl Engine {
             // until the new map is confirmed.
             if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m) && !grindwatch::mapnames::refines(cur, &m)) {
                 c.map_fresh = false;
+                c.held_from.get_or_insert(now);
             }
             c.map_reads.push_back(m);
             while c.map_reads.len() > 9 {
@@ -4100,8 +4157,9 @@ impl Engine {
                 if left.is_some() {
                     c.stats.reset_loot(now);
                     c.restart_kills();
-                    c.drop_held("eine andere Map bestätigt");
+                    c.other_map_confirmed();
                 }
+                c.held_from = None;
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
                 }
@@ -4441,7 +4499,7 @@ impl Engine {
         // client in between would have changed it). Replacing an existing picture needs the
         // new one to stay the same for a while: a quick look at another player's equipment must
         // not replace this character's portrait.
-        if let Some(img) = portrait::from_equip_window(&frame).filter(|_| c.switch.is_none()) {
+        if let Some(img) = portrait::from_equip_window(&frame).filter(|_| c.switch.is_none() && !foreign_look) {
             let fp = img.fingerprint();
             match &mut c.portrait_cand {
                 Some((f, _, seen, _)) if *f == fp => *seen += 1,
@@ -4470,7 +4528,7 @@ impl Engine {
         // turns every way, so a clear front view comes along; a clearer one replaces it later.
         // Only while the header confirms the name and no character change is under way.
         let world_wanted = c.avatar.is_none() || c.avatar_world.is_some();
-        if world_wanted && c.portrait_cand.is_none() && c.switch.is_none() && !c.loading && now - c.name_seen <= 15.0 && now >= c.next_world {
+        if world_wanted && c.portrait_cand.is_none() && c.switch.is_none() && !c.loading && !foreign_look && now - c.name_seen <= 15.0 && now >= c.next_world {
             c.next_world = now + WORLD_PORTRAIT_EVERY;
             if let Some((img, score)) = portrait::world_portrait(&frame) {
                 let better = c.avatar_world.map_or(true, |cur| score > cur + 0.1);
@@ -4697,6 +4755,14 @@ impl Engine {
         if let Some(sent) = self.market_report(id, now) {
             notes.push(sent);
         }
+        // Pictures of the scan (test recording, tuning picture) only of the game alone.
+        let covered = (rec.is_some() || out.capture.is_some()) && self.shows_other(id);
+        let (rec, capture) = if covered {
+            notes.push("Bilder verworfen: vom Bildschirm gelesen, ein anderes Fenster lag vor dem Spiel".to_string());
+            (None, None)
+        } else {
+            (rec, out.capture.take())
+        };
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
             std::thread::spawn(move || {
@@ -4725,7 +4791,7 @@ impl Engine {
         }
         // A tuning picture: only the window, with every text but item rows and window words
         // painted over (see `market_ocr::tuning_picture`).
-        if let Some((img, text)) = out.capture {
+        if let Some((img, text)) = capture {
             self.shop_saves = (self.shop_saves.0 + 1, now);
             let stem = format!("shop_{}", chrono::Local::now().format("%H%M%S"));
             let dir = data_dir().join("debug");
@@ -4768,7 +4834,7 @@ impl Engine {
             let before = c.name.clone();
             let mut shared = self.shared.lock().unwrap();
             let why = shared.names.explain(&raw, true);
-            let step = c.header_read(lv, &raw, true, &mut shared.names, now);
+            let step = c.header_read(Some(lv), &raw, true, &mut shared.names, now);
             drop(shared);
             let text = format!("Zeile über der HP-Leiste aus den Pixeln: Lv.{lv} „{raw}“ ({why}), {}", step_text(&step, c, now));
             self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
@@ -4811,7 +4877,7 @@ impl Engine {
             Some((lv, raw)) => {
                 let mut shared = self.shared.lock().unwrap();
                 text.push_str(&format!("Lv.{lv} „{raw}“ ({})", shared.names.explain(raw, false)));
-                c.header_read(*lv, raw, false, &mut shared.names, now)
+                c.header_read(Some(*lv), raw, false, &mut shared.names, now)
             }
             None if anchors.is_empty() => {
                 text.push_str("keine Zeile „Lv.“ zu sehen");
@@ -4862,14 +4928,29 @@ impl Engine {
             Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
             None => "-".to_string(),
         };
-        let read = read.map(|b| match &named {
-            Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
-            _ => b,
+        // The level from the pixels too where they show its label (the full window): OCR reads
+        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level.
+        let level_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_level(&img));
+        let level_from = match level_px {
+            Some(Some(_)) => " (aus den Pixeln)",
+            Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
+            None => "",
+        };
+        let read = read.map(|b| {
+            let b = match &named {
+                Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
+                _ => b,
+            };
+            match level_px {
+                Some(level) => grindwatch::basicinfo::Basic { level, ..b },
+                None => b,
+            }
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
-        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES {
-            // Name read, but no HP or SP: one picture per client and run shows why.
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
+            // Name read, but no HP or SP: one picture per client and run shows why (never one with
+            // another window in front).
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
                 c.vitals_diag = true;
                 self.name_saves += 1;
@@ -4908,19 +4989,29 @@ impl Engine {
         c.basic_misses = 0;
         let before = c.name.clone();
         let mut text = format!(
-            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}, Name aus den Pixeln: {pixel_text}",
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}",
             if b.short { "klein" } else { "groß" },
             b.name,
             b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
         );
         let step = match (b.level, &named) {
-            (Some(lv), Some((n, exact))) => {
+            // A name read exactly counts also while the level row is not to be seen (the user's
+            // hotkey bar over the lower half of the window: -Sandra- and ThisIsAFK! without a name
+            // for half an hour on 2026-10-16); OCR's name only with its level.
+            (level, Some((n, exact))) if level.is_some() || *exact => {
                 let mut shared = self.shared.lock().unwrap();
                 text.push_str(&format!(" ({})", shared.names.explain(n, *exact)));
-                c.header_read(lv, n, *exact, &mut shared.names, now)
+                c.header_read(level, n, *exact, &mut shared.names, now)
             }
             _ => NameStep::Junk,
         };
+        // Taken without a level: the EXP table counts with the level the character's run holds
+        // until the window shows one.
+        if matches!(step, NameStep::Took { .. }) && c.level.is_none() {
+            if let Some(lv) = c.name.as_ref().and_then(|n| self.level_runs.runs.get(n)).map(|r| r.level) {
+                c.stats.level = lv;
+            }
+        }
         text.push_str(&format!(", {}", step_text(&step, c, now)));
         // The short window shows no weight: the last one read is no longer to be seen.
         c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
@@ -5099,7 +5190,7 @@ impl Engine {
         let run = if process.is_some() && e.pid != 0 { "derselbe Spielprozess" } else { "dasselbe Spielfenster" };
         self.name_log(id, format!("Nach dem Neustart: „{}“ übernommen ({}, Karte {}, EXP-Leiste wie vor {} s)", e.name, run, map, age), now);
         let Some(c) = self.clients.get_mut(&id) else { return };
-        let step = NameStep::Took { switched: c.take(e.level, e.name.clone()) };
+        let step = NameStep::Took { switched: c.take(Some(e.level), e.name.clone()) };
         self.after_name_read(id, None, step, 0, HEADER_EVERY.0, now);
     }
 
@@ -5107,21 +5198,29 @@ impl Engine {
     /// (`namereport`), once per client and run: its last lines of the name log and a picture of
     /// the Basic Information window where it was found, else of the strip with the line over the
     /// HP bar. A name the reader misses on a player's PC is seen on the server PC without asking
-    /// him for files.
+    /// him for files. A window read from the visible screen sends no picture (`screen_read`): it
+    /// could show another program in front of the game.
     fn name_report(&mut self, id: isize, now: f64) {
         let Some(w) = self.win(id) else { return };
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.name_reported = true;
         self.name_reports += 1;
-        let lines: Vec<String> = c.name_lines.iter().cloned().collect();
+        let mut lines: Vec<String> = c.name_lines.iter().cloned().collect();
         let (what, (x, y), (pw, ph)) = match c.basic_at {
             Some(at) => ("fenster", at, grindwatch::basicinfo::SIZE),
             None => ("zeile", c.win_at, (HEADER.0.min(w.w), HEADER.1.min(w.h))),
         };
         let Some(img) = self.grab(id, x, y, pw, ph) else { return };
-        let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+        let png = if self.grabber.screen_read(id) {
+            lines.push(SCREEN_NO_PICTURE.to_string());
+            Vec::new()
+        } else {
+            let Ok(png) = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data) else { return };
+            png
+        };
+        let with = if png.is_empty() { "ohne Bild".to_string() } else { format!("Bild {what}") };
         grindwatch::market::name_report(namereport::NameReport::new((w.w, w.h), what, &lines, &png));
-        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, Bild {}, {} s ohne Namen)", lines.len(), what, (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
+        let text = format!("Meldung an den Marktserver geschickt ({} Zeilen, {with}, {} s ohne Namen)", lines.len(), (now - self.clients.get(&id).map_or(now, |c| c.first_seen)) as i64);
         self.name_log(id, text, now);
     }
 
@@ -5157,15 +5256,20 @@ impl Engine {
             format!("Ladenzeilen gelesen: {}, rausgegangen: {}, warten gerade auf die Map: {}", c.market_read, c.market_out, c.market_held.len()),
             format!("Erster Eintrag im Markt-Protokoll vor {} s", (now - c.market_since.unwrap_or(now)) as i64),
         ];
-        let lines: Vec<String> = c.market_lines.iter().cloned().collect();
+        let mut lines: Vec<String> = c.market_lines.iter().cloned().collect();
         let store_picture = c.market_picture.take();
         // Rows waiting for the map: the top right corner (minimap, map box, coordinates) says why
-        // the map was not read; else the newest store window.
+        // the map was not read; else the newest store window. None from a window read from the
+        // visible screen: it could show another program in front of the game.
         let no_map = !(c.map.is_some() && c.map_fresh) || !c.market_held.is_empty();
-        let (kind, picture) = if no_map {
+        let (kind, picture) = if self.grabber.screen_read(id) {
+            lines.push(SCREEN_NO_PICTURE.to_string());
+            (marketreport::PICTURE_STORE, None)
+        } else if no_map {
             let (cw, ch) = (marketreport::CORNER.0.min(w.w), marketreport::CORNER.1.min(w.h));
             let corner = self.grab(id, (w.w - cw) as i32, 0, cw, ch).and_then(|img| grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok());
-            (marketreport::PICTURE_CORNER, corner)
+            // The corner itself may be the first read from the screen.
+            (marketreport::PICTURE_CORNER, corner.filter(|_| !self.grabber.screen_read(id)))
         } else {
             (marketreport::PICTURE_STORE, store_picture)
         };
@@ -5221,8 +5325,12 @@ impl Engine {
 
     /// Keeps the picture of a read that found no name and what OCR made of it
     /// (`debug/name_<window>_<time>_<what>.png/.txt`): a client without a name for a minute
-    /// shows why, also on a friend's PC. Only the window read, never the whole picture.
+    /// shows why, also on a friend's PC. Only the window read, never the whole picture, and none
+    /// with another window in front (`shows_other`).
     fn name_diag(&mut self, id: isize, what: &str, img: &Rgba, lines: &[TextLine], note: String, now: f64) {
+        if self.shows_other(id) {
+            return;
+        }
         let Some(c) = self.clients.get_mut(&id) else { return };
         if c.name.is_some() || now - c.first_seen < NAME_DIAG_AFTER || self.name_saves >= NAME_SAVES {
             return;
@@ -6734,7 +6842,8 @@ impl Engine {
         }
         if let Some(w) = self.win(id) {
             let (cw, ch) = (960u32.min(w.w), 760u32.min(w.h));
-            if let Some(img) = self.grabber.grab(id, (w.w - cw) as i32 / 2, (w.h - ch) as i32 / 2, cw, ch) {
+            let (x, y) = ((w.w - cw) as i32 / 2, (w.h - ch) as i32 / 2);
+            if let Some(img) = self.grabber.grab(id, x, y, cw, ch).filter(|_| !self.grabber.foreign(id, x, y, cw, ch)) {
                 let _ = save_png_rgba(&data_dir().join("debug").join("burst").join(format!("f{:03}.png", n)), &img);
             }
         }
@@ -6846,7 +6955,7 @@ impl Engine {
         let _ = std::fs::remove_file(&flag);
         let mut txt = String::new();
         for (i, w) in self.wins.clone().iter().enumerate() {
-            if let Some(img) = self.grabber.grab(w.id, 0, 0, w.w, w.h) {
+            if let Some(img) = self.grabber.grab(w.id, 0, 0, w.w, w.h).filter(|_| !self.shows_other(w.id)) {
                 let _ = save_png_rgba(&dir.join(format!("win{}.png", i)), &img);
             }
             if let Some(c) = self.clients.get(&w.id) {
@@ -7321,7 +7430,7 @@ mod tests {
     /// One header read at `now` through the name book; whether another character took the
     /// client.
     fn read(c: &mut Client, book: &mut NameBook, level: u32, raw: &str, now: f64) -> bool {
-        c.header_read(level, raw, false, book, now) == NameStep::Took { switched: true }
+        c.header_read(Some(level), raw, false, book, now) == NameStep::Took { switched: true }
     }
 
     /// A name with umlauts read from the pixels ("Hödr", 2026-10-16: the Basic Information window
@@ -7333,15 +7442,15 @@ mod tests {
         let mut book = NameBook::with_names(&["Hodr"]);
         let mut c = Client::new(1);
         for t in [0.0, 2.0, 4.0] {
-            c.header_read(50, "Hödr", true, &mut book, t);
+            c.header_read(Some(50), "Hödr", true, &mut book, t);
         }
         assert_eq!(c.name, None, "three reads within a moment");
-        c.header_read(50, "Hödr", true, &mut book, 12.0);
+        c.header_read(Some(50), "Hödr", true, &mut book, 12.0);
         assert_eq!(c.name.as_deref(), Some("Hödr"));
         assert!(book.contains("Hödr") && book.contains("Hodr"));
         // The other character is still taken for itself, and an exact read is never a slip of it.
         let mut d = Client::new(2);
-        d.header_read(60, "Hodr", true, &mut book, 0.0);
+        d.header_read(Some(60), "Hodr", true, &mut book, 0.0);
         assert_eq!(d.name.as_deref(), Some("Hodr"));
         let mut e = Client::new(3);
         for k in 0..10 {
@@ -7349,9 +7458,37 @@ mod tests {
         }
         assert_eq!(e.name, None, "OCR: no name with an umlaut");
         for k in 0..4 {
-            e.header_read(40, "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
+            e.header_read(Some(40), "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
         }
         assert_eq!(e.name.as_deref(), Some("Jürgen"));
+    }
+
+    /// The user's -Sandra- and ThisIsAFK! (2026-10-16 23:17 to 23:59): the hotkey bar over the
+    /// level row of the Basic Information window, the name read exactly every half minute but no
+    /// level, and the card stayed at "Name wird erkannt…". A confirmed name read exactly is the
+    /// character without its level too; the level comes once readings of it agree, and a read
+    /// without one leaves it as it is.
+    #[test]
+    fn an_exact_name_counts_without_its_level() {
+        let mut book = book();
+        let mut c = Client::new(1);
+        assert_eq!(c.header_read(None, "-Bianca-", true, &mut book, 0.0), NameStep::Took { switched: false });
+        assert_eq!((c.name.as_deref(), c.level), (Some("-Bianca-"), None));
+        for t in [2.0, 4.0] {
+            c.header_read(Some(68), "-Bianca-", true, &mut book, t);
+        }
+        assert_eq!(c.level, None, "two readings of the level");
+        c.header_read(Some(68), "-Bianca-", true, &mut book, 6.0);
+        assert_eq!(c.level, Some(68));
+        assert!(c.level_confirmed());
+        c.header_read(None, "-Bianca-", true, &mut book, 8.0);
+        assert_eq!((c.name.as_deref(), c.level), (Some("-Bianca-"), Some(68)));
+        // A new name without its level is confirmed like any other, over ten seconds.
+        let mut d = Client::new(2);
+        for t in [0.0, 5.0, 11.0] {
+            d.header_read(None, "Hödr", true, &mut book, t);
+        }
+        assert_eq!((d.name.as_deref(), d.level), (Some("Hödr"), None));
     }
 
     #[test]
@@ -7765,7 +7902,7 @@ mod tests {
 
     fn hunting(name: &str) -> Client {
         let mut c = Client::new(1);
-        c.observe_name(99, name.into(), true, 0.0);
+        c.observe_name(Some(99), name.into(), true, 0.0);
         c.map = Some("Nordfeld Cave 2F".into());
         c.map_reads = ["Nordfeld Cave 2F".to_string(), "Nordfeld Cave 2F".to_string()].into_iter().collect();
         c.autohunt = Some(AutoHunt::On);
@@ -7953,6 +8090,51 @@ mod tests {
         c.lobby_step(300.0, Seen::Lobby);
         c.lobby_step(306.0, Seen::Lobby);
         assert_eq!(c.market_drops.len(), 1);
+    }
+
+    /// Rows read after the warp to the market, while its name was not confirmed yet, go out with
+    /// it (16.10.2026 22:27: 8 rows of three stores were dropped "for another map"); rows read
+    /// before a warp whose loading screen no scan saw are still dropped.
+    #[test]
+    fn rows_read_after_a_warp_wait_for_the_new_map() {
+        let row = |item: &str| grindwatch::market::Observation {
+            item: item.into(),
+            price: 20000,
+            amount: None,
+            kind: grindwatch::market::StoreKind::Vending,
+            map: None,
+            server: None,
+            shop: None,
+            merchant: Some("Deal_with_Chipi".into()),
+            affixes: Vec::new(),
+            cards: Vec::new(),
+            source: String::new(),
+            checked: false,
+            enchants: None,
+            slots: None,
+            pos: None,
+            seen_at: 0,
+            reader: None,
+        };
+        let mut c = hunting("JustSage");
+        c.loading_seen(100.0);
+        c.market_held.add([row("Elunium"), row("Oridecon")], 103.0);
+        c.other_map_confirmed();
+        assert_eq!(c.market_held.len(), 2, "read after the loading screen: on the new map");
+        assert!(c.market_drops.is_empty());
+        // No loading screen seen: only what was read since the first read of the new map.
+        let mut d = hunting("JustSage");
+        d.market_held.add([row("Steel")], 90.0);
+        d.held_from = Some(95.0);
+        d.market_held.add([row("Elunium")], 96.0);
+        d.other_map_confirmed();
+        assert_eq!(d.market_held.len(), 1);
+        assert_eq!(d.market_drops.len(), 1);
+        // Nothing known about when: all of it goes, as before.
+        let mut e = hunting("JustSage");
+        e.market_held.add([row("Steel")], 90.0);
+        e.other_map_confirmed();
+        assert!(e.market_held.is_empty());
     }
 
     /// The report's clock starts with a store read, not with an item window of the own gear or

@@ -915,6 +915,13 @@ impl Held {
         self.rows.clear();
     }
 
+    /// Drops the rows read before `at` (another map's); how many.
+    pub fn drop_before(&mut self, at: f64) -> usize {
+        let before = self.rows.len();
+        self.rows.retain(|(_, t)| *t >= at);
+        before - self.rows.len()
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -1078,6 +1085,9 @@ pub enum ServerStatus {
 #[derive(Clone, Debug, Default)]
 pub struct MarketState {
     pub cfg: MarketConfig,
+    /// On the PC with the market server: the players' trackers it heard of (version, automatic
+    /// updates, what they sent), refreshed every half minute.
+    pub installs: Vec<crate::market_server::InstallRow>,
     /// Prices waiting for the server.
     pub pending: usize,
     /// Prices read in stores since the start (repeats left out), and taken by the server.
@@ -1500,7 +1510,12 @@ impl Worker {
             self.next_server_stats = now + Duration::from_secs(30);
             if let Some(s) = &self.server {
                 let stored = s.stored();
+                let installs = s.installs();
                 let mut st = self.st();
+                if st.installs != installs {
+                    st.installs = installs;
+                    st.ver += 1;
+                }
                 if let ServerStatus::Running { stored: n, .. } = &mut st.server {
                     if *n != stored {
                         *n = stored;
@@ -1906,6 +1921,11 @@ fn send(cmd: Cmd) {
 /// Whether the engine should look for store windows: only while prices are shared.
 pub fn scanning() -> bool {
     HANDLE.get().is_some_and(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg.share)
+}
+
+/// This installation's random id (see `new_install_id`), once the market thread runs.
+pub fn install_id() -> Option<String> {
+    HANDLE.get().map(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg.install_id.clone()).filter(|i| !i.is_empty())
 }
 
 /// The server label set for this PC (sent with every price), if any.
