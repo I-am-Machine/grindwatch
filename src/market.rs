@@ -339,6 +339,9 @@ pub struct Crafted {
     pub element: Option<String>,
 }
 
+/// The longest name a character may have (and so a maker): 23 characters.
+const MAKER_MAX: usize = 23;
+
 /// The crafted piece ([`Crafted`]) a name stands for when it is no item of the game itself
 /// (`market_piece` fails on it); `None` for anything else. For an item window's title: in a
 /// store's row such a piece is no plain one (a forged Gladius has no slots, star crumbs and an
@@ -347,6 +350,11 @@ pub struct Crafted {
 /// The item is what follows an "s" right after the maker's name (a letter, a digit or "_") and
 /// right before a capital, leftmost first. Names of the game with a genitive ("Guard's Boots",
 /// "Orc's Fang") are no crafted pieces, also with the apostrophe lost ("GuardsBoots").
+/// The maker is a name a character may have, 23 characters at most, each one a name may have
+/// ([`crate::uifont::name_char`]): what the OCR made of a name it read in part ("ery Very Very
+/// StrongSellroy" with the cursor over the "V" in 4136_panel.png, "Very Very Very Strlé
+/// ongSellroy" in 178844_panel.png for a name wrapped after "Str") is no maker, and no maker is
+/// better than a wrong one.
 pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
     let (refine, base) = refine_and_base(raw);
     if refine.is_some_and(|r| r > 20) {
@@ -381,6 +389,9 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
             continue;
         }
         let maker = rest[..i].trim();
+        if maker.chars().count() > MAKER_MAX || !maker.chars().all(crate::uifont::name_char) {
+            continue;
+        }
         let tail = &rest[i + 1..];
         // Cut short by the window ("Lisel_HexesGladi..."): the one item that starts so.
         let cut = tail.trim_end().trim_end_matches(['.', '…', ' ']);
@@ -2095,6 +2106,11 @@ mod tests {
         assert_eq!(crafted_piece("Lisel_HexesGl...", &mut db), None);
         assert_eq!(crafted_piece("sGladius", &mut db), None);
         assert_eq!(crafted_piece("Archeologistis Shoes", &mut db), None);
+        // A maker no character may be called: what the OCR read of a name in part.
+        assert_eq!(crafted_piece("ery Very Very StrongSellroysFinger", &mut db), None);
+        assert_eq!(crafted_piece("Very Very Very Strlé ongSellroysSaber", &mut db), None);
+        assert_eq!(crafted_piece("Very Very Very StrongSellroysSaber", &mut db), piece("Saber", "Sellroy", Some("Very Very Very Strong"), None));
+        assert_eq!(crafted_piece("Deal with Chipi 2sGladius", &mut db), piece("Gladius", "Deal with Chipi 2", None, None));
         // A store's row stays without them: no plain piece's price.
         assert_eq!(market_piece("Lisel_HexesGladius", &mut db), None);
         assert_eq!(market_piece("Very Very Very StrongBanditosFinger", &mut db), None);

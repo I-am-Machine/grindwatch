@@ -2031,6 +2031,7 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     }
     with_pixel_counts(&mut lines, &counts);
     with_unread_tails(&pic, &mut lines, &prices);
+    with_pixel_names(crop, &mut lines, &prices, db);
     // Above the first price (and the name a wrapped row draws a little higher).
     let priced = |l: &&TextLine| numbers(&mend_digits(&l.text)).iter().any(|n| is_price(n) && n.value > 0);
     let top = prices.iter().map(|c| c.rect.y as f32).chain(lines.iter().filter(priced).map(|l| l.y)).fold(f32::MAX, f32::min) - TITLE_GAP;
@@ -2187,6 +2188,278 @@ fn with_unread_tails(pic: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell]
     }
 }
 
+/// Where a store row's name stands by its price (see [`NAME_DX`] for its pen): a name of one line
+/// at the cell top of the price's digits, one of two lines 6 rows above it and the second 13 rows
+/// lower (the cells overlap by a row: the first line's descenders reach the second's top row).
+/// Measured on the 592 names of the market captures read so: every pen at `NAME_DX`.
+const NAME_TOP: i32 = 0;
+const NAME_TOPS: (i32, i32) = (-6, 7);
+/// The rows above and below a row's price that hold its name and nothing else: from the first
+/// line's top (and the row above it) to the second's bottom; the rows of the next item start 26
+/// rows below the price, the last of the row before ends 12 above it.
+const NAME_AREA: (i32, i32) = (-7, 22);
+/// The maker's name in the name of a forged or brewed piece ("Moafacturing" of
+/// "MoafacturingsAlcohol", 18955_panel.png), drawn in the window font in this blue, the rest of
+/// the name in black.
+const MAKER_BLUE: [u8; 3] = [66, 66, 231];
+
+/// The ink of an item's name in a store's row: the black of the window font, the blue of a maker.
+fn name_ink(p: [u8; 4]) -> bool {
+    uifont::is_black(p) || near(p, MAKER_BLUE)
+}
+
+/// The mark of a name cut short at the end of its last line: "..." as three dots of 1 x 2 pixels
+/// four columns apart in cell rows 9 and 10 (a row higher than the window font's "."), the first
+/// 2 columns after the pen at the end of the name (all 42 cut names of the market captures). The
+/// column of the first dot, where the last ink of the cell at `top` left of `x_end` is that mark.
+fn cut_mark(img: &Rgba, top: i32, x_end: i32) -> Option<i32> {
+    let cols = uifont::ink_columns(img, top, 0, x_end, &name_ink);
+    let last = cols.iter().rposition(|&c| c != 0)? as i32;
+    let dot = 0b11 << 9;
+    let col = |x: i32| if x >= 0 { cols[x as usize] } else { 0 };
+    ((0..3).all(|k| col(last - 4 * k) == dot) && (1..4).all(|d| col(last - d) == 0 && col(last - 4 - d) == 0)).then_some(last - 8)
+}
+
+/// A store row's name as its pixels show it ([`pixel_name_lines`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameLines {
+    /// The lines as the client draws them, a second line that begins with a space with it.
+    pub lines: Vec<String>,
+    /// Which characters of each line are drawn in the maker's blue ([`MAKER_BLUE`]).
+    pub blue: Vec<Vec<bool>>,
+    /// The first line's cell top in the crop.
+    pub top: i32,
+    /// Cut short: "..." after the last line ([`cut_mark`]).
+    pub cut: bool,
+}
+
+/// The name of the store's row whose price the pixels show at `c` (see [`price_cells`]), read
+/// from its pixels in the window font ([`uifont::read_line`]). The client draws a name of one line
+/// at the price's height and wraps a longer one over two lines ([`NAME_TOPS`]) wherever its line
+/// is full, in the middle of a word or at a space (the same name "Nordfeld Soldier's Armor" breaks
+/// after "A", "Arm" and "Armo" in one window, 12152_panel.png; "+7 Nordfeld Mantle" fills the
+/// first line of two and leaves the second empty, 18955), a maker's name in blue
+/// ([`MAKER_BLUE`]). Each line read is painted white before the next. The icon's stack count of
+/// three digits reaches into the name (its last digit under the first letter, see [`COUNT_DX`]):
+/// the digits' ink, as [`icon_count_digits`] read them, may be the letter's as well
+/// ([`uifont::read_unsure`]), and goes once the name is read. `None` where the pixels do not give
+/// the name exactly: a pen elsewhere than [`NAME_DX`] left of the price's end, a line that does
+/// not decode or decodes two ways, ink left in the name's rows ([`NAME_AREA`]) once its lines are
+/// read (the cursor), or anything there that is neither ink nor the row's ground (white, the
+/// picked row's blue: a tooltip, a window seen through).
+pub fn pixel_name_lines(crop: &Rgba, c: &PriceCell) -> Option<NameLines> {
+    let (right, py) = ((c.rect.x + c.rect.w) as i32, c.rect.y as i32);
+    let nx = right - NAME_DX;
+    // The area from two columns before the pen (a "j" reaches one left of it) to the price.
+    let (x0, y0) = (nx - 2, py + NAME_AREA.0);
+    let (w, h) = (c.rect.x as i32 - 1 - x0, NAME_AREA.1 - NAME_AREA.0);
+    if x0 < 0 || y0 < 0 || w < 24 || py + NAME_AREA.1 > crop.h as i32 {
+        return None;
+    }
+    let orig = crop.crop(x0, y0, w as u32, h as u32);
+    let mut pic = orig.clone();
+    // In the area: the pen at 2, the price's top at -NAME_AREA.0.
+    let (pen, p0) = (nx - x0, py - y0);
+    // The count's ink in the area.
+    let count: Vec<(i32, i32)> = icon_count_digits(crop, c)
+        .map(|(_, d)| count_ink(&d).into_iter().map(|(x, y)| (x - x0, y - y0)).filter(|&(x, y)| x >= 0 && y >= 0 && x < w && y < h).collect())
+        .unwrap_or_default();
+    let shared = |x: i32, y: i32| count.contains(&(x, y));
+    let white = [255, 255, 255, 255];
+    let erase_mark = |pic: &mut Rgba, top: i32, at: i32| {
+        for k in 0..3 {
+            for r in 9..11 {
+                let i = (((top + r) as u32 * pic.w + (at + 4 * k) as u32) * 4) as usize;
+                pic.data[i..i + 4].copy_from_slice(&white);
+            }
+        }
+    };
+    // A line read at `top` only, the cut mark at its end taken off first where `last` allows it;
+    // its text, pen and whether it was cut. Over the count's ink, or right above or below it
+    // (where `read_line` takes it for ink of the text's beyond its cell), at one of the pens `pens`.
+    let line = |pic: &mut Rgba, top: i32, last: bool, pens: &[i32]| -> Option<(String, i32, bool)> {
+        let mark = if last { cut_mark(pic, top, w) } else { None };
+        let mut read = pic.clone();
+        if let Some(at) = mark {
+            erase_mark(&mut read, top, at);
+        }
+        let (text, p) = if count.iter().any(|&(_, y)| (top - 1..=top + uifont::CELL as i32).contains(&y)) {
+            let got: Vec<(String, i32)> = pens.iter().filter_map(|&p| uifont::read_unsure(&read, p, top, w, &name_ink, &shared).map(|t| (t, p))).collect();
+            match &got[..] {
+                [one] => one.clone(),
+                _ => return None,
+            }
+        } else {
+            let (text, p, _) = uifont::read_line(&read, (0, w), (top, top + 1), &name_ink)?;
+            (text, p)
+        };
+        let end = p + uifont::width(&text)?;
+        if mark.is_some_and(|at| at != end + 2) {
+            return None;
+        }
+        *pic = read;
+        uifont::paint(pic, p, top, &text, white);
+        Some((text, p, mark.is_some()))
+    };
+    // Which characters of a line are blue: most of the ink of their glyph.
+    let blue = |text: &str, mut p: i32, top: i32| -> Vec<bool> {
+        let mut out = Vec::new();
+        for ch in text.chars() {
+            let Some(g) = uifont::glyph(ch) else { return Vec::new() };
+            let (mut b, mut k) = (0, 0);
+            for (i, &col) in g.cols.iter().enumerate() {
+                for r in (0..uifont::CELL as i32).filter(|r| col >> r & 1 == 1) {
+                    let (x, y) = (p + g.x0 + i as i32, top + r);
+                    if x >= 0 && y >= 0 && x < w && y < h {
+                        let px = orig.px(x as u32, y as u32);
+                        b += near(px, MAKER_BLUE) as u32;
+                        k += uifont::is_black(px) as u32;
+                    }
+                }
+            }
+            out.push(b > k);
+            p += g.adv;
+        }
+        out
+    };
+    let mut n = NameLines { lines: Vec::new(), blue: Vec::new(), top: 0, cut: false };
+    let keep = |n: &mut NameLines, text: String, p: i32, top: i32, lead: bool| {
+        let mut mask = blue(&text, p, top);
+        let text = if lead { format!(" {text}") } else { text };
+        if lead {
+            mask.insert(0, false);
+        }
+        n.lines.push(text);
+        n.blue.push(mask);
+    };
+    let space = uifont::width(" ")?;
+    match line(&mut pic, p0 + NAME_TOP, true, &[pen]) {
+        Some((text, p, cut)) if p == pen => {
+            keep(&mut n, text, p, p0 + NAME_TOP, false);
+            (n.top, n.cut) = (y0 + p0 + NAME_TOP, cut);
+        }
+        Some(_) => return None,
+        None => {
+            let (first, p, _) = line(&mut pic, p0 + NAME_TOPS.0, false, &[pen])?;
+            if p != pen {
+                return None;
+            }
+            keep(&mut n, first, p, p0 + NAME_TOPS.0, false);
+            n.top = y0 + p0 + NAME_TOPS.0;
+            // The second line, if the name has one (a name can fill the first line alone).
+            if let Some((second, p, cut)) = line(&mut pic, p0 + NAME_TOPS.1, true, &[pen, pen + space]) {
+                let lead = p == pen + space;
+                if p != pen && !lead {
+                    return None;
+                }
+                keep(&mut n, second, p, p0 + NAME_TOPS.1, lead);
+                n.cut = cut;
+            }
+        }
+    }
+    // The count's ink is explained by the count.
+    for &(x, y) in &count {
+        let i = ((y as u32 * pic.w + x as u32) * 4) as usize;
+        pic.data[i..i + 4].copy_from_slice(&white);
+    }
+    // Nothing else in the name's rows: no ink left, no tooltip, no window seen through.
+    let ground = |p: [u8; 4]| is_light(p) || is_picked(p);
+    if (0..h as u32).any(|y| (0..w as u32).any(|x| !ground(pic.px(x, y)))) {
+        return None;
+    }
+    Some(n)
+}
+
+/// The name of a store's row as its lines read from the pixels ([`pixel_name_lines`]) give it:
+/// the lines put together and "..." at the end of one cut short. A second line that begins with a
+/// space follows the first with it; one that begins with a letter follows it right on, or after a
+/// space at the end of the first line, which no pixel shows: of the two, the one that names an
+/// item of the game, both alike when they name the same one. A name with a maker's blue in it is a
+/// forged or brewed piece's ([`crate::market::crafted_piece`]), whose maker has to be just the
+/// blue letters (and the spaces between them): "Very Very Very Str" over "ongSellroysSaber" is the
+/// Saber that Sellroy forged, not one of "Very Very Very Str ongSellroy". `None` when the ways
+/// name different items, and for a maker's piece that no way names so.
+fn pixel_name(n: &NameLines, db: &mut Prices) -> Option<String> {
+    let dots = if n.cut { "..." } else { "" };
+    let (texts, masks): (Vec<String>, Vec<Vec<bool>>) = match (&n.lines[..], &n.blue[..]) {
+        ([one], [m]) => (vec![one.clone()], vec![m.clone()]),
+        ([a, b], [ma, mb]) if b.starts_with(' ') => (vec![format!("{a}{b}")], vec![[&ma[..], &mb[..]].concat()]),
+        ([a, b], [ma, mb]) => (vec![format!("{a}{b}"), format!("{a} {b}")], vec![[&ma[..], &mb[..]].concat(), [&ma[..], &[false], &mb[..]].concat()]),
+        _ => return None,
+    };
+    // The blue characters of a way, with the spaces between them.
+    let maker = |text: &str, mask: &[bool]| -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let (Some(a), Some(b)) = (mask.iter().position(|&x| x), mask.iter().rposition(|&x| x)) else { return String::new() };
+        let inner = (a..=b).all(|i| mask[i] || chars[i] == ' ');
+        if inner { chars[a..=b].iter().collect() } else { String::new() }
+    };
+    let blue = n.blue.iter().flatten().any(|&x| x);
+    // Each way and what it names.
+    let mut named: Vec<(String, Option<String>)> = Vec::new();
+    for (text, mask) in texts.iter().zip(&masks) {
+        let name = format!("{text}{dots}");
+        let item = if blue {
+            let m = maker(text, mask);
+            crate::market::crafted_piece(&name, db).filter(|c| !m.is_empty() && c.maker == m).map(|c| format!("{} {} {:?} {:?}", c.item, c.maker, c.stars, c.element))
+        } else {
+            market_piece_in_row(&row_name(&name), db).map(|(item, cards)| format!("{item} {cards:?}"))
+        };
+        named.push((name, item));
+    }
+    let items: Vec<&(String, Option<String>)> = named.iter().filter(|x| x.1.is_some()).collect();
+    match items[..] {
+        [] if blue => None,
+        [] => Some(named[0].0.clone()),
+        [one] => Some(one.0.clone()),
+        // The same item either way (its lookup goes by letters, not spaces): the way spelled as
+        // the item is ("Boulder Dwarf Squad Leader Card", not "...SquadLeader Card").
+        [a, b] if a.1 == b.1 => Some(if b.1.as_deref().is_some_and(|i| i.starts_with(&format!("{} ", b.0))) { b.0.clone() } else { a.0.clone() }),
+        _ => None,
+    }
+}
+
+/// The names of a store's rows read from the pixels ([`pixel_name_lines`], [`pixel_name`]) in the
+/// place of the OCR's read of them: Windows OCR tears a wrapped name apart ("Armor +8 Refinem",
+/// "t Guarante", "en" for "Armor +8 Refinem" over "ent Guarante..." in 178844_panel.png) or reads
+/// letters wrong, the pixels give it letter for letter. Every line of the OCR's (and an
+/// [`UNREAD_TAIL`]) across the name's rows left of the price goes, and the name goes in as one
+/// line at the pen of its first line in the box of the line that holds the row's price, also for
+/// a name of two lines: the OCR's line boxes drift a few rows from the letters (see
+/// [`with_pixel_prices`]), the row's count stands in that box too ([`with_pixel_counts`]), and a
+/// name line of its own height lets a stray line of the OCR's between them (a "3" of the scene
+/// seen beside the window, 18609_panel.png) part the name from its price in the visual rows. A
+/// price the OCR read in a line with the name comes back on its own in that line's box. Where the
+/// pixels do not give a name, the OCR's read of it stays. Not in the Shop Search, whose columns
+/// stand elsewhere.
+fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell], db: &mut Prices) {
+    let area = search_area(lines);
+    if area.is_none() && lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
+        return;
+    }
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    for c in prices {
+        let (px, py) = (c.rect.x as f32, c.rect.y as f32);
+        if area.is_some_and(|(x0, y0, x1, y1)| (x0..=x1).contains(&px) && (y0..=y1).contains(&py)) {
+            continue;
+        }
+        let Some(n) = pixel_name_lines(crop, c) else { continue };
+        let Some(text) = pixel_name(&n, db) else { continue };
+        let nx = (c.rect.x + c.rect.w) as f32 - NAME_DX as f32;
+        let (y0, y1) = (py + NAME_AREA.0 as f32, py + NAME_AREA.1 as f32);
+        let on = |l: &TextLine| l.x < px - 1.0 && l.x + l.w > nx - 2.0 && (y0 - 2.0..=y1 + 2.0).contains(&cy(l));
+        let priced = |l: &TextLine| numbers(&mend_digits(&l.text)).iter().any(|v| v.value == c.value && (v.unit || v.grouped) && !v.amount);
+        let held = lines.iter().filter(|l| priced(l) && (cy(l) - (py + 5.5)).abs() <= 12.0).min_by(|a, b| (cy(a) - (py + 5.5)).abs().total_cmp(&(cy(b) - (py + 5.5)).abs()));
+        let (y, h, lost) = held.map_or((py - 1.0, 12.0, false), |l| (l.y, l.h, on(l)));
+        lines.retain(|l| !on(l));
+        if lost {
+            lines.push(TextLine { text: format!("{} z", with_commas(c.value)), x: px, y, w: c.rect.w as f32, h });
+        }
+        let wide = n.lines.iter().filter_map(|r| uifont::width(r)).max().unwrap_or(0) as f32;
+        lines.push(TextLine { text, x: nx, y, w: wide, h });
+    }
+}
+
 /// The stack counts read from the pixels ([`icon_count`]) put into the OCR's read of the window,
 /// marked as amounts ("x16"): each right of its row's price, at the height of the line that holds
 /// that price (see [`with_pixel_prices`]).
@@ -2301,24 +2574,35 @@ const COUNT_OVER_NAME: usize = 3;
 /// Shorter counts stay: they keep off the name, and Windows OCR reads a whole window differently
 /// for every pixel changed (28 rows with their "1" taken off lost the window's "Buying Items" and
 /// title in one capture), so the picture changes no more than it must.
-fn erase_count(pic: &mut Rgba, (x0, top, digits): &(i32, i32, String)) {
+fn erase_count(pic: &mut Rgba, digits: &(i32, i32, String)) {
+    for (x, y) in count_ink(digits) {
+        if x < 0 || y < 0 || x as u32 >= pic.w || y as u32 >= pic.h {
+            continue;
+        }
+        let i = ((y as u32 * pic.w + x as u32) * 4) as usize;
+        if pic.data[i..i + 3].iter().all(|&v| v < 70) {
+            pic.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+        }
+    }
+}
+
+/// The pixels a stack count's digits ink, as [`icon_count_digits`] read them: each digit's glyph
+/// in its box, one every 7 pixels.
+fn count_ink((x0, top, digits): &(i32, i32, String)) -> Vec<(i32, i32)> {
     use crate::inventory::GLYPHS;
+    let mut out = Vec::new();
     for (k, d) in digits.chars().enumerate() {
         let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == d) else { continue };
         let pad = 6 - rows[3].len() as i32;
         for (dy, row) in rows[3..12].iter().enumerate() {
             for (dx, b) in row.bytes().enumerate() {
-                let (x, y) = (x0 + 7 * k as i32 + pad + dx as i32, top + dy as i32);
-                if b != b'#' || x < 0 || y < 0 || x as u32 >= pic.w || y as u32 >= pic.h {
-                    continue;
-                }
-                let i = ((y as u32 * pic.w + x as u32) * 4) as usize;
-                if pic.data[i..i + 3].iter().all(|&v| v < 70) {
-                    pic.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                if b == b'#' {
+                    out.push((x0 + 7 * k as i32 + pad + dx as i32, top + dy as i32));
                 }
             }
         }
     }
+    out
 }
 
 /// Rows of another player's vending window get their amount from the icon (see [`icon_count`]):
@@ -3761,7 +4045,7 @@ fn shows_slots(lines: &[TextLine], r: &StoreRow) -> bool {
 /// Str" over "ongBanditosFinger", as in 4257_panel.png), joined without a space. Each as the plain piece's row
 /// ("Finger", the refine in front) with what was crafted; never beside a Shop Search, whose
 /// rows are other stores' offers.
-fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Vec<(StoreRow, crate::market::Crafted)> {
+pub fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Vec<(StoreRow, crate::market::Crafted)> {
     if search_area(lines).is_some() || lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
         return Vec::new();
     }
@@ -6925,9 +7209,32 @@ mod tests {
         // nine of them (the picked row's on blue too); the rows of one line none.
         let img = load("3913_panel.png");
         let read = read_window(&img, &mut Prices::embedded(), &mut |_: &Rgba| Some(Vec::new())).unwrap();
-        let tails: Vec<u32> = read.lines.iter().filter(|l| l.text == UNREAD_TAIL).map(|l| l.y as u32).collect();
         assert_eq!(read.prices.len(), 12);
+        let mut lines = Vec::new();
+        with_unread_tails(&panel_for_ocr(&img, read.band), &mut lines, &read.prices);
+        let tails: Vec<u32> = lines.iter().map(|l| l.y as u32).collect();
         assert_eq!(tails, [102, 134, 166, 198, 230, 358, 390, 422, 454]);
+        // The read of the window has every name from the pixels in their place, the names of
+        // two lines whole ("+7 Hill Patrol Boots" and "+7 Nordium Plate" fill the first of two).
+        let names: Vec<&str> = read.lines.iter().map(|l| l.text.as_str()).filter(|t| !t.ends_with(" z") && !t.starts_with('x')).collect();
+        assert_eq!(
+            names,
+            [
+                "+7 Nordfeld Platinum Helm",
+                "+7 Nordfeld Soldier's Armor",
+                "+7 Nordfeld Mantle",
+                "+7 Nordfeld Mantle",
+                "+7 Nordfeld Soldier's Armor",
+                "+7 Hill Patrol Boots",
+                "+7 Nordium Plate",
+                "+7 Gakkung Bow",
+                "Subjugation Team's Ring",
+                "Subjugation Team's Ring",
+                "Subjugation Team's Ring",
+                "+7 Triple Fatal Boulder Gladius",
+                "Merchant Shop - Loky",
+            ]
+        );
     }
 
     #[test]
@@ -7670,6 +7977,153 @@ mod tests {
             })
             .collect();
         (img, lines)
+    }
+
+    #[test]
+    fn a_store_rows_name_is_read_from_its_pixels() {
+        let mut db = Prices::embedded();
+        // A row as another player's vending window draws it: the price's digits at (200, 40) to
+        // 261, the name's pen 185 left of that, a name of one line at the price's top, one of two
+        // 6 rows above and 13 below.
+        let price = PriceCell { rect: Rect { x: 200, y: 40, w: 61, h: 11 }, value: 23_666_666 };
+        let row = |texts: &[(i32, i32, &str, [u8; 4])]| {
+            let mut img = Rgba::new(300, 90);
+            img.data.fill(255);
+            for &(pen, top, text, color) in texts {
+                uifont::paint(&mut img, pen, top, text, color).expect(text);
+            }
+            img
+        };
+        let black = [0, 0, 0, 255];
+        let blue = [66, 66, 231, 255];
+        let dots = |img: &mut Rgba, at: u32, top: u32| {
+            for k in 0..3 {
+                for r in 9..11 {
+                    let i = (((top + r) * img.w + at + 4 * k) * 4) as usize;
+                    img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+                }
+            }
+        };
+        let read = |img: &Rgba, db: &mut Prices| pixel_name_lines(img, &price).and_then(|n| pixel_name(&n, db).map(|t| (n.lines, n.top, n.cut, t)));
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // One line.
+        let img = row(&[(76, 40, "Saber", black)]);
+        assert_eq!(read(&img, &mut db), Some((s(&["Saber"]), 40, false, "Saber".to_string())));
+        // Two lines broken in a word, cut short: "..." two columns after the last letter, a row
+        // higher than the font's dots. The item is the one whose name starts so.
+        let mut img = row(&[(76, 34, "Armor +8 Refinem", black), (76, 47, "ent Guarante", black)]);
+        dots(&mut img, (76 + uifont::width("ent Guarante").unwrap() + 2) as u32, 47);
+        let (lines, top, cut, name) = read(&img, &mut db).expect("the name");
+        assert_eq!((lines, top, cut, name.as_str()), (s(&["Armor +8 Refinem", "ent Guarante"]), 34, true, "Armor +8 Refinement Guarante..."));
+        assert_eq!(market_piece_in_row(&row_name(&name), &mut db).map(|p| p.0).as_deref(), Some("Armor +8 Refinement Guarantee Ticket"));
+        // The dots a column off are no mark of the client's: nothing.
+        let mut img = row(&[(76, 34, "Armor +8 Refinem", black), (76, 47, "ent Guarante", black)]);
+        dots(&mut img, (76 + uifont::width("ent Guarante").unwrap() + 3) as u32, 47);
+        assert_eq!(read(&img, &mut db), None);
+        // Broken at a space: the space starts the second line, four columns in.
+        let img = row(&[(76, 34, "[Costume] Golden", black), (80, 47, "Majestic Goat", black)]);
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("[Costume] Golden Majestic Goat"));
+        // A space at the end of the first line shows nowhere: the item tells.
+        let img = row(&[(76, 34, "Boulder Dwarf Squad", black), (76, 47, "Leader Card", black)]);
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Boulder Dwarf Squad Leader Card"));
+        let img = row(&[(76, 34, "Nordfeld Soldier's A", black), (76, 47, "rmor", black)]);
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Nordfeld Soldier's Armor"));
+        // A name that fills the first line of two alone.
+        let img = row(&[(76, 34, "+7 Nordfeld Mantle", black)]);
+        assert_eq!(read(&img, &mut db).map(|r| (r.0, r.3)), Some((s(&["+7 Nordfeld Mantle"]), "+7 Nordfeld Mantle".to_string())));
+        // A forged piece: the maker in blue is just the blue letters, the "s" after it black.
+        let mut texts = vec![(76, 34, "Very Very Very Str", black), (76, 47, "ong", black)];
+        let after = 76 + uifont::width("ong").unwrap();
+        texts.push((after, 47, "Sellroy", blue));
+        texts.push((after + uifont::width("Sellroy").unwrap(), 47, "sSaber", black));
+        let img = row(&texts);
+        let (lines, _, _, name) = read(&img, &mut db).expect("the forged Saber");
+        assert_eq!((lines, name.as_str()), (s(&["Very Very Very Str", "ongSellroysSaber"]), "Very Very Very StrongSellroysSaber"));
+        let n = pixel_name_lines(&img, &price).unwrap();
+        assert_eq!(n.blue[1].iter().map(|&b| b as u8).collect::<Vec<_>>(), [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+        let c = crate::market::crafted_piece(&name, &mut db).expect("a crafted piece");
+        assert_eq!((c.item.as_str(), c.maker.as_str()), ("Saber", "Sellroy"));
+        // The pixels do not give it: a pen off, a stray pixel (the cursor), a tooltip's grey
+        // over the row, a count of three digits over the name's first columns.
+        assert_eq!(read(&row(&[(79, 40, "Saber", black)]), &mut db), None);
+        for (x, y, c) in [(150, 45, [0, 0, 0]), (150, 60, [0, 0, 0]), (120, 36, [120, 120, 120]), (75, 50, [0, 0, 0])] {
+            let mut img = row(&[(76, 40, "Saber", black)]);
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 3].copy_from_slice(&c);
+            assert_eq!(read(&img, &mut db), None, "{x} {y}");
+        }
+        // Ink below the row's area belongs to the next row: the name is read all the same.
+        let img = row(&[(76, 40, "Saber", black), (76, 66, "Hood", black)]);
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Saber"));
+        // A stack count of three digits over the icon, its last digit under the first letter of
+        // the name ("178" and "Wind of Verdure" of 12152_panel.png): the letter may share the
+        // digit's ink, the rest is read exactly. Of a second line too.
+        let counted = |texts: &[(i32, i32, &str, [u8; 4])], digits: &str| {
+            let mut img = row(texts);
+            for (x, y) in count_ink(&(261 - COUNT_DX, 40 + COUNT_DY, digits.to_string())) {
+                let i = ((y as u32 * img.w + x as u32) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+            img
+        };
+        let img = counted(&[(76, 40, "Wind of Verdure", black)], "178");
+        assert_eq!(icon_count(&img, &price), Some(178));
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Wind of Verdure"));
+        let img = counted(&[(76, 40, "Oridecon", black)], "200");
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Oridecon"));
+        let img = counted(&[(76, 34, "Advanced Boulder D", black), (76, 47, "warf Token", black)], "412");
+        assert_eq!(read(&img, &mut db).map(|r| r.3).as_deref(), Some("Advanced Boulder Dwarf Token"));
+        // A stray pixel under the digits is still no part of anything.
+        let mut img = counted(&[(76, 40, "Oridecon", black)], "200");
+        let i = ((57 * img.w + 76) * 4) as usize;
+        img.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(read(&img, &mut db), None);
+    }
+
+    #[test]
+    fn a_stores_names_come_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let read = |stem: &str, db: &mut Prices| {
+            let (img, lines) = capture(stem);
+            let first = std::cell::Cell::new(true);
+            let mut ocr = |_: &Rgba| Some(if first.replace(false) { lines.clone() } else { Vec::new() });
+            read_window(&img, db, &mut ocr).expect("a read")
+        };
+        // 178844_panel.png: the OCR reads "Armor +8 Refinem", "t Guarante" and "en" for the
+        // wrapped name, the pixels "Armor +8 Refinem" over "ent Guarante...".
+        let r = read("178844", &mut db);
+        let names: Vec<&str> = r.lines.iter().filter(|l| l.x == 76.0).map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "[Costume] Soulless Wing",
+                "[Costume] Orbiting Skull",
+                "Weapon +9 Refinement Guaran...",
+                "Weapon +8 Refinement Guaran...",
+                "Armor +8 Refinement Guarante...",
+                "Weapon +7 Refinement Guaran...",
+                "Very Very Very StrongSellroysSaber",
+                "[Costume] Golden Majestic Goat",
+                "Saber",
+                "Armor +7 Refinement Guarante...",
+            ]
+        );
+        let s = parse_store(&r.lines, &mut db);
+        let rows: Vec<(&str, u64, Option<u32>)> = s.rows.iter().map(|r| (r.item.as_str(), r.price, r.amount)).collect();
+        assert!(rows.contains(&("Armor +8 Refinement Guarantee Ticket", 23_666_666, Some(2))), "{rows:?}");
+        assert_eq!(rows.len(), 9, "{rows:?}");
+        // The forged Saber as its maker's piece; the one whose maker's name is cut ("+9 Very Very
+        // Very StrongName...") stays with the OCR.
+        let crafted = crafted_rows(&r.lines, &s, &mut db);
+        let made: Vec<(&str, &str, u64)> = crafted.iter().map(|(r, c)| (c.item.as_str(), c.maker.as_str(), r.price)).collect();
+        assert!(made.contains(&("Saber", "Sellroy", 6_555_555)), "{made:?}");
+        // 18609_panel.png: six rows of "Subjugation Team's A" over "rmor" at 200,000 z, each in
+        // the box of its price, which a "3" of the scene beside the window does not part.
+        let r = read("18609", &mut db);
+        let s = parse_store(&r.lines, &mut db);
+        let armors = s.rows.iter().filter(|r| r.item == "Subjugation Team's Armor" && r.price == 200_000).count();
+        assert_eq!((armors, s.rows.len()), (6, 11));
     }
 
     #[test]
