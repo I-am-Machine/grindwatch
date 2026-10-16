@@ -163,6 +163,11 @@ pub struct Meta {
     pub char: Option<String>,
     /// The map the prices go with (one read since the last warp), if any.
     pub map: Option<String>,
+    /// Where the character stood: the coordinates under the minimap (`minimap::position`), if
+    /// readable; the replay gives them to the market reading as live did (`ShopWatch::position`).
+    /// None in records made before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<(u16, u16)>,
     /// When the tracker started ("2026-10-14 21:38:02"): the ticks of one run go together.
     pub run: String,
     /// The scan's date and time of day.
@@ -243,6 +248,9 @@ pub struct Live {
     pub kind: Option<String>,
     pub shop: Option<String>,
     pub merchant: Option<String>,
+    /// Where the character stood when the store was read (`Outcome::pos`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(u16, u16)>,
     pub rows: Vec<LiveRow>,
     pub notes: Vec<String>,
 }
@@ -271,6 +279,7 @@ impl Live {
             kind: out.kind.map(|k| k.word().to_string()),
             shop: out.shop.clone(),
             merchant: out.merchant.clone(),
+            pos: out.pos,
             rows: out.rows.iter().map(LiveRow::of).collect(),
             notes: notes.to_vec(),
         }
@@ -301,6 +310,8 @@ pub struct ScanInfo {
     pub slot: usize,
     pub char: Option<String>,
     pub map: Option<String>,
+    /// The coordinates under the minimap in the scan's frame.
+    pub position: Option<(u16, u16)>,
     /// When the tracker started.
     pub run: String,
     pub wall: chrono::DateTime<chrono::Local>,
@@ -440,6 +451,7 @@ impl Recorder {
             slot: info.slot,
             char: info.char,
             map: info.map,
+            position: info.position,
             run: info.run,
             wall: info.wall.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
             tick: info.tick,
@@ -690,6 +702,7 @@ pub fn replay_with(dir: &Path, scans: &[RecScan], db: &mut Prices, fallback: &mu
                 served.fallback += 1;
                 fallback(img)
             };
+            watch.position = s.meta.position;
             watch.scan(&frame, s.meta.tick, db, false, &mut ocr)
         };
         let step = Step { scan: s, frame, out, missing, approx, rebuilt, served, warmup };
@@ -822,7 +835,7 @@ mod tests {
 
     fn info(slot: usize, tick: f64) -> ScanInfo {
         let wall = chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap().with_timezone(&chrono::Local) + chrono::Duration::milliseconds((tick * 1000.0) as i64);
-        ScanInfo { client: 100 + slot as isize, slot, char: Some("Tester".into()), map: Some("prontera".into()), run: "2026-10-14 21:00:00".into(), wall, tick }
+        ScanInfo { client: 100 + slot as isize, slot, char: Some("Tester".into()), map: Some("prontera".into()), position: None, run: "2026-10-14 21:00:00".into(), wall, tick }
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -853,7 +866,7 @@ mod tests {
         let notes = std::mem::take(&mut out.notes);
         let dev = std::mem::take(&mut out.dev);
         let live = Live::of(&out, &notes);
-        if let Some(r) = dev_scan.and_then(|s| rec.record(info(slot, tick), s, dev, live.clone())) {
+        if let Some(r) = dev_scan.and_then(|s| rec.record(ScanInfo { position: w.position, ..info(slot, tick) }, s, dev, live.clone())) {
             r.write(dir).unwrap();
         }
         live
@@ -916,10 +929,16 @@ mod tests {
         for (slot, tick, f) in &walk {
             let w = watches.entry(*slot).or_insert_with(|| {
                 rec.begin(100 + *slot as isize, false);
-                dev_watch()
+                let mut w = dev_watch();
+                // The first client's character stands at 152, 87; the second one's coordinates
+                // are not readable.
+                w.position = (*slot == 0).then_some((152, 87));
+                w
             });
             lives.push(live_scan(w, &mut rec, &dir, *slot, *tick, f, &mut db));
         }
+        // The store's rows go out with where the character stood when it was read.
+        assert_eq!((lives[0].pos, lives[5].pos, lives[1].pos), (Some((152, 87)), Some((152, 87)), None), "{lives:?}");
         // The live walk itself: the armor went out once, in the scan its item window was closed,
         // with its option and the enchantment; the item window and the enchantment's window
         // handed nothing on themselves.
@@ -934,6 +953,7 @@ mod tests {
         let ticks: Vec<f64> = scans.iter().map(|s| s.meta.tick).collect();
         assert_eq!(ticks, [10.0, 10.5, 11.5, 15.0, 20.0, 21.5]);
         assert!(scans[5].meta.panels.is_empty() && scans[5].meta.read.is_none());
+        assert_eq!((scans[0].meta.position, scans[1].meta.position), (Some((152, 87)), None));
         // One window read per scan, each where it stands: the store, the item window, the
         // enchantment's window; at 20.0 none (the store as it was read).
         assert_eq!(scans[0].meta.read, Some(scans[0].meta.panels[0].area));
@@ -981,6 +1001,7 @@ mod tests {
             assert_eq!((s.served.elsewhere, s.served.fallback, s.missing, s.approx, s.rebuilt, s.warmup), (0, 0, 0, 0, true, false), "{}", s.tick);
         }
         assert_eq!(seen.iter().map(|s| s.served.recorded).collect::<Vec<_>>(), [2, 2, 1, 1, 0, 0]);
+        assert_eq!((seen[0].replayed.pos, seen[4].replayed.pos), (Some((152, 87)), Some((152, 87))), "the recorded place given to the replay");
         let enchanted: Vec<(f64, &LiveRow)> = seen.iter().flat_map(|s| s.replayed.rows.iter().map(move |r| (s.tick, r))).filter(|(_, r)| r.item == ARMOR).collect();
         assert_eq!(enchanted.len(), 1);
         assert_eq!((enchanted[0].0, enchanted[0].1.price, &enchanted[0].1.affixes), (20.0, 1_150_000, &strings(&[OPTION, ESSENCE])));

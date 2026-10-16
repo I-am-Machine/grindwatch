@@ -337,6 +337,96 @@ const KNOWN: [(&str, PotKind, &str); 5] = [
     ("ffffffffffffffffffffffff9b9b9bb7b7b7c8cdd6616161636364", PotKind::Other, "Fly Wing"),
 ];
 
+/// The weight of one piece of the items an autopot may take, by their icon: the signature (see
+/// `signature`) of the client's icon drawn the way the inventory draws it (its corner at (5, 4)
+/// of the slot, in 16-bit colour, see `crate::itemicons::drawn`), and the weight the client's item
+/// text gives ("Weight : 7", `System\iteminfo_enUS.lub`, 16.10.2026). The weight of a potion is
+/// fixed, so the potions weigh their count times this. Items read in the test inventories lie 20
+/// to 113 from their own entry (Honey 20, Red Potion 76, Small Healing Potion 113), a few farther
+/// (a Small Mana Potion 156: its weight is then measured, see `PotWatch::weight`), and 220 or more
+/// from any other. Entries of different weight lie 159 apart at least (Orange and Yellow Potion);
+/// a read near both gets no weight from here. Blue and Red Potion share their icons with the Novice
+/// Blue and Novice Red Potion of the training grounds (weight 0): the autopot of a character that
+/// farms takes the real ones. Left out because two items of different weight share the icon:
+/// Mixed Juice and Cold Watermelon Juice, the Premium Course Meal.
+const POT_WEIGHTS: [(&str, &str, u32); 67] = [
+    ("fffffffcdbc4fdeee0ffffffd7c9d3dbd9dfffffffdfd4dae9e8eb", "Ale's Blessing", 1),
+    ("ffffffebf0ebe7ece7e6f1e6a0bca0749174c8dac87397734b724b", "Aloe Leaflet", 2),
+    ("fffffffffffffffffff8f8f8ae96988c8682d8d5d6b05164894d51", "Apple", 2),
+    ("f4edeaffffffffffffdcd4e2b87b67b8b2b9baa1a0e07555ae7f5d", "Apple Carrot Salad", 1),
+    ("fffffffffffffffffffdfdfae7e7cfbfbfbddbc6bfbe8e7bab7574", "Apple Juice", 4),
+    ("ffffffffffffffffffd9d4c8afa28ff1f1f1c1b7adc38740bb8a4f", "Banana", 2),
+    ("fffffff5f3f4e4e1e4ffffffffffffe8dedcfdf4e9fbebdee1cbad", "Banana Juice", 4),
+    ("fffffffffffffffffff8f8f89493b45f609aaeadc1847fcf665e9b", "Blue Herb", 7),
+    ("fffffffaf6f4fcfbfaffffffd3c9bacdc7c3c0bec9c9c7e58e8ab5", "Blue Potion", 15),
+    ("ffffffe1c7bcd2a68ee6d5ced89366c77e55d0aa9adb9263c37a51", "Bread", 2),
+    ("fffffff5e4e1ffffffe9c0b8c2756aeddad9ffffffcd8578c58e87", "Candy", 3),
+    ("ffffffffffffffffffefd1c9f2d0c9fffffff2ddd9f9efedf0d0cb", "Candy Cane", 4),
+    ("ffffffffffffeff3e7fffffffcefe39b9571fbded2f1966ae3b2a4", "Carrot", 2),
+    ("ffffffececece9e4e0fcf9f9e1d5ded2ac9df7cdbdeeac7eb09697", "Carrot Juice", 4),
+    ("ffffffe2cdcdeddfdfe4b1b3dba78cdda790975950da8074cc7468", "Casual Stew", 1),
+    ("fffffffffffffffffffef1dafad7aaefc8a0f4d8b3f8e4b5dfaf8a", "Cheese", 5),
+    ("fffffffcfbfbfcfbfbece0d9dab8a6ad8582c1b290d7a5939c6c64", "Coconut Fruit", 1),
+    ("ffffffffffffffffffe8d2c6fbf4f1fcfaf9d0956fd49062e7b694", "Delicious Fish", 2),
+    ("ffffffe2d6d3e4d9d6d8caccb39591d4c0bbfffffff4e4d9e3cdc2", "Edible Mushroom", 2),
+    ("faf9f7e6dcd6eeecf1f1ede7eae3e0c1bbccf4f2f2beb6bca69cba", "Fish With Blue Back", 1),
+    ("fbf7f4f3d2b9d8b5aaf2bfa1f9c08fee9f77e39984e26d4be8946d", "Golden Roasted Apple", 1),
+    ("fffcf6fdf9f7f7dbc2f6dfd1f2d4bef0d2c1f4d7c1f2d7c6e0baa4", "Grain", 2),
+    ("ffffffffffffffffffffffff8c9286a2a49fffffff69488d8c788e", "Grape", 2),
+    ("fefdfdf3ebf4f8f7faeee1f2d3abd6c4b1c9ddb7dbca9fcdac73ab", "Grape Juice", 4),
+    ("fbfafaf4efeef4f0f0ebe5e7c8bec9b1a0a9e5dde0a9a0bca395ad", "Grape Juice Herbal Tea", 5),
+    ("fffffffaf6f4fcfbfafffefed3cdc1d5cec9c8ccb7c8d79594aa63", "Green Potion", 7),
+    ("ffffffffffffffffffcbd3c5a0a2859dab94abbaab99b48a93a980", "Green Salad", 5),
+    ("fffffffdfafafceae3ffffffc0aaaed3c2c2ffffffdeb3ace3d6d2", "Heavenly Fruit Juice", 5),
+    ("fbfdf8f1f5ecffffffdbecab97ae6feaf2ddc8da9cacbba08aab5d", "Hinalle Leaflet", 1),
+    ("fdfcfcfbf7e7f0e9e0eee3d5eadaaac4a88ae5cec3cba89a805c5b", "Honey", 10),
+    ("ffffffe1e4e0ede5e0c8d2b99e9f848d8267cbb6d3b891b4b2a0bc", "Honey Grape Juice", 5),
+    ("fdfaf7eed8c5ead5c9ecd9d4d4b4adc3a2a0f3d3e6f2c7d1d9a485", "Large Siege Purple Potion", 10),
+    ("fffffffffffffffffffcf6effdf2cfe3bb94ede1bafae3aac9a37b", "Lemon", 4),
+    ("fffffff8f8f4eee0eceff0dfb4a1a6b168a7c5c9a4af82a4a8589e", "Mastela Fruit", 3),
+    ("ffffffffffffffffffdedad8cdbfa6d4cec9dcd7d5b29077ac9c94", "Meat", 15),
+    ("fffffff3f3f7f3f3f4f7f7f9d8dbe4bebfc4f8e5ddddcfcdbea29b", "Milk", 3),
+    ("ffffffe0d2cfe6dbdeecd2c8c9a282c58a77e3b090f5b384e8ac8a", "Mixed Dish", 5),
+    ("b8b6ade2e2e0eaeaea8d8e817e814cc4c7c0bfc2b68c996c839067", "Monster's Feed", 15),
+    ("ffffffe9ede5c8d1c1d8d0c2ac8d60b19064f7c492f7bb84f2ad79", "Orange", 2),
+    ("fffffffbf7f5fcfbfaffffffddc5b3dac4bbd6c0b3fdcd9be89166", "Orange Potion", 10),
+    ("fffffffffffffcfbfbffffffecdddac08e86e6dbd9ecd5c5d39e92", "Piece of Cake", 10),
+    ("fffffff4f7eeddc5b6b9c6aecbab82c1a67d7c855fde9a76a89c70", "Prickly Fruit", 6),
+    ("fffffffffffffffffffbf6e7ddb58fcc997beed6b9f5dda4e2b185", "Pumpkin", 2),
+    ("f4f2f9f6f1efffffffdad0e2e3aeace5dbe6eca5a4dd7472e79995", "Recovery Potion", 0),
+    ("fffffffbecf8ccdceaf7f0f9e9f2f3bee1ece9e7f0dce6f2aed3e0", "Recovery Stone", 10),
+    ("ffffffd9d4d4ffffffd8cecabba0a09a7578a88989ab858496494d", "Red Herb", 3),
+    ("fffffffbf7f5fcfbfafffefed5c6bad5c2bcc8afa8d7a192ae5441", "Red Potion", 7),
+    ("fefcfafcf3e5f2e9e0edd5b4ddb995d6b193cca795b17b67a37867", "Royal Jelly", 15),
+    ("f1e9e8ebd5d3ffffffc99c9cac7769c7bebf83626e8975628b5e4d", "Salty Rice Cake", 10),
+    ("fcfafadcc0b9ecdfdeb0ab8ea4aa7ca2ae7f735a407a704f716144", "Savory Herb Salad", 1),
+    ("fffffff6e7e7eac4c0fcefede79e98c57577dca7a5bf7f82d4b4b7", "Shrimp", 4),
+    ("fffffffbfafbf0e5dffffffff2f0f0dcd4d3fbf2f3ebc8b3ebdbd5", "Small Healing Potion", 1),
+    ("fffffff6e7dfffffffffffffb4a6b2f0eff6f9f9fcdddbe9f3f3fa", "Small Mana Potion", 1),
+    ("fffffffffefaebd7ccffffffe8ccbce6b086f2e0d0dda278e6a57c", "Special Royal Jelly Herbal Tea", 5),
+    ("ffffffffffffe7e4ebfffffff5f0eec8b9c1bbbda4b5b0cc867476", "Steamed Ancient Lips", 5),
+    ("f6e6e7e4adb0fcf9fae9c5c7e87b7ae69a9ae3c1c3e68581e29d8f", "Strawberry", 2),
+    ("fffffffffffffffffff2d2bfbd7962bd9c97dab1a4c98062bf715a", "Sweet Potato", 2),
+    ("fffffffffffffffffff4eeecd2af97e2d1c4ffffffb3927bd3b096", "Well-Baked Cookie", 3),
+    ("fffffffffffff1f1f1f8f8f8c5c8c5c2c4c4c1c4c4c0cac8838e86", "White Herb", 7),
+    ("fffffffaf6f4fcfbfafffefed0ccbaccccc7bfbfbfeaebf3a8a8c2", "White Potion", 15),
+    ("fdfbfafaf1eaffffffffffffead9cde8ddd7ffffffe6d5d8e8d2ce", "WoE Blue Potion", 8),
+    ("fffffff2e8e2f8f5f5dfc6c4dfc7c3e7dbdde7d4d4eac0b5d3988a", "WoE Violet Potion", 8),
+    ("fcf6ebefe1dbffffffe6d3cad2c0c2f1f0fbfdfefedfe1f6d5d6f4", "WoE White Potion", 8),
+    ("ffffffd2cdc4e1ddd9c4c0b7bd8f50895c30c9b698b88c50ad814a", "Yellow Herb", 5),
+    ("fffffffbf7f5fcfbfafffefed8c9bdd8ccc2d3c9b1f3d282dea642", "Yellow Potion", 13),
+    ("fffffff1f4e7eff3defdf9ecf1d6989b9951eecb89f9eea5c7964f", "Yggdrasil Berry", 30),
+    ("ffffffffffffffffffdbdbd97c7c6a95958cc5c5bf646451737366", "Yggdrasil Seed", 30),
+];
+
+/// The weight of one piece of the item, where its icon is one of `POT_WEIGHTS` and no item of
+/// another weight is as close.
+pub fn piece_weight(sig: &Sig) -> Option<u32> {
+    let near: Vec<u32> = POT_WEIGHTS.iter().filter_map(|(h, _, w)| (distance(&sig_from_hex(h)?, sig) <= KNOWN_NEAR).then_some(*w)).collect();
+    let w = *near.first()?;
+    near.iter().all(|x| *x == w).then_some(w)
+}
+
 /// A known item is read within this of its signature (Cheese 2 to 24, the Blue Herb up to 52, the
 /// Fly Wing up to 42). `SAME_ITEM` is too wide for a name: an Orange Potion lies 378 from Cheese
 /// and another yellow food 240, and both would count as SP potions.
@@ -546,7 +636,10 @@ struct Tracked {
     at: f64,
     icon: Rgba,
     votes: Votes,
-    /// How often each weight per piece was seen when only this item went down (see `weight`).
+    /// The weight of one piece where the icon is a known item (`piece_weight`).
+    piece: Option<u32>,
+    /// For any other item: how often each weight per piece was seen when only this item went
+    /// down (see `weight`).
     unit_votes: Vec<(u32, u32)>,
     /// Missing from the inventory since, and on how many reads in a row (see `observe_with`).
     missing: Option<(f64, u32)>,
@@ -558,9 +651,13 @@ struct Tracked {
 }
 
 impl Tracked {
-    /// The weight of one piece, once the same value was seen a few times and clearly most often
-    /// (a pickup in the same gap shows as some other value).
+    /// The weight of one piece: fixed for a known item; for any other once the same value was
+    /// seen a few times and clearly most often (a pickup in the same gap shows as some other
+    /// value).
     fn unit_weight(&self) -> Option<u32> {
+        if self.piece.is_some() {
+            return self.piece;
+        }
         let total: u32 = self.unit_votes.iter().map(|v| v.1).sum();
         let best = self.unit_votes.iter().max_by_key(|v| v.1)?;
         (best.1 >= 3 && best.1 * 10 >= total * 4).then_some(best.0)
@@ -605,8 +702,8 @@ pub struct Stock {
     pub age: f64,
     /// The count of each item found, in the order of the signatures asked for.
     pub parts: Vec<u32>,
-    /// Weight of all of them and weight used up per hour, once every used item's weight per
-    /// piece is known.
+    /// Weight of all of them and weight used up per hour: count times the weight of one piece,
+    /// once that is known for every item counted (and used).
     pub weight: Option<f64>,
     pub weight_per_h: Option<f64>,
     /// Pieces used in the window the pace rests on, and the seconds of that window (0: no use
@@ -785,6 +882,7 @@ impl PotWatch {
                         at: now,
                         icon: s.icon.clone(),
                         votes: Votes::default(),
+                        piece: piece_weight(&s.sig),
                         unit_votes: Vec::new(),
                         missing: None,
                         pending: None,
@@ -847,9 +945,10 @@ impl PotWatch {
         (std::mem::take(&mut self.watched), std::mem::take(&mut self.fresh))
     }
 
-    /// The inventory weight read with the counts just observed. When exactly one item went down
-    /// by `n` pieces and the weight fell by a multiple of `n`, that is the weight of one piece
-    /// (a pickup in the same gap would show as some other value, see `unit_weight`).
+    /// The inventory weight read with the counts just observed, for items whose weight is not
+    /// known (`piece_weight`): when exactly one item went down by `n` pieces and the weight fell
+    /// by a multiple of `n`, that is the weight of one piece (a pickup in the same gap would show
+    /// as some other value, see `unit_weight`).
     pub fn weight(&mut self, now: f64, weight: Option<u32>) {
         if let (Some(w), Some((t0, w0)), [(id, n)]) = (weight, self.last_weight, self.last_drops.as_slice()) {
             let d = w0 as i64 - w as i64;
@@ -1228,8 +1327,44 @@ mod tests {
     }
 
     #[test]
-    fn learns_the_weight_of_one_potion() {
-        let slot = |count| Slot { index: 0, sig: sig(BLUE_HERB), count, icon: Rgba::new(24, 24) };
+    fn known_potions_weigh_their_count_at_once() {
+        // Items as read in the players' inventories: their weight from the client's item texts.
+        assert_eq!(piece_weight(&sig(BLUE_HERB)), Some(7));
+        assert_eq!(piece_weight(&sig("fffffffffffffffffff8f8f89493b45f609aa0a2ba847fcf5e5897")), Some(7));
+        assert_eq!(piece_weight(&sig(CHEESE)), Some(5));
+        assert_eq!(piece_weight(&sig("fffffffffffffffffffef1dafad7aaefc8a0f4d3b2f8e4b5e7bd9b")), Some(5));
+        assert_eq!(piece_weight(&sig(RED_POTION)), Some(7));
+        assert_eq!(piece_weight(&sig(HONEY)), Some(10));
+        assert_eq!(piece_weight(&sig(CARROT)), Some(2));
+        assert_eq!(piece_weight(&sig("fffffffaf6f4fcfbfaffffffd3c9bacdc7c3b7b7c4c9c7e5928fb8")), Some(15), "Blue Potion");
+        assert_eq!(piece_weight(&sig("fffffffbf7f5fcfbfaffffffddc5b3dac4bbcdb9affdcd9be9956c")), Some(10), "Orange Potion");
+        assert_eq!(piece_weight(&sig("fffffffffffff1f1f1f8f8f8c5c8c5c2c4c4b3babdc0cac885908a")), Some(7), "White Herb");
+        assert_eq!(piece_weight(&sig("fffffff1f4e7eff3defdf9ecf1d6989b9951eec388f9eea5cb9c56")), Some(30), "Yggdrasil Berry");
+        // No potion, or none the table knows: no weight from it.
+        assert_eq!(piece_weight(&sig(FLY_WING)), None);
+        assert_eq!(piece_weight(&sig(BLUE_POTION)), None);
+        // Entries of different weight are far enough apart for the reads to tell them.
+        let all: Vec<(Sig, u32)> = POT_WEIGHTS.iter().map(|(h, _, w)| (sig(h), *w)).collect();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(a.1 == b.1 || distance(&a.0, &b.0) > KNOWN_NEAR, "{} {}", sig_hex(&a.0), sig_hex(&b.0));
+            }
+        }
+        // 200 Blue Herbs and 40 Cheese weigh 1,600 from the first read on, no weight read needed.
+        let mut w = PotWatch::default();
+        let herbs = Slot { index: 0, sig: sig(BLUE_HERB), count: 200, icon: Rgba::new(24, 24) };
+        let cheese = Slot { index: 1, sig: sig(CHEESE), count: 40, icon: Rgba::new(24, 24) };
+        w.observe(0.0, &[herbs, cheese], true);
+        let st = w.stock(&[sig(BLUE_HERB), sig(CHEESE)], 0.0).unwrap();
+        assert_eq!(st.weight, Some(1600.0));
+        assert_eq!(st.weight_now(), Some(1600.0));
+    }
+
+    #[test]
+    fn measures_the_weight_of_an_unknown_item() {
+        // An item the table does not know (the made-up Blue Potion): its weight per piece from
+        // the inventory weight as it is taken.
+        let slot = |count| Slot { index: 0, sig: sig(BLUE_POTION), count, icon: Rgba::new(24, 24) };
         let mut w = PotWatch::default();
         let (mut now, mut count, mut weight) = (0.0, 200, 2000u32);
         for k in 0..12 {
@@ -1240,7 +1375,7 @@ mod tests {
             // Every third gap a pickup (+13) comes in the same moment: another value.
             weight = weight - 7 + if k % 3 == 2 { 13 } else { 0 };
         }
-        let st = w.stock(&[sig(BLUE_HERB)], now).unwrap();
+        let st = w.stock(&[sig(BLUE_POTION)], now).unwrap();
         assert_eq!(st.weight, Some(7.0 * st.count as f64));
         assert!(st.weight_per_h.unwrap() > 0.0);
     }

@@ -309,9 +309,10 @@ pub struct PotItem {
     pub removed: bool,
 }
 
-/// The weight of the autopot's potions a character carries now: in pots mode, once the weight of
-/// one piece of each is known. They are drunk while hunting, so they never fill the inventory.
-/// `None` otherwise (pots mode off, no potion known yet, weights still being learnt).
+/// The weight of the autopot's potions a character carries now: in pots mode, their counts times
+/// the weight of one piece (see `pots::piece_weight`). They are drunk while hunting, so they never
+/// fill the inventory. `None` otherwise (pots mode off, no potion known yet, not counted yet, or
+/// one whose weight is still being measured).
 fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::TelegramConfig, name: &str, now: f64) -> Option<f64> {
     if !cfg.pots_active(name) {
         return None;
@@ -319,6 +320,16 @@ fn pot_load(pots: &grindwatch::pots::PotWatch, cfg: &grindwatch::config::Telegra
     let stocks: Vec<grindwatch::pots::Stock> = [false, true].into_iter().map(|hp| cfg.pot_sigs(name, hp)).filter(|s| !s.is_empty()).map(|s| pots.stock(&s, now)).collect::<Option<_>>()?;
     let load = stocks.iter().map(|s| s.weight_now()).sum::<Option<f64>>()?;
     (!stocks.is_empty()).then_some(load)
+}
+
+/// Why the weight of the autopot's potions is not known in pots mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotWeightGap {
+    /// The inventory has not shown them since the start: their counts are not known.
+    Uncounted,
+    /// One of them is no item the tracker knows the weight of (`pots::piece_weight`): the weight
+    /// of one piece is measured from the inventory weight while the autopot takes them.
+    Measuring,
 }
 
 /// An elemental converter the character's autohunt uses: icon and count once the inventory
@@ -394,9 +405,9 @@ pub struct CharView {
     pub pots_auto: bool,
     pub pots_active: bool,
     /// In pots mode: the weight without the autopot's potions once their weight is known, and
-    /// whether it is still being learnt (potions known, the weight of one piece not yet).
+    /// why it is not known yet where the potions are.
     pub loot_weight: Option<u32>,
-    pub pot_weight_learning: bool,
+    pub pot_weight_gap: Option<PotWeightGap>,
     /// What that weight gains per hour: the loot alone (what drinking takes off is added back).
     pub loot_per_h: Option<f64>,
     /// (current, max, seconds since read) from the inventory window.
@@ -1197,6 +1208,9 @@ struct Client {
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
+    /// Where the minimap was when its coordinates were last read, for this size of the picture:
+    /// read there first (the market scans of an open store come five times a second).
+    minimap_at: Option<((u32, u32), (u32, u32))>,
     /// `map` came from the minimap's picture, not from its name: good enough for hunting maps,
     /// but two maps may look alike (Sograt Desert and Prontera Market Street did).
     map_by_minimap: bool,
@@ -1461,6 +1475,7 @@ impl Client {
             map_fresh: false,
             minimap_learnt: None,
             label_at: None,
+            minimap_at: None,
             map_by_minimap: false,
             autohunt: None,
             loading: false,
@@ -3914,6 +3929,14 @@ impl Engine {
         let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
         watch.hunting = hunting;
+        // Where the character stands (the coordinates under the minimap): a store read in this
+        // scan goes out with it, its merchant within sight of there. Read where the minimap was
+        // last (exact or nothing: the digits are only there with the minimap), else looked for.
+        let size = (frame.w, frame.h);
+        let last = c.minimap_at.filter(|(sz, _)| *sz == size).map(|(_, at)| at);
+        let coords = last.and_then(|at| grindwatch::minimap::position(frame, at).map(|xy| (at, xy))).or_else(|| grindwatch::minimap::coordinates(frame));
+        watch.position = coords.map(|(_, xy)| xy);
+        let position = watch.position;
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
         // Test mode for the market reading (`debug/markt-test.flag`): the scans are recorded as a
         // walk to replay in `debug/markt-test/` (`grindwatch::marketrec`, `examples/walkreplay.rs`).
@@ -3959,6 +3982,7 @@ impl Engine {
                         affixes: o.row.affixes,
                         cards: o.row.cards,
                         source: grindwatch::market::SEARCH.to_string(),
+                        pos: None,
                         seen_at: at,
                     })
                     .collect(),
@@ -3985,6 +4009,7 @@ impl Engine {
                 slot: self.order.iter().position(|o| *o == id).unwrap_or(self.order.len()),
                 char: self.clients.get(&id).and_then(|c| c.name.clone()),
                 map: map.clone(),
+                position,
                 run: self.wall0.format("%Y-%m-%d %H:%M:%S").to_string(),
                 wall: chrono::Local::now(),
                 tick: now,
@@ -3999,7 +4024,7 @@ impl Engine {
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
-            let (shop, merchant) = (out.shop.clone(), out.merchant.clone());
+            let (shop, merchant, pos) = (out.shop.clone(), out.merchant.clone(), out.pos);
             let checked = std::mem::take(&mut out.checked);
             obs = std::mem::take(&mut out.rows)
                 .into_iter()
@@ -4016,11 +4041,15 @@ impl Engine {
                     affixes: r.affixes,
                     cards: r.cards,
                     source: String::new(),
+                    pos,
                     seen_at: at,
                 })
                 .collect();
         }
         if let Some(c) = self.clients.get_mut(&id) {
+            if let Some((at, _)) = coords {
+                c.minimap_at = Some((size, at));
+            }
             match &map {
                 Some(m) => {
                     let waited = c.market_held.take(m, now);
@@ -4788,7 +4817,7 @@ impl Engine {
         // the weight of each is known (each list with what it holds now, see `pot_load`).
         let pot_lists: Vec<&Option<grindwatch::pots::Stock>> = [(&sp_sigs, &sp_stock), (&hp_sigs, &hp_stock)].into_iter().filter(|(s, _)| !s.is_empty()).map(|(_, st)| st).collect();
         let load = pot_lists.iter().map(|s| s.as_ref().and_then(|s| s.weight_now())).sum::<Option<f64>>().filter(|_| !pot_lists.is_empty());
-        let pot_weight_learning = !pot_lists.is_empty() && load.is_none();
+        let pot_weight_gap = (!pot_lists.is_empty() && load.is_none()).then(|| if pot_lists.iter().any(|s| s.is_none()) { PotWeightGap::Uncounted } else { PotWeightGap::Measuring });
         let loot_weight = c.weight.zip(load).map(|((cur, _, _), l)| (cur as f64 - l).max(0.0).round() as u32);
         // What drinking takes off per hour while potions are left: added back, the rest is loot.
         let drunk_per_h: f64 = [&sp_stock, &hp_stock].into_iter().flatten().filter(|s| s.count > 0).filter_map(|s| s.weight_per_h).sum();
@@ -5080,7 +5109,7 @@ impl Engine {
             pots_auto,
             pots_active,
             loot_weight,
-            pot_weight_learning,
+            pot_weight_gap,
             loot_per_h: loot_rate.map(|r| r * 3600.0),
             weight: c.weight.map(|(cur, max, at)| (cur, max, now - at)),
             hp: c.hp.filter(|_| lobby.is_none()),
