@@ -1655,8 +1655,13 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
             }
         }
     }
-    scan.npc = npc_word || (npc_like > 0 && npc_like * 2 >= known);
     let top = scan.rows.iter().flat_map(|r| r.lines.iter()).map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+    // A window titled as another player's store ("Merchant Shop - GeForce") is his, whatever its
+    // prices: an NPC's has no such title. GeForce's 92 Old Blue Box for 9,999 z (an NPC sells
+    // them for 10,000) made his store with a Pupa Card and three costumes an NPC's, and none of
+    // its rows went out (16.10.2026 10:14); a player bought such boxes and the market had none.
+    let player_title = lines.iter().any(|l| l.y < top && store_title(&l.text));
+    scan.npc = npc_shop || (!player_title && (npc_word || (npc_like > 0 && npc_like * 2 >= known)));
     if !scan.own && !scan.npc {
         // The window's title names the merchant ("Merchant Shop - Name"). The store's own title
         // is not in the window, only on the sign above the merchant: anything else up there is
@@ -8101,6 +8106,52 @@ pub(crate) mod tests {
         let junk = window(&[&[("Qwxzy Gizmo", 40.0), ("1 ea", 220.0), ("100,000 z", 300.0)], &[("Vending", 40.0)]]);
         let s = parse_store(&junk, &mut db);
         assert!(s.rows.is_empty() && s.priced == 1 && s.store_like());
+    }
+
+    #[test]
+    fn a_player_store_selling_at_npc_prices_is_a_player_store() {
+        let mut db = Prices::embedded();
+        // GeForce's store as the tracker read it (16.10.2026 10:14:32, 1016-1014328-w0): 92 Old
+        // Blue Box for 9,999 z, inside an NPC's price (twice 5,000 z, less Discount), beside a
+        // Pupa Card and three costumes the NPC list has no price for. Half the rows it knows
+        // the price of at an NPC's price made the whole store an NPC's: not one row went out.
+        let line = |x: f32, y: f32, w: f32, h: f32, t: &str| TextLine { text: t.into(), x, y, w, h };
+        let mut lines = vec![
+            line(16.0, 82.0, 140.0, 13.0, "Merchant Shop—GeForce"),
+            line(77.0, 105.0, 101.0, 16.0, "[Costume] Orbit"),
+            line(76.0, 118.0, 44.0, 13.0, "ing Skull"),
+            line(77.0, 137.0, 185.0, 16.0, "[Costume] Blessin 29, ggg,ggg Z"),
+            line(76.0, 150.0, 62.0, 13.0, "g of Angels"),
+            line(77.0, 169.0, 114.0, 14.0, "[Costume] Giant Sc"),
+            line(76.0, 182.0, 100.0, 13.0, "ythe of Baphomet"),
+            line(218.0, 205.0, 44.0, 12.0, "g,ggg Z"),
+            line(76.0, 207.0, 69.0, 11.0, "old Blue Box"),
+            line(47.0, 235.0, 84.0, 20.0, "95 Pupa Card"),
+            line(205.0, 237.0, 57.0, 12.0, "475,000 z"),
+            line(296.0, 242.0, 71.0, 12.0, "Buying Items"),
+            line(77.0, 265.0, 185.0, 16.0, "[Costume] YOLI Of 29, ggg,ggg Z"),
+            line(80.0, 278.0, 54.0, 13.0, "the Abyss"),
+            line(292.0, 403.0, 96.0, 13.0, "Total : O Zeny"),
+            line(504.0, 403.0, 35.0, 11.0, "Cancel"),
+            line(459.0, 404.0, 20.0, 12.0, "Buy"),
+            line(180.0, 105.0, 81.0, 16.0, "114,999,999 z"),
+            line(193.0, 169.0, 68.0, 14.0, "9,999,999 z"),
+        ];
+        let s = parse_store(&lines, &mut db);
+        assert!(!s.npc && s.usable(), "{:?}", s);
+        assert_eq!(s.kind, Some(StoreKind::Vending));
+        assert_eq!(s.merchant.as_deref(), Some("GeForce"));
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert!(rows.contains(&("Old Blue Box", 9_999)) && rows.contains(&("Pupa Card", 475_000)), "{rows:?}");
+        // The same window with its title bar covered (a tooltip over it) tells no player: its
+        // prices decide, as in an NPC's window.
+        lines.remove(0);
+        assert!(parse_store(&lines, &mut db).npc);
+        // A buying store's title too ("Buying Shop - Name"): someone buying boxes at 9,000 z.
+        let buying = window(&[&[("Buying Shop - Kistenkaeufer", 20.0)], &[("Old Blue Box", 20.0), ("x 50", 220.0), ("9,000 z", 300.0)], &[("Sell", 200.0), ("Cancel", 260.0)]]);
+        let s = parse_store(&buying, &mut db);
+        assert!(!s.npc && s.usable() && s.kind == Some(StoreKind::Buying), "{:?}", s);
+        assert_eq!(s.merchant.as_deref(), Some("Kistenkaeufer"));
     }
 
     /// The game world: dark, a little noise.
