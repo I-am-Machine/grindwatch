@@ -25,6 +25,15 @@ pub const MAX_STATE: usize = 12;
 pub const MAX_LINES: usize = 120;
 pub const MAX_LINE: usize = 600;
 pub const MAX_PICTURE: usize = 200 * 1024;
+/// Lines of the Shop Search kept in the log: it notes every page several times a second and
+/// would push the store's lines out.
+pub const SEARCH_LINES: usize = 20;
+/// The top right corner of the game window sent while the map is not known: the minimap, the
+/// map box under it and the coordinates, also where they sit lower than usual.
+pub const CORNER: (u32, u32) = (180, 250);
+/// What the picture shows: a store window, or that corner.
+pub const PICTURE_STORE: &str = "laden";
+pub const PICTURE_CORNER: &str = "ecke";
 /// The server's folder of reports, next to its database.
 pub const DIR: &str = "markt-meldungen";
 /// Reports the server keeps; beyond, the oldest go.
@@ -44,8 +53,10 @@ pub struct MarketReport {
     pub state: Vec<String>,
     /// The client's last lines of the market log, oldest first.
     pub log: Vec<String>,
-    /// The newest tuning picture of a store window as PNG, base64; empty without one.
+    /// A picture as PNG, base64; empty without one.
     pub png: String,
+    /// What it shows: `PICTURE_STORE` (empty from 1.3.94) or `PICTURE_CORNER`.
+    pub picture: String,
 }
 
 /// The last `max` lines, each cut to `MAX_LINE` characters.
@@ -64,6 +75,7 @@ impl MarketReport {
             state: cut(state, MAX_STATE),
             log: cut(lines, MAX_LINES),
             png: png.filter(|p| p.len() <= MAX_PICTURE).map(base64_encode).unwrap_or_default(),
+            picture: String::new(),
         }
     }
 
@@ -76,6 +88,9 @@ impl MarketReport {
         }
         if self.client.is_empty() || self.client.len() > 20 || !self.client.chars().all(|c| c.is_ascii_digit() || c == '.') {
             return Err("bad client version");
+        }
+        if !["", PICTURE_STORE, PICTURE_CORNER].contains(&self.picture.as_str()) {
+            return Err("bad picture kind");
         }
         let bad = |l: &Vec<String>, max: usize| l.len() > max || l.iter().any(|l| l.chars().count() > MAX_LINE || l.chars().any(|c| c.is_control()));
         if bad(&self.state, MAX_STATE) || bad(&self.log, MAX_LINES) || self.log.is_empty() {
@@ -117,7 +132,11 @@ pub fn store(dir: &Path, r: &MarketReport, png: &[u8], now: chrono::DateTime<chr
         r.install,
         r.window.0,
         r.window.1,
-        if png.is_empty() { "keins" } else { "Ladenfenster (Texte außer Itemzeilen übermalt)" }
+        match (png.is_empty(), r.picture.as_str()) {
+            (true, _) => "keins",
+            (false, PICTURE_CORNER) => "rechte obere Ecke des Spielfensters (Minimap, Map-Kasten, Koordinaten)",
+            _ => "Ladenfenster (Texte außer Itemzeilen übermalt)",
+        }
     );
     for l in r.state.iter().chain([String::new()].iter()).chain(r.log.iter()) {
         text.push_str(l);
@@ -170,8 +189,14 @@ mod tests {
         let again = store(&dir, &bare, &[], now).unwrap();
         assert_ne!(again, stem, "the same second again: a second file, not over the first");
         assert!(dir.join(format!("{again}.txt")).exists() && !dir.join(format!("{again}.png")).exists());
-        // Refused: no PNG, a control character, no log at all, a strange version.
+        // The corner while the map is not known.
+        let corner = MarketReport { picture: PICTURE_CORNER.into(), ..r.clone() };
+        assert!(corner.check().is_ok());
+        let third = store(&dir, &corner, &png, now).unwrap();
+        assert!(std::fs::read_to_string(dir.join(format!("{third}.txt"))).unwrap().contains("Bild: rechte obere Ecke des Spielfensters"));
+        // Refused: no PNG, a control character, no log at all, a strange version or picture.
         for bad in [
+            MarketReport { picture: "bildschirm".into(), ..r.clone() },
             MarketReport { png: base64_encode(b"GIF89a"), ..r.clone() },
             MarketReport { log: vec!["a\u{7}b".into()], ..r.clone() },
             MarketReport { log: Vec::new(), ..r.clone() },

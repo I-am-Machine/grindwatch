@@ -531,7 +531,10 @@ pub struct CharView {
     pub forecast_quality: Vec<(grindwatch::prognose::Kind, grindwatch::prognose::Quality)>,
     /// Seconds until the inventory counts as full (`weight_full`), 0 when it already is.
     pub weight_full_secs: Option<f64>,
-    /// Weight share at which the inventory counts as full (the autohunt setting, 68 %).
+    /// Pots mode: the whole weight is at the limit only because of the potions, so nothing is
+    /// picked up; with the seconds until the autopot has drunk it below (at its usual pace).
+    pub pots_over: Option<Option<f64>>,
+    /// Weight share at which the inventory counts as full (the autohunt's limit, 70 %).
     pub weight_full: f64,
     /// Weight shares for the red warning and the yellow "almost full".
     pub weight_warn: f64,
@@ -1749,6 +1752,29 @@ impl Client {
         self.stats.rt.hunt.last_gain = None;
     }
 
+    /// Keeps the market reading's `notes` of a scan for the report to the market server, as the
+    /// market log writes them. Its clock starts with a store read: an item window alone ("kein
+    /// Shop offen") or the Shop Search, whose rows go out without a map, is no store.
+    fn keep_market_notes(&mut self, notes: &[String], stamp: &str, map_label: &str, now: f64) {
+        if notes.iter().any(|n| n.starts_with("Verkaufsstand") || n.starts_with("Kauf-Shop")) {
+            self.market_since.get_or_insert(now);
+        }
+        // The Shop Search notes every page several times a second: its last ones only.
+        let search = |l: &String| l.contains("  Shop-Suche");
+        for n in notes {
+            let line = format!("{stamp}  ({map_label})  {n}");
+            if search(&line) && self.market_lines.iter().filter(|l| search(l)).count() >= marketreport::SEARCH_LINES {
+                if let Some(i) = self.market_lines.iter().position(search) {
+                    self.market_lines.remove(i);
+                }
+            }
+            self.market_lines.push_back(line);
+        }
+        while self.market_lines.len() > marketreport::MAX_LINES {
+            self.market_lines.pop_front();
+        }
+    }
+
     /// Drops the rows waiting for the map (read somewhere else than where the character is now),
     /// with a line for the market log: they never reach the server, so the log says it.
     fn drop_held(&mut self, why: &str) {
@@ -2605,6 +2631,18 @@ fn pot_label(sig: &grindwatch::pots::Sig) -> String {
         Some(n) => n.to_string(),
         None => format!("Item {}", &grindwatch::pots::sig_hex(sig)[18..30]),
     }
+}
+
+/// Pots mode: the potions alone lift the whole weight (`weight`: current, maximum) over the
+/// limit (`full`, a share), and then the autohunt picks nothing up until the autopot has drunk it
+/// below again. On 16.10.2026 I-Farm-Everything with 649 Cheese picked nothing up from 18:01 to
+/// 18:57 at 70 to 73 %. `Some` with the seconds until the autopot's usual pace (`drunk_per_h`:
+/// weight an hour) takes it below the limit, where known. The storage plan stays with the loot:
+/// emptying it would not help.
+fn full_by_pots(weight: Option<(u32, u32, f64)>, loot_weight: Option<u32>, full: f64, drunk_per_h: Option<f64>) -> Option<Option<f64>> {
+    let (cur, max, _) = weight?;
+    let limit = max as f64 * full;
+    (cur as f64 >= limit && (loot_weight? as f64) < limit).then(|| drunk_per_h.filter(|r| *r > 0.0).map(|r| (cur as f64 - limit) / r * 3600.0))
 }
 
 fn hunt_line(
@@ -3712,12 +3750,13 @@ impl Engine {
         // restart no place is remembered: on 16.10.2026 the shopping character's store rows
         // waited for the map from 15:57 on (5 of 19 pictures of the market found the box, the
         // usual place read 19).
+        // Nor there: under the minimap where it was found (a picture with more above the game's).
+        let minimap = grindwatch::minimap::find(&frame);
         let usual = match (label, loading || confirming) {
-            (None, false) => hud::usual_map_label(&frame),
+            (None, false) => hud::usual_map_label(&frame).or_else(|| minimap.and_then(|at| hud::map_label_under(&frame, at))),
             _ => None,
         };
         // Without the name box (the classic look): the map by its minimap, if it is known.
-        let minimap = grindwatch::minimap::find(&frame);
         let by_minimap = match (label, &usual, loading || confirming) {
             (None, None, false) => by_minimap_at(&frame, minimap, &self.map_book),
             _ => None,
@@ -4048,7 +4087,13 @@ impl Engine {
         }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
-        let Some(name) = c.name.clone() else { return };
+        let Some(name) = c.name.clone() else {
+            // Stores need no name: a character whose name is not read (yet) has its stores read
+            // here too, not only while its window is in front (`market_front`).
+            let shop_dur = self.market_scan(id, &frame, now);
+            perf::add(Stage::OcrMap, shop_dur);
+            return;
+        };
         if !c.portrait_tried {
             c.portrait_tried = true;
             if let Ok(img) = load_png_rgba(&portrait_path(&name)) {
@@ -4534,13 +4579,7 @@ impl Engine {
         let map_label = map.clone().unwrap_or_default();
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_out += obs.len();
-            if !notes.is_empty() {
-                c.market_since.get_or_insert(now);
-                c.market_lines.extend(notes.iter().map(|n| format!("{stamp}  ({map_label})  {n}")));
-                while c.market_lines.len() > marketreport::MAX_LINES {
-                    c.market_lines.pop_front();
-                }
-            }
+            c.keep_market_notes(&notes, &stamp, &map_label, now);
             if let Some((img, _)) = &out.capture {
                 c.market_picture = grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok();
             }
@@ -5009,11 +5048,24 @@ impl Engine {
             format!("Erster Eintrag im Markt-Protokoll vor {} s", (now - c.market_since.unwrap_or(now)) as i64),
         ];
         let lines: Vec<String> = c.market_lines.iter().cloned().collect();
-        let picture = c.market_picture.take();
-        let r = marketreport::MarketReport::new((w.w, w.h), &state, &lines, picture.as_deref());
-        let with_picture = !r.png.is_empty();
+        let store_picture = c.market_picture.take();
+        // Rows waiting for the map: the top right corner (minimap, map box, coordinates) says why
+        // the map was not read; else the newest store window.
+        let no_map = !(c.map.is_some() && c.map_fresh) || !c.market_held.is_empty();
+        let (kind, picture) = if no_map {
+            let (cw, ch) = (marketreport::CORNER.0.min(w.w), marketreport::CORNER.1.min(w.h));
+            let corner = self.grab(id, (w.w - cw) as i32, 0, cw, ch).and_then(|img| grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok());
+            (marketreport::PICTURE_CORNER, corner)
+        } else {
+            (marketreport::PICTURE_STORE, store_picture)
+        };
+        let mut r = marketreport::MarketReport::new((w.w, w.h), &state, &lines, picture.as_deref());
+        if !r.png.is_empty() {
+            r.picture = kind.to_string();
+        }
+        let with_picture = if r.png.is_empty() { "ohne Bild" } else if no_map { "mit Bild der Minimap-Ecke" } else { "mit Ladenbild" };
         grindwatch::market::market_report(r);
-        Some(format!("Meldung an den Marktserver geschickt ({} Zeilen, {}, noch keine Ladenzeile rausgegangen)", lines.len(), if with_picture { "mit Ladenbild" } else { "ohne Bild" }))
+        Some(format!("Meldung an den Marktserver geschickt ({} Zeilen, {with_picture}, noch keine Ladenzeile rausgegangen)", lines.len()))
     }
 
     /// One line of the name log (`debug/namen-protokoll.txt`) for a client without a name, or
@@ -5671,7 +5723,7 @@ impl Engine {
         // Corrected by how the "inventory full" forecasts of this character did so far.
         let full_factor = self.forecasts.factor(vname, grindwatch::prognose::Kind::Full).unwrap_or(1.0);
         let weight_rate = weight_per_h.map(|(r, _)| r / 3600.0 / full_factor);
-        // Counted down to the autohunt's limit (68 %), and only while autohunt runs: without it
+        // Counted down to the autohunt's limit (70 %), and only while autohunt runs: without it
         // nothing is picked up and the inventory never fills.
         let full = self.cfg.weight_full_pct / 100.0;
         // A character that picks nothing up while hunting never fills its inventory either (not
@@ -5682,7 +5734,9 @@ impl Engine {
             .flatten()
             .filter_map(|s| s.weight_per_h.or_else(|| s.rate.map(|r| r * loot::MIN_POT_WEIGHT)))
             .sum();
-        let below_full = c.weight.is_some_and(|(cur, max, _)| (loot_weight.unwrap_or(cur) as f64) < max as f64 * full);
+        // By the whole weight, potions too: the autohunt picks nothing up above its limit, and a
+        // character over it only because of its potions would else be told "lootet nicht".
+        let below_full = c.weight.is_some_and(|(cur, max, _)| (cur as f64) < max as f64 * full);
         let no_loot = loot_off || (c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h));
         // The weight without the potions gains what is picked up.
         let loot_rate = loot_weight.and(weight_rate).filter(|_| c.weight_pots);
@@ -5707,6 +5761,7 @@ impl Engine {
             _ => None,
         };
         forecast_raw[grindwatch::prognose::Kind::Full.index()] = weight_full_secs.map(|s| s / full_factor);
+        let pots_over = (c.autohunt == Some(AutoHunt::On) && !no_loot).then(|| full_by_pots(c.weight, loot_weight, full, pot_weight.map(|p| p.1))).flatten();
         let mut spark = Vec::new();
         if let Some(&(t_end, _)) = st.hist.back() {
             let at = |t: f64| st.hist.iter().rev().find(|e| e.0 <= t).map(|e| e.1);
@@ -5954,6 +6009,7 @@ impl Engine {
             forecast_raw,
             forecast_quality: grindwatch::prognose::Kind::ALL.iter().filter_map(|k| Some((*k, self.forecasts.quality(vname, *k)?))).collect(),
             weight_full_secs,
+            pots_over,
             weight_full: full,
             weight_warn: self.cfg.weight_red_pct / 100.0,
             weight_soon: self.cfg.weight_yellow_pct / 100.0,
@@ -6968,6 +7024,20 @@ mod tests {
     }
 
     #[test]
+    fn potions_over_the_limit_keep_the_autohunt_from_picking_up() {
+        // I-Farm-Everything at 18:25: 3.998 of 5.500, 3.245 of it Cheese, drunk at 960 an hour.
+        let w = Some((3998, 5500, 0.0));
+        let s = full_by_pots(w, Some(753), 0.70, Some(960.0)).unwrap().unwrap();
+        assert!((s - 148.0 / 960.0 * 3600.0).abs() < 1.0, "{s}");
+        // The pace not known: full by the potions all the same.
+        assert_eq!(full_by_pots(w, Some(753), 0.70, None), Some(None));
+        // Below the limit, the loot itself over it (full as ever), or no potions counted.
+        assert_eq!(full_by_pots(Some((3800, 5500, 0.0)), Some(555), 0.70, Some(960.0)), None);
+        assert_eq!(full_by_pots(w, Some(3900), 0.70, Some(960.0)), None);
+        assert_eq!(full_by_pots(w, None, 0.70, Some(960.0)), None);
+    }
+
+    #[test]
     fn the_fullest_inventory_comes_first() {
         let v = |name: &str, weight: Option<(u32, u32, f64)>| CharView { name: name.into(), weight, ..Default::default() };
         let mut views = vec![
@@ -7716,6 +7786,28 @@ mod tests {
         c.lobby_step(300.0, Seen::Lobby);
         c.lobby_step(306.0, Seen::Lobby);
         assert_eq!(c.market_drops.len(), 1);
+    }
+
+    /// The report's clock starts with a store read, not with an item window of the own gear or
+    /// the Shop Search (16.10.2026 19:14: the own tracker reported its Hill Patrol Boots in
+    /// Nordfeld Cave 2F); the Shop Search's many lines leave room for the store's.
+    #[test]
+    fn the_market_report_waits_for_a_store() {
+        let mut c = hunting("JustSage");
+        let window = "Item-Fenster: Hill Patrol Boots, Affixe: FLEE +15, kein Shop offen, nicht zugeordnet".to_string();
+        c.keep_market_notes(&[window], "16.10. 19:11:18", "Nordfeld Cave 2F", 10.0);
+        let search = |i: u32| format!("Shop-Suche (Verkauf): {i} Zeilen gelesen");
+        for i in 0..30 {
+            c.keep_market_notes(&[search(i)], "16.10. 19:25:13", "", 20.0 + i as f64);
+        }
+        assert_eq!(c.market_since, None);
+        c.keep_market_notes(&["Verkaufsstand: Händler Marty (Pixel), 3 Zeilen, 0 neu".to_string()], "16.10. 19:25:34", "", 60.0);
+        c.keep_market_notes(&["Map nicht frisch gelesen: 23 Zeilen warten auf sie".to_string()], "16.10. 19:25:55", "", 61.0);
+        assert_eq!(c.market_since, Some(60.0));
+        let lines: Vec<&String> = c.market_lines.iter().collect();
+        assert_eq!(lines.iter().filter(|l| l.contains("Shop-Suche")).count(), marketreport::SEARCH_LINES);
+        assert!(lines[1].ends_with(&search(10)), "the oldest search lines went: {lines:?}");
+        assert!(lines[0].contains("Hill Patrol Boots") && lines.last().unwrap().contains("23 Zeilen warten"));
     }
 
     #[test]

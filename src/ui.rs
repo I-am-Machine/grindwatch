@@ -424,6 +424,27 @@ fn full_tip_plain(c: &CharView) -> String {
     if c.no_loot {
         return NO_LOOT_TIP.into();
     }
+    if let (Some(free_in), Some((cur, max, _))) = (c.pots_over, c.weight) {
+        let max_f = max.max(1) as f64;
+        let loot = c.loot_weight.unwrap_or(0);
+        let when = match free_in {
+            Some(s) => format!("Beim üblichen Tempo des Autopots ist es in etwa {} wieder darunter, dann hebt er wieder auf.", duration_text(s)),
+            None => "Wie schnell der Autopot die Pots trinkt, ist noch nicht gemessen.".to_string(),
+        };
+        return format!(
+            "Voll durch die Pots: mit ihnen wiegt das Inventar {} von {} ({:.0} %), über der Grenze von {:.0} %. Darüber hebt der Autohunt nichts auf. Die Pots wiegen {}, ohne sie wären es {} ({:.0} %).\n{}\nDamit er sofort wieder aufhebt: {} weniger tragen, etwa Pots ins Lager bringen.",
+            fmt_int(cur as u64),
+            fmt_int(max as u64),
+            cur as f64 * 100.0 / max_f,
+            c.weight_full * 100.0,
+            fmt_int(c.pot_weight.map_or(0.0, |p| p.0).round() as u64),
+            fmt_int(loot as u64),
+            loot as f64 * 100.0 / max_f,
+            when,
+            // (Less a hair: 5.500 times 0.7 is 3.849,99… in floating point.)
+            fmt_int((cur as f64 - max_f * c.weight_full - 1e-6).ceil().max(1.0) as u64)
+        );
+    }
     let source = match c.weight_per_h {
         Some((r, WeightSource::Live)) => format!("Zunahme in dieser Sitzung: {:+.0} pro Stunde (für diese Map gibt es noch keine Daten von früher).", r),
         Some((r, WeightSource::Blend { live_min, hist_h, own })) => format!(
@@ -791,6 +812,8 @@ fn full_cell(c: &CharView) -> (String, Color32) {
     match (c.weight_full_secs, c.weight, c.weight_steady) {
         _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
         _ if c.no_loot => ("lootet nicht".to_string(), MUTED),
+        // Full by its potions: nothing picked up now, but the autopot frees it by itself.
+        _ if c.pots_over.is_some() => ("voll".to_string(), WARN),
         (Some(s), _, _) if s <= 0.0 => ("voll".to_string(), BAD),
         (Some(s), _, _) => (estimated(c, duration_short(s)), if s < 600.0 { BAD } else if s < 1800.0 { WARN } else { TEXT }),
         (None, None, _) if c.basic_short => ("Fenster groß".to_string(), MUTED),
@@ -2054,7 +2077,7 @@ impl App {
         let mut changed = false;
         Self::tg_card(ui, "Nachricht bei", Some(sub), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
-            let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
+            let weight_tip = "Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 70 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.";
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
             Self::tg_rule(ui);
             changed |= Self::tg_setting(ui, "Gewicht erreicht", weight_tip, &mut cfg.weight_66, Some(&mut cfg.weight_high_pct));
@@ -2689,6 +2712,7 @@ impl App {
             let full = match (c.weight_full_secs, c.weight_steady) {
                 _ if c.autohunt == Some(false) => "– (Autohunt aus)".into(),
                 _ if c.no_loot => "lootet nicht".into(),
+                _ if c.pots_over.is_some() => "voll (durch Pots)".into(),
                 (Some(s), _) if s <= 0.0 => "voll".into(),
                 (Some(s), _) => estimated(c, duration_text(s)),
                 // Pots mode: how much room is left without the potions.
@@ -3255,6 +3279,7 @@ impl App {
                 let full = full_cell(c);
                 // Pots mode: the room left without the potions while nothing comes in.
                 let full_sub = match free_without_pots(c) {
+                    _ if c.pots_over.is_some() => "durch Pots".to_string(),
                     Some(free) if c.autohunt != Some(false) && !c.no_loot && c.weight_full_secs.is_none() && c.weight_steady => format!("{} frei", fmt_int(free as u64)),
                     _ => String::new(),
                 };
@@ -3689,7 +3714,7 @@ mod tests {
             pots_on: true,
             conv_on: true,
             weight: Some((3998, 5500, 0.0)),
-            weight_full: 0.68,
+            weight_full: 0.70,
             weight_warn: 0.6,
             weight_soon: 0.5,
             inv_view: InvView::Potions,
@@ -3700,7 +3725,7 @@ mod tests {
     #[test]
     fn the_farmers_pots_line() {
         // Before: the Cheese was taken out as loot, Blue Herbs listed only: not seen, the potions
-        // not counted, the whole weight over 68 %.
+        // not counted, the whole weight over the limit (70 %).
         let mut c = farmer();
         c.pot_weight_gap = Some(PotWeightGap::Uncounted);
         c.weight_full_secs = Some(0.0);
@@ -3717,6 +3742,14 @@ mod tests {
         let (share, of, ..) = after_pots(&c).unwrap();
         assert_eq!((share.as_str(), of.as_str()), ("14 %", "753/5.500"));
         assert_ne!(full_cell(&c).0, "voll");
+        // Over the limit only by the Cheese (72,7 % with 3.245 of it): nothing is picked up
+        // (none from 18:01 to 18:57), full by the potions, free again once 148 are drunk.
+        c.pot_weight = Some((3245.0, 192.0 * 5.0));
+        c.pots_over = Some(Some((3998.0 - 5500.0 * 0.70) / (192.0 * 5.0) * 3600.0));
+        assert_eq!(full_cell(&c), ("voll".to_string(), WARN));
+        let tip = full_tip_plain(&c);
+        assert!(tip.starts_with("Voll durch die Pots") && tip.contains("(73 %)") && tip.contains("in etwa 9 min") && tip.contains("148 weniger") && tip.contains("wiegen 3.245"), "{tip}");
+        c.pots_over = None;
         // The Blue Herbs gone and no other SP item in the whole potion tab: none left, not
         // "not seen yet".
         c.pots = Some((0, None, 0.0));

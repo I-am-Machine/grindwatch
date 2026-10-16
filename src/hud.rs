@@ -261,6 +261,24 @@ pub fn usual_map_label(frame: &Rgba) -> Option<String> {
     read_map_label(&frame.crop(x as i32, y as i32, w, h)).and_then(|t| crate::mapnames::canonical(&t))
 }
 
+/// Where the box's text area lies from the minimap's square (`minimap::find`): 2 px right of and
+/// 146 px under it, as `USUAL_LABEL` is for the minimap at its usual place.
+const LABEL_UNDER_MINIMAP: (u32, u32) = (2, 146);
+
+/// The map's name read under the minimap at `minimap`, as `usual_map_label` reads it at the usual
+/// place: for a picture whose minimap is not where the game's own look draws it. On 16.10.2026 a
+/// player's client (a picture of 1920 x 1113) read its maps by the dark box on farm maps, but
+/// never over the market's light paving, where only the usual place is left; its 23 store rows
+/// waited for the map until they were dropped, while its position under the minimap read fine.
+pub fn map_label_under(frame: &Rgba, minimap: (u32, u32)) -> Option<String> {
+    let (_, _, w, h) = USUAL_LABEL;
+    let (x, y) = (minimap.0 + LABEL_UNDER_MINIMAP.0, minimap.1 + LABEL_UNDER_MINIMAP.1);
+    if x + w > frame.w || y + h > frame.h {
+        return None;
+    }
+    read_map_label(&frame.crop(x as i32, y as i32, w, h)).and_then(|t| crate::mapnames::canonical(&t))
+}
+
 /// State of the in-game autohunt toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoHunt {
@@ -551,6 +569,24 @@ mod tests {
         }
         // No box there: no name (a plain picture, the box's place without text).
         assert_eq!(usual_map_label(&filled(440, 240, [214, 209, 196])), None);
+    }
+
+    /// The same market picture with 33 more rows above the game's (a picture of 1920 x 1113, a
+    /// player's client on 16.10.2026): the usual place holds the minimap's foot, no name; under
+    /// the minimap found, the name reads.
+    #[test]
+    fn reads_the_map_under_the_minimap_found() {
+        crate::skip_without_fixtures!();
+        let market = load_png_rgba(&crate::testdata::path().join("hud_markt_hell.png")).unwrap();
+        let mut lower = filled(market.w, market.h + 33, [30, 30, 30]);
+        paste(&mut lower, &market, 0, 33);
+        assert_eq!((map_label_box(&lower), usual_map_label(&lower)), (None, None));
+        let at = crate::minimap::find(&lower).expect("the minimap");
+        assert_eq!(crate::minimap::find(&market).map(|(x, y)| (x, y + 33)), Some(at));
+        assert_eq!(map_label_under(&lower, at).as_deref(), Some("Prontera Market Street"));
+        assert_eq!(map_label_under(&market, crate::minimap::find(&market).unwrap()).as_deref(), Some("Prontera Market Street"));
+        // A minimap so low that the box would leave the picture: nothing.
+        assert_eq!(map_label_under(&market, (at.0, market.h - 150)), None);
     }
 
     /// The text area of a map box with `text` as the client draws it: centred, yellow over a
