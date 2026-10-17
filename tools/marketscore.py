@@ -182,8 +182,17 @@ def main():
                     fail("options_wrong", stem, f"read {o!r} which is not an option of {w['item_title']!r}")
             if w["item_forged"]:
                 c["forged_total"] += 1
+                # "maker=Name; stars=...", or the maker alone (179119, 179437).
                 maker = re.search(r"maker=([^;]+)", w["item_forged"])
-                if maker and key(info.get("maker")) == key(maker.group(1)):
+                want_m = (maker.group(1) if maker else w["item_forged"]).strip()
+                got_m = info.get("maker") or ""
+                # A title the window cut shows the maker in part ("Bon..."; "Sellroys..." may
+                # hold the genitive s already): right when the maker starts so.
+                if got_m.endswith("..."):
+                    ok = len(key(got_m)) >= 2 and (key(want_m) + "s").startswith(key(got_m))
+                else:
+                    ok = key(got_m) == key(want_m)
+                if ok:
                     c["forged_ok"] += 1
                 else:
                     fail("forged", stem, f"{w['item_forged']!r} read maker {info.get('maker')!r}")
