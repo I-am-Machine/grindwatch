@@ -4410,6 +4410,7 @@ mod tests {
             wake: None,
             log: None,
             hint_gap: update::HINT_GAP,
+            retries: &update::INSTALL_RETRIES,
         });
         // One after another, as trackers come: a connection takes one of the two places until
         // its request is read.
@@ -4506,6 +4507,7 @@ mod tests {
             wake: None,
             log: Some(log.clone()),
             hint_gap: update::HINT_GAP,
+            retries: &update::INSTALL_RETRIES,
         });
         let wait_for = |what: &str, done: &dyn Fn(&update::State) -> bool| {
             let t = Instant::now();

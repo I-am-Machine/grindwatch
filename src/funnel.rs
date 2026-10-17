@@ -219,16 +219,22 @@ fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approv
 
 /// How long one ingress may take to answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
-/// The first look after Funnel is set up, then one every `LOOK_EVERY`.
+/// The first look after Funnel is set up, then one every `LOOK_EVERY`. Until 1.3.180 every ten
+/// minutes: on 2026-10-17 Funnel died at 21:08, a look at 21:07 still saw it, the next at 21:18,
+/// and trackers failed their updates in between. A look is one DNS request and one small request
+/// per ingress address.
 pub const FIRST_LOOK: Duration = Duration::from_secs(120);
-pub const LOOK_EVERY: Duration = Duration::from_secs(600);
+pub const LOOK_EVERY: Duration = Duration::from_secs(120);
 /// A look that reached nobody is repeated after this pause before Funnel is set up again.
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(30);
 /// Looks after setting Funnel up again, counted from that moment (the ingress addresses took
 /// up to two minutes to find the node again).
 pub const AFTER_HEAL: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(180)];
-/// Funnel is set up again by itself at most this often.
-pub const HEAL_GAP: Duration = Duration::from_secs(1800);
+/// Funnel is set up again by itself at most this often. Until 1.3.180 half an hour: on 2026-10-17
+/// Funnel died again at 21:40, 22 minutes after the attempt that had healed it, and stayed down
+/// until 21:50 for that rule alone. Both times this PC had lost its IPv6 address for a few seconds
+/// shortly before (Windows: NCSI "NoGlobalAddress" at 21:07 and 21:30, also 2026-10-16 11:14).
+pub const HEAL_GAP: Duration = Duration::from_secs(600);
 /// How long the commands of an attempt may take.
 const HEAL_WAIT: Duration = Duration::from_secs(30);
 /// The history of the watch in the data folder.
@@ -871,12 +877,12 @@ mod tests {
 
     #[test]
     fn the_watch_heals_an_outage() {
-        // Reachable, then no ingress (17:12), again after half a minute: Funnel set up again; one
+        // Reachable, then no ingress (17:04), again after half a minute: Funnel set up again; one
         // minute later still nothing, after three minutes two of three, then all.
         let (seen, reach, heals) = drive(vec![UP3, down(), down(), down(), Check::Up { reached: 2, of: 3 }, UP3, UP3]);
         let times: Vec<u64> = seen.iter().map(|(t, _)| *t).collect();
-        assert_eq!(times, vec![120, 720, 750, 810, 930, 1530, 2130]);
-        assert_eq!(heals, vec![750], "once, after the second look");
+        assert_eq!(times, vec![120, 240, 270, 330, 450, 570, 690]);
+        assert_eq!(heals, vec![270], "once, after the second look");
         let lines: Vec<Vec<String>> = seen.into_iter().map(|(_, l)| l).collect();
         assert_eq!(lines[0], vec!["Öffentlich erreichbar (3 von 3 Ingress-Adressen antworten)"]);
         assert_eq!(lines[1], vec!["Öffentlich gestört: 185.40.234.37: keine Verbindung"]);
@@ -888,31 +894,32 @@ mod tests {
             ]
         );
         assert!(lines[3].is_empty(), "still down: no new line");
-        assert_eq!(lines[4], vec![format!("Öffentlich wieder erreichbar (2 von 3 Ingress-Adressen antworten), gestört seit {}, Funnel um {} neu eingerichtet", at(720), at(750))]);
+        assert_eq!(lines[4], vec![format!("Öffentlich wieder erreichbar (2 von 3 Ingress-Adressen antworten), gestört seit {}, Funnel um {} neu eingerichtet", at(240), at(270))]);
         assert_eq!(lines[5], vec!["Öffentlich erreichbar (3 von 3 Ingress-Adressen antworten)"]);
         assert!(lines[6].is_empty(), "the same result: no line");
-        assert_eq!(reach, Reach::Up { at: WALL0 + 2130, reached: 3, of: 3 });
-        assert_eq!(reach_text(&reach).unwrap(), format!("öffentlich erreichbar (geprüft {})", at(2130)));
+        assert_eq!(reach, Reach::Up { at: WALL0 + 690, reached: 3, of: 3 });
+        assert_eq!(reach_text(&reach).unwrap(), format!("öffentlich erreichbar (geprüft {})", at(690)));
     }
 
     #[test]
     fn the_watch_waits_before_trying_again() {
-        // Setting Funnel up again does not help: the next attempt only half an hour later, with
-        // a look every ten minutes meanwhile.
-        let (seen, reach, heals) = drive(vec![down(), down(), down(), down(), down(), down(), down(), down()]);
+        // Setting Funnel up again does not help: the next attempt only ten minutes later, with
+        // a look every two minutes meanwhile.
+        let (seen, reach, heals) = drive(vec![down(); 9]);
         let times: Vec<u64> = seen.iter().map(|(t, _)| *t).collect();
-        assert_eq!(times, vec![120, 150, 210, 330, 930, 1530, 2130, 2190]);
-        assert_eq!(heals, vec![150, 2130]);
-        assert_eq!(seen[3].1, vec![format!("Neu einrichten hat nicht geholfen, nächster Versuch frühestens um {}", at(150 + 1800))]);
-        assert!(seen[4].1.is_empty() && seen[5].1.is_empty());
-        assert_eq!(reach, Reach::Down { since: WALL0 + 120, why: "185.40.234.37: keine Verbindung".into(), healed: Some(WALL0 + 2130) });
-        assert_eq!(reach_text(&reach).unwrap(), format!("öffentlich gestört seit {}, Funnel um {} neu eingerichtet", at(120), at(2130)));
-        // A new outage soon after an attempt that helped: said, and tried when the half hour is over.
-        let (seen, _, heals) = drive(vec![down(), down(), UP3, down(), down(), down(), down()]);
+        assert_eq!(times, vec![120, 150, 210, 330, 450, 570, 690, 810, 870]);
+        assert_eq!(heals, vec![150, 810]);
+        assert_eq!(seen[3].1, vec![format!("Neu einrichten hat nicht geholfen, nächster Versuch frühestens um {}", at(150 + 600))]);
+        assert!(seen[4..7].iter().all(|(_, l)| l.is_empty()));
+        assert_eq!(reach, Reach::Down { since: WALL0 + 120, why: "185.40.234.37: keine Verbindung".into(), healed: Some(WALL0 + 810) });
+        assert_eq!(reach_text(&reach).unwrap(), format!("öffentlich gestört seit {}, Funnel um {} neu eingerichtet", at(120), at(810)));
+        // A new outage soon after an attempt that helped: said, and tried when the ten minutes
+        // are over.
+        let (seen, _, heals) = drive(vec![down(), down(), UP3, down(), down(), down(), down(), down(), down()]);
         let times: Vec<u64> = seen.iter().map(|(t, _)| *t).collect();
-        assert_eq!(times, vec![120, 150, 210, 810, 840, 1440, 2040]);
-        assert_eq!(heals, vec![150, 2040]);
-        assert_eq!(seen[4].1, vec![format!("Kein Ingress antwortet, zweimal hintereinander; zuletzt um {} neu eingerichtet, nächster Versuch frühestens um {}", at(150), at(1950))]);
+        assert_eq!(times, vec![120, 150, 210, 330, 360, 480, 600, 720, 840]);
+        assert_eq!(heals, vec![150, 840]);
+        assert_eq!(seen[4].1, vec![format!("Kein Ingress antwortet, zweimal hintereinander; zuletzt um {} neu eingerichtet, nächster Versuch frühestens um {}", at(150), at(750))]);
     }
 
     #[test]
@@ -925,14 +932,14 @@ mod tests {
         assert!(matches!(reach, Reach::Up { .. }));
         // No internet in between: no attempt, the outage stays one, and it counts afresh.
         let (seen, reach, heals) = drive(vec![down(), Check::Unknown("öffentliches DNS nicht erreichbar".into()), down(), down()]);
-        assert_eq!(seen.iter().map(|(t, _)| *t).collect::<Vec<_>>(), vec![120, 150, 750, 780]);
-        assert_eq!(heals, vec![780]);
+        assert_eq!(seen.iter().map(|(t, _)| *t).collect::<Vec<_>>(), vec![120, 150, 270, 300]);
+        assert_eq!(heals, vec![300]);
         assert_eq!(seen[1].1, vec!["Von außen nicht prüfbar: öffentliches DNS nicht erreichbar"]);
         assert!(matches!(reach, Reach::Down { since, .. } if since == WALL0 + 120));
         // Not prüfbar from the start.
         let (_, reach, heals) = drive(vec![Check::Unknown("öffentliches DNS nicht erreichbar".into()), Check::Unknown("öffentliches DNS nicht erreichbar".into())]);
         assert!(heals.is_empty());
-        assert_eq!(reach, Reach::Unknown { at: WALL0 + 720, why: "öffentliches DNS nicht erreichbar".into() });
+        assert_eq!(reach, Reach::Unknown { at: WALL0 + 240, why: "öffentliches DNS nicht erreichbar".into() });
         assert_eq!(reach_text(&Reach::Unchecked), None);
         assert_eq!(reach_text(&Reach::Up { at: WALL0, reached: 1, of: 3 }).unwrap(), format!("öffentlich erreichbar über 1 von 3 Ingress-Adressen (geprüft {})", at(0)));
     }

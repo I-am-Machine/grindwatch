@@ -3095,7 +3095,7 @@ mod tests {
         assert_eq!(
             body,
             format!(
-                "Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle 30 Minuten wieder. Zuletzt von außen: 185.40.234.37: keine Verbindung. Was passiert ist, steht in funnel-verlauf.txt im Datenordner.",
+                "Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle 10 Minuten wieder. Zuletzt von außen: 185.40.234.37: keine Verbindung. Was passiert ist, steht in funnel-verlauf.txt im Datenordner.",
                 url,
                 funnel::hm(now - 540)
             )

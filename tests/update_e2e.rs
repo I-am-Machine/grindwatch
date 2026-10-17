@@ -169,6 +169,7 @@ fn updater_with_gap(url: &str, dir: &std::path::Path, old: &[u8], hint_gap: Dura
         wake: None,
         log: Some(notes.clone()),
         hint_gap,
+        retries: &INSTALL_RETRIES,
     });
     (u, exe, notes)
 }
@@ -321,6 +322,88 @@ fn failed_install_tries_again_by_itself() {
     std::thread::sleep(INSTALL_RETRIES[0] + Duration::from_secs(2));
     assert_eq!(offer.lock().unwrap().hits, 1, "no try after Später");
     assert!(u.state().retry_at.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The server stays out of reach longer than the tries by themselves (2026-10-17: Funnel down
+/// 21:08–21:20, two trackers with automatic updates gave up on 1.3.179 at 21:16 and stayed on
+/// 1.3.177 with "Das Update hat nicht geklappt"): with automatic updates on, the install starts
+/// again by itself once the server answers, without a click. A second give-up waits a quarter of
+/// an hour, "Später" ends it.
+#[test]
+fn an_automatic_install_starts_again_once_the_server_answers() {
+    let offer = Arc::new(Mutex::new(Offer { tag: "v9.9.0".into(), exe: fake_exe("neu 9.9.0"), broken: usize::MAX, hits: 0 }));
+    let (base, _) = serve(market_like(offer.clone()));
+    let url = format!("{base}/update");
+    let dir = temp_dir("resume");
+    let exe = dir.join("Grindwatch.exe");
+    let old = fake_exe("alt 1.1.0");
+    std::fs::write(&exe, &old).unwrap();
+    let notes = dir.join("update-verlauf.txt");
+    static QUICK: [Duration; 2] = [Duration::from_millis(20), Duration::from_millis(20)];
+    let u = Updater::spawn(Options {
+        url: Some(url.clone()),
+        exe: exe.clone(),
+        current: v("1.1.0"),
+        first_check: Duration::ZERO,
+        watch: Duration::from_millis(500),
+        wake: None,
+        log: Some(notes.clone()),
+        hint_gap: update::HINT_GAP,
+        retries: &QUICK,
+    });
+    u.set_report("e2e", true);
+    wait_for(&u, Duration::from_secs(20), |s| s.checked.is_some() && !s.checking);
+    // Tested on the server's PC (the market server's line names it; this stand-in has none).
+    u.state().tested = Some(v("9.9.0"));
+
+    // The exe does not come through: three tries, then it gives up.
+    assert!(u.auto(true));
+    wait_for(&u, Duration::from_secs(20), |s| s.gave_up.is_some());
+    {
+        let s = u.state();
+        assert_eq!(s.install, Install::Failed(UpdError::Server(502)));
+        assert!(s.retry_at.is_none());
+        assert!(!s.resume_due(Instant::now()), "the server has not answered since");
+    }
+    assert_eq!(offer.lock().unwrap().hits, 3);
+    assert!(!u.auto(true), "nothing new from the server: no new start");
+    let text = std::fs::read_to_string(&notes).unwrap();
+    assert!(text.contains("fehlgeschlagen: Server(502); kein weiterer Versuch von selbst, automatisch wieder, sobald der Server antwortet"), "{text}");
+
+    // The server answers again (here a check; on the market server the update line): the
+    // automatic install starts again by itself. The stand-in cannot start, which ends it.
+    offer.lock().unwrap().broken = 0;
+    u.check_now();
+    wait_for(&u, Duration::from_secs(20), |s| !s.checking && s.heard.is_some_and(|h| s.gave_up.is_some_and(|g| h > g)));
+    assert!(u.state().resume_due(Instant::now()));
+    assert!(u.auto(true), "again without a click");
+    wait_for(&u, Duration::from_secs(20), |s| s.install == Install::Failed(UpdError::Start));
+    assert_eq!(offer.lock().unwrap().hits, 4, "downloaded once more");
+    assert!(u.state().gave_up.is_none(), "not the server's fault: no more starts by themselves");
+    assert!(!u.auto(true));
+    assert_eq!(std::fs::read(&exe).unwrap(), old);
+
+    // Out of reach once more: the second give-up of this run waits a quarter of an hour after
+    // the server answers again, so a connection that breaks every download does not turn into
+    // one download after another.
+    {
+        let mut o = offer.lock().unwrap();
+        o.broken = usize::MAX;
+        o.hits = 0;
+    }
+    u.install();
+    wait_for(&u, Duration::from_secs(20), |s| s.gave_up.is_some());
+    offer.lock().unwrap().broken = 0;
+    u.check_now();
+    wait_for(&u, Duration::from_secs(20), |s| !s.checking && s.heard.is_some_and(|h| s.gave_up.is_some_and(|g| h > g)));
+    assert!(!u.state().resume_due(Instant::now()));
+    assert!(u.state().resume_due(Instant::now() + update::RETRY_AFTER_ERROR));
+    assert!(!u.auto(true));
+    // "Später": the player decides when.
+    u.cancel_retry();
+    assert!(!u.state().resume_due(Instant::now() + update::RETRY_AFTER_ERROR));
+    assert_eq!(offer.lock().unwrap().hits, 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -516,6 +599,7 @@ fn updater_swaps_starts_and_rolls_back() {
             wake: Some(Arc::new(move || *woken.lock().unwrap() += 1)),
             log: None,
             hint_gap: update::HINT_GAP,
+            retries: &update::INSTALL_RETRIES,
         });
         wait(&u, |s| s.checked.is_some());
         assert_eq!(u.state().available.as_ref().map(|r| r.tag.as_str()), Some(tag));
@@ -550,6 +634,7 @@ fn no_checks_without_a_source() {
         wake: None,
         log: None,
         hint_gap: update::HINT_GAP,
+        retries: &INSTALL_RETRIES,
     });
     assert!(!u.nudge(&v("9.0.0")), "no checks, no hints");
     assert!(u.state().disabled);

@@ -187,9 +187,9 @@ impl App {
         if !self.update.panel {
             return;
         }
-        let (rel, install, current, retry_at) = {
+        let (rel, install, current, retry_at, gave_up) = {
             let s = self.update.updater.state();
-            (s.available.clone(), s.install.clone(), s.current.clone(), s.retry_at)
+            (s.available.clone(), s.install.clone(), s.current.clone(), s.retry_at, s.gave_up.is_some())
         };
         let Some(rel) = rel else {
             self.update.panel = false;
@@ -237,6 +237,8 @@ impl App {
                         let text = if left <= 1 { "Neuer Versuch gleich …".to_string() } else { format!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
                         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
+                    } else if gave_up && self.update.auto && !self.update.server_here {
+                        ui.label(RichText::new("Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.").font(reg(12.0)).color(MUTED));
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {

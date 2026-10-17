@@ -33,7 +33,9 @@
 //!   has gone on `market_server::TEST_TIME` (1 minute) without hanging, and no program error
 //!   happened there (`note_panic`). The server names it in `READY_HEADER`, the update line hears
 //!   of it the moment it is so, and it goes in at once; also a try again after a failed automatic
-//!   install takes only that version, never a newer one released meanwhile. A version that hangs
+//!   install takes only that version, never a newer one released meanwhile. Once the tries by
+//!   themselves are used up while the server is out of reach, it starts again as soon as the
+//!   server answers (`State::resume_due`; until 1.3.180 it stayed failed until a click). A version that hangs
 //!   there (1.3.109) never goes out by itself. Until 1.3.126 a tracker waited half an hour after
 //!   a version came out (the user on 2026-10-17: "2min nachdem es bei mir im test gelaufen ist
 //!   ohne probleme", 1.3.127, then "1min nachdem sie bei mir ohne fehler laufen"). Not on the PC
@@ -93,8 +95,12 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// "nothing new" and the tracker opens the next one at once.
 pub const LINE_HOLD: Duration = Duration::from_secs(55);
 /// First pause before the line is opened again after a failure (the server restarting for a
-/// release, no connection); it doubles up to `RETRY_AFTER_ERROR`.
+/// release, no connection); it doubles up to `LINE_RETRY_MAX`.
 const LINE_RETRY: Duration = Duration::from_secs(5);
+/// Longest pause of the line after failures: the tracker hears within a minute that the server
+/// answers again. Until 1.3.180 it was `RETRY_AFTER_ERROR`; after the Funnel outages of
+/// 2026-10-17 (21:08–21:20, 21:40–21:51) a line could stay silent a quarter of an hour longer.
+const LINE_RETRY_MAX: Duration = Duration::from_secs(60);
 /// Versions taken back: their window hangs at the start (they held its lock through the update
 /// line, see `listen`). A market server never offers them, a tracker never installs them.
 pub const BANNED: [&str; 2] = ["1.3.109", "1.3.110"];
@@ -287,6 +293,13 @@ impl UpdError {
     /// replaceable, the new version not starting) stays with the player.
     pub fn retryable(&self) -> bool {
         self.transient() || matches!(self, UpdError::RateLimited(_) | UpdError::NoAsset | UpdError::Incomplete | UpdError::Mismatch)
+    }
+
+    /// A failure on the way to the server that an automatic install takes up again once the
+    /// server answers (`State::resume_due`), after its tries by themselves are used up: all of
+    /// `retryable` but a rate limit, whose time the server names.
+    pub fn resumable(&self) -> bool {
+        self.retryable() && !matches!(self, UpdError::RateLimited(_))
     }
 
     /// Plain German for the window.
@@ -809,6 +822,14 @@ pub struct State {
     /// After a failed install that may pass (`UpdError::retryable`): when it is tried again by
     /// itself. `None` once the tries are used up or the player said "Später".
     pub retry_at: Option<Instant>,
+    /// When an install used up its tries by itself on a failure on the way to the server
+    /// (`UpdError::resumable`): with automatic updates on it starts again once the server has
+    /// answered since (`heard`, see `resume_due`). `None` after "Später" or another start.
+    pub gave_up: Option<Instant>,
+    /// How many installs gave up so in this run.
+    gave_ups: u32,
+    /// When the market server last answered, on the update line or to a check.
+    pub heard: Option<Instant>,
     /// The new version runs: close the window now.
     pub close_now: bool,
     /// When a hint last asked for a check (`Updater::nudge`).
@@ -818,6 +839,20 @@ pub struct State {
     /// What the update line tells the market server besides (`Updater::set_report`): this
     /// installation's random id and whether automatic updates are on.
     report: Option<(String, bool)>,
+}
+
+impl State {
+    /// Whether an install that gave up (`gave_up`) goes in again by itself (`Updater::auto`): the
+    /// server has answered since, and from the second give-up of this run on, `RETRY_AFTER_ERROR`
+    /// has passed too, so a connection that breaks off every download does not turn into one
+    /// download after another. On 2026-10-17 two trackers with automatic updates gave up on
+    /// 1.3.179 at 21:16 (Funnel down 21:08–21:20) and stayed on 1.3.177 with "Das Update hat
+    /// nicht geklappt" until a click, also past 1.3.180.
+    pub fn resume_due(&self, now: Instant) -> bool {
+        matches!(self.install, Install::Failed(_))
+            && self.retry_at.is_none()
+            && self.gave_up.is_some_and(|at| self.heard.is_some_and(|h| h > at) && (self.gave_ups <= 1 || now >= at + RETRY_AFTER_ERROR))
+    }
 }
 
 pub struct Options {
@@ -837,6 +872,8 @@ pub struct Options {
     pub log: Option<PathBuf>,
     /// Least time between two checks hints ask for (`HINT_GAP`).
     pub hint_gap: Duration,
+    /// Pauses before a failed install is tried again by itself (`INSTALL_RETRIES`).
+    pub retries: &'static [Duration],
 }
 
 impl Options {
@@ -851,6 +888,7 @@ impl Options {
             wake: None,
             log: None,
             hint_gap: HINT_GAP,
+            retries: &INSTALL_RETRIES,
         }
     }
 }
@@ -909,6 +947,9 @@ impl Updater {
             tested: None,
             install: Install::Idle,
             retry_at: None,
+            gave_up: None,
+            gave_ups: 0,
+            heard: None,
             close_now: false,
             hinted_at: None,
             refuted: None,
@@ -962,17 +1003,19 @@ impl Updater {
             return false;
         }
         s.retry_at = None;
+        s.gave_up = None;
         s.install = Install::Download { done: 0, total: s.available.as_ref().and_then(|r| r.exe.as_ref()).map_or(0, |a| a.size) };
         true
     }
 
     /// The automatic install: with a newer version on offer and nothing installing, it starts
     /// when `auto_due` says so and the tracker is `quiet` (no store, no Shop Search, no store row
-    /// waiting for its map). True when it started. Cheap: one lock.
+    /// waiting for its map). Also an install that gave up while the server was out of reach, once
+    /// it answers again (`State::resume_due`). True when it started. Cheap: one lock.
     pub fn auto(&self, quiet: bool) -> bool {
         let due = {
             let s = self.state();
-            s.install == Install::Idle && quiet && auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref())
+            (s.install == Install::Idle || s.resume_due(Instant::now())) && quiet && auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref())
         };
         due && self.start_install(true)
     }
@@ -988,7 +1031,9 @@ impl Updater {
 
     /// "Später" after a failed install: no more tries by themselves (the player decides when).
     pub fn cancel_retry(&self) {
-        self.state().retry_at = None;
+        let mut s = self.state();
+        s.retry_at = None;
+        s.gave_up = None;
     }
 
     /// The market server says `offered` is on offer. Newer than this version and than any found
@@ -1073,7 +1118,7 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
     let mut pause = LINE_RETRY;
     let failed = |pause: &mut Duration| {
         let p = *pause;
-        *pause = (*pause * 2).min(RETRY_AFTER_ERROR);
+        *pause = (*pause * 2).min(LINE_RETRY_MAX);
         p
     };
     loop {
@@ -1090,11 +1135,24 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
             Ok(r) if r.status == 200 || r.status == 204 => {
                 let now_tested = r.tested.as_deref().and_then(Version::parse);
                 let changed = now_tested != tested;
+                // The server answers: an install that gave up while it was out of reach may go
+                // in again (`State::resume_due`).
+                let back = {
+                    let mut s = updater.state();
+                    let back = s.gave_up.is_some_and(|at| s.heard.is_none_or(|h| h <= at));
+                    s.heard = Some(Instant::now());
+                    back
+                };
+                if back {
+                    note(log, "Leitung zum Marktserver: der Server antwortet wieder");
+                }
                 if changed {
                     if let Some(t) = &now_tested {
                         note(log, &format!("Leitung zum Marktserver: Version {} ist auf dem Server-PC getestet", t));
                     }
                     updater.state().tested = now_tested;
+                }
+                if changed || back {
                     // The window decides about the automatic install at once, not within the
                     // 20 seconds it looks by itself (`update_ui`).
                     if let Some(wake) = &updater.wake {
@@ -1153,6 +1211,9 @@ fn check<'a>(checker: &mut Checker, lock: &impl Fn() -> MutexGuard<'a, State>, w
     let r = checker.check();
     let mut s = lock();
     s.checking = false;
+    if r.is_ok() {
+        s.heard = Some(Instant::now());
+    }
     match &r {
         Ok(Found::Newer(rel)) => {
             s.available = Some(rel.clone());
@@ -1290,16 +1351,21 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
                         s.close_now = true;
                     }
                     Err(e) => {
-                        let again = e.retryable() && tries < INSTALL_RETRIES.len();
+                        let again = e.retryable() && tries < opts.retries.len();
                         if again {
                             let pause = match &e {
-                                UpdError::RateLimited(Some(until)) => INSTALL_RETRIES[tries].max(Duration::from_secs(until.saturating_sub(unix_now()))),
-                                _ => INSTALL_RETRIES[tries],
+                                UpdError::RateLimited(Some(until)) => opts.retries[tries].max(Duration::from_secs(until.saturating_sub(unix_now()))),
+                                _ => opts.retries[tries],
                             };
                             let at = Instant::now() + pause;
                             retry = Some((at, tries + 1, auto));
                             s.retry_at = Some(at);
                             log(format!("fehlgeschlagen: {:?}; neuer Versuch in {} s", e, pause.as_secs()));
+                        } else if e.resumable() {
+                            s.gave_up = Some(Instant::now());
+                            s.gave_ups += 1;
+                            let auto_on = s.report.as_ref().is_some_and(|(_, on)| *on);
+                            log(format!("fehlgeschlagen: {:?}; kein weiterer Versuch von selbst{}", e, if auto_on { ", automatisch wieder, sobald der Server antwortet" } else { "" }));
                         } else {
                             log(format!("fehlgeschlagen: {:?}; kein weiterer Versuch von selbst", e));
                         }
