@@ -1289,6 +1289,10 @@ struct Client {
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
     market_drops: Vec<String>,
+    /// Rows of `market_held` read before the tracker restarted (`market::HeldSaved`) and the
+    /// character the window showed then: they wait until the window's name is read and go only
+    /// if it is that character (or none was known), see `Engine::market_scan`.
+    restored_char: Option<Option<String>>,
     /// The time of its last market reading: pictures of the front feed taken earlier are read
     /// as of then (the market reading's sessions go by time and never back).
     market_t: f64,
@@ -1636,6 +1640,7 @@ impl Client {
             market_store_at: -1e9,
             market_held: Default::default(),
             market_drops: Vec::new(),
+            restored_char: None,
             market_t: f64::NEG_INFINITY,
             held_from: None,
             market_lines: VecDeque::new(),
@@ -1874,6 +1879,26 @@ impl Client {
         }
         while self.market_lines.len() > marketreport::MAX_LINES {
             self.market_lines.pop_front();
+        }
+    }
+
+    /// The rows of `market_held` read before the tracker restarted (`restored_char`): once the
+    /// window's name is read, they wait on with the others if it is the character of then (or
+    /// none was known then), and go nowhere if another one logged in meanwhile. Whether they still
+    /// wait for the name, and a line for the market log when they were dropped.
+    fn settle_restored(&mut self) -> (bool, Option<String>) {
+        let Some(was) = self.restored_char.clone() else { return (false, None) };
+        match (self.name.clone().filter(|_| self.switch.is_none()), was) {
+            (Some(n), Some(was)) if n != was => {
+                self.restored_char = None;
+                let gone = self.market_held.drop_before(0.0);
+                (false, (gone > 0).then(|| format!("verworfen: {gone} Zeilen von vor dem Neustart: das Fenster zeigt jetzt {n} statt {was}")))
+            }
+            (Some(_), _) | (None, None) => {
+                self.restored_char = None;
+                (false, None)
+            }
+            (None, Some(_)) => (true, None),
         }
     }
 
@@ -2368,6 +2393,39 @@ fn death_undone(inc: &Incident, c: &Client, at: f64) -> Option<bool> {
     Some(c.map.as_deref().is_some_and(|m| same_map(m, from)))
 }
 
+/// The rows a market reading hands on (`Outcome::rows`) as observations for the market thread:
+/// the store's kind, title, merchant and place, the map as known (none: they wait for it), the
+/// character that read them, and whether each went out with its item window read.
+fn store_observations(out: &mut grindwatch::market_ocr::Outcome, map: &Option<String>, reader: &Option<String>) -> Vec<grindwatch::market::Observation> {
+    let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) else { return Vec::new() };
+    let at = chrono::Utc::now().timestamp();
+    let server = grindwatch::market::region();
+    let (shop, merchant, pos) = (out.shop.clone(), out.merchant.clone(), out.pos);
+    let checked = std::mem::take(&mut out.checked);
+    std::mem::take(&mut out.rows)
+        .into_iter()
+        .map(|r| grindwatch::market::Observation {
+            checked: checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
+            item: r.item,
+            price: r.price,
+            amount: r.amount,
+            kind,
+            map: map.clone(),
+            server: server.clone(),
+            shop: shop.clone(),
+            merchant: merchant.clone(),
+            affixes: r.affixes,
+            cards: r.cards,
+            source: String::new(),
+            enchants: r.enchants,
+            slots: r.slots,
+            pos,
+            seen_at: at,
+            reader: reader.clone(),
+        })
+        .collect()
+}
+
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
 /// Lut" are one map read slightly differently).
 fn same_map(a: &str, b: &str) -> bool {
@@ -2635,8 +2693,16 @@ const MINIMAP_LEARN_AFTER: f64 = 5.0;
 
 /// The map of the minimap at `at` by its picture, if it is known and no other map looks alike:
 /// learnt next to its name (`book`), else among the client's own minimap pictures (`maptex`).
+/// Not located (`minimap::locate`: on Prontera's light paving the magnifier is lost and the
+/// coordinates under it often do not read either): where the client draws it, named only by the
+/// client's own pictures, whose match itself shows a minimap there (the market comes to 0.86,
+/// lobby pictures to 0.46 at most). Mafioso's store rows in the classic look waited for a map
+/// after every restart on 17.10.2026 (11:25 23 rows, 12:52 9 rows), standing where the digits
+/// did not read.
 fn by_minimap_at(frame: &Rgba, at: Option<(u32, u32)>, book: &grindwatch::minimap::MapBook) -> Option<String> {
-    let at = at?;
+    let Some(at) = at else {
+        return grindwatch::minimap::usual_place(frame).and_then(|u| grindwatch::maptex::lookup(frame, u));
+    };
     grindwatch::minimap::print(frame, at).and_then(|p| book.lookup(&p).map(str::to_string)).or_else(|| grindwatch::maptex::lookup(frame, at))
 }
 
@@ -3528,6 +3594,10 @@ struct Engine {
     /// (`windownames`), and when they were last saved.
     window_names: Vec<windownames::Entry>,
     window_names_saved: f64,
+    /// Rows the windows had waiting for their map when the tracker closed (`market::HeldSaved`),
+    /// still to be given back to their windows, and the rows waiting as last saved.
+    held_saved: Vec<grindwatch::market::HeldSaved>,
+    held_written: Vec<(isize, usize)>,
     /// What the calculator reads per client window (see `calc_scan`).
     calc_reads: HashMap<isize, CalcRead>,
     /// Store windows per client window (market prices, see `market_scan`), and the tuning
@@ -3653,6 +3723,8 @@ impl Engine {
             map_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
+            held_saved: grindwatch::market::load_held(&data_dir().join(grindwatch::market::HELD_FILE), chrono::Utc::now().timestamp()),
+            held_written: Vec::new(),
             calc_reads: HashMap::new(),
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
@@ -3760,6 +3832,7 @@ impl Engine {
                 self.update_client(id, now);
             }
             self.save_window_names(now);
+            self.save_held(false);
             self.watch_fps();
             if now >= next_dump {
                 next_dump = now + 3.0;
@@ -3844,6 +3917,10 @@ impl Engine {
         // them for the next start.
         self.map_values.close(chrono::Utc::now().timestamp(), true);
         self.hand_on_pieces();
+        // Stores open now: what they have complete goes out; rows waiting for the map are kept
+        // for the next start (every update restarts the tracker).
+        self.finish_market();
+        self.save_held(true);
         if self.classes_dirty {
             let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
         }
@@ -3917,6 +3994,15 @@ impl Engine {
         self.shops.retain(|id, _| self.wins.iter().any(|w| w.id == *id));
         for w in &self.wins {
             self.clients.entry(w.id).or_insert_with(|| Client { first_seen: now, ..Client::new(w.id) }).minimized = w.minimized;
+            if let Some(i) = self.held_saved.iter().position(|h| h.hwnd == w.id) {
+                let h = self.held_saved.remove(i);
+                if let Some(c) = self.clients.get_mut(&w.id) {
+                    let n = h.rows.len();
+                    c.market_held.add_saved(h.rows, now, chrono::Utc::now().timestamp());
+                    c.restored_char = Some(h.char.clone());
+                    c.market_drops.push(format!("Nach dem Neustart: {n} Zeilen, die auf die Map gewartet haben, übernommen ({})", h.char.as_deref().unwrap_or("Char unbekannt")));
+                }
+            }
             // Where the game lies, for the item pictures of the market (once per window).
             grindwatch::itemicons::hint_window(w.id);
         }
@@ -5032,6 +5118,75 @@ impl Engine {
         perf::add_span(Stage::FullScan, all.saturating_sub(ocr_dur + calc_dur + shop_dur), all);
     }
 
+    /// The tracker closes: each store open in a window ends as if it had closed
+    /// (`ShopWatch::finish`), what it has complete goes to the market thread, or, while the map is
+    /// not read, waits with the other rows for it in `market_held`, which `save_held` keeps for the
+    /// next start. Notes into the market log at once: the process ends right after.
+    fn finish_market(&mut self) {
+        let now = self.now();
+        let ids: Vec<isize> = self.shops.keys().copied().collect();
+        let mut text = String::new();
+        let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
+        for id in ids {
+            let Some(watch) = self.shops.get_mut(&id) else { continue };
+            let mut out = watch.finish(now);
+            grindwatch::market::unchecked(std::mem::take(&mut out.unchecked));
+            let Some(c) = self.clients.get_mut(&id) else { continue };
+            let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
+            let reader = c.name.clone().filter(|_| c.switch.is_none());
+            let obs = store_observations(&mut out, &map, &reader);
+            let mut notes = std::mem::take(&mut out.notes);
+            if !obs.is_empty() {
+                if map.is_some() {
+                    notes.push(format!("Tracker wird beendet: {} Zeilen des offenen Ladens gehen raus", obs.len()));
+                    grindwatch::market::observe(obs);
+                } else {
+                    c.market_held.add(obs, now);
+                    notes.push(format!("Tracker wird beendet: Map nicht frisch gelesen, {} Zeilen warten auf sie (für den nächsten Start gesichert)", c.market_held.len()));
+                }
+            }
+            let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
+            let map_label = map.unwrap_or_default();
+            for n in notes {
+                text.push_str(&format!("{stamp}  {who} ({map_label})  {n}\r\n"));
+            }
+        }
+        if !text.is_empty() {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("debug").join("markt-protokoll.txt")) {
+                let _ = f.write_all(text.as_bytes());
+            }
+        }
+    }
+
+    /// Keeps the rows the windows have waiting for their map (`market::HeldSaved`, the file
+    /// `market::HELD_FILE`) when they changed since the last save, and always with `force` (the
+    /// tracker closes). Rows of the last run whose window has not turned up again stay in it.
+    fn save_held(&mut self, force: bool) {
+        let mut sig: Vec<(isize, usize)> = self.clients.iter().filter(|(_, c)| !c.market_held.is_empty()).map(|(id, c)| (*id, c.market_held.len())).collect();
+        sig.sort_unstable();
+        sig.push((0, self.held_saved.len()));
+        if !force && sig == self.held_written {
+            return;
+        }
+        self.held_written = sig;
+        let unix = chrono::Utc::now().timestamp();
+        let mut all: Vec<grindwatch::market::HeldSaved> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| !c.market_held.is_empty())
+            .map(|(id, c)| grindwatch::market::HeldSaved {
+                hwnd: *id,
+                // The character of the rows of before the restart while it is not confirmed yet.
+                char: c.restored_char.clone().unwrap_or_else(|| c.name.clone().filter(|_| c.switch.is_none())),
+                rows: c.market_held.rows(),
+                saved: unix,
+            })
+            .collect();
+        all.extend(self.held_saved.iter().cloned());
+        let _ = grindwatch::market::save_held(&data_dir().join(grindwatch::market::HELD_FILE), &all);
+    }
+
     /// Prices in player stores (see `grindwatch::market_ocr`): the light windows of the picture
     /// are looked at, at most one read by OCR per scan and only when its pixels changed, and the
     /// rows of a store window go to the market thread. While the character hunts, only a window
@@ -5240,42 +5395,24 @@ impl Engine {
                 c.market_store_at = now;
             }
         }
-        let mut obs: Vec<grindwatch::market::Observation> = Vec::new();
-        if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
-            let at = chrono::Utc::now().timestamp();
-            let server = grindwatch::market::region();
-            let (shop, merchant, pos) = (out.shop.clone(), out.merchant.clone(), out.pos);
-            let checked = std::mem::take(&mut out.checked);
-            obs = std::mem::take(&mut out.rows)
-                .into_iter()
-                .map(|r| grindwatch::market::Observation {
-                    checked: checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
-                    item: r.item,
-                    price: r.price,
-                    amount: r.amount,
-                    kind,
-                    map: map.clone(),
-                    server: server.clone(),
-                    shop: shop.clone(),
-                    merchant: merchant.clone(),
-                    affixes: r.affixes,
-                    cards: r.cards,
-                    source: String::new(),
-                    enchants: r.enchants,
-                    slots: r.slots,
-                    pos,
-                    seen_at: at,
-                    reader: reader.clone(),
-                })
-                .collect();
-        }
+        let mut obs = store_observations(&mut out, &map, &reader);
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_read += obs.len();
             notes.splice(0..0, c.market_drops.drain(..));
             if let Some((at, _)) = coords {
                 c.minimap_at = Some((size, at));
             }
+            let (restored_wait, note) = c.settle_restored();
+            notes.extend(note);
             match &map {
+                Some(m) if restored_wait => {
+                    // The rows of before wait for the name; those of this run go now.
+                    let waited = c.market_held.take_from(m, now, 0.0);
+                    if !waited.is_empty() {
+                        notes.push(format!("Map {}: {} Zeilen, die auf sie gewartet haben, gehen raus", m, waited.len()));
+                        obs.extend(waited);
+                    }
+                }
                 Some(m) => {
                     let waited = c.market_held.take(m, now);
                     if !waited.is_empty() {
@@ -8801,6 +8938,70 @@ mod tests {
         assert_eq!((c.kill_total, c.kill_session, c.stats.loot_zeny), (120, 30, 5000));
         assert_eq!(c.map.as_deref(), Some("Nordfeld Cave 2F"));
         assert!(!c.map_fresh, "store prices wait for a fresh read of the map");
+    }
+
+    /// Rows that waited for the map when the tracker restarted (an update) come back to their
+    /// window: those of this run go with the map at once, those of before wait for the window's
+    /// name and go on with the map if it is the character of then; another character logged in
+    /// meanwhile, they go nowhere. lessMW's 8 rows of 12:52:27 on 17.10.2026 went with the
+    /// restart for 1.3.138.
+    #[test]
+    fn rows_waiting_for_the_map_come_back_after_a_restart() {
+        let row = |item: &str, seen_at: i64| grindwatch::market::Observation {
+            item: item.into(),
+            price: 17000,
+            amount: Some(48),
+            kind: grindwatch::market::StoreKind::Vending,
+            map: None,
+            server: None,
+            shop: None,
+            merchant: Some("lessMW".into()),
+            affixes: Vec::new(),
+            cards: Vec::new(),
+            source: String::new(),
+            checked: false,
+            enchants: None,
+            slots: None,
+            pos: Some((182, 168)),
+            seen_at,
+            reader: Some("Mafioso".into()),
+        };
+        let unix = 1_792_234_000;
+        // The same character: the rows of before go on waiting with the others and go with the map.
+        let mut c = Client::new(7);
+        c.market_held.add_saved(vec![row("Karvodailnirol", unix - 20), row("Elunium", unix - 20)], 2.0, unix);
+        c.restored_char = Some(Some("Mafioso".into()));
+        c.market_held.add([row("Orc Lady Card", unix + 3)], 5.0);
+        assert_eq!(c.settle_restored(), (true, None), "the name not read yet");
+        let now = c.market_held.take_from("Prontera Market Street", 6.0, 0.0);
+        assert_eq!(now.iter().map(|o| o.item.as_str()).collect::<Vec<_>>(), ["Orc Lady Card"], "this run's rows do not wait for the name");
+        assert_eq!(c.market_held.len(), 2);
+        c.name = Some("Mafioso".into());
+        assert_eq!(c.settle_restored(), (false, None));
+        let went = c.market_held.take("Prontera Market Street", 7.0);
+        assert_eq!(went.len(), 2);
+        assert!(went.iter().all(|o| o.map.as_deref() == Some("Prontera Market Street")));
+        // Another character in the window now: they go nowhere, and the log says so.
+        let mut d = Client::new(8);
+        d.market_held.add_saved(vec![row("Elunium", unix - 20)], 2.0, unix);
+        d.market_held.add([row("Orc Lady Card", unix + 3)], 5.0);
+        d.restored_char = Some(Some("Mafioso".into()));
+        d.name = Some("Kasuu".into());
+        let (wait, note) = d.settle_restored();
+        assert!(!wait);
+        assert_eq!(note.as_deref(), Some("verworfen: 1 Zeilen von vor dem Neustart: das Fenster zeigt jetzt Kasuu statt Mafioso"));
+        assert_eq!(d.market_held.rows().iter().map(|o| o.item.as_str()).collect::<Vec<_>>(), ["Orc Lady Card"], "this run's row stays");
+        // No character known then: nothing to check, they go with the map.
+        let mut e = Client::new(9);
+        e.market_held.add_saved(vec![row("Elunium", unix - 20)], 2.0, unix);
+        e.restored_char = Some(None);
+        assert_eq!(e.settle_restored(), (false, None));
+        assert_eq!(e.market_held.take("Prontera Market Street", 3.0).len(), 1);
+        // A loading screen after the restart: read on the map left, they go as any waiting row.
+        let mut f = Client::new(10);
+        f.market_held.add_saved(vec![row("Elunium", unix - 20)], 2.0, unix);
+        f.loading_seen(4.0, true);
+        assert!(f.market_held.is_empty());
     }
 
     /// Rows waiting for the map that a logout drops leave a line for the market log (and so for

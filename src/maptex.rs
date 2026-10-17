@@ -652,5 +652,17 @@ mod tests {
             assert_eq!(at, (f.w - 144, 16), "{file}");
             assert_eq!(bank.lookup(&f, at), Some("Prontera Market Street"), "{file}");
         }
+        // d (Mafioso's market report 12:55, right after a restart): neither the magnifier nor the
+        // coordinates ("149  157" on the light paving) read, the minimap is not located. Where the
+        // client draws it, its picture names the market (as `engine::by_minimap_at` asks it); the
+        // lobby's pictures name nothing there.
+        let load = |file: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(format!("{file}.png"))).unwrap();
+        let d = load("minimap_classic_market_d");
+        assert_eq!(crate::minimap::locate(&d), None);
+        assert_eq!(bank.lookup(&d, crate::minimap::usual_place(&d).unwrap()), Some("Prontera Market Street"));
+        for file in ["lobby_loading", "lobby_title"] {
+            let f = load(file);
+            assert_eq!(bank.lookup(&f, crate::minimap::usual_place(&f).unwrap()), None, "{file}");
+        }
     }
 }

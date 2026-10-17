@@ -53,9 +53,12 @@ fn enchantable() -> &'static HashSet<String> {
 /// market recordings and the market's database) accessories and the classic headgear showed
 /// none (Glove, Earring, Silver Ring, Matyr's Leash, Kitty Band, Masquerade, Fancy Flower),
 /// while weapons, armours, garments, shoes, books and the Nordfeld helms ("Helm") had them on
-/// almost every piece. Shields are not among them: one window (a Silver Guard) says too little.
-/// Costumes carry no options either, but take the costume enchant stones in their 4th slot.
-const NO_OPTIONS: [&str; 2] = ["Accessory", "Headgear"];
+/// almost every piece. Shields and hats have none, only the Nordfeld helm (the user, on
+/// 17.10.2026); the windows say the same: 44 of shields (Shield, Silver Guard) and 102 of hats
+/// in 6270 market recordings, none with options. "Helmet" are hats too (Corsair, Wanderer's
+/// Sakkat). Costumes carry no options either, but take the costume enchant stones in their 4th
+/// slot, also those listed as a hat ("[Costume] Pagdaya" is a "Helmet").
+const NO_OPTIONS: [&str; 4] = ["Accessory", "Headgear", "Helmet", "Shield"];
 
 /// Gear that by the game's rules carries neither random options nor an enchantment: its price
 /// tells all without its item window, and it goes to the market as it is (the user's rule: the
@@ -70,7 +73,7 @@ pub fn bare(item: &str) -> bool {
     if k == "subjugationteamsarmor" {
         return refine.unwrap_or(0) < 9;
     }
-    kind(item).is_some_and(|kind| NO_OPTIONS.contains(&kind)) && k != "subjugationteamsring" && !enchantable().contains(&k)
+    kind(item).is_some_and(|kind| NO_OPTIONS.contains(&kind)) && !k.starts_with("costume") && k != "subjugationteamsring" && !enchantable().contains(&k)
 }
 
 #[cfg(test)]
@@ -100,19 +103,22 @@ mod tests {
     }
 
     /// The window only for an item that could have affixes or enchants (the user's rule): the
-    /// accessories and classic headgear of the 17.10.2026 walk go without it, every kind whose
-    /// windows showed options, the enchantable ones and the costumes still need it.
+    /// accessories, hats and shields go without it, every kind whose windows showed options (the
+    /// Nordfeld helms among the hats), the enchantable ones and the costumes still need it.
     #[test]
     fn only_what_could_carry_options_or_enchants_needs_its_window() {
-        for plain in ["Glove", "Earring", "Silver Ring", "Kitty Band", "+4 Kitty Band", "Fancy Flower", "Masquerade"] {
+        for plain in [
+            "Glove", "Earring", "Silver Ring", "Kitty Band", "+4 Kitty Band", "Fancy Flower", "Masquerade", "Cigarette", "Corsair", "Wanderer's Sakkat", "Guard", "+7 Guard",
+            "Silver Guard", "Shield", "Buckler", "Mirror Shield", "Memory Book",
+        ] {
             assert!(is_gear(plain) && bare(plain), "{plain}");
         }
         // Options seen on these kinds; enchants by the client's list, the Subjugation ring and
-        // the costume enchant stones; shields unknown.
+        // the costume enchant stones (also on a costume listed as a hat).
         for window in [
-            "Jacket", "Hood", "Wand", "Club", "Book", "Sage's Diary", "Hill Patrol Boots", "Nordfeld Platinum Helm", "Guard", "Silver Guard",
-            "Taming Ring", "Poring Village Leek", "Poring Village Carrot", "Subjugation Team's Ring", "[Costume] Panda Rabbit",
-            "Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
+            "Jacket", "Hood", "Wand", "Club", "Book", "Sage's Diary", "Hill Patrol Boots", "Nordfeld Platinum Helm", "+7 Nordfeld Onyx Helm",
+            "Taming Ring", "Poring Village Leek", "Poring Village Carrot", "Subjugation Team's Ring", "[Costume] Panda Rabbit", "[Costume] Pagdaya",
+            "[Costume] Nordfeld Platinum Helm", "Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
         ] {
             assert!(is_gear(window) && !bare(window), "{window}");
         }

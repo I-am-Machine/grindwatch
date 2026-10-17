@@ -961,6 +961,13 @@ impl Held {
             .collect()
     }
 
+    /// [`Held::take`] of the rows read at `from` or later only; the others go on waiting.
+    pub fn take_from(&mut self, map: &str, now: f64, from: f64) -> Vec<Observation> {
+        let (later, before): (Vec<_>, Vec<_>) = std::mem::take(&mut self.rows).into_iter().partition(|(_, at)| *at >= from);
+        self.rows = before;
+        Held { rows: later }.take(map, now)
+    }
+
     pub fn clear(&mut self) {
         self.rows.clear();
     }
@@ -979,6 +986,75 @@ impl Held {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// The rows waiting, as they are (to keep them over a restart, see [`HeldSaved`]).
+    pub fn rows(&self) -> Vec<Observation> {
+        self.rows.iter().map(|(o, _)| o.clone()).collect()
+    }
+
+    /// Rows read before this run of the tracker (see [`HeldSaved`]): each waits from when it was
+    /// read (`seen_at`), on the engine's clock whose `now` is `unix_now`, so it ticks before the
+    /// start (below 0) and [`Held::drop_before`] with 0 takes exactly these.
+    pub fn add_saved(&mut self, rows: Vec<Observation>, now: f64, unix_now: i64) {
+        let rows = rows.into_iter().map(|o| {
+            let at = now - (unix_now - o.seen_at).max(0) as f64;
+            (o, at.min(-1.0))
+        });
+        self.rows.extend(rows);
+        if self.rows.len() > HELD_MAX {
+            let over = self.rows.len() - HELD_MAX;
+            self.rows.drain(..over);
+        }
+    }
+}
+
+/// Rows a game window had waiting for its map when the tracker closed, kept in [`HELD_FILE`] in
+/// the data folder. Every update restarts the tracker, on the PC with the market server with
+/// every release (eight times from 12:10 to 13:24 on 17.10.2026), and up to 1.3.142 the rows
+/// waiting went with it: the 8 rows of lessMW read at 12:52:27, ten seconds after the start of
+/// 1.3.137, were gone with the restart for 1.3.138 at 12:57:43. A window gets them back after a
+/// restart when it is the same game window (its handle stays while the game runs), the pause was
+/// short ([`HELD_RESTORE_SECS`]: a warp in it would not be seen), and, once its name is read, the
+/// same character; then they wait for the map as before (`Held`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeldSaved {
+    pub hwnd: isize,
+    /// The character the window showed, when its name was confirmed.
+    pub char: Option<String>,
+    pub rows: Vec<Observation>,
+    /// When it was saved (unix seconds).
+    pub saved: i64,
+}
+
+pub const HELD_FILE: &str = "markt-wartend.json";
+/// Longest pause of the tracker after which rows waiting are taken over: an update's restart
+/// takes 10 to 20 seconds.
+pub const HELD_RESTORE_SECS: i64 = 90;
+
+/// The rows waiting of the windows (none: the file goes).
+pub fn save_held(path: &Path, held: &[HeldSaved]) -> std::io::Result<()> {
+    if held.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    crate::config::save_json(path, &held.to_vec())
+}
+
+/// The rows waiting when the tracker closed, of a pause of at most [`HELD_RESTORE_SECS`], each
+/// read at most [`HELD_SECS`] ago.
+pub fn load_held(path: &Path, unix_now: i64) -> Vec<HeldSaved> {
+    let all: Vec<HeldSaved> = crate::config::load_json_or_keep(path);
+    all.into_iter()
+        .filter(|h| (0..=HELD_RESTORE_SECS).contains(&(unix_now - h.saved)))
+        .map(|mut h| {
+            h.rows.retain(|o| (unix_now - o.seen_at) as f64 <= HELD_SECS);
+            h
+        })
+        .filter(|h| !h.rows.is_empty())
+        .collect()
 }
 
 /// A random id for this installation: the server's rate limits count per installation. It says
@@ -1456,11 +1532,17 @@ impl Worker {
         };
         show(&crate::funnel::FunnelState::Starting);
         let spawned = std::thread::Builder::new().name("markt-funnel".into()).spawn(move || {
-            let r = crate::funnel::open(port, &show);
+            let (r, name) = crate::funnel::open(port, &show);
             show(&r);
             busy.store(false, std::sync::atomic::Ordering::SeqCst);
-            if let crate::funnel::FunnelState::Public(url) = &r {
-                crate::funnel::watch(url, port, &ctl, &busy, &log, &show, &reach);
+            // Also when the funnel command failed or gave no answer: Funnel may stand from before,
+            // the watch looks and sets it up again if players do not get through.
+            if let Some((url, sure)) = crate::funnel::watch_target(&r, name) {
+                let why = match &r {
+                    crate::funnel::FunnelState::Failed(e) if !sure => Some(e.clone()),
+                    _ => None,
+                };
+                crate::funnel::watch(&url, port, &ctl, &busy, &log, &show, &reach, why.as_deref());
             }
         });
         if spawned.is_err() {
@@ -2712,6 +2794,34 @@ mod tests {
         }
         assert_eq!(state.lock().unwrap().fresh, fresh, "nothing reached the server");
         assert_eq!(w.pending(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The rows waiting for the map are kept over a restart: back after a short pause, gone after
+    /// a long one (a warp would not have been seen) or once read longer than the wait allows; no
+    /// rows, no file. Their ticks lie before the start, so `drop_before(0.0)` takes just them.
+    #[test]
+    fn rows_waiting_for_the_map_are_kept_over_a_restart() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_held_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(HELD_FILE);
+        let unix = 1_792_234_000;
+        let row = |item: &str, seen: i64| obs(item, 17_000, StoreKind::Vending, "", seen);
+        let saved = HeldSaved { hwnd: 4242, char: Some("Mafioso".into()), rows: vec![row("Elunium", unix - 30), row("Steel", unix - HELD_SECS as i64 - 5)], saved: unix };
+        save_held(&path, &[saved.clone()]).unwrap();
+        let back = load_held(&path, unix + 20);
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0].hwnd, back[0].char.as_deref()), (4242, Some("Mafioso")));
+        assert_eq!(back[0].rows.iter().map(|o| o.item.as_str()).collect::<Vec<_>>(), ["Elunium"], "read too long ago");
+        assert!(load_held(&path, unix + HELD_RESTORE_SECS + 1).is_empty(), "too long a pause");
+        let mut h = Held::default();
+        h.add(vec![row("Jellopy", unix + 25)], 3.0);
+        h.add_saved(back[0].rows.clone(), 3.0, unix + 25);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.take_from("Prontera Market Street", 4.0, 0.0).iter().map(|o| o.item.as_str()).collect::<Vec<_>>(), ["Jellopy"]);
+        assert_eq!(h.drop_before(0.0), 1);
+        save_held(&path, &[]).unwrap();
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
