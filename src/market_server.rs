@@ -4335,7 +4335,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let mut db = Db::open(&path).unwrap();
         let unchecked = |item: &str| Observation { checked: false, seen_at: now - 30, ..o(item, 100_000, StoreKind::Vending, 30) };
-        let rep = db.insert(INSTALL, &[unchecked("+7 Blade"), unchecked("Guard"), unchecked("[Costume] Angel's Veil"), unchecked("Elunium")], now).unwrap();
+        let rep = db.insert(INSTALL, &[unchecked("+7 Blade"), unchecked("Hood"), unchecked("[Costume] Angel's Veil"), unchecked("Elunium")], now).unwrap();
         assert_eq!((rep.accepted, rep.rejected), (1, 3), "only the material");
         // Gear without options or enchantments by the game's rules: no window needed.
         let rep = db.insert(INSTALL, &[unchecked("Subjugation Team's Armor"), unchecked("+9 Subjugation Team's Armor")], now).unwrap();
@@ -4343,11 +4343,11 @@ mod tests {
         // A buying store asks for the item, whatever its options: it has no item window.
         let wanted = Observation { kind: StoreKind::Buying, ..unchecked("+8 Jur") };
         assert_eq!(db.insert(INSTALL, &[wanted], now).unwrap().accepted, 1);
-        let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Guard") };
+        let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Hood") };
         assert_eq!(db.insert(INSTALL, &[hit], now).unwrap().rejected, 1, "the shop search shows no options either");
         // The window read: kept, also with no options at all.
-        assert_eq!(db.insert(INSTALL, &[Observation { seen_at: now - 20, ..o("Guard", 100_000, StoreKind::Vending, 20) }], now).unwrap().accepted, 1);
-        let checked: i64 = db.conn.query_row("SELECT checked FROM obs WHERE item_key = 'guard'", [], |r| r.get(0)).unwrap();
+        assert_eq!(db.insert(INSTALL, &[Observation { seen_at: now - 20, ..o("Hood", 100_000, StoreKind::Vending, 20) }], now).unwrap().accepted, 1);
+        let checked: i64 = db.conn.query_row("SELECT checked FROM obs WHERE item_key = 'hood'", [], |r| r.get(0)).unwrap();
         assert_eq!(checked, 1);
         // Rows of an older version: gear with options was read, gear without goes, a material stays.
         for (item, affixes) in [("Blade", ""), ("Arc Wand", "MATK +23"), ("Jellopy", "")] {
@@ -4366,7 +4366,7 @@ mod tests {
         let kept = keys(&db);
         // The Subjugation Team's Armor came in rightly without a window (`gear::bare`) and stays,
         // so does the buying store's row.
-        assert_eq!(kept, [("+8 jur".to_string(), 0), ("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0), ("subjugation team's armor".to_string(), 0)]);
+        assert_eq!(kept, [("+8 jur".to_string(), 0), ("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("hood".to_string(), 1), ("jellopy".to_string(), 0), ("subjugation team's armor".to_string(), 0)]);
         assert!(path.with_file_name("markt-vor-ausruestung.sqlite").exists());
         assert_eq!(db.item_name("blade").unwrap(), None, "left the item list");
         // Once: a row kept since (an item a newer item list counts as gear) stays at every start.
@@ -4380,6 +4380,20 @@ mod tests {
         let db = Db::open(&path).unwrap();
         assert!(keys(&db).iter().any(|(k, _)| k == "sandals"), "{:?}", keys(&db));
         assert_eq!(keys(&db).len(), 7);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Shields and hats carry no options, only the Nordfeld helm does (the user, 17.10.2026):
+    /// their rows are kept without the item window, the helm's is not.
+    #[test]
+    fn shields_and_hats_need_no_window() {
+        let path = temp_db("shields");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let unchecked = |item: &str| Observation { checked: false, seen_at: now - 30, ..o(item, 100_000, StoreKind::Vending, 30) };
+        let rep = db.insert(INSTALL, &[unchecked("Guard"), unchecked("+4 Silver Guard"), unchecked("Corsair"), unchecked("+7 Nordfeld Platinum Helm")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (3, 1));
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

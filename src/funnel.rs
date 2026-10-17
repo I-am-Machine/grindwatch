@@ -940,7 +940,7 @@ mod tests {
 
     /// A stand-in for the Tailscale command line on this system that notes every call but
     /// `status` in `calls` beside it: `funnel reset` answers as `reset` says, `funnel --bg` like
-    /// the real one, or (`hangs`) only after five seconds, like the real one on a busy PC.
+    /// the real one, or (`hangs`) only after half a minute, like the real one on a busy PC.
     fn fake_cli(tag: &str, reset_fails: bool, hangs: bool) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grindwatch_funnel_cli_{}_{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -951,7 +951,7 @@ mod tests {
             format!(
                 "@echo off\r\nif \"%1\"==\"status\" (\r\n  echo {{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}\r\n  exit /b 0\r\n)\r\n>>\"%~dp0calls\" echo %*\r\nif \"%2\"==\"reset\" ({})\r\n{}\r\necho Available on the internet:\r\necho https://pc.tail1a2b3c.ts.net/\r\nexit /b 0\r\n",
                 if reset_fails { "echo error: serve config denied 1>&2 & exit /b 1" } else { "exit /b 0" },
-                if hangs { "ping -n 6 127.0.0.1 >nul" } else { "rem" }
+                if hangs { "ping -n 31 127.0.0.1 >nul" } else { "rem" }
             ),
         );
         #[cfg(not(windows))]
@@ -960,7 +960,7 @@ mod tests {
             format!(
                 "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}'; exit 0; fi\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\nif [ \"$2\" = reset ]; then {}; fi\n{}\necho 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'\n",
                 if reset_fails { "echo 'error: serve config denied' >&2; exit 1" } else { "exit 0" },
-                if hangs { "sleep 5" } else { ":" }
+                if hangs { "sleep 30" } else { ":" }
             ),
         );
         std::fs::write(&p, script).unwrap();
@@ -999,7 +999,7 @@ mod tests {
         let cli = fake_cli("hangs", false, true);
         let t = Instant::now();
         let (state, name) = open_with(&cli, 8787, Duration::from_secs(2), Duration::from_secs(2), &|_| {});
-        assert!(t.elapsed() < Duration::from_secs(5), "gives up after the wait: {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(15), "gives up after the wait, not at the end: {:?}", t.elapsed());
         assert_eq!(state, FunnelState::Failed("Tailscale Funnel ohne Antwort".into()));
         assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), false)));
         // Answered: watched as confirmed.
