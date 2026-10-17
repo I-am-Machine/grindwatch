@@ -5090,7 +5090,8 @@ impl Engine {
         self.shops.insert(id, watch);
         // Offers of the game's Shop Search: the store's title from the search, no merchant, and no
         // map (the store stands wherever it stands, not where the character is). A piece of gear
-        // comes out of the search only with its item window read (checked).
+        // comes out of the search only with its item window read (checked), unless it could have
+        // neither options nor enchantments (`gear::bare`): then no window was read.
         let search = std::mem::take(&mut out.search);
         let search_live: Vec<grindwatch::marketrec::LiveRow> = search.iter().map(grindwatch::marketrec::LiveRow::of_offer).collect();
         if !search.is_empty() {
@@ -5100,7 +5101,7 @@ impl Engine {
                 search
                     .into_iter()
                     .map(|o| grindwatch::market::Observation {
-                        checked: grindwatch::gear::is_gear(&o.row.item),
+                        checked: grindwatch::gear::is_gear(&o.row.item) && !grindwatch::gear::bare(&o.row.item),
                         item: o.row.item,
                         price: o.row.price,
                         amount: o.row.amount,
