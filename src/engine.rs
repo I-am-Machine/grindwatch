@@ -1619,6 +1619,15 @@ struct Client {
     /// opens it there again (see `equip_probe`).
     equip_win: Option<(i32, i32, i32, i32)>,
     equip_at: Option<(u32, u32)>,
+    /// The first picture taken for a lobby or loading screen while the character played, when,
+    /// and what the tracker knew then (`Engine::diagnose_lobby`).
+    diag_blip: Option<(f64, Rgba, Vec<String>)>,
+    /// When a full scan last saw the game (also on a picture that did not change).
+    diag_game_at: f64,
+    /// A diagnostic picture went for the present time out of the game.
+    diag_out_sent: bool,
+    /// The character whose day picture was settled this run (`Engine::diagnose_day`).
+    diag_day: Option<String>,
 }
 
 /// What a full scan saw of the HUD, for the out-of-game state.
@@ -1851,6 +1860,10 @@ impl Client {
             hunt_on_map: None,
             equip_win: None,
             equip_at: None,
+            diag_blip: None,
+            diag_game_at: f64::NEG_INFINITY,
+            diag_out_sent: false,
+            diag_day: None,
         }
     }
 
@@ -2670,6 +2683,59 @@ fn settle_doubt(d: MapDoubt, was: Option<&str>, map: &str) -> Settled {
 
 /// Lines kept of what happened to a client's map (`Client::map_events`).
 const MAP_EVENTS: usize = 40;
+
+/// What the tracker knows of client `c` (window `slot` of `clients`) for a diagnostic picture
+/// (`diagreport`): character, map, autohunt, the out-of-game state, the places it remembers of
+/// the HUD, the display and its last map events.
+fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f64) -> Vec<String> {
+    let yes = |b: bool| if b { "ja" } else { "nein" };
+    let ago = |t: f64| format!("vor {:.0} s", (now - t).max(0.0));
+    let mut lines = vec![
+        format!("Client {slot} von {clients}, Char: {}, Lv. {}", c.name.as_deref().unwrap_or("kein Name"), c.level.map_or("?".to_string(), |l| l.to_string())),
+        format!("Map: {} ({})", c.map.as_deref().unwrap_or("keine"), if c.map_by_minimap { "aus dem Bild der Minimap" } else { "aus dem Namensfeld" }),
+        format!("Autohunt: {}", match c.autohunt {
+            Some(AutoHunt::On) => "an",
+            Some(AutoHunt::Off) => "aus",
+            None => "nicht gesehen",
+        }),
+        format!(
+            "Außerhalb des Spiels: {}, Name nach einem Lobby-Bild unbestätigt: {}, Ladebild: {}",
+            c.lobby.map_or("nein".to_string(), |(k, t)| format!("{} seit {}", k.label(), ago(t))),
+            yes(c.confirm),
+            yes(c.loading)
+        ),
+        format!("HUD zuletzt gesehen: {}", ago(c.hud_at)),
+        format!(
+            "Gemerkte Stellen: Map-Kasten {:?}, Minimap {:?}, Autohunt-Knöpfe {:?}, Basic Information {:?}",
+            c.label_at.map(|(_, r)| r),
+            c.minimap_at.map(|(_, p)| p),
+            c.toggles_at.map(|(_, p)| p),
+            c.basic_at
+        ),
+        format!("Anzeige: {}, vom Bildschirm gelesen: {}", c.display.map_or("in Ordnung".to_string(), |p| p.summary()), yes(screen_read)),
+    ];
+    lines.extend(c.map_events.iter().rev().take(8).rev().map(|e| format!("Map-Ereignis: {e}")));
+    lines
+}
+
+/// Hands a diagnostic report of window `slot` to the queue (`diagreport::queue`): the sheet
+/// `lines`, then what each reader sees in `frame` (`lobby::explain`), and the picture, unless the
+/// window is read from the screen (it could show another program). Made on a thread of its own:
+/// the readers and the PNG of a whole picture take a while.
+fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba, mut lines: Vec<String>) {
+    if screen_read {
+        lines.push(SCREEN_NO_PICTURE.to_string());
+    }
+    let dir = data_dir();
+    let _ = std::thread::Builder::new().name("diagnosebild".into()).spawn(move || {
+        lines.push(String::new());
+        lines.push("Was die Leser in diesem Bild sehen:".to_string());
+        lines.extend(lobby::explain(&frame));
+        let png = if screen_read { None } else { grindwatch::imageops::png_bytes_rgba(frame.w, frame.h, &frame.data).ok() };
+        let r = grindwatch::diagreport::DiagReport::new(reason, slot as u32, (frame.w, frame.h), &lines);
+        let _ = grindwatch::diagreport::queue(&dir, r, png.as_deref(), chrono::Local::now());
+    });
+}
 
 /// Whether client `c` reports its map now (`map_report`): in the game with its name read, a map
 /// known from before the loading screen, and no map read for `marketreport::MAP_AFTER_SECS`
@@ -3946,6 +4012,10 @@ struct Engine {
     map_reports: usize,
     /// Reports of loot without item messages sent this run (`marketreport::PER_RUN`).
     loot_reports: usize,
+    /// Diagnostic pictures of moments taken for a lobby screen and of minutes out of the game
+    /// sent this run (`DIAG_BLIPS`, `DIAG_OUTS`).
+    diag_blips: usize,
+    diag_outs: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
     display_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
@@ -3979,6 +4049,20 @@ const BOX_SAVES: usize = 5;
 const SHOP_SAVES: usize = 10;
 /// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
 const WHOLE_FRAMES: usize = 300;
+/// Diagnostic pictures (`diagreport`) per run: of moments a playing character's window was taken
+/// for a lobby screen, and of minutes out of the game with words of no lobby screen.
+const DIAG_BLIPS: usize = 4;
+const DIAG_OUTS: usize = 2;
+/// A lobby picture counts as such a moment when the HUD was seen this shortly before, and goes
+/// when the HUD is back within `DIAG_BACK_SECS` (a real lobby screen takes longer than
+/// `lobby::START_SECS` and so never goes this way); out of the game this long, a picture goes.
+const DIAG_HUD_SECS: f64 = 10.0;
+const DIAG_BACK_SECS: f64 = 60.0;
+const DIAG_OUT_SECS: f64 = 60.0;
+/// The day picture of a character: not before the tracker ran this long (its reading settled),
+/// and the file of the days and characters sent (only today's kept).
+const DIAG_DAY_AFTER: f64 = 120.0;
+const DIAG_DAYS_FILE: &str = "debug/diagnose-tagesbilder.txt";
 /// The last line of a report to the market server that goes without its picture, because the
 /// game window was read from the visible screen (`Grabber::screen_read`).
 const SCREEN_NO_PICTURE: &str = "Kein Bild: dieses Spielfenster wird vom Bildschirm gelesen (keine Fensteraufnahme), ein Bild davon könnte andere Programme zeigen";
@@ -4080,6 +4164,8 @@ impl Engine {
             market_reports: 0,
             map_reports: 0,
             loot_reports: 0,
+            diag_blips: 0,
+            diag_outs: 0,
             display_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
@@ -4447,6 +4533,81 @@ impl Engine {
             c.toggles_at = Some((size, (t.x, t.y)));
         }
         found
+    }
+
+    /// The diagnostic pictures around the out-of-game detection of window `id` (`diagreport`).
+    /// The first picture taken for a lobby or loading screen within `DIAG_HUD_SECS` of the HUD
+    /// while the character is known is kept; when the HUD is back within `DIAG_BACK_SECS` and the
+    /// out-of-game state never began, it goes (`REASON_BLIP`): what hid every part of the HUD
+    /// there. Out of the game for `DIAG_OUT_SECS` with the screen's words telling no lobby screen
+    /// and nothing a login shows: one picture of it (`REASON_OUT`).
+    fn diagnose_lobby(&mut self, id: isize, frame: &Rgba, lobby_look: bool, step: LobbyStep, lobby_text: Option<&str>, now: f64) {
+        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+        let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if step == LobbyStep::Entered {
+            // Out of the game for good: perhaps a real lobby screen, never sent this way.
+            c.diag_blip = None;
+        }
+        let mut send = None;
+        if lobby_look {
+            if c.name.is_some() && c.lobby.is_none() && c.diag_blip.is_none() && now - c.diag_game_at <= DIAG_HUD_SECS && self.diag_blips < DIAG_BLIPS {
+                c.diag_blip = Some((now, frame.clone(), diag_state(c, slot, clients, screen_read, now)));
+            }
+            let words = match (lobby_text, c.lobby) {
+                (Some(text), Some((Lobby::Unknown, since))) if now - since >= DIAG_OUT_SECS && lobby::classify(text) == Lobby::Unknown && !lobby::private_text(text) => Some(text),
+                _ => None,
+            };
+            if let (Some(text), false, true) = (words, c.diag_out_sent, self.diag_outs < DIAG_OUTS) {
+                c.diag_out_sent = true;
+                self.diag_outs += 1;
+                let mut lines = diag_state(c, slot, clients, screen_read, now);
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+                lines.push(format!("Texte in der Bildmitte (OCR): {}", if text.is_empty() { "keine" } else { text.as_str() }));
+                send = Some((grindwatch::diagreport::REASON_OUT, frame.clone(), lines));
+            }
+        } else if !c.loading {
+            c.diag_game_at = now;
+            c.diag_out_sent = false;
+            if let Some((t, picture, mut lines)) = c.diag_blip.take() {
+                if now - t <= DIAG_BACK_SECS && self.diag_blips < DIAG_BLIPS {
+                    self.diag_blips += 1;
+                    lines.push(format!("Wieder im Spiel nach {:.0} s", now - t));
+                    send = Some((grindwatch::diagreport::REASON_BLIP, picture, lines));
+                }
+            }
+        }
+        if let Some((reason, picture, lines)) = send {
+            diag_queue(slot, screen_read, reason, picture, lines);
+        }
+    }
+
+    /// Once a day per character a picture of it playing (`REASON_DAY`): the player's look and
+    /// layout, known before something goes wrong. Only a live picture of a confirmed character,
+    /// `DIAG_DAY_AFTER` into the run; the days sent are kept in `DIAG_DAYS_FILE`.
+    fn diagnose_day(&mut self, id: isize, frame: &Rgba, frozen: bool, now: f64) {
+        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+        let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(name) = c.name.clone() else { return };
+        if frozen || c.confirm || c.switch.is_some() || c.lobby.is_some() || c.loading || now < DIAG_DAY_AFTER || c.diag_day.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        c.diag_day = Some(name.clone());
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let path = data_dir().join(DIAG_DAYS_FILE);
+        let done = std::fs::read_to_string(&path).unwrap_or_default();
+        if done.lines().any(|l| l.split_once('\t') == Some((today.as_str(), name.as_str()))) {
+            return;
+        }
+        let mut kept: String = done.lines().filter(|l| l.starts_with(today.as_str())).map(|l| format!("{l}\n")).collect();
+        kept.push_str(&format!("{today}\t{name}\n"));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, kept);
+        let lines = diag_state(c, slot, clients, screen_read, now);
+        diag_queue(slot, screen_read, grindwatch::diagreport::REASON_DAY, frame.clone(), lines);
     }
 
     /// Whether the last picture of window `id` was read from the visible screen with another
@@ -5072,6 +5233,10 @@ impl Engine {
         if let Some((_, text)) = save {
             self.save_lobby(id, &frame, &text);
             return;
+        }
+        self.diagnose_lobby(id, &frame, lobby_look, step, lobby_text.as_deref(), now);
+        if !lobby_look && !loading {
+            self.diagnose_day(id, &frame, frozen, now);
         }
         // A portrait is cut only from a picture of the game alone.
         let foreign_look = self.shows_other(id);

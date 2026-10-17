@@ -96,6 +96,44 @@ pub fn out_of_game(frame: &Rgba) -> bool {
     hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none()
 }
 
+/// What each check of the game's HUD sees in `frame`, one line each in German, for the
+/// diagnostic pictures (`diagreport`): which parts tell it is the game, and of which look
+/// (Zero: header, HP/SP lines, EXP strip, map box; classic: the Basic Information window), where
+/// the autohunt toggles are, the minimap, and what [`out_of_game`] and the loading test make of
+/// it. About 50 ms for a picture of 1920 x 1440.
+pub fn explain(frame: &Rgba) -> Vec<String> {
+    let yes = |b: bool| if b { "ja" } else { "nein" };
+    let vital = |v: Option<vitals::Vital>| v.map_or("nicht lesbar".to_string(), |v| format!("{} / {}", v.cur, v.max));
+    let (vw, vh) = vitals::AREA;
+    let (hp, sp) = vitals::read_vitals(&frame.crop(0, 0, vw.min(frame.w), vh.min(frame.h)));
+    let (hw, hh) = crate::rozero::HEADER;
+    let header = crate::names::read_header_exact(&frame.crop(0, 0, hw.min(frame.w), hh.min(frame.h)));
+    let strip = frame.h >= STRIP_H && read_bars(&frame.crop(0, (frame.h - STRIP_H) as i32, frame.w, STRIP_H)).is_some();
+    let toggles = |t: Option<hud::AutoHuntIcon>| {
+        t.map_or("nicht gefunden".to_string(), |t| format!("bei x {} y {}, {}", t.x, t.y, if t.state == hud::AutoHunt::On { "an" } else { "aus" }))
+    };
+    let (bw, bh) = crate::basicinfo::SIZE;
+    let windows = crate::basicinfo::windows(frame);
+    let basic = windows.iter().find(|&&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some());
+    vec![
+        format!("Bild {} x {}, Helligkeit {:.0} (unter {DARK_MEAN:.0}: Abblende eines Mapwechsels)", frame.w, frame.h, mean_brightness(frame)),
+        format!("Fast schwarz: {}, Ladebalken: {}", yes(hud::is_fade(frame)), hud::loading_bar(frame).map_or("nein".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))),
+        format!("Zero-Kopfzeile (Lv. und Name aus den Pixeln): {}", header.map_or("nicht lesbar".to_string(), |(l, n)| format!("Lv.{l} „{n}“"))),
+        format!("Zero-HP/SP-Zeilen oben links: HP {}, SP {}", vital(hp), vital(sp)),
+        format!("Zero-EXP-Leiste unten: {}", yes(strip)),
+        format!("Zero-Map-Kasten unter der Minimap: {}", hud::map_label_box(frame).map_or("nicht gefunden".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))),
+        format!("Klassisches Basic-Information-Fenster: {} (Fenster mit Titelknopf: {})", basic.map_or("nicht gefunden".to_string(), |(x, y)| format!("bei x {x} y {y}")), windows.len()),
+        format!("Autohunt-Knöpfe neben der Minimap: {}", toggles(hud::find_autohunt_icon(frame))),
+        format!("Autohunt-Knöpfe irgendwo im Bild: {}", toggles(hud::toggles_anywhere(frame))),
+        format!(
+            "Minimap: {}, Koordinaten: {}",
+            crate::minimap::locate(frame).map_or("nicht gefunden".to_string(), |(x, y)| format!("bei x {x} y {y}")),
+            crate::minimap::coordinates(frame).map_or("nicht gelesen".to_string(), |(_, (x, y))| format!("{x}, {y}"))
+        ),
+        format!("Ohne gemerkte Stellen: Ladebild {}, außerhalb des Spiels {}", yes(hud::is_loading_screen(frame)), yes(out_of_game(frame))),
+    ]
+}
+
 /// Area of a client frame read by OCR to tell the lobby screens apart: the middle, where the
 /// game puts its dialogs (terms of service, login form, server list, character select).
 pub fn ocr_area(w: u32, h: u32) -> (i32, i32, u32, u32) {
