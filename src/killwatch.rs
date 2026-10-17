@@ -4,7 +4,7 @@
 
 use crate::grabber::Grabber;
 use grindwatch::config::data_dir;
-use grindwatch::imageops::{save_png_rgba, Rgba};
+use grindwatch::imageops::{png_bytes_rgba, Rgba};
 use grindwatch::mobbars::{find_bars, ui_cover, KillTracker, Track};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
@@ -136,11 +136,38 @@ fn still_after(since: Option<Instant>, last: Option<u64>, look: u64, foreign: bo
     }
 }
 
-fn frame_writer() -> SyncSender<(std::path::PathBuf, Rgba)> {
-    let (tx, rx) = sync_channel::<(std::path::PathBuf, Rgba)>(12);
+/// Runs `write` if the probe started at `start` is still the one set, under the lock the engine
+/// clears the probe's files and sets a new probe with: what an older probe recorded never lands
+/// in the files of the next. 17.10.2026 23:04: a probe set 19 s after another found 12 frames of
+/// the first still queued; they were written into its cleared folder, named with the first's
+/// times, and between its own frames they looked like pictures 18 s late. A row of the first
+/// stood at the top of its `killprobe.csv`.
+fn while_probe(shared: &Mutex<KillShared>, start: Instant, write: impl FnOnce()) -> bool {
+    let s = shared.lock().unwrap();
+    let current = s.probe.as_ref().is_some_and(|p| p.start == start);
+    if current {
+        write();
+    }
+    current
+}
+
+/// Saves a frame of the probe started at `start`, unless another probe has replaced it (saving
+/// a full frame takes 0.7 s, the queue holds 12).
+fn write_frame(shared: &Mutex<KillShared>, start: Instant, path: &std::path::Path, img: &Rgba) {
+    if !while_probe(shared, start, || ()) {
+        return;
+    }
+    let Ok(png) = png_bytes_rgba(img.w, img.h, &img.data) else { return };
+    while_probe(shared, start, || {
+        let _ = std::fs::write(path, &png);
+    });
+}
+
+fn frame_writer(shared: Arc<Mutex<KillShared>>) -> SyncSender<(Instant, std::path::PathBuf, Rgba)> {
+    let (tx, rx) = sync_channel::<(Instant, std::path::PathBuf, Rgba)>(12);
     std::thread::spawn(move || {
-        for (p, img) in rx {
-            let _ = save_png_rgba(&p, &img);
+        for (start, p, img) in rx {
+            write_frame(&shared, start, &p, &img);
         }
     });
     tx
@@ -152,8 +179,10 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
     let mut deaths: HashMap<isize, Deaths> = HashMap::new();
     let mut wins = Vec::new();
     let mut next_enum = Instant::now();
-    let mut writer: Option<SyncSender<(std::path::PathBuf, Rgba)>> = None;
+    let mut writer: Option<SyncSender<(Instant, std::path::PathBuf, Rgba)>> = None;
+    // Frames are numbered from 0 per probe (`numbered`: the probe the numbers count for).
     let mut frame_no = 0u32;
+    let mut numbered: Option<Instant> = None;
     let mut looks: HashMap<isize, u64> = HashMap::new();
     let mut covers: HashMap<isize, VecDeque<f32>> = HashMap::new();
     let mut due: HashMap<isize, Instant> = HashMap::new();
@@ -243,30 +272,35 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
                 .collect();
             // Monsters first seen dying are marked with a "d".
             let dying = |id: &u64| tracker.tracks.iter().any(|t| t.id == *id && t.fill <= DYING);
-            append(
-                "killprobe.csv",
-                &format!(
-                    "{};{};{};{};{};{};{:.0}\r\n",
-                    p.ms(g0),
-                    w.id,
-                    g1.duration_since(g0).as_micros(),
-                    bars.len(),
-                    list.join("|"),
-                    born.iter().map(|b| format!("{}{}", b, if dying(b) { "d" } else { "" })).collect::<Vec<_>>().join(","),
-                    cover * 100.0
-                ),
+            let row = format!(
+                "{};{};{};{};{};{};{:.0}\r\n",
+                p.ms(g0),
+                w.id,
+                g1.duration_since(g0).as_micros(),
+                bars.len(),
+                list.join("|"),
+                born.iter().map(|b| format!("{}{}", b, if dying(b) { "d" } else { "" })).collect::<Vec<_>>().join(","),
+                cover * 100.0
             );
+            // A new probe set during this look has cleared the files: nothing of this one goes there.
+            if !while_probe(&shared, p.start, || append("killprobe.csv", &row)) {
+                continue;
+            }
             // Never a frame with another window in front.
             if let Some(img) = frame.filter(|_| !foreign) {
-                let tx = writer.get_or_insert_with(frame_writer);
+                if numbered != Some(p.start) {
+                    numbered = Some(p.start);
+                    frame_no = 0;
+                }
+                let tx = writer.get_or_insert_with(|| frame_writer(shared.clone()));
                 let dir = data_dir().join("debug").join("killprobe");
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = tx.try_send((dir.join(format!("f{:04}_{}.png", frame_no, p.ms(g0))), img));
+                let _ = tx.try_send((p.start, dir.join(format!("f{:04}_{}.png", frame_no, p.ms(g0))), img));
                 frame_no += 1;
             }
         }
         if let Some(p) = &probe {
-            append("killprobe.csv", &format!("{};round;{}\r\n", p.ms(round), round.elapsed().as_micros()));
+            while_probe(&shared, p.start, || append("killprobe.csv", &format!("{};round;{}\r\n", p.ms(round), round.elapsed().as_micros())));
         }
         // Wait until the next client is due (short steps, the list of windows may change).
         let next = due.values().min().copied().unwrap_or(round + SLOW);
@@ -299,6 +333,32 @@ mod tests {
         // standstill, however long it lies there.
         assert_eq!(still_after(Some(t0), Some(7), 7, true, t1), None);
         assert_eq!(still_after(None, None, 7, true, t1), None);
+    }
+
+    #[test]
+    fn a_new_probe_gets_nothing_of_the_one_before() {
+        // 17.10.2026 23:04: a probe set 19 s after another; 12 frames of the first were still
+        // queued and landed in the second's cleared folder, named with the first's times.
+        let dir = std::env::temp_dir().join(format!("grindwatch_killprobe_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let probe = |start: Instant| Probe { start, until: start + Duration::from_secs(180), frames: None, full: true, fast: None };
+        let (first, second) = (Instant::now(), Instant::now() + Duration::from_secs(19));
+        let shared = Mutex::new(KillShared { wins: HashMap::new(), probe: Some(probe(first)) });
+        let img = Rgba::new(4, 3);
+        write_frame(&shared, first, &dir.join("f0011_18632.png"), &img);
+        assert!(dir.join("f0011_18632.png").exists(), "ein Bild der laufenden Aufnahme");
+        // The engine sets the second probe; the first's frames and rows still come.
+        shared.lock().unwrap().probe = Some(probe(second));
+        write_frame(&shared, first, &dir.join("f0012_19234.png"), &img);
+        assert!(!dir.join("f0012_19234.png").exists(), "ein Bild der abgelösten Aufnahme");
+        let mut rows = Vec::new();
+        assert!(!while_probe(&shared, first, || rows.push("18775;row")));
+        assert!(while_probe(&shared, second, || rows.push("19;row")));
+        assert_eq!(rows, ["19;row"]);
+        write_frame(&shared, second, &dir.join("f0000_570.png"), &img);
+        assert!(dir.join("f0000_570.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
