@@ -297,10 +297,21 @@ fn exp_share(row: &str) -> Option<f64> {
     (0.0..=100.0).contains(&v).then_some(v / 100.0)
 }
 
-/// The base and job level bars of the full window, from its pixels: boxes with a grey frame
-/// (about 110 px inside, 4 rows high), filled blue from the left. The first box from the top is
-/// the base level, the second the job level. (filled pixels, inner width) of each.
-pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
+/// A box with a grey frame (about 110 px inside, 4 rows high), filled blue from the left, as the
+/// full window draws its level bars: the top row of its frame, the columns of the frame's top
+/// edge, and the filled pixels and inner width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarBox {
+    pub top: u32,
+    pub x0: u32,
+    pub x1: u32,
+    pub filled: u32,
+    pub len: u32,
+}
+
+/// Every such box in the picture, top to bottom; one whose inside shows anything but fill and
+/// empty (the cursor over it) is none.
+pub fn bar_boxes(img: &Rgba) -> Vec<BarBox> {
     let grey = |p: [u8; 4]| (100..=215).contains(&p[0]) && p[0].abs_diff(p[2]) < 25 && p[0].abs_diff(p[1]) < 25;
     let fill = |p: [u8; 4]| p[2] as u16 > p[0] as u16 + 50 && p[2] > 120;
     let empty = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) > 225;
@@ -329,11 +340,42 @@ pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
         let inner: Vec<[u8; 4]> = (x0 + 1..x1 - 1).map(|xx| img.px(xx, mid)).collect();
         if inner.iter().all(|&p| fill(p) || empty(p)) {
             let filled = inner.iter().take_while(|&&p| fill(p)).count() as u32;
-            out.push((filled, inner.len() as u32));
+            out.push(BarBox { top: y, x0, x1, filled, len: inner.len() as u32 });
         }
         y += 6;
     }
     out
+}
+
+/// Where the base bar's frame stands from the pen and cell top of the base label (`BASE_LABELS`,
+/// `uifont::find_small`): 68 columns right and 5 rows down in every window seen (the user's, a
+/// friend's, Jaypee's and the German one, 2026-10-17); the job bar's frame `JOB_BELOW` rows under
+/// it, in the same columns.
+const BAR_FROM_LABEL: (i32, i32) = (68, 5);
+const JOB_BELOW: u32 = 12;
+
+/// The base and job level bars of the full window, from its pixels: the box on the row of the
+/// base label (`BAR_FROM_LABEL`) and the box of the same columns below it, (filled pixels, inner
+/// width) of each, the base bar first. The job bar alone, or anything else, is never taken for
+/// the base bar: with the base label or its box out of sight (the hotkey bar, the cursor over the
+/// box) nothing; with the job box out of sight the base bar alone. Before, the first box from the
+/// top counted as the base bar: OnlySage's job bar at 75 % read as his base bar at 20 % once on
+/// 2026-10-16, and the jump up and back counted more than a whole level (21.7 million EXP by
+/// 00:41, the battle log 145,000).
+pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
+    let Some((_, (pen, top))) = base_label(img) else { return Vec::new() };
+    let boxes = bar_boxes(img);
+    let on_row = |b: &&BarBox| (b.x0 as i32 - pen - BAR_FROM_LABEL.0).abs() <= 3 && (b.top as i32 - top - BAR_FROM_LABEL.1).abs() <= 1;
+    let Some(base) = boxes.iter().find(on_row) else { return Vec::new() };
+    let job = boxes.iter().find(|j| (j.x0, j.x1) == (base.x0, base.x1) && j.top.abs_diff(base.top + JOB_BELOW) <= 1);
+    std::iter::once(base).chain(job).map(|b| (b.filled, b.len)).collect()
+}
+
+/// The base label of the full window's level row (`BASE_LABELS`) where the pixels show it: the
+/// label and its pen and cell top.
+fn base_label(img: &Rgba) -> Option<(&'static str, (i32, i32))> {
+    let (w, h) = (img.w as i32, img.h as i32);
+    BASE_LABELS.iter().find_map(|l| crate::uifont::find_small(img, l, (0, w), (0, h), &crate::uifont::is_black).map(|at| (*l, at)))
 }
 
 /// "Weight: 594 / 2900 Zeny: 29,855": the weight and the most the character can carry.
@@ -356,6 +398,38 @@ fn weight(row: &str) -> Option<(u32, u32)> {
 /// none), and 21 for a step the other way. The name is read at each of these cell tops, exactly;
 /// it counts only when they give one name, two different reads give none.
 const NAME_FROM_TITLE: (i32, [i32; 3]) = (-7, [19, 20, 21]);
+
+/// The darkest the client's fade may have made the window's light inside and still be undone
+/// ([`undim`]): below it the bars' colours and the black letters come too close.
+const DIM_MIN: u8 = 40;
+
+/// The window as it looks without the fade the client lays over the whole picture around a
+/// teleport (autohunt teleports all the time): every colour times the same factor, the black
+/// letters still pure black, the window's white (255) a grey of 75 to 170 (Holycashcow and
+/// OnlyAutoHunt at 02:29 and -Sandra- at 01:56 on 2026-10-17, saved because no HP and SP read).
+/// The bars' blue then counts as black ink and the title bar is not found, so a dimmed window
+/// gave no values. The fade's factor is the picture's commonest colour, a plain grey that stands
+/// for the white; a picture without such a grey (no fade, or another window over most of it) is
+/// left as it is.
+pub fn undim(img: &Rgba) -> std::borrow::Cow<'_, Rgba> {
+    let mut counts = std::collections::HashMap::<[u8; 3], u32>::new();
+    for p in img.data.chunks_exact(4) {
+        *counts.entry([p[0], p[1], p[2]]).or_default() += 1;
+    }
+    let Some((grey, n)) = counts.into_iter().max_by_key(|&(_, n)| n) else { return std::borrow::Cow::Borrowed(img) };
+    let plain = grey[0] == grey[1] && grey[1] == grey[2];
+    if !plain || !(DIM_MIN..250).contains(&grey[0]) || (n as u64) * 4 < img.w as u64 * img.h as u64 {
+        return std::borrow::Cow::Borrowed(img);
+    }
+    let factor = 255.0 / grey[0] as f32;
+    let mut out = img.clone();
+    for p in out.data.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = (*c as f32 * factor).round().min(255.0) as u8;
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
 
 /// The pen and cell top of the full window's title in the client's language ([`TITLES`], the
 /// window font): every row of the window stands at the same place from it in each language.
@@ -401,9 +475,9 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
 /// over the lower half of the window); `Some(None)` when it is but what follows is no level (the
 /// cursor over the digits).
 pub fn pixel_level(img: &Rgba) -> Option<Option<u32>> {
-    let (w, h) = (img.w as i32, img.h as i32);
+    let w = img.w as i32;
     let ink = &crate::uifont::is_black;
-    let (label, (pen, top)) = BASE_LABELS.iter().find_map(|l| crate::uifont::find_small(img, l, (0, w), (0, h), ink).map(|at| (l, at)))?;
+    let (label, (pen, top)) = base_label(img)?;
     // The digits' ink starts at their pen ("0" to "9" alike).
     let end = pen + crate::uifont::width_small(label)?;
     let Some(gap) = crate::uifont::ink_columns(img, top, end, end + LEVEL_GAP, ink).iter().position(|&c| c != 0) else { return Some(None) };
@@ -437,12 +511,18 @@ const WORD_GAP: usize = 5;
 /// none of the window's fonts has.
 const UNREAD: char = char::REPLACEMENT_CHARACTER;
 
+/// The ink of the weight row: black, and the pure red (255, 0, 0) the client paints "Weight: 4932
+/// / 5500" in once the character carries too much (I-Farm-Everything on 2026-10-17 02:09 at 90 %,
+/// the Zeny beside it black). Read in black only, a full character's weight was "verdeckt".
+fn weight_ink(p: [u8; 4]) -> bool {
+    crate::uifont::is_black(p) || (p[0] > 200 && p[1] < 60 && p[2] < 60)
+}
+
 /// The words of a row of the window in one of its fonts (`read`, a `uifont` line reader in that
 /// font), from `cols` at the cell tops `tops`, left to right: each read on its own (see
 /// [`WORD_GAP`]), `None` for one that does not read exactly (a cursor, a tooltip or a chat
 /// window's edge over it).
-fn row_words(img: &Rgba, cols: (i32, i32), tops: (i32, i32), cell: i32, read: fn(&Rgba, (i32, i32), (i32, i32), &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)>) -> Vec<Option<String>> {
-    let ink = &crate::uifont::is_black;
+fn row_words(img: &Rgba, cols: (i32, i32), tops: (i32, i32), cell: i32, read: fn(&Rgba, (i32, i32), (i32, i32), &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)>, ink: &dyn Fn([u8; 4]) -> bool) -> Vec<Option<String>> {
     let inked: Vec<bool> = (cols.0..cols.1)
         .map(|x| (tops.0..tops.1 + cell).any(|y| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && ink(img.px(x as u32, y as u32))))
         .collect();
@@ -489,7 +569,7 @@ pub struct Values {
 /// HP, SP and weight of the full window from its pixels, read glyph by glyph: the numbers inside
 /// each bar ("823 / 1980", Arial 10) with the percentage right of it ("41%", Arial 11) agreeing
 /// with them (the game drops the fraction), and the two numbers of the weight row ("Weight: 894 /
-/// 5000 Zeny: 346,211", Arial 11). Windows OCR gets them wrong or not at all most of the time:
+/// 5000 Zeny: 346,211", Arial 11, red when the character carries too much). Windows OCR gets them wrong or not at all most of the time:
 /// of the 85 windows the user's clients saved up to 2026-10-17 because OCR lost HP or SP, 60 had
 /// no HP ("823" without the rest, "ggg ggg" for "999 / 999", the percentage lost), and OCR read
 /// the weight's maximum 5800 as "15800" (the slash a "1") or lost the slash ("1721 ! 5800"). The
@@ -502,22 +582,34 @@ pub struct Values {
 pub fn pixel_values(img: &Rgba) -> Option<Values> {
     let (pen, top) = title_at(img)?;
     let tops = |cell: i32| (top + cell + ROW_SLACK.0, top + cell + ROW_SLACK.1);
+    let black = &crate::uifont::is_black;
     let bar = |i: usize| {
-        let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line))?;
-        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line))?;
-        bar_vital(&numbers, &percent)
+        let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line, black))?;
+        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line, black));
+        bar_vital(&numbers, percent.as_deref())
     };
-    let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line);
+    let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line, &weight_ink);
     let weight: Vec<String> = words.into_iter().map(|w| w.unwrap_or_else(|| UNREAD.to_string())).collect();
     Some(Values { hp: bar(0), sp: bar(1), weight: weight_row(&weight.join(" ")), bar_over: bar_over(img) })
 }
 
-/// "823 / 1980" and "41%" as the pixels give them: both numbers, the percentage theirs.
-fn bar_vital(numbers: &str, percent: &str) -> Option<Vital> {
+/// "823 / 1980" and "41%" as the pixels give them: both numbers, the percentage theirs. The
+/// numbers alone where the percentage does not read (`None`: the hotkey bar or another window over
+/// the column right of the bars, as on Fiese_Hexe's window of 2026-10-17 01:43, its numbers free):
+/// read glyph by glyph they are exact; a percentage that reads and disagrees is no value.
+fn bar_vital(numbers: &str, percent: Option<&str>) -> Option<Vital> {
     let (cur, max) = numbers.split_once('/')?;
     let (cur, max): (u32, u32) = (cur.trim().parse().ok()?, max.trim().parse().ok()?);
-    let pct: u32 = percent.trim().strip_suffix('%')?.parse().ok()?;
-    (max > 0 && cur <= max && cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
+    if max == 0 || cur > max {
+        return None;
+    }
+    match percent {
+        Some(p) => {
+            let pct: u32 = p.trim().strip_suffix('%')?.parse().ok()?;
+            (cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
+        }
+        None => Some(Vital { cur, max }),
+    }
 }
 
 /// "Weight: 894 / 5000 Zeny: 346,211" as the pixels give it (a word not read as [`UNREAD`]): the
@@ -974,6 +1066,41 @@ mod tests {
         assert_eq!((b.name.as_str(), b.level), ("-Bianca-", None));
     }
 
+    /// The level bars only on their rows (2026-10-17: OnlySage's job bar once read as his base
+    /// bar counted more than a level). In every full window seen the base bar stands on the row
+    /// of its label; with its box out of sight (a pixel of the cursor inside it) there is no
+    /// reading rather than the job bar, with the job box out of sight the base bar alone, with
+    /// the label out of sight nothing; the hotkey bar over both rows gives nothing either.
+    #[test]
+    fn the_base_bar_is_the_box_on_the_base_row() {
+        crate::skip_without_fixtures!();
+        for (n, want) in [
+            ("basicinfo_full_exact.png", vec![(99, 110), (43, 110)]),
+            ("basicinfo_full_jaypee.png", vec![(92, 110), (2, 110)]),
+            ("basicinfo_full_german.png", vec![(96, 110), (102, 110)]),
+            ("basicinfo_full_level64.png", vec![(18, 110), (62, 110)]),
+            ("basicinfo_full_hotbar.png", vec![]),
+        ] {
+            assert_eq!(level_bars(&load(n)), want, "{n}");
+        }
+        let img = load("basicinfo_full_exact.png");
+        let dot = |x: u32, y: u32| {
+            let mut c = img.clone();
+            let i = ((y * c.w + x) * 4) as usize;
+            c.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+            c
+        };
+        // The base box's frame from row 89, the job box's from row 101, columns 85 to 197.
+        assert_eq!(level_bars(&dot(120, 91)), vec![], "base box covered");
+        assert_eq!(level_bars(&dot(120, 103)), vec![(99, 110)], "job box covered");
+        let mut no_label = img.clone();
+        for (x, y) in (15..80u32).flat_map(|x| (82..98u32).map(move |y| (x, y))) {
+            let i = ((y * no_label.w + x) * 4) as usize;
+            no_label.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+        assert_eq!(level_bars(&no_label), vec![], "label covered");
+    }
+
     /// HP, SP and weight of the full window from its pixels on every client seen: the user's in
     /// English and German, a friend's ("Raging") and Jaypee's at 1920x1080, whose rows stand a
     /// row higher. The numbers inside the bars stand two spaces from their slash.
@@ -998,8 +1125,32 @@ mod tests {
         assert_eq!(read("basicinfo_values_chat_over_zeny.png"), values(v(2705, 2781), v(919, 956), Some((1982, 5800))));
         // ThisIsAFK!, 2026-10-16 16:11: the mouse cursor left of the label "Weight".
         assert_eq!(read("basicinfo_values_cursor.png"), values(v(2801, 2981), v(842, 842), Some((3479, 5800))));
+        // I-Farm-Everything, 2026-10-17 02:09, German client: 90 % weight, the row in red. Read in
+        // black only it was "Gewicht verdeckt" with nothing over it.
+        assert_eq!(read("basicinfo_values_red_weight.png"), values(v(3654, 3753), v(147, 944), Some((4932, 5500))));
         // The short window has no title to go by: OCR reads it.
         assert_eq!(pixel_values(&load("basicinfo_short.png")), None);
+    }
+
+    /// The window in the fade around a teleport (2026-10-17: Holycashcow 02:04 with its white at
+    /// 75, -Sandra- 01:56 at 100, OnlyAutoHunt 02:29 at 168): read as without it. Before, the
+    /// darkest gave no title and the others no HP and SP. A window without fade stays as it is.
+    #[test]
+    fn a_faded_window_reads_as_without_the_fade() {
+        crate::skip_without_fixtures!();
+        let v = |cur, max| Some(Vital { cur, max });
+        let read = |name: &str| pixel_values(&undim(&load(name))).unwrap_or_else(|| panic!("{name}: no title"));
+        let values = |hp, sp, weight| Values { hp, sp, weight, bar_over: false };
+        assert_eq!(pixel_values(&load("basicinfo_values_fade29.png")), None, "the title is lost in the fade");
+        assert_eq!(read("basicinfo_values_fade29.png"), values(v(2814, 2980), v(577, 785), Some((3211, 5800))));
+        assert_eq!(read("basicinfo_values_fade39.png"), values(v(2500, 2689), v(851, 861), Some((1960, 5800))));
+        assert_eq!(read("basicinfo_values_fade66.png"), values(v(3318, 3411), v(959, 999), Some((2345, 5300))));
+        let plain = load("basicinfo_full_exact.png");
+        assert!(matches!(undim(&plain), std::borrow::Cow::Borrowed(_)), "no fade, nothing changed");
+        // Fiese_Hexe, 01:43: a hotkey bar seen through over the column of the percentages and the
+        // Zeny. The numbers in the bars are free and count; the weight's maximum is not followed
+        // by a word that reads, so it might be cut short: none.
+        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), None));
     }
 
     /// The hotkey bar over the lower half of the window (the user's -Sandra- on 2026-10-16 23:24
@@ -1043,13 +1194,18 @@ mod tests {
         assert_eq!(hp("2711  /  2711", "99%"), None, "the percentage disagrees");
         assert_eq!(hp("2711  /  2711", "100"), None, "no percent sign");
         assert_eq!(hp("2711", "100%"), None, "no maximum");
-        let weight = |row: &str| {
+        assert_eq!(hp("2711  /  2711", ""), Some(Vital { cur: 2711, max: 2711 }), "the percentage covered: the numbers alone");
+        assert_eq!(hp("2712  /  2711", ""), None, "more than the maximum");
+        let painted = |row: &str, color: [u8; 4]| {
             let mut f = img.clone();
             wipe(&mut f, pen - 13, pen + 200, top + WEIGHT_CELL + 1, top + WEIGHT_CELL + 14);
-            crate::uifont::paint_small(&mut f, pen + 20, top + WEIGHT_CELL, row, [0, 0, 0, 255]).unwrap();
+            crate::uifont::paint_small(&mut f, pen + 20, top + WEIGHT_CELL, row, color).unwrap();
             pixel_values(&f).unwrap().weight
         };
+        let weight = |row: &str| painted(row, [0, 0, 0, 255]);
         assert_eq!(weight("Weight: 1 / 2900 Zeny: 0"), Some((1, 2900)));
+        assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [255, 0, 0, 255]), Some((4932, 5500)), "too heavy: red");
+        assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [0, 0, 255, 255]), None, "no colour the client paints it in");
         assert_eq!(weight("Poids : 12011 / 12500 Zeny : 1,234"), Some((12011, 12500)), "another label");
         assert_eq!(weight("Weight: 594 / 2900"), None, "nothing after the maximum: it may be cut short");
         assert_eq!(weight("Weight: 594 2900 Zeny: 29,855"), None, "no slash");

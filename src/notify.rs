@@ -278,6 +278,10 @@ pub enum What {
     /// The SP potions are probably used up, seen without the inventory: the SP ran dry and no
     /// EXP came since `since` although autohunt is on.
     SpDry { since: f64 },
+    /// A hunting character gains EXP, but the kill thread has not seen one monster HP bar for
+    /// `mins` minutes: the client shows none (its monster HP display is off, `/monsterhp`). Kills
+    /// that repeat the one before then go uncounted, EXP/h rests on the bar alone.
+    MobBarsHidden { mins: u32 },
 }
 
 /// Something that happened to a character, at engine time `at` (seconds).
@@ -342,7 +346,7 @@ impl Event {
             What::Card(_) => Category::Card,
             What::Plan(_) => Category::Plan,
             What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } | What::Arrows { .. } => Category::Pots,
-            What::Inventory { .. } | What::WeightHidden { .. } => Category::Inventory,
+            What::Inventory { .. } | What::WeightHidden { .. } | What::MobBarsHidden { .. } => Category::Inventory,
         }
     }
 
@@ -366,6 +370,7 @@ impl Event {
             What::Arrows { .. } => "arrows".into(),
             What::Inventory { .. } => "inv".into(),
             What::WeightHidden { .. } => "weight-hidden".into(),
+            What::MobBarsHidden { .. } => "mob-bars".into(),
             What::Resolved { .. } => "ok".into(),
         }
     }
@@ -452,6 +457,10 @@ impl Event {
                 c, on_map, at
             ),
             What::WeightHidden { short: false, bar: false } => format!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
+            What::MobBarsHidden { mins } => format!(
+                "👁️ {}: Der Tracker sieht seit {} min keinen HP-Balken eines Monsters, obwohl EXP kommt: die Monster-HP-Anzeige ist vermutlich aus. Bitte im Spiel /monsterhp eingeben. Bis dahin zählen Kills, die den vorigen wiederholen, nicht, und EXP/h kommt nur grob aus dem Balken{} · {}",
+                c, mins, on_map, at
+            ),
             What::SpDry { since } => format!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -517,6 +526,7 @@ impl Event {
             What::Inventory { tab: true, .. } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
             What::WeightHidden { bar: true, .. } => Some(format!("{}: Gewicht verdeckt (Skill-Leiste)", c)),
             What::WeightHidden { .. } => Some(format!("{}: Gewicht wird nicht gelesen", c)),
+            What::MobBarsHidden { .. } => Some(format!("{}: keine Monster-HP-Balken zu sehen, bitte /monsterhp eingeben", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
                 Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
@@ -2085,6 +2095,15 @@ mod tests {
         assert!(inv.telegram_text(&clock).starts_with("🎒 JustSage: Inventar ist zu"), "{}", inv.telegram_text(&clock));
         assert_eq!(inv.category(), Category::Inventory);
         assert!(gate.pass(&inv.note(&clock), &c, 80.0));
+        // No monster HP bar seen while EXP comes (OnlySage, 2026-10-17): the same switch, its own
+        // step, with the game's command to switch the bars on.
+        let mobs = ev(What::MobBarsHidden { mins: 10 }, 85.0);
+        let text = mobs.telegram_text(&clock);
+        assert!(text.starts_with("👁️ JustSage: Der Tracker sieht seit 10 min keinen HP-Balken eines Monsters") && text.contains("/monsterhp"), "{}", text);
+        assert_eq!(mobs.alert_text().as_deref(), Some("JustSage: keine Monster-HP-Balken zu sehen, bitte /monsterhp eingeben"));
+        assert_eq!(mobs.category(), Category::Inventory);
+        assert_ne!(mobs.note(&clock).key, inv.note(&clock).key);
+        assert!(gate.pass(&mobs.note(&clock), &c, 85.0));
         // Without pots mode only the weight is missed.
         let plain = ev(What::Inventory { tab: false, pots: false, weight: true }, 80.0).telegram_text(&clock);
         assert!(plain.starts_with("🎒 JustSage: Inventar ist zu, das Gewicht wird nicht gelesen") && !plain.contains("Pots"), "{plain}");

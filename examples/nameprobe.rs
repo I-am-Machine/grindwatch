@@ -30,6 +30,8 @@ fn main() {
             continue;
         };
         let line = names::read_header_exact(&img);
+        // As the engine reads the window: without the fade around a teleport.
+        let img = basicinfo::undim(&img).into_owned();
         let lines = ocr_lines(&Path::new(&path).with_extension("txt"));
         let ocr = basicinfo::parse(&lines);
         let window = match &ocr {
