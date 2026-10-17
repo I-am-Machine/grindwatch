@@ -1508,6 +1508,10 @@ pub struct Worker {
     /// thread of its own, failed (`Some(false)`: again in five minutes).
     next_log_report: Instant,
     log_report_done: Arc<Mutex<Option<bool>>>,
+    /// When the queue of diagnostic pictures (`diagreport`) is looked at next, and whether a
+    /// sending runs (on a thread of its own: pictures of megabytes on a slow line).
+    next_diag_report: Instant,
+    diag_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The server the records of the market reading go to, its key and the installation (the
@@ -1585,6 +1589,8 @@ impl Worker {
             rec_target: Arc::new(Mutex::new(RecTarget::default())),
             next_log_report: now + crate::logreport::FIRST_AFTER,
             log_report_done: Arc::new(Mutex::new(None)),
+            next_diag_report: now + Duration::from_secs(20),
+            diag_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         w.apply_server();
         w
@@ -1868,6 +1874,17 @@ impl Worker {
                 let _ = std::thread::Builder::new().name("protokolle".into()).spawn(move || {
                     let ok = crate::logreport::send(&data, &url, &install, &key);
                     *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
+                });
+            }
+        }
+        if now >= self.next_diag_report && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
+            self.next_diag_report = now + Duration::from_secs(15);
+            if let (Some(url), false) = (self.url(), crate::diagreport::queued(&self.data_dir).is_empty()) {
+                let (data, install, key, busy) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.diag_busy.clone());
+                busy.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = std::thread::Builder::new().name("diagnose".into()).spawn(move || {
+                    crate::diagreport::send(&data, &url, &install, &key);
+                    busy.store(false, std::sync::atomic::Ordering::SeqCst);
                 });
             }
         }

@@ -7,7 +7,6 @@
 use crate::config::TelegramConfig;
 use crate::hud::AutoHunt;
 use crate::lobby::Lobby;
-use crate::names;
 use crate::vitals::Vital;
 use std::collections::{HashMap, VecDeque};
 
@@ -1266,7 +1265,7 @@ impl Gate {
         if !cfg.any_channel() || !cfg.wants(note.category) || cfg.silenced(&note.char, note.category) {
             return false;
         }
-        let k = (names::ident(&note.char), note.key.clone());
+        let k = (note.char.to_lowercase(), note.key.clone());
         if self.sent.get(&k).map_or(false, |t| now - t < COOLDOWN_SECS) {
             return false;
         }

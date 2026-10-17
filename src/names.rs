@@ -273,6 +273,14 @@ pub fn same_char(a: &str, b: &str) -> bool {
         || (digits(&ka) == digits(&kb) && strsim::levenshtein(&ka, &kb) <= slips)
 }
 
+/// Whether two names things are kept under (names of the name book, or a list the player typed)
+/// are the same character: the same letters, case aside. Unlike `same_char`, no OCR look-alikes:
+/// two names of the book are two characters even when OCR cannot tell them apart (Helly's Rogue
+/// "heIIyy" and his Assassin "helIyy", 17.10.2026, see `NameBook::classify_as`).
+pub fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
 /// Whether `key` (at least 4 characters) is the identity of the leading or trailing words of
 /// `name`.
 fn words_of(key: &str, name: &str) -> bool {

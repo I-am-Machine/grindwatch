@@ -1645,7 +1645,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let pic = views
             .iter()
-            .find(|v| v.avatar.is_some() && grindwatch::names::same_char(&v.name, name))
+            .find(|v| v.avatar.is_some() && grindwatch::names::same_name(&v.name, name))
             .and_then(|v| self.avatar_tex(&ctx, v.id, &v.avatar))
             .map(|t| t.id());
         Self::tag(ui, name, reg(12.5), color, BG, pic);

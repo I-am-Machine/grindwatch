@@ -107,6 +107,38 @@ fn classic_look_toggles_are_found_wherever_they_are() {
     }
 }
 
+/// The sheet of a diagnostic picture says which parts of the HUD are to be seen: in the classic
+/// market picture the Basic Information window and the toggles beside the quest list, no Zero
+/// header, HP lines or map box; in the dark cave with the toggles moved, the toggles only away from
+/// the minimap, and that the corner alone counts it out of the game.
+#[test]
+fn the_diagnostic_sheet_tells_what_each_check_sees() {
+    grindwatch::skip_without_fixtures!();
+    let classic = fixture("markt_vollbild_klassisch.png");
+    let sheet = lobby::explain(&classic).join("\n");
+    for want in [
+        "Bild 1920 x 1440",
+        "Zero-Kopfzeile (Lv. und Name aus den Pixeln): nicht lesbar",
+        "Zero-HP/SP-Zeilen oben links: HP nicht lesbar, SP nicht lesbar",
+        "Zero-Map-Kasten unter der Minimap: nicht gefunden",
+        "Klassisches Basic-Information-Fenster: bei x ",
+        "Autohunt-Knöpfe neben der Minimap: bei x 1527 y 185, aus",
+        "Autohunt-Knöpfe irgendwo im Bild: bei x 1527 y 185, aus",
+        "Ohne gemerkte Stellen: Ladebild nein, außerhalb des Spiels nein",
+    ] {
+        assert!(sheet.contains(want), "{want}\n{sheet}");
+    }
+    let zero = fixture("hud_win0.png");
+    let on = hud::find_autohunt_icon(&zero).unwrap();
+    let mut cave = filled(1920, 993, [58, 40, 30]);
+    paste(&mut cave, &classic.crop(0, 0, 220, 120), 0, 0);
+    paste(&mut cave, &zero.crop(on.x as i32 - 4, on.y as i32 - 4, 105, 43), 550, 40);
+    let sheet = lobby::explain(&cave).join("\n");
+    for want in ["Autohunt-Knöpfe neben der Minimap: nicht gefunden", "Autohunt-Knöpfe irgendwo im Bild: bei x 554 y 44, an", "Ohne gemerkte Stellen: Ladebild ja, außerhalb des Spiels ja"] {
+        assert!(sheet.contains(want), "{want}\n{sheet}");
+    }
+}
+
 /// Full in-game captures from `GRINDWATCH_FRAMES` (a directory of PNGs, searched one level deep), when
 /// set: none may count as out of the game.
 #[test]

@@ -255,7 +255,7 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
 /// plan was made; `clock` as for `run_when_at`. Coloured like the overview's card: the next run
 /// orange while it is due, red in its last 15 minutes; a later one quiet.
 fn run_row(plan: &[Run], elapsed: f64, name: &str, clock: impl Fn(f64) -> String) -> Option<RunRow> {
-    let (k, r) = plan.iter().enumerate().find(|(_, r)| r.chars.iter().any(|n| grindwatch::names::same_char(n, name)))?;
+    let (k, r) = plan.iter().enumerate().find(|(_, r)| r.chars.iter().any(|n| grindwatch::names::same_name(n, name)))?;
     let (from, until) = ((r.from - elapsed).max(0.0), r.until - elapsed);
     let (when, fg, bg) = run_when_at(from, until, k == 0, true, clock);
     let mut side: Vec<String> = Vec::new();

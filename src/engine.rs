@@ -1416,6 +1416,8 @@ struct Client {
     loading: bool,
     minimized: bool,
     portrait_tried: bool,
+    /// The file key the portrait was loaded under and is saved under (`NameBook::file_key`).
+    portrait_key: String,
     avatar: Option<(u64, Arc<Rgba>, u64)>,
     /// Score of the portrait when it was cut out of the game world (none from the equipment
     /// window yet); a clearer front view replaces it.
@@ -1617,6 +1619,15 @@ struct Client {
     /// opens it there again (see `equip_probe`).
     equip_win: Option<(i32, i32, i32, i32)>,
     equip_at: Option<(u32, u32)>,
+    /// The first picture taken for a lobby or loading screen while the character played, when,
+    /// and what the tracker knew then (`Engine::diagnose_lobby`).
+    diag_blip: Option<(f64, Rgba, Vec<String>)>,
+    /// When a full scan last saw the game (also on a picture that did not change).
+    diag_game_at: f64,
+    /// A diagnostic picture went for the present time out of the game.
+    diag_out_sent: bool,
+    /// The character whose day picture was settled this run (`Engine::diagnose_day`).
+    diag_day: Option<String>,
 }
 
 /// What a full scan saw of the HUD, for the out-of-game state.
@@ -1744,6 +1755,7 @@ impl Client {
             loading: false,
             minimized: false,
             portrait_tried: false,
+            portrait_key: String::new(),
             avatar: None,
             avatar_world: None,
             next_world: 0.0,
@@ -1848,6 +1860,10 @@ impl Client {
             hunt_on_map: None,
             equip_win: None,
             equip_at: None,
+            diag_blip: None,
+            diag_game_at: f64::NEG_INFINITY,
+            diag_out_sent: false,
+            diag_day: None,
         }
     }
 
@@ -2163,10 +2179,16 @@ impl Client {
     /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
     /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`). `level` `None`: the
     /// name was to be seen but not the level (the hotkey bar over the character window's level
-    /// row).
+    /// row). An exact read of a confirmed name marks it in the book: a look-alike read exactly
+    /// is another character from then on.
     fn header_read(&mut self, level: Option<u32>, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
         let (name, known) = match book.classify_as(raw, exact) {
-            namebook::Read::Known(n) => (n, true),
+            namebook::Read::Known(n) => {
+                if exact && n == raw {
+                    book.saw_exact(&n);
+                }
+                (n, true)
+            }
             namebook::Read::New(n) => (n, false),
             namebook::Read::Junk => return NameStep::Junk,
         };
@@ -2662,6 +2684,59 @@ fn settle_doubt(d: MapDoubt, was: Option<&str>, map: &str) -> Settled {
 /// Lines kept of what happened to a client's map (`Client::map_events`).
 const MAP_EVENTS: usize = 40;
 
+/// What the tracker knows of client `c` (window `slot` of `clients`) for a diagnostic picture
+/// (`diagreport`): character, map, autohunt, the out-of-game state, the places it remembers of
+/// the HUD, the display and its last map events.
+fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f64) -> Vec<String> {
+    let yes = |b: bool| if b { "ja" } else { "nein" };
+    let ago = |t: f64| format!("vor {:.0} s", (now - t).max(0.0));
+    let mut lines = vec![
+        format!("Client {slot} von {clients}, Char: {}, Lv. {}", c.name.as_deref().unwrap_or("kein Name"), c.level.map_or("?".to_string(), |l| l.to_string())),
+        format!("Map: {} ({})", c.map.as_deref().unwrap_or("keine"), if c.map_by_minimap { "aus dem Bild der Minimap" } else { "aus dem Namensfeld" }),
+        format!("Autohunt: {}", match c.autohunt {
+            Some(AutoHunt::On) => "an",
+            Some(AutoHunt::Off) => "aus",
+            None => "nicht gesehen",
+        }),
+        format!(
+            "Außerhalb des Spiels: {}, Name nach einem Lobby-Bild unbestätigt: {}, Ladebild: {}",
+            c.lobby.map_or("nein".to_string(), |(k, t)| format!("{} seit {}", k.label(), ago(t))),
+            yes(c.confirm),
+            yes(c.loading)
+        ),
+        format!("HUD zuletzt gesehen: {}", ago(c.hud_at)),
+        format!(
+            "Gemerkte Stellen: Map-Kasten {:?}, Minimap {:?}, Autohunt-Knöpfe {:?}, Basic Information {:?}",
+            c.label_at.map(|(_, r)| r),
+            c.minimap_at.map(|(_, p)| p),
+            c.toggles_at.map(|(_, p)| p),
+            c.basic_at
+        ),
+        format!("Anzeige: {}, vom Bildschirm gelesen: {}", c.display.map_or("in Ordnung".to_string(), |p| p.summary()), yes(screen_read)),
+    ];
+    lines.extend(c.map_events.iter().rev().take(8).rev().map(|e| format!("Map-Ereignis: {e}")));
+    lines
+}
+
+/// Hands a diagnostic report of window `slot` to the queue (`diagreport::queue`): the sheet
+/// `lines`, then what each reader sees in `frame` (`lobby::explain`), and the picture, unless the
+/// window is read from the screen (it could show another program). Made on a thread of its own:
+/// the readers and the PNG of a whole picture take a while.
+fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba, mut lines: Vec<String>) {
+    if screen_read {
+        lines.push(SCREEN_NO_PICTURE.to_string());
+    }
+    let dir = data_dir();
+    let _ = std::thread::Builder::new().name("diagnosebild".into()).spawn(move || {
+        lines.push(String::new());
+        lines.push("Was die Leser in diesem Bild sehen:".to_string());
+        lines.extend(lobby::explain(&frame));
+        let png = if screen_read { None } else { grindwatch::imageops::png_bytes_rgba(frame.w, frame.h, &frame.data).ok() };
+        let r = grindwatch::diagreport::DiagReport::new(reason, slot as u32, (frame.w, frame.h), &lines);
+        let _ = grindwatch::diagreport::queue(&dir, r, png.as_deref(), chrono::Local::now());
+    });
+}
+
 /// Whether client `c` reports its map now (`map_report`): in the game with its name read, a map
 /// known from before the loading screen, and no map read for `marketreport::MAP_AFTER_SECS`
 /// since; once per client and run.
@@ -3076,15 +3151,15 @@ fn portrait_take(cand: (u64, f64, u32), stored: Option<u64>, name_seen: f64, swi
     (confirmed && enough).then_some(true)
 }
 
-/// Front portraits are kept per character so they survive restarts.
-fn portrait_path(name: &str) -> PathBuf {
-    let key: String = names::ident(name).chars().filter(|c| c.is_alphanumeric()).collect();
-    data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { &key }))
+/// Front portraits are kept per character so they survive restarts, under the character's file
+/// key (`NameBook::file_key`).
+fn portrait_path(key: &str) -> PathBuf {
+    data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { key }))
 }
 
 /// The portrait cut out of the game world, until one from the equipment window exists.
-fn world_portrait_path(name: &str) -> PathBuf {
-    portrait_path(name).with_extension("spiel.png")
+fn world_portrait_path(key: &str) -> PathBuf {
+    portrait_path(key).with_extension("spiel.png")
 }
 
 /// Score a front view from the game world needs (clean shot times visible face).
@@ -3937,6 +4012,10 @@ struct Engine {
     map_reports: usize,
     /// Reports of loot without item messages sent this run (`marketreport::PER_RUN`).
     loot_reports: usize,
+    /// Diagnostic pictures of moments taken for a lobby screen and of minutes out of the game
+    /// sent this run (`DIAG_BLIPS`, `DIAG_OUTS`).
+    diag_blips: usize,
+    diag_outs: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
     display_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
@@ -3970,6 +4049,20 @@ const BOX_SAVES: usize = 5;
 const SHOP_SAVES: usize = 10;
 /// Whole frames the test mode keeps per run: one per store opened (about 4 MB each).
 const WHOLE_FRAMES: usize = 300;
+/// Diagnostic pictures (`diagreport`) per run: of moments a playing character's window was taken
+/// for a lobby screen, and of minutes out of the game with words of no lobby screen.
+const DIAG_BLIPS: usize = 4;
+const DIAG_OUTS: usize = 2;
+/// A lobby picture counts as such a moment when the HUD was seen this shortly before, and goes
+/// when the HUD is back within `DIAG_BACK_SECS` (a real lobby screen takes longer than
+/// `lobby::START_SECS` and so never goes this way); out of the game this long, a picture goes.
+const DIAG_HUD_SECS: f64 = 10.0;
+const DIAG_BACK_SECS: f64 = 60.0;
+const DIAG_OUT_SECS: f64 = 60.0;
+/// The day picture of a character: not before the tracker ran this long (its reading settled),
+/// and the file of the days and characters sent (only today's kept).
+const DIAG_DAY_AFTER: f64 = 120.0;
+const DIAG_DAYS_FILE: &str = "debug/diagnose-tagesbilder.txt";
 /// The last line of a report to the market server that goes without its picture, because the
 /// game window was read from the visible screen (`Grabber::screen_read`).
 const SCREEN_NO_PICTURE: &str = "Kein Bild: dieses Spielfenster wird vom Bildschirm gelesen (keine Fensteraufnahme), ein Bild davon könnte andere Programme zeigen";
@@ -4071,6 +4164,8 @@ impl Engine {
             market_reports: 0,
             map_reports: 0,
             loot_reports: 0,
+            diag_blips: 0,
+            diag_outs: 0,
             display_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
@@ -4438,6 +4533,81 @@ impl Engine {
             c.toggles_at = Some((size, (t.x, t.y)));
         }
         found
+    }
+
+    /// The diagnostic pictures around the out-of-game detection of window `id` (`diagreport`).
+    /// The first picture taken for a lobby or loading screen within `DIAG_HUD_SECS` of the HUD
+    /// while the character is known is kept; when the HUD is back within `DIAG_BACK_SECS` and the
+    /// out-of-game state never began, it goes (`REASON_BLIP`): what hid every part of the HUD
+    /// there. Out of the game for `DIAG_OUT_SECS` with the screen's words telling no lobby screen
+    /// and nothing a login shows: one picture of it (`REASON_OUT`).
+    fn diagnose_lobby(&mut self, id: isize, frame: &Rgba, lobby_look: bool, step: LobbyStep, lobby_text: Option<&str>, now: f64) {
+        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+        let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        if step == LobbyStep::Entered {
+            // Out of the game for good: perhaps a real lobby screen, never sent this way.
+            c.diag_blip = None;
+        }
+        let mut send = None;
+        if lobby_look {
+            if c.name.is_some() && c.lobby.is_none() && c.diag_blip.is_none() && now - c.diag_game_at <= DIAG_HUD_SECS && self.diag_blips < DIAG_BLIPS {
+                c.diag_blip = Some((now, frame.clone(), diag_state(c, slot, clients, screen_read, now)));
+            }
+            let words = match (lobby_text, c.lobby) {
+                (Some(text), Some((Lobby::Unknown, since))) if now - since >= DIAG_OUT_SECS && lobby::classify(text) == Lobby::Unknown && !lobby::private_text(text) => Some(text),
+                _ => None,
+            };
+            if let (Some(text), false, true) = (words, c.diag_out_sent, self.diag_outs < DIAG_OUTS) {
+                c.diag_out_sent = true;
+                self.diag_outs += 1;
+                let mut lines = diag_state(c, slot, clients, screen_read, now);
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+                lines.push(format!("Texte in der Bildmitte (OCR): {}", if text.is_empty() { "keine" } else { text.as_str() }));
+                send = Some((grindwatch::diagreport::REASON_OUT, frame.clone(), lines));
+            }
+        } else if !c.loading {
+            c.diag_game_at = now;
+            c.diag_out_sent = false;
+            if let Some((t, picture, mut lines)) = c.diag_blip.take() {
+                if now - t <= DIAG_BACK_SECS && self.diag_blips < DIAG_BLIPS {
+                    self.diag_blips += 1;
+                    lines.push(format!("Wieder im Spiel nach {:.0} s", now - t));
+                    send = Some((grindwatch::diagreport::REASON_BLIP, picture, lines));
+                }
+            }
+        }
+        if let Some((reason, picture, lines)) = send {
+            diag_queue(slot, screen_read, reason, picture, lines);
+        }
+    }
+
+    /// Once a day per character a picture of it playing (`REASON_DAY`): the player's look and
+    /// layout, known before something goes wrong. Only a live picture of a confirmed character,
+    /// `DIAG_DAY_AFTER` into the run; the days sent are kept in `DIAG_DAYS_FILE`.
+    fn diagnose_day(&mut self, id: isize, frame: &Rgba, frozen: bool, now: f64) {
+        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+        let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(name) = c.name.clone() else { return };
+        if frozen || c.confirm || c.switch.is_some() || c.lobby.is_some() || c.loading || now < DIAG_DAY_AFTER || c.diag_day.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        c.diag_day = Some(name.clone());
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let path = data_dir().join(DIAG_DAYS_FILE);
+        let done = std::fs::read_to_string(&path).unwrap_or_default();
+        if done.lines().any(|l| l.split_once('\t') == Some((today.as_str(), name.as_str()))) {
+            return;
+        }
+        let mut kept: String = done.lines().filter(|l| l.starts_with(today.as_str())).map(|l| format!("{l}\n")).collect();
+        kept.push_str(&format!("{today}\t{name}\n"));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, kept);
+        let lines = diag_state(c, slot, clients, screen_read, now);
+        diag_queue(slot, screen_read, grindwatch::diagreport::REASON_DAY, frame.clone(), lines);
     }
 
     /// Whether the last picture of window `id` was read from the visible screen with another
@@ -5064,6 +5234,10 @@ impl Engine {
             self.save_lobby(id, &frame, &text);
             return;
         }
+        self.diagnose_lobby(id, &frame, lobby_look, step, lobby_text.as_deref(), now);
+        if !lobby_look && !loading {
+            self.diagnose_day(id, &frame, frozen, now);
+        }
         // A portrait is cut only from a picture of the game alone.
         let foreign_look = self.shows_other(id);
         let n_clients = self.clients.len();
@@ -5287,10 +5461,11 @@ impl Engine {
         };
         if !c.portrait_tried {
             c.portrait_tried = true;
-            if let Ok(img) = load_png_rgba(&portrait_path(&name)) {
+            c.portrait_key = self.shared.lock().unwrap().names.file_key(&name);
+            if let Ok(img) = load_png_rgba(&portrait_path(&c.portrait_key)) {
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, Arc::new(img.clone()), img.fingerprint()));
-            } else if let Ok(img) = load_png_rgba(&world_portrait_path(&name)) {
+            } else if let Ok(img) = load_png_rgba(&world_portrait_path(&c.portrait_key)) {
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, Arc::new(img.clone()), img.fingerprint()));
                 c.avatar_world = Some(WORLD_PORTRAIT_MIN);
@@ -5536,14 +5711,14 @@ impl Engine {
             if take == Some(false) {
                 c.portrait_cand = None;
             } else if take == Some(true) {
-                let p = portrait_path(&name);
+                let p = portrait_path(&c.portrait_key);
                 let _ = std::fs::create_dir_all(p.parent().unwrap());
                 let _ = save_png_rgba(&p, &img);
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, img, fp));
                 c.avatar_world = None;
                 c.portrait_cand = None;
-                let _ = std::fs::remove_file(world_portrait_path(&name));
+                let _ = std::fs::remove_file(world_portrait_path(&c.portrait_key));
             }
         }
         // Without the equipment window, the character is cut out of the game world above its own
@@ -5556,7 +5731,7 @@ impl Engine {
             if let Some((img, score)) = portrait::world_portrait(&frame) {
                 let better = c.avatar_world.map_or(true, |cur| score > cur + 0.1);
                 if score >= WORLD_PORTRAIT_MIN && better {
-                    let p = world_portrait_path(&name);
+                    let p = world_portrait_path(&c.portrait_key);
                     let _ = std::fs::create_dir_all(p.parent().unwrap());
                     let _ = save_png_rgba(&p, &img);
                     self.avatar_ver += 1;
@@ -7892,7 +8067,7 @@ impl Engine {
         let full_pct = self.cfg.weight_full_pct / 100.0;
         let gym_hints: Vec<(String, u32, f64, f64)> = views
             .iter()
-            .filter(|v| v.autohunt == Some(true) && !v.no_loot && !marked.iter().any(|m| names::same_char(m, &v.name)))
+            .filter(|v| v.autohunt == Some(true) && !v.no_loot && !marked.iter().any(|m| names::same_name(m, &v.name)))
             .filter_map(|v| {
                 let (_, max, _) = v.weight?;
                 let rate = v.weight_per_h.map(|r| r.0).filter(|r| *r > 20.0)?;
@@ -8039,19 +8214,28 @@ impl Engine {
 
     /// A name the player removed from the name book leaves its client at once: nothing more is
     /// kept for it, its open reports are dropped, and the header is read anew. Its incidents in
-    /// the protocol end now.
+    /// the protocol end now. A name whose file key changed (a look-alike of it was confirmed)
+    /// loads its portrait anew from its own file.
     fn drop_removed_names(&mut self, now: f64) {
-        let names = {
+        let (names, keys) = {
             let s = self.shared.lock().unwrap();
             if s.names.version == self.names_version {
                 return;
             }
             self.names_version = s.names.version;
-            s.names.names.clone()
+            let keys: HashMap<isize, String> = self.clients.iter().filter_map(|(id, c)| Some((*id, s.names.file_key(c.name.as_ref()?)))).collect();
+            (s.names.names.clone(), keys)
         };
         let wall0 = self.wall0;
         let wall = |t: f64| wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64);
-        for c in self.clients.values_mut() {
+        for (id, c) in self.clients.iter_mut() {
+            if c.portrait_tried && keys.get(id).is_some_and(|k| *k != c.portrait_key) {
+                c.portrait_tried = false;
+                c.avatar = None;
+                c.avatar_world = None;
+                c.portrait_cand = None;
+                c.next_world = 0.0;
+            }
             let Some(n) = c.name.clone().filter(|n| !names.contains(n)) else { continue };
             c.forget_name();
             if let Some(mut w) = self.watches.remove(&n) {
@@ -8794,6 +8978,40 @@ mod tests {
             e.header_read(Some(40), "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
         }
         assert_eq!(e.name.as_deref(), Some("Jürgen"));
+    }
+
+    /// Helly's two windows (17.10.2026 23:41, his name log): the Assassin "helIyy" (small L,
+    /// capital i) and the Rogue "heIIyy" (two capital i), both new, read from the pixels every
+    /// two seconds side by side. The first one confirmed took the other window too, as OCR's
+    /// look-alike of it: two cards "heIIyy", both with the Assassin's class and portrait. Each
+    /// window keeps its own character now, also after the update with the book of then (only
+    /// "heIIyy", never marked as read exactly).
+    #[test]
+    fn look_alike_names_in_two_windows_stay_two_characters() {
+        let mut book = NameBook::default();
+        let (mut assassin, mut rogue) = (Client::new(1), Client::new(2));
+        for t in [0.0, 2.0, 4.0, 6.0, 9.0, 11.0, 13.0] {
+            assassin.header_read(Some(62), "helIyy", true, &mut book, t);
+            rogue.header_read(Some(59), "heIIyy", true, &mut book, t);
+        }
+        assert_eq!((assassin.name.as_deref(), rogue.name.as_deref()), (Some("helIyy"), Some("heIIyy")));
+        assert_eq!(book.names, ["heIIyy", "helIyy"]);
+
+        let mut book = NameBook::with_names(&["heIIyy"]);
+        let (mut assassin, mut rogue) = (Client::new(1), Client::new(2));
+        assassin.header_read(Some(63), "helIyy", true, &mut book, 0.0);
+        rogue.header_read(Some(59), "heIIyy", true, &mut book, 0.0);
+        assert_eq!(assassin.name.as_deref(), Some("heIIyy"), "before the Rogue's name was read exactly");
+        let mut took = None;
+        for t in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
+            if assassin.header_read(Some(63), "helIyy", true, &mut book, t) == (NameStep::Took { switched: true }) {
+                took = Some(t);
+            }
+            rogue.header_read(Some(59), "heIIyy", true, &mut book, t);
+        }
+        assert_eq!(took, Some(12.0), "three reads over ten seconds, as any new name");
+        assert_eq!((assassin.name.as_deref(), rogue.name.as_deref()), (Some("helIyy"), Some("heIIyy")));
+        assert_eq!(book.exact, ["heIIyy", "helIyy"]);
     }
 
     /// The user's -Sandra- and ThisIsAFK! (2026-10-16 23:17 to 23:59): the hotkey bar over the
