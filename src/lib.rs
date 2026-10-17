@@ -75,6 +75,8 @@ pub mod util;
 pub mod vitals;
 pub mod weightlog;
 pub mod windownames;
+pub mod sprite;
+pub mod castwatch;
 pub mod verbrauch;
 pub mod prognose;
 pub mod levelrun;
