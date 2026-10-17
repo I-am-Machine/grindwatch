@@ -2530,6 +2530,43 @@ impl MarketState {
     pub fn server_running(&self) -> bool {
         matches!(self.server, ServerStatus::Running { .. })
     }
+
+    /// What the two lights in the window's header show on the PC with the market server; `None`
+    /// on every other PC (the market server is off in its settings).
+    pub fn server_lights(&self) -> Option<ServerLights> {
+        if !self.cfg.server_on {
+            return None;
+        }
+        let own = self.cfg.install_id.as_str();
+        let others = || self.installs.iter().filter(|i| i.install != own);
+        Some(ServerLights {
+            server: self.server.clone(),
+            funnel: self.funnel.clone(),
+            reach: self.funnel_reach.clone(),
+            last_heard: others().map(|i| i.last_seen).max(),
+            heard: others().map(|i| i.last_seen).collect(),
+        })
+    }
+}
+
+/// The two lights in the header of the PC with the market server: the server inside this
+/// tracker, and whether players come in through Tailscale Funnel for downloads, updates and
+/// prices (asked for by the user on 2026-10-17 after the Funnel outages of that evening).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServerLights {
+    pub server: ServerStatus,
+    pub funnel: crate::funnel::FunnelState,
+    pub reach: crate::funnel::Reach,
+    /// When the other trackers were last heard of (Unix seconds, update line or uploads), and
+    /// the latest of them.
+    pub heard: Vec<i64>,
+    pub last_heard: Option<i64>,
+}
+
+/// The lights of this tracker, cheap enough for every frame; `None` without a market thread or
+/// on a PC without the market server.
+pub fn server_lights() -> Option<ServerLights> {
+    HANDLE.get().and_then(|h| h.state.lock().unwrap_or_else(|e| e.into_inner()).server_lights())
 }
 
 /// The version counter of the state, to tell whether a copy is worth taking.

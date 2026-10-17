@@ -3946,6 +3946,8 @@ impl eframe::App for App {
                         self.show_plan = !self.show_plan;
                     }
                     self.update_button(ui);
+                    // On the PC with the market server: downloads and the server, green or red.
+                    self.server_lights(ui);
                 });
             });
             self.update_panel(ui);
