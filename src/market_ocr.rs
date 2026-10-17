@@ -1035,6 +1035,24 @@ fn search_shop(t: &str) -> Option<String> {
     (t.chars().any(char::is_alphanumeric) && t.chars().count() <= 40).then_some(t)
 }
 
+/// Whether the Shop Search's row shows its price in the client's price font in its place (`prices`:
+/// those the window's pixels show, `head`: where its column head is).
+fn search_row_priced(head: (f32, f32), row: &SearchRow, prices: &[PriceCell]) -> bool {
+    let (hx, hy) = head;
+    let mid = hy + SEARCH_ROW0 + SEARCH_ROW_H * row.index as f32 + SEARCH_ROW_H / 2.0;
+    prices.iter().any(|c| c.value == row.row.price && c.rect.x as f32 >= hx + SEARCH_BORDERS[3] - 4.0 && (c.rect.y as f32 + 5.5 - mid).abs() <= 8.0)
+}
+
+/// The picture of the item of the Shop Search's row `index` ([`SEARCH_ICON_X`]) with two pixels
+/// around it, as [`search_icon_item`] takes it with the head at (2 - `SEARCH_ICON_X`, 2 -
+/// `SEARCH_ROW0`) and row 0.
+fn search_row_icon(crop: &Rgba, head: (f32, f32), index: usize) -> Option<Rgba> {
+    let (hx, hy) = head;
+    let top = hy + SEARCH_ROW0 + SEARCH_ROW_H * index as f32;
+    let (ix, iy) = ((hx + SEARCH_ICON_X) as i32 - 2, top as i32 - 2);
+    (ix >= 0 && iy >= 0 && ix as u32 + 28 <= crop.w && iy as u32 + 28 <= crop.h).then(|| crop.crop(ix, iy, 28, 28))
+}
+
 /// The light blue the Shop Search draws its picked row on (206, 222, 255), also where the window
 /// is drawn see-through over the ground (200, 208, 224 in 4006_panel.png): light, and bluer than
 /// red by a good bit. The other rows are white or grey there.
@@ -1150,9 +1168,7 @@ pub fn search_row_sure(crop: &Rgba, lines: &[TextLine], scan: &SearchScan, row: 
     let (hx, hy) = scan.head;
     let b = SEARCH_BORDERS.map(|d| hx + d);
     let top = hy + SEARCH_ROW0 + SEARCH_ROW_H * row.index as f32;
-    let mid = top + SEARCH_ROW_H / 2.0;
-    let priced = prices.iter().any(|c| c.value == row.row.price && c.rect.x as f32 >= b[3] - 4.0 && (c.rect.y as f32 + 5.5 - mid).abs() <= 8.0);
-    if !priced {
+    if !search_row_priced(scan.head, row, prices) {
         return false;
     }
     let boxes: Vec<[f32; 4]> = row
@@ -6109,8 +6125,10 @@ struct ItemSeen {
     at: f64,
     /// A store's row took it (see `tied_row`), or it shows a forged or brewed piece.
     taken: bool,
-    /// The search's row that was picked when it showed first; `None` while that is not known.
+    /// The search's row that was picked when it showed first; `None` while that is not known. And
+    /// whether the read that showed that row confirmed it by its pixels (see `SearchWatch::tie`).
     pick: Option<SearchPick>,
+    pick_sure: bool,
     /// The panels of the picture it showed first in, with their pixels.
     snap: Vec<(Rect, u64)>,
     /// When it showed first, and that picture small ([`Thumb`]): what stood where then.
@@ -6214,9 +6232,15 @@ pub struct SearchWatch {
     kind: Option<StoreKind>,
     head: (f32, f32),
     rows: Vec<SearchRow>,
-    /// The rows the pixels confirmed, and the picked one (in `rows`).
+    /// The rows the pixels confirmed, those whose store's title they gave letter by letter, and
+    /// the picked one (in `rows`).
     sure: Vec<bool>,
+    titled: Vec<bool>,
     picked: Option<usize>,
+    /// The picked row of the last read where the pixels did not confirm it: whether its price
+    /// stands in the price font in its place, and the picture of its item (see
+    /// [`SearchWatch::tie`]).
+    unsure_pick: Option<(bool, Rgba)>,
     /// The rows of the page its reads confirmed, and where its column head stood in the frame
     /// (see [`merged_page`]): a row the game's tooltip covers now, from a read before.
     page: Vec<SearchRow>,
@@ -6267,16 +6291,38 @@ impl SearchWatch {
     fn tie(&self, now: f64, gear: fn(&str) -> Option<bool>) -> Option<(SearchOffer, SearchPick, String)> {
         let sig = self.last_item.as_ref()?;
         let x = self.seen.iter().find(|x| &x.sig == sig)?;
-        let (kind, i) = (self.kind?, self.picked?);
+        let kind = self.kind?;
+        let Some(i) = self.picked else {
+            // This read shows no picked row: the game's tooltip of the row just clicked lies over
+            // its light blue (Jaypie's Archeologist's Shoes of "Craporium: Card..." for 320.000 z,
+            // 17.10.2026 12:26:35, read picked and sure 0.15 s before its item window showed, never
+            // again after; five of his windows so). The row picked when the window showed first,
+            // as the read then confirmed it by its pixels: its store, item, price and amount.
+            let pick = x.pick.clone().filter(|_| x.pick_sure)?;
+            let (index, shop, item, price, amount) = pick.clone();
+            let r = SearchRow { shop: shop.clone(), titled: true, row: StoreRow { item, price, amount, lines: Vec::new(), affixes: Vec::new(), cards: Vec::new(), enchants: None, slots: None }, index, name: String::new(), named: false, pictured: false };
+            let ok = !x.taken && now - x.at <= SEARCH_TIE_SECS && same_piece(&r.row.item, &x.info.item) && search_gear(&r, gear) != Some(false);
+            let row = StoreRow { lines: Vec::new(), ..with_window(r.row, &x.info) };
+            return ok.then(|| (SearchOffer { kind, shop, row }, pick, sig.clone()));
+        };
         let r = &self.rows[i];
         let pick = search_pick(r);
+        // A picked row its pixels did not confirm (the cursor rests on the row just clicked, over
+        // its item's name: Jaypie's "B> +9 Hood/M... | Nordium Plate" for 4.000.000 z, 17.10.2026
+        // 13:00:21, and most item windows he opened from the search that day): its store's title
+        // read letter by letter, its price in the price font, and its picture the window's item.
+        // The item is the window's then, not the name read under the cursor.
+        let by_picture = !self.sure[i]
+            && x.info.maker.is_none()
+            && self.titled.get(i) == Some(&true)
+            && self.unsure_pick.as_ref().is_some_and(|(priced, icon)| *priced && search_icon_item(icon, (2.0 - SEARCH_ICON_X, 2.0 - SEARCH_ROW0), 0, &[x.info.item.as_str()]).is_some());
+        let base = if by_picture { StoreRow { item: x.info.item.clone(), cards: x.info.cards.clone(), ..r.row.clone() } } else { r.row.clone() };
         let ok = !x.taken
             && now - x.at <= SEARCH_TIE_SECS
             && x.pick.as_ref() == Some(&pick)
-            && self.sure[i]
-            && same_piece(&r.row.item, &x.info.item)
-            && search_gear(r, gear) != Some(false);
-        let row = StoreRow { lines: Vec::new(), ..with_window(r.row.clone(), &x.info) };
+            && (self.sure[i] && same_piece(&r.row.item, &x.info.item) || by_picture)
+            && search_gear(&SearchRow { row: base.clone(), ..r.clone() }, gear) != Some(false);
+        let row = StoreRow { lines: Vec::new(), ..with_window(base, &x.info) };
         ok.then(|| (SearchOffer { kind, shop: r.shop.clone(), row }, pick, sig.clone()))
     }
 }
@@ -6385,9 +6431,7 @@ fn covered_row(crop: &Rgba, lines: &[TextLine], head: (f32, f32), index: usize, 
         Some(t) => Some(t.trim().parse::<u32>().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?),
         None => None,
     };
-    let (ix, iy) = ((hx + SEARCH_ICON_X) as i32 - 2, top as i32 - 2);
-    (ix >= 0 && iy >= 0 && ix as u32 + 28 <= crop.w && iy as u32 + 28 <= crop.h).then_some(())?;
-    Some(Covered { index, shop, amount, price, icon: crop.crop(ix, iy, 28, 28) })
+    Some(Covered { index, shop, amount, price, icon: search_row_icon(crop, head, index)? })
 }
 
 impl ShopWatch {
@@ -6454,9 +6498,14 @@ impl ShopWatch {
             s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
             s.page_at = at;
             s.sure = sure;
+            s.titled = titled.clone();
             s.rows = rows;
             let picked = search_picked(crop, scan.head);
             s.picked = picked.and_then(|k| s.rows.iter().position(|r| r.index == k));
+            s.unsure_pick = s.picked.filter(|&i| !s.sure[i]).and_then(|i| {
+                let r = &s.rows[i];
+                Some((search_row_priced(scan.head, r, prices), search_row_icon(crop, scan.head, r.index)?))
+            });
             s.covered = picked.filter(|_| s.picked.is_none()).and_then(|k| covered_row(crop, lines, scan.head, k, prices));
             // Item windows that showed first before the search was read, in a picture where the
             // search looked as it does now: the row picked then is this one.
@@ -6464,6 +6513,7 @@ impl ShopWatch {
             for x in s.seen.iter_mut().filter(|x| x.pick.is_none()) {
                 if x.snap.iter().any(|(r, f)| same_place(r, &area) && *f == fp) {
                     x.pick = pick.clone();
+                    x.pick_sure = s.picked.is_some_and(|i| s.sure[i]);
                 }
             }
             // Another row picked: an enchantment's window is no longer the last piece's for sure.
@@ -6532,12 +6582,13 @@ impl ShopWatch {
                 None => {
                     // The row picked now: as the search was read, or, where it changed since (a
                     // cursor over it), the one on light blue now among the rows read.
-                    let pick = match s.key {
-                        _ if current => s.picked.map(|k| search_pick(&s.rows[k])),
-                        Some(k) => search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().find(|r| r.index == k)).map(search_pick),
+                    let row = match s.key {
+                        _ if current => s.picked,
+                        Some(k) => search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().position(|r| r.index == k)),
                         None => None,
                     };
-                    s.seen.push(ItemSeen { info: i.clone(), sig: sig.clone(), key: area, fp, at: now, taken, pick, snap: panel_prints(frame, panels), first: now, thumb: thumb(frame) });
+                    let (pick, pick_sure) = (row.map(|k| search_pick(&s.rows[k])), row.is_some_and(|k| s.sure[k]));
+                    s.seen.push(ItemSeen { info: i.clone(), sig: sig.clone(), key: area, fp, at: now, taken, pick, pick_sure, snap: panel_prints(frame, panels), first: now, thumb: thumb(frame) });
                     if s.seen.len() > ITEMS_SEEN {
                         s.seen.remove(0);
                     }
@@ -12153,6 +12204,106 @@ mod search_tests {
         let rings: Vec<(&str, &str, u64, Option<u32>, &Vec<String>)> = out.iter().filter(|o| o.row.item.contains("Ring")).map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, o.row.amount, &o.row.affixes)).collect();
         assert_eq!(rings, [("Shop C", "Subjugation Team's Ring", 850_000, Some(1), &vec!["MDEF +2".to_string()])], "{notes:#?}");
         assert!(notes.iter().any(|n| n.starts_with("Shop-Suche: markierte Zeile unter dem Hinweis der Maus")), "{notes:#?}");
+        // The row's picture shows another item: not that row's window for sure.
+        let (g, search, item) = clicked(&armor);
+        let mut w = watch();
+        let mut ocr = ocr_for(&g, &[search, item]);
+        let mut out = Vec::new();
+        for k in 0..3 {
+            out.extend(w.scan(&g, 10.0 + k as f64, &mut db, false, &mut ocr).search);
+        }
+        assert!(!out.iter().any(|o| o.row.item.contains("Ring")), "{out:?}");
+    }
+
+    /// The row clicked is read picked and sure; its item window opens; from then on the game's
+    /// tooltip of the row under the mouse lies over it, and no read shows which row is picked
+    /// (Jaypie's Archeologist's Shoes of "Craporium: Card..." for 320.000 z, 17.10.2026 12:26:35).
+    /// The window goes with the row picked when it showed first.
+    #[test]
+    fn an_item_window_goes_with_the_row_picked_when_it_showed_first() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        // Shop C's ring clicked, nothing over it yet: read, picked and sure.
+        let mut a = world(1000, 760);
+        let search = search_window(&mut a, 200, 150, &rows(), Some(2));
+        let mut ocr = ocr_for(&a, std::slice::from_ref(&search));
+        let first = w.scan(&a, 10.0, &mut db, false, &mut ocr);
+        assert!(first.notes.iter().any(|n| n.contains("markiert: Shop C")), "{:#?}", first.notes);
+        // Its item window opens, the cursor moved in the search (it changed): the row picked then
+        // is told by its light blue.
+        let shown = |cover: bool| {
+            let mut g = world(1000, 760);
+            let mut search = search_window(&mut g, 200, 150, &rows(), Some(2));
+            fill(&mut g, 500, 150 + 15 + 25 * 3 + 20, 6, 3, [0, 0, 0]);
+            if cover {
+                // The tooltip over the whole row: no light blue, no item, no title, no price read.
+                let top = 150 + 15 + 25 * 2;
+                fill(&mut g, 200 - 22, top + 1, 386, 24, [97, 104, 120]);
+                search.retain(|l| l.y != (top + 7) as f32);
+            }
+            let item = item_window(&mut g, 640, 120, "Subjugation Team's Ring", &["MDEF +2"]);
+            (g, search, item)
+        };
+        let (b, search, item) = shown(false);
+        let mut ocr = ocr_for(&b, &[search, item]);
+        let window = w.scan(&b, 11.0, &mut db, false, &mut ocr);
+        let (c, search, item) = shown(true);
+        let mut ocr = ocr_for(&c, &[search, item]);
+        let (mut out, mut notes) = (window.search, window.notes);
+        for k in 0..3 {
+            let o = w.scan(&c, 12.0 + k as f64, &mut db, false, &mut ocr);
+            out.extend(o.search);
+            notes.extend(o.notes);
+        }
+        let rings: Vec<(&str, &str, u64, &Vec<String>)> = out.iter().filter(|o| o.row.item.contains("Ring")).map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, &o.row.affixes)).collect();
+        assert_eq!(rings, [("Shop C", "Subjugation Team's Ring", 850_000, &vec!["MDEF +2".to_string()])], "{notes:#?}");
+    }
+
+    /// The mouse rests on the row just clicked, over its item's name: the row is read and picked,
+    /// but its pixels do not confirm it (Jaypie's "B> +9 Hood/M... | Nordium Plate" for 4.000.000 z,
+    /// 17.10.2026 13:00:21, and most item windows he opened from the search that day went with no
+    /// row). Its store's title and price are read from the pixels, its picture is the window's
+    /// item: the window goes with it, under the window's item. Another item's picture tells
+    /// nothing. With the client's data.grf on this PC only.
+    #[test]
+    fn a_ring_under_the_cursor_goes_with_its_item_window_by_its_picture() {
+        let Some(icon) = crate::itemicons::get_now("Subjugation Team's Ring") else {
+            eprintln!("kein data.grf des Clients: Test übersprungen");
+            return;
+        };
+        let armor = crate::itemicons::get_now("Subjugation Team's Armor").unwrap();
+        let mut db = Prices::embedded();
+        let clicked = |picture: &crate::itemicons::Icon| {
+            let mut g = world(1000, 760);
+            let search = search_window(&mut g, 200, 150, &rows(), Some(2));
+            let top = 150 + 15 + 25 * 2;
+            for y in 0..picture.h {
+                for x in 0..picture.w {
+                    let p = &picture.rgba[((y * picture.w + x) * 4) as usize..][..4];
+                    if p[3] > 0 {
+                        let c = [crate::itemicons::drawn(p[0]), crate::itemicons::drawn(p[1]), crate::itemicons::drawn(p[2])];
+                        fill(&mut g, 200 - 60 + x, top + y, 1, 1, c);
+                    }
+                }
+            }
+            // The cursor's dark edge over the item's name, reaching above the OCR's line of it.
+            fill(&mut g, 350, top + 3, 4, 1, [0, 0, 0]);
+            fill(&mut g, 350, top + 4, 1, 12, [0, 0, 0]);
+            let item = item_window(&mut g, 640, 120, "Subjugation Team's Ring", &["MDEF +2"]);
+            (g, search, item)
+        };
+        let (g, search, item) = clicked(&icon);
+        let mut w = watch();
+        let mut ocr = ocr_for(&g, &[search, item]);
+        let (mut out, mut notes) = (Vec::new(), Vec::new());
+        for k in 0..3 {
+            let o = w.scan(&g, 10.0 + k as f64, &mut db, false, &mut ocr);
+            out.extend(o.search);
+            notes.extend(o.notes);
+        }
+        assert!(notes.iter().any(|n| n.contains("1 nicht sicher") && n.contains("markiert: Shop C")), "the row is picked, not confirmed: {notes:#?}");
+        let rings: Vec<(&str, &str, u64, Option<u32>, &Vec<String>)> = out.iter().filter(|o| o.row.item.contains("Ring")).map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, o.row.amount, &o.row.affixes)).collect();
+        assert_eq!(rings, [("Shop C", "Subjugation Team's Ring", 850_000, Some(1), &vec!["MDEF +2".to_string()])], "{notes:#?}");
         // The row's picture shows another item: not that row's window for sure.
         let (g, search, item) = clicked(&armor);
         let mut w = watch();
