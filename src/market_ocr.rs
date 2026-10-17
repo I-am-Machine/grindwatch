@@ -4869,16 +4869,16 @@ fn window_piece(s: &Session, info: &ItemInfo, fresh: bool) -> Option<(u64, bool)
     }
 }
 
-/// Of pieces alike in all the market keeps of them, the one an item window that just appeared
-/// goes to (the same window still open stays with its piece before this is asked): one without
-/// a window yet, else the one it went to before. Each row's window opened in turn is the common
-/// case; the four windows of GeForce's helms without options all went to the first helm while
-/// a piece the window showed before came first (17.10.2026).
+/// Of pieces alike in all the market keeps of them, the one an item window goes to when the
+/// picked row's place is not known (see [`window_piece_at`]): the one it went to before, else
+/// one without a window yet. A window opened again for its row (HKMerch's Muffler, 17.10.2026)
+/// must not take another piece, whose own window would then be lost; rows alike with windows
+/// alike (GeForce's helms) are told apart by the place.
 fn alike_choice(alike: &[&Piece], info: &ItemInfo) -> Option<u64> {
     alike
         .iter()
-        .find(|p| p.window.is_none())
-        .or_else(|| alike.iter().find(|p| p.window.as_ref().is_some_and(|(a, c)| *a == info.affixes && (c.is_empty() || info.cards.is_empty() || *c == info.cards))))
+        .find(|p| p.window.as_ref().is_some_and(|(a, c)| *a == info.affixes && (c.is_empty() || info.cards.is_empty() || *c == info.cards)))
+        .or_else(|| alike.iter().find(|p| p.window.is_none()))
         .map(|p| p.id)
 }
 
