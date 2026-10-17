@@ -187,7 +187,7 @@ const WEIGHT_STEP: f64 = 0.03;
 /// How many seconds of logged history the live weight trend is weighed against: pickups come in
 /// bursts, so a short live window alone swings wildly (a quarter of an hour counts 14 %); after
 /// three hours of live data the current pace counts two thirds.
-const WEIGHT_PRIOR_SECS: f64 = 5400.0;
+pub const WEIGHT_PRIOR_SECS: f64 = 5400.0;
 fn day_plan_path() -> PathBuf {
     data_dir().join("telegram-tagesplan.txt")
 }
@@ -474,6 +474,13 @@ pub struct CharView {
     pub rate_estimated: bool,
     /// Pixel steps of the Base bar seen so far and how many the estimate needs.
     pub bar_steps: (usize, usize),
+    /// The numbers behind the rates, for the explanations: the battle log's EXP in the window of
+    /// EXP/h and its seconds; without lines, the bar's pixel steps (pixels, EXP of one pixel,
+    /// seconds); the kills and the loot value in their windows with the seconds.
+    pub exp_window: Option<(u64, f64)>,
+    pub bar_window: Option<(f64, f64, f64)>,
+    pub kill_window: Option<(usize, f64)>,
+    pub zeny_window: Option<(u64, f64)>,
     /// NPC sell value of the pickups per hour (battle-log item messages), and in total.
     pub zeny_per_h: Option<f64>,
     /// The Zeny/h comes from the per-map loot log: (hours of data, the character's own).
@@ -532,6 +539,8 @@ pub struct CharView {
     pub eta_pace: String,
     pub eta_fill: String,
     pub eta_basis: String,
+    /// The calculation of "Level-Up in": EXP left, EXP of the whole level, pace (EXP per hour).
+    pub eta_calc: Option<(f64, f64, f64)>,
     /// The last levels of the character the tracker saw from start to end, against the EXP table
     /// (see `grindwatch::levelrun`), oldest first.
     pub level_check: Vec<String>,
@@ -805,6 +814,11 @@ struct LevelEta {
     /// What it rests on: the fill ("Füllung 420/421 px") and the pace ("7,3 M EXP/h: …").
     fill: String,
     pace: String,
+    /// The numbers of the calculation: EXP left to the next level, EXP of the whole level, and
+    /// the pace (EXP per hour) the time rests on.
+    left: f64,
+    need: f64,
+    rate: f64,
 }
 
 impl LevelEta {
@@ -972,12 +986,15 @@ impl Stats {
     /// Value of the pickups per hour (own prices where set, else NPC), over the same window as
     /// the EXP rate.
     fn zeny_rate(&self, now: f64, book: &PriceBook) -> Option<f64> {
+        self.zeny_window(now, book).map(|(z, span)| z as f64 / span * 3600.0)
+    }
+
+    /// What `zeny_rate` rests on: the value picked up in its window and the window's seconds.
+    fn zeny_window(&self, now: f64, book: &PriceBook) -> Option<(u64, f64)> {
         let since = self.chat_since?.max(self.loot_since.unwrap_or(f64::MIN));
         let span = (now - since).min(RATE_WINDOW);
         let picked = !self.loot.is_empty() || !self.loot_unknown.is_empty();
-        (span >= 90.0 && picked).then(|| {
-            self.loot_times.iter().filter(|l| l.0 >= now - span).map(|l| book.value(&l.1, l.2 as u64, l.3)).sum::<u64>() as f64 / span * 3600.0
-        })
+        (span >= 90.0 && picked).then(|| (self.loot_times.iter().filter(|l| l.0 >= now - span).map(|l| book.value(&l.1, l.2 as u64, l.3)).sum::<u64>(), span))
     }
 
     /// Value of everything picked up on this map (own prices where set, else NPC).
@@ -1006,12 +1023,16 @@ impl Stats {
     /// battle log started), the same window for every client: the EXP of the lines added up (with
     /// those of a partner's battle log this one missed), never scaled by the bar.
     fn chat_rate(&self, now: f64) -> Option<f64> {
+        self.chat_window(now).map(|(sum, span)| sum as f64 / span * 3600.0)
+    }
+
+    /// What `chat_rate` rests on: the EXP of the lines in its window and the window's seconds.
+    fn chat_window(&self, now: f64) -> Option<(u64, f64)> {
         let span = (now - self.chat_since?).min(RATE_WINDOW);
         if span < 90.0 || self.rt.session.lines == 0 {
             return None;
         }
-        let sum: u64 = self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum();
-        Some(sum as f64 / span * 3600.0)
+        Some((self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum(), span))
     }
 
     /// Base EXP per hour over the last `FORECAST_WINDOW` seconds of the session's active time,
@@ -1120,7 +1141,7 @@ impl Stats {
             (true, Some(e)) => format!("{} EXP/h aus {e}", per_h(rate)),
             _ => format!("{} EXP/h aus {own}", per_h(rate)),
         };
-        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace })
+        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace, left, need: n, rate })
     }
 
     /// Base EXP gained this session: the battle log's lines added up once it delivers them (with
@@ -3481,13 +3502,21 @@ fn picture_live(frozen: bool, found: Option<bool>) -> bool {
 /// Kills of a character since it logged in on its client, and per hour over the same sliding
 /// window as the EXP rate.
 fn kill_view(c: &Client, now: f64) -> (Option<u64>, Option<f64>) {
-    let Some(since) = c.kills_since else { return (None, None) };
-    let span = (now - since).min(RATE_WINDOW);
+    if c.kills_since.is_none() {
+        return (None, None);
+    }
     // From the EXP messages all of this measurement's (also from before it was clear that the
     // character shares EXP with nobody); from the bars its own kills as counted.
-    let (n, times) = if c.kill_source == KillSource::Bars { (c.kill_session, &c.kill_times) } else { (c.exp_session, &c.exp_times) };
-    let rate = (span >= 90.0).then(|| times.iter().filter(|t| **t >= now - span).count() as f64 / span * 3600.0);
-    (Some(n), rate)
+    let n = if c.kill_source == KillSource::Bars { c.kill_session } else { c.exp_session };
+    (Some(n), kill_window(c, now).map(|(k, span)| k as f64 / span * 3600.0))
+}
+
+/// What the kills per hour rest on: the kills in the sliding window and the window's seconds,
+/// once it is 90 seconds long.
+fn kill_window(c: &Client, now: f64) -> Option<(usize, f64)> {
+    let span = (now - c.kills_since?).min(RATE_WINDOW);
+    let times = if c.kill_source == KillSource::Bars { &c.kill_times } else { &c.exp_times };
+    (span >= 90.0).then(|| (times.iter().filter(|t| **t >= now - span).count(), span))
 }
 
 struct Engine {
@@ -6982,6 +7011,10 @@ impl Engine {
             lines_short: lines_live && st.line_share.is_some_and(|sh| sh.missing(self.cfg.tolerance_pct)),
             rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
+            exp_window: if lines_live { st.chat_window(now) } else { None },
+            bar_window: if lines_live { None } else { need_lv.and_then(|n| st.steps.rate_parts(n as f64, now)) },
+            kill_window: kill_window(c, now),
+            zeny_window: if zeny_live.is_some() { c.stats.zeny_window(now, &self.book) } else { None },
             zeny_per_h: zeny_live.or(zeny_hist.map(|h| h.0)),
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
             zeny_total: c.name.as_ref().and_then(|n| {
@@ -7028,6 +7061,7 @@ impl Engine {
             eta_spread: level_eta.as_ref().is_some_and(|e| e.spread),
             eta_basis: level_eta.as_ref().map(|e| e.basis()).unwrap_or_default(),
             eta_pace: level_eta.as_ref().map(|e| e.pace.clone()).unwrap_or_default(),
+            eta_calc: level_eta.as_ref().map(|e| (e.left, e.need, e.rate)),
             eta_fill: level_eta.map(|e| e.fill).unwrap_or_default(),
             level_check: c.name.as_ref().and_then(|n| self.level_runs.recent.get(n)).map_or(Vec::new(), |v| v.iter().filter_map(|d| d.summary()).collect()),
             table_check: self.needs.check(st.level, &self.cfg.base_exp_table).map(|k| k.text(st.level)),

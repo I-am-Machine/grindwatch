@@ -40,6 +40,13 @@ const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt da
 const POS_TIP: &str = "„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.";
 /// Why a piece card shows no options, and what reads them.
 const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
+/// What a median is and what stays out of the lowest and highest price.
+const MEDIAN_RULE: &str = "Median = der mittlere Preis: alle Preise der Größe nach sortiert, der in der Mitte (bei gerader Anzahl der Schnitt der beiden mittleren). Die Hälfte der Angebote ist billiger, die Hälfte teurer; ein einzelner Wucher- oder Tippfehlerpreis verschiebt ihn kaum, anders als einen Durchschnitt.";
+const OUTLIER_RULE: &str = "Niedrigster und höchster Preis lassen Ausreißer weg: Preise unter einem Zehntel oder über dem Zehnfachen des Medians (Tippfehler eines Händlers, falsch gelesene Ziffer).";
+/// How the per-hour values of the map ranking come about: all players' (medians over the
+/// characters) or the own characters' (their totals over their time).
+const SHARED_RATE_RULE: &str = "Rechnung: jeder Char für sich, sein Wert dort ÷ seine Zeit dort (ab 10 Minuten), davon der Median über die Chars: der mittlere Wert, die Hälfte der Chars liegt darüber, die Hälfte darunter. Ein einzelner Ausreißer-Char verschiebt ihn kaum.";
+const OWN_RATE_RULE: &str = "Rechnung: was deine Chars dort zusammen bekommen haben ÷ ihre Zeit dort zusammen.";
 const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
 
 #[derive(Default)]
@@ -773,10 +780,13 @@ impl App {
         let sorts: [(&str, MapSort, &str); 5] = [
             ("Zeny/h", MapSort::Zeny, if own { "Wert der Beute pro Stunde und Char, wie auf der Zeny-Seite (deine Preise, sonst Markt- oder NPC-Preis)" } else { "Wert der Beute pro Stunde und Char, zum Marktpreis wo bekannt, sonst NPC-Preis" }),
             ("Gewicht/h", MapSort::Weight, "Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)"),
-            ("EXP/h", MapSort::Exp, "Base-EXP pro Stunde und Char"),
+            ("EXP/h", MapSort::Exp, "Base-EXP pro Stunde und Char, gezählt aus der Kampfmeldung"),
             ("Kills/h", MapSort::Kills, "Kills pro Stunde und Char"),
             ("Daten", MapSort::Hours, "Wo am längsten gemessen wurde"),
         ];
+        // Every chip says how its value comes about.
+        let sorts = sorts.map(|(label, sort, tip)| (label, sort, format!("{tip}.\n{}", if own { OWN_RATE_RULE } else { SHARED_RATE_RULE })));
+        let sorts: Vec<(&str, MapSort, &str)> = sorts.iter().map(|(l, s, t)| (*l, *s, t.as_str())).collect();
         Self::sort_chips(ui, &sorts, &mut self.market.map_sort);
         ui.add_space(4.0);
         let by = self.market.map_sort;
@@ -826,11 +836,11 @@ impl App {
                 tip.push_str(&format!(".\nZeny/h {}, nur zum NPC-Preis {}", zeny_short(market), zeny_short(npc)));
             }
             // All players' maps: every character behind the numbers, with level and class.
+            tip.push_str(&format!(".\n{}", if own { OWN_RATE_RULE } else { SHARED_RATE_RULE }));
             let row = if m.points.is_empty() {
-                tip.push_str(".\nKlick zeigt, was dort droppt.");
+                tip.push_str("\nKlick zeigt, was dort droppt.");
                 row.on_hover_text(tip)
             } else {
-                tip.push('.');
                 row.on_hover_ui(|ui| {
                     ui.label(tip);
                     ui.add_space(6.0);
@@ -2146,7 +2156,8 @@ impl App {
             // than ten times off the median stay out (see `market::stats`).
             let (best, what) = if buying { (week.max, "Höchster Ankaufspreis") } else { (week.min, "Niedrigster Preis") };
             ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(best))).font(semi(18.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend))
-                .on_hover_text(format!("{what} der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen); Median {} z", fmt_int(week.median)));
+                .on_hover_text(format!("{what} der letzten 7 Tage: {} z. Median {} z.
+{OUTLIER_RULE}", fmt_int(best), fmt_int(week.median)));
             ui.label(RichText::new(format!("{}, 7 Tage", if buying { "Höchster" } else { "Niedrigster" })).font(reg(10.5)).color(MUTED));
             ui.add_space(6.0);
             let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
@@ -2166,17 +2177,21 @@ impl App {
                     Some(day) => {
                         let best = if buying { day.max } else { day.min };
                         row(ui, "24 Std.", format!("{} z", fmt_int(best)), count(day.count))
-                            .on_hover_text(format!("{what} der letzten 24 Stunden; Median {} z, {} bis {} z", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max)));
+                            .on_hover_text(format!("{what} der letzten 24 Stunden; Median {} z, {} bis {} z.
+{MEDIAN_RULE}
+{OUTLIER_RULE}", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max)));
                     }
                     None => {
                         row(ui, "24 Std.", "–".into(), "keine Preise".into());
                     }
                 }
-                row(ui, "7 Tage", count(week.count), String::new());
-                row(ui, "Median", format!("{} z", fmt_int(week.median)), String::new()).on_hover_text("Median der letzten 7 Tage");
+                row(ui, "7 Tage", count(week.count), String::new()).on_hover_text("So oft wurde das Item in den letzten 7 Tagen mit Preis gesehen, von allen Grindwatch-Nutzern zusammen. Gezählt werden alle, auch Ausreißer.");
+                row(ui, "Median", format!("{} z", fmt_int(week.median)), String::new()).on_hover_text(format!("Median der letzten 7 Tage aus {}.
+{MEDIAN_RULE}", count(week.count)));
                 if week.min != week.max {
                     row(ui, "Spanne", format!("{} – {} z", fmt_int(week.min), fmt_int(week.max)), String::new())
-                        .on_hover_text("Niedrigster und höchster Preis der letzten 7 Tage (ohne Ausreißer über dem Zehnfachen)");
+                        .on_hover_text(format!("Niedrigster und höchster Preis der letzten 7 Tage.
+{OUTLIER_RULE}"));
                 }
                 if let Some(t) = k.last_seen {
                     row(ui, "Zuletzt", ago(t), String::new());
@@ -2960,6 +2975,74 @@ mod tests {
         assert!(img.h >= empty.h + 20, "{} {}", img.h, empty.h);
         let tip = super::super::stay_tip(&away, away.stay.as_ref().unwrap());
         assert!(tip.starts_with("Auf Payon Cave 1F seit 14:05 Uhr") && tip.contains("Gerade auf Payon (seit 3 min weg)") && tip.contains("in 7 min neu"), "{tip}");
+    }
+
+    /// The explanations of a character's values as their tooltips show them (500 px wide), for a
+    /// look at them: `GRINDWATCH_UI_SHOT=<png> cargo test --bin grindwatch explanations_picture`.
+    #[test]
+    fn explanations_picture() {
+        use crate::engine::{CharView, ClientState, StayView, WeightSource};
+        let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") else { return };
+        let c = CharView {
+            name: "I-Farm-Everything".into(),
+            state: ClientState::Live,
+            level: Some(66),
+            autohunt: Some(true),
+            rate_from_chat: true,
+            base_per_h: Some(1_649_200.0),
+            exp_window: Some((412_300, 900.0)),
+            base_frac: Some(266.0 / 421.0),
+            eta_fill: "Füllung 266/421 px".into(),
+            eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
+            eta_secs: Some(44.16 * 60.0),
+            eta_pace: "1,2 M EXP/h aus 45 min Jagdzeit dieser Sitzung (1,1 M) und 3,2 h frühere Jagd auf dieser Map (1,3 M, Lv. 66), diese zu 57 %".into(),
+            job_pct_per_h: Some(12.4),
+            active_secs: 2700.0,
+            kills: Some(310),
+            kills_per_h: Some(492.0),
+            kill_window: Some((123, 900.0)),
+            kills_total: 18_240,
+            kills_total_secs: 40.0 * 3600.0,
+            loot: vec![("Jellopy".into(), 30, 90), ("Elunium".into(), 2, 220_000)],
+            loot_zeny: 220_090,
+            zeny_per_h: Some(181_200.0),
+            zeny_window: Some((45_300, 900.0)),
+            zeny_secs: Some(2700.0),
+            weight: Some((2_100, 5_500, 0.0)),
+            weight_full: 0.68,
+            weight_warn: 0.6,
+            weight_soon: 0.5,
+            weight_per_h: Some((410.0, WeightSource::Blend { live_min: 45.0, hist_h: 3.2, own: true })),
+            weight_full_secs: Some((3_740.0 - 2_100.0) / 410.0 * 3600.0),
+            pots_on: true,
+            pots: Some((649, Some(192.0), 0.0)),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            ..Default::default()
+        };
+        let tips = [
+            ("EXP/h", super::super::exp_tip(&c)),
+            ("Level-Up in", super::super::level_tip(&c)),
+            ("Kills", super::super::kills_cell(&c).3),
+            ("Zeny/h", super::super::zeny_tip(&c)),
+            ("Inventar voll in", super::super::full_tip(&c)),
+            ("Gewicht", super::super::weight_tip(&c)),
+            ("SP-Pots", super::super::pots_cell(&c, false).3),
+            ("Lv · %", super::super::base_tip(&c)),
+            ("Job pro Stunde", super::super::job_tip(&c)),
+            ("Map gesamt", super::super::stay_tip(&c, c.stay.as_ref().unwrap())),
+            ("Zeny / h alle Accounts", super::super::zeny_rate_all_tip(std::slice::from_ref(&c))),
+        ];
+        let img = draw_offscreen(560.0, 3, |ui| {
+            for (label, tip) in &tips {
+                ui.label(RichText::new(*label).font(semi(12.0)).color(MUTED));
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(ui.spacing().tooltip_width);
+                    ui.label(tip);
+                });
+                ui.add_space(10.0);
+            }
+        });
+        grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path), &img).unwrap();
     }
 
     /// Every sign the program writes in its window draws with the app's fonts, regular and
