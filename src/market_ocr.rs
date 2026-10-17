@@ -1720,8 +1720,18 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // That title is only another player's vending window's: it tells the window also where an
     // item or enchant window covers its purchase list (19926, 4257_panel.png).
     let titled = lines.iter().any(|l| l.y < top && vending_title(&l.text));
+    // The title over the rows names the kind of the window they are in ("Merchant Shop - " or
+    // "Buying Shop - "), the words of the read may be another window's: the player's own
+    // "Opening purchase shop" with its "purchase Zeny limit" over NuclearCat's vending window
+    // made it a buying store (17.10.2026 08:38), and its armor and two Jur went out as bought.
+    let title_kind = lines
+        .iter()
+        .filter(|l| l.y < top && store_title(&l.text))
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .map(|l| if vending_title(&l.text) { StoreKind::Vending } else { StoreKind::Buying });
 
     scan.kind = match (vending, buying) {
+        _ if title_kind.is_some() && !npc_shop => title_kind,
         (true, false) => Some(StoreKind::Vending),
         (false, true) => Some(StoreKind::Buying),
         (true, true) => None,
@@ -7033,10 +7043,14 @@ pub(crate) mod tests {
             let s = parse_store(&lines, &mut db);
             assert_eq!((s.kind, s.merchant.as_deref(), s.title.as_deref()), (Some(StoreKind::Vending), None, None), "{cart}");
         }
-        // Words four and more letters off are another window's.
+        // Words four and more letters off are another window's: under the vending window's title
+        // its rows stay a vending shop's, without it they are a buying store's.
         let mut other = lines.clone();
         other[6].text = "Buying Store".into();
-        assert_eq!(parse_store(&other, &mut db).kind, Some(StoreKind::Buying));
+        assert_eq!(parse_store(&other, &mut db).kind, Some(StoreKind::Vending));
+        let mut untitled = other.clone();
+        untitled[1].text = "Merc ant".into();
+        assert_eq!(parse_store(&untitled, &mut db).kind, Some(StoreKind::Buying));
         other[6].text = "Shop Items".into();
         assert_eq!(parse_store(&other, &mut db).kind, None);
         assert!(!cart_line("Buying") && !cart_line("Buying Store") && !cart_line("Shop Items"));
@@ -7593,6 +7607,52 @@ pub(crate) mod tests {
         let mut other = lines.clone();
         other[0].text = "Merc ant".into();
         assert_eq!(parse_store(&other, &mut db).kind, None);
+    }
+
+    #[test]
+    fn the_title_over_the_rows_goes_before_the_words_of_another_window() {
+        let mut db = Prices::embedded();
+        // 1017-0838575-w0_panel.txt (17.10.2026 08:38:57, Swallnetic): NuclearCat's vending
+        // window with its purchase list over the player's own "Opening purchase shop" window,
+        // whose "purchase Zeny limit" stays readable below it. All its reads went out as a
+        // buying store: Nordfeld Soldier's Armor and two +8 Jur, which NuclearCat sells.
+        let lines = real(&[
+            (25.0, 2.0, 12.0, "peninqpurc ase s"),
+            (296.0, 40.0, 12.0, "Buying Items"),
+            (193.0, 108.0, 12.0, "2, 199,000 z"),
+            (562.0, 154.0, 13.0, "abbit, Hill,"),
+            (20.0, 181.0, 13.0, "00 days 18 hours 35 minutes 35 seconds"),
+            (292.0, 201.0, 13.0, "Total : O Zeny"),
+            (570.0, 208.0, 20.0, "(b IJP"),
+            (370.0, 232.0, 13.0, "Max Weigl-lt : 7950"),
+            (5.0, 232.0, 12.0, "Zeny"),
+            (586.0, 245.0, 20.0, "(b coc"),
+            (5.0, 261.0, 14.0, "purchase Zeny limit 1150000"),
+            (214.0, 261.0, 12.0, "Zeny"),
+            (463.0, 294.0, 18.0, "(b Strawberry Zarg..."),
+            (22.0, 310.0, 15.0, "Ggf100 33863/8000"),
+            (602.0, 340.0, 10.0, "BEst"),
+            (194.0, 40.0, 11.0, "1,299,000 z"),
+            (193.0, 79.0, 10.0, "2,299,000 z"),
+            (68.0, 231.0, 12.0, "1,517,933 z"),
+            (265.0, 40.0, 11.0, "x1"),
+            (265.0, 79.0, 10.0, "x1"),
+            (265.0, 108.0, 12.0, "x1"),
+            (76.0, 40.0, 11.0, "Hard Nordfeld Soldier's Armor"),
+            (76.0, 79.0, 10.0, "+8 Jur"),
+            (76.0, 108.0, 12.0, "+8 Jur"),
+            (16.0, 17.0, 12.0, "Merchant Shop - NuclearCat"),
+        ]);
+        let s = parse_store(&lines, &mut db);
+        assert!(s.words.contains(&"zeny limit"), "{s:?}");
+        assert_eq!((s.kind, s.merchant.as_deref()), (Some(StoreKind::Vending), Some("NuclearCat")), "{s:?}");
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(rows, [("Nordfeld Soldier's Armor", 1_299_000), ("+8 Jur", 2_299_000), ("+8 Jur", 2_199_000)]);
+        // A buying store's title over the rows makes it one, whatever words stand beside it.
+        let mut buying = lines.clone();
+        buying[24].text = "Buying Shop - NuclearCat".into();
+        buying[1].text = "Vending".into();
+        assert_eq!(parse_store(&buying, &mut db).kind, Some(StoreKind::Buying));
     }
 
     #[test]
