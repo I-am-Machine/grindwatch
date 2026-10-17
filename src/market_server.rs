@@ -1293,7 +1293,8 @@ impl Db {
         conn.execute_batch(
             "DROP INDEX IF EXISTS obs_once;
              DROP INDEX IF EXISTS obs_once_shop;
-             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_seller ON obs(item_key, kind, price, map, server, shop, merchant, hour);",
+             DROP INDEX IF EXISTS obs_once_seller;
+             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_piece ON obs(item_key, kind, price, map, server, shop, merchant, hour, affixes);",
         )
         .map_err(|e| e.to_string())?;
         clean_up(&conn, path)?;
@@ -1774,6 +1775,28 @@ impl Db {
             });
             let hour = o.seen_at.div_euclid(3600);
             let reader = merchant_name(o.reader.as_deref());
+            // One row per offer and hour: the options are part of it. Two pieces of a merchant at
+            // one price with other options are two offers (17.10.2026: GeForce's +7 Nordfeld
+            // Platinum Helm without options and the one with MHP +50 | HIT +1, both 4.499.999 z,
+            // were one row, and the first was lost). A piece sent again with an enchantment more,
+            // read from its slot after it went out, fills up the row of it this hour.
+            if o.checked {
+                if let Some(e) = o.enchants.as_ref().filter(|e| !e.is_empty() && e.len() <= o.affixes.len()) {
+                    let options = affix_text(&o.affixes[..o.affixes.len() - e.len()]);
+                    let filled = tx
+                        .execute(
+                            "UPDATE OR IGNORE obs SET affixes = ?1, enchants = coalesce(?2, enchants), slots = coalesce(?3, slots), checked = 1
+                             WHERE item_key = ?4 AND kind = ?5 AND price = ?6 AND map = ?7 AND server = ?8 AND shop = ?9 AND merchant = ?10 AND hour = ?11 AND affixes = ?12",
+                            params![affixes, enchants, slots, key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour, options],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if filled > 0 {
+                        rep.duplicates += 1;
+                        rep.items.push(key);
+                        continue;
+                    }
+                }
+            }
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots, reader)
@@ -1828,12 +1851,17 @@ impl Db {
                 if !affixes.is_empty() || !cards.is_empty() || o.checked {
                     let kept: Option<(i64, String, String)> = tx
                         .query_row(
-                            "SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8",
-                            params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
+                            "SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8 AND affixes = ?9",
+                            params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour, affixes],
                             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                         )
                         .optional()
                         .map_err(|e| e.to_string())?;
+                    // More pieces alike of that offer (the tracker counts them as their windows
+                    // are read): the row keeps the most.
+                    if let (Some((id, _, _)), true, Some(a)) = (&kept, o.checked, o.amount) {
+                        tx.execute("UPDATE obs SET amount = max(ifnull(amount, 0), ?1) WHERE id = ?2", params![a as i64, id]).map_err(|e| e.to_string())?;
+                    }
                     if let Some((id, old_affixes, old_cards)) = kept {
                         let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
                         // The enchantments among them as the row whose options are kept says.
@@ -3605,15 +3633,17 @@ mod tests {
         assert_eq!(offers.last().unwrap().shop, "B> Hammer");
         assert_eq!(offers.iter().find(|x| x.shop == "Cheap Hammers").unwrap().map, "prontera");
         assert_eq!(db.offers("nothing", 7, "", now, 60).unwrap(), None);
-        // The merchant and, read later from the item window, the options of the piece.
-        let wand = |affixes: &[&str]| Observation {
+        // The merchant and the options of the piece from its item window; its enchantment, read
+        // from the slot later, fills up the row.
+        let wand = |affixes: &[&str], enchants: &[&str]| Observation {
             merchant: Some("Shopkeeper_7".into()),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
             seen_at: now - 30,
             ..o("Arc Wand", 2_599_999, StoreKind::Vending, 30)
         };
-        assert_eq!(db.insert(INSTALL, &[wand(&[])], now).unwrap().accepted, 1);
-        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23", "Variable Casting Time -10%"])], now).unwrap().duplicates, 1, "the same row");
+        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23"], &[])], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23", "Variable Casting Time -10%"], &["Variable Casting Time -10%"])], now).unwrap().duplicates, 1, "the same row");
         let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].merchant, "Shopkeeper_7");
@@ -3636,9 +3666,9 @@ mod tests {
         assert_eq!(both("%", "matk"), Vec::<String>::new(), "no pattern from the name");
         // A piece with cards: kept with the item, found by a card's name, also with options.
         let skel = "Archer Skeleton Card".to_string();
-        let bow = Observation { merchant: Some("Bow_Shop".into()), cards: vec![skel.clone(), skel.clone(), "Elunium".into()], seen_at: now - 5, ..o("+9 Gakkung Bow", 1_500_000, StoreKind::Vending, 5) };
+        let bow = Observation { merchant: Some("Bow_Shop".into()), cards: vec![skel.clone(), skel.clone(), "Elunium".into()], affixes: vec!["ATK +29".into()], seen_at: now - 5, ..o("+9 Gakkung Bow", 1_500_000, StoreKind::Vending, 5) };
         assert_eq!(db.insert(INSTALL, &[bow.clone()], now).unwrap().accepted, 1, "no card among them: the cards go, the price stays");
-        let bow = Observation { cards: vec![skel.clone(), skel.clone()], affixes: vec!["ATK +29".into()], ..bow };
+        let bow = Observation { cards: vec![skel.clone(), skel.clone()], ..bow };
         assert_eq!(db.insert(INSTALL, &[bow], now).unwrap().duplicates, 1);
         let offers = db.offers("+9 Gakkung Bow", 7, "", now, 60).unwrap().unwrap();
         assert_eq!((offers[0].cards.clone(), offers[0].affixes.clone()), (vec![skel.clone(), skel.clone()], vec!["ATK +29".to_string()]), "cards and options go with the row");
@@ -4384,20 +4414,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// Options sent again for the same row: the fuller list stays, whatever comes first.
+    /// Two pieces of one merchant at one price with other options are two offers (GeForce's +7
+    /// Nordfeld Platinum Helms, 17.10.2026: the one without options went into the other's row);
+    /// more pieces alike raise the number; an enchantment read later fills up its piece's row.
+    #[test]
+    fn pieces_with_other_options_are_rows_of_their_own() {
+        let path = temp_db("pieces");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let mut db = Db::open(&path).unwrap();
+        let helm = |affixes: &[&str], enchants: &[&str], amount: u32| Observation {
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
+            amount: Some(amount),
+            seen_at: now - 60,
+            ..o("+7 Nordfeld Platinum Helm", 4_499_999, StoreKind::Vending, 60)
+        };
+        let rows = |db: &Db| -> Vec<(String, Option<i64>)> {
+            db.conn.prepare("SELECT affixes, amount FROM obs ORDER BY affixes").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(db.insert(INSTALL, &[helm(&[], &[], 1)], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[helm(&["MHP +50", "HIT +1"], &[], 1)], now).unwrap().accepted, 1, "another piece");
+        assert_eq!(rows(&db), [(String::new(), Some(1)), ("MHP +50 | HIT +1".to_string(), Some(1))]);
+        // The fourth helm without options read: one offer, four of them.
+        assert_eq!(db.insert(INSTALL, &[helm(&[], &[], 4)], now).unwrap().duplicates, 1);
+        assert_eq!(rows(&db), [(String::new(), Some(4)), ("MHP +50 | HIT +1".to_string(), Some(1))]);
+        // The second helm's slot read later: its row takes the enchantment, no new row.
+        assert_eq!(db.insert(INSTALL, &[helm(&["MHP +50", "HIT +1", "AGI +1"], &["AGI +1"], 1)], now).unwrap().duplicates, 1);
+        assert_eq!(rows(&db), [(String::new(), Some(4)), ("MHP +50 | HIT +1 | AGI +1".to_string(), Some(1))]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A piece sent again with its enchantment read later: its row takes the fuller list, and
+    /// the piece sent once more as before changes nothing.
     #[test]
     fn options_sent_again_fill_up() {
         let path = temp_db("fuller");
         let now = chrono::Utc::now().timestamp();
         let mut db = Db::open(&path).unwrap();
-        let row = |affixes: &[&str]| Observation { affixes: affixes.iter().map(|a| a.to_string()).collect(), seen_at: now - 30, ..o("Guard", 400_000, StoreKind::Vending, 30) };
-        let kept = |db: &Db| -> String { db.conn.query_row("SELECT affixes FROM obs", [], |r| r.get(0)).unwrap() };
+        let row = |affixes: &[&str], enchants: &[&str]| Observation {
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
+            seen_at: now - 30,
+            ..o("Guard", 400_000, StoreKind::Vending, 30)
+        };
+        let kept = |db: &Db| -> Vec<String> { db.conn.prepare("SELECT affixes FROM obs").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect() };
         let long = ["DEF +15", "MDEF +2", "Swordsman's Essence Lv.1"];
-        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
-        assert_eq!(db.insert(INSTALL, &[row(&long)], now).unwrap().duplicates, 1);
-        assert_eq!(kept(&db), long.join(AFFIX_SEP), "the enchant came later");
-        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
-        assert_eq!(kept(&db), long.join(AFFIX_SEP), "a shorter list never replaces");
+        db.insert(INSTALL, &[row(&["DEF +15", "MDEF +2"], &[])], now).unwrap();
+        assert_eq!(db.insert(INSTALL, &[row(&long, &["Swordsman's Essence Lv.1"])], now).unwrap().duplicates, 1);
+        assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "the enchant came later");
+        assert_eq!(db.insert(INSTALL, &[row(&long, &["Swordsman's Essence Lv.1"])], now).unwrap().duplicates, 1);
+        assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "sent again as it is");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         assert_eq!(fuller("A | B", "B | A | C"), "B | A | C");

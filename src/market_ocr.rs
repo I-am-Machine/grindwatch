@@ -3655,9 +3655,9 @@ struct Look {
     /// The fingerprint of the store's rows when the item window appeared or last changed (see
     /// [`ShopWatch::sights`]): the picked row tells its piece only while they still show that.
     sight: Option<u64>,
-    /// The price of the row the frame showed picked when the item window appeared (see
-    /// [`picked_price`]).
-    pick: Option<u64>,
+    /// The price of the row the frame showed picked when the item window appeared, and its place
+    /// among the rows at that price, top to bottom (see [`picked_price`]).
+    pick: Option<(u64, usize)>,
     /// What the item window's slots showed (see [`read_slots`]), for a piece it goes with later.
     slots: Option<SlotRead>,
 }
@@ -4539,17 +4539,25 @@ fn slot_news(p: &mut Piece, read: &SlotRead, now: f64) -> String {
 /// one. Returns whether it went out.
 fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
     let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p) && (p.merchant.is_some() || s.own)) else { return false };
-    let row = piece_row(p);
+    let mut row = piece_row(p);
     if p.sent.as_ref() == Some(&row.affixes) {
         return false;
     }
     let again = p.sent.is_some();
     p.sent = Some(row.affixes.clone());
+    // Pieces alike in all the market keeps of them (five +7 Nordfeld Platinum Helms without
+    // options): one offer, with the number of them sent so far.
+    let alike = s.pieces.iter().filter(|q| q.sent.as_ref() == Some(&row.affixes) && q.row.item == row.item && q.row.price == row.price && q.row.cards == row.cards).count();
+    if alike > 1 {
+        row.amount = Some(alike as u32);
+    }
+    let Some(p) = s.pieces.iter().find(|p| p.id == id) else { return false };
     out.notes.push(format!(
-        "{}: {} ({} z), Affixe: {}",
+        "{}: {} ({} z{}), Affixe: {}",
         if again { "erneut gesendet" } else { "freigegeben" },
         row.item,
         zeny(row.price),
+        if alike > 1 { format!(", {alike} Stück gleich") } else { String::new() },
         if row.affixes.is_empty() { "-".to_string() } else { row.affixes.join(" | ") }
     ));
     if p.window.is_some() {
@@ -4811,13 +4819,16 @@ fn window_piece(s: &Session, info: &ItemInfo, fresh: bool) -> Option<(u64, bool)
     }
 }
 
-/// Of pieces alike in all the market keeps of them, the one an item window goes to: the one it
-/// went to before, else one without a window yet.
+/// Of pieces alike in all the market keeps of them, the one an item window that just appeared
+/// goes to (the same window still open stays with its piece before this is asked): one without
+/// a window yet, else the one it went to before. Each row's window opened in turn is the common
+/// case; the four windows of GeForce's helms without options all went to the first helm while
+/// a piece the window showed before came first (17.10.2026).
 fn alike_choice(alike: &[&Piece], info: &ItemInfo) -> Option<u64> {
     alike
         .iter()
-        .find(|p| p.window.as_ref().is_some_and(|(a, c)| *a == info.affixes && (c.is_empty() || info.cards.is_empty() || *c == info.cards)))
-        .or_else(|| alike.iter().find(|p| p.window.is_none()))
+        .find(|p| p.window.is_none())
+        .or_else(|| alike.iter().find(|p| p.window.as_ref().is_some_and(|(a, c)| *a == info.affixes && (c.is_empty() || info.cards.is_empty() || *c == info.cards))))
         .map(|p| p.id)
 }
 
@@ -4831,8 +4842,10 @@ fn contradicts(old: &[String], new: &[String]) -> bool {
 /// [`picked_band`], and the price in it, [`price_cells`]): the row a click picked, in the frame
 /// where the item window it opened appears. The store's next read comes later, mostly after that
 /// window was closed and the next row clicked (ClaudeAkabane's twelve Jur, 16.10.2026: no window
-/// went with a row). `None` without a band in the store's rows, or no price read in it.
-fn picked_price(frame: &Rgba, s: &Session) -> Option<u64> {
+/// went with a row). With it the band's place among the rows at that price, top to bottom: of
+/// GeForce's five +7 Nordfeld Platinum Helms at 4.499.999 z (17.10.2026) the price says nothing,
+/// the place which one. `None` without a band in the store's rows, or no price read in it.
+fn picked_price(frame: &Rgba, s: &Session) -> Option<(u64, usize)> {
     let rows = parts_box(&s.content)?;
     // The rows, wide enough for the whole band (from the icon to past the "Z").
     let x0 = rows.x.saturating_sub(PICK_MARGIN.0);
@@ -4842,9 +4855,34 @@ fn picked_price(frame: &Rgba, s: &Session) -> Option<u64> {
     let crop = frame.crop(x0 as i32, y0 as i32, x1.checked_sub(x0)?, y1.checked_sub(y0)?);
     let band = picked_band(&crop)?;
     let mid = |c: &PriceCell| c.rect.y + c.rect.h / 2;
-    let mut hits = price_cells(&crop).into_iter().filter(|c| (band.y..band.y + band.h).contains(&mid(c)));
+    let cells = price_cells(&crop);
+    let mut hits = cells.iter().filter(|c| (band.y..band.y + band.h).contains(&mid(c)));
     let one = hits.next()?;
-    hits.next().is_none().then_some(one.value)
+    if hits.next().is_some() {
+        return None;
+    }
+    let above = cells.iter().filter(|c| c.value == one.value && mid(c) < band.y).count();
+    Some((one.value, above))
+}
+
+/// The piece of the row a click picked when the item window appeared, by its place (`pick`: see
+/// [`picked_price`]): of the store's pieces of the window's item at that price, the one at that
+/// place among them. Rows alike in all the market keeps of them show windows alike too (five
+/// +7 Nordfeld Platinum Helms, four of them without options): only the place tells them apart.
+/// `None` when no piece is at that place, or another item has rows at that price.
+fn window_piece_at(s: &Session, info: &ItemInfo, pick: (u64, usize)) -> Option<u64> {
+    let (price, place) = pick;
+    if info.maker.is_some() || s.rows.iter().any(|r| r.price == price && !same_piece(&r.item, &info.item)) {
+        return None;
+    }
+    let cands: Vec<&Piece> = s.pieces.iter().filter(|p| p.crafted.is_none() && p.row.price == price && same_piece(&p.row.item, &info.item)).collect();
+    let first = cands.first()?;
+    if !cands.iter().all(|p| p.row.item == first.row.item && p.row.cards == first.row.cards) {
+        return None;
+    }
+    // A price above not read (under a tooltip) moves the place: a piece there with another
+    // window is not this one.
+    cands.iter().find(|p| p.nth == place && p.window.as_ref().is_none_or(|(a, _)| *a == info.affixes)).map(|p| p.id)
 }
 
 /// Around the store's rows, where [`picked_price`] looks for the band: columns, rows.
@@ -5005,7 +5043,7 @@ pub struct ShopWatch {
     /// frame shows picked then (see [`picked_price`]). An item window goes with the picked row
     /// only when the store's rows still show what they showed when it appeared, or with the row
     /// picked when it appeared.
-    sights: Vec<(Rect, f64, Option<u64>, Option<u64>)>,
+    sights: Vec<(Rect, f64, Option<u64>, Option<(u64, usize)>)>,
     /// The rows of a store whose session ended in this scan: they go out in this scan or never
     /// (see [`end_session`]).
     parting: Vec<Parting>,
@@ -5065,8 +5103,11 @@ impl ShopWatch {
                 (a, crop, fp)
             })
             .collect();
-        // A window of a store or an item gone (closed) is read again when it opens again.
-        self.looks.retain(|l| !l.store || panels.iter().any(|(a, _, _)| same_place(a, &l.key)));
+        // A window of a store or an item gone (closed) is read again when it opens again: an item
+        // window opened again at its place is another row's, or the same one's, as the row
+        // picked then says. Kept, a window alike in every pixel went to the piece the closed one
+        // had (GeForce's helms without options, 17.10.2026: four windows, one piece).
+        self.looks.retain(|l| (!l.store && l.info.is_none()) || panels.iter().any(|(a, _, _)| same_place(a, &l.key)));
         // The store's window gone (closed): its session ends after a second scan without it.
         let gone = self.session.as_mut().is_some_and(|s| {
             let at = parts_box(&s.content).unwrap_or(s.key);
@@ -5090,7 +5131,7 @@ impl ShopWatch {
         }
         self.sights.retain(|x| panels.iter().any(|(a, _, _)| same_place(a, &x.0)));
         // The row picked in this frame, read once for the windows that appear in it.
-        let mut pick_now: Option<Option<u64>> = None;
+        let mut pick_now: Option<Option<(u64, usize)>> = None;
         for (area, _, fp) in &panels {
             let l = self.looks.iter().find(|l| same_place(&l.key, area));
             let changed = match l {
@@ -5505,7 +5546,8 @@ impl ShopWatch {
             // The windows that appeared or changed in this frame did so beside the rows as this
             // read shows them.
             let fp_now = self.session.as_ref().and_then(|s| s.content_fp);
-            let pick_now = self.session.as_ref().and_then(|s| s.picked.as_ref()).map(|r| r.price);
+            // The read tells the picked row's price, not its place among rows alike.
+            let pick_now = self.session.as_ref().and_then(|s| s.picked.as_ref()).map(|r| (r.price, usize::MAX));
             for x in self.sights.iter_mut().filter(|x| x.1 == now) {
                 x.2 = fp_now;
                 x.3 = x.3.or(pick_now);
@@ -5606,8 +5648,14 @@ impl ShopWatch {
             let piece = match kept {
                 Some((id, by)) => Some((id, by.is_some())),
                 None => self.session.as_ref().and_then(|s| {
-                    window_piece(s, i, by_pick).or_else(|| {
-                        let id = window_piece_seen(s, i, look_pick?)?;
+                    let at_place = || {
+                        let id = window_piece_at(s, i, look_pick?)?;
+                        seen_pick = true;
+                        Some((id, false))
+                    };
+                    let picked = if by_pick { window_piece(s, i, true).filter(|(_, by)| *by) } else { None };
+                    picked.or_else(at_place).or_else(|| window_piece(s, i, by_pick)).or_else(|| {
+                        let id = window_piece_seen(s, i, look_pick?.0)?;
                         seen_pick = true;
                         Some((id, false))
                     })
@@ -9759,6 +9807,66 @@ pub(crate) mod tests {
         assert!(!f.notes.iter().any(|n| n.contains("widerspricht")), "{:?}", f.notes);
         let g = look_at_pick(&mut w, &mut db, &[(STORE, store.clone())], row(2), "200,000 Z", 16.0);
         assert_eq!(got(&g), [(boots.to_string(), 200_000, strings(&["MHP +167", "DEF +33"]))], "{:?}", g.notes);
+    }
+
+    /// GeForce's five +7 Nordfeld Platinum Helms at 4.499.999 z (17.10.2026 13:34): every row's
+    /// window opened in turn, four of them without options. Windows alike went to the first
+    /// helm, three were never sent. Each window goes to the row picked when it appeared, by its
+    /// place among the rows at that price; the helms alike go as one offer, with their number.
+    #[test]
+    fn windows_alike_of_rows_alike_go_to_each_row() {
+        let mut db = Prices::embedded();
+        let helm = "+7 Nordfeld Platinum Helm";
+        let price = "4,499,999 z";
+        let mut lines: Vec<&[(&str, f32)]> = vec![&[("Merchant Shop - GeForce", 20.0)]];
+        let row_lines: &[(&str, f32)] = &[(helm, 20.0), (price, 200.0)];
+        for _ in 0..5 {
+            lines.push(row_lines);
+        }
+        let buying: &[(&str, f32)] = &[("Buying Items", 250.0)];
+        lines.push(buying);
+        let store = window(&lines);
+        let look = |w: &mut ShopWatch, db: &mut Prices, item: Option<&[&str]>, picked: u32, now: f64| {
+            let band = (STORE.0 + 30, STORE.1 + 37 + 20 * picked, 270);
+            let mut wins = vec![(STORE, store.clone())];
+            if let Some(options) = item {
+                wins.push((ITEM, item_window(helm, options)));
+            }
+            let mut f = frame_of(&wins, Some(band), 90);
+            // Every row's price as the client draws it, on the window's white but the picked one.
+            for r in 1..=5 {
+                if r != picked {
+                    for y in STORE.1 + 37 + 20 * r..STORE.1 + 57 + 20 * r {
+                        for x in STORE.0 + 190..STORE.0 + 300 {
+                            let i = ((y * f.w + x) * 4) as usize;
+                            f.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                        }
+                    }
+                }
+                draw_price(&mut f, STORE.0 + 200, STORE.1 + 37 + 20 * r + 6, "4,499,999 Z", [0, 0, 0], None);
+            }
+            let mut ocr = reads_of(&f, wins.iter().map(|(win, l)| ((win.0 + 40, win.1 + 40), l.clone())).collect());
+            w.scan(&f, now, db, false, &mut ocr)
+        };
+        let mut w = watch();
+        let a = look(&mut w, &mut db, None, 1, 10.0);
+        assert!(a.notes.iter().any(|n| n.contains("5 Ausrüstung zurückgehalten")), "{:?}", a.notes);
+        let none: &[&str] = &[];
+        let mut sent: Vec<(String, u64, Vec<String>, Option<u32>)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut t = 11.0;
+        for (picked, options) in [(1, none), (2, &["MHP +50", "HIT +1"][..]), (3, none), (4, none), (5, none)] {
+            for item in [Some(options), None] {
+                let o = look(&mut w, &mut db, item, picked, t);
+                sent.extend(o.rows.iter().map(|r| (r.item.clone(), r.price, r.affixes.clone(), r.amount)));
+                notes.extend(o.notes.iter().filter(|n| !n.starts_with("Verkaufsstand")).cloned());
+                t += 1.0;
+            }
+        }
+        let plain: Vec<Option<u32>> = sent.iter().filter(|s| s.2.is_empty()).map(|s| s.3).collect();
+        assert!(sent.iter().any(|s| s.2 == strings(&["MHP +50", "HIT +1"])), "{sent:?}");
+        assert_eq!(plain.len(), 4, "every plain helm went out: {sent:?} {notes:#?}");
+        assert_eq!(plain.last().copied().flatten(), Some(4), "the four alike as four: {sent:?}");
     }
 
     /// A buying store opens with the "Sellable Item List" over its title bar (Ragnar's,
