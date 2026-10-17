@@ -1039,15 +1039,42 @@ pub fn search_picked(crop: &Rgba, head: (f32, f32)) -> Option<usize> {
 /// are black), filled blue when it is set, white inside when not.
 const RADIO: [&[u32]; 12] = [&[5, 6, 7, 8], &[3, 4, 9, 10], &[2, 11], &[2, 11], &[1, 12], &[1, 12], &[1, 12], &[1, 12], &[2, 11], &[2, 11], &[3, 4, 9, 10], &[5, 6, 7, 8]];
 
+/// The radio button of the classic look: a light grey-blue ring (189, 198, 222) 12 x 12 px,
+/// a blue dot (115, 189, 231) inside when it is set (install a25c7b1b, 17.10.2026).
+const RADIO_CLASSIC: [&[u32]; 12] = [
+    &[2, 3, 4, 5, 6, 7, 8, 9],
+    &[1, 10],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[0, 11],
+    &[1, 10],
+    &[2, 3, 4, 5, 6, 7, 8, 9],
+];
+
+fn classic_ring(p: [u8; 4]) -> bool {
+    p[0].abs_diff(189) <= 8 && p[1].abs_diff(198) <= 8 && p[2].abs_diff(222) <= 8
+}
+
 /// What the Shop Search lists, from its radio buttons in a picture `crop` of its window: vending
 /// shops when "Sell" is set, buying stores when "Buy" is. The two buttons stand 40 px apart, 64
 /// and 24 px left of the column head "Shop Name" and 45 px above its top (all 13 captures and
-/// the screenshot), "Sell" the left one. `None` unless exactly two such rings are seen, one filled
-/// and one white.
+/// the screenshot), "Sell" the left one; black rings in the Zero look, light ones in the classic
+/// look, where none was seen and not one row of 62 searches went out (17.10.2026). `None`
+/// unless exactly two such rings are seen, one filled and one white.
 pub fn search_kind(crop: &Rgba, head: (f32, f32)) -> Option<StoreKind> {
+    radio_kind(crop, head, &RADIO, is_ink).or_else(|| radio_kind(crop, head, &RADIO_CLASSIC, classic_ring))
+}
+
+/// [`search_kind`] for rings drawn as `ring` (per row the columns that are ring) in pixels `on`.
+fn radio_kind(crop: &Rgba, head: (f32, f32), ring: &[&[u32]], on: fn([u8; 4]) -> bool) -> Option<StoreKind> {
     let (hx, hy) = head;
-    let ink_at = |x: u32, y: u32| x < crop.w && y < crop.h && is_ink(crop.px(x, y));
-    let inside: Vec<(u32, u32)> = RADIO
+    let ink_at = |x: u32, y: u32| x < crop.w && y < crop.h && on(crop.px(x, y));
+    let inside: Vec<(u32, u32)> = ring
         .iter()
         .enumerate()
         .flat_map(|(dy, cols)| (cols[0] + 1..cols[cols.len() - 1]).filter(move |dx| !cols.contains(dx)).map(move |dx| (dx, dy as u32)))
@@ -1056,8 +1083,8 @@ pub fn search_kind(crop: &Rgba, head: (f32, f32)) -> Option<StoreKind> {
     let mut rings: Vec<(u32, u32, usize, usize)> = Vec::new();
     for y0 in (hy - 62.0).max(0.0) as u32..(hy - 25.0).max(0.0) as u32 {
         for x0 in (hx - 90.0).max(0.0) as u32..(hx + 10.0).max(0.0) as u32 {
-            let ring = RADIO.iter().enumerate().all(|(dy, cols)| cols.iter().all(|&dx| ink_at(x0 + dx, y0 + dy as u32)));
-            if !ring || inside.iter().any(|&(dx, dy)| ink_at(x0 + dx, y0 + dy)) {
+            let drawn = ring.iter().enumerate().all(|(dy, cols)| cols.iter().all(|&dx| ink_at(x0 + dx, y0 + dy as u32)));
+            if !drawn || inside.iter().any(|&(dx, dy)| ink_at(x0 + dx, y0 + dy)) {
                 continue;
             }
             let px: Vec<[u8; 4]> = inside.iter().map(|&(dx, dy)| crop.px(x0 + dx, y0 + dy)).collect();
@@ -10752,6 +10779,22 @@ mod search_tests {
         }
     }
 
+    /// The classic look's radio button: a light ring, a blue dot of 8 rows when set.
+    fn classic_radio(img: &mut Rgba, x: u32, y: u32, on: bool) {
+        for (dy, cols) in RADIO_CLASSIC.iter().enumerate() {
+            for &dx in cols.iter() {
+                set(img, x + dx, y + dy as u32, [189, 198, 222]);
+            }
+        }
+        if on {
+            for (dy, half) in [(2u32, 1u32), (3, 2), (4, 3), (5, 4), (6, 4), (7, 3), (8, 2), (9, 1)] {
+                for dx in 6 - half..6 + half {
+                    set(img, x + dx, y + dy, [115, 189, 231]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn what_the_search_lists_and_its_picked_row() {
         let head = (100.0, 80.0);
@@ -10772,6 +10815,13 @@ mod search_tests {
         let mut img = blank();
         radio(&mut img, 36, 35, true);
         assert_eq!(search_kind(&img, head), None);
+        // The classic look's light rings with the blue dot, at the same places.
+        for (sell, buy, kind) in [(true, false, Some(StoreKind::Vending)), (false, true, Some(StoreKind::Buying)), (false, false, None), (true, true, None)] {
+            let mut img = blank();
+            classic_radio(&mut img, 36, 35, sell);
+            classic_radio(&mut img, 76, 35, buy);
+            assert_eq!(search_kind(&img, head), kind, "classic: sell {sell}, buy {buy}");
+        }
         // The picked row: the one on the light blue, the rows 25 px from 15 px under the head.
         let mut img = blank();
         assert_eq!(search_picked(&img, head), None);
@@ -11604,6 +11654,25 @@ mod search_tests {
         // read 94 rows with 90 titles from the pixels in a run; the OCR varies a little run by run.
         assert!(windows >= 14, "{windows}");
         assert!(read >= 85 && sure >= 80 && pixels >= 80 && titled >= 80, "{read} read, {sure} sure, {pixels} titles from the pixels, {titled} titles sure");
+    }
+
+    /// The Shop Search in the classic look (install a25c7b1b, 17.10.2026, "Sell" set): light
+    /// radio rings with a blue dot. Not one of its 62 searches went out ("Art nicht erkannt").
+    #[cfg(windows)]
+    #[test]
+    fn the_shop_search_of_the_classic_look_says_what_it_lists() {
+        crate::skip_without_fixtures!();
+        let Some(mut ocr) = windows_ocr() else {
+            eprintln!("übersprungen: keine Windows-OCR");
+            return;
+        };
+        let crop = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join("klassisch_suche_1017-1055395.png")).unwrap();
+        let mut db = Prices::embedded();
+        let WindowRead { lines, .. } = read_window(&crop, &mut Prices::embedded(), &mut ocr).unwrap();
+        let scan = parse_search_pictured(&crop, &lines, &mut db).expect("Shop-Suche gelesen");
+        // 10 rows, the last ones under the cursor and its tooltip (live: 6 read, 4 unreadable).
+        assert!(scan.rows.len() >= 6, "{}", scan.rows.len());
+        assert_eq!(search_kind(&crop, scan.head), Some(StoreKind::Vending));
     }
 
     /// Windows OCR as the tracker runs it on the market's pictures (`engine::market_scan`).

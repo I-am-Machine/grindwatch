@@ -159,6 +159,13 @@ pub fn coordinates(frame: &Rgba) -> Option<((u32, u32), (u16, u16))> {
     find(frame).into_iter().chain(usual_place(frame)).find_map(|at| Some((at, position(frame, at)?)))
 }
 
+/// The minimap square of a client picture: where [`find`] finds it, else where the client draws
+/// it when the coordinates under it read there. On Prontera Market Street's near-white paving
+/// the magnifier is lost (found in 3 of 10 frames of the 17.10.2026 tour), the coordinates read.
+pub fn locate(frame: &Rgba) -> Option<(u32, u32)> {
+    find(frame).or_else(|| usual_place(frame).filter(|&at| position(frame, at).is_some()))
+}
+
 /// Where the client draws the minimap in a picture of this size (`USUAL`).
 pub fn usual_place(frame: &Rgba) -> Option<(u32, u32)> {
     frame.w.checked_sub(USUAL.0).map(|x| (x, USUAL.1))
