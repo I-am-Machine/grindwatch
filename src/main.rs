@@ -2,6 +2,7 @@
 
 mod engine;
 mod fpswatch;
+mod frontfeed;
 mod grabber;
 mod killwatch;
 mod perf;
@@ -163,7 +164,7 @@ fn main() {
     }
     let cfg_path = config_path();
     let mut cfg = AppConfig::load(&cfg_path);
-    platform::lower_process_priority();
+    platform::reading_process_priority();
 
     if has("--selftest") {
         std::process::exit(selftest_cli(&cfg));

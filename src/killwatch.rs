@@ -120,9 +120,6 @@ pub fn spawn(shared: Arc<Mutex<KillShared>>, grabber: Grabber, stop: Arc<AtomicB
         .name("grindwatch-kills".into())
         .spawn(move || {
             crate::platform::ocr_thread_init();
-            // The engine's level: both use the one capture, and a thread kept off the CPU while
-            // it holds it keeps the other waiting (see `Grabber::with_region`).
-            crate::platform::reader_thread_priority();
             run(shared, grabber, stop)
         })
         .expect("Kill-Thread");
