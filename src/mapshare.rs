@@ -4,10 +4,10 @@
 //!
 //! What goes out: pieces of at most a quarter of an hour of hunting, each for one character on
 //! one map: the map, the items picked up with their amounts, the weight gained, the base EXP and
-//! the kills, the seconds each of these was measured in, the base level, whether it shared EXP
-//! with a party, the time and an optional server label. No character names: a character is a
-//! random-looking key that only says "the same character as in the other pieces of this
-//! installation" (a hash of its name with a secret that never leaves the PC).
+//! the kills, the seconds each of these was measured in, the base level and the class, whether it
+//! shared EXP with a party, the time and an optional server label. No character names: a
+//! character is a random-looking key that only says "the same character as in the other pieces
+//! of this installation" (a hash of its name with a secret that never leaves the PC).
 //!
 //! Every value has its own seconds, because each is measured under its own conditions: loot
 //! while the battle log shows item messages, weight while the inventory is open, EXP while the
@@ -61,6 +61,11 @@ pub struct Piece {
     pub char_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// The character's class (`classes`, its English name) as its Basic Information window
+    /// showed it last; `None` while no window showed it (the small line over the HP bar has none)
+    /// and from trackers before 1.3.125.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
     /// It shared EXP with a party on the map (its EXP and kills are then a party's share).
     pub party: bool,
     /// Unix seconds.
@@ -161,9 +166,18 @@ pub struct Collector {
     marks: BTreeMap<(String, isize), Mark>,
     /// Closed pieces with the character's name (it becomes a key in the market thread).
     pub done: Vec<(String, Piece)>,
+    /// The class of each character (by name) as its window showed it last
+    /// (`basicinfo::pixel_class`); every piece of it closed carries it. Kept across restarts by
+    /// the engine (`klassen.json`).
+    pub classes: BTreeMap<String, String>,
 }
 
 impl Collector {
+    /// A collector that knows the characters' classes already (from the last run).
+    pub fn with_classes(classes: BTreeMap<String, String>) -> Self {
+        Collector { classes, ..Default::default() }
+    }
+
     fn open_entry(&mut self, char: &str, map: &str, unix: i64) -> &mut Open {
         let o = self.open.entry((char.to_string(), map.to_string())).or_insert_with(|| Open {
             piece: Piece { map: map.to_string(), from: unix, to: unix, ..Default::default() },
@@ -270,6 +284,7 @@ impl Collector {
                     (o.piece.base_exp, o.piece.exp_secs) = (0.0, 0.0);
                 }
                 if o.piece.secs() >= MIN_PIECE_SECS {
+                    o.piece.class = self.classes.get(&k.0).cloned();
                     self.done.push((k.0, o.piece));
                 }
             }
@@ -449,6 +464,33 @@ pub struct MapRank {
     pub kills_per_h: Option<f64>,
     /// Unix seconds of the newest data.
     pub last: i64,
+    /// The characters behind the medians, the most Zeny per hour first (at most `MAX_POINTS`):
+    /// which classes make how much there. Empty in the own view and from servers before 1.3.125.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<CharPoint>,
+}
+
+/// Characters listed per map at most ([`MapRank::points`]).
+pub const MAX_POINTS: usize = 50;
+
+/// One character behind a map's ranking row: its level and class and what it made there per
+/// hour. Nothing that tells who it is or which player's it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CharPoint {
+    pub level: Option<u32>,
+    /// `None` where no piece of it named one (its window never showed it, trackers before 1.3.125).
+    pub class: Option<String>,
+    /// Its loot at market prices where the market knows the item, else NPC (as the ranking's
+    /// Zeny/h), its base EXP and kills, each per hour; `None` with less than `MIN_SECS` of it
+    /// measured.
+    pub zeny_per_h: Option<f64>,
+    pub exp_per_h: Option<f64>,
+    pub kills_per_h: Option<f64>,
+    /// Hours measured on the map.
+    pub hours: f64,
+    /// It shared EXP with a party there (its EXP and kills are then a party's share).
+    pub party: bool,
 }
 
 /// An item farmed on a map: how many come per hour of hunting (all characters together) and
@@ -483,6 +525,10 @@ pub struct RankingReply {
 pub struct CharTotals {
     pub player: String,
     pub level: Option<u32>,
+    /// The class its newest piece on the map named.
+    pub class: Option<String>,
+    /// One of its pieces there shared EXP with a party.
+    pub party: bool,
     pub secs: f64,
     pub loot_secs: f64,
     pub zeny_npc: f64,
@@ -512,6 +558,26 @@ pub fn rank(map: &str, chars: &[CharTotals]) -> MapRank {
     players.sort_unstable();
     players.dedup();
     let levels: Vec<f64> = chars.iter().filter_map(|c| c.level).map(|l| l as f64).collect();
+    let per_h = |v: f64, secs: f64| (secs >= MIN_SECS).then(|| v / secs * 3600.0);
+    let mut points: Vec<CharPoint> = chars
+        .iter()
+        .map(|c| CharPoint {
+            level: c.level,
+            class: c.class.clone(),
+            zeny_per_h: per_h(c.zeny_market, c.loot_secs),
+            exp_per_h: per_h(c.base_exp, c.exp_secs),
+            kills_per_h: per_h(c.kills, c.kill_secs),
+            hours: c.secs / 3600.0,
+            party: c.party,
+        })
+        .collect();
+    points.sort_by(|a, b| match (a.zeny_per_h, b.zeny_per_h) {
+        (Some(x), Some(y)) => y.total_cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => b.hours.total_cmp(&a.hours),
+    });
+    points.truncate(MAX_POINTS);
     MapRank {
         map: map.to_string(),
         chars: chars.len() as u32,
@@ -524,7 +590,46 @@ pub fn rank(map: &str, chars: &[CharTotals]) -> MapRank {
         exp_per_h: rate(|c| (c.base_exp, c.exp_secs)),
         kills_per_h: rate(|c| (c.kills, c.kill_secs)),
         last: chars.iter().map(|c| c.last).max().unwrap_or(0),
+        points,
     }
+}
+
+/// One class among the characters of a map ([`by_class`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClassRow {
+    /// `None`: the characters whose class is not known.
+    pub class: Option<String>,
+    pub chars: u32,
+    /// The median over its characters with a rate.
+    pub zeny_per_h: Option<f64>,
+    pub exp_per_h: Option<f64>,
+}
+
+/// The characters of a map by class: how many of each, and the median of their Zeny and EXP per
+/// hour (over those with a rate), the most Zeny first; the characters without a class last.
+pub fn by_class(points: &[CharPoint]) -> Vec<ClassRow> {
+    let mut groups: BTreeMap<Option<&str>, Vec<&CharPoint>> = BTreeMap::new();
+    for p in points {
+        groups.entry(p.class.as_deref()).or_default().push(p);
+    }
+    let mut rows: Vec<ClassRow> = groups
+        .into_iter()
+        .map(|(class, ps)| ClassRow {
+            class: class.map(String::from),
+            chars: ps.len() as u32,
+            zeny_per_h: median_f(ps.iter().filter_map(|p| p.zeny_per_h).collect()),
+            exp_per_h: median_f(ps.iter().filter_map(|p| p.exp_per_h).collect()),
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.class.is_none().cmp(&b.class.is_none()).then_with(|| match (a.zeny_per_h, b.zeny_per_h) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => b.chars.cmp(&a.chars),
+        })
+    });
+    rows
 }
 
 /// Best maps first: by Zeny/h at market prices, maps still without a rate last (most data
@@ -592,6 +697,9 @@ mod tests {
         c.progress("Anna", 1, "Prontera Field", 310.0, t0 + 310, true, Some(99_100.0), 501, 410.0, Some(61), true);
         c.close(t0 + 310, false);
         assert!(c.done.is_empty(), "not ripe yet");
+        // The class her window showed last goes with the piece.
+        c.classes.insert("Anna".into(), "Acolyte".into());
+        c.classes.insert("Anna".into(), "Priest".into());
         c.close(t0 + PIECE_SECS, false);
         let done = c.take();
         assert_eq!(done.len(), 1);
@@ -604,7 +712,14 @@ mod tests {
         assert_eq!(p.items.get("Jellopy"), Some(&7));
         assert_eq!((p.weight_secs, p.weight_gain), (60.0, 12.0));
         assert_eq!((p.level, p.party), (Some(61), true));
+        assert_eq!(p.class.as_deref(), Some("Priest"));
         assert_eq!((p.from, p.to), (t0 + 5, t0 + 310));
+        // Sent as "class", left out while not known (as a server before it reads it).
+        let json = serde_json::to_value(p).unwrap();
+        assert_eq!(json["class"], "Priest");
+        let none = serde_json::to_value(Piece::default()).unwrap();
+        assert!(none.get("class").is_none());
+        assert_eq!(serde_json::from_value::<Piece>(none).unwrap().class, None);
     }
 
     #[test]
@@ -726,6 +841,28 @@ mod tests {
         assert_eq!(r.exp_per_h, None);
         assert_eq!(r.level, Some(75));
         assert!((r.hours - 2.5833).abs() < 0.001);
+        // Every character behind it, the most Zeny per hour first; too little time, no rate.
+        let points: Vec<(Option<u32>, Option<f64>)> = r.points.iter().map(|p| (p.level, p.zeny_per_h)).collect();
+        assert_eq!(points, [(Some(70), Some(600_000.0)), (Some(60), Some(200_000.0)), (Some(80), Some(200_000.0)), (Some(90), None)]);
+    }
+
+    #[test]
+    fn the_classes_compare_by_their_median() {
+        let p = |class: Option<&str>, zeny: Option<f64>, exp: Option<f64>| CharPoint { class: class.map(String::from), zeny_per_h: zeny, exp_per_h: exp, ..Default::default() };
+        let points = [
+            p(Some("Priest"), Some(1e6), Some(4e6)),
+            p(None, Some(9e6), None),
+            p(Some("Sage"), Some(2e6), None),
+            p(Some("Priest"), Some(3e6), Some(2e6)),
+            p(Some("Priest"), None, None),
+            p(Some("Monk"), None, Some(1e6)),
+        ];
+        let rows = by_class(&points);
+        let got: Vec<(Option<&str>, u32, Option<f64>, Option<f64>)> = rows.iter().map(|r| (r.class.as_deref(), r.chars, r.zeny_per_h, r.exp_per_h)).collect();
+        assert_eq!(
+            got,
+            [(Some("Priest"), 3, Some(2e6), Some(3e6)), (Some("Sage"), 1, Some(2e6), None), (Some("Monk"), 1, None, Some(1e6)), (None, 1, Some(9e6), None)]
+        );
     }
 
     #[test]

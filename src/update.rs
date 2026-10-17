@@ -32,7 +32,7 @@
 //!   version tested on the PC of the market server: its tracker runs that version and its window
 //!   has gone on `market_server::TEST_TIME` (2 minutes) without hanging. The server names it in
 //!   `READY_HEADER`, the update line hears of it the moment it is so, and it goes in at once.
-//!   A version that hangs there (1.3.109) never goes out by itself. Until 1.3.124 a tracker
+//!   A version that hangs there (1.3.109) never goes out by itself. Until 1.3.125 a tracker
 //!   waited half an hour after a version came out (the user on 2026-10-17: "2min nachdem es bei
 //!   mir im test gelaufen ist ohne probleme"). Not on the PC with the market server, where the
 //!   release script installs.
@@ -1022,7 +1022,7 @@ fn line_url(url: &str) -> Option<String> {
 /// One request of the update line: the version last heard of (`have`) and the one last heard of
 /// as tested (`tested`, empty for none: the server answers when either changes), and for the
 /// market server's list of trackers this one's version (`mine`), its installation and whether
-/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.125 `tested`).
+/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.126 `tested`).
 fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>) -> String {
     let enc = crate::market_net::enc;
     let tested = tested.map_or(String::new(), |t| t.to_string());

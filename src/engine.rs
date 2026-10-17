@@ -2763,6 +2763,11 @@ fn kills_path() -> PathBuf {
     data_dir().join("kills-gesamt.json")
 }
 
+/// The class of every character as its window showed it last (`mapshare::Collector::classes`).
+fn classes_path() -> PathBuf {
+    data_dir().join("klassen.json")
+}
+
 fn stays_path() -> PathBuf {
     data_dir().join("map-gesamt.json")
 }
@@ -3186,6 +3191,7 @@ fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnM
                 exp_per_h: exp,
                 kills_per_h: kills,
                 last,
+                points: Vec::new(),
             };
             let mut items: Vec<MapItem> = l
                 .filter(|l| l.secs > 0.0)
@@ -3419,6 +3425,8 @@ struct Engine {
     /// Pieces of map values: kept for the own maps (EXP and kills, `maps-privat.json`) and sent
     /// to the market server while the player shares them.
     map_values: grindwatch::mapshare::Collector,
+    /// A class read that its classes do not hold yet (saved with the logs).
+    classes_dirty: bool,
     own_maps: grindwatch::mapshare::OwnMaps,
     own_maps_dirty: bool,
     /// When it is next checked who shares EXP with whom.
@@ -3560,7 +3568,8 @@ impl Engine {
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
             stays: grindwatch::mapstay::Stays::load(&stays_path()),
-            map_values: Default::default(),
+            map_values: grindwatch::mapshare::Collector::with_classes(grindwatch::config::load_json_or_keep(&classes_path())),
+            classes_dirty: false,
             own_maps,
             own_maps_dirty: false,
             next_share: 0.0,
@@ -3699,8 +3708,11 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty || self.classes_dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
+                if std::mem::take(&mut self.classes_dirty) {
+                    let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
+                }
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
                 }
@@ -3772,6 +3784,9 @@ impl Engine {
         // them for the next start.
         self.map_values.close(chrono::Utc::now().timestamp(), true);
         self.hand_on_pieces();
+        if self.classes_dirty {
+            let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
+        }
         if self.own_maps_dirty {
             let _ = self.own_maps.save(&own_maps_path());
         }
@@ -5342,6 +5357,9 @@ impl Engine {
         // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
         // Where the pixels show the window, only they count; a row they do not read is not read.
         let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&px));
+        // The class under the name (in the short window's level row), from the pixels only: it
+        // goes with the character's map values.
+        let class_px = read.as_ref().and_then(|b| grindwatch::basicinfo::pixel_class(&px, b.short));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
@@ -5399,10 +5417,15 @@ impl Engine {
         c.basic_misses = 0;
         let before = c.name.clone();
         let mut text = format!(
-            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}",
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}, Klasse {}",
             if b.short { "klein" } else { "groß" },
             b.name,
-            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
+            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string()),
+            match class_px {
+                Some(Some(class)) => class,
+                Some(None) => "nicht lesbar",
+                None => "-",
+            }
         );
         let step = match (b.level, &named) {
             // A name read exactly counts also while the level row is not to be seen (the user's
@@ -5460,6 +5483,14 @@ impl Engine {
         let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        // The class goes to the name the window shows, once the client goes by that name.
+        if let (Some(Some(class)), Some((n, _))) = (class_px, &named) {
+            let shown = self.clients.get(&id).and_then(|c| c.name.as_deref()) == Some(n.as_str());
+            if shown && self.map_values.classes.get(n).map(String::as_str) != Some(class) {
+                self.map_values.classes.insert(n.clone(), class.to_string());
+                self.classes_dirty = true;
+            }
+        }
         self.name_log(id, text, now);
         if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
             c.header_fp = None;
