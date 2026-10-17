@@ -4,7 +4,7 @@
 //! options or enchants, which only its item window shows: a price of it says nothing without
 //! them, so the market keeps such a price only when the window was read (`Observation::checked`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../assets/roz_equipment.txt");
@@ -41,14 +41,36 @@ pub fn is_gear(item: &str) -> bool {
     kind(item).is_some()
 }
 
+/// Gear an NPC enchants by the client's enchant list (`tools/enchantable.py`).
+const ENCHANTABLE: &str = include_str!("../assets/roz_enchantable.txt");
+
+fn enchantable() -> &'static HashSet<String> {
+    static T: OnceLock<HashSet<String>> = OnceLock::new();
+    T.get_or_init(|| ENCHANTABLE.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(key).collect())
+}
+
+/// Kinds of gear that carry no random options: in every item window read up to 17.10.2026 (the
+/// market recordings and the market's database) accessories and the classic headgear showed
+/// none (Glove, Earring, Silver Ring, Matyr's Leash, Kitty Band, Masquerade, Fancy Flower),
+/// while weapons, armours, garments, shoes, books and the Nordfeld helms ("Helm") had them on
+/// almost every piece. Shields are not among them: one window (a Silver Guard) says too little.
+/// Costumes carry no options either, but take the costume enchant stones in their 4th slot.
+const NO_OPTIONS: [&str; 2] = ["Accessory", "Headgear"];
+
 /// Gear that by the game's rules carries neither random options nor an enchantment: its price
-/// tells all without its item window, and it goes to the market as it is. Subjugation Team's
-/// Armor never has random options and takes an essence only from refine +9 on (the user, on
-/// 16.10.2026; in the market so far: essences only on +9 armors, the +0 one's window showed no
-/// option and empty slots). Its ring takes enchantments at any refine ("AGI +1"), so it is not.
+/// tells all without its item window, and it goes to the market as it is (the user's rule: the
+/// window is needed only for an item that could have affixes or enchants). Pieces of a kind
+/// without options (`NO_OPTIONS`) that nothing enchants: not in the client's enchant list (Taming
+/// Ring, Poring Village Carrot and Leek), not the Subjugation Team's Ring (it takes "AGI +1",
+/// "Crit Lv.1" and the like at any refine). And Subjugation Team's Armor below +9: it never has
+/// random options and takes an essence only from refine +9 on (the user, on 16.10.2026).
 pub fn bare(item: &str) -> bool {
     let (refine, rest) = crate::market::split_refine(item);
-    key(rest) == "subjugationteamsarmor" && refine.unwrap_or(0) < 9
+    let k = key(rest);
+    if k == "subjugationteamsarmor" {
+        return refine.unwrap_or(0) < 9;
+    }
+    kind(item).is_some_and(|kind| NO_OPTIONS.contains(&kind)) && k != "subjugationteamsring" && !enchantable().contains(&k)
 }
 
 #[cfg(test)]
@@ -75,5 +97,25 @@ mod tests {
         assert!(!bare("+9 Subjugation Team's Armor") && !bare("+10 Subjugation Team's Armor"));
         assert!(!bare("Subjugation Team's Ring") && !bare("Nordfeld Soldier's Armor"));
         assert!(is_gear("Subjugation Team's Armor"));
+    }
+
+    /// The window only for an item that could have affixes or enchants (the user's rule): the
+    /// accessories and classic headgear of the 17.10.2026 walk go without it, every kind whose
+    /// windows showed options, the enchantable ones and the costumes still need it.
+    #[test]
+    fn only_what_could_carry_options_or_enchants_needs_its_window() {
+        for plain in ["Glove", "Earring", "Silver Ring", "Kitty Band", "+4 Kitty Band", "Fancy Flower", "Masquerade"] {
+            assert!(is_gear(plain) && bare(plain), "{plain}");
+        }
+        // Options seen on these kinds; enchants by the client's list, the Subjugation ring and
+        // the costume enchant stones; shields unknown.
+        for window in [
+            "Jacket", "Hood", "Wand", "Club", "Book", "Sage's Diary", "Hill Patrol Boots", "Nordfeld Platinum Helm", "Guard", "Silver Guard",
+            "Taming Ring", "Poring Village Leek", "Poring Village Carrot", "Subjugation Team's Ring", "[Costume] Panda Rabbit",
+            "Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
+        ] {
+            assert!(is_gear(window) && !bare(window), "{window}");
+        }
+        assert!(enchantable().len() >= 3, "{:?}", enchantable());
     }
 }

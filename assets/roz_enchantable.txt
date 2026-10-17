@@ -1,0 +1,4 @@
+# Gear the client's enchant list lets an NPC enchant (tools/enchantable.py)
+Poring Village Carrot
+Poring Village Leek
+Taming Ring

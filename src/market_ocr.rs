@@ -3736,6 +3736,10 @@ struct Piece {
     nth: usize,
     /// A forged or brewed piece: who made it, its star crumbs and element.
     crafted: Option<crate::market::Crafted>,
+    /// A crafted piece of an item that carries neither options nor enchantments (no gear, or
+    /// `gear::bare`: an Embryo, a potion): its row tells all (the maker, the star crumbs, the
+    /// element), it goes out without its item window.
+    bare: bool,
     /// The options and the cards its item window showed, once matched.
     window: Option<(Vec<String>, Vec<String>)>,
     /// The enchantments of its slots, from their windows (exact names).
@@ -4401,7 +4405,9 @@ fn complete(p: &Piece) -> bool {
 
 /// What a piece lacks to go out (see [`complete`]), for the notes and the market page.
 fn missing(p: &Piece) -> Option<&'static str> {
-    if p.window.is_none() {
+    if p.bare {
+        None
+    } else if p.window.is_none() {
         Some("Item-Fenster fehlte")
     } else if !p.slots_needed {
         None
@@ -4662,17 +4668,22 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
         return p.id;
     }
     *next += 1;
-    out.notes.push(format!(
-        "zurückgehalten: Ausrüstung ohne Itemfenster: {}{} ({} z)",
-        r.item,
-        if crafted.is_some() { " (hergestellt)" } else { "" },
-        zeny(r.price)
-    ));
+    // The user's rule: the item window only for what could have affixes or enchants.
+    let bare = crafted.is_some() && (!crate::gear::is_gear(&r.item) || crate::gear::bare(&r.item));
+    if !bare {
+        out.notes.push(format!(
+            "zurückgehalten: Ausrüstung ohne Itemfenster: {}{} ({} z)",
+            r.item,
+            if crafted.is_some() { " (hergestellt)" } else { "" },
+            zeny(r.price)
+        ));
+    }
     s.pieces.push(Piece {
         id: *next,
         row: r,
         nth,
         crafted,
+        bare,
         window: None,
         enchants: Vec::new(),
         slots_needed: s.slots_needed,
@@ -5918,6 +5929,7 @@ impl SearchPiece {
             row: StoreRow { affixes: Vec::new(), enchants: None, slots: None, lines: Vec::new(), ..o.row.clone() },
             nth: 0,
             crafted: None,
+            bare: false,
             window: Some((o.row.affixes.clone(), o.row.cards.clone())),
             enchants: Vec::new(),
             slots_needed,
@@ -9931,6 +9943,27 @@ pub(crate) mod tests {
         assert!(e.rows.is_empty(), "{:?}", e.rows);
         let f = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 15.0);
         assert_eq!(got(&f), [("Gladius".to_string(), 1_950_000, strings(&options))]);
+    }
+
+    /// A brewed item that is no gear (an Embryo with its maker in the row, Sumosell 17.10.2026)
+    /// carries neither options nor enchantments: it goes out with its maker without its item
+    /// window, as the plain rows of the store do (the user's rule).
+    #[test]
+    fn a_brewed_item_goes_out_with_its_maker_without_a_window() {
+        let mut db = Prices::embedded();
+        let mut lines = forge_store();
+        lines[1].text = "BanditosEmbryo".into();
+        lines[2].text = "55,555 z".into();
+        let crafted = crafted_rows(&lines, &parse_store(&lines, &mut db), &mut db);
+        assert_eq!(crafted.iter().map(|(r, c)| (r.item.as_str(), c.maker.as_str())).collect::<Vec<_>>()[0], ("Embryo", "Bandito"));
+        let mut w = watch();
+        let store = (STORE, lines);
+        let a = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0);
+        assert!(!a.notes.iter().any(|n| n.contains("Embryo (hergestellt)")), "{:?}", a.notes);
+        let b = look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 11.0);
+        let all: Vec<(String, u64, Vec<String>)> = got(&a).into_iter().chain(got(&b)).collect();
+        assert!(all.contains(&("Embryo".to_string(), 55_555, strings(&["Hergestellt von Bandito"]))), "{all:?}");
+        assert!(!a.checked.iter().chain(&b.checked).any(|(i, _)| i == "Embryo"), "no window was read");
     }
 
     #[test]
