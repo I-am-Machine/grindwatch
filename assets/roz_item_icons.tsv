@@ -261,6 +261,7 @@
 [Costume] Cross Hat (Bound)	bdcac0dab8d3b8aeb6ec
 [Costume] Crown	c5a9b6f3bfee
 [Costume] Crown (Bound)	c5a9b6f3bfee
+[Costume] Crown of Will (Bound)	635f72656c69616e63655f63726f776e
 [Costume] Cube Mask (Mid) (Bound)	c5a5baeab8b6bdbac5a9
 [Costume] Cube Mask (Middle)	c5a5baeab8b6bdbac5a9
 [Costume] Cute Green Ribbon	b8d3b8aeb2f65fb3ecbbf6
@@ -290,6 +291,8 @@
 [Costume] Deviruchi Cap (Bound)	bbf5b3a2bec7b8b6b8f0c0da
 [Costume] Deviruchi Headphones	b5a5baf1b7e7c4a1c7ecb5e5c6f9
 [Costume] Deviruchi Headphones (Bound)	b5a5baf1b7e7c4a1c7ecb5e5c6f9
+[Costume] Deviruchi Party	635f32303232636f737574616d615f696d705f6a70
+[Costume] Deviruchi Party (Bound)	635f32303232636f737574616d615f696d705f6a70
 [Costume] Diabolic Headphones	b5f0bec6babcb8afc7ecb5e5c6f9
 [Costume] Diabolic Headphones (Bound)	b5f0bec6babcb8afc7ecb5e5c6f9
 [Costume] Diabolic Rock Guitar	635f646961626f6c69635f726f636b5f677569746172
@@ -346,6 +349,7 @@
 [Costume] Electro Two-Side Up Hair (Bound)	635f656c656374726f5f74776f5f736964655f7570
 [Costume] Elven Ears	bfe4c1a4c0c7b1cd
 [Costume] Elven Ears (Bound)	bfe4c1a4c0c7b1cd
+[Costume] Eremes Guile's Scarf (Bound)	bfa1b7b9b8debdbabdbac4abc7c1
 [Costume] Evil Druid Hat	c0ccbaedb5e5b7e7c0ccb5e5b8f0c0da
 [Costume] Evil Druid Hat (Bound)	c0ccbaedb5e5b7e7c0ccb5e5b8f0c0da
 [Costume] Evil Wing	bec7b8b6c0c7b8d3b8aeb6ec
@@ -392,6 +396,10 @@
 [Costume] Fluttering Golden Angel Wings (Bound)	c8b2b1ddb3afb0b3
 [Costume] Fluttering Red Angel Wings	b7e7b5e5b6f3c0c7b3afb0b3
 [Costume] Fluttering Red Angel Wings (Bound)	b7e7b5e5b6f3c0c7b3afb0b3
+[Costume] Fluttering Vermilion Wings	77696e675f6f665f616e67656c5f6d6f76655f7262
+[Costume] Fluttering Vermilion Wings (Bound)	77696e675f6f665f616e67656c5f6d6f76655f7262
+[Costume] Fluttering Wings of Nature	77696e675f6f665f616e67656c5f6d6f76655f6772
+[Costume] Fluttering Wings of Nature (Bound)	77696e675f6f665f616e67656c5f6d6f76655f6772
 [Costume] Fox Ears	c8a3b7cec0c7b1cd
 [Costume] Fox Ears (Bound)	c8a3b7cec0c7b1cd
 [Costume] Frog Prince Hat	b0b3b1b8b8aebfd5c0dab8f0c0da
@@ -709,6 +717,8 @@
 [Costume] Opera Masque (Bound)	bfc0c6e4b6f3b0a1b8e9
 [Costume] Orbiting Skull	635f7370696e6e696e675f736b756c6c73
 [Costume] Orbiting Skull (Bound)	635f7370696e6e696e675f736b756c6c73
+[Costume] Ordinary Black Magician Hat	c6f2b9fcc7d1baedb7a2b8c5c1f6bcc7c7de
+[Costume] Ordinary Black Magician Hat (Bound)	c6f2b9fcc7d1baedb7a2b8c5c1f6bcc7c7de
 [Costume] Over Protector	bfc0b9f6c7c1b7cec5d8c5cd
 [Costume] Over Protector (Bound)	bfc0b9f6c7c1b7cec5d8c5cd
 [Costume] Pagdaya	bec6c6bcbec6c6bcb8f0c0da
@@ -1029,6 +1039,7 @@
 [Costume] Twin Peaks (Bound)	635f7477696e5f7065616b73
 [Costume] Type-14 Rainbow Wings	c6c4b6f5b1cdc0e5bdc4
 [Costume] Type-14 Rainbow Wings (Bound)	c6c4b6f5b1cdc0e5bdc4
+[Costume] Uriel's Wings (Bound)	bfecb8aebfa4c0c7b3afb0b3
 [Costume] Valkyrie Curse Bright	76616c6b797269655f63757273655f626c69676874
 [Costume] Valkyrie Curse Bright (Bound)	76616c6b797269655f63757273655f626c69676874
 [Costume] Valkyrie's Wings	635f76616c6b797269655f77696e67
@@ -1092,6 +1103,10 @@
 [Costume] Wind of the Prairie (Bound)	c3cabff8c0c7b9d9b6f7
 [Costume] Wing of Raguel	77696e67735f6f665f72616775656c
 [Costume] Wing of Raguel (Bound)	77696e67735f6f665f72616775656c
+[Costume] Witch's Broom	635f6e69666c5f626c6f6f6d
+[Costume] Witch's Broom (Bound)	635f6e69666c5f626c6f6f6d
+[Costume] Witch's Cloak	77697463686d616e74656175
+[Costume] Witch's Cloak (Bound)	77697463686d616e74656175
 [Costume] Wizard Hat	c0a7c0fab5e5c7de
 [Costume] Wizard Hat (Bound)	c0a7c0fab5e5c7de
 [Costume] Wolf Masquerade	bfefc7c1b8b6bdbac4bfb7b9c0ccb5e5
@@ -1171,7 +1186,9 @@
 [Event] Boarding Halter Box - 7 Days	b9f8c8a3bbf3c0da3032
 [Event] Bubble Gum	c7b3bcb1b2ad
 [Event] Butterfly Wing	b3aabaf1c0c7b3afb0b3
+[Event] Calm Guild Ticket	657069736f64636c6561723135
 [Event] Challenge Drink	c5c2b1b9c7e2bcf66d61746b
+[Event] CM Reward Box I	bfb5bff8bdbac5a9b7d1
 [Event] Community 100,000 Reward Box	6e65777365727665725f7061636b616765
 [Event] Community 30,000 Reward Box	6e65777365727665725f7061636b616765
 [Event] Community 50,000 Reward Box	6e65777365727665725f7061636b616765
@@ -1182,6 +1199,7 @@
 [Event] Daily Login 15-Day Box	bcb1b9b0bbf3c0da5f35
 [Event] Daily Login 3-Day Box	bcb1b9b0bbf3c0da5f35
 [Event] Daily Login 5-Day Box	bcb1b9b0bbf3c0da5f35
+[Event] Embrace Guild Ticket	657069736f64636c6561723134
 [Event] Enhancement Drink Box	c0c0b1dec3b3c4a1bbf3c0da
 [Event] Enriched Abrasive	b1d7b8b0bfa1c0cf
 [Event] Find the GM Reward Box	bba1b0a3b2d9b7afb9cc
@@ -1197,7 +1215,7 @@
 [Event] Guild Level 10 Achievement Reward	70726fbcb1b9b0bbf3c0da
 [Event] Guild Level 15 Achievement Reward	70726fbcb1b9b0bbf3c0da
 [Event] Guild Level 5 Achievement Reward	70726fbcb1b9b0bbf3c0da
-[Event] Guild Ticket Box	b9abc7d1b0a1c1d7c1d6b8d3b4cf
+[Event] Guild Ticket Box	bbf3c0cec0fcc1f7bbf3c0da
 [Event] Gym Membership Card	c4abc7c1b6f3c0ccbfebb1c7
 [Event] HD Bradium	b0edb9d0b5b5baeab6f3b5f0bff2
 [Event] HD Carnium	b0edb9d0b5b5c4abb8a3b4bd
@@ -1246,6 +1264,8 @@
 [Event] Mental Recovery Box	c0c0b1dec3b3c4a1bbf3c0da
 [Event] Mimir's Well	c7aab8a5c7d8bee7bdbac5a9b7d1
 [Event] Orange Potion 20ea Box	bcf6b8aebfebc5b0c6ae
+[Event] Passion Guild Ticket	657069736f64636c6561723138
+[Event] Potion Pouch	c1d6b8d3b4cf
 [Event] Pre-Registration Cumulative Reward	6e65777365727665725f7061636b616765
 [Event] Pre-Registration Gift Box	6e65777365727665725f7061636b616765
 [Event] Premium Course Meal	b1b2c0e5c8f7b8dac1f8bfe4b8ae
@@ -1256,6 +1276,7 @@
 [Event] Referral Reward Box	6e65777365727665725f7061636b616765
 [Event] Reward Package I	bad0c8abc7cfc6aebbf3c0da
 [Event] Reward Package II	bad0c8abc7cfc6aebbf3c0da
+[Event] RHCP Exclusive Costume Bundle	323031395f7373746172725f74626f78
 [Event] RHCP Starter Bundle	bcb1b9b0bbf3c0da5f35
 [Event] RHCP Task Reward	c3dfbcaebcb1b9b0bbf3c0da
 [Event] RHCP Viewer Reward	70726fbcb1b9b0bbf3c0da
@@ -1265,9 +1286,11 @@
 [Event] Selection Event 2nd Place Reward	c0babab8b9b0bbf3c0da
 [Event] Selection Event 3rd Place Reward	b5bfbab8b9b0bbf3c0da
 [Event] Selection Event Participation Reward	c4b3bdc3bbf3c0da5fb3ecbbf6
+[Event] Selection Event Score Reward (100,000 Points)	c1d7c0bdc0c7b1cb
 [Event] Selection Event Score Reward (30,000 Points)	c4b3bdc3bbf3c0da5fb0cbc1a4
 [Event] Selection Event Score Reward (40,000 Points)	c4b3bdc3bbf3c0da5fbba1b0ad
 [Event] Selection Event Score Reward (50,000 Points)	c4b3bdc3bbf3c0da5fb3ebb6fb
+[Event] Selection Event Score Reward (70,000 Points)	c4b3bdc3bbf3c0da5fbab8b6f3
 [Event] Small Healing Potion	675f736d616c6c5f6c6966655f706f74696f6e
 [Event] Small Mana Potion	675f736d616c6c5f6d616e615f706f74696f6e
 [Event] Survey Reward	6e65777365727665725f7061636b616765
@@ -1288,6 +1311,7 @@
 [Event] Weapon +8 Refine Reward Box	c6f7c0e5b5c8bbf3c0da
 [Event] Weapon +9 Refine Reward Box	c6f7c0e5b5c8bbf3c0da
 [Event] White Potion 20ea Box	bcf6b8aebfebc5b0c6ae
+[Event] Wisdom Guild Ticket	657069736f64636c6561723139
 [Event] Yellow Potion 20ea Box	bcf6b8aebfebc5b0c6ae
 [GetPoring] Baby Deviruchi Device	67705f626162795f6c756368695f646576696365
 [GetPoring] Banarina Device	67705f62616e6172696e615f646576696365
@@ -1640,17 +1664,16 @@ Basic Guild Two-Handed Axe	c5f5c7dab5e5bed7bdba
 Bastard Sword	b9d9bdbac5b8b5e5bcd2b5e5
 Bathory Card	c0ccb8a7bef8b4c2c4abb5e5
 Battered Pot	c2eeb1d7b7afc1f8b3bfbaf1
-Battle Amon Ra Doll	7a74775f62645f636d6e5f646f6c6c
+Battle Amon Ra Doll	7a74775f62645f616d6f6e5f7261
 Battle Angeling Doll	7a74775f62645f616e67656c696e67
 Battle Axe	b9e8c6b2bed7bdba
 Battle Bandage (Event Only)	c5f5b8edc7d1c3b5c1b6b0a2
+Battle Baphomet Doll	7a74775f62645f626170686f6d6574
 Battle ChonChon Doll	7a74775f62645f63686f6e63686f6e
 Battle Coin 2026	b0edb1dec4dac0ce
-Battle Dark Lord Doll	7a74775f62645f636d6e5f646f6c6c
 Battle Deviling Doll	7a74775f62645f646576696c696e67
 Battle Doppelganger Doll	7a74775f62645f646f7070656c67616e676572
 Battle Dracula Doll	7a74775f62645f64726163756c61
-Battle Drake Doll	7a74775f62645f636d6e5f646f6c6c
 Battle Eddga Doll	7a74775f62645f6564646761
 Battle Golden Thief Bug Doll	7a74775f62645f676f6c64656e627567
 Battle Hook	b9e8c6b2c8c5
@@ -1660,7 +1683,7 @@ Battle Moonlight Flower Doll	7a74775f62645f6d6f6f6e6c69676874
 Battle Munak Doll	7a74775f62645f6d756e616b
 Battle Orc Hero Doll	7a74775f62645f6f726b5f6865726f
 Battle Orc Lord Doll	7a74775f62645f6c6f7264
-Battle Osiris Doll	7a74775f62645f636d6e5f646f6c6c
+Battle Osiris Doll	7a74775f62645f6f7369726973
 Battle Pass (Summer)	6261726d65616c7469636b6574
 Battle Pass Box	c5c3b9e8bbf3c0da
 Battle Phreeoni Doll	7a74775f62645f70687265656f6e69
@@ -1668,7 +1691,6 @@ Battle Poring Doll	7a74775f62645f706f72696e67
 Battle Rocker Doll	7a74775f62645f726f636b6572
 Battle Spore Doll	7a74775f62645f73706f7265
 Battle Tanuki Doll	7a74775f62645f736d6f6b6965
-Battle Tao Gunka Doll	7a74775f62645f636d6e5f646f6c6c
 Battle Yoyo Doll	7a74775f62645f796f796f
 Bazerald	b9d9c1a6b6f6b5e5
 Beanie	c5d0b8f0c0da
@@ -3077,6 +3099,7 @@ Premium HD Oridecon Package	c4b3bdc3bbf3c0da5fbab8b6f3
 Premium Oridecon Package	c4b3bdc3bbf3c0da5fbab8b6f3
 Premium Recovery Package	c0c0b1dec3b3c4a1bbf3c0da
 Premium Refining Package	6576745f323074685f72657475726e
+Premium Shadow Costume Box	323374685f70726573656e745f626f78
 Pretend Murdered	bfacb1d8bcd2b5b5b1b8
 Prickly Fruit	b0a1bdc3bfadb8c5
 Priest Essence II Lv.1	bab9bbe7c7c7b1d4beee
@@ -3284,6 +3307,9 @@ Shackles	c1b7bce8
 Shadow Arrow Quiver	b1d7b8b2c0dac8adbbecc5eb
 Shadow Effect	b9bab0a1c0d6beee
 Shadow Effect (Middle)	baedb7e7c5a9b8aebdbac5bbc1b6b0a2
+Shadow Scroll	736f64645f7363726f6c6c5f7477
+Shadow Scroll 10 Box	c4b3bdc3bbf3c0da5fb3ecbbf6
+Shadow Scroll Box	c3cab7cfbbf3c0da
 Shark Family Card	c0ccb8a7bef8b4c2c4abb5e5
 Sharp Arrow	b3afc4abb7cebfeec8adbbec
 Sharp Arrow Quiver	c8adbbecc5eb
@@ -3437,6 +3463,7 @@ Special Limited Package II	6e65775f795f7370656369616c5f706163
 Special Meat Stew	beeec1fabfe4b8ae3039
 Special Recovery Package	c0c0b1dec3b3c4a1bbf3c0da
 Special Royal Jelly Herbal Tea	c0cec6aebfe4b8ae3037
+Special Shadow Costume Box	323274685f70726573656e745f626f78
 Special Toast	b5a6bfe4b8ae3038
 Spell 1	b0cbbad3c0babab8bcae
 Spell 2	b0cbbad3c0babab8bcae

@@ -589,15 +589,36 @@ const OWN_WORDS: &[&str] = &["shop name", "shop title", "store name", "shopname"
 /// Another player's vending shop opens a purchase list next to its items ("Buying Items" over Buy
 /// and Cancel). Its title only names the merchant, so this list is what tells it apart; the
 /// window writes no amounts in its rows: they are drawn over the item's icon ([`icon_count`]).
-const CART_WORDS: &[&str] = &["buying items"];
+/// In every language of the client written in Latin letters (`MSI_ITEMS_FOR_BUY_FROM_MERCHANT`:
+/// a German client's "Kaufbare Items", 17.10.2026); compared folded (see [`fold`]).
+const CART_WORDS: &[&str] = &[
+    "buying items",
+    "Kaufbare Items",
+    "Articles à acheter",
+    "Objetos que quieres comprar al Comerciante",
+    "Objetos que comprar a Comerciante",
+    "Itens a comprar a Mercador",
+    "Barang yang ingin dibeli dari pedagang",
+    "Tüccardan almak istediğiniz ürün",
+];
 /// The Shop Search window (searching the stores of the whole server): its title, its search
 /// field and its count of searches left. Its result table has the column heads "Shop Name |
 /// Item | Qty. | Price" (see [`search_area`]).
 const SEARCH_WORDS: &[&str] = &["shop search", "contains word", "remaining searches", "search results"];
 
-/// The NPC shop window has a purchase list too, below its "Shop Items".
-const NPC_SHOP_WORDS: &[&str] = &["shop items"];
-const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen"];
+/// The NPC shop window has a purchase list too, below its "Shop Items" (`MSI_SHOPITEMS` in the
+/// client's other languages).
+const NPC_SHOP_WORDS: &[&str] = &[
+    "shop items",
+    "Im Laden verkaufbare Gegenstände",
+    "Objets vendus en Boutique",
+    "Objetos vendidos en la Tienda",
+    "Objetos vendidos en Tienda",
+    "Itens vendidos na Loja",
+    "Barang yang dijual di Shop",
+    "Dükkân Ürünleri",
+];
+const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen", "kauf"];
 const SELL_BUTTONS: &[&str] = &["sell", "verkaufen"];
 /// Words a line of a store window may consist of without saying anything about anybody.
 const UI_WORDS: &[&str] = &[
@@ -1570,7 +1591,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     };
     let all = lines.iter().map(|l| fold(&l.text)).collect::<Vec<_>>().join(" | ");
     let has = |words: &'static [&'static str], scan: &mut StoreScan| {
-        let found: Vec<&'static str> = words.iter().copied().filter(|w| all.split(" | ").any(|l| format!(" {} ", l).contains(&format!(" {} ", w)))).collect();
+        let found: Vec<&'static str> = words.iter().copied().filter(|w| all.split(" | ").any(|l| format!(" {} ", l).contains(&format!(" {} ", fold(w))))).collect();
         scan.words.extend(&found);
         !found.is_empty()
     };
@@ -1596,7 +1617,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // the height of the store's rows), where the store's prices are left of it.
     let cart_area = lines
         .iter()
-        .find(|l| cart_line(&l.text) || format!(" {} ", fold(&l.text)).contains(" buying items "))
+        .find(|l| cart_line(&l.text) || CART_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", fold(w)))))
         .map(|t| (t.x - 8.0, t.y - 4.0))
         .filter(|&(x0, _)| lines.iter().any(|l| l.x + l.w < x0 && numbers(&mend_digits(&l.text)).iter().any(is_price)));
     let in_cart = |l: &TextLine| cart_area.is_some_and(|(x0, y0)| l.x >= x0 && l.y + l.h / 2.0 >= y0);
@@ -2096,11 +2117,14 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     Some(WindowRead { lines, band, prices, title })
 }
 
-/// The titles of another player's stores as the client draws them: a vending window's and a
-/// buying store's ("Buying Shop - Ragnar", 16.10.2026; until then only "Buying Store" was
-/// looked for, without a capture, and the merchant of a buying store was never read: the server
-/// refused its rows).
-const PIXEL_TITLES: [&str; 3] = ["Merchant Shop - ", "Buying Shop - ", "Buying Store - "];
+/// The titles of another player's stores as the client draws them (`market::STORE_TITLES`): a
+/// vending window's and a buying store's ("Buying Shop - Ragnar", 16.10.2026; until then only
+/// "Buying Store" was looked for, without a capture, and the merchant of a buying store was
+/// never read: the server refused its rows), in every language of the client written in Latin
+/// letters ("Händler Laden - TurkishCat" of a German client, 17.10.2026).
+fn pixel_titles() -> [&'static str; crate::market::STORE_TITLES.len()] {
+    crate::market::STORE_TITLES.map(|(t, _)| t)
+}
 
 /// How far into the crop the title's pen may stand: at 16 in every vending window of the market
 /// captures (the window's edge and the title bar's left end before it); another window at the
@@ -2126,7 +2150,8 @@ const TITLE_PEN_MAX: i32 = 60;
 /// title bar; another font): the OCR reads the title bar then, as before.
 pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let ink = &uifont::is_black;
-    let (prefix, pen, top) = PIXEL_TITLES.iter().find_map(|p| uifont::find(crop, p, (0, TITLE_PEN_MAX), (0, bottom), ink).map(|(pen, top)| (*p, pen, top)))?;
+    let titles = pixel_titles();
+    let (prefix, pen, top) = uifont::find_any(crop, &titles, (0, TITLE_PEN_MAX), (0, bottom), ink).map(|(i, pen, top)| (titles[i], pen, top))?;
     let start = pen + uifont::width(prefix)?;
     let name = uifont::read_name(crop, start, top, crop.w as i32, ink).filter(|name| merchant_in_title(&format!("{prefix}{name}")).as_deref() == Some(name.as_str()));
     let (text, end) = match name {
@@ -2154,19 +2179,20 @@ pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     Some(TextLine { text, x: pen as f32, y: top as f32 + 2.0, w: (end - pen) as f32, h: 12.0 })
 }
 
-/// The titles that tell a window worth an OCR while the character hunts: another player's
-/// stores ([`PIXEL_TITLES`]) and the Shop Search.
-const HUNTING_TITLES: [&str; 4] = ["Merchant Shop - ", "Buying Shop - ", "Buying Store - ", "Shop Search"];
+/// The Shop Search's title in the client's languages (`MSI_SEARCH_STOREINFO`; the Indonesian
+/// "Cari" is too short a word to tell it).
+const SEARCH_TITLES: [&str; 6] = ["Shop Search", "Shop-Suche", "Recherche de stand", "Búsqueda de tiendas", "Pesquisa de Lojas", "Tezgâh Ara"];
 
 /// Whether a crop shows the title bar of another player's store or of the Shop Search drawn in
-/// the client's window font (one of [`HUNTING_TITLES`], found column for column like
+/// the client's window font (one of [`pixel_titles`] or [`SEARCH_TITLES`], found column for column like
 /// [`pixel_title`], anywhere in the crop: on a light ground the window runs together with the
 /// ground into one panel, search_screenshot_212458.png, and the title stands wherever the window
 /// does in it): what tells them from the inventory, the equipment or the status window without
 /// an OCR, while the character hunts (see [`ShopWatch::hunting`]).
 pub fn store_title_drawn(crop: &Rgba) -> bool {
     let ink = &uifont::is_black;
-    HUNTING_TITLES.iter().any(|t| uifont::find(crop, t, (0, crop.w as i32), (0, crop.h as i32), ink).is_some())
+    let titles: Vec<&str> = pixel_titles().into_iter().chain(SEARCH_TITLES).collect();
+    uifont::find_any(crop, &titles, (0, crop.w as i32), (0, crop.h as i32), ink).is_some()
 }
 
 /// Whether the read of a window shows rows of a store that may be another player's: rows of items
@@ -3692,6 +3718,10 @@ struct Session {
     pos: Option<(u16, u16)>,
     /// Whether its pieces go out only with their slots read (see [`Piece::slots_needed`]).
     slots_needed: bool,
+    /// Rows with a price whose item no read of the store knew ([`unread_rows`]): name as read,
+    /// price, and how many such rows one read showed at most. Noted when the session ends,
+    /// unless a row of that price was taken after all (another read named it).
+    unread: Vec<(String, u64, usize)>,
 }
 
 /// A piece of equipment in a store: a row of an item that can carry random options or
@@ -4204,6 +4234,57 @@ fn shows_slots(lines: &[TextLine], r: &StoreRow) -> bool {
     r.lines.iter().filter_map(|&i| lines.get(i)).any(|l| slots.is_match(&l.text))
 }
 
+/// Rows of a store's read with a price that are no row of [`parse_store`] and no forged or
+/// brewed piece ([`crafted_rows`]): an item the reading does not know, as a forged piece whose
+/// name the window cut ("Very Very Very Str" over "ongMinokkosT…", BaZZaRs' two weapons on
+/// 15.10.2026, whose plain item no read tells), or one misread. Their name as read (the next
+/// line's beside it where the window wrapped it) and their price. The cart beside another
+/// player's store ("25,000 Zeny", "Total : 0 Zeny") has none.
+pub fn unread_rows(lines: &[TextLine], scan: &StoreScan, crafted: &[(StoreRow, crate::market::Crafted)]) -> Vec<(String, u64)> {
+    let taken: Vec<usize> = scan.rows.iter().chain(crafted.iter().map(|c| &c.0)).flat_map(|r| r.lines.iter().copied()).collect();
+    let rows = visual_rows(lines);
+    let is_price = |n: &Num| (n.unit || n.price_label || (n.grouped && n.value >= 1000)) && !n.amount && !n.amount_label;
+    let text_of = |row: &[usize]| mend_digits(&row.iter().map(|&i| lines[i].text.trim()).collect::<Vec<_>>().join("  "));
+    let mut out = Vec::new();
+    for (ri, row) in rows.iter().enumerate() {
+        if row.iter().any(|i| taken.contains(i)) {
+            continue;
+        }
+        let text = text_of(row);
+        if fold(&text).contains("zeny") {
+            continue;
+        }
+        let nums = numbers(&text);
+        let Some(price) = nums.iter().find(|n| is_price(n)).map(|n| n.value).filter(|v| (1..=MAX_PRICE).contains(v)) else { continue };
+        let first = text.find(char::is_alphabetic).unwrap_or(text.len());
+        let lead = nums.iter().take_while(|n| n.end <= first && !is_price(n) && !n.price_label && !n.amount_label).count();
+        let start = if lead > 0 { nums[lead - 1].end } else { 0 };
+        let end = nums[lead..].iter().map(|n| n.start).min().unwrap_or(text.len());
+        let name = clean_name(&text[start.min(end)..end]);
+        // The cart's sum ("Total : 1,249,950 Zeny" with the Zeny read as a z, Prisca_V2
+        // 16.10.2026) is no row either.
+        if name.chars().filter(|c| c.is_alphabetic()).count() < 3 || matches!(fold(&name).as_str(), "total" | "toplam" | "jumlah") {
+            continue;
+        }
+        // The rest of a wrapped name: the next row, close under it and as far left, with no
+        // price of its own.
+        let left = row.iter().map(|&i| lines[i].x).fold(f32::MAX, f32::min);
+        let top = row.iter().map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+        let h = row.iter().map(|&i| lines[i].h).fold(0.0, f32::max);
+        let rest = rows.get(ri + 1).filter(|next| {
+            let nx = next.iter().map(|&i| lines[i].x).fold(f32::MAX, f32::min);
+            let ny = next.iter().map(|&i| lines[i].y).fold(f32::MAX, f32::min);
+            !next.iter().any(|i| taken.contains(i)) && ny > top && ny - top <= 1.8 * h && (nx - left).abs() <= 24.0 && !numbers(&text_of(next)).iter().any(&is_price)
+        });
+        let name = match rest {
+            Some(next) => format!("{name}{}", clean_name(text_of(next).trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ')' | ' ' | '|')))),
+            None => name,
+        };
+        out.push((name, price));
+    }
+    out
+}
+
 /// Rows of forged or brewed pieces in a store's read ([`crate::market::crafted_piece`]): the
 /// maker's name glued to the item's ("BanditosGladius"), no item of the game, which
 /// [`parse_store`] leaves out. The window wraps a long name onto a second line ("Very Very Very
@@ -4519,6 +4600,18 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
         .collect();
     if !unnamed.is_empty() {
         out.notes.push(format!("verworfen: {} Zeilen ohne Händler, kein Lesen zeigte sie mit seinem Namen: {}", unnamed.len(), unnamed.join(", ")));
+    }
+    // Rows with a price no read knew the item of: they go nowhere, and say so (a gap the
+    // balance of `marketcheck` would find without a word otherwise).
+    let taken = |price: u64| s.sent.iter().any(|(_, p)| *p == price) || s.pieces.iter().any(|p| p.row.price == price) || s.nameless.iter().any(|(_, p)| *p == price);
+    let unread: Vec<String> = s
+        .unread
+        .iter()
+        .filter(|(_, price, _)| !taken(*price))
+        .flat_map(|(name, price, n)| std::iter::repeat_n(format!("{name} ({} z)", zeny(*price)), *n))
+        .collect();
+    if !unread.is_empty() {
+        out.notes.push(format!("verworfen: {} Zeilen nicht erkannt (kein Item des Spiels gelesen): {}", unread.len(), unread.join(", ")));
     }
     let mut parting = Vec::new();
     let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && (p.merchant.is_some() || s.own) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
@@ -5234,7 +5327,7 @@ impl ShopWatch {
         let mut crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&lines, &scan, db) } else { Vec::new() };
         let store = scan.usable() || (scan.kind.is_some() && !scan.npc && !crafted.is_empty());
         // Another player's vending window: the amounts are the counts over the icons.
-        if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc && scan.words.contains(&CART_WORDS[0]) {
+        if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc && scan.words.iter().any(|w| CART_WORDS.contains(w)) {
             fill_icon_counts(crop, &lines, prices, &mut scan);
             let mut made = StoreScan { rows: crafted.iter().map(|c| c.0.clone()).collect(), ..Default::default() };
             fill_icon_counts(crop, &lines, prices, &mut made);
@@ -5314,6 +5407,7 @@ impl ShopWatch {
                         carry: Vec::new(),
                         pos: None,
                         slots_needed: !self.slots_off && enchant_pictures().is_some(),
+                        unread: Vec::new(),
                     }
                 }
             };
@@ -5348,6 +5442,21 @@ impl ShopWatch {
             };
             let before = out.rows.len();
             let (ids, crafted_ids) = take_rows(&mut s, eq, ready, &scan.rows, &fresh, &crafted, &mut self.next_piece, out);
+            if !scan.own && !scan.npc {
+                let mut here: Vec<(String, u64, usize)> = Vec::new();
+                for (name, price) in unread_rows(&lines, &scan, &crafted) {
+                    match here.iter_mut().find(|u| u.1 == price) {
+                        Some(u) => u.2 += 1,
+                        None => here.push((name, price, 1)),
+                    }
+                }
+                for u in here {
+                    match s.unread.iter_mut().find(|o| o.1 == u.1) {
+                        Some(o) => o.2 = o.2.max(u.2),
+                        None => s.unread.push(u),
+                    }
+                }
+            }
             s.picked_piece = scan
                 .selected
                 .and_then(|i| ids.get(i).copied().flatten())
@@ -7704,6 +7813,35 @@ pub(crate) mod tests {
         assert_eq!(lines[0].text, "Merchant Shop—Bandito");
     }
 
+    /// A German client's store (I-Farm-Everything, 17.10.2026 02:15: "Händler Laden - TurkishCat"
+    /// over "Nordfeld-Bier 4,700 Z" and "Kaufbare Items") is a vending window with its merchant
+    /// and its row under the item's English name; so are the titles of every other language of
+    /// the client, read from their pixels letter for letter. Its NPC shop stays an NPC's.
+    #[test]
+    fn stores_of_clients_in_other_languages() {
+        let mut db = Prices::embedded();
+        let store = window(&[&[("Händler Laden - TurkishCat", 20.0)], &[("Nordfeld-Bier", 20.0), ("4,700 z", 200.0)], &[("Kaufbare Items", 250.0)]]);
+        let s = parse_store(&store, &mut db);
+        assert_eq!((s.kind, s.merchant.as_deref(), s.npc, s.own), (Some(StoreKind::Vending), Some("TurkishCat"), false, false), "{s:?}");
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), [("Nordfeld Beer", 4_700)]);
+        let buying = window(&[&[("Kaufstand - Bob", 20.0)], &[("Roter Trank", 20.0), ("40 z", 200.0), ("10", 260.0)]]);
+        let b = parse_store(&buying, &mut db);
+        assert_eq!((b.kind, b.merchant.as_deref()), (Some(StoreKind::Buying), Some("Bob")), "{b:?}");
+        let npc = window(&[&[("Im Laden verkaufbare Gegenstände", 20.0)], &[("Roter Trank", 20.0), ("50 z", 200.0)], &[("Kaufgegenstände", 250.0)]]);
+        assert!(parse_store(&npc, &mut db).npc);
+        for (title, vending) in crate::market::STORE_TITLES {
+            let mut img = Rgba::new(420, 120);
+            img.data.fill(255);
+            draw_price(&mut img, 326, 60, "150,000 Z", [0, 0, 255], None);
+            let text = format!("{title}Bandito");
+            uifont::paint(&mut img, 16, 8, &text, [0, 0, 0, 255]).expect(title);
+            assert_eq!(pixel_title(&img, 54).map(|t| t.text), Some(text.clone()), "{title}");
+            assert!(store_title_drawn(&img), "{title}");
+            assert_eq!(crate::market::merchant_in_title(&text).as_deref(), Some("Bandito"), "{title}");
+            assert_eq!(crate::market::vending_title(&text), vending, "{title}");
+        }
+    }
+
     #[test]
     fn the_merchant_from_the_title_bars_pixels() {
         // The title drawn in the client's window font above a price: the merchant comes from the
@@ -9419,6 +9557,29 @@ pub(crate) mod tests {
         assert!(e.rows.is_empty());
         let f = look_at(&mut w, &mut db, &[(ITEM, item_window("Hill Patrol Boots", &["FLEE +13"]))], None, 15.0);
         assert!(f.rows.is_empty() && f.notes.iter().any(|n| n.ends_with("kein Shop offen, nicht zugeordnet")), "{:?}", f.notes);
+    }
+
+    /// A row with a price whose item the reading does not know (a forged piece's name cut where
+    /// the window wraps it, BaZZaRs 15.10.2026) goes nowhere and says so when the store closes;
+    /// the cart's "Zeny" lines are no rows.
+    #[test]
+    fn rows_of_unknown_items_are_noted_when_the_store_closes() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let store = window(&[
+            &[("Merchant Shop - BaZZaRs", 20.0)],
+            &[("Elunium", 20.0), ("80,000 z", 200.0)],
+            &[("Very Very Very Str", 20.0), ("3,500,000 z", 200.0)],
+            &[("ongMinokkosT…", 20.0)],
+            &[("Buying Items", 250.0), ("25,000 Zeny", 250.0)],
+            &[("Total : 250,000 z", 250.0)],
+        ]);
+        let a = look_at(&mut w, &mut db, &[(STORE, store)], None, 10.0);
+        assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())]);
+        look_at(&mut w, &mut db, &[], None, 11.0);
+        let gone = look_at(&mut w, &mut db, &[], None, 12.0);
+        assert_eq!(gone.notes, ["verworfen: 1 Zeilen nicht erkannt (kein Item des Spiels gelesen): Very Very Very StrongMinokkosT (3.500.000 z)"], "{:?}", gone.notes);
+        assert_eq!(crate::marketcheck::note_rows(&gone.notes[0]), [("Very Very Very StrongMinokkosT".to_string(), 3_500_000)]);
     }
 
     #[test]

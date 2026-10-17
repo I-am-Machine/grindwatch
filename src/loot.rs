@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 const TABLE: &str = include_str!("../assets/npc_sell.tsv");
 /// Every item name of the Ragnarok Zero client (from its item info, one per line).
 const GAME_ITEMS: &str = include_str!("../assets/roz_items.txt");
+/// The item names of the client in its other languages (`tools/item_names.py`): English name, language, name.
+const FOREIGN_ITEMS: &str = include_str!("../assets/roz_items_lang.tsv");
 /// Similarity needed to map an OCR'd item name onto a known one.
 const MIN_SIMILARITY: f64 = 0.9;
 
@@ -260,6 +262,39 @@ impl Prices {
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
         self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
     }
+
+    /// The English name of an item named in another language of the client, spelled `name`
+    /// (case, spaces and signs aside; see [`foreign_names`]): a German client's store shows
+    /// "Nordfeld-Bier" for Nordfeld Beer. No guessing.
+    pub fn foreign_item(&self, name: &str) -> Option<String> {
+        if self.exact(name).is_some() {
+            return None;
+        }
+        foreign_names().get(&key(name)).map(|n| n.to_string())
+    }
+}
+
+/// The item names of the client's other languages (`assets/roz_items_lang.tsv`, from its
+/// `iteminfo_<ll><CC>.lub`), by `key`, each with its English name: only names that tell one item
+/// and are no English name of the game (those stay the English item).
+fn foreign_names() -> &'static HashMap<String, &'static str> {
+    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut by: HashMap<String, Option<&'static str>> = HashMap::new();
+        for l in FOREIGN_ITEMS.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = l.split('\t');
+            let (Some(en), Some(_), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+            let k = key(name);
+            if k.len() < 3 || game_names().contains_key(&k) {
+                continue;
+            }
+            let e = by.entry(k).or_insert(Some(en));
+            if e.is_some_and(|o| o != en) {
+                *e = None;
+            }
+        }
+        by.into_iter().filter_map(|(k, e)| e.map(|e| (k, e))).collect()
+    })
 }
 
 /// The item names of the game client, by `key`.
