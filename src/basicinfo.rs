@@ -297,10 +297,21 @@ fn exp_share(row: &str) -> Option<f64> {
     (0.0..=100.0).contains(&v).then_some(v / 100.0)
 }
 
-/// The base and job level bars of the full window, from its pixels: boxes with a grey frame
-/// (about 110 px inside, 4 rows high), filled blue from the left. The first box from the top is
-/// the base level, the second the job level. (filled pixels, inner width) of each.
-pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
+/// A box with a grey frame (about 110 px inside, 4 rows high), filled blue from the left, as the
+/// full window draws its level bars: the top row of its frame, the columns of the frame's top
+/// edge, and the filled pixels and inner width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarBox {
+    pub top: u32,
+    pub x0: u32,
+    pub x1: u32,
+    pub filled: u32,
+    pub len: u32,
+}
+
+/// Every such box in the picture, top to bottom; one whose inside shows anything but fill and
+/// empty (the cursor over it) is none.
+pub fn bar_boxes(img: &Rgba) -> Vec<BarBox> {
     let grey = |p: [u8; 4]| (100..=215).contains(&p[0]) && p[0].abs_diff(p[2]) < 25 && p[0].abs_diff(p[1]) < 25;
     let fill = |p: [u8; 4]| p[2] as u16 > p[0] as u16 + 50 && p[2] > 120;
     let empty = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) > 225;
@@ -329,11 +340,42 @@ pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
         let inner: Vec<[u8; 4]> = (x0 + 1..x1 - 1).map(|xx| img.px(xx, mid)).collect();
         if inner.iter().all(|&p| fill(p) || empty(p)) {
             let filled = inner.iter().take_while(|&&p| fill(p)).count() as u32;
-            out.push((filled, inner.len() as u32));
+            out.push(BarBox { top: y, x0, x1, filled, len: inner.len() as u32 });
         }
         y += 6;
     }
     out
+}
+
+/// Where the base bar's frame stands from the pen and cell top of the base label (`BASE_LABELS`,
+/// `uifont::find_small`): 68 columns right and 5 rows down in every window seen (the user's, a
+/// friend's, Jaypee's and the German one, 2026-10-17); the job bar's frame `JOB_BELOW` rows under
+/// it, in the same columns.
+const BAR_FROM_LABEL: (i32, i32) = (68, 5);
+const JOB_BELOW: u32 = 12;
+
+/// The base and job level bars of the full window, from its pixels: the box on the row of the
+/// base label (`BAR_FROM_LABEL`) and the box of the same columns below it, (filled pixels, inner
+/// width) of each, the base bar first. The job bar alone, or anything else, is never taken for
+/// the base bar: with the base label or its box out of sight (the hotkey bar, the cursor over the
+/// box) nothing; with the job box out of sight the base bar alone. Before, the first box from the
+/// top counted as the base bar: OnlySage's job bar at 75 % read as his base bar at 20 % once on
+/// 2026-10-16, and the jump up and back counted more than a whole level (21.7 million EXP by
+/// 00:41, the battle log 145,000).
+pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
+    let Some((_, (pen, top))) = base_label(img) else { return Vec::new() };
+    let boxes = bar_boxes(img);
+    let on_row = |b: &&BarBox| (b.x0 as i32 - pen - BAR_FROM_LABEL.0).abs() <= 3 && (b.top as i32 - top - BAR_FROM_LABEL.1).abs() <= 1;
+    let Some(base) = boxes.iter().find(on_row) else { return Vec::new() };
+    let job = boxes.iter().find(|j| (j.x0, j.x1) == (base.x0, base.x1) && j.top.abs_diff(base.top + JOB_BELOW) <= 1);
+    std::iter::once(base).chain(job).map(|b| (b.filled, b.len)).collect()
+}
+
+/// The base label of the full window's level row (`BASE_LABELS`) where the pixels show it: the
+/// label and its pen and cell top.
+fn base_label(img: &Rgba) -> Option<(&'static str, (i32, i32))> {
+    let (w, h) = (img.w as i32, img.h as i32);
+    BASE_LABELS.iter().find_map(|l| crate::uifont::find_small(img, l, (0, w), (0, h), &crate::uifont::is_black).map(|at| (*l, at)))
 }
 
 /// "Weight: 594 / 2900 Zeny: 29,855": the weight and the most the character can carry.
@@ -394,9 +436,9 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
 /// over the lower half of the window); `Some(None)` when it is but what follows is no level (the
 /// cursor over the digits).
 pub fn pixel_level(img: &Rgba) -> Option<Option<u32>> {
-    let (w, h) = (img.w as i32, img.h as i32);
+    let w = img.w as i32;
     let ink = &crate::uifont::is_black;
-    let (label, (pen, top)) = BASE_LABELS.iter().find_map(|l| crate::uifont::find_small(img, l, (0, w), (0, h), ink).map(|at| (l, at)))?;
+    let (label, (pen, top)) = base_label(img)?;
     // The digits' ink starts at their pen ("0" to "9" alike).
     let end = pen + crate::uifont::width_small(label)?;
     let Some(gap) = crate::uifont::ink_columns(img, top, end, end + LEVEL_GAP, ink).iter().position(|&c| c != 0) else { return Some(None) };
@@ -836,5 +878,40 @@ mod tests {
         let lines = vec![line("Basic Information", 17.0, 2.0, 93.0), line("-Bianca-", 10.0, 22.0, 45.0), line("Priest", 9.0, 36.0, 30.0), line("10096", 173.0, 53.0, 28.0), line("2500 2689", 71.0, 54.0, 63.0)];
         let b = parse(&lines).unwrap();
         assert_eq!((b.name.as_str(), b.level), ("-Bianca-", None));
+    }
+
+    /// The level bars only on their rows (2026-10-17: OnlySage's job bar once read as his base
+    /// bar counted more than a level). In every full window seen the base bar stands on the row
+    /// of its label; with its box out of sight (a pixel of the cursor inside it) there is no
+    /// reading rather than the job bar, with the job box out of sight the base bar alone, with
+    /// the label out of sight nothing; the hotkey bar over both rows gives nothing either.
+    #[test]
+    fn the_base_bar_is_the_box_on_the_base_row() {
+        crate::skip_without_fixtures!();
+        for (n, want) in [
+            ("basicinfo_full_exact.png", vec![(99, 110), (43, 110)]),
+            ("basicinfo_full_jaypee.png", vec![(92, 110), (2, 110)]),
+            ("basicinfo_full_german.png", vec![(96, 110), (102, 110)]),
+            ("basicinfo_full_level64.png", vec![(18, 110), (62, 110)]),
+            ("basicinfo_full_hotbar.png", vec![]),
+        ] {
+            assert_eq!(level_bars(&load(n)), want, "{n}");
+        }
+        let img = load("basicinfo_full_exact.png");
+        let dot = |x: u32, y: u32| {
+            let mut c = img.clone();
+            let i = ((y * c.w + x) * 4) as usize;
+            c.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+            c
+        };
+        // The base box's frame from row 89, the job box's from row 101, columns 85 to 197.
+        assert_eq!(level_bars(&dot(120, 91)), vec![], "base box covered");
+        assert_eq!(level_bars(&dot(120, 103)), vec![(99, 110)], "job box covered");
+        let mut no_label = img.clone();
+        for (x, y) in (15..80u32).flat_map(|x| (82..98u32).map(move |y| (x, y))) {
+            let i = ((y * no_label.w + x) * 4) as usize;
+            no_label.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+        assert_eq!(level_bars(&no_label), vec![], "label covered");
     }
 }
