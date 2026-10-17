@@ -14,7 +14,7 @@
 //! title, "shop_sure": the title letter by letter), else null.
 //! `cargo run --release --example panelparse -- file_panel.txt ...`
 use grindwatch::imageops::{load_png_rgba, Rgba};
-use grindwatch::market_ocr::{crafted_rows, fill_icon_counts, panel_for_ocr, parse_enchant_window, parse_item_info, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
+use grindwatch::market_ocr::{crafted_rows, fill_icon_counts, panel_for_ocr, parse_enchant_window, parse_item_info, parse_item_info_pictured, parse_search, parse_search_pictured, parse_store, picked_band, price_cells, search_row_sure, search_shop_sure};
 use grindwatch::market::StoreKind;
 use grindwatch::market_ocr::StoreScan;
 use grindwatch::TextLine;
@@ -59,7 +59,11 @@ fn main() {
                 }
             }
         }
-        let info = parse_item_info(&l, &mut db);
+        // An item window's title from the pixels where they give it, as the tracker reads it.
+        let info = match picture(&path) {
+            Some(pic) => parse_item_info_pictured(&l, &pic, &mut db),
+            None => parse_item_info(&l, &mut db),
+        };
         let lined = parse_search(&l, &mut db);
         // With the picture the titles and names come from its pixels, as the tracker reads them.
         let crop = lined.as_ref().and_then(|_| picture(&path));

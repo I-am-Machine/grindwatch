@@ -13,6 +13,10 @@ AGI +6
 AGI +7
 AGI +8
 AGI +9
+AGI Exchange Stone (Lower)
+AGI Exchange Stone (Middle)
+AGI Stone (Middle)
+AGI Stone (Upper)
 Alchemist Essence II Lv.1
 Alchemist Essence II Lv.2
 Alchemist Essence Lv.1
@@ -22,6 +26,7 @@ Archbishop Lv.2
 Archer's Essence Lv.1
 Archer's Essence Lv.2
 ASPD +1
+ASPD Stone (Garment)
 Assassin Essence II Lv.1
 Assassin Essence II Lv.2
 Assassin Essence Lv.1
@@ -32,6 +37,8 @@ ATK +2%
 ATK Large +1%
 ATK Medium +1%
 ATK Small +1%
+ATK Stone (Lower)
+ATK Stone (Middle)
 Baby Desert Wolf Egg Lv.1
 Baby Desert Wolf Egg Lv.2
 Baphomet Jr. Egg Lv.1
@@ -50,6 +57,7 @@ Bongun Egg Lv.2
 Bouncing Toothless Footprint
 Chonchon Egg Lv.1
 Chonchon Egg Lv.2
+CRI Stone (Upper)
 Crit Lv.1
 Critical
 Critical (Garment)
@@ -57,12 +65,17 @@ Critical (Lower)
 Critical (Upper)
 Critical Lv.1
 Critical Lv.2
+Critical Stone (Garment)
+Critical Stone (Lower)
+Critical Stone (Middle)
+Critical Stone (Upper)
 Crusader Essence II Lv.1
 Crusader Essence II Lv.2
 Crusader Essence Lv.1
 Crusader Essence Lv.2
 DEF +15
 DEF +20
+DEF Stone (Middle)
 Deviruchi Egg Lv.1
 Deviruchi Egg Lv.2
 DEX +1
@@ -77,9 +90,14 @@ DEX +6
 DEX +7
 DEX +8
 DEX +9
+DEX Exchange Stone (Lower)
+DEX Exchange Stone (Middle)
+DEX Stone (Middle)
+DEX Stone (Upper)
 Dokebi Egg Lv.1
 Dokebi Egg Lv.2
 Double Attack
+Double Attack Stone (Garment)
 Drops Egg Lv.1
 Drops Egg Lv.2
 Dumpling Footprint
@@ -91,6 +109,7 @@ Fighting Spirit Lv.4
 Fighting Spirit Lv.5
 FLEE +1
 FLEE +3
+FLEE Stone (Lower)
 Footprint Effect
 Force: Acid Bomb Lv.1
 Force: Arrow Vulcan Lv.1
@@ -118,6 +137,9 @@ Force: Waterball Lv.1
 Ground Petite Egg Lv.1
 Ground Petite Egg Lv.2
 HIT +1
+HIT Stone (Lower)
+HP Stone (Lower)
+HP Stone (Middle)
 Hunter Essence II Lv.1
 Hunter Essence II Lv.2
 Hunter Essence Lv.1
@@ -136,12 +158,17 @@ INT +6
 INT +7
 INT +8
 INT +9
+INT Exchange Stone (Lower)
+INT Exchange Stone (Middle)
+INT Stone (Middle)
+INT Stone (Upper)
 Isis Egg Lv.1
 Isis Egg Lv.2
 Knight's Essence II Lv.1
 Knight's Essence II Lv.2
 Knight's Essence Lv.1
 Knight's Essence Lv.2
+Large Stone (Upper)
 Little Poring Egg Lv.1
 Little Poring Egg Lv.2
 LUK +1
@@ -156,6 +183,10 @@ LUK +6
 LUK +7
 LUK +8
 LUK +9
+LUK Exchange Stone (Lower)
+LUK Exchange Stone (Middle)
+LUK Stone (Middle)
+LUK Stone (Upper)
 Lunatic Egg Lv.1
 Lunatic Egg Lv.2
 Mage's Essence Lv.1
@@ -165,8 +196,14 @@ MATK +1% (Lower)
 MATK Lv.1
 MATK Lv.2
 MATK Lv.3
+MATK Stone (Lower)
+MATK Stone (Middle)
+MaxHP Stone (Middle)
+MaxSP Stone (Lower)
 MDEF +2
 MDEF +4
+MDEF Stone (Lower)
+Medium Stone (Upper)
 Merchant's Essence Lv.1
 Merchant's Essence Lv.2
 MHP +1%
@@ -201,6 +238,10 @@ Priest Essence II Lv.2
 Priest Essence Lv.1
 Priest Essence Lv.2
 Puppy Footprint
+Recovery Skill Stone (Upper)
+Recovery Stone (Lower)
+Recovery Stone (Middle)
+Recovery Stone (Upper)
 Recovery Up
 Resist: Acid Bomb Lv.1
 Resist: Arrow Vulcan Lv.1
@@ -244,6 +285,7 @@ Shadow Effect
 Sharp Lv.1
 Sharp Lv.2
 Sharp Lv.3
+Small Stone (Upper)
 Smokie Egg Lv.1
 Smokie Egg Lv.2
 Sohee Egg Lv.1
@@ -252,6 +294,7 @@ SP +10
 SP +100
 SP +25
 SP +50
+SP Stone (Middle)
 Spell 1
 Spell 2
 Spell 3
@@ -278,6 +321,10 @@ STR +6
 STR +7
 STR +8
 STR +9
+STR Exchange Stone (Lower)
+STR Exchange Stone (Middle)
+STR Stone (Middle)
+STR Stone (Upper)
 Swordsman's Essence Lv.1
 Swordsman's Essence Lv.2
 Tai-zi Egg Lv.1
@@ -289,6 +336,10 @@ Variable Casting Reduction (Garment)
 Variable Casting Reduction (Lower)
 Variable Casting Reduction (Middle)
 Variable Casting Reduction (Upper)
+Variable Casting Stone (Garment)
+Variable Casting Stone (Lower)
+Variable Casting Stone (Middle)
+Variable Casting Stone (Upper)
 VIT +1
 VIT +10
 VIT +2
@@ -301,6 +352,10 @@ VIT +6
 VIT +7
 VIT +8
 VIT +9
+VIT Exchange Stone (Lower)
+VIT Exchange Stone (Middle)
+VIT Stone (Middle)
+VIT Stone (Upper)
 Whirlwind Footprint
 Wizard Essence II Lv.1
 Wizard Essence II Lv.2

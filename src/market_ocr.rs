@@ -2233,7 +2233,7 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     let equipped = equipped_areas(crop);
     lines.retain(|l| !on_equipped(crop, &equipped, l));
     // The item window's option boxes, under its "Type" line or a scrolled description's end.
-    if let Some(t) = item_types(&lines).first().map(|t| (*t).clone()).or_else(|| scrolled_window(&lines, db).map(|(_, end, _)| end.clone())) {
+    if let Some(t) = item_types(&lines).first().map(|t| (*t).clone()).or_else(|| scrolled_window(&lines, db, &|l| pixel_title_cut(crop, l)).map(|(_, end, _)| end.clone())) {
         read_option_boxes(crop, &mut lines, &t, ocr);
     }
     with_pixel_counts(&mut lines, &counts);
@@ -3224,12 +3224,74 @@ const TITLE_DX: std::ops::RangeInclusive<f32> = -12.0..=-1.0;
 /// ones 155 px and more ("[Costume] Monochrome Cap" of "[Costume] Monochrome Cap (...").
 const TITLE_CUT_W: f32 = 140.0;
 
+/// Whether the window cut an item window's title short, as its pixels show it
+/// ([`pixel_title_cut`]); `None` where they do not tell, or without the picture.
+type TitleCut<'a> = &'a dyn Fn(&TextLine) -> Option<bool>;
+
+/// The text of a line that may be an item window's title (as the OCR read it), and whether the
+/// window may have cut it short: as its pixels show it ([`TitleCut`]), else as wide as a cut
+/// title ([`TITLE_CUT_W`]), since the OCR loses the dots.
+fn title_text(l: &TextLine, cut: TitleCut) -> (String, bool) {
+    (clean_name(&l.text), cut(l).unwrap_or(l.w >= TITLE_CUT_W))
+}
+
+/// The ink of the line of an item window's title from `x0` on, black, in the cell at `top`: its
+/// columns up to the last ink before [`uifont::END_GAP`] blank columns or `x1` (what stands
+/// further right is no part of it). Empty without ink.
+fn title_ink(img: &Rgba, top: i32, x0: i32, x1: i32) -> Vec<u16> {
+    let cols = uifont::ink_columns(img, top, x0, x1, &uifont::is_black);
+    let Some(first) = cols.iter().position(|&c| c != 0) else { return Vec::new() };
+    let mut last = first;
+    for (i, &c) in cols.iter().enumerate().skip(first) {
+        if c != 0 {
+            last = i;
+        } else if i - last >= uifont::END_GAP as usize {
+            break;
+        }
+    }
+    cols[..=last].to_vec()
+}
+
+/// Whether an item window's title ends in the window's "...": in the cell at `top` the line's
+/// last ink ([`title_ink`]) is three dots of 1 x 2 pixels four columns apart in cell rows 9 and
+/// 10, as [`cut_mark`] finds them in a store's rows.
+fn title_cut_mark(img: &Rgba, top: i32, x0: i32, x1: i32) -> bool {
+    let cols = title_ink(img, top, x0, x1);
+    let last = cols.len() as i32 - 1;
+    let dot = 0b11 << 9;
+    let col = |x: i32| if x >= 0 { cols[x as usize] } else { 0 };
+    last >= 8 && (0..3).all(|k| col(last - 4 * k) == dot) && (1..4).all(|d| col(last - d) == 0 && col(last - 4 - d) == 0)
+}
+
+/// Whether the window cut the item window's title at `l` (as the OCR read it) short, as its
+/// pixels show it: cut where the black ink of its line ends in the window's "..."
+/// ([`title_cut_mark`]); whole where it ends where the OCR's box ends, a letter. The OCR loses the
+/// dots, so a whole title as wide as a cut one ("[Costume] Short Haired Cat Ears", Mafioso
+/// 17.10.2026 12:15:15, whose text "[Costume] Short Haired Cat Ears - White" has too) was taken
+/// for the start of both and named neither. `None` where the pixels do not tell: the ink goes on
+/// past the box (the OCR lost the end, or the cursor is there) or is not found.
+pub fn pixel_title_cut(crop: &Rgba, l: &TextLine) -> Option<bool> {
+    let x0 = (l.x - 3.0).floor() as i32;
+    // The OCR's box may end before the title does (the "B..." of "+9 Double Kingbird Gakkung
+    // B..." lost, 12084_panel.png): the line ends at a gap, not at the box.
+    let x1 = ((l.x + l.w + 60.0).ceil() as i32).min(crop.w as i32);
+    let (ta, tb) = ((l.y - 5.0).floor() as i32, (l.y + 2.0).ceil() as i32);
+    if x0 < 0 || ta < 0 || tb + uifont::CELL as i32 >= crop.h as i32 || x1 - x0 < 24 {
+        return None;
+    }
+    if (ta..tb).any(|top| title_cut_mark(crop, top, x0, x1)) {
+        return Some(true);
+    }
+    // The line's ink over all its rows: where it ends.
+    let end = (ta..tb).map(|top| title_ink(crop, top, x0, x1).len() as i32).max().filter(|&n| n > 0)? + x0;
+    ((end as f32 - (l.x + l.w)).abs() <= 3.0).then_some(false)
+}
+
 /// The piece an item window's title names: an item of the game (with refine and cards), a
-/// forged or brewed one ("Lisel_HexesGladius"), or an item read one letter off. A title as wide
-/// as a cut one is only the item whose name starts so when no other one does.
-fn title_piece(l: &TextLine, db: &mut Prices) -> Option<(String, Vec<String>, Option<crate::market::Crafted>)> {
-    let n = clean_name(&l.text);
-    let wide = l.w >= TITLE_CUT_W;
+/// forged or brewed one ("Lisel_HexesGladius"), or an item read one letter off. A title that
+/// may be cut short ([`title_text`]) is only the item whose name starts so when no other one does.
+fn title_piece(l: &TextLine, db: &mut Prices, cut: TitleCut) -> Option<(String, Vec<String>, Option<crate::market::Crafted>)> {
+    let (n, wide) = title_text(l, cut);
     // A tag in brackets in front ("[Costume] Nordfeld Platinum Helm", 28995_panel.png) is part of
     // the name (`market_piece` takes brackets for slots and would make it the plain helm): the
     // item named so exactly, or, as wide as a cut title, the one whose name starts so.
@@ -3267,11 +3329,21 @@ fn title_piece(l: &TextLine, db: &mut Prices) -> Option<(String, Vec<String>, Op
 /// rightmost one with a "Type" line, its name the topmost item in its title's column, the options
 /// those of the boxes left of that column (see [`piece_options`]).
 pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> {
+    item_info(lines, db, &|_| None)
+}
+
+/// [`parse_item_info`] with the picture the lines were read from (`crop`): whether the window cut
+/// its title short as the pixels show it ([`pixel_title_cut`]) where they tell it.
+pub fn parse_item_info_pictured(lines: &[TextLine], crop: &Rgba, db: &mut Prices) -> Option<ItemInfo> {
+    item_info(lines, db, &|l| pixel_title_cut(crop, l))
+}
+
+fn item_info(lines: &[TextLine], db: &mut Prices, cut: TitleCut) -> Option<ItemInfo> {
     // Only the rightmost window: a title it does not show is no reason to take the one beside it
     // (the comparison's, the character's own piece). A window whose description runs past its
     // end shows no "Type" line; it is the one on offer when it stands right of the one that does.
     let typed = item_types(lines).first().copied();
-    let scrolled = scrolled_window(lines, db).filter(|(_, end, _)| typed.is_none_or(|t| end.x > t.x + 20.0));
+    let scrolled = scrolled_window(lines, db, cut).filter(|(_, end, _)| typed.is_none_or(|t| end.x > t.x + 20.0));
     let mut maker_cut = false;
     let (name, anchor, (item, cards, crafted)) = match scrolled {
         Some(w) => w,
@@ -3280,11 +3352,11 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
             let (name, piece) = lines
                 .iter()
                 .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
-                .filter_map(|l| title_piece(l, db).map(|p| (l, p)))
+                .filter_map(|l| title_piece(l, db, cut).map(|p| (l, p)))
                 .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
-                .or_else(|| piece_by_description(lines, t, db).map(|(l, item, cards)| (l, (item, cards, None))))
+                .or_else(|| piece_by_description(lines, t, db, cut).map(|(l, item, cards)| (l, (item, cards, None))))
                 .or_else(|| {
-                    let (l, c) = forged_by_description(lines, t, db)?;
+                    let (l, c) = forged_by_description(lines, t, db, cut)?;
                     maker_cut = true;
                     Some((l, (c.item.clone(), Vec::new(), Some(c))))
                 })?;
@@ -3304,8 +3376,8 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
 /// hold the genitive "s" already). Only titles as wide as cut ones with star crumbs or an element:
 /// without them nothing in a title tells a maker's name from an item's. Its title's line and the
 /// piece.
-fn forged_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices) -> Option<(&'a TextLine, crate::market::Crafted)> {
-    let title = cut_title(lines, t)?;
+fn forged_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices, cut: TitleCut) -> Option<(&'a TextLine, crate::market::Crafted)> {
+    let title = cut_title(lines, t, cut)?;
     // The cut as the OCR reads it: "...", ",..", "…".
     let n = clean_name(&title.text);
     let n = n.trim_end_matches(['.', ',', '…', ' ']);
@@ -3345,7 +3417,7 @@ const SCROLLED_LINES: usize = 8;
 /// the last line of its description (where the option boxes and slots hang under, as under a
 /// "Type" line) and its piece.
 #[allow(clippy::type_complexity)]
-fn scrolled_window<'a>(lines: &'a [TextLine], db: &mut Prices) -> Option<(&'a TextLine, &'a TextLine, (String, Vec<String>, Option<crate::market::Crafted>))> {
+fn scrolled_window<'a>(lines: &'a [TextLine], db: &mut Prices, cut: TitleCut) -> Option<(&'a TextLine, &'a TextLine, (String, Vec<String>, Option<crate::market::Crafted>))> {
     // Titles: a line with the description's first line 15 to 32 px under it, 1 to 12 px right.
     let mut titles: Vec<(&TextLine, &TextLine)> = lines
         .iter()
@@ -3366,7 +3438,7 @@ fn scrolled_window<'a>(lines: &'a [TextLine], db: &mut Prices) -> Option<(&'a Te
         if end + 1 < SCROLLED_LINES || col[..=end].iter().any(|l| type_line(&l.text)) {
             continue;
         }
-        let Some(piece) = title_piece(title, db).filter(|(item, _, crafted)| crafted.is_some() || crate::gear::is_gear(item)) else { continue };
+        let Some(piece) = title_piece(title, db, cut).filter(|(item, _, crafted)| crafted.is_some() || crate::gear::is_gear(item)) else { continue };
         let d = match &descriptions {
             Some(d) => d,
             None => descriptions.insert(crate::itemdesc::all_descriptions(std::time::Duration::ZERO)?),
@@ -3407,13 +3479,15 @@ fn description_lines(lines: &[TextLine], t: &TextLine, title: &TextLine) -> Vec<
 }
 
 /// The title of the item window whose "Type" line is `t` that [`piece_by_description`] goes by:
-/// as wide as a cut one, in its column above the "Type" line, the description starting right
-/// under it.
-fn cut_title<'a>(lines: &'a [TextLine], t: &TextLine) -> Option<&'a TextLine> {
+/// as wide as a cut one, or cut short as its pixels show (see [`title_text`]), in its column above
+/// the "Type" line, the description starting right under it. A whole title as wide is one too:
+/// its text may be misread, the description names the item.
+fn cut_title<'a>(lines: &'a [TextLine], t: &TextLine, cut: TitleCut) -> Option<&'a TextLine> {
     lines
         .iter()
-        .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)) && l.w >= TITLE_CUT_W)
+        .filter(|l| l.y < t.y && l.y > t.y - 420.0 && TITLE_DX.contains(&(l.x - t.x)))
         .filter(|l| lines.iter().any(|d| (-1.5..=2.5).contains(&(d.x - t.x)) && (15.0..=32.0).contains(&(d.y - l.y))))
+        .filter(|l| l.w >= TITLE_CUT_W || cut(l) == Some(true))
         .min_by(|a, b| a.y.total_cmp(&b.y))
 }
 
@@ -3422,11 +3496,11 @@ fn cut_title<'a>(lines: &'a [TextLine], t: &TextLine) -> Option<&'a TextLine> {
 /// window cut short after the cards ("+7 Double Bloody Fatal Boulde...": two Hydra Cards, a
 /// Boulder Dwarf Captain Card and an item the title does not show, 18236_panel.png, see
 /// `cards::split_cut`), or the start of several items ("[Costume] Nordfeld Platinum ...", the
-/// costume and its bound twin, 28995_panel.png). Only titles as wide as cut ones, only the item
+/// costume and its bound twin, 28995_panel.png). Only titles that may be cut short, only the item
 /// the description names alone, never an item the start of the title does not fit. Returns the
 /// title's line, the market name ("+7 Stiletto") and the cards of the title.
-fn piece_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices) -> Option<(&'a TextLine, String, Vec<String>)> {
-    let title = cut_title(lines, t)?;
+fn piece_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices, cut: TitleCut) -> Option<(&'a TextLine, String, Vec<String>)> {
+    let title = cut_title(lines, t, cut)?;
     let n = clean_name(&title.text);
     let (refine, rest) = split_refine(&n);
     let (refine, base) = if rest.starts_with('[') { (refine, rest.to_string()) } else { crate::market::refine_and_base(&n) };
@@ -3450,9 +3524,14 @@ fn piece_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices
             _ => cut,
         }
     };
-    if !start.is_empty() && !d.any_starting(&start) {
-        return None;
-    }
+    // The letters right before the window's "..." the OCR often reads wrong ("[Costume] Giant
+    // Scythe of Bat.." of "... of Ba...", Mafioso 17.10.2026 15:54:59, whose costume was never
+    // named so): a start no item has counts up to its last whole word, the text names the item.
+    let start = match start.rsplit_once(' ') {
+        _ if start.is_empty() || d.any_starting(&start) => start,
+        Some((head, _)) if d.any_starting(head) => head.to_string(),
+        _ => return None,
+    };
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     let item = d.identify(&shown, &start, cards.len())?;
     // The market's name of it, which must be no other item's ("★ Stiletto" is "Stiletto" to the
@@ -3634,13 +3713,17 @@ pub fn enchant(text: &str) -> Option<&'static str> {
     if let Some((_, _, e)) = list.iter().find(|(k, ks, _)| *k == f && *ks == s) {
         return Some(e);
     }
-    // Only named ones: "STR +3" and the like differ in one digit from their neighbours.
-    list.iter()
+    // Only named ones: "STR +3" and the like differ in one digit from their neighbours. And only
+    // one: "HP Stone (Middle)" and "SP Stone (Middle)" are one letter apart.
+    let mut near = list
+        .iter()
         .filter(|(k, ks, _)| *ks == s && k.len() >= 10 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
-        .map(|(k, _, e)| (strsim::levenshtein(k, &f), *e))
-        .filter(|(d, _)| *d <= 1)
-        .min_by_key(|(d, _)| *d)
-        .map(|(_, e)| e)
+        .filter(|(k, _, _)| strsim::levenshtein(k, &f) <= 1)
+        .map(|(_, _, e)| *e);
+    match (near.next(), near.next()) {
+        (Some(e), None) => Some(e),
+        _ => None,
+    }
 }
 
 /// An enchantment's description window, opened from a slot of an item window: its name at the
@@ -6076,7 +6159,7 @@ impl ShopWatch {
         // goes with none (an option less would be another piece's offer), and it is read again
         // as a store's windows are, until a read tells them all (the cursor gone from the box).
         let mut held_back = false;
-        let info = parse_item_info(&lines, db).filter(|i| {
+        let info = parse_item_info_pictured(&lines, crop, db).filter(|i| {
             if i.unread {
                 out.notes.push(format!("Item-Fenster: {}, ein Optionskasten nicht sicher gelesen, nicht verwendet", i.item));
                 held_back = true;
@@ -6503,7 +6586,7 @@ impl ShopWatch {
         // An item window its description would name, read before the client's descriptions
         // were there: read again on the next scan (its pixels not kept as read), unless the
         // client turned out to be missing.
-        let unnamed = !ready && info.is_none() && !store && !crate::itemdesc::missing() && item_types(&lines).first().is_some_and(|t| cut_title(&lines, t).is_some());
+        let unnamed = !ready && info.is_none() && !store && !crate::itemdesc::missing() && item_types(&lines).first().is_some_and(|t| cut_title(&lines, t, &|l| pixel_title_cut(crop, l)).is_some());
         let look = Look {
             key: area,
             fp: if unnamed { 0 } else { fp },
@@ -7857,6 +7940,14 @@ pub(crate) mod tests {
         assert_eq!(enchant("DEF : 15"), None);
         assert_eq!(enchant("DEF 15"), None);
         assert_eq!(enchant("Merchant's Essence Lv, 1"), Some("Merchant's Essence Lv.1"));
+        // The costume enchant stones in a costume's 4th slot; one letter off only where no other
+        // stone is one letter off too.
+        assert_eq!(enchant("AGI Stone (Upper)"), Some("AGI Stone (Upper)"));
+        assert_eq!(enchant("Variable Casting Stone (Garment)"), Some("Variable Casting Stone (Garment)"));
+        assert_eq!(enchant("Variable Castlng Stone (Garment)"), Some("Variable Casting Stone (Garment)"));
+        assert_eq!(enchant("HP Stone (Middle)"), Some("HP Stone (Middle)"));
+        assert_eq!(enchant("XP Stone (Middle)"), None, "HP or SP Stone (Middle)");
+        assert!(crate::itemdesc::is_enchant("LUK Exchange Stone (Lower)"));
     }
 
     use super::*;
@@ -10205,7 +10296,7 @@ pub(crate) mod tests {
     #[test]
     fn titles_cut_short_tagged_or_one_letter_off() {
         let mut db = Prices::embedded();
-        let mut item = |t: &str, w: f32| title_piece(&TextLine { text: t.into(), x: 168.0, y: 126.0, w, h: 13.0 }, &mut db).map(|p| p.0);
+        let mut item = |t: &str, w: f32| title_piece(&TextLine { text: t.into(), x: 168.0, y: 126.0, w, h: 13.0 }, &mut db, &|_| None).map(|p| p.0);
         // 12084_panel.png: "+9 Double Kingbird Gakkung B..." with the "B..." lost, 155 px wide.
         assert_eq!(item("+9 Double Kingbird Gakkung", 155.0).as_deref(), Some("+9 Gakkung Bow"));
         // 28995 and 4541_panel.png: costumes cut short, two items each start so (the "(Bound)"
@@ -10270,6 +10361,39 @@ pub(crate) mod tests {
         rows
     }
 
+    /// Whether an item window's title is cut short, from its pixels: cut with the window's dots
+    /// (Mafioso's costume of 17.10.2026 15:54:59, which the OCR read "... of Bat.."), and whole
+    /// although as wide as a cut one (12:15:15, "[Costume] Short Haired Cat Ears", whose text
+    /// "[Costume] Short Haired Cat Ears - White" has too: tracker 1.3.134 took it for the start
+    /// of both and named neither). Where the OCR's box ends before the ink, the pixels tell
+    /// nothing, as wide as a cut title it may be cut.
+    #[test]
+    fn item_window_titles_cut_or_whole_by_their_pixels() {
+        crate::skip_without_fixtures!();
+        let title = |stem: &str| {
+            let (img, lines) = capture(stem);
+            let l = lines.iter().find(|l| l.text.starts_with("[Costume]")).expect(stem).clone();
+            (img, l)
+        };
+        let (img, l) = title("1017-1554594-w0");
+        assert_eq!(pixel_title_cut(&img, &l), Some(true));
+        let (img, l) = title("1017-1215157-w0");
+        assert_eq!(pixel_title_cut(&img, &l), Some(false));
+        let lost = TextLine { text: "[Costume] Short Haired Cat".into(), w: l.w - 33.0, ..l.clone() };
+        assert_eq!(pixel_title_cut(&img, &lost), None);
+        if crate::itemdesc::all_descriptions(std::time::Duration::from_secs(30)).is_none() {
+            eprintln!("übersprungen: kein Spielclient für die Itembeschreibungen");
+            return;
+        }
+        let mut db = Prices::embedded();
+        for (stem, item) in [("1017-1554594-w0", "[Costume] Giant Scythe of Baphomet"), ("1017-1215157-w0", "Costume Short Haired Cat Ears")] {
+            let (img, lines) = capture(stem);
+            assert_eq!(parse_item_info_pictured(&lines, &img, &mut db).map(|i| i.item).as_deref(), Some(item), "{stem}");
+        }
+        // By the OCR alone the whole title is the start of two items of the same text.
+        assert_eq!(parse_item_info(&capture("1017-1215157-w0").1, &mut db), None);
+    }
+
     /// With the test data and the game installed: item windows whose title names no item by
     /// itself, named by their description (`piece_by_description`). The texts come from the
     /// client and the captures, none is kept here.
@@ -10294,6 +10418,15 @@ pub(crate) mod tests {
         assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("[Costume] Nordfeld Platinum Helm"));
         let (_, lines) = capture("4541");
         assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("Costume Monochrome Cap"), "as the price table spells it");
+        // Mafioso's costume of 17.10.2026 15:54:59 (tracker 1.3.156): the window cut its title
+        // after "Ba", the OCR read "[Costume] Giant Scythe of Bat..", which no item starts with,
+        // and the costume never went out. Up to its last whole word the title fits, the text
+        // names it; a start that fits no item even so stays unnamed.
+        let (_, lines) = capture("1017-1554594-w0");
+        assert!(lines.iter().any(|l| l.text == "[Costume] Giant Scythe of Bat.."), "{lines:?}");
+        assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("[Costume] Giant Scythe of Baphomet"));
+        let misread: Vec<TextLine> = lines.iter().map(|l| if l.text.starts_with("[Costume]") { TextLine { text: "[Costume] Gaint Scythe of Bat..".into(), ..l.clone() } } else { l.clone() }).collect();
+        assert_eq!(parse_item_info(&misread, &mut db), None);
         // Without its description, or with another one under it, the dagger stays unnamed.
         let (_, lines) = capture("18236");
         let bare: Vec<TextLine> = lines.iter().filter(|l| l.x != 588.0 || l.text.starts_with("Type")).cloned().collect();
@@ -12170,6 +12303,86 @@ pub(crate) mod tests {
         }
         assert!(gone.rows.is_empty(), "{:?}", gone.rows);
         assert_eq!(gone.unchecked.iter().map(|u| (u.item.as_str(), u.missing.as_str())).collect::<Vec<_>>(), [(RING, "Enchant nicht gelesen")]);
+    }
+
+    /// A costume takes a costume enchant stone of the Costume Enchant Master in its 4th slot (the
+    /// market sells them, "Variable Casting Stone (Garment)" for 36.5 to 50 million on
+    /// 17.10.2026). To tracker 1.3.156 the stones were no enchantments: such a slot counted as
+    /// something unknown, and a costume with a stone never went out. 55 stones share
+    /// one picture, so the slot's tooltip names the stone, as for any enchantment. Mafioso's
+    /// costume window of 17.10.2026 15:54:59 (four empty slots) with the stone's picture painted
+    /// into the 4th slot, and its tooltip over it.
+    #[test]
+    fn a_costume_enchant_stone_in_the_fourth_slot_is_its_enchantment() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        const COSTUME: &str = "[Costume] Giant Scythe of Baphomet";
+        const STONE: &str = "Variable Casting Stone (Garment)";
+        let mut db = Prices::embedded();
+        let (mut img, lines) = capture("1017-1554594-w0");
+        let info = parse_item_info(&lines, &mut db).expect("the costume's window");
+        assert_eq!(read_slots(&img, &info.anchor, 0).and_then(|r| r.slots), Some([Slot::Empty; SLOTS]));
+        let (xl, yt, _) = slot_bar(&img, &info.anchor).expect("its slots");
+        let set = |img: &mut Rgba, x: i32, y: i32, c: [u8; 3]| {
+            let i = ((y as u32 * img.w + x as u32) * 4) as usize;
+            img.data[i..i + 3].copy_from_slice(&c);
+        };
+        // The stone's picture instead of the 4th diamond, in the client's 16-bit colour.
+        let icon = crate::itemicons::get_now(STONE).expect("the stone's picture");
+        let (px, py) = (xl + 1 + SLOT_STEP * 3, yt - 1);
+        for y in py..py + 24 {
+            for x in px..px + 24 {
+                if same_colour(&img.px(x as u32, y as u32), &SLOT_DIAMOND) {
+                    set(&mut img, x, y, [255, 255, 255]);
+                }
+            }
+        }
+        for y in 0..icon.h as i32 {
+            for x in 0..icon.w as i32 {
+                let p = &icon.rgba[((y as u32 * icon.w + x as u32) * 4) as usize..][..4];
+                if p[3] != 0 {
+                    set(&mut img, px + x, py + y, [crate::itemicons::drawn(p[0]), crate::itemicons::drawn(p[1]), crate::itemicons::drawn(p[2])]);
+                }
+            }
+        }
+        let plain = read_slots(&img, &info.anchor, 0).expect("its slots");
+        let s = plain.slots.expect("all four told");
+        assert_eq!(s[..3], [Slot::Empty; 3]);
+        assert!(slot_names(s[3]).contains(&STONE) && slot_names(s[3]).contains(&"AGI Stone (Upper)"), "{:?}", slot_names(s[3]));
+        // Its tooltip: black with a shadow on grey, over the slots.
+        let mut hovered = img.clone();
+        let (x0, y0) = (px - 4, yt - 21);
+        let x1 = x0 + crate::uifont::width(STONE).unwrap() + 8;
+        for y in y0..=yt - 3 {
+            for x in x0..=x1 {
+                set(&mut hovered, x, y, [119, 119, 119]);
+            }
+        }
+        for d in [1, 0] {
+            crate::uifont::paint(&mut hovered, x0 + 4 + d, y0 + 2 + d, STONE, [0, 0, 0, 255]);
+        }
+        let hovered = read_slots(&hovered, &info.anchor, 0).expect("its slots");
+        assert_eq!(hovered.tooltip.map(|t| t.0), Some(STONE));
+        // The store's costume: held for its window, then for the stone's name, then out with it.
+        let store = window(&[&[("Merchant Shop - Sell.all.and.Nothing", 20.0)], &[(COSTUME, 20.0), ("9,999,999 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut win = item_window(COSTUME, &[]);
+        win[0].w = 130.0;
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        let a = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        assert!(a.rows.is_empty() && a.notes.iter().any(|n| n.contains("1 Ausrüstung zurückgehalten")), "{:?}", a.notes);
+        look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, win)], None, 11.0);
+        let s = w.session.as_mut().unwrap();
+        let id = s.pieces[0].id;
+        let one = slots_to_piece(s, id, &plain, 12.0);
+        assert!(one.ends_with(", fehlt: Enchant nicht gelesen (mit der Maus über den Slot fahren)"), "{one}");
+        let two = slots_to_piece(s, id, &hovered, 13.0);
+        assert!(two.ends_with(&format!(", Slot 4: {STONE}, Enchants: {STONE}")), "{two}");
+        let c = look_at(&mut w, &mut db, &[(STORE, store)], None, 14.0);
+        assert_eq!(got(&c), [(COSTUME.to_string(), 9_999_999, strings(&[STONE]))]);
+        assert_eq!(c.rows[0].slots, Some(strings(&["-", "-", "-", STONE])));
+        assert_eq!(c.checked, [(COSTUME.to_string(), 9_999_999)]);
     }
 
     /// Two rings with their slots read, one with the picture of AGI +1 (2244571), one with that of

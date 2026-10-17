@@ -1,8 +1,9 @@
 """Writes assets/roz_enchants.txt: the names of the enchantments of the RO Zero client (the
 card-like items of the enchant ranges that are no cards: "Fighting Spirit Lv.4", "STR +3",
-"Force: Storm Gust Lv.1"; and every other item that only describes a bonus, with no "Type :"
+"Force: Storm Gust Lv.1"; every other item that only describes a bonus, with no "Type :"
 and no "Weight :" in its text, like the eggs of the Taming Ring "Isis Egg Lv.2" or footprint
-effects). The market keeps them with a piece when its item window shows them,
+effects; and the costume enchant stones, "AGI Stone (Upper)" in a costume's 4th slot). The
+market keeps them with a piece when its item window shows them,
 and the piece card tells them from random options by this list.
 
     python tools/enchants.py [C:\\Gravity\\RagnarokZero]
@@ -26,6 +27,9 @@ table = data.get("tbl_data") or {}
 ranges = [(4700, 4999), (29000, 29999), (310000, 311999)]
 # Not enchantments although their text has no Type or Weight: boxes, buffs, test items.
 NOT_ENCHANT = re.compile(r"\bbox\b|\bbuff\b|^naqsi$|^angra manyu$|^ahura mazdah$|^asha vahishta$", re.I)
+# What a costume enchant stone's text says it goes into ("Grants the following effect to the
+# costume Upper slot.", "when slotted into a Middle costume").
+COSTUME_SLOT = re.compile(r"costume\s+(upper|middle|lower|garment)\s+slot|slotted into an?\s+(upper|middle|lower|garment)\s+costume", re.I)
 names = set()
 for iid, v in info["tbl_string"].items():
     name = (v.get("identifiedDisplayName") or "").strip()
@@ -38,6 +42,11 @@ for iid, v in info["tbl_string"].items():
     lines = desc.values() if isinstance(desc, dict) else [desc]
     text = " ".join(re.sub(r"\^[0-9A-Fa-f]{6}", "", str(x)) for x in lines)
     d = table.get(iid) or table.get(int(iid)) or {}
+    # The costume enchant stones of the Costume Enchant Master ("AGI Stone (Upper)", "Variable
+    # Casting Stone (Garment)"): their text has a weight, but they go into a costume's 4th slot.
+    if COSTUME_SLOT.search(text) and not re.search(r"Type\s*:", text):
+        names.add(name)
+        continue
     if (
         text.strip()
         and not re.search(r"Type\s*:|Weight\s*:", text)
