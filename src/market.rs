@@ -181,8 +181,10 @@ impl Observation {
     /// What makes two observations the same store row (the same row with its options read is
     /// news: it goes out again).
     fn dedup_key(&self) -> String {
+        // Pieces of gear alike go as one row with their number, sent again as it grows.
+        let pieces = if self.checked { format!("|{}", self.amount.unwrap_or(1)) } else { String::new() };
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}{pieces}",
             self.kind.word(),
             self.item.to_lowercase(),
             self.price,

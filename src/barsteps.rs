@@ -159,6 +159,12 @@ impl BarSteps {
     /// pixel lowers the estimate, so a character that stops hunting does not keep its old
     /// rate.
     pub fn rate(&self, exp_per_bar: f64, now: f64) -> Option<f64> {
+        self.rate_parts(exp_per_bar, now).map(|(px, exp_per_px, secs)| px * exp_per_px / secs * 3600.0)
+    }
+
+    /// What `rate` rests on: the pixels the bar stepped, the EXP of one pixel and the seconds
+    /// they took (a pause since the last step included).
+    pub fn rate_parts(&self, exp_per_bar: f64, now: f64) -> Option<(f64, f64, f64)> {
         if exp_per_bar <= 0.0 || self.len == 0 {
             return None;
         }
@@ -179,7 +185,7 @@ impl BarSteps {
         }
         let per_px = dt / px;
         let overdue = (now - t1 - per_px).max(0.0);
-        Some(px * exp_per_px / (dt + overdue) * 3600.0)
+        Some((px, exp_per_px, dt + overdue))
     }
 }
 

@@ -89,7 +89,11 @@ fn pots_cell(c: &CharView, hp: bool) -> (String, String, Color32, String) {
     // Which items: known ones by name, the others as "Item" (the inventory shows icons only).
     let parts: Vec<String> = items.iter().filter_map(|p| p.count.map(|n| format!("{} {}", p.name.unwrap_or("Item"), fmt_int(n as u64)))).collect();
     let kind = if hp { grindwatch::prognose::Kind::Hp } else { grindwatch::prognose::Kind::Sp };
-    stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what), learnt_line(c, kind))
+    let rule = format!(
+        "Verbrauch pro Stunde: die Stück, die der Autopot beim Farmen genommen hat (bis 3 Stunden zurück), ÷ die Zeit seit dem ersten davon (mindestens 15 Minuten), verrechnet mit dem früheren Verbrauch dieses Chars, der wie {:.0} Minuten Messung zählt.",
+        grindwatch::verbrauch::PRIOR_POTS / 60.0
+    );
+    stock_cell(what, stock, &parts, format!("Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.", what), &rule, learnt_line(c, kind))
 }
 
 /// The converter cell, like the potion cells: all elements the autohunt uses together. How
@@ -101,7 +105,7 @@ fn conv_cell(c: &CharView) -> (String, String, Color32, String) {
         "Ein Converter hält {mins:.0} Minuten (Item-Text des Spiels), beim Farmen nimmt der Autohunt also {:.0} pro Stunde. Dazu kommt der Rest des gerade laufenden.",
         60.0 / mins
     );
-    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string(), Some(why))
+    stock_cell("Converter", c.conv, &parts, "Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.".to_string(), &why, None)
 }
 
 /// The arrow cell: the arrows on the shortcut bar, all slots together, like the potion cells.
@@ -129,9 +133,16 @@ fn arrows_cell(c: &CharView) -> (String, String, Color32, String) {
     if !parts.is_empty() {
         tip.push_str(&format!(": {}", parts.join(", ")));
     }
-    match rate {
-        Some(r) => tip.push_str(&format!("\nVerbrauch beim Farmen: {}/h", fmt_int(r.round() as u64))),
-        None => tip.push_str("\nDer Verbrauch zeigt sich nach ein paar Minuten Farmen."),
+    tip.push('.');
+    match (rate, left) {
+        (Some(r), Some(s)) => tip.push_str(&format!(
+            "\nRechnung: {} Pfeile ÷ {} pro Stunde = reicht {}.\nVerbrauch pro Stunde: die verschossenen Pfeile der letzten Stunde ÷ die Zeit seit dem ersten davon (mindestens 10 Minuten).",
+            fmt_int(count as u64),
+            fmt_int(r.round() as u64),
+            duration_text(s)
+        )),
+        (Some(r), None) => tip.push_str(&format!("\nVerbrauch beim Farmen: {}/h", fmt_int(r.round() as u64))),
+        (None, _) => tip.push_str("\nDer Verbrauch zeigt sich nach ein paar Minuten Farmen. Dann: Pfeile ÷ Verbrauch pro Stunde = wie lange sie reichen."),
     }
     if age > 900.0 {
         tip.push_str(&format!("\nZuletzt vor {} gesehen: die Skillleiste muss zu sehen sein (nicht von Fenstern verdeckt).", duration_short(age)));
@@ -141,7 +152,8 @@ fn arrows_cell(c: &CharView) -> (String, String, Color32, String) {
 
 /// A cell for something used up while hunting (potions, converters): the count of all its items
 /// together (`parts`: each of them), how long they last at the current pace, colour and tooltip.
-fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[String], unseen: String, learnt: Option<String>) -> (String, String, Color32, String) {
+/// `rule`: how the use per hour comes about.
+fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[String], unseen: String, rule: &str, learnt: Option<String>) -> (String, String, Color32, String) {
     match stock {
         Some((count, rate, age)) => {
             let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
@@ -172,6 +184,16 @@ fn stock_cell(what: &str, stock: Option<(u32, Option<f64>, f64)>, parts: &[Strin
                     duration_short(age)
                 ));
             }
+            if !tip.ends_with('.') {
+                tip.push('.');
+            }
+            match (rate, left) {
+                (Some(r), Some(s)) => tip.push_str(&format!("\nRechnung: {} Stück ÷ {} pro Stunde = reicht {}.", fmt_int(count as u64), rate_num(r), duration_text(s))),
+                _ if count > 0 => tip.push_str("\nWie lange sie reichen, zeigt sich, sobald ein paar beim Farmen genommen wurden: Anzahl ÷ Verbrauch pro Stunde."),
+                _ => {}
+            }
+            tip.push('\n');
+            tip.push_str(rule);
             if let Some(l) = learnt {
                 tip.push('\n');
                 tip.push_str(&l);
@@ -275,10 +297,13 @@ fn after_pots(c: &CharView) -> Option<(String, String, Color32, Option<f64>, Str
             };
             let pots = c.weight.map_or(0, |(cur, _, _)| cur.saturating_sub(l));
             let tip = format!(
-                "Gewicht, wenn der Autopot alle Pots getrunken hat: {} von {}. Die Pots wiegen jetzt {}. Voll ist das Inventar erst, wenn dieses Gewicht {:.0} % erreicht.",
+                "Gewicht, wenn der Autopot alle Pots getrunken hat.\nRechnung: {} jetzt − {} für die Pots = {}, das sind {} ÷ {} = {:.0} %.\nDie Pots wiegen Anzahl × Stückgewicht (Item-Daten des Spiels, bei unbekannten Pots gemessen). Voll ist das Inventar erst, wenn dieses Gewicht {:.0} % erreicht.",
+                fmt_int(c.weight.map_or(0, |w| w.0) as u64),
+                fmt_int(pots as u64),
+                fmt_int(l as u64),
                 fmt_int(l as u64),
                 fmt_int(max as u64),
-                fmt_int(pots as u64),
+                share * 100.0,
                 c.weight_full * 100.0
             );
             Some((format!("{:.0} %", share * 100.0), format!("{}/{}", fmt_int(l as u64), fmt_int(max as u64)), color, Some(share), tip))
@@ -370,20 +395,174 @@ fn zeny_rate_all(views: &[CharView]) -> (f64, usize, bool) {
     (sum, counted, estimated)
 }
 
-fn zeny_rate_all_tip(counted: usize, estimated: bool) -> String {
+fn zeny_rate_all_tip(views: &[CharView]) -> String {
+    let (sum, counted, estimated) = zeny_rate_all(views);
+    let live: Vec<&CharView> = views.iter().filter(|v| v.state == ClientState::Live).collect();
+    let parts: Vec<String> = live.iter().filter_map(|v| Some(format!("{}{} {}", if v.zeny_hist.is_some() { "≈" } else { "" }, zeny_short(v.zeny_per_h?), v.name))).collect();
     let mut tip = format!(
-        "Zeny pro Stunde aller eingeloggten Chars zusammen ({} {}), zu deinen eigenen Preisen, sonst NPC-Preis.",
+        "Zeny pro Stunde aller eingeloggten Chars zusammen ({} {}).",
         counted,
         if counted == 1 { "Char" } else { "Chars" }
     );
+    if !parts.is_empty() {
+        tip.push_str(&format!("\nRechnung: {} = {}.", parts.join(" + "), zeny_short(sum)));
+    }
+    tip.push_str("\nJeder Wert ist das Zeny/h dieses Chars: Wert seines Loots der letzten 15 Minuten × 4. ");
+    tip.push_str(PRICE_RULE);
+    let missing: Vec<&str> = live.iter().filter(|v| v.zeny_per_h.is_none()).map(|v| v.name.as_str()).collect();
+    if !missing.is_empty() {
+        tip.push_str(&format!("\nOhne Wert, zählt mit 0: {} (noch kein Loot gemessen).", missing.join(", ")));
+    }
     if estimated {
-        tip.push_str(" ≈: Bei Chars, die erst kurz auf ihrer Map sind, zählt der dort früher gemessene Wert.");
+        tip.push_str("\n≈: Bei Chars, die erst kurz auf ihrer Map sind, zählt der dort früher gemessene Wert.");
     }
     tip
 }
 
 fn pct(v: f64) -> String {
     format!("{:.1} %", v * 100.0).replace('.', ",")
+}
+
+/// Minutes for the calculations in the explanations: "15", "6,5".
+fn mins_num(secs: f64) -> String {
+    let m = secs / 60.0;
+    if m >= 9.95 {
+        format!("{:.0}", m)
+    } else {
+        format!("{:.1}", m).replace('.', ",")
+    }
+}
+
+/// A small rate for the calculations: "192", "3", "2,5".
+fn rate_num(r: f64) -> String {
+    if r >= 10.0 || (r - r.round()).abs() < 0.05 {
+        fmt_int(r.round() as u64)
+    } else {
+        format!("{:.1}", r).replace('.', ",")
+    }
+}
+
+/// A total over `secs` seconds turned into a rate per hour, the calculation spelled out for the
+/// explanations: "412.300 EXP in den letzten 15 Minuten × 4 = 1.649.200 pro Stunde", shorter
+/// windows "÷ 6,5 × 60", longer ones "in 2,4 Stunden ÷ 2,4". `last`: the window ends now.
+fn per_hour_calc(amount: &str, secs: f64, last: bool, rate: &str) -> String {
+    let lead = if last { "in den letzten" } else { "in" };
+    if (secs - 900.0).abs() < 1.0 {
+        return format!("{amount} {lead} 15 Minuten × 4 = {rate} pro Stunde");
+    }
+    if secs < 3570.0 {
+        let m = mins_num(secs);
+        return format!("{amount} {lead} {m} Minuten ÷ {m} × 60 = {rate} pro Stunde");
+    }
+    let h = format!("{:.1}", secs / 3600.0).replace('.', ",");
+    if h == "1,0" {
+        format!("{amount} {lead} 1 Stunde = {rate} pro Stunde")
+    } else {
+        format!("{amount} {lead} {h} Stunden ÷ {h} = {rate} pro Stunde")
+    }
+}
+
+/// What the HP and SP numbers are.
+const VITALS_TIP: &str = "HP und SP so, wie das Spiel sie zeigt: aktuell / maximal, gelesen aus den HP- und SP-Leisten oben links im Spiel (oder dem großen Basic-Information-Fenster). Nichts gerechnet. Die HP stehen rot, wenn sie unter 25 % sind.";
+
+/// What the Zeny total of all characters is (after "Seit <start>: ").
+const ZENY_ALL_TIP: &str = "Wert des Loots aller Chars zusammen.\nRechnung: jedes aufgehobene Item × sein Preis, über alle Chars und alle Maps zusammengezählt. Preis je Item: dein eigener, sonst der Marktpreis, wenn „Marktpreise verwenden“ an ist, sonst der NPC-Preis.\nGelesen aus den Item-Meldungen („You got …“) der Kampfmeldung, gespeichert über Neustarts. „Alle Daten löschen“ auf der Zeny-Seite fängt neu an.";
+
+/// Which price an item counts with, wherever loot is valued.
+const PRICE_RULE: &str = "Preis je Item: dein eigener (Zeny-Seite), sonst der Marktpreis, wenn „Marktpreise verwenden“ an ist, sonst der NPC-Preis (mit Overcharge +24 %, wenn an).";
+
+/// What EXP/h means and how it is calculated, with the character's own numbers.
+fn exp_tip(c: &CharView) -> String {
+    let mut t = match (c.base_per_h, c.exp_window, c.bar_window) {
+        (Some(r), Some((sum, span)), _) => format!(
+            "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
+            per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(r.round() as u64))
+        ),
+        (Some(r), None, Some((px, per_px, secs))) => format!(
+            "Base EXP pro Stunde, grob geschätzt: die Kampfmeldung dieses Chars zeigt keine EXP, darum misst der Tracker am EXP-Balken.\nRechnung: Der Base-Balken ist um {} Pixel gewachsen. Ein Pixel sind {} EXP (die EXP, die das ganze Level braucht, geteilt durch die Länge des Balkens in Pixeln), zusammen {} × {} = {} EXP. {}.\nDie Zeit läuft vom ersten bis zum letzten gesehenen Schritt; steht der Balken länger als üblich still, zählt die Wartezeit mit und der Wert sinkt. Ungenau, weil ein Pixel viel EXP ist: mit jedem weiteren Schritt wird es genauer. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.",
+            fmt_int(px.round() as u64),
+            fmt_int(per_px.round() as u64),
+            fmt_int(px.round() as u64),
+            fmt_int(per_px.round() as u64),
+            fmt_int((px * per_px).round() as u64),
+            per_hour_calc(&format!("{} EXP", fmt_int((px * per_px).round() as u64)), secs, false, &fmt_int(r.round() as u64))
+        ),
+        (Some(r), _, _) => format!("Base EXP pro Stunde: {}.", fmt_int(r.round() as u64)),
+        (None, _, _) if !c.rate_from_chat && c.bar_steps.0 > 0 => format!(
+            "Misst noch: die Kampfmeldung dieses Chars zeigt keine EXP, darum schätzt der Tracker über den EXP-Balken. Bisher {} von {} nötigen Pixel-Schritten des Base-Balkens gesehen.\nDann: gewachsene Pixel × EXP pro Pixel ÷ Zeit. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.",
+            c.bar_steps.0, c.bar_steps.1
+        ),
+        (None, _, _) => "Misst noch: die erste Zahl kommt nach etwa 2 Minuten Hunten.\nDann: die EXP aller Zeilen der Kampfmeldung zusammengezählt ÷ Minuten × 60, ab 15 Minuten immer die EXP der letzten 15 Minuten × 4.".to_string(),
+    };
+    if c.rate_estimated && c.exp_window.is_some() {
+        t.push_str("\n≈: Über die Hälfte dieser EXP sind Wiederholungen. Tötet der Char dasselbe Monster kurz hintereinander, zeigt die Kampfmeldung nur eine Zeile; der Tracker zählt die übrigen dazu, so weit der EXP-Balken Platz dafür hat.");
+    }
+    if c.lines_short {
+        t.push_str("\nDie Kampfmeldung verpasst Zeilen (der Balken ist weiter gerückt, als die gelesenen Zeilen ergeben): die Zahl zeigt nur, was gelesen wurde, und ist eher zu niedrig.");
+    }
+    t
+}
+
+/// What the Base share beside the level means, and where it comes from.
+fn base_tip(c: &CharView) -> String {
+    let lv = c.level.map_or(String::new(), |l| format!("Base-Level {}. ", l));
+    match (c.base_frac, c.base_frac_est, c.base_frac_min) {
+        (Some(f), _, _) => {
+            let from = if c.eta_fill.contains("Charakterfenster") {
+                "aus dem Charakterfenster gelesen, auf 0,1 % genau".to_string()
+            } else if let Some((a, b)) = c.eta_fill.strip_prefix("Füllung ").and_then(|s| s.strip_suffix(" px")).and_then(|s| s.split_once('/')) {
+                format!("{a} gefüllte Pixel ÷ {b} Pixel Länge des Balkens = {}", pct(f))
+            } else {
+                "gefüllte Pixel des Base-Balkens ÷ seine Länge in Pixeln".to_string()
+            };
+            format!("{lv}Der Base-Balken ist zu {} gefüllt.\nRechnung: {from}.", pct(f))
+        }
+        (None, Some(f), _) => format!(
+            "{lv}Der Base-Balken ist zu etwa {} gefüllt. Sein Ende ist im Spiel verdeckt (Chat-Eingabezeile).\nRechnung: zuletzt gesehener Stand + seitdem gezählte EXP ÷ EXP des ganzen Levels.{}",
+            pct(f),
+            if c.eta_fill.is_empty() { String::new() } else { format!(" {}.", c.eta_fill) }
+        ),
+        (None, None, Some(m)) => format!("{lv}Das Ende des Base-Balkens ist verdeckt: zu sehen ist nur, dass er über {:.0} % gefüllt ist.", m * 100.0),
+        _ => format!("{lv}Der Base-Balken ist noch nicht gelesen."),
+    }
+}
+
+/// What Job per hour means and how it is calculated.
+fn job_tip(c: &CharView) -> String {
+    match c.job_pct_per_h {
+        Some(v) if c.rate_from_chat => format!(
+            "Fortschritt des Job-Levels pro Stunde, in Prozent eines Job-Levels.\nRechnung: {}.\nGemessen am Job-Balken. Gezählt wird nur Jagdzeit: Pausen ohne Kampf lässt die Messung aus.",
+            per_hour_calc(&format!("Job-Balken +{}", pct(v * c.active_secs / 3600.0 / 100.0)), c.active_secs, false, &format!("+{}", pct(v / 100.0)))
+        ),
+        Some(v) => format!(
+            "Fortschritt des Job-Levels pro Stunde, in Prozent eines Job-Levels: +{}.\nRechnung: gewachsene Pixel des Job-Balkens ÷ seine Länge in Pixeln ÷ Zeit, wie die Schätzung der Base EXP ohne Kampfmeldung.",
+            pct(v / 100.0)
+        ),
+        None => "Misst noch: kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.\nDann: Zunahme des Job-Balkens in Prozent ÷ Jagdzeit × 60 Minuten.".to_string(),
+    }
+}
+
+/// What the weight cell means: share of the limit, its colours, and pots mode.
+fn weight_tip(c: &CharView) -> String {
+    let Some((cur, max, _)) = c.weight else {
+        return "Gewicht aus dem Inventar (Alt+E) oder dem großen Basic-Information-Fenster: noch nicht gelesen.".to_string();
+    };
+    let mut t = format!(
+        "Gewicht {}, aktuell und maximal.\nRechnung: {} ÷ {} = {:.0} %.\nGelb ab {:.0} %, rot ab {:.0} % (Vollwarnung), voll für den Autohunt bei {:.0} %.",
+        if c.weight_basic { "aus dem Basic-Information-Fenster" } else { "aus dem Inventar" },
+        fmt_int(cur as u64),
+        fmt_int(max as u64),
+        cur as f64 * 100.0 / max.max(1) as f64,
+        c.weight_soon * 100.0,
+        c.weight_warn * 100.0,
+        c.weight_full * 100.0
+    );
+    match weight_without_pots(c) {
+        Some(w) if c.loot_weight.is_some() => t.push_str(&format!("\n{}. Im Pots-Modus richtet sich die Farbe nach dem Gewicht ohne Pots: was der Autopot trinkt, füllt das Inventar nicht.", w)),
+        Some(w) => t.push_str(&format!("\n{}", w)),
+        None => {}
+    }
+    t
 }
 
 /// Weight share and its colour: yellow from `weight_soon` ("almost full"), red from
@@ -456,11 +635,13 @@ fn full_tip_plain(c: &CharView) -> String {
     let source = match c.weight_per_h {
         Some((r, WeightSource::Live)) => format!("Zunahme in dieser Sitzung: {:+.0} pro Stunde (für diese Map gibt es noch keine Daten von früher).", r),
         Some((r, WeightSource::Blend { live_min, hist_h, own })) => format!(
-            "Zunahme {:+.0} pro Stunde: {} Daten {} auf dieser Map, verrechnet mit den letzten {:.0} Minuten. Je länger auf einer Map gefarmt wurde, desto genauer wird der Wert.",
+            "Zunahme {:+.0} pro Stunde: {} Daten {} auf dieser Map, verrechnet mit den letzten {:.0} Minuten. Die früheren Daten zählen wie {} Stunden Messung, die aktuellen mit ihrer Dauer, jetzt also zu {:.0} %: Loot kommt in Schüben, eine kurze Messung allein schwankt zu stark. Je länger auf einer Map gefarmt wurde, desto genauer wird der Wert.",
             r,
             hours_text(hist_h),
             if own { format!("von {}", c.name) } else { "aller Chars".to_string() },
-            live_min
+            live_min,
+            format!("{:.1}", crate::engine::WEIGHT_PRIOR_SECS / 3600.0).replace('.', ","),
+            live_min * 60.0 * 100.0 / (live_min * 60.0 + crate::engine::WEIGHT_PRIOR_SECS)
         ),
         Some((r, WeightSource::OwnHistory(h))) => {
             format!("Geschätzt aus {} Daten von {} auf dieser Map: {:+.0} pro Stunde. Ab 2 Minuten fließt die aktuelle Zunahme mit ein.", hours_text(h), c.name, r)
@@ -490,12 +671,59 @@ fn full_tip_plain(c: &CharView) -> String {
         },
     };
     format!(
-        "Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}",
+        "Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}{}",
         c.weight_full * 100.0,
         c.weight_warn * 100.0,
+        full_calc(c).map_or(String::new(), |t| format!("{}\n", t)),
         source,
         pots
     )
+}
+
+/// The calculation behind "Inventar voll in" with the character's numbers: room left to the
+/// limit over the gain per hour; why the time shown differs where it does.
+fn full_calc(c: &CharView) -> Option<String> {
+    let (cur, max, _) = c.weight?;
+    let (rate, _) = c.weight_per_h?;
+    let limit = max as f64 * c.weight_full;
+    // Pots mode: the weight without the autopot's potions counts.
+    let (now_w, what) = match c.loot_weight {
+        Some(l) => (l as f64, "Gewicht ohne Pots"),
+        None => (cur as f64, "Gewicht jetzt"),
+    };
+    let free = (limit - now_w).max(0.0);
+    let mut t = format!(
+        "Rechnung: Grenze {} ({:.0} % von {}) − {} {} = {} frei.",
+        fmt_int(limit.floor() as u64),
+        c.weight_full * 100.0,
+        fmt_int(max as u64),
+        what,
+        fmt_int(now_w as u64),
+        fmt_int(free.round() as u64)
+    );
+    if free <= 0.0 {
+        return Some(t);
+    }
+    if rate <= 0.0 {
+        t.push_str(" Das Gewicht steigt hier nicht, also kein Ende in Sicht.");
+        return Some(t);
+    }
+    let plain = free / rate * 3600.0;
+    t.push_str(&format!(" {} ÷ {:+.0} Zunahme pro Stunde = {}.", fmt_int(free.round() as u64), rate, duration_text(plain)));
+    if let Some(shown) = c.weight_full_secs.filter(|s| (s - plain).abs() >= 60.0) {
+        let mut why = Vec::new();
+        if c.loot_weight.is_none() && c.pot_weight.is_some() {
+            why.push("die Pots, die der Autopot noch trinkt, machen Gewicht frei, bis sie alle sind");
+        }
+        let learnt = c.forecast_raw[grindwatch::prognose::Kind::Full.index()].is_some_and(|raw| raw > 0.0 && (shown / raw - 1.0).abs() >= 0.005);
+        if learnt {
+            why.push("die Zeit wird nach früheren Prognosen korrigiert (siehe unten)");
+        }
+        if !why.is_empty() {
+            t.push_str(&format!(" Angezeigt {}: {}.", duration_text(shown), why.join(", und ")));
+        }
+    }
+    Some(t)
 }
 
 /// Game windows over the character hide the bars of its monsters: how much, if that matters.
@@ -530,8 +758,14 @@ fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
         (Some(t), None) => format!(" seit {}", t),
         _ => String::new(),
     };
-    let rate = c.kills_per_h.map_or("die Rate pro Stunde kommt nach 90 Sekunden".to_string(), |r| format!("{} pro Stunde", fmt_int(r.round() as u64)));
+    let what = if party { "Party-Kills" } else { "Kills" };
+    let rate = match (c.kills_per_h, c.kill_window) {
+        (Some(r), Some((k, span))) => format!("Rechnung pro Stunde: {}.", per_hour_calc(&format!("{} {}", fmt_int(k as u64), what), span, true, &fmt_int(r.round() as u64))),
+        (Some(r), None) => format!("{} pro Stunde.", fmt_int(r.round() as u64)),
+        (None, _) => "Kills pro Stunde kommen nach 90 Sekunden: dann die Kills seit Beginn ÷ Minuten × 60, ab 15 Minuten immer die Kills der letzten 15 Minuten × 4.".to_string(),
+    };
     let (total, secs) = if party { (c.party_total, c.party_total_secs) } else { (c.kills_total, c.kills_total_secs) };
+    let total_rate = if secs >= 300.0 { format!(", im Schnitt {} pro Stunde", fmt_int((total as f64 / secs * 3600.0).round() as u64)) } else { String::new() };
     let warn = match (c.kills_source, cover_text(c)) {
         (KillSource::OwnExp, _) | (_, None) => String::new(),
         (_, Some(t)) => format!("\nAchtung: {}", t),
@@ -542,13 +776,14 @@ fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
             TEXT,
             if party { "Party".into() } else { String::new() },
             format!(
-                "{} {} in dieser Messung{}, {}. Gesamt seit Beginn der Aufzeichnung: {} in {} Zählzeit. Gezählt {}.{}",
+                "{} {} in dieser Messung{}.\n{}\nGesamt seit Beginn der Aufzeichnung: {} in {} Zählzeit{}.\nGezählt {}.{}",
                 fmt_int(n),
-                if party { "Party-Kills" } else { "Kills" },
+                what,
                 since,
                 rate,
                 fmt_int(total),
                 duration_text(secs),
+                total_rate,
                 source,
                 warn
             ),
@@ -613,14 +848,24 @@ fn stay_line(ui: &mut egui::Ui, c: &CharView) {
 /// What the "Map gesamt" line of the overview counts (see `grindwatch::mapstay`).
 fn stay_tip(c: &CharView, s: &StayView) -> String {
     let away_min = (grindwatch::mapstay::AWAY_SECS / 60.0).round();
+    // The averages beside the totals, spelled out once there are 5 minutes behind them.
+    let kills = if s.kill_secs >= 300.0 {
+        per_hour_calc(&format!("{} Kills", fmt_int(s.kills)), s.kill_secs, false, &fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64))
+    } else {
+        format!("{} in {} Zählzeit (pro Stunde ab 5 Minuten)", fmt_int(s.kills), duration_text(s.kill_secs))
+    };
+    let zeny = if s.zeny_secs >= 300.0 {
+        per_hour_calc(&zeny_text(s.zeny as f64), s.zeny_secs, false, &zeny_text(s.zeny as f64 / s.zeny_secs * 3600.0))
+    } else {
+        format!("{} in {} Farmzeit (pro Stunde ab 5 Minuten)", zeny_text(s.zeny as f64), duration_text(s.zeny_secs))
+    };
     let mut t = format!(
-        "Auf {} seit {} Uhr: was der Char dort bekommen hat, daneben der Durchschnitt pro Stunde.\nKills: {} in {} Zählzeit, nur die eigenen des Chars.\nZeny: {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen).\nEin kurzer Abstecher auf eine andere Map (Lager, Tod, Pots kaufen) setzt nichts zurück und zählt nicht mit. Erst wenn der Char {} Minuten am Stück nicht auf {} ist, beginnt die Summe neu, auf der Map, auf der er dann ist, mit dem, was er dort seit seiner Ankunft bekommen hat.",
+        "Auf {} seit {} Uhr: was der Char dort bekommen hat, daneben der Durchschnitt pro Stunde (Summe ÷ gezählte Zeit).\nKills: {}. Nur die eigenen des Chars, gezählt wird die Zeit, in der Kills gezählt werden konnten.\nZeny: {}. Farmzeit = Autohunt an und Item-Meldungen gelesen. {}\nEin kurzer Abstecher auf eine andere Map (Lager, Tod, Pots kaufen) setzt nichts zurück und zählt nicht mit. Erst wenn der Char {} Minuten am Stück nicht auf {} ist, beginnt die Summe neu, auf der Map, auf der er dann ist, mit dem, was er dort seit seiner Ankunft bekommen hat.",
         s.map,
         s.since,
-        fmt_int(s.kills),
-        duration_text(s.kill_secs),
-        zeny_text(s.zeny as f64),
-        duration_text(s.zeny_secs),
+        kills,
+        zeny,
+        PRICE_RULE,
         away_min,
         s.map
     );
@@ -664,17 +909,23 @@ fn zeny_tip(c: &CharView) -> String {
 fn zeny_tip_rate(c: &CharView) -> String {
     if let (Some(z), Some((h, own))) = (c.zeny_per_h, c.zeny_hist) {
         return format!(
-            "Geschätzt aus {} Loot-Daten {} auf dieser Map: {} pro Stunde. Nach 90 Sekunden auf der Map zählt der aktuelle Loot.",
-            hours_text(h),
+            "Zeny pro Stunde, geschätzt: auf dieser Map läuft die Messung noch keine 90 Sekunden.\nRechnung: früherer Loot {} auf dieser Map, {}.\nNach 90 Sekunden auf der Map zählt der aktuelle Loot. {}",
             if own { format!("von {}", c.name) } else { "aller Chars".to_string() },
-            zeny_text(z)
+            per_hour_calc(&zeny_text(z * h), h * 3600.0, false, &zeny_text(z)),
+            PRICE_RULE
         );
     }
     if c.loot.is_empty() && c.loot_unknown.is_empty() {
-        return "Wert der aufgehobenen Items beim NPC-Händler. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“) einschalten.".into();
+        return "Wert der aufgehobenen Items pro Stunde. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“) einschalten.\nDann: Wert des Loots der letzten 15 Minuten × 4.".into();
     }
+    let calc = match (c.zeny_per_h, c.zeny_window) {
+        (Some(z), Some((w, span))) => format!("Rechnung: {}.", per_hour_calc(&format!("{} Loot", zeny_text(w as f64)), span, true, &zeny_text(z))),
+        _ => "Misst noch: Zeny/h kommt nach 90 Sekunden auf der Map. Dann: Wert des Loots seit Betreten der Map ÷ Minuten × 60, ab 15 Minuten immer der Loot der letzten 15 Minuten × 4.".to_string(),
+    };
     let mut t = format!(
-        "Wert der aufgehobenen Items beim NPC-Händler, seit Betreten der Map{}: {}",
+        "Wert der aufgehobenen Items pro Stunde.\n{}\nGelesen aus den Item-Meldungen („You got …“) der Kampfmeldung. {}\nSeit Betreten der Map{}: {}",
+        calc,
+        PRICE_RULE,
         c.zeny_secs.map_or(String::new(), |d| format!(" ({} gemessen)", duration_text(d))),
         zeny_text(c.loot_zeny as f64)
     );
@@ -685,13 +936,6 @@ fn zeny_tip_rate(c: &CharView) -> String {
         t.push_str(&format!("\nOhne bekannten NPC-Preis: {}", c.loot_unknown.join(", ")));
     }
     t
-}
-
-fn bar_estimate_tip(c: &CharView) -> String {
-    format!(
-        "Die Kampfmeldung dieses Chars zeigt keine EXP, deshalb grob über den EXP-Balken geschätzt: gemessen wird die Zeit zwischen den Pixel-Schritten des Base-Balkens (bei Lv 66 ist ein Pixel rund 780.000 EXP). Bisher {} Schritte, ab {} gibt es einen Wert, mit jedem weiteren wird er genauer. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.",
-        c.bar_steps.0, c.bar_steps.1
-    )
 }
 
 
@@ -730,14 +974,40 @@ fn learnt_line(c: &CharView, kind: grindwatch::prognose::Kind) -> Option<String>
 }
 
 fn level_tip(c: &CharView) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    if !c.eta_pace.is_empty() {
-        lines.push(format!("Rechnet mit {} (EXP/h oben zählt nur die letzten 15 Minuten).", c.eta_pace));
-    } else {
-        lines.push("Bei der aktuellen EXP pro Stunde.".to_string());
+    let mut lines: Vec<String> = vec!["Zeit bis zum nächsten Base-Level.".to_string()];
+    match c.eta_calc {
+        Some((left, need, rate)) if rate > 0.0 => {
+            let left = left.max(0.0);
+            let raw = left / rate * 3600.0;
+            lines.push(format!(
+                "Rechnung: {} fehlende EXP ÷ {} EXP pro Stunde = {}.",
+                fmt_int(left.round() as u64),
+                fmt_int(rate.round() as u64),
+                duration_text(raw)
+            ));
+            // Corrected by how the earlier level-up forecasts of the character did.
+            if let Some(eta) = c.eta_secs.filter(|e| raw > 0.0 && (e - raw).abs() >= 30.0) {
+                lines.push(format!(
+                    "Das mal {} (gelernt aus früheren Level-Up-Prognosen, siehe unten) = {}.",
+                    format!("{:.2}", eta / raw).replace('.', ","),
+                    duration_text(eta)
+                ));
+            }
+            lines.push(format!(
+                "Fehlende EXP: das Level braucht {} EXP, davon fehlen noch {} ({}).",
+                fmt_int(need.round() as u64),
+                pct(left / need.max(1.0)),
+                if c.eta_fill.is_empty() { "Füllung des Base-Balkens".to_string() } else { c.eta_fill.clone() }
+            ));
+        }
+        _ => lines.push("Rechnung: fehlende EXP bis zum Level ÷ EXP pro Stunde. Dafür braucht der Tracker das Level, die Füllung des Base-Balkens und ein Tempo.".to_string()),
     }
-    if !c.eta_fill.is_empty() {
-        lines.push(format!("Rest des Levels: {}.", c.eta_fill));
+    if !c.eta_pace.is_empty() {
+        lines.push(format!("Tempo: {}.", c.eta_pace));
+        if c.eta_pace.contains("frühere Jagd") {
+            lines.push("Gemischt nach Zeit: die eigene Jagd dieser Sitzung zählt mit ihrer Dauer, die frühere Jagd auf dieser Map höchstens wie 1 Stunde. Am Anfang zählt also fast nur die frühere, nach 1 Stunde beide halb, nach 3 Stunden die frühere noch ein Viertel.".to_string());
+        }
+        lines.push("Nicht EXP/h der Übersicht: deren 15 Minuten schwanken zu stark für eine Prognose über Stunden (eine Pause, ein Teleport), darum die letzte Stunde Jagdzeit.".to_string());
     }
     if let (Some((lo, hi)), Some(_)) = (c.eta_range, c.eta_secs) {
         let mut why = "was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen".to_string();
@@ -1188,7 +1458,14 @@ impl App {
             if let Some(h) = ui.ctx().pointer_hover_pos() {
                 let i = (((h.x - rect.min.x) / rect.width()) * (n - 1) as f32).round().clamp(0.0, (n - 1) as f32) as usize;
                 let mins = (n - 1 - i) * 5;
-                resp.on_hover_text(format!("{} pro Stunde, vor {} min", fmt_compact(c.spark[i] as f64), mins));
+                let v = c.spark[i] as f64;
+                resp.on_hover_text(format!(
+                    "{} EXP pro Stunde in den 5 Minuten Jagdzeit bis vor {} min.\nRechnung: {} EXP in diesen 5 Minuten × 12 = {} pro Stunde. Jagdzeit: Pausen ohne Kampf zählen nicht.",
+                    fmt_compact(v),
+                    mins,
+                    fmt_int((v / 12.0).round().max(0.0) as u64),
+                    fmt_int(v.round().max(0.0) as u64)
+                ));
             }
         }
     }
@@ -2325,25 +2602,27 @@ impl App {
         ui.add_space(4.0);
         ui.label(RichText::new("Zeny").font(semi(18.0)).color(TEXT));
         // All characters together: what comes in now and what came in since the recording began.
-        let (zeny_all, (rate_all, counted, estimated)) = {
+        let (zeny_all, (rate_all, counted, estimated), rate_tip) = {
             let s = self.shared.lock().unwrap();
-            (s.zeny_all.clone(), zeny_rate_all(&s.views))
+            (s.zeny_all.clone(), zeny_rate_all(&s.views), zeny_rate_all_tip(&s.views))
         };
+        let total_tip = zeny_all.as_ref().map_or_else(|| ZENY_ALL_TIP.to_string(), |(_, since)| format!("Seit {}: {}", since_text(since), ZENY_ALL_TIP));
         egui::Grid::new("zeny_all").num_columns(2).spacing(Vec2::new(14.0, 2.0)).show(ui, |ui| {
-            ui.label(RichText::new("Zeny pro Stunde, alle Accounts").font(reg(12.0)).color(MUTED));
+            ui.label(RichText::new("Zeny pro Stunde, alle Accounts").font(reg(12.0)).color(MUTED)).on_hover_text(&rate_tip);
             ui.label(
                 RichText::new(if counted > 0 { format!("{}{} / h", if estimated { "≈ " } else { "" }, zeny_short(rate_all)) } else { "–".into() })
                     .font(semi(14.0))
                     .color(BASE),
             )
-            .on_hover_text(zeny_rate_all_tip(counted, estimated));
+            .on_hover_text(&rate_tip);
             ui.end_row();
-            ui.label(RichText::new("Gesamt, alle Accounts").font(reg(12.0)).color(MUTED));
+            ui.label(RichText::new("Gesamt, alle Accounts").font(reg(12.0)).color(MUTED)).on_hover_text(&total_tip);
             ui.label(
                 RichText::new(zeny_all.as_ref().map_or("–".into(), |(z, since)| format!("{} seit {}", zeny_short(*z as f64), since_text(since))))
                     .font(semi(14.0))
                     .color(BASE),
-            );
+            )
+            .on_hover_text(&total_tip);
             ui.end_row();
         });
         // Start the total over; the per-map values below keep all their data.
@@ -2408,10 +2687,10 @@ impl App {
             egui::Grid::new("maps").num_columns(6).striped(true).spacing(Vec2::new(10.0, 4.0)).show(ui, |ui| {
                 for (h, tip) in [
                     ("Map", ""),
-                    ("Zeny / h", "Zeny pro Stunde und Char"),
-                    ("Gewicht / h", "Gewichtszunahme pro Stunde und Char im Autohunt: wie schnell das Inventar dort voll wird"),
-                    ("Farmzeit", "Gemessene Farmzeit aller Chars zusammen"),
-                    ("Gesamt", "Wert von allem, was dort gefarmt wurde"),
+                    ("Zeny / h", "Zeny pro Stunde und Char. Rechnung: Gesamt ÷ Farmzeit (beide über alle Chars zusammengezählt)."),
+                    ("Gewicht / h", "Gewichtszunahme pro Stunde und Char im Autohunt: wie schnell das Inventar dort voll wird. Rechnung: Zunahme aller Chars dort ÷ ihre Farmzeit zusammen."),
+                    ("Farmzeit", "Gemessene Farmzeit aller Chars zusammen (Autohunt an, Item-Meldungen lesbar)"),
+                    ("Gesamt", "Wert von allem, was dort gefarmt wurde: jedes Item × sein Preis, alle Chars zusammen"),
                 ] {
                     let r = ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
                     if !tip.is_empty() {
@@ -2424,10 +2703,28 @@ impl App {
                         ui.set_min_width(map_w);
                         ui.add(egui::Label::new(RichText::new(&m.name).font(reg(12.5)).color(TEXT)).truncate()).on_hover_text(&m.name);
                     });
-                    ui.label(RichText::new(m.zeny_per_h.map_or("misst…".into(), zeny_short)).font(semi(12.5)).color(if m.zeny_per_h.is_some() { BASE } else { MUTED }));
-                    ui.label(RichText::new(m.weight_per_h.map_or("–".into(), |w| format!("{:+.0}", w))).font(reg(12.0)).color(TEXT));
-                    ui.label(RichText::new(duration_short(m.hours * 3600.0)).font(reg(12.0)).color(MUTED));
-                    ui.label(RichText::new(zeny_short(m.zeny as f64)).font(reg(12.0)).color(MUTED));
+                    let zeny_tip = match m.zeny_per_h {
+                        Some(z) => format!(
+                            "Zeny pro Stunde und Char auf {}.\nRechnung: {}. Die Farmzeit aller Chars ist zusammengezählt, darum ist es pro Char.\n{}",
+                            m.name,
+                            per_hour_calc(&format!("Gesamt {}", zeny_text(m.zeny as f64)), m.hours * 3600.0, false, &zeny_text(z)),
+                            PRICE_RULE
+                        ),
+                        None => "Misst noch: ab 10 Minuten Farmzeit auf dieser Map. Dann: Gesamt ÷ Farmzeit aller Chars × 60 Minuten.".to_string(),
+                    };
+                    let weight_tip = match m.weight_per_h {
+                        Some(w) => format!(
+                            "Gewichtszunahme pro Stunde und Char im Autohunt auf {}: {:+.0}.\nRechnung: Zunahme des Gewichts im Inventar beim Farmen (aufgehobenes minus verbrauchtes) aller Chars zusammen ÷ ihre Farmzeit zusammen. Daraus rechnet „Inventar voll in“, wenn ein Char neu auf diese Map kommt.",
+                            m.name, w
+                        ),
+                        None => "Noch keine 10 Minuten Gewicht auf dieser Map gemessen.".to_string(),
+                    };
+                    ui.label(RichText::new(m.zeny_per_h.map_or("misst…".into(), zeny_short)).font(semi(12.5)).color(if m.zeny_per_h.is_some() { BASE } else { MUTED })).on_hover_text(zeny_tip);
+                    ui.label(RichText::new(m.weight_per_h.map_or("–".into(), |w| format!("{:+.0}", w))).font(reg(12.0)).color(TEXT)).on_hover_text(weight_tip);
+                    ui.label(RichText::new(duration_short(m.hours * 3600.0)).font(reg(12.0)).color(MUTED))
+                        .on_hover_text("Farmzeit aller Chars auf dieser Map zusammengezählt: Zeit mit Autohunt an und lesbaren Item-Meldungen.");
+                    ui.label(RichText::new(zeny_short(m.zeny as f64)).font(reg(12.0)).color(MUTED))
+                        .on_hover_text(format!("Wert von allem, was dort gefarmt wurde: jedes aufgehobene Item × sein Preis, alle Chars zusammen.\n{}", PRICE_RULE));
                     let armed = self.map_reset_ask.as_ref().map_or(false, |(n, _)| *n == m.name);
                     if Self::reset_icon(ui, armed)
                         .on_hover_text("Daten dieser Map zurücksetzen: Zeny/h, Gewicht/h, Farmzeit und Gesamt fangen für alle Chars neu an. Die Gesamt-Zeny oben und die anderen Maps bleiben.")
@@ -2486,7 +2783,7 @@ impl App {
         let mut oc = book.overcharge;
         if ui
             .checkbox(&mut oc, RichText::new(format!("Overcharge-Preise (Merchant, +{} % beim NPC)", grindwatch::pricebook::OVERCHARGE_PCT)).font(reg(13.0)).color(TEXT))
-            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und der Map-Tabelle. Eigene Preise und Marktpreise bleiben, wie sie sind.")
+            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char). Eigene Preise und Marktpreise bleiben, wie sie sind.")
             .changed()
         {
             book.overcharge = oc;
@@ -2497,7 +2794,8 @@ impl App {
         let mut um = book.use_market;
         if ui
             .checkbox(&mut um, RichText::new("Marktpreise verwenden").font(reg(13.0)).color(TEXT))
-            .on_hover_text("An: Items ohne eigenen Preis zählen in Zeny/h und den Gesamtwerten mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.")
+            .on_hover_text("An: Items ohne eigenen Preis zählen in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char) mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.
+Aus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.")
             .changed()
         {
             book.use_market = um;
@@ -2675,25 +2973,27 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 130.0).max(60.0), 14.0), Sense::hover());
                 Self::vital_bar(ui.painter(), Rect::from_center_size(r.center(), Vec2::new(r.width(), 6.0)), v, color);
                 let t = v.map_or("–".to_string(), |v| format!("{} / {}  {:.0} %", fmt_int(v.cur as u64), fmt_int(v.max as u64), v.share() * 100.0));
-                ui.label(RichText::new(t).font(reg(12.5)).color(TEXT));
+                let tip = v.map_or(VITALS_TIP.to_string(), |v| format!("{}\nRechnung Prozent: {} ÷ {} = {:.0} %.", VITALS_TIP, fmt_int(v.cur as u64), fmt_int(v.max as u64), v.share() * 100.0));
+                ui.label(RichText::new(t).font(reg(12.5)).color(TEXT)).on_hover_text(tip);
             });
         }
         ui.add_space(16.0);
+        let exp_tip = exp_tip(c);
         ui.horizontal(|ui| {
             match c.base_per_h {
-                Some(v) if c.rate_estimated => ui
-                    .label(RichText::new(format!("≈ {}", fmt_compact(v))).font(semi(46.0)).color(MUTED))
-                    .on_hover_text(bar_estimate_tip(c)),
+                Some(v) if c.rate_estimated => ui.label(RichText::new(format!("≈ {}", fmt_compact(v))).font(semi(46.0)).color(MUTED)),
                 Some(v) => ui.label(RichText::new(fmt_compact(v)).font(semi(46.0)).color(TEXT)),
                 None => ui.label(RichText::new("Messung läuft").font(semi(30.0)).color(MUTED)),
-            };
+            }
+            .on_hover_text(&exp_tip);
             ui.vertical(|ui| {
                 ui.add_space(16.0);
-                ui.label(RichText::new("Base EXP pro Stunde").font(reg(14.0)).color(MUTED));
+                ui.label(RichText::new("Base EXP pro Stunde").font(reg(14.0)).color(MUTED)).on_hover_text(&exp_tip);
                 match c.base_per_h {
                     Some(v) => ui.label(RichText::new(fmt_int(v.round() as u64)).font(reg(12.0)).color(MUTED)),
                     None => ui.label(RichText::new("erste Zahl nach etwa 2 Minuten Hunten").font(reg(12.0)).color(MUTED)),
-                };
+                }
+                .on_hover_text(&exp_tip);
             });
         });
         ui.add_space(6.0);
@@ -2703,18 +3003,21 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let base = base_pct(c).unwrap_or_else(|| "–".into());
-            let r = ui.label(RichText::new(base).font(semi(13.0)).color(BASE));
-            if c.base_frac.is_none() && c.base_hidden {
-                r.on_hover_text("Das Ende des Base-Balkens ist im Spiel verdeckt (Chat-Eingabezeile). Der Wert wird aus dem letzten sichtbaren Stand und der EXP aus der Kampfmeldung weitergerechnet.");
-            }
+            ui.label(RichText::new(base).font(semi(13.0)).color(BASE)).on_hover_text(base_tip(c));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(c.job_frac.map_or("–".into(), pct)).font(semi(13.0)).color(JOB));
+                let job = match c.job_frac {
+                    Some(j) => format!("Der Job-Balken ist zu {} gefüllt.\nRechnung: gefüllte Pixel des Job-Balkens ÷ seine Länge in Pixeln.", pct(j)),
+                    None => "Der Job-Balken ist noch nicht gelesen.".to_string(),
+                };
+                ui.label(RichText::new(c.job_frac.map_or("–".into(), pct)).font(semi(13.0)).color(JOB)).on_hover_text(job);
             });
         });
         ui.add_space(14.0);
+        let level_tip = level_tip(c);
+        let job_tip = job_tip(c);
         ui.columns(3, |cols| {
-            cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED));
-            cols[0].label(RichText::new(level_up_text(c, false).unwrap_or_else(|| "–".into())).font(semi(17.0)).color(TEXT)).on_hover_text(level_tip(c));
+            cols[0].label(RichText::new("Level-Up in").font(reg(12.5)).color(MUTED)).on_hover_text(&level_tip);
+            cols[0].label(RichText::new(level_up_text(c, false).unwrap_or_else(|| "–".into())).font(semi(17.0)).color(TEXT)).on_hover_text(&level_tip);
             cols[1].label(RichText::new("Inventar voll in").font(reg(12.5)).color(MUTED))
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
@@ -2731,8 +3034,8 @@ impl App {
                 _ => "–".into(),
             };
             cols[1].label(RichText::new(full).font(semi(17.0)).color(TEXT)).on_hover_text(full_tip(c));
-            cols[2].label(RichText::new("Job pro Stunde").font(reg(12.5)).color(MUTED));
-            cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT));
+            cols[2].label(RichText::new("Job pro Stunde").font(reg(12.5)).color(MUTED)).on_hover_text(&job_tip);
+            cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT)).on_hover_text(&job_tip);
         });
         ui.add_space(18.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
@@ -2742,7 +3045,7 @@ impl App {
         if let (Some(since), Some(secs)) = (&c.kills_wall_since, c.kills_secs) {
             ui.add_space(2.0);
             let zeny = c.zeny_secs.filter(|z| secs - z > 60.0).map_or(String::new(), |z| format!(", Zeny/h seit {}", duration_text(z)));
-            let _ = Self::status_row(ui, "Messung", &(Tone::Good, format!("seit {} ({}){}", since, duration_text(secs), zeny)));
+            Self::status_row(ui, "Messung", &(Tone::Good, format!("seit {} ({}){}", since, duration_text(secs), zeny))).on_hover_text(session_tip(c));
         }
         ui.add_space(2.0);
         let weight = match c.weight {
@@ -2777,7 +3080,7 @@ impl App {
             ),
             None => (Tone::Quiet, "Inventar im Spiel offen lassen (Alt+E), dann steht hier das Gewicht".to_string()),
         };
-        let _ = Self::status_row(ui, "Gewicht", &weight);
+        Self::status_row(ui, "Gewicht", &weight).on_hover_text(weight_tip(c));
         ui.add_space(2.0);
         let party = c.kills_source == KillSource::Party;
         let (what, total) = if party { ("Party-Kills ", c.party_total) } else { ("", c.kills_total) };
@@ -2796,7 +3099,16 @@ impl App {
         }
         if let Some((z, since, secs)) = &c.zeny_total {
             ui.add_space(2.0);
-            let _ = Self::status_row(ui, "Zeny gesamt", &(Tone::Good, format!("{} in {} Farmzeit seit {}, alle Maps", zeny_text(*z as f64), duration_text(*secs), since_text(since))));
+            let mut tip = format!(
+                "Wert des Loots dieses Chars seit {}, über alle Maps.\nRechnung: jedes aufgehobene Item × sein Preis, zusammengezählt. {}",
+                since_text(since),
+                PRICE_RULE
+            );
+            if *secs >= 300.0 {
+                tip.push_str(&format!("\nIm Schnitt: {}.", per_hour_calc(&zeny_text(*z as f64), *secs, false, &zeny_text(*z as f64 / secs * 3600.0))));
+            }
+            tip.push_str("\nFarmzeit = Autohunt an und Item-Meldungen gelesen.");
+            Self::status_row(ui, "Zeny gesamt", &(Tone::Good, format!("{} in {} Farmzeit seit {}, alle Maps", zeny_text(*z as f64), duration_text(*secs), since_text(since)))).on_hover_text(tip);
         }
         ui.add_space(2.0);
         let _ = Self::status_row(ui, "Kontrolle", &c.control);
@@ -2811,7 +3123,7 @@ impl App {
                 ui.label(RichText::new("Loot, NPC-Wert").font(semi(13.5)).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let rate = c.zeny_per_h.map_or(String::new(), |z| format!("{} / h, ", zeny_text(z)));
-                    ui.label(RichText::new(format!("{}auf dieser Map {}", rate, zeny_text(c.loot_zeny as f64))).font(reg(12.5)).color(MUTED));
+                    ui.label(RichText::new(format!("{}auf dieser Map {}", rate, zeny_text(c.loot_zeny as f64))).font(reg(12.5)).color(MUTED)).on_hover_text(zeny_tip(c));
                 });
             });
             ui.add_space(2.0);
@@ -2819,7 +3131,8 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{} × {}", n, name)).font(reg(12.5)).color(TEXT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(zeny_text(*z as f64)).font(reg(12.5)).color(MUTED));
+                        let each = if *n > 0 { format!("{} × {} = {}", n, zeny_text(*z as f64 / *n as f64), zeny_text(*z as f64)) } else { zeny_text(*z as f64) };
+                        ui.label(RichText::new(zeny_text(*z as f64)).font(reg(12.5)).color(MUTED)).on_hover_text(format!("Rechnung: {}.\n{}", each, PRICE_RULE));
                     });
                 });
             }
@@ -3186,7 +3499,7 @@ impl App {
                 });
             });
         }
-        let mut tip = "Damit du so selten wie möglich an den PC musst, entleerst du gleich auch die Inventare, die sonst vor dem nächsten Mal voll wären. Wann genau du im Zeitfenster entleerst, ändert den Plan nicht.".to_string();
+        let mut tip = "Damit du so selten wie möglich an den PC musst, entleerst du gleich auch die Inventare, die sonst vor dem nächsten Mal voll wären. Wann genau du im Zeitfenster entleerst, ändert den Plan nicht.\nRechnung: für jeden Char „Inventar voll in“ (Platz bis zur Grenze ÷ Zunahme pro Stunde) und wie lange ein leeres Inventar wieder braucht. Spätestens wenn das erste Inventar voll ist, musst du ran. Der Tracker probiert für die nächsten 24 Stunden durch, wen du jedes Mal mit entleerst, und nimmt den Plan mit den wenigsten Malen, dann den mit den wenigsten Inventaren. Nachts plant er nichts: was nachts voll würde, kommt vor dem Schlafengehen dran.".to_string();
         if next.everyone {
             tip.push_str("\nEinmal alle: danach sind alle Chars im selben Rhythmus.");
         }
@@ -3210,13 +3523,14 @@ impl App {
             let (rate, counted, estimated) = zeny_rate_all(views);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("Zeny / h alle Accounts").font(reg(12.0)).color(MUTED));
+                let tip = zeny_rate_all_tip(views);
+                ui.label(RichText::new("Zeny / h alle Accounts").font(reg(12.0)).color(MUTED)).on_hover_text(&tip);
                 let value = if counted == 0 { "misst…".to_string() } else { format!("{}{} / h", if estimated { "≈ " } else { "" }, zeny_short(rate)) };
-                ui.label(RichText::new(value).font(semi(14.0)).color(if counted == 0 { MUTED } else { BASE })).on_hover_text(zeny_rate_all_tip(counted, estimated));
+                ui.label(RichText::new(value).font(semi(14.0)).color(if counted == 0 { MUTED } else { BASE })).on_hover_text(&tip);
                 if let Some((total, since)) = &zeny_all {
-                    ui.label(RichText::new("· gesamt").font(reg(12.0)).color(MUTED));
-                    ui.label(RichText::new(zeny_short(*total as f64)).font(semi(13.0)).color(TEXT))
-                        .on_hover_text(format!("Wert des Loots aller Chars seit {} (eigene Preise, sonst NPC-Preis)", since_text(since)));
+                    let tip = format!("Seit {}: {}", since_text(since), ZENY_ALL_TIP);
+                    ui.label(RichText::new("· gesamt").font(reg(12.0)).color(MUTED)).on_hover_text(&tip);
+                    ui.label(RichText::new(zeny_short(*total as f64)).font(semi(13.0)).color(TEXT)).on_hover_text(&tip);
                 }
             });
         }
@@ -3273,7 +3587,7 @@ impl App {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 15.0), Layout::right_to_left(Align::Center), |ui| {
                     let lv = c.level.map_or(String::new(), |l| format!("Lv {}", l));
                     let p = base_pct(c).map_or(String::new(), |t| format!(" · {}", t));
-                    ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED));
+                    ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED)).on_hover_text(base_tip(c));
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         Self::autohunt_tag(ui, c.autohunt);
                         if let Some(m) = &c.map {
@@ -3285,10 +3599,10 @@ impl App {
                 // Two rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
                 // inventory (Zeny/h, inventory full, weight) below.
                 let exp = match c.base_per_h {
-                    Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, bar_estimate_tip(c)),
-                    Some(v) => (fmt_compact(v), TEXT, "Base EXP pro Stunde aus der Kampfmeldung".to_string()),
-                    None if !c.rate_from_chat && c.bar_steps.0 > 0 => (format!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, bar_estimate_tip(c)),
-                    None => ("misst…".to_string(), MUTED, "Die erste Zahl kommt nach etwa 2 Minuten Hunten.".to_string()),
+                    Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, exp_tip(c)),
+                    Some(v) => (fmt_compact(v), TEXT, exp_tip(c)),
+                    None if !c.rate_from_chat && c.bar_steps.0 > 0 => (format!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, exp_tip(c)),
+                    None => ("misst…".to_string(), MUTED, exp_tip(c)),
                 };
                 let level_up = level_up_cell(c);
                 let level_sub = level_up_sub(c);
@@ -3306,10 +3620,7 @@ impl App {
                     }
                     None => ("–".to_string(), String::new(), MUTED),
                 };
-                let weight_tip = match weight_without_pots(c) {
-                    Some(w) => format!("Gewicht aus dem Inventar: Anteil, aktuell / maximal\n{}", w),
-                    None => "Gewicht aus dem Inventar: Anteil, aktuell / maximal".to_string(),
-                };
+                let weight_tip = weight_tip(c);
                 let zeny = zeny_cell(c);
                 let kills = kills_cell(c);
                 // The cells show this measurement; the totals get a line of their own below.
@@ -3459,7 +3770,7 @@ impl App {
                     for (label, v, color) in [("SP", c.sp, SP), ("HP", c.hp, HP)] {
                         let text = v.map_or(format!("{} –", label), |v| format!("{} {}/{}", label, fmt_int(v.cur as u64), fmt_int(v.max as u64)));
                         let low = label == "HP" && v.map_or(false, |v| v.share() < 0.25);
-                        ui.label(RichText::new(text).font(reg(10.5)).color(if low { BAD } else { color.gamma_multiply(0.9) }));
+                        ui.label(RichText::new(text).font(reg(10.5)).color(if low { BAD } else { color.gamma_multiply(0.9) })).on_hover_text(VITALS_TIP);
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
@@ -3779,5 +4090,73 @@ mod tests {
         let (count, sub, _, tip) = conv_cell(&c);
         assert_eq!((count.as_str(), sub.as_str()), ("49", "reicht ~16 h"));
         assert!(tip.contains("20 Minuten") && !tip.contains("Gelernt"), "{tip}");
+        assert!(tip.contains("Rechnung: 49 Stück ÷ 3 pro Stunde = reicht 16 h 20 min."), "{tip}");
+    }
+
+    /// Every value explains its calculation with the character's own numbers.
+    #[test]
+    fn the_explanations_spell_out_the_calculation() {
+        // The rate over a whole window, a short one at the start, and hours.
+        assert_eq!(per_hour_calc("412.300 EXP", 900.0, true, "1.649.200"), "412.300 EXP in den letzten 15 Minuten × 4 = 1.649.200 pro Stunde");
+        assert_eq!(per_hour_calc("40 Kills", 390.0, true, "369"), "40 Kills in den letzten 6,5 Minuten ÷ 6,5 × 60 = 369 pro Stunde");
+        assert_eq!(per_hour_calc("1,2 Mio z", 8640.0, false, "500.000 z"), "1,2 Mio z in 2,4 Stunden ÷ 2,4 = 500.000 z pro Stunde");
+        // EXP/h from the battle log: the lines of the last quarter of an hour, times four.
+        let mut c = farmer();
+        c.base_per_h = Some(1_649_200.0);
+        c.rate_from_chat = true;
+        c.exp_window = Some((412_300, 900.0));
+        let tip = exp_tip(&c);
+        assert!(tip.contains("Rechnung: 412.300 EXP in den letzten 15 Minuten × 4 = 1.649.200 pro Stunde."), "{tip}");
+        // Without lines: pixels of the bar times the EXP of a pixel, over the time.
+        let mut c = farmer();
+        c.base_per_h = Some(114_000.0);
+        c.rate_estimated = true;
+        c.bar_window = Some((4.0, 5_700.0, 720.0));
+        let tip = exp_tip(&c);
+        assert!(tip.contains("um 4 Pixel") && tip.contains("4 × 5.700 = 22.800 EXP") && tip.contains("22.800 EXP in 12 Minuten ÷ 12 × 60 = 114.000 pro Stunde"), "{tip}");
+        // Level-up: EXP left over the pace; the learnt correction on top.
+        let mut c = farmer();
+        c.eta_calc = Some((883_200.0, 2_400_000.0, 1_200_000.0));
+        c.eta_secs = Some(44.16 * 60.0);
+        c.eta_fill = "Füllung 266/421 px".into();
+        let tip = level_tip(&c);
+        assert!(tip.contains("Rechnung: 883.200 fehlende EXP ÷ 1.200.000 EXP pro Stunde = 44 min.") && tip.contains("davon fehlen noch 36,8 %"), "{tip}");
+        assert!(!tip.contains("Das mal"), "{tip}");
+        c.eta_secs = Some(44.16 * 60.0 * 1.1);
+        assert!(level_tip(&c).contains("Das mal 1,10"), "{}", level_tip(&c));
+        // The Base share from the pixels of the bar.
+        let mut c = farmer();
+        c.base_frac = Some(266.0 / 421.0);
+        c.eta_fill = "Füllung 266/421 px".into();
+        assert!(base_tip(&c).contains("266 gefüllte Pixel ÷ 421 Pixel Länge des Balkens = 63,2 %"), "{}", base_tip(&c));
+        // Inventory full: room to the limit over the gain per hour.
+        let mut c = farmer();
+        c.weight = Some((2_100, 5_500, 0.0));
+        c.weight_per_h = Some((410.0, WeightSource::Live));
+        c.weight_full_secs = Some((3_740.0 - 2_100.0) / 410.0 * 3600.0);
+        let tip = full_tip_plain(&c);
+        assert!(tip.contains("Rechnung: Grenze 3.740 (68 % von 5.500) − Gewicht jetzt 2.100 = 1.640 frei. 1.640 ÷ +410 Zunahme pro Stunde = 4 h 0 min."), "{tip}");
+        // Weight share.
+        assert!(weight_tip(&c).contains("Rechnung: 2.100 ÷ 5.500 = 38 %."), "{}", weight_tip(&c));
+        // Kills per hour over the same window as EXP/h.
+        let mut c = farmer();
+        c.kills = Some(310);
+        c.kills_per_h = Some(492.0);
+        c.kill_window = Some((123, 900.0));
+        let tip = kills_cell(&c).3;
+        assert!(tip.contains("Rechnung pro Stunde: 123 Kills in den letzten 15 Minuten × 4 = 492 pro Stunde."), "{tip}");
+        // Zeny per hour of the loot, and of all accounts together.
+        let mut c = farmer();
+        c.loot = vec![("Jellopy".into(), 30, 90)];
+        c.zeny_per_h = Some(181_200.0);
+        c.zeny_window = Some((45_300, 900.0));
+        c.state = ClientState::Live;
+        let tip = zeny_tip(&c);
+        assert!(tip.contains("Rechnung: 45.300 z Loot in den letzten 15 Minuten × 4 = 181.200 z pro Stunde."), "{tip}");
+        let mut b = c.clone();
+        b.name = "Zweiter".into();
+        b.zeny_per_h = Some(50_000.0);
+        let tip = zeny_rate_all_tip(&[c, b]);
+        assert!(tip.contains("Rechnung: 181,2k z I-Farm-Everything + 50,0k z Zweiter = 231,2k z."), "{tip}");
     }
 }

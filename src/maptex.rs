@@ -87,7 +87,17 @@ pub struct Bank {
     pub pictures: Vec<Picture>,
 }
 
-/// The minimap square at `at` (128 px) as cells: the mean brightness of each 4 x 4 px.
+/// A cell of the minimap on screen that something drawn over it hides (`cells`).
+pub const COVERED: u8 = 255;
+/// Pixels of a 4 x 4 cell this white or whiter that make it hidden: the game draws the stores'
+/// signs over the minimap, white boards with dark letters ("Pupa Cards*NEW...", 17.10.2026); the
+/// minimap itself is drawn half transparent and never so white (15 of 1024 cells on clean
+/// pictures of the market, its icons; 397 under two signs).
+const SIGN_WHITE: u8 = 240;
+const SIGN_PIXELS: u32 = 6;
+
+/// The minimap square at `at` (128 px) as cells: the mean brightness of each 4 x 4 px, or
+/// `COVERED` where a sign lies over it (the brightness of the others at most 254).
 pub fn cells(frame: &Rgba, at: (u32, u32)) -> Option<Vec<u8>> {
     if at.0 + SIDE > frame.w || at.1 + SIDE > frame.h {
         return None;
@@ -96,14 +106,15 @@ pub fn cells(frame: &Rgba, at: (u32, u32)) -> Option<Vec<u8>> {
     let mut out = vec![0u8; N];
     for cy in 0..CELLS {
         for cx in 0..CELLS {
-            let mut sum = 0u32;
+            let (mut sum, mut white) = (0u32, 0u32);
             for y in 0..per {
                 for x in 0..per {
                     let p = frame.px(at.0 + (cx * per + x) as u32, at.1 + (cy * per + y) as u32);
                     sum += (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
+                    white += (p[0].min(p[1]).min(p[2]) >= SIGN_WHITE) as u32;
                 }
             }
-            out[cy * CELLS + cx] = (sum / (per * per) as u32) as u8;
+            out[cy * CELLS + cx] = if white >= SIGN_PIXELS { COVERED } else { ((sum / (per * per) as u32) as u8).min(COVERED - 1) };
         }
     }
     Some(out)
@@ -146,13 +157,18 @@ fn picture(code: &str, map: Option<String>, icon: &Icon) -> Option<Picture> {
 /// their brightness, -1 to 1, unmoved by the minimap being brighter or darker as a whole. `None`
 /// for a picture with too little map, or when one of the two is flat.
 pub fn correlation(p: &Picture, live: &[u8]) -> Option<f32> {
-    let n = p.shown.iter().filter(|s| **s).count();
-    if n < MIN_CELLS || live.len() != N {
+    if live.len() != N {
+        return None;
+    }
+    // Cells of the picture's map that no sign hides on screen.
+    let used = |i: usize| p.shown[i] && live[i] != COVERED;
+    let n = (0..N).filter(|&i| used(i)).count();
+    if n < MIN_CELLS {
         return None;
     }
     let (mut sa, mut sb) = (0f64, 0f64);
     for i in 0..N {
-        if p.shown[i] {
+        if used(i) {
             sa += p.gray[i] as f64;
             sb += live[i] as f64;
         }
@@ -160,7 +176,7 @@ pub fn correlation(p: &Picture, live: &[u8]) -> Option<f32> {
     let (ma, mb) = (sa / n as f64, sb / n as f64);
     let (mut sab, mut saa, mut sbb) = (0f64, 0f64, 0f64);
     for i in 0..N {
-        if p.shown[i] {
+        if used(i) {
             let (a, b) = (p.gray[i] as f64 - ma, live[i] as f64 - mb);
             sab += a * b;
             saa += a * a;
@@ -307,7 +323,9 @@ impl Bank {
 
     /// Whether picture `b` is picture `a` again (another code drawn the same).
     fn twins(&self, a: usize, b: usize) -> bool {
-        correlation(&self.pictures[a], &self.pictures[b].gray).is_some_and(|c| c >= TWINS)
+        // A white cell of a picture is no sign over it (`COVERED` is for the screen).
+        let other: Vec<u8> = self.pictures[b].gray.iter().map(|v| (*v).min(COVERED - 1)).collect();
+        correlation(&self.pictures[a], &other).is_some_and(|c| c >= TWINS)
     }
 
     /// The pictures of the maps the client names `name` by their own code, those that can be

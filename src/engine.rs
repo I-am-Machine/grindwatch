@@ -64,6 +64,9 @@ const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
 const MARKET_TOUR_SECS: f64 = 60.0;
 /// ... and in a town without a store open yet: the first store of a walk is caught as quickly.
 const MARKET_FRONT_TOWN_GAP: f64 = 0.5;
+/// Longest pause of the tracker after which the map a window showed counts as read once (see
+/// `Client::map_before`): an update's restart takes 10 to 20 seconds.
+const MAP_RESTORE_SECS: i64 = 90;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -187,7 +190,7 @@ const WEIGHT_STEP: f64 = 0.03;
 /// How many seconds of logged history the live weight trend is weighed against: pickups come in
 /// bursts, so a short live window alone swings wildly (a quarter of an hour counts 14 %); after
 /// three hours of live data the current pace counts two thirds.
-const WEIGHT_PRIOR_SECS: f64 = 5400.0;
+pub const WEIGHT_PRIOR_SECS: f64 = 5400.0;
 fn day_plan_path() -> PathBuf {
     data_dir().join("telegram-tagesplan.txt")
 }
@@ -474,6 +477,13 @@ pub struct CharView {
     pub rate_estimated: bool,
     /// Pixel steps of the Base bar seen so far and how many the estimate needs.
     pub bar_steps: (usize, usize),
+    /// The numbers behind the rates, for the explanations: the battle log's EXP in the window of
+    /// EXP/h and its seconds; without lines, the bar's pixel steps (pixels, EXP of one pixel,
+    /// seconds); the kills and the loot value in their windows with the seconds.
+    pub exp_window: Option<(u64, f64)>,
+    pub bar_window: Option<(f64, f64, f64)>,
+    pub kill_window: Option<(usize, f64)>,
+    pub zeny_window: Option<(u64, f64)>,
     /// NPC sell value of the pickups per hour (battle-log item messages), and in total.
     pub zeny_per_h: Option<f64>,
     /// The Zeny/h comes from the per-map loot log: (hours of data, the character's own).
@@ -532,6 +542,8 @@ pub struct CharView {
     pub eta_pace: String,
     pub eta_fill: String,
     pub eta_basis: String,
+    /// The calculation of "Level-Up in": EXP left, EXP of the whole level, pace (EXP per hour).
+    pub eta_calc: Option<(f64, f64, f64)>,
     /// The last levels of the character the tracker saw from start to end, against the EXP table
     /// (see `grindwatch::levelrun`), oldest first.
     pub level_check: Vec<String>,
@@ -805,6 +817,11 @@ struct LevelEta {
     /// What it rests on: the fill ("Füllung 420/421 px") and the pace ("7,3 M EXP/h: …").
     fill: String,
     pace: String,
+    /// The numbers of the calculation: EXP left to the next level, EXP of the whole level, and
+    /// the pace (EXP per hour) the time rests on.
+    left: f64,
+    need: f64,
+    rate: f64,
 }
 
 impl LevelEta {
@@ -972,12 +989,15 @@ impl Stats {
     /// Value of the pickups per hour (own prices where set, else NPC), over the same window as
     /// the EXP rate.
     fn zeny_rate(&self, now: f64, book: &PriceBook) -> Option<f64> {
+        self.zeny_window(now, book).map(|(z, span)| z as f64 / span * 3600.0)
+    }
+
+    /// What `zeny_rate` rests on: the value picked up in its window and the window's seconds.
+    fn zeny_window(&self, now: f64, book: &PriceBook) -> Option<(u64, f64)> {
         let since = self.chat_since?.max(self.loot_since.unwrap_or(f64::MIN));
         let span = (now - since).min(RATE_WINDOW);
         let picked = !self.loot.is_empty() || !self.loot_unknown.is_empty();
-        (span >= 90.0 && picked).then(|| {
-            self.loot_times.iter().filter(|l| l.0 >= now - span).map(|l| book.value(&l.1, l.2 as u64, l.3)).sum::<u64>() as f64 / span * 3600.0
-        })
+        (span >= 90.0 && picked).then(|| (self.loot_times.iter().filter(|l| l.0 >= now - span).map(|l| book.value(&l.1, l.2 as u64, l.3)).sum::<u64>(), span))
     }
 
     /// Value of everything picked up on this map (own prices where set, else NPC).
@@ -1006,12 +1026,16 @@ impl Stats {
     /// battle log started), the same window for every client: the EXP of the lines added up (with
     /// those of a partner's battle log this one missed), never scaled by the bar.
     fn chat_rate(&self, now: f64) -> Option<f64> {
+        self.chat_window(now).map(|(sum, span)| sum as f64 / span * 3600.0)
+    }
+
+    /// What `chat_rate` rests on: the EXP of the lines in its window and the window's seconds.
+    fn chat_window(&self, now: f64) -> Option<(u64, f64)> {
         let span = (now - self.chat_since?).min(RATE_WINDOW);
         if span < 90.0 || self.rt.session.lines == 0 {
             return None;
         }
-        let sum: u64 = self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum();
-        Some(sum as f64 / span * 3600.0)
+        Some((self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum(), span))
     }
 
     /// Base EXP per hour over the last `FORECAST_WINDOW` seconds of the session's active time,
@@ -1120,7 +1144,7 @@ impl Stats {
             (true, Some(e)) => format!("{} EXP/h aus {e}", per_h(rate)),
             _ => format!("{} EXP/h aus {own}", per_h(rate)),
         };
-        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace })
+        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace, left, need: n, rate })
     }
 
     /// Base EXP gained this session: the battle log's lines added up once it delivers them (with
@@ -1293,6 +1317,10 @@ struct Client {
     /// character the window showed then: they wait until the window's name is read and go only
     /// if it is that character (or none was known), see `Engine::market_scan`.
     restored_char: Option<Option<String>>,
+    /// The map the window showed, confirmed and fresh, when the tracker closed (`windownames`),
+    /// after a restart's pause: one read of it confirms it (see `Client::map_confirmed`). Gone
+    /// with the first map confirmed or a loading screen.
+    map_before: Option<String>,
     /// The time of its last market reading: pictures of the front feed taken earlier are read
     /// as of then (the market reading's sessions go by time and never back).
     market_t: f64,
@@ -1641,6 +1669,7 @@ impl Client {
             market_held: Default::default(),
             market_drops: Vec::new(),
             restored_char: None,
+            map_before: None,
             market_t: f64::NEG_INFINITY,
             held_from: None,
             market_lines: VecDeque::new(),
@@ -1902,6 +1931,17 @@ impl Client {
         }
     }
 
+    /// Whether the reads of the map name (`map_reads`) confirm `best`: two of them, or one where it
+    /// is the map the window showed before the tracker restarted (`map_before`). Every update
+    /// restarts the tracker, on the PC with the market server with every release, and a client
+    /// whose map is told by its minimap's picture (the classic look) may need minutes for a second
+    /// read: a vendor's sign over the minimap on 17.10.2026 15:16, and the 12 store rows read
+    /// meanwhile waited for the map (up to 1.3.155).
+    fn map_confirmed(&self, best: &str) -> bool {
+        let n = self.map_reads.iter().filter(|m| m.as_str() == best).count();
+        n >= 2 || (n >= 1 && self.map_before.as_deref().is_some_and(|m| same_map(m, best)))
+    }
+
     /// Drops the rows waiting for the map (read somewhere else than where the character is now),
     /// with a line for the market log: they never reach the server, so the log says it.
     fn drop_held(&mut self, why: &str) {
@@ -1909,6 +1949,8 @@ impl Client {
             self.market_drops.push(format!("verworfen: {} Zeilen, die auf die Map gewartet haben: {}", self.market_held.len(), why));
         }
         self.market_held.clear();
+        // The map of before the restart is no longer where the character is either.
+        self.map_before = None;
     }
 
     /// A loading screen (`fresh`: the first picture of it): another map lies behind it. The rows
@@ -1917,6 +1959,7 @@ impl Client {
     fn loading_seen(&mut self, now: f64, fresh: bool) {
         self.map_reads.clear();
         self.map_fresh = false;
+        self.map_before = None;
         self.field = None;
         self.drop_held("Ladebildschirm");
         self.held_from = Some(now);
@@ -3317,9 +3360,8 @@ fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnM
                         .iter()
                         .map(|(item, (n, npc))| {
                             let value = book.value(item, *n, *npc);
-                            let unit = npc / (*n).max(1);
-                            let mine = value / (*n).max(1);
-                            MapItem { item: item.clone(), amount: *n, per_h: *n as f64 / l.secs * 3600.0, npc: unit, market: (mine != unit).then_some(mine), zeny_per_h: value as f64 / l.secs * 3600.0 }
+                            let market = book.market.get(item).map(|m| *m as u64);
+                            MapItem { item: item.clone(), amount: *n, per_h: *n as f64 / l.secs * 3600.0, npc: npc / (*n).max(1), market, zeny_per_h: value as f64 / l.secs * 3600.0 }
                         })
                         .collect()
                 })
@@ -3481,13 +3523,21 @@ fn picture_live(frozen: bool, found: Option<bool>) -> bool {
 /// Kills of a character since it logged in on its client, and per hour over the same sliding
 /// window as the EXP rate.
 fn kill_view(c: &Client, now: f64) -> (Option<u64>, Option<f64>) {
-    let Some(since) = c.kills_since else { return (None, None) };
-    let span = (now - since).min(RATE_WINDOW);
+    if c.kills_since.is_none() {
+        return (None, None);
+    }
     // From the EXP messages all of this measurement's (also from before it was clear that the
     // character shares EXP with nobody); from the bars its own kills as counted.
-    let (n, times) = if c.kill_source == KillSource::Bars { (c.kill_session, &c.kill_times) } else { (c.exp_session, &c.exp_times) };
-    let rate = (span >= 90.0).then(|| times.iter().filter(|t| **t >= now - span).count() as f64 / span * 3600.0);
-    (Some(n), rate)
+    let n = if c.kill_source == KillSource::Bars { c.kill_session } else { c.exp_session };
+    (Some(n), kill_window(c, now).map(|(k, span)| k as f64 / span * 3600.0))
+}
+
+/// What the kills per hour rest on: the kills in the sliding window and the window's seconds,
+/// once it is 90 seconds long.
+fn kill_window(c: &Client, now: f64) -> Option<(usize, f64)> {
+    let span = (now - c.kills_since?).min(RATE_WINDOW);
+    let times = if c.kill_source == KillSource::Bars { &c.kill_times } else { &c.exp_times };
+    (span >= 90.0).then(|| (times.iter().filter(|t| **t >= now - span).count(), span))
 }
 
 struct Engine {
@@ -3994,6 +4044,13 @@ impl Engine {
         self.shops.retain(|id, _| self.wins.iter().any(|w| w.id == *id));
         for w in &self.wins {
             self.clients.entry(w.id).or_insert_with(|| Client { first_seen: now, ..Client::new(w.id) }).minimized = w.minimized;
+            let unix = chrono::Utc::now().timestamp();
+            let before = self.window_names.iter().find(|e| e.hwnd == w.id && e.fresh && (0..=MAP_RESTORE_SECS).contains(&(unix - e.saved))).map(|e| e.map.clone());
+            if let (Some(c), Some(m)) = (self.clients.get_mut(&w.id), before) {
+                if c.map.is_none() && c.map_before.is_none() && c.map_reads.is_empty() {
+                    c.map_before = Some(m);
+                }
+            }
             if let Some(i) = self.held_saved.iter().position(|h| h.hwnd == w.id) {
                 let h = self.held_saved.remove(i);
                 if let Some(c) = self.clients.get_mut(&w.id) {
@@ -4682,8 +4739,9 @@ impl Engine {
                 [a, b] if a == b => Some((*a).clone()),
                 _ => majority(&c.map_reads),
             };
-            let confirmed = best.as_ref().map_or(false, |b| c.map_reads.iter().filter(|m| *m == b).count() >= 2);
+            let confirmed = best.as_ref().is_some_and(|b| c.map_confirmed(b));
             if confirmed {
+                c.map_before = None;
                 c.map_by_minimap = from_minimap;
                 let best = best.map(|b| canonical_map(b, &known_maps));
                 // Zeny/h and the kill score belong to the map: another map starts a new
@@ -5874,7 +5932,7 @@ impl Engine {
             let (Some(name), Some(map)) = (c.name.clone(), c.map.clone()) else { continue };
             let ((base_px, job_px), level) = (c.strip_px.unwrap_or_default(), c.level.unwrap_or(0));
             let (pid, started) = c.process.unwrap_or((0, 0));
-            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
+            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, fresh: c.map_fresh, base_px, job_px, saved: unix });
         }
         // A window that has its name again (read or taken over) needs no old one any more.
         let named = |hwnd: isize| self.clients.get(&hwnd).is_some_and(|c| c.name.is_some());
@@ -6982,6 +7040,10 @@ impl Engine {
             lines_short: lines_live && st.line_share.is_some_and(|sh| sh.missing(self.cfg.tolerance_pct)),
             rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
+            exp_window: if lines_live { st.chat_window(now) } else { None },
+            bar_window: if lines_live { None } else { need_lv.and_then(|n| st.steps.rate_parts(n as f64, now)) },
+            kill_window: kill_window(c, now),
+            zeny_window: if zeny_live.is_some() { c.stats.zeny_window(now, &self.book) } else { None },
             zeny_per_h: zeny_live.or(zeny_hist.map(|h| h.0)),
             zeny_hist: if zeny_live.is_none() { zeny_hist.map(|h| (h.1, h.2)) } else { None },
             zeny_total: c.name.as_ref().and_then(|n| {
@@ -7028,6 +7090,7 @@ impl Engine {
             eta_spread: level_eta.as_ref().is_some_and(|e| e.spread),
             eta_basis: level_eta.as_ref().map(|e| e.basis()).unwrap_or_default(),
             eta_pace: level_eta.as_ref().map(|e| e.pace.clone()).unwrap_or_default(),
+            eta_calc: level_eta.as_ref().map(|e| (e.left, e.need, e.rate)),
             eta_fill: level_eta.map(|e| e.fill).unwrap_or_default(),
             level_check: c.name.as_ref().and_then(|n| self.level_runs.recent.get(n)).map_or(Vec::new(), |v| v.iter().filter_map(|d| d.summary()).collect()),
             table_check: self.needs.check(st.level, &self.cfg.base_exp_table).map(|k| k.text(st.level)),
@@ -8938,6 +9001,29 @@ mod tests {
         assert_eq!((c.kill_total, c.kill_session, c.stats.loot_zeny), (120, 30, 5000));
         assert_eq!(c.map.as_deref(), Some("Nordfeld Cave 2F"));
         assert!(!c.map_fresh, "store prices wait for a fresh read of the map");
+    }
+
+    /// After a restart one read of the map the window showed before confirms it; any other map
+    /// still needs two reads, and a loading screen or the lobby ends the shortcut (17.10.2026
+    /// 15:16: a vendor's sign over Mafioso's minimap, one read in four minutes, 12 rows waiting).
+    #[test]
+    fn the_map_of_before_a_restart_is_confirmed_by_one_read() {
+        let mut c = Client::new(5);
+        c.map_reads.push_back("Prontera Market Street".into());
+        assert!(!c.map_confirmed("Prontera Market Street"), "one read alone");
+        c.map_before = Some("Prontera Market Street".into());
+        assert!(c.map_confirmed("Prontera Market Street"));
+        let mut d = Client::new(6);
+        d.map_before = Some("Prontera Market Street".into());
+        d.map_reads.push_back("Prontera".into());
+        assert!(!d.map_confirmed("Prontera"), "another map needs its second read");
+        d.map_reads.push_back("Prontera".into());
+        assert!(d.map_confirmed("Prontera"));
+        let mut e = Client::new(7);
+        e.map_before = Some("Prontera Market Street".into());
+        e.loading_seen(3.0, true);
+        e.map_reads.push_back("Prontera Market Street".into());
+        assert!(!e.map_confirmed("Prontera Market Street"), "a loading screen lay between");
     }
 
     /// Rows that waited for the map when the tracker restarted (an update) come back to their

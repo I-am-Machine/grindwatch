@@ -26,8 +26,10 @@
 //! - `POST /api/v1/maps`: `{"install": "<id>", "client": "1.3.0", "server": null, "pieces": [...]}`
 //!   (see [`crate::mapshare::Piece`]), the map values of the trackers that share them, with the
 //!   key like prices. Each piece is checked on its own, implausible values are left out of it.
-//! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`: the maps with the median Zeny/h
-//!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
+//! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1&market=1&oc=0&own={…}`: the maps with
+//!   the median Zeny/h (at NPC prices, and at the asking tracker's prices: own prices, market
+//!   prices when `market=1`, NPC prices +24 % when `oc=1`; see `PriceBook::query`), weight/h,
+//!   base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
 //! - `POST /api/v1/name-report`: a tracker whose character's name stays unreadable sends its
 //!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
@@ -62,6 +64,7 @@
 use crate::loot::Prices;
 use crate::mapshare::{self, CharTotals, MapDetail, MapItem, MapRank, MapUpload, Piece, RankingReply};
 use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
+use crate::pricebook::PriceBook;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -415,11 +418,14 @@ pub struct HuntFilter {
     pub level_max: u32,
     /// Only characters that did not share EXP with a party.
     pub solo: bool,
+    /// How the loot is valued: the asking tracker's settings of its "Zeny" page (own prices,
+    /// market prices on or off, Overcharge; `PriceBook::query`), without its market prices.
+    pub prices: PriceBook,
 }
 
 impl Default for HuntFilter {
     fn default() -> Self {
-        Self { days: 30, server: String::new(), level_min: 0, level_max: 0, solo: false }
+        Self { days: 30, server: String::new(), level_min: 0, level_max: 0, solo: false, prices: PriceBook::from_query(None, None, None) }
     }
 }
 
@@ -432,6 +438,7 @@ impl HuntFilter {
             level_min: num("level_min").unwrap_or(0).min(1000),
             level_max: num("level_max").unwrap_or(0).min(1000),
             solo: matches!(req.param("solo"), Some("1" | "true")),
+            prices: PriceBook::from_query(req.param("market"), req.param("oc"), req.param("own")),
         }
     }
 }
@@ -878,16 +885,34 @@ fn cell(x: Option<i64>, y: Option<i64>) -> Option<(u16, u16)> {
 }
 
 /// Whether a row kept and one sent of the same item at the same price in the same store within
-/// the hour are the same piece: every option of the one with fewer is among the other's (the
-/// same piece read again, maybe with more: its enchant came later, or its window at all), and the
+/// the hour are the same piece: every option of the one with fewer is among the other's and the
+/// other has only enchantments more (the same piece read again, its enchant read later), and the
 /// cards are the same or one side read none. Two pieces whose options differ are two offers.
-fn same_piece(kept_affixes: &str, affixes: &str, kept_cards: &str, cards: &str) -> bool {
+/// Which entries are enchantments the tracker tells (`enchants`, the end of the list, from the
+/// item window's slots): the game spells some enchantments like random options ("MHP +50",
+/// "AGI +1"). Rows of trackers that did not tell go by the enchantments' names.
+fn same_piece(kept_affixes: &str, kept_enchants: Option<&str>, affixes: &str, enchants: Option<&str>, kept_cards: &str, cards: &str) -> bool {
     let contains = |big: &[String], small: &[String]| {
         let mut left = big.to_vec();
         small.iter().all(|s| left.iter().position(|b| b == s).map(|i| left.remove(i)).is_some())
     };
     let (a, b) = (split_list(kept_affixes), split_list(affixes));
-    let options = if a.len() >= b.len() { contains(&a, &b) } else { contains(&b, &a) };
+    let (big, small, big_enchants) = if a.len() >= b.len() { (&a, &b, kept_enchants) } else { (&b, &a, enchants) };
+    let told = big_enchants.map(split_list);
+    // What the fuller list has more is enchantments: a window is read whole, so other options
+    // are another piece (GeForce's +7 Nordfeld Platinum Helms at 4.499.999 z, 17.10.2026: the
+    // one without options went into the row of the one with MHP +50 | HIT +1).
+    let mut more = big.clone();
+    for x in small.iter() {
+        if let Some(i) = more.iter().position(|m| m == x) {
+            more.remove(i);
+        }
+    }
+    let enchantment = |m: &String| match &told {
+        Some(e) => e.contains(m),
+        None => crate::itemdesc::is_enchant(m),
+    };
+    let options = contains(big, small) && more.iter().all(enchantment);
     let (c, d) = (split_list(kept_cards), split_list(cards));
     let mut sorted = (c.clone(), d.clone());
     sorted.0.sort();
@@ -1560,6 +1585,18 @@ impl Db {
         out
     }
 
+    /// The price book the loot of `items` is valued with: the question's settings and own prices
+    /// (an item's own price whatever the case of its name) and the market prices of the items.
+    fn price_book(&self, items: &[String], prices: &PriceBook, server: &str, now: i64) -> PriceBook {
+        let own: HashMap<String, u32> = prices.custom.iter().map(|(item, p)| (item.to_lowercase(), *p)).collect();
+        let market = self.market_values(items.iter().cloned(), server, now);
+        PriceBook {
+            custom: items.iter().filter_map(|item| Some((item.clone(), *own.get(&item.to_lowercase())?))).collect(),
+            market: market.into_iter().filter_map(|(item, v)| Some((item, v?.min(u32::MAX as u64) as u32))).collect(),
+            ..prices.clone()
+        }
+    }
+
     /// Every character's totals per map (map key -> (map, characters)) for the pieces of the
     /// last `days` days that pass the filter; `map_key` limits it to one map.
     fn hunt_totals(&self, f: &HuntFilter, map_key: Option<&str>, now: i64) -> Result<BTreeMap<String, (String, Vec<CharTotals>)>, String> {
@@ -1612,7 +1649,7 @@ impl Db {
                 chars.insert(k, (map, t));
             }
         }
-        // The loot of each character, valued at NPC and at market prices.
+        // The loot of each character, valued at NPC prices and at the prices asked for.
         let mut loot: Vec<(Key, String, u64, u64)> = Vec::new();
         {
             let mut st = self
@@ -1630,11 +1667,12 @@ impl Db {
                 loot.push(row.map_err(|e| e.to_string())?);
             }
         }
-        let market = self.market_values(loot.iter().map(|l| l.1.clone()), &f.server, now);
+        let items: Vec<String> = loot.iter().map(|l| l.1.clone()).collect();
+        let book = self.price_book(&items, &f.prices, &f.server, now);
         for (k, item, amount, npc) in loot {
             if let Some((_, t)) = chars.get_mut(&k) {
                 t.zeny_npc += npc as f64;
-                t.zeny_market += market.get(&item).copied().flatten().map_or(npc as f64, |m| (m as f64 * amount as f64).min(MAX_VALUE));
+                t.zeny_market += (book.value(&item, amount, npc) as f64).min(MAX_VALUE);
             }
         }
         let mut maps: BTreeMap<String, (String, Vec<CharTotals>)> = BTreeMap::new();
@@ -1675,14 +1713,14 @@ impl Db {
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .collect();
-        let market = self.market_values(rows.iter().map(|r| r.0.clone()), &f.server, now);
+        let names: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+        let book = self.price_book(&names, &f.prices, &f.server, now);
         let hours = (loot_secs / 3600.0).max(1e-9);
         let mut items: Vec<MapItem> = rows
             .into_iter()
             .map(|(item, amount, npc)| {
-                let m = market.get(&item).copied().flatten();
-                let value = m.map_or(npc as f64, |m| m as f64 * amount as f64);
-                MapItem { npc: npc / amount.max(1), market: m, per_h: amount as f64 / hours, zeny_per_h: value / hours, amount, item }
+                let value = book.value(&item, amount, npc) as f64;
+                MapItem { npc: npc / amount.max(1), market: book.market.get(&item).map(|m| *m as u64), per_h: amount as f64 / hours, zeny_per_h: value / hours, amount, item }
             })
             .collect();
         items.sort_by(|a, b| b.zeny_per_h.total_cmp(&a.zeny_per_h).then(b.amount.cmp(&a.amount)));
@@ -1802,16 +1840,16 @@ impl Db {
             // on 17.10.2026 the user opened all 12 item windows of a store of 3 kinds of shoes, 4
             // pieces each, with 2 Archeologist's Shoes at 100,000 z, 2 Guard's Boots at 300,000 z
             // and 3 Hill Patrol Boots at 250,000 z, and the server kept 6 of the 10 pieces sent.
-            let group: Vec<(i64, String, String)> = {
+            let group: Vec<(i64, String, String, Option<String>)> = {
                 let mut st = tx
-                    .prepare("SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8 ORDER BY id")
+                    .prepare("SELECT id, affixes, cards, enchants FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8 ORDER BY id")
                     .map_err(|e| e.to_string())?;
                 let rows = st
-                    .query_map(params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .query_map(params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                     .map_err(|e| e.to_string())?;
                 rows.filter_map(Result::ok).collect()
             };
-            let same = group.iter().find(|(_, a, c)| same_piece(a, &affixes, c, &cards)).cloned();
+            let same = group.iter().find(|(_, a, c, e)| same_piece(a, e.as_deref(), &affixes, enchants.as_deref(), c, &cards)).map(|(id, a, c, _)| (*id, a.clone(), c.clone()));
             let piece = if group.is_empty() { String::new() } else { [affixes.as_str(), cards.as_str()].join("\u{1}") };
             let n = if same.is_some() {
                 0
@@ -1869,6 +1907,11 @@ impl Db {
                 // enchants; the cards from the item window's title where the list cut the name):
                 // a fuller list replaces the one kept, a shorter one never does.
                 if !affixes.is_empty() || !cards.is_empty() || o.checked {
+                    // More pieces alike of that offer (the tracker counts them as their windows
+                    // are read): the row keeps the most.
+                    if let (Some((id, _, _)), true, Some(a)) = (&same, o.checked, o.amount) {
+                        tx.execute("UPDATE obs SET amount = max(ifnull(amount, 0), ?1) WHERE id = ?2", params![a as i64, id]).map_err(|e| e.to_string())?;
+                    }
                     if let Some((id, old_affixes, old_cards)) = same {
                         let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
                         // The enchantments among them as the row whose options are kept says.
@@ -3640,15 +3683,17 @@ mod tests {
         assert_eq!(offers.last().unwrap().shop, "B> Hammer");
         assert_eq!(offers.iter().find(|x| x.shop == "Cheap Hammers").unwrap().map, "prontera");
         assert_eq!(db.offers("nothing", 7, "", now, 60).unwrap(), None);
-        // The merchant and, read later from the item window, the options of the piece.
-        let wand = |affixes: &[&str]| Observation {
+        // The merchant and the options of the piece from its item window; its enchantment, read
+        // from the slot later, fills up the row.
+        let wand = |affixes: &[&str], enchants: &[&str]| Observation {
             merchant: Some("Shopkeeper_7".into()),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
             seen_at: now - 30,
             ..o("Arc Wand", 2_599_999, StoreKind::Vending, 30)
         };
-        assert_eq!(db.insert(INSTALL, &[wand(&[])], now).unwrap().accepted, 1);
-        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23", "Variable Casting Time -10%"])], now).unwrap().duplicates, 1, "the same row");
+        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23"], &[])], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[wand(&["MATK +23", "Variable Casting Time -10%"], &["Variable Casting Time -10%"])], now).unwrap().duplicates, 1, "the same row");
         let offers = db.offers("Arc Wand", 7, "", now, 60).unwrap().unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].merchant, "Shopkeeper_7");
@@ -3671,9 +3716,9 @@ mod tests {
         assert_eq!(both("%", "matk"), Vec::<String>::new(), "no pattern from the name");
         // A piece with cards: kept with the item, found by a card's name, also with options.
         let skel = "Archer Skeleton Card".to_string();
-        let bow = Observation { merchant: Some("Bow_Shop".into()), cards: vec![skel.clone(), skel.clone(), "Elunium".into()], seen_at: now - 5, ..o("+9 Gakkung Bow", 1_500_000, StoreKind::Vending, 5) };
+        let bow = Observation { merchant: Some("Bow_Shop".into()), cards: vec![skel.clone(), skel.clone(), "Elunium".into()], affixes: vec!["ATK +29".into()], seen_at: now - 5, ..o("+9 Gakkung Bow", 1_500_000, StoreKind::Vending, 5) };
         assert_eq!(db.insert(INSTALL, &[bow.clone()], now).unwrap().accepted, 1, "no card among them: the cards go, the price stays");
-        let bow = Observation { cards: vec![skel.clone(), skel.clone()], affixes: vec!["ATK +29".into()], ..bow };
+        let bow = Observation { cards: vec![skel.clone(), skel.clone()], ..bow };
         assert_eq!(db.insert(INSTALL, &[bow], now).unwrap().duplicates, 1);
         let offers = db.offers("+9 Gakkung Bow", 7, "", now, 60).unwrap().unwrap();
         assert_eq!((offers[0].cards.clone(), offers[0].affixes.clone()), (vec![skel.clone(), skel.clone()], vec!["ATK +29".to_string()]), "cards and options go with the row");
@@ -4419,6 +4464,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// Two pieces of one merchant at one price with other options are two offers (GeForce's +7
+    /// Nordfeld Platinum Helms, 17.10.2026: the one without options went into the other's row);
+    /// more pieces alike raise the number; an enchantment read later fills up its piece's row.
+    #[test]
+    fn pieces_with_other_options_are_rows_of_their_own() {
+        let path = temp_db("pieces-options");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let mut db = Db::open(&path).unwrap();
+        let helm = |affixes: &[&str], enchants: &[&str], amount: u32| Observation {
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
+            amount: Some(amount),
+            seen_at: now - 60,
+            ..o("+7 Nordfeld Platinum Helm", 4_499_999, StoreKind::Vending, 60)
+        };
+        let rows = |db: &Db| -> Vec<(String, Option<i64>)> {
+            db.conn.prepare("SELECT affixes, amount FROM obs ORDER BY affixes").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(db.insert(INSTALL, &[helm(&[], &[], 1)], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[helm(&["MHP +50", "HIT +1"], &[], 1)], now).unwrap().accepted, 1, "another piece");
+        assert_eq!(rows(&db), [(String::new(), Some(1)), ("MHP +50 | HIT +1".to_string(), Some(1))]);
+        // The fourth helm without options read: one offer, four of them.
+        assert_eq!(db.insert(INSTALL, &[helm(&[], &[], 4)], now).unwrap().duplicates, 1);
+        assert_eq!(rows(&db), [(String::new(), Some(4)), ("MHP +50 | HIT +1".to_string(), Some(1))]);
+        // The second helm's slot read later: its row takes the enchantment, no new row.
+        assert_eq!(db.insert(INSTALL, &[helm(&["MHP +50", "HIT +1", "AGI +1"], &["AGI +1"], 1)], now).unwrap().duplicates, 1);
+        assert_eq!(rows(&db), [(String::new(), Some(4)), ("MHP +50 | HIT +1 | AGI +1".to_string(), Some(1))]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// Shields and hats carry no options, only the Nordfeld helm does (the user, 17.10.2026):
     /// their rows are kept without the item window, the helm's is not.
     #[test]
@@ -4485,24 +4561,35 @@ mod tests {
         assert_eq!(offers, 15);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
-        assert!(same_piece("DEF +15", "DEF +15 | MDEF +2", "", "") && same_piece("A | B", "B | A", "", ""));
-        assert!(!same_piece("MHP +188 | FLEE +15", "MHP +194 | FLEE +14", "", "") && !same_piece("A | A", "A | B", "", ""));
+        // More options than the row kept are another piece (a window is read whole); only an
+        // enchantment read later makes the same piece fuller.
+        assert!(same_piece("DEF +15", None, "DEF +15 | Swordsman's Essence Lv.1", None, "", "") && same_piece("A | B", None, "B | A", None, "", ""));
+        assert!(!same_piece("DEF +15", None, "DEF +15 | MDEF +2", Some(""), "", ""));
+        // What the tracker told: "MHP +50" is an enchantment's name too, but here no slot gave it.
+        assert!(!same_piece("", None, "MHP +50 | HIT +1", Some(""), "", "") && same_piece("MHP +50", Some(""), "MHP +50 | AGI +1", Some("AGI +1"), "", ""));
+        assert!(!same_piece("MHP +188 | FLEE +15", None, "MHP +194 | FLEE +14", None, "", "") && !same_piece("A | A", None, "A | B", None, "", ""));
     }
 
-    /// Options sent again for the same row: the fuller list stays, whatever comes first.
+    /// A piece sent again with its enchantment read later: its row takes the fuller list, and
+    /// the piece sent once more as before changes nothing.
     #[test]
     fn options_sent_again_fill_up() {
         let path = temp_db("fuller");
         let now = chrono::Utc::now().timestamp();
         let mut db = Db::open(&path).unwrap();
-        let row = |affixes: &[&str]| Observation { affixes: affixes.iter().map(|a| a.to_string()).collect(), seen_at: now - 30, ..o("Guard", 400_000, StoreKind::Vending, 30) };
-        let kept = |db: &Db| -> String { db.conn.query_row("SELECT affixes FROM obs", [], |r| r.get(0)).unwrap() };
+        let row = |affixes: &[&str], enchants: &[&str]| Observation {
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(enchants.iter().map(|a| a.to_string()).collect()),
+            seen_at: now - 30,
+            ..o("Guard", 400_000, StoreKind::Vending, 30)
+        };
+        let kept = |db: &Db| -> Vec<String> { db.conn.prepare("SELECT affixes FROM obs").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect() };
         let long = ["DEF +15", "MDEF +2", "Swordsman's Essence Lv.1"];
-        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
-        assert_eq!(db.insert(INSTALL, &[row(&long)], now).unwrap().duplicates, 1);
-        assert_eq!(kept(&db), long.join(AFFIX_SEP), "the enchant came later");
-        db.insert(INSTALL, &[row(&["DEF +15"])], now).unwrap();
-        assert_eq!(kept(&db), long.join(AFFIX_SEP), "a shorter list never replaces");
+        db.insert(INSTALL, &[row(&["DEF +15", "MDEF +2"], &[])], now).unwrap();
+        assert_eq!(db.insert(INSTALL, &[row(&long, &["Swordsman's Essence Lv.1"])], now).unwrap().duplicates, 1);
+        assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "the enchant came later");
+        assert_eq!(db.insert(INSTALL, &[row(&long, &["Swordsman's Essence Lv.1"])], now).unwrap().duplicates, 1);
+        assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "sent again as it is");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         assert_eq!(fuller("A | B", "B | A | C"), "B | A | C");
@@ -4781,7 +4868,9 @@ mod tests {
         let place = |who: &str| offers.iter().find(|x| x.merchant == who).and_then(|x| x.pos);
         assert_eq!((place("Seller_1"), place("Seller_2")), (Some((152, 87)), Some((160, 95))));
         srv.stop();
-        // A search hit linked to the store opened later gets the store's place.
+        // A search hit linked to the store opened later (within the hour: the middle of one) gets
+        // the store's place.
+        let now = now.div_euclid(3600) * 3600 + 1800;
         let path = temp_db("poslink");
         let mut db = Db::open(&path).unwrap();
         let hit = |item: &str, price: u64| Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 300, ..o(item, price, StoreKind::Vending, 300) };
@@ -5179,6 +5268,29 @@ mod tests {
         assert!((d.items[1].per_h - 525.0).abs() < 1e-6);
         assert_eq!(d.items[0].market, Some(100_000));
         assert!(elunium < 100_000.0);
+
+        // Asked with the settings of a "Zeny" page with market prices off and Overcharge on: all
+        // loot at NPC prices +24 %, the Elunium too; the market price still comes along.
+        let npc: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?market=0&oc=1").body).unwrap();
+        let g = npc.maps.iter().find(|m| m.map == field).unwrap();
+        assert!(near(g.zeny_market_per_h, 600.0 * jellopy * 1.24), "{:?}", g.zeny_market_per_h);
+        assert!(near(g.zeny_npc_per_h, 600.0 * jellopy));
+        let anna = g.points.iter().find(|p| p.class.as_deref() == Some("Priest")).unwrap();
+        assert!(near(anna.zeny_per_h, (300.0 * jellopy + elunium) * 1.24), "{:?}", anna.zeny_per_h);
+        let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field&market=0&oc=1").body).unwrap();
+        let elu = d.items.iter().find(|i| i.item == "Elunium").unwrap();
+        assert_eq!(elu.market, Some(100_000));
+        assert!((elu.zeny_per_h - (elunium * 1.24).floor() / 4.0).abs() < 1.0, "{}", elu.zeny_per_h);
+        // An own price counts first, whatever the case of the name: Jellopy at 1000 each.
+        let own = format!("/api/v1/maps?market=1&oc=1&own={}", market_net::enc(r#"{"jellopy":1000}"#));
+        let mine: RankingReply = serde_json::from_str(&get(&url, &own).body).unwrap();
+        let g = mine.maps.iter().find(|m| m.map == field).unwrap();
+        // anna 300 Jellopy + the Elunium at its market price, bert and the other anna 600 Jellopy.
+        assert!(near(g.zeny_market_per_h, 600_000.0), "{:?}", g.zeny_market_per_h);
+        assert!(near(g.points.iter().find(|p| p.class.as_deref() == Some("Priest")).unwrap().zeny_per_h, 400_000.0));
+        let d: MapDetail = serde_json::from_str(&get(&url, &format!("/api/v1/maps/detail?map=prontera%20field&{}", own.split_once('?').unwrap().1)).body).unwrap();
+        assert_eq!(d.items[0].item, "Jellopy");
+        assert!((d.items[0].zeny_per_h - 525_000.0).abs() < 1.0, "{}", d.items[0].zeny_per_h);
         assert_eq!(get(&url, "/api/v1/maps/detail?map=Nirgendwo").status, 404);
         assert_eq!(get(&url, "/api/v1/maps/detail").status, 400);
         let health: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/health").body).unwrap();
