@@ -666,12 +666,20 @@ fn loot_map_names(conn: &Connection, path: &std::path::Path, distrust: &HashSet<
 /// Gear kept from before 1.3.14 without its item window read: rows with options (the window
 /// was read for them) are marked so, the rest goes, once, with a copy of the database before
 /// (`markt-vor-ausruestung.sqlite`). A price of gear says nothing with its options unknown.
+/// Once: the copy says it ran. Until 1.3.137 it ran at every start, and every release took out
+/// what came in rightly without a window since (Subjugation Team's Armor below +9, and from
+/// 1.3.136 on the accessories and headgear of `gear::bare`): Spiritsell's armor of 12:15 on
+/// 17.10.2026 was gone at the restart of 12:26. Gear without options or enchants is no such row.
 fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let backup = path.with_file_name("markt-vor-ausruestung.sqlite");
+    if backup.exists() {
+        return Ok(());
+    }
     let items: Vec<String> = conn
         .prepare("SELECT DISTINCT item FROM obs WHERE checked = 0")
         .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
         .map_err(|e| e.to_string())?;
-    let gear: Vec<String> = items.into_iter().filter(|i| crate::gear::is_gear(i)).map(|i| i.to_lowercase()).collect();
+    let gear: Vec<String> = items.into_iter().filter(|i| crate::gear::is_gear(i) && !crate::gear::bare(i)).map(|i| i.to_lowercase()).collect();
     if gear.is_empty() {
         return Ok(());
     }
@@ -683,10 +691,7 @@ fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), St
     if doomed == 0 {
         return Ok(());
     }
-    let backup = path.with_file_name("markt-vor-ausruestung.sqlite");
-    if !backup.exists() {
-        conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
-    }
+    conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
     for key in &gear {
         conn.execute("DELETE FROM obs WHERE item_key = ?1 AND checked = 0", params![key]).map_err(|e| e.to_string())?;
     }
@@ -956,14 +961,7 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], wind
             }
             .map_err(|e| e.to_string())?;
         }
-        // The rows just stored for that store were the same pieces: they go.
-        let linked: BTreeSet<(String, i64)> = theirs.iter().map(|t| (t.1.clone(), t.2)).collect();
-        for r in rows.iter().filter(|r| linked.contains(&(r.key.clone(), r.price))) {
-            tx.execute("DELETE FROM obs WHERE id = ?1", params![r.id]).map_err(|e| e.to_string())?;
-            tx.execute("UPDATE items SET count = max(count - 1, 0) WHERE item_key = ?1", params![r.key]).map_err(|e| e.to_string())?;
-            gone += 1;
-        }
-        // Which store it was: the merchant's other rows of then get its title.
+        // Which store it was.
         let (merchant, map, title) = if search {
             let (merchant, map): (String, String) = tx.query_row("SELECT merchant, map FROM obs WHERE id = ?1", params![theirs[0].0], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
             (merchant, map, rows[0].shop.clone())
@@ -971,6 +969,32 @@ fn link_search_and_store(tx: &rusqlite::Transaction, inserted: &[Inserted], wind
             let title: String = tx.query_row("SELECT shop FROM obs WHERE id = ?1", params![theirs[0].0], |r| r.get(0)).map_err(|e| e.to_string())?;
             (rows[0].merchant.clone(), rows[0].map.clone(), title)
         };
+        // The rows just stored for that store were the same pieces: within the same hour they are
+        // the same offer and go. Seen in another hour they are a sighting of their own and stay,
+        // with what the link told (the title, or the merchant and map): the store's rows read at
+        // 12:17 on 17.10.2026 went for a search hit of 18:13 the day before, and the market lost
+        // that the offers still stood.
+        let hour_of: BTreeMap<(String, i64), Vec<i64>> = theirs.iter().fold(BTreeMap::new(), |mut m, t| {
+            m.entry((t.1.clone(), t.2)).or_default().push(t.4.div_euclid(3600));
+            m
+        });
+        for r in rows.iter() {
+            let Some(hours) = hour_of.get(&(r.key.clone(), r.price)) else { continue };
+            let kept = !hours.contains(&r.seen_at.div_euclid(3600))
+                && if search {
+                    tx.execute("UPDATE OR IGNORE obs SET merchant = ?1, map = ?2, source = ?3 WHERE id = ?4", params![merchant, map, SEARCH_AND_STORE, r.id])
+                } else {
+                    tx.execute("UPDATE OR IGNORE obs SET shop = ?1, source = ?2 WHERE id = ?3", params![title, SEARCH_AND_STORE, r.id])
+                }
+                .map_err(|e| e.to_string())?
+                    == 1;
+            if !kept {
+                tx.execute("DELETE FROM obs WHERE id = ?1", params![r.id]).map_err(|e| e.to_string())?;
+                tx.execute("UPDATE items SET count = max(count - 1, 0) WHERE item_key = ?1", params![r.key]).map_err(|e| e.to_string())?;
+                gone += 1;
+            }
+        }
+        // The merchant's other rows of then get its title.
         let times = rows.iter().map(|r| r.seen_at).chain(theirs.iter().map(|t| t.4)).collect();
         gone += spread_title(tx, &Pair { server: server.clone(), kind, merchant, map, title, times }, &fresh)?;
     }
@@ -4285,7 +4309,8 @@ mod tests {
         drop(db);
         let db = Db::open(&path).unwrap();
         let kept: Vec<(String, i64)> = db.conn.prepare("SELECT item_key, checked FROM obs ORDER BY item_key").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
-        assert_eq!(kept, [("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0)]);
+        // The Subjugation Team's Armor came in rightly without a window (`gear::bare`) and stays.
+        assert_eq!(kept, [("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0), ("subjugation team's armor".to_string(), 0)]);
         assert!(path.with_file_name("markt-vor-ausruestung.sqlite").exists());
         assert_eq!(db.item_name("blade").unwrap(), None, "left the item list");
         drop(db);
@@ -4317,7 +4342,8 @@ mod tests {
     /// first, the other fills in what it lacked; two stores that fit link nothing.
     #[test]
     fn shop_search_and_opened_store_become_one() {
-        let now = chrono::Utc::now().timestamp();
+        // The middle of an hour: the hit and the store read 4 minutes apart lie in one hour.
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
         let hit = |shop: &str, item: &str, price: u64| Observation { shop: Some(shop.into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 300, ..o(item, price, StoreKind::Vending, 300) };
         let opened = |merchant: &str, item: &str, price: u64| Observation { shop: None, merchant: Some(merchant.into()), map: Some("Prontera Market Street".into()), seen_at: now - 60, ..o(item, price, StoreKind::Vending, 60) };
         let rows = |db: &Db| -> Vec<(String, String, String, String, i64)> {
@@ -4369,6 +4395,35 @@ mod tests {
         }
     }
 
+    /// A hit of the shop search and the store opened in another hour (lessMA's "Nord", hit on
+    /// 16.10.2026 18:13, store read 17.10. 12:17): one store, but two sightings. The hit gets the
+    /// merchant and map, the store's rows the title, and both stay: before, the store's rows went
+    /// as the hit's pieces and the market kept only the day before.
+    #[test]
+    fn a_store_seen_hours_after_its_search_hit_keeps_its_rows() {
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let hit = |item: &str, price: u64| Observation { shop: Some("Nord".into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 18 * 3600, ..o(item, price, StoreKind::Vending, 18 * 3600) };
+        let opened = |item: &str, price: u64| Observation { shop: None, merchant: Some("lessMA".into()), map: Some("Prontera Market Street".into()), seen_at: now - 60, ..o(item, price, StoreKind::Vending, 60) };
+        let path = temp_db("link-hours");
+        let mut db = Db::open(&path).unwrap();
+        db.insert(INSTALL, &[hit("Elemental Converter (Earth)", 19_000), hit("Elemental Converter (Wind)", 19_000)], now).unwrap();
+        let rep = db.insert(INSTALL, &[opened("Elemental Converter (Earth)", 19_000), opened("Elemental Converter (Wind)", 19_000), opened("Iron Ore", 1_750)], now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (3, 0), "{rep:?}");
+        let r: Vec<(String, String, String, i64)> = db
+            .conn
+            .prepare("SELECT item_key, shop, merchant, seen_at FROM obs ORDER BY item_key, seen_at")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(r.len(), 5, "{r:?}");
+        assert!(r.iter().all(|x| x.1 == "Nord" && x.2 == "lessMA"), "{r:?}");
+        assert_eq!(r.iter().filter(|x| x.3 == now - 60).count(), 3, "today's sightings stay: {r:?}");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// A store's title found by the shop search goes to every row of the merchant read at that
     /// look, in later uploads too; a title known for one merchant needs one piece in common with
     /// a later hit; without a piece in common, or with a title two merchants had, nothing moves.
@@ -4400,17 +4455,22 @@ mod tests {
         // Seller_2 sells a Jellopy for 10 too.
         db.insert(INSTALL, &[opened("Seller_2", "Jellopy", 10, 7000), opened("Seller_2", "Emperium", 9_000_000, 7000)], now).unwrap();
         db.insert(INSTALL, &[hit("Dungeon Stuff", "Elunium", 95_000, 3600), hit("Dungeon Stuff", "Oridecon", 80_000, 3600)], now).unwrap();
+        // The hits came an hour after the look: a sighting of their own, with the merchant now.
         for item in ["Elunium", "Oridecon"] {
-            assert_eq!(row(&db, item, if item == "Elunium" { 95_000 } else { 80_000 }), [("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), Some(152))]);
+            assert_eq!(
+                row(&db, item, if item == "Elunium" { 95_000 } else { 80_000 }),
+                [("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), Some(152)), ("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), None)]
+            );
         }
         assert_eq!(row(&db, "Phracon", 500), [("Dungeon Stuff".to_string(), "Seller_1".to_string(), String::new(), Some(152))], "the same look, another upload");
         assert!(row(&db, "Emperium", 9_000_000).iter().all(|r| r.0.is_empty()), "another merchant's store keeps no title");
         // A later hit of the title with one piece: Seller_1's Jellopy, not Seller_2's.
         let rep = db.insert(INSTALL, &[hit("Dungeon Stuff", "Jellopy", 10, 600)], now).unwrap();
-        assert_eq!((rep.accepted, rep.duplicates), (0, 1), "the same piece");
+        assert_eq!((rep.accepted, rep.duplicates), (1, 0), "the same piece, seen hours later");
         let j = row(&db, "Jellopy", 10);
-        assert_eq!(j.len(), 2);
+        assert_eq!(j.len(), 3);
         assert!(j.contains(&("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), Some(152))), "{j:?}");
+        assert!(j.contains(&("Dungeon Stuff".to_string(), "Seller_1".to_string(), SEARCH_AND_STORE.to_string(), None)), "{j:?}");
         assert!(j.contains(&(String::new(), "Seller_2".to_string(), String::new(), Some(152))), "{j:?}");
         // A hit of the title with a piece the merchant did not have: stays a hit.
         db.insert(INSTALL, &[hit("Dungeon Stuff", "Steel", 24_000, 600)], now).unwrap();
@@ -4480,7 +4540,9 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         let of = |item: &str| all.iter().find(|r| r.0 == item).map(|r| (r.1.as_str(), r.2.as_str(), r.3.as_str()));
-        assert_eq!(all.len(), 7, "the hit is the token: {all:?}");
+        // The hit of the token came hours after the look: it stays, with the merchant.
+        assert_eq!(all.len(), 8, "the hit is the token: {all:?}");
+        assert_eq!(all.iter().filter(|r| r.0 == "Advanced Boulder Dwarf Token" && r.2 == "Alabasta" && r.3 == SEARCH_AND_STORE).count(), 2, "{all:?}");
         assert_eq!(of("Advanced Boulder Dwarf Token"), Some(("Nordfeldshop b...", "Alabasta", SEARCH_AND_STORE)));
         assert_eq!(of("Peco Peco Card"), Some(("Nordfeldshop b...", "Alabasta", "")));
         assert_eq!(of("+5 Hill Patrol Boots"), Some(("Nordfeldshop b...", "Alabasta", "")));
