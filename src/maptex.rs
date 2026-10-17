@@ -270,12 +270,34 @@ impl Bank {
     }
 
     /// The map whose picture the minimap (`cells`) is, when one is close and no other map's is.
+    /// The best picture drawn again under other codes counts as one picture with their names
+    /// (`drawn_name`).
     pub fn name(&self, live: &[u8]) -> Option<&str> {
         let ranked = self.ranked(live);
         let (best, i) = *ranked.first()?;
-        let map = self.pictures[i].map.as_deref()?;
-        let other = ranked.iter().find(|(_, j)| self.pictures[*j].map.as_deref() != Some(map)).map_or(-1.0, |(s, _)| *s);
+        let drawn: Vec<usize> = ranked.iter().take_while(|(s, _)| best - s < MIN_LEAD).map(|&(_, j)| j).filter(|&j| j == i || self.twins(i, j)).collect();
+        let map = self.drawn_name(&drawn)?;
+        let other = ranked.iter().find(|(_, j)| !drawn.contains(j) && self.pictures[*j].map.as_deref() != Some(map)).map_or(-1.0, |(s, _)| *s);
         (best >= MIN_MATCH && best - other >= MIN_LEAD).then_some(map)
+    }
+
+    /// The name of one picture drawn under several codes (`drawn`): their one name, or the town
+    /// among them when all the others are fields. The client draws event fields on a town's
+    /// picture: Lutie Plaza (ztw_evt03, a Christmas field with Christmas Porings) is Prontera
+    /// Market Street's picture pixel for pixel, and without the name box (the classic look) the
+    /// market stayed unnamed and every store row read there waited in vain (17.10.2026). The
+    /// town stands always, the event field only during its event. Two towns, or a picture
+    /// without one name, name nothing.
+    fn drawn_name(&self, drawn: &[usize]) -> Option<&str> {
+        let names: BTreeSet<&str> = drawn.iter().map(|&j| self.pictures[j].map.as_deref()).collect::<Option<_>>()?;
+        if names.len() == 1 {
+            return names.into_iter().next();
+        }
+        let towns: Vec<&str> = names.iter().copied().filter(|n| crate::mapnames::is_town(n)).collect();
+        match towns.as_slice() {
+            [town] if names.iter().all(|n| n == town || crate::mapnames::kind(n) == "field") => Some(town),
+            _ => None,
+        }
     }
 
     /// The map of the minimap at `at` in `frame`.
@@ -568,6 +590,49 @@ mod tests {
         assert_eq!(told.iter().filter(|c| c.starts_with("prt_fild")).count(), 12, "{told:?}");
         for one in ["Prontera Market Street", "Payon Cave 1F", "Nordfeld Cave 2F", "Prontera"] {
             assert!(!bank.several(one), "{one}");
+        }
+    }
+
+    /// With the game installed: a picture the client draws for maps of several names. The
+    /// market's picture is Lutie Plaza's too (a Christmas field), and the market is named by it,
+    /// drawn as the client draws it; pictures shared by two towns name nothing.
+    #[test]
+    fn a_town_drawn_again_for_an_event_field_is_the_town() {
+        let Some(path) = itemicons::grf_file() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        let mut shared = Vec::new();
+        for i in 0..bank.pictures.len() {
+            let drawn: Vec<usize> = (0..bank.pictures.len()).filter(|&j| j == i || bank.twins(i, j)).collect();
+            let names: BTreeSet<Option<&str>> = drawn.iter().map(|&j| bank.pictures[j].map.as_deref()).collect();
+            if names.len() > 1 && drawn[0] == i {
+                let codes: Vec<&str> = drawn.iter().map(|&j| bank.pictures[j].code.as_str()).collect();
+                shared.push(format!("{codes:?} {names:?} -> {:?}", bank.drawn_name(&drawn)));
+            }
+        }
+        println!("{}", shared.join("\n"));
+        let mut file = MAP_DIR.to_vec();
+        file.extend_from_slice(b"prt_mk.bmp");
+        let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
+        let live = cells(&drawn(&icon), (0, 0)).unwrap();
+        assert_eq!(bank.name(&live), Some("Prontera Market Street"), "{shared:#?}");
+    }
+
+    /// With the game installed: the market as the classic look shows it (Mafioso, 17.10.2026),
+    /// without a name box and with the magnifier under the minimap lost on the paving in a and b,
+    /// is Prontera Market Street. Before, every store row read there waited for a map in vain.
+    #[test]
+    fn the_market_in_the_classic_look_is_named() {
+        crate::skip_without_fixtures!();
+        let Some(path) = itemicons::grf_file() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        for (file, found) in [("minimap_classic_market_a", false), ("minimap_classic_market_b", false), ("minimap_classic_market_c", true)] {
+            let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(format!("{file}.png"))).unwrap();
+            assert_eq!(crate::minimap::find(&f).is_some(), found, "{file}");
+            let at = crate::minimap::locate(&f).unwrap_or_else(|| panic!("{file}: keine Minimap"));
+            assert_eq!(at, (f.w - 144, 16), "{file}");
+            assert_eq!(bank.lookup(&f, at), Some("Prontera Market Street"), "{file}");
         }
     }
 }

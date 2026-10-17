@@ -4257,7 +4257,7 @@ impl Engine {
         // waited for the map from 15:57 on (5 of 19 pictures of the market found the box, the
         // usual place read 19).
         // Nor there: under the minimap where it was found (a picture with more above the game's).
-        let minimap = grindwatch::minimap::find(&frame);
+        let minimap = grindwatch::minimap::locate(&frame);
         let usual = match (label, loading || confirming) {
             (None, false) => hud::usual_map_label(&frame).or_else(|| minimap.and_then(|at| hud::map_label_under(&frame, at))),
             _ => None,
