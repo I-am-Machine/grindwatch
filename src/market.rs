@@ -1530,11 +1530,17 @@ impl Worker {
         };
         show(&crate::funnel::FunnelState::Starting);
         let spawned = std::thread::Builder::new().name("markt-funnel".into()).spawn(move || {
-            let r = crate::funnel::open(port, &show);
+            let (r, name) = crate::funnel::open(port, &show);
             show(&r);
             busy.store(false, std::sync::atomic::Ordering::SeqCst);
-            if let crate::funnel::FunnelState::Public(url) = &r {
-                crate::funnel::watch(url, port, &ctl, &busy, &log, &show, &reach);
+            // Also when the funnel command failed or gave no answer: Funnel may stand from before,
+            // the watch looks and sets it up again if players do not get through.
+            if let Some((url, sure)) = crate::funnel::watch_target(&r, name) {
+                let why = match &r {
+                    crate::funnel::FunnelState::Failed(e) if !sure => Some(e.clone()),
+                    _ => None,
+                };
+                crate::funnel::watch(&url, port, &ctl, &busy, &log, &show, &reach, why.as_deref());
             }
         });
         if spawned.is_err() {

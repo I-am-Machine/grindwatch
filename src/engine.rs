@@ -2693,8 +2693,16 @@ const MINIMAP_LEARN_AFTER: f64 = 5.0;
 
 /// The map of the minimap at `at` by its picture, if it is known and no other map looks alike:
 /// learnt next to its name (`book`), else among the client's own minimap pictures (`maptex`).
+/// Not located (`minimap::locate`: on Prontera's light paving the magnifier is lost and the
+/// coordinates under it often do not read either): where the client draws it, named only by the
+/// client's own pictures, whose match itself shows a minimap there (the market comes to 0.86,
+/// lobby pictures to 0.46 at most). Mafioso's store rows in the classic look waited for a map
+/// after every restart on 17.10.2026 (11:25 23 rows, 12:52 9 rows), standing where the digits
+/// did not read.
 fn by_minimap_at(frame: &Rgba, at: Option<(u32, u32)>, book: &grindwatch::minimap::MapBook) -> Option<String> {
-    let at = at?;
+    let Some(at) = at else {
+        return grindwatch::minimap::usual_place(frame).and_then(|u| grindwatch::maptex::lookup(frame, u));
+    };
     grindwatch::minimap::print(frame, at).and_then(|p| book.lookup(&p).map(str::to_string)).or_else(|| grindwatch::maptex::lookup(frame, at))
 }
 
