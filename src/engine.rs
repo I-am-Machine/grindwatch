@@ -2442,11 +2442,20 @@ fn death_undone(inc: &Incident, c: &Client, at: f64) -> Option<bool> {
 /// The rows a market reading hands on (`Outcome::rows`) as observations for the market thread:
 /// the store's kind, title, merchant and place, the map as known (none: they wait for it), the
 /// character that read them, and whether each went out with its item window read.
-fn store_observations(out: &mut grindwatch::market_ocr::Outcome, map: &Option<String>, reader: &Option<String>) -> Vec<grindwatch::market::Observation> {
+fn store_observations(out: &mut grindwatch::market_ocr::Outcome, map: &Option<String>, reader: &Option<String>, notes: &mut Vec<String>) -> Vec<grindwatch::market::Observation> {
     let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) else { return Vec::new() };
     let at = chrono::Utc::now().timestamp();
     let server = grindwatch::market::region();
-    let (shop, merchant, pos) = (out.shop.clone(), out.merchant.clone(), out.pos);
+    // The player's own store (its setup window): its merchant is the character whose window read
+    // it, by name, as other players' trackers read it over his store. Without a sure name (none
+    // read yet, or a switch pending) the rows go nowhere: a store without its merchant is none.
+    let merchant = if out.own { reader.clone() } else { out.merchant.clone() };
+    if out.own && merchant.is_none() {
+        notes.push(format!("verworfen: {} Zeilen des eigenen Ladens, Name des Chars nicht sicher gelesen", out.rows.len()));
+        out.rows.clear();
+        return Vec::new();
+    }
+    let (shop, pos) = (out.shop.clone(), out.pos);
     let checked = std::mem::take(&mut out.checked);
     std::mem::take(&mut out.rows)
         .into_iter()
@@ -5195,8 +5204,8 @@ impl Engine {
             let Some(c) = self.clients.get_mut(&id) else { continue };
             let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
             let reader = c.name.clone().filter(|_| c.switch.is_none());
-            let obs = store_observations(&mut out, &map, &reader);
             let mut notes = std::mem::take(&mut out.notes);
+            let obs = store_observations(&mut out, &map, &reader, &mut notes);
             if !obs.is_empty() {
                 if map.is_some() {
                     notes.push(format!("Tracker wird beendet: {} Zeilen des offenen Ladens gehen raus", obs.len()));
@@ -5456,7 +5465,7 @@ impl Engine {
                 c.market_store_at = now;
             }
         }
-        let mut obs = store_observations(&mut out, &map, &reader);
+        let mut obs = store_observations(&mut out, &map, &reader, &mut notes);
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_read += obs.len();
             notes.splice(0..0, c.market_drops.drain(..));
