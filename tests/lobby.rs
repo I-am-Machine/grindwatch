@@ -58,6 +58,91 @@ fn in_game_without_hp_lines_or_exp_strip() {
     assert!(!lobby::out_of_game(&c.frame));
 }
 
+/// `frame` with every colour times `k`, as the fade around a teleport lays it over the picture.
+fn dimmed(frame: &grindwatch::imageops::Rgba, k: f32) -> grindwatch::imageops::Rgba {
+    let mut out = frame.clone();
+    for p in out.data.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = (*c as f32 * k).round() as u8;
+        }
+    }
+    out
+}
+
+/// The fade around a teleport (autohunt teleports all the time) dims the whole picture, the HUD
+/// with it, before it is black: from about 0.8 of the light down no HUD check found anything, and
+/// every one of these pictures counted as a lobby screen as long as it was lighter than the black
+/// fade. A full scan that caught one made the character be confirmed again ("Name nach einem
+/// Lobby-Bild noch nicht bestätigt", the market reading off for 4 s): Zantetzu's hunting
+/// characters on 17.10.2026, in caves in the classic look every few minutes, on Geffen Field in
+/// the Zero look too. Real in-game captures of both looks, bright and dark, and composed clients
+/// of every size: none of them dimmed may count as out of the game; the title still does.
+#[test]
+fn the_teleport_fade_is_no_lobby_screen() {
+    grindwatch::skip_without_fixtures!();
+    // Zantetzu's case: a dark cave, the classic look's Basic Information window and minimap,
+    // the autohunt toggles under the hotkey bar a third of the way in.
+    let classic = fixture("markt_vollbild_klassisch.png");
+    let zero = fixture("hud_win0.png");
+    let on = hud::find_autohunt_icon(&zero).expect("toggles of hud_win0");
+    let mut cave = filled(1920, 993, [58, 40, 30]);
+    paste(&mut cave, &classic.crop(0, 0, 220, 120), 0, 0);
+    paste(&mut cave, &classic.crop(1920 - 150, 0, 150, 165), 1920 - 150, 0);
+    paste(&mut cave, &zero.crop(on.x as i32 - 4, on.y as i32 - 4, on.size * 3, on.size + 8), 550, 40);
+    let mut frames = vec![("Höhle klassisch".to_string(), cave)];
+    for name in ["markt_vollbild_klassisch.png", "markt_vollbild_zero.png", "jagd_autohunt_sograt_1.png", "jagd_autohunt_sograt_2.png"] {
+        frames.push((name.to_string(), fixture(name)));
+    }
+    for &(w, h) in &[(1024, 768), (1920, 1440)] {
+        frames.push((format!("Client 3 {w}x{h}"), Client::compose(3, w, h, 0, false).frame));
+    }
+    for (name, frame) in &frames {
+        // In the game at full light (the cave by its toggles away from the corner, as the engine
+        // looks for them).
+        assert!(!lobby::out_of_game(frame) || hud::toggles_anywhere(frame).is_some(), "{name}");
+        for k in [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2] {
+            let d = dimmed(frame, k);
+            assert!(hud::dimmed(&d), "{name} at {k}");
+            assert!(!lobby::out_of_game(&d), "{name} at {k}");
+        }
+        assert!(!hud::dimmed(frame), "{name}");
+    }
+    // Lobby screens are never dimmed for long: the title shows white.
+    let title = fixture("lobby_title.png");
+    assert!(!hud::dimmed(&title) && lobby::out_of_game(&title));
+}
+
+/// The pictures the trackers sent by themselves on 18.10.2026 between 01:05 and 01:35 because they
+/// had taken them for a lobby screen for a moment (`diagreport`): every one a picture of the
+/// teleport fade, the whole game dimmed with its HUD, only the mouse pointer still white. Zantetzu's
+/// two clients in the Zero look (1920 x 993; brightness 35 and 81, one nearly black), a classic
+/// look client hunting in Nordfeld Cave 2F, a client of 1920 x 1080. None may be out of the game;
+/// Zantetzu's daily picture of the same evening, undimmed, is no fade.
+#[test]
+fn the_real_teleport_fades_of_18_10_are_no_lobby_screens() {
+    grindwatch::skip_without_fixtures!();
+    for name in ["blende_teleport_zero_dunkel.png", "blende_teleport_zero_hell.png", "blende_teleport_fast_schwarz.png", "blende_teleport_klassisch.png", "blende_teleport_1080.png"] {
+        let f = fixture(name);
+        assert!(hud::dimmed(&f), "{name}");
+        assert!(!lobby::out_of_game(&f), "{name}");
+    }
+    let day = fixture("jagd_knoepfe_verschoben_zero.png");
+    assert!(!hud::dimmed(&day) && !lobby::out_of_game(&day));
+}
+
+/// Zantetzu keeps the autohunt toggles next to his hotkey bar in the Zero look too, not beside the
+/// minimap (his daily picture of 18.10.2026 01:06, autohunt on): only the search of the whole
+/// picture finds them, and his trackers said "Autohunt: nicht gesehen" all evening.
+#[test]
+fn zantetzus_toggles_next_to_the_hotkey_bar() {
+    grindwatch::skip_without_fixtures!();
+    let day = fixture("jagd_knoepfe_verschoben_zero.png");
+    assert_eq!(hud::find_autohunt_icon(&day), None, "nothing beside the minimap");
+    let t = hud::toggles_anywhere(&day).expect("toggles next to the hotkey bar");
+    assert_eq!((t.x, t.y, t.state), (523, 43, hud::AutoHunt::On));
+    assert_eq!(hud::toggles_near(&day, (t.x, t.y)), Some(t));
+}
+
 /// The classic look has neither the Zero look's HP lines nor a map box: the sword and potion
 /// toggles tell it is in the game, wherever the player put them. Zantetzu's client (1920 x 993,
 /// 17.10.2026 22:44, Mjolnir Dead Pit) had them under the hotkey bar a third of the way in from the

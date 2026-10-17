@@ -90,6 +90,17 @@ fn classic_cave_toggles_moved() -> Rgba {
     f
 }
 
+/// `frame` with every colour times `k`, as the fade around a teleport lays it over the picture.
+fn dimmed(frame: &Rgba, k: f32) -> Rgba {
+    let mut out = frame.clone();
+    for p in out.data.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = (*c as f32 * k).round() as u8;
+        }
+    }
+    out
+}
+
 fn paste(dst: &mut Rgba, src: &Rgba, x: u32, y: u32) {
     for row in 0..src.h {
         let s = (row * src.w * 4) as usize;
@@ -467,6 +478,72 @@ fn the_classic_look_with_the_toggles_moved_is_in_the_game() {
     assert_eq!(c["out_of_game"], serde_json::json!(false), "{c}");
     assert_eq!(c["name"], serde_json::json!(real("Bandito")), "{c}");
     assert_eq!((c["map"].as_str(), c["autohunt"].as_bool()), (Some(MARKET), Some(true)), "{c}");
+}
+
+/// Autohunt teleports all the time, and the fade around each teleport dims the whole picture, the
+/// HUD with it, on its way to black. Each such picture counted as a lobby screen: Zantetzu's
+/// hunting characters (classic look, caves) had to be confirmed again every few minutes on
+/// 17.10.2026 (the market log: "Markt-Lesen aus: Name nach einem Lobby-Bild noch nicht
+/// bestätigt"), and a character whose full scans keep catching the fade is never named at all.
+/// The cave picture above, dimmed to 0.7 and 0.5 of its light for two seconds in every six (a
+/// real fade is shorter; two seconds the program's looks at the window cannot miss), from the
+/// first seconds to the end of the run: the character must be in the game with its name, map and
+/// autohunt, and no picture may count as a lobby screen. Without the fade told apart the market
+/// log shows Zantetzu's lines.
+#[test]
+fn the_fade_of_autohunts_teleports_is_no_lobby() {
+    grindwatch::skip_without_fixtures!();
+    let mut p = Place::new("teleport_blende");
+    // In front, as the player's window is: looked at five times a second, and each picture that
+    // looks like a lobby screen gets a full scan at once.
+    p.front = Some(1);
+    let cave = classic_cave_toggles_moved();
+    // 2 s of the plain cave, then the fade's cycle beyond the run's end: each picture encoded once
+    // and copied (a hundred full PNGs take minutes to write in a test build). The picture changes
+    // every half second, the program looks at a window in its ticks of 0.75 s.
+    let root = p.home.join("fenster-blende");
+    let dir = root.join("1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let kinds = [cave.clone(), dimmed(&cave, 0.7), dimmed(&cave, 0.5)];
+    for (k, f) in kinds.iter().enumerate() {
+        save_png_rgba(&root.join(format!("art{k}.png")), f).unwrap();
+    }
+    let order = [0, 0, 0, 0].into_iter().chain((0..30).flat_map(|_| [1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0]));
+    for (i, k) in order.enumerate() {
+        std::fs::copy(root.join(format!("art{k}.png")), dir.join(format!("{i:04}.png"))).unwrap();
+    }
+    std::fs::write(root.join("sekunden.txt"), "0.5").unwrap();
+    let started = Instant::now();
+    let want = [("name", serde_json::json!(real("Bandito"))), ("map", serde_json::json!(MARKET)), ("autohunt", serde_json::json!(true)), ("out_of_game", serde_json::json!(false))];
+    let code = p.run(&root, 60, |p| started.elapsed() > Duration::from_secs(20) && p.reads(&want));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let log = p.log();
+    assert!(!log.contains("Lobby"), "Markt-Protokoll:\n{log}");
+    let result = p.result();
+    let c = &result[0];
+    assert_eq!(c["lobby_pictures"], serde_json::json!(0), "{c}");
+    assert_eq!(c["out_of_game"], serde_json::json!(false), "{c}");
+    assert_eq!(c["name"], serde_json::json!(real("Bandito")), "{c}");
+    assert_eq!((c["map"].as_str(), c["autohunt"].as_bool()), (Some(MARKET), Some(true)), "{c}");
+}
+
+/// Zantetzu's client in the Zero look (his daily picture of 18.10.2026 01:06, Geffen Field,
+/// 1920 x 993), the autohunt toggles next to his hotkey bar instead of beside the minimap, autohunt
+/// on: the tracker must read it hunting. Until then it looked for toggles away from the minimap
+/// only while no other part of the HUD showed, and his trackers said "Autohunt: nicht gesehen".
+#[test]
+fn toggles_moved_in_the_zero_look_tell_autohunt() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("knoepfe_zero");
+    let root = p.window(&[fixture("jagd_knoepfe_verschoben_zero.png")], 1.0);
+    let want = [("name", serde_json::json!(real("Zackenbart"))), ("map", serde_json::json!("Geffen Field (gef_fild06)")), ("autohunt", serde_json::json!(true))];
+    let code = p.run(&root, 60, |p| p.reads(&want));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    let c = &result[0];
+    assert_eq!(c["out_of_game"], serde_json::json!(false), "{c}");
+    assert_eq!((&c["name"], c["autohunt"].as_bool()), (&serde_json::json!(real("Zackenbart")), Some(true)), "{c}");
+    assert_eq!(c["map"], serde_json::json!("Geffen Field (gef_fild06)"), "{c}");
 }
 
 /// A playing character's window taken for a lobby screen for a moment (the dark cave above, its

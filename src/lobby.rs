@@ -86,11 +86,11 @@ pub fn mean_brightness(frame: &Rgba) -> f64 {
 }
 
 /// The picture of a client that is out of the game: no HUD at all, not the dark fade of a map
-/// change and not a loading screen. One such frame proves little (a single odd frame); the
-/// engine waits [`START_SECS`] before it counts.
+/// change nor a picture on its way there (`hud::dimmed`), and not a loading screen. One such
+/// frame proves little (a single odd frame); the engine waits [`START_SECS`] before it counts.
 pub fn out_of_game(frame: &Rgba) -> bool {
     // Cheapest first: fades and loading screens come with every teleport.
-    if frame.w < 400 || frame.h < 300 || vitals_or_strip(frame) || mean_brightness(frame) < DARK_MEAN || hud::loading_bar(frame).is_some() {
+    if frame.w < 400 || frame.h < 300 || vitals_or_strip(frame) || mean_brightness(frame) < DARK_MEAN || hud::dimmed(frame) || hud::loading_bar(frame).is_some() {
         return false;
     }
     hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none()
@@ -117,7 +117,12 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
     let basic = windows.iter().find(|&&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some());
     vec![
         format!("Bild {} x {}, Helligkeit {:.0} (unter {DARK_MEAN:.0}: Abblende eines Mapwechsels)", frame.w, frame.h, mean_brightness(frame)),
-        format!("Fast schwarz: {}, Ladebalken: {}", yes(hud::is_fade(frame)), hud::loading_bar(frame).map_or("nein".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))),
+        format!(
+            "Fast schwarz: {}, abgedunkelt (Blende eines Teleports, nichts fast weiß): {}, Ladebalken: {}",
+            yes(hud::is_fade(frame)),
+            yes(hud::dimmed(frame)),
+            hud::loading_bar(frame).map_or("nein".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))
+        ),
         format!("Zero-Kopfzeile (Lv. und Name aus den Pixeln): {}", header.map_or("nicht lesbar".to_string(), |(l, n)| format!("Lv.{l} „{n}“"))),
         format!("Zero-HP/SP-Zeilen oben links: HP {}, SP {}", vital(hp), vital(sp)),
         format!("Zero-EXP-Leiste unten: {}", yes(strip)),
@@ -306,8 +311,18 @@ mod tests {
             f.data[d..d + (strip.w * 4) as usize].copy_from_slice(&strip.data[s..s + (strip.w * 4) as usize]);
         }
         assert!(!out_of_game(&f), "EXP strip");
-        // Nothing of the HUD on a plain picture: out of the game; black: a fade.
-        assert!(out_of_game(&with_part(&Rgba::new(1, 1), false)));
+        // Nothing of the HUD on a plain picture with a lobby's white words: out of the game; with
+        // nothing near white, a picture the teleport fade dimmed (`hud::dimmed`); black: a fade.
+        let plain = with_part(&Rgba::new(1, 1), false);
+        let mut words = plain.clone();
+        for y in 700..712 {
+            for x in 800..1100 {
+                let i = ((y * 1920 + x) * 4) as usize;
+                words.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        assert!(out_of_game(&words));
+        assert!(!out_of_game(&plain), "dimmed");
         assert!(!out_of_game(&Rgba::new(1920, 1440)), "black fade");
     }
 

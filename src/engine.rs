@@ -51,6 +51,12 @@ pub const UNNAMED: &str = "Name wird erkannt…";
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
 const SCAN_MIN_GAP: f64 = 4.0;
+/// How long full scans skip pictures the teleport fade dimmed (see `Engine::scan_client`); a
+/// fade takes well under a second, after this the picture counts as it looks.
+const DIM_SKIP_SECS: f64 = 3.0;
+/// How often a client whose autohunt toggles are neither beside the minimap nor where they were
+/// found before is searched for them in the whole picture while the rest of its HUD shows.
+const TOGGLES_SEARCH_EVERY: f64 = 20.0;
 /// How often the game window in front is looked at for stores (see `Engine::market_front`).
 const MARKET_FRONT_GAP: f64 = 1.5;
 /// ... and while a store is open in it: five times a second, between the ticks too. An item
@@ -1409,6 +1415,12 @@ struct Client {
     /// Where the autohunt toggles were last found away from the minimap (the classic look draws
     /// them where the player put them), for this size of the picture: looked for there first.
     toggles_at: Option<((u32, u32), (u32, u32))>,
+    /// When the whole picture may next be searched for the toggles while other parts of the HUD
+    /// are to be seen (`Engine::toggles_elsewhere`).
+    toggles_search_at: f64,
+    /// Since when the full scans have seen only pictures the teleport fade dimmed
+    /// (`hud::dimmed`): they are skipped for `DIM_SKIP_SECS`.
+    dim_since: Option<f64>,
     /// `map` came from the minimap's picture, not from its name: good enough for hunting maps,
     /// but two maps may look alike (Sograt Desert and Prontera Market Street did).
     map_by_minimap: bool,
@@ -1596,6 +1608,8 @@ struct Client {
     lobby_kind: Lobby,
     /// A lobby picture was seen since the HUD was last there.
     away: bool,
+    /// Pictures taken for a lobby screen so far (the test run reports them).
+    lobby_pictures: u32,
     /// Next OCR read of the lobby screen, the reads so far, and the pixels of the last one with
     /// how often they were read (each read takes the other text polarity).
     lobby_next_ocr: f64,
@@ -1626,7 +1640,7 @@ struct Client {
     diag_game_at: f64,
     /// A diagnostic picture went for the present time out of the game.
     diag_out_sent: bool,
-    /// The character whose day picture was settled this run (`Engine::diagnose_day`).
+    /// The character and look whose day picture was settled this run (`Engine::diagnose_day`).
     diag_day: Option<String>,
 }
 
@@ -1750,6 +1764,8 @@ impl Client {
             label_at: None,
             minimap_at: None,
             toggles_at: None,
+            toggles_search_at: 0.0,
+            dim_since: None,
             map_by_minimap: false,
             autohunt: None,
             loading: false,
@@ -1850,6 +1866,7 @@ impl Client {
             lobby: None,
             lobby_kind: Lobby::Unknown,
             away: false,
+            lobby_pictures: 0,
             lobby_next_ocr: 0.0,
             lobby_reads: 0,
             lobby_fp: None,
@@ -1894,6 +1911,7 @@ impl Client {
         match seen {
             Seen::Lobby => {
                 self.away = true;
+                self.lobby_pictures += 1;
                 let since = *self.lobby_seen.get_or_insert(now);
                 if self.name.is_some() && !self.confirm {
                     self.confirm = true;
@@ -4396,9 +4414,10 @@ impl Engine {
 
     /// The test run on pictures (`--testlauf`): what the tracker made of each window, for the
     /// tests of the program (`tests/market_exe.rs`), in `testlauf-ergebnis.json` in the data
-    /// folder: the character, its level, map and autohunt, whether it counts as out of the game,
-    /// the EXP lines and kills counted, the pickups, HP, SP and weight, as the window would show
-    /// them. Every second while it runs, and at its end.
+    /// folder: the character, its level, map and autohunt, whether it counts as out of the game and
+    /// how many pictures it took for a lobby screen, the EXP lines and kills counted, the pickups,
+    /// HP, SP and weight, as the window would show them. Every second while it runs, and at its
+    /// end.
     fn testlauf_report(&self) {
         let clients: Vec<serde_json::Value> = self
             .order
@@ -4414,6 +4433,7 @@ impl Engine {
                     "map": c.map,
                     "autohunt": c.autohunt.map(|a| a == AutoHunt::On),
                     "out_of_game": c.out_of_game(),
+                    "lobby_pictures": c.lobby_pictures,
                     "exp_lines": st.rt.session.lines,
                     "base_exp": st.rt.session.base,
                     "job_exp": st.rt.session.job,
@@ -4518,19 +4538,29 @@ impl Engine {
     /// they were found before, else anywhere in `frame` (`hud::toggles_anywhere`, ~30 ms), never
     /// in a part that shows another window: of 871 saved pictures, the 24 with toggles found away
     /// from the corner were read from the screen and showed another client's there. None looked
-    /// for in a fade or a loading screen.
-    fn toggles_elsewhere(&mut self, id: isize, frame: &Rgba) -> Option<hud::AutoHuntIcon> {
+    /// for in a fade or a loading screen. The whole picture is searched when `search` says so (no
+    /// other part of the HUD to be seen), else at most every `TOGGLES_SEARCH_EVERY` seconds: the
+    /// player may put them anywhere in the Zero look too (Zantetzu's next to his hotkey bar, at
+    /// x 523: "Autohunt: nicht gesehen" on 18.10.2026, the toggles only looked for while no HUD
+    /// was to be seen).
+    fn toggles_elsewhere(&mut self, id: isize, frame: &Rgba, search: bool, now: f64) -> Option<hud::AutoHuntIcon> {
         if hud::is_fade(frame) || hud::loading_bar(frame).is_some() {
             return None;
         }
         let size = (frame.w, frame.h);
-        let at = self.clients.get(&id)?.toggles_at.filter(|(sz, _)| *sz == size).map(|(_, at)| at);
+        let c = self.clients.get(&id)?;
+        let at = c.toggles_at.filter(|(sz, _)| *sz == size).map(|(_, at)| at);
+        let search = search || now >= c.toggles_search_at;
         let found = at
             .and_then(|at| hud::toggles_near(frame, at))
-            .or_else(|| hud::toggles_anywhere(frame))
+            .or_else(|| search.then(|| hud::toggles_anywhere(frame)).flatten())
             .filter(|t| !self.grabber.foreign(id, t.x as i32, t.y as i32, t.size * 3, t.size));
-        if let (Some(t), Some(c)) = (found, self.clients.get_mut(&id)) {
-            c.toggles_at = Some((size, (t.x, t.y)));
+        if let Some(c) = self.clients.get_mut(&id) {
+            match found {
+                Some(t) => c.toggles_at = Some((size, (t.x, t.y))),
+                None if search => c.toggles_search_at = now + TOGGLES_SEARCH_EVERY,
+                None => {}
+            }
         }
         found
     }
@@ -4582,14 +4612,21 @@ impl Engine {
         }
     }
 
-    /// Once a day per character a picture of it playing (`REASON_DAY`): the player's look and
-    /// layout, known before something goes wrong. Only a live picture of a confirmed character,
-    /// `DIAG_DAY_AFTER` into the run; the days sent are kept in `DIAG_DAYS_FILE`.
+    /// Once a day per character and look a picture of it playing (`REASON_DAY`): the player's
+    /// look and layout, known before something goes wrong. A player who switches to the other
+    /// look gets one of that too (Zantetzu tried the classic look on 17.10.2026 and went back to
+    /// the Zero one each time it failed: his day pictures of 18.10. showed only the Zero look).
+    /// Only a live picture of a confirmed character, `DIAG_DAY_AFTER` into the run; the days sent
+    /// are kept in `DIAG_DAYS_FILE`.
     fn diagnose_day(&mut self, id: isize, frame: &Rgba, frozen: bool, now: f64) {
         let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
         let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
         let Some(c) = self.clients.get_mut(&id) else { return };
         let Some(name) = c.name.clone() else { return };
+        // The Zero look by its map box, else the classic one: a box covered for a moment costs
+        // one picture more at most.
+        let look = if hud::map_label_box(frame).is_some() { "Zero" } else { "klassisch" };
+        let name = format!("{name}\t{look}");
         if frozen || c.confirm || c.switch.is_some() || c.lobby.is_some() || c.loading || now < DIAG_DAY_AFTER || c.diag_day.as_deref() == Some(name.as_str()) {
             return;
         }
@@ -4948,9 +4985,9 @@ impl Engine {
         // showed in the row only after a while). A lobby screen has no store.
         let out = self.clients.get(&id).is_some_and(|c| c.lobby.is_some());
         let changed = if out {
-            lobby::hud_visible(&frame) || self.toggles_elsewhere(id, &frame).is_some()
+            lobby::hud_visible(&frame) || self.toggles_elsewhere(id, &frame, true, now).is_some()
         } else {
-            lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) && self.toggles_elsewhere(id, &frame).is_none()
+            lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) && self.toggles_elsewhere(id, &frame, true, now).is_none()
         };
         if changed {
             self.scan_client(id, now);
@@ -5008,14 +5045,32 @@ impl Engine {
         }
         let Some(frame) = frame else { return };
         let no_hud = hud::is_loading_screen(&frame);
-        // The autohunt toggles left of the minimap; with no part of the HUD there, where the
-        // player put them (the classic look has neither the HP lines nor the map box): they tell
-        // the game is on. Zantetzu's hunting character showed "Nicht im Spiel" on 17.10.2026.
+        // The autohunt toggles left of the minimap, else where the player put them: with no part
+        // of the HUD there (the classic look has neither the HP lines nor the map box) they tell
+        // the game is on, Zantetzu's hunting character showed "Nicht im Spiel" on 17.10.2026;
+        // and they tell whether it hunts in either look.
         let toggles = match hud::find_autohunt_icon(&frame) {
-            None if no_hud => self.toggles_elsewhere(id, &frame),
+            None => self.toggles_elsewhere(id, &frame, no_hud, now),
             corner => corner,
         };
         let loading = no_hud && toggles.is_none();
+        // A picture the fade around a teleport dimmed (autohunt teleports all the time): the HUD
+        // is in it, too dark for every check. It tells nothing, neither a lobby nor a loading
+        // screen; the client is looked at again at the next tick, after the fade. Zantetzu's
+        // hunting characters (17.10.2026) were taken out of the game by such pictures again and
+        // again, and while every scan caught one, never named at all.
+        let dim = loading && !hud::is_fade(&frame) && hud::dimmed(&frame);
+        if let Some(c) = self.clients.get_mut(&id) {
+            match (dim, c.dim_since) {
+                (true, Some(since)) if now - since >= DIM_SKIP_SECS => {}
+                (true, since) => {
+                    c.dim_since = since.or(Some(now));
+                    c.last_scan = now - SCAN_MIN_GAP;
+                    return;
+                }
+                (false, _) => c.dim_since = None,
+            }
+        }
         // Out of the game (title, login, server list, character select): no part of the HUD,
         // and neither a loading screen nor the fade of a map change.
         let lobby_look = loading && lobby::out_of_game(&frame);

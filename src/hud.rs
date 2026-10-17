@@ -492,6 +492,28 @@ pub fn is_fade(frame: &Rgba) -> bool {
     mostly_black(frame)
 }
 
+/// Brightest channel from which a pixel is near white, and how many such pixels of every fourth
+/// (every second one of every second row) a picture that is not dimmed shows at least. The mouse
+/// pointer stays white through the fade: the real dimmed pictures of 18.10.2026 had up to 57 such
+/// pixels of it, every picture of the game at least 5,000, of a lobby screen 14,000.
+const NEAR_WHITE: u8 = 240;
+const NEAR_WHITE_MIN: usize = 400;
+
+/// The fade around a teleport on its way to black or back (autohunt teleports all the time): the
+/// client lays it over the whole picture, its windows and the toggles included, every colour
+/// times the same factor (the Basic Information window's white seen at grey 75 to 170, see
+/// `basicinfo::undim`). Below about 0.8 of the light no HUD check finds anything, and while the
+/// picture is still lighter than the black fade (`lobby::out_of_game`) it looked like a lobby
+/// screen: the character had to be confirmed again for a few seconds ("Name nach einem
+/// Lobby-Bild noch nicht bestätigt"), in the Zero look as in the classic one (Zantetzu,
+/// 17.10.2026). Every picture of the game or of a lobby screen has something near white (the
+/// HUD's numbers, window bodies, texts: 58,000 pixels and more in every capture); a dimmed one has
+/// nothing above the factor times white.
+pub fn dimmed(frame: &Rgba) -> bool {
+    let samples = (0..frame.h).step_by(2).flat_map(|y| (0..frame.w).step_by(2).map(move |x| frame.px(x, y)));
+    samples.filter(|&p| min_max(p).1 >= NEAR_WHITE).take(NEAR_WHITE_MIN).count() < NEAR_WHITE_MIN
+}
+
 /// Shortest top edge of the loading bar's outline (240 px in the captures) and the height range
 /// of the outline.
 const LOAD_BAR_MIN: u32 = 120;
