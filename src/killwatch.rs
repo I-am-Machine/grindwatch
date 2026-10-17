@@ -120,7 +120,6 @@ pub fn spawn(shared: Arc<Mutex<KillShared>>, grabber: Grabber, stop: Arc<AtomicB
         .name("grindwatch-kills".into())
         .spawn(move || {
             crate::platform::ocr_thread_init();
-            crate::platform::lower_thread_priority();
             run(shared, grabber, stop)
         })
         .expect("Kill-Thread");

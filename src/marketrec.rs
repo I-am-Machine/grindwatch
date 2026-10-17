@@ -51,7 +51,7 @@
 
 use crate::imageops::{load_png_rgba, save_png_rgba, Rgba};
 use crate::loot::Prices;
-use crate::market_ocr::{find_panels, panel_for_ocr, picked_band, price_cells, read_area, Outcome, Rect, SearchOffer, ShopWatch, StoreRow};
+use crate::market_ocr::{panel_for_ocr, picked_band, price_cells, read_area, with_flat_panels, Outcome, Rect, SearchOffer, ShopWatch, StoreRow};
 use crate::TextLine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -117,15 +117,19 @@ pub fn exact(img: &Rgba) -> u64 {
     h
 }
 
-/// The light panels of a frame in the order the market reading looks at them (`find_panels`,
-/// `read_area`), with the fingerprint and the exact pixels of each area.
+/// The light panels of a frame as the market reading finds them (`with_flat_panels`, the windows
+/// on a light ground too, `read_area`), with the fingerprint and the exact pixels of each area.
+/// Up to 1.3.134 the records took `find_panels` alone: on the light paving of Prontera's market
+/// street a store window the reading read was missing from its record, the replay ended its
+/// session after two scans and lost the pieces whose item windows came after (Toto, 16.10.2026
+/// 15:56:33).
 pub fn panels(frame: &Rgba) -> Vec<DevPanel> {
     panels_with_crops(frame).0
 }
 
 /// [`panels`] and the picture of each one's area.
 fn panels_with_crops(frame: &Rgba) -> (Vec<DevPanel>, Vec<Rgba>) {
-    find_panels(frame)
+    with_flat_panels(frame)
         .iter()
         .filter_map(|p| {
             let area = read_area(frame, p)?;
@@ -880,10 +884,16 @@ pub struct RecScan {
 
 /// The records in `dir`, in the order they were made: per run by tick, the clients in turn.
 pub fn load(dir: &Path) -> Result<Vec<RecScan>, String> {
+    load_where(dir, &|_| true)
+}
+
+/// [`load`] of the records whose stem `keep` takes ("1016-1552598-w0": day and time first, so a
+/// stretch of a long recording is read without opening the rest).
+pub fn load_where(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<RecScan>, String> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(META) else { continue };
+        let Some(stem) = name.strip_suffix(META).filter(|s| keep(s)) else { continue };
         let Some(meta) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str::<Meta>(&t).ok()) else { continue };
         out.push(RecScan { stem: stem.to_string(), meta });
     }
@@ -1832,6 +1842,33 @@ mod tests {
         assert!(load(&server).unwrap().iter().all(|s| s.meta.version == env!("CARGO_PKG_VERSION")));
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_dir_all(&server);
+    }
+
+    /// Light paving (cobbles near white, every pixel another shade): the ground's cells are light
+    /// too, and a window on it runs together with the ground into one patch too big to be read.
+    /// The market reading finds the window by its flat cells (`with_flat_panels`), and so must its
+    /// record, or the replay sees no store there and ends its session (Toto, 16.10.2026 15:56:33:
+    /// three Hoods whose item windows came after went nowhere in the replay).
+    #[test]
+    fn a_window_on_light_paving_is_in_its_record() {
+        let mut f = Rgba::new(1600, 1200);
+        for (i, px) in f.data.chunks_mut(4).enumerate() {
+            let (x, y) = (i % 1600, i / 1600);
+            let v = 180 + ((x * 31 + y * 17) % 61) as u8;
+            px.copy_from_slice(&[v, v - 3, (v as usize + (x * 7 + y * 3) % 9).min(250) as u8, 255]);
+        }
+        window(&mut f, 208, 112, 320, 160);
+        let readable = |ps: Vec<crate::market_ocr::Panel>| ps.iter().filter_map(|p| read_area(&f, p)).collect::<Vec<_>>();
+        assert!(readable(crate::market_ocr::find_panels(&f)).is_empty(), "the panels alone give no window to read");
+        let mut db = Prices::embedded();
+        let mut rec = Recorder::new();
+        rec.begin(100, false);
+        let mut w = dev_watch();
+        let (r, at_store) = record_scan(&mut w, &mut rec, 0, 1.0, &f, &mut db).unwrap();
+        assert_eq!((r.meta.live.kind.as_deref(), at_store), (Some("vending"), true), "{:?}", r.meta.live);
+        let read = r.meta.read.expect("the store's read area in the record");
+        assert!(r.meta.panels.iter().any(|p| p.area == read && p.pic.ends_with("_panel.png")), "{:?}", r.meta.panels);
+        assert_eq!(readable(with_flat_panels(&f)).len(), r.meta.panels.len());
     }
 
     /// The character's own item window, read with no store open, stays home; a window with a

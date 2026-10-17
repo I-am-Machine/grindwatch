@@ -25,6 +25,9 @@ const REFRESH_EVERY: Duration = Duration::from_secs(120);
 const TIP_POINTS: usize = 12;
 /// The list of items seen (no search typed) is asked again this often.
 const LIST_EVERY: Duration = Duration::from_secs(30);
+/// New prices on the server (`MarketState::fresh`) have the list, a search and an open item asked
+/// again at once, but at most this often: one store's rows come in a few uploads.
+const FRESH_GAP: Duration = Duration::from_secs(3);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
@@ -50,13 +53,17 @@ pub(super) struct MarketUi {
     /// for items without one.
     icons: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     typed_at: Option<Instant>,
-    /// The search last sent, when, and whether a server was known then.
+    /// The search last sent, when, whether a server was known then, and the server's prices as of
+    /// then (`MarketState::fresh`).
     sent_query: Option<String>,
     sent_at: Option<Instant>,
     sent_with_server: bool,
+    sent_fresh: u64,
     /// The item opened from the search, or only its pieces alike (see `market::Pick`).
     selected: Option<market::Pick>,
     detail_at: Option<Instant>,
+    /// The open item (`Pick::key`) and the server's prices as of its last asking.
+    detail_fresh: Option<(String, u64)>,
     /// All stores of the open item are listed, not only the latest.
     all_offers: bool,
     /// The order of the stores of the open item and of the pieces of the affix search.
@@ -311,18 +318,18 @@ fn offer_place(o: &Offer) -> Option<String> {
 }
 
 /// Who sent an offer, which the server tells its operator only (`Offer::reader`, `Offer::install`):
-/// "von Jaypee", the character whose game window read it; without one the sending tracker ("von
-/// deinem Tracker" for this PC's `own_install`); with the hover text. `None` on every other
-/// market page.
+/// "Jaypee", the character whose game window read it; without one the sending tracker ("deinem
+/// Tracker" for this PC's `own_install`, else "Tracker d1aa89c6"); with the hover text. Shown as
+/// "gesendet von …" (see [`sender_job`]). `None` on every other market page.
 fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
     if o.install.is_empty() {
         return None;
     }
     let own = own_install.starts_with(o.install.as_str());
     let label = match (o.reader.trim(), own) {
-        ("", true) => "von deinem Tracker".to_string(),
-        ("", false) => format!("von Tracker {}", o.install),
-        (r, _) => format!("von {r}"),
+        ("", true) => "deinem Tracker".to_string(),
+        ("", false) => format!("Tracker {}", o.install),
+        (r, _) => r.to_string(),
     };
     let who = if own { format!("deinem Tracker ({})", o.install) } else { format!("dem Tracker {}", o.install) };
     let char = match o.reader.trim() {
@@ -330,6 +337,15 @@ fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
         r => format!("Gelesen im Spielfenster von {r}."),
     };
     Some((label, format!("Gesendet von {who}. {char} Das siehst nur du, als Betreiber des Marktservers.")))
+}
+
+/// The line under the merchant with who sent the offer (`who` of [`offer_sender`]): "gesendet
+/// von" muted, the character in the text's colour, so it does not pass for the merchant.
+fn sender_job(who: &str, size: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append("gesendet von ", 0.0, egui::TextFormat { font_id: reg(size), color: MUTED, ..Default::default() });
+    job.append(who, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
+    job
 }
 
 /// Whether [`offer_place`] names where the store was opened.
@@ -1193,6 +1209,7 @@ impl App {
         // it is asked for the pieces that have them (of that item, when a name is typed too).
         if self.market.sent_query.is_none() && q.is_empty() && !by_affix {
             self.market.sent_query = Some(key.clone());
+            self.market.sent_fresh = st.fresh;
             send("", "");
         }
         let paused = self.market.typed_at.is_none_or(|t| t.elapsed() >= TYPE_PAUSE);
@@ -1202,17 +1219,22 @@ impl App {
         } else {
             matches!(st.search.result, Some(Err(_))) && !st.search.busy
         };
-        // Asked again by itself: the text changed, a server turned up, or the last try failed.
-        // The list without a search shows what was seen last, so it is asked again now and then.
+        // Asked again by itself: the text changed, a server turned up, the server has new prices,
+        // or the last try failed. The list without a search shows what was seen last, so it is
+        // asked again now and then too (prices of other players reach a tracker without a server
+        // on its PC only so).
         let stale = q.is_empty() && !by_affix && self.market.sent_at.is_none_or(|t| t.elapsed() >= LIST_EVERY);
+        let news = st.fresh != self.market.sent_fresh && self.market.sent_at.is_none_or(|t| t.elapsed() >= FRESH_GAP);
         let again = self.market.sent_query.as_deref() != Some(key.as_str())
             || (server && !self.market.sent_with_server)
             || stale
+            || news
             || (failed && self.market.sent_at.is_none_or(|t| t.elapsed() >= RETRY_EVERY));
         if paused && again {
             self.market.sent_query = Some(key.clone());
             self.market.sent_at = Some(Instant::now());
             self.market.sent_with_server = server;
+            self.market.sent_fresh = st.fresh;
             send(&q, &affix);
         }
         if !paused {
@@ -1322,7 +1344,7 @@ impl App {
             parts.push(ago(o.seen_at));
             // Whose tracker sent it: on the server's own PC only.
             let sender = offer_sender(o, &st.cfg.install_id);
-            parts.extend(sender.as_ref().map(|s| s.0.clone()));
+            parts.extend(sender.as_ref().map(|s| format!("gesendet von {}", s.0)));
             p.text(Pos2::new(x + what_w, top + 33.0), Align2::LEFT_CENTER, format!(" · {}", parts.join(" · ")), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
             if shows_pos(o) {
@@ -1466,8 +1488,17 @@ impl MarketUi {
         let detail = (st.detail.key == pick.key()).then_some(&st.detail);
         let failed = detail.is_some_and(|d| !d.busy && matches!(d.result, Some(Err(_))));
         let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
-        if self.detail_at.is_none_or(|t| t.elapsed() >= due) {
+        // New prices of this item on the server since it was asked (or opened, by a click that
+        // asked): asked again at once.
+        let key = pick.key();
+        if self.detail_fresh.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.detail_fresh = Some((key.clone(), st.fresh));
+        }
+        let asked = self.detail_fresh.as_ref().map_or(st.fresh, |(_, f)| *f);
+        let news = st.fresh_items.get(&item.to_lowercase()).is_some_and(|&f| f > asked) && self.detail_at.is_none_or(|t| t.elapsed() >= FRESH_GAP);
+        if news || self.detail_at.is_none_or(|t| t.elapsed() >= due) {
             self.detail_at = Some(Instant::now());
+            self.detail_fresh = Some((key, st.fresh));
             market::detail(pick);
         }
         ui.ctx().request_repaint_after(due);
@@ -1547,7 +1578,7 @@ impl MarketUi {
                     let piece = self.piece.as_ref().filter(|p| kind.is_none_or(|k| p.kind == k)).map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
                     if let Some(piece) = piece {
                         ui.add_space(10.0);
-                        self.piece_card(ui, item, &piece);
+                        self.piece_card(ui, item, &piece, &st.cfg.install_id);
                     }
                     ui.add_space(14.0);
                     App::market_prices(ui, d);
@@ -1661,6 +1692,10 @@ impl MarketUi {
                     if !sub.is_empty() {
                         ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(with_pos_tip(tip, o));
                     }
+                    // Whose tracker sent it, under the merchant: on the server's own PC only.
+                    if let Some((who, tip)) = offer_sender(o, own_install) {
+                        ui.add(egui::Label::new(sender_job(&who, 10.5)).wrap()).on_hover_text(tip);
+                    }
                     for (c, k) in card_counts(&o.cards) {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
@@ -1689,10 +1724,6 @@ impl MarketUi {
                 let seen = ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend));
                     ui.add(egui::Label::new(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
-                    // Whose tracker sent it: on the server's own PC only.
-                    if let Some((who, tip)) = offer_sender(o, own_install) {
-                        ui.add(egui::Label::new(RichText::new(who).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip);
-                    }
                 });
                 if opens(seen.response) {
                     clicked = Some(i);
@@ -1722,7 +1753,7 @@ impl MarketUi {
     /// cards and enchantments (their descriptions on hover, unfolded below on a click) and the
     /// free ones. Where no options were read for the piece, the box says so, and how they are
     /// read.
-    fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer) {
+    fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer, own_install: &str) {
         let tex = self.item_icon(ui.ctx(), item);
         let info = itemdesc::get(item);
         let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0);
@@ -1766,6 +1797,10 @@ impl MarketUi {
                         let line = ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
                         if shows_pos(o) {
                             line.on_hover_text(POS_TIP);
+                        }
+                        // Whose tracker sent it: on the server's own PC only.
+                        if let Some((who, tip)) = offer_sender(o, own_install) {
+                            ui.add(egui::Label::new(sender_job(&who, 11.5)).wrap()).on_hover_text(tip);
                         }
                     });
                 });
@@ -2617,7 +2652,7 @@ mod tests {
             ..ring("Seller_1", "", 399_999, &[], "", "prontera market street", 300)
         };
         let mut card = MarketUi::default();
-        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier, ""));
         grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
         // The ring of another recorded window (1016-1016171-w0_panel.png): no option boxes, "INT
         // +1" in the fourth slot, the three before it empty.
@@ -2628,7 +2663,7 @@ mod tests {
             ..ring("Seller_2", "", 990_000, &[], "", "prontera market street", 600)
         };
         let mut card = MarketUi::default();
-        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring));
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring, ""));
         grindwatch::imageops::save_png_rgba(&path.with_extension("ring.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
@@ -2670,6 +2705,47 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    /// New prices of the open item on the server have it asked again at once, not after two
+    /// minutes; prices of other items leave it be, and a store's rows coming in a few uploads ask
+    /// once per `FRESH_GAP`.
+    #[test]
+    fn an_open_item_asks_again_when_its_prices_come_in() {
+        let pick = market::Pick::item("Elunium");
+        let opened = Instant::now() - Duration::from_secs(10);
+        let mut m = MarketUi { selected: Some(pick.clone()), detail_at: Some(opened), ..Default::default() };
+        let mut st = MarketState::default();
+        let draw = |m: &mut MarketUi, st: &MarketState| {
+            draw_offscreen(560.0, 1, |ui| m.market_detail(ui, st, &pick));
+            m.detail_at
+        };
+        assert_eq!(draw(&mut m, &st), Some(opened), "asked when opened");
+        st.stored(1, ["Oridecon".to_string()]);
+        assert_eq!(draw(&mut m, &st), Some(opened), "another item");
+        st.stored(1, ["Elunium".to_string()]);
+        let asked = draw(&mut m, &st);
+        assert!(asked > Some(opened));
+        st.stored(1, ["Elunium".to_string()]);
+        assert_eq!(draw(&mut m, &st), asked, "within FRESH_GAP");
+        // Another item opened: what came before it counts as asked.
+        let other = market::Pick::item("Oridecon");
+        m.selected = Some(other.clone());
+        m.detail_at = Some(opened);
+        draw_offscreen(560.0, 1, |ui| m.market_detail(ui, &st, &other));
+        assert_eq!(m.detail_at, Some(opened));
+    }
+
+    #[test]
+    fn the_sender_is_the_reading_character_else_the_tracker() {
+        let own = "2389f8caaa3bd90358ce53f0e42b3dbb";
+        let from = |reader: &str, install: &str| offer_sender(&Offer { reader: reader.into(), install: install.into(), ..offer("Annex", 100, &[], 10) }, own).map(|s| s.0);
+        assert_eq!(from("Mafioso", "2389f8ca").as_deref(), Some("Mafioso"));
+        assert_eq!(from("Swallnetic", "3e6f8a44").as_deref(), Some("Swallnetic"));
+        assert_eq!(from("", "2389f8ca").as_deref(), Some("deinem Tracker"));
+        assert_eq!(from("", "d1aa89c6").as_deref(), Some("Tracker d1aa89c6"));
+        // Any other market page: the server tells nobody else who sent it.
+        assert_eq!(from("", ""), None);
     }
 
     #[test]

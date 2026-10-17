@@ -26,3 +26,34 @@ with open(path, "w", encoding="utf-8", newline="\n") as f:
     for n in sorted(names):
         f.write(n + "\n")
 print(len(names), "Items nach", path)
+
+
+# assets/roz_items_lang.tsv: every item's name in the client's other languages
+# (System\iteminfo_deDE.lub, _esES, _frFR, _idID), where it differs from the English one and is
+# written in Latin letters: a German client's store shows "Nordfeld-Bier" for Nordfeld Beer
+# (17.10.2026). The market keeps items under their English names (src/loot.rs, foreign_item).
+def latin(name):
+    """Whether every letter of the name is a Latin one (ASCII, Latin-1, Latin Extended)."""
+    return all(not c.isalpha() or ord(c) < 0x250 or 0x1E00 <= ord(c) < 0x1F00 for c in name)
+
+
+system = os.path.join(game, "System")
+english = {k: (v.get("identifiedDisplayName") or "").strip() for k, v in info["tbl_string"].items()}
+other = set()
+for f in sorted(os.listdir(system)):
+    lang = f[len("iteminfo_"):-len(".lub")] if f.lower().startswith("iteminfo_") and f.endswith(".lub") else ""
+    if len(lang) != 4 or lang == "enUS" or not lang[:2].islower() or not lang[2:].isupper():
+        continue
+    t = {}
+    lub.run(lub.load(os.path.join(system, f)), t)
+    for k, v in (t.get("tbl_string") or {}).items():
+        name = " ".join(((v or {}).get("identifiedDisplayName") or "").split())
+        en = english.get(k, "")
+        if en and name and name != en and latin(name):
+            other.add((en, lang[:2], name))
+path = os.path.join(here, "assets", "roz_items_lang.tsv")
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write("# Item names of the Ragnarok Zero client in its other languages (tools/item_names.py): English name, language, name\n")
+    for r in sorted(other):
+        f.write("\t".join(r) + "\n")
+print(len(other), "Namen in anderen Sprachen nach", path)

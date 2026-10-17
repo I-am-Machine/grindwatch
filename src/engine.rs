@@ -58,6 +58,12 @@ const MARKET_FRONT_GAP: f64 = 1.5;
 /// item windows the player opened in six minutes on the market, 6 were never read; the player
 /// keeps many open for less than a second).
 const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
+/// ... and so for this long after the last store or Shop Search closed: walking the market, the
+/// next store opens a moment later and may be closed again within a second (up to 1.3.140 the
+/// gap went back to 1.5 s at once, and a store open for less than that could go unseen).
+const MARKET_TOUR_SECS: f64 = 60.0;
+/// ... and in a town without a store open yet: the first store of a walk is caught as quickly.
+const MARKET_FRONT_TOWN_GAP: f64 = 0.5;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -1275,12 +1281,17 @@ struct Client {
     switch: Option<Pending>,
     next_header: f64,
     last_scan: f64,
-    /// When the window was last looked at for stores while in front.
+    /// When the window was last looked at for stores while in front, and when the last of
+    /// those looks found a store or the Shop Search open (see `MARKET_TOUR_SECS`).
     market_front_at: f64,
+    market_store_at: f64,
     /// Store rows read while the map was not known: they go out with it (see `market::Held`).
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
     market_drops: Vec<String>,
+    /// The time of its last market reading: pictures of the front feed taken earlier are read
+    /// as of then (the market reading's sessions go by time and never back).
+    market_t: f64,
     /// From when rows waiting for the map belong to the next map confirmed: the last loading
     /// screen, else the first read of another map than the current one (a warp whose loading
     /// screen fell between two scans). `None` once a map is confirmed.
@@ -1622,8 +1633,10 @@ impl Client {
             next_header: 0.0,
             last_scan: -1e9,
             market_front_at: -1e9,
+            market_store_at: -1e9,
             market_held: Default::default(),
             market_drops: Vec::new(),
+            market_t: f64::NEG_INFINITY,
             held_from: None,
             market_lines: VecDeque::new(),
             market_since: None,
@@ -3299,9 +3312,9 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifi
     std::thread::Builder::new()
         .name("grindwatch-engine".into())
         .spawn(move || {
-            platform::lower_thread_priority();
             let engine = Engine::new(shared, cfg, kills.clone(), notifier);
             killwatch::spawn(kills, engine.grabber.share(), stop.clone());
+            crate::frontfeed::spawn(engine.front.clone(), engine.grabber.share(), stop.clone());
             engine.run(repaint, stop);
             let _ = done.send(());
         })
@@ -3477,6 +3490,9 @@ struct Engine {
     burst: Option<(isize, f64, u32)>,
     prices: Prices,
     kills: Arc<Mutex<KillShared>>,
+    /// Pictures of the game window in front, taken by a thread of their own, for the market
+    /// reading (see `market_front`).
+    front: Arc<Mutex<crate::frontfeed::FrontFeed>>,
     /// Notification state per character (death, autohunt, weight steps, cards), and the events
     /// of this tick, handed to the alerts and the Telegram thread in `publish`.
     watches: HashMap<String, CharWatch>,
@@ -3618,6 +3634,7 @@ impl Engine {
             burst: None,
             prices: Prices::embedded(),
             kills,
+            front: Arc::new(Mutex::new(crate::frontfeed::FrontFeed::default())),
             watches: HashMap::new(),
             held: Vec::new(),
             incident_rows: IncidentRows::new(incident_log_path()),
@@ -3727,9 +3744,10 @@ impl Engine {
                     c.restart_kills();
                 }
             }
+            self.market_front(now);
             self.full_scan(now);
             self.note_player(now);
-            self.market_front(now);
+            self.market_front(self.now());
             self.ocr_left = OCR_PER_TICK;
             // Rotate the starting client so the OCR budget is shared fairly.
             let mut ids = self.order.clone();
@@ -4194,11 +4212,49 @@ impl Engine {
     /// The game window the player works in is looked at for stores far more often than the full
     /// scan comes round (with many clients every few seconds): a store opened for a moment is
     /// read too. Only the market part, and its OCR only when a window's pixels changed.
+    /// First every picture the front feed took of it since (`frontfeed`): each change of its
+    /// windows, an item window open for a tenth of a second too, read in the order taken.
     fn market_front(&mut self, now: f64) {
-        let Some(id) = platform::foreground().filter(|id| self.clients.contains_key(id)) else { return };
+        let front = platform::foreground().filter(|id| self.clients.contains_key(id));
+        // Pictures are taken while the market may be read there: a character in a town (stores
+        // stand in towns) or one whose map is not known yet, in the game.
+        let target = front.filter(|id| self.clients.get(id).is_some_and(|c| !c.minimized && c.lobby.is_none() && c.map.as_deref().map_or(true, grindwatch::mapnames::is_town)));
+        let (shots, dropped) = {
+            let mut f = self.front.lock().unwrap();
+            f.target = target;
+            (std::mem::take(&mut f.frames), std::mem::take(&mut f.dropped))
+        };
+        let mut read = Vec::new();
+        for shot in shots {
+            let t = shot.taken.saturating_duration_since(self.t0).as_secs_f64();
+            let _client = perf::client(shot.id);
+            let dur = self.market_scan(shot.id, &shot.frame, t);
+            perf::add(Stage::OcrMap, dur);
+            read.push(shot.id);
+        }
+        for id in &read {
+            if let Some(c) = self.clients.get_mut(id) {
+                c.market_front_at = now;
+                if dropped > 0 {
+                    c.market_drops.push(format!("Bilder verworfen: {dropped} Bilder des Fensters, die Warteschlange war voll"));
+                }
+            }
+        }
+        let Some(id) = front else { return };
+        if read.contains(&id) {
+            return;
+        }
         let _client = perf::client(id);
-        let gap = if self.shops.get(&id).is_some_and(|w| w.at_store()) { MARKET_FRONT_SHOP_GAP } else { MARKET_FRONT_GAP };
-        let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= gap && now - c.market_front_at >= gap);
+        let at_store = self.shops.get(&id).is_some_and(|w| w.at_store());
+        let Some(c) = self.clients.get(&id) else { return };
+        let gap = if at_store || now - c.market_store_at <= MARKET_TOUR_SECS {
+            MARKET_FRONT_SHOP_GAP
+        } else if c.map.as_deref().and_then(grindwatch::mapnames::canonical).is_some_and(|m| grindwatch::mapnames::is_town(&m)) {
+            MARKET_FRONT_TOWN_GAP
+        } else {
+            MARKET_FRONT_GAP
+        };
+        let due = !c.minimized && now - c.last_scan >= gap && now - c.market_front_at >= gap;
         if !due {
             return;
         }
@@ -4987,6 +5043,8 @@ impl Engine {
             return Duration::ZERO;
         }
         let Some(c) = self.clients.get_mut(&id) else { return Duration::ZERO };
+        let now = now.max(c.market_t);
+        c.market_t = now;
         // Why the window is skipped goes into the market log when it begins and ends (a loading
         // screen only when it lasts): on 17.10.2026 a player's tracker read 14 stores and none of
         // the 200 more he opened, and nothing on the server told why. A name switch still open
@@ -5099,7 +5157,8 @@ impl Engine {
         self.shops.insert(id, watch);
         // Offers of the game's Shop Search: the store's title from the search, no merchant, and no
         // map (the store stands wherever it stands, not where the character is). A piece of gear
-        // comes out of the search only with its item window read (checked).
+        // comes out of the search only with its item window read (checked), unless it could have
+        // neither options nor enchantments (`gear::bare`): then no window was read.
         let search = std::mem::take(&mut out.search);
         let search_live: Vec<grindwatch::marketrec::LiveRow> = search.iter().map(grindwatch::marketrec::LiveRow::of_offer).collect();
         if !search.is_empty() {
@@ -5109,7 +5168,7 @@ impl Engine {
                 search
                     .into_iter()
                     .map(|o| grindwatch::market::Observation {
-                        checked: grindwatch::gear::is_gear(&o.row.item),
+                        checked: grindwatch::gear::is_gear(&o.row.item) && !grindwatch::gear::bare(&o.row.item),
                         item: o.row.item,
                         price: o.row.price,
                         amount: o.row.amount,
@@ -5176,6 +5235,11 @@ impl Engine {
         // The rows read, for the market thread. Without the map (not read since the last warp
         // or relog) they wait for it in `market_held` and go out with it, unless the character
         // leaves meanwhile (see `market::Held`): the server keeps no price without a map.
+        if self.shops.get(&id).is_some_and(|w| w.at_store()) {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.market_store_at = now;
+            }
+        }
         let mut obs: Vec<grindwatch::market::Observation> = Vec::new();
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();

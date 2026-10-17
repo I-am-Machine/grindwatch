@@ -603,23 +603,19 @@ pub fn selftest(ocr_lang: &str, data_dir: &std::path::Path) -> Vec<CheckResult> 
     out
 }
 
-/// Runs the whole tracker below normal priority, so the game clients always come first.
-pub fn lower_process_priority() {
+/// Runs the whole tracker above normal priority. Below normal, with its reading threads at the
+/// lowest (until 1.3.140), every build or other busy program held it off for seconds, the
+/// Windows OCR and the capture threads too, and item windows opened on the market meanwhile were
+/// never read (17.10.2026: 16 builds on 16 cores, 12.6 s and 5 s without a look). It takes
+/// about 2 % of the PC, so the game clients lose next to nothing.
+pub fn reading_process_priority() {
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS};
-        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS};
+        let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     }
 }
 
-/// The calling worker thread yields to everything else on the PC.
-pub fn lower_thread_priority() {
-    #[cfg(windows)]
-    unsafe {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    }
-}
 
 /// CPU time used by this process so far, in 100 ns units.
 pub fn process_cpu() -> Option<u64> {
