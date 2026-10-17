@@ -44,6 +44,9 @@ pub struct Entry {
     /// The level, 0 where none was read (the level rows covered).
     pub level: u32,
     pub map: String,
+    /// Whether that map was read since the last loading screen (the engine's `map_fresh`): only
+    /// then it stands for where the character is (see the engine's `Client::map_before`).
+    pub fresh: bool,
     /// The EXP strip: (filled, visible) pixels of the base and the job half; (0, 0) in a client
     /// without one.
     pub base_px: (u32, u32),
@@ -108,7 +111,7 @@ mod tests {
     use super::*;
 
     fn entry() -> Entry {
-        Entry { hwnd: 77, pid: 4321, started: 133_000_000_000, name: "Daemn".into(), level: 69, map: "Nordfeld Cave 2F".into(), base_px: (19, 421), job_px: (200, 421), saved: 1_000 }
+        Entry { hwnd: 77, pid: 4321, started: 133_000_000_000, name: "Daemn".into(), level: 69, map: "Nordfeld Cave 2F".into(), fresh: true, base_px: (19, 421), job_px: (200, 421), saved: 1_000 }
     }
 
     /// The same game, map and bars after a restart: the name comes back; another process, another

@@ -64,6 +64,9 @@ const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
 const MARKET_TOUR_SECS: f64 = 60.0;
 /// ... and in a town without a store open yet: the first store of a walk is caught as quickly.
 const MARKET_FRONT_TOWN_GAP: f64 = 0.5;
+/// Longest pause of the tracker after which the map a window showed counts as read once (see
+/// `Client::map_before`): an update's restart takes 10 to 20 seconds.
+const MAP_RESTORE_SECS: i64 = 90;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -1314,6 +1317,10 @@ struct Client {
     /// character the window showed then: they wait until the window's name is read and go only
     /// if it is that character (or none was known), see `Engine::market_scan`.
     restored_char: Option<Option<String>>,
+    /// The map the window showed, confirmed and fresh, when the tracker closed (`windownames`),
+    /// after a restart's pause: one read of it confirms it (see `Client::map_confirmed`). Gone
+    /// with the first map confirmed or a loading screen.
+    map_before: Option<String>,
     /// The time of its last market reading: pictures of the front feed taken earlier are read
     /// as of then (the market reading's sessions go by time and never back).
     market_t: f64,
@@ -1662,6 +1669,7 @@ impl Client {
             market_held: Default::default(),
             market_drops: Vec::new(),
             restored_char: None,
+            map_before: None,
             market_t: f64::NEG_INFINITY,
             held_from: None,
             market_lines: VecDeque::new(),
@@ -1923,6 +1931,17 @@ impl Client {
         }
     }
 
+    /// Whether the reads of the map name (`map_reads`) confirm `best`: two of them, or one where it
+    /// is the map the window showed before the tracker restarted (`map_before`). Every update
+    /// restarts the tracker, on the PC with the market server with every release, and a client
+    /// whose map is told by its minimap's picture (the classic look) may need minutes for a second
+    /// read: a vendor's sign over the minimap on 17.10.2026 15:16, and the 12 store rows read
+    /// meanwhile waited for the map (up to 1.3.155).
+    fn map_confirmed(&self, best: &str) -> bool {
+        let n = self.map_reads.iter().filter(|m| m.as_str() == best).count();
+        n >= 2 || (n >= 1 && self.map_before.as_deref().is_some_and(|m| same_map(m, best)))
+    }
+
     /// Drops the rows waiting for the map (read somewhere else than where the character is now),
     /// with a line for the market log: they never reach the server, so the log says it.
     fn drop_held(&mut self, why: &str) {
@@ -1930,6 +1949,8 @@ impl Client {
             self.market_drops.push(format!("verworfen: {} Zeilen, die auf die Map gewartet haben: {}", self.market_held.len(), why));
         }
         self.market_held.clear();
+        // The map of before the restart is no longer where the character is either.
+        self.map_before = None;
     }
 
     /// A loading screen (`fresh`: the first picture of it): another map lies behind it. The rows
@@ -1938,6 +1959,7 @@ impl Client {
     fn loading_seen(&mut self, now: f64, fresh: bool) {
         self.map_reads.clear();
         self.map_fresh = false;
+        self.map_before = None;
         self.field = None;
         self.drop_held("Ladebildschirm");
         self.held_from = Some(now);
@@ -4023,6 +4045,13 @@ impl Engine {
         self.shops.retain(|id, _| self.wins.iter().any(|w| w.id == *id));
         for w in &self.wins {
             self.clients.entry(w.id).or_insert_with(|| Client { first_seen: now, ..Client::new(w.id) }).minimized = w.minimized;
+            let unix = chrono::Utc::now().timestamp();
+            let before = self.window_names.iter().find(|e| e.hwnd == w.id && e.fresh && (0..=MAP_RESTORE_SECS).contains(&(unix - e.saved))).map(|e| e.map.clone());
+            if let (Some(c), Some(m)) = (self.clients.get_mut(&w.id), before) {
+                if c.map.is_none() && c.map_before.is_none() && c.map_reads.is_empty() {
+                    c.map_before = Some(m);
+                }
+            }
             if let Some(i) = self.held_saved.iter().position(|h| h.hwnd == w.id) {
                 let h = self.held_saved.remove(i);
                 if let Some(c) = self.clients.get_mut(&w.id) {
@@ -4711,8 +4740,9 @@ impl Engine {
                 [a, b] if a == b => Some((*a).clone()),
                 _ => majority(&c.map_reads),
             };
-            let confirmed = best.as_ref().map_or(false, |b| c.map_reads.iter().filter(|m| *m == b).count() >= 2);
+            let confirmed = best.as_ref().is_some_and(|b| c.map_confirmed(b));
             if confirmed {
+                c.map_before = None;
                 c.map_by_minimap = from_minimap;
                 let best = best.map(|b| canonical_map(b, &known_maps));
                 // Zeny/h and the kill score belong to the map: another map starts a new
@@ -5903,7 +5933,7 @@ impl Engine {
             let (Some(name), Some(map)) = (c.name.clone(), c.map.clone()) else { continue };
             let ((base_px, job_px), level) = (c.strip_px.unwrap_or_default(), c.level.unwrap_or(0));
             let (pid, started) = c.process.unwrap_or((0, 0));
-            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, base_px, job_px, saved: unix });
+            out.push(windownames::Entry { hwnd: id, pid, started, name, level, map, fresh: c.map_fresh, base_px, job_px, saved: unix });
         }
         // A window that has its name again (read or taken over) needs no old one any more.
         let named = |hwnd: isize| self.clients.get(&hwnd).is_some_and(|c| c.name.is_some());
@@ -8972,6 +9002,29 @@ mod tests {
         assert_eq!((c.kill_total, c.kill_session, c.stats.loot_zeny), (120, 30, 5000));
         assert_eq!(c.map.as_deref(), Some("Nordfeld Cave 2F"));
         assert!(!c.map_fresh, "store prices wait for a fresh read of the map");
+    }
+
+    /// After a restart one read of the map the window showed before confirms it; any other map
+    /// still needs two reads, and a loading screen or the lobby ends the shortcut (17.10.2026
+    /// 15:16: a vendor's sign over Mafioso's minimap, one read in four minutes, 12 rows waiting).
+    #[test]
+    fn the_map_of_before_a_restart_is_confirmed_by_one_read() {
+        let mut c = Client::new(5);
+        c.map_reads.push_back("Prontera Market Street".into());
+        assert!(!c.map_confirmed("Prontera Market Street"), "one read alone");
+        c.map_before = Some("Prontera Market Street".into());
+        assert!(c.map_confirmed("Prontera Market Street"));
+        let mut d = Client::new(6);
+        d.map_before = Some("Prontera Market Street".into());
+        d.map_reads.push_back("Prontera".into());
+        assert!(!d.map_confirmed("Prontera"), "another map needs its second read");
+        d.map_reads.push_back("Prontera".into());
+        assert!(d.map_confirmed("Prontera"));
+        let mut e = Client::new(7);
+        e.map_before = Some("Prontera Market Street".into());
+        e.loading_seen(3.0, true);
+        e.map_reads.push_back("Prontera Market Street".into());
+        assert!(!e.map_confirmed("Prontera Market Street"), "a loading screen lay between");
     }
 
     /// Rows that waited for the map when the tracker restarted (an update) come back to their
