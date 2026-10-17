@@ -25,6 +25,9 @@ const REFRESH_EVERY: Duration = Duration::from_secs(120);
 const TIP_POINTS: usize = 12;
 /// The list of items seen (no search typed) is asked again this often.
 const LIST_EVERY: Duration = Duration::from_secs(30);
+/// New prices on the server (`MarketState::fresh`) have the list, a search and an open item asked
+/// again at once, but at most this often: one store's rows come in a few uploads.
+const FRESH_GAP: Duration = Duration::from_secs(3);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Shop bleibt bei dir.";
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
@@ -50,13 +53,17 @@ pub(super) struct MarketUi {
     /// for items without one.
     icons: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     typed_at: Option<Instant>,
-    /// The search last sent, when, and whether a server was known then.
+    /// The search last sent, when, whether a server was known then, and the server's prices as of
+    /// then (`MarketState::fresh`).
     sent_query: Option<String>,
     sent_at: Option<Instant>,
     sent_with_server: bool,
+    sent_fresh: u64,
     /// The item opened from the search, or only its pieces alike (see `market::Pick`).
     selected: Option<market::Pick>,
     detail_at: Option<Instant>,
+    /// The open item (`Pick::key`) and the server's prices as of its last asking.
+    detail_fresh: Option<(String, u64)>,
     /// All stores of the open item are listed, not only the latest.
     all_offers: bool,
     /// The order of the stores of the open item and of the pieces of the affix search.
@@ -1202,6 +1209,7 @@ impl App {
         // it is asked for the pieces that have them (of that item, when a name is typed too).
         if self.market.sent_query.is_none() && q.is_empty() && !by_affix {
             self.market.sent_query = Some(key.clone());
+            self.market.sent_fresh = st.fresh;
             send("", "");
         }
         let paused = self.market.typed_at.is_none_or(|t| t.elapsed() >= TYPE_PAUSE);
@@ -1211,17 +1219,22 @@ impl App {
         } else {
             matches!(st.search.result, Some(Err(_))) && !st.search.busy
         };
-        // Asked again by itself: the text changed, a server turned up, or the last try failed.
-        // The list without a search shows what was seen last, so it is asked again now and then.
+        // Asked again by itself: the text changed, a server turned up, the server has new prices,
+        // or the last try failed. The list without a search shows what was seen last, so it is
+        // asked again now and then too (prices of other players reach a tracker without a server
+        // on its PC only so).
         let stale = q.is_empty() && !by_affix && self.market.sent_at.is_none_or(|t| t.elapsed() >= LIST_EVERY);
+        let news = st.fresh != self.market.sent_fresh && self.market.sent_at.is_none_or(|t| t.elapsed() >= FRESH_GAP);
         let again = self.market.sent_query.as_deref() != Some(key.as_str())
             || (server && !self.market.sent_with_server)
             || stale
+            || news
             || (failed && self.market.sent_at.is_none_or(|t| t.elapsed() >= RETRY_EVERY));
         if paused && again {
             self.market.sent_query = Some(key.clone());
             self.market.sent_at = Some(Instant::now());
             self.market.sent_with_server = server;
+            self.market.sent_fresh = st.fresh;
             send(&q, &affix);
         }
         if !paused {
@@ -1475,8 +1488,17 @@ impl MarketUi {
         let detail = (st.detail.key == pick.key()).then_some(&st.detail);
         let failed = detail.is_some_and(|d| !d.busy && matches!(d.result, Some(Err(_))));
         let due = if failed { RETRY_EVERY } else { REFRESH_EVERY };
-        if self.detail_at.is_none_or(|t| t.elapsed() >= due) {
+        // New prices of this item on the server since it was asked (or opened, by a click that
+        // asked): asked again at once.
+        let key = pick.key();
+        if self.detail_fresh.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.detail_fresh = Some((key.clone(), st.fresh));
+        }
+        let asked = self.detail_fresh.as_ref().map_or(st.fresh, |(_, f)| *f);
+        let news = st.fresh_items.get(&item.to_lowercase()).is_some_and(|&f| f > asked) && self.detail_at.is_none_or(|t| t.elapsed() >= FRESH_GAP);
+        if news || self.detail_at.is_none_or(|t| t.elapsed() >= due) {
             self.detail_at = Some(Instant::now());
+            self.detail_fresh = Some((key, st.fresh));
             market::detail(pick);
         }
         ui.ctx().request_repaint_after(due);
@@ -2683,6 +2705,35 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    /// New prices of the open item on the server have it asked again at once, not after two
+    /// minutes; prices of other items leave it be, and a store's rows coming in a few uploads ask
+    /// once per `FRESH_GAP`.
+    #[test]
+    fn an_open_item_asks_again_when_its_prices_come_in() {
+        let pick = market::Pick::item("Elunium");
+        let opened = Instant::now() - Duration::from_secs(10);
+        let mut m = MarketUi { selected: Some(pick.clone()), detail_at: Some(opened), ..Default::default() };
+        let mut st = MarketState::default();
+        let draw = |m: &mut MarketUi, st: &MarketState| {
+            draw_offscreen(560.0, 1, |ui| m.market_detail(ui, st, &pick));
+            m.detail_at
+        };
+        assert_eq!(draw(&mut m, &st), Some(opened), "asked when opened");
+        st.stored(1, ["Oridecon".to_string()]);
+        assert_eq!(draw(&mut m, &st), Some(opened), "another item");
+        st.stored(1, ["Elunium".to_string()]);
+        let asked = draw(&mut m, &st);
+        assert!(asked > Some(opened));
+        st.stored(1, ["Elunium".to_string()]);
+        assert_eq!(draw(&mut m, &st), asked, "within FRESH_GAP");
+        // Another item opened: what came before it counts as asked.
+        let other = market::Pick::item("Oridecon");
+        m.selected = Some(other.clone());
+        m.detail_at = Some(opened);
+        draw_offscreen(560.0, 1, |ui| m.market_detail(ui, &st, &other));
+        assert_eq!(m.detail_at, Some(opened));
     }
 
     #[test]
