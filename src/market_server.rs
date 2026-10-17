@@ -741,6 +741,8 @@ fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Ve
     let mut q = p.clone();
     q.map = map.clone();
     q.level = p.level.filter(|l| (1..=255).contains(l));
+    // Shown to every player: only a class of the game under its kept name.
+    q.class = p.class.clone().filter(|c| crate::classes::known(c));
     let per_h = |v: f64, secs: f64| if secs > 0.0 { v / secs * 3600.0 } else { f64::INFINITY };
     if mapshare::exp_implausible(p.base_exp, p.exp_secs) {
         (q.base_exp, q.exp_secs) = (0.0, 0.0);
@@ -1253,6 +1255,11 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
         )
         .map_err(|e| e.to_string())?;
+        // Up to 1.3.124 no piece named the character's class (`class`, NULL when not known).
+        let has_class = conn.prepare("SELECT name FROM pragma_table_info('hunts') WHERE name = 'class'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
+        if !has_class {
+            conn.execute_batch("ALTER TABLE hunts ADD COLUMN class TEXT;").map_err(|e| e.to_string())?;
+        }
         // Every tracker heard of: its version and the switch for automatic updates (see
         // `Db::seen`).
         conn.execute_batch(
@@ -1388,8 +1395,8 @@ impl Db {
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO hunts (install, char_key, map, map_key, server, level, party, from_at, to_at, received_at,
-                        loot_secs, weight_secs, weight_gain, exp_secs, base_exp, kill_secs, kills)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                        loot_secs, weight_secs, weight_gain, exp_secs, base_exp, kill_secs, kills, class)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     params![
                         install,
                         p.char_key,
@@ -1407,7 +1414,8 @@ impl Db {
                         p.exp_secs,
                         p.base_exp,
                         p.kill_secs,
-                        p.kills as i64
+                        p.kills as i64,
+                        p.class
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1464,7 +1472,9 @@ impl Db {
                 .prepare(&format!(
                     "SELECT h.map_key, h.install, h.char_key, MAX(h.map), MAX(h.level),
                         SUM(max(h.loot_secs, h.weight_secs, h.exp_secs, h.kill_secs)), SUM(h.loot_secs), SUM(h.weight_secs), SUM(h.weight_gain),
-                        SUM(h.exp_secs), SUM(h.base_exp), SUM(h.kill_secs), SUM(h.kills), MAX(h.to_at)
+                        SUM(h.exp_secs), SUM(h.base_exp), SUM(h.kill_secs), SUM(h.kills), MAX(h.to_at), MAX(h.party),
+                        (SELECT c.class FROM hunts c WHERE c.install = h.install AND c.char_key = h.char_key AND c.map_key = h.map_key AND c.class IS NOT NULL
+                         ORDER BY c.to_at DESC LIMIT 1)
                      FROM hunts h WHERE {} GROUP BY h.map_key, h.install, h.char_key",
                     where_
                 ))
@@ -1486,6 +1496,8 @@ impl Db {
                             kill_secs: r.get(11)?,
                             kills: r.get::<_, i64>(12)? as f64,
                             last: r.get(13)?,
+                            party: r.get::<_, i64>(14)? != 0,
+                            class: r.get(15)?,
                             ..Default::default()
                         },
                     ))
@@ -4603,6 +4615,7 @@ mod tests {
             map: map.into(),
             char_key: crate::mapshare::char_key("s", key),
             level: Some(level),
+            class: None,
             party,
             from: now - secs as i64 - 60,
             to: now - 60,
@@ -4636,9 +4649,11 @@ mod tests {
         future.to += 7200;
         let mut wild = piece("Nordfeld Cave 2F", "z", 0.5, &[("Jellopy", 10), ("Erfundenes Item", 3)], 70, false);
         wild.kills = 1_000_000;
+        // Their classes: one the game has, one it has not (kept without).
+        let class = |p: Piece, c: &str| Piece { class: Some(c.into()), ..p };
         let batch = vec![
-            piece(field, "anna", 1.0, &[("Jellopy", 300), ("Elunium", 1)], 50, false),
-            piece(field, "bert", 2.0, &[("Jellopy", 1200)], 60, false),
+            class(piece(field, "anna", 1.0, &[("Jellopy", 300), ("Elunium", 1)], 50, false), "Priest"),
+            class(piece(field, "bert", 2.0, &[("Jellopy", 1200)], 60, false), "Hacker"),
             piece("Nordfeld Cave 2F", "anna", 1.0, &[("Jellopy", 50)], 50, true),
             bad_key,
             future,
@@ -4654,7 +4669,7 @@ mod tests {
         let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), INSTALL, batch[..3].to_vec()).body).unwrap();
         assert_eq!((rep.accepted, rep.duplicates), (0, 3));
         // A second player on the field.
-        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), "another-install-0001", vec![piece(field, "anna", 1.0, &[("Jellopy", 600)], 80, false)]).body).unwrap();
+        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), "another-install-0001", vec![class(piece(field, "anna", 1.0, &[("Jellopy", 600)], 80, false), "Sage")]).body).unwrap();
         assert_eq!(rep.accepted, 1);
 
         let jellopy = Prices::embedded().exact("Jellopy").unwrap().1 as f64;
@@ -4671,10 +4686,20 @@ mod tests {
         assert!(near(f.zeny_npc_per_h, 600.0 * jellopy), "{:?}", f.zeny_npc_per_h);
         assert!(near(f.zeny_market_per_h, 600.0 * jellopy), "{:?}", f.zeny_market_per_h);
         assert!(near(f.exp_per_h, 2_000_000.0) && near(f.kills_per_h, 400.0) && near(f.weight_per_h, 1000.0));
+        // Every character behind them with level and class, the most Zeny first: anna with the
+        // Elunium at its market price.
+        let points: Vec<(Option<u32>, Option<&str>)> = f.points.iter().map(|p| (p.level, p.class.as_deref())).collect();
+        assert_eq!(points[0], (Some(50), Some("Priest")));
+        assert!(near(f.points[0].zeny_per_h, 300.0 * jellopy + 100_000.0), "{:?}", f.points[0].zeny_per_h);
+        let mut rest = points[1..].to_vec();
+        rest.sort();
+        assert_eq!(rest, [(Some(60), None), (Some(80), Some("Sage"))]);
+        assert!(f.points.iter().all(|p| !p.party && near(p.exp_per_h, 2_000_000.0)));
         // The cave: kills that cannot be left out, the made-up item too.
         let cave = &r.maps[1];
         assert_eq!(cave.chars, 2);
         assert!(near(cave.kills_per_h, 400.0), "{:?}", cave.kills_per_h);
+        assert_eq!(cave.points.iter().filter(|p| p.party).count(), 1, "anna shared EXP there");
 
         // Only characters on their own, and a level range.
         let solo: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?solo=1").body).unwrap();
@@ -4684,6 +4709,7 @@ mod tests {
 
         let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field").body).unwrap();
         assert_eq!(d.rank.map, field);
+        assert_eq!(d.rank.points, f.points);
         let items: Vec<&str> = d.items.iter().map(|i| i.item.as_str()).collect();
         assert_eq!(items, ["Elunium", "Jellopy"], "the market price puts Elunium first");
         assert_eq!(d.items[1].amount, 2100);

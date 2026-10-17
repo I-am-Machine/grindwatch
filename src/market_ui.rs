@@ -8,7 +8,7 @@ use super::{duration_short, fmt_compact, fmt_int, reg, semi, zeny_short, App, BA
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::funnel::{self, FunnelState, Reach};
 use grindwatch::itemdesc::{self, Tone};
-use grindwatch::mapshare::{MapDetail, MapRank};
+use grindwatch::mapshare::{CharPoint, ClassRow, MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,8 @@ const ASK_EVERY: Duration = Duration::from_secs(60);
 /// item is refreshed this often.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
+/// Characters listed in the tooltip of a map of all players; the map's card lists all.
+const TIP_POINTS: usize = 12;
 /// The list of items seen (no search typed) is asked again this often.
 const LIST_EVERY: Duration = Duration::from_secs(30);
 pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Shop bleibt bei dir.";
@@ -35,7 +37,7 @@ const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt da
 const POS_TIP: &str = "„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.";
 /// Why a piece card shows no options, and what reads them.
 const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
-const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
+const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
 
 #[derive(Default)]
 pub(super) struct MarketUi {
@@ -755,8 +757,21 @@ impl App {
             if let (Some(market), Some(npc)) = (m.zeny_market_per_h, m.zeny_npc_per_h) {
                 tip.push_str(&format!(".\nZeny/h {}, nur zum NPC-Preis {}", zeny_short(market), zeny_short(npc)));
             }
-            tip.push_str(".\nKlick zeigt, was dort droppt.");
-            if row.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            // All players' maps: every character behind the numbers, with level and class.
+            let row = if m.points.is_empty() {
+                tip.push_str(".\nKlick zeigt, was dort droppt.");
+                row.on_hover_text(tip)
+            } else {
+                tip.push('.');
+                row.on_hover_ui(|ui| {
+                    ui.label(tip);
+                    ui.add_space(6.0);
+                    Self::char_points(ui, &m.points, TIP_POINTS, "map_points_tip");
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Klick zeigt alle Chars, die Klassen im Vergleich und was dort droppt.").font(reg(11.5)).color(MUTED));
+                })
+            };
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 let pick = if picked { None } else { Some(m.map.clone()) };
                 if own {
                     self.market.own_selected = pick;
@@ -766,6 +781,58 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The characters behind a map of all players (`MapRank::points`): level, class, Zeny and EXP
+    /// per hour and how long they were measured there, the most Zeny per hour first; at most
+    /// `limit` of them, with a line for the rest. A rate under 10 minutes measured is "–".
+    fn char_points(ui: &mut egui::Ui, points: &[CharPoint], limit: usize, id: &str) {
+        ui.label(RichText::new("Je Char, die meisten Zeny/h zuerst. „–“: noch keine 10 Minuten gemessen. Klasse unbekannt: Charakterfenster nie offen gesehen oder Tracker vor 1.3.125.").font(reg(11.0)).color(MUTED));
+        ui.add_space(2.0);
+        egui::Grid::new(id).num_columns(5).striped(true).spacing(Vec2::new(12.0, 3.0)).show(ui, |ui| {
+            for h in ["Level", "Klasse", "Zeny/h", "EXP/h", "Gemessen"] {
+                ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
+            }
+            ui.end_row();
+            for p in points.iter().take(limit) {
+                ui.label(RichText::new(p.level.map_or("–".into(), |l| l.to_string())).font(reg(12.0)).color(TEXT));
+                match &p.class {
+                    Some(c) => ui.label(RichText::new(c).font(reg(12.0)).color(TEXT)),
+                    None => ui.label(RichText::new("unbekannt").font(reg(12.0)).color(MUTED)),
+                };
+                ui.label(RichText::new(p.zeny_per_h.map_or("–".into(), zeny_short)).font(semi(12.0)).color(BASE));
+                let exp = p.exp_per_h.map_or("–".into(), fmt_compact);
+                ui.label(RichText::new(if p.party { format!("{exp} (Party)") } else { exp }).font(reg(12.0)).color(JOB));
+                ui.label(RichText::new(duration_short(p.hours * 3600.0)).font(reg(12.0)).color(MUTED));
+                ui.end_row();
+            }
+        });
+        if points.len() > limit {
+            ui.label(RichText::new(format!("und {} weitere", points.len() - limit)).font(reg(11.5)).color(MUTED));
+        }
+    }
+
+    /// The classes on a map of all players (`mapshare::by_class`): how many characters of each
+    /// and the median of their Zeny and EXP per hour, the most Zeny first.
+    fn class_rows(ui: &mut egui::Ui, rows: &[ClassRow]) {
+        ui.label(RichText::new("Je Klasse der Mittelwert (Median) ihrer Chars; „–“: kein Char der Klasse 10 Minuten gemessen.").font(reg(11.0)).color(MUTED));
+        ui.add_space(2.0);
+        egui::Grid::new("map_classes").num_columns(4).striped(true).spacing(Vec2::new(12.0, 3.0)).show(ui, |ui| {
+            for h in ["Klasse", "Chars", "Zeny/h", "EXP/h"] {
+                ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
+            }
+            ui.end_row();
+            for c in rows {
+                match &c.class {
+                    Some(name) => ui.label(RichText::new(name).font(semi(12.0)).color(TEXT)),
+                    None => ui.label(RichText::new("unbekannt").font(reg(12.0)).color(MUTED)),
+                };
+                ui.label(RichText::new(c.chars.to_string()).font(reg(12.0)).color(TEXT));
+                ui.label(RichText::new(c.zeny_per_h.map_or("–".into(), zeny_short)).font(semi(12.0)).color(BASE));
+                ui.label(RichText::new(c.exp_per_h.map_or("–".into(), fmt_compact)).font(reg(12.0)).color(JOB));
+                ui.end_row();
+            }
+        });
     }
 
     /// One map: its numbers and what drops there per hour, the most worth first.
@@ -827,6 +894,16 @@ impl App {
         }
         ui.add_space(4.0);
         ui.label(RichText::new(basis).font(reg(11.5)).color(MUTED));
+        if !own && !r.points.is_empty() {
+            ui.add_space(12.0);
+            ui.label(RichText::new("Nach Klasse").font(semi(13.5)).color(TEXT));
+            ui.add_space(4.0);
+            Self::class_rows(ui, &grindwatch::mapshare::by_class(&r.points));
+            ui.add_space(12.0);
+            ui.label(RichText::new("Chars").font(semi(13.5)).color(TEXT));
+            ui.add_space(4.0);
+            Self::char_points(ui, &r.points, usize::MAX, "map_points");
+        }
         if d.items.is_empty() {
             return;
         }
@@ -2325,6 +2402,34 @@ mod tests {
             grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("tracker.png"), &img).unwrap();
         }
         assert!(img.h > 150, "four trackers drawn: {} px", img.h);
+    }
+
+    /// A map of all players opened on the Zeny page: its numbers, the classes compared and every
+    /// character behind them (`GRINDWATCH_UI_SHOT=<file.png>` gives `<file>.mapklassen.png`),
+    /// and the same list as its tooltip, cut after `TIP_POINTS`.
+    #[test]
+    fn map_classes_picture() {
+        use grindwatch::mapshare::CharPoint;
+        let p = |level: u32, class: Option<&str>, zeny: Option<f64>, exp: Option<f64>, hours: f64, party: bool| CharPoint { level: Some(level), class: class.map(String::from), zeny_per_h: zeny, exp_per_h: exp, kills_per_h: None, hours, party };
+        let points = vec![
+            p(66, Some("Priest"), Some(1_480_000.0), Some(3_400_000.0), 12.5, false),
+            p(64, Some("Sage"), Some(1_210_000.0), Some(2_900_000.0), 6.0, false),
+            p(67, Some("Priest"), Some(990_000.0), Some(3_100_000.0), 3.2, false),
+            p(61, Some("Monk"), Some(870_000.0), Some(1_800_000.0), 1.1, true),
+            p(70, None, Some(640_000.0), None, 0.9, false),
+            p(58, Some("Sage"), None, None, 0.1, false),
+        ];
+        let d = MapDetail { rank: MapRank { map: "Nordfeld Cave 2F".into(), chars: 6, players: 4, hours: 23.8, level: Some(65), zeny_market_per_h: Some(1_100_000.0), zeny_npc_per_h: Some(400_000.0), points: points.clone(), ..Default::default() }, items: Vec::new() };
+        let img = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, false));
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mapklassen.png"), &img).unwrap();
+        }
+        let own = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, true));
+        assert!(img.h > own.h + 150, "classes and characters drawn: {} px, own view {} px", img.h, own.h);
+        let many: Vec<CharPoint> = (0..20).map(|i| p(60 + i, Some("Priest"), Some(1e6 - i as f64 * 1e4), None, 1.0, false)).collect();
+        let tip = draw_offscreen(420.0, 3, |ui| App::char_points(ui, &many, TIP_POINTS, "tip"));
+        let all = draw_offscreen(420.0, 3, |ui| App::char_points(ui, &many, usize::MAX, "all"));
+        assert!(tip.h + 100 < all.h, "the tooltip cut: {} px, all: {} px", tip.h, all.h);
     }
 
     /// The open item of the market page as the window shows it, saved as a picture
