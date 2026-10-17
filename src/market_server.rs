@@ -3710,6 +3710,19 @@ mod tests {
         let text = std::fs::read_to_string(loot.join(&files[1])).unwrap();
         assert!(text.contains("Bild: Chatfenster des Spiels") && text.contains("keine einzige Item-Meldung") && text.contains("NinaAckermann"), "{text}");
         assert_eq!((std::fs::read_dir(&dir).unwrap().count(), std::fs::read_dir(&maps).unwrap().count()), (1, 2), "the other reports stay apart");
+        // An interface drawn larger than 1:1, with pieces of the picture: in a fourth folder.
+        let state = ["Client 1 von 2: Name nicht gelesen".to_string()];
+        let log = ["Zeile über der HP-Leiste mit OCR [\"Lv.59 hellyy\"]: keine Zeile „Lv.“ zu sehen, kein Name".to_string()];
+        let mut d = crate::marketreport::MarketReport::new((1920, 1080), &state, &log, Some(&png));
+        (d.install, d.picture, d.reason) = ("test-install-3".into(), crate::marketreport::PICTURE_UI.into(), crate::marketreport::REASON_DISPLAY.into());
+        assert_eq!(post(&d, "geheim"), 200);
+        let shown = o_dir.join(crate::marketreport::DISPLAY_DIR);
+        let mut files: Vec<String> = std::fs::read_dir(&shown).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "text and picture: {files:?}");
+        let text = std::fs::read_to_string(shown.join(&files[1])).unwrap();
+        assert!(text.contains("Bild: Stücke des Spielbilds") && text.contains("Oberfläche größer als 1:1") && text.contains("hellyy"), "{text}");
+        assert_eq!(std::fs::read_dir(&loot).unwrap().count(), 2, "the other reports stay apart");
         s.stop();
     }
 
