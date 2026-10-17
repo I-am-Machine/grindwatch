@@ -104,14 +104,34 @@ const XY_END: u32 = 72;
 const EXACT: (u8, u8) = (248, 7);
 const SOFT: (u8, u8) = (200, 70);
 
-/// Whether the pixel at (x, y) is ink of the coordinates: white, with white or black left of it.
-fn xy_ink(frame: &Rgba, x: u32, y: u32, (white, black): (u8, u8)) -> bool {
+/// The ink of the coordinates in row `y` over the columns `x0..x1`: the white of runs that begin
+/// right of black. The client draws every pixel of a digit in black one column to the left and in
+/// white over that, so each white run of the digits begins right of black; white of the world
+/// under them begins right of something else. Up to 1.3.158 any white beside white was ink: on
+/// Prontera's light paving, pure white in places, a speck right under the digits (still in their
+/// cell) made them unreadable, and the market's rows went out without the place they were read
+/// at (Mafioso from 17.10.2026 14:13, 170 145 under the minimap, read nowhere).
+fn xy_row(frame: &Rgba, y: u32, x0: u32, x1: u32, (white, black): (u8, u8)) -> Vec<bool> {
     let rgb = |x: u32| {
         let p = frame.px(x, y);
         [p[0], p[1], p[2]]
     };
-    let (here, left) = (rgb(x), rgb(x - 1));
-    here.iter().all(|&c| c >= white) && (left.iter().all(|&c| c >= white) || left.iter().all(|&c| c <= black))
+    let is_white = |x: u32| rgb(x).iter().all(|&c| c >= white);
+    let is_black = |x: u32| rgb(x).iter().all(|&c| c <= black);
+    let mut ink = Vec::with_capacity(x1.saturating_sub(x0) as usize);
+    // From a little further left: a run reaching into the first column began there.
+    let (mut run, mut was_white) = (false, false);
+    for x in x0.saturating_sub(16).max(1)..x1 {
+        let w = is_white(x);
+        if w && !was_white {
+            run = is_black(x - 1);
+        }
+        if x >= x0 {
+            ink.push(w && run);
+        }
+        was_white = w;
+    }
+    ink
 }
 
 /// The digit whose glyph the ink columns show from `pen` on, and its advance: exactly, over the
@@ -140,9 +160,8 @@ pub fn position(frame: &Rgba, at: (u32, u32)) -> Option<(u16, u16)> {
         return None;
     }
     [EXACT, SOFT].into_iter().find_map(|colours| {
-        let cols: Vec<u16> = (at.0 + XY_FROM..at.0 + XY_END)
-            .map(|x| (0..crate::uifont::CELL).filter(|&r| xy_ink(frame, x, top + r, colours)).fold(0u16, |c, r| c | 1 << r))
-            .collect();
+        let rows: Vec<Vec<bool>> = (0..crate::uifont::CELL).map(|r| xy_row(frame, top + r, at.0 + XY_FROM, at.0 + XY_END, colours)).collect();
+        let cols: Vec<u16> = (0..(XY_END - XY_FROM) as usize).map(|i| rows.iter().enumerate().filter(|(_, row)| row[i]).fold(0u16, |c, (r, _)| c | 1 << r)).collect();
         decode_xy(&cols)
     })
 }
@@ -458,6 +477,34 @@ mod tests {
         assert_eq!(position(&f, (at.0, at.1 + 1)), None);
         assert_eq!(position(&f, (at.0 + 1, at.1)), None);
         assert_eq!(position(&Rgba::new(800, 600), (600, 16)), None);
+        // Pure white of the world right under the digits, still in their cell (Prontera's light
+        // paving): no ink, it begins right of no black. Up to 1.3.158 it was, and nothing read.
+        let mut paving = f.clone();
+        let (x, y) = (at.0 + XY_PEN + 1, at.1 + XY_TOP + 13);
+        for dy in 0..3 {
+            put(&mut paving, x - 1, y + dy, [220, 214, 205, 255]);
+            for dx in 0..3 {
+                put(&mut paving, x + dx, y + dy, [255; 4]);
+            }
+        }
+        assert_eq!(position(&paving, at), Some((71, 70)));
+    }
+
+    /// The classic look on Prontera Market Street (Mafioso, 17.10.2026): the magnifier lost on
+    /// the light paving, the coordinates read where the client draws the minimap. The paving
+    /// corner (14:22) has pure white right under "170 145": read nowhere up to 1.3.158.
+    #[test]
+    fn the_coordinates_read_on_the_markets_paving() {
+        crate::skip_without_fixtures!();
+        for (name, at, xy) in [
+            ("minimap_classic_market_a.png", (176, 16), (161, 143)),
+            ("minimap_classic_market_b.png", (176, 16), (131, 170)),
+            ("minimap_classic_market_c.png", (176, 16), (141, 154)),
+            ("minimap_classic_market_e.png", (36, 16), (181, 151)),
+            ("minimap_classic_market_paving.png", (176, 16), (170, 145)),
+        ] {
+            assert_eq!(coordinates(&fixture(name)), Some((at, xy)), "{name}");
+        }
     }
 
     /// A picture learnt under a wrong name goes, names get their full form, the rest stays.
