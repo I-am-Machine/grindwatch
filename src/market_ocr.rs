@@ -3983,6 +3983,10 @@ struct Session {
     /// price, and how many such rows one read showed at most. Noted when the session ends,
     /// unless a row of that price was taken after all (another read named it).
     unread: Vec<(String, u64, usize)>,
+    /// Item windows read while the store was open that went to no piece (no row picked, another
+    /// one picked), with their slots: when the store closes, one goes to the last piece of its
+    /// item without a window (see [`last_windows`]).
+    strays: Vec<(ItemInfo, Option<SlotRead>)>,
 }
 
 /// A piece of equipment in a store: a row of an item that can carry random options or
@@ -4841,6 +4845,33 @@ fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
     true
 }
 
+/// When a store closes, item windows read while it was open that went to no piece
+/// ([`Session::strays`]) go by elimination: to the piece of their item that is the only one of
+/// that item still without a window, when exactly one such window is left whose options differ
+/// from every window that went to a piece of the item (a window read again, also misread a
+/// little, holds or is held by one of them). Never by a guess: two pieces left, two such windows
+/// or none, no options read: nothing. Minokko's store on 17.10.2026 14:24 (4 Guard's Boots, every
+/// window opened): the window of the one at 400.000 z was read while no row showed picked, the
+/// next one's had replaced it before a read showed the pick, and the piece was dropped.
+fn last_windows(s: &mut Session, now: f64, out: &mut Outcome) {
+    let items: Vec<String> = s.pieces.iter().filter(|p| p.window.is_none() && !p.bare && p.crafted.is_none()).map(|p| p.row.item.clone()).collect();
+    for item in items {
+        let left: Vec<u64> = s.pieces.iter().filter(|p| p.window.is_none() && !p.bare && p.crafted.is_none() && same_piece(&p.row.item, &item)).map(|p| p.id).collect();
+        let [id] = left.as_slice() else { continue };
+        let seen: Vec<&Vec<String>> = s.pieces.iter().filter(|p| same_piece(&p.row.item, &item)).filter_map(|p| p.window.as_ref().map(|(a, _)| a)).collect();
+        let fresh: Vec<usize> = s.strays.iter().enumerate().filter(|(_, (i, _))| same_piece(&i.item, &item) && seen.iter().all(|a| contradicts(a, &i.affixes))).map(|(k, _)| k).collect();
+        let [k] = fresh.as_slice() else { continue };
+        let (id, (info, slots)) = (*id, s.strays.remove(*k));
+        let mut what = window_to_piece(s, id, &info, now).to_string();
+        if let Some(r) = &slots {
+            what.push_str(&slots_to_piece(s, id, r, now));
+        }
+        what = what.replace(", geht raus, wenn das Itemfenster zu ist", "");
+        let price = s.pieces.iter().find(|p| p.id == id).map_or(0, |p| p.row.price);
+        out.notes.push(format!("Item-Fenster: {}, Affixe: {}, beim Schließen des Ladens an das letzte Stück ohne Fenster ({} z){what}", info.item, info.affixes.join(" | "), zeny(price)));
+    }
+}
+
 /// Whether a session's pieces may still go out: a frame showed its store a moment ago (see
 /// [`RELEASE_GAP_SECS`]) and this is at most the first scan without it.
 fn releasable(s: &Session, now: f64) -> bool {
@@ -4852,6 +4883,7 @@ fn releasable(s: &Session, now: f64) -> bool {
 /// out now (returned with the store's kind, title, merchant and place) when the store was there
 /// a moment ago, else nowhere.
 fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
+    last_windows(&mut s, now, out);
     let held: Vec<&Piece> = s.pieces.iter().filter(|p| !complete(p)).collect();
     if !held.is_empty() {
         let text: Vec<String> = held
@@ -5475,6 +5507,11 @@ impl ShopWatch {
             s.gone = if panels.iter().any(|(a, _, _)| covers(a, &at)) { 0 } else { s.gone + 1 };
             s.gone >= GONE_SCANS
         });
+        // Closed a moment ago: windows that went to no piece go by elimination now, while its
+        // pieces may still go out in this scan (see `last_windows`, `releasable`).
+        if let Some(s) = self.session.as_mut().filter(|s| s.gone == 1) {
+            last_windows(s, now, &mut out);
+        }
         if gone {
             if let Some(s) = self.session.take() {
                 let parting = end_session(s, now, &mut out);
@@ -5824,6 +5861,7 @@ impl ShopWatch {
                         pos: None,
                         slots_needed: !self.slots_off && enchant_pictures().is_some(),
                         unread: Vec::new(),
+                        strays: Vec::new(),
                     }
                 }
             };
@@ -6098,6 +6136,9 @@ impl ShopWatch {
                     to
                 }
                 (Some(s), None, None) => {
+                    if kept_tied.is_none() && i.maker.is_none() && !i.affixes.is_empty() && !s.strays.iter().any(|(old, _)| old.item == i.item && old.affixes == i.affixes) {
+                        s.strays.push((i.clone(), slot_read.clone()));
+                    }
                     let same = s.rows.iter().filter(|r| same_piece(&r.item, &i.item)).count();
                     match s.picked.as_ref().filter(|_| by_pick) {
                         Some(r) => format!("nicht zugeordnet: markiert ist {}, {} Zeilen {}", r.item, same, i.item),
@@ -10318,6 +10359,51 @@ pub(crate) mod tests {
             assert!(!given, "{what}: {:?}", last.rows);
             assert!(note.contains(why), "{what}: {:?}", last.notes);
         }
+    }
+
+    /// Two pieces of one item at two prices; the window of the first read while no row showed
+    /// picked, the second's with its row picked (Minokko's Guard's Boots, 17.10.2026 14:24). When
+    /// the store closes, the first window goes to the piece left without one: both go out. Never
+    /// by a guess: two pieces left, or the window the same as the other's, keeps them back.
+    #[test]
+    fn a_window_read_without_a_pick_goes_to_the_last_piece_without_one() {
+        const BOOTS: &str = "Hill Patrol Boots";
+        let two_boots = || window(&[&[("Merchant Shop - Minokko", 20.0)], &[(BOOTS, 20.0), ("420,000 z", 200.0)], &[(BOOTS, 20.0), ("300,000 z", 200.0)], &[("Elunium", 20.0), ("80,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let second = Some((STORE.0 + 30, STORE.1 + 77, 270));
+        let run = |first: &[&str], second_window: Option<&[&str]>| {
+            let mut db = Prices::embedded();
+            let mut w = watch();
+            let store = (STORE, two_boots());
+            // The first window closes before the second opens (the drawn windows have no option
+            // boxes, whose pixels tell two windows of one item apart in the client).
+            let mut seen = vec![look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 10.0)];
+            seen.push(look_at(&mut w, &mut db, &[store.clone(), (ITEM, item_window(BOOTS, first))], None, 11.0));
+            seen.push(look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 11.5));
+            if let Some(opts) = second_window {
+                // The second row clicked, then its window opened.
+                seen.push(look_at(&mut w, &mut db, std::slice::from_ref(&store), second, 11.8));
+                seen.push(look_at(&mut w, &mut db, &[store.clone(), (ITEM2, item_window(BOOTS, opts))], second, 12.0));
+            }
+            seen.push(look_at(&mut w, &mut db, std::slice::from_ref(&store), None, 13.0));
+            for t in [14.0, 15.0, 16.0] {
+                seen.push(look_at(&mut w, &mut db, &[], None, t));
+            }
+            let mut out: Vec<(String, u64, Vec<String>)> = seen.iter().flat_map(got).filter(|r| r.0 == BOOTS).collect();
+            out.sort();
+            (out, seen.iter().flat_map(|o| o.notes.clone()).collect::<Vec<_>>())
+        };
+        let (out, notes) = run(&["FLEE +13"], Some(&["MHP +100"]));
+        assert!(notes.iter().any(|n| n.ends_with("nicht zugeordnet: keine Zeile markiert, 2 Zeilen Hill Patrol Boots")), "{notes:#?}");
+        assert_eq!(out, [(BOOTS.to_string(), 300_000, strings(&["MHP +100"])), (BOOTS.to_string(), 420_000, strings(&["FLEE +13"]))], "{notes:#?}");
+        assert!(notes.contains(&"Item-Fenster: Hill Patrol Boots, Affixe: FLEE +13, beim Schließen des Ladens an das letzte Stück ohne Fenster (420.000 z)".to_string()), "{notes:#?}");
+        // Both pieces left without a window: which one the window showed nobody knows.
+        let (out, notes) = run(&["FLEE +13"], None);
+        assert!(out.is_empty(), "{out:?}");
+        assert!(notes.iter().any(|n| n.starts_with("verworfen: 2 Ausrüstung nicht vollständig erkannt")), "{notes:#?}");
+        // The window without a pick the same as the picked piece's (read again): nothing left to give.
+        let (out, notes) = run(&["MHP +100"], Some(&["MHP +100"]));
+        assert_eq!(out, [(BOOTS.to_string(), 300_000, strings(&["MHP +100"]))], "{notes:#?}");
+        assert!(notes.iter().any(|n| n.contains("Hill Patrol Boots (420.000 z, Item-Fenster fehlte)")), "{notes:#?}");
     }
 
     #[test]
