@@ -3045,6 +3045,9 @@ pub struct ItemInfo {
     /// The market name, as the store's row has it.
     pub item: String,
     pub affixes: Vec<String>,
+    /// An option box of the window whose text no read gave for sure ([`UNREAD_BOX`]): `affixes`
+    /// are not all of the piece's options.
+    pub unread: bool,
     /// The cards named in its title.
     pub cards: Vec<String>,
     /// A forged or brewed piece (see `market::Crafted`): who made it, its star crumbs ("Very
@@ -3173,9 +3176,9 @@ pub fn parse_item_info(lines: &[TextLine], db: &mut Prices) -> Option<ItemInfo> 
             (name, t, piece)
         }
     };
-    let affixes = piece_options(lines, name);
+    let (affixes, unread) = piece_options(lines, name);
     let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), maker, stars, element, maker_cut, anchor: anchor.clone() })
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), unread, maker, stars, element, maker_cut, anchor: anchor.clone() })
 }
 
 /// The forged or brewed piece of an item window whose title the window cut within the maker's
@@ -3350,8 +3353,10 @@ fn piece_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices
 
 /// The options of the piece whose item window has the title `name`: the lines that start in the
 /// column of its boxes ([`AFFIX_LEFT`] left of the title) with the rest of their row, each box's
-/// rows joined (see [`join_option`]): boxes stand 29 px apart, the rows of a box 15 px.
-fn piece_options(lines: &[TextLine], name: &TextLine) -> Vec<String> {
+/// rows joined (see [`join_option`]): boxes stand 29 px apart, the rows of a box 15 px. With
+/// whether a box's text is not known for sure ([`ItemInfo::unread`]): one marked so by
+/// [`read_option_boxes`], or one whose second row was lost.
+fn piece_options(lines: &[TextLine], name: &TextLine) -> (Vec<String>, bool) {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
     let mut starts: Vec<&TextLine> = lines.iter().filter(|l| l.y > name.y + 80.0 && l.y < name.y + 700.0 && AFFIX_LEFT.contains(&(name.x - l.x))).collect();
     // The leftmost of a row first: the row is it and what stands right of it.
@@ -3381,15 +3386,17 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> Vec<String> {
         i = j;
     }
     let mut out = Vec::new();
+    let mut unread = rows.iter().flatten().any(|l| l.text == UNREAD_BOX);
     for (k, (y, single, o)) in boxes.iter().enumerate() {
         // One row read, but the next option 44 px further down, not 29: this box has two rows
         // and the second was lost ("Magical Damage Taken from Earth Enemies -1" of "-10%", 4622).
         let lost_row = *single && boxes.get(k + 1).is_some_and(|next| next.2.is_some() && (38.0..=50.0).contains(&(next.0 - y)));
+        unread |= lost_row;
         if let Some(o) = o.as_ref().filter(|o| !lost_row && !out.contains(*o)) {
             out.push(o.clone());
         }
     }
-    out
+    (out, unread)
 }
 
 /// The text of one option box from its rows of OCR lines (each row left to right): `None` when
@@ -3708,7 +3715,12 @@ fn small_boxes(crop: &Rgba) -> Vec<Rect> {
 /// each box's text is what the reads agree on: both the same, or one an option for sure and the
 /// other nothing; a box whose reads differ, or that shows more rows than were read (an option
 /// wrapped over two rows, its second row lost), gives none. The box's lines of the first read
-/// make way for one line with that text.
+/// make way for one line with that text, or with [`UNREAD_BOX`] where it gives none.
+///
+/// The mark of an option box with text that no read gives for sure: the window's options are not
+/// all known ([`ItemInfo::unread`]). Without it such a box was left out and the piece went out
+/// with an option less, as if it had none there.
+pub const UNREAD_BOX: &str = "\u{fffd}";
 fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) {
     let mut boxes: Vec<Rect> = small_boxes(crop).into_iter().filter(|b| b.y as f32 > t.y && b.y as f32 <= t.y + 400.0 && (t.x - b.x as f32 - BOX_DX).abs() <= 10.0).collect();
     boxes.sort_by_key(|b| b.y);
@@ -3750,6 +3762,8 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: 
         cx >= b.x as f32 && cx <= (b.x + b.w) as f32 && cy >= b.y as f32 && cy <= (b.y + b.h) as f32
     };
     let mut decided = Vec::new();
+    // The slots' box under the options (see `slot_bar`): its pictures are no text.
+    let slots_at = slot_bar(crop, t);
     for (b, exact) in stack.iter().zip(exact) {
         if let Some(o) = exact {
             if !o.is_empty() {
@@ -3812,9 +3826,16 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: 
                 pick = join_option(&[vec![&a], vec![&z]]);
             }
         }
-        if let Some(o) = pick {
-            // Over the box's rows of text (two rows: 28 px high).
-            decided.push(TextLine { w: 7.0 * o.chars().count() as f32, text: o, x: b.x as f32 + 8.0, y: b.y as f32 + 4.0, h: b.h as f32 - 8.0 });
+        // Over the box's rows of text (two rows: 28 px high). A box with text that no read gives
+        // for sure leaves its mark there (see `UNREAD_BOX`); not the slots' box, whose cards and
+        // enchantments' pictures are ink but no text (the +9 Bible's cards, the Taming Ring's egg,
+        // 17.10.2026), nor a box no read found any text in.
+        let texted = !first.is_empty() || !second.is_empty();
+        let slots = slots_at.is_some_and(|(_, yt, _)| (b.y as i32 - yt - 1).abs() <= 3);
+        match pick {
+            Some(o) => decided.push(TextLine { w: 7.0 * o.chars().count() as f32, text: o, x: b.x as f32 + 8.0, y: b.y as f32 + 4.0, h: b.h as f32 - 8.0 }),
+            None if texted && !slots => decided.push(TextLine { w: 7.0, text: UNREAD_BOX.to_string(), x: b.x as f32 + 8.0, y: b.y as f32 + 4.0, h: b.h as f32 - 8.0 }),
+            None => {}
         }
     }
     lines.retain(|l| !stack.iter().any(|b| inside(l, b)));
@@ -5830,7 +5851,17 @@ impl ShopWatch {
         // The merchant stands in the lines already: `read_window` read the title bar on its own
         // (the gradient behind it costs the OCR letters in the read of the whole window).
         // An item window and an enchantment's window, also over a store (one panel).
-        let info = parse_item_info(&lines, db);
+        // An item window with an option box no read gave for sure tells no piece's options: it
+        // goes with none (an option less would be another piece's offer), and it is read again
+        // as a store's windows are, until a read tells them all (the cursor gone from the box).
+        let mut held_back = false;
+        let info = parse_item_info(&lines, db).filter(|i| {
+            if i.unread {
+                out.notes.push(format!("Item-Fenster: {}, ein Optionskasten nicht sicher gelesen, nicht verwendet", i.item));
+                held_back = true;
+            }
+            !i.unread
+        });
         let enchanted = parse_enchant_window(&lines);
         let mut content: Vec<Rect> = Vec::new();
         let mut store_now = false;
@@ -6245,7 +6276,7 @@ impl ShopWatch {
             key: area,
             fp: if unnamed { 0 } else { fp },
             at: now,
-            store: unnamed || store || scan.store_like() || info.is_some() || enchanted.is_some(),
+            store: unnamed || store || scan.store_like() || info.is_some() || enchanted.is_some() || held_back,
             content_fp: parts_fp(frame, &content),
             content,
             item: item_look,
@@ -9694,13 +9725,14 @@ pub(crate) mod tests {
             Some(if pic.h == 16 + 28 { vec![TextLine { h: 13.0, ..l(17.0, "Physical Damage to Demi-Human Monsters +80/o") }] } else { vec![l(18.0, "ATK +23"), l(47.0, "FLEE +20"), TextLine { h: 13.0, ..l(76.0, "Physical Damage to Demi-Human Monsters +8") }] })
         });
         let title = read.iter().find(|l| l.text.starts_with("+7 Double")).expect("the title").clone();
-        assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20", "Physical Damage to Demi-Human Monsters +8%"]);
+        assert_eq!(piece_options(&read, &title), (strings(&["ATK +23", "FLEE +20", "Physical Damage to Demi-Human Monsters +8%"]), false));
         // By the OCR alone (the pixels' black made grey), "o/o" or "0/x" are no "%".
         let img = no_ink(&img);
         for whole in ["Physical Damage to Demi-Human Monsters +8o/o", "Physical Damage to Demi-Human Monsters +80/x"] {
             let mut read = lines.clone();
             boxes_under_type(&img, &mut read, &mut |pic: &Rgba| Some(if pic.h == 16 + 28 { vec![TextLine { text: whole.into(), x: 23.0, y: 17.0, w: 261.0, h: 13.0 }] } else { Vec::new() }));
-            assert_eq!(piece_options(&read, &title), ["ATK +23", "FLEE +20"], "{whole}");
+            // The third box's text is not known: the window does not tell all of the piece's options.
+            assert_eq!(piece_options(&read, &title), (strings(&["ATK +23", "FLEE +20"]), true), "{whole}");
         }
     }
 
@@ -9720,6 +9752,7 @@ pub(crate) mod tests {
         let info = parse_item_info(&read, &mut db).expect("the armor's item window");
         assert_eq!((info.item.as_str(), info.cards.as_slice()), ("Nordfeld Soldier's Armor", ["Pupa Card".to_string()].as_slice()));
         assert_eq!(info.affixes, ["MHP +191", "HP Recovery Rate +38%", "MSP +32", "Enchant Armor with Fire-Property"]);
+        assert!(!info.unread, "the slots' box with its card is no option box");
         // 1017-1209069-w0_panel.png: Hill Patrol Boots of the Shop Search with four options, the
         // fourth wrapped inside its last word ("... Small Size Enemi" and "es -4%"), which the live
         // read made "... Enemi -4%".
@@ -9729,6 +9762,7 @@ pub(crate) mod tests {
         let info = parse_item_info(&read, &mut db).expect("the boots' item window");
         assert_eq!(info.item, "Hill Patrol Boots");
         assert_eq!(info.affixes, ["MSP +31", "FLEE +14", "MSP +35", "Physical Damage Taken from Small Size Enemies -4%"]);
+        assert!(!info.unread);
     }
 
     #[test]
@@ -10576,6 +10610,28 @@ pub(crate) mod tests {
         assert!(b.notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (1.150.000 z)")), "{:?}", b.notes);
         let c = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 11.0);
         assert_eq!(got(&c), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48"]))], "{:?}", c.notes);
+    }
+
+    /// An item window one of whose option boxes no read gave for sure (the cursor over "HP
+    /// Recovery Rate +38%" of Jaypie's armor, 17.10.2026 1259431, which went out with "MSP +32"
+    /// alone) goes with no piece: the piece waits for a read that tells all of its options.
+    #[test]
+    fn an_item_window_with_an_unread_option_box_goes_with_no_piece() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 10.0);
+        let a = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR)), (ITEM, item_window(ARMOR, &["MSP +48", UNREAD_BOX]))], None, 11.0);
+        assert!(a.notes.iter().any(|n| n.ends_with("ein Optionskasten nicht sicher gelesen, nicht verwendet")), "{:?}", a.notes);
+        assert!(!a.notes.iter().any(|n| n.contains("an die einzige Zeile")), "{:?}", a.notes);
+        // Read cleanly (read again, as a store's windows are): the window goes with its row, the
+        // piece out with both options once closed.
+        let mut notes = Vec::new();
+        for t in [12.0, 12.3] {
+            notes.extend(look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR)), (ITEM, item_window(ARMOR, &["MSP +48", "FLEE +9"]))], None, t).notes);
+        }
+        assert!(notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (1.150.000 z)")), "{notes:?}");
+        let c = look_at(&mut w, &mut db, &[(STORE, armor_store(ARMOR))], None, 13.0);
+        assert_eq!(got(&c), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9"]))], "{:?}", c.notes);
     }
 
     /// The game's tooltip of the row under the mouse covers the rows: the read shows the same
