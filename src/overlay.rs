@@ -330,7 +330,7 @@ fn plan_block(plan: &[Run], elapsed: f64, views: &[CharView], width: f32, clock:
                 .chars
                 .iter()
                 .map(|name| {
-                    let v = views.iter().find(|v| v.avatar.is_some() && grindwatch::names::same_char(&v.name, name));
+                    let v = views.iter().find(|v| v.avatar.is_some() && grindwatch::names::same_name(&v.name, name));
                     let avatar = v.and_then(|v| v.avatar.clone());
                     let left = if avatar.is_some() { 2.0 + CHIP_PIC + 5.0 } else { 7.0 };
                     Chip { name: name.clone(), id: v.map_or(0, |v| v.id), avatar, w: (left + measure(name) + 7.0).ceil() }

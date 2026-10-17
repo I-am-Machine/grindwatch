@@ -535,8 +535,7 @@ impl TelegramConfig {
     }
 
     pub fn is_muted(&self, name: &str) -> bool {
-        let k = crate::names::ident(name);
-        self.muted.iter().any(|m| crate::names::ident(m) == k)
+        self.muted.iter().any(|m| crate::names::same_name(m, name))
     }
 
     /// Whether a message of this kind about this char stays quiet. Counting SP-Pots is switched
@@ -569,7 +568,7 @@ impl TelegramConfig {
         if self.pots_mode(name) == Some(false) {
             return &[];
         }
-        self.pot_lists(hp).0.iter().find(|(k, _)| crate::names::same_char(k, name)).map_or(&[], |(_, v)| v.as_slice())
+        self.pot_lists(hp).0.iter().find(|(k, _)| crate::names::same_name(k, name)).map_or(&[], |(_, v)| v.as_slice())
     }
 
     /// The heal or SP potions of a character as signatures.
@@ -579,11 +578,11 @@ impl TelegramConfig {
 
     /// Whether the player took the item out of the character's heal or SP potions.
     pub fn pot_removed(&self, name: &str, hp: bool, sig: &crate::pots::Sig) -> bool {
-        self.pot_lists(hp).1.iter().any(|(k, v)| crate::names::same_char(k, name) && crate::pots::listed(v, sig))
+        self.pot_lists(hp).1.iter().any(|(k, v)| crate::names::same_name(k, name) && crate::pots::listed(v, sig))
     }
 
     fn entry<'a>(map: &'a mut std::collections::BTreeMap<String, Vec<String>>, name: &str) -> &'a mut Vec<String> {
-        let key = map.keys().find(|k| crate::names::same_char(k, name)).cloned().unwrap_or_else(|| name.to_string());
+        let key = map.keys().find(|k| crate::names::same_name(k, name)).cloned().unwrap_or_else(|| name.to_string());
         map.entry(key).or_default()
     }
 
@@ -650,13 +649,13 @@ impl TelegramConfig {
 
     /// The elemental converters the character's autohunt uses.
     pub fn conv_elements(&self, name: &str) -> Vec<crate::pots::Element> {
-        let list = self.conv_items.iter().find(|(k, _)| crate::names::same_char(k, name)).map_or(&[][..], |(_, v)| v.as_slice());
+        let list = self.conv_items.iter().find(|(k, _)| crate::names::same_name(k, name)).map_or(&[][..], |(_, v)| v.as_slice());
         list.iter().filter_map(|k| crate::pots::Element::from_key(k)).collect()
     }
 
     /// Whether the player took the converter out of the character's converters.
     pub fn conv_removed(&self, name: &str, e: crate::pots::Element) -> bool {
-        self.conv_removed.iter().any(|(k, v)| crate::names::same_char(k, name) && v.iter().any(|x| x == e.key()))
+        self.conv_removed.iter().any(|(k, v)| crate::names::same_name(k, name) && v.iter().any(|x| x == e.key()))
     }
 
     /// Counts the converter as one the character uses (from now on, also after a restart).
@@ -694,11 +693,11 @@ impl TelegramConfig {
 
     /// The pots mode the player set for the character: on, off, or `None` for automatic.
     pub fn pots_mode(&self, name: &str) -> Option<bool> {
-        self.pots_mode.iter().find(|(k, _)| crate::names::same_char(k, name)).map(|(_, v)| *v)
+        self.pots_mode.iter().find(|(k, _)| crate::names::same_name(k, name)).map(|(_, v)| *v)
     }
 
     pub fn set_pots_mode(&mut self, name: &str, mode: Option<bool>) {
-        self.pots_mode.retain(|k, _| !crate::names::same_char(k, name));
+        self.pots_mode.retain(|k, _| !crate::names::same_name(k, name));
         if let Some(on) = mode {
             self.pots_mode.insert(name.to_string(), on);
         }
@@ -754,8 +753,7 @@ impl TelegramConfig {
     }
 
     pub fn set_muted(&mut self, name: &str, muted: bool) {
-        let k = crate::names::ident(name);
-        self.muted.retain(|m| crate::names::ident(m) != k);
+        self.muted.retain(|m| !crate::names::same_name(m, name));
         if muted {
             self.muted.push(name.to_string());
             self.muted.sort_by_key(|m| m.to_lowercase());
@@ -764,11 +762,11 @@ impl TelegramConfig {
 
     /// Whether the player marked the character as not looting.
     pub fn loots_nothing(&self, name: &str) -> bool {
-        self.no_loot.iter().any(|m| crate::names::same_char(m, name))
+        self.no_loot.iter().any(|m| crate::names::same_name(m, name))
     }
 
     pub fn set_loots_nothing(&mut self, name: &str, on: bool) {
-        self.no_loot.retain(|m| !crate::names::same_char(m, name));
+        self.no_loot.retain(|m| !crate::names::same_name(m, name));
         if on {
             self.no_loot.push(name.to_string());
             self.no_loot.sort_by_key(|m| m.to_lowercase());
@@ -1053,6 +1051,17 @@ mod tests {
         tg.set_loots_nothing("v4nilla", true);
         assert_eq!(tg.no_loot, vec!["v4nilla".to_string()]);
         assert!(tg.loots_nothing("V4nilla") && !tg.loots_nothing("JustSage"));
+        // Two characters whose names OCR cannot tell apart (Helly's Rogue "heIIyy" and Assassin
+        // "helIyy") have a switch each.
+        tg.set_loots_nothing("heIIyy", true);
+        tg.set_muted("helIyy", true);
+        assert!(tg.loots_nothing("heIIyy") && !tg.loots_nothing("helIyy"));
+        assert!(tg.is_muted("helIyy") && !tg.is_muted("heIIyy"));
+        tg.set_pots_mode("heIIyy", Some(false));
+        assert_eq!((tg.pots_mode("heIIyy"), tg.pots_mode("helIyy")), (Some(false), None));
+        tg.set_loots_nothing("heIIyy", false);
+        tg.set_muted("helIyy", false);
+        tg.set_pots_mode("heIIyy", None);
         save_telegram(&p, &tg).unwrap();
         let back = AppConfig::load(&p);
         assert_eq!(back.telegram, tg);

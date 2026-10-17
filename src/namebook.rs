@@ -42,6 +42,10 @@ pub struct NameBook {
     pub names: Vec<String>,
     /// Names the player removed: no read takes them (or a variant of them) again until restored.
     pub removed: Vec<String>,
+    /// Confirmed names a read from the pixels alone showed letter for letter. A look-alike read
+    /// exactly beside one of them ("helIyy" beside "heIIyy") is another character, not an OCR
+    /// variant of it (see `classify_as`).
+    pub exact: Vec<String>,
     /// Where the book is kept (`None`: in memory only).
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -129,7 +133,9 @@ impl NameBook {
     /// look-alikes of it (`names::ident`: "This1sAFK!" confirmed from an OCR read of earlier
     /// versions; "Knight2" stays apart from "Knight3"), never for one a slip apart ("Hödr" is not
     /// "Hodr", "Jürgen" not "Jurgen"), and may hold every letter a name may have
-    /// (`names::plausible_exact`).
+    /// (`names::plausible_exact`). A look-alike the pixels once showed letter for letter
+    /// (`exact`) is a character of its own: Helly's Rogue "heIIyy" and his Assassin "helIyy"
+    /// (17.10.2026) were both filed as "heIIyy", with one class and one portrait for both.
     pub fn classify_as(&self, raw: &str, exact: bool) -> Read {
         if !exact {
             return self.classify(raw);
@@ -138,7 +144,7 @@ impl NameBook {
             return Read::Known(n.clone());
         }
         let alike = |n: &str| names::ident(n) == names::ident(raw);
-        let same: Vec<&String> = self.names.iter().filter(|n| alike(n)).collect();
+        let same: Vec<&String> = self.names.iter().filter(|n| alike(n) && !self.exact.contains(n)).collect();
         match same[..] {
             [n] => Read::Known(n.clone()),
             [_, _, ..] => Read::Junk,
@@ -175,8 +181,50 @@ impl NameBook {
             return false;
         }
         self.insert(name);
+        if exact && !self.exact.iter().any(|n| n == name) {
+            self.exact.push(name.to_string());
+        }
         self.changed();
         true
+    }
+
+    /// A read from the pixels alone showed the confirmed `name` letter for letter: from now on a
+    /// look-alike read exactly is another character (`classify_as`). Saves the book the first
+    /// time only.
+    pub fn saw_exact(&mut self, name: &str) {
+        if self.contains(name) && !self.exact.iter().any(|n| n == name) {
+            self.exact.push(name.to_string());
+            self.changed();
+        }
+    }
+
+    /// Whether another confirmed name is an OCR look-alike of `name` ("helIyy" of "heIIyy").
+    pub fn has_alike(&self, name: &str) -> bool {
+        let key = names::ident(name);
+        self.names.iter().any(|n| n != name && names::ident(n) == key)
+    }
+
+    /// The key a character's files (its portrait) are kept under: the identity of the name
+    /// (`names::ident`, the key of earlier versions), and for a name with a look-alike in the book
+    /// its own letters on top, capitals marked with `^` and other signs by their code, since
+    /// Windows file names ignore case ("heIIyy" `hellyy~he^i^iyy`, "helIyy" `hellyy~hel^iyy`).
+    pub fn file_key(&self, name: &str) -> String {
+        let key: String = names::ident(name).chars().filter(|c| c.is_alphanumeric()).collect();
+        if !self.has_alike(name) {
+            return key;
+        }
+        let mut own = String::new();
+        for c in name.chars() {
+            if c.is_uppercase() {
+                own.push('^');
+                own.extend(c.to_lowercase());
+            } else if c.is_alphanumeric() {
+                own.push(c);
+            } else {
+                own.push_str(&format!("%{:x}", c as u32));
+            }
+        }
+        format!("{key}~{own}")
     }
 
     /// The player removes a name that is none (or no longer wanted): it disappears from every
@@ -617,6 +665,45 @@ mod tests {
         assert_eq!(book.fate("Jürgen"), Fate::Keep);
         let seeded = NameBook::seeded(&[("Jürgen".into(), 900.0), ("Jurgen".into(), 400.0), ("Мария".into(), 900.0)]);
         assert_eq!(seeded.names, ["Jürgen"], "Jurgen is a slip of the one with more data");
+    }
+
+    /// Helly's two characters (17.10.2026): the Rogue "heIIyy" (two capital i) and the Assassin
+    /// "helIyy" (small L, capital i), read exactly from the pixels in two windows at once. OCR's
+    /// look-alikes of one name, so the Assassin was filed as "heIIyy": one class, one portrait
+    /// and one weight log for both. A name the pixels showed letter for letter keeps its
+    /// look-alikes apart; one never read exactly (an OCR read of earlier versions) still takes
+    /// them.
+    #[test]
+    fn look_alikes_read_exactly_are_two_characters() {
+        let mut book = NameBook::default();
+        assert!(book.confirm_as("heIIyy", true));
+        assert_eq!(book.classify_as("helIyy", true), Read::New("helIyy".into()));
+        assert!(book.confirm_as("helIyy", true));
+        assert_eq!(book.names, ["heIIyy", "helIyy"]);
+        for n in ["heIIyy", "helIyy"] {
+            assert_eq!(book.classify_as(n, true), Read::Known(n.into()), "{n}");
+            assert_eq!(book.classify_as(n, false), Read::Known(n.into()), "{n} with OCR");
+            assert_eq!(book.explain(n, true), "bestätigter Name");
+            assert_eq!(book.fate(n), Fate::Keep, "{n}");
+        }
+        assert_eq!(book.classify_as("hellyy", false), Read::Junk, "OCR cannot tell which one");
+        assert_eq!(book.classify_as("hellyy", true), Read::New("hellyy".into()), "a third look-alike");
+        // Their portraits are kept apart, also on a file system without case; a name without a
+        // look-alike keeps the key of earlier versions.
+        assert_eq!((book.file_key("heIIyy").as_str(), book.file_key("helIyy").as_str()), ("hellyy~he^i^iyy", "hellyy~hel^iyy"));
+        assert_eq!(NameBook::with_names(&["heIIyy"]).file_key("heIIyy"), "hellyy");
+        assert_eq!(NameBook::with_names(&["Anna_B", "AnnaB"]).file_key("Anna_B"), "annab~^anna%5f^b");
+
+        // A book of this version's predecessors: "heIIyy" was confirmed, nothing marked. The
+        // first exact read of it marks it, from then on "helIyy" is a character of its own.
+        let mut book = NameBook::with_names(&["heIIyy"]);
+        assert_eq!(book.classify_as("helIyy", true), Read::Known("heIIyy".into()), "may be an OCR name of earlier versions");
+        book.saw_exact("heIIyy");
+        assert_eq!(book.classify_as("helIyy", true), Read::New("helIyy".into()));
+        assert!(book.confirm_as("helIyy", true));
+        // The OCR name of earlier versions: never read exactly, so the exact read stands for it.
+        let book = NameBook::with_names(&["This1sAFK!", "Bandito"]);
+        assert_eq!(book.classify_as("ThisIsAFK!", true), Read::Known("This1sAFK!".into()));
     }
 
     #[test]

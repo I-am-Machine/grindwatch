@@ -1416,6 +1416,8 @@ struct Client {
     loading: bool,
     minimized: bool,
     portrait_tried: bool,
+    /// The file key the portrait was loaded under and is saved under (`NameBook::file_key`).
+    portrait_key: String,
     avatar: Option<(u64, Arc<Rgba>, u64)>,
     /// Score of the portrait when it was cut out of the game world (none from the equipment
     /// window yet); a clearer front view replaces it.
@@ -1741,6 +1743,7 @@ impl Client {
             loading: false,
             minimized: false,
             portrait_tried: false,
+            portrait_key: String::new(),
             avatar: None,
             avatar_world: None,
             next_world: 0.0,
@@ -2159,10 +2162,16 @@ impl Client {
     /// `exact`: the read comes from the pixels alone (`names::read_header_exact`,
     /// `basicinfo::pixel_name`), not from OCR (see `NameBook::classify_as`). `level` `None`: the
     /// name was to be seen but not the level (the hotkey bar over the character window's level
-    /// row).
+    /// row). An exact read of a confirmed name marks it in the book: a look-alike read exactly
+    /// is another character from then on.
     fn header_read(&mut self, level: Option<u32>, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
         let (name, known) = match book.classify_as(raw, exact) {
-            namebook::Read::Known(n) => (n, true),
+            namebook::Read::Known(n) => {
+                if exact && n == raw {
+                    book.saw_exact(&n);
+                }
+                (n, true)
+            }
             namebook::Read::New(n) => (n, false),
             namebook::Read::Junk => return NameStep::Junk,
         };
@@ -2987,15 +2996,15 @@ fn portrait_take(cand: (u64, f64, u32), stored: Option<u64>, name_seen: f64, swi
     (confirmed && enough).then_some(true)
 }
 
-/// Front portraits are kept per character so they survive restarts.
-fn portrait_path(name: &str) -> PathBuf {
-    let key: String = names::ident(name).chars().filter(|c| c.is_alphanumeric()).collect();
-    data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { &key }))
+/// Front portraits are kept per character so they survive restarts, under the character's file
+/// key (`NameBook::file_key`).
+fn portrait_path(key: &str) -> PathBuf {
+    data_dir().join("portraits").join(format!("{}.png", if key.is_empty() { "_" } else { key }))
 }
 
 /// The portrait cut out of the game world, until one from the equipment window exists.
-fn world_portrait_path(name: &str) -> PathBuf {
-    portrait_path(name).with_extension("spiel.png")
+fn world_portrait_path(key: &str) -> PathBuf {
+    portrait_path(key).with_extension("spiel.png")
 }
 
 /// Score a front view from the game world needs (clean shot times visible face).
@@ -5172,10 +5181,11 @@ impl Engine {
         };
         if !c.portrait_tried {
             c.portrait_tried = true;
-            if let Ok(img) = load_png_rgba(&portrait_path(&name)) {
+            c.portrait_key = self.shared.lock().unwrap().names.file_key(&name);
+            if let Ok(img) = load_png_rgba(&portrait_path(&c.portrait_key)) {
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, Arc::new(img.clone()), img.fingerprint()));
-            } else if let Ok(img) = load_png_rgba(&world_portrait_path(&name)) {
+            } else if let Ok(img) = load_png_rgba(&world_portrait_path(&c.portrait_key)) {
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, Arc::new(img.clone()), img.fingerprint()));
                 c.avatar_world = Some(WORLD_PORTRAIT_MIN);
@@ -5421,14 +5431,14 @@ impl Engine {
             if take == Some(false) {
                 c.portrait_cand = None;
             } else if take == Some(true) {
-                let p = portrait_path(&name);
+                let p = portrait_path(&c.portrait_key);
                 let _ = std::fs::create_dir_all(p.parent().unwrap());
                 let _ = save_png_rgba(&p, &img);
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, img, fp));
                 c.avatar_world = None;
                 c.portrait_cand = None;
-                let _ = std::fs::remove_file(world_portrait_path(&name));
+                let _ = std::fs::remove_file(world_portrait_path(&c.portrait_key));
             }
         }
         // Without the equipment window, the character is cut out of the game world above its own
@@ -5441,7 +5451,7 @@ impl Engine {
             if let Some((img, score)) = portrait::world_portrait(&frame) {
                 let better = c.avatar_world.map_or(true, |cur| score > cur + 0.1);
                 if score >= WORLD_PORTRAIT_MIN && better {
-                    let p = world_portrait_path(&name);
+                    let p = world_portrait_path(&c.portrait_key);
                     let _ = std::fs::create_dir_all(p.parent().unwrap());
                     let _ = save_png_rgba(&p, &img);
                     self.avatar_ver += 1;
@@ -7779,7 +7789,7 @@ impl Engine {
         let full_pct = self.cfg.weight_full_pct / 100.0;
         let gym_hints: Vec<(String, u32, f64, f64)> = views
             .iter()
-            .filter(|v| v.autohunt == Some(true) && !v.no_loot && !marked.iter().any(|m| names::same_char(m, &v.name)))
+            .filter(|v| v.autohunt == Some(true) && !v.no_loot && !marked.iter().any(|m| names::same_name(m, &v.name)))
             .filter_map(|v| {
                 let (_, max, _) = v.weight?;
                 let rate = v.weight_per_h.map(|r| r.0).filter(|r| *r > 20.0)?;
@@ -7926,19 +7936,28 @@ impl Engine {
 
     /// A name the player removed from the name book leaves its client at once: nothing more is
     /// kept for it, its open reports are dropped, and the header is read anew. Its incidents in
-    /// the protocol end now.
+    /// the protocol end now. A name whose file key changed (a look-alike of it was confirmed)
+    /// loads its portrait anew from its own file.
     fn drop_removed_names(&mut self, now: f64) {
-        let names = {
+        let (names, keys) = {
             let s = self.shared.lock().unwrap();
             if s.names.version == self.names_version {
                 return;
             }
             self.names_version = s.names.version;
-            s.names.names.clone()
+            let keys: HashMap<isize, String> = self.clients.iter().filter_map(|(id, c)| Some((*id, s.names.file_key(c.name.as_ref()?)))).collect();
+            (s.names.names.clone(), keys)
         };
         let wall0 = self.wall0;
         let wall = |t: f64| wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64);
-        for c in self.clients.values_mut() {
+        for (id, c) in self.clients.iter_mut() {
+            if c.portrait_tried && keys.get(id).is_some_and(|k| *k != c.portrait_key) {
+                c.portrait_tried = false;
+                c.avatar = None;
+                c.avatar_world = None;
+                c.portrait_cand = None;
+                c.next_world = 0.0;
+            }
             let Some(n) = c.name.clone().filter(|n| !names.contains(n)) else { continue };
             c.forget_name();
             if let Some(mut w) = self.watches.remove(&n) {
@@ -8647,6 +8666,40 @@ mod tests {
             e.header_read(Some(40), "Jürgen", true, &mut book, 100.0 + k as f64 * 5.0);
         }
         assert_eq!(e.name.as_deref(), Some("Jürgen"));
+    }
+
+    /// Helly's two windows (17.10.2026 23:41, his name log): the Assassin "helIyy" (small L,
+    /// capital i) and the Rogue "heIIyy" (two capital i), both new, read from the pixels every
+    /// two seconds side by side. The first one confirmed took the other window too, as OCR's
+    /// look-alike of it: two cards "heIIyy", both with the Assassin's class and portrait. Each
+    /// window keeps its own character now, also after the update with the book of then (only
+    /// "heIIyy", never marked as read exactly).
+    #[test]
+    fn look_alike_names_in_two_windows_stay_two_characters() {
+        let mut book = NameBook::default();
+        let (mut assassin, mut rogue) = (Client::new(1), Client::new(2));
+        for t in [0.0, 2.0, 4.0, 6.0, 9.0, 11.0, 13.0] {
+            assassin.header_read(Some(62), "helIyy", true, &mut book, t);
+            rogue.header_read(Some(59), "heIIyy", true, &mut book, t);
+        }
+        assert_eq!((assassin.name.as_deref(), rogue.name.as_deref()), (Some("helIyy"), Some("heIIyy")));
+        assert_eq!(book.names, ["heIIyy", "helIyy"]);
+
+        let mut book = NameBook::with_names(&["heIIyy"]);
+        let (mut assassin, mut rogue) = (Client::new(1), Client::new(2));
+        assassin.header_read(Some(63), "helIyy", true, &mut book, 0.0);
+        rogue.header_read(Some(59), "heIIyy", true, &mut book, 0.0);
+        assert_eq!(assassin.name.as_deref(), Some("heIIyy"), "before the Rogue's name was read exactly");
+        let mut took = None;
+        for t in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
+            if assassin.header_read(Some(63), "helIyy", true, &mut book, t) == (NameStep::Took { switched: true }) {
+                took = Some(t);
+            }
+            rogue.header_read(Some(59), "heIIyy", true, &mut book, t);
+        }
+        assert_eq!(took, Some(12.0), "three reads over ten seconds, as any new name");
+        assert_eq!((assassin.name.as_deref(), rogue.name.as_deref()), (Some("helIyy"), Some("heIIyy")));
+        assert_eq!(book.exact, ["heIIyy", "helIyy"]);
     }
 
     /// The user's -Sandra- and ThisIsAFK! (2026-10-16 23:17 to 23:59): the hotkey bar over the
