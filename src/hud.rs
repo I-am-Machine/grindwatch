@@ -333,9 +333,34 @@ pub fn autohunt_state(frame: &Rgba) -> Option<AutoHunt> {
 /// Locates the sword icon among the outlined square icons left of the minimap and classifies
 /// its tint. It must sit next to the potion icon (an outlined square without a blade, one step
 /// to the right): a single outlined square elsewhere, as a stretched or unusual picture can show
-/// one, is not taken for the toggle.
+/// one, is not taken for the toggle. Elsewhere in the picture: [`toggles_anywhere`].
 pub fn find_autohunt_icon(frame: &Rgba) -> Option<AutoHuntIcon> {
-    let icons = framed_icons(frame);
+    autohunt_pair(frame, &framed_icons(frame))
+}
+
+/// The sword and potion toggles anywhere in the picture. The classic look draws them where the
+/// player put them: Zantetzu's client (1920 x 993, 17.10.2026 22:44) had them at the top, a
+/// third of the way in from the left, under the hotkey bar, so with neither the Zero look's HP
+/// lines nor a map box the tracker found no HUD at all and showed his hunting character as
+/// "Nicht im Spiel". The pair, sword blade and tint tell them from anything else of the game;
+/// a picture read from the screen may show another client's, which the caller has to rule out.
+/// About 30 ms for a picture of 1920 x 1440 (the corner alone: a third of it).
+pub fn toggles_anywhere(frame: &Rgba) -> Option<AutoHuntIcon> {
+    autohunt_pair(frame, &framed_icons_in(frame, (0, 0), frame.w, frame.h))
+}
+
+/// The toggles where they were found before (`at`, the sword's top left corner), a few pixels
+/// either way: the cheap look for them in every picture once [`toggles_anywhere`] found them.
+pub fn toggles_near(frame: &Rgba, at: (u32, u32)) -> Option<AutoHuntIcon> {
+    const PLAY: u32 = 6;
+    let (x0, y0) = (at.0.saturating_sub(PLAY), at.1.saturating_sub(PLAY));
+    let w = (at.0 + *PAIR_STEP.end() + ICON + PLAY).min(frame.w).saturating_sub(x0);
+    let h = (at.1 + ICON + PAIR_ROWS + PLAY).min(frame.h).saturating_sub(y0);
+    autohunt_pair(frame, &framed_icons_in(frame, (x0, y0), w, h))
+}
+
+/// The sword icon among `icons` that has the potion icon right of it, with its state.
+fn autohunt_pair(frame: &Rgba, icons: &[(u32, u32)]) -> Option<AutoHuntIcon> {
     let potion_right_of = |x: u32, y: u32| {
         icons.iter().any(|&(px, py)| px > x && PAIR_STEP.contains(&(px - x)) && py.abs_diff(y) <= PAIR_ROWS && !has_sword_blade(frame, px, py))
     };
@@ -366,17 +391,21 @@ fn icon_tint(frame: &Rgba, x: u32, y: u32) -> Option<AutoHunt> {
 }
 
 /// Top-left corners of brightly outlined square icons with a dark fill (the
-/// sword and potion toggles), best outline first, overlaps suppressed.
+/// sword and potion toggles) left of the minimap, best outline first, overlaps suppressed.
 fn framed_icons(frame: &Rgba) -> Vec<(u32, u32)> {
     let x0 = frame.w.saturating_sub(ICON_SEARCH.0);
-    let (w, h) = (frame.w - x0, frame.h.min(ICON_SEARCH.1));
+    framed_icons_in(frame, (x0, 0), frame.w - x0, frame.h.min(ICON_SEARCH.1))
+}
+
+/// `framed_icons` in the area `w` x `h` at `(x0, y0)` (inside the frame).
+fn framed_icons_in(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32) -> Vec<(u32, u32)> {
     if w < ICON || h < ICON {
         return Vec::new();
     }
-    let mask = BrightMask::new(frame, x0, w, h);
+    let mask = BrightMask::new(frame, (x0, y0), w, h);
     let mut found: Vec<(u32, u32, u32)> = (0..=h - ICON)
         .flat_map(|y| (0..=w - ICON).map(move |x| (x, y)))
-        .filter_map(|(x, y)| mask.outline_score(x, y).map(|s| (s, x0 + x, y)))
+        .filter_map(|(x, y)| mask.outline_score(x, y).map(|s| (s, x0 + x, y0 + y)))
         .collect();
     found.sort_by_key(|&(score, ..)| std::cmp::Reverse(score));
     let mut kept: Vec<(u32, u32)> = Vec::new();
@@ -396,13 +425,13 @@ struct BrightMask {
 }
 
 impl BrightMask {
-    fn new(frame: &Rgba, x0: u32, w: u32, h: u32) -> Self {
+    fn new(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32) -> Self {
         let (w, h) = (w as usize, h as usize);
         let mut rows = vec![0; h * (w + 1)];
         let mut cols = vec![0; (h + 1) * w];
         for y in 0..h {
             for x in 0..w {
-                let b = is_bright(frame.px(x0 + x as u32, y as u32)) as u32;
+                let b = is_bright(frame.px(x0 + x as u32, y0 + y as u32)) as u32;
                 rows[y * (w + 1) + x + 1] = rows[y * (w + 1) + x] + b;
                 cols[(y + 1) * w + x] = cols[y * w + x] + b;
             }
@@ -455,7 +484,12 @@ impl BrightMask {
 /// (title, character select) pass too; `lobby::out_of_game` tells them apart by the
 /// [`loading_bar`].
 pub fn is_loading_screen(frame: &Rgba) -> bool {
-    mostly_black(frame) || (map_label_box(frame).is_none() && framed_icons(frame).is_empty())
+    is_fade(frame) || (map_label_box(frame).is_none() && framed_icons(frame).is_empty())
+}
+
+/// The dark fade of a map change (or a black picture): no part of the HUD is to be looked for.
+pub fn is_fade(frame: &Rgba) -> bool {
+    mostly_black(frame)
 }
 
 /// Shortest top edge of the loading bar's outline (240 px in the captures) and the height range

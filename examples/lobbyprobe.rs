@@ -23,11 +23,12 @@ fn main() {
         let bar = hud::loading_bar(&f);
         let bar_ms = t.elapsed().as_secs_f64() * 1000.0;
         println!(
-            "{path}: out_of_game={out} ({ms:.1} ms) loading={} vitals={} bars={bars} map_box={} autohunt={} mean={:.0} loading_bar={:?} ({bar_ms:.1} ms)",
+            "{path}: out_of_game={out} ({ms:.1} ms) loading={} vitals={} bars={bars} map_box={} autohunt={:?} anywhere={:?} mean={:.0} loading_bar={:?} ({bar_ms:.1} ms)",
             hud::is_loading_screen(&f),
             v.0.is_some() || v.1.is_some(),
             hud::map_label_box(&f).is_some(),
-            hud::find_autohunt_icon(&f).is_some(),
+            hud::find_autohunt_icon(&f).map(|t| (t.x, t.y)),
+            hud::toggles_anywhere(&f).map(|t| (t.x, t.y, t.state)),
             lobby::mean_brightness(&f),
             bar,
         );

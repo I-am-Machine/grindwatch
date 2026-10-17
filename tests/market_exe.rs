@@ -74,6 +74,22 @@ fn market_without_store() -> Rgba {
     f
 }
 
+/// Mafioso's classic picture (17.10.2026) as a client hunting in a dark cave, as Zantetzu's was on
+/// 17.10.2026 22:44 in Mjolnir Dead Pit: of it only the Basic Information window (top left) and
+/// the minimap (top right), the rest cave floor, and the autohunt toggles where Zantetzu had his,
+/// under the hotkey bar a third of the way in from the left: the blue ones (autohunt on) of a Zero
+/// look client (`hud_win0.png`).
+fn classic_cave_toggles_moved() -> Rgba {
+    let classic = fixture("markt_vollbild_klassisch.png");
+    let mut f = Rgba { w: classic.w, h: classic.h, data: [58u8, 40, 30, 255].repeat((classic.w * classic.h) as usize) };
+    paste(&mut f, &classic.crop(0, 0, 220, 120), 0, 0);
+    paste(&mut f, &classic.crop(classic.w as i32 - 150, 0, 150, 165), classic.w - 150, 0);
+    let zero = fixture("hud_win0.png");
+    let blue = grindwatch::hud::find_autohunt_icon(&zero).expect("Knöpfe von hud_win0");
+    paste(&mut f, &zero.crop(blue.x as i32 - 4, blue.y as i32 - 4, blue.size * 3, blue.size + 8), 550, 40);
+    f
+}
+
 fn paste(dst: &mut Rgba, src: &Rgba, x: u32, y: u32) {
     for row in 0..src.h {
         let s = (row * src.w * 4) as usize;
@@ -411,6 +427,27 @@ fn a_hunting_character_is_read_and_others_finds_are_not_its_loot() {
     assert_eq!(c["loot"], serde_json::json!([]), "{c}");
     let loot_log = std::fs::read_to_string(p.home.join("loot-protokoll.csv")).unwrap_or_default();
     assert!(!loot_log.lines().any(|l| l.contains(&real("JustSage"))), "{loot_log}");
+}
+
+/// The classic look has neither the Zero look's HP lines nor a map box; the autohunt toggles tell
+/// the character is in the game, wherever the player put them. Zantetzu's hunting character
+/// showed "Nicht im Spiel" on 17.10.2026 22:44 in a dark cave, his toggles a third of the way in
+/// from the left (picture above): it must be in the game, named from its Basic Information window,
+/// its map read from the minimap, autohunt on.
+#[test]
+fn the_classic_look_with_the_toggles_moved_is_in_the_game() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("klassisch_knoepfe");
+    let root = p.window(&[classic_cave_toggles_moved()], 1.0);
+    let started = Instant::now();
+    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(20));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["out_of_game"], serde_json::json!(false), "{c}");
+    assert_eq!(c["name"], serde_json::json!(real("Bandito")), "{c}");
+    assert_eq!((c["map"].as_str(), c["autohunt"].as_bool()), (Some(MARKET), Some(true)), "{c}");
 }
 
 /// A piece of gear with its item window (the picked Arc Wand, the store picture above): it goes

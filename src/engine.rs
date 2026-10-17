@@ -1367,6 +1367,9 @@ struct Client {
     /// Where the minimap was when its coordinates were last read, for this size of the picture:
     /// read there first (the market scans of an open store come five times a second).
     minimap_at: Option<((u32, u32), (u32, u32))>,
+    /// Where the autohunt toggles were last found away from the minimap (the classic look draws
+    /// them where the player put them), for this size of the picture: looked for there first.
+    toggles_at: Option<((u32, u32), (u32, u32))>,
     /// `map` came from the minimap's picture, not from its name: good enough for hunting maps,
     /// but two maps may look alike (Sograt Desert and Prontera Market Street did).
     map_by_minimap: bool,
@@ -1692,6 +1695,7 @@ impl Client {
             map_reported: false,
             label_at: None,
             minimap_at: None,
+            toggles_at: None,
             map_by_minimap: false,
             autohunt: None,
             loading: false,
@@ -4005,8 +4009,9 @@ impl Engine {
 
     /// The test run on pictures (`--testlauf`): what the tracker made of each window, for the
     /// tests of the program (`tests/market_exe.rs`), in `testlauf-ergebnis.json` in the data
-    /// folder: the character, its level, map and autohunt, the EXP lines and kills counted, the
-    /// pickups, HP, SP and weight, as the window would show them.
+    /// folder: the character, its level, map and autohunt, whether it counts as out of the game,
+    /// the EXP lines and kills counted, the pickups, HP, SP and weight, as the window would show
+    /// them.
     fn testlauf_report(&self) {
         let clients: Vec<serde_json::Value> = self
             .order
@@ -4021,6 +4026,7 @@ impl Engine {
                     "level": c.level,
                     "map": c.map,
                     "autohunt": c.autohunt.map(|a| a == AutoHunt::On),
+                    "out_of_game": c.out_of_game(),
                     "exp_lines": st.rt.session.lines,
                     "base_exp": st.rt.session.base,
                     "job_exp": st.rt.session.job,
@@ -4119,6 +4125,27 @@ impl Engine {
 
     fn win(&self, id: isize) -> Option<GameWin> {
         self.wins.iter().find(|w| w.id == id).cloned()
+    }
+
+    /// The autohunt toggles of window `id` when the corner left of the minimap shows none: where
+    /// they were found before, else anywhere in `frame` (`hud::toggles_anywhere`, ~30 ms), never
+    /// in a part that shows another window: of 871 saved pictures, the 24 with toggles found away
+    /// from the corner were read from the screen and showed another client's there. None looked
+    /// for in a fade or a loading screen.
+    fn toggles_elsewhere(&mut self, id: isize, frame: &Rgba) -> Option<hud::AutoHuntIcon> {
+        if hud::is_fade(frame) || hud::loading_bar(frame).is_some() {
+            return None;
+        }
+        let size = (frame.w, frame.h);
+        let at = self.clients.get(&id)?.toggles_at.filter(|(sz, _)| *sz == size).map(|(_, at)| at);
+        let found = at
+            .and_then(|at| hud::toggles_near(frame, at))
+            .or_else(|| hud::toggles_anywhere(frame))
+            .filter(|t| !self.grabber.foreign(id, t.x as i32, t.y as i32, t.size * 3, t.size));
+        if let (Some(t), Some(c)) = (found, self.clients.get_mut(&id)) {
+            c.toggles_at = Some((size, (t.x, t.y)));
+        }
+        found
     }
 
     /// Whether the last picture of window `id` was read from the visible screen with another
@@ -4458,7 +4485,11 @@ impl Engine {
         // and leaving takes two scans 5 s apart; 16.10.2026: Fiese_Hexe's character select
         // showed in the row only after a while). A lobby screen has no store.
         let out = self.clients.get(&id).is_some_and(|c| c.lobby.is_some());
-        let changed = if out { lobby::hud_visible(&frame) } else { lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) };
+        let changed = if out {
+            lobby::hud_visible(&frame) || self.toggles_elsewhere(id, &frame).is_some()
+        } else {
+            lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) && self.toggles_elsewhere(id, &frame).is_none()
+        };
         if changed {
             self.scan_client(id, now);
             return;
@@ -4498,7 +4529,15 @@ impl Engine {
             }
         }
         let Some(frame) = frame else { return };
-        let loading = hud::is_loading_screen(&frame);
+        let no_hud = hud::is_loading_screen(&frame);
+        // The autohunt toggles left of the minimap; with no part of the HUD there, where the
+        // player put them (the classic look has neither the HP lines nor the map box): they tell
+        // the game is on. Zantetzu's hunting character showed "Nicht im Spiel" on 17.10.2026.
+        let toggles = match hud::find_autohunt_icon(&frame) {
+            None if no_hud => self.toggles_elsewhere(id, &frame),
+            corner => corner,
+        };
+        let loading = no_hud && toggles.is_none();
         // Out of the game (title, login, server list, character select): no part of the HUD,
         // and neither a loading screen nor the fade of a map change.
         let lobby_look = loading && lobby::out_of_game(&frame);
@@ -4733,7 +4772,7 @@ impl Engine {
         if !frozen {
             c.hud_at = now;
         }
-        let hunt_state = hud::autohunt_state(&frame);
+        let hunt_state = toggles.map(|t| t.state);
         if let Some(state) = hunt_state {
             c.autohunt = Some(state);
             // A frozen picture keeps showing the last state, so does one behind the "connection

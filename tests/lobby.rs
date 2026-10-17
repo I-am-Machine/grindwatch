@@ -58,6 +58,55 @@ fn in_game_without_hp_lines_or_exp_strip() {
     assert!(!lobby::out_of_game(&c.frame));
 }
 
+/// The classic look has neither the Zero look's HP lines nor a map box: the sword and potion
+/// toggles tell it is in the game, wherever the player put them. Zantetzu's client (1920 x 993,
+/// 17.10.2026 22:44, Mjolnir Dead Pit) had them under the hotkey bar a third of the way in from the
+/// left, far from the minimap, and his hunting character showed "Nicht im Spiel": in a dark cave
+/// the corner holds nothing the HUD checks know. (Over a bright floor, as the market's paving, the
+/// corner shows outlined squares enough that it never looked like a loading screen.) The engine
+/// looks for them anywhere (`hud::toggles_anywhere`) and then where they were (`hud::toggles_near`).
+#[test]
+fn classic_look_toggles_are_found_wherever_they_are() {
+    grindwatch::skip_without_fixtures!();
+    let classic = fixture("markt_vollbild_klassisch.png");
+    let icon = hud::find_autohunt_icon(&classic).expect("toggles beside the quest list");
+    assert_eq!(icon.state, hud::AutoHunt::Off);
+    assert_eq!(hud::toggles_anywhere(&classic), Some(icon));
+    assert_eq!(hud::toggles_near(&classic, (icon.x, icon.y)), Some(icon));
+    // Moved to the top a third of the way in, over the market's paving.
+    let (pw, ph) = (icon.size * 3, icon.size + 8);
+    let mut moved = classic.clone();
+    paste(&mut moved, &filled(pw, ph, [70, 60, 50]), icon.x as i32 - 4, icon.y as i32 - 4);
+    paste(&mut moved, &classic.crop(icon.x as i32 - 4, icon.y as i32 - 4, pw, ph), 550, 40);
+    assert_eq!(hud::find_autohunt_icon(&moved), None, "nothing beside the minimap");
+    let found = hud::toggles_anywhere(&moved).expect("toggles found where they are");
+    assert_eq!((found.x, found.y, found.state), (554, 44, hud::AutoHunt::Off));
+    assert_eq!(hud::toggles_near(&moved, (found.x, found.y)), Some(found));
+    assert_eq!(hud::toggles_near(&moved, (found.x + 5, found.y - 4)), Some(found), "a few pixels off");
+    assert_eq!(hud::toggles_near(&moved, (icon.x, icon.y)), None, "not where they were before");
+    // Zantetzu's case: a dark cave of his size, only the Basic Information window and the minimap
+    // of the classic picture, autohunt on (the Zero look's blue toggles); and the toggles at the
+    // bottom left, where no player keeps them so far.
+    let zero = fixture("hud_win0.png");
+    let on = hud::find_autohunt_icon(&zero).expect("toggles of hud_win0");
+    assert_eq!(on.state, hud::AutoHunt::On);
+    let pair = zero.crop(on.x as i32 - 4, on.y as i32 - 4, pw, ph);
+    for (x, y) in [(550, 40), (8, 993 - ph as i32 - 8)] {
+        let mut cave = filled(1920, 993, [58, 40, 30]);
+        paste(&mut cave, &classic.crop(0, 0, 220, 120), 0, 0);
+        paste(&mut cave, &classic.crop(1920 - 150, 0, 150, 165), 1920 - 150, 0);
+        paste(&mut cave, &pair, x, y);
+        assert!(hud::is_loading_screen(&cave) && lobby::out_of_game(&cave), "the corner alone shows no HUD, at {x},{y}");
+        let found = hud::toggles_anywhere(&cave).unwrap_or_else(|| panic!("toggles at {x},{y}"));
+        assert_eq!((found.x, found.y, found.state), (x as u32 + 4, y as u32 + 4, hud::AutoHunt::On), "at {x},{y}");
+        assert_eq!(hud::toggles_near(&cave, (found.x, found.y)), Some(found), "at {x},{y}");
+    }
+    // The title and the loading screen show none anywhere.
+    for name in ["lobby_title.png", "lobby_loading.png"] {
+        assert_eq!(hud::toggles_anywhere(&fixture(name)), None, "{name}");
+    }
+}
+
 /// Full in-game captures from `GRINDWATCH_FRAMES` (a directory of PNGs, searched one level deep), when
 /// set: none may count as out of the game.
 #[test]
