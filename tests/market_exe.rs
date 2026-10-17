@@ -1,8 +1,11 @@
-//! The program itself in the market, as it goes out: `grindwatch --testlauf` with game pictures
-//! instead of game windows (`grabber::use_pictures`), the real OCR of Windows, a data folder of
-//! its own, and a market server of the test on this PC. What the tracker reads in a store must
-//! arrive at the server with its map; it must after a start in front of an open store (every
-//! update restarts the tracker), and rows still waiting for the map must survive a restart.
+//! The program itself, as it goes out: `grindwatch --testlauf` with game pictures instead of game
+//! windows (`grabber::use_pictures`), the real OCR of Windows, a data folder of its own, and a
+//! market server of the test on this PC. What the tracker reads in a store must arrive at the
+//! server with its map, merchant and kind; it must after a start in front of an open store (every
+//! update restarts the tracker), rows still waiting for the map must survive a restart, and a
+//! hunting character must be read without inventing loot. Every picture is a real capture of a
+//! client (`grindwatch-data`); where a case needs a state no capture shows, a part of another real
+//! capture is put over it at its place.
 //!
 //! On 17.10.2026 the update to 1.3.154 restarted the tracker of the server's PC while its
 //! character stood in the market, in the game's classic look, a store's sign over the minimap:
@@ -19,7 +22,7 @@ use grindwatch::imageops::{load_png_rgba, save_png_rgba, Rgba};
 use grindwatch::market_server::{Options, Server};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const KEY: &str = "testlauf";
 const MARKET: &str = "Prontera Market Street";
@@ -30,6 +33,10 @@ fn exe() -> PathBuf {
 
 fn fixture(name: &str) -> Rgba {
     load_png_rgba(&grindwatch::testdata::path().join(name)).unwrap()
+}
+
+fn real(stand_in: &str) -> String {
+    grindwatch::testdata::real(stand_in)
 }
 
 /// The store picture of a player's client (Zero look, Prontera Market Street): a vending window
@@ -75,6 +82,26 @@ fn paste(dst: &mut Rgba, src: &Rgba, x: u32, y: u32) {
     }
 }
 
+/// A row as the server keeps it.
+#[derive(Debug)]
+struct Row {
+    item: String,
+    price: u64,
+    amount: Option<u64>,
+    map: String,
+    merchant: String,
+    /// 0 a vending store, 1 a buying store.
+    kind: i64,
+    /// The character whose tracker read it.
+    reader: String,
+    affixes: String,
+    seen_at: i64,
+    /// The store's title (the Shop Search names it).
+    shop: String,
+    /// "search" for an offer of the game's Shop Search.
+    source: String,
+}
+
 /// A data folder for the program, its settings pointing at the server of the test, the client's
 /// minimap pictures in place (as on a PC where the tracker ran before).
 struct Place {
@@ -100,15 +127,22 @@ impl Place {
         Place { home, server: Some(server), db }
     }
 
-    /// The game window shows `frames`, each for `each` seconds, the last one to the end.
+    /// One game window showing `frames`, each for `each` seconds, the last one to the end.
     fn window(&self, frames: &[Rgba], each: f64) -> PathBuf {
+        self.windows(&[frames], each)
+    }
+
+    /// One game window per entry, each showing its frames as `window` does.
+    fn windows(&self, windows: &[&[Rgba]], each: f64) -> PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let root = self.home.join(format!("fenster-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        let dir = root.join("1");
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (i, f) in frames.iter().enumerate() {
-            save_png_rgba(&dir.join(format!("{i:04}.png")), f).unwrap();
+        for (w, frames) in windows.iter().enumerate() {
+            let dir = root.join(format!("{}", w + 1));
+            std::fs::create_dir_all(&dir).unwrap();
+            for (i, f) in frames.iter().enumerate() {
+                save_png_rgba(&dir.join(format!("{i:04}.png")), f).unwrap();
+            }
         }
         std::fs::write(root.join("sekunden.txt"), each.to_string()).unwrap();
         root
@@ -121,6 +155,7 @@ impl Place {
         let each = std::fs::read_to_string(root.join("sekunden.txt")).unwrap();
         let end = self.home.join("testlauf-ende");
         let _ = std::fs::remove_file(&end);
+        let _ = std::fs::remove_file(self.home.join("testlauf-ergebnis.json"));
         let mut child = Command::new(exe())
             .args(["--testlauf", &secs.to_string()])
             .env("GRINDWATCH_HOME", &self.home)
@@ -142,20 +177,50 @@ impl Place {
                 let _ = child.kill();
                 panic!("Das Programm endet nicht ({} s nach dem Start)", started.elapsed().as_secs());
             }
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(300));
         }
     }
 
-    /// Whether the cards of the store are at the server with the market's map.
-    fn cards_arrived(&self) -> bool {
-        has_cards(&self.rows(), MARKET).is_empty()
+    /// The rows the server keeps.
+    fn rows(&self) -> Vec<Row> {
+        let c = rusqlite::Connection::open(&self.db).unwrap();
+        let mut q = c.prepare("SELECT item, price, amount, map, merchant, kind, reader, affixes, seen_at, shop, source FROM obs ORDER BY id").unwrap();
+        q.query_map([], |r| {
+            Ok(Row {
+                item: r.get(0)?,
+                price: r.get::<_, i64>(1)? as u64,
+                amount: r.get::<_, Option<i64>>(2)?.map(|a| a as u64),
+                map: r.get(3)?,
+                merchant: r.get(4)?,
+                kind: r.get(5)?,
+                reader: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                affixes: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                seen_at: r.get(8)?,
+                shop: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                source: r.get::<_, Option<String>>(10)?.unwrap_or_default(),
+            })
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
     }
 
-    /// The rows the server keeps: item, price, map, merchant, when read.
-    fn rows(&self) -> Vec<(String, u64, String, String, i64)> {
-        let c = rusqlite::Connection::open(&self.db).unwrap();
-        let mut q = c.prepare("SELECT item, price, map, merchant, seen_at FROM obs ORDER BY id").unwrap();
-        q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(|r| r.unwrap()).collect()
+    /// Of `want` (item, price), those not at the server on `map` (the Shop Search's: "").
+    fn missing(&self, want: &[(&str, u64)], map: &str) -> Vec<String> {
+        let rows = self.rows();
+        want.iter().filter(|(item, price)| !rows.iter().any(|r| r.item == *item && r.price == *price && r.map.eq_ignore_ascii_case(map))).map(|(item, price)| format!("{item} {price}")).collect()
+    }
+
+    /// Of the Shop Search's offers `want` (shop title, item, price), those not at the server.
+    fn missing_offers(&self, want: &[(&str, &str, u64)]) -> Vec<String> {
+        let rows = self.rows();
+        want.iter().filter(|(shop, item, price)| !rows.iter().any(|r| r.source == "search" && r.shop == *shop && r.item == *item && r.price == *price)).map(|(shop, item, price)| format!("{shop}: {item} {price}")).collect()
+    }
+
+    /// What the program made of each window (`testlauf-ergebnis.json`, written at its end).
+    fn result(&self) -> Vec<serde_json::Value> {
+        let text = std::fs::read_to_string(self.home.join("testlauf-ergebnis.json")).expect("testlauf-ergebnis.json");
+        serde_json::from_str(&text).unwrap()
     }
 
     fn errors(&self) -> String {
@@ -164,6 +229,16 @@ impl Place {
 
     fn log(&self) -> String {
         std::fs::read_to_string(self.home.join("debug").join("markt-protokoll.txt")).unwrap_or_default()
+    }
+
+    /// The program on `root` until `want` is at the server with `map`, then the checks every
+    /// case makes: no program error, everything arrived.
+    fn run_until_arrived(&self, root: &Path, want: &[(&str, u64)], map: &str) -> Vec<Row> {
+        let code = self.run(root, 75, |p| p.missing(want, map).is_empty());
+        assert_eq!((code, self.errors()), (0, String::new()), "Programmfehler");
+        let missing = self.missing(want, map);
+        assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {:?}\nMarkt-Protokoll:\n{}", self.rows(), self.log());
+        self.rows()
     }
 }
 
@@ -178,16 +253,14 @@ impl Drop for Place {
     }
 }
 
+/// The character a row was read by: the one of its window, or none while its name is not confirmed
+/// yet (rows read in the first seconds after a start go out without it); never another one.
+fn reader_ok(r: &Row, stand_in: &str) -> bool {
+    r.reader.is_empty() || r.reader == real(stand_in)
+}
+
 /// The cards of the store go out at once (no item window needed); they must arrive.
 const CARDS: [(&str, u64); 3] = [("Isis Card", 189_999), ("Driller Card", 148_888), ("Mummy Card", 144_999)];
-
-fn has_cards(rows: &[(String, u64, String, String, i64)], map: &str) -> Vec<String> {
-    CARDS
-        .iter()
-        .filter(|(item, price)| !rows.iter().any(|r| r.0 == *item && r.1 == *price && r.2.eq_ignore_ascii_case(map)))
-        .map(|(item, price)| format!("{item} {price}"))
-        .collect()
-}
 
 /// Started in front of an open store, as after every update: the map is read from the name box,
 /// the store's rows reach the server with it and the merchant.
@@ -195,28 +268,94 @@ fn has_cards(rows: &[(String, u64, String, String, i64)], map: &str) -> Vec<Stri
 fn a_store_read_after_the_start_reaches_the_server() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("laden");
-    let root = p.window(&[store()], 1.0);
-    let code = p.run(&root, 75, Place::cards_arrived);
-    let rows = p.rows();
-    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
-    let missing = has_cards(&rows, MARKET);
-    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
-    let merchant = grindwatch::testdata::real("Haendler_1");
-    assert!(rows.iter().filter(|r| r.0.ends_with("Card")).all(|r| r.3 == merchant), "{rows:?}");
+    let rows = p.run_until_arrived(&p.window(&[store()], 1.0), &CARDS, MARKET);
+    let merchant = real("Haendler_1");
+    assert!(rows.iter().filter(|r| r.item.ends_with("Card")).all(|r| r.merchant == merchant && r.kind == 0), "{rows:?}");
 }
 
-/// The restart for 1.3.154 (17.10.2026): the classic look, a store's sign over the minimap. The
-/// map is read from the minimap all the same, and the store's rows arrive.
+/// The restart for 1.3.154 (17.10.2026): the classic look, a store's sign over the minimap (its
+/// corner put over the store picture above). The map is read from the minimap all the same, and
+/// the store's rows arrive.
 #[test]
 fn a_sign_over_the_minimap_after_an_update_keeps_no_row_waiting() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("schild");
-    let root = p.window(&[store_sign_over_minimap()], 1.0);
-    let code = p.run(&root, 75, Place::cards_arrived);
-    let rows = p.rows();
+    p.run_until_arrived(&p.window(&[store_sign_over_minimap()], 1.0), &CARDS, MARKET);
+}
+
+/// The very picture of 17.10.2026 15:17, Mafioso's client after the restart for 1.3.154 (classic
+/// look): SwiftSteel's store open, the sign "…ence" over the minimap. Everything that needs no item
+/// window arrives with the market's map (shields and plain hats are such, since 1.3.147); the
+/// weapons and the armour wait for theirs and go nowhere without (the user's rule).
+#[test]
+fn the_store_of_the_restart_on_17_10_arrives() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("vorfall");
+    let want = [
+        ("Weapon +7 Refinement Guarantee Ticket", 10_600_000),
+        ("Crystal Blue", 5_500),
+        ("Silver Guard", 49_000),
+        ("Shield", 39_000),
+        ("Guard", 19_000),
+        ("Poo Poo Hat", 49_000),
+        ("Buckler", 29_000),
+    ];
+    let rows = p.run_until_arrived(&p.window(&[fixture("markt_vollbild_klassisch_schild.png")], 1.0), &want, MARKET);
+    let merchant = real("Laden_Schild");
+    assert!(rows.iter().all(|r| r.merchant == merchant && r.kind == 0 && reader_ok(r, "Bandito")), "{rows:?}");
+    assert_eq!(rows.iter().find(|r| r.item == "Crystal Blue").and_then(|r| r.amount), Some(102));
+    for gear in ["Jur", "Composite Bow", "Coat", "Gladius", "Crossbow"] {
+        assert!(!rows.iter().any(|r| r.item == gear), "{gear} ohne Itemfenster: {rows:?}");
+    }
+}
+
+/// A buying store (Mafioso, classic look, 17.10.2026 14:21): its rows arrive as buying offers,
+/// with the amounts it buys.
+#[test]
+fn a_buying_store_arrives_as_buying() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("ankauf");
+    let want = [("Amethyst", 10_000), ("Star Crumb", 3_000), ("Iron Ore", 400)];
+    let rows = p.run_until_arrived(&p.window(&[fixture("markt_vollbild_ankauf.png")], 1.0), &want, MARKET);
+    let merchant = real("Laden_Ankauf");
+    assert!(rows.iter().all(|r| r.kind == 1 && r.merchant == merchant), "alle als Ankauf von {merchant}: {rows:?}");
+    let amount = |item: &str| rows.iter().find(|r| r.item == item).and_then(|r| r.amount);
+    assert_eq!((amount("Amethyst"), amount("Iron Ore")), (Some(46), Some(280)), "{rows:?}");
+}
+
+/// Three clients at once: one in the Zero look (ThisIsSeller!, Hayz's store, 16.10.2026), one in
+/// the classic look (Mafioso, babyoo's store, 17.10.2026), and one whose map cannot be read (the
+/// store picture above, its corner covered). Each store arrives with its own merchant and the
+/// character that read it; the third store's rows wait for their own window's map and never take
+/// the map another window shows.
+#[test]
+fn windows_at_once_each_with_its_own_store_and_map() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("fenster");
+    let zero = [("Earth Petite Card", 449_997), ("Sidewinder Card", 850_000), ("Verit Card", 99_999)];
+    let classic = [("Dryad Card", 100_000), ("Isis Card", 50_000), ("Verit Card", 100_000)];
+    let both: Vec<(&str, u64)> = zero.iter().chain(classic.iter()).copied().collect();
+    let root = p.windows(&[&[fixture("markt_vollbild_zero.png")], &[fixture("markt_vollbild_klassisch.png")], &[store_without_map()]], 1.0);
+    // A few seconds more than the two stores need: time for the third to go out wrongly.
+    let arrived: std::cell::Cell<Option<Instant>> = std::cell::Cell::new(None);
+    let code = p.run(&root, 75, |p| {
+        if arrived.get().is_none() && p.missing(&both, MARKET).is_empty() {
+            arrived.set(Some(Instant::now()));
+        }
+        arrived.get().is_some_and(|t| t.elapsed() > Duration::from_secs(8))
+    });
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
-    let missing = has_cards(&rows, MARKET);
+    let rows = p.rows();
+    let missing = p.missing(&both, MARKET);
     assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+    assert!(!rows.iter().any(|r| r.merchant == real("Haendler_1")), "ohne eigene Map rausgegangen: {rows:?}");
+    let waiting = std::fs::read_to_string(p.home.join(grindwatch::market::HELD_FILE)).unwrap_or_default();
+    assert!(CARDS.iter().all(|(item, _)| waiting.contains(item)), "wartet auf die eigene Map:\n{waiting}");
+    let of = |want: &[(&str, u64)]| -> Vec<&Row> { rows.iter().filter(|r| want.iter().any(|(i, pr)| r.item == *i && r.price == *pr)).collect() };
+    assert!(of(&zero).iter().all(|r| r.merchant == real("Laden_Zero") && reader_ok(r, "ThisIsTrader!")), "{rows:?}");
+    assert!(of(&classic).iter().all(|r| r.merchant == real("Laden_Klassik") && reader_ok(r, "Bandito")), "{rows:?}");
+    // The two Nordfeld Platinum Helms of babyoo wait for their item windows.
+    assert!(!rows.iter().any(|r| r.item.contains("Nordfeld")), "{rows:?}");
 }
 
 /// Rows read while the map could not be read wait for it, also over a restart (an update): the
@@ -237,13 +376,85 @@ fn rows_waiting_for_the_map_survive_a_restart() {
     let waiting = std::fs::read_to_string(p.home.join(grindwatch::market::HELD_FILE)).unwrap_or_default();
     assert!(CARDS.iter().all(|(item, _)| waiting.contains(item)), "für den Neustart gesichert:\n{waiting}\nMarkt-Protokoll:\n{}", p.log());
     let restarted = Instant::now();
-    let second = p.window(&[market_without_store()], 1.0);
-    let code = p.run(&second, 75, Place::cards_arrived);
-    let rows = p.rows();
-    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler im zweiten Lauf");
-    let missing = has_cards(&rows, MARKET);
-    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+    let rows = p.run_until_arrived(&p.window(&[market_without_store()], 1.0), &CARDS, MARKET);
     // Read in the first run: before the second started.
     let before = chrono::Utc::now().timestamp() - restarted.elapsed().as_secs() as i64 + 1;
-    assert!(rows.iter().all(|r| r.4 <= before), "die Zeilen von vor dem Neustart: {rows:?}");
+    assert!(rows.iter().all(|r| r.seen_at <= before), "die Zeilen von vor dem Neustart: {rows:?}");
+}
+
+/// A character hunting with autohunt (OnlySage in Sograt Desert, 17.10.2026 06:37): name, level,
+/// HP, SP, map and its field (moc_fild13, by the minimap), autohunt on, as the window shows them.
+/// Its chat shows the second tab ("Allgemeine Nachricht"), not the battle log: the tracker reads
+/// none of it, so the server's lines about other players' finds there ("[Father**] has obtained …
+/// from [Isis]") are no loot and no kills of its own, and its loot log stays empty. (No capture
+/// with the battle log over time exists yet: a case for EXP from its lines needs one.)
+#[test]
+fn a_hunting_character_is_read_and_others_finds_are_not_its_loot() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("jagd");
+    let root = p.window(&[fixture("jagd_autohunt_sograt_1.png"), fixture("jagd_autohunt_sograt_2.png")], 5.0);
+    let started = Instant::now();
+    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(20));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["name"], serde_json::json!(real("JustSage")), "{c}");
+    assert_eq!((c["level"].as_u64(), c["map"].as_str(), c["autohunt"].as_bool()), (Some(38), Some("Sograt Desert (moc_fild13)"), Some(true)), "{c}");
+    // The second picture (06:38:38) shows SP 73 / 260: it cast since the first (125 / 260).
+    assert_eq!((c["hp"].clone(), c["sp"].clone()), (serde_json::json!([332, 332]), serde_json::json!([73, 260])), "{c}");
+    assert_eq!((c["kills"].as_u64(), c["exp_lines"].as_u64()), (Some(0), Some(0)), "{c}");
+    assert_eq!(c["loot"], serde_json::json!([]), "{c}");
+    let loot_log = std::fs::read_to_string(p.home.join("loot-protokoll.csv")).unwrap_or_default();
+    assert!(!loot_log.lines().any(|l| l.contains(&real("JustSage"))), "{loot_log}");
+}
+
+/// A piece of gear with its item window (the picked Arc Wand, the store picture above): it goes
+/// out with the options its window shows once the store is closed, the four other Arc Wands of the
+/// store, whose windows were not opened, do not (the user's rule).
+#[test]
+fn a_piece_of_gear_arrives_with_the_options_of_its_window() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("itemfenster");
+    let root = p.window(&[store(), store(), store(), market_without_store()], 4.0);
+    let rows = p.run_until_arrived(&root, &[("Arc Wand", 2_599_999)], MARKET);
+    let wand = rows.iter().find(|r| r.item == "Arc Wand").unwrap();
+    for option in ["MATK +23", "Variable Casting Time -10%", "Magical Damage to Demon Monsters +10%"] {
+        assert!(wand.affixes.contains(option), "{option}: {wand:?}");
+    }
+    assert_eq!(rows.iter().filter(|r| r.item == "Arc Wand").count(), 1, "nur das Stück mit Itemfenster: {rows:?}");
+}
+
+/// The game's Shop Search (Mafioso, classic look, 17.10.2026 14:50:26, the window put over his
+/// picture of 14:59 where it stood): its offers arrive under their shops' titles, without a map
+/// (a store found by the search stands wherever it stands), and not one is made up. The row under
+/// the mouse's tooltip ("Fire Converter …", 133 for 20,000 z) cannot be read and goes nowhere.
+#[test]
+fn offers_of_the_shop_search_arrive_with_their_shops() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("suche");
+    let mut frame = fixture("markt_vollbild_klassisch.png");
+    paste(&mut frame, &fixture("markt_suche_fenster.png"), 554, 176);
+    let want = [
+        ("Ele Converter!!", "Elemental Converter (Earth)", 16_000),
+        ("+7 GODLIKE IT...", "Elemental Converter (Earth)", 16_500),
+        ("Nord", "Elemental Converter (Earth)", 19_000),
+        ("Nord", "Elemental Converter (Wind)", 19_000),
+        ("ELE CONVERTE...", "Elemental Converter (Earth)", 20_000),
+        ("Nordfeld Beer", "Elemental Converter (Fire)", 22_990),
+        ("Fire Converter ...", "Elemental Converter (Fire)", 24_900),
+        ("+7 for All", "Elemental Converter (Fire)", 24_999),
+    ];
+    let root = p.window(&[frame], 1.0);
+    let code = p.run(&root, 75, |p| p.missing_offers(&want).is_empty());
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let missing = p.missing_offers(&want);
+    let rows = p.rows();
+    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+    let offers: Vec<&Row> = rows.iter().filter(|r| r.source == "search").collect();
+    assert!(offers.iter().all(|r| r.map.is_empty() && r.merchant.is_empty()), "{offers:?}");
+    // Every offer is one of the ten the window shows; the tenth, "Ele Converter!!" with Fire
+    // Converters for 23,000 z, may come too.
+    let shown = |r: &&Row| want.iter().any(|(s, i, pr)| r.shop == *s && r.item == *i && r.price == *pr) || (r.shop == "Ele Converter!!" && r.item == "Elemental Converter (Fire)" && r.price == 23_000);
+    assert!(offers.iter().all(shown), "nicht im Fenster: {:?}", offers.iter().filter(|r| !shown(r)).collect::<Vec<_>>());
 }
