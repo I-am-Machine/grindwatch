@@ -8102,32 +8102,37 @@ impl Engine {
         let dir = data_dir().join("debug");
         let Ok(want) = std::fs::read_to_string(dir.join("killprobe.flag")) else { return };
         let _ = std::fs::remove_file(dir.join("killprobe.flag"));
-        for f in ["killprobe.csv", "killprobe_exp.csv", "killprobe_chars.csv", "killprobe_partner.csv"] {
-            let _ = std::fs::remove_file(dir.join(f));
-        }
-        let _ = std::fs::remove_dir_all(dir.join("killprobe"));
         // "<name>" saves 12 s of that client's frames, "<name>|voll" scans whole windows.
         let full = want.contains("|voll") || want.contains("|schnell");
         let fast = want.contains("|schnell");
         let want = want.split('|').next().unwrap_or("").trim().to_lowercase();
         let start = Instant::now();
         let mut frames = None;
+        let mut chars = String::new();
         for id in &self.order {
             let Some(c) = self.clients.get(id) else { continue };
             let name = c.name.clone().unwrap_or_default();
             if !want.is_empty() && name.to_lowercase() == want {
                 frames = Some((*id, start + Duration::from_secs(30)));
             }
-            killwatch::append(
-                "killprobe_chars.csv",
-                &format!("{};{};{};{:?};{:?}\r\n", id, name, c.map.as_deref().unwrap_or(""), c.autohunt, c.level),
-            );
+            chars += &format!("{};{};{};{:?};{:?}\r\n", id, name, c.map.as_deref().unwrap_or(""), c.autohunt, c.level);
         }
         let fast_id = if fast { frames.map(|f| f.0) } else { None };
         // A fast probe measures timing only: no frames are saved, they would slow it down.
         let frames = if fast { None } else { frames };
         let until = start + Duration::from_secs(if fast { 90 } else { 180 });
-        self.kills.lock().unwrap().probe = Some(Probe { start, until, frames, full, fast: fast_id });
+        // The files of a probe before are cleared under the lock the kill thread writes them
+        // under, so none of its rows and frames still queued lands in this one's (see
+        // `killwatch::while_probe`).
+        {
+            let mut kills = self.kills.lock().unwrap();
+            for f in ["killprobe.csv", "killprobe_exp.csv", "killprobe_chars.csv", "killprobe_partner.csv"] {
+                let _ = std::fs::remove_file(dir.join(f));
+            }
+            let _ = std::fs::remove_dir_all(dir.join("killprobe"));
+            kills.probe = Some(Probe { start, until, frames, full, fast: fast_id });
+        }
+        killwatch::append("killprobe_chars.csv", &chars);
     }
 
     /// Writes full frames and the per-client state to `debug/` when `debug/dump.flag` exists.
