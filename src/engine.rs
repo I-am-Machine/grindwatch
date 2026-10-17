@@ -6108,10 +6108,8 @@ impl Engine {
                 let path = dir.join("markt-protokoll.txt");
                 // Kept small: past 256 KB the older half goes.
                 if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
-                    if let Ok(old) = std::fs::read_to_string(&path) {
-                        let cut = old.len() / 2;
-                        let from = old[cut..].find('\n').map_or(old.len(), |i| cut + i + 1);
-                        let _ = std::fs::write(&path, &old[from..]);
+                    if let Ok(old) = std::fs::read(&path) {
+                        let _ = std::fs::write(&path, newer_half(&old));
                     }
                 }
                 let text: String = notes.iter().map(|n| format!("{stamp}  {who} ({map_label})  {n}\r\n")).collect();
@@ -8504,9 +8502,38 @@ impl Engine {
     }
 }
 
+/// The newer half of a log file: from the first line that starts in its second half (nothing if
+/// none does). Cut on bytes, a line end is always a character's end: the middle may lie inside a
+/// character, and the market log's notes are German. Cut as text, the "ü" in the middle of
+/// `markt-protokoll.txt` panicked on 17.10.2026 at 21:17:32 and 21:17:33 (1.3.179): the notes and
+/// the market recording of those moments were lost, and the panic stood in `fehler.txt`.
+fn newer_half(old: &[u8]) -> &[u8] {
+    let cut = old.len() / 2;
+    let from = old[cut..].iter().position(|&b| b == b'\n').map_or(old.len(), |i| cut + i + 1);
+    &old[from..]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_market_log_is_halved_at_a_line_also_with_an_umlaut_in_the_middle() {
+        // Lines as in markt-protokoll.txt, the last one longer byte by byte until the middle byte
+        // lies inside an "ü" (as on 17.10.2026 at 21:17:32: byte 131117, inside 131116..131118).
+        let lines: String = (0..20).map(|i| format!("17.10. 21:17:{i:02}  Mafioso (Prontera Market Street)  Stand für Stand geprüft\r\n")).collect();
+        let old = (0..200)
+            .map(|n| format!("{lines}17.10. 21:17:33  {}\r\n", "x".repeat(n)))
+            .find(|t| !t.is_char_boundary(t.len() / 2))
+            .expect("die Mitte in einem Zeichen");
+        let kept = std::str::from_utf8(newer_half(old.as_bytes())).expect("ganze Zeichen");
+        assert!(old.ends_with(kept) && kept.starts_with("17.10. 21:17:"), "{kept}");
+        // The newer half, from the first whole line after the middle.
+        assert!(kept.len() <= old.len() / 2 && kept.len() + 120 > old.len() / 2, "{} von {}", kept.len(), old.len());
+        // No line starts after the middle: nothing stays (as before).
+        assert_eq!(newer_half(b"eine Zeile \xc3\xbc\r\n"), b"");
+        assert_eq!(newer_half(b""), b"");
+    }
 
     #[test]
     fn a_still_picture_counts_only_while_autohunt_runs() {
