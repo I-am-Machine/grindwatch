@@ -399,6 +399,38 @@ fn weight(row: &str) -> Option<(u32, u32)> {
 /// it counts only when they give one name, two different reads give none.
 const NAME_FROM_TITLE: (i32, [i32; 3]) = (-7, [19, 20, 21]);
 
+/// The darkest the client's fade may have made the window's light inside and still be undone
+/// ([`undim`]): below it the bars' colours and the black letters come too close.
+const DIM_MIN: u8 = 40;
+
+/// The window as it looks without the fade the client lays over the whole picture around a
+/// teleport (autohunt teleports all the time): every colour times the same factor, the black
+/// letters still pure black, the window's white (255) a grey of 75 to 170 (Holycashcow and
+/// OnlyAutoHunt at 02:29 and -Sandra- at 01:56 on 2026-10-17, saved because no HP and SP read).
+/// The bars' blue then counts as black ink and the title bar is not found, so a dimmed window
+/// gave no values. The fade's factor is the picture's commonest colour, a plain grey that stands
+/// for the white; a picture without such a grey (no fade, or another window over most of it) is
+/// left as it is.
+pub fn undim(img: &Rgba) -> std::borrow::Cow<'_, Rgba> {
+    let mut counts = std::collections::HashMap::<[u8; 3], u32>::new();
+    for p in img.data.chunks_exact(4) {
+        *counts.entry([p[0], p[1], p[2]]).or_default() += 1;
+    }
+    let Some((grey, n)) = counts.into_iter().max_by_key(|&(_, n)| n) else { return std::borrow::Cow::Borrowed(img) };
+    let plain = grey[0] == grey[1] && grey[1] == grey[2];
+    if !plain || !(DIM_MIN..250).contains(&grey[0]) || (n as u64) * 4 < img.w as u64 * img.h as u64 {
+        return std::borrow::Cow::Borrowed(img);
+    }
+    let factor = 255.0 / grey[0] as f32;
+    let mut out = img.clone();
+    for p in out.data.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = (*c as f32 * factor).round().min(255.0) as u8;
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// The pen and cell top of the full window's title in the client's language ([`TITLES`], the
 /// window font): every row of the window stands at the same place from it in each language.
 pub fn title_at(img: &Rgba) -> Option<(i32, i32)> {
@@ -553,20 +585,31 @@ pub fn pixel_values(img: &Rgba) -> Option<Values> {
     let black = &crate::uifont::is_black;
     let bar = |i: usize| {
         let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line, black))?;
-        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line, black))?;
-        bar_vital(&numbers, &percent)
+        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line, black));
+        bar_vital(&numbers, percent.as_deref())
     };
     let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line, &weight_ink);
     let weight: Vec<String> = words.into_iter().map(|w| w.unwrap_or_else(|| UNREAD.to_string())).collect();
     Some(Values { hp: bar(0), sp: bar(1), weight: weight_row(&weight.join(" ")), bar_over: bar_over(img) })
 }
 
-/// "823 / 1980" and "41%" as the pixels give them: both numbers, the percentage theirs.
-fn bar_vital(numbers: &str, percent: &str) -> Option<Vital> {
+/// "823 / 1980" and "41%" as the pixels give them: both numbers, the percentage theirs. The
+/// numbers alone where the percentage does not read (`None`: the hotkey bar or another window over
+/// the column right of the bars, as on Fiese_Hexe's window of 2026-10-17 01:43, its numbers free):
+/// read glyph by glyph they are exact; a percentage that reads and disagrees is no value.
+fn bar_vital(numbers: &str, percent: Option<&str>) -> Option<Vital> {
     let (cur, max) = numbers.split_once('/')?;
     let (cur, max): (u32, u32) = (cur.trim().parse().ok()?, max.trim().parse().ok()?);
-    let pct: u32 = percent.trim().strip_suffix('%')?.parse().ok()?;
-    (max > 0 && cur <= max && cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
+    if max == 0 || cur > max {
+        return None;
+    }
+    match percent {
+        Some(p) => {
+            let pct: u32 = p.trim().strip_suffix('%')?.parse().ok()?;
+            (cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
+        }
+        None => Some(Vital { cur, max }),
+    }
 }
 
 /// "Weight: 894 / 5000 Zeny: 346,211" as the pixels give it (a word not read as [`UNREAD`]): the
@@ -1089,6 +1132,27 @@ mod tests {
         assert_eq!(pixel_values(&load("basicinfo_short.png")), None);
     }
 
+    /// The window in the fade around a teleport (2026-10-17: Holycashcow 02:04 with its white at
+    /// 75, -Sandra- 01:56 at 100, OnlyAutoHunt 02:29 at 168): read as without it. Before, the
+    /// darkest gave no title and the others no HP and SP. A window without fade stays as it is.
+    #[test]
+    fn a_faded_window_reads_as_without_the_fade() {
+        crate::skip_without_fixtures!();
+        let v = |cur, max| Some(Vital { cur, max });
+        let read = |name: &str| pixel_values(&undim(&load(name))).unwrap_or_else(|| panic!("{name}: no title"));
+        let values = |hp, sp, weight| Values { hp, sp, weight, bar_over: false };
+        assert_eq!(pixel_values(&load("basicinfo_values_fade29.png")), None, "the title is lost in the fade");
+        assert_eq!(read("basicinfo_values_fade29.png"), values(v(2814, 2980), v(577, 785), Some((3211, 5800))));
+        assert_eq!(read("basicinfo_values_fade39.png"), values(v(2500, 2689), v(851, 861), Some((1960, 5800))));
+        assert_eq!(read("basicinfo_values_fade66.png"), values(v(3318, 3411), v(959, 999), Some((2345, 5300))));
+        let plain = load("basicinfo_full_exact.png");
+        assert!(matches!(undim(&plain), std::borrow::Cow::Borrowed(_)), "no fade, nothing changed");
+        // Fiese_Hexe, 01:43: a hotkey bar seen through over the column of the percentages and the
+        // Zeny. The numbers in the bars are free and count; the weight's maximum is not followed
+        // by a word that reads, so it might be cut short: none.
+        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), None));
+    }
+
     /// The hotkey bar over the lower half of the window (the user's -Sandra- on 2026-10-16 23:24
     /// and I-Farm-Everything in the German client on 2026-10-17 01:22): the HP reads, the SP and the
     /// weight are not there, and the bar is told.
@@ -1130,6 +1194,8 @@ mod tests {
         assert_eq!(hp("2711  /  2711", "99%"), None, "the percentage disagrees");
         assert_eq!(hp("2711  /  2711", "100"), None, "no percent sign");
         assert_eq!(hp("2711", "100%"), None, "no maximum");
+        assert_eq!(hp("2711  /  2711", ""), Some(Vital { cur: 2711, max: 2711 }), "the percentage covered: the numbers alone");
+        assert_eq!(hp("2712  /  2711", ""), None, "more than the maximum");
         let painted = |row: &str, color: [u8; 4]| {
             let mut f = img.clone();
             wipe(&mut f, pen - 13, pen + 200, top + WEIGHT_CELL + 1, top + WEIGHT_CELL + 14);

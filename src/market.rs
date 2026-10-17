@@ -1191,6 +1191,17 @@ pub struct Worker {
     /// Reports of market reading where no store row went out, the same way.
     market_reports: Vec<(crate::marketreport::MarketReport, u32)>,
     next_market_report: Instant,
+    /// Where the records of the market reading go, for their own thread (see `recordings_loop`).
+    rec_target: Arc<Mutex<RecTarget>>,
+}
+
+/// The server the records of the market reading go to, its key and the installation (the
+/// market thread keeps it up to date, the thread of the records reads it).
+#[derive(Clone, Debug, Default)]
+struct RecTarget {
+    url: Option<String>,
+    key: String,
+    install: String,
 }
 
 /// Name reports kept waiting at most, and tries for each.
@@ -1247,6 +1258,7 @@ impl Worker {
             next_name_report: now,
             market_reports: Vec::new(),
             next_market_report: now,
+            rec_target: Arc::new(Mutex::new(RecTarget::default())),
         };
         w.apply_server();
         w
@@ -1506,6 +1518,7 @@ impl Worker {
                 self.send_market_report(&url);
             }
         }
+        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone() };
         if now >= self.next_server_stats {
             self.next_server_stats = now + Duration::from_secs(30);
             if let Some(s) = &self.server {
@@ -1873,6 +1886,8 @@ fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 
 struct Handle {
     tx: SyncSender<Cmd>,
+    /// The records of the market reading, for their own thread (see `recordings_loop`).
+    recs: SyncSender<crate::marketrec::ScanRecord>,
     state: Arc<Mutex<MarketState>>,
     /// Gets a message when the thread has finished (waiting prices saved, server stopped).
     done: Mutex<Receiver<()>>,
@@ -1892,6 +1907,11 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     let worker = Worker::new(cfg, Some(config_path), data_dir);
     let state = worker.state();
     let watch = state.clone();
+    // The records of the market reading go on a thread of their own: an upload of pictures may
+    // take a while and must not hold up the prices, nor fill their channel.
+    let (recs, recs_rx) = sync_channel(64);
+    let target = worker.rec_target.clone();
+    let _ = std::thread::Builder::new().name("markt-aufnahmen".into()).spawn(move || recordings_loop(recs_rx, target));
     let _ = std::thread::Builder::new().name("markt-adresse".into()).spawn(move || loop {
         if let Ok(r) = market_net::get(DEFAULT_SERVER_FILE, &[], TIMEOUT) {
             if let Some(url) = (r.status == 200).then(|| parse_default_server(&r.body)).flatten() {
@@ -1903,7 +1923,7 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
         }
         std::thread::sleep(DEFAULT_REFRESH);
     });
-    if HANDLE.set(Handle { tx, state, done: Mutex::new(done_rx) }).is_ok() {
+    if HANDLE.set(Handle { tx, recs, state, done: Mutex::new(done_rx) }).is_ok() {
         let _ = std::thread::Builder::new().name("markt".into()).spawn(move || {
             worker.run(rx);
             let _ = done_tx.send(());
@@ -1975,6 +1995,73 @@ pub fn name_report(r: crate::namereport::NameReport) {
 /// A client saw stores but not one store row went out: its market log goes to the server.
 pub fn market_report(r: crate::marketreport::MarketReport) {
     send(Cmd::MarketReport(r));
+}
+
+/// A record of the market reading (`marketrec::of_market`) goes to the server: what the
+/// client's market reading looked at and made of it, to check on the server PC that every row of
+/// every store came through (`examples/marktbilanz.rs`). The engine never waits: a full channel
+/// leaves the record home.
+pub fn recording(rec: crate::marketrec::ScanRecord) {
+    if let Some(h) = HANDLE.get() {
+        let _ = h.recs.try_send(rec);
+    }
+}
+
+/// How long one upload of records may take (pictures of store windows, up to
+/// `marketrec::SENT_BATCH`).
+const RECORDING_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The thread of the records of the market reading: takes them into its `marketrec::Outbox`
+/// and sends the oldest to the server every few seconds. Taken or refused as wrong, they go; a
+/// server that does not know them (before 1.3.124) gets none for an hour; too many at once,
+/// no key or no answer: later, waiting longer each time.
+fn recordings_loop(rx: Receiver<crate::marketrec::ScanRecord>, target: Arc<Mutex<RecTarget>>) {
+    let mut outbox = crate::marketrec::Outbox::default();
+    let mut next = Instant::now();
+    let mut backoff = Duration::from_secs(30);
+    loop {
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(r) => outbox.add(r, Instant::now()),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        while let Ok(r) = rx.try_recv() {
+            outbox.add(r, Instant::now());
+        }
+        if outbox.is_empty() || Instant::now() < next {
+            continue;
+        }
+        let t = target.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(url) = t.url.filter(|_| !t.install.is_empty()) else { continue };
+        let records = outbox.batch();
+        let n = records.len();
+        let body = serde_json::to_vec(&crate::marketrec::RecordingUpload { install: t.install, client: env!("CARGO_PKG_VERSION").into(), records }).unwrap_or_default();
+        let mut headers = Vec::new();
+        if !t.key.is_empty() {
+            headers.push((KEY_HEADER, t.key.as_str()));
+        }
+        let reply = market_net::post_json(&format!("{url}{}", crate::market_server::RECORDING_PATH), &headers, &body, RECORDING_TIMEOUT);
+        heard(&reply);
+        let now = Instant::now();
+        next = match reply {
+            Ok(r) if r.status == 200 || r.status == 400 || r.status == 413 => {
+                outbox.done(n);
+                backoff = Duration::from_secs(30);
+                now + Duration::from_secs(2)
+            }
+            Ok(r) if r.status == 404 || r.status == 405 => {
+                outbox.clear();
+                now + Duration::from_secs(3600)
+            }
+            Ok(r) if r.status == 429 => now + Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600)),
+            Ok(r) if r.status == 401 || r.status == 403 => now + BACKOFF_MAX,
+            _ => {
+                let w = backoff;
+                backoff = (backoff * 2).min(BACKOFF_MAX);
+                now + w
+            }
+        };
+    }
 }
 
 /// Sets up Tailscale Funnel for the own server again.

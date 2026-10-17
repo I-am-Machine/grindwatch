@@ -51,7 +51,7 @@
 
 use crate::imageops::{load_png_rgba, save_png_rgba, Rgba};
 use crate::loot::Prices;
-use crate::market_ocr::{find_panels, read_area, Outcome, Rect, ShopWatch, StoreRow};
+use crate::market_ocr::{find_panels, panel_for_ocr, picked_band, price_cells, read_area, Outcome, Rect, SearchOffer, ShopWatch, StoreRow};
 use crate::TextLine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -179,6 +179,9 @@ pub struct Meta {
     pub position: Option<(u16, u16)>,
     /// When the tracker started ("2026-10-14 21:38:02"): the ticks of one run go together.
     pub run: String,
+    /// The tracker's version that made the record (empty in records made before 1.3.124).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub version: String,
     /// The scan's date and time of day.
     pub wall: String,
     /// The scan's time in seconds since the tracker started, as the market reading got it.
@@ -270,6 +273,10 @@ pub struct Live {
     pub pos: Option<(u16, u16)>,
     pub rows: Vec<LiveRow>,
     pub notes: Vec<String>,
+    /// Offers of the Shop Search handed on, each with its store's title (`LiveRow::shop`). Not
+    /// kept in records made before 1.3.124 (`Meta::version` empty).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub search: Vec<LiveRow>,
 }
 
 /// A row handed on.
@@ -281,16 +288,24 @@ pub struct LiveRow {
     pub amount: Option<u32>,
     pub cards: Vec<String>,
     pub affixes: Vec<String>,
+    /// The store's title of an offer of the Shop Search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<String>,
 }
 
 impl LiveRow {
     pub fn of(r: &StoreRow) -> Self {
-        LiveRow { item: r.item.clone(), price: r.price, amount: r.amount, cards: r.cards.clone(), affixes: r.affixes.clone() }
+        LiveRow { item: r.item.clone(), price: r.price, amount: r.amount, cards: r.cards.clone(), affixes: r.affixes.clone(), shop: None }
+    }
+
+    pub fn of_offer(o: &SearchOffer) -> Self {
+        LiveRow { shop: Some(o.shop.clone()), ..LiveRow::of(&o.row) }
     }
 }
 
 impl Live {
-    /// `notes`: the outcome's notes (the tracker takes them out before).
+    /// `notes`: the outcome's notes (the tracker takes them out before, and the Shop Search's
+    /// offers: it sets `search` itself).
     pub fn of(out: &Outcome, notes: &[String]) -> Self {
         Live {
             kind: out.kind.map(|k| k.word().to_string()),
@@ -299,6 +314,7 @@ impl Live {
             pos: out.pos,
             rows: out.rows.iter().map(LiveRow::of).collect(),
             notes: notes.to_vec(),
+            search: out.search.iter().map(LiveRow::of_offer).collect(),
         }
     }
 }
@@ -498,6 +514,7 @@ impl Recorder {
             map: info.map,
             position: info.position,
             run: info.run,
+            version: env!("CARGO_PKG_VERSION").to_string(),
             wall: info.wall.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
             tick: info.tick,
             resumed,
@@ -526,6 +543,329 @@ impl Recorder {
         }
         s
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Records from every tracker
+
+/// Where the market server keeps the records the trackers send: `markt-aufnahmen/<install>/<day>/`
+/// next to its database, each folder a recording as `debug/markt-test/` holds one (walkreplay,
+/// panelparse and the balance of `examples/marktbilanz.rs` take it as it is).
+pub const UPLOAD_DIR: &str = "markt-aufnahmen";
+/// Most files of one record sent (a resumed recording's first record keeps every window).
+pub const SENT_FILES: usize = 16;
+/// Largest picture and text of a record sent, and its meta as JSON.
+pub const SENT_PNG: usize = 1536 * 1024;
+pub const SENT_TEXT: usize = 64 * 1024;
+pub const SENT_META: usize = 256 * 1024;
+/// Records in one upload, and its size as JSON the tracker aims below (the server takes up to
+/// `market_server::RECORDING_BODY`).
+pub const SENT_RECORDS: usize = 40;
+pub const SENT_BATCH: usize = 1536 * 1024;
+/// Records waiting on the tracker at most (beyond, new ones stay home), and the pictures' bytes
+/// an hour (beyond, records go without their pictures till the hour is over).
+pub const OUTBOX_BYTES: usize = 32 << 20;
+pub const OUTBOX_HOUR_BYTES: usize = 150 << 20;
+/// Pictures remembered as sent (their client and lines), before the memory starts afresh.
+const OUTBOX_SEEN: usize = 20_000;
+
+/// Whether a record goes to the market server: a store or the Shop Search was being looked at
+/// before or after the scan (`at_store`), the scan handed rows on or read a store, or it read a
+/// window that shows a price in the client's price font: a store window the reading did not take
+/// for one is just what has to be looked at. Item windows of the character's own things ("kein
+/// Shop offen") and the other windows of a hunting client stay home.
+pub fn of_market(rec: &ScanRecord, at_store: bool) -> bool {
+    let live = &rec.meta.live;
+    at_store
+        || live.kind.is_some()
+        || !live.rows.is_empty()
+        || !live.search.is_empty()
+        || rec.pictures.iter().any(|(n, img, _)| n.ends_with("_panel") && !price_cells(&panel_for_ocr(img, picked_band(img))).is_empty())
+}
+
+/// One file of a record sent: its name ("<stem>_panel.png") and its content, a picture as PNG in
+/// base64, a text as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SentFile {
+    pub name: String,
+    pub data: String,
+}
+
+/// A record as it goes to the market server (`POST /api/v1/market-recording`): its stem, its meta
+/// and its files, without the whole frame (a test mode's own, kept at home).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sent {
+    pub stem: String,
+    pub meta: Meta,
+    pub files: Vec<SentFile>,
+}
+
+/// An upload of records: the tracker's installation and version, the records.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingUpload {
+    pub install: String,
+    pub client: String,
+    pub records: Vec<Sent>,
+}
+
+impl ScanRecord {
+    /// The record as it goes to the server: the pictures read with their lines and the windows
+    /// kept, as PNG. Without the whole frame.
+    pub fn sent(&self) -> Sent {
+        let png = |img: &Rgba| crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).map(|b| crate::namereport::base64_encode(&b)).unwrap_or_default();
+        let mut files = Vec::new();
+        for (name, img, lines) in &self.pictures {
+            files.push(SentFile { name: format!("{name}.png"), data: png(img) });
+            files.push(SentFile { name: format!("{name}.txt"), data: lines.clone() });
+        }
+        for (name, img) in &self.windows {
+            files.push(SentFile { name: format!("{name}.png"), data: png(img) });
+        }
+        Sent { stem: self.stem.clone(), meta: Meta { whole: String::new(), ..self.meta.clone() }, files }
+    }
+
+    /// Leaves every picture out of the record (the meta alone).
+    pub fn drop_pictures(&mut self) {
+        let names: Vec<String> = self.pictures.iter().map(|p| p.0.clone()).chain(self.windows.iter().map(|w| w.0.clone())).collect();
+        for n in names {
+            self.drop_picture(&n);
+        }
+        self.whole = None;
+    }
+
+    /// Leaves the picture `name` ("<stem>_panel") out of the record, and the meta's mention of it.
+    pub fn drop_picture(&mut self, name: &str) {
+        self.pictures.retain(|(n, _, _)| n != name);
+        self.windows.retain(|(n, _)| n != name);
+        let png = format!("{name}.png");
+        self.meta.files.retain(|f| *f != png);
+        for p in &mut self.meta.panels {
+            if p.pic == png {
+                p.pic.clear();
+            }
+        }
+    }
+}
+
+/// The records of the market on their way to the server, on the tracker ([`of_market`]): a
+/// picture goes once per client (the same lines read again, as when the cursor moved over the
+/// window, leave it home), at most [`OUTBOX_HOUR_BYTES`] of pictures an hour (beyond, records go
+/// without them), at most [`OUTBOX_BYTES`] waiting (beyond, new records stay home).
+#[derive(Debug, Default)]
+pub struct Outbox {
+    waiting: VecDeque<(Sent, usize)>,
+    bytes: usize,
+    seen: std::collections::HashSet<u64>,
+    /// When the hour began and the pictures' bytes taken in it.
+    hour: Option<(std::time::Instant, usize)>,
+    /// Records left home for want of room, and records that went without their pictures.
+    pub dropped: usize,
+    pub bare: usize,
+}
+
+impl Outbox {
+    pub fn add(&mut self, mut rec: ScanRecord, now: std::time::Instant) {
+        use std::hash::{Hash, Hasher};
+        let again: Vec<String> = rec
+            .pictures
+            .iter()
+            .filter(|(name, img, lines)| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (rec.meta.client, name.rsplit('_').next(), img.w, img.h, lines).hash(&mut h);
+                !self.seen.insert(h.finish())
+            })
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        if self.seen.len() > OUTBOX_SEEN {
+            self.seen.clear();
+        }
+        for name in again {
+            rec.drop_picture(&name);
+        }
+        let mut sent = rec.sent();
+        let pictures: usize = sent.files.iter().map(|f| f.data.len()).sum();
+        let hour = self.hour.get_or_insert((now, 0));
+        if now.duration_since(hour.0).as_secs() >= 3600 {
+            *hour = (now, 0);
+        }
+        if hour.1 + pictures > OUTBOX_HOUR_BYTES || pictures + SENT_META > SENT_BATCH {
+            sent.bare();
+            self.bare += 1;
+        } else {
+            hour.1 += pictures;
+        }
+        let size = serde_json::to_vec(&sent).map_or(0, |v| v.len());
+        if self.bytes + size > OUTBOX_BYTES {
+            self.dropped += 1;
+            return;
+        }
+        self.bytes += size;
+        self.waiting.push_back((sent, size));
+    }
+
+    /// The oldest records that go together: at most [`SENT_RECORDS`] and [`SENT_BATCH`] bytes.
+    pub fn batch(&self) -> Vec<Sent> {
+        let mut size = 0;
+        let mut out = Vec::new();
+        for (s, n) in &self.waiting {
+            if !out.is_empty() && (size + n > SENT_BATCH || out.len() >= SENT_RECORDS) {
+                break;
+            }
+            size += n;
+            out.push(s.clone());
+        }
+        out
+    }
+
+    /// The oldest `n` records went (or were refused).
+    pub fn done(&mut self, n: usize) {
+        for (_, size) in self.waiting.drain(..n.min(self.waiting.len())) {
+            self.bytes -= size;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.waiting.clear();
+        self.bytes = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.waiting.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+}
+
+/// A stem as the [`Recorder`] gives them ("1017-1432051-w0", "-2" when taken): letters, digits
+/// and '-', not first.
+fn plain_stem(s: &str) -> bool {
+    (1..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !s.starts_with('-')
+}
+
+impl Sent {
+    /// The record without its pictures (the meta alone: what was looked at and made of it).
+    pub fn bare(&mut self) {
+        self.files.clear();
+        self.meta.files.clear();
+        for p in &mut self.meta.panels {
+            p.pic.clear();
+        }
+    }
+
+    /// Whether the server keeps it: a proper stem, at most [`SENT_FILES`] files each named
+    /// "<stem>_<what>.png" or ".txt" (what: small letters and digits), pictures that are PNG and
+    /// texts within their sizes, the meta's files and pictures among them, no whole frame. The
+    /// files' names and bytes.
+    pub fn check(&self) -> Result<Vec<(String, Vec<u8>)>, &'static str> {
+        if !plain_stem(&self.stem) {
+            return Err("bad stem");
+        }
+        if self.files.len() > SENT_FILES {
+            return Err("too many files");
+        }
+        if !self.meta.whole.is_empty() {
+            return Err("no whole frames");
+        }
+        if serde_json::to_vec(&self.meta).map_or(true, |m| m.len() > SENT_META) {
+            return Err("meta too large");
+        }
+        let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+        for f in &self.files {
+            let what = f.name.strip_prefix(self.stem.as_str()).and_then(|r| r.strip_prefix('_'));
+            let (what, ext) = what.and_then(|w| w.rsplit_once('.')).ok_or("bad file name")?;
+            if what.is_empty() || what.len() > 20 || !what.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) || out.iter().any(|(n, _)| *n == f.name) {
+                return Err("bad file name");
+            }
+            let bytes = match ext {
+                "png" => {
+                    if f.data.len() > SENT_PNG * 4 / 3 + 4 {
+                        return Err("picture too large");
+                    }
+                    let b = crate::namereport::base64_decode(&f.data).ok_or("bad picture")?;
+                    if b.len() > SENT_PNG || !b.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        return Err("bad picture");
+                    }
+                    b
+                }
+                "txt" if f.data.len() <= SENT_TEXT => f.data.clone().into_bytes(),
+                "txt" => return Err("text too large"),
+                _ => return Err("bad file name"),
+            };
+            out.push((f.name.clone(), bytes));
+        }
+        let named = |n: &str| n.is_empty() || out.iter().any(|(f, _)| f == n);
+        if !self.meta.files.iter().all(|f| named(f)) || !self.meta.panels.iter().all(|p| named(&p.pic)) {
+            return Err("meta names missing files");
+        }
+        Ok(out)
+    }
+
+    /// Writes a checked record (`files` from [`Sent::check`]) to `dir` as [`ScanRecord::write`]
+    /// does, under the next free stem. The stem written and the bytes.
+    pub fn store(&self, dir: &Path, files: &[(String, Vec<u8>)]) -> std::io::Result<(String, u64)> {
+        std::fs::create_dir_all(dir)?;
+        let mut stem = self.stem.clone();
+        let mut n = 1;
+        while dir.join(format!("{stem}{META}")).exists() {
+            n += 1;
+            stem = format!("{}-{n}", self.stem);
+        }
+        let name = |f: &str| if f.is_empty() { String::new() } else { format!("{stem}{}", f.strip_prefix(self.stem.as_str()).unwrap_or(f)) };
+        let mut bytes = 0;
+        for (f, b) in files {
+            std::fs::write(dir.join(name(f)), b)?;
+            bytes += b.len() as u64;
+        }
+        let panels = self.meta.panels.iter().map(|p| MetaPanel { pic: name(&p.pic), ..p.clone() }).collect();
+        let meta = Meta { files: self.meta.files.iter().map(|f| name(f)).collect(), panels, ..self.meta.clone() };
+        let json = serde_json::to_vec(&meta).map_err(std::io::Error::other)?;
+        bytes += json.len() as u64;
+        std::fs::write(dir.join(format!("{stem}{META}")), json)?;
+        Ok((stem, bytes))
+    }
+}
+
+/// The bytes of the files under `dir`.
+pub fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |rd| {
+        rd.flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => dir_bytes(&e.path()),
+                _ => e.metadata().map_or(0, |m| m.len()),
+            })
+            .sum()
+    })
+}
+
+/// Keeps the records the server got (`<root>/<install>/<day>/`) within `cap` bytes and
+/// `keep_days` days before `today`: the day folders go oldest first, of all installations. The
+/// bytes left.
+pub fn prune(root: &Path, cap: u64, keep_days: i64, today: chrono::NaiveDate) -> u64 {
+    let mut days: Vec<(String, PathBuf, u64)> = Vec::new();
+    for install in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        for day in std::fs::read_dir(install.path()).into_iter().flatten().flatten() {
+            let name = day.file_name().to_string_lossy().into_owned();
+            if day.file_type().is_ok_and(|t| t.is_dir()) {
+                let bytes = dir_bytes(&day.path());
+                days.push((name, day.path(), bytes));
+            }
+        }
+    }
+    days.sort();
+    let mut total: u64 = days.iter().map(|d| d.2).sum();
+    let oldest = today - chrono::Duration::days(keep_days);
+    for (name, path, bytes) in &days {
+        let old = chrono::NaiveDate::parse_from_str(name, "%Y-%m-%d").is_ok_and(|d| d < oldest);
+        if (total > cap || old) && std::fs::remove_dir_all(path).is_ok() {
+            total -= bytes;
+        }
+    }
+    total
 }
 
 // ---------------------------------------------------------------------------------------
@@ -621,9 +961,14 @@ impl Step<'_> {
     }
 
     /// The replay made of the scan what the tracker made of it live: it read a panel when live
-    /// did, and handed on and noted the same.
+    /// did, and handed on and noted the same. A record made before 1.3.124 kept no offers of the
+    /// Shop Search: they are not compared there.
     pub fn same_as_live(&self) -> bool {
-        self.out.read == self.scan.meta.read.is_some() && self.replayed() == self.scan.meta.live
+        let mut replayed = self.replayed();
+        if self.scan.meta.version.is_empty() {
+            replayed.search.clear();
+        }
+        self.out.read == self.scan.meta.read.is_some() && replayed == self.scan.meta.live
     }
 }
 
@@ -1417,5 +1762,207 @@ mod tests {
                 assert_eq!(panels(&g).iter().map(MetaPanel::of).collect::<Vec<_>>(), one.panels, "{name}");
             }
         }
+    }
+
+    /// The scan of `f` as the tracker makes it: its record (if kept) and whether a store or the
+    /// Shop Search was looked at before or after it.
+    fn record_scan(w: &mut ShopWatch, rec: &mut Recorder, slot: usize, tick: f64, f: &Rgba, db: &mut Prices) -> Option<(ScanRecord, bool)> {
+        let before = w.at_store();
+        let (mut out, dev_scan) = scan(w, f, tick, db, false, &mut fake_ocr);
+        let notes = std::mem::take(&mut out.notes);
+        let dev = std::mem::take(&mut out.dev);
+        let live = Live::of(&out, &notes);
+        dev_scan.and_then(|s| rec.record(info(slot, tick), s, dev, live)).map(|r| (r, before || w.at_store()))
+    }
+
+    /// The records of the market go to the server as the test mode keeps them at home: checked
+    /// there and written as a recording, which replays as the walk went live, without the whole
+    /// frames (kept at home only).
+    #[test]
+    fn the_market_records_go_to_the_server_and_replay_there_as_live() {
+        let home = temp_dir("rec-home");
+        let server = temp_dir("rec-server");
+        let mut db = Prices::embedded();
+        let walk: Vec<(usize, f64, Rgba)> = vec![
+            (0, 10.0, frame(&[STORE])),
+            (1, 10.5, frame(&[(40, 40, 320, 180)])),
+            (0, 11.5, frame(&[STORE, ITEM])),
+            (0, 15.0, frame(&[STORE, ITEM, ENCHANT])),
+            (0, 20.0, frame(&[STORE])),
+            (0, 21.5, world()),
+            (0, 23.0, world()),
+        ];
+        let mut watches: HashMap<usize, ShopWatch> = HashMap::new();
+        let mut rec = Recorder::new();
+        let mut outbox = Outbox::default();
+        let start = std::time::Instant::now();
+        for (slot, tick, f) in &walk {
+            let w = watches.entry(*slot).or_insert_with(|| {
+                rec.begin(100 + *slot as isize, false);
+                dev_watch()
+            });
+            if let Some((mut r, at_store)) = record_scan(w, &mut rec, *slot, *tick, f, &mut db) {
+                assert!(of_market(&r, at_store), "every record of the walk is of the market: {}", r.meta.tick);
+                r.whole = Some(f.clone());
+                r.write(&home).unwrap();
+                outbox.add(r, start);
+            }
+        }
+        assert_eq!(outbox.len(), 6);
+        let mut stored = 0;
+        while !outbox.is_empty() {
+            let batch = outbox.batch();
+            for s in &batch {
+                assert!(s.meta.whole.is_empty() && !s.files.iter().any(|f| f.name.ends_with("_bild.png")), "{}", s.stem);
+                let files = s.check().unwrap();
+                s.store(&server, &files).unwrap();
+                stored += 1;
+            }
+            outbox.done(batch.len());
+        }
+        assert_eq!(stored, 6);
+        assert!(std::fs::read_dir(&home).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with("_bild.png")));
+        assert!(!std::fs::read_dir(&server).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with("_bild.png")));
+        let seen = replay_all(&server, &mut db, &mut |_| None);
+        assert_eq!(seen.len(), 6);
+        for s in &seen {
+            assert!(s.same && s.rebuilt && s.missing == 0, "{}: {:?}", s.tick, s.replayed);
+        }
+        // The version that made them is in every record.
+        assert!(load(&server).unwrap().iter().all(|s| s.meta.version == env!("CARGO_PKG_VERSION")));
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&server);
+    }
+
+    /// The character's own item window, read with no store open, stays home; a window with a
+    /// price in the client's price font goes, store or not (a store the reading did not take for
+    /// one is just what has to be looked at).
+    #[test]
+    fn only_records_of_the_market_go_to_the_server() {
+        let mut db = Prices::embedded();
+        let mut rec = Recorder::new();
+        let mut w = dev_watch();
+        rec.begin(100, false);
+        let (r, at_store) = record_scan(&mut w, &mut rec, 0, 1.0, &frame(&[ITEM]), &mut db).unwrap();
+        assert!(!r.meta.files.is_empty() && !at_store && r.meta.live.kind.is_none(), "{:?}", r.meta.live);
+        assert!(!of_market(&r, at_store));
+        let mut priced = frame(&[ITEM]);
+        // Below the window's last row of strokes, on white.
+        crate::market_ocr::tests::draw_price(&mut priced, ITEM.0 + 60, ITEM.1 + 200, "1,234,500 Z", [0, 0, 0], None);
+        let mut w = dev_watch();
+        let (r, at_store) = record_scan(&mut w, &mut rec, 0, 2.0, &priced, &mut db).unwrap();
+        assert!(!at_store && r.meta.live.kind.is_none());
+        assert!(of_market(&r, at_store));
+    }
+
+    fn picture_record(client: i64, stem: &str, lines: &str, img: Rgba) -> ScanRecord {
+        let pic = format!("{stem}_panel.png");
+        let meta = Meta { client, files: vec![pic.clone()], panels: vec![MetaPanel { pic, ..Default::default() }], ..Default::default() };
+        ScanRecord { stem: stem.into(), meta, pictures: vec![(format!("{stem}_panel"), img, lines.into())], windows: Vec::new(), whole: None }
+    }
+
+    /// A picture whose lines a client's records sent already stays home (the cursor moved over
+    /// the window, the same rows read again): its record goes without it, and still holds
+    /// together. Another client's goes. A picture too large for one upload never goes.
+    #[test]
+    fn a_picture_read_again_goes_once() {
+        let now = std::time::Instant::now();
+        let store = frame(&[STORE]).crop(194, 76, 332, 210);
+        let mut outbox = Outbox::default();
+        outbox.add(picture_record(1, "1017-1000000-w0", "10 20 30 12 | Elunium\n", store.clone()), now);
+        outbox.add(picture_record(1, "1017-1000010-w0", "10 20 30 12 | Elunium\n", low_bits(store.clone(), 6, 24)), now);
+        outbox.add(picture_record(2, "1017-1000020-w1", "10 20 30 12 | Elunium\n", store.clone()), now);
+        outbox.add(picture_record(1, "1017-1000030-w0", "10 20 30 12 | Oridecon\n", store.clone()), now);
+        let batch = outbox.batch();
+        let files: Vec<usize> = batch.iter().map(|s| s.files.len()).collect();
+        assert_eq!(files, [2, 0, 2, 2], "picture and lines, then the same lines of the same client: none");
+        for s in &batch {
+            s.check().unwrap();
+        }
+        assert!(batch[1].meta.files.is_empty() && batch[1].meta.panels[0].pic.is_empty());
+        // Noise as large as a whole upload: the record goes without it.
+        let mut noise = Rgba::new(900, 900);
+        let mut x: u64 = 88172645463325252;
+        for b in noise.data.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = (x >> 32) as u8;
+        }
+        outbox.add(picture_record(1, "1017-1000040-w0", "a\n", noise), now);
+        assert_eq!(outbox.bare, 1);
+        let last = outbox.batch().into_iter().last().unwrap();
+        assert!(last.files.is_empty() && last.check().is_ok());
+    }
+
+    /// The server keeps a record only with proper names: no path in them, only its own pictures
+    /// and lines, PNGs that are PNGs, every file the meta names among them.
+    #[test]
+    fn sent_records_are_checked() {
+        let store = frame(&[STORE]).crop(194, 76, 332, 210);
+        let good = picture_record(1, "1017-1000000-w0", "1 2 3 4 | Elunium\n", store).sent();
+        assert_eq!(good.check().unwrap().len(), 2);
+        let with = |f: &dyn Fn(&mut Sent)| {
+            let mut s = good.clone();
+            f(&mut s);
+            s
+        };
+        for bad in [
+            with(&|s| s.stem = "../x".into()),
+            with(&|s| s.files[0].name = "1017-1000000-w0_../../a.png".into()),
+            with(&|s| s.files[1].name = "1017-1000000-w0_panel.exe".into()),
+            with(&|s| s.files[0].name = "other_panel.png".into()),
+            with(&|s| s.files[0].data = crate::namereport::base64_encode(b"GIF89a")),
+            with(&|s| s.meta.files.push("1017-1000000-w0_titel.png".into())),
+            with(&|s| s.meta.whole = "1017-1000000-w0_bild.png".into()),
+            with(&|s| s.files.push(s.files[0].clone())),
+        ] {
+            assert!(bad.check().is_err(), "{:?}", (&bad.stem, bad.files.iter().map(|f| &f.name).collect::<Vec<_>>()));
+        }
+        // Stored twice: the second under the next free stem, its meta naming its own files.
+        let dir = temp_dir("rec-stems");
+        let files = good.check().unwrap();
+        let (a, _) = good.store(&dir, &files).unwrap();
+        let (b, bytes) = good.store(&dir, &files).unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("1017-1000000-w0", "1017-1000000-w0-2"));
+        assert!(bytes > 0);
+        let metas = load(&dir).unwrap();
+        let second = metas.iter().find(|m| m.stem == b).unwrap();
+        assert_eq!(second.meta.files, [format!("{b}_panel.png")]);
+        assert!(dir.join(format!("{b}_panel.png")).exists() && dir.join(format!("{b}_panel.txt")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The records on the server stay within their room and days: the oldest days go first, of
+    /// all installations, and days past the limit go anyway.
+    #[test]
+    fn the_oldest_days_of_records_go_first() {
+        let root = temp_dir("rec-prune");
+        for (install, day, bytes) in [("aaaaaaaa", "2026-09-01", 10), ("aaaaaaaa", "2026-10-16", 100), ("bbbbbbbb", "2026-10-15", 100), ("bbbbbbbb", "2026-10-17", 100)] {
+            let d = root.join(install).join(day);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("x_meta.json"), vec![b'x'; bytes]).unwrap();
+        }
+        assert_eq!(dir_bytes(&root), 310);
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+        assert_eq!(prune(&root, 1000, 30, today), 300, "past 30 days");
+        assert!(!root.join("aaaaaaaa").join("2026-09-01").exists());
+        assert_eq!(prune(&root, 150, 30, today), 100);
+        assert!(root.join("bbbbbbbb").join("2026-10-17").exists() && !root.join("aaaaaaaa").join("2026-10-16").exists() && !root.join("bbbbbbbb").join("2026-10-15").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Shop Search's offers are in the record, so a recording tells what the search handed
+    /// on; records made before kept none, and the replay does not hold that against them.
+    #[test]
+    fn the_shop_search_offers_are_kept_and_old_records_still_compare() {
+        let row = StoreRow { item: "Elunium".into(), price: 80_000, amount: Some(3), lines: Vec::new(), affixes: Vec::new(), cards: Vec::new(), enchants: None, slots: None };
+        let out = Outcome { search: vec![SearchOffer { kind: crate::market::StoreKind::Vending, shop: "Cheap Stuff".into(), row }], ..Default::default() };
+        let live = Live::of(&out, &[]);
+        assert_eq!(live.search.len(), 1);
+        assert_eq!((live.search[0].shop.as_deref(), live.search[0].price), (Some("Cheap Stuff"), 80_000));
+        let json = serde_json::to_string(&live).unwrap();
+        assert!(json.contains("Cheap Stuff"));
+        assert!(!serde_json::to_string(&Live::default()).unwrap().contains("search"), "no field where nothing was searched");
     }
 }
