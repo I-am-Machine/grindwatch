@@ -397,7 +397,33 @@ pub struct Crafted {
 }
 
 /// The longest name a character may have (and so a maker): 23 characters.
-const MAKER_MAX: usize = 23;
+pub const MAKER_MAX: usize = 23;
+
+/// The forge's words at the start of a crafted piece's name (the refine taken off): the star
+/// crumbs ("Very Very Very Strong"), spaced or glued to what follows ("StrongBandito"), and the
+/// element ("Fire"), spaced, or glued after the star words (a maker's name may start with one).
+/// With the rest of the name: the maker's and the item's.
+pub fn forge_words(base: &str) -> (Option<String>, Option<String>, &str) {
+    static STARS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let stars_re = STARS.get_or_init(|| regex::Regex::new(r"(?i)^((?:very\s*){1,3})strong\s*").unwrap());
+    let (stars, mut rest) = match stars_re.captures(base) {
+        Some(c) => {
+            let n = c[1].to_lowercase().matches("very").count();
+            (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..])
+        }
+        None => (None, base),
+    };
+    let mut element = None;
+    for e in ["Fire", "Ice", "Earth", "Wind"] {
+        let Some(after) = rest.get(..e.len()).filter(|w| w.eq_ignore_ascii_case(e)).map(|_| &rest[e.len()..]) else { continue };
+        if after.starts_with(' ') || (stars.is_some() && after.starts_with(|c: char| c.is_ascii_uppercase())) {
+            element = Some(e.to_string());
+            rest = after.trim_start();
+            break;
+        }
+    }
+    (stars, element, rest)
+}
 
 /// The crafted piece ([`Crafted`]) a name stands for when it is no item of the game itself
 /// (`market_piece` fails on it); `None` for anything else. For an item window's title: in a
@@ -417,27 +443,7 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
     if refine.is_some_and(|r| r > 20) {
         return None;
     }
-    // The forge's words in front, spaced or glued to the maker ("StrongBandito").
-    static STARS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let stars_re = STARS.get_or_init(|| regex::Regex::new(r"(?i)^((?:very\s*){1,3})strong\s*").unwrap());
-    let (stars, rest) = match stars_re.captures(&base) {
-        Some(c) => {
-            let n = c[1].to_lowercase().matches("very").count();
-            (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..])
-        }
-        None => (None, base.as_str()),
-    };
-    // The element: spaced, or glued after the star words (a maker's name may start with one).
-    let mut element = None;
-    let mut rest = rest;
-    for e in ["Fire", "Ice", "Earth", "Wind"] {
-        let Some(after) = rest.get(..e.len()).filter(|w| w.eq_ignore_ascii_case(e)).map(|_| &rest[e.len()..]) else { continue };
-        if after.starts_with(' ') || (stars.is_some() && after.starts_with(|c: char| c.is_ascii_uppercase())) {
-            element = Some(e.to_string());
-            rest = after.trim_start();
-            break;
-        }
-    }
+    let (stars, element, rest) = forge_words(&base);
     let b = rest.as_bytes();
     for i in 2..b.len().saturating_sub(1) {
         // The maker's last letter may be one beyond ASCII ("Jörgü" + "sGladius").

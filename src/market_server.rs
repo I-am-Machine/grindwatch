@@ -877,6 +877,24 @@ fn cell(x: Option<i64>, y: Option<i64>) -> Option<(u16, u16)> {
     Some((u16::try_from(x?).ok()?, u16::try_from(y?).ok()?))
 }
 
+/// Whether a row kept and one sent of the same item at the same price in the same store within
+/// the hour are the same piece: every option of the one with fewer is among the other's (the
+/// same piece read again, maybe with more: its enchant came later, or its window at all), and the
+/// cards are the same or one side read none. Two pieces whose options differ are two offers.
+fn same_piece(kept_affixes: &str, affixes: &str, kept_cards: &str, cards: &str) -> bool {
+    let contains = |big: &[String], small: &[String]| {
+        let mut left = big.to_vec();
+        small.iter().all(|s| left.iter().position(|b| b == s).map(|i| left.remove(i)).is_some())
+    };
+    let (a, b) = (split_list(kept_affixes), split_list(affixes));
+    let options = if a.len() >= b.len() { contains(&a, &b) } else { contains(&b, &a) };
+    let (c, d) = (split_list(kept_cards), split_list(cards));
+    let mut sorted = (c.clone(), d.clone());
+    sorted.0.sort();
+    sorted.1.sort();
+    options && (c.is_empty() || d.is_empty() || sorted.0 == sorted.1)
+}
+
 /// Of a list kept (`AFFIX_SEP` between) and one sent again for the same row, the one to keep:
 /// the new one when it has more entries or holds every entry of the old one, else the old one.
 fn fuller(old: &str, new: &str) -> String {
@@ -1268,9 +1286,11 @@ impl Db {
         // to 1.3.51 nothing told the enchantments among the options (`enchants`, the last of
         // `affixes`) nor up to 1.3.54 the slots in their places (`slots`; both NULL when not
         // known), and up to 1.3.97 nothing named the character whose window read the row
-        // (`reader`, empty when not known): the columns come in.
+        // (`reader`, empty when not known), and up to 1.3.149 nothing told two pieces of the same
+        // item at the same price in one store apart (`piece`, see `insert_from`; empty for the
+        // first): the columns come in.
         // The same price of two merchants within the hour is two offers.
-        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT"), ("reader", "TEXT NOT NULL DEFAULT ''")] {
+        for (col, def) in [("shop", "TEXT NOT NULL DEFAULT ''"), ("merchant", "TEXT NOT NULL DEFAULT ''"), ("affixes", "TEXT NOT NULL DEFAULT ''"), ("cards", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT ''"), ("checked", "INTEGER NOT NULL DEFAULT 0"), ("pos_x", "INTEGER"), ("pos_y", "INTEGER"), ("enchants", "TEXT"), ("slots", "TEXT"), ("reader", "TEXT NOT NULL DEFAULT ''"), ("piece", "TEXT NOT NULL DEFAULT ''")] {
             let has = conn
                 .prepare("SELECT name FROM pragma_table_info('obs') WHERE name = ?1")
                 .and_then(|mut s| s.exists([col]))
@@ -1290,10 +1310,12 @@ impl Db {
                 let _ = conn.execute("UPDATE OR IGNORE obs SET merchant = ?1, shop = '' WHERE id = ?2", params![name, id]);
             }
         }
+        // One offer per piece: two pieces of gear with other options at the same price are two.
         conn.execute_batch(
             "DROP INDEX IF EXISTS obs_once;
              DROP INDEX IF EXISTS obs_once_shop;
-             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_seller ON obs(item_key, kind, price, map, server, shop, merchant, hour);",
+             DROP INDEX IF EXISTS obs_once_seller;
+             CREATE UNIQUE INDEX IF NOT EXISTS obs_once_piece ON obs(item_key, kind, price, map, server, shop, merchant, hour, piece);",
         )
         .map_err(|e| e.to_string())?;
         clean_up(&conn, path)?;
@@ -1774,10 +1796,29 @@ impl Db {
             });
             let hour = o.seen_at.div_euclid(3600);
             let reader = merchant_name(o.reader.as_deref());
-            let n = tx
-                .execute(
-                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots, reader)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            // The rows kept of this item at this price in this store within the hour: the same
+            // piece again (its options and cards fit, see `same_piece`) is no new offer; another
+            // piece is one of its own (`piece`). Up to 1.3.149 every row there was the same offer:
+            // on 17.10.2026 the user opened all 12 item windows of a store of 3 kinds of shoes, 4
+            // pieces each, with 2 Archeologist's Shoes at 100,000 z, 2 Guard's Boots at 300,000 z
+            // and 3 Hill Patrol Boots at 250,000 z, and the server kept 6 of the 10 pieces sent.
+            let group: Vec<(i64, String, String)> = {
+                let mut st = tx
+                    .prepare("SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8 ORDER BY id")
+                    .map_err(|e| e.to_string())?;
+                let rows = st
+                    .query_map(params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .map_err(|e| e.to_string())?;
+                rows.filter_map(Result::ok).collect()
+            };
+            let same = group.iter().find(|(_, a, c)| same_piece(a, &affixes, c, &cards)).cloned();
+            let piece = if group.is_empty() { String::new() } else { [affixes.as_str(), cards.as_str()].join("\u{1}") };
+            let n = if same.is_some() {
+                0
+            } else {
+                tx.execute(
+                    "INSERT OR IGNORE INTO obs (item, item_key, kind, price, amount, map, server, seen_at, hour, received_at, install, shop, merchant, affixes, cards, source, checked, pos_x, pos_y, enchants, slots, reader, piece)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                     params![
                         item,
                         key,
@@ -1800,10 +1841,12 @@ impl Db {
                         pos_y,
                         enchants,
                         slots,
-                        reader
+                        reader,
+                        piece
                     ],
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
+            };
             if n == 0 {
                 // The same row again from the tracker that sent it first, now with its character
                 // read: the row kept names it.
@@ -1826,15 +1869,7 @@ impl Db {
                 // enchants; the cards from the item window's title where the list cut the name):
                 // a fuller list replaces the one kept, a shorter one never does.
                 if !affixes.is_empty() || !cards.is_empty() || o.checked {
-                    let kept: Option<(i64, String, String)> = tx
-                        .query_row(
-                            "SELECT id, affixes, cards FROM obs WHERE item_key = ?1 AND kind = ?2 AND price = ?3 AND map = ?4 AND server = ?5 AND shop = ?6 AND merchant = ?7 AND hour = ?8",
-                            params![key, kind_code(o.kind), o.price as i64, map, server, shop, merchant, hour],
-                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                        )
-                        .optional()
-                        .map_err(|e| e.to_string())?;
-                    if let Some((id, old_affixes, old_cards)) = kept {
+                    if let Some((id, old_affixes, old_cards)) = same {
                         let (a, c) = (fuller(&old_affixes, &affixes), fuller(&old_cards, &cards));
                         // The enchantments among them as the row whose options are kept says.
                         let (e, sl) = ((a == affixes).then_some(enchants.clone()).flatten(), (a == affixes).then_some(slots.clone()).flatten());
@@ -4396,6 +4431,62 @@ mod tests {
         assert_eq!((rep.accepted, rep.rejected), (3, 1));
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Minokko's store on 17.10.2026 14:24 ("Shoes for everyone"): 3 kinds of shoes, 4 pieces
+    /// each, several at the same price, every item window opened. Each piece is an offer of its
+    /// own; the same piece sent again, also with more read, or another tracker's read of it, is
+    /// none; cards tell pieces apart too.
+    #[test]
+    fn pieces_at_the_same_price_are_each_kept() {
+        let path = temp_db("pieces");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let shoe = |item: &str, price: u64, affixes: &[&str]| Observation {
+            merchant: Some("Minokko".into()),
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            seen_at: now - 60,
+            ..o(item, price, StoreKind::Vending, 60)
+        };
+        let store = vec![
+            shoe("Archeologist's Shoes", 100_000, &["MHP +188", "FLEE +15"]),
+            shoe("Archeologist's Shoes", 100_000, &["MHP +194", "FLEE +14"]),
+            shoe("Archeologist's Shoes", 250_000, &["MHP +5%", "FLEE +13", "MHP +251"]),
+            shoe("Archeologist's Shoes", 175_000, &["MSP +32", "FLEE +10", "Damage Taken from Brute Monsters -7%"]),
+            shoe("Guard's Boots", 300_000, &["MHP +209", "FLEE +12", "MSP +34"]),
+            shoe("Guard's Boots", 300_000, &["MHP +234", "FLEE +13", "Damage Taken from Formless Monsters -6%"]),
+            shoe("Guard's Boots", 250_000, &["MHP +205", "DEF +40", "MSP +45"]),
+            shoe("Guard's Boots", 400_000, &["MHP +239", "FLEE +15", "MHP +248"]),
+            shoe("Hill Patrol Boots", 250_000, &["MHP +151", "FLEE +11", "Damage Taken from Demon Monsters -7%"]),
+            shoe("Hill Patrol Boots", 250_000, &["MHP +212", "HIT +10", "MSP +40"]),
+            shoe("Hill Patrol Boots", 250_000, &["MHP +202", "FLEE +12", "Damage Taken from Formless Monsters -6%"]),
+            shoe("Hill Patrol Boots", 200_000, &["MHP +160", "AGI +3"]),
+        ];
+        let rep = db.insert(INSTALL, &store, now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates, rep.rejected), (12, 0, 0), "up to 1.3.149: 8, the others counted as there");
+        // The store read again (the tracker sends a row once an hour, another tracker the same).
+        let rep = db.insert_from("second-install-01", "1.3.150", &store, now).unwrap();
+        assert_eq!((rep.accepted, rep.duplicates), (0, 12));
+        // A piece first without its enchant, then with it: one row, the fuller list kept.
+        let early = shoe("Hood", 90_000, &["MHP +100"]);
+        let full = shoe("Hood", 90_000, &["MHP +100", "Swordsman's Essence Lv.1"]);
+        assert_eq!(db.insert(INSTALL, &[early, full], now).unwrap().accepted, 1);
+        let hoods: Vec<String> = db.conn.prepare("SELECT affixes FROM obs WHERE item_key = 'hood'").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(hoods, ["MHP +100 | Swordsman's Essence Lv.1"]);
+        // Other cards at the same price: two pieces; no card read on one side: the same.
+        let carded = |cards: &[&str]| Observation { cards: cards.iter().map(|c| c.to_string()).collect(), ..shoe("Guard", 500_000, &[]) };
+        assert_eq!(db.insert(INSTALL, &[carded(&["Thara Frog Card"]), carded(&["Horn Card"]), carded(&[])], now).unwrap().accepted, 2);
+        let offers: i64 = db.conn.query_row("SELECT count(*) FROM obs", [], |r| r.get(0)).unwrap();
+        assert_eq!(offers, 15);
+        drop(db);
+        // Opened again (the index from before the pieces is replaced once): all still there.
+        let db = Db::open(&path).unwrap();
+        let offers: i64 = db.conn.query_row("SELECT count(*) FROM obs", [], |r| r.get(0)).unwrap();
+        assert_eq!(offers, 15);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        assert!(same_piece("DEF +15", "DEF +15 | MDEF +2", "", "") && same_piece("A | B", "B | A", "", ""));
+        assert!(!same_piece("MHP +188 | FLEE +15", "MHP +194 | FLEE +14", "", "") && !same_piece("A | A", "A | B", "", ""));
     }
 
     /// Options sent again for the same row: the fuller list stays, whatever comes first.
