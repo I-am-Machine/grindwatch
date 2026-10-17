@@ -5275,7 +5275,9 @@ impl Engine {
         // The name from the window's pixels where they show the window (exact, every letter a
         // name may have), OCR's only where they do not; a window whose name the pixels do not
         // give has none (no OCR guess at a name with letters OCR cannot tell).
-        let pixel = read.as_ref().map(|b| grindwatch::basicinfo::pixel_name(&img, b.short));
+        // The pixels as they look without the fade around a teleport (`basicinfo::undim`).
+        let px = grindwatch::basicinfo::undim(&img);
+        let pixel = read.as_ref().map(|b| grindwatch::basicinfo::pixel_name(&px, b.short));
         let named: Option<(String, bool)> = match (&read, &pixel) {
             (Some(_), Some(Some(Some(n)))) if names::plausible_exact(n) => Some((n.clone(), true)),
             (Some(b), Some(None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
@@ -5289,7 +5291,7 @@ impl Engine {
         };
         // The level from the pixels too where they show its label (the full window): OCR reads
         // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level.
-        let level_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_level(&img));
+        let level_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_level(&px));
         let level_from = match level_px {
             Some(Some(_)) => " (aus den Pixeln)",
             Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
@@ -5298,7 +5300,7 @@ impl Engine {
         // HP, SP and weight from the pixels too where they show the full window: OCR loses them
         // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
         // Where the pixels show the window, only they count; a row they do not read is not read.
-        let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&img));
+        let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&px));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
