@@ -2842,11 +2842,20 @@ fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell]
         if area.is_some_and(|(x0, y0, x1, y1)| (x0..=x1).contains(&px) && (y0..=y1).contains(&py)) {
             continue;
         }
-        let Some(n) = pixel_name_lines(crop, c) else { continue };
-        let Some(text) = pixel_name(&n, db, &|choices: &[&str]| row_icon_item(crop, c, choices)).or_else(|| cut_name(&n).map(|k| k.text)) else { continue };
         let nx = (c.rect.x + c.rect.w) as f32 - NAME_DX as f32;
         let (y0, y1) = (py + NAME_AREA.0 as f32, py + NAME_AREA.1 as f32);
         let on = |l: &TextLine| l.x < px - 1.0 && l.x + l.w > nx - 2.0 && (y0 - 2.0..=y1 + 2.0).contains(&cy(l));
+        let Some(n) = pixel_name_lines(crop, c) else {
+            // The game's tooltip of the row under the mouse over the name: what the OCR read there
+            // is the tooltip's text, not the row's, and not always all of it (MesoMaker's
+            // "+9 Silver Guard [1]" went in as "Silver Guard", 17.10.2026 15:28:30). The row has
+            // no name in this read; one without the tooltip gives it.
+            if name_under_tooltip(crop, c) {
+                lines.retain(|l| !on(l));
+            }
+            continue;
+        };
+        let Some(text) = pixel_name(&n, db, &|choices: &[&str]| row_icon_item(crop, c, choices)).or_else(|| cut_name(&n).map(|k| k.text)) else { continue };
         let priced = |l: &TextLine| numbers(&mend_digits(&l.text)).iter().any(|v| v.value == c.value && (v.unit || v.grouped) && !v.amount);
         let held = lines.iter().filter(|l| priced(l) && (cy(l) - (py + 5.5)).abs() <= 12.0).min_by(|a, b| (cy(a) - (py + 5.5)).abs().total_cmp(&(cy(b) - (py + 5.5)).abs()));
         let (y, h, lost) = held.map_or((py - 1.0, 12.0, false), |l| (l.y, l.h, on(l)));
@@ -2857,6 +2866,31 @@ fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell]
         let wide = n.lines.iter().filter_map(|r| uifont::width(r)).max().unwrap_or(0) as f32;
         lines.push(TextLine { text, x: nx, y, w: wide, h });
     }
+}
+
+/// The game's tooltip of the row under the mouse: a see-through black box that darkens the row's
+/// white to this grey (the picked row's blue to [`PICKED_UNDER_TIP`]), its text white.
+const UNDER_TIP: [u8; 3] = [119, 119, 119];
+/// Pixels of the darkened ground in a row's name area that tell the tooltip lies over it: the
+/// box over a name is some 110 x 16 px of it (1017-1528303-w0_panel.png: 1400).
+const TIP_PIXELS: u32 = 200;
+
+/// Whether the game's tooltip lies over the name of the row whose price is `c`.
+fn name_under_tooltip(crop: &Rgba, c: &PriceCell) -> bool {
+    let x1 = c.rect.x.min(crop.w);
+    let x0 = (c.rect.x + c.rect.w).saturating_sub(NAME_DX as u32).min(x1);
+    let y0 = (c.rect.y as i32 + NAME_AREA.0).max(0) as u32;
+    let y1 = ((c.rect.y as i32 + NAME_AREA.1).max(0) as u32).min(crop.h);
+    let mut n = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = crop.px(x, y);
+            if (0..3).all(|i| (p[i] as i32 - UNDER_TIP[i] as i32).abs() <= 4) || is_picked_under_tip(p) {
+                n += 1;
+            }
+        }
+    }
+    n >= TIP_PIXELS
 }
 
 /// The stack counts read from the pixels ([`icon_count`]) put into the OCR's read of the window,
@@ -5112,6 +5146,7 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
             zeny(r.price)
         ));
     }
+    let forged = crafted.is_some();
     s.pieces.push(Piece {
         id: *next,
         row: r,
@@ -5121,7 +5156,10 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
         bare,
         window: None,
         enchants: Vec::new(),
-        slots_needed: s.slots_needed,
+        // A forged piece has no slots to read: the game keeps its maker in them, and its window
+        // shows no slots (MesoMaker's +8 Gladius by Selling`Man, 17.10.2026 16:28, waited for
+        // them and was dropped).
+        slots_needed: s.slots_needed && !forged,
         slots: None,
         named: [None; SLOTS],
         hovered: Vec::new(),
@@ -5138,6 +5176,44 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
 /// A maker's name for comparing: letters and digits, lower case.
 fn maker_key(m: &str) -> String {
     m.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// How a maker's name as a store's row shows it (`row`: read from the pixels, its signs too, "..."
+/// at a cut) fits the one an item window's title gives ([`maker_key`] of the OCR's read, `read`):
+/// a letter or digit of the row stands for itself, a sign for nothing or for one letter of the
+/// read (the OCR reads the "`" of "Selling`Man" as "s" or leaves it out: MesoMaker's +8 Gladius,
+/// 17.10.2026 16:24, went to no row), a space for nothing. `(whole, row_first, read_first)`: both
+/// fit as they are; the row's all fits the read's start; the read's all fits the row's start.
+fn maker_fit(row: &str, read: &str) -> (bool, bool, bool) {
+    let row = row.trim_end().trim_end_matches(['.', '…']);
+    // Each of the row's characters: Some(letter) or None for a sign.
+    let marks: Vec<Option<char>> = row.chars().filter(|c| !c.is_whitespace()).flat_map(|c| -> Vec<Option<char>> { if c.is_alphanumeric() { c.to_lowercase().map(Some).collect() } else { vec![None] } }).collect();
+    let read: Vec<char> = read.chars().collect();
+    let (n, m) = (marks.len(), read.len());
+    // reach[i][j]: the row's first i characters fit the read's first j.
+    let mut reach = vec![vec![false; m + 1]; n + 1];
+    reach[0][0] = true;
+    for i in 0..n {
+        for j in 0..=m {
+            if !reach[i][j] {
+                continue;
+            }
+            match marks[i] {
+                Some(c) => {
+                    if read.get(j) == Some(&c) {
+                        reach[i + 1][j + 1] = true;
+                    }
+                }
+                None => {
+                    reach[i + 1][j] = true;
+                    if j < m {
+                        reach[i + 1][j + 1] = true;
+                    }
+                }
+            }
+        }
+    }
+    (reach[n][m], reach[n].iter().any(|&x| x), (0..=n).any(|i| reach[i][m]))
 }
 
 /// A store read's rows into the session (`fresh`: which of `rows` count now; the player's own
@@ -5261,12 +5337,12 @@ fn may_show(p: &Piece, info: &ItemInfo) -> bool {
     // What the window shows of the maker and the item after the forge's words.
     let shown = if info.maker_cut { maker_key(m) } else { format!("{}s{}", maker_key(m), maker_key(base)) };
     match &p.cut {
-        None if info.maker_cut => same_piece(&p.row.item, &info.item) && format!("{}s{}", maker_key(&c.maker), maker_key(split_refine(&p.row.item).1)).starts_with(&shown),
-        None => same_piece(&p.row.item, &info.item) && maker_key(&c.maker) == maker_key(m),
+        None if info.maker_cut => same_piece(&p.row.item, &info.item) && maker_fit(&format!("{}s{}", c.maker, split_refine(&p.row.item).1), &shown).2,
+        None => same_piece(&p.row.item, &info.item) && maker_fit(&c.maker, &maker_key(m)).0,
         Some(k) => {
             // The row's start of the maker, or the whole one an earlier window told.
-            let row = maker_key(&c.maker);
-            refine.unwrap_or(0) == k.name.refine && (shown.starts_with(&row) || (info.maker_cut && row.starts_with(&shown))) && k.shows(&info.item)
+            let (_, row_first, read_first) = maker_fit(&c.maker, &shown);
+            refine.unwrap_or(0) == k.name.refine && (row_first || (info.maker_cut && read_first)) && k.shows(&info.item)
         }
     }
 }
@@ -5304,7 +5380,18 @@ fn window_piece(s: &Session, info: &ItemInfo, fresh: bool) -> Option<(u64, bool)
         // to before, else to one without a window yet; another window of them to another one.
         // Two Subjugation Team Boots of Deal_with_Chipi at 199.999 z (16.10.2026, 0833499).
         [first, rest @ ..] if rest.iter().all(|p| alike_pieces(p, first)) => alike_choice(&cands, info).map(|id| (id, false)),
-        _ => None,
+        // A window that shows more options than one piece's window read before, all of those
+        // among them: that piece, its window read whole now. schaxty's Nordium Plate at 990.000 z
+        // (17.10.2026 16:08): one read lost the option box over a store's sign ("MHP +238"
+        // alone), the window opened again showed "Variable Casting Time -9%" too, went to no
+        // row, and at the store's end to another piece: two rows of one plate.
+        _ => {
+            let fuller: Vec<&&Piece> = cands.iter().filter(|p| p.window.as_ref().is_some_and(|(a, _)| !a.is_empty() && a.len() < info.affixes.len() && a.iter().all(|x| info.affixes.contains(x)))).collect();
+            match fuller.as_slice() {
+                [one] => Some((one.id, false)),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -5447,7 +5534,10 @@ fn window_to_piece(s: &mut Session, id: u64, info: &ItemInfo, now: f64) -> &'sta
         _ => p.window = Some((info.affixes.clone(), info.cards.clone())),
     }
     if let (Some(c), Some(m)) = (p.crafted.as_mut(), info.maker.as_ref()) {
-        if !info.maker_cut {
+        // The whole name from the title, but not over a row's that differs from it only in signs
+        // the OCR read as letters or not at all: the row's is read from the pixels ("Selling`Man",
+        // not "Sellings Man").
+        if !info.maker_cut && (p.cut.is_some() || maker_key(&c.maker) == maker_key(m)) {
             c.maker = m.clone();
         }
         c.stars = info.stars.clone();
@@ -10886,6 +10976,47 @@ pub(crate) mod tests {
         assert!(b.notes.iter().any(|n| n.contains("an die einzige Zeile dieses Items (1.150.000 z)")), "{:?}", b.notes);
     }
 
+    /// The game's tooltip of the row under the mouse over its name (MesoMaker's "+9 Silver Guard",
+    /// 17.10.2026 15:28:30): the OCR's read there is the tooltip's text without the refine, and went
+    /// in as "Silver Guard". A name under the tooltip is no name; the row next to it goes out.
+    #[test]
+    fn a_rows_name_under_the_tooltip_is_none() {
+        // The rows 32 px apart, as the client draws them (shop_162522.txt).
+        let at = |r: u32| 40.0 + 32.0 * r as f32;
+        let store = vec![
+            line("Merchant Shop - MesoMaker", 20.0, at(0)),
+            line("Silver Guard", 20.0, at(1)),
+            line("9,999,999 z", 200.0, at(1)),
+            line("Elunium", 20.0, at(2)),
+            line("80,000 z", 200.0, at(2)),
+            line("Buying Items", 250.0, at(3)),
+        ];
+        let wins = vec![(STORE, store)];
+        let scan = |tip: bool| {
+            let mut f = frame_of(&wins, None, 90);
+            for (r, price) in [(1u32, "9,999,999 Z"), (2, "80,000 Z")] {
+                let top = STORE.1 + 37 + 32 * r;
+                for y in top..top + 20 {
+                    for x in STORE.0 + 30..STORE.0 + 300 {
+                        let i = ((y * f.w + x) * 4) as usize;
+                        // The box as the client draws it over the name (110 x 16 px).
+                        let grey = tip && r == 1 && (STORE.0 + 70..STORE.0 + 180).contains(&x) && (top + 2..top + 18).contains(&y);
+                        f.data[i..i + 3].copy_from_slice(&if grey { UNDER_TIP } else { [255, 255, 255] });
+                    }
+                }
+                draw_price(&mut f, STORE.0 + 200, top + 6, price, [0, 0, 0], None);
+            }
+            let mut ocr = reads_of(&f, wins.iter().map(|(win, l)| ((win.0 + 40, win.1 + 40), l.clone())).collect());
+            let mut db = Prices::embedded();
+            watch().scan(&f, 10.0, &mut db, false, &mut ocr)
+        };
+        // Without the tooltip the read names the row.
+        let a = scan(false);
+        assert!(got(&a).iter().any(|r| r.0 == "Silver Guard"), "{:?} {:?}", a.kind, a.notes);
+        let b = scan(true);
+        assert_eq!(got(&b), [("Elunium".to_string(), 80_000, Vec::new())], "{:?} {:?}", b.kind, b.notes);
+    }
+
     /// A costume as the store's row names it without its brackets ("Costume 3D Glasses" of
     /// "[Costume] 3D Glasses", 16.10.2026) is gear as the server takes it: it waits for its
     /// item window instead of going out to be refused.
@@ -10963,6 +11094,35 @@ pub(crate) mod tests {
         assert!(!f.notes.iter().any(|n| n.contains("widerspricht")), "{:?}", f.notes);
         let g = look_at_pick(&mut w, &mut db, &[(STORE, store.clone())], row(2), "200,000 Z", 16.0);
         assert_eq!(got(&g), [(boots.to_string(), 200_000, strings(&["MHP +167", "DEF +33"]))], "{:?}", g.notes);
+    }
+
+    /// schaxty's Nordium Plate at 990.000 z (17.10.2026 16:08): its window read once without the
+    /// option box over a store's sign, then opened again whole with no row picked. The whole
+    /// window goes to the piece whose read it holds, and that piece goes out again with all of it.
+    #[test]
+    fn a_window_read_whole_later_goes_to_its_piece() {
+        let mut db = Prices::embedded();
+        let plate = "Nordium Plate";
+        let store = window(&[
+            &[("Merchant Shop - schaxty", 20.0)],
+            &[(plate, 20.0), ("890,000 z", 200.0)],
+            &[(plate, 20.0), ("990,000 z", 200.0)],
+            &[("Buying Items", 250.0)],
+        ]);
+        let row = |r: u32| Some((STORE.0 + 30, STORE.1 + 37 + 20 * r, 270));
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        assert!(a.notes.iter().any(|n| n.contains("2 Ausrüstung zurückgehalten")), "{:?}", a.notes);
+        let b = look_at_pick(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(plate, &["MHP +238"]))], row(2), "990,000 Z", 11.0);
+        assert!(b.notes.iter().any(|n| n.contains("an die beim Öffnen markierte Zeile Nordium Plate (990.000 z)")), "{:?}", b.notes);
+        let c = look_at_pick(&mut w, &mut db, &[(STORE, store.clone())], row(2), "990,000 Z", 12.0);
+        assert_eq!(got(&c), [(plate.to_string(), 990_000, strings(&["MHP +238"]))], "{:?}", c.notes);
+        let whole = ["MHP +238", "Variable Casting Time -9%"];
+        let d = look_at(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, item_window(plate, &whole))], None, 13.0);
+        assert!(!d.notes.iter().any(|n| n.contains("nicht zugeordnet")), "{:?}", d.notes);
+        let e = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 14.0);
+        let sent: Vec<_> = d.rows.iter().chain(e.rows.iter()).map(|r| (r.item.clone(), r.price, r.affixes.clone())).collect();
+        assert_eq!(sent, [(plate.to_string(), 990_000, strings(&whole))], "{:?} {:?}", d.notes, e.notes);
     }
 
     /// GeForce's five +7 Nordfeld Platinum Helms at 4.499.999 z (17.10.2026 13:34): every row's
@@ -11400,6 +11560,42 @@ pub(crate) mod tests {
         assert!(b.notes.iter().any(|n| n.contains("an die beim Öffnen markierte Zeile Gladius (7.000.000 z)")), "{:?}", b.notes);
         let c = look_at_pick(&mut w, &mut db, &[(STORE, store.clone())], row(2), "7,000,000 Z", 12.0);
         assert_eq!(got(&b).into_iter().chain(got(&c)).map(|r| (r.0, r.1)).collect::<Vec<_>>(), [("Gladius".to_string(), 7_000_000)]);
+    }
+
+    /// MesoMaker's +8 Gladius by "Selling`Man" at 14.999.999 z (17.10.2026 16:24–16:31): the row
+    /// read from the pixels names the maker with his "`" (and no space: the "`" stands 4 px clear
+    /// of the "M" by itself), the window's title by the OCR "+8 Sellings MansGladius". Every one of some 60 openings of the window went to no row, and
+    /// the one that did waited for slots a forged piece has not. It goes to the row and out with
+    /// the maker as the row's pixels show him.
+    #[test]
+    fn a_forged_pieces_window_whose_maker_the_ocr_misread() {
+        let mut db = Prices::embedded();
+        let store = window(&[&[("Merchant Shop - MesoMaker", 20.0)], &[("+9 Silver Guard", 20.0), ("9,999,999 z", 200.0)], &[("+8 Selling`MansGladius", 20.0), ("14,999,999 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let row = |r: u32| Some((STORE.0 + 30, STORE.1 + 37 + 20 * r, 270));
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: +8 Gladius (hergestellt) (14.999.999 z)".to_string()), "{:?}", a.notes);
+        let b = look_at_pick(&mut w, &mut db, &[(STORE, store.clone()), (ITEM, forged_window("+8 Sellings MansGladius"))], row(2), "14,999,999 Z", 11.0);
+        assert!(b.notes.iter().any(|n| n.contains("Zeile dieses Items (14.999.999 z)")), "{:?}", b.notes);
+        let c = look_at_pick(&mut w, &mut db, &[(STORE, store.clone())], row(2), "14,999,999 Z", 12.0);
+        let mut want = strings(&["Hergestellt von Selling`Man"]);
+        want.extend(strings(&["HIT +23", "ASPD +14% (After Attack Delay Reduction)", "Physical Damage to Angel Monsters +5%"]));
+        let sent: Vec<_> = got(&b).into_iter().chain(got(&c)).filter(|r| r.1 == 14_999_999).collect();
+        assert_eq!(sent, [("+8 Gladius".to_string(), 14_999_999, want)], "{:?} {:?}", b.notes, c.notes);
+        assert!(!b.notes.iter().chain(&c.notes).any(|n| n.contains("Slots")), "{:?} {:?}", b.notes, c.notes);
+    }
+
+    /// A maker's name of a row's pixels against the OCR's of a title: signs for a letter or none.
+    #[test]
+    fn makers_fit_across_signs_the_ocr_misreads() {
+        assert_eq!(maker_fit("Selling`Man", "sellingsman"), (true, true, true));
+        assert!(maker_fit("Selling`Man", "sellingman").0 && maker_fit("Bandito", "bandito").0 && maker_fit("Lisel_Hexe", "liselhexe").0);
+        assert!(!maker_fit("Selling`Man", "sellinggsman").0 && !maker_fit("Bandito", "banditos").0 && !maker_fit("Selling Man", "sellingsman").0);
+        // A row cut within the name: its start fits the title's whole.
+        let (whole, row_first, _) = maker_fit("Selling`M...", "sellingsmansgladius");
+        assert!(!whole && row_first);
+        // A title cut within the name: its all fits the row's start.
+        assert!(maker_fit("Selling`MansGladius", "sellingsm").2);
     }
 
     /// MerchiDerchi's store: a Saber of whole name by Sellroy (its row read in 178844_panel.png)

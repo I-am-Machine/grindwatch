@@ -897,9 +897,10 @@ fn cell(x: Option<i64>, y: Option<i64>) -> Option<(u16, u16)> {
 }
 
 /// Whether a row kept and one sent of the same item at the same price in the same store within
-/// the hour are the same piece: every option of the one with fewer is among the other's and the
-/// other has only enchantments more (the same piece read again, its enchant read later), and the
-/// cards are the same or one side read none. Two pieces whose options differ are two offers.
+/// the hour are the same piece: every option of the one with fewer is among the other's (the same
+/// piece read again, an option box or its enchant read only the other time; a piece without any
+/// options has only enchantments fewer), and the cards are the same or one side read none. Two
+/// pieces whose options differ are two offers.
 /// Which entries are enchantments the tracker tells (`enchants`, the end of the list, from the
 /// item window's slots): the game spells some enchantments like random options ("MHP +50",
 /// "AGI +1"). Rows of trackers that did not tell go by the enchantments' names.
@@ -911,9 +912,9 @@ fn same_piece(kept_affixes: &str, kept_enchants: Option<&str>, affixes: &str, en
     let (a, b) = (split_list(kept_affixes), split_list(affixes));
     let (big, small, big_enchants) = if a.len() >= b.len() { (&a, &b, kept_enchants) } else { (&b, &a, enchants) };
     let told = big_enchants.map(split_list);
-    // What the fuller list has more is enchantments: a window is read whole, so other options
-    // are another piece (GeForce's +7 Nordfeld Platinum Helms at 4.499.999 z, 17.10.2026: the
-    // one without options went into the row of the one with MHP +50 | HIT +1).
+    // A piece without options and one with: another piece unless all it has more is enchantments
+    // (GeForce's +7 Nordfeld Platinum Helms at 4.499.999 z, 17.10.2026: the one without options
+    // went into the row of the one with MHP +50 | HIT +1).
     let mut more = big.clone();
     for x in small.iter() {
         if let Some(i) = more.iter().position(|m| m == x) {
@@ -924,7 +925,10 @@ fn same_piece(kept_affixes: &str, kept_enchants: Option<&str>, affixes: &str, en
         Some(e) => e.contains(m),
         None => crate::itemdesc::is_enchant(m),
     };
-    let options = contains(big, small) && more.iter().all(enchantment);
+    // A list of some options that all are among the other's: the same piece, read in part once
+    // (an option box over a store's sign, schaxty's Nordium Plate, 17.10.2026). No options at all
+    // is a piece of its own (GeForce's helms).
+    let options = contains(big, small) && (!small.is_empty() || more.iter().all(enchantment));
     let (c, d) = (split_list(kept_cards), split_list(cards));
     let mut sorted = (c.clone(), d.clone());
     sorted.0.sort();
@@ -4633,10 +4637,10 @@ mod tests {
         assert_eq!(offers, 15);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
-        // More options than the row kept are another piece (a window is read whole); only an
-        // enchantment read later makes the same piece fuller.
+        // An enchantment or an option read later makes the same piece fuller.
         assert!(same_piece("DEF +15", None, "DEF +15 | Swordsman's Essence Lv.1", None, "", "") && same_piece("A | B", None, "B | A", None, "", ""));
-        assert!(!same_piece("DEF +15", None, "DEF +15 | MDEF +2", Some(""), "", ""));
+        // Some options read once, more another time: the same piece read in part.
+        assert!(same_piece("DEF +15", None, "DEF +15 | MDEF +2", Some(""), "", ""));
         // What the tracker told: "MHP +50" is an enchantment's name too, but here no slot gave it.
         assert!(!same_piece("", None, "MHP +50 | HIT +1", Some(""), "", "") && same_piece("MHP +50", Some(""), "MHP +50 | AGI +1", Some("AGI +1"), "", ""));
         assert!(!same_piece("MHP +188 | FLEE +15", None, "MHP +194 | FLEE +14", None, "", "") && !same_piece("A | A", None, "A | B", None, "", ""));
@@ -4662,6 +4666,19 @@ mod tests {
         assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "the enchant came later");
         assert_eq!(db.insert(INSTALL, &[row(&long, &["Swordsman's Essence Lv.1"])], now).unwrap().duplicates, 1);
         assert_eq!(kept(&db), [long.join(AFFIX_SEP)], "sent again as it is");
+        // schaxty's Nordium Plate (17.10.2026 16:08): read once without the option box over a
+        // store's sign, then whole when the store was opened again: one row, the whole list.
+        let plate = |affixes: &[&str]| Observation {
+            affixes: affixes.iter().map(|a| a.to_string()).collect(),
+            enchants: Some(Vec::new()),
+            seen_at: now - 30,
+            ..o("Nordium Plate", 990_000, StoreKind::Vending, 30)
+        };
+        assert_eq!(db.insert(INSTALL, &[plate(&["MHP +238"])], now).unwrap().accepted, 1);
+        assert_eq!(db.insert(INSTALL, &[plate(&["MHP +238", "Variable Casting Time -9%"])], now).unwrap().duplicates, 1);
+        assert_eq!(db.insert(INSTALL, &[plate(&["MHP +238"])], now).unwrap().duplicates, 1, "the part again changes nothing");
+        let plates: Vec<String> = db.conn.prepare("SELECT affixes FROM obs WHERE item_key = 'nordium plate'").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(plates, ["MHP +238 | Variable Casting Time -9%"]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         assert_eq!(fuller("A | B", "B | A | C"), "B | A | C");
