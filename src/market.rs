@@ -28,10 +28,12 @@ use std::time::{Duration, Instant};
 pub const MAX_PRICE: u64 = 1_000_000_000;
 /// Largest stack in the game.
 pub const MAX_AMOUNT: u32 = 30_000;
-/// The same store row (kind, item, price, map) is taken once in this time: a store looked at
-/// again and again is one price, not many. After it, a store still there counts again: the price
-/// still holds.
-pub const DEDUP_SECS: i64 = 6 * 3600;
+/// The same store row (kind, item, price, map) is taken once in each hour of this length (UTC
+/// hours, as the server keeps one row per offer and hour): a store looked at again and again is
+/// one price, not many. In the next hour a store still there counts again: the price still holds.
+/// Up to 1.3.140 a row was taken once in six hours, so a store looked at again within them never
+/// reached the server (Bergerman at 08:40 and 12:20 on 17.10.2026: the second look was nowhere).
+pub const DEDUP_SECS: i64 = 3600;
 /// Prices waiting for the server are kept this long (the server takes nothing older).
 pub const MAX_AGE_SECS: i64 = 14 * 86_400;
 /// Most prices kept waiting; the oldest go first.
@@ -57,6 +59,9 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// Market prices of the price list are asked again after this long.
 const BATCH_REFRESH: Duration = Duration::from_secs(600);
 pub const QUEUE_FILE: &str = "markt-warteschlange.json";
+/// Prices taken are on disk this long after at the latest, before an upload that may hang: a
+/// tracker that dies or is closed while the server is away keeps them (up to 1.3.140 every 30 s).
+const QUEUE_SAVE_GAP: Duration = Duration::from_secs(2);
 /// Where the market server listens by default: this PC only (a tunnel on it forwards).
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 pub const DB_FILE: &str = "markt.sqlite";
@@ -884,15 +889,15 @@ impl Queue {
         crate::config::save_json(path, self)
     }
 
-    /// Takes an observation unless the same store row was taken within `DEDUP_SECS`; returns
-    /// whether it was new. `now`: Unix seconds.
+    /// Takes an observation unless the same store row, seen in the same hour, was taken already
+    /// (`DEDUP_SECS`); returns whether it was new. `now`: Unix seconds.
     pub fn add(&mut self, o: Observation, now: i64) -> bool {
         self.prune(now);
         let key = o.dedup_key();
-        if self.recent.get(&key).is_some_and(|t| now - t < DEDUP_SECS) {
+        if self.recent.get(&key).is_some_and(|t| t.div_euclid(DEDUP_SECS) == o.seen_at.div_euclid(DEDUP_SECS)) {
             return false;
         }
-        self.recent.insert(key, now);
+        self.recent.insert(key, o.seen_at);
         self.pending.push(o);
         if self.pending.len() > MAX_PENDING {
             let over = self.pending.len() - MAX_PENDING;
@@ -903,7 +908,7 @@ impl Queue {
 
     /// Forgets old repeats and prices the server would not take any more.
     pub fn prune(&mut self, now: i64) {
-        self.recent.retain(|_, t| now - *t < DEDUP_SECS && *t <= now + 600);
+        self.recent.retain(|_, t| now - *t < 2 * DEDUP_SECS && *t <= now + 600);
         self.pending.retain(|o| now - o.seen_at < MAX_AGE_SECS);
     }
 
@@ -1639,7 +1644,7 @@ impl Worker {
     }
 
     fn save_queue(&mut self) {
-        self.next_save = Instant::now() + Duration::from_secs(30);
+        self.next_save = Instant::now() + QUEUE_SAVE_GAP;
         if std::mem::take(&mut self.queue_dirty) {
             let _ = self.queue.save(&self.data_dir.join(QUEUE_FILE));
         }
@@ -1768,6 +1773,13 @@ impl Worker {
         heard(&reply);
         let now = chrono::Utc::now().timestamp();
         let (result, wait) = match reply {
+            // An answer that is no market server's (a login page of a hotel's network, say) took
+            // nothing: the prices stay (up to 1.3.140 they counted as sent and were gone).
+            Ok(r) if r.status == 200 && serde_json::from_str::<UploadReply>(&r.body).is_err() => {
+                let w = self.backoff;
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                (Err("Marktserver: Antwort nicht lesbar, die Preise warten".to_string()), w)
+            }
             Ok(r) if r.status == 200 => {
                 let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
                 self.queue.sent(batch.len());
@@ -1924,9 +1936,12 @@ impl Worker {
             }
             self.tick();
         }
-        // Map values the engine closed while it stopped.
-        while let Ok(Cmd::MapPieces(p)) = rx.try_recv() {
-            self.handle(Cmd::MapPieces(p));
+        // Map values the engine closed while it stopped, and prices of its last scans: into the
+        // file with the rest (up to 1.3.140 prices behind the stop were dropped).
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, Cmd::MapPieces(_) | Cmd::Observe(_)) {
+                self.handle(cmd);
+            }
         }
         if self.queue_dirty || self.maps_dirty {
             self.save_queue();
@@ -2712,9 +2727,12 @@ mod tests {
         assert!(q.add(obs("Elunium", 100_000, StoreKind::Buying, "prontera", t), t + 62));
         assert!(q.add(obs("Elunium", 100_000, StoreKind::Vending, "geffen", t), t + 63));
         assert_eq!(q.pending.len(), 4);
-        // Still there hours later: the price still holds and counts again.
-        assert!(q.add(again, t + DEDUP_SECS + 1));
+        // Still there in the next hour: the price still holds and counts again (the server keeps
+        // one row per offer and hour).
+        let next_hour = (t / DEDUP_SECS + 1) * DEDUP_SECS + 5;
+        assert!(q.add(Observation { seen_at: next_hour, ..again.clone() }, next_hour));
         assert_eq!(q.pending.len(), 5);
+        assert!(!q.add(Observation { seen_at: next_hour + 600, ..again }, next_hour + 600));
     }
 
     #[test]
