@@ -3299,7 +3299,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifi
     std::thread::Builder::new()
         .name("grindwatch-engine".into())
         .spawn(move || {
-            platform::lower_thread_priority();
+            platform::reader_thread_priority();
             let engine = Engine::new(shared, cfg, kills.clone(), notifier);
             killwatch::spawn(kills, engine.grabber.share(), stop.clone());
             engine.run(repaint, stop);
