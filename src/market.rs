@@ -47,6 +47,11 @@ pub const BATCH: usize = 200;
 const UPLOAD_GAP: Duration = Duration::from_secs(10);
 /// After a failed upload the next comes this long after (or later, see `backoff`).
 const UPLOAD_EVERY: Duration = Duration::from_secs(120);
+/// The first try again after a failed upload of prices, doubled with every further failure up
+/// to `BACKOFF_MAX`. The server's PC restarts for every release, a few seconds each time: up to
+/// 1.3.138 the first try again came a minute after, and the prices read in that time waited for
+/// it.
+const RETRY_FIRST: Duration = Duration::from_secs(10);
 const BACKOFF_MAX: Duration = Duration::from_secs(1800);
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// Market prices of the price list are asked again after this long.
@@ -796,6 +801,10 @@ pub struct UploadReply {
     pub accepted: u32,
     pub duplicates: u32,
     pub rejected: u32,
+    /// On the server: the items (lower case) whose offers the upload stored or completed, for the
+    /// market page of its PC (`market_server::OnStored`). Not sent.
+    #[serde(skip)]
+    pub items: Vec<String>,
 }
 
 /// The body of an upload.
@@ -1158,8 +1167,39 @@ pub struct MarketState {
     pub batch: HashMap<String, PriceInfo>,
     pub batch_items: Vec<String>,
     pub batch_at: Option<Instant>,
+    /// Bumped whenever prices reached the server: an upload of this tracker the server took, or
+    /// on the server's PC an upload of any tracker it stored (`market_server::OnStored`). The
+    /// market page asks again then, instead of waiting for its next round.
+    pub fresh: u64,
+    /// The items (lower case) of those prices, each with the `fresh` it came with: an open item
+    /// is asked again only when its own offers changed. The last [`FRESH_ITEMS`] or so only.
+    pub fresh_items: HashMap<String, u64>,
     /// Bumped with every change, so the window can tell.
     pub ver: u64,
+}
+
+/// Items `MarketState::fresh_items` keeps about.
+pub const FRESH_ITEMS: usize = 200;
+
+impl MarketState {
+    /// Prices of these items (any case) reached the server, `added` of them new to it.
+    pub fn stored(&mut self, added: u64, items: impl IntoIterator<Item = String>) {
+        self.fresh += 1;
+        let fresh = self.fresh;
+        for i in items {
+            self.fresh_items.insert(i.to_lowercase(), fresh);
+        }
+        if self.fresh_items.len() > FRESH_ITEMS {
+            let mut revs: Vec<u64> = self.fresh_items.values().copied().collect();
+            revs.sort_unstable();
+            let cut = revs[revs.len() - FRESH_ITEMS];
+            self.fresh_items.retain(|_, r| *r >= cut);
+        }
+        if let ServerStatus::Running { stored, .. } = &mut self.server {
+            *stored += added;
+        }
+        self.ver += 1;
+    }
 }
 
 pub enum Cmd {
@@ -1281,7 +1321,7 @@ impl Worker {
             queue_dirty: false,
             next_save: now,
             next_upload: now + Duration::from_secs(20),
-            backoff: Duration::from_secs(60),
+            backoff: RETRY_FIRST,
             failing: false,
             last_try: None,
             server: None,
@@ -1348,7 +1388,12 @@ impl Worker {
         let status = match want {
             None => ServerStatus::Off,
             Some((bind, key)) => {
-                let opts = crate::market_server::Options::new(&bind, self.data_dir.join(DB_FILE), &key);
+                let mut opts = crate::market_server::Options::new(&bind, self.data_dir.join(DB_FILE), &key);
+                // Whoever's prices it stores, the market page here shows them at once.
+                let state = self.state.clone();
+                opts.on_stored = Some(crate::market_server::OnStored(Arc::new(move |added, items| {
+                    state.lock().unwrap_or_else(|e| e.into_inner()).stored(added, items.iter().cloned());
+                })));
                 match crate::market_server::Server::start(opts) {
                     Ok(s) => {
                         let st = ServerStatus::Running { addr: s.addr().to_string(), stored: s.stored() };
@@ -1505,7 +1550,7 @@ impl Worker {
                     self.apply_server();
                     // A new address or key: try at once.
                     self.next_upload = Instant::now();
-                    self.backoff = Duration::from_secs(60);
+                    self.backoff = RETRY_FIRST;
                     self.failing = false;
                     let mut st = self.st();
                     st.cfg = self.cfg.clone();
@@ -1727,11 +1772,16 @@ impl Worker {
                 let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
                 self.queue.sent(batch.len());
                 self.queue_dirty = true;
-                self.backoff = Duration::from_secs(60);
+                self.backoff = RETRY_FIRST;
                 let mut st = self.st();
                 st.sent += rep.accepted as u64;
                 st.rejected += rep.rejected as u64;
                 st.duplicates += rep.duplicates as u64;
+                // The own prices are in: the market page shows them without waiting for its next
+                // round (a server on this PC counts them itself, `apply_server`).
+                if rep.accepted + rep.duplicates > 0 {
+                    st.stored(0, batch.iter().map(|o| o.item.clone()));
+                }
                 drop(st);
                 // More waiting: the next batch soon.
                 let wait = if self.queue.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) };
@@ -2591,6 +2641,61 @@ mod tests {
         assert_eq!(v[1], (20_000, DayStat { median: 200, count: 3 }));
         assert_eq!(v[2].1.median, 500);
         assert_eq!(day_date(20_000), "2024-10-04");
+    }
+
+    /// New prices on the server bump `fresh` and name their items in lower case, the newest
+    /// [`FRESH_ITEMS`] kept; on the server's PC its count of prices goes up at once.
+    #[test]
+    fn stored_prices_are_fresh() {
+        let mut st = MarketState { server: ServerStatus::Running { addr: "127.0.0.1:8787".into(), stored: 10 }, ..Default::default() };
+        st.stored(2, ["Elunium".to_string(), "oridecon".to_string()]);
+        assert_eq!((st.fresh, st.fresh_items.get("elunium"), st.fresh_items.get("oridecon")), (1, Some(&1), Some(&1)));
+        assert_eq!(st.server, ServerStatus::Running { addr: "127.0.0.1:8787".into(), stored: 12 });
+        let ver = st.ver;
+        for i in 0..FRESH_ITEMS + 50 {
+            st.stored(0, [format!("Item {i}")]);
+        }
+        assert_eq!(st.fresh_items.len(), FRESH_ITEMS);
+        assert_eq!(st.fresh_items.get(&format!("item {}", FRESH_ITEMS + 49)), Some(&st.fresh));
+        assert!(!st.fresh_items.contains_key("elunium"), "the oldest go");
+        assert!(st.ver > ver);
+    }
+
+    /// An upload the server took tells the market page at once, with its items. One that failed
+    /// is tried again after `RETRY_FIRST` (a restart of the server's PC takes seconds), then
+    /// twice as long each time; up to 1.3.138 the first try again came after a minute.
+    #[test]
+    fn prices_taken_show_at_once_and_a_failure_is_tried_soon() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_fresh_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A server of its own, not the Worker's: that one would put the PC's Tailscale Funnel on it.
+        let s = crate::market_server::Server::start(crate::market_server::Options::new("127.0.0.1:0", dir.join("srv").join(DB_FILE), "")).unwrap();
+        let url = format!("http://{}", s.addr());
+        let mut w = Worker::new(MarketConfig { server_url: url.clone(), ..Default::default() }, None, dir.clone());
+        let now = chrono::Utc::now().timestamp();
+        let row = |item: &str, price: u64| Observation { merchant: Some("Annex".into()), ..obs(item, price, StoreKind::Vending, "Prontera Market Street", now) };
+        w.command(Cmd::Observe(vec![row("Elunium", 9_000)]));
+        let state = w.state();
+        let before = state.lock().unwrap().fresh;
+        w.upload(&url);
+        {
+            let st = state.lock().unwrap();
+            assert_eq!(st.upload.as_ref().map(|u| u.1.clone()), Some(Ok(1)));
+            assert_eq!(st.fresh, before + 1);
+            assert_eq!(st.fresh_items.get("elunium"), Some(&st.fresh));
+        }
+        s.stop();
+        w.command(Cmd::Observe(vec![row("Oridecon", 13_000)]));
+        let fresh = state.lock().unwrap().fresh;
+        for wait in [RETRY_FIRST, RETRY_FIRST * 2] {
+            w.upload(&url);
+            let left = w.next_upload.saturating_duration_since(Instant::now());
+            assert!(left <= wait && left + Duration::from_secs(3) > wait, "{left:?} instead of {wait:?}");
+        }
+        assert_eq!(state.lock().unwrap().fresh, fresh, "nothing reached the server");
+        assert_eq!(w.pending(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

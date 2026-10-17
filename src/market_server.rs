@@ -159,12 +159,27 @@ pub struct Options {
     /// before the same version on offer counts as tested here ([`Shared::tested`]).
     pub version: String,
     pub test_time: Duration,
+    /// Told after every upload of prices that stored or completed rows (see [`OnStored`]).
+    pub on_stored: Option<OnStored>,
 }
 
 impl Options {
     pub fn new(bind: &str, db: PathBuf, key: &str) -> Self {
         let backup_dir = db.parent().map(|p| p.join("markt-sicherung"));
-        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME }
+        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME, on_stored: None }
+    }
+}
+
+/// What the server tells the market page of its own PC once an upload is stored: how many prices
+/// are new, and the items (lower case) whose offers changed. The page asks again then, instead of
+/// at its next round (up to 1.3.138 the list half a minute, an open item two minutes, a search
+/// typed never).
+#[derive(Clone)]
+pub struct OnStored(pub Arc<dyn Fn(u64, &[String]) + Send + Sync>);
+
+impl std::fmt::Debug for OnStored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnStored")
     }
 }
 
@@ -1828,9 +1843,11 @@ impl Db {
                     }
                 }
                 rep.duplicates += 1;
+                rep.items.push(key);
                 continue;
             }
             rep.accepted += 1;
+            rep.items.push(key.clone());
             inserted.push(Inserted { id: tx.last_insert_rowid(), key: key.clone(), price: o.price as i64, kind: kind_code(o.kind), server: server.clone(), shop: shop.clone(), merchant: merchant.clone(), map: map.clone(), affixes: affixes.clone(), search, pos, enchants: enchants.clone(), slots: slots.clone(), seen_at: o.seen_at });
             tx.execute(
                 "INSERT INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)
@@ -1843,6 +1860,8 @@ impl Db {
         rep.accepted -= merged;
         rep.duplicates += merged;
         tx.commit().map_err(|e| e.to_string())?;
+        rep.items.sort();
+        rep.items.dedup();
         note_refused(self.dir.as_deref(), &refused);
         self.counts.accepted += rep.accepted as u64;
         self.counts.duplicates += rep.duplicates as u64;
@@ -2245,6 +2264,7 @@ struct Shared {
     recordings_bytes: Mutex<Option<u64>>,
     /// Where the trackers' own logs go (`protokoll-meldungen`, see `logreport`).
     logs_dir: Option<PathBuf>,
+    on_stored: Option<OnStored>,
 }
 
 pub struct Server {
@@ -2277,6 +2297,7 @@ impl Server {
             recordings_dir: opts.db.parent().map(|d| d.join(crate::marketrec::UPLOAD_DIR)),
             recordings_bytes: Mutex::new(None),
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
+            on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2858,7 +2879,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 let _ = db.seen(&up.install, &up.client, None, unix);
                 db.insert_from(&up.install, &up.client, &up.observations, unix)
             }) {
-                Ok(rep) => Response::json(200, &rep),
+                Ok(rep) => {
+                    // The database is free again: the market page may ask at once.
+                    if let Some(f) = shared.on_stored.as_ref().filter(|_| !rep.items.is_empty()) {
+                        (f.0)(rep.accepted as u64, &rep.items);
+                    }
+                    Response::json(200, &rep)
+                }
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
@@ -3158,7 +3185,7 @@ mod tests {
     }
 
     fn opts(tag: &str, key: &str, limits: Limits) -> Options {
-        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME }
+        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME, on_stored: None }
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
@@ -3173,6 +3200,26 @@ mod tests {
 
     fn get(url: &str, path: &str) -> market_net::Reply {
         market_net::get(&format!("{}{}", url, path), &[], Duration::from_secs(5)).unwrap()
+    }
+
+    /// What an upload stored reaches the market page of the server's PC as it is stored: how many
+    /// prices are new and their items. A row again (it may complete the one kept) names its item
+    /// too; an upload refused whole says nothing; the items do not go back to the tracker.
+    #[test]
+    fn stored_prices_reach_the_page_at_once() {
+        let told: Arc<Mutex<Vec<(u64, Vec<String>)>>> = Default::default();
+        let mut opt = opts("onstored", "", Limits::default());
+        let t = told.clone();
+        opt.on_stored = Some(OnStored(Arc::new(move |added, items| t.lock().unwrap().push((added, items.to_vec())))));
+        let s = Server::start(opt).unwrap();
+        let url = format!("http://{}", s.addr());
+        let r = upload(&url, None, "onstored-install-1", vec![o("Oridecon", 13_000, StoreKind::Vending, 30), o("Elunium", 9_000, StoreKind::Vending, 30), o("elunium", 9_500, StoreKind::Vending, 30)]);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!r.body.contains("items"), "{}", r.body);
+        assert_eq!(upload(&url, None, "onstored-install-1", vec![o("Elunium", 9_000, StoreKind::Vending, 30)]).status, 200);
+        assert_eq!(upload(&url, None, "onstored-install-1", vec![o("Elunlum", 9_000, StoreKind::Vending, 30)]).status, 200);
+        s.stop();
+        assert_eq!(*told.lock().unwrap(), vec![(3, vec!["elunium".to_string(), "oridecon".to_string()]), (0, vec!["elunium".to_string()])]);
     }
 
     /// A tracker's report of an unreadable name: kept as picture and text in `namen-meldungen`
