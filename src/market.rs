@@ -1193,6 +1193,10 @@ pub struct Worker {
     next_market_report: Instant,
     /// Where the records of the market reading go, for their own thread (see `recordings_loop`).
     rec_target: Arc<Mutex<RecTarget>>,
+    /// When the own logs are looked at next (`logreport`), and whether the last sending, on a
+    /// thread of its own, failed (`Some(false)`: again in five minutes).
+    next_log_report: Instant,
+    log_report_done: Arc<Mutex<Option<bool>>>,
 }
 
 /// The server the records of the market reading go to, its key and the installation (the
@@ -1259,6 +1263,8 @@ impl Worker {
             market_reports: Vec::new(),
             next_market_report: now,
             rec_target: Arc::new(Mutex::new(RecTarget::default())),
+            next_log_report: now + crate::logreport::FIRST_AFTER,
+            log_report_done: Arc::new(Mutex::new(None)),
         };
         w.apply_server();
         w
@@ -1519,6 +1525,20 @@ impl Worker {
             }
         }
         *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone() };
+        if self.log_report_done.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
+            self.next_log_report = self.next_log_report.min(now + Duration::from_secs(300));
+        }
+        if now >= self.next_log_report && !self.cfg.install_id.is_empty() {
+            if let Some(url) = self.url() {
+                // A body of up to a megabyte on a slow line: never in the way of the prices.
+                self.next_log_report = now + crate::logreport::EVERY;
+                let (data, install, key, done) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.log_report_done.clone());
+                let _ = std::thread::Builder::new().name("protokolle".into()).spawn(move || {
+                    let ok = crate::logreport::send(&data, &url, &install, &key);
+                    *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
+                });
+            }
+        }
         if now >= self.next_server_stats {
             self.next_server_stats = now + Duration::from_secs(30);
             if let Some(s) = &self.server {

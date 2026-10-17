@@ -42,6 +42,7 @@ pub mod market_net;
 pub mod market_ocr;
 pub mod marketcheck;
 pub mod marketrec;
+pub mod logreport;
 pub mod marketreport;
 pub mod market_server;
 pub mod mapnames;
