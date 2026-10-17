@@ -685,6 +685,7 @@ fn loot_map_names(conn: &Connection, path: &std::path::Path, distrust: &HashSet<
 /// what came in rightly without a window since (Subjugation Team's Armor below +9, and from
 /// 1.3.136 on the accessories and headgear of `gear::bare`): Spiritsell's armor of 12:15 on
 /// 17.10.2026 was gone at the restart of 12:26. Gear without options or enchants is no such row.
+/// A buying store's row is no such row either: it has no item window.
 fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
     let backup = path.with_file_name("markt-vor-ausruestung.sqlite");
     if backup.exists() {
@@ -701,14 +702,14 @@ fn gear_needs_window(conn: &Connection, path: &std::path::Path) -> Result<(), St
     let mut doomed = 0i64;
     for key in &gear {
         conn.execute("UPDATE obs SET checked = 1 WHERE item_key = ?1 AND checked = 0 AND affixes != ''", params![key]).map_err(|e| e.to_string())?;
-        doomed += conn.query_row("SELECT COUNT(*) FROM obs WHERE item_key = ?1 AND checked = 0", params![key], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
+        doomed += conn.query_row("SELECT COUNT(*) FROM obs WHERE item_key = ?1 AND checked = 0 AND kind = 0", params![key], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
     }
     if doomed == 0 {
         return Ok(());
     }
     conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
     for key in &gear {
-        conn.execute("DELETE FROM obs WHERE item_key = ?1 AND checked = 0", params![key]).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM obs WHERE item_key = ?1 AND checked = 0 AND kind = 0", params![key]).map_err(|e| e.to_string())?;
     }
     conn.execute_batch(
         "DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
@@ -1716,8 +1717,11 @@ impl Db {
             let key = item.to_lowercase();
             // A piece of gear may carry options or enchants only its item window shows: a price
             // without the window read says nothing and is not kept, from the shop search either.
-            // Gear without options and enchantments by the game's rules needs no window.
-            if crate::gear::is_gear(&item) && !o.checked && !crate::gear::bare(&item) {
+            // Gear without options and enchantments by the game's rules needs no window. Nor does
+            // a buying store's row: it asks for the item, whatever options it carries, and has no
+            // item window to read (the tracker hands it on as it is; up to 1.3.140 the server
+            // refused every one of them, NuclearCat's +8 Jur on 17.10.2026).
+            if crate::gear::is_gear(&item) && !o.checked && !crate::gear::bare(&item) && o.kind != StoreKind::Buying {
                 rep.rejected += 1;
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
@@ -4336,6 +4340,9 @@ mod tests {
         // Gear without options or enchantments by the game's rules: no window needed.
         let rep = db.insert(INSTALL, &[unchecked("Subjugation Team's Armor"), unchecked("+9 Subjugation Team's Armor")], now).unwrap();
         assert_eq!((rep.accepted, rep.rejected), (1, 1), "below +9 it takes no essence");
+        // A buying store asks for the item, whatever its options: it has no item window.
+        let wanted = Observation { kind: StoreKind::Buying, ..unchecked("+8 Jur") };
+        assert_eq!(db.insert(INSTALL, &[wanted], now).unwrap().accepted, 1);
         let hit = Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), ..unchecked("Guard") };
         assert_eq!(db.insert(INSTALL, &[hit], now).unwrap().rejected, 1, "the shop search shows no options either");
         // The window read: kept, also with no options at all.
@@ -4355,11 +4362,24 @@ mod tests {
         }
         drop(db);
         let db = Db::open(&path).unwrap();
-        let kept: Vec<(String, i64)> = db.conn.prepare("SELECT item_key, checked FROM obs ORDER BY item_key").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
-        // The Subjugation Team's Armor came in rightly without a window (`gear::bare`) and stays.
-        assert_eq!(kept, [("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0), ("subjugation team's armor".to_string(), 0)]);
+        let keys = |db: &Db| -> Vec<(String, i64)> { db.conn.prepare("SELECT item_key, checked FROM obs ORDER BY item_key").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect() };
+        let kept = keys(&db);
+        // The Subjugation Team's Armor came in rightly without a window (`gear::bare`) and stays,
+        // so does the buying store's row.
+        assert_eq!(kept, [("+8 jur".to_string(), 0), ("arc wand".to_string(), 1), ("elunium".to_string(), 0), ("guard".to_string(), 1), ("jellopy".to_string(), 0), ("subjugation team's armor".to_string(), 0)]);
         assert!(path.with_file_name("markt-vor-ausruestung.sqlite").exists());
         assert_eq!(db.item_name("blade").unwrap(), None, "left the item list");
+        // Once: a row kept since (an item a newer item list counts as gear) stays at every start.
+        db.conn
+            .execute(
+                "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant) VALUES ('Sandals', 'sandals', 0, 5000, 'prontera', ?1, ?2, ?1, ?3, 'Annex')",
+                params![now - 50, (now - 50) / 3600, INSTALL],
+            )
+            .unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(keys(&db).iter().any(|(k, _)| k == "sandals"), "{:?}", keys(&db));
+        assert_eq!(keys(&db).len(), 7);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -5133,7 +5153,10 @@ mod tests {
         assert!(w.state().lock().unwrap().cfg.share);
         w.command(market::Cmd::Config(crate::config::MarketConfig { share: false, ..cfg }));
         assert!(w.state().lock().unwrap().cfg.share, "it cannot be switched off");
-        w.command(market::Cmd::Observe(vec![o("Elunium", 100_000, StoreKind::Vending, 30), o("Elunium", 100_000, StoreKind::Vending, 20), o("Jellopy", 12, StoreKind::Buying, 10)]));
+        // The repeat in the same hour (the tracker takes a row once per hour, as the server keeps it).
+        let hour = (chrono::Utc::now().timestamp() - 60).div_euclid(market::DEDUP_SECS) * market::DEDUP_SECS;
+        let at = |ob: Observation, t: i64| Observation { seen_at: hour + t, ..ob };
+        w.command(market::Cmd::Observe(vec![at(o("Elunium", 100_000, StoreKind::Vending, 30), 1), at(o("Elunium", 100_000, StoreKind::Vending, 20), 2), o("Jellopy", 12, StoreKind::Buying, 10)]));
         assert_eq!(w.pending(), 2, "the repeat is dropped");
         w.upload(&format!("http://{}", srv.addr()));
         assert_eq!(w.pending(), 0);

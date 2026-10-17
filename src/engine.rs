@@ -58,6 +58,12 @@ const MARKET_FRONT_GAP: f64 = 1.5;
 /// item windows the player opened in six minutes on the market, 6 were never read; the player
 /// keeps many open for less than a second).
 const MARKET_FRONT_SHOP_GAP: f64 = 0.2;
+/// ... and so for this long after the last store or Shop Search closed: walking the market, the
+/// next store opens a moment later and may be closed again within a second (up to 1.3.140 the
+/// gap went back to 1.5 s at once, and a store open for less than that could go unseen).
+const MARKET_TOUR_SECS: f64 = 60.0;
+/// ... and in a town without a store open yet: the first store of a walk is caught as quickly.
+const MARKET_FRONT_TOWN_GAP: f64 = 0.5;
 /// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
 /// columns 56 px apart, 130 rows high), with this margin on every side.
 const EQUIP_PROBE_MARGIN: u32 = 4;
@@ -1275,8 +1281,10 @@ struct Client {
     switch: Option<Pending>,
     next_header: f64,
     last_scan: f64,
-    /// When the window was last looked at for stores while in front.
+    /// When the window was last looked at for stores while in front, and when the last of
+    /// those looks found a store or the Shop Search open (see `MARKET_TOUR_SECS`).
     market_front_at: f64,
+    market_store_at: f64,
     /// Store rows read while the map was not known: they go out with it (see `market::Held`).
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
@@ -1625,6 +1633,7 @@ impl Client {
             next_header: 0.0,
             last_scan: -1e9,
             market_front_at: -1e9,
+            market_store_at: -1e9,
             market_held: Default::default(),
             market_drops: Vec::new(),
             market_t: f64::NEG_INFINITY,
@@ -4236,8 +4245,16 @@ impl Engine {
             return;
         }
         let _client = perf::client(id);
-        let gap = if self.shops.get(&id).is_some_and(|w| w.at_store()) { MARKET_FRONT_SHOP_GAP } else { MARKET_FRONT_GAP };
-        let due = self.clients.get(&id).is_some_and(|c| !c.minimized && now - c.last_scan >= gap && now - c.market_front_at >= gap);
+        let at_store = self.shops.get(&id).is_some_and(|w| w.at_store());
+        let Some(c) = self.clients.get(&id) else { return };
+        let gap = if at_store || now - c.market_store_at <= MARKET_TOUR_SECS {
+            MARKET_FRONT_SHOP_GAP
+        } else if c.map.as_deref().and_then(grindwatch::mapnames::canonical).is_some_and(|m| grindwatch::mapnames::is_town(&m)) {
+            MARKET_FRONT_TOWN_GAP
+        } else {
+            MARKET_FRONT_GAP
+        };
+        let due = !c.minimized && now - c.last_scan >= gap && now - c.market_front_at >= gap;
         if !due {
             return;
         }
@@ -5218,6 +5235,11 @@ impl Engine {
         // The rows read, for the market thread. Without the map (not read since the last warp
         // or relog) they wait for it in `market_held` and go out with it, unless the character
         // leaves meanwhile (see `market::Held`): the server keeps no price without a map.
+        if self.shops.get(&id).is_some_and(|w| w.at_store()) {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.market_store_at = now;
+            }
+        }
         let mut obs: Vec<grindwatch::market::Observation> = Vec::new();
         if let Some(kind) = out.kind.filter(|_| !out.rows.is_empty()) {
             let at = chrono::Utc::now().timestamp();
