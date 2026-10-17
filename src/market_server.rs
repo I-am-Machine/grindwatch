@@ -4848,7 +4848,9 @@ mod tests {
         let place = |who: &str| offers.iter().find(|x| x.merchant == who).and_then(|x| x.pos);
         assert_eq!((place("Seller_1"), place("Seller_2")), (Some((152, 87)), Some((160, 95))));
         srv.stop();
-        // A search hit linked to the store opened later gets the store's place.
+        // A search hit linked to the store opened later (within the hour: the middle of one) gets
+        // the store's place.
+        let now = now.div_euclid(3600) * 3600 + 1800;
         let path = temp_db("poslink");
         let mut db = Db::open(&path).unwrap();
         let hit = |item: &str, price: u64| Observation { shop: Some("Dungeon Stuff".into()), merchant: None, map: None, source: market::SEARCH.into(), seen_at: now - 300, ..o(item, price, StoreKind::Vending, 300) };
