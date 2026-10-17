@@ -85,7 +85,7 @@ fn main() {
                 "rows": scan.rows.iter().map(|r| serde_json::json!({"item": r.item, "price": r.price, "amount": r.amount, "cards": r.cards, "affixes": r.affixes, "lines": r.lines})).collect::<Vec<_>>(),
             },
             "crafted": crafted.iter().map(|(r, c)| serde_json::json!({"item": r.item, "maker": c.maker, "stars": c.stars, "element": c.element, "price": r.price, "amount": r.amount})).collect::<Vec<_>>(),
-            "item_window": info.map(|i| serde_json::json!({"item": i.item, "cards": i.cards, "affixes": i.affixes, "maker": i.maker, "stars": i.stars, "element": i.element})),
+            "item_window": info.map(|i| serde_json::json!({"item": i.item, "cards": i.cards, "affixes": i.affixes, "unread": i.unread, "maker": i.maker, "stars": i.stars, "element": i.element})),
             "enchant_window": parse_enchant_window(&l),
             "search": search.map(|s| serde_json::json!({
                 "skipped": s.skipped,

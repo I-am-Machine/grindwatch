@@ -3823,6 +3823,7 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> (Vec<String>, bool) {
     // 8 px lower made one box of the two, no option, and Jaypie's +10 Wire Whip went out with two
     // of its three options (17.10.2026 14:42:17). (top, one row of text only, the option)
     let mut boxes: Vec<(f32, bool, Option<String>)> = Vec::new();
+    let mut unread = rows.iter().flatten().any(|l| l.text == UNREAD_BOX);
     let mut i = 0;
     while i < rows.len() {
         let mut j = i + 1;
@@ -3831,11 +3832,15 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> (Vec<String>, bool) {
         }
         // A line as tall as two rows is a box's whole text (see `read_option_boxes`).
         let single = j - i == 1 && rows[i].iter().all(|l| l.h < 20.0);
-        boxes.push((rows[i][0].y, single, join_option(&rows[i..j])));
+        let option = join_option(&rows[i..j]);
+        // A line that is an option by itself in rows that together are none: something else
+        // stood on its row or next to it (the "i" of a sprite beside schaxty's Nordium Plate's
+        // boxes, 17.10.2026 16:08:16). Leaving the option out would be another piece's offer.
+        unread |= option.is_none() && rows[i..j].iter().flatten().any(|l| join_option(&[vec![*l]]).is_some());
+        boxes.push((rows[i][0].y, single, option));
         i = j;
     }
     let mut out = Vec::new();
-    let mut unread = rows.iter().flatten().any(|l| l.text == UNREAD_BOX);
     for (k, (y, single, o)) in boxes.iter().enumerate() {
         // One row read, but the next option 44 px further down, not 29: this box has two rows
         // and the second was lost ("Magical Damage Taken from Earth Enemies -1" of "-10%", 4622).
@@ -4291,7 +4296,15 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: 
             None => {}
         }
     }
-    lines.retain(|l| !stack.iter().any(|b| inside(l, b)));
+    // Beside the boxes and in the 9 px between them the world behind the window shows: what the
+    // OCR read there, where `piece_options` looks for the options, is none of the window's text,
+    // also where it reaches out over the boxes' top or bottom. A character's sprite left of
+    // schaxty's Nordium Plate's boxes, read as "i" on the row of its second box, made that box
+    // "i Variable Casting Time -9%", no option, and the piece went out with "MHP +238" alone
+    // (17.10.2026 16:08:16); a shop's sign half under the first box of Mustta's Guard's Boots
+    // ("Nori'") cost them their "MHP +212" (16:08:01).
+    let beside = |l: &TextLine| l.y < y1 as f32 && l.y + l.h > y0 as f32 && l.x > t.x + *TITLE_DX.start() - AFFIX_LEFT.end && l.x < x1 as f32;
+    lines.retain(|l| !stack.iter().any(|b| inside(l, b)) && !beside(l));
     lines.extend(decided);
 }
 
@@ -10727,6 +10740,41 @@ pub(crate) mod tests {
         assert_eq!(info.item, "Hill Patrol Boots");
         assert_eq!(info.affixes, ["MSP +31", "FLEE +14", "MSP +35", "Physical Damage Taken from Small Size Enemies -4%"]);
         assert!(!info.unread);
+    }
+
+    #[test]
+    fn a_sprite_beside_the_option_boxes_takes_no_option_along() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let mut pixels = |_: &Rgba| Some(Vec::new());
+        // 1017-1608169-w0_panel.png: schaxty's Nordium Plate for 990.000 z (17.10.2026 16:08:16),
+        // "MHP +238" and "Variable Casting Time -9%"; a character's sprite left of the boxes, read
+        // as "i" on the second box's row. The piece went out with "MHP +238" alone.
+        let (img, lines) = capture("1017-1608169-w0");
+        assert!(lines.iter().any(|l| l.text == "i"), "the sprite's line of the live read");
+        let mut read = lines.clone();
+        boxes_under_type(&img, &mut read, &mut pixels);
+        let info = parse_item_info(&read, &mut db).expect("the plate's item window");
+        assert_eq!(info.item, "Nordium Plate");
+        assert_eq!(info.affixes, ["MHP +238", "Variable Casting Time -9%"]);
+        assert!(!info.unread);
+        // 1017-1608011-w0_panel.png: Mustta's Guard's Boots for 500.000 z (16:08:01), a shop's sign
+        // half under the first box ("Nori'"). They went out without their "MHP +212".
+        let (boots, boots_lines) = capture("1017-1608011-w0");
+        let mut read = boots_lines.clone();
+        boxes_under_type(&boots, &mut read, &mut pixels);
+        let info = parse_item_info(&read, &mut db).expect("the boots' item window");
+        assert_eq!((info.item.as_str(), info.affixes.as_slice()), ("Guard's Boots", ["MHP +212", "FLEE +11", "MHP +238"].map(String::from).as_slice()));
+        assert!(!info.unread);
+        // Without the boxes found (the OCR's lines alone) such a line on an option's row holds the
+        // window back rather than letting it go with an option less.
+        let name = lines.iter().find(|l| l.text == "Nordium Plate").expect("the title").clone();
+        let row = |x: f32, y: f32, text: &str| TextLine { text: text.into(), x, y, w: 7.0 * text.len() as f32, h: 13.0 };
+        let plain = [name.clone(), row(118.0, 477.0, "MHP +238"), TextLine { h: 22.0, ..row(86.3, 500.0, "i") }, row(118.0, 506.0, "Variable Casting Time -9%")];
+        assert_eq!(piece_options(&plain, &name), (vec!["MHP +238".to_string()], true));
+        // The same rows without the sprite: both options, nothing unread.
+        let clean = [plain[0].clone(), plain[1].clone(), plain[3].clone()];
+        assert_eq!(piece_options(&clean, &name), (vec!["MHP +238".to_string(), "Variable Casting Time -9%".to_string()], false));
     }
 
     #[test]
