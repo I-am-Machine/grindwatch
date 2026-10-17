@@ -26,8 +26,10 @@
 //! - `POST /api/v1/maps`: `{"install": "<id>", "client": "1.3.0", "server": null, "pieces": [...]}`
 //!   (see [`crate::mapshare::Piece`]), the map values of the trackers that share them, with the
 //!   key like prices. Each piece is checked on its own, implausible values are left out of it.
-//! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1`: the maps with the median Zeny/h
-//!   (NPC and market prices), weight/h, base EXP/h and kills/h per character, best first.
+//! - `GET /api/v1/maps?days=30&level_min=&level_max=&solo=1&market=1&oc=0&own={…}`: the maps with
+//!   the median Zeny/h (at NPC prices, and at the asking tracker's prices: own prices, market
+//!   prices when `market=1`, NPC prices +24 % when `oc=1`; see `PriceBook::query`), weight/h,
+//!   base EXP/h and kills/h per character, best first.
 //! - `GET /api/v1/maps/detail?map=…`: the same for one map and what drops there per hour.
 //! - `POST /api/v1/name-report`: a tracker whose character's name stays unreadable sends its
 //!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
@@ -62,6 +64,7 @@
 use crate::loot::Prices;
 use crate::mapshare::{self, CharTotals, MapDetail, MapItem, MapRank, MapUpload, Piece, RankingReply};
 use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
+use crate::pricebook::PriceBook;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -415,11 +418,14 @@ pub struct HuntFilter {
     pub level_max: u32,
     /// Only characters that did not share EXP with a party.
     pub solo: bool,
+    /// How the loot is valued: the asking tracker's settings of its "Zeny" page (own prices,
+    /// market prices on or off, Overcharge; `PriceBook::query`), without its market prices.
+    pub prices: PriceBook,
 }
 
 impl Default for HuntFilter {
     fn default() -> Self {
-        Self { days: 30, server: String::new(), level_min: 0, level_max: 0, solo: false }
+        Self { days: 30, server: String::new(), level_min: 0, level_max: 0, solo: false, prices: PriceBook::from_query(None, None, None) }
     }
 }
 
@@ -432,6 +438,7 @@ impl HuntFilter {
             level_min: num("level_min").unwrap_or(0).min(1000),
             level_max: num("level_max").unwrap_or(0).min(1000),
             solo: matches!(req.param("solo"), Some("1" | "true")),
+            prices: PriceBook::from_query(req.param("market"), req.param("oc"), req.param("own")),
         }
     }
 }
@@ -1578,6 +1585,18 @@ impl Db {
         out
     }
 
+    /// The price book the loot of `items` is valued with: the question's settings and own prices
+    /// (an item's own price whatever the case of its name) and the market prices of the items.
+    fn price_book(&self, items: &[String], prices: &PriceBook, server: &str, now: i64) -> PriceBook {
+        let own: HashMap<String, u32> = prices.custom.iter().map(|(item, p)| (item.to_lowercase(), *p)).collect();
+        let market = self.market_values(items.iter().cloned(), server, now);
+        PriceBook {
+            custom: items.iter().filter_map(|item| Some((item.clone(), *own.get(&item.to_lowercase())?))).collect(),
+            market: market.into_iter().filter_map(|(item, v)| Some((item, v?.min(u32::MAX as u64) as u32))).collect(),
+            ..prices.clone()
+        }
+    }
+
     /// Every character's totals per map (map key -> (map, characters)) for the pieces of the
     /// last `days` days that pass the filter; `map_key` limits it to one map.
     fn hunt_totals(&self, f: &HuntFilter, map_key: Option<&str>, now: i64) -> Result<BTreeMap<String, (String, Vec<CharTotals>)>, String> {
@@ -1630,7 +1649,7 @@ impl Db {
                 chars.insert(k, (map, t));
             }
         }
-        // The loot of each character, valued at NPC and at market prices.
+        // The loot of each character, valued at NPC prices and at the prices asked for.
         let mut loot: Vec<(Key, String, u64, u64)> = Vec::new();
         {
             let mut st = self
@@ -1648,11 +1667,12 @@ impl Db {
                 loot.push(row.map_err(|e| e.to_string())?);
             }
         }
-        let market = self.market_values(loot.iter().map(|l| l.1.clone()), &f.server, now);
+        let items: Vec<String> = loot.iter().map(|l| l.1.clone()).collect();
+        let book = self.price_book(&items, &f.prices, &f.server, now);
         for (k, item, amount, npc) in loot {
             if let Some((_, t)) = chars.get_mut(&k) {
                 t.zeny_npc += npc as f64;
-                t.zeny_market += market.get(&item).copied().flatten().map_or(npc as f64, |m| (m as f64 * amount as f64).min(MAX_VALUE));
+                t.zeny_market += (book.value(&item, amount, npc) as f64).min(MAX_VALUE);
             }
         }
         let mut maps: BTreeMap<String, (String, Vec<CharTotals>)> = BTreeMap::new();
@@ -1693,14 +1713,14 @@ impl Db {
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .collect();
-        let market = self.market_values(rows.iter().map(|r| r.0.clone()), &f.server, now);
+        let names: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+        let book = self.price_book(&names, &f.prices, &f.server, now);
         let hours = (loot_secs / 3600.0).max(1e-9);
         let mut items: Vec<MapItem> = rows
             .into_iter()
             .map(|(item, amount, npc)| {
-                let m = market.get(&item).copied().flatten();
-                let value = m.map_or(npc as f64, |m| m as f64 * amount as f64);
-                MapItem { npc: npc / amount.max(1), market: m, per_h: amount as f64 / hours, zeny_per_h: value / hours, amount, item }
+                let value = book.value(&item, amount, npc) as f64;
+                MapItem { npc: npc / amount.max(1), market: book.market.get(&item).map(|m| *m as u64), per_h: amount as f64 / hours, zeny_per_h: value / hours, amount, item }
             })
             .collect();
         items.sort_by(|a, b| b.zeny_per_h.total_cmp(&a.zeny_per_h).then(b.amount.cmp(&a.amount)));
@@ -5248,6 +5268,29 @@ mod tests {
         assert!((d.items[1].per_h - 525.0).abs() < 1e-6);
         assert_eq!(d.items[0].market, Some(100_000));
         assert!(elunium < 100_000.0);
+
+        // Asked with the settings of a "Zeny" page with market prices off and Overcharge on: all
+        // loot at NPC prices +24 %, the Elunium too; the market price still comes along.
+        let npc: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?market=0&oc=1").body).unwrap();
+        let g = npc.maps.iter().find(|m| m.map == field).unwrap();
+        assert!(near(g.zeny_market_per_h, 600.0 * jellopy * 1.24), "{:?}", g.zeny_market_per_h);
+        assert!(near(g.zeny_npc_per_h, 600.0 * jellopy));
+        let anna = g.points.iter().find(|p| p.class.as_deref() == Some("Priest")).unwrap();
+        assert!(near(anna.zeny_per_h, (300.0 * jellopy + elunium) * 1.24), "{:?}", anna.zeny_per_h);
+        let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field&market=0&oc=1").body).unwrap();
+        let elu = d.items.iter().find(|i| i.item == "Elunium").unwrap();
+        assert_eq!(elu.market, Some(100_000));
+        assert!((elu.zeny_per_h - (elunium * 1.24).floor() / 4.0).abs() < 1.0, "{}", elu.zeny_per_h);
+        // An own price counts first, whatever the case of the name: Jellopy at 1000 each.
+        let own = format!("/api/v1/maps?market=1&oc=1&own={}", market_net::enc(r#"{"jellopy":1000}"#));
+        let mine: RankingReply = serde_json::from_str(&get(&url, &own).body).unwrap();
+        let g = mine.maps.iter().find(|m| m.map == field).unwrap();
+        // anna 300 Jellopy + the Elunium at its market price, bert and the other anna 600 Jellopy.
+        assert!(near(g.zeny_market_per_h, 600_000.0), "{:?}", g.zeny_market_per_h);
+        assert!(near(g.points.iter().find(|p| p.class.as_deref() == Some("Priest")).unwrap().zeny_per_h, 400_000.0));
+        let d: MapDetail = serde_json::from_str(&get(&url, &format!("/api/v1/maps/detail?map=prontera%20field&{}", own.split_once('?').unwrap().1)).body).unwrap();
+        assert_eq!(d.items[0].item, "Jellopy");
+        assert!((d.items[0].zeny_per_h - 525_000.0).abs() < 1.0, "{}", d.items[0].zeny_per_h);
         assert_eq!(get(&url, "/api/v1/maps/detail?map=Nirgendwo").status, 404);
         assert_eq!(get(&url, "/api/v1/maps/detail").status, 400);
         let health: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/health").body).unwrap();

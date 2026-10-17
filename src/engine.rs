@@ -3363,9 +3363,8 @@ fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnM
                         .iter()
                         .map(|(item, (n, npc))| {
                             let value = book.value(item, *n, *npc);
-                            let unit = npc / (*n).max(1);
-                            let mine = value / (*n).max(1);
-                            MapItem { item: item.clone(), amount: *n, per_h: *n as f64 / l.secs * 3600.0, npc: unit, market: (mine != unit).then_some(mine), zeny_per_h: value as f64 / l.secs * 3600.0 }
+                            let market = book.market.get(item).map(|m| *m as u64);
+                            MapItem { item: item.clone(), amount: *n, per_h: *n as f64 / l.secs * 3600.0, npc: npc / (*n).max(1), market, zeny_per_h: value as f64 / l.secs * 3600.0 }
                         })
                         .collect()
                 })

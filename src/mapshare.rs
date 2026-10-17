@@ -456,7 +456,9 @@ pub struct MapRank {
     pub hours: f64,
     /// Median base level of the characters.
     pub level: Option<u32>,
-    /// Loot at NPC prices, and at market prices where the market knows the item (else NPC).
+    /// Loot at NPC prices, and at the prices the question asked for (the asking tracker's "Zeny"
+    /// page: own price, market price when chosen and known, NPC price with Overcharge when
+    /// chosen; without them market prices where known, else NPC; `PriceBook::query`).
     pub zeny_npc_per_h: Option<f64>,
     pub zeny_market_per_h: Option<f64>,
     pub weight_per_h: Option<f64>,
@@ -481,9 +483,8 @@ pub struct CharPoint {
     pub level: Option<u32>,
     /// `None` where no piece of it named one (its window never showed it, trackers before 1.3.125).
     pub class: Option<String>,
-    /// Its loot at market prices where the market knows the item, else NPC (as the ranking's
-    /// Zeny/h), its base EXP and kills, each per hour; `None` with less than `MIN_SECS` of it
-    /// measured.
+    /// Its loot at the prices asked for (as the ranking's `zeny_market_per_h`), its base EXP and
+    /// kills, each per hour; `None` with less than `MIN_SECS` of it measured.
     pub zeny_per_h: Option<f64>,
     pub exp_per_h: Option<f64>,
     pub kills_per_h: Option<f64>,
@@ -502,8 +503,9 @@ pub struct MapItem {
     pub amount: u64,
     pub per_h: f64,
     pub npc: u64,
+    /// Its market price where the market knows it, whether it counts or not.
     pub market: Option<u64>,
-    /// Value per hour at the market price where known, else NPC.
+    /// Value per hour at the prices asked for (see `MapRank::zeny_market_per_h`).
     pub zeny_per_h: f64,
 }
 
@@ -632,7 +634,7 @@ pub fn by_class(points: &[CharPoint]) -> Vec<ClassRow> {
     rows
 }
 
-/// Best maps first: by Zeny/h at market prices, maps still without a rate last (most data
+/// Best maps first: by Zeny/h at the prices asked for, maps still without a rate last (most data
 /// first among them).
 pub fn sort_ranking(maps: &mut [MapRank]) {
     maps.sort_by(|a, b| {

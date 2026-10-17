@@ -10,6 +10,7 @@ use grindwatch::funnel::{self, FunnelState, Reach};
 use grindwatch::itemdesc::{self, Tone};
 use grindwatch::mapshare::{CharPoint, ClassRow, MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
+use grindwatch::pricebook::{PriceBook, OVERCHARGE_PCT};
 use std::time::{Duration, Instant};
 
 /// The search goes out once the typing paused this long.
@@ -47,6 +48,49 @@ const OUTLIER_RULE: &str = "Niedrigster und höchster Preis lassen Ausreißer we
 /// characters) or the own characters' (their totals over their time).
 const SHARED_RATE_RULE: &str = "Rechnung: jeder Char für sich, sein Wert dort ÷ seine Zeit dort (ab 10 Minuten), davon der Median über die Chars: der mittlere Wert, die Hälfte der Chars liegt darüber, die Hälfte darunter. Ein einzelner Ausreißer-Char verschiebt ihn kaum.";
 const OWN_RATE_RULE: &str = "Rechnung: was deine Chars dort zusammen bekommen haben ÷ ihre Zeit dort zusammen.";
+/// How the Zeny of the maps are counted: as the "Zeny" page's settings say (own prices, "Marktpreise
+/// verwenden", Overcharge), "wie auf deiner Zeny-Seite eingestellt: Marktpreis (wo bekannt), sonst
+/// NPC-Preis mit Overcharge (+24 %)".
+fn pricing_text(prices: &PriceBook) -> String {
+    let mut steps = Vec::new();
+    if !prices.custom.is_empty() {
+        steps.push("dein eigener Preis".to_string());
+    }
+    if prices.use_market {
+        steps.push("Marktpreis (wo bekannt)".to_string());
+    }
+    steps.push(if prices.overcharge { format!("NPC-Preis mit Overcharge (+{} %)", OVERCHARGE_PCT) } else { "NPC-Preis".to_string() });
+    let mut t = format!("wie auf deiner Zeny-Seite eingestellt: {}", steps.join(", sonst "));
+    if !prices.use_market {
+        t.push_str("; „Marktpreise verwenden“ ist dort aus");
+    }
+    t
+}
+
+/// The price an item of a map counts with (`MapItem::market` is its market price where known,
+/// whatever the settings), its colour and what it is.
+fn item_price(prices: &PriceBook, i: &grindwatch::mapshare::MapItem) -> (u64, Color32, String) {
+    let own = prices.custom.iter().find(|(item, _)| item.to_lowercase() == i.item.to_lowercase()).map(|(_, p)| *p as u64);
+    let npc = zeny_short(i.npc as f64);
+    match (own, i.market.filter(|_| prices.use_market)) {
+        (Some(p), _) => (p, BASE, format!("Dein eigener Preis (NPC: {}{})", npc, i.market.map_or(String::new(), |m| format!(", Markt: {}", zeny_short(m as f64))))),
+        (None, Some(m)) => (m, BASE, format!("Marktpreis (NPC: {})", npc)),
+        (None, None) => {
+            let mut t = if prices.overcharge { format!("NPC-Preis mit Overcharge (+{} %), ohne: {}", OVERCHARGE_PCT, npc) } else { "NPC-Preis".to_string() };
+            match i.market {
+                Some(m) => t.push_str(&format!(". Marktpreis {} zählt nicht: „Marktpreise verwenden“ ist auf der Zeny-Seite aus", zeny_short(m as f64))),
+                None => t.push_str(", am Markt noch nicht gesehen"),
+            }
+            (prices.npc(i.npc), MUTED, t)
+        }
+    }
+}
+
+/// Whether the value at NPC prices differs from the Zeny per hour enough to show beside it.
+fn npc_differs(zeny: f64, npc: f64) -> bool {
+    (zeny - npc).abs() > 0.005 * npc.max(1.0)
+}
+
 const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
 
 #[derive(Default)]
@@ -736,7 +780,12 @@ impl App {
             ui.checkbox(&mut f.solo, RichText::new("Nur ohne Party").font(reg(12.5)))
                 .on_hover_text("Nur Chars, die ihre EXP mit niemandem geteilt haben. In einer Party teilen sich die Chars EXP und Kills.");
         });
-        let filter = f.query();
+        // The server counts the loot as the "Zeny" page does: with its settings and own prices.
+        let prices = {
+            let s = self.shared.lock().unwrap();
+            PriceBook { custom: s.prices.custom.clone(), overcharge: s.prices.overcharge, use_market: s.prices.use_market, market: Default::default() }
+        };
+        let filter = format!("{}&{}", f.query(), prices.query());
         let changed = f != self.market.map_filter;
         self.market.map_filter = f;
         let failed = st.ranking.key == filter && !st.ranking.busy && matches!(st.ranking.result, Some(Err(_)));
@@ -765,20 +814,21 @@ impl App {
             ),
             Some(Ok(maps)) => {
                 let maps = maps.clone();
-                self.maps_table(ui, &maps, false);
+                self.maps_table(ui, &maps, false, &prices);
             }
         }
         if let Some(map) = self.market.map_selected.clone() {
             ui.add_space(10.0);
-            self.map_card(ui, st, &map, &filter);
+            self.map_card(ui, st, &map, &filter, &prices);
         }
     }
 
     /// The maps as a list: name and Zeny/h, below them weight, EXP and kills per hour and how
     /// much data stands behind them; the value sorted by stands out. Chips above pick the order.
-    fn maps_table(&mut self, ui: &mut egui::Ui, maps: &[MapRank], own: bool) {
+    fn maps_table(&mut self, ui: &mut egui::Ui, maps: &[MapRank], own: bool, prices: &PriceBook) {
+        let zeny_tip = format!("Wert der Beute pro Stunde und Char, gezählt {}", pricing_text(prices));
         let sorts: [(&str, MapSort, &str); 5] = [
-            ("Zeny/h", MapSort::Zeny, if own { "Wert der Beute pro Stunde und Char, wie auf der Zeny-Seite (deine Preise, sonst Markt- oder NPC-Preis)" } else { "Wert der Beute pro Stunde und Char, zum Marktpreis wo bekannt, sonst NPC-Preis" }),
+            ("Zeny/h", MapSort::Zeny, &zeny_tip),
             ("Gewicht/h", MapSort::Weight, "Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)"),
             ("EXP/h", MapSort::Exp, "Base-EXP pro Stunde und Char, gezählt aus der Kampfmeldung"),
             ("Kills/h", MapSort::Kills, "Kills pro Stunde und Char"),
@@ -832,8 +882,11 @@ impl App {
             if let Some(l) = m.level {
                 tip.push_str(&format!(". Typisches Level: {}", l));
             }
-            if let (Some(market), Some(npc)) = (m.zeny_market_per_h, m.zeny_npc_per_h) {
-                tip.push_str(&format!(".\nZeny/h {}, nur zum NPC-Preis {}", zeny_short(market), zeny_short(npc)));
+            if let Some(z) = zeny {
+                tip.push_str(&format!(".\nZeny/h {} gezählt {}", zeny_short(z), pricing_text(prices)));
+                if let Some(npc) = m.zeny_npc_per_h.map(|n| prices.npc_rate(n)).filter(|n| npc_differs(z, *n)) {
+                    tip.push_str(&format!("; nur zum NPC-Preis{} {}", if prices.overcharge { " mit Overcharge" } else { "" }, zeny_short(npc)));
+                }
             }
             // All players' maps: every character behind the numbers, with level and class.
             tip.push_str(&format!(".\n{}", if own { OWN_RATE_RULE } else { SHARED_RATE_RULE }));
@@ -914,7 +967,7 @@ impl App {
     }
 
     /// One map: its numbers and what drops there per hour, the most worth first.
-    fn map_card(&mut self, ui: &mut egui::Ui, st: &MarketState, map: &str, filter: &str) {
+    fn map_card(&mut self, ui: &mut egui::Ui, st: &MarketState, map: &str, filter: &str, prices: &PriceBook) {
         let key = format!("{}|{}", map, filter);
         let mine = st.map_detail.key == key;
         let failed = mine && !st.map_detail.busy && matches!(st.map_detail.result, Some(Err(_)));
@@ -940,13 +993,16 @@ impl App {
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).font(reg(12.0)).color(MUTED));
                 }
-                Some(Ok(d)) => Self::map_numbers(ui, d, false),
+                Some(Ok(d)) => Self::map_numbers(ui, d, false, prices),
             }
         });
     }
 
-    fn map_numbers(ui: &mut egui::Ui, d: &MapDetail, own: bool) {
+    /// The numbers of a map and what drops there, the Zeny counted as `prices` say (the server
+    /// did so already, see `PriceBook::query`).
+    fn map_numbers(ui: &mut egui::Ui, d: &MapDetail, own: bool, prices: &PriceBook) {
         let r = &d.rank;
+        let zeny = r.zeny_market_per_h.or(r.zeny_npc_per_h);
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
@@ -956,8 +1012,13 @@ impl App {
                     ui.label(RichText::new(value).font(semi(15.0)).color(color));
                 });
             };
-            stat(ui, "Zeny/h", r.zeny_market_per_h.or(r.zeny_npc_per_h).map_or("–".into(), zeny_short), BASE);
-            stat(ui, "NPC-Wert/h", r.zeny_npc_per_h.map_or("–".into(), zeny_short), TEXT);
+            stat(ui, "Zeny/h", zeny.map_or("–".into(), zeny_short), BASE);
+            // At NPC prices only where the prices make a difference.
+            if let (Some(z), Some(npc)) = (zeny, r.zeny_npc_per_h.map(|n| prices.npc_rate(n))) {
+                if npc_differs(z, npc) {
+                    stat(ui, if prices.overcharge { "NPC-Wert/h (Overcharge)" } else { "NPC-Wert/h" }, zeny_short(npc), TEXT);
+                }
+            }
             stat(ui, "Gewicht/h", per_h(r.weight_per_h, true), TEXT);
             stat(ui, "EXP/h", r.exp_per_h.map_or("–".into(), fmt_compact), JOB);
             stat(ui, "Kills/h", per_h(r.kills_per_h, false), TEXT);
@@ -972,6 +1033,7 @@ impl App {
         }
         ui.add_space(4.0);
         ui.label(RichText::new(basis).font(reg(11.5)).color(MUTED));
+        ui.add(egui::Label::new(RichText::new(format!("Zeny gezählt {}.", pricing_text(prices))).font(reg(11.5)).color(MUTED)).wrap());
         if !own && !r.points.is_empty() {
             ui.add_space(12.0);
             ui.label(RichText::new("Nach Klasse").font(semi(13.5)).color(TEXT));
@@ -1001,17 +1063,8 @@ impl App {
                 });
                 let n = if i.per_h >= 10.0 { fmt_int(i.per_h.round() as u64) } else { format!("{:.1}", i.per_h).replace('.', ",") };
                 ui.label(RichText::new(n).font(reg(12.0)).color(TEXT));
-                let (price, market) = match i.market {
-                    Some(m) => (zeny_short(m as f64), true),
-                    None => (zeny_short(i.npc as f64), false),
-                };
-                ui.label(RichText::new(price).font(reg(12.0)).color(if market { BASE } else { MUTED }))
-                    .on_hover_text(match (market, own) {
-                        (true, true) => format!("Dein Preis oder Marktpreis (NPC: {})", zeny_short(i.npc as f64)),
-                        (true, false) => format!("Marktpreis (NPC: {})", zeny_short(i.npc as f64)),
-                        (false, true) => "NPC-Preis".to_string(),
-                        (false, false) => "NPC-Preis, am Markt noch nicht gesehen".to_string(),
-                    });
+                let (price, color, tip) = item_price(prices, i);
+                ui.label(RichText::new(zeny_short(price as f64)).font(reg(12.0)).color(color)).on_hover_text(tip);
                 ui.label(RichText::new(zeny_short(i.zeny_per_h)).font(semi(12.0)).color(BASE));
                 ui.end_row();
             }
@@ -2522,6 +2575,30 @@ mod tests {
     /// A map of all players opened on the Zeny page: its numbers, the classes compared and every
     /// character behind them (`GRINDWATCH_UI_SHOT=<file.png>` gives `<file>.mapklassen.png`),
     /// and the same list as its tooltip, cut after `TIP_POINTS`.
+    /// The maps count with the settings of the "Zeny" page: market prices off and Overcharge on
+    /// make every item an NPC price +24 %, and the texts say so.
+    #[test]
+    fn map_prices_follow_the_zeny_page() {
+        let i = grindwatch::mapshare::MapItem { item: "Elunium".into(), amount: 2, per_h: 1.0, npc: 1100, market: Some(100_000), zeny_per_h: 0.0 };
+        let mut b = PriceBook { overcharge: true, use_market: false, ..Default::default() };
+        let (p, _, tip) = item_price(&b, &i);
+        assert_eq!(p, 1364);
+        assert!(tip.contains("Overcharge") && tip.contains("zählt nicht"), "{tip}");
+        assert_eq!(pricing_text(&b), "wie auf deiner Zeny-Seite eingestellt: NPC-Preis mit Overcharge (+24 %); „Marktpreise verwenden“ ist dort aus");
+        let unseen = grindwatch::mapshare::MapItem { market: None, ..i.clone() };
+        assert!(item_price(&b, &unseen).2.ends_with("am Markt noch nicht gesehen"));
+        b.use_market = true;
+        assert_eq!(item_price(&b, &i).0, 100_000);
+        b.overcharge = false;
+        assert_eq!(item_price(&b, &unseen).0, 1100);
+        // The own price first, whatever the case of the name.
+        b.custom.insert("elunium".into(), 90_000);
+        assert_eq!(item_price(&b, &i).0, 90_000);
+        assert_eq!(pricing_text(&b), "wie auf deiner Zeny-Seite eingestellt: dein eigener Preis, sonst Marktpreis (wo bekannt), sonst NPC-Preis");
+        // The NPC value beside the Zeny/h only where it differs.
+        assert!(!npc_differs(1_240_000.0, 1_240_001.0) && npc_differs(1_240_000.0, 1_000_000.0));
+    }
+
     #[test]
     fn map_classes_picture() {
         use grindwatch::mapshare::CharPoint;
@@ -2534,12 +2611,21 @@ mod tests {
             p(70, None, Some(640_000.0), None, 0.9, false),
             p(58, Some("Sage"), None, None, 0.1, false),
         ];
-        let d = MapDetail { rank: MapRank { map: "Nordfeld Cave 2F".into(), chars: 6, players: 4, hours: 23.8, level: Some(65), zeny_market_per_h: Some(1_100_000.0), zeny_npc_per_h: Some(400_000.0), points: points.clone(), ..Default::default() }, items: Vec::new() };
-        let img = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, false));
+        let d = MapDetail { rank: MapRank { map: "Nordfeld Cave 2F".into(), chars: 6, players: 4, hours: 23.8, level: Some(65), zeny_market_per_h: Some(1_100_000.0), zeny_npc_per_h: Some(400_000.0), points: points.clone(), ..Default::default() },
+            items: vec![
+                grindwatch::mapshare::MapItem { item: "Elunium".into(), amount: 30, per_h: 1.3, npc: 1100, market: Some(100_000), zeny_per_h: 130_000.0 },
+                grindwatch::mapshare::MapItem { item: "Jellopy".into(), amount: 3000, per_h: 126.0, npc: 3, market: None, zeny_per_h: 378.0 },
+            ],
+        };
+        let img = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, false, &PriceBook { use_market: true, ..Default::default() }));
         if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
-            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mapklassen.png"), &img).unwrap();
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(&path).with_extension("mapklassen.png"), &img).unwrap();
+            // Market prices off, Overcharge on: as the server answers then (the numbers above stay
+            // the picture's, only the texts and item prices follow the settings).
+            let npc = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, false, &PriceBook { overcharge: true, ..Default::default() }));
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mapnpc.png"), &npc).unwrap();
         }
-        let own = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, true));
+        let own = draw_offscreen(560.0, 3, |ui| App::map_numbers(ui, &d, true, &PriceBook { use_market: true, ..Default::default() }));
         assert!(img.h > own.h + 150, "classes and characters drawn: {} px, own view {} px", img.h, own.h);
         let many: Vec<CharPoint> = (0..20).map(|i| p(60 + i, Some("Priest"), Some(1e6 - i as f64 * 1e4), None, 1.0, false)).collect();
         let tip = draw_offscreen(420.0, 3, |ui| App::char_points(ui, &many, TIP_POINTS, "tip"));
