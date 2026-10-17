@@ -205,18 +205,37 @@ $running = @(foreach ($p in $programs) {
     $null = $proc.Handle
     [pscustomobject]@{ Name = $p.Name; Exe = $p.Exe; Proc = $proc; Out = $out }
 })
+# An output file is read while others still hold it: right after a program ended, PowerShell
+# keeps its file open for a moment, and a plain read failed ("von einem anderen Prozess
+# verwendet"); the library's 905 tests went missing from the log of 1.3.176 (they had passed).
+function Read-Shared([string]$path) {
+    for ($i = 0; $i -lt 40; $i++) {
+        try {
+            $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try { return (New-Object IO.StreamReader($fs, $utf8)).ReadToEnd() } finally { $fs.Dispose() }
+        } catch { Start-Sleep -Milliseconds 250 }
+    }
+    return $null
+}
 $deadline = (Get-Date).AddMinutes(15)
 foreach ($r in $running) {
     $left = [Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds)
+    $note = ''
     if (-not $r.Proc.WaitForExit($left)) {
         cmd /c "taskkill /T /F /PID $($r.Proc.Id) >nul 2>&1"
         $testsOk = $false
-        [IO.File]::AppendAllText($r.Out, "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n", $utf8)
+        $note = "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n"
     } elseif ($r.Proc.ExitCode -ne 0) {
         $testsOk = $false
     }
-    $text = "     Running $($r.Name) ($($r.Exe))`n" + [IO.File]::ReadAllText($r.Out, $utf8) + [IO.File]::ReadAllText("$($r.Out).err", $utf8)
-    [IO.File]::AppendAllText($testLog, $text, $utf8)
+    $out = Read-Shared $r.Out
+    $err = Read-Shared "$($r.Out).err"
+    # A program whose result line is not in its output counts as failed: its outcome is unknown.
+    if ($null -eq $out -or $out -notmatch '(?m)^test result: ') {
+        $testsOk = $false
+        $note += "`ntest $($r.Name) ... FAILED`n(keine Ergebniszeile in seiner Ausgabe $($r.Out))`n"
+    }
+    [IO.File]::AppendAllText($testLog, "     Running $($r.Name) ($($r.Exe))`n" + $out + $err + $note, $utf8)
 }
 Remove-Item Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES, Env:CARGO_MANIFEST_DIR -ErrorAction SilentlyContinue
 $lines = if (Test-Path $testLog) { [IO.File]::ReadAllLines($testLog, $utf8) } else { @() }
