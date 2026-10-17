@@ -9,11 +9,13 @@
 //!   price is checked on its own (known item, price and amount in range, sensible time); the
 //!   answer counts what was taken, what was a repeat and what was refused.
 //! - `GET /api/v1/prices?item=Elunium`: median, lowest and highest price and count of the last
-//!   24 hours and 7 days, the last sighting, for vending shops and buying stores separately.
+//!   24 hours and 7 days, the last sighting and its price, for vending shops and buying stores
+//!   separately.
 //! - `GET /api/v1/prices/batch?item=A&item=B`: the same for up to 100 items.
 //! - `GET /api/v1/history?item=Elunium&days=30`: daily medians (UTC days).
-//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for, all matches, the
-//!   best first; without `q` every item, the one seen last first;
+//! - `GET /api/v1/items?q=elu`: item names with prices and what they go for (the best price of
+//!   7 days and the price of the last sighting), all matches, the best first; without `q` every
+//!   item, the one seen last first;
 //!   with `variants=1` a piece of gear once per combination of cards and per set of options
 //!   (`variant`, `cards`, `affixes`), its price only over the pieces alike.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
@@ -346,6 +348,16 @@ fn kind_code(k: StoreKind) -> i64 {
         StoreKind::Vending => 0,
         StoreKind::Buying => 1,
     }
+}
+
+/// When an item was seen last in stores of `kind` and at what price, of (time, price) rows: of
+/// several pieces read in that same second the lowest sold or the highest bought, the price the
+/// market list shows for that time.
+fn last_sighting(rows: &[(i64, i64)], kind: StoreKind) -> Option<(i64, u64)> {
+    let at = rows.iter().map(|r| r.0).max()?;
+    let then = rows.iter().filter(|r| r.0 == at).map(|r| r.1.max(0) as u64);
+    let price = if kind == StoreKind::Buying { then.max() } else { then.min() };
+    price.map(|p| (at, p))
 }
 
 /// A map or server label as kept: trimmed, lower case, harmless characters only.
@@ -1983,7 +1995,8 @@ impl Db {
                     .collect();
                 let week: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 7 * 86_400).map(|r| r.1 as u64).collect();
                 let day: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 86_400).map(|r| r.1 as u64).collect();
-                return Ok(KindStats { day: stats(&day), week: stats(&week), last_seen: rows.iter().map(|r| r.0).max() });
+                let last = last_sighting(&rows, kind);
+                return Ok(KindStats { day: stats(&day), week: stats(&week), last_seen: last.map(|l| l.0), last_price: last.map(|l| l.1) });
             }
             let mut q = self
                 .conn
@@ -1999,11 +2012,17 @@ impl Db {
                 .collect();
             let week: Vec<u64> = rows.iter().map(|r| r.1 as u64).collect();
             let day: Vec<u64> = rows.iter().filter(|r| r.0 >= now - 86_400).map(|r| r.1 as u64).collect();
-            let last_seen: Option<i64> = self
+            // The newest rows of all time: pieces of one store read in the same second among them.
+            let newest: Vec<(i64, i64)> = self
                 .conn
-                .query_row("SELECT MAX(seen_at) FROM obs WHERE item_key = ?1 AND kind = ?2 AND (?3 = '' OR server = ?3)", params![key, kind_code(kind), server], |r| r.get(0))
-                .map_err(|e| e.to_string())?;
-            Ok(KindStats { day: stats(&day), week: stats(&week), last_seen })
+                .prepare("SELECT seen_at, price FROM obs WHERE item_key = ?1 AND kind = ?2 AND (?3 = '' OR server = ?3) ORDER BY seen_at DESC LIMIT 32")
+                .map_err(|e| e.to_string())?
+                .query_map(params![key, kind_code(kind), server], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            let last = last_sighting(&newest, kind);
+            Ok(KindStats { day: stats(&day), week: stats(&week), last_seen: last.map(|l| l.0), last_price: last.map(|l| l.1) })
         };
         Ok(Some(PriceInfo { item: name.clone(), vending: kind_stats(StoreKind::Vending)?, buying: kind_stats(StoreKind::Buying)? }))
     }
@@ -2269,7 +2288,7 @@ impl Db {
             #[allow(clippy::type_complexity)]
             let mut all: Vec<(Variant, (u64, i64, Option<Vec<String>>))> = seen.into_iter().collect();
             all.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
-            out.extend(all.into_iter().take(per_item).map(|(v, (count, last_seen, enchants))| ItemHit { item: h.item.clone(), count, last_seen, price: None, buying: false, variant: true, cards: v.cards, affixes: v.affixes, enchants }));
+            out.extend(all.into_iter().take(per_item).map(|(v, (count, last_seen, enchants))| ItemHit { item: h.item.clone(), count, last_seen, variant: true, cards: v.cards, affixes: v.affixes, enchants, ..Default::default() }));
         }
         Ok(out)
     }
@@ -3044,6 +3063,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     if let Ok(Some(p)) = db.prices_of(&h.item, variant.as_ref(), &server, unix) {
                         h.price = p.best();
                         h.buying = p.vending.week.is_none() && p.buying.week.is_some();
+                        // And the price it was really seen at last, in a store of either kind.
+                        h.last_buying = p.buying.last_seen > p.vending.last_seen;
+                        h.last_price = if h.last_buying { p.buying.last_price } else { p.vending.last_price };
                         // Of one kind: its best price (lowest sold, highest bought), how many prices
                         // and when last, of the 7 days.
                         if let Some(k) = kind {
@@ -3052,6 +3074,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                             h.count = ks.week.as_ref().map_or(0, |s| s.count as u64);
                             h.last_seen = ks.last_seen.unwrap_or(h.last_seen);
                             h.buying = k == StoreKind::Buying;
+                            h.last_price = ks.last_price;
+                            h.last_buying = h.buying;
                         }
                     } else if kind.is_some() {
                         h.price = None;
@@ -3907,6 +3931,14 @@ mod tests {
         let items: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=elu").body).unwrap();
         assert_eq!(items["items"][0]["item"], "Elunium");
         assert_eq!(items["items"][0]["count"], 4);
+        // The price of each kind's last sighting as read; in the list the newest of both (a
+        // buying store 10 minutes ago) beside the lowest sold of the 7 days.
+        assert_eq!((p.vending.last_price, p.buying.last_price), (Some(100_000), Some(90_000)));
+        let elu = &items["items"][0];
+        assert_eq!((elu["price"].as_u64(), elu["last_price"].as_u64(), elu["last_buying"].as_bool()), (Some(100_000), Some(90_000), Some(true)), "{elu}");
+        let sold: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=elu&kind=vending").body).unwrap();
+        let elu = &sold["items"][0];
+        assert_eq!((elu["price"].as_u64(), elu["last_price"].as_u64(), elu["last_buying"].as_bool()), (Some(100_000), Some(100_000), None), "{elu}");
         let all: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=").body).unwrap();
         assert_eq!(all["items"].as_array().unwrap().len(), 2);
         let none: serde_json::Value = serde_json::from_str(&get(&url, "/api/v1/items?q=%25").body).unwrap();
@@ -3945,8 +3977,21 @@ mod tests {
         let split = entries("/api/v1/items?q=&variants=1");
         assert_eq!(split.len(), 55);
         assert_eq!(split.iter().filter(|h| h["item"] == "Hill Patrol Boots").count(), 25);
+        // Each piece alike with the price it was seen at, not the item's lowest.
+        let atk7 = split.iter().find(|h| h["affixes"][0] == "ATK +7").unwrap();
+        assert_eq!((atk7["last_price"].as_u64(), atk7["price"].as_u64()), (Some(100_007), Some(100_007)), "{atk7}");
         assert_eq!(entries("/api/v1/items?q=&variants=1&kind=vending").len(), 55);
         srv.stop();
+    }
+
+    /// The last sighting of a kind: the newest row; of pieces read in the same second the lowest
+    /// sold or the highest bought.
+    #[test]
+    fn the_last_sighting_and_its_price() {
+        let rows = [(50, 900), (80, 1_500), (80, 1_200), (60, 100)];
+        assert_eq!(last_sighting(&rows, StoreKind::Vending), Some((80, 1_200)));
+        assert_eq!(last_sighting(&rows, StoreKind::Buying), Some((80, 1_500)));
+        assert_eq!(last_sighting(&[], StoreKind::Vending), None);
     }
 
     /// Who sent a price (the character whose window read it, the tracker) is told to the

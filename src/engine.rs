@@ -1481,6 +1481,8 @@ struct Client {
     /// Searched again when neither shows where it was, at most every `UI_SEARCH` seconds.
     win_at: (i32, i32),
     basic_at: Option<(i32, i32)>,
+    /// Own casts from the SP every tick, and the kills they make that no HP bar shows.
+    casts: grindwatch::castwatch::CastWatch,
     ui_search_at: f64,
     ui_full_at: f64,
     /// The last read of the big window not yet taken by the tick (HP and SP), the weight it showed
@@ -1752,6 +1754,7 @@ impl Client {
             header_fp: None,
             win_at: (0, 0),
             basic_at: None,
+            casts: Default::default(),
             ui_search_at: 0.0,
             ui_full_at: 0.0,
             basic_read: None,
@@ -6278,11 +6281,14 @@ impl Engine {
             return;
         }
         self.equip_probe(id);
-        // Monsters seen dying on this window: while the battle log only repeats one EXP pair,
-        // they stand for the kills it cannot show (settled inside read_chats).
-        let mobs_died = self.kills.lock().unwrap().wins.get(&id).map(|w| w.died);
+        // Monsters seen dying on this window, and own casts that killed without an HP bar: while
+        // the battle log only repeats one EXP pair, they stand for the kills it cannot show
+        // (settled inside read_chats).
+        let seen = self.kills.lock().unwrap().wins.get(&id).map(|w| (w.died, w.total, w.visible));
         if let Some(c) = self.clients.get_mut(&id) {
-            c.chats.mob_kills(now, mobs_died);
+            let alone = c.kill_source == KillSource::OwnExp;
+            let died = c.casts.kills(now, seen.map(|k| k.0), seen.map(|k| k.1), seen.map_or(0, |k| k.2), alone);
+            c.chats.mob_kills(now, died);
         }
         let chat = self.read_chats(id, now);
         // Alone on its map (among the clients here), a character shares EXP with nobody.
@@ -6306,6 +6312,27 @@ impl Engine {
             }
         };
         let bars = self.grab(id, 0, w.h as i32 - STRIP_H as i32, w.w, STRIP_H).and_then(|s| read_bars(&s));
+        // Own casts: the SP every tick, from the big window's pixels (no OCR) with its weight
+        // (an SP item shows there) and EXP bars, or from the small window's line.
+        let full_at = self.clients.get(&id).filter(|c| !c.basic_short).and_then(|c| c.basic_at);
+        let cast_read = match full_at {
+            Some(at) => {
+                let (bw, bh) = grindwatch::basicinfo::SIZE;
+                self.grab(id, at.0, at.1, bw, bh).map(|img| {
+                    let v = grindwatch::basicinfo::pixel_values(&grindwatch::basicinfo::undim(&img));
+                    let lb = grindwatch::basicinfo::level_bars(&img);
+                    let px = match lb.as_slice() {
+                        [b, j, ..] => Some((b.0, j.0)),
+                        _ => None,
+                    };
+                    (v.as_ref().and_then(|v| v.sp).map(|s| s.cur), v.and_then(|v| v.weight).map(|w| w.0), px)
+                })
+            }
+            None => Some((sp.map(|s| s.cur), None, bars.as_ref().map(|b| (b.base_px.0, b.job_px.0)))),
+        };
+        if let (Some((cast_sp, cast_weight, cast_bars)), Some(c)) = (cast_read, self.clients.get_mut(&id)) {
+            c.casts.read(now, cast_sp, cast_weight, cast_bars);
+        }
         let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
         if let Some(b) = &bars {

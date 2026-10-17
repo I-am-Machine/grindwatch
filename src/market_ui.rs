@@ -246,8 +246,8 @@ enum ListSort {
     PriceDown,
 }
 
-const PRICE_UP_TIP: &str = "Günstigster Preis oben: der Preis rechts in der Zeile (der niedrigste Verkaufspreis, bei Items nur in Kauf-Shops der höchste Ankaufspreis). Items ohne Preis stehen unten.";
-const PRICE_DOWN_TIP: &str = "Höchster Preis oben: der Preis rechts in der Zeile (der niedrigste Verkaufspreis, bei Items nur in Kauf-Shops der höchste Ankaufspreis). Items ohne Preis stehen unten.";
+const PRICE_UP_TIP: &str = "Günstigster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.";
+const PRICE_DOWN_TIP: &str = "Höchster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.";
 
 /// The orders to pick from above the item list, with a search typed or without.
 const LIST_SORTS: [(&str, ListSort, &str); 3] = [
@@ -271,7 +271,9 @@ fn sorted_hits(hits: &[market::ItemHit], by: ListSort, search: bool) -> Vec<&mar
         ListSort::Usual if search => {}
         ListSort::Usual | ListSort::Newest => v.sort_by(newest),
         ListSort::PriceUp | ListSort::PriceDown => v.sort_by(|a, b| {
-            let price = match (a.price, b.price) {
+            // The big price of the row: the one it was seen at last (servers before 1.3.161: the
+            // best of the 7 days).
+            let price = match (a.last_price.or(a.price), b.last_price.or(b.price)) {
                 (Some(x), Some(y)) if by == ListSort::PriceUp => x.cmp(&y),
                 (Some(x), Some(y)) => y.cmp(&x),
                 (Some(_), None) => std::cmp::Ordering::Less,
@@ -425,6 +427,41 @@ fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egu
     job
 }
 
+/// The two prices at the right of an entry of the item list, each with what it is: big the price
+/// it was really seen at last ("zuletzt"), in the colour of its kind of store; under it the best
+/// of the 7 days (the lowest sold, or the highest bought when nobody sold it); and the tooltip
+/// that says the same with the numbers. `kind`: the list shows one kind of store only. `None`
+/// from servers before 1.3.161, which send no price of the last sighting.
+fn hit_prices(h: &market::ItemHit, kind: Option<StoreKind>) -> Option<(egui::text::LayoutJob, egui::text::LayoutJob, String)> {
+    let last = h.last_price?;
+    let fmt = |font: egui::FontId, color: Color32| egui::TextFormat { font_id: font, color, valign: egui::Align::Center, ..Default::default() };
+    let mut top = egui::text::LayoutJob::default();
+    let (label, color) = if h.last_buying { ("zuletzt Ankauf", JOB) } else { ("zuletzt", BASE) };
+    top.append(label, 0.0, fmt(reg(10.5), if h.last_buying { JOB } else { MUTED }));
+    top.append(&format!("{} z", fmt_int(last)), 5.0, fmt(semi(14.0), color));
+    let (store, done) = if h.last_buying { ("Kauf-Shop", "angekauft") } else { ("Verkaufsstand", "angeboten") };
+    let mut tip = format!("Zuletzt gesehen am {} ({}): in einem {store} für {} z {done}. Das ist der Preis, der dort stand, nichts gemittelt.", seen_when(h.last_seen), ago(h.last_seen), fmt_int(last));
+    let mut low = egui::text::LayoutJob::default();
+    match h.price {
+        Some(best) if h.buying => {
+            low.append("Ankauf 7-Tage-Hoch", 0.0, fmt(reg(10.5), JOB));
+            low.append(&format!("{} z", fmt_int(best)), 4.0, fmt(semi(11.0), JOB));
+            let why = if kind.is_none() { " (verkauft hat es in den 7 Tagen niemand)" } else { "" };
+            tip.push_str(&format!("\nDarunter der höchste Ankaufspreis der letzten 7 Tage{why}: {} z.\n{OUTLIER_RULE}", fmt_int(best)));
+        }
+        Some(best) => {
+            low.append("7-Tage-Tief", 0.0, fmt(reg(10.5), MUTED));
+            low.append(&format!("{} z", fmt_int(best)), 4.0, fmt(semi(11.0), BASE));
+            tip.push_str(&format!("\nDarunter der niedrigste Verkaufspreis der letzten 7 Tage: {} z.\n{OUTLIER_RULE}", fmt_int(best)));
+        }
+        None => {
+            low.append("in 7 Tagen nicht gesehen", 0.0, fmt(reg(10.5), MUTED));
+            tip.push_str("\nIn den letzten 7 Tagen hat es niemand mit Grindwatch in einem Laden gesehen.");
+        }
+    }
+    Some((top, low, tip))
+}
+
 /// What an entry of the search for pieces alike is (see `market::Pick`).
 fn variant_tip(pick: &market::Pick) -> String {
     let mut lines = vec![pick.name()];
@@ -555,7 +592,7 @@ fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
 }
 
 /// On the head of the list without a search.
-const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items.";
+const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items. Rechts groß der Preis, zu dem es zuletzt gesehen wurde, darunter der niedrigste Verkaufspreis der letzten 7 Tage.";
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -1471,7 +1508,14 @@ impl MarketUi {
         let pick = market::Pick::of(h);
         let selected = self.selected.as_ref() == Some(&pick);
         let width = ui.available_width();
-        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), width - 42.0 - 110.0)));
+        // The prices at the right first: the name and the options take the room beside them.
+        let price_col = hit_prices(h, self.kind_filter);
+        let price_w = price_col.as_ref().map_or(0.0, |(top, low, _)| {
+            let w = |j: &egui::text::LayoutJob| ui.painter().layout_job(j.clone()).size().x;
+            w(top).max(w(low))
+        });
+        let room = width - 42.0 - price_w.max(98.0) - 22.0;
+        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), room)));
         let extra = options.as_ref().map_or(0.0, |g| g.size().y + 2.0);
         let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
         // The list holds every item: rows scrolled out of sight only take their room.
@@ -1496,7 +1540,7 @@ impl MarketUi {
         App::paint_icon(p, tex, r.left() + 8.0, mid);
         let x = r.left() + 42.0;
         let name = pick.name();
-        p.text(Pos2::new(x, mid - 8.0), Align2::LEFT_CENTER, cut(&name, ((width - 42.0 - 110.0) / 7.4).max(12.0) as usize), reg(13.5), TEXT);
+        p.text(Pos2::new(x, mid - 8.0), Align2::LEFT_CENTER, cut(&name, (room / 7.4).max(12.0) as usize), reg(13.5), TEXT);
         if let Some(g) = options {
             p.galley(Pos2::new(x, mid + 1.0), g, AFFIX);
         }
@@ -1507,21 +1551,39 @@ impl MarketUi {
             Some(StoreKind::Buying) => if h.count == 1 { "Ankaufpreis in 7 Tagen" } else { "Ankaufpreise in 7 Tagen" },
         };
         let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), prices, seen_when(h.last_seen), ago(h.last_seen));
-        p.text(Pos2::new(x, mid + 9.0 + extra), Align2::LEFT_CENTER, info, reg(11.0), MUTED);
-        // What it goes for: the lowest price sold for, or the highest bought for when nobody
-        // sells it; which, under it.
+        // Beside the 7-day price under the prices it ends with "…" where the row is narrow.
+        let mut info = egui::text::LayoutJob::simple_singleline(info, reg(11.0), MUTED);
+        info.wrap = egui::text::TextWrapping::truncate_at_width(if extra > 0.0 { width - 54.0 } else { room });
+        let info = p.layout_job(info);
+        p.galley(Pos2::new(x, mid + 9.0 + extra - info.size().y / 2.0), info, MUTED);
         let right = r.right() - 12.0;
-        match h.price {
-            Some(v) => {
-                let (color, word) = if h.buying { (JOB, "Ankauf") } else { (BASE, "Verkauf") };
-                p.text(Pos2::new(right, mid - 8.0), Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), color);
-                p.text(Pos2::new(right, mid + 9.0), Align2::RIGHT_CENTER, word, reg(10.5), color);
+        let tip = match price_col {
+            // The price it was really seen at last, big; under it the best of the 7 days.
+            Some((top, low, tip)) => {
+                let top = p.layout_job(top);
+                p.galley(Pos2::new(right - top.size().x, mid - 8.0 - top.size().y / 2.0), top, TEXT);
+                let low = p.layout_job(low);
+                p.galley(Pos2::new(right - low.size().x, mid + 9.0 - low.size().y / 2.0), low, TEXT);
+                Some(tip)
             }
+            // Servers before 1.3.161: what it goes for, the lowest price sold for or the highest
+            // bought for when nobody sells it; which, under it.
             None => {
-                p.text(Pos2::new(right, mid), Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
+                match h.price {
+                    Some(v) => {
+                        let (color, word) = if h.buying { (JOB, "Ankauf") } else { (BASE, "Verkauf") };
+                        p.text(Pos2::new(right, mid - 8.0), Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), color);
+                        p.text(Pos2::new(right, mid + 9.0), Align2::RIGHT_CENTER, word, reg(10.5), color);
+                    }
+                    None => {
+                        p.text(Pos2::new(right, mid), Align2::RIGHT_CENTER, "–", reg(13.0), MUTED);
+                    }
+                }
+                None
             }
-        }
-        let row = if pick.variant { row.on_hover_text(variant_tip(&pick)) } else { row };
+        };
+        let tip: Vec<String> = pick.variant.then(|| variant_tip(&pick)).into_iter().chain(tip).collect();
+        let row = if tip.is_empty() { row } else { row.on_hover_text(tip.join("\n\n")) };
         if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.selected = Some(pick.clone());
             self.detail_at = Some(Instant::now());
@@ -2673,8 +2735,8 @@ mod tests {
         let stats = |median: u64, min: u64, max: u64, count: u32| market::Stats { median, min, max, count };
         let prices = market::PriceInfo {
             item: RING.into(),
-            vending: market::KindStats { day: Some(stats(2_500_000, 900_000, 2_999_999, 3)), week: Some(stats(1_800_000, 900_000, 5_000_000, 14)), last_seen: Some(now - 600) },
-            buying: market::KindStats { day: None, week: Some(stats(450_000, 400_000, 500_000, 2)), last_seen: Some(now - 20_000) },
+            vending: market::KindStats { day: Some(stats(2_500_000, 900_000, 2_999_999, 3)), week: Some(stats(1_800_000, 900_000, 5_000_000, 14)), last_seen: Some(now - 600), last_price: Some(2_500_000) },
+            buying: market::KindStats { day: None, week: Some(stats(450_000, 400_000, 500_000, 2)), last_seen: Some(now - 20_000), last_price: Some(450_000) },
         };
         let today = market::day_of(now);
         let history = (0..30)
@@ -2710,24 +2772,31 @@ mod tests {
         // The search's list: the +9 armor with a Pupa Card, without card and options, and a piece
         // with options of its own, each its own entry with its own price, beside a material.
         const ARMOR: &str = "+9 Subjugation Team's Armor";
-        let hit = |item: &str, variant: bool, cards: &[&str], affixes: &[&str], price: u64, count: u64, ago: i64| market::ItemHit {
+        // Each with the price of its last sighting beside the best of the 7 days.
+        let hit = |item: &str, variant: bool, cards: &[&str], affixes: &[&str], price: u64, last: u64, count: u64, ago: i64| market::ItemHit {
             item: item.into(),
             count,
             last_seen: now - ago,
             price: Some(price),
-            buying: false,
+            last_price: Some(last),
             variant,
             cards: cards.iter().map(|c| c.to_string()).collect(),
             affixes: affixes.iter().map(|a| a.to_string()).collect(),
-            enchants: None,
+            ..Default::default()
         };
         let hits = [
-            hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 1, 300),
-            hit(ARMOR, true, &[], &[], 9_500_000, 2, 600),
-            hit("Subjugation Team's Ring", true, &[], &["INT +1"], 990_000, 1, 1200),
-            hit("Elunium", false, &[], &[], 110_000, 14, 60),
+            hit(ARMOR, true, &["Pupa Card"], &[], 16_000_000, 18_500_000, 1, 300),
+            hit(ARMOR, true, &[], &[], 9_500_000, 9_500_000, 2, 600),
+            hit("Subjugation Team's Ring", true, &[], &["INT +1"], 990_000, 1_499_999, 1, 1200),
+            hit("Elunium", false, &[], &[], 110_000, 130_000, 14, 60),
+            // Seen last in a buying store, sold cheaper in the 7 days.
+            market::ItemHit { last_buying: true, ..hit("Hydra Card", false, &[], &[], 349_000, 300_000, 15, 120) },
             // Nobody sells it, a buying store pays this much.
-            market::ItemHit { buying: true, ..hit("Oridecon", false, &[], &[], 90_000, 3, 900) },
+            market::ItemHit { buying: true, last_buying: true, ..hit("Oridecon", false, &[], &[], 90_000, 85_000, 3, 900) },
+            // Seen last 9 days ago: no price of the 7 days.
+            market::ItemHit { price: None, ..hit("Jur", false, &[], &[], 0, 3_000_000, 5, 9 * 86_400) },
+            // From a server before 1.3.161: the best of the 7 days only.
+            market::ItemHit { last_price: None, ..hit("Iron", false, &[], &[], 2_500, 0, 4, 1500) },
         ];
         let _ = grindwatch::itemicons::get_now(ARMOR);
         let mut list = MarketUi::default();
@@ -2737,6 +2806,14 @@ mod tests {
             }
         });
         grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
+        // Narrow: the lines at the left end with "…" before the prices.
+        list.icons.clear();
+        let img = draw_offscreen(400.0, 4, |ui| {
+            for h in &hits {
+                list.hit_row(ui, h);
+            }
+        });
+        grindwatch::imageops::save_png_rgba(&path.with_extension("suche-schmal.png"), &img).unwrap();
         // The list of every item, the cheapest first, with the chips to pick the order.
         list.list_sort = ListSort::PriceUp;
         list.icons.clear();
@@ -2861,27 +2938,20 @@ mod tests {
 
     #[test]
     fn item_list_by_time_or_price() {
-        let hit = |item: &str, price: Option<u64>, last_seen: i64| market::ItemHit {
-            item: item.into(),
-            count: 1,
-            last_seen,
-            price,
-            buying: false,
-            variant: false,
-            cards: Vec::new(),
-            affixes: Vec::new(),
-            enchants: None,
-        };
-        // As the server ranked them for a search.
-        let hits = vec![hit("Best", Some(500), 10), hit("Unpriced", None, 50), hit("Dear", Some(900), 30), hit("New", Some(500), 40), hit("Cheap", Some(100), 20)];
+        // From servers before 1.3.161: the best price of the 7 days only.
+        let hit = |item: &str, price: Option<u64>, last_seen: i64| market::ItemHit { item: item.into(), count: 1, last_seen, price, ..Default::default() };
+        // As the server ranked them for a search. "Gone up" sold for 50 z in the 7 days, but was
+        // seen last at 1.000 z: the big price of its row.
+        let gone_up = market::ItemHit { last_price: Some(1_000), ..hit("Gone up", Some(50), 15) };
+        let hits = vec![hit("Best", Some(500), 10), hit("Unpriced", None, 50), hit("Dear", Some(900), 30), hit("New", Some(500), 40), hit("Cheap", Some(100), 20), gone_up];
         let names = |by: ListSort, search: bool| sorted_hits(&hits, by, search).into_iter().map(|h| h.item.as_str()).collect::<Vec<_>>();
         // The usual order: newest first without a search, the server's ranking with one.
-        assert_eq!(names(ListSort::Usual, false), ["Unpriced", "New", "Dear", "Cheap", "Best"]);
-        assert_eq!(names(ListSort::Usual, true), ["Best", "Unpriced", "Dear", "New", "Cheap"]);
-        assert_eq!(names(ListSort::Newest, true), ["Unpriced", "New", "Dear", "Cheap", "Best"]);
-        // By price: the same price newest first, no price last either way.
-        assert_eq!(names(ListSort::PriceUp, true), ["Cheap", "New", "Best", "Dear", "Unpriced"]);
-        assert_eq!(names(ListSort::PriceDown, false), ["Dear", "New", "Best", "Cheap", "Unpriced"]);
+        assert_eq!(names(ListSort::Usual, false), ["Unpriced", "New", "Dear", "Cheap", "Gone up", "Best"]);
+        assert_eq!(names(ListSort::Usual, true), ["Best", "Unpriced", "Dear", "New", "Cheap", "Gone up"]);
+        assert_eq!(names(ListSort::Newest, true), ["Unpriced", "New", "Dear", "Cheap", "Gone up", "Best"]);
+        // By the price shown big: the same price newest first, no price last either way.
+        assert_eq!(names(ListSort::PriceUp, true), ["Cheap", "New", "Best", "Dear", "Gone up", "Unpriced"]);
+        assert_eq!(names(ListSort::PriceDown, false), ["Gone up", "Dear", "New", "Best", "Cheap", "Unpriced"]);
     }
 
     /// On the server's PC: whether players reach it, as the Funnel watch saw from outside, in the

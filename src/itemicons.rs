@@ -19,6 +19,8 @@ const ICON_DIR: &[u8] = b"data\\texture\\\xc0\xaf\xc0\xfa\xc0\xce\xc5\xcd\xc6\xe
 pub const MAP_DIR: &[u8] = b"data\\texture\\\xc0\xaf\xc0\xfa\xc0\xce\xc5\xcd\xc6\xe4\xc0\xcc\xbd\xba\\map\\";
 /// The client's table of maps drawn with another map's files (`maptex`).
 const ALIASES: &[u8] = b"data\\resnametable.txt";
+/// "data\sprite\몬스터\", the monsters' sprites and animations (`sprite`), the same way.
+pub const MONSTER_DIR: &[u8] = b"data\\sprite\\\xb8\xf3\xbd\xba\xc5\xcd\\";
 /// Where RO Zero Global installs itself.
 const DEFAULT_DIR: &str = r"C:\Gravity\RagnarokZero";
 
@@ -69,6 +71,12 @@ impl Grf {
     /// Reads the file table (versions 0x200 and 0x300) and keeps the item icons, the minimap
     /// pictures and the alias table of it.
     pub fn open(path: &Path) -> Option<Grf> {
+        Grf::open_where(path, &|lower: &[u8]| ((lower.starts_with(ICON_DIR) || lower.starts_with(MAP_DIR)) && lower.ends_with(b".bmp")) || lower == ALIASES)
+    }
+
+    /// Reads the file table and keeps the packed files whose lower-case name `keep` takes (the
+    /// monster sprites for `sprite`).
+    pub fn open_where(path: &Path, keep: &dyn Fn(&[u8]) -> bool) -> Option<Grf> {
         let mut file = std::fs::File::open(path).ok()?;
         let mut head = [0u8; HEADER as usize];
         file.read_exact(&mut head).ok()?;
@@ -107,8 +115,7 @@ impl Grf {
             };
             p = f + rest;
             let lower: Vec<u8> = name.iter().map(|b| b.to_ascii_lowercase()).collect();
-            let picture = (lower.starts_with(ICON_DIR) || lower.starts_with(MAP_DIR)) && lower.ends_with(b".bmp");
-            if entry.flags & 1 == 1 && (picture || lower == ALIASES) {
+            if entry.flags & 1 == 1 && keep(&lower) {
                 entries.insert(lower, entry);
             }
         }

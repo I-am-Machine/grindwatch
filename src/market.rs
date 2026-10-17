@@ -652,6 +652,10 @@ pub struct KindStats {
     pub day: Option<Stats>,
     pub week: Option<Stats>,
     pub last_seen: Option<i64>,
+    /// The price of that last sighting as it was read (no outlier left out); of several pieces
+    /// read in the same second the lowest sold, the highest bought (servers before 1.3.161: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_price: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -708,6 +712,13 @@ pub struct ItemHit {
     /// The price is from buying stores (nobody sold it in the last 7 days).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buying: bool,
+    /// The price it was really seen at at `last_seen` (see `KindStats::last_price`), not only
+    /// in the last 7 days (servers before 1.3.161: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_price: Option<u64>,
+    /// `last_price` is of a buying store.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_buying: bool,
     /// The entry stands for the pieces of the item with exactly `cards` and `affixes` (also
     /// none), not for all of it: a search with `variants=1` lists every combination of cards of a
     /// piece of gear, and every set of random options and enchants, as an entry of its own, with
