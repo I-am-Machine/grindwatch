@@ -2484,7 +2484,7 @@ impl Drop for Line<'_> {
 /// times "204" with the version in the header like every answer. Without a release on offer it
 /// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
 /// the new one. A tracker that says which version it knows as tested here (`tested`, empty for
-/// none; from 1.3.126) is answered as soon as that changes too, with the tested one in
+/// none; from 1.3.127) is answered as soon as that changes too, with the tested one in
 /// `update::READY_HEADER`.
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());

@@ -160,47 +160,6 @@ pub enum InvView {
 /// potions left, autohunt drinks one long before the SP is that low.
 const SP_DRY: f64 = 0.10;
 const SP_DRY_NO_EXP: f64 = 180.0;
-/// A character hunting alone with EXP coming in whose window showed no monster HP bar this long
-/// has the client's monster HP display off (`/monsterhp`): OnlySage on 2026-10-17, while every
-/// other client saw 7 to 52 monsters die. The kills that repeat the one before then count for
-/// nothing, so the player is told once per run.
-const MOB_BARS_HIDDEN_AFTER: f64 = 600.0;
-/// EXP within this many seconds keeps the watch for monster bars running.
-const MOB_BARS_GAP: f64 = 120.0;
-
-/// Whether a client shows monster HP bars at all (`MOB_BARS_HIDDEN_AFTER`).
-#[derive(Debug, Default)]
-struct MobWatch {
-    /// Hunting alone with EXP since this time, no monster dying in the window's HP bars.
-    since: Option<f64>,
-    /// The kill thread's death count last seen.
-    died: Option<u64>,
-    /// A death seen this run: the client shows the bars.
-    seen: bool,
-    sent: bool,
-}
-
-impl MobWatch {
-    /// One look: the kill thread's death count, whether the character hunts alone, and seconds
-    /// since its last EXP. Gives the minutes watched once the hint is due, once per run.
-    fn step(&mut self, now: f64, died: Option<u64>, alone_hunting: bool, quiet: f64) -> Option<u32> {
-        if died.is_some_and(|d| self.died.is_some_and(|before| d > before)) {
-            self.seen = true;
-        }
-        self.died = died.or(self.died);
-        if self.seen || !alone_hunting || quiet >= MOB_BARS_GAP {
-            // A short pause between kills keeps the watch, a longer one starts it over.
-            self.since = self.since.filter(|_| !self.seen && alone_hunting && quiet < MOB_BARS_GAP * 2.0);
-            return None;
-        }
-        let since = *self.since.get_or_insert(now);
-        if self.sent || now - since < MOB_BARS_HIDDEN_AFTER {
-            return None;
-        }
-        self.sent = true;
-        Some(((now - since) / 60.0) as u32)
-    }
-}
 /// What the Gym Pass adds to the weight limit (10 levels of 200), and below which weight limit
 /// a hunting character probably lacks it (with it, nearly every character is above).
 const GYM_PASS_WEIGHT: f64 = 2000.0;
@@ -908,9 +867,6 @@ struct Stats {
     steps: BarSteps,
     /// The same for the Job bar (see `job_rate`).
     job_steps: BarSteps,
-    /// Last time the Job bar grew: EXP came in, also where the battle log and the Base bar show
-    /// none (repeats of one kill, a pixel of the Base bar a hundred kills).
-    job_gain_at: Option<f64>,
     /// Pickups from the battle log: item -> (amount, NPC value), and (time, value) per pickup.
     loot: BTreeMap<String, (u32, u64)>,
     /// (time, item, amount, NPC value) of every pickup, for the rate.
@@ -953,7 +909,6 @@ impl Stats {
             need_probe: Default::default(),
             steps: BarSteps::default(),
             job_steps: BarSteps::default(),
-            job_gain_at: None,
             loot: BTreeMap::new(),
             loot_times: VecDeque::new(),
             loot_zeny: 0,
@@ -1027,7 +982,6 @@ impl Stats {
         let ev = self.job.update(f, len, credit, ptable, &mut self.job_level);
         if matches!(ev, BarEvent::Gain(_) | BarEvent::LevelUp | BarEvent::NoTable(_)) {
             self.rt.session.activity(now);
-            self.job_gain_at = Some(now);
         }
         self.job_steps.update(now, filled, len);
     }
@@ -1485,8 +1439,6 @@ struct Client {
     /// the game process (id, start): what `windownames` keeps over a restart.
     strip_px: Option<((u32, u32), (u32, u32))>,
     process: Option<(u32, u64)>,
-    /// Whether the client shows monster HP bars (`MobWatch`).
-    mobs_shown: MobWatch,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1732,7 +1684,6 @@ impl Client {
             name_lines: VecDeque::new(),
             name_reported: false,
             strip_px: None,
-            mobs_shown: MobWatch::default(),
             process: None,
             map_fp: None,
             disconnected: None,
@@ -6114,12 +6065,6 @@ impl Engine {
             c.pot_stage = 0;
             c.pot_guess = false;
         }
-        // No monster HP bar while the character hunts alone and gains EXP (the Job bar counts:
-        // repeats of one kill leave the battle log as it is): the display is off, told once.
-        let exp_at = quiet_since.max(c.stats.job_gain_at.unwrap_or(f64::NEG_INFINITY));
-        if let Some(mins) = c.mobs_shown.step(now, mobs_died, solo && !frozen && c.autohunt == Some(AutoHunt::On), now - exp_at) {
-            self.events.push(NotifyEvent { char: name.clone(), what: What::MobBarsHidden { mins }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
-        }
         match (stuck, c.stuck_since) {
             (true, None) => {
                 c.stuck_since = Some(c.position.map_or(now, |p| p.1).max(quiet_since));
@@ -7550,45 +7495,6 @@ mod tests {
         // Still for a moment only.
         let wk = WinKills { still_since: now.checked_sub(Duration::from_secs(5)), ..wk };
         assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::On), now), None);
-    }
-
-    /// OnlySage on 2026-10-17: hunting alone with EXP coming (his Job bar a pixel every few
-    /// seconds), the kill thread saw no monster die in 25 minutes while every other client saw
-    /// 7 to 52; the client's monster HP display was off. The hint comes once after ten minutes;
-    /// a death seen, a party, a long pause without EXP keep it back.
-    #[test]
-    fn a_client_without_monster_bars_is_told_once() {
-        let run = |w: &mut MobWatch, from: f64, to: f64, died: u64, alone: bool, quiet: f64| -> Vec<(f64, u32)> {
-            let mut out = Vec::new();
-            let mut t = from;
-            while t <= to {
-                if let Some(m) = w.step(t, Some(died), alone, quiet) {
-                    out.push((t, m));
-                }
-                t += 2.0;
-            }
-            out
-        };
-        let mut w = MobWatch::default();
-        assert_eq!(run(&mut w, 0.0, 598.0, 0, true, 5.0), vec![]);
-        assert_eq!(run(&mut w, 600.0, 3000.0, 0, true, 5.0), vec![(600.0, 10)], "once");
-        // A monster dying in sight: the bars are shown, no hint.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 300.0, 3, true, 5.0).is_empty());
-        assert!(run(&mut w, 302.0, 2000.0, 4, true, 5.0).is_empty());
-        // In a party (EXP without own hits) or without EXP: nothing.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 2000.0, 0, false, 5.0).is_empty());
-        assert!(run(&mut w, 0.0, 2000.0, 0, true, MOB_BARS_GAP * 3.0).is_empty());
-        // A pause between kills keeps the count, a long one starts it over.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 400.0, 0, true, 5.0).is_empty());
-        assert!(run(&mut w, 402.0, 450.0, 0, true, MOB_BARS_GAP + 10.0).is_empty());
-        assert_eq!(run(&mut w, 452.0, 700.0, 0, true, 5.0), vec![(600.0, 10)]);
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 400.0, 0, true, 5.0).is_empty());
-        assert!(run(&mut w, 402.0, 450.0, 0, true, MOB_BARS_GAP * 3.0).is_empty());
-        assert_eq!(run(&mut w, 452.0, 1100.0, 0, true, 5.0), vec![(1052.0, 10)], "counted anew from 452 s");
     }
 
     #[test]
