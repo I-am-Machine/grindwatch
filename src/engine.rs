@@ -1753,6 +1753,21 @@ impl Client {
         }
     }
 
+    /// Why the market reading skips the window, if it does (see `Engine::market_scan`): a lobby
+    /// screen, the header not confirmed after one, a loading screen. Not a name switch still
+    /// open: stores need no name.
+    fn market_skip(&self) -> Option<&'static str> {
+        if self.lobby.is_some() {
+            Some("Lobby-Bild")
+        } else if self.confirm {
+            Some("Name nach einem Lobby-Bild noch nicht bestätigt")
+        } else if self.loading {
+            Some(LOADING_OFF)
+        } else {
+            None
+        }
+    }
+
     /// Out of the game, or a lobby picture seen since the HUD was last there.
     fn out_of_game(&self) -> bool {
         self.lobby.is_some() || self.away
@@ -4974,18 +4989,11 @@ impl Engine {
         let Some(c) = self.clients.get_mut(&id) else { return Duration::ZERO };
         // Why the window is skipped goes into the market log when it begins and ends (a loading
         // screen only when it lasts): on 17.10.2026 a player's tracker read 14 stores and none of
-        // the 200 more he opened, and nothing on the server told why.
-        let off = if c.lobby.is_some() {
-            Some("Lobby-Bild")
-        } else if c.confirm {
-            Some("Name nach einem Lobby-Bild noch nicht bestätigt")
-        } else if c.switch.is_some() {
-            Some("ein anderer Name gelesen, Wechsel noch offen")
-        } else if c.loading {
-            Some(LOADING_OFF)
-        } else {
-            None
-        };
+        // the 200 more he opened, and nothing on the server told why. A name switch still open
+        // skips nothing: that day the player had logged his merchant into the hunter's window,
+        // the merchant's name was read once, and the store windows, which open over the
+        // character window, kept the switch from ever being confirmed; stores need no name.
+        let off = c.market_skip();
         let line = match (off, c.market_off) {
             (Some(w), Some((was, since, logged))) if w == was => {
                 let due = !logged && now - since >= MARKET_OFF_LOADING_SECS;
@@ -5033,8 +5041,9 @@ impl Engine {
         // 15.10.2026) or fits several ("Nordfeld Cave") keeps the rows waiting like no map.
         let map = c.map.clone().filter(|m| c.map_fresh && (!c.map_by_minimap || grindwatch::mapnames::is_town(m))).and_then(|m| grindwatch::mapnames::canonical(&m));
         let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
-        // The rows name the character that read them, for the server's operator.
-        let reader = c.name.clone();
+        // The rows name the character that read them, for the server's operator; none while
+        // another name is being read (another character may have logged into the window).
+        let reader = c.name.clone().filter(|_| c.switch.is_none());
         // The client's market reading ran before this scan (the test mode's record notes it).
         let known = self.shops.contains_key(&id);
         let mut watch = self.shops.remove(&id).unwrap_or_default();
@@ -9042,6 +9051,25 @@ mod tests {
         assert_eq!(lines.iter().filter(|l| l.contains("Shop-Suche")).count(), marketreport::SEARCH_LINES);
         assert!(lines[1].ends_with(&search(10)), "the oldest search lines went: {lines:?}");
         assert!(lines[0].contains("Hill Patrol Boots") && lines.last().unwrap().contains("23 Zeilen warten"));
+    }
+
+    /// 17.10.2026: a player logged his merchant into his hunter's window, the merchant's name was
+    /// read once, and the store windows over the character window kept the switch from being
+    /// confirmed; the market reading skipped the window for every one of 200 stores. A switch
+    /// still open reads the stores; a lobby screen and the header after one do not.
+    #[test]
+    fn a_name_switch_still_open_keeps_the_market_reading() {
+        let mut c = hunting("Kasuu");
+        assert_eq!(c.market_skip(), None);
+        c.observe_name(Some(80), "Kasumerchant".into(), false, 100.0);
+        assert!(c.switch.is_some(), "the new name waits to be confirmed");
+        assert_eq!(c.market_skip(), None);
+        c.loading = true;
+        assert_eq!(c.market_skip(), Some(LOADING_OFF));
+        c.loading = false;
+        c.lobby_step(200.0, Seen::Lobby);
+        assert!(c.confirm);
+        assert!(c.market_skip().is_some(), "after a lobby screen the header comes first");
     }
 
     #[test]

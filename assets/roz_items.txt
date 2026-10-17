@@ -1710,6 +1710,7 @@ Premium HD Oridecon Package
 Premium Oridecon Package
 Premium Recovery Package
 Premium Refining Package
+Premium Shadow Costume Box
 Pretend Murdered
 Prickly Fruit
 Priest Essence II Lv.1
@@ -1940,6 +1941,9 @@ Shackles
 Shadow Arrow Quiver
 Shadow Effect
 Shadow Effect (Middle)
+Shadow Scroll
+Shadow Scroll 10 Box
+Shadow Scroll Box
 Shark Family Card
 Sharp Arrow
 Sharp Arrow Quiver
@@ -2090,6 +2094,7 @@ Special Limited Package II
 Special Meat Stew
 Special Recovery Package
 Special Royal Jelly Herbal Tea
+Special Shadow Costume Box
 Special Toast
 Spell 1
 Spell 2
@@ -2746,6 +2751,7 @@ Zweihander
 [Costume] Cross Hat (Bound)
 [Costume] Crown
 [Costume] Crown (Bound)
+[Costume] Crown of Will (Bound)
 [Costume] Cube Mask (Mid) (Bound)
 [Costume] Cube Mask (Middle)
 [Costume] Cute Green Ribbon
@@ -2775,6 +2781,8 @@ Zweihander
 [Costume] Deviruchi Cap (Bound)
 [Costume] Deviruchi Headphones
 [Costume] Deviruchi Headphones (Bound)
+[Costume] Deviruchi Party
+[Costume] Deviruchi Party (Bound)
 [Costume] Diabolic Headphones
 [Costume] Diabolic Headphones (Bound)
 [Costume] Diabolic Rock Guitar
@@ -2835,6 +2843,7 @@ Zweihander
 [Costume] Electro Two-Side Up Hair (Bound)
 [Costume] Elven Ears
 [Costume] Elven Ears (Bound)
+[Costume] Eremes Guile's Scarf (Bound)
 [Costume] Evil Druid Hat
 [Costume] Evil Druid Hat (Bound)
 [Costume] Evil Wing
@@ -3211,6 +3220,8 @@ Zweihander
 [Costume] Opera Masque (Bound)
 [Costume] Orbiting Skull
 [Costume] Orbiting Skull (Bound)
+[Costume] Ordinary Black Magician Hat
+[Costume] Ordinary Black Magician Hat (Bound)
 [Costume] Over Protector
 [Costume] Over Protector (Bound)
 [Costume] Pagdaya
@@ -3552,6 +3563,7 @@ Zweihander
 [Costume] Twin Peaks (Bound)
 [Costume] Type-14 Rainbow Wings
 [Costume] Type-14 Rainbow Wings (Bound)
+[Costume] Uriel's Wings (Bound)
 [Costume] Valkyrie Curse Bright
 [Costume] Valkyrie Curse Bright (Bound)
 [Costume] Valkyrie's Wings
@@ -3619,6 +3631,10 @@ Zweihander
 [Costume] Wind of the Prairie (Bound)
 [Costume] Wing of Raguel
 [Costume] Wing of Raguel (Bound)
+[Costume] Witch's Broom
+[Costume] Witch's Broom (Bound)
+[Costume] Witch's Cloak
+[Costume] Witch's Cloak (Bound)
 [Costume] Wizard Hat
 [Costume] Wizard Hat (Bound)
 [Costume] Wolf Masquerade
@@ -3698,6 +3714,7 @@ Zweihander
 [Event] Boarding Halter Box - 7 Days
 [Event] Bubble Gum
 [Event] Butterfly Wing
+[Event] CM Reward Box I
 [Event] Calm Guild Ticket
 [Event] Challenge Drink
 [Event] Community 100,000 Reward Box
@@ -3776,12 +3793,14 @@ Zweihander
 [Event] Mimir's Well
 [Event] Orange Potion 20ea Box
 [Event] Passion Guild Ticket
+[Event] Potion Pouch
 [Event] Pre-Registration Cumulative Reward
 [Event] Pre-Registration Gift Box
 [Event] Premium Course Meal
 [Event] Purchase Reward (Buff)
 [Event] Purchase Reward Box (Potion)
 [Event] Purchase Reward Box (Revival)
+[Event] RHCP Exclusive Costume Bundle
 [Event] RHCP Starter Bundle
 [Event] RHCP Task Reward
 [Event] RHCP Viewer Reward
@@ -3795,9 +3814,11 @@ Zweihander
 [Event] Selection Event 2nd Place Reward
 [Event] Selection Event 3rd Place Reward
 [Event] Selection Event Participation Reward
+[Event] Selection Event Score Reward (100,000 Points)
 [Event] Selection Event Score Reward (30,000 Points)
 [Event] Selection Event Score Reward (40,000 Points)
 [Event] Selection Event Score Reward (50,000 Points)
+[Event] Selection Event Score Reward (70,000 Points)
 [Event] Small Healing Potion
 [Event] Small Life Potion
 [Event] Small Mana Potion

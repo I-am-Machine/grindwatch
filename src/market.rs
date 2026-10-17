@@ -213,22 +213,48 @@ pub fn vending_title(title: &str) -> bool {
     title_and_merchant(title).is_some_and(|(vending, _)| vending)
 }
 
-/// The titles as the client draws them, letter for letter: a vending window's and a buying
-/// store's. The title bar read from its pixels (`uifont`, see `market_ocr::read_window`) gives
-/// exactly these.
-const EXACT_TITLES: [(&str, bool); 3] = [("Merchant Shop - ", true), ("Buying Shop - ", false), ("Buying Store - ", false)];
+/// The titles as the client draws them, letter for letter, each with whether it is a vending
+/// window's (else a buying store's), in every language of the client written in Latin letters
+/// (`data\msgstringtable_ml.csv`: `MSI_ITEM_MERCHANT_STORE`, `MSI_BUYINGSTORE_SHOPWND_TITLE`;
+/// a German client's "Händler Laden - TurkishCat", 17.10.2026). The title bar read from its
+/// pixels (`uifont`, see `market_ocr::read_window`) gives exactly these.
+pub const STORE_TITLES: [(&str, bool); 17] = [
+    ("Merchant Shop - ", true),
+    ("Buying Shop - ", false),
+    ("Buying Store - ", false),
+    // de
+    ("Händler Laden - ", true),
+    ("Kaufstand - ", false),
+    // fr
+    ("Boutique du marchand - ", true),
+    ("Stand d'achat - ", false),
+    // es, es (Latin America)
+    ("Tienda de objetos del Comerciante - ", true),
+    ("Tienda de compra - ", false),
+    ("Tienda de objetos de Comerciante - ", true),
+    ("Tienda de compras - ", false),
+    // pt
+    ("Itens de Mercador na Loja - ", true),
+    ("Loja de compras - ", false),
+    // id
+    ("Toko Merchant - ", true),
+    ("Vending Shop - ", false),
+    // tr
+    ("Tüccar Eşya Dükkân - ", true),
+    ("Satın alma tezgahı - ", false),
+];
 
 /// [`merchant_in_title`], and whether the title is a vending window's ("Merchant Shop") rather
 /// than a buying store's; the name empty for the client's title alone (see [`store_title`]).
 fn title_and_merchant(title: &str) -> Option<(bool, String)> {
     let t = title.trim();
-    if let Some((_, vending)) = EXACT_TITLES.into_iter().find(|(p, _)| t == p.trim_end()) {
+    if let Some((_, vending)) = STORE_TITLES.into_iter().find(|(p, _)| t == p.trim_end()) {
         return Some((vending, String::new()));
     }
     // The client's own title, letter for letter: the name after it as it stands, "~Broterwerb~"
     // with its tildes (18255_panel.png). Only a read that is off somewhere gets the signs an OCR
     // puts between the dash and the name taken off.
-    let exact = EXACT_TITLES.into_iter().find_map(|(p, vending)| t.strip_prefix(p).map(|rest| (vending, rest)));
+    let exact = STORE_TITLES.into_iter().find_map(|(p, vending)| t.strip_prefix(p).map(|rest| (vending, rest)));
     let (vending, rest) = match exact {
         Some(x) => x,
         None => {
@@ -492,6 +518,14 @@ fn piece(raw: &str, db: &mut Prices, thin: bool) -> Option<(String, Vec<String>)
             db.game_item(name).or_else(|| if stub { db.game_item_starting(name) } else { None }).or_else(|| if thin { db.game_item_thin(name) } else { None })
         }
     };
+    // A name in another language of the client, letter for letter ("Nordfeld-Bier" of a German
+    // client, 17.10.2026): the item under its English name, as the market keeps it. Before the
+    // loose match, which would bend it into some English item; never over an English name.
+    if !cut_short && db.exact_game_item(&base).is_none() {
+        if let Some(name) = db.foreign_item(&base) {
+            return Some((with_refine(refine, &name), Vec::new()));
+        }
+    }
     if let Some(name) = item(db, &base) {
         return Some((with_refine(refine, &name), Vec::new()));
     }
@@ -2286,6 +2320,29 @@ mod tests {
         w.command(Cmd::Observe(vec![obs("Elunium", 100_000, StoreKind::Vending, "Proht a Market S", now), obs("Elunium", 101_000, StoreKind::Vending, "Prontera Market S", now)]));
         assert_eq!(w.pending(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An item named in another language of the client is the item under its English name,
+    /// letter for letter only; English names stay what they were, also where another language
+    /// calls a different item so.
+    #[test]
+    fn items_named_in_other_languages() {
+        let mut db = Prices::embedded();
+        assert_eq!(market_item("Nordfeld-Bier", &mut db).as_deref(), Some("Nordfeld Beer"));
+        assert_eq!(market_item("Roter Trank", &mut db).as_deref(), Some("Red Potion"));
+        assert_eq!(market_item("Potion rouge", &mut db).as_deref(), Some("Red Potion"));
+        assert_eq!(market_item("+7 Nordfeld-Bier", &mut db).as_deref(), Some("+7 Nordfeld Beer"));
+        assert_eq!(market_item("Red Potion", &mut db).as_deref(), Some("Red Potion"));
+        assert_eq!(db.foreign_item("Elunium"), None, "an English name stays English");
+        // Every foreign name that is an English item's too is that English item.
+        let foreign = include_str!("../assets/roz_items_lang.tsv");
+        for l in foreign.lines().filter(|l| !l.starts_with('#')).take(4000) {
+            let mut f = l.split('\t');
+            let (Some(_), Some(_), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+            if let Some(en) = db.exact_game_item(name) {
+                assert_eq!(db.foreign_item(name), None, "{name} is the English {en}");
+            }
+        }
     }
 
     #[test]

@@ -527,6 +527,46 @@ pub fn find(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), 
     find_in(table(), img, text, x_range, top_range, ink)
 }
 
+/// [`find`] for several texts at once, the band of columns built once: which of `texts` stands
+/// first (by cell top, then pen, then its place in `texts`) and where. For the titles of the
+/// stores in every language of the client, looked for anywhere in a window
+/// (`market_ocr::store_title_drawn`): seventeen texts cost about what one does with [`find`].
+pub fn find_any(img: &Rgba, texts: &[&str], x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(usize, i32, i32)> {
+    let t = table();
+    let comps: Vec<(usize, i32, Vec<u16>, i32)> = texts.iter().enumerate().filter_map(|(i, s)| composite_in(t, s).map(|(lo, c, adv)| (i, lo, c, adv))).filter(|(_, _, c, _)| c.iter().any(|&v| v != 0)).collect();
+    let lo_min = comps.iter().map(|c| c.1).min()?;
+    let (ta, tb) = top_range;
+    let x0 = (x_range.0 + lo_min).max(0);
+    let x1 = comps.iter().map(|(_, lo, c, _)| x_range.1 - 1 + lo + c.len() as i32).max()?.min(img.w as i32);
+    if x0 >= x1 || ta >= tb {
+        return None;
+    }
+    let mut band = Band::new(t.cell, img, ink, x0, x1, ta);
+    for top in ta..tb {
+        if top > ta {
+            band.down();
+        }
+        for pen in x_range.0..x_range.1 {
+            for (i, lo, comp, adv) in &comps {
+                let (n, a) = (comp.len() as i32, pen + lo);
+                if a < x0 || a + n > x1 {
+                    continue;
+                }
+                let cols = &band.cols[(a - x0) as usize..(a - x0 + n) as usize];
+                let zone = ((adv - LEFT - lo).max(0) as usize)..((adv - lo).min(n) as usize);
+                if cols[..zone.start] != comp[..zone.start] || cols[zone.end..] != comp[zone.end..] {
+                    continue;
+                }
+                let (got, want) = (&cols[zone.clone()], &comp[zone.clone()]);
+                if t.overhangs.iter().any(|o| got.iter().zip(want).zip(&o[LEFT as usize - got.len()..]).all(|((&g, &w), &m)| g == w | m)) {
+                    return Some((*i, pen, top));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// [`find`] for a label of the status window ("Str", "Agi" ..), in its bold font
 /// ([`STATUS_LABELS`]).
 pub fn find_status_label(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {

@@ -755,6 +755,7 @@ Zweihander	Two-Handed Sword
 [Costume] Cross Hat (Bound)	Costume
 [Costume] Crown	Costume
 [Costume] Crown (Bound)	Costume
+[Costume] Crown of Will (Bound)	Costume
 [Costume] Cube Mask (Mid) (Bound)	Costume
 [Costume] Cube Mask (Middle)	Costume
 [Costume] Cute Green Ribbon	Costume
@@ -784,6 +785,8 @@ Zweihander	Two-Handed Sword
 [Costume] Deviruchi Cap (Bound)	Costume
 [Costume] Deviruchi Headphones	Costume
 [Costume] Deviruchi Headphones (Bound)	Costume
+[Costume] Deviruchi Party	Costume
+[Costume] Deviruchi Party (Bound)	Costume
 [Costume] Diabolic Headphones	Costume
 [Costume] Diabolic Headphones (Bound)	Costume
 [Costume] Diabolic Rock Guitar	Costume
@@ -844,6 +847,7 @@ Zweihander	Two-Handed Sword
 [Costume] Electro Two-Side Up Hair (Bound)	Costume
 [Costume] Elven Ears	Costume
 [Costume] Elven Ears (Bound)	Costume
+[Costume] Eremes Guile's Scarf (Bound)	Costume
 [Costume] Evil Druid Hat	Costume
 [Costume] Evil Druid Hat (Bound)	Costume
 [Costume] Evil Wing	Costume
@@ -1220,6 +1224,8 @@ Zweihander	Two-Handed Sword
 [Costume] Opera Masque (Bound)	Costume
 [Costume] Orbiting Skull	Costume
 [Costume] Orbiting Skull (Bound)	Costume
+[Costume] Ordinary Black Magician Hat	Costume
+[Costume] Ordinary Black Magician Hat (Bound)	Costume
 [Costume] Over Protector	Costume
 [Costume] Over Protector (Bound)	Costume
 [Costume] Pagdaya	Helmet
@@ -1559,6 +1565,7 @@ Zweihander	Two-Handed Sword
 [Costume] Twin Peaks (Bound)	Costume
 [Costume] Type-14 Rainbow Wings	Costume
 [Costume] Type-14 Rainbow Wings (Bound)	Costume
+[Costume] Uriel's Wings (Bound)	Costume
 [Costume] Valkyrie Curse Bright	Costume
 [Costume] Valkyrie Curse Bright (Bound)	Costume
 [Costume] Valkyrie's Wings	Costume
@@ -1626,6 +1633,10 @@ Zweihander	Two-Handed Sword
 [Costume] Wind of the Prairie (Bound)	Costume
 [Costume] Wing of Raguel	Costume
 [Costume] Wing of Raguel (Bound)	Costume
+[Costume] Witch's Broom	Costume
+[Costume] Witch's Broom (Bound)	Costume
+[Costume] Witch's Cloak	Costume
+[Costume] Witch's Cloak (Bound)	Costume
 [Costume] Wizard Hat	Costume
 [Costume] Wizard Hat (Bound)	Costume
 [Costume] Wolf Masquerade	Costume
