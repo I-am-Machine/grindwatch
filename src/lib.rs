@@ -39,6 +39,7 @@ pub mod minimap;
 pub mod market;
 pub mod market_net;
 pub mod market_ocr;
+pub mod marketcheck;
 pub mod marketrec;
 pub mod marketreport;
 pub mod market_server;

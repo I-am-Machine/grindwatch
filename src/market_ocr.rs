@@ -4899,6 +4899,12 @@ impl ShopWatch {
         self.session.is_some() || self.search.key.is_some()
     }
 
+    /// Whether the store being looked at is the player's own (its rows go to no market, nor its
+    /// pictures to the server).
+    pub fn at_own_store(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.own)
+    }
+
     /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
     /// returns lines in its pixels). `capture`: a tuning picture may be made.
     ///
