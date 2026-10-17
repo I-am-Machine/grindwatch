@@ -3372,12 +3372,16 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> (Vec<String>, bool) {
         rows.push(row);
     }
     rows.sort_by(|a, b| cy(a[0]).total_cmp(&cy(b[0])));
-    // The boxes: rows 15 px apart go together. (top, one row of text only, the option)
+    // The boxes: rows 15 px apart go together, starting where the box's first row does (a
+    // wrapped option goes on at the box's left edge). Not a market sign's text the window lets
+    // through beside the box: "Non" 31 px left of "Physical Damage to Normal Enemies +5%" and
+    // 8 px lower made one box of the two, no option, and Jaypie's +10 Wire Whip went out with two
+    // of its three options (17.10.2026 14:42:17). (top, one row of text only, the option)
     let mut boxes: Vec<(f32, bool, Option<String>)> = Vec::new();
     let mut i = 0;
     while i < rows.len() {
         let mut j = i + 1;
-        while j < rows.len() && cy(rows[j][0]) - cy(rows[j - 1][0]) <= 20.0 {
+        while j < rows.len() && cy(rows[j][0]) - cy(rows[j - 1][0]) <= 20.0 && (rows[j][0].x - rows[i][0].x).abs() <= 6.0 {
             j += 1;
         }
         // A line as tall as two rows is a box's whole text (see `read_option_boxes`).
@@ -6786,6 +6790,32 @@ impl SearchWatch {
         let row = StoreRow { lines: Vec::new(), ..with_window(base, &x.info) };
         ok.then(|| (SearchOffer { kind, shop: r.shop.clone(), row }, pick, sig.clone()))
     }
+
+    /// [`SearchWatch::tie`] where the search changed since it was read (the mouse moved over it):
+    /// the row picked now as [`SearchWatch::picked_in`] tells it from the frame.
+    fn tie_moved(&self, r: &SearchRow, now: f64, gear: fn(&str) -> Option<bool>) -> Option<(SearchOffer, SearchPick, String)> {
+        let sig = self.last_item.as_ref()?;
+        let x = self.seen.iter().find(|x| &x.sig == sig)?;
+        let kind = self.kind?;
+        let pick = search_pick(r);
+        let ok = !x.taken && now - x.at <= SEARCH_TIE_SECS && x.pick.as_ref() == Some(&pick) && same_piece(&r.row.item, &x.info.item) && search_gear(r, gear) != Some(false);
+        let row = StoreRow { lines: Vec::new(), ..with_window(r.row.clone(), &x.info) };
+        ok.then(|| (SearchOffer { kind, shop: r.shop.clone(), row }, pick, sig.clone()))
+    }
+
+    /// The row picked in `frame` where the search changed since it was read: the row on light
+    /// blue now where the search was read, a row the reads of its page confirmed, whose price the
+    /// pixels show there now. The mouse rests on the search while the item window opens, and the
+    /// game's tooltip moves with it: Jaypie's search changed between nearly every two scans
+    /// (17.10.2026 14:42:58), so a piece whose row had to be read in the same picture as its item
+    /// window (for its slots too) went nowhere.
+    fn picked_in(&self, frame: &Rgba) -> Option<SearchRow> {
+        let k = self.key?;
+        let crop = frame.crop(k.x as i32, k.y as i32, k.w, k.h);
+        let index = search_picked(&crop, self.head)?;
+        let row = self.rows.iter().zip(&self.sure).find(|(r, &sure)| sure && r.index == index).map(|(r, _)| r).or_else(|| self.page.iter().find(|r| r.index == index))?;
+        (search_pixel_price(&crop, self.head, index, &mut None) == Some(row.row.price)).then(|| row.clone())
+    }
 }
 
 /// The panels of a picture (those the scan found, see [`with_flat_panels`]) and their pixels, to
@@ -6799,16 +6829,29 @@ fn panel_prints(frame: &Rgba, panels: &[Panel]) -> Vec<(Rect, u64)> {
 /// a row leaves the mouse on it, and the game's tooltip of the row under the mouse lies over the
 /// row's item ("Hill Patrol Boots [1]"), so the row whose item window opens is the one not read
 /// then (Jaypie's ten item windows of +7 Hill Patrol Boots and Guard's Boots, 17.10.2026 12:09:
-/// none went with a row). Only while every row both confirm is the same in both (the same store,
-/// item, cards, amount and price at the same place): another page or another search shows other
-/// rows. Returns the rows by their place, which are sure, which titled, and how many came from
-/// the reads before.
-fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[bool]) -> (Vec<SearchRow>, Vec<bool>, Vec<bool>, usize) {
+/// none went with a row). Only while the page is the same ([`PageIs::Same`]): every row both
+/// confirm is the same in both (the same store, item, cards, amount and price at the same place),
+/// or, where this read confirms none of them, the prices the pixels show (`priced`, by place)
+/// are those of the page's rows there, at least one of them: another page or another search
+/// shows other rows. Jaypie's clicks (17.10.2026 14:42:57) left the cursor on the picked row's
+/// title and the tooltip on the row above for every read until the item window opened; with no
+/// row confirmed then, the page was forgotten and no item window went with a row. Returns the
+/// rows by their place, which are sure, which titled, how many came from the reads before, and
+/// what this read says of the page.
+fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[bool], priced: &[Option<u64>]) -> (Vec<SearchRow>, Vec<bool>, Vec<bool>, usize, PageIs) {
     let same = |a: &SearchRow, b: &SearchRow| a.shop == b.shop && a.row.item == b.row.item && a.row.cards == b.row.cards && a.row.amount == b.row.amount && a.row.price == b.row.price;
     let both: Vec<(&SearchRow, &SearchRow)> = rows.iter().zip(sure).filter(|(_, &k)| k).filter_map(|(r, _)| page.iter().find(|p| p.index == r.index).map(|p| (r, p))).collect();
+    let prices: Vec<bool> = page.iter().filter_map(|p| priced.get(p.index).copied().flatten().map(|v| v == p.row.price)).collect();
+    let is = if both.iter().any(|(r, p)| !same(r, p)) || prices.contains(&false) {
+        PageIs::Other
+    } else if !both.is_empty() || !prices.is_empty() {
+        PageIs::Same
+    } else {
+        PageIs::Unknown
+    };
     let mut out: Vec<(SearchRow, bool, bool)> = rows.iter().zip(sure).zip(titled).map(|((r, &k), &t)| (r.clone(), k, t)).collect();
     let mut carried = 0;
-    if !both.is_empty() && both.iter().all(|(r, p)| same(r, p)) {
+    if is == PageIs::Same {
         for p in page {
             // Its lines were another read's.
             let before = (SearchRow { row: StoreRow { lines: Vec::new(), ..p.row.clone() }, ..p.clone() }, true, true);
@@ -6827,7 +6870,19 @@ fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[
         k.push(sure);
         t.push(titled);
     }
-    (r, k, t, carried)
+    (r, k, t, carried, is)
+}
+
+/// What a read of the Shop Search says of the page the reads before confirmed (see
+/// [`merged_page`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageIs {
+    Same,
+    /// A row or a price at a place of the page's rows is another one.
+    Other,
+    /// Nothing at the page's rows' places read: the cursor and the tooltip over the rows, the
+    /// prices too.
+    Unknown,
 }
 
 /// The Shop Search's picked row whose item no read showed: the game's tooltip lay over it from the
@@ -6955,8 +7010,14 @@ impl ShopWatch {
             // clicked) as the reads before showed them, while the page is the same.
             let at = (area.x as f32 + scan.head.0, area.y as f32 + scan.head.1);
             let same_page = (s.page_at.0 - at.0).abs() <= 1.0 && (s.page_at.1 - at.1).abs() <= 1.0;
-            let (rows, sure, titled, carried) = merged_page(if same_page { &s.page } else { &[] }, &scan.rows, &sure, &titled);
-            s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
+            let mut cells = Some(prices.to_vec());
+            let priced: Vec<Option<u64>> = (0..SEARCH_ROWS).map(|k| search_pixel_price(crop, scan.head, k, &mut cells)).collect();
+            let (rows, sure, titled, carried, is) = merged_page(if same_page { &s.page } else { &[] }, &scan.rows, &sure, &titled, &priced);
+            // A read that confirms nothing of the page (no row sure, no price seen) keeps it for
+            // the next read.
+            if !(same_page && is == PageIs::Unknown && !sure.contains(&true)) {
+                s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
+            }
             s.page_at = at;
             s.sure = sure;
             s.titled = titled.clone();
@@ -7042,13 +7103,19 @@ impl ShopWatch {
                 Some(x) => (x.key, x.fp, x.at, x.taken) = (area, fp, now, taken),
                 None => {
                     // The row picked now: as the search was read, or, where it changed since (a
-                    // cursor over it), the one on light blue now among the rows read.
-                    let row = match s.key {
-                        _ if current => s.picked,
-                        Some(k) => search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().position(|r| r.index == k)),
-                        None => None,
+                    // cursor over it), the one on light blue now: a row of the page whose price
+                    // the frame shows there (`picked_in`), else among the rows read.
+                    let (pick, pick_sure) = match s.key {
+                        _ if current => (s.picked.map(|k| search_pick(&s.rows[k])), s.picked.is_some_and(|k| s.sure[k])),
+                        Some(k) => match s.picked_in(frame) {
+                            Some(r) => (Some(search_pick(&r)), true),
+                            None => {
+                                let row = search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().position(|r| r.index == k));
+                                (row.map(|k| search_pick(&s.rows[k])), row.is_some_and(|k| s.sure[k]))
+                            }
+                        },
+                        None => (None, false),
                     };
-                    let (pick, pick_sure) = (row.map(|k| search_pick(&s.rows[k])), row.is_some_and(|k| s.sure[k]));
                     s.seen.push(ItemSeen { info: i.clone(), sig: sig.clone(), key: area, fp, at: now, taken, pick, pick_sure, snap: panel_prints(frame, panels), first: now, thumb: thumb(frame) });
                     if s.seen.len() > ITEMS_SEEN {
                         s.seen.remove(0);
@@ -7070,7 +7137,8 @@ impl ShopWatch {
         // is taken too (`told`: a note of this read says what the piece lacks already).
         let (mut news, mut told) = (false, false);
         let mut reread = None;
-        if let Some((o, pick, sig)) = s.tie(now, gear).filter(|_| current) {
+        let tied = if current { s.tie(now, gear) } else { s.picked_in(frame).and_then(|r| s.tie_moved(&r, now, gear)) };
+        if let Some((o, pick, sig)) = tied {
             let k = match s.pieces.iter().position(|p| p.pick == pick) {
                 Some(k) => k,
                 None => {
@@ -8047,6 +8115,36 @@ pub(crate) mod tests {
         assert!(same_piece("+7 Arc Wand", "+7 Arc Wand") && !same_piece("Arc Wand", "Wand"));
         // A row of another refine is another piece (see `an_item_window_goes_with_the_row_of_its_refine`).
         assert!(!same_piece("+7 Arc Wand", "Arc Wand"));
+    }
+
+    /// A market sign's text the window lets through beside an option box ("Non" of "Nordfeld ...",
+    /// 31 px left of the box's text and 8 px lower) is no row of that box: Jaypie's +10 Wire Whip
+    /// of the Shop Search went out with two of its three options (1017-1442172-w0, the OCR's lines
+    /// as read live, 17.10.2026 14:42:17).
+    #[test]
+    fn a_signs_text_beside_an_option_box_is_not_part_of_it() {
+        let mut db = Prices::embedded();
+        let lines = real(&[
+            (216.0, 38.0, 13.0, "+10 Wire Whip"),
+            (220.0, 61.0, 13.0, "A whip made entirely of iron."),
+            (220.0, 98.0, 13.0, "Type : Whip"),
+            (220.0, 117.0, 10.0, "ATK : 95"),
+            (220.0, 135.0, 13.0, "Weight :"),
+            (273.0, 136.0, 10.0, "100"),
+            (11.0, 148.0, 13.0, "Lfo LEAVE OFFE..."),
+            (220.0, 154.0, 13.0, "Weapon Level :"),
+            (220.0, 173.0, 13.0, "Required Level :"),
+            (313.0, 174.0, 10.0, "16"),
+            (220.0, 192.0, 13.0, "Equippable by : Dancer Class"),
+            (107.0, 337.0, 10.0, "Non"),
+            (138.0, 270.0, 13.0, "ATK +18"),
+            (138.0, 299.0, 13.0, "CRI +5"),
+            (138.0, 328.0, 13.0, "Physical Damage to Normal Enemies +5%"),
+        ]);
+        let info = parse_item_info(&lines, &mut db).expect("the whip's item window");
+        assert_eq!(info.item, "+10 Wire Whip");
+        assert_eq!(info.affixes, ["ATK +18", "CRI +5", "Physical Damage to Normal Enemies +5%"]);
+        assert!(!info.unread);
     }
 
     /// Item windows as Windows OCR read them on the user's PC, inside a panel with other windows
@@ -13096,6 +13194,57 @@ mod search_tests {
         let mut out = Vec::new();
         for k in 0..3 {
             out.extend(w.scan(&g, 20.0 + k as f64, &mut db, false, &mut ocr).search);
+        }
+        assert!(!out.iter().any(|o| o.row.item.contains("Ring")), "{out:?}");
+    }
+
+    /// Jaypie's clicks (17.10.2026 14:42:58): the cursor and the tooltip over the rows in every read
+    /// from the click to the item window, no row read for sure then, and the mouse moving on, so
+    /// the search never looked as read when the item window was. The page stays known by its prices,
+    /// the picked row by its light blue and its price in the picture of the moment.
+    #[test]
+    fn a_ring_goes_out_while_the_mouse_moves_over_the_search() {
+        let mut db = Prices::embedded();
+        let mut f = world(1000, 760);
+        let search = search_window(&mut f, 200, 150, &rows(), None);
+        let mut w = watch();
+        let mut ocr = ocr_for(&f, std::slice::from_ref(&search));
+        assert_eq!(w.scan(&f, 10.0, &mut db, false, &mut ocr).search.len(), 2, "the cards");
+        // The cursor over every row's title (the mouse at `x`), row `picked` on light blue.
+        let clicked = |rows: &[(&'static str, &'static str, u32, u64)], picked: usize, x: u32, item: Option<&str>| {
+            let mut g = world(1000, 760);
+            let search = search_window(&mut g, 200, 150, rows, Some(picked));
+            for k in 0..rows.len() as u32 {
+                fill(&mut g, x, 150 + 15 + 25 * k + 8, 4, 8, [0, 0, 0]);
+            }
+            let mut windows = vec![search];
+            if let Some(option) = item {
+                windows.push(item_window(&mut g, 640, 120, "Subjugation Team's Ring", &[option]));
+            }
+            (g, windows)
+        };
+        let (mut out, mut notes) = (Vec::new(), Vec::new());
+        let (g, windows) = clicked(&rows(), 2, 200, None);
+        let mut ocr = ocr_for(&g, &windows);
+        let o = w.scan(&g, 11.0, &mut db, false, &mut ocr);
+        assert!(o.notes.iter().any(|n| n.contains("0 nicht sicher") && n.contains("verdeckte Zeilen vom Lesen davor, markiert: Shop C")), "{:#?}", o.notes);
+        for (k, x) in [204, 208, 212, 216].into_iter().enumerate() {
+            let (g, windows) = clicked(&rows(), 2, x, Some("MDEF +2"));
+            let mut ocr = ocr_for(&g, &windows);
+            let o = w.scan(&g, 12.0 + k as f64, &mut db, false, &mut ocr);
+            out.extend(o.search);
+            notes.extend(o.notes);
+        }
+        let got: Vec<(&str, &str, u64, &Vec<String>)> = out.iter().map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, &o.row.affixes)).collect();
+        assert_eq!(got, [("Shop C", "Subjugation Team's Ring", 850_000, &vec!["MDEF +2".to_string()])], "{notes:#?}");
+        // The next page at the same place, its prices others: the rows before are not its rows,
+        // and its picked ring under the cursor is not known.
+        let next = vec![("Shop E", "Hydra Card", 1, 400_000), ("Shop F", RING, 1, 900_000), ("Shop G", RING, 1, 950_000), ("Shop H", "Hydra Card", 1, 420_000)];
+        let mut out = Vec::new();
+        for (k, x) in [200, 204, 208, 212].into_iter().enumerate() {
+            let (g, windows) = clicked(&next, 2, x, Some("MDEF +5"));
+            let mut ocr = ocr_for(&g, &windows);
+            out.extend(w.scan(&g, 30.0 + k as f64, &mut db, false, &mut ocr).search);
         }
         assert!(!out.iter().any(|o| o.row.item.contains("Ring")), "{out:?}");
     }
