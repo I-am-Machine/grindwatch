@@ -428,9 +428,9 @@ fn a_hunting_character_is_read_and_others_finds_are_not_its_loot() {
     let root = p.window(&[fixture("jagd_autohunt_sograt_1.png"), fixture("jagd_autohunt_sograt_2.png")], 5.0);
     let started = Instant::now();
     // At least 20 s, so others' finds had time to be (wrongly) taken as its loot, and until the
-    // second picture's SP are read: on a busy PC (all tests of a release at once) that can take
-    // longer.
-    let want = [("name", serde_json::json!(real("JustSage"))), ("sp", serde_json::json!([73, 260]))];
+    // second picture's SP and the map (two reads to confirm it) are read: on a busy PC (all tests
+    // of a release at once) that can take longer.
+    let want = [("name", serde_json::json!(real("JustSage"))), ("sp", serde_json::json!([73, 260])), ("map", serde_json::json!("Sograt Desert (moc_fild13)"))];
     let code = p.run(&root, 60, |p| started.elapsed() > Duration::from_secs(20) && p.reads(&want));
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let result = p.result();
