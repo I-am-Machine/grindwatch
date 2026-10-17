@@ -4008,6 +4008,29 @@ struct Session {
     /// one picked), with their slots: when the store closes, one goes to the last piece of its
     /// item without a window (see [`last_windows`]).
     strays: Vec<(ItemInfo, Option<SlotRead>)>,
+    /// Crafted rows whose maker the client showed only as its stand-in so far
+    /// ([`crate::market::nameless_maker`]): they become pieces once a read shows the maker;
+    /// those still waiting when the store closes are noted.
+    maker_wait: Vec<MakerWait>,
+}
+
+/// A crafted row of a store whose maker the client had not loaded yet (see [`Session::maker_wait`]).
+#[derive(Clone, Debug)]
+struct MakerWait {
+    /// The item ("Embryo"), or for a row that cut the maker's name ([`CutRow`]) the name as shown.
+    item: String,
+    price: u64,
+    cut: bool,
+}
+
+/// Notes a crafted row whose maker the client shows as its stand-in ("Nameless") as waiting for
+/// the maker, once per store visit.
+fn wait_for_maker(s: &mut Session, r: &StoreRow, cut: bool, out: &mut Outcome) {
+    if s.maker_wait.iter().any(|w| w.item == r.item && w.price == r.price && w.cut == cut) {
+        return;
+    }
+    s.maker_wait.push(MakerWait { item: r.item.clone(), price: r.price, cut });
+    out.notes.push(format!("zurückgehalten: Hersteller vom Client noch nicht geladen (\"Nameless\"): {} ({} z)", r.item, zeny(r.price)));
 }
 
 /// A piece of equipment in a store: a row of an item that can carry random options or
@@ -4657,7 +4680,7 @@ fn piece_row(p: &Piece) -> StoreRow {
         if p.cut.is_some() && !c.item.is_empty() {
             row.item = c.item.clone();
         }
-        affixes.push(format!("Hergestellt von {}", c.maker));
+        affixes.push(format!("{}{}", crate::market::MADE_BY, c.maker));
         affixes.extend(c.stars.iter().chain(c.element.iter()).cloned());
     }
     if let Some((options, cards)) = &p.window {
@@ -4935,6 +4958,10 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
     if !s.undecided.is_empty() {
         out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
     }
+    if !s.maker_wait.is_empty() {
+        let text: Vec<String> = s.maker_wait.iter().map(|w| format!("{} ({} z)", w.item, zeny(w.price))).collect();
+        out.notes.push(format!("verworfen: {} hergestellte Zeilen, kein Lesen zeigte den Hersteller (der Client zeigte \"Nameless\"): {}", text.len(), text.join(", ")));
+    }
     // Rows and pieces no read named the merchant with: the server keeps no price without one.
     let unnamed: Vec<String> = s
         .nameless
@@ -5069,7 +5096,7 @@ fn maker_key(m: &str) -> String {
 /// number of pieces. While the client's descriptions are being read (`ready` false), a row they
 /// have to tell goes nowhere yet: the read waits in the session ([`Session::undecided`]).
 /// Returns the piece of each row of `rows`, and of each crafted row (`crafted`, then `cut`: those
-/// whose row cut the maker's name).
+/// whose row cut the maker's name; none while the client shows its maker as "Nameless").
 #[allow(clippy::too_many_arguments)]
 fn take_rows(
     s: &mut Session,
@@ -5081,7 +5108,7 @@ fn take_rows(
     cut: &[(StoreRow, CutRow)],
     next: &mut u64,
     out: &mut Outcome,
-) -> (Vec<Option<u64>>, Vec<u64>) {
+) -> (Vec<Option<u64>>, Vec<Option<u64>>) {
     let mut plain = Vec::new();
     let mut ids = Vec::new();
     let mut undecided = Vec::new();
@@ -5127,14 +5154,32 @@ fn take_rows(
         }
     }
     let mut crafted_ids = Vec::new();
+    // A crafted row whose maker the client has not loaded yet ("Nameless") is no piece: a read
+    // a moment later shows the maker, and that row is the piece.
     for (k, (r, c)) in crafted.iter().enumerate() {
+        if crate::market::nameless_maker(&c.maker) {
+            wait_for_maker(s, r, false, out);
+            crafted_ids.push(None);
+            continue;
+        }
         let nth = crafted[..k].iter().filter(|(o, oc)| o.item == r.item && o.price == r.price && maker_key(&oc.maker) == maker_key(&c.maker)).count();
-        crafted_ids.push(add_piece(s, r.clone(), nth, Some(c.clone()), None, next, out));
+        crafted_ids.push(Some(add_piece(s, r.clone(), nth, Some(c.clone()), None, next, out)));
     }
     for (k, (r, c)) in cut.iter().enumerate() {
+        if crate::market::nameless_maker(&c.name.maker) {
+            wait_for_maker(s, r, true, out);
+            crafted_ids.push(None);
+            continue;
+        }
         let nth = cut[..k].iter().filter(|(o, _)| o.item == r.item && o.price == r.price).count();
-        crafted_ids.push(add_piece(s, r.clone(), nth, Some(c.crafted()), Some(c.clone()), next, out));
+        crafted_ids.push(Some(add_piece(s, r.clone(), nth, Some(c.crafted()), Some(c.clone()), next, out)));
     }
+    // Rows that waited for their maker and whose piece a read with the maker made since: the
+    // same item, or for a row cut short on one side the same price (the whole maker may cut a
+    // row the stand-in did not, or the other way round: a forged Stunner at 65.000.000 z,
+    // 17.10.2026 14:27:20).
+    let pieces = &s.pieces;
+    s.maker_wait.retain(|w| !pieces.iter().any(|p| p.crafted.is_some() && p.row.price == w.price && (w.cut || p.cut.is_some() || p.row.item == w.item)));
     // The read waits for the descriptions as a whole (rows and pieces already taken are not
     // taken twice); a later read of the store takes its place.
     if undecided.is_empty() {
@@ -5157,7 +5202,8 @@ fn may_show(p: &Piece, info: &ItemInfo) -> bool {
     let (Some(c), Some(m)) = (&p.crafted, &info.maker) else {
         return p.crafted.is_none() && info.maker.is_none() && same_piece(&p.row.item, &info.item);
     };
-    if c.stars != info.stars || c.element != info.element {
+    // A window whose maker the client has not loaded yet tells no piece's.
+    if c.stars != info.stars || c.element != info.element || crate::market::nameless_maker(m) {
         return false;
     }
     let (refine, base) = split_refine(&info.item);
@@ -5933,6 +5979,7 @@ impl ShopWatch {
                         slots_needed: !self.slots_off && enchant_pictures().is_some(),
                         unread: Vec::new(),
                         strays: Vec::new(),
+                        maker_wait: Vec::new(),
                     }
                 }
             };
@@ -5987,7 +6034,7 @@ impl ShopWatch {
             s.picked_piece = scan
                 .selected
                 .and_then(|i| ids.get(i).copied().flatten())
-                .or_else(|| made.iter().zip(&crafted_ids).find(|(c, _)| c.0.lines.iter().any(|i| band_lines.contains(i))).map(|(_, id)| *id));
+                .or_else(|| made.iter().zip(&crafted_ids).find(|(c, _)| c.0.lines.iter().any(|i| band_lines.contains(i))).and_then(|(_, id)| *id));
             let row_lines: Vec<&[usize]> = scan.rows.iter().map(|r| &r.lines[..]).chain(made.iter().map(|c| &c.0.lines[..])).collect();
             s.content = rows_part(&lines, &row_lines, &area);
             s.content_fp = parts_fp(frame, &s.content);
@@ -11082,6 +11129,62 @@ pub(crate) mod tests {
         let all: Vec<(String, u64, Vec<String>)> = got(&a).into_iter().chain(got(&b)).collect();
         assert!(all.contains(&("Embryo".to_string(), 55_555, strings(&["Hergestellt von Bandito"]))), "{all:?}");
         assert!(!a.checked.iter().chain(&b.checked).any(|(i, _)| i == "Embryo"), "no window was read");
+    }
+
+    /// A brewed item whose maker the client has not loaded yet: the row shows "Nameless"
+    /// (MSI_NAMELESS_USER), a read later the maker (Sell.all.and.Nothing's Embryo and Blue Potion,
+    /// 17.10.2026 15:34:54 and :55, both went out twice). It goes out once, with its maker; one
+    /// whose maker never showed goes nowhere, and the log says so.
+    #[test]
+    fn a_brewed_item_waits_for_its_maker_while_the_client_shows_nameless() {
+        let mut db = Prices::embedded();
+        let mut lines = forge_store();
+        lines[1].text = "NamelesssEmbryo".into();
+        lines[2].text = "60,000 z".into();
+        let crafted = crafted_rows(&lines, &parse_store(&lines, &mut db), &mut db);
+        assert_eq!(crafted.iter().map(|(r, c)| (r.item.as_str(), c.maker.as_str())).collect::<Vec<_>>()[0], ("Embryo", "Nameless"));
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 10.0);
+        let b = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 10.5);
+        let waits: Vec<&String> = a.notes.iter().chain(&b.notes).filter(|n| n.starts_with("zurückgehalten: Hersteller vom Client noch nicht geladen")).collect();
+        assert_eq!(waits, ["zurückgehalten: Hersteller vom Client noch nicht geladen (\"Nameless\"): Embryo (60.000 z)"]);
+        lines[1].text = "Fresh2SellsEmbryo".into();
+        let c = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 11.0);
+        let d = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 12.0);
+        let mut notes = Vec::new();
+        let mut all: Vec<(String, u64, Vec<String>)> = [&a, &b, &c, &d].into_iter().flat_map(got).collect();
+        for t in [13.0, 13.5, 14.0] {
+            let o = look_at(&mut w, &mut db, &[], None, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        let embryos: Vec<_> = all.into_iter().filter(|r| r.0 == "Embryo").collect();
+        assert_eq!(embryos, [("Embryo".to_string(), 60_000, strings(&["Hergestellt von Fresh2Sell"]))]);
+        assert!(!notes.iter().any(|n| n.contains("Hersteller")), "{notes:?}");
+        // The client never showed the maker before the store closed: nothing, and a note.
+        lines[1].text = "NamelesssEmbryo".into();
+        let mut w = watch();
+        let mut notes = Vec::new();
+        let mut all = Vec::new();
+        for (t, wins) in [(10.0, vec![(STORE, lines.clone())]), (10.5, vec![(STORE, lines.clone())]), (11.0, vec![]), (11.5, vec![]), (12.0, vec![])] {
+            let o = look_at(&mut w, &mut db, &wins, None, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        assert!(!all.iter().any(|r| r.0 == "Embryo"), "{all:?}");
+        assert!(notes.contains(&"verworfen: 1 hergestellte Zeilen, kein Lesen zeigte den Hersteller (der Client zeigte \"Nameless\"): Embryo (60.000 z)".to_string()), "{notes:?}");
+    }
+
+    /// The client's stand-in for a maker not loaded yet, in every language of its message table,
+    /// also cut short by a row; real makers are none.
+    #[test]
+    fn the_clients_stand_in_for_a_maker_is_no_maker() {
+        for m in ["Nameless", "Unbekannt", "Sans nom", "Sin nombre", "İsimsiz", "Nameless...", "NAMELESS"] {
+            assert!(crate::market::nameless_maker(m), "{m}");
+        }
+        for m in ["Fresh2Sell", "Namelessa", "Nameles", "AlixFey", "Merch_Tali", ""] {
+            assert!(!crate::market::nameless_maker(m), "{m}");
+        }
     }
 
     /// The item window of a forged piece read before its store's row, and closed before the
