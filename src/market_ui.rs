@@ -311,18 +311,18 @@ fn offer_place(o: &Offer) -> Option<String> {
 }
 
 /// Who sent an offer, which the server tells its operator only (`Offer::reader`, `Offer::install`):
-/// "von Jaypee", the character whose game window read it; without one the sending tracker ("von
-/// deinem Tracker" for this PC's `own_install`); with the hover text. `None` on every other
-/// market page.
+/// "Jaypee", the character whose game window read it; without one the sending tracker ("deinem
+/// Tracker" for this PC's `own_install`, else "Tracker d1aa89c6"); with the hover text. Shown as
+/// "gesendet von …" (see [`sender_job`]). `None` on every other market page.
 fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
     if o.install.is_empty() {
         return None;
     }
     let own = own_install.starts_with(o.install.as_str());
     let label = match (o.reader.trim(), own) {
-        ("", true) => "von deinem Tracker".to_string(),
-        ("", false) => format!("von Tracker {}", o.install),
-        (r, _) => format!("von {r}"),
+        ("", true) => "deinem Tracker".to_string(),
+        ("", false) => format!("Tracker {}", o.install),
+        (r, _) => r.to_string(),
     };
     let who = if own { format!("deinem Tracker ({})", o.install) } else { format!("dem Tracker {}", o.install) };
     let char = match o.reader.trim() {
@@ -330,6 +330,15 @@ fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
         r => format!("Gelesen im Spielfenster von {r}."),
     };
     Some((label, format!("Gesendet von {who}. {char} Das siehst nur du, als Betreiber des Marktservers.")))
+}
+
+/// The line under the merchant with who sent the offer (`who` of [`offer_sender`]): "gesendet
+/// von" muted, the character in the text's colour, so it does not pass for the merchant.
+fn sender_job(who: &str, size: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append("gesendet von ", 0.0, egui::TextFormat { font_id: reg(size), color: MUTED, ..Default::default() });
+    job.append(who, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
+    job
 }
 
 /// Whether [`offer_place`] names where the store was opened.
@@ -1322,7 +1331,7 @@ impl App {
             parts.push(ago(o.seen_at));
             // Whose tracker sent it: on the server's own PC only.
             let sender = offer_sender(o, &st.cfg.install_id);
-            parts.extend(sender.as_ref().map(|s| s.0.clone()));
+            parts.extend(sender.as_ref().map(|s| format!("gesendet von {}", s.0)));
             p.text(Pos2::new(x + what_w, top + 33.0), Align2::LEFT_CENTER, format!(" · {}", parts.join(" · ")), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
             if shows_pos(o) {
@@ -1547,7 +1556,7 @@ impl MarketUi {
                     let piece = self.piece.as_ref().filter(|p| kind.is_none_or(|k| p.kind == k)).map(|p| piece_at(p, &d.offers).map_or_else(|| p.clone(), |i| d.offers[i].clone()));
                     if let Some(piece) = piece {
                         ui.add_space(10.0);
-                        self.piece_card(ui, item, &piece);
+                        self.piece_card(ui, item, &piece, &st.cfg.install_id);
                     }
                     ui.add_space(14.0);
                     App::market_prices(ui, d);
@@ -1661,6 +1670,10 @@ impl MarketUi {
                     if !sub.is_empty() {
                         ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(with_pos_tip(tip, o));
                     }
+                    // Whose tracker sent it, under the merchant: on the server's own PC only.
+                    if let Some((who, tip)) = offer_sender(o, own_install) {
+                        ui.add(egui::Label::new(sender_job(&who, 10.5)).wrap()).on_hover_text(tip);
+                    }
                     for (c, k) in card_counts(&o.cards) {
                         ui.label(RichText::new(card_line(c, k)).font(reg(11.5)).color(CARD)).on_hover_ui(|ui| App::desc_tooltip(ui, c));
                     }
@@ -1689,10 +1702,6 @@ impl MarketUi {
                 let seen = ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(seen_when(o.seen_at)).font(reg(12.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend));
                     ui.add(egui::Label::new(RichText::new(ago(o.seen_at)).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend));
-                    // Whose tracker sent it: on the server's own PC only.
-                    if let Some((who, tip)) = offer_sender(o, own_install) {
-                        ui.add(egui::Label::new(RichText::new(who).font(reg(10.5)).color(MUTED)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip);
-                    }
                 });
                 if opens(seen.response) {
                     clicked = Some(i);
@@ -1722,7 +1731,7 @@ impl MarketUi {
     /// cards and enchantments (their descriptions on hover, unfolded below on a click) and the
     /// free ones. Where no options were read for the piece, the box says so, and how they are
     /// read.
-    fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer) {
+    fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer, own_install: &str) {
         let tex = self.item_icon(ui.ctx(), item);
         let info = itemdesc::get(item);
         let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0);
@@ -1766,6 +1775,10 @@ impl MarketUi {
                         let line = ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
                         if shows_pos(o) {
                             line.on_hover_text(POS_TIP);
+                        }
+                        // Whose tracker sent it: on the server's own PC only.
+                        if let Some((who, tip)) = offer_sender(o, own_install) {
+                            ui.add(egui::Label::new(sender_job(&who, 11.5)).wrap()).on_hover_text(tip);
                         }
                     });
                 });
@@ -2617,7 +2630,7 @@ mod tests {
             ..ring("Seller_1", "", 399_999, &[], "", "prontera market street", 300)
         };
         let mut card = MarketUi::default();
-        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier));
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, SOLDIER, &soldier, ""));
         grindwatch::imageops::save_png_rgba(&path.with_extension("stueck.png"), &img).unwrap();
         // The ring of another recorded window (1016-1016171-w0_panel.png): no option boxes, "INT
         // +1" in the fourth slot, the three before it empty.
@@ -2628,7 +2641,7 @@ mod tests {
             ..ring("Seller_2", "", 990_000, &[], "", "prontera market street", 600)
         };
         let mut card = MarketUi::default();
-        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring));
+        let img = draw_offscreen(560.0, 4, |ui| card.piece_card(ui, RING, &int_ring, ""));
         grindwatch::imageops::save_png_rgba(&path.with_extension("ring.png"), &img).unwrap();
         // And without a piece open: the item's own description at the top (the pictures are
         // the first drawing's textures, loaded anew).
@@ -2670,6 +2683,18 @@ mod tests {
         assert_eq!(piece_at(&offer("Merchant-Seller", 900, &["Poring Card"], 99), &offers), Some(1));
         assert_eq!(piece_at(&offer("Bandito", 900, &[], 10), &offers), None);
         assert_eq!(card_lines(&["Hydra Card".into(), "Poring Card".into(), "Hydra Card".into()]), ["2× Hydra Card", "Poring Card"]);
+    }
+
+    #[test]
+    fn the_sender_is_the_reading_character_else_the_tracker() {
+        let own = "2389f8caaa3bd90358ce53f0e42b3dbb";
+        let from = |reader: &str, install: &str| offer_sender(&Offer { reader: reader.into(), install: install.into(), ..offer("Annex", 100, &[], 10) }, own).map(|s| s.0);
+        assert_eq!(from("Mafioso", "2389f8ca").as_deref(), Some("Mafioso"));
+        assert_eq!(from("Swallnetic", "3e6f8a44").as_deref(), Some("Swallnetic"));
+        assert_eq!(from("", "2389f8ca").as_deref(), Some("deinem Tracker"));
+        assert_eq!(from("", "d1aa89c6").as_deref(), Some("Tracker d1aa89c6"));
+        // Any other market page: the server tells nobody else who sent it.
+        assert_eq!(from("", ""), None);
     }
 
     #[test]
