@@ -212,8 +212,11 @@ impl Grabber {
 }
 
 impl Grabber {
-    /// Hands a part of the client area to `f` as pixels read in place (no copy where the capture
-    /// allows it).
+    /// Hands a part of the client area to `f` as pixels. The capture is shared by every thread
+    /// (one lock): under it the part is only copied, `f` runs after. Until 1.3.140 `f` ran under
+    /// the lock, the kill watch's bar search on a thread of the lowest priority: with the PC busy
+    /// it held the lock up to 8 s, and the engine waited (17.10.2026 13:00:36, 12.6 s without a
+    /// look at any client; six item windows opened on the market meanwhile were never read).
     pub fn with_region<R>(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32, f: impl FnOnce(Pixels) -> R) -> Option<R> {
         #[cfg(windows)]
         {
@@ -222,17 +225,23 @@ impl Grabber {
                 return None;
             }
             if let Some(wgc) = self.wgc.as_ref() {
-                let mut f = Some(f);
-                let r = wgc.lock().unwrap().with_region(id, x, y, w, h, |data, w, h, pitch| (f.take().unwrap())(Pixels { data, w, h, stride: pitch, bgra: true }));
+                let r = wgc.lock().unwrap().with_region(id, x, y, w, h, |data, w, h, pitch| {
+                    let row = w as usize * 4;
+                    let mut copy = Vec::with_capacity(row * h as usize);
+                    for y in 0..h as usize {
+                        copy.extend_from_slice(&data[y * pitch..y * pitch + row]);
+                    }
+                    (copy, w, h)
+                });
                 match r {
                     Ok(r) => {
                         self.from_screen.remove(&id);
-                        return r;
+                        return r.map(|(copy, w, h)| f(Pixels::packed(&copy, w, h, true)));
                     }
                     Err(_) => {
                         self.mark_screen(id);
                         let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
-                        return Some((f.take()?)(Pixels::packed(&img.data, img.w, img.h, false)));
+                        return Some(f(Pixels::packed(&img.data, img.w, img.h, false)));
                     }
                 }
             }

@@ -612,12 +612,16 @@ pub fn lower_process_priority() {
     }
 }
 
-/// The calling worker thread yields to everything else on the PC.
-pub fn lower_thread_priority() {
+/// The calling thread runs at the level of a normal program's thread (the highest of a process
+/// below normal): the game clients' level, and that of a build. The threads that read the game
+/// windows need it: at the lowest (until 1.3.140) any busy program held them off for seconds,
+/// and item windows opened on the market meanwhile went unread (17.10.2026 13:00:36, 12.6 s).
+/// They take about 2 % of the PC.
+pub fn reader_thread_priority() {
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
 }
 
