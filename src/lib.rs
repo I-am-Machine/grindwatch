@@ -55,6 +55,7 @@ pub mod namereport;
 pub mod names;
 pub mod notify;
 pub mod ocrlang;
+pub mod options;
 pub mod parser;
 pub mod pixel;
 pub mod portrait;

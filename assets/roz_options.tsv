@@ -1,0 +1,2260 @@
+# Random options of the Ragnarok Zero client (tools/options.py): number, language, text (%d the number, %% a %)
+1	en	MHP +%d
+2	en	MSP +%d
+3	en	STR +%d
+4	en	AGI +%d
+5	en	VIT +%d
+6	en	INT +%d
+7	en	DEX +%d
+8	en	LUK +%d
+9	en	MHP +%d%%
+10	en	MSP +%d%%
+11	en	HP Recovery Rate +%d%%
+12	en	SP Recovery Rate +%d%%
+13	en	ATK +%d%%
+14	en	M.ATK +%d%%
+15	en	ASPD +%d
+16	en	ASPD +%d%% (After Attack Delay Reduction)
+17	en	ATK +%d
+18	en	HIT +%d
+19	en	MATK +%d
+20	en	DEF +%d
+21	en	MDEF +%d
+22	en	FLEE +%d
+23	en	Perfect Dodge +%d
+24	en	CRI +%d
+25	en	Neutral-Property Resistance +%d%%
+26	en	Water-Property Resistance +%d%%
+27	en	Earth-Property Resistance +%d%%
+28	en	Fire-Property Resistance +%d%%
+29	en	Wind-Property Resistance +%d%%
+30	en	Poison-Property Resistance +%d%%
+31	en	Holy-Property Resistance +%d%%
+32	en	Shadow-Property Resistance +%d%%
+33	en	Ghost-Property Resistance +%d%%
+34	en	Undead-Property Resistance +%d%%
+35	en	All Property Resistance (Except for Neutral) +%d%%
+36	en	Physical Damage Taken from Neutral Enemies -%d%%
+37	en	Physical Damage to Neutral Enemies +%d%%
+38	en	Physical Damage Taken from Water Enemies -%d%%
+39	en	Physical Damage to Water Enemies +%d%%
+40	en	Physical Damage Taken from Earth Enemies -%d%%
+41	en	Physical Damage to Earth Enemies +%d%%
+42	en	Physical Damage Taken from Fire Enemies -%d%%
+43	en	Physical Damage to Fire Enemies +%d%%
+44	en	Physical Damage Taken from Wind Enemies -%d%%
+45	en	Physical Damage to Wind Enemies +%d%%
+46	en	Physical Damage Taken from Poison Enemies -%d%%
+47	en	Physical Damage to Poison Enemies +%d%%
+48	en	Physical Damage Taken from Holy Enemies -%d%%
+49	en	Physical Damage to Holy Enemies +%d%%
+50	en	Physical Damage Taken from Shadow Enemies -%d%%
+51	en	Physical Damage to Shadow Enemies +%d%%
+52	en	Physical Damage Taken from Ghost Enemies -%d%%
+53	en	Physical Damage to Ghost Enemies +%d%%
+54	en	Physical Damage Taken from Undead Enemies -%d%%
+55	en	Physical Damage to Undead Enemies +%d%%
+56	en	Magical Damage Taken from Neutral Enemies -%d%%
+57	en	Magical Damage to Neutral Enemies +%d%%
+58	en	Magical Damage Taken from Water Enemies -%d%%
+59	en	Magical Damage to Water Enemies +%d%%
+60	en	Magical Damage Taken from Earth Enemies -%d%%
+61	en	Magical Damage to Earth Enemies +%d%%
+62	en	Magical Damage Taken from Fire Enemies -%d%%
+63	en	Magical Damage to Fire Enemies +%d%%
+64	en	Magical Damage Taken from Wind Enemies -%d%%
+65	en	Magical Damage to Wind Enemies +%d%%
+66	en	Magical Damage Taken from Poison Enemies -%d%%
+67	en	Magical Damage to Poison Enemies +%d%%
+68	en	Magical Damage Taken from Holy Enemies -%d%%
+69	en	Magical Damage to Holy Enemies +%d%%
+70	en	Magical Damage Taken from Shadow Enemies -%d%%
+71	en	Magical Damage to Shadow Enemies +%d%%
+72	en	Magical Damage Taken from Ghost Enemies -%d%%
+73	en	Magical Damage to Ghost Enemies +%d%%
+74	en	Magical Damage Taken from Undead Enemies -%d%%
+75	en	Magical Damage to Undead Enemies +%d%%
+76	en	Enchant Armor with Neutral-Property
+77	en	Enchant Armor with Water-Property
+78	en	Enchant Armor with Earth-Property
+79	en	Enchant Armor with Fire-Property
+80	en	Enchant Armor with Wind-Property
+81	en	Enchant Armor with Poison-Property
+82	en	Enchant Armor with Holy-Property
+83	en	Enchant Armor with Shadow-Property
+84	en	Enchant Armor with Ghost-Property
+85	en	Enchant Armor with Undead-Property
+87	en	Damage Taken from Formless Monsters -%d%%
+88	en	Damage Taken from Undead Monsters -%d%%
+89	en	Damage Taken from Brute Monsters -%d%%
+90	en	Damage Taken from Plant Monsters -%d%%
+91	en	Damage Taken from Insect Monsters -%d%%
+92	en	Damage Taken from Fish Monsters -%d%%
+93	en	Damage Taken from Demon Monsters -%d%%
+94	en	Damage Taken from Demi-Human Monsters -%d%%
+95	en	Damage Taken from Angel Monsters -%d%%
+96	en	Damage Taken from Dragon Monsters -%d%%
+97	en	Physical Damage to Formless Monsters +%d%%
+98	en	Physical Damage to Undead Monsters +%d%%
+99	en	Physical Damage to Brute Monsters +%d%%
+100	en	Physical Damage to Plant Monsters +%d%%
+101	en	Physical Damage to Insect Monsters +%d%%
+102	en	Physical Damage to Fish Monsters +%d%%
+103	en	Physical Damage to Demon Monsters +%d%%
+104	en	Physical Damage to Demi-Human Monsters +%d%%
+105	en	Physical Damage to Angel Monsters +%d%%
+106	en	Physical Damage to Dragon Monsters +%d%%
+107	en	Magical Damage to Formless Monsters +%d%%
+108	en	Magical Damage to Undead Monsters +%d%%
+109	en	Magical Damage to Brute Monsters +%d%%
+110	en	Magical Damage to Plant Monsters +%d%%
+111	en	Magical Damage to Insect Monsters +%d%%
+112	en	Magical Damage to Fish Monsters +%d%%
+113	en	Magical Damage to Demon Monsters +%d%%
+114	en	Magical Damage to Demi-Human Monsters +%d%%
+115	en	Magical Damage to Angel Monsters +%d%%
+116	en	Magical Damage to Dragon Monsters +%d%%
+117	en	CRI against Formless Monsters +%d
+118	en	CRI against Undead Monsters +%d
+119	en	CRI against Brute Monsters +%d
+120	en	CRI against Plant Monsters +%d
+121	en	CRI against Insect Monsters +%d
+122	en	CRI against Fish Monsters +%d
+123	en	CRI against Demon Monsters +%d
+124	en	CRI against Demi-Human Monsters +%d
+125	en	CRI against Angel Monsters +%d
+126	en	CRI against Dragon Monsters +%d
+127	en	Ignore Physical Defense of Formless Monsters +%d%%
+128	en	Ignore Physical Defense of Undead Monsters +%d%%
+129	en	Ignore Physical Defense of Brute Monsters +%d%%
+130	en	Ignore Physical Defense of Plant Monsters +%d%%
+131	en	Ignore Physical Defense of Insect Monsters +%d%%
+132	en	Ignore Physical Defense of Fish Monsters +%d%%
+133	en	Ignore Physical Defense of Demon Monsters +%d%%
+134	en	Ignore Physical Defense of Demi-Human Monsters +%d%%
+135	en	Ignore Physical Defense of Angel Monsters +%d%%
+136	en	Ignore Physical Defense of Dragon Monsters +%d%%
+137	en	Ignore Magical Defense of Formless Monsters +%d%%
+138	en	Ignore Magical Defense of Undead Monsters +%d%%
+139	en	Ignore Magical Defense of Brute Monsters +%d%%
+140	en	Ignore Magical Defense of Plant Monsters +%d%%
+141	en	Ignore Magical Defense of Insect Monsters +%d%%
+142	en	Ignore Magical Defense of Fish Monsters +%d%%
+143	en	Ignore Magical Defense of Demon Monsters +%d%%
+144	en	Ignore Magical Defense of Demi-Human Monsters +%d%%
+145	en	Ignore Magical Defense of Angel Monsters +%d%%
+146	en	Ignore Magical Defense of Dragon Monsters +%d%%
+147	en	Physical Damage to Normal Enemies +%d%%
+148	en	Physical Damage to Boss Enemies +%d%%
+149	en	Physical Damage Taken from Normal Enemies -%d%%
+150	en	Physical Damage Taken from Boss Enemies -%d%%
+151	en	Magical Damage to Normal Enemies +%d%%
+152	en	Magical Damage to Boss Enemies +%d%%
+153	en	Ignore Physical Defense of Normal Enemies +%d%%
+154	en	Ignore Physical Defense of Boss Enemies +%d%%
+155	en	Ignore Magical Defense of Normal Enemies +%d%%
+156	en	Ignore Magical Defense of Boss Enemies +%d%%
+157	en	Physical Damage to Small Size Enemies +%d%%
+158	en	Physical Damage to Medium Size Enemies +%d%%
+159	en	Physical Damage to Large Size Enemies +%d%%
+160	en	Physical Damage Taken from Small Size Enemies -%d%%
+161	en	Physical Damage Taken from Medium Size Enemies -%d%%
+162	en	Physical Damage Taken from Large Size Enemies -%d%%
+163	en	Remove Size Penalty on Weapon
+164	en	Critical Damage +%d%%
+165	en	Critical Damage Taken -%d%%
+166	en	Ranged Physical Damage +%d%%
+167	en	Ranged Physical Damage Taken -%d%%
+168	en	Heal Amount +%d%%
+169	en	Item Healing Received +%d%%
+170	en	Variable Casting Time -%d%%
+171	en	Global Delay -%d%%
+172	en	SP Consumption of Skills -%d%%
+175	en	Enchant Weapon with Neutral-Property
+176	en	Enchant Weapon with Water-Property
+177	en	Enchant Weapon with Earth-Property
+178	en	Enchant Weapon with Fire-Property
+179	en	Enchant Weapon with Wind-Property
+180	en	Enchant Weapon with Poison-Property
+181	en	Enchant Weapon with Holy-Property
+182	en	Enchant Weapon with Shadow-Property
+183	en	Enchant Weapon with Ghost-Property
+184	en	Enchant Weapon with Undead-Property
+185	en	Unbreakable
+186	en	Unbreakable
+187	en	Magical Damage to Small Size Enemies +%d%%
+188	en	Magical Damage to Medium Size Enemies +%d%%
+189	en	Magical Damage to Large Size Enemies +%d%%
+190	en	Magical Damage Taken from Small Size Enemies -%d%%
+191	en	Magical Damage Taken from Medium Size Enemies -%d%%
+192	en	Magical Damage Taken from Large Size Enemies -%d%%
+193	en	All Elemental Resistance +%d%%
+194	en	Resistance to Formless Monsters +%d%%
+195	en	Resistance to Undead Monsters +%d%%
+196	en	Resistance to Brute Monsters +%d%%
+197	en	Resistance to Plant Monsters +%d%%
+198	en	Resistance to Insect Monsters +%d%%
+199	en	Resistance to Fish Monsters +%d%%
+200	en	Resistance to Demon Monsters +%d%%
+201	en	Resistance to Demi-Human Monsters +%d%%
+202	en	Resistance to Angel Monsters +%d%%
+203	en	Resistance to Dragon Monsters +%d%%
+204	en	Ranged Weapon Physical Damage +%d%%
+205	en	Ranged Physical Damage Taken -%d%%
+206	en	Damage Taken from Human Players -%d%%
+207	en	Damage Taken from Doram Players -%d%%
+208	en	Physical Damage to Human Players +%d%%
+209	en	Physical Damage to Doram Players +%d%%
+210	en	Magical Damage to Human Players +%d%%
+211	en	Magical Damage to Doram Players +%d%%
+212	en	CRI against Human Players +%d
+213	en	CRI against Doram Players +%d
+214	en	Ignore Physical Defense of Human Players +%d%%
+215	en	Ignore Physical Defense of Doram Players +%d%%
+216	en	Ignore Magical Defense of Human Players +%d%%
+217	en	Ignore Magical Defense of Doram Players +%d%%
+218	en	Reflect %d%% Melee Physical Damage
+219	en	Melee Physical Damage +%d%%
+220	en	Melee Physical Damage Taken -%d%%
+221	en	Neutral Magical Damage +%d%%
+222	en	Water Magical Damage +%d%%
+223	en	Earth Magical Damage +%d%%
+224	en	Fire Magical Damage +%d%%
+225	en	Wind Magical Damage +%d%%
+226	en	Poison Magical Damage +%d%%
+227	en	Holy Magical Damage +%d%%
+228	en	Shadow Magical Damage +%d%%
+229	en	Ghost Magical Damage +%d%%
+230	en	Undead Magical Damage +%d%%
+231	en	All Property Magical Damage +%d%%
+232	en	EXP Gained from Formless Monsters +%d%%
+233	en	EXP Gained from Undead Monsters +%d%%
+234	en	EXP Gained from Brute Monsters +%d%%
+235	en	EXP Gained from Plant Monsters +%d%%
+236	en	EXP Gained from Insect Monsters +%d%%
+237	en	EXP Gained from Fish Monsters +%d%%
+238	en	EXP Gained from Demon Monsters +%d%%
+239	en	EXP Gained from Demi-Human Monsters +%d%%
+240	en	EXP Gained from Angel Monsters +%d%%
+241	en	EXP Gained from Dragon Monsters +%d%%
+242	en	EXP Gained from Monsters +%d%%
+243	en	POW +%d
+244	en	SPL +%d
+245	en	STA +%d
+246	en	WIS +%d
+247	en	CON +%d
+248	en	CRT +%d
+249	en	P.ATK +%d
+250	en	S.MATK +%d
+251	en	RES +%d
+252	en	MRES +%d
+253	en	H.PLUS +%d
+254	en	C.RATE +%d
+1	de	MHP +%d
+2	de	MSP +%d
+3	de	STR +%d
+4	de	AGI +%d
+5	de	VIT +%d
+6	de	INT +%d
+7	de	DEX +%d
+8	de	LUK +%d
+9	de	MHP +%d%%
+10	de	MSP +%d%%
+11	de	HP-Regenerationsrate +%d%%
+12	de	SP-Regenerationsrate +%d%%
+13	de	ATK +%d%%
+14	de	MATK +%d%%
+15	de	ASPD +%d
+16	de	ASPD +%d%% (Verzögerung nach dem Angriff verringert)
+17	de	ATK +%d
+18	de	HIT +%d
+19	de	MATK +%d
+20	de	DEF +%d
+21	de	MDEF +%d
+22	de	FLEE +%d
+23	de	Perfektes Ausweichen +%d
+24	de	CRIT +%d
+25	de	Resistenz gegen Neutral-Element +%d%%
+26	de	Resistenz gegen Wasser-Element +%d%%
+27	de	Resistenz gegen Erd-Element +%d%%
+28	de	Resistenz gegen Feuer-Element +%d%%
+29	de	Resistenz gegen Wind-Element +%d%%
+30	de	Resistenz gegen Gift-Element +%d%%
+31	de	Resistenz gegen Heilig-Element +%d%%
+32	de	Resistenz gegen Schatten-Element +%d%%
+33	de	Resistenz gegen Geist-Element +%d%%
+34	de	Resistenz gegen Untoten-Element +%d%%
+35	de	Elementarresistenz gegen alle Elemente (außer Neutral) +%d%%
+36	de	Erhaltener physischer Schaden von Gegnern mit Neutral-Element -%d%%
+37	de	Physischer Schaden gegen Gegner mit Neutral-Element +%d%%
+38	de	Erhaltener physischer Schaden von Gegnern mit Wasser-Element -%d%%
+39	de	Physischer Schaden gegen Gegner mit Wasser-Element +%d%%
+40	de	Erhaltener physischer Schaden von Gegnern mit Erd-Element -%d%%
+41	de	Physischer Schaden gegen Gegner mit Erd-Element +%d%%
+42	de	Erhaltener physischer Schaden von Gegnern mit Feuer-Element -%d%%
+43	de	Physischer Schaden gegen Gegner mit Feuer-Element +%d%%
+44	de	Erhaltener physischer Schaden von Gegnern mit Wind-Element -%d%%
+45	de	Physischer Schaden gegen Gegner mit Wind-Element +%d%%
+46	de	Erhaltener physischer Schaden von Gegnern mit Gift-Element -%d%%
+47	de	Physischer Schaden gegen Gegner mit Gift-Element +%d%%
+48	de	Erhaltener physischer Schaden von Gegnern mit Heilig-Element -%d%%
+49	de	Physischer Schaden gegen Gegner mit Heilig-Element +%d%%
+50	de	Erhaltener physischer Schaden von Gegnern mit Schatten-Element -%d%%
+51	de	Physischer Schaden gegen Gegner mit Schatten-Element +%d%%
+52	de	Erhaltener physischer Schaden von Gegnern mit Geist-Element -%d%%
+53	de	Physischer Schaden gegen Gegner mit Geist-Element +%d%%
+54	de	Erhaltener physischer Schaden von Gegnern mit Untoten-Element -%d%%
+55	de	Physischer Schaden gegen Gegner mit Untoten-Element +%d%%
+56	de	Erhaltener magischer Schaden von Gegnern mit Neutral-Element -%d%%
+57	de	Magischer Schaden gegen Gegner mit Neutral-Element +%d%%
+58	de	Erhaltener magischer Schaden von Gegnern mit Wasser-Element -%d%%
+59	de	Magischer Schaden gegen Gegner mit Wasser-Element +%d%%
+60	de	Erhaltener magischer Schaden von Gegnern mit Erd-Element -%d%%
+61	de	Magischer Schaden gegen Gegner mit Erd-Element +%d%%
+62	de	Erhaltener magischer Schaden von Gegnern mit Feuer-Element -%d%%
+63	de	Magischer Schaden gegen Gegner mit Feuer-Element +%d%%
+64	de	Erhaltener magischer Schaden von Gegnern mit Wind-Element -%d%%
+65	de	Magischer Schaden gegen Gegner mit Wind-Element +%d%%
+66	de	Erhaltener magischer Schaden von Gegnern mit Gift-Element -%d%%
+67	de	Magischer Schaden gegen Gegner mit Gift-Element +%d%%
+68	de	Erhaltener magischer Schaden von Gegnern mit Heilig-Element -%d%%
+69	de	Magischer Schaden gegen Gegner mit Heilig-Element +%d%%
+70	de	Erhaltener magischer Schaden von Gegnern mit Schatten-Element -%d%%
+71	de	Magischer Schaden gegen Gegner mit Schatten-Element +%d%%
+72	de	Erhaltener magischer Schaden von Gegnern mit Geist-Element -%d%%
+73	de	Magischer Schaden gegen Gegner mit Geist-Element +%d%%
+74	de	Erhaltener magischer Schaden von Gegnern mit Untoten-Element -%d%%
+75	de	Magischer Schaden gegen Gegner mit Untoten-Element +%d%%
+76	de	Verzaubert die Rüstung mit dem Neutral-Element
+77	de	Verzaubert die Rüstung mit dem Wasser-Element
+78	de	Verzaubert die Rüstung mit dem Erd-Element
+79	de	Verzaubert die Rüstung mit dem Feuer-Element
+80	de	Verzaubert die Rüstung mit dem Wind-Element
+81	de	Verzaubert die Rüstung mit dem Gift-Element
+82	de	Verzaubert die Rüstung mit dem Heilig-Element
+83	de	Verzaubert die Rüstung mit dem Schatten-Element
+84	de	Verzaubert die Rüstung mit dem Geist-Element
+85	de	Verzaubert die Rüstung mit dem Untoten-Element
+87	de	Erhaltener Schaden von formlosen Monstern -%d%%
+88	de	Erhaltener Schaden von Untoten-Monstern -%d%%
+89	de	Erhaltener Schaden von Bestien-Monstern -%d%%
+90	de	Erhaltener Schaden von Pflanzen-Monstern -%d%%
+91	de	Erhaltener Schaden von Insekten-Monstern -%d%%
+92	de	Erhaltener Schaden von Fisch-Monstern -%d%%
+93	de	Erhaltener Schaden von Dämonen-Monstern -%d%%
+94	de	Erhaltener Schaden von Halbmenschen-Monstern -%d%%
+95	de	Erhaltener Schaden von Engel-Monstern -%d%%
+96	de	Erhaltener Schaden von Drachen-Monstern -%d%%
+97	de	Physischer Schaden gegen formlose Monster +%d%%
+98	de	Physischer Schaden gegen Untoten-Monster +%d%%
+99	de	Physischer Schaden gegen Bestien-Monster +%d%%
+100	de	Physischer Schaden gegen Pflanzen-Monster +%d%%
+101	de	Physischer Schaden gegen Insekten-Monster +%d%%
+102	de	Physischer Schaden gegen Fisch-Monster +%d%%
+103	de	Physischer Schaden gegen Dämonen-Monster +%d%%
+104	de	Physischer Schaden gegen Halbmenschen-Monster +%d%%
+105	de	Physischer Schaden gegen Engel-Monster +%d%%
+106	de	Physischer Schaden gegen Drachen-Monster +%d%%
+107	de	Magischer Schaden gegen formlose Monster +%d%%
+108	de	Magischer Schaden gegen Untoten-Monster +%d%%
+109	de	Magischer Schaden gegen Bestien-Monster +%d%%
+110	de	Magischer Schaden gegen Pflanzen-Monster +%d%%
+111	de	Magischer Schaden gegen Insekten-Monster +%d%%
+112	de	Magischer Schaden gegen Fisch-Monster +%d%%
+113	de	Magischer Schaden gegen Dämonen-Monster +%d%%
+114	de	Magischer Schaden gegen Halbmenschen-Monster +%d%%
+115	de	Magischer Schaden gegen Engel-Monster +%d%%
+116	de	Magischer Schaden gegen Drachen-Monster +%d%%
+117	de	CRIT gegen formlose Monster +%d
+118	de	CRIT gegen Untoten-Monster +%d
+119	de	CRIT gegen Bestien-Monster +%d
+120	de	CRIT gegen Pflanzen-Monster +%d
+121	de	CRIT gegen Insekten-Monster +%d
+122	de	CRIT gegen Fisch-Monster +%d
+123	de	CRIT gegen Dämonen-Monster +%d
+124	de	CRIT gegen Halbmenschen-Monster +%d
+125	de	CRIT gegen Engel-Monster +%d
+126	de	CRIT gegen Drachen-Monster +%d
+127	de	Physische Verteidigung von Formlose Monster um %d%% ignorieren
+128	de	Physische Verteidigung von Untoten-Monstern um %d%% ignorieren
+129	de	Physische Verteidigung von Bestien-Monstern um %d%% ignorieren
+130	de	Physische Verteidigung von Pflanzen-Monstern um %d%% ignorieren
+131	de	Physische Verteidigung von Insekten-Monstern um %d%% ignorieren
+132	de	Physische Verteidigung von Fisch-Monstern um %d%% ignorieren
+133	de	Physische Verteidigung von Dämonen-Monstern um %d%% ignorieren
+134	de	Physische Verteidigung von Halbmenschen-Monstern um %d%% ignorieren
+135	de	Physische Verteidigung von Engel-Monstern um %d%% ignorieren
+136	de	Physische Verteidigung von Drachen-Monstern um %d%% ignorieren
+137	de	Magische Verteidigung von Formlose Monster um %d%% ignorieren
+138	de	Magische Verteidigung von Untoten-Monstern um %d%% ignorieren
+139	de	Magische Verteidigung von Bestien-Monstern um %d%% ignorieren
+140	de	Magische Verteidigung von Pflanzen-Monstern um %d%% ignorieren
+141	de	Magische Verteidigung von Insekten-Monstern um %d%% ignorieren
+142	de	Magische Verteidigung von Fisch-Monstern um %d%% ignorieren
+143	de	Magische Verteidigung von Dämonen-Monstern um %d%% ignorieren
+144	de	Magische Verteidigung von Halbmenschen-Monstern um %d%% ignorieren
+145	de	Magische Verteidigung von Engel-Monstern um %d%% ignorieren
+146	de	Magische Verteidigung von Drachen-Monstern um %d%% ignorieren
+147	de	Physischer Schaden gegen normale Gegner +%d%%
+148	de	Physischer Schaden an Boss-Gegnern +%d%%
+149	de	Erhaltener physischer Schaden von normalen Gegnern -%d%%
+150	de	Erhaltener physischer Schaden von Boss-Gegnern -%d%%
+151	de	Magischer Schaden gegen normale Gegner +%d%%
+152	de	Magischer Schaden an Boss-Gegnern +%d%%
+153	de	Physische Verteidigung von Normale Gegner um %d%% ignorieren
+154	de	Physische Verteidigung von Boss-Monstern um %d%% ignorieren
+155	de	Magische Verteidigung von Normale Gegner um %d%% ignorieren
+156	de	Magische Verteidigung von Boss-Monstern um %d%% ignorieren
+157	de	Physischer Schaden gegen kleine Gegner +%d%%
+158	de	Physischer Schaden gegen mittlere Gegner +%d%%
+159	de	Physischer Schaden gegen große Gegner +%d%%
+160	de	Erhaltener physischer Schaden von kleinen Gegnern -%d%%
+161	de	Erhaltener physischer Schaden von mittleren Gegnern -%d%%
+162	de	Erhaltener physischer Schaden von großen Gegnern -%d%%
+163	de	Größenmalus für Waffen aufheben
+164	de	Kritischer Schaden +%d%%
+165	de	Erhaltener kritischer Schaden -%d%%
+166	de	Physischer Fernkampfschaden +%d%%
+167	de	Erhaltener physischer Fernkampfschaden -%d%%
+168	de	Heilmenge +%d%%
+169	de	Erhaltene Heilung (Item-Heilmenge) +%d%%
+170	de	Variable Zauberzeit -%d%%
+171	de	Globale Abklingzeit -%d%%
+172	de	SP-Verbrauch bei Skill-Einsatz -%d%%
+175	de	Verleiht der Waffe das Neutral-Element
+176	de	Verleiht der Waffe das Wasser-Element
+177	de	Verleiht der Waffe das Erd-Element
+178	de	Verleiht der Waffe das Feuer-Element
+179	de	Verleiht der Waffe das Wind-Element
+180	de	Verleiht der Waffe das Gift-Element
+181	de	Verleiht der Waffe das Heilig-Element
+182	de	Verleiht der Waffe das Schatten-Element
+183	de	Verleiht der Waffe das Geist-Element
+184	de	Verleiht der Waffe das Untoten-Element
+185	de	Unzerstörbar
+186	de	Unzerstörbar
+187	de	Magischer Schaden gegen kleine Gegner +%d%%
+188	de	Magischer Schaden gegen mittlere Gegner +%d%%
+189	de	Magischer Schaden gegen große Gegner +%d%%
+190	de	Erhaltener magischer Schaden von kleinen Gegnern -%d%%
+191	de	Erhaltener magischer Schaden von mittleren Gegnern -%d%%
+192	de	Erhaltener magischer Schaden von großen Gegnern -%d%%
+193	de	Elementarresistenz gegen alle Elemente +%d%%
+194	de	Resistenz gegen formlose Monster +%d%%
+195	de	Resistenz gegen Untoten-Monster +%d%%
+196	de	Resistenz gegen Bestien-Monster +%d%%
+197	de	Resistenz gegen Pflanzen-Monster +%d%%
+198	de	Resistenz gegen Insekten-Monster +%d%%
+199	de	Resistenz gegen Fisch-Monster +%d%%
+200	de	Resistenz gegen Dämonen-Monster +%d%%
+201	de	Resistenz gegen Halbmenschen-Monster +%d%%
+202	de	Resistenz gegen Engel-Monster +%d%%
+203	de	Resistenz gegen Drachen-Monster +%d%%
+204	de	Physischer Fernkampfschaden durch Waffen +%d%%
+205	de	Erhaltener physischer Fernkampfschaden -%d%%
+206	de	Erhaltener Schaden von menschlichen Spielern -%d%%
+207	de	Erhaltener Schaden von Doram-Spielern -%d%%
+208	de	Physischer Schaden gegen menschliche Spieler +%d%%
+209	de	Physischer Schaden gegen Doram-Spieler +%d%%
+210	de	Magischer Schaden gegen menschliche Spieler +%d%%
+211	de	Magischer Schaden gegen Doram-Spieler +%d%%
+212	de	CRIT gegen menschliche Spieler +%d
+213	de	CRIT gegen Doram-Spieler +%d
+214	de	Ignoriert %d%% der physischen Verteidigung menschlicher Spieler
+215	de	Ignoriert %d%% der physischen Verteidigung von Doram-Spielern
+216	de	Ignoriert %d%% der magischen Verteidigung menschlicher Spieler
+217	de	Ignoriert %d%% der magischen Verteidigung von Doram-Spielern
+218	de	Reflektiert %d%% physischen Nahkampfschaden
+219	de	Physischer Nahkampfschaden +%d%%
+220	de	Erhaltener physischer Nahkampfschaden -%d%%
+221	de	Magischer Neutralschaden +%d%%
+222	de	Magischer Wasserschaden +%d%%
+223	de	Magischer Erdschaden +%d%%
+224	de	Magischer Feuerschaden +%d%%
+225	de	Magischer Windschaden +%d%%
+226	de	Magischer Giftschaden +%d%%
+227	de	Magischer Heiligschaden +%d%%
+228	de	Magischer Schattenschaden +%d%%
+229	de	Magischer Geistschaden +%d%%
+230	de	Magischer Untotenschaden +%d%%
+231	de	Magischer Schaden aller Elemente +%d%%
+232	de	Erhaltene EXP von formlosen Monstern +%d%%
+233	de	Erhaltene EXP von Untoten-Monstern +%d%%
+234	de	Erhaltene EXP von Bestien-Monstern +%d%%
+235	de	Erhaltene EXP von Pflanzen-Monstern +%d%%
+236	de	Erhaltene EXP von Insekten-Monstern +%d%%
+237	de	Erhaltene EXP von Fisch-Monstern +%d%%
+238	de	Erhaltene EXP von Dämonen-Monstern +%d%%
+239	de	Erhaltene EXP von Halbmenschen-Monstern +%d%%
+240	de	Erhaltene EXP von Engel-Monstern +%d%%
+241	de	Erhaltene EXP von Drachen-Monstern +%d%%
+242	de	EXP von Monstern +%d%%
+243	de	POW +%d
+244	de	SPL +%d
+245	de	STA +%d
+246	de	WIS +%d
+247	de	CON +%d
+248	de	CRT +%d
+249	de	P.ATK +%d
+250	de	S.MATK +%d
+251	de	RES +%d
+252	de	MRES +%d
+253	de	H.PLUS +%d
+254	de	C.RATE +%d
+1	es	HP Máx. +%d
+2	es	SP Máx. +%d
+3	es	FUE +%d
+4	es	AGI +%d
+5	es	VIT +%d
+6	es	INT +%d
+7	es	DES +%d
+8	es	SUE +%d
+9	es	HP Máx. +%d%%
+10	es	SP Máx. +%d%%
+11	es	Aumenta un %d%% la velocidad de recuperación natural de HP
+12	es	Aumenta un %d%% la velocidad de recuperación natural de SP
+13	es	ATQ +%d%%
+14	es	MATQ +%d%%
+15	es	VelAtq +%d
+16	es	VelAtq +%d%%(Reducción del retraso tras atacar)
+17	es	ATQ +%d
+18	es	PREC +%d
+19	es	MATQ +%d
+20	es	DEF +%d
+21	es	DEFM +%d
+22	es	EVA +%d
+23	es	Esquiva Perfecta +%d
+24	es	CRI +%d
+25	es	Resistencia a ataques de propiedad Neutral +%d%%
+26	es	Resistencia a ataques de propiedad Agua +%d%%
+27	es	Resistencia a ataques de propiedad Tierra +%d%%
+28	es	Resistencia a ataques de propiedad Fuego +%d%%
+29	es	Resistencia a ataques de propiedad Viento +%d%%
+30	es	Resistencia contra propiedad veneno +%d%%
+31	es	Resistencia contra propiedad sagrada +%d%%
+32	es	Resistencia a ataques de propiedad de Oscuridad +%d%%
+33	es	Resistencia a ataques de propiedad Fantasma +%d%%
+34	es	Resistencia a ataques de propiedad no muerto +%d%%
+35	es	Resistencia a ataques de todos los atributos (excepto el neutro) +%d%%
+36	es	Daño físico recibido de enemigos de propiedad Neutral -%d%%
+37	es	Daño físico infligido a enemigos de propiedad Neutral +%d%%
+38	es	Daño físico recibido de oponentes de propiedad Agua -%d%%
+39	es	Daño físico infligido a oponentes de propiedad Agua +%d%%
+40	es	Daño físico recibido de oponentes de propiedad Tierra -%d%%
+41	es	Daño físico infligido a oponentes de propiedad Tierra +%d%%
+42	es	Daño físico recibido de oponentes de propiedad Fuego -%d%%
+43	es	Daño físico infligido a oponentes de propiedad Fuego +%d%%
+44	es	Daño físico recibido de oponentes de propiedad Viento -%d%%
+45	es	Daño físico infligido a oponentes de propiedad Viento +%d%%
+46	es	Daño físico recibido de oponentes de propiedad veneno -%d%%
+47	es	Daño físico infligido a oponentes de propiedad veneno +%d%%
+48	es	Daño físico recibido de oponentes de propiedad sagrada -%d%%
+49	es	Daño físico infligido a oponentes de propiedad sagrada +%d%%
+50	es	Daño físico recibido de oponentes de propiedad de Oscuridad -%d%%
+51	es	Daño físico infligido a oponentes de propiedad de Oscuridad +%d%%
+52	es	Daño físico recibido de oponentes de propiedad Fantasma -%d%%
+53	es	Daño físico infligido a oponentes de propiedad Fantasma +%d%%
+54	es	Daño físico recibido de enemigos de propiedad no muerto -%d%%
+55	es	Daño físico infligido a enemigos de propiedad no muerto +%d%%
+56	es	Daño mágico recibido de enemigos de propiedad Neutral -%d%%
+57	es	Daño mágico infligido a enemigos de propiedad Neutral +%d%%
+58	es	Daño mágico recibido de oponentes de propiedad Agua -%d%%
+59	es	Daño mágico infligido a oponentes de propiedad Agua +%d%%
+60	es	Daño mágico recibido de oponentes de propiedad Tierra -%d%%
+61	es	Daño mágico infligido a oponentes de propiedad Tierra +%d%%
+62	es	Daño mágico recibido de oponentes de propiedad Fuego -%d%%
+63	es	Daño mágico infligido a oponentes de propiedad Fuego +%d%%
+64	es	Daño mágico recibido de oponentes de propiedad Viento -%d%%
+65	es	Daño mágico infligido a oponentes de propiedad Viento +%d%%
+66	es	Daño mágico recibido de oponentes de propiedad veneno -%d%%
+67	es	Daño mágico infligido a oponentes de propiedad veneno +%d%%
+68	es	Daño mágico recibido de oponentes de propiedad sagrada -%d%%
+69	es	Daño mágico infligido a oponentes de propiedad sagrada +%d%%
+70	es	Daño mágico recibido de oponentes de propiedad de Oscuridad -%d%%
+71	es	Daño mágico infligido a oponentes de propiedad de Oscuridad +%d%%
+72	es	Daño mágico recibido de oponentes de propiedad Fantasma -%d%%
+73	es	Daño mágico infligido a oponentes de propiedad Fantasma +%d%%
+74	es	Daño mágico recibido de enemigos de propiedad no muerto -%d%%
+75	es	Daño mágico infligido a enemigos de propiedad no muerto +%d%%
+76	es	Propiedad Neutral en la armadura
+77	es	Propiedad Agua en la armadura
+78	es	Propiedad Tierra en la armadura
+79	es	Propiedad Fuego en la armadura
+80	es	Propiedad Viento en la armadura
+81	es	Propiedad Veneno en la armadura
+82	es	Propiedad Sagrada en la armadura
+83	es	Propiedad Oscuridad en la armadura
+84	es	Propiedad Fantasma en la armadura
+85	es	Propiedad Muerto viviente en la armadura
+87	es	Daño recibido de monstruo de raza Amorfo -%d%%
+88	es	Daño recibido de monstruos de raza no muerto -%d%%
+89	es	Daño recibido de monstruo de raza Bruto -%d%%
+90	es	Daño recibido de monstruos de raza vegetal -%d%%
+91	es	Daño recibido de monstruos de raza Insecto -%d%%
+92	es	Daño recibido de monstruos de raza pez -%d%%
+93	es	Daño recibido de monstruos de raza Demonio -%d%%
+94	es	Daño recibido de monstruos de raza humanoide -%d%%
+95	es	Daño recibido de monstruos de raza Ángel -%d%%
+96	es	Daño recibido de monstruos de raza Dragón -%d%%
+97	es	Daño físico infligido a monstruo de raza Amorfo +%d%%
+98	es	Daño físico infligido a monstruos de raza no muerto +%d%%
+99	es	Daño físico infligido a monstruo de raza Bruto +%d%%
+100	es	Daño físico infligido a monstruos de raza vegetal +%d%%
+101	es	Daño físico infligido a monstruos de raza Insecto +%d%%
+102	es	Daño físico infligido a monstruos de raza pez +%d%%
+103	es	Daño físico infligido a monstruos de raza Demonio +%d%%
+104	es	Daño físico infligido a monstruos de raza humanoide +%d%%
+105	es	Daño físico infligido a monstruos de raza Ángel +%d%%
+106	es	Daño físico infligido a monstruos de raza Dragón +%d%%
+107	es	Daño mágico infligido a monstruo de raza Amorfo +%d%%
+108	es	Daño mágico infligido a monstruos de raza no muerto +%d%%
+109	es	Daño mágico infligido a monstruo de raza Bruto +%d%%
+110	es	Daño mágico infligido a monstruos de raza vegetal +%d%%
+111	es	Daño mágico infligido a monstruos de raza Insecto +%d%%
+112	es	Daño mágico infligido a monstruos de raza pez +%d%%
+113	es	Daño mágico infligido a monstruos de raza Demonio +%d%%
+114	es	Daño mágico infligido a monstruos de raza humanoide +%d%%
+115	es	Daño mágico infligido a monstruos de raza Ángel +%d%%
+116	es	Daño mágico infligido a monstruos de raza Dragón +%d%%
+117	es	CRI contra monstruos de raza Amorfo +%d
+118	es	CRI contra monstruos de raza no muerto +%d
+119	es	CRI contra monstruo de raza Bruto +%d
+120	es	CRI contra monstruos de raza vegetal +%d
+121	es	CRI contra monstruos de raza Insecto +%d
+122	es	CRI contra monstruos de raza pez +%d
+123	es	CRÍT contra monstruos de raza Demonio +%d
+124	es	CRI contra monstruos de raza humanoide +%d
+125	es	CRI contra monstruos de raza Ángel +%d
+126	es	CRI contra monstruos de raza Dragón +%d
+127	es	Ignora un %d%% de la defensa física de Monstruo de raza Amorfo
+128	es	Ignora un %d%% de la defensa física de Monstruos de raza no muerto
+129	es	Ignora un %d%% de la defensa física de Monstruo de raza Bruto
+130	es	Ignora un %d%% de la defensa física de Monstruo de raza vegetal
+131	es	Ignora un %d%% de la defensa física de Monstruo de raza Insecto
+132	es	Ignora un %d%% de la defensa física de Monstruo de raza pez
+133	es	Ignora un %d%% de la defensa física de Monstruos de raza Demonio
+134	es	Ignora un %d%% de la defensa física de Monstruo de raza humanoide
+135	es	Ignora un %d%% de la defensa física de Monstruo de raza Ángel
+136	es	Ignora un %d%% de la defensa física de Monstruos de raza Dragón
+137	es	Ignora un %d%% de la defensa mágica de Monstruo de raza Amorfo
+138	es	Ignora un %d%% de la defensa mágica de Monstruos de raza no muerto
+139	es	Ignora un %d%% de la defensa mágica de Monstruo de raza Bruto
+140	es	Ignora un %d%% de la defensa mágica de Monstruo de raza vegetal
+141	es	Ignora un %d%% de la defensa mágica de Monstruo de raza Insecto
+142	es	Ignora un %d%% de la defensa mágica de Monstruo de raza pez
+143	es	Ignora un %d%% de la defensa mágica de Monstruos de raza Demonio
+144	es	Ignora un %d%% de la defensa mágica de Monstruo de raza humanoide
+145	es	Ignora un %d%% de la defensa mágica de Monstruo de raza Ángel
+146	es	Ignora un %d%% de la defensa mágica de Monstruos de raza Dragón
+147	es	Daño físico infligido a oponente normal +%d%%
+148	es	Daño físico infligido a enemigos tipo Jefe +%d%%
+149	es	Daño físico recibido de oponente normal -%d%%
+150	es	Daño físico recibido de enemigos tipo Jefe -%d%%
+151	es	Daño mágico infligido a oponente normal +%d%%
+152	es	Daño mágico infligido a enemigos tipo Jefe +%d%%
+153	es	Ignora un %d%% de la defensa física de Oponente normal
+154	es	Ignora un %d%% de la defensa física de los monstruos de tipo jefe
+155	es	Ignora un %d%% de la defensa mágica de Oponente normal
+156	es	Ignora un %d%% de la defensa mágica de los monstruos de tipo jefe
+157	es	Daño físico infligido a oponentes pequeños +%d%%
+158	es	Daño físico infligido a oponentes medianos +%d%%
+159	es	Daño físico infligido a oponente grande +%d%%
+160	es	Daño físico recibido de oponentes pequeños -%d%%
+161	es	Daño físico recibido de oponentes medianos -%d%%
+162	es	Daño físico recibido de oponente grande -%d%%
+163	es	Eliminación de penalización de tamaño en armas
+164	es	Daño Crítico +%d%%
+165	es	Daño crítico recibido -%d%%
+166	es	Daño físico a distancia +%d%%
+167	es	Daño físico a distancia recibido -%d%%
+168	es	Cantidad de Curación +%d%%
+169	es	Curación recibida (recuperación de objetos) +%d%%
+170	es	Conjuración Variable -%d%%
+171	es	Posconjuración -%d%%
+172	es	Coste de SP al usar habilidades -%d%%
+175	es	Arma con propiedad Neutral
+176	es	Arma con propiedad Agua
+177	es	Arma con propiedad Tierra
+178	es	Arma con propiedad Fuego
+179	es	Arma con propiedad Viento
+180	es	Arma con propiedad Veneno
+181	es	Arma con propiedad Sagrado
+182	es	Arma con propiedad Oscuridad
+183	es	Arma con propiedad Fantasma
+184	es	Arma con propiedad No muerto
+185	es	Inquebrantable
+186	es	Inquebrantable
+187	es	Daño mágico infligido a oponentes pequeños +%d%%
+188	es	Daño mágico infligido a oponentes medianos +%d%%
+189	es	Daño mágico infligido a oponente grande +%d%%
+190	es	Daño mágico recibido de oponentes pequeños -%d%%
+191	es	Daño mágico recibido de oponentes medianos -%d%%
+192	es	Daño mágico recibido de oponente grande -%d%%
+193	es	Resistencia a todos los atributos +%d%%
+194	es	Resistencia contra monstruo de raza Amorfo +%d%%
+195	es	Resistencia contra monstruos de raza no muerto +%d%%
+196	es	Resistencia contra monstruo de raza Bruto +%d%%
+197	es	Resistencia contra monstruos de raza vegetal +%d%%
+198	es	Resistencia contra monstruos de raza Insecto +%d%%
+199	es	Resistencia contra monstruos de raza pez +%d%%
+200	es	Resistencia contra monstruos de raza Demonio +%d%%
+201	es	Resistencia contra monstruos de raza humanoide +%d%%
+202	es	Resistencia contra monstruos de raza Ángel +%d%%
+203	es	Resistencia contra monstruos de raza Dragón +%d%%
+204	es	Daño físico a distancia con arma +%d%%
+205	es	Daño físico a distancia recibido -%d%%
+206	es	Daño recibido de jugadores humanos -%d%%
+207	es	Daño recibido de jugadores Doram -%d%%
+208	es	Daño físico infligido a jugadores humanos +%d%%
+209	es	Daño físico infligido a jugadores Doram +%d%%
+210	es	Daño mágico infligido a jugadores humanos +%d%%
+211	es	Daño mágico infligido a jugadores Doram +%d%%
+212	es	CRI contra jugadores humanos +%d
+213	es	CRI contra jugadores Doram +%d
+214	es	Ignora un %d%% de la defensa física de los jugadores humanos
+215	es	Ignora un %d%% de la defensa física de los jugadores Doram
+216	es	Ignora un %d%% de la defensa mágica de los jugadores humanos
+217	es	Ignora un %d%% de la defensa mágica de los jugadores Doram
+218	es	Refleja un %d%% del Daño Físico Cuerpo a Cuerpo
+219	es	Daño Físico Cuerpo a Cuerpo +%d%%
+220	es	Daño físico cuerpo a cuerpo recibido -%d%%
+221	es	Daño mágico de propiedad Neutral +%d%%
+222	es	Daño mágico de propiedad Agua +%d%%
+223	es	Daño mágico de propiedad Tierra +%d%%
+224	es	Daño mágico de propiedad Fuego +%d%%
+225	es	Daño mágico de propiedad Viento +%d%%
+226	es	Daño mágico de propiedad veneno +%d%%
+227	es	Daño mágico de propiedad sagrada +%d%%
+228	es	Daño mágico de propiedad de Oscuridad +%d%%
+229	es	Daño mágico de propiedad Fantasma +%d%%
+230	es	Daño mágico de propiedad no muerto +%d%%
+231	es	Daño mágico de todos los atributos +%d%%
+232	es	Experiencia obtenida de monstruo de raza Amorfo +%d%%
+233	es	Experiencia obtenida de monstruos de raza no muerto +%d%%
+234	es	Experiencia obtenida de monstruo de raza Bruto +%d%%
+235	es	Experiencia obtenida de monstruos de raza vegetal +%d%%
+236	es	Experiencia obtenida de monstruos de raza Insecto +%d%%
+237	es	Experiencia obtenida de monstruos de raza pez +%d%%
+238	es	Experiencia obtenida de monstruos de raza Demonio +%d%%
+239	es	Experiencia obtenida de monstruos de raza humanoide +%d%%
+240	es	Experiencia obtenida de monstruos de raza Ángel +%d%%
+241	es	Experiencia obtenida de monstruos de raza Dragón +%d%%
+242	es	Experiencia obtenida de monstruos +%d%%
+243	es	POD +%d
+244	es	HEC +%d
+245	es	STA +%d
+246	es	SAB +%d
+247	es	CON +%d
+248	es	CRE +%d
+249	es	ATQ F. +%d
+250	es	MATQ E. +%d
+251	es	RES +%d
+252	es	RES M. +%d
+253	es	C.EXT +%d
+254	es	T.CRÍT +%d
+1	fr	PV max. +%d
+2	fr	PM max. +%d
+3	fr	FOR +%d
+4	fr	AGI +%d
+5	fr	VIT +%d
+6	fr	INT +%d
+7	fr	DEX +%d
+8	fr	CHA +%d
+9	fr	PV max. +%d%%
+10	fr	PM max. +%d%%
+11	fr	Vitesse de récupération de PV +%d%%
+12	fr	Vitesse de récupération de PM +%d%%
+13	fr	ATQ +%d%%
+14	fr	ATQ.M +%d%%
+15	fr	V.ATQ +%d
+16	fr	V.ATQ +%d%% (Réduction du Délai après attaque)
+17	fr	ATQ +%d
+18	fr	PRÉC +%d
+19	fr	ATQ.M +%d
+20	fr	DÉF +%d
+21	fr	DÉF.M +%d
+22	fr	ESQ +%d
+23	fr	Esquive parfaite +%d
+24	fr	CRIT +%d
+25	fr	Résistance à l'élément Neutre +%d%%
+26	fr	Résistance à l'élément Eau +%d%%
+27	fr	Résistance à l'élément Terre +%d%%
+28	fr	Résistance à l'élément Feu +%d%%
+29	fr	Résistance à l'élément Vent +%d%%
+30	fr	Résistance à l'élément Poison +%d%%
+31	fr	Résistance à l'élément Sacré +%d%%
+32	fr	Résistance à l'élément Ombre +%d%%
+33	fr	Résistance à l'élément Spectre +%d%%
+34	fr	Résistance à l'élément Mort-vivant +%d%%
+35	fr	Résistance aux attaques de tous les éléments (sauf Neutre) +%d%%
+36	fr	Dégâts physiques reçus des ennemis de l'élément Neutre -%d%%
+37	fr	Dégâts physiques infligés aux ennemis de l'élément Neutre +%d%%
+38	fr	Dégâts physiques reçus des ennemis de l'élément Eau -%d%%
+39	fr	Dégâts physiques infligés aux ennemis de l'élément Eau +%d%%
+40	fr	Dégâts physiques reçus des ennemis de l'élément Terre -%d%%
+41	fr	Dégâts physiques infligés aux ennemis de l'élément Terre +%d%%
+42	fr	Dégâts physiques reçus des ennemis de l'élément Feu -%d%%
+43	fr	Dégâts physiques infligés aux ennemis de l'élément Feu +%d%%
+44	fr	Dégâts physiques reçus des ennemis de l'élément Vent -%d%%
+45	fr	Dégâts physiques infligés aux ennemis de l'élément Vent +%d%%
+46	fr	Dégâts physiques reçus des ennemis de l'élément Poison -%d%%
+47	fr	Dégâts physiques infligés aux ennemis de l'élément Poison +%d%%
+48	fr	Dégâts physiques reçus des ennemis de l'élément Sacré -%d%%
+49	fr	Dégâts physiques infligés aux ennemis de l'élément Sacré +%d%%
+50	fr	Dégâts physiques reçus des ennemis de l'élément Ombre -%d%%
+51	fr	Dégâts physiques infligés aux ennemis de l'élément Ombre +%d%%
+52	fr	Dégâts physiques reçus des ennemis de l'élément Spectre -%d%%
+53	fr	Dégâts physiques infligés aux ennemis de l'élément Spectre +%d%%
+54	fr	Dégâts physiques reçus des ennemis de l'élément Mort-vivant -%d%%
+55	fr	Dégâts physiques infligés aux ennemis de l'élément Mort-vivant +%d%%
+56	fr	Dégâts magiques reçus des ennemis de l'élément Neutre -%d%%
+57	fr	Dégâts magiques infligés aux ennemis de l'élément Neutre +%d%%
+58	fr	Dégâts magiques reçus des ennemis de l'élément Eau -%d%%
+59	fr	Dégâts magiques infligés aux ennemis de l'élément Eau +%d%%
+60	fr	Dégâts magiques reçus des ennemis de l'élément Terre -%d%%
+61	fr	Dégâts magiques infligés aux ennemis de l'élément Terre +%d%%
+62	fr	Dégâts magiques reçus des ennemis de l'élément Feu -%d%%
+63	fr	Dégâts magiques infligés aux ennemis de l'élément Feu +%d%%
+64	fr	Dégâts magiques reçus des ennemis de l'élément Vent -%d%%
+65	fr	Dégâts magiques infligés aux ennemis de l'élément Vent +%d%%
+66	fr	Dégâts magiques reçus des ennemis de l'élément Poison -%d%%
+67	fr	Dégâts magiques infligés aux ennemis de l'élément Poison +%d%%
+68	fr	Dégâts magiques reçus des ennemis de l'élément Sacré -%d%%
+69	fr	Dégâts magiques infligés aux ennemis de l'élément Sacré +%d%%
+70	fr	Dégâts magiques reçus des ennemis de l'élément Ombre -%d%%
+71	fr	Dégâts magiques infligés aux ennemis de l'élément Ombre +%d%%
+72	fr	Dégâts magiques reçus des ennemis de l'élément Spectre -%d%%
+73	fr	Dégâts magiques infligés aux ennemis de l'élément Spectre +%d%%
+74	fr	Dégâts magiques reçus des ennemis de l'élément Mort-vivant -%d%%
+75	fr	Dégâts magiques infligés aux ennemis de l'élément Mort-vivant +%d%%
+76	fr	Confère l'élément Neutre à l'armure
+77	fr	Confère l'élément Eau à l'armure
+78	fr	Confère l'élément Terre à l'armure
+79	fr	Confère l'élément Feu à l'armure
+80	fr	Confère l'élément Vent à l'armure
+81	fr	Confère l'élément Poison à l'armure
+82	fr	Confère l'élément Sacré à l'armure
+83	fr	Confère l'élément Ombre à l'armure
+84	fr	Confère l'élément Spectre à l'armure
+85	fr	Confère l'élément Mort-vivant à l'armure
+87	fr	Dégâts reçus des monstres de type Incorporel -%d%%
+88	fr	Dégâts reçus des monstres de type Mort-vivant -%d%%
+89	fr	Dégâts reçus des monstres de type Animal -%d%%
+90	fr	Dégâts reçus des monstres de type Plante -%d%%
+91	fr	Dégâts reçus des monstres de type Insecte -%d%%
+92	fr	Dégâts reçus des monstres de type Aquatique -%d%%
+93	fr	Dégâts reçus des monstres de type Démon -%d%%
+94	fr	Dégâts reçus des monstres de type Humanoïde -%d%%
+95	fr	Dégâts reçus des monstres de type Ange -%d%%
+96	fr	Dégâts reçus des monstres de type Dragon -%d%%
+97	fr	Dégâts physiques infligés aux monstres de type Incorporel +%d%%
+98	fr	Dégâts physiques infligés aux monstres de type Mort-vivant +%d%%
+99	fr	Dégâts physiques infligés aux monstres de type Animal +%d%%
+100	fr	Dégâts physiques infligés aux monstres de type Plante +%d%%
+101	fr	Dégâts physiques infligés aux monstres de type Insecte +%d%%
+102	fr	Dégâts physiques infligés aux monstres de type Aquatique +%d%%
+103	fr	Dégâts physiques infligés aux monstres de type Démon +%d%%
+104	fr	Dégâts physiques infligés aux monstres de type Humanoïde +%d%%
+105	fr	Dégâts physiques infligés aux monstres de type Ange +%d%%
+106	fr	Dégâts physiques infligés aux monstres de type Dragon +%d%%
+107	fr	Dégâts magiques infligés aux monstres de type Incorporel +%d%%
+108	fr	Dégâts magiques infligés aux monstres de type Mort-vivant +%d%%
+109	fr	Dégâts magiques infligés aux monstres de type Animal +%d%%
+110	fr	Dégâts magiques infligés aux monstres de type Plante +%d%%
+111	fr	Dégâts magiques infligés aux monstres de type Insecte +%d%%
+112	fr	Dégâts magiques infligés aux monstres de type Aquatique +%d%%
+113	fr	Dégâts magiques infligés aux monstres de type Démon +%d%%
+114	fr	Dégâts magiques infligés aux monstres de type Humanoïde +%d%%
+115	fr	Dégâts magiques infligés aux monstres de type Ange +%d%%
+116	fr	Dégâts magiques infligés aux monstres de type Dragon +%d%%
+117	fr	CRIT contre les monstres de type Incorporel +%d
+118	fr	CRIT contre les monstres de type Mort-vivant +%d
+119	fr	CRIT contre les monstres de type Animal +%d
+120	fr	CRIT contre les monstres de type Plante +%d
+121	fr	CRIT contre les monstres de type Insecte +%d
+122	fr	CRIT contre les monstres de type Aquatique +%d
+123	fr	CRIT contre les monstres de type Démon +%d
+124	fr	CRIT contre les monstres de type Humanoïde +%d
+125	fr	CRIT contre les monstres de type Ange +%d
+126	fr	CRIT contre les monstres de type Dragon +%d
+127	fr	Ignore %d%% de la DÉF des monstres de type Incorporel
+128	fr	Ignore %d%% de la défense physique des monstres de type Mort-vivant
+129	fr	Ignore %d%% de la défense physique des monstres de type Animal
+130	fr	Ignore %d%% de la défense physique des monstres de type Plante
+131	fr	Ignore %d%% de la défense physique des monstres de type Insecte
+132	fr	Ignore %d%% de la DÉF des monstres de type Aquatique
+133	fr	Ignore %d%% de la DÉF des monstres de type Démon
+134	fr	Ignore %d%% de la DÉF des monstres de type Humanoïde
+135	fr	Ignore %d%% de la défense physique des monstres de type Ange
+136	fr	Ignore %d%% de la DÉF des monstres de type Dragon
+137	fr	Ignore %d%% de la DÉF.M des monstres de type Incorporel
+138	fr	Ignore %d%% de la DÉF.M des monstres de type Mort-vivant
+139	fr	Ignore %d%% de la défense magique des monstres de type Animal
+140	fr	Ignore %d%% de la DÉF.M des monstres de type Plante
+141	fr	Ignore %d%% de la défense magique des monstres de type Insecte
+142	fr	Ignore la DÉF.M des monstres de type Aquatique %d%%
+143	fr	Ignore %d%% de la DÉF.M des monstres de type Démon
+144	fr	Ignore %d%% de la DÉF.M des monstres de type Humanoïde
+145	fr	Ignore %d%% de la DÉF.M des monstres de type Ange
+146	fr	Ignore %d%% de la DÉF.M des monstres de type Dragon
+147	fr	Dégâts physiques infligés aux ennemis normaux +%d%%
+148	fr	Dégâts physiques infligés aux ennemis de type Boss +%d%%
+149	fr	Dégâts physiques reçus des ennemis normaux -%d%%
+150	fr	Dégâts physiques reçus des ennemis de type Boss -%d%%
+151	fr	Dégâts magiques infligés aux ennemis normaux +%d%%
+152	fr	Dégâts magiques infligés aux ennemis de type Boss +%d%%
+153	fr	Ignore %d%% de la défense physique des ennemis normaux
+154	fr	Ignore %d%% de la DÉF des monstres de type Boss
+155	fr	Ignore %d%% de la DÉF.M des ennemis normaux
+156	fr	Ignore %d%% de la DÉF.M des monstres de type Boss
+157	fr	Dégâts physiques infligés aux ennemis de petite taille +%d%%
+158	fr	Dégâts physiques infligés aux ennemis de taille moyenne +%d%%
+159	fr	Dégâts physiques infligés aux ennemis de grande taille +%d%%
+160	fr	Dégâts physiques reçus des ennemis de petite taille -%d%%
+161	fr	Dégâts physiques reçus des ennemis de taille moyenne -%d%%
+162	fr	Dégâts physiques reçus des ennemis de grande taille -%d%%
+163	fr	Annulation des pénalités de taille pour les armes
+164	fr	Dégâts critiques +%d%%
+165	fr	Dégâts critiques subis -%d%%
+166	fr	Dégâts physiques à distance +%d%%
+167	fr	Dégâts physiques à distance reçus -%d%%
+168	fr	Quantité de soins +%d%%
+169	fr	Soins reçus (Montant de récupération de l'objet) +%d%%
+170	fr	Temps d'incantation variable -%d%%
+171	fr	Temps de recharge global -%d%%
+172	fr	Coût de PM des compétences -%d%%
+175	fr	Confère l’élément Neutre à l’arme
+176	fr	Confère l’élément Eau à l’arme
+177	fr	Confère l’élément Terre à l’arme
+178	fr	Confère l’élément Feu à l’arme
+179	fr	Confère l’élément Vent à l’arme
+180	fr	Confère l’élément Poison à l’arme
+181	fr	Confère l’élément Sacré à l’arme
+182	fr	Confère l’élément Ombre à l’arme
+183	fr	Confère l’élément Spectre à l’arme
+184	fr	Confère l’élément Mort-vivant à l’arme
+185	fr	Incassable
+186	fr	Incassable
+187	fr	Dégâts magiques infligés aux ennemis de petite taille +%d%%
+188	fr	Dégâts magiques infligés aux ennemis de taille moyenne +%d%%
+189	fr	Dégâts magiques infligés aux ennemis de grande taille +%d%%
+190	fr	Dégâts magiques reçus des ennemis de petite taille -%d%%
+191	fr	Dégâts magiques reçus des ennemis de taille moyenne -%d%%
+192	fr	Dégâts magiques reçus des ennemis de grande taille -%d%%
+193	fr	Résistance aux attaques de tous les éléments +%d%%
+194	fr	Résistance aux monstres de type Incorporel +%d%%
+195	fr	Résistance aux monstres de type Mort-vivant +%d%%
+196	fr	Résistance aux monstres de type Animal +%d%%
+197	fr	Résistance aux monstres de type Plante +%d%%
+198	fr	Résistance aux monstres de type Insecte +%d%%
+199	fr	Résistance aux monstres de type Aquatique +%d%%
+200	fr	Résistance aux monstres de type Démon +%d%%
+201	fr	Résistance aux monstres de type Humanoïde +%d%%
+202	fr	Résistance aux monstres de type Ange +%d%%
+203	fr	Résistance aux monstres de type Dragon +%d%%
+204	fr	Dégâts physiques avec armes à distance +%d%%
+205	fr	Dégâts physiques à distance reçus -%d%%
+206	fr	Dégâts reçus des joueurs Humains -%d%%
+207	fr	Dégâts reçus des joueurs Doram -%d%%
+208	fr	Dégâts physiques infligés aux joueurs Humains +%d%%
+209	fr	Dégâts physiques infligés aux joueurs Doram +%d%%
+210	fr	Dégâts magiques infligés aux joueurs Humains +%d%%
+211	fr	Dégâts magiques infligés aux joueurs Doram +%d%%
+212	fr	CRIT contre les joueurs Humains +%d
+213	fr	CRIT contre les joueurs Doram +%d
+214	fr	Ignore %d%% de la DÉF des Joueurs de type Humain
+215	fr	Ignore %d%% de la DÉF des Joueurs de type Doram
+216	fr	Ignore %d%% de la DÉF.M des Joueurs de type Humain
+217	fr	Ignore %d%% de la DÉF.M des Joueurs de type Doram
+218	fr	Renvoie %d%% des Dégâts physiques au corps à corps
+219	fr	Dégâts physiques au corps à corps +%d%%
+220	fr	Dégâts physiques reçus au corps à corps reçus -%d%%
+221	fr	Dégâts magiques de type Neutre +%d%%
+222	fr	Dégâts magiques de type Eau +%d%%
+223	fr	Dégâts magiques de type Terre +%d%%
+224	fr	Dégâts magiques de type Feu +%d%%
+225	fr	Dégâts magiques de type Vent +%d%%
+226	fr	Dégâts magiques de type Poison +%d%%
+227	fr	Dégâts magiques de type Sacré +%d%%
+228	fr	Dégâts magiques de type Ombre +%d%%
+229	fr	Dégâts magiques de type Spectre +%d%%
+230	fr	Dégâts magiques de type Mort-vivant +%d%%
+231	fr	Dégâts magiques de tous les éléments +%d%%
+232	fr	EXP gagnée sur les monstres de type Incorporel +%d%%
+233	fr	EXP gagnée sur les monstres de type Mort-vivant +%d%%
+234	fr	EXP gagnée sur les monstres de type Animal +%d%%
+235	fr	EXP gagnée sur les monstres de type Plante +%d%%
+236	fr	EXP gagnée sur les monstres de type Insecte +%d%%
+237	fr	EXP gagnée sur les monstres de type Aquatique +%d%%
+238	fr	EXP gagnée sur les monstres de type Démon +%d%%
+239	fr	EXP gagnée sur les monstres de type Humanoïde +%d%%
+240	fr	EXP gagnée sur les monstres de type Ange +%d%%
+241	fr	EXP gagnée sur les monstres de type Dragon +%d%%
+242	fr	EXP gagnée sur les monstres +%d%%
+243	fr	PUI +%d
+244	fr	MAG +%d
+245	fr	END +%d
+246	fr	SAG +%d
+247	fr	CON +%d
+248	fr	CRIT +%d
+249	fr	P.ATQ +%d
+250	fr	V.ATQ.M +%d
+251	fr	RÉS +%d
+252	fr	RÉS.M +%d
+253	fr	S.PLUS +%d
+254	fr	Taux CRIT +%d
+1	id	MHP +%d
+2	id	MSP +%d
+3	id	STR +%d
+4	id	AGI +%d
+5	id	VIT +%d
+6	id	INT +%d
+7	id	DEX +%d
+8	id	LUK +%d
+9	id	MHP +%d%%
+10	id	MSP +%d%%
+11	id	HP Recovery Rate +%d%%
+12	id	SP Recovery Rate +%d%%
+13	id	ATK +%d%%
+14	id	MATK +%d%%
+15	id	ASPD +%d
+16	id	ASPD +%d%%(Mengurangi Delay Setelah Attack)
+17	id	ATK +%d
+18	id	HIT +%d
+19	id	MATK +%d
+20	id	DEF +%d
+21	id	MDEF +%d
+22	id	FLEE +%d
+23	id	Perfect Dodge +%d
+24	id	CRIT +%d
+25	id	Resistansi Properti Neutral +%d%%
+26	id	Resistansi Properti Water +%d%%
+27	id	Resistansi Properti Earth +%d%%
+28	id	Resistansi Properti Fire +%d%%
+29	id	Resistansi Properti Wind +%d%%
+30	id	Resistansi Properti Poison +%d%%
+31	id	Resistansi Properti Holy +%d%%
+32	id	Resistansi Properti Shadow +%d%%
+33	id	Resistansi Properti Ghost +%d%%
+34	id	Resistansi Properti Undead +%d%%
+35	id	Resistansi Semua Properti (Kecuali Neutral) +%d%%
+36	id	DMG Physical diterima dari Lawan Bertipe Neutral -%d%%
+37	id	DMG Physical ke Lawan Bertipe Neutral +%d%%
+38	id	DMG Physical diterima dari Lawan Bertipe Water -%d%%
+39	id	DMG Physical ke Lawan Bertipe Water +%d%%
+40	id	DMG Physical diterima dari Lawan Bertipe Earth -%d%%
+41	id	DMG Physical ke Lawan Bertipe Earth +%d%%
+42	id	DMG Physical diterima dari Lawan Bertipe Fire -%d%%
+43	id	DMG Physical ke Lawan Bertipe Fire +%d%%
+44	id	DMG Physical diterima dari Lawan Bertipe Wind -%d%%
+45	id	DMG Physical ke Lawan Bertipe Wind +%d%%
+46	id	DMG Physical diterima dari Lawan Bertipe Poison -%d%%
+47	id	DMG Physical ke Lawan Bertipe Poison +%d%%
+48	id	DMG Physical diterima dari Lawan Bertipe Holy -%d%%
+49	id	DMG Physical ke Lawan Bertipe Holy +%d%%
+50	id	DMG Physical diterima dari Lawan Bertipe Shadow -%d%%
+51	id	DMG Physical ke Lawan Bertipe Shadow +%d%%
+52	id	DMG Physical diterima dari Lawan Bertipe Ghost -%d%%
+53	id	DMG Physical ke Lawan Bertipe Ghost +%d%%
+54	id	DMG Physical diterima dari Lawan Bertipe Undead -%d%%
+55	id	DMG Physical ke Lawan Bertipe Bertipe Undead +%d%%
+56	id	DMG Magical diterima dari Lawan Bertipe Neutral -%d%%
+57	id	DMG Magical ke Lawan Bertipe Neutral +%d%%
+58	id	DMG Magical diterima dari Lawan Bertipe Water -%d%%
+59	id	DMG Magical ke Lawan Bertipe Water +%d%%
+60	id	DMG Magical diterima dari Lawan Bertipe Earth -%d%%
+61	id	DMG Magical ke Lawan Bertipe Earth +%d%%
+62	id	DMG Magical diterima dari Lawan Bertipe Fire -%d%%
+63	id	DMG Magical ke Lawan Bertipe Fire +%d%%
+64	id	DMG Magical diterima dari Lawan Bertipe Wind -%d%%
+65	id	DMG Magical ke Lawan Bertipe Wind +%d%%
+66	id	DMG Magical diterima dari Lawan Bertipe Poison -%d%%
+67	id	DMG Magical ke Lawan Bertipe Poison +%d%%
+68	id	DMG Magical diterima dari Lawan Bertipe Holy -%d%%
+69	id	DMG Magical ke Lawan Bertipe Holy +%d%%
+70	id	DMG Magical diterima dari Lawan Bertipe Shadow -%d%%
+71	id	DMG Magical ke Lawan Bertipe Shadow +%d%%
+72	id	DMG Magical diterima dari Lawan Bertipe Ghost -%d%%
+73	id	DMG Magical ke Lawan Bertipe Ghost +%d%%
+74	id	DMG Magical diterima dari Lawan Bertipe Undead -%d%%
+75	id	DMG Magical ke Lawan Bertipe Undead +%d%%
+76	id	Enchant Armor dengan Properti Neutral
+77	id	Enchant Armor dengan Properti Water
+78	id	Enchant Armor dengan Properti Earth
+79	id	Enchant Armor dengan Properti Fire
+80	id	Enchant Armor dengan Properti Wind
+81	id	Enchant Armor dengan Properti Poison
+82	id	Enchant Armor dengan Properti Holy
+83	id	Enchant Armor dengan Properti Shadow
+84	id	Enchant Armor dengan Properti Ghost
+85	id	Enchant Armor dengan Properti Undead
+87	id	DMG diterima dari Monster Formless -%d%%
+88	id	DMG diterima dari Monster Undead -%d%%
+89	id	DMG diterima dari Monster Brute -%d%%
+90	id	DMG diterima dari Monster Plant -%d%%
+91	id	DMG diterima dari Monster Insect -%d%%
+92	id	DMG diterima dari Monster Fish -%d%%
+93	id	DMG diterima dari Monster Demon -%d%%
+94	id	DMG diterima dari Monster Demi-Human -%d%%
+95	id	DMG diterima dari Monster Angel -%d%%
+96	id	DMG diterima dari Monster Dragon -%d%%
+97	id	DMG Physical ke Monster Formless +%d%%
+98	id	DMG Physical ke Monster Undead +%d%%
+99	id	DMG Physical ke Monster Brute +%d%%
+100	id	DMG Physical ke Monster Plant +%d%%
+101	id	DMG Physical ke Monster Insect +%d%%
+102	id	DMG Physical ke Monster FIsh +%d%%
+103	id	DMG Physical ke Monster Demon +%d%%
+104	id	DMG Physical ke Monster Demi-Human +%d%%
+105	id	DMG Physical ke Monster Angel +%d%%
+106	id	DMG Physical ke Monster Dragon +%d%%
+107	id	DMG Magical ke Monster Formless +%d%%
+108	id	DMG Magical ke Monster Undead +%d%%
+109	id	DMG Magical ke Monster Brute +%d%%
+110	id	DMG Magical ke Monster Plant +%d%%
+111	id	DMG Magical ke Monster Insect +%d%%
+112	id	DMG Magical ke Monster Fish +%d%%
+113	id	DMG Magical ke Monster Demon +%d%%
+114	id	DMG Magical ke Monster Demi-Human +%d%%
+115	id	DMG Magical ke Monster Angel +%d%%
+116	id	DMG Magical ke Monster Dragon +%d%%
+117	id	CRI vs Monster Formless +%d
+118	id	CRI vs Monster Undead +%d
+119	id	CRI vs Monster Brute +%d
+120	id	CRI vs Monster Plant +%d
+121	id	CRI vs Monster Insect +%d
+122	id	CRI vs Monster Fish +%d
+123	id	CRI vs Monster Demon +%d
+124	id	CRI vs Monster Demi-Human +%d
+125	id	CRI vs Monster Angel +%d
+126	id	CRI vs Monster Dragon +%d
+127	id	Abaikan DEF Monster Formless +%d%%
+128	id	Abaikan DEF Monster Undead +%d%%
+129	id	Abaikan DEF Monster Brute +%d%%
+130	id	Abaikan DEF Monster Plant +%d%%
+131	id	Abaikan DEF Monster Insect +%d%%
+132	id	Abaikan DEF Monster Fish +%d%%
+133	id	Abaikan DEF Monster Demon +%d%%
+134	id	Abaikan DEF Monster Demi-Human +%d%%
+135	id	Abaikan DEF Monster Angel +%d%%
+136	id	Abaikan DEF Monster Dragon +%d%%
+137	id	Abaikan MDEF Monster Formless +%d%%
+138	id	Abaikan MDEF Monster Undead +%d%%
+139	id	Abaikan MDEF Monster Brute +%d%%
+140	id	Abaikan MDEF Monster Plant +%d%%
+141	id	Abaikan MDEF Monster Insect +%d%%
+142	id	Abaikan MDEF Monster Fish +%d%%
+143	id	Abaikan MDEF Monster Demon +%d%%
+144	id	Abaikan MDEF Monster Demi-Human +%d%%
+145	id	Abaikan MDEF Monster Angel +%d%%
+146	id	Abaikan MDEF Monster Dragon +%d%%
+147	id	DMG Physical ke Lawan Normal +%d%%
+148	id	DMG Physical ke Lawan Boss +%d%%
+149	id	DMG Physical diterima dari Lawan Normal -%d%%
+150	id	DMG Physical diterima dari Lawan Boss -%d%%
+151	id	DMG Magical ke Lawan Normal +%d%%
+152	id	DMG Magical ke Lawan Boss +%d%%
+153	id	Abaikan DEF Lawan Normal +%d%%
+154	id	Abaikan DEF Lawan Boss +%d%%
+155	id	Abaikan MDEF Lawan Normal +%d%%
+156	id	Abaikan MDEF Lawan Boss +%d%%
+157	id	DMG Physical ke Lawan Berukuran Kecil +%d%%
+158	id	DMG Physical ke Lawan Berukuran Sedang +%d%%
+159	id	DMG Physical ke Lawan Berukuran Besar +%d%%
+160	id	DMG Physical diterima dari Lawan Berukuran Kecil -%d%%
+161	id	DMG Physical diterima dari Lawan Berukuran Sedang -%d%%
+162	id	DMG Physical diterima dari Lawan Berukuran Besar -%d%%
+163	id	Menghapus Penalti Berukuran pada Senjata
+164	id	Damage Critical +%d%%
+165	id	Damage Critical Diterima -%d%%
+166	id	DMG Physical Jarak Jauh +%d%%
+167	id	DMG Physical Jarak Jauh Diterima -%d%%
+168	id	Jumlah Heal +%d%%
+169	id	Jumlah Heal Item Diterima +%d%%
+170	id	Waktu Casting Variabel -%d%%
+171	id	Global Delay -%d%%
+172	id	Konsumsi SP Skill -%d%%
+175	id	Enchant Weapon Properti Neutral
+176	id	Enchant Weapon Properti Water
+177	id	Enchant Weapon Properti Earth
+178	id	Enchant Weapon Properti Fire
+179	id	Enchant Weapon Properti Wind
+180	id	Enchant Weapon Properti Poison
+181	id	Enchant Weapon Properti Holy
+182	id	Enchant Weapon Properti Shadow
+183	id	Enchant Weapon Properti Ghost
+184	id	Enchant Weapon Properti Undead
+185	id	Tidak bisa dihancurkan
+186	id	Tidak bisa dihancurkan
+187	id	DMG Magical ke Musuh Berukuran Kecil +%d%%
+188	id	DMG Magical ke Musuh Berukuran Sedang +%d%%
+189	id	DMG Magical ke Musuh Berukuran Besar +%d%%
+190	id	DMG Magical diterima dari Musuh Berukuran Kecil -%d%%
+191	id	DMG Magical diterima dari Musuh Berukuran Sedang -%d%%
+192	id	DMG Magical diterima dari Musuh Berukuran Besar -%d%%
+193	id	Resistensi Semua Elemen +%d%%
+194	id	Resistansi vs Monster Formless +%d%%
+195	id	Resistansi vs Monster Undead +%d%%
+196	id	Resistansi vs Monster Brute +%d%%
+197	id	Resistansi vs Monster Plant +%d%%
+198	id	Resistansi vs Monster Insect +%d%%
+199	id	Resistansi vs Monster Fish +%d%%
+200	id	Resistansi vs Monster Demon +%d%%
+201	id	Resistansi vs Monster Demi-Human +%d%%
+202	id	Resistansi vs Monster Angel +%d%%
+203	id	Resistansi vs Monster Dragon +%d%%
+204	id	DMG Physical Weapon Jarak Jauh +%d%%
+205	id	DMG Physical Jarak Jauh Diterima -%d%%
+206	id	DMG diterima dari Player Human -%d%%
+207	id	DMG diterima dari Player Doram -%d%%
+208	id	DMG Physical ke Player Human +%d%%
+209	id	DMG Physical ke Player Doram +%d%%
+210	id	DMG Magical ke Player Human +%d%%
+211	id	DMG Magical ke Player Doram +%d%%
+212	id	CRI vs Player Human +%d
+213	id	CRI vs Player Doram +%d
+214	id	Abaikan DEF Player Human +%d%%
+215	id	Abaikan DEF Player Doram +%d%%
+216	id	Abaikan MDEF Player Human +%d%%
+217	id	Abaikan MDEF Player Doram +%d%%
+218	id	Reflect %d%% Damage Melee Physical
+219	id	Damage Melee Physical +%d%%
+220	id	Damage Melee Physical Diterima -%d%%
+221	id	DMG Magical Neutral +%d%%
+222	id	DMG Magical Water +%d%%
+223	id	DMG Magical Earth +%d%%
+224	id	DMG Magical Fire +%d%%
+225	id	DMG Magical Wind +%d%%
+226	id	DMG Magical Poison +%d%%
+227	id	DMG Magical Holy +%d%%
+228	id	DMG Magical Shadow +%d%%
+229	id	DMG Magical Ghost +%d%%
+230	id	DMG Magical Undead +%d%%
+231	id	DMG Magical Semua Properti +%d%%
+232	id	EXP dari Monster Formless +%d%%
+233	id	EXP dari Monster Undead +%d%%
+234	id	EXP dari Monster Brute +%d%%
+235	id	EXP dari Monster Plant +%d%%
+236	id	EXP dari Monster Insect +%d%%
+237	id	EXP dari Monster Fish +%d%%
+238	id	EXP dari Monster Demon +%d%%
+239	id	EXP dari Monster Demi-Human +%d%%
+240	id	EXP dari Monster Angel +%d%%
+241	id	EXP dari Monster Dragon +%d%%
+242	id	EXP dari Monster +%d%%
+243	id	POW +%d
+244	id	SPL +%d
+245	id	STA +%d
+246	id	WIS +%d
+247	id	CON +%d
+248	id	CRT +%d
+249	id	P.ATK +%d
+250	id	S.MATK +%d
+251	id	RES +%d
+252	id	MRES +%d
+253	id	H.PLUS +%d
+254	id	C.RATE +%d
+1	tr	MHP +%d
+2	tr	MSP +%d
+3	tr	STR +%d
+4	tr	AGI +%d
+5	tr	VIT +%d
+6	tr	INT +%d
+7	tr	DEX +%d
+8	tr	LUK +%d
+9	tr	MHP +%d%%
+10	tr	MSP +%d%%
+11	tr	HP Yenilenme Oranı +%d%%
+12	tr	SP Yenilenme Oranı +%d%%
+13	tr	ATK +%d%%
+14	tr	MATK +%d%%
+15	tr	ASPD +%d
+16	tr	ASPD +%d%%(Saldırı Sonrası Gecikme Azaltımı)
+17	tr	ATK +%d
+18	tr	HIT +%d
+19	tr	MATK +%d
+20	tr	DEF +%d
+21	tr	MDEF +%d
+22	tr	FLEE +%d
+23	tr	Mükemmel Kaçınma +%d
+24	tr	CRIT +%d
+25	tr	Nötr Özellikli Direnç +%d%%
+26	tr	Su Özellikli Direnç +%d%%
+27	tr	Toprak Özellikli Direnç +%d%%
+28	tr	Ateş Özellikli Direnç +%d%%
+29	tr	Rüzgar Özellikli Direnç +%d%%
+30	tr	Zehir Özellikli Direnç +%d%%
+31	tr	Kutsal Özellikli Direnç +%d%%
+32	tr	Gölge Özellikli Direnç +%d%%
+33	tr	Hayalet Özellikli Direnç +%d%%
+34	tr	Ölümsüz Özellikli Direnç +%d%%
+35	tr	tüm öğe saldırılarına karşı direnç (Nötr öğe hariç) +%d%%
+36	tr	Nötr Düşmanlardan Alınan Fiziksel Hasar -%d%%
+37	tr	Nötr Düşmanlara Fiziksel Hasar +%d%%
+38	tr	Su Düşmanlarından Alınan Fiziksel Hasar -%d%%
+39	tr	Su Düşmanlarına Fiziksel Hasar +%d%%
+40	tr	Toprak Düşmanlarından Alınan Fiziksel Hasar -%d%%
+41	tr	Toprak Düşmanlarına Fiziksel Hasar +%d%%
+42	tr	Ateş Düşmanlarından Alınan Fiziksel Hasar -%d%%
+43	tr	Ateş Düşmanlarına Fiziksel Hasar +%d%%
+44	tr	Rüzgar Düşmanlarından Alınan Fiziksel Hasar -%d%%
+45	tr	Rüzgar Düşmanlarına Fiziksel Hasar +%d%%
+46	tr	Zehirli Düşmanlardan Alınan Fiziksel Hasar -%d%%
+47	tr	Zehirli Düşmanlara Fiziksel Hasar +%d%%
+48	tr	Kutsal Düşmanlardan Alınan Fiziksel Hasar -%d%%
+49	tr	Kutsal Düşmanlara Fiziksel Hasar +%d%%
+50	tr	Gölge Düşmanlarından Alınan Fiziksel Hasar -%d%%
+51	tr	Gölge Düşmanlarına Fiziksel Hasar +%d%%
+52	tr	Hayalet Düşmanlarından Alınan Fiziksel Hasar -%d%%
+53	tr	Hayalet Düşmanlarına Fiziksel Hasar +%d%%
+54	tr	Ölümsüz Düşmanlardan Alınan Fiziksel Hasar -%d%%
+55	tr	Ölümsüz Düşmanlara Fiziksel Hasar +%d%%
+56	tr	Nötr Düşmanlardan Alınan Büyülü Hasar -%d%%
+57	tr	Nötr Düşmanlara Büyülü Hasar +%d%%
+58	tr	Su Düşmanlarından Alınan Büyülü Hasar -%d%%
+59	tr	Su Düşmanlarına Büyülü Hasar +%d%%
+60	tr	Toprak Düşmanlarından Alınan Büyülü Hasar -%d%%
+61	tr	Toprak Düşmanlarına Büyülü Hasar +%d%%
+62	tr	Ateş Düşmanlarından Alınan Büyülü Hasar -%d%%
+63	tr	Ateş Düşmanlarına Büyülü Hasar +%d%%
+64	tr	Rüzgar Düşmanlarından Alınan Büyülü Hasar -%d%%
+65	tr	Rüzgar Düşmanlarına Büyülü Hasar +%d%%
+66	tr	Zehirli Düşmanlardan Alınan Büyülü Hasar -%d%%
+67	tr	Zehirli Düşmanlara Büyülü Hasar +%d%%
+68	tr	Kutsal Düşmanlardan Alınan Büyülü Hasar -%d%%
+69	tr	Kutsal Düşmanlara Büyülü Hasar +%d%%
+70	tr	Gölge Düşmanlarından Alınan Büyülü Hasar -%d%%
+71	tr	Gölge Düşmanlarına Büyülü Hasar +%d%%
+72	tr	Hayalet Düşmanlarından Alınan Büyülü Hasar -%d%%
+73	tr	Hayalet Düşmanlarına Büyülü Hasar +%d%%
+74	tr	Ölümsüz Düşmanlardan Alınan Büyülü Hasar -%d%%
+75	tr	Ölümsüz Düşmanlara Büyülü Hasar +%d%%
+76	tr	Zırhı Nötr Özellikle Büyüle
+77	tr	Zırhı Su Özelliğiyle Büyüle
+78	tr	Zırhı Toprak Özelliğiyle Büyüle
+79	tr	Zırhı Ateş Özelliğiyle Büyüle
+80	tr	Zırhı Rüzgâr Özelliğiyle Büyüle
+81	tr	Zırhı Zehir Özelliğiyle Büyüle
+82	tr	Zırhı Kutsal Özelliğiyle Büyüle
+83	tr	Zırhı Gölge Özelliğiyle Büyüle
+84	tr	Zırhı Hayalet Özelliğiyle Büyüle
+85	tr	Zırhı Ölümsüz Özelliğiyle Büyüle
+87	tr	Şekilsiz Canavarlardan Alınan Hasar -%d%%
+88	tr	Ölümsüz Canavarlardan Alınan Hasar -%d%%
+89	tr	Yaratık Canavarlardan Alınan Hasar -%d%%
+90	tr	Bitki Canavarlardan Alınan Hasar -%d%%
+91	tr	Böcek Canavarlardan Alınan Hasar -%d%%
+92	tr	Balık Canavarlardan Alınan Hasar -%d%%
+93	tr	İblis Canavarlardan Alınan Hasar -%d%%
+94	tr	Yarı-İnsan Canavarlardan Alınan Hasar -%d%%
+95	tr	Melek Canavarlardan Alınan Hasar -%d%%
+96	tr	Ejderha Canavarlardan Alınan Hasar -%d%%
+97	tr	Şekilsiz Canavarlara Fiziksel Hasar +%d%%
+98	tr	Ölümsüz Canavarlara Fiziksel Hasar +%d%%
+99	tr	Yaratık Canavarlara Fiziksel Hasar +%d%%
+100	tr	Bitki Canavarlara Fiziksel Hasar +%d%%
+101	tr	Böcek Canavarlara Fiziksel Hasar +%d%%
+102	tr	Su Canavarlarına Fiziksel Hasar +%d%%
+103	tr	İblis Canavarlara Fiziksel Hasar +%d%%
+104	tr	Yarı-İnsan Canavarlara Fiziksel Hasar +%d%%
+105	tr	Melek Canavarlara Fiziksel Hasar +%d%%
+106	tr	Ejderha Canavarlara Fiziksel Hasar +%d%%
+107	tr	Şekilsiz Canavarlara Büyülü Hasar +%d%%
+108	tr	Ölümsüz Canavarlara Büyülü Hasar +%d%%
+109	tr	Yaratık Canavarlara Büyülü Hasar +%d%%
+110	tr	Bitki Canavarlara Büyülü Hasar +%d%%
+111	tr	Böcek Canavarlara Büyülü Hasar +%d%%
+112	tr	Balık Canavarlara Büyülü Hasar +%d%%
+113	tr	İblis Canavarlara Büyülü Hasar +%d%%
+114	tr	Yarı-İnsan Canavarlara Büyülü Hasar +%d%%
+115	tr	Melek Canavarlara Büyülü Hasar +%d%%
+116	tr	Ejderha Canavarlara Büyülü Hasar +%d%%
+117	tr	Şekilsiz Canavarlara karşı CRI +%d
+118	tr	Ölümsüz Canavarlara karşı CRI +%d
+119	tr	Yaratık Canavarlara karşı CRI +%d
+120	tr	Bitki Canavarlara karşı CRI +%d
+121	tr	Böcek Canavarlara karşı CRI +%d
+122	tr	Balık Canavarlara karşı CRI +%d
+123	tr	İblis Canavarlara karşı CRI +%d
+124	tr	Yarı-İnsan Canavarlara karşı CRI +%d
+125	tr	Melek Canavarlara karşı CRI +%d
+126	tr	Ejderha Canavarlara karşı CRI +%d
+127	tr	Şekilsiz Canavarların Fiziksel Savunmasını Yoksay +%d%%
+128	tr	Ölümsüz Canavarların Fiziksel Savunmasını Yoksay +%d%%
+129	tr	Yaratık Canavarların Fiziksel Savunmasını Yoksay +%d%%
+130	tr	Bitki Canavarların Fiziksel Savunmasını Yoksay +%d%%
+131	tr	Böcek Canavarların Fiziksel Savunmasını Yoksay +%d%%
+132	tr	Balık Canavarların Fiziksel Savunmasını Yoksay +%d%%
+133	tr	İblis Canavarların Fiziksel Savunmasını Yoksay +%d%%
+134	tr	Yarı-İnsan Canavarların Fiziksel Savunmasını Yoksay +%d%%
+135	tr	Melek Canavarların Fiziksel Savunmasını Yoksay +%d%%
+136	tr	Ejderha Canavarların Fiziksel Savunmasını Yoksay +%d%%
+137	tr	Şekilsiz Canavarların Büyülü Savunmasını Yoksay +%d%%
+138	tr	Ölümsüz Canavarların Büyülü Savunmasını Yoksay +%d%%
+139	tr	Yaratık Canavarların Büyülü Savunmasını Yoksay +%d%%
+140	tr	Bitki Canavarların Büyülü Savunmasını Yoksay +%d%%
+141	tr	Böcek Canavarların Büyülü Savunmasını Yoksay +%d%%
+142	tr	Balık Canavarların Büyülü Savunmasını Yoksay +%d%%
+143	tr	İblis Canavarların Büyülü Savunmasını Yoksay +%d%%
+144	tr	Yarı-İnsan Canavarların Büyülü Savunmasını Yoksay +%d%%
+145	tr	Melek Canavarların Büyülü Savunmasını Yoksay +%d%%
+146	tr	Ejderha Canavarların Büyülü Savunmasını Yoksay +%d%%
+147	tr	Normal Düşmanlara Fiziksel Hasar +%d%%
+148	tr	Boss Düşmanlarına Fiziksel Hasar +%d%%
+149	tr	Normal Düşmanlardan Alınan Fiziksel Hasar -%d%%
+150	tr	Boss Düşmanlarından Alınan Fiziksel Hasar -%d%%
+151	tr	Normal Düşmanlara Büyülü Hasar +%d%%
+152	tr	Boss Düşmanlarına Büyüsel Hasar +%d%%
+153	tr	Normal Düşmanların Fiziksel Savunmasını Yoksay +%d%%
+154	tr	Boss Düşmanlarının Fiziksel Savunmasını Yok Say +%d%%
+155	tr	Normal Düşmanların Büyülü Savunmasını Yoksay +%d%%
+156	tr	Boss Düşmanlarının Büyü Savunmasını Yok Say +%d%%
+157	tr	Küçük Boyutlu Düşmanlara Fiziksel Hasar +%d%%
+158	tr	Orta Boy Düşmanlara Fiziksel Hasar +%d%%
+159	tr	Büyük Boyutlu Düşmanlara Fiziksel Hasar +%d%%
+160	tr	Küçük Boyutlu Düşmanlardan Alınan Fiziksel Hasar -%d%%
+161	tr	Orta Boy Düşmanlardan Alınan Fiziksel Hasar -%d%%
+162	tr	Büyük Boyutlu Düşmanlardan Alınan Fiziksel Hasar -%d%%
+163	tr	Silah Boyut Cezasını Kaldır
+164	tr	Kritik Hasar +%d%%
+165	tr	Kritik Hasar Alımı -%d%%
+166	tr	Menzilli Fiziksel Hasar +%d%%
+167	tr	Menzilli Fiziksel Hasar Alımı -%d%%
+168	tr	İyileştirme Miktarı +%d%%
+169	tr	Eşya İyileştirme Oranı +%d%%
+170	tr	Değişken Büyü Süresi -%d%%
+171	tr	Küresel Gecikme -%d%%
+172	tr	Becerilerin SP Tüketimi -%d%%
+175	tr	Silahı Nötr Özellikli ile Büyüle
+176	tr	Silahı Su Özellikli ile Büyüle
+177	tr	Silahı Toprak Özellikli ile Büyüle
+178	tr	Silahı Ateş Özellikli ile Büyüle
+179	tr	Silahı Rüzgar Özellikli ile Büyüle
+180	tr	Silahı Zehir Özellikli ile Büyüle
+181	tr	Silahı Kutsal Özellikli ile Büyüle
+182	tr	Silahı Gölge Özellikli ile Büyüle
+183	tr	Silahı Hayalet Özellikli ile Büyüle
+184	tr	Silahı Ölümsüz Özellikli ile Büyüle
+185	tr	Kırılamaz
+186	tr	Kırılamaz
+187	tr	Küçük Boyutlu Düşmanlara Büyülü Hasar +%d%%
+188	tr	Orta Boy Düşmanlara Büyülü Hasar +%d%%
+189	tr	Büyük Boyutlu Düşmanlara Büyülü Hasar +%d%%
+190	tr	Küçük Boyutlu Düşmanlardan Alınan Büyülü Hasar -%d%%
+191	tr	Orta Boy Düşmanlardan Alınan Büyülü Hasar -%d%%
+192	tr	Büyük Boyutlu Düşmanlardan Alınan Büyülü Hasar -%d%%
+193	tr	Tüm öğe saldırılarına direnç +%d%%
+194	tr	Şekilsiz Canavarlara Direnç +%d%%
+195	tr	Ölümsüz Canavarlara Direnç +%d%%
+196	tr	Yaratık Canavarlara Direnç +%d%%
+197	tr	Bitki Canavarlara Direnç +%d%%
+198	tr	Böcek Canavarlara Direnç +%d%%
+199	tr	Balık Canavarlara Direnç +%d%%
+200	tr	İblis Canavarlara Direnç +%d%%
+201	tr	Yarı-İnsan Canavarlara Direnç +%d%%
+202	tr	Melek Canavarlara Direnç +%d%%
+203	tr	Ejderha Canavarlara Direnç +%d%%
+204	tr	Menzilli Silah Fiziksel Hasarı +%d%%
+205	tr	Menzilli Fiziksel Hasar Alımı -%d%%
+206	tr	İnsan Oyunculardan Alınan Hasar -%d%%
+207	tr	Doram Oyunculardan Alınan Hasar -%d%%
+208	tr	İnsan Oyunculara Fiziksel Hasar +%d%%
+209	tr	Doram Oyunculara Fiziksel Hasar +%d%%
+210	tr	İnsan Oyunculara Büyülü Hasar +%d%%
+211	tr	Doram Oyunculara Büyülü Hasar +%d%%
+212	tr	İnsan Oyunculara karşı CRI +%d
+213	tr	Doram Oyunculara karşı CRI +%d
+214	tr	İnsan Oyuncuların Fiziksel Savunmasını Yoksay +%d%%
+215	tr	Doram Oyuncuların Fiziksel Savunmasını Yoksay +%d%%
+216	tr	İnsan Oyuncuların Büyülü Savunmasını Yoksay +%d%%
+217	tr	Doram Oyuncuların Büyülü Savunmasını Yoksay +%d%%
+218	tr	%d%% Yakın Dövüş Fiziksel Hasarı Yansıt
+219	tr	Yakın Dövüş Fiziksel Hasarı +%d%%
+220	tr	Yakın Dövüş Fiziksel Hasar Alımı -%d%%
+221	tr	Nötr Büyü Hasarı +%d%%
+222	tr	Su Büyü Hasarı +%d%%
+223	tr	Toprak Büyü Hasarı +%d%%
+224	tr	Ateş Büyü Hasarı +%d%%
+225	tr	Rüzgar Büyü Hasarı +%d%%
+226	tr	Zehirli Büyü Hasarı +%d%%
+227	tr	Kutsal Büyü Hasarı +%d%%
+228	tr	Gölge Büyü Hasarı +%d%%
+229	tr	Hayalet Büyü Hasarı +%d%%
+230	tr	Ölümsüz Büyü Hasarı +%d%%
+231	tr	Tüm öğe büyüsü hasarı +%d%%
+232	tr	Şekilsiz Canavarlardan Alınan EXP +%d%%
+233	tr	Ölümsüz Canavarlardan Alınan EXP +%d%%
+234	tr	Yaratık Canavarlardan Alınan EXP +%d%%
+235	tr	Bitki Canavarlardan Alınan EXP +%d%%
+236	tr	Böcek Canavarlardan Alınan EXP +%d%%
+237	tr	Balık Canavarlardan Alınan EXP +%d%%
+238	tr	İblis Canavarlardan Alınan EXP +%d%%
+239	tr	Yarı-İnsan Canavarlardan Alınan EXP +%d%%
+240	tr	Melek Canavarlardan Alınan EXP +%d%%
+241	tr	Ejderha Canavarlardan Alınan EXP +%d%%
+242	tr	Canavarlardan Kazanılan EXP +%d%%
+243	tr	POW +%d
+244	tr	SPL +%d
+245	tr	STA +%d
+246	tr	WIS +%d
+247	tr	CON +%d
+248	tr	CRT +%d
+249	tr	P.ATK +%d
+250	tr	S.MATK +%d
+251	tr	RES +%d
+252	tr	MRES +%d
+253	tr	H.PLUS +%d
+254	tr	C.RATE +%d
+1	th	MaxHP +%d
+2	th	MaxSP +%d
+3	th	STR +%d
+4	th	AGI +%d
+5	th	VIT +%d
+6	th	INT +%d
+7	th	DEX +%d
+8	th	LUK +%d
+9	th	MaxHP +%d%%
+10	th	MaxSP +%d%%
+11	th	อัตราฟื้นฟู HP +%d%%
+12	th	อัตราฟื้นฟู SP +%d%%
+13	th	ATK +%d%%
+14	th	MATK +%d%%
+15	th	ASPD +%d
+16	th	ASPD +%d%% (ลดดีเลย์หลังโจมตี)
+17	th	ATK +%d
+18	th	HIT +%d
+19	th	MATK +%d
+20	th	DEF +%d
+21	th	MDEF +%d
+22	th	FLEE +%d
+23	th	Perfect Dodge +%d
+24	th	CRIT +%d
+25	th	ความต้านทานธาตุ Neutral +%d%%
+26	th	ความต้านทานธาตุ Water +%d%%
+27	th	ความต้านทานธาตุ Earth +%d%%
+28	th	ความต้านทานธาตุ Fire +%d%%
+29	th	ความต้านทานธาตุ Wind +%d%%
+30	th	ความต้านทานธาตุ Poison +%d%%
+31	th	ความต้านทานธาตุ Holy +%d%%
+32	th	ความต้านทานธาตุ Shadow +%d%%
+33	th	ความต้านทานธาตุ Ghost +%d%%
+34	th	ความต้านทานธาตุ Undead +%d%%
+35	th	ต้านทานทุกธาตุ (ยกเว้นธาตุ Neutral) +%d%%
+36	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Neutral -%d%%
+37	th	Damage ทางกายภาพต่อศัตรูธาตุ Neutral +%d%%
+38	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Water -%d%%
+39	th	Damage ทางกายภาพต่อศัตรูธาตุ Water +%d%%
+40	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Earth -%d%%
+41	th	Damage ทางกายภาพต่อศัตรูธาตุ Earth +%d%%
+42	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Fire -%d%%
+43	th	Damage ทางกายภาพต่อศัตรูธาตุ Fire +%d%%
+44	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Wind -%d%%
+45	th	Damage ทางกายภาพต่อศัตรูธาตุ Wind +%d%%
+46	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Poison -%d%%
+47	th	Damage ทางกายภาพต่อศัตรูธาตุ Poison +%d%%
+48	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Holy -%d%%
+49	th	Damage ทางกายภาพต่อศัตรูธาตุ Holy +%d%%
+50	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Shadow -%d%%
+51	th	Damage ทางกายภาพต่อศัตรูธาตุ Shadow +%d%%
+52	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Ghost -%d%%
+53	th	Damage ทางกายภาพต่อศัตรูธาตุ Ghost +%d%%
+54	th	Damage ทางกายภาพที่ได้รับจากศัตรูธาตุ Undead -%d%%
+55	th	Damage ทางกายภาพต่อศัตรูธาตุ Undead +%d%%
+56	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Neutral -%d%%
+57	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Neutral +%d%%
+58	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Water -%d%%
+59	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Water +%d%%
+60	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Earth -%d%%
+61	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Earth +%d%%
+62	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Fire -%d%%
+63	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Fire +%d%%
+64	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Wind -%d%%
+65	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Wind +%d%%
+66	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Poison -%d%%
+67	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Poison +%d%%
+68	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Holy -%d%%
+69	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Holy +%d%%
+70	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Shadow -%d%%
+71	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Shadow +%d%%
+72	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Ghost -%d%%
+73	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Ghost +%d%%
+74	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูธาตุ Undead -%d%%
+75	th	Damage ทางเวทมนตร์ต่อศัตรูธาตุ Undead +%d%%
+76	th	ทำให้เกราะเป็นธาตุ Neutral
+77	th	ทำให้เกราะเป็นธาตุ Water
+78	th	ทำให้เกราะเป็นธาตุ Earth
+79	th	ทำให้เกราะเป็นธาตุ Fire
+80	th	ทำให้เกราะเป็นธาตุ Wind
+81	th	ทำให้เกราะเป็นธาตุ Poison
+82	th	ทำให้เกราะเป็นธาตุ Holy
+83	th	ทำให้เกราะเป็นธาตุ Shadow
+84	th	ทำให้เกราะเป็นธาตุ Ghost
+85	th	ทำให้เกราะเป็นธาตุ Undead
+87	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Formless -%d%%
+88	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Undead -%d%%
+89	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Brute -%d%%
+90	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Plant -%d%%
+91	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Insect -%d%%
+92	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Fish -%d%%
+93	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Demon -%d%%
+94	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Demi-human -%d%%
+95	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Angel -%d%%
+96	th	Damage ที่ได้รับจากมอนสเตอร์เผ่า Dragon -%d%%
+97	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Formless +%d%%
+98	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Undead +%d%%
+99	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Brute +%d%%
+100	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Plant +%d%%
+101	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Insect +%d%%
+102	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Fish +%d%%
+103	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Demon +%d%%
+104	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Demi-human +%d%%
+105	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Angel +%d%%
+106	th	Damage ทางกายภาพต่อมอนสเตอร์เผ่า Dragon +%d%%
+107	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Formless +%d%%
+108	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Undead +%d%%
+109	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Brute +%d%%
+110	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Plant +%d%%
+111	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Insect +%d%%
+112	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Fish +%d%%
+113	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Demon +%d%%
+114	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Demi-human +%d%%
+115	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Angel +%d%%
+116	th	Damage ทางเวทมนตร์ต่อมอนสเตอร์เผ่า Dragon +%d%%
+117	th	CRI ต่อมอนสเตอร์เผ่า Formless +%d
+118	th	CRI ต่อมอนสเตอร์เผ่า Undead +%d
+119	th	CRI ต่อมอนสเตอร์เผ่า Brute +%d
+120	th	CRI ต่อมอนสเตอร์เผ่า Plant +%d
+121	th	CRI ต่อมอนสเตอร์เผ่า Insect +%d
+122	th	CRI ต่อมอนสเตอร์เผ่า Fish +%d
+123	th	CRI ต่อมอนสเตอร์เผ่า Demon +%d
+124	th	CRI ต่อมอนสเตอร์เผ่า Demi-Human +%d
+125	th	CRI ต่อมอนสเตอร์เผ่า Angel +%d
+126	th	CRI ต่อมอนสเตอร์เผ่า Dragon +%d
+127	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Formless +%d%%
+128	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Undead +%d%%
+129	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Brute +%d%%
+130	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Plant +%d%%
+131	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Insect +%d%%
+132	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Fish +%d%%
+133	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Demon +%d%%
+134	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Demi-Human +%d%%
+135	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Angel +%d%%
+136	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Dragon +%d%%
+137	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Formless +%d%%
+138	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Undead +%d%%
+139	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Brute +%d%%
+140	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Plant +%d%%
+141	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Insect +%d%%
+142	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Fish +%d%%
+143	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Demon +%d%%
+144	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Demi-Human +%d%%
+145	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Angel +%d%%
+146	th	เพิกเฉยต่อพลังป้องกันของมอนสเตอร์เผ่า Dragon +%d%%
+147	th	Damage ทางกายภาพต่อศัตรูประเภทธรรมดา +%d%%
+148	th	Damage ทางกายภาพต่อมอนสเตอร์ประเภทบอส +%d%%
+149	th	Damage ทางกายภาพที่ได้รับจากศัตรูประเภทธรรมดา -%d%%
+150	th	Damage ทางกายภาพที่ได้รับจากมอนสเตอร์ประเภทบอส -%d%%
+151	th	Damage ทางเวทมนตร์ต่อศัตรูประเภทธรรมดา +%d%%
+152	th	Damage ทางเวทมนตร์ต่อศัตรูประเภทบอส +%d%%
+153	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของศัตรูประเภทธรรมดา +%d%%
+154	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของมอนสเตอร์ประเภทบอส +%d%%
+155	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของศัตรูประเภทธรรมดา +%d%%
+156	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของมอนสเตอร์ประเภทบอส +%d%%
+157	th	Damage ทางกายภาพต่อศัตรูขนาดเล็ก +%d%%
+158	th	Damage ทางกายภาพต่อศัตรูขนาดกลาง +%d%%
+159	th	Damage ทางกายภาพต่อศัตรูขนาดใหญ่ +%d%%
+160	th	Damage ทางกายภาพที่ได้รับจากศัตรูขนาดเล็ก -%d%%
+161	th	Damage ทางกายภาพที่ได้รับจากศัตรูขนาดกลาง -%d%%
+162	th	Damage ทางกายภาพที่ได้รับจากศัตรูขนาดใหญ่ -%d%%
+163	th	ยกเลิกการลงโทษขนาดของอาวุธ
+164	th	Critical Damage +%d%%
+165	th	Critical Damage ที่ได้รับ -%d%%
+166	th	Damage ทางกายภาพระยะไกล +%d%%
+167	th	Damage ทางกายภาพระยะไกลที่ได้รับ -%d%%
+168	th	ปริมาณ Heal +%d%%
+169	th	ผลของการฟื้นฟูไอเทม +%d%%
+170	th	ระยะเวลาร่ายแบบแปรผัน -%d%%
+171	th	Global Cooldown -%d%%
+172	th	ปริมาณการใช้ SP เมื่อใช้สกิล -%d%%
+175	th	ทำให้อาวุธเป็นธาตุ Neutral
+176	th	ทำให้อาวุธเป็นธาตุ Water
+177	th	ทำให้อาวุธเป็นธาตุ Earth
+178	th	ทำให้อาวุธเป็นธาตุ Fire
+179	th	ทำให้อาวุธเป็นธาตุ Wind
+180	th	ทำให้อาวุธเป็นธาตุ Poison
+181	th	ทำให้อาวุธเป็นธาตุ Holy
+182	th	ทำให้อาวุธเป็นธาตุ Shadow
+183	th	ทำให้อาวุธเป็นธาตุ Ghost
+184	th	ทำให้อาวุธเป็นธาตุ Undead
+185	th	ไม่สามารถทำลายได้
+186	th	ไม่สามารถทำลายได้
+187	th	Damage ทางเวทมนตร์ต่อศัตรูขนาดเล็ก +%d%%
+188	th	Damage ทางเวทมนตร์ต่อศัตรูขนาดกลาง +%d%%
+189	th	Damage ทางเวทมนตร์ต่อศัตรูขนาดใหญ่ +%d%%
+190	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูขนาดเล็ก -%d%%
+191	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูขนาดกลาง -%d%%
+192	th	Damage ทางเวทมนตร์ที่ได้รับจากศัตรูขนาดใหญ่ -%d%%
+193	th	ความต้านทานต่อการโจมตีทุกธาตุ +%d%%
+194	th	ความต้านทานต่อมอนสเตอร์เผ่า Formless +%d%%
+195	th	ความต้านทานต่อมอนสเตอร์เผ่า Undead +%d%%
+196	th	ความต้านทานต่อมอนสเตอร์เผ่า Brute +%d%%
+197	th	ความต้านทานต่อมอนสเตอร์เผ่า Plant +%d%%
+198	th	ความต้านทานต่อมอนสเตอร์เผ่า Insect +%d%%
+199	th	ความต้านทานต่อมอนสเตอร์เผ่า Fish +%d%%
+200	th	ความต้านทานต่อมอนสเตอร์เผ่า Demon +%d%%
+201	th	ความต้านทานต่อมอนสเตอร์เผ่า Demi-Human +%d%%
+202	th	ความต้านทานต่อมอนสเตอร์เผ่า Angel +%d%%
+203	th	ความต้านทานต่อมอนสเตอร์เผ่า Dragon +%d%%
+204	th	Damage ทางกายภาพของอาวุธระยะไกล +%d%%
+205	th	Damage ทางกายภาพของอาวุธระยะไกลที่ได้รับ -%d%%
+206	th	Damage ที่ได้รับจาก Player -%d%%
+207	th	Damage ที่ได้รับจาก Doram -%d%%
+208	th	Damage ทางกายภาพต่อ Human Player +%d%%
+209	th	Damage ทางกายภาพต่อ Doram +%d%%
+210	th	Damage ทางเวทมนตร์ต่อ Human Player +%d%%
+211	th	Damage ทางเวทมนตร์ต่อ Doram +%d%%
+212	th	CRI ต่อ Player +%d
+213	th	CRI ต่อ Doram +%d
+214	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของ Human Player +%d%%
+215	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของ Doram Player +%d%%
+216	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของ Human Player +%d%%
+217	th	เพิกเฉยต่อพลังป้องกันทางกายภาพของ Doram Player +%d%%
+218	th	สะท้อน Damage ทางกายภาพระยะใกล้ %d%%
+219	th	Damage ทางกายภาพระยะใกล้ +%d%%
+220	th	Damage ทางกายภาพระยะใกล้ที่ได้รับ -%d%%
+221	th	Damage ทางเวทมนตร์ธาตุ Neutral +%d%%
+222	th	Damage ทางเวทมนตร์ธาตุ Water +%d%%
+223	th	Damage ทางเวทมนตร์ธาตุ Earth +%d%%
+224	th	Damage ทางเวทมนตร์ธาตุ Fire +%d%%
+225	th	Damage ทางเวทมนตร์ธาตุ Wind +%d%%
+226	th	Damage ทางเวทมนตร์ธาตุ Poison +%d%%
+227	th	Damage ทางเวทมนตร์ธาตุ Holy +%d%%
+228	th	Damage ทางเวทมนตร์ธาตุ Shadow +%d%%
+229	th	Damage ทางเวทมนตร์ธาตุ Ghost +%d%%
+230	th	Damage ทางเวทมนตร์ธาตุ Undead +%d%%
+231	th	Damage ทางเวทมนตร์ทุกธาตุ +%d%%
+232	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Formless +%d%%
+233	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Undead +%d%%
+234	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Brute +%d%%
+235	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Plant +%d%%
+236	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Insect +%d%%
+237	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Fish +%d%%
+238	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Demon +%d%%
+239	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Demi-Human +%d%%
+240	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Angel +%d%%
+241	th	EXP ที่ได้รับจากมอนสเตอร์เผ่า Dragon +%d%%
+242	th	EXP ที่ได้รับจากมอนสเตอร์ +%d%%
+243	th	POW +%d
+244	th	SPL +%d
+245	th	STA +%d
+246	th	WIS +%d
+247	th	CON +%d
+248	th	CRT +%d
+249	th	P.ATK +%d
+250	th	S.MATK +%d
+251	th	RES +%d
+252	th	MRES +%d
+253	th	H.Plus +%d
+254	th	C.Rate +%d
+1	ko	MHP +%d
+2	ko	MSP +%d
+3	ko	STR +%d
+4	ko	AGI +%d
+5	ko	VIT +%d
+6	ko	INT +%d
+7	ko	DEX +%d
+8	ko	LUK +%d
+9	ko	MHP +%d%%
+10	ko	MSP +%d%%
+11	ko	HP 자연회복 속도 %d%% 증가
+12	ko	SP 자연회복 속도 %d%% 증가
+13	ko	ATK +%d%%
+14	ko	MATK +%d%%
+15	ko	ASPD +%d
+16	ko	공격 속도 +%d%%(공격 후 딜레이 감소)
+17	ko	ATK +%d
+18	ko	HIT +%d
+19	ko	MATK +%d
+20	ko	DEF +%d
+21	ko	MDEF +%d
+22	ko	FLEE +%d
+23	ko	완전회피 +%d
+24	ko	CRI +%d
+25	ko	무속성 공격에 대한 내성 +%d%%
+26	ko	수속성 공격에 대한 내성 +%d%%
+27	ko	지속성 공격에 대한 내성 +%d%%
+28	ko	화속성 공격에 대한 내성 +%d%%
+29	ko	풍속성 공격에 대한 내성 +%d%%
+30	ko	독속성 공격에 대한 내성 +%d%%
+31	ko	성속성 공격에 대한 내성 +%d%%
+32	ko	암속성 공격에 대한 내성 +%d%%
+33	ko	염속성 공격에 대한 내성 +%d%%
+34	ko	불사속성 공격에 대한 내성 +%d%%
+35	ko	모든 속성(무속성 제외) 공격에 대한 내성 +%d%%
+36	ko	무속성 적에게 받는 물리 데미지 -%d%%
+37	ko	무속성 적에게 주는 물리 데미지 +%d%%
+38	ko	수속성 적에게 받는 물리 데미지 -%d%%
+39	ko	수속성 적에게 주는 물리 데미지 +%d%%
+40	ko	지속성 적에게 받는 물리 데미지 -%d%%
+41	ko	지속성 적에게 주는 물리 데미지 +%d%%
+42	ko	화속성 적에게 받는 물리 데미지 -%d%%
+43	ko	화속성 적에게 주는 물리 데미지 +%d%%
+44	ko	풍속성 적에게 받는 물리 데미지 -%d%%
+45	ko	풍속성 적에게 주는 물리 데미지 +%d%%
+46	ko	독속성 적에게 받는 물리 데미지 -%d%%
+47	ko	독속성 적에게 주는 물리 데미지 +%d%%
+48	ko	성속성 적에게 받는 물리 데미지 -%d%%
+49	ko	성속성 적에게 주는 물리 데미지 +%d%%
+50	ko	암속성 적에게 받는 물리 데미지 -%d%%
+51	ko	암속성 적에게 주는 물리 데미지 +%d%%
+52	ko	염속성 적에게 받는 물리 데미지 -%d%%
+53	ko	염속성 적에게 주는 물리 데미지 +%d%%
+54	ko	불사속성 적에게 받는 물리 데미지 -%d%%
+55	ko	불사속성 적에게 주는 물리 데미지 +%d%%
+56	ko	무속성 적에게 받는 마법 데미지 -%d%%
+57	ko	무속성 적에게 주는 마법 데미지 +%d%%
+58	ko	수속성 적에게 받는 마법 데미지 -%d%%
+59	ko	수속성 적에게 주는 마법 데미지 +%d%%
+60	ko	지속성 적에게 받는 마법 데미지 -%d%%
+61	ko	지속성 적에게 주는 마법 데미지 +%d%%
+62	ko	화속성 적에게 받는 마법 데미지 -%d%%
+63	ko	화속성 적에게 주는 마법 데미지 +%d%%
+64	ko	풍속성 적에게 받는 마법 데미지 -%d%%
+65	ko	풍속성 적에게 주는 마법 데미지 +%d%%
+66	ko	독속성 적에게 받는 마법 데미지 -%d%%
+67	ko	독속성 적에게 주는 마법 데미지 +%d%%
+68	ko	성속성 적에게 받는 마법 데미지 -%d%%
+69	ko	성속성 적에게 주는 마법 데미지 +%d%%
+70	ko	암속성 적에게 받는 마법 데미지 -%d%%
+71	ko	암속성 적에게 주는 마법 데미지 +%d%%
+72	ko	염속성 적에게 받는 마법 데미지 -%d%%
+73	ko	염속성 적에게 주는 마법 데미지 +%d%%
+74	ko	불사속성 적에게 받는 마법 데미지 -%d%%
+75	ko	불사속성 적에게 주는 마법 데미지 +%d%%
+76	ko	갑옷에 무속성 부여
+77	ko	갑옷에 수속성 부여
+78	ko	갑옷에 지속성 부여
+79	ko	갑옷에 화속성 부여
+80	ko	갑옷에 풍속성 부여
+81	ko	갑옷에 독속성 부여
+82	ko	갑옷에 성속성 부여
+83	ko	갑옷에 암속성 부여
+84	ko	갑옷에 염속성 부여
+85	ko	갑옷에 불사속성 부여
+87	ko	무형 몬스터에게 받는 데미지 -%d%%
+88	ko	불사형 몬스터에게 받는 데미지 -%d%%
+89	ko	동물형 몬스터에게 받는 데미지 -%d%%
+90	ko	식물형 몬스터에게 받는 데미지 -%d%%
+91	ko	곤충형 몬스터에게 받는 데미지 -%d%%
+92	ko	어패형 몬스터에게 받는 데미지 -%d%%
+93	ko	악마형 몬스터에게 받는 데미지 -%d%%
+94	ko	인간형 몬스터에게 받는 데미지 -%d%%
+95	ko	천사형 몬스터에게 받는 데미지 -%d%%
+96	ko	용족 몬스터에게 받는 데미지 -%d%%
+97	ko	무형 몬스터에게 주는 물리 데미지 +%d%%
+98	ko	불사형 몬스터에게 주는 물리 데미지 +%d%%
+99	ko	동물형 몬스터에게 주는 물리 데미지 +%d%%
+100	ko	식물형 몬스터에게 주는 물리 데미지 +%d%%
+101	ko	곤충형 몬스터에게 주는 물리 데미지 +%d%%
+102	ko	어패형 몬스터에게 주는 물리 데미지 +%d%%
+103	ko	악마형 몬스터에게 주는 물리 데미지 +%d%%
+104	ko	인간형 몬스터에게 주는 물리 데미지 +%d%%
+105	ko	천사형 몬스터에게 주는 물리 데미지 +%d%%
+106	ko	용족 몬스터에게 주는 물리 데미지 +%d%%
+107	ko	무형 몬스터에게 주는 마법 데미지 +%d%%
+108	ko	불사형 몬스터에게 주는 마법 데미지 +%d%%
+109	ko	동물형 몬스터에게 주는 마법 데미지 +%d%%
+110	ko	식물형 몬스터에게 주는 마법 데미지 +%d%%
+111	ko	곤충형 몬스터에게 주는 마법 데미지 +%d%%
+112	ko	어패형 몬스터에게 주는 마법 데미지 +%d%%
+113	ko	악마형 몬스터에게 주는 마법 데미지 +%d%%
+114	ko	인간형 몬스터에게 주는 마법 데미지 +%d%%
+115	ko	천사형 몬스터에게 주는 마법 데미지 +%d%%
+116	ko	용족 몬스터에게 주는 마법 데미지 +%d%%
+117	ko	무형 몬스터에게 CRI +%d
+118	ko	불사형 몬스터에게 CRI +%d
+119	ko	동물형 몬스터에게 CRI +%d
+120	ko	식물형 몬스터에게 CRI +%d
+121	ko	곤충형 몬스터에게 CRI +%d
+122	ko	어패형 몬스터에게 CRI +%d
+123	ko	악마형 몬스터에게 CRI +%d
+124	ko	인간형 몬스터에게 CRI +%d
+125	ko	천사형 몬스터에게 CRI +%d
+126	ko	용족 몬스터에게 CRI +%d
+127	ko	무형 몬스터의 물리 방어력 %d%% 무시
+128	ko	불사형 몬스터의 물리 방어력 %d%% 무시
+129	ko	동물형 몬스터의 물리 방어력 %d%% 무시
+130	ko	식물형 몬스터의 물리 방어력 %d%% 무시
+131	ko	곤충형 몬스터의 물리 방어력 %d%% 무시
+132	ko	어패형 몬스터의 물리 방어력 %d%% 무시
+133	ko	악마형 몬스터의 물리 방어력 %d%% 무시
+134	ko	인간형 몬스터의 물리 방어력 %d%% 무시
+135	ko	천사형 몬스터의 물리 방어력 %d%% 무시
+136	ko	용족 몬스터의 물리 방어력 %d%% 무시
+137	ko	무형 몬스터의 마법 방어력 %d%% 무시
+138	ko	불사형 몬스터의 마법 방어력 %d%% 무시
+139	ko	동물형 몬스터의 마법 방어력 %d%% 무시
+140	ko	식물형 몬스터의 마법 방어력 %d%% 무시
+141	ko	곤충형 몬스터의 마법 방어력 %d%% 무시
+142	ko	어패형 몬스터의 마법 방어력 %d%% 무시
+143	ko	악마형 몬스터의 마법 방어력 %d%% 무시
+144	ko	인간형 몬스터의 마법 방어력 %d%% 무시
+145	ko	천사형 몬스터의 마법 방어력 %d%% 무시
+146	ko	용족 몬스터의 마법 방어력 %d%% 무시
+147	ko	일반형 적에게 주는 물리 데미지 +%d%%
+148	ko	보스형 적에게 주는 물리 데미지 +%d%%
+149	ko	일반형 적에게 받는 물리 데미지 -%d%%
+150	ko	보스형 적에게 받는 물리 데미지 -%d%%
+151	ko	일반형 적에게 주는 마법 데미지 +%d%%
+152	ko	보스형 적에게 주는 마법 데미지 +%d%%
+153	ko	일반형 적의 물리 방어력 %d%% 무시
+154	ko	보스형 몬스터의 물리 방어력 %d%% 무시
+155	ko	일반형 적의 마법 방어력 %d%% 무시
+156	ko	보스형 몬스터의 마법 방어력 %d%% 무시
+157	ko	소형 적에게 주는 물리 데미지 +%d%%
+158	ko	중형 적에게 주는 물리 데미지 +%d%%
+159	ko	대형 적에게 주는 물리 데미지 +%d%%
+160	ko	소형 적에게 받는 물리 데미지 -%d%%
+161	ko	중형 적에게 받는 물리 데미지 -%d%%
+162	ko	대형 적에게 받는 물리 데미지 -%d%%
+163	ko	무기에 대한 크기 페널티 제거
+164	ko	크리티컬 데미지 +%d%%
+165	ko	받는 크리티컬 데미지 -%d%%
+166	ko	원거리 물리 데미지 +%d%%
+167	ko	받는 원거리 물리 데미지 -%d%%
+168	ko	힐량 +%d%%
+169	ko	받는 힐량(아이템 회복량) +%d%%
+170	ko	변동 캐스팅 -%d%%
+171	ko	글로벌 쿨타임 -%d%%
+172	ko	스킬 사용 시 소모 SP -%d%%
+175	ko	무기에 무속성 부여
+176	ko	무기에 수속성 부여
+177	ko	무기에 지속성 부여
+178	ko	무기에 화속성 부여
+179	ko	무기에 풍속성 부여
+180	ko	무기에 독속성 부여
+181	ko	무기에 성속성 부여
+182	ko	무기에 암속성 부여
+183	ko	무기에 염속성 부여
+184	ko	무기에 불사속성 부여
+185	ko	파괴불가
+186	ko	파괴불가
+187	ko	소형 적에게 주는 마법 데미지 +%d%%
+188	ko	중형 적에게 주는 마법 데미지 +%d%%
+189	ko	대형 적에게 주는 마법 데미지 +%d%%
+190	ko	소형 적에게 받는 마법 데미지 -%d%%
+191	ko	중형 적에게 받는 마법 데미지 -%d%%
+192	ko	대형 적에게 받는 마법 데미지 -%d%%
+193	ko	모든 속성 공격에 대한 내성 +%d%%
+194	ko	무형 몬스터에 대한 내성 +%d%%
+195	ko	불사형 몬스터에 대한 내성 +%d%%
+196	ko	동물형 몬스터에 대한 내성 +%d%%
+197	ko	식물형 몬스터에 대한 내성 +%d%%
+198	ko	곤충형 몬스터에 대한 내성 +%d%%
+199	ko	어패형 몬스터에 대한 내성 +%d%%
+200	ko	악마형 몬스터에 대한 내성 +%d%%
+201	ko	인간형 몬스터에 대한 내성 +%d%%
+202	ko	천사형 몬스터에 대한 내성 +%d%%
+203	ko	용족 몬스터에 대한 내성 +%d%%
+204	ko	원거리 무기 물리 데미지 +%d%%
+205	ko	받는 원거리 물리 데미지 -%d%%
+206	ko	인간형 플레이어에게 받는 데미지 -%d%%
+207	ko	도람 플레이어에게 받는 데미지 -%d%%
+208	ko	인간형 플레이어에게 주는 물리 데미지 +%d%%
+209	ko	도람 플레이어에게 주는 물리 데미지 +%d%%
+210	ko	인간형 플레이어에게 주는 마법 데미지 +%d%%
+211	ko	도람 플레이어에게 주는 마법 데미지 +%d%%
+212	ko	인간형 플레이어에게 CRI +%d
+213	ko	도람 플레이어에게 CRI +%d
+214	ko	인간형 플레이어의 물리 방어력 %d%% 무시
+215	ko	도람 플레이어의 물리 방어력 %d%% 무시
+216	ko	인간형 플레이어의 마법 방어력 %d%% 무시
+217	ko	도람 플레이어의 마법 방어력 %d%% 무시
+218	ko	근접 물리 데미지 %d%% 반사
+219	ko	근접 물리 데미지 +%d%%
+220	ko	받는 근접 물리 데미지 -%d%%
+221	ko	무속성 마법 데미지 +%d%%
+222	ko	수속성 마법 데미지 +%d%%
+223	ko	지속성 마법 데미지 +%d%%
+224	ko	화속성 마법 데미지 +%d%%
+225	ko	풍속성 마법 데미지 +%d%%
+226	ko	독속성 마법 데미지 +%d%%
+227	ko	성속성 마법 데미지 +%d%%
+228	ko	암속성 마법 데미지 +%d%%
+229	ko	염속성 마법 데미지 +%d%%
+230	ko	불사속성 마법 데미지 +%d%%
+231	ko	모든 속성 마법 데미지 +%d%%
+232	ko	무형 몬스터에게 얻는 경험치 +%d%%
+233	ko	불사형 몬스터에게 얻는 경험치 +%d%%
+234	ko	동물형 몬스터에게 얻는 경험치 +%d%%
+235	ko	식물형 몬스터에게 얻는 경험치 +%d%%
+236	ko	곤충형 몬스터에게 얻는 경험치 +%d%%
+237	ko	어패형 몬스터에게 얻는 경험치 +%d%%
+238	ko	악마형 몬스터에게 얻는 경험치 +%d%%
+239	ko	인간형 몬스터에게 얻는 경험치 +%d%%
+240	ko	천사형 몬스터에게 얻는 경험치 +%d%%
+241	ko	용족 몬스터에게 얻는 경험치 +%d%%
+242	ko	몬스터에게 얻는 경험치 +%d%%
+243	ko	POW +%d
+244	ko	SPL +%d
+245	ko	STA +%d
+246	ko	WIS +%d
+247	ko	CON +%d
+248	ko	CRT +%d
+249	ko	P.ATK +%d
+250	ko	S.MATK +%d
+251	ko	RES +%d
+252	ko	MRES +%d
+253	ko	H.PLUS +%d
+254	ko	C.RATE +%d
+1	zh	MHP +%d
+2	zh	MSP +%d
+3	zh	STR +%d
+4	zh	AGI +%d
+5	zh	VIT +%d
+6	zh	INT +%d
+7	zh	DEX +%d
+8	zh	LUK +%d
+9	zh	MHP +%d%%
+10	zh	MSP +%d%%
+11	zh	HP自然恢复速度提高%d%%
+12	zh	SP自然恢复速度提高%d%%
+13	zh	ATK +%d%%
+14	zh	MATK +%d%%
+15	zh	ASPD +%d
+16	zh	攻击速度 +%d%%(攻击后延迟 减少)
+17	zh	ATK +%d
+18	zh	HIT +%d
+19	zh	MATK +%d
+20	zh	DEF +%d
+21	zh	MDEF +%d
+22	zh	FLEE +%d
+23	zh	完全回避 +%d
+24	zh	CRI +%d
+25	zh	无属性攻击的抗性 +%d%%
+26	zh	水属性攻击的抗性 +%d%%
+27	zh	地属性攻击的抗性 +%d%%
+28	zh	火属性攻击的抗性 +%d%%
+29	zh	风属性攻击的抗性 +%d%%
+30	zh	毒属性攻击的抗性 +%d%%
+31	zh	圣属性攻击的抗性 +%d%%
+32	zh	暗属性攻击的抗性 +%d%%
+33	zh	念属性攻击的抗性 +%d%%
+34	zh	不死属性攻击的抗性 +%d%%
+35	zh	全属性抗性（不含无属性）+%d%%
+36	zh	受到无属性敌人的物理伤害 -%d%%
+37	zh	对无属性敌人造成的物理伤害 +%d%%
+38	zh	受到水属性敌人的物理伤害 -%d%%
+39	zh	对水属性敌人造成的物理伤害 +%d%%
+40	zh	受到地属性敌人的物理伤害 -%d%%
+41	zh	对地属性敌人造成的物理伤害 +%d%%
+42	zh	受到火属性敌人的物理伤害 -%d%%
+43	zh	对火属性敌人造成的物理伤害 +%d%%
+44	zh	受到风属性敌人的物理伤害 -%d%%
+45	zh	对风属性敌人造成的物理伤害 +%d%%
+46	zh	受到毒属性敌人的物理伤害 -%d%%
+47	zh	对毒属性敌人造成的物理伤害 +%d%%
+48	zh	受到圣属性敌人的物理伤害 -%d%%
+49	zh	对圣属性敌人造成的物理伤害 +%d%%
+50	zh	受到暗属性敌人的物理伤害 -%d%%
+51	zh	对暗属性敌人造成的物理伤害 +%d%%
+52	zh	受到念属性敌人的物理伤害 -%d%%
+53	zh	对念属性敌人造成的物理伤害 +%d%%
+54	zh	受到不死属性敌人的物理伤害 -%d%%
+55	zh	对不死属性敌人造成的物理伤害 +%d%%
+56	zh	受到无属性敌人的魔法伤害 -%d%%
+57	zh	对无属性敌人造成的魔法伤害 +%d%%
+58	zh	受到水属性敌人的魔法伤害 -%d%%
+59	zh	对水属性敌人造成的魔法伤害 +%d%%
+60	zh	受到地属性敌人的魔法伤害 -%d%%
+61	zh	对地属性敌人造成的魔法伤害 +%d%%
+62	zh	受到火属性敌人的魔法伤害 -%d%%
+63	zh	对火属性敌人造成的魔法伤害 +%d%%
+64	zh	受到风属性敌人的魔法伤害 -%d%%
+65	zh	对风属性敌人造成的魔法伤害 +%d%%
+66	zh	受到毒属性敌人的魔法伤害 -%d%%
+67	zh	对毒属性敌人造成的魔法伤害 +%d%%
+68	zh	受到圣属性敌人的魔法伤害 -%d%%
+69	zh	对圣属性敌人造成的魔法伤害 +%d%%
+70	zh	受到暗属性敌人的魔法伤害 -%d%%
+71	zh	对暗属性敌人造成的魔法伤害 +%d%%
+72	zh	受到念属性敌人的魔法伤害 -%d%%
+73	zh	对念属性敌人造成的魔法伤害 +%d%%
+74	zh	受到不死属性敌人的魔法伤害 -%d%%
+75	zh	对不死属性敌人造成的魔法伤害 +%d%%
+76	zh	为铠甲赋予无属性
+77	zh	为铠甲赋予水属性
+78	zh	为铠甲赋予地属性
+79	zh	为铠甲赋予火属性
+80	zh	为铠甲赋予风属性
+81	zh	为铠甲赋予毒属性
+82	zh	为铠甲赋予圣属性
+83	zh	为铠甲赋予暗属性
+84	zh	为铠甲赋予念属性
+85	zh	为铠甲赋予不死属性
+87	zh	受到无型怪物的伤害 -%d%%
+88	zh	受到不死型怪物的伤害 -%d%%
+89	zh	受到动物型怪物的伤害 -%d%%
+90	zh	受到植物型怪物的伤害 -%d%%
+91	zh	受到昆虫型怪物的伤害 -%d%%
+92	zh	受到鱼贝型怪物的伤害 -%d%%
+93	zh	受到恶魔型怪物的伤害 -%d%%
+94	zh	受到人类型怪物的伤害 -%d%%
+95	zh	受到天使型怪物的伤害 -%d%%
+96	zh	受到龙型怪物的伤害 -%d%%
+97	zh	对无型怪物造成的物理伤害 +%d%%
+98	zh	对不死型怪物造成的物理伤害 +%d%%
+99	zh	对动物型怪物造成的物理伤害 +%d%%
+100	zh	对植物型怪物造成的物理伤害 +%d%%
+101	zh	对昆虫型怪物造成的物理伤害 +%d%%
+102	zh	对鱼贝型怪物造成的物理伤害 +%d%%
+103	zh	对恶魔型怪物造成的物理伤害 +%d%%
+104	zh	对人类型怪物造成的物理伤害 +%d%%
+105	zh	对天使型怪物造成的物理伤害 +%d%%
+106	zh	对龙型怪物造成的物理伤害 +%d%%
+107	zh	对无型怪物造成的魔法伤害 +%d%%
+108	zh	对不死型怪物造成的魔法伤害 +%d%%
+109	zh	对动物型怪物造成的魔法伤害 +%d%%
+110	zh	对植物型怪物造成的魔法伤害 +%d%%
+111	zh	对昆虫型怪物造成的魔法伤害 +%d%%
+112	zh	对鱼贝型怪物造成的魔法伤害 +%d%%
+113	zh	对恶魔型怪物造成的魔法伤害 +%d%%
+114	zh	对人类型怪物造成的魔法伤害 +%d%%
+115	zh	对天使型怪物造成的魔法伤害 +%d%%
+116	zh	对龙型怪物造成的魔法伤害 +%d%%
+117	zh	对无型类怪物的CRI +%d
+118	zh	对不死型怪物的CRI +%d
+119	zh	对动物型怪物的CRI +%d
+120	zh	对植物型怪物的CRI +%d
+121	zh	对昆虫型怪物的CRI +%d
+122	zh	对鱼贝型怪物的CRI +%d
+123	zh	对恶魔型怪物的CRI +%d
+124	zh	对人类型怪物的CRI +%d
+125	zh	对天使型怪物的CRI +%d
+126	zh	对龙型怪物的CRI +%d
+127	zh	无型怪物的物理防御力无视%d%%
+128	zh	不死型怪物的物理防御力无视%d%%
+129	zh	动物型怪物的物理防御力无视%d%%
+130	zh	植物型怪物的物理防御力无视%d%%
+131	zh	昆虫型怪物的物理防御力无视%d%%
+132	zh	鱼贝型怪物的物理防御力无视%d%%
+133	zh	恶魔型怪物的物理防御力无视%d%%
+134	zh	人类型物的物理防御力无视%d%%
+135	zh	天使型怪物的物理防御力无视%d%%
+136	zh	龙型怪物的物理防御力无视%d%%
+137	zh	无形类怪物的魔法防御力无视%d%%
+138	zh	不死型怪物的魔法防御力无视%d%%
+139	zh	动物型怪物的魔法防御力无视%d%%
+140	zh	植物型怪物的魔法防御力无视%d%%
+141	zh	昆虫型怪物的魔法防御力无视%d%%
+142	zh	鱼贝型怪物的魔法防御力无视%d%%
+143	zh	恶魔型怪物的魔法防御力无视%d%%
+144	zh	人类型物的魔法防御力无视%d%%
+145	zh	天使型怪物的魔法防御力无视%d%%
+146	zh	龙型怪物的魔法防御力无视%d%%
+147	zh	对普通型敌人造成的物理伤害 +%d%%
+148	zh	对Boss型敌人造成的物理伤害 +%d%%
+149	zh	受到普通型敌人的物理伤害 -%d%%
+150	zh	受到来自Boss型敌人的物理伤害 -%d%%
+151	zh	对普通型敌人造成的魔法伤害 +%d%%
+152	zh	对Boss型敌人造成的魔法伤害 +%d%%
+153	zh	普通型敌人的物理防御力无视%d%%
+154	zh	Boss型怪物的物理防御力无视%d%%
+155	zh	普通型敌人的魔法防御力无视%d%%
+156	zh	Boss型怪物的魔法防御力无视%d%%
+157	zh	对小型敌人造成的物理伤害 +%d%%
+158	zh	对中型敌人造成的物理伤害 +%d%%
+159	zh	对大型敌人造成的物理伤害 +%d%%
+160	zh	受到小型敌人的物理伤害 -%d%%
+161	zh	受到中型敌人的物理伤害 -%d%%
+162	zh	受到大型敌人的物理伤害 -%d%%
+163	zh	移除武器的大小惩罚
+164	zh	暴击伤害 +%d%%
+165	zh	受到的暴击伤害 -%d%%
+166	zh	远程物理伤害 +%d%%
+167	zh	受到的远程物理伤害 -%d%%
+168	zh	治疗量 +%d%%
+169	zh	受到的治疗量（道具恢复量） +%d%%
+170	zh	变动咏唱时间 -%d%%
+171	zh	公共冷却时间 -%d%%
+172	zh	技能使用时消耗的 SP -%d%%
+175	zh	为武器附加无属性
+176	zh	为武器附加水属性
+177	zh	为武器附加地属性
+178	zh	为武器附加火属性
+179	zh	为武器附加风属性
+180	zh	为武器附加毒属性
+181	zh	为武器附加圣属性
+182	zh	为武器附加暗属性
+183	zh	为武器附加念属性
+184	zh	为武器附加不死属性
+185	zh	不可破坏
+186	zh	不可破坏
+187	zh	对小型敌人造成的魔法伤害 +%d%%
+188	zh	对中型敌人造成的魔法伤害 +%d%%
+189	zh	对大型敌人造成的魔法伤害 +%d%%
+190	zh	受到小型敌人的魔法伤害 -%d%%
+191	zh	受到中型敌人的魔法伤害 -%d%%
+192	zh	受到大型敌人的魔法伤害 -%d%%
+193	zh	全属性攻击抗性 +%d%%
+194	zh	对无型类怪物的抗性 +%d%%
+195	zh	对不死型怪物的抗性 +%d%%
+196	zh	对动物型怪物的抗性 +%d%%
+197	zh	对植物型怪物的抗性 +%d%%
+198	zh	对昆虫型怪物的抗性 +%d%%
+199	zh	对鱼贝型怪物的抗性 +%d%%
+200	zh	对恶魔型怪物的抗性 +%d%%
+201	zh	对人类型怪物的抗性 +%d%%
+202	zh	对天使型怪物的抗性 +%d%%
+203	zh	对龙型怪物的抗性 +%d%%
+204	zh	远程武器物理伤害 +%d%%
+205	zh	受到的远程物理伤害 -%d%%
+206	zh	受到人类型玩家的伤害 -%d%%
+207	zh	受到喵族玩家 的伤害 -%d%%
+208	zh	对人类型玩家造成的物理伤害 +%d%%
+209	zh	对喵族玩家造成的物理伤害 +%d%%
+210	zh	对人类型玩家造成的魔法伤害 +%d%%
+211	zh	对喵族玩家造成的魔法伤害 +%d%%
+212	zh	对人类型玩家的 CRI +%d
+213	zh	对 喵族玩家 的 CRI +%d
+214	zh	人类型玩家的物理防御力无视 %d%%
+215	zh	喵族玩家的物理防御力无视 %d%%
+216	zh	人类型玩家的魔法防御力无视 %d%%
+217	zh	喵族玩家的魔法防御力无视 %d%%
+218	zh	近战物理伤害 %d%% 反射
+219	zh	近战物理伤害 +%d%%
+220	zh	受到的近战物理伤害 -%d%%
+221	zh	无属性魔法伤害 +%d%%
+222	zh	水属性魔法伤害 +%d%%
+223	zh	地属性魔法伤害 +%d%%
+224	zh	火属性魔法伤害 +%d%%
+225	zh	风属性魔法伤害 +%d%%
+226	zh	毒属性魔法伤害 +%d%%
+227	zh	圣属性魔法伤害 +%d%%
+228	zh	暗属性魔法伤害 +%d%%
+229	zh	念属性魔法伤害 +%d%%
+230	zh	不死属性魔法伤害 +%d%%
+231	zh	全属性魔法伤害 +%d%%
+232	zh	从无型怪物获得的经验值 +%d%%
+233	zh	从不死型怪物获得的经验值 +%d%%
+234	zh	从动物型怪物获得的经验值 +%d%%
+235	zh	从植物型怪物获得的经验值 +%d%%
+236	zh	从昆虫型怪物获得的经验值 +%d%%
+237	zh	从鱼贝型怪物获得的经验值 +%d%%
+238	zh	从恶魔型怪物获得的经验值 +%d%%
+239	zh	从人类型怪物获得的经验值 +%d%%
+240	zh	从天使型怪物获得的经验值 +%d%%
+241	zh	从龙型怪物获得的经验值 +%d%%
+242	zh	从怪物获得的经验值 +%d%%
+243	zh	POW +%d
+244	zh	SPL +%d
+245	zh	STA +%d
+246	zh	WIS +%d
+247	zh	CON +%d
+248	zh	CRT +%d
+249	zh	P.ATK +%d
+250	zh	S.MATK +%d
+251	zh	RES +%d
+252	zh	MRES +%d
+253	zh	H.PLUS +%d
+254	zh	C.RATE +%d
