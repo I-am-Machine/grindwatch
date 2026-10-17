@@ -3293,11 +3293,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(w) = take(format!("marketreport:{}:{}", r.reason, r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
-            // A map not read after a loading screen goes to its own folder beside the market's.
-            let dir = shared.market_reports_dir.as_deref().and_then(|d| match r.of_map() {
-                true => d.parent().map(|p| p.join(crate::marketreport::MAP_DIR)),
-                false => Some(d.to_path_buf()),
-            });
+            // A map not read after a loading screen, and loot without item messages, go to their
+            // own folders beside the market's.
+            let dir = shared.market_reports_dir.as_deref().and_then(|d| d.parent()).map(|p| r.folder(p));
             let Some(dir) = dir.as_deref() else { return Response::error(500, "storage failed") };
             if let Ok(db) = shared.db.lock() {
                 let _ = db.seen(&r.install, &r.client, None, unix);
@@ -3630,6 +3628,19 @@ mod tests {
         let text = std::fs::read_to_string(maps.join(&files[1])).unwrap();
         assert!(text.contains("Spielfenster: 1920 x 1113") && text.contains("Anlass: nach dem Ladebildschirm") && text.contains("Map davor: Al De Baran"), "{text}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the market reports stay apart");
+        // Loot without item messages, with the chat windows: in a third folder.
+        let state = ["Client 1 von 3: NinaAckermann".to_string()];
+        let log = ["Fenster 1: x 4 y 1166 (580 x 251), 16 Zeilen, erster Tab vorn: ja, zeigt: EXP-Zeilen".to_string()];
+        let mut l = crate::marketreport::MarketReport::new((1280, 960), &state, &log, Some(&png));
+        (l.install, l.picture, l.reason) = ("test-install-2".into(), crate::marketreport::PICTURE_CHAT.into(), crate::marketreport::REASON_LOOT.into());
+        assert_eq!(post(&l, "geheim"), 200);
+        let loot = o_dir.join(crate::marketreport::LOOT_DIR);
+        let mut files: Vec<String> = std::fs::read_dir(&loot).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "text and picture: {files:?}");
+        let text = std::fs::read_to_string(loot.join(&files[1])).unwrap();
+        assert!(text.contains("Bild: Chatfenster des Spiels") && text.contains("keine einzige Item-Meldung") && text.contains("NinaAckermann"), "{text}");
+        assert_eq!((std::fs::read_dir(&dir).unwrap().count(), std::fs::read_dir(&maps).unwrap().count()), (1, 2), "the other reports stay apart");
         s.stop();
     }
 

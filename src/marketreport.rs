@@ -11,9 +11,13 @@
 //! picture. On 16.10.2026 a player's tracker (a picture of 1920 x 1113) kept the town it had
 //! left for three hours, and no picture of it ever came to tell why its name box was not read.
 //!
+//! And for a third (`REASON_LOOT`): a hunting character that picks things up (its weight rises)
+//! while not one item message is read, with its chat windows.
+//!
 //! The server keeps each report as a text file, with the picture beside it when there is one, in
-//! `markt-meldungen/` next to its database ([`store`]), the map reports in `map-meldungen/`, at
-//! most [`KEEP`] of each; nothing of it goes to other players. A report names the random
+//! `markt-meldungen/` next to its database ([`store`]), the map reports in `map-meldungen/`, the
+//! loot reports in `loot-meldungen/`, at most [`KEEP`] of each; nothing of it goes to other
+//! players. A report names the random
 //! installation id of the tracker, never an address.
 
 use crate::namereport::{base64_decode, base64_encode};
@@ -48,6 +52,14 @@ pub const REASON_MAP: &str = "map";
 pub const MAP_DIR: &str = "map-meldungen";
 /// Seconds after the last loading screen without a map read before a client reports.
 pub const MAP_AFTER_SECS: f64 = 180.0;
+/// A third reason (`REASON_LOOT`): a hunting character's weight rose and its battle log showed
+/// not one item message ("You got …"), so it has no Zeny/h. The report carries the client's
+/// chat windows (`PICTURE_CHAT`) and what was read in them; the server keeps it in `LOOT_DIR`.
+/// On 17.10.2026 NinaAckermann looted on Geffen Field for five hours with not one line read,
+/// and no picture told whether her item messages were off or not read.
+pub const REASON_LOOT: &str = "loot";
+pub const LOOT_DIR: &str = "loot-meldungen";
+pub const PICTURE_CHAT: &str = "chat";
 /// Reports the server keeps; beyond, the oldest go.
 pub const KEEP: usize = 500;
 
@@ -99,6 +111,20 @@ impl MarketReport {
         self.reason == REASON_MAP
     }
 
+    /// Whether it tells of loot without item messages.
+    pub fn of_loot(&self) -> bool {
+        self.reason == REASON_LOOT
+    }
+
+    /// The server's folder for it, next to its database's folder `base`.
+    pub fn folder(&self, base: &Path) -> std::path::PathBuf {
+        base.join(match self.reason.as_str() {
+            REASON_MAP => MAP_DIR,
+            REASON_LOOT => LOOT_DIR,
+            _ => DIR,
+        })
+    }
+
     /// Whether the server keeps it: a proper installation id and version, the state and the log
     /// within their limits, no picture or a PNG within its size. The picture's bytes (empty
     /// without one).
@@ -109,10 +135,10 @@ impl MarketReport {
         if self.client.is_empty() || self.client.len() > 20 || !self.client.chars().all(|c| c.is_ascii_digit() || c == '.') {
             return Err("bad client version");
         }
-        if !["", PICTURE_STORE, PICTURE_CORNER].contains(&self.picture.as_str()) {
+        if !["", PICTURE_STORE, PICTURE_CORNER, PICTURE_CHAT].contains(&self.picture.as_str()) {
             return Err("bad picture kind");
         }
-        if !["", REASON_MAP].contains(&self.reason.as_str()) {
+        if !["", REASON_MAP, REASON_LOOT].contains(&self.reason.as_str()) {
             return Err("bad reason");
         }
         let bad = |l: &Vec<String>, max: usize| l.len() > max || l.iter().any(|l| l.chars().count() > MAX_LINE || l.chars().any(|c| c.is_control()));
@@ -158,11 +184,15 @@ pub fn store(dir: &Path, r: &MarketReport, png: &[u8], now: chrono::DateTime<chr
         match (png.is_empty(), r.picture.as_str()) {
             (true, _) => "keins",
             (false, PICTURE_CORNER) => "rechte obere Ecke des Spielfensters (Minimap, Map-Kasten, Koordinaten)",
+            (false, PICTURE_CHAT) => "Chatfenster des Spiels untereinander, zuletzt die linke untere Ecke",
             _ => "Ladenfenster (Texte außer Itemzeilen übermalt)",
         }
     );
     if r.of_map() {
         text.push_str(&format!("Anlass: nach dem Ladebildschirm {} min lang keine Map gelesen\r\n\r\n", (MAP_AFTER_SECS / 60.0).round()));
+    }
+    if r.of_loot() {
+        text.push_str("Anlass: beim Farmen kam Gewicht dazu, aber keine einzige Item-Meldung („You got …“) wurde gelesen\r\n\r\n");
     }
     for l in r.state.iter().chain([String::new()].iter()).chain(r.log.iter()) {
         text.push_str(l);

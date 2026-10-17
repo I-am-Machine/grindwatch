@@ -261,6 +261,11 @@ impl ChatWin {
         let n = |v: &VecDeque<f64>| v.iter().filter(|t| now - **t < LATELY).count();
         (n(&self.exp_lines), n(&self.item_lines))
     }
+
+    /// The OCR lines of its last read, top first.
+    pub fn last_lines(&self) -> &[String] {
+        &self.raw
+    }
 }
 
 /// The window a count comes from, and from which first sight on its lines count.
@@ -424,6 +429,11 @@ impl ChatWins {
 
     pub fn found(&self) -> bool {
         !self.wins.is_empty()
+    }
+
+    /// The windows (by `ChatWin::id`) EXP and pickups count from.
+    pub fn sources(&self) -> (Option<u64>, Option<u64>) {
+        (self.exp_src.map(|s| s.id), self.item_src.map(|s| s.id))
     }
 
     /// Whether a window shows its first tab: yes if any does, no if one does not.
