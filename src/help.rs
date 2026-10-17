@@ -80,6 +80,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Daten und Entfernen",
         items: &[
             "Einstellungen, Preise und Protokolle (CSV-Dateien für Excel) liegen in %APPDATA%\\Grindwatch.",
+            "Fehlersuche: Damit Fehler bei jedem Spieler gefunden werden, ohne dass du etwas nachstellen musst, schickt der Tracker dem Betreiber des Marktservers seine Protokolle und in einigen Momenten ein Bild des ganzen Spielfensters mit dem, was er darin gelesen hat: wenn er ein Spielfenster kurz für einen Lade- oder Login-Bildschirm hält, obwohl der Char spielt, wenn ein Fenster länger als „nicht im Spiel“ gilt, ohne dass Login oder Char-Auswahl zu sehen sind, und einmal am Tag je Char beim Spielen. Nur Bilder des Spiels: Liest der Tracker ein Spielfenster vom Bildschirm ab, geht kein Bild mit, und ein Login-Bildschirm nie. Andere Spieler sehen davon nichts.",
             "Autostart abschalten: Task-Manager (Strg+Umschalt+Esc), „Autostart-Apps“ (Windows 10: „Autostart“), Grindwatch, „Deaktivieren“.",
             "Entfernen: Einstellungen, Apps, „Installierte Apps“ (Windows 10: „Apps & Features“), Grindwatch, „Deinstallieren“. Der Datenordner bleibt dabei erhalten; du kannst ihn danach selbst löschen.",
         ],

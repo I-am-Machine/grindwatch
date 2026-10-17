@@ -2490,6 +2490,8 @@ struct Shared {
     recordings_bytes: Mutex<Option<u64>>,
     /// Where the trackers' own logs go (`protokoll-meldungen`, see `logreport`).
     logs_dir: Option<PathBuf>,
+    /// Where the diagnostic pictures of the trackers go (`diagreport`).
+    diag_dir: Option<PathBuf>,
     on_stored: Option<OnStored>,
 }
 
@@ -2523,6 +2525,7 @@ impl Server {
             recordings_dir: opts.db.parent().map(|d| d.join(crate::marketrec::UPLOAD_DIR)),
             recordings_bytes: Mutex::new(None),
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
+            diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
             on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
@@ -2985,6 +2988,7 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
     let max_body = match (method, target.split('?').next()) {
         ("POST", Some(RECORDING_PATH)) => max_body.max(RECORDING_BODY),
         ("POST", Some(crate::logreport::PATH)) => max_body.max(crate::logreport::BODY),
+        ("POST", Some(crate::diagreport::PATH)) => max_body.max(crate::diagreport::BODY),
         _ => max_body,
     };
     if len > max_body {
@@ -3370,6 +3374,27 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", crate::diagreport::PATH) => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::diagreport::DiagReport>(&req.body) else { return Response::error(400, "bad json") };
+            let png = match r.check() {
+                Ok(png) => png,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("diagreport:{}", r.install), 1.0, 30.0, 30.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(root) = shared.diag_dir.as_deref() else { return Response::error(500, "storage failed") };
+            if let Ok(db) = shared.db.lock() {
+                let _ = db.seen(&r.install, &r.client, None, unix);
+            }
+            match crate::diagreport::store(root, &r, &png, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
@@ -3394,7 +3419,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | crate::logreport::PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | crate::logreport::PATH | crate::diagreport::PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -3585,6 +3610,50 @@ mod tests {
         assert!(files[1].ends_with("_markt-protokoll.txt"), "{files:?}");
         assert_eq!(std::fs::read_to_string(day.join(&files[1])).unwrap(), r.files[0].text);
         assert_eq!(get(&url, crate::logreport::PATH).status, 405);
+    }
+
+    /// A tracker's diagnostic picture (`diagreport`), a whole game window of megabytes, goes to
+    /// `diagnose-meldungen` per installation and day with its sheet; a report of no known reason
+    /// is refused.
+    #[test]
+    fn diagnostic_pictures_are_kept_next_to_the_database() {
+        let o = opts("diagreport", "geheim", Limits::default());
+        let root = o.db.parent().unwrap().join(crate::diagreport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        // Noise compresses badly: a picture of 1920 x 400 is several megabytes as PNG.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let pixels: Vec<u8> = (0..1920 * 400 * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect();
+        let png = crate::imageops::png_bytes_rgba(1920, 400, &pixels).unwrap();
+        assert!(png.len() > 2 << 20, "{} bytes", png.len());
+        let mut r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_BLIP, 2, (1920, 400), &["Client 2 von 2, Char: Zanstealzu, Lv. 65".to_string()]);
+        r.install = "cbedea42f6efa6f2".into();
+        r.png = crate::namereport::base64_encode(&png);
+        let post = |r: &crate::diagreport::DiagReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}{}", crate::diagreport::PATH), &[("X-Market-Key", key)], &body, Duration::from_secs(30)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        let mut bad = r.clone();
+        bad.reason = "sonstwas".into();
+        assert_eq!(post(&bad, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let day = root.join("cbedea42f6efa6f2").join(chrono::Local::now().format("%Y-%m-%d").to_string());
+        let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(files[0].ends_with("_2_lobby-kurz.png") && files[1].ends_with("_2_lobby-kurz.txt"), "{files:?}");
+        assert_eq!(std::fs::read(day.join(&files[0])).unwrap(), png);
+        assert!(std::fs::read_to_string(day.join(&files[1])).unwrap().contains("Char: Zanstealzu"));
+        assert_eq!(get(&url, crate::diagreport::PATH).status, 405);
+        s.stop();
     }
 
     /// A tracker whose market reading sent no store row reports its market log; the server keeps

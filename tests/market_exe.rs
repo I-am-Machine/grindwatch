@@ -455,6 +455,50 @@ fn the_classic_look_with_the_toggles_moved_is_in_the_game() {
     assert_eq!((c["map"].as_str(), c["autohunt"].as_bool()), (Some(MARKET), Some(true)), "{c}");
 }
 
+/// A playing character's window taken for a lobby screen for a moment (the dark cave above, its
+/// toggles hidden for three seconds, again and again: a busy PC looks at a window only every few
+/// seconds; never long enough for a lobby state): the tracker sends that very picture, with what each reader saw
+/// in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as Zantetzu's should
+/// have on 17.10.2026 instead of a screenshot by hand.
+#[test]
+fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("diagnose");
+    let game = classic_cave_toggles_moved();
+    let mut hidden = game.clone();
+    let cover = Rgba { w: 140, h: 60, data: [58u8, 40, 30, 255].repeat(140 * 60) };
+    paste(&mut hidden, &cover, 540, 30);
+    let mut frames = vec![game.clone(); 20];
+    for _ in 0..8 {
+        frames.extend(std::iter::repeat(hidden.clone()).take(3));
+        frames.extend(std::iter::repeat(game.clone()).take(6));
+    }
+    let root = p.window(&frames, 1.0);
+    let dir = p.home.join("server").join(grindwatch::diagreport::DIR);
+    let sheets = |dir: &Path| -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for install in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            for day in std::fs::read_dir(install.path()).into_iter().flatten().flatten() {
+                out.extend(std::fs::read_dir(day.path()).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.to_string_lossy().ends_with("_lobby-kurz.txt")));
+            }
+        }
+        out
+    };
+    let code = p.run(&root, 90, |_| !sheets(&dir).is_empty());
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let found = sheets(&dir);
+    assert_eq!(found.len(), 1, "eine Meldung: {found:?}
+Markt-Protokoll:
+{}", p.log());
+    let sheet = std::fs::read_to_string(&found[0]).unwrap();
+    for want in [format!("Char: {}", real("Bandito")), "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(), "Klassisches Basic-Information-Fenster: bei x ".to_string(), "Wieder im Spiel nach".to_string()] {
+        assert!(sheet.contains(&want), "{want}
+{sheet}");
+    }
+    let picture = load_png_rgba(&found[0].with_extension("png")).expect("das ganze Spielfenster");
+    assert_eq!((picture.w, picture.h), (1920, 1440));
+}
+
 /// A piece of gear with its item window (the picked Arc Wand, the store picture above): it goes
 /// out with the options its window shows once the store is closed, the four other Arc Wands of the
 /// store, whose windows were not opened, do not (the user's rule).
