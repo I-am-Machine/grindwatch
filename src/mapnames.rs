@@ -300,6 +300,66 @@ pub fn is_town(name: &str) -> bool {
     kind(name) == "village"
 }
 
+/// The maps the client's navigation knows (`assets/roz_navi_maps.tsv`, written by
+/// `tools/navi_maps.py`: the maps in both of its lists in data.grf): code, width and height in
+/// cells.
+const NAVI_TABLE: &str = include_str!("../assets/roz_navi_maps.tsv");
+
+struct Navi {
+    /// Every map of the navigation by its code, with its size in cells.
+    size: HashMap<&'static str, (u16, u16)>,
+    /// The codes of the navigation's maps by the key of their English name.
+    by_name: HashMap<String, Vec<&'static str>>,
+}
+
+fn navi() -> &'static Navi {
+    static N: OnceLock<Navi> = OnceLock::new();
+    N.get_or_init(|| {
+        let size: HashMap<&'static str, (u16, u16)> = NAVI_TABLE
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                Some((f.next()?.trim(), (f.next()?.trim().parse().ok()?, f.next()?.trim().parse().ok()?)))
+            })
+            .collect();
+        let mut by_name: HashMap<String, Vec<&'static str>> = HashMap::new();
+        for (code, name) in codes().filter(|(c, _)| size.contains_key(c)) {
+            let codes = by_name.entry(key(name)).or_default();
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+        Navi { size, by_name }
+    })
+}
+
+/// The code the game's /navi takes for the map `name` ("Prontera Market Street" → "prt_mk"):
+/// the field's own code where the name tells it ("Prontera Field (prt_fild08)"), else the one
+/// code of that name the client's navigation knows ("prt_mk", not its copies "prt_mk_g1" and
+/// "prt_mk_g2"). `None` where it knows none of them, or several: a bare "Prontera Field" is any
+/// of twelve fields.
+pub fn navi_code(name: &str) -> Option<&'static str> {
+    let full = full_name(name)?;
+    let n = navi();
+    match split_field(&full) {
+        (_, Some(code)) => n.size.get_key_value(code).map(|(c, _)| *c),
+        (base, None) => match n.by_name.get(&key(base))?.as_slice() {
+            [code] => Some(*code),
+            _ => None,
+        },
+    }
+}
+
+/// The game's command that guides a character to the cell (`x`, `y`) of the map `name`:
+/// "/navi prt_mk 152/87" (the client's help: "/navi prontera 100/100 -> Map name, 100/100").
+/// `None` where /navi knows no code for the map (`navi_code`) or the cell lies outside it.
+pub fn navi_command(name: &str, x: u16, y: u16) -> Option<String> {
+    let code = navi_code(name)?;
+    let (w, h) = navi().size[code];
+    (x < w && y < h).then(|| format!("/navi {code} {x}/{y}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +537,30 @@ mod tests {
         assert_eq!(kind("Sograt Desert"), "field");
         assert_eq!(kind("Nordfeld Cave 2F"), "dungeon");
         assert_eq!(kind("Nirgendwo"), "");
+    }
+
+    /// /navi takes the map's code, the one of its name the client's navigation knows.
+    #[test]
+    fn navi_commands() {
+        // The market keeps its maps in lower case.
+        assert_eq!(navi_code("prontera market street"), Some("prt_mk"));
+        // Its copies prt_mk_g1 and prt_mk_g2 are in only one of the client's two lists (see
+        // tools/navi_maps.py), and so is pay_mk.
+        assert_eq!(navi_code("Payon Market Street"), None);
+        assert_eq!(navi_code("Prontera"), Some("prontera"));
+        assert_eq!(navi_code("Payon, the Mountain Village"), Some("payon"));
+        assert_eq!(navi_code("Morroc, the Desert City"), Some("morocc"));
+        assert_eq!(navi_code("Prontera Field (prt_fild08)"), Some("prt_fild08"));
+        // Twelve fields of one name: none of them.
+        assert_eq!(navi_code("Prontera Field"), None);
+        assert_eq!(navi_code("Nirgendwo"), None);
+        assert_eq!(navi_code(""), None);
+        assert_eq!(navi_command("prontera market street", 152, 87).as_deref(), Some("/navi prt_mk 152/87"));
+        assert_eq!(navi_command("Prontera Field (prt_fild08)", 170, 375).as_deref(), Some("/navi prt_fild08 170/375"));
+        // Prontera Market Street is 320 x 320 cells.
+        assert_eq!(navi_command("prontera market street", 319, 0).as_deref(), Some("/navi prt_mk 319/0"));
+        assert_eq!(navi_command("prontera market street", 320, 87), None);
+        assert_eq!(navi_command("prontera market street", 152, 999), None);
+        assert_eq!(navi_command("Prontera Field", 152, 87), None);
     }
 }

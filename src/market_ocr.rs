@@ -1970,10 +1970,20 @@ const PRICE_COMMA: [&str; 4] = [".#", ".#", ".#", "#."];
 /// digits leave too little of the blue in the price's rows ("Taming Ring 1,349,000 Z" in
 /// 179708_panel.png), and no price is drawn in that blue.
 pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
+    price_scan(crop).0
+}
+
+/// [`price_cells`], and where a price shows its "Z" and its last digits but runs on to the left
+/// into something no digit is: the mouse cursor (or a tooltip) over its first digits. Such a
+/// price is dropped, but what is left of it reads as a price of its own to the OCR: Swallex's
+/// client sent Usnea's Shark Family Card (8,998,000 z) at 998,000 z and at 98,000 z on
+/// 17.10.2026 at 14:31, as the cursor moved over its first digits. The places of the digits
+/// read and the "Z" (see [`without_cut_prices`]).
+pub fn price_scan(crop: &Rgba) -> (Vec<PriceCell>, Vec<Rect>) {
     use crate::inventory::GLYPHS;
     let (w, h) = (crop.w as i32, crop.h as i32);
     if w < 24 || h < 12 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut ink = vec![false; (w * h) as usize];
     for y in 0..h {
@@ -1986,6 +1996,7 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
     let fits = |x0: i32, y0: i32, rows: &[&str]| rows.iter().enumerate().all(|(dy, r)| r.bytes().enumerate().all(|(dx, c)| (c == b'#') == at(x0 + dx as i32, y0 + dy as i32)));
     let col = |x: i32, y: i32| (0..11).any(|d| at(x, y + d));
     let mut out = Vec::new();
+    let mut cut = Vec::new();
     for y in 1..h - 10 {
         for x in 1..w - 7 {
             if !at(x, y) || !fits(x, y, &PRICE_Z) {
@@ -2035,13 +2046,17 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
                     break true;
                 }
             };
+            let rect = Rect { x: left as u32, y: y as u32, w: (x + 6 - left) as u32, h: 11 };
+            if !whole && text.chars().any(|c| c.is_ascii_digit()) {
+                cut.push(rect);
+            }
             let value = if whole { number_value(&text, 1).filter(|&(v, grouped)| v > 0 && v <= MAX_PRICE && (grouped || v < 1000)) } else { None };
             if let Some((value, _)) = value {
-                out.push(PriceCell { rect: Rect { x: left as u32, y: y as u32, w: (x + 6 - left) as u32, h: 11 }, value });
+                out.push(PriceCell { rect, value });
             }
         }
     }
-    out
+    (out, cut)
 }
 
 /// A word the OCR made of a price: digits in it, a lone z, or a few of the signs it reads the
@@ -2081,27 +2096,7 @@ pub fn with_pixel_prices(lines: &mut Vec<TextLine>, cells: &[PriceCell]) {
         if agrees {
             continue;
         }
-        for &i in &on {
-            let l = &mut lines[i];
-            if l.x >= x0 - 8.0 {
-                gone[i] = true;
-                continue;
-            }
-            // A name with the price misread after it: only words as far right as the price may go.
-            let right = ((l.x + l.w - x0) / l.w.max(1.0) * l.text.chars().count() as f32).ceil() as usize + 2;
-            let mut words: Vec<&str> = l.text.split_whitespace().collect();
-            let mut cut = 0;
-            while let Some(w) = words.last() {
-                if cut + w.chars().count() > right || !priceish(w) {
-                    break;
-                }
-                cut += w.chars().count() + 1;
-                words.pop();
-            }
-            l.text = words.join(" ");
-            l.w = (x0 - 2.0 - l.x).max(1.0);
-            gone[i] = l.text.is_empty();
-        }
+        drop_price_words(lines, &mut gone, &on, x0, 8.0);
         let name = (0..lines.len())
             .filter(|&i| !gone[i])
             .map(|i| &lines[i])
@@ -2117,6 +2112,57 @@ pub fn with_pixel_prices(lines: &mut Vec<TextLine>, cells: &[PriceCell]) {
     });
     lines.extend(add);
 }
+
+/// What the OCR read at a price's place starting at `x0` out of `lines` (the lines `on` it): a
+/// line that starts there, or up to `reach` pixels left of it, goes; one that starts further left
+/// (a name with the price misread after it) keeps its words left of the price.
+fn drop_price_words(lines: &mut [TextLine], gone: &mut [bool], on: &[usize], x0: f32, reach: f32) {
+    for &i in on {
+        let l = &mut lines[i];
+        if l.x >= x0 - reach {
+            gone[i] = true;
+            continue;
+        }
+        // A name with the price misread after it: only words as far right as the price may go.
+        let right = ((l.x + l.w - x0) / l.w.max(1.0) * l.text.chars().count() as f32).ceil() as usize + 2;
+        let mut words: Vec<&str> = l.text.split_whitespace().collect();
+        let mut cut = 0;
+        while let Some(w) = words.last() {
+            if cut + w.chars().count() > right || !priceish(w) {
+                break;
+            }
+            cut += w.chars().count() + 1;
+            words.pop();
+        }
+        l.text = words.join(" ");
+        l.w = (x0 - 2.0 - l.x).max(1.0);
+        gone[i] = l.text.is_empty();
+    }
+}
+
+/// The OCR's prices at the places where the pixels show a price cut on its left ([`price_scan`]:
+/// the cursor over its first digits) out of `lines`: what the OCR reads there is the rest of the
+/// price ("998,000 z" and "98,000 z" for 8,998,000 z), never the price. The row goes without a
+/// price until a read shows it whole. Reaches further left than [`with_pixel_prices`]: the
+/// digits the cursor covers in part are no digits to the pixels, but may be to the OCR.
+pub fn without_cut_prices(lines: &mut Vec<TextLine>, cuts: &[Rect]) {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let mut gone = vec![false; lines.len()];
+    for c in cuts {
+        let (x0, x1, ccy) = (c.x as f32, (c.x + c.w) as f32, c.y as f32 + 5.5);
+        let on: Vec<usize> = (0..lines.len()).filter(|&i| !gone[i] && (cy(&lines[i]) - ccy).abs() <= 12.0 && lines[i].x < x1 + 4.0 && lines[i].x + lines[i].w > x0 - 2.0).collect();
+        drop_price_words(lines, &mut gone, &on, x0, CUT_REACH);
+    }
+    let mut i = 0;
+    lines.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+}
+
+/// How far left of a cut price's first digit read a line of the OCR may start and still be no
+/// more than that price: two digits and a comma under the cursor.
+const CUT_REACH: f32 = 16.0;
 
 fn with_commas(v: u64) -> String {
     zeny(v).replace('.', ",")
@@ -2169,7 +2215,7 @@ pub struct TitleRead {
 pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
     let band = picked_band(crop);
     let mut pic = panel_for_ocr(crop, band);
-    let prices = price_cells(&pic);
+    let (prices, cut) = price_scan(&pic);
     // The stack counts over the icons come from the pixels and leave the OCR's picture.
     let counts: Vec<(PriceCell, u32)> = prices
         .iter()
@@ -2182,6 +2228,7 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
         })
         .collect();
     let mut lines = ocr(&pic)?;
+    without_cut_prices(&mut lines, &cut);
     with_pixel_prices(&mut lines, &prices);
     let equipped = equipped_areas(crop);
     lines.retain(|l| !on_equipped(crop, &equipped, l));
@@ -7506,6 +7553,41 @@ pub(crate) mod tests {
         text.data.fill(255);
         draw_price(&mut text, 10, 5, "12 Z", [0, 0, 0], Some([231, 231, 231]));
         assert_eq!(price_cells(&text).len(), 1, "a shadow of light grey is no ink");
+    }
+
+    /// The mouse cursor over a price's first digits: Swallex's client sent Usnea's Shark Family
+    /// Card (8,998,000 z) at 998,000 z and at 98,000 z on 17.10.2026, the rest of the price the
+    /// OCR read beside the cursor. The pixels give no price there and tell where its rest is, and
+    /// what the OCR read there goes; the name stays, as does the whole price of the row below.
+    #[test]
+    fn a_price_the_cursor_cuts_is_no_price() {
+        let mut img = Rgba::new(150, 50);
+        img.data.fill(255);
+        draw_price(&mut img, 60, 5, "8,998,000 Z", [0, 0, 0], Some([0, 255, 0]));
+        draw_price(&mut img, 60, 32, "3,000,000 Z", [0, 0, 0], Some([0, 255, 0]));
+        // The cursor (grey with a dark outline) over the "8," of the upper price.
+        for y in 2..20u32 {
+            for x in 54..68u32 {
+                let i = ((y * img.w + x) * 4) as usize;
+                let c = if x == 54 || x == 67 { [7, 7, 8] } else { [175, 167, 199] };
+                img.data[i..i + 3].copy_from_slice(&c);
+            }
+        }
+        let (cells, cut) = price_scan(&img);
+        assert_eq!(cells.iter().map(|c| c.value).collect::<Vec<_>>(), [3_000_000]);
+        assert_eq!(cut.len(), 1, "{cut:?}");
+        assert!(cut[0].x > 67 && cut[0].y == 5, "{cut:?}");
+        let line = |text: &str, x: f32, y: f32, w: f32| TextLine { text: text.into(), x, y, w, h: 13.0 };
+        // As the OCR reads it: the rest of the price on its own, or after the name.
+        for read in [vec![line("Shark Family Card", 2.0, 4.0, 50.0), line("998,000 Z", 69.0, 4.0, 50.0)], vec![line("Shark Family Card 98,000 Z", 2.0, 4.0, 117.0)]] {
+            let mut lines = read;
+            lines.push(line("Jur", 2.0, 31.0, 16.0));
+            lines.push(line("3,000,000 Z", 60.0, 31.0, 60.0));
+            without_cut_prices(&mut lines, &cut);
+            with_pixel_prices(&mut lines, &cells);
+            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, ["Shark Family Card", "Jur", "3,000,000 Z"]);
+        }
     }
 
     /// Draws a stack count in the inventory's font as the client does over an item's icon: a
