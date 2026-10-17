@@ -36,8 +36,9 @@ fn selftest_cli(cfg: &AppConfig) -> i32 {
 
 /// The test run (`--testlauf <seconds>`): engine and market thread without a window, the game
 /// windows being the pictures in `GRINDWATCH_FAKE_WINDOWS` (`grabber::use_pictures`), for that
-/// many seconds; then the end of a real close (rows waiting for the map and the queue saved, as
-/// for an update). Only with a data folder of its own (`GRINDWATCH_HOME`) and a market server on
+/// many seconds, or until the file `testlauf-ende` appears in the data folder (the test has seen
+/// what it waits for); then the end of a real close (rows waiting for the map and the queue saved,
+/// as for an update). Only with a data folder of its own (`GRINDWATCH_HOME`) and a market server on
 /// this PC: no Telegram, no update, no market server of its own (no Funnel), no single instance,
 /// no window of this PC looked at. The tests start it beside the tracker running here
 /// (`tests/market_exe.rs`, before every release). Ends with 0, 2 when it may not run, 3 after a
@@ -62,7 +63,11 @@ fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
     let stop = Arc::new(AtomicBool::new(false));
     let (done_tx, done) = std::sync::mpsc::channel();
     engine::spawn(shared, cfg, None, || {}, stop.clone(), done_tx);
-    std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+    let started = std::time::Instant::now();
+    let end = data_dir().join("testlauf-ende");
+    while started.elapsed().as_secs_f64() < secs && !end.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     stop.store(true, Ordering::Relaxed);
     grindwatch::market::after_engine(&done, grindwatch::market::ENGINE_FINISH, grindwatch::market::stop);
     if data_dir().join("fehler.txt").exists() {

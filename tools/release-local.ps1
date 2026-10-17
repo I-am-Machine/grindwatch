@@ -64,7 +64,7 @@ if (-not (Test-Path $fixtures)) { throw "Testdaten fehlen: $fixtures (grindwatch
 
 # 1. The version, committed and tagged (only Cargo.toml and Cargo.lock; what other sessions have
 #    not committed yet stays as it is and does not go out). Before the tests: the tag is the lock
-#    the other sessions wait on while the tests run (a run of about 25 minutes; in the first runs with tests
+#    the other sessions wait on while the tests run (a run of about 6 minutes; in the first runs with tests
 #    they ran first, and three times, 1.3.165 to 1.3.167, another session released the next
 #    number meanwhile).
 # Temporary files of this run alone: two runs at once (three sessions started 1.3.158 within 18
@@ -161,8 +161,9 @@ function Undo-Version([string]$why) {
 
 # 1b. The tests, on a clean copy of what goes out (the version commit): library, program and the
 #    tests folder, with the test pictures (grindwatch-data) and the game required, in a data
-#    folder of their own (never the one of the tracker running here). A red test ends the release:
-#    version commit and tag are taken back, nothing is built or offered. Up to 1.3.167 no release
+#    folder of their own (never the one of the tracker running here), all test programs at once.
+#    A red test ends the release: version commit and tag are taken back, nothing is built or
+#    offered. Up to 1.3.167 no release
 #    ran a test: six tests had been red for days, one of them over a real fault.
 git worktree remove --force $clean 2>$null | Out-Null
 git worktree prune
@@ -176,13 +177,48 @@ $env:CARGO_TARGET_DIR = Join-Path $folder 'target-release-tests'
 $env:GRINDWATCH_FIXTURES = $fixtures
 $env:GRINDWATCH_REQUIRE_FIXTURES = '1'
 $env:GRINDWATCH_HOME = $testHome
-Write-Host "Tests laufen auf $clean (etwa 20 Minuten), Ausgabe in $testLog"
+$env:CARGO_MANIFEST_DIR = $clean
+Remove-Item Env:GRINDWATCH_WRITE_ANLEITUNG -ErrorAction SilentlyContinue
+Write-Host "Tests laufen auf $clean (etwa 3 Minuten), Ausgabe in $testLog"
+# Built with optimization, in the tests' build folder only (the sessions' own builds stay as they
+# are): the tests do a lot of picture work, and unoptimized all of them one after another took
+# about 10 minutes (17.10.2026); optimized and all test programs at once about 1, and the build
+# of the crate 1 instead of 1.5 to 2. Overflow checks and debug assertions stay on.
+$optimized = "--config `"profile.dev.opt-level=1`" --config `"profile.dev.package.'*'.opt-level=2`""
 Push-Location $clean
 # Through cmd: PowerShell 5.1 would turn every line cargo writes to stderr into an error record.
-cmd /c "cargo --config `"http.proxy=''`" test --locked --no-fail-fast > `"$testLog`" 2>&1"
+cmd /c "cargo --config `"http.proxy=''`" $optimized test --locked --no-run > `"$testLog`" 2>&1"
 $testsOk = $LASTEXITCODE -eq 0
 Pop-Location
-Remove-Item Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES -ErrorAction SilentlyContinue
+$programs = @([IO.File]::ReadAllLines($testLog, $utf8) | ForEach-Object { if ($_ -match '^\s*Executable (.+?) \((.+)\)\s*$') { [pscustomobject]@{ Name = $Matches[1]; Exe = $Matches[2] } } })
+if (-not $programs.Count) { $testsOk = $false }
+# Every test program at once, each with its tests on all cores, as cargo would start them one
+# after another (from the crate's folder); a program that has not ended after 15 minutes hangs
+# and counts as failed. The outputs go into one log, in cargo's form.
+$runDir = Join-Path $folder "tests-release$suffix"
+Remove-Item -Recurse -Force $runDir -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $runDir | Out-Null
+$running = @(foreach ($p in $programs) {
+    $out = Join-Path $runDir (($p.Name -replace '[^A-Za-z0-9]+', '_') + '.txt')
+    $proc = Start-Process -FilePath $p.Exe -WorkingDirectory $clean -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -PassThru
+    # PowerShell 5.1 knows the exit code only of a process whose handle was taken while it ran.
+    $null = $proc.Handle
+    [pscustomobject]@{ Name = $p.Name; Exe = $p.Exe; Proc = $proc; Out = $out }
+})
+$deadline = (Get-Date).AddMinutes(15)
+foreach ($r in $running) {
+    $left = [Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds)
+    if (-not $r.Proc.WaitForExit($left)) {
+        cmd /c "taskkill /T /F /PID $($r.Proc.Id) >nul 2>&1"
+        $testsOk = $false
+        [IO.File]::AppendAllText($r.Out, "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n", $utf8)
+    } elseif ($r.Proc.ExitCode -ne 0) {
+        $testsOk = $false
+    }
+    $text = "     Running $($r.Name) ($($r.Exe))`n" + [IO.File]::ReadAllText($r.Out, $utf8) + [IO.File]::ReadAllText("$($r.Out).err", $utf8)
+    [IO.File]::AppendAllText($testLog, $text, $utf8)
+}
+Remove-Item Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES, Env:CARGO_MANIFEST_DIR -ErrorAction SilentlyContinue
 $lines = if (Test-Path $testLog) { [IO.File]::ReadAllLines($testLog, $utf8) } else { @() }
 $failed = @($lines | ForEach-Object { if ($_ -match '^test (.+) \.\.\. FAILED$') { $Matches[1] } } | Sort-Object -Unique)
 $summary = @($lines | Where-Object { $_ -match '^test result: ' })
@@ -237,7 +273,7 @@ $env:GRINDWATCH_TEST_EXE = $built
 $env:GRINDWATCH_FIXTURES = $fixtures
 $env:GRINDWATCH_REQUIRE_FIXTURES = '1'
 $env:GRINDWATCH_HOME = $testHome
-Write-Host "Die gebaute exe im Markt (etwa 2 Minuten), Ausgabe in $exeLog"
+Write-Host "Die gebaute exe im Markt (etwa 20 Sekunden), Ausgabe in $exeLog"
 cmd /c "`"$exeTest`" > `"$exeLog`" 2>&1"
 $exeOk = $LASTEXITCODE -eq 0
 Remove-Item Env:GRINDWATCH_TEST_EXE, Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES -ErrorAction SilentlyContinue

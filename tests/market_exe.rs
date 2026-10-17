@@ -114,18 +114,41 @@ impl Place {
         root
     }
 
-    /// The program for `secs` seconds on the pictures under `root`; its exit code.
-    fn run(&self, root: &Path, secs: u32) -> i32 {
+    /// The program on the pictures under `root` until `seen` says the test has what it waits
+    /// for (then it closes as a real close does), at most `secs` seconds; its exit code. Before,
+    /// every run took its full time, 75 s, though the rows arrive within seconds.
+    fn run(&self, root: &Path, secs: u32, seen: impl Fn(&Place) -> bool) -> i32 {
         let each = std::fs::read_to_string(root.join("sekunden.txt")).unwrap();
-        let status = Command::new(exe())
+        let end = self.home.join("testlauf-ende");
+        let _ = std::fs::remove_file(&end);
+        let mut child = Command::new(exe())
             .args(["--testlauf", &secs.to_string()])
             .env("GRINDWATCH_HOME", &self.home)
             .env("GRINDWATCH_FAKE_WINDOWS", root)
             .env("GRINDWATCH_FAKE_SECS", each.trim())
             .env_remove("GRINDWATCH_MARKET_URL")
-            .status()
+            .spawn()
             .expect("Programm startet");
-        status.code().unwrap_or(-1)
+        let started = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                let _ = std::fs::remove_file(&end);
+                return status.code().unwrap_or(-1);
+            }
+            if !end.exists() && seen(self) {
+                std::fs::write(&end, b"").unwrap();
+            }
+            if started.elapsed().as_secs() > secs as u64 + 90 {
+                let _ = child.kill();
+                panic!("Das Programm endet nicht ({} s nach dem Start)", started.elapsed().as_secs());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+
+    /// Whether the cards of the store are at the server with the market's map.
+    fn cards_arrived(&self) -> bool {
+        has_cards(&self.rows(), MARKET).is_empty()
     }
 
     /// The rows the server keeps: item, price, map, merchant, when read.
@@ -173,7 +196,7 @@ fn a_store_read_after_the_start_reaches_the_server() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("laden");
     let root = p.window(&[store()], 1.0);
-    let code = p.run(&root, 75);
+    let code = p.run(&root, 75, Place::cards_arrived);
     let rows = p.rows();
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let missing = has_cards(&rows, MARKET);
@@ -189,7 +212,7 @@ fn a_sign_over_the_minimap_after_an_update_keeps_no_row_waiting() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("schild");
     let root = p.window(&[store_sign_over_minimap()], 1.0);
-    let code = p.run(&root, 75);
+    let code = p.run(&root, 75, Place::cards_arrived);
     let rows = p.rows();
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let missing = has_cards(&rows, MARKET);
@@ -204,14 +227,18 @@ fn rows_waiting_for_the_map_survive_a_restart() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("neustart");
     let first = p.window(&[store_without_map()], 1.0);
-    let code = p.run(&first, 30);
+    let held = |p: &Place| {
+        let waiting = std::fs::read_to_string(p.home.join(grindwatch::market::HELD_FILE)).unwrap_or_default();
+        CARDS.iter().all(|(item, _)| waiting.contains(item))
+    };
+    let code = p.run(&first, 30, held);
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler im ersten Lauf");
     assert!(p.rows().is_empty(), "ohne Map geht nichts raus: {:?}", p.rows());
     let waiting = std::fs::read_to_string(p.home.join(grindwatch::market::HELD_FILE)).unwrap_or_default();
     assert!(CARDS.iter().all(|(item, _)| waiting.contains(item)), "für den Neustart gesichert:\n{waiting}\nMarkt-Protokoll:\n{}", p.log());
     let restarted = Instant::now();
     let second = p.window(&[market_without_store()], 1.0);
-    let code = p.run(&second, 75);
+    let code = p.run(&second, 75, Place::cards_arrived);
     let rows = p.rows();
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler im zweiten Lauf");
     let missing = has_cards(&rows, MARKET);
