@@ -108,6 +108,9 @@ struct Place {
     home: PathBuf,
     server: Option<Server>,
     db: PathBuf,
+    /// The test window in front (`GRINDWATCH_FAKE_FRONT`), as the player's is: the program looks
+    /// at it five times a second, at the others every few seconds.
+    front: Option<u32>,
 }
 
 impl Place {
@@ -124,7 +127,7 @@ impl Place {
         cfg.save(&home.join("config.json")).unwrap();
         let bank = grindwatch::maptex::read_bank().expect("Minimap-Bilder des Spiels");
         bank.save(&home.join(grindwatch::maptex::CACHE_FILE)).unwrap();
-        Place { home, server: Some(server), db }
+        Place { home, server: Some(server), db, front: None }
     }
 
     /// One game window showing `frames`, each for `each` seconds, the last one to the end.
@@ -161,6 +164,7 @@ impl Place {
             .env("GRINDWATCH_HOME", &self.home)
             .env("GRINDWATCH_FAKE_WINDOWS", root)
             .env("GRINDWATCH_FAKE_SECS", each.trim())
+            .envs(self.front.map(|n| ("GRINDWATCH_FAKE_FRONT", n.to_string())))
             .env_remove("GRINDWATCH_MARKET_URL")
             .spawn()
             .expect("Programm startet");
@@ -423,6 +427,40 @@ fn a_piece_of_gear_arrives_with_the_options_of_its_window() {
         assert!(wand.affixes.contains(option), "{option}: {wand:?}");
     }
     assert_eq!(rows.iter().filter(|r| r.item == "Arc Wand").count(), 1, "nur das Stück mit Itemfenster: {rows:?}");
+}
+
+/// The character's own vending shop, set up with the Vending Part Timer: Mafioso's "Vend a Shop"
+/// of 17.10.2026 19:11:54 (a Shark Family Card for 8,500,000, a Baby Shark Card for 9,999,999,
+/// both green) and the Part Timer's question where the shop stands (19:12:01), each put over his
+/// picture of 14:59 where it stood (babyoo's store there painted over), then the market alone.
+/// The rows arrive as his own: vending, with the market's map, his character as their merchant
+/// and as their reader. His window is in front, as where a shop is set up: behind, the program
+/// looks at a window every 4.5 s and reads one of its windows then, and the question, shown for
+/// a moment beside the inventory moved, went unread. Up to 1.3.177 the star the OCR gives the window's icon in its title
+/// ("*Vend a Shop") was taken for the note under the list: the reading lost the rows' places, the
+/// Shark Family Card came out as 500,000 z for 8, the Baby Shark Card not at all.
+#[test]
+fn the_characters_own_vending_shop_arrives_as_his() {
+    grindwatch::skip_without_fixtures!();
+    let mut p = Place::new("eigenladen");
+    p.front = Some(1);
+    let mut market = fixture("markt_vollbild_klassisch.png");
+    let cover = Rgba { w: 565, h: 415, data: [60u8, 60, 60, 255].repeat(565 * 415) };
+    paste(&mut market, &cover, 0, 116);
+    let mut setup = market.clone();
+    paste(&mut setup, &fixture("market/1017-1911541-w0_panel.png"), 0, 184);
+    let mut question = market.clone();
+    paste(&mut question, &fixture("market/1017-1912012-w0_panel.png"), 762, 656);
+    // First the market alone for a while: the character's name is read and confirmed, as it is
+    // long before a player sets up a shop (his rows go only with his name for sure).
+    let mut frames = vec![market.clone(); 10];
+    frames.extend([setup.clone(), setup.clone(), setup, question.clone(), question, market]);
+    let root = p.window(&frames, 2.0);
+    let want = [("Shark Family Card", 8_500_000), ("Baby Shark Card", 9_999_999)];
+    let rows = p.run_until_arrived(&root, &want, MARKET);
+    let me = real("Bandito");
+    assert!(rows.iter().all(|r| r.merchant == me && r.reader == me && r.kind == 0), "{rows:?}");
+    assert_eq!(rows.len(), 2, "nur die beiden Karten: {rows:?}");
 }
 
 /// The game's Shop Search (Mafioso, classic look, 17.10.2026 14:50:26, the window put over his

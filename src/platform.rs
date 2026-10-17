@@ -2,7 +2,6 @@ use grindwatch::imageops::{load_png_rgba, Rgba};
 use grindwatch::Ocr;
 use std::path::PathBuf;
 use std::sync::Mutex;
-#[cfg(not(windows))]
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -100,8 +99,18 @@ pub struct ClientArea {
     pub minimized: bool,
 }
 
-/// The window in front, if any (only asks the window manager).
+/// The window in front, if any (only asks the window manager). Among the test windows of
+/// `GRINDWATCH_FAKE_WINDOWS`, the one `GRINDWATCH_FAKE_FRONT` names (its number, 1..=n): the
+/// player's window, where he sets up his own shop, is in front, and is read so often.
 pub fn foreground() -> Option<isize> {
+    static FAKE_FRONT: OnceLock<Option<isize>> = OnceLock::new();
+    let fake = *FAKE_FRONT.get_or_init(|| {
+        std::env::var_os("GRINDWATCH_FAKE_WINDOWS").filter(|v| !v.is_empty())?;
+        std::env::var("GRINDWATCH_FAKE_FRONT").ok()?.trim().parse().ok()
+    });
+    if fake.is_some() {
+        return fake;
+    }
     #[cfg(windows)]
     {
         grindwatch::win::capture::foreground()
