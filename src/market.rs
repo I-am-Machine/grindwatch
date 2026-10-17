@@ -2730,6 +2730,7 @@ mod tests {
         assert_eq!(crafted_piece("JörgüsGladius", &mut db), piece("Gladius", "Jörgü", None, None));
         assert_eq!(crafted_piece("HödrsEmbryo", &mut db), piece("Embryo", "Hödr", None, None));
         assert_eq!(crafted_piece("BanditosEmbryo", &mut db), piece("Embryo", "Bandito", None, None));
+        assert_eq!(crafted_piece("Fresh2SellsEmbryo", &mut db), piece("Embryo", "Fresh2Sell", None, None));
         assert_eq!(crafted_piece("Merchant-SellersAlcohol", &mut db), piece("Alcohol", "Merchant-Seller", None, None));
         assert_eq!(crafted_piece("Very Very Very StrongBanditosFinger", &mut db), piece("Finger", "Bandito", Some("Very Very Very Strong"), None));
         assert_eq!(crafted_piece("Very Strong Fire Lisel_HexesGladius", &mut db), piece("Gladius", "Lisel_Hexe", Some("Very Strong"), Some("Fire")));
