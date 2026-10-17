@@ -6,6 +6,7 @@ pub mod barsteps;
 pub mod calc;
 pub mod cards;
 pub mod cdp;
+pub mod classes;
 pub mod character;
 pub mod chatbox;
 pub mod chatwins;
