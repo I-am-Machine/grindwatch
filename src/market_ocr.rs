@@ -5036,6 +5036,22 @@ impl ShopWatch {
         self.session.as_ref().is_some_and(|s| s.own)
     }
 
+    /// The tracker closes: the store being looked at ends as if its window had closed, and what
+    /// it has complete goes out now (its pieces matched to their item window, the rows that
+    /// waited), what is not complete goes nowhere, as at every store's end. Up to 1.3.142 all of
+    /// it went with the tracker, and every update restarts it, on the market server's PC with
+    /// every release (marktbilanz on 17.10.2026: 114 rows in 5 stores open at a restart).
+    pub fn finish(&mut self, now: f64) -> Outcome {
+        let mut out = Outcome::default();
+        if let Some(s) = self.session.take() {
+            let parting = end_session(s, now, &mut out);
+            self.parting.extend(parting);
+        }
+        let ready = self.described();
+        self.settle_out(&[], ready, now, &mut out);
+        out
+    }
+
     /// Looks for store windows in `frame`; reads at most one panel by OCR (`ocr` takes the crop,
     /// returns lines in its pixels). `capture`: a tuning picture may be made.
     ///
@@ -9318,6 +9334,33 @@ pub(crate) mod tests {
     const BOOTS_PICKED: Option<(u32, u32, u32)> = Some((STORE.0 + 30, STORE.1 + 77, 270));
     const ARMOR: &str = "+7 Nordfeld Soldier's Armor";
     const ESSENCE: &str = "Merchant's Essence Lv.1";
+
+    /// The tracker closes while a store is open: its piece matched to its item window goes out
+    /// now, with its options, merchant and the note of it being checked; a piece without its
+    /// window goes nowhere, as at every store's end. Up to 1.3.142 both went with the tracker.
+    #[test]
+    fn an_open_store_hands_on_its_complete_pieces_when_the_tracker_closes() {
+        let mut db = Prices::embedded();
+        let title = real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]);
+        let mut ocr = reads_in_turn(vec![armor_store(ARMOR), title, piece_window(ARMOR, &["MSP +48", "FLEE +9"])]);
+        let mut w = watch();
+        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        let end = w.finish(11.5);
+        assert_eq!(got(&end), [(ARMOR.to_string(), 1_150_000, strings(&["MSP +48", "FLEE +9"]))]);
+        assert_eq!(end.merchant.as_deref(), Some("Bandito"));
+        assert_eq!(end.checked, [(ARMOR.to_string(), 1_150_000)]);
+        assert!(!w.at_store());
+        assert!(w.finish(12.0).rows.is_empty(), "once only");
+        // Its window never read: nothing goes, and the log says what was missing.
+        let mut ocr = reads_in_turn(vec![armor_store(ARMOR), real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")])]);
+        let mut w = watch();
+        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        let end = w.finish(10.5);
+        assert!(end.rows.is_empty(), "{:?}", end.rows);
+        assert!(end.notes.iter().any(|n| n.starts_with("verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld Soldier's Armor")), "{:?}", end.notes);
+    }
 
     #[test]
     fn an_item_window_goes_with_the_row_of_its_refine() {
