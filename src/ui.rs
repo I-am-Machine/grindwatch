@@ -2783,7 +2783,7 @@ impl App {
         let mut oc = book.overcharge;
         if ui
             .checkbox(&mut oc, RichText::new(format!("Overcharge-Preise (Merchant, +{} % beim NPC)", grindwatch::pricebook::OVERCHARGE_PCT)).font(reg(13.0)).color(TEXT))
-            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und der Map-Tabelle. Eigene Preise und Marktpreise bleiben, wie sie sind.")
+            .on_hover_text("An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char). Eigene Preise und Marktpreise bleiben, wie sie sind.")
             .changed()
         {
             book.overcharge = oc;
@@ -2794,7 +2794,8 @@ impl App {
         let mut um = book.use_market;
         if ui
             .checkbox(&mut um, RichText::new("Marktpreise verwenden").font(reg(13.0)).color(TEXT))
-            .on_hover_text("An: Items ohne eigenen Preis zählen in Zeny/h und den Gesamtwerten mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.")
+            .on_hover_text("An: Items ohne eigenen Preis zählen in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char) mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.
+Aus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.")
             .changed()
         {
             book.use_market = um;
