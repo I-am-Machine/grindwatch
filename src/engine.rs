@@ -425,6 +425,10 @@ pub struct CharView {
     pub inv_view: InvView,
     /// The character window is the short Basic Information window: no weight anywhere on screen.
     pub basic_short: bool,
+    /// The full Basic Information window is where it was at its last read (open and big).
+    pub basic_open: bool,
+    /// The game's hotkey bar lies over the full Basic Information window: its weight row is hidden.
+    pub basic_bar_over: bool,
     /// The classic look, where the weight shows only in the full Basic Information window, and
     /// it has not been readable for a minute.
     pub weight_hidden: bool,
@@ -1273,6 +1277,11 @@ struct Client {
     /// Since a loading screen (or a read of another map) until a map is confirmed: `map` may be
     /// the map left, so loot, farming time and kills wait here for the map behind it.
     doubt: Option<MapDoubt>,
+    /// What happened to the client's map lately (loading screens, maps confirmed, what waited
+    /// and where it went), for the report when no map is read after a loading screen
+    /// (`map_report`); whether that report went out this run.
+    map_events: VecDeque<String>,
+    map_reported: bool,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -1395,6 +1404,8 @@ struct Client {
     /// last, and the reads in a row that did not find it.
     basic_read: Option<grindwatch::basicinfo::Basic>,
     basic_weight: Option<(u32, u32)>,
+    /// The game's hotkey bar lies over the full window (`basicinfo::bar_over`), as of its last read.
+    basic_bar_over: bool,
     basic_misses: u32,
     /// HP and SP maximum of the read before: a value of the big window counts only when its
     /// maximum shows twice in a row (a digit OCR got wrong rarely does so twice).
@@ -1587,6 +1598,8 @@ impl Client {
             minimap_learnt: None,
             field: None,
             doubt: None,
+            map_events: VecDeque::new(),
+            map_reported: false,
             label_at: None,
             minimap_at: None,
             map_by_minimap: false,
@@ -1654,6 +1667,7 @@ impl Client {
             ui_full_at: 0.0,
             basic_read: None,
             basic_weight: None,
+            basic_bar_over: false,
             basic_misses: 0,
             basic_max: (None, None),
             basic_bars: None,
@@ -1811,6 +1825,10 @@ impl Client {
         self.field = None;
         self.drop_held("Ladebildschirm");
         self.held_from = Some(now);
+        if fresh {
+            let before = self.map.clone().unwrap_or_else(|| "keine".into());
+            self.map_event(format!("Ladebildschirm (Map davor: {before})"));
+        }
         let d = self.doubt.get_or_insert_with(|| MapDoubt::new(now));
         if fresh || d.warps == 0 {
             d.warps += 1;
@@ -1823,13 +1841,23 @@ impl Client {
     /// The map in doubt longer than `MAP_HOLD`: nothing waits for it any more, and the pickups
     /// that waited are handed back to go into the loot protocol without a map (once).
     fn doubt_expired(&mut self, now: f64) -> Vec<HeldPickup> {
-        match self.doubt.as_mut().filter(|d| !d.stale && d.too_long(now)) {
+        let gone = match self.doubt.as_mut().filter(|d| !d.stale && d.too_long(now)) {
             Some(d) => {
                 d.stale = true;
                 (d.loot_secs, d.kills, d.kill_secs) = (0.0, 0, 0.0);
                 std::mem::take(&mut d.loot)
             }
-            None => Vec::new(),
+            None => return Vec::new(),
+        };
+        self.map_event(format!("{MAP_HOLD:.0} s nach dem Ladebildschirm keine Map gelesen: {} Pickups ohne Map, bis zur nächsten Lesung zählt nichts für eine Map", gone.len()));
+        gone
+    }
+
+    /// A line of what happened to the client's map, with the time (`map_events`).
+    fn map_event(&mut self, what: String) {
+        self.map_events.push_back(format!("{}  {what}", chrono::Local::now().format("%d.%m. %H:%M:%S")));
+        while self.map_events.len() > MAP_EVENTS {
+            self.map_events.pop_front();
         }
     }
 
@@ -2367,6 +2395,82 @@ fn settle_doubt(d: MapDoubt, was: Option<&str>, map: &str) -> Settled {
     }
     let (to_map, no_map) = d.loot.into_iter().partition(|p| p.at >= d.last_loading);
     Settled { to_map, no_map, ..Default::default() }
+}
+
+/// Lines kept of what happened to a client's map (`Client::map_events`).
+const MAP_EVENTS: usize = 40;
+
+/// Whether client `c` reports its map now (`map_report`): in the game with its name read, a map
+/// known from before the loading screen, and no map read for `marketreport::MAP_AFTER_SECS`
+/// since; once per client and run.
+fn map_report_due(c: &Client, now: f64) -> bool {
+    !c.map_reported
+        && c.name.is_some()
+        && c.map.is_some()
+        && !c.confirm
+        && !c.loading
+        && !c.out_of_game()
+        && c.doubt.as_ref().is_some_and(|d| now - d.since >= marketreport::MAP_AFTER_SECS)
+}
+
+/// What client `c` (window `slot` of `clients`) tells the market server when it read no map for
+/// minutes after a loading screen (`marketreport::REASON_MAP`): the map it knew, what each map
+/// reader makes of this picture `frame` (the box found by its dark fill at `found`, the place
+/// remembered, the usual place, under the minimap found at `minimap`), where the box's yellow
+/// text is drawn at all, the coordinates, its last map events, and the top right corner of the
+/// picture: no picture of a window read from the screen (`from_screen`), which could show
+/// another program in front of the game. On 16.10.2026 a player's tracker kept a town for three
+/// hours, and nothing told why.
+#[allow(clippy::too_many_arguments)]
+fn map_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, found: Option<(i32, i32, u32, u32)>, minimap: Option<(u32, u32)>, from_screen: bool, now: f64) -> marketreport::MarketReport {
+    let text = |t: Option<String>| t.map_or("nichts lesbar".to_string(), |t| format!("„{t}“"));
+    let place = |r: (i32, i32, u32, u32)| format!("x {} y {} ({} x {}), Text {}", r.0, r.1, r.2, r.3, text(hud::read_map_label(&frame.crop(r.0, r.1, r.2, r.3))));
+    let remembered = c.label_at.filter(|(size, _)| *size == (frame.w, frame.h)).map(|(_, r)| r);
+    let (since, warps) = c.doubt.as_ref().map_or((0, 0), |d| ((now - d.since) as i64, d.warps));
+    let reads: Vec<&str> = c.map_reads.iter().map(String::as_str).collect();
+    let ink: Vec<String> = hud::label_ink_rows(frame).iter().map(|(a, b)| format!("{a}–{b}")).collect();
+    let state = vec![
+        format!("Client {slot} von {clients}, Name gelesen"),
+        format!("Map vor dem Ladebildschirm: {} ({})", c.map.as_deref().unwrap_or("keine"), if c.map_by_minimap { "aus dem Bild der Minimap" } else { "aus dem Namensfeld" }),
+        format!("Letzter Ladebildschirm vor {since} s, Ladebildschirme seit der letzten bestätigten Map: {warps}"),
+        format!("Lesungen des Map-Namens seitdem: {}", if reads.is_empty() { "keine".to_string() } else { reads.join(" | ") }),
+        format!("Kasten an seiner dunklen Füllung gefunden: {}", found.map_or("nein".to_string(), place)),
+        format!("Gemerkte Stelle des Kastens: {}", remembered.map_or("keine".to_string(), place)),
+        format!("Übliche Stelle (x {}, y 162): Text {}", frame.w.saturating_sub(142), text(hud::usual_label_text(frame))),
+        format!(
+            "Minimap gefunden: {} (üblich x {}, y 16)",
+            minimap.map_or("nein".to_string(), |m| format!("x {} y {}, Text darunter {}", m.0, m.1, text(hud::label_text_under(frame, m)))),
+            frame.w.saturating_sub(144)
+        ),
+        format!("Koordinaten: {}", grindwatch::minimap::coordinates(frame).map_or("nicht gelesen".to_string(), |(at, (x, y))| format!("{x}, {y} (unter der Minimap bei x {} y {})", at.0, at.1))),
+        format!("Gelbe Schrift des Kastens in den Zeilen: {}", if ink.is_empty() { "keine (gesucht in Zeilen 100 bis 320)".to_string() } else { ink.join(", ") }),
+        format!(
+            "Autohunt-Symbol: {}, Minimap-Bilder des Spiels (data.grf): {}",
+            hud::autohunt_state(frame).map_or("nicht gefunden", |a| if a == AutoHunt::On { "an" } else { "aus" }),
+            if grindwatch::maptex::bank().is_some() { "gelesen" } else { "nicht gelesen" }
+        ),
+    ];
+    let mut log: Vec<String> = c.map_events.iter().cloned().collect();
+    if log.is_empty() {
+        log.push("keine Map-Ereignisse in diesem Lauf".to_string());
+    }
+    let png = if from_screen {
+        log.push(SCREEN_NO_PICTURE.to_string());
+        None
+    } else {
+        // The corner; where its PNG is too large (a busy scene), a shorter one.
+        let cw = marketreport::CORNER.0.min(frame.w);
+        [marketreport::CORNER.1, 200].into_iter().find_map(|h| {
+            let img = frame.crop((frame.w - cw) as i32, 0, cw, h.min(frame.h));
+            grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok().filter(|p| p.len() <= marketreport::MAX_PICTURE)
+        })
+    };
+    let mut r = marketreport::MarketReport::new((frame.w, frame.h), &state, &log, png.as_deref());
+    r.reason = marketreport::REASON_MAP.to_string();
+    if !r.png.is_empty() {
+        r.picture = marketreport::PICTURE_CORNER.to_string();
+    }
+    r
 }
 
 /// The map of this scan with its field where several fields share the name in the box (`read`:
@@ -3303,6 +3407,8 @@ struct Engine {
     name_reports: usize,
     /// Reports of market reading without a store row sent this run (`marketreport::PER_RUN`).
     market_reports: usize,
+    /// Reports of a map not read after a loading screen sent this run (`marketreport::PER_RUN`).
+    map_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
     /// (`windownames`), and when they were last saved.
     window_names: Vec<windownames::Entry>,
@@ -3425,6 +3531,7 @@ impl Engine {
             name_saves: 0,
             name_reports: 0,
             market_reports: 0,
+            map_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
             calc_reads: HashMap::new(),
@@ -4257,6 +4364,7 @@ impl Engine {
         }
         // A portrait is cut only from a picture of the game alone.
         let foreign_look = self.shows_other(id);
+        let n_clients = self.clients.len();
         let Some(c) = self.clients.get_mut(&id) else { return };
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
@@ -4306,7 +4414,11 @@ impl Engine {
             if c.map.as_ref().is_some_and(|cur| !same_map(cur, &m) && !grindwatch::mapnames::refines(cur, &m)) {
                 c.map_fresh = false;
                 c.held_from.get_or_insert(now);
-                c.doubt.get_or_insert_with(|| MapDoubt::new(now));
+                if c.doubt.is_none() {
+                    c.doubt = Some(MapDoubt::new(now));
+                    let line = format!("Andere Map gelesen: {m} (bestätigt war {})", c.map.as_deref().unwrap_or("keine"));
+                    c.map_event(line);
+                }
             }
             c.map_reads.push_back(m);
             while c.map_reads.len() > 9 {
@@ -4335,6 +4447,8 @@ impl Engine {
                 c.held_from = None;
                 if left.is_some() || c.map.is_none() {
                     c.new_map(now);
+                    let line = format!("Map bestätigt: {} ({})", best.as_deref().unwrap_or("?"), if from_minimap { "aus dem Bild der Minimap" } else { "aus dem Namensfeld" });
+                    c.map_event(line);
                 }
                 // From a farm map where it hunted into a town: respawned at the save point.
                 let hunt_there = if left.is_some() { c.hunt_on_map.take() } else { None };
@@ -4354,8 +4468,13 @@ impl Engine {
             // What the character got while its map was in doubt goes to the map now taken.
             if doubt_settles(c, confirmed, from_minimap) {
                 if let (Some(d), Some(n), Some(cur)) = (c.doubt.take(), c.name.clone(), c.map.clone()) {
+                    let waited = now - d.since;
+                    let s = settle_doubt(d, was.as_deref(), &cur);
+                    let none = if s.no_map.is_empty() { String::new() } else { format!(", {} ohne Map", s.no_map.len()) };
+                    let line = format!("Map gelesen nach {waited:.0} s: {cur}, zurückgehalten waren {} Pickups{none}", s.to_map.len());
                     let mut logs = MapLogs { loot: &mut self.loot_log, stays: &mut self.stays, values: &mut self.map_values, protocol: log_pickup };
-                    self.loot_log_dirty |= logs.book(settle_doubt(d, was.as_deref(), &cur), &n, id, &cur, now);
+                    self.loot_log_dirty |= logs.book(s, &n, id, &cur, now);
+                    c.map_event(line);
                 }
             }
         }
@@ -4368,6 +4487,17 @@ impl Engine {
                     self.map_book_dirty |= self.map_book.learn(&m, &p);
                 }
             }
+        }
+        // No map read for minutes after a loading screen: once, what each map reader makes of
+        // this picture and its top right corner go to the market server (`map_report`).
+        if self.map_reports < marketreport::PER_RUN && map_report_due(c, now) {
+            c.map_reported = true;
+            self.map_reports += 1;
+            let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+            let r = map_report(c, slot, n_clients, &frame, found_box, minimap, self.grabber.screen_read(id) || foreign_look, now);
+            let line = format!("Meldung an den Marktserver geschickt ({})", if r.png.is_empty() { "ohne Bild" } else { "mit Bild der Minimap-Ecke" });
+            c.map_event(line);
+            grindwatch::market::market_report(r);
         }
         // Every chat window, each with its own line memory: a new one (or one that moved) only
         // sets where its count starts.
@@ -4511,7 +4641,7 @@ impl Engine {
                 c.inv_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::Inventory { tab: view == InvView::OtherTab, pots: active },
+                    what: What::Inventory { tab: view == InvView::OtherTab, pots: active, weight: !classic_look && !loot_off },
                     map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
@@ -4522,7 +4652,7 @@ impl Engine {
                 c.weight_hidden_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::WeightHidden { short: c.basic_short },
+                    what: What::WeightHidden { short: c.basic_short, bar: c.basic_bar_over },
                     map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,
@@ -5116,10 +5246,18 @@ impl Engine {
             Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
             None => "",
         };
+        // HP, SP and weight from the pixels too where they show the full window: OCR loses them
+        // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
+        // Where the pixels show the window, only they count; a row they do not read is not read.
+        let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&img));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
                 _ => b,
+            };
+            let b = match values_px {
+                Some(v) => grindwatch::basicinfo::Basic { hp: v.hp, sp: v.sp, weight: v.weight, ..b },
+                None => b,
             };
             match level_px {
                 Some(level) => grindwatch::basicinfo::Basic { level, ..b },
@@ -5128,9 +5266,9 @@ impl Engine {
         });
         if read.as_ref().is_none_or(|b| b.level.is_none()) || named.is_none() {
             self.name_diag(id, "fenster", &img, &lines, format!("Basic Information bei {:?}: {:?}, Name aus den Pixeln: {}, Version {}", at, read, pixel_text, env!("CARGO_PKG_VERSION")), now);
-        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none()) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
-            // Name read, but no HP or SP: one picture per client and run shows why (never one with
-            // another window in front).
+        } else if read.as_ref().is_some_and(|b| b.hp.is_none() || b.sp.is_none() || (!b.short && b.weight.is_none())) && self.name_saves < NAME_SAVES && !self.shows_other(id) {
+            // Name read, but no HP, SP or weight: one picture per client and run shows why (never
+            // one with another window in front).
             if let Some(c) = self.clients.get_mut(&id).filter(|c| !c.vitals_diag) {
                 c.vitals_diag = true;
                 self.name_saves += 1;
@@ -5193,8 +5331,15 @@ impl Engine {
             }
         }
         text.push_str(&format!(", {}", step_text(&step, c, now)));
-        // The short window shows no weight: the last one read is no longer to be seen.
-        c.basic_weight = if b.short { None } else { b.weight.or(c.basic_weight) };
+        // The short window shows no weight: the last one read is no longer to be seen. Where the
+        // pixels show the window, a weight they do not read is gone (the hotkey bar over it): the
+        // last one must not go on as if it were read. OCR keeps the last one over a read it lost.
+        c.basic_weight = match values_px {
+            _ if b.short => None,
+            Some(_) => b.weight,
+            None => b.weight.or(c.basic_weight),
+        };
+        c.basic_bar_over = values_px.is_some_and(|v| v.bar_over);
         c.basic_short = b.short;
         // The EXP bars: the short window prints the base share, the full one draws both bars.
         c.basic_bars = match b.exp {
@@ -6405,6 +6550,8 @@ impl Engine {
             pot_weight,
             inv_view: c.inv_view.0,
             basic_short: c.basic_at.is_some() && c.basic_short,
+            basic_open: c.basic_at.is_some() && !c.basic_short,
+            basic_bar_over: c.basic_at.is_some() && c.basic_bar_over,
             weight_hidden: c.weight_hidden_since.is_some(),
             weight_basic: c.basic_at.is_some() && !c.basic_short && c.basic_weight.is_some(),
             inv_since: now - c.inv_view.1,
@@ -8460,6 +8607,61 @@ mod tests {
         c.loading_seen(500.0, true);
         assert_eq!(c.doubt.as_ref().map(|d| (d.warps, d.stale)), Some((2, false)));
         assert!(!c.doubt.as_ref().unwrap().too_long(550.0));
+    }
+
+    /// Three minutes after the loading screen without a map read, once per client and run, in
+    /// the game only.
+    #[test]
+    fn the_map_report_comes_once_three_minutes_after_the_loading_screen() {
+        let mut c = hunting("Pew");
+        assert!(!map_report_due(&c, 1000.0), "no loading screen, nothing to report");
+        c.loading_seen(100.0, true);
+        assert!(!map_report_due(&c, 279.0));
+        assert!(map_report_due(&c, 280.0));
+        c.confirm = true;
+        assert!(!map_report_due(&c, 300.0), "not while the name is confirmed after a lobby");
+        c.confirm = false;
+        c.map_reported = true;
+        assert!(!map_report_due(&c, 300.0), "once per run");
+        // A map read in time: nothing to report.
+        let mut d = hunting("Pew");
+        d.loading_seen(100.0, true);
+        d.doubt = None;
+        assert!(!map_report_due(&d, 300.0));
+    }
+
+    /// The report of a client like the one of 16.10.2026 (1920 x 1113, the name in the box drawn
+    /// lower than usual): no reader finds it, the yellow rows say where it is, the corner of the
+    /// picture goes along; not from a window read from the screen.
+    #[test]
+    fn the_map_report_tells_what_each_reader_saw() {
+        let (w, h) = (1920u32, 1113u32);
+        let mut frame = Rgba { w, h, data: [40u8, 40, 40, 255].repeat((w * h) as usize) };
+        let name = "Mt. Mjolnir Northe...";
+        let pen = (w - 142) as i32 + (119 - grindwatch::uifont::width(name).unwrap()) / 2;
+        grindwatch::uifont::paint(&mut frame, pen + 1, 173, name, [0, 0, 0, 255]);
+        grindwatch::uifont::paint(&mut frame, pen, 172, name, [255, 239, 57, 255]);
+        assert_eq!(hud::usual_label_text(&frame), None, "ten rows lower than usual");
+        let mut c = hunting("Pew");
+        c.map = Some("Al De Baran, the Border City".into());
+        c.loading_seen(100.0, true);
+        let mut r = map_report(&c, 2, 2, &frame, None, None, false, 290.0);
+        assert_eq!((r.reason.as_str(), r.picture.as_str(), r.window), (marketreport::REASON_MAP, marketreport::PICTURE_CORNER, (1920, 1113)));
+        assert!(!r.png.is_empty());
+        let state = r.state.join("\n");
+        for want in ["Map vor dem Ladebildschirm: Al De Baran, the Border City", "Letzter Ladebildschirm vor 190 s", "Übliche Stelle (x 1778, y 162): Text nichts lesbar", "Minimap gefunden: nein", "Gelbe Schrift des Kastens in den Zeilen: 1"] {
+            assert!(state.contains(want), "{want}\n{state}");
+        }
+        assert!(r.log.iter().any(|l| l.ends_with("Ladebildschirm (Map davor: Al De Baran, the Border City)")), "{:?}", r.log);
+        r.install = "77bb9ab65974034d103fc7eeef2ed523".into();
+        assert!(r.check().is_ok_and(|png| !png.is_empty()));
+        // Read from the screen: the words only.
+        let bare = map_report(&c, 2, 2, &frame, None, None, true, 290.0);
+        assert!(bare.png.is_empty() && bare.picture.is_empty());
+        assert_eq!(bare.log.last().map(String::as_str), Some(SCREEN_NO_PICTURE));
+        // The map left a minute later: noted for the report.
+        assert!(c.doubt_expired(161.0).is_empty());
+        assert!(c.map_events.back().is_some_and(|l| l.contains("60 s nach dem Ladebildschirm keine Map gelesen: 0 Pickups ohne Map")), "{:?}", c.map_events);
     }
 
     /// The minimap's picture may still show the map left right after the warp: one such read of

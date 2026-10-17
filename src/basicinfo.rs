@@ -399,6 +399,13 @@ fn weight(row: &str) -> Option<(u32, u32)> {
 /// it counts only when they give one name, two different reads give none.
 const NAME_FROM_TITLE: (i32, [i32; 3]) = (-7, [19, 20, 21]);
 
+/// The pen and cell top of the full window's title in the client's language ([`TITLES`], the
+/// window font): every row of the window stands at the same place from it in each language.
+pub fn title_at(img: &Rgba) -> Option<(i32, i32)> {
+    let (w, h) = (img.w as i32, img.h as i32);
+    TITLES.iter().find_map(|t| crate::uifont::find(img, t, (0, w), (0, h), &crate::uifont::is_black))
+}
+
 /// The character's name from the window's pixels, as the client draws it in its window font
 /// (black Tahoma 12, `uifont`), for a window that OCR read as the full one (`short` false) or
 /// the short one: in the full window the row under the title, found from the title (`uifont::find`)
@@ -409,11 +416,11 @@ const NAME_FROM_TITLE: (i32, [i32; 3]) = (-7, [19, 20, 21]);
 /// when it is found but its name reads as nothing (the cursor over it, a letter no name has, two
 /// letters drawn alike, two names at two cell tops): no name, and no guess.
 pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
-    let (w, h) = (img.w as i32, img.h as i32);
+    let w = img.w as i32;
     let ink = &crate::uifont::is_black;
     if !short {
         // The title in the client's language; the name stands at the same place under each.
-        let (pen, top) = TITLES.iter().find_map(|t| crate::uifont::find(img, t, (0, w), (0, h), ink))?;
+        let (pen, top) = title_at(img)?;
         let mut reads: Vec<String> = NAME_FROM_TITLE.1.iter().filter_map(|dy| crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + dy, w, ink)).collect();
         reads.dedup();
         return Some(match reads.as_slice() {
@@ -444,6 +451,135 @@ pub fn pixel_level(img: &Rgba) -> Option<Option<u32>> {
     let Some(gap) = crate::uifont::ink_columns(img, top, end, end + LEVEL_GAP, ink).iter().position(|&c| c != 0) else { return Some(None) };
     let digits = crate::uifont::read_small(img, end + gap as i32, top, w, ink);
     Some(digits.filter(|d| d.chars().all(|c| c.is_ascii_digit())).and_then(|d| d.parse().ok()).filter(|l| (1..=999).contains(l)))
+}
+
+/// The HP and SP rows and the weight row of the full window, from the pen and cell top of its title
+/// ([`title_at`]), as OnlySage's window of 2026-10-17 00:52 draws them (`werte_4_005220.png`:
+/// title pen 17, cell top 0): the cell tops of the numbers inside the HP and the SP bar (Arial 10,
+/// `uifont::read_bar_line`) and their columns inside the bar (x 39 to 165; the bar's right end
+/// has black pixels from x 166 on, the label "HP" ends at x 28); the cell tops of the
+/// percentages right of the bars (Arial 11) and their columns (x 170 to 216, the window ends at
+/// 218); the cell top of the weight row (Arial 11, right-aligned, "Weight: 894 / 5000 Zeny:
+/// 346,211" from x 45) and its columns.
+const BAR_CELLS: [i32; 2] = [51, 66];
+const BAR_COLS: (i32, i32) = (22, 149);
+const PERCENT_CELLS: [i32; 2] = [50, 65];
+const PERCENT_COLS: (i32, i32) = (153, 200);
+const WEIGHT_CELL: i32 = 116;
+const WEIGHT_COLS: (i32, i32) = (-13, 200);
+/// The cell tops tried around each of those: other clients draw the window's rows a row higher
+/// than the user's (see `NAME_FROM_TITLE`), and one lower for a step the other way.
+const ROW_SLACK: (i32, i32) = (-1, 2);
+/// Blank columns that part two words of those rows. The client sets "/" two spaces from the
+/// numbers in the bars (7 blank columns), which `uifont`'s decode never takes (one space at most),
+/// so each word is read on its own; inside a number the widest gap is 3 ("11"), one space makes 4.
+const WORD_GAP: usize = 5;
+
+/// What stands for a word of a row that does not read exactly (see [`row_words`]): a character
+/// none of the window's fonts has.
+const UNREAD: char = char::REPLACEMENT_CHARACTER;
+
+/// The words of a row of the window in one of its fonts (`read`, a `uifont` line reader in that
+/// font), from `cols` at the cell tops `tops`, left to right: each read on its own (see
+/// [`WORD_GAP`]), `None` for one that does not read exactly (a cursor, a tooltip or a chat
+/// window's edge over it).
+fn row_words(img: &Rgba, cols: (i32, i32), tops: (i32, i32), cell: i32, read: fn(&Rgba, (i32, i32), (i32, i32), &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)>) -> Vec<Option<String>> {
+    let ink = &crate::uifont::is_black;
+    let inked: Vec<bool> = (cols.0..cols.1)
+        .map(|x| (tops.0..tops.1 + cell).any(|y| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && ink(img.px(x as u32, y as u32))))
+        .collect();
+    let mut words = Vec::new();
+    let mut i = 0;
+    while i < inked.len() {
+        if !inked[i] {
+            i += 1;
+            continue;
+        }
+        let (start, mut end, mut j) = (i, i + 1, i + 1);
+        while j < inked.len() && j - end < WORD_GAP {
+            if inked[j] {
+                end = j + 1;
+            }
+            j += 1;
+        }
+        // The word's last glyph needs its whole advance inside the range (a "1" ends 2 columns
+        // before it): up to the next word's gap, which is blank.
+        let (x0, x1) = (cols.0 + start as i32, cols.0 + end as i32);
+        words.push(read(img, (x0 - 1, (x1 + WORD_GAP as i32 - 1).min(cols.1)), tops, ink).map(|r| r.0));
+        i = j;
+    }
+    words
+}
+
+/// A row whose words all read exactly ([`row_words`]), joined by one space; `None` else.
+fn row_text(words: Vec<Option<String>>) -> Option<String> {
+    let words: Vec<String> = words.into_iter().collect::<Option<_>>()?;
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// What the full window shows of HP, SP and weight in its pixels ([`pixel_values`]), each `None`
+/// where its row does not read exactly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    pub hp: Option<Vital>,
+    pub sp: Option<Vital>,
+    pub weight: Option<(u32, u32)>,
+    /// The game's hotkey bar lies over the window ([`bar_over`]).
+    pub bar_over: bool,
+}
+
+/// HP, SP and weight of the full window from its pixels, read glyph by glyph: the numbers inside
+/// each bar ("823 / 1980", Arial 10) with the percentage right of it ("41%", Arial 11) agreeing
+/// with them (the game drops the fraction), and the two numbers of the weight row ("Weight: 894 /
+/// 5000 Zeny: 346,211", Arial 11). Windows OCR gets them wrong or not at all most of the time:
+/// of the 85 windows the user's clients saved up to 2026-10-17 because OCR lost HP or SP, 60 had
+/// no HP ("823" without the rest, "ggg ggg" for "999 / 999", the percentage lost), and OCR read
+/// the weight's maximum 5800 as "15800" (the slash a "1") or lost the slash ("1721 ! 5800"). The
+/// pixels gave all three in all 87 full windows saved by then (`examples/nameprobe`), the same
+/// numbers as OCR wherever it had them, but for those two "15800".
+/// A row that does not read exactly (the mouse cursor over it, the hotkey bar or another window
+/// over it) is `None` on its own; the label and the Zeny of the weight row may be covered (a chat
+/// window's message box over the Zeny, the cursor left of the label), its numbers not. `None`
+/// when the title is not to be seen.
+pub fn pixel_values(img: &Rgba) -> Option<Values> {
+    let (pen, top) = title_at(img)?;
+    let tops = |cell: i32| (top + cell + ROW_SLACK.0, top + cell + ROW_SLACK.1);
+    let bar = |i: usize| {
+        let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line))?;
+        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line))?;
+        bar_vital(&numbers, &percent)
+    };
+    let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line);
+    let weight: Vec<String> = words.into_iter().map(|w| w.unwrap_or_else(|| UNREAD.to_string())).collect();
+    Some(Values { hp: bar(0), sp: bar(1), weight: weight_row(&weight.join(" ")), bar_over: bar_over(img) })
+}
+
+/// "823 / 1980" and "41%" as the pixels give them: both numbers, the percentage theirs.
+fn bar_vital(numbers: &str, percent: &str) -> Option<Vital> {
+    let (cur, max) = numbers.split_once('/')?;
+    let (cur, max): (u32, u32) = (cur.trim().parse().ok()?, max.trim().parse().ok()?);
+    let pct: u32 = percent.trim().strip_suffix('%')?.parse().ok()?;
+    (max > 0 && cur <= max && cur as u64 * 100 / max as u64 == pct as u64).then_some(Vital { cur, max })
+}
+
+/// "Weight: 894 / 5000 Zeny: 346,211" as the pixels give it (a word not read as [`UNREAD`]): the
+/// numbers right before and after the slash, whatever the label (the client's language), and a
+/// word read after them, so that the second number is not one cut short by something over it.
+fn weight_row(text: &str) -> Option<(u32, u32)> {
+    let (before, after) = text.split_once('/')?;
+    let cur: u32 = before.split_whitespace().last()?.parse().ok()?;
+    let mut after = after.split_whitespace();
+    let max: u32 = after.next()?.parse().ok()?;
+    after.next().filter(|w| !w.contains(UNREAD))?;
+    (max > 0 && cur <= 2 * max).then_some((cur, max))
+}
+
+/// Whether the game's hotkey bar (`hotbar`, the skill and item slots) lies over the full window:
+/// one of its slot cells in the picture of the window. The user's ThisIsAFK! and
+/// I-Farm-Everything on 2026-10-17 had it over the rows from the SP bar down, so their weight was
+/// not to be seen with the window open and big.
+pub fn bar_over(img: &Rgba) -> bool {
+    !crate::hotbar::cells(img).is_empty()
 }
 
 /// Reads the window from OCR lines of a picture that holds it; `None` without it. In the full
@@ -913,5 +1049,91 @@ mod tests {
             no_label.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
         }
         assert_eq!(level_bars(&no_label), vec![], "label covered");
+    }
+
+    /// HP, SP and weight of the full window from its pixels on every client seen: the user's in
+    /// English and German, a friend's ("Raging") and Jaypee's at 1920x1080, whose rows stand a
+    /// row higher. The numbers inside the bars stand two spaces from their slash.
+    #[test]
+    fn values_of_the_full_window_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        let v = |cur, max| Some(Vital { cur, max });
+        let read = |name: &str| pixel_values(&load(name)).unwrap_or_else(|| panic!("{name}: no title"));
+        let values = |hp, sp, weight| Values { hp, sp, weight, bar_over: false };
+        assert_eq!(read("basicinfo_full.png"), values(v(2979, 3428), v(666, 726), Some((594, 2900))));
+        assert_eq!(read("basicinfo_full_exact.png"), values(v(2981, 2981), v(311, 842), Some((869, 5800))));
+        assert_eq!(read("basicinfo_full_german.png"), values(v(3686, 3686), v(685, 939), Some((1881, 5500))));
+        assert_eq!(read("basicinfo_full_jaypee.png"), values(v(2748, 2931), v(1344, 1431), Some((1584, 4430))));
+        // OCR read "ggg ggg" for the SP.
+        assert_eq!(read("basicinfo_full_level64.png"), values(v(3318, 3411), v(999, 999), Some((2345, 5300))));
+        // OnlySage, 2026-10-17 00:52: the HP's "620" on the end of the bar's fill; OCR had neither
+        // HP nor SP.
+        assert_eq!(read("basicinfo_values_fill_edge.png"), values(v(620, 1980), v(176, 683), Some((1354, 5000))));
+        // -Sandra-, 00:22: OCR read the weight as 3291 / 15800 (the slash a "1").
+        assert_eq!(read("basicinfo_values_15800.png"), values(v(2512, 2689), v(861, 861), Some((3291, 5800))));
+        // Khabib_Normagomedov, 00:48: a chat window's message box over the Zeny.
+        assert_eq!(read("basicinfo_values_chat_over_zeny.png"), values(v(2705, 2781), v(919, 956), Some((1982, 5800))));
+        // ThisIsAFK!, 2026-10-16 16:11: the mouse cursor left of the label "Weight".
+        assert_eq!(read("basicinfo_values_cursor.png"), values(v(2801, 2981), v(842, 842), Some((3479, 5800))));
+        // The short window has no title to go by: OCR reads it.
+        assert_eq!(pixel_values(&load("basicinfo_short.png")), None);
+    }
+
+    /// The hotkey bar over the lower half of the window (the user's -Sandra- on 2026-10-16 23:24
+    /// and I-Farm-Everything in the German client on 2026-10-17 01:22): the HP reads, the SP and the
+    /// weight are not there, and the bar is told.
+    #[test]
+    fn the_hotkey_bar_over_the_window_hides_sp_and_weight() {
+        crate::skip_without_fixtures!();
+        let v = |cur, max| Some(Vital { cur, max });
+        assert_eq!(pixel_values(&load("basicinfo_full_hotbar.png")), Some(Values { hp: v(2500, 2689), sp: None, weight: None, bar_over: true }));
+        assert_eq!(pixel_values(&load("basicinfo_values_hotbar_german.png")), Some(Values { hp: v(3235, 3686), sp: None, weight: None, bar_over: true }));
+    }
+
+    /// Numbers painted in the bars' and the rows' fonts over the window: what the bar and the
+    /// percentage say must agree, a weight cut short by something over it is none, and a stray
+    /// pixel at the digits makes the row unread.
+    #[test]
+    fn painted_values_read_exactly_or_not_at_all() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_full_exact.png");
+        let (pen, top) = title_at(&img).unwrap();
+        // The window's own light inside, over the HP bar, its percentage and the weight row.
+        let wipe = |f: &mut Rgba, x0: i32, x1: i32, y0: i32, y1: i32| {
+            let blank = f.px((pen - 10) as u32, (top + 30) as u32);
+            for (x, y) in (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))) {
+                let i = ((y as u32 * f.w + x as u32) * 4) as usize;
+                f.data[i..i + 4].copy_from_slice(&blank);
+            }
+        };
+        let hp = |numbers: &str, percent: &str| {
+            let mut f = img.clone();
+            wipe(&mut f, pen + 30, pen + 145, top + BAR_CELLS[0] + 2, top + BAR_CELLS[0] + 11);
+            wipe(&mut f, pen + 154, pen + 199, top + PERCENT_CELLS[0] + 2, top + PERCENT_CELLS[0] + 12);
+            crate::uifont::paint_bar(&mut f, pen + 50, top + BAR_CELLS[0], numbers, [0, 0, 0, 255]).unwrap();
+            crate::uifont::paint_small(&mut f, pen + 156, top + PERCENT_CELLS[0], percent, [0, 0, 0, 255]).unwrap();
+            pixel_values(&f).unwrap().hp
+        };
+        assert_eq!(hp("1  /  2781", "0%"), Some(Vital { cur: 1, max: 2781 }), "a dead character");
+        assert_eq!(hp("2711  /  2711", "100%"), Some(Vital { cur: 2711, max: 2711 }));
+        assert_eq!(hp("2711 / 2711", "100%"), Some(Vital { cur: 2711, max: 2711 }), "one space");
+        assert_eq!(hp("2711  /  2711", "99%"), None, "the percentage disagrees");
+        assert_eq!(hp("2711  /  2711", "100"), None, "no percent sign");
+        assert_eq!(hp("2711", "100%"), None, "no maximum");
+        let weight = |row: &str| {
+            let mut f = img.clone();
+            wipe(&mut f, pen - 13, pen + 200, top + WEIGHT_CELL + 1, top + WEIGHT_CELL + 14);
+            crate::uifont::paint_small(&mut f, pen + 20, top + WEIGHT_CELL, row, [0, 0, 0, 255]).unwrap();
+            pixel_values(&f).unwrap().weight
+        };
+        assert_eq!(weight("Weight: 1 / 2900 Zeny: 0"), Some((1, 2900)));
+        assert_eq!(weight("Poids : 12011 / 12500 Zeny : 1,234"), Some((12011, 12500)), "another label");
+        assert_eq!(weight("Weight: 594 / 2900"), None, "nothing after the maximum: it may be cut short");
+        assert_eq!(weight("Weight: 594 2900 Zeny: 29,855"), None, "no slash");
+        let mut stray = img.clone();
+        let (x, y) = (pen + 80, top + BAR_CELLS[0] + 6);
+        let i = ((y as u32 * stray.w + x as u32) * 4) as usize;
+        stray.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+        assert_eq!(pixel_values(&stray).unwrap().hp, None, "a stray pixel at the digits");
     }
 }

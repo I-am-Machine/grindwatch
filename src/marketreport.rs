@@ -6,10 +6,15 @@
 //! without this the server PC sees nothing at all (16.10.2026: a colleague walked the market for
 //! hours, not one store row came, and nothing told why).
 //!
+//! The same report comes for another reason (`REASON_MAP`): a client that read no map name for
+//! minutes after a loading screen, with what each map reader saw and the top right corner of its
+//! picture. On 16.10.2026 a player's tracker (a picture of 1920 x 1113) kept the town it had
+//! left for three hours, and no picture of it ever came to tell why its name box was not read.
+//!
 //! The server keeps each report as a text file, with the picture beside it when there is one, in
-//! `markt-meldungen/` next to its database ([`store`]), at most [`KEEP`] of them; nothing of it
-//! goes to other players. A report names the random installation id of the tracker, never an
-//! address.
+//! `markt-meldungen/` next to its database ([`store`]), the map reports in `map-meldungen/`, at
+//! most [`KEEP`] of each; nothing of it goes to other players. A report names the random
+//! installation id of the tracker, never an address.
 
 use crate::namereport::{base64_decode, base64_encode};
 use serde::{Deserialize, Serialize};
@@ -36,6 +41,13 @@ pub const PICTURE_STORE: &str = "laden";
 pub const PICTURE_CORNER: &str = "ecke";
 /// The server's folder of reports, next to its database.
 pub const DIR: &str = "markt-meldungen";
+/// Why a report came: its market reading sent no store row (empty, as in every report before
+/// there were map reports), or no map name was read for `MAP_AFTER_SECS` after a loading
+/// screen; the server's folder of those.
+pub const REASON_MAP: &str = "map";
+pub const MAP_DIR: &str = "map-meldungen";
+/// Seconds after the last loading screen without a map read before a client reports.
+pub const MAP_AFTER_SECS: f64 = 180.0;
 /// Reports the server keeps; beyond, the oldest go.
 pub const KEEP: usize = 500;
 
@@ -57,6 +69,8 @@ pub struct MarketReport {
     pub png: String,
     /// What it shows: `PICTURE_STORE` (empty from 1.3.94) or `PICTURE_CORNER`.
     pub picture: String,
+    /// Why it came: empty for the market reading, `REASON_MAP`.
+    pub reason: String,
 }
 
 /// The last `max` lines, each cut to `MAX_LINE` characters.
@@ -76,7 +90,13 @@ impl MarketReport {
             log: cut(lines, MAX_LINES),
             png: png.filter(|p| p.len() <= MAX_PICTURE).map(base64_encode).unwrap_or_default(),
             picture: String::new(),
+            reason: String::new(),
         }
+    }
+
+    /// Whether it tells of a map not read after a loading screen.
+    pub fn of_map(&self) -> bool {
+        self.reason == REASON_MAP
     }
 
     /// Whether the server keeps it: a proper installation id and version, the state and the log
@@ -91,6 +111,9 @@ impl MarketReport {
         }
         if !["", PICTURE_STORE, PICTURE_CORNER].contains(&self.picture.as_str()) {
             return Err("bad picture kind");
+        }
+        if !["", REASON_MAP].contains(&self.reason.as_str()) {
+            return Err("bad reason");
         }
         let bad = |l: &Vec<String>, max: usize| l.len() > max || l.iter().any(|l| l.chars().count() > MAX_LINE || l.chars().any(|c| c.is_control()));
         if bad(&self.state, MAX_STATE) || bad(&self.log, MAX_LINES) || self.log.is_empty() {
@@ -138,6 +161,9 @@ pub fn store(dir: &Path, r: &MarketReport, png: &[u8], now: chrono::DateTime<chr
             _ => "Ladenfenster (Texte außer Itemzeilen übermalt)",
         }
     );
+    if r.of_map() {
+        text.push_str(&format!("Anlass: nach dem Ladebildschirm {} min lang keine Map gelesen\r\n\r\n", (MAP_AFTER_SECS / 60.0).round()));
+    }
     for l in r.state.iter().chain([String::new()].iter()).chain(r.log.iter()) {
         text.push_str(l);
         text.push_str("\r\n");
@@ -194,8 +220,16 @@ mod tests {
         assert!(corner.check().is_ok());
         let third = store(&dir, &corner, &png, now).unwrap();
         assert!(std::fs::read_to_string(dir.join(format!("{third}.txt"))).unwrap().contains("Bild: rechte obere Ecke des Spielfensters"));
-        // Refused: no PNG, a control character, no log at all, a strange version or picture.
+        // A map not read after a loading screen: said so on top.
+        let map = MarketReport { picture: PICTURE_CORNER.into(), reason: REASON_MAP.into(), ..r.clone() };
+        assert!(map.of_map() && map.check().is_ok());
+        let fourth = store(&dir, &map, &png, now).unwrap();
+        let text = std::fs::read_to_string(dir.join(format!("{fourth}.txt"))).unwrap();
+        assert!(text.contains("Anlass: nach dem Ladebildschirm 3 min lang keine Map gelesen"), "{text}");
+        assert!(!std::fs::read_to_string(dir.join(format!("{third}.txt"))).unwrap().contains("Anlass"));
+        // Refused: no PNG, a control character, no log at all, a strange version, picture or reason.
         for bad in [
+            MarketReport { reason: "alles".into(), ..r.clone() },
             MarketReport { picture: "bildschirm".into(), ..r.clone() },
             MarketReport { png: base64_encode(b"GIF89a"), ..r.clone() },
             MarketReport { log: vec!["a\u{7}b".into()], ..r.clone() },

@@ -2141,7 +2141,8 @@ struct Shared {
     access: Option<crate::accesslog::AccessLog>,
     /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
     reports_dir: Option<PathBuf>,
-    /// Where the reports of market reading without a store row go (`markt-meldungen`).
+    /// Where the reports of market reading without a store row go (`markt-meldungen`); those of
+    /// a map not read after a loading screen go beside it (`map-meldungen`).
     market_reports_dir: Option<PathBuf>,
 }
 
@@ -2893,10 +2894,15 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
-            if let Err(w) = take(format!("marketreport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
+            if let Err(w) = take(format!("marketreport:{}:{}", r.reason, r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
-            let Some(dir) = shared.market_reports_dir.as_deref() else { return Response::error(500, "storage failed") };
+            // A map not read after a loading screen goes to its own folder beside the market's.
+            let dir = shared.market_reports_dir.as_deref().and_then(|d| match r.of_map() {
+                true => d.parent().map(|p| p.join(crate::marketreport::MAP_DIR)),
+                false => Some(d.to_path_buf()),
+            });
+            let Some(dir) = dir.as_deref() else { return Response::error(500, "storage failed") };
             if let Ok(db) = shared.db.lock() {
                 let _ = db.seen(&r.install, &r.client, None, unix);
             }
@@ -3077,7 +3083,8 @@ mod tests {
     #[test]
     fn market_reports_are_kept_next_to_the_database() {
         let o = opts("marketreport", "geheim", Limits::default());
-        let dir = o.db.parent().unwrap().join(crate::marketreport::DIR);
+        let o_dir = o.db.parent().unwrap().to_path_buf();
+        let dir = o_dir.join(crate::marketreport::DIR);
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let state = ["Map: keine frisch gelesen".to_string()];
@@ -3095,6 +3102,23 @@ mod tests {
         assert_eq!(files.len(), 1, "text only, no picture: {files:?}");
         assert!(std::fs::read_to_string(dir.join(&files[0])).unwrap().contains("12 Zeilen warten auf sie"));
         assert_eq!(get(&url, "/api/v1/market-report").status, 405);
+        // A map not read after a loading screen, with the corner of the picture: in its own
+        // folder.
+        let img = crate::imageops::Rgba { w: 180, h: 250, data: vec![90; 180 * 250 * 4] };
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        let state = ["Map vor dem Ladebildschirm: Al De Baran, the Border City".to_string()];
+        let log = ["16.10. 20:07:58  Ladebildschirm (Map davor: Al De Baran, the Border City)".to_string()];
+        let mut m = crate::marketreport::MarketReport::new((1920, 1113), &state, &log, Some(&png));
+        (m.install, m.picture, m.reason) = ("test-install-2".into(), crate::marketreport::PICTURE_CORNER.into(), crate::marketreport::REASON_MAP.into());
+        assert_eq!(post(&m, "geheim"), 200);
+        let maps = o_dir.join(crate::marketreport::MAP_DIR);
+        let mut files: Vec<String> = std::fs::read_dir(&maps).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "text and picture: {files:?}");
+        assert_eq!(std::fs::read(maps.join(&files[0])).unwrap(), png);
+        let text = std::fs::read_to_string(maps.join(&files[1])).unwrap();
+        assert!(text.contains("Spielfenster: 1920 x 1113") && text.contains("Anlass: nach dem Ladebildschirm") && text.contains("Map davor: Al De Baran"), "{text}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the market reports stay apart");
         s.stop();
     }
 

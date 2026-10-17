@@ -253,12 +253,36 @@ const USUAL_LABEL: (u32, u32, u32, u32) = (142, 162, 119, 19);
 /// 16.10.2026, while the text at this place read in all 19 (and in every farm window). Nothing
 /// in the classic look (no box), under a window or the mouse, or with softened edges.
 pub fn usual_map_label(frame: &Rgba) -> Option<String> {
+    usual_label_text(frame).and_then(|t| crate::mapnames::canonical(&t))
+}
+
+/// The text at the box's usual place as read, before it is taken to a map (for reports).
+pub fn usual_label_text(frame: &Rgba) -> Option<String> {
     let (right, y, w, h) = USUAL_LABEL;
     let x = frame.w.checked_sub(right)?;
     if y + h > frame.h {
         return None;
     }
-    read_map_label(&frame.crop(x as i32, y as i32, w, h)).and_then(|t| crate::mapnames::canonical(&t))
+    read_map_label(&frame.crop(x as i32, y as i32, w, h))
+}
+
+/// The rows of the picture's top right corner with yellow ink of the map box's text (at least
+/// three pixels across the box's width), as ranges: where the name really is drawn when no
+/// reader finds it (for reports; the usual place reads rows 162 to 180).
+pub fn label_ink_rows(frame: &Rgba) -> Vec<(u32, u32)> {
+    let (right, _, w, _) = USUAL_LABEL;
+    let Some(x0) = frame.w.checked_sub(right) else { return Vec::new() };
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for y in 100..frame.h.min(320) {
+        if (x0..(x0 + w).min(frame.w)).filter(|&x| label_ink(frame.px(x, y))).count() < 3 {
+            continue;
+        }
+        match out.last_mut() {
+            Some(r) if r.1 + 1 == y => r.1 = y,
+            _ => out.push((y, y)),
+        }
+    }
+    out
 }
 
 /// Where the box's text area lies from the minimap's square (`minimap::find`): 2 px right of and
@@ -271,12 +295,17 @@ const LABEL_UNDER_MINIMAP: (u32, u32) = (2, 146);
 /// never over the market's light paving, where only the usual place is left; its 23 store rows
 /// waited for the map until they were dropped, while its position under the minimap read fine.
 pub fn map_label_under(frame: &Rgba, minimap: (u32, u32)) -> Option<String> {
+    label_text_under(frame, minimap).and_then(|t| crate::mapnames::canonical(&t))
+}
+
+/// The text under the minimap at `minimap` as read, before it is taken to a map (for reports).
+pub fn label_text_under(frame: &Rgba, minimap: (u32, u32)) -> Option<String> {
     let (_, _, w, h) = USUAL_LABEL;
     let (x, y) = (minimap.0 + LABEL_UNDER_MINIMAP.0, minimap.1 + LABEL_UNDER_MINIMAP.1);
     if x + w > frame.w || y + h > frame.h {
         return None;
     }
-    read_map_label(&frame.crop(x as i32, y as i32, w, h)).and_then(|t| crate::mapnames::canonical(&t))
+    read_map_label(&frame.crop(x as i32, y as i32, w, h))
 }
 
 /// State of the in-game autohunt toggle.
