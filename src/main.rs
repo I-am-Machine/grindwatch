@@ -132,9 +132,12 @@ fn window_failed(reason: &str) {
 }
 
 /// Every panic goes to `fehler.txt` (a worker thread's too); the message box comes from `main`.
+/// On the PC of the market server the version then counts as not tested and goes out to nobody
+/// by itself (`update::note_panic`).
 fn log_panics() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        grindwatch::update::note_panic();
         let thread = std::thread::current().name().unwrap_or("?").to_string();
         log_error(&format!("Programmfehler (Thread {}): {}", thread, info));
         default(info);

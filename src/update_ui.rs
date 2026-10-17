@@ -113,7 +113,7 @@ impl App {
         let tip = if self.update.server_here {
             "Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker."
         } else {
-            "Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 2 Minuten ohne Hänger gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist."
+            "Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist."
         };
         let mut on = self.update.auto && !self.update.server_here;
         let toggle = egui::Checkbox::new(&mut on, RichText::new("Auto-Update").font(reg(11.5)).color(MUTED));
@@ -137,7 +137,7 @@ impl App {
         let text = match () {
             _ if busy => "Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.",
             _ if tested => "Kommt gleich von selbst.",
-            _ => "Kommt von selbst, sobald sie auf dem Server-PC 2 Minuten ohne Hänger gelaufen ist, oder gleich mit dem Knopf.",
+            _ => "Kommt von selbst, sobald sie auf dem Server-PC 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, oder gleich mit dem Knopf.",
         };
         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
         ui.ctx().request_repaint_after(Duration::from_secs(5));

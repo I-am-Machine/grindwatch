@@ -29,13 +29,15 @@
 //! * Automatic (`Updater::auto`, the setting "Neue Versionen automatisch installieren", off until
 //!   the player turns it on): the same install without the click, only while no store or Shop
 //!   Search is open and no store row waits for its map (a restart there loses them), and only a
-//!   version tested on the PC of the market server: its tracker runs that version and its window
-//!   has gone on `market_server::TEST_TIME` (2 minutes) without hanging. The server names it in
-//!   `READY_HEADER`, the update line hears of it the moment it is so, and it goes in at once.
-//!   A version that hangs there (1.3.109) never goes out by itself. Until 1.3.126 a tracker
-//!   waited half an hour after a version came out (the user on 2026-10-17: "2min nachdem es bei
-//!   mir im test gelaufen ist ohne probleme"). Not on the PC with the market server, where the
-//!   release script installs.
+//!   version tested on the PC of the market server: its tracker runs that version, its window
+//!   has gone on `market_server::TEST_TIME` (1 minute) without hanging, and no program error
+//!   happened there (`note_panic`). The server names it in `READY_HEADER`, the update line hears
+//!   of it the moment it is so, and it goes in at once; also a try again after a failed automatic
+//!   install takes only that version, never a newer one released meanwhile. A version that hangs
+//!   there (1.3.109) never goes out by itself. Until 1.3.126 a tracker waited half an hour after
+//!   a version came out (the user on 2026-10-17: "2min nachdem es bei mir im test gelaufen ist
+//!   ohne probleme", 1.3.127, then "1min nachdem sie bei mir ohne fehler laufen"). Not on the PC
+//!   with the market server, where the release script installs.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
@@ -114,6 +116,21 @@ pub fn update_url() -> Option<String> {
         return var;
     }
     cfg!(windows).then(|| DEFAULT_URL.to_string())
+}
+
+/// A program error (panic) in any thread of this run, noted by the panic hook (`note_panic`).
+static PANICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// From the panic hook in `main.rs`: this run had a program error, so on the PC of the market
+/// server the version it runs is not tested (`market_server::TEST_TIME`) and goes out to nobody
+/// by itself.
+pub fn note_panic() {
+    PANICKED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this run had a program error (`note_panic`).
+pub fn panicked() -> bool {
+    PANICKED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -863,7 +880,10 @@ enum Job {
     Check,
     /// A check because the market server named this version (`Updater::nudge`).
     Hint(Version),
-    Install,
+    /// `auto`: started by `Updater::auto`, so only the tested version goes in.
+    Install {
+        auto: bool,
+    },
     /// An install tried again by itself, see `INSTALL_RETRIES`.
     Retry,
 }
@@ -873,6 +893,8 @@ pub struct Updater {
     state: Arc<Mutex<State>>,
     tx: Option<SyncSender<Job>>,
     hint_gap: Duration,
+    /// `Options::wake`: what the update line hears reaches the window at once.
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Updater {
@@ -893,12 +915,13 @@ impl Updater {
             report: None,
         }));
         let hint_gap = opts.hint_gap;
-        let Some(url) = opts.url.clone() else { return Updater { state, tx: None, hint_gap } };
+        let wake = opts.wake.clone();
+        let Some(url) = opts.url.clone() else { return Updater { state, tx: None, hint_gap, wake } };
         let (tx, rx) = sync_channel(4);
         let st = state.clone();
         let line = line_url(&url).map(|l| (l, opts.log.clone()));
         let spawned = std::thread::Builder::new().name("update".into()).spawn(move || worker(rx, st, url, opts));
-        let updater = Updater { state, tx: spawned.ok().map(|_| tx), hint_gap };
+        let updater = Updater { state, tx: spawned.ok().map(|_| tx), hint_gap, wake };
         if let (Some((line, log)), Some(_)) = (line, &updater.tx) {
             let u = updater.clone();
             let _ = std::thread::Builder::new().name("update-leitung".into()).spawn(move || listen(&line, &u, log.as_deref()));
@@ -924,15 +947,23 @@ impl Updater {
 
     /// "Jetzt aktualisieren" (also "Noch mal versuchen").
     pub fn install(&self) {
-        let Some(tx) = &self.tx else { return };
+        self.start_install(false);
+    }
+
+    /// The install of the version on offer, unless one runs; `auto`: only the tested one goes in,
+    /// also when it is tried again by itself. True when it started.
+    fn start_install(&self, auto: bool) -> bool {
+        let Some(tx) = &self.tx else { return false };
         let mut s = self.state();
         if s.available.is_none() || matches!(s.install, Install::Download { .. } | Install::Start) {
-            return;
+            return false;
         }
-        if tx.try_send(Job::Install).is_ok() {
-            s.retry_at = None;
-            s.install = Install::Download { done: 0, total: s.available.as_ref().and_then(|r| r.exe.as_ref()).map_or(0, |a| a.size) };
+        if tx.try_send(Job::Install { auto }).is_err() {
+            return false;
         }
+        s.retry_at = None;
+        s.install = Install::Download { done: 0, total: s.available.as_ref().and_then(|r| r.exe.as_ref()).map_or(0, |a| a.size) };
+        true
     }
 
     /// The automatic install: with a newer version on offer and nothing installing, it starts
@@ -943,10 +974,7 @@ impl Updater {
             let s = self.state();
             s.install == Install::Idle && quiet && auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref())
         };
-        if due {
-            self.install();
-        }
-        due
+        due && self.start_install(true)
     }
 
     /// The installation's random id and whether automatic updates are on, for the update line:
@@ -1066,8 +1094,12 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
                     if let Some(t) = &now_tested {
                         note(log, &format!("Leitung zum Marktserver: Version {} ist auf dem Server-PC getestet", t));
                     }
-                    // The window looks at it within 20 seconds (`update_ui`), no wake needed.
                     updater.state().tested = now_tested;
+                    // The window decides about the automatic install at once, not within the
+                    // 20 seconds it looks by itself (`update_ui`).
+                    if let Some(wake) = &updater.wake {
+                        wake();
+                    }
                 }
                 changed
             }
@@ -1164,15 +1196,16 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
     let log = |text: String| note(opts.log.as_deref(), &text);
     let mut checker = Checker::new(&url, opts.current.clone());
     let mut next = Instant::now() + opts.first_check;
-    // An install to be tried again by itself: when, and how many tries it had.
-    let mut retry: Option<(Instant, usize)> = None;
+    // An install to be tried again by itself: when, how many tries it had, and whether it was
+    // automatic.
+    let mut retry: Option<(Instant, usize, bool)> = None;
     log(format!("Start: Version {}, Programm {}, Server {}", opts.current, opts.exe.display(), url));
     loop {
-        let due = retry.map_or(next, |(at, _)| at.min(next));
+        let due = retry.map_or(next, |(at, _, _)| at.min(next));
         let job = match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(j) => j,
             Err(RecvTimeoutError::Timeout) => match retry {
-                Some((at, _)) if at <= Instant::now() => {
+                Some((at, _, _)) if at <= Instant::now() => {
                     if lock().retry_at.is_none() {
                         // "Später" in the meantime.
                         retry = None;
@@ -1204,10 +1237,10 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
                     lock().refuted = Some(v);
                 }
             }
-            Job::Install | Job::Retry => {
-                let tries = match job {
-                    Job::Retry => retry.map_or(0, |(_, n)| n),
-                    _ => 0,
+            job @ (Job::Install { .. } | Job::Retry) => {
+                let (tries, auto) = match job {
+                    Job::Install { auto } => (0, auto),
+                    _ => retry.map_or((0, false), |(_, n, auto)| (n, auto)),
                 };
                 retry = None;
                 lock().retry_at = None;
@@ -1217,7 +1250,16 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
                 // was asked for.
                 let r = check(&mut checker, &lock, &wake, &log);
                 next = Instant::now() + wait_after(&r);
+                let tested = lock().tested.clone();
                 let outcome = match r {
+                    // Automatic: only the tested version. One released since (the market server
+                    // restarting for it is what made the first try fail) waits until it is tested.
+                    Ok(Found::Newer(rel)) if auto && !auto_due(Some(&rel.version), tested.as_ref()) => {
+                        log(format!("automatisch: Version {} ist auf dem Server-PC noch nicht getestet, sie wartet", rel.version));
+                        lock().install = Install::Idle;
+                        wake();
+                        continue;
+                    }
                     Ok(Found::Newer(rel)) => install(
                         &rel,
                         &url,
@@ -1255,7 +1297,7 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
                                 _ => INSTALL_RETRIES[tries],
                             };
                             let at = Instant::now() + pause;
-                            retry = Some((at, tries + 1));
+                            retry = Some((at, tries + 1, auto));
                             s.retry_at = Some(at);
                             log(format!("fehlgeschlagen: {:?}; neuer Versuch in {} s", e, pause.as_secs()));
                         } else {

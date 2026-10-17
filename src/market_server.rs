@@ -168,10 +168,11 @@ impl Options {
     }
 }
 
-/// How long the window of the tracker on the server's PC must have run a release before the
-/// trackers of the players with automatic updates take it at once (the user on 2026-10-17: "2min
-/// nachdem es bei mir im test gelaufen ist ohne probleme"; before, they waited half an hour).
-pub const TEST_TIME: Duration = Duration::from_secs(120);
+/// How long the window of the tracker on the server's PC must have run a release, without a
+/// program error, before the trackers of the players with automatic updates take it at once (the
+/// user on 2026-10-17, first "2min nachdem es bei mir im test gelaufen ist ohne probleme" in
+/// 1.3.127, then "1min nachdem sie bei mir ohne fehler laufen"; before, they waited half an hour).
+pub const TEST_TIME: Duration = Duration::from_secs(60);
 
 /// The window's beats ([`window_alive`]) may pause this long and it still counts as running
 /// (frames come every half second, a busy one may take a few).
@@ -2445,12 +2446,20 @@ impl Shared {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
 
-    /// The version on offer once it is tested here: it is the one this tracker runs, and the
-    /// tracker's window has run it for `test_time` (`window_running`). Named in `READY_HEADER`;
-    /// trackers with automatic updates then install it at once (`update::auto_due`).
+    /// The version on offer once it is tested here: it is the one this tracker runs, the
+    /// tracker's window has run it for `test_time` (`window_running`), and no program error
+    /// (panic, in `fehler.txt`) happened in this run (`update::panicked`). Named in
+    /// `READY_HEADER`; trackers with automatic updates then install it at once
+    /// (`update::auto_due`).
     fn tested(&self) -> Option<String> {
+        self.tested_as_of(window_running(), crate::update::panicked())
+    }
+
+    /// `tested` with how long the window runs (`window_running`) and whether this run had a
+    /// program error.
+    fn tested_as_of(&self, running: Option<Duration>, panicked: bool) -> Option<String> {
         let offered = self.offered()?;
-        (self.version.as_deref() == Some(offered.as_str()) && window_running().is_some_and(|t| t >= self.test_time)).then_some(offered)
+        (self.version.as_deref() == Some(offered.as_str()) && running.is_some_and(|t| t >= self.test_time) && !panicked).then_some(offered)
     }
 }
 
@@ -4081,6 +4090,89 @@ mod tests {
             assert_eq!((r.status, r.version.as_deref()), (204, Some("9.9.9")), "stopping answers them");
         }
         let _ = std::fs::remove_dir_all(rel.parent().unwrap());
+        // The window's beats count for every server of this process (`window_alive`), so this
+        // runs here, after the part that needs none, and not as a test of its own.
+        an_automatic_install_takes_the_tested_version_only();
+    }
+
+    /// An automatic install takes only the version tested on the server's PC: a newer one
+    /// released as it starts (the server restarting for it is what fails a first try and brings
+    /// the tries again) waits until it is tested too, and nothing is downloaded.
+    fn an_automatic_install_takes_the_tested_version_only() {
+        use crate::update;
+        let mut with = opts("line-auto", "", Limits::default());
+        (with.version, with.test_time) = ("9.9.9".into(), Duration::ZERO);
+        let dir = with.db.parent().unwrap().to_path_buf();
+        let rel = dir.join("release");
+        let release = |version: &str| {
+            let exe = format!("MZ Grindwatch {version}").into_bytes();
+            std::fs::create_dir_all(&rel).unwrap();
+            std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+            std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+            std::fs::write(rel.join("version.txt"), format!("{version}\n")).unwrap();
+        };
+        release("9.9.9");
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let log = dir.join("tracker-verlauf.txt");
+        let u = update::Updater::spawn(update::Options {
+            url: Some(format!("{url}/api/v1/update")),
+            exe: dir.join("installiert").join(update::EXE_ASSET),
+            current: update::Version::parse("1.0.0").unwrap(),
+            first_check: Duration::from_secs(3600),
+            watch: Duration::from_secs(1),
+            wake: None,
+            log: Some(log.clone()),
+            hint_gap: update::HINT_GAP,
+        });
+        let wait_for = |what: &str, done: &dyn Fn(&update::State) -> bool| {
+            let t = Instant::now();
+            loop {
+                window_alive();
+                let ok = done(&u.state());
+                if ok {
+                    break;
+                }
+                assert!(t.elapsed() < Duration::from_secs(15), "{what}: {:?}", u.state());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait_for("9.9.9 shown and tested", &|s| s.tested.is_some() && s.available.is_some());
+        release("99.0.0");
+        assert!(u.auto(true), "9.9.9 is shown and tested");
+        wait_for("the install given up", &|s| s.install == update::Install::Idle);
+        let notes = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(notes.contains("automatisch: Version 99.0.0 ist auf dem Server-PC noch nicht getestet, sie wartet"), "{notes}");
+        assert!(!notes.contains("heruntergeladen"), "{notes}");
+        wait_for("99.0.0 shown, not tested", &|s| s.tested.is_none() && s.available.as_ref().is_some_and(|r| r.version.to_string() == "99.0.0"));
+        assert!(!u.auto(true), "99.0.0 runs nowhere");
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A release counts as tested here once the window ran it a whole minute, and never in a run
+    /// with a program error (a panic in any thread, `update::note_panic`).
+    #[test]
+    fn a_version_is_tested_by_a_minute_without_errors() {
+        use crate::update;
+        let mut with = opts("tested", "", Limits::default());
+        with.version = "9.9.9".into();
+        let dir = with.db.parent().unwrap().to_path_buf();
+        let rel = dir.join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = b"MZ Grindwatch 9.9.9".to_vec();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        let srv = Server::start(with).unwrap();
+        let ran = |secs: u64| Some(Duration::from_secs(secs));
+        assert_eq!(TEST_TIME, Duration::from_secs(60), "the user: a minute");
+        assert_eq!(srv.shared.tested_as_of(ran(59), false), None, "not a minute yet");
+        assert_eq!(srv.shared.tested_as_of(ran(60), false).as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested_as_of(None, false), None, "the window does not run");
+        assert_eq!(srv.shared.tested_as_of(ran(3600), true), None, "a program error in this run");
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A hit of the game's shop search: no merchant and no map, but the store's title.
