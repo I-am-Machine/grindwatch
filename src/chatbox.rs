@@ -409,6 +409,10 @@ mod tests {
         }
     }
 
+    /// Goldpiggies's client: the battle log ("Kampfmeldung") dragged out into a small window above
+    /// the general chat, whose lines end two rows above its bottom line. (The capture of it,
+    /// `chat_two_windows.png`, never came into the test data; a test on it failed from the start
+    /// and went in 1.3.168. The windows are drawn as measured on it.)
     #[test]
     fn battle_log_window_before_the_main_chat() {
         let mut img = fill(900, 700, [40, 40, 36]);
@@ -451,18 +455,6 @@ mod tests {
         let mut frame = fill(900, 500, [20, 20, 30]);
         draw_frame(&mut frame, 101, 880, 200, 460, true);
         assert_eq!(find_chat_box(&frame), Some((101, 200, 880 - 12 - 101, 260)));
-    }
-
-    #[test]
-    fn finds_the_battle_log_in_a_window_of_its_own() {
-        crate::skip_without_fixtures!();
-        // Goldpiggies's client: the battle log ("Kampfmeldung") dragged out into a small window
-        // above the general chat, whose lines end two rows above its bottom line.
-        let img = fixture("chat_two_windows.png");
-        let boxes = find_chat_boxes(&img);
-        assert_eq!(boxes.len(), 2, "{:?}", boxes);
-        assert_eq!(boxes[1], (1, 36, 286, 77));
-        assert!(has_exp_lines(&img.crop(boxes[1].0, boxes[1].1, boxes[1].2, boxes[1].3)));
     }
 
     #[test]

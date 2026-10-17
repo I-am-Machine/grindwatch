@@ -4091,7 +4091,7 @@ mod tests {
         assert_eq!(upload(&url, None, INSTALL, one(1001)).status, 200);
         let r = upload(&url, None, INSTALL, one(1002));
         assert_eq!(r.status, 429, "third upload within the minute");
-        assert!(r.retry_after.is_some_and(|s| (1..=60).contains(&s)));
+        assert!(r.retry_after.is_some_and(|s| (1..=60).contains(&s)), "{:?}", r.retry_after);
         // Another installation has uploads of its own, but not more prices than allowed.
         let six: Vec<Observation> = (0..6).map(|i| o("Elunium", 2000 + i, StoreKind::Vending, 1)).collect();
         assert_eq!(upload(&url, None, "second-install-01", six).status, 429);

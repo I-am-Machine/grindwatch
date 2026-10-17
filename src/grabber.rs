@@ -4,6 +4,18 @@ use grindwatch::mobbars::Pixels;
 use std::collections::HashSet;
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The test run of the program (`--testlauf`): the game windows are pictures from the folder in
+/// `GRINDWATCH_FAKE_WINDOWS` (one subfolder per window, its PNGs one after another, each
+/// `GRINDWATCH_FAKE_SECS` seconds), never the windows on this PC.
+#[cfg_attr(not(windows), allow(dead_code))]
+static FAKE: AtomicBool = AtomicBool::new(false);
+
+/// Switches the grabbers made from now on to the pictures of `GRINDWATCH_FAKE_WINDOWS`.
+pub fn use_pictures() {
+    FAKE.store(true, Ordering::SeqCst);
+}
 
 #[derive(Clone, Debug)]
 pub struct GameWin {
@@ -31,7 +43,8 @@ pub struct Grabber {
     /// so none goes to the market server.
     #[cfg(windows)]
     screen_ever: HashSet<isize>,
-    #[cfg(not(windows))]
+    /// The pictures standing in for the game windows (`use_pictures`; on Linux whenever
+    /// `GRINDWATCH_FAKE_WINDOWS` is set).
     fake: Option<fake::Fake>,
 }
 
@@ -48,13 +61,16 @@ impl Grabber {
     pub fn new() -> Self {
         #[cfg(windows)]
         {
+            if FAKE.load(Ordering::SeqCst) {
+                return Self::pictures();
+            }
             let wgc = if grindwatch::win::wgc::Wgc::supported() {
                 grindwatch::win::wgc::Wgc::new()
             } else {
                 Err("Windows meldet, dass es hier keine Fensteraufnahme anbietet".into())
             };
             let unavailable = wgc.as_ref().err().cloned();
-            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable, from_screen: HashSet::new(), screen_ever: HashSet::new() }
+            Self { wgc: wgc.ok().map(|w| Arc::new(Mutex::new(w))), wins: Vec::new(), unavailable, from_screen: HashSet::new(), screen_ever: HashSet::new(), fake: None }
         }
         #[cfg(not(windows))]
         {
@@ -62,11 +78,21 @@ impl Grabber {
         }
     }
 
+    /// A grabber of the test run's pictures only: no window capture is made, no window of this PC
+    /// is looked at.
+    #[cfg(windows)]
+    fn pictures() -> Self {
+        Self { wgc: None, wins: Vec::new(), unavailable: None, from_screen: HashSet::new(), screen_ever: HashSet::new(), fake: Some(fake::Fake::from_env().unwrap_or_else(fake::Fake::none)) }
+    }
+
     /// A grabber for another thread that uses the same capture sessions.
     pub fn share(&self) -> Grabber {
         #[cfg(windows)]
         {
-            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone(), from_screen: HashSet::new(), screen_ever: HashSet::new() }
+            if self.fake.is_some() {
+                return Self::pictures();
+            }
+            Self { wgc: self.wgc.clone(), wins: Vec::new(), unavailable: self.unavailable.clone(), from_screen: HashSet::new(), screen_ever: HashSet::new(), fake: None }
         }
         #[cfg(not(windows))]
         {
@@ -94,6 +120,9 @@ impl Grabber {
     pub fn windows(&mut self) -> Vec<GameWin> {
         #[cfg(windows)]
         {
+            if let Some(f) = &self.fake {
+                return f.windows();
+            }
             self.wins = grindwatch::win::capture::find_game_windows();
             let alive: HashSet<isize> = self.wins.iter().map(|g| g.hwnd).collect();
             self.from_screen.retain(|id| alive.contains(id));
@@ -135,6 +164,9 @@ impl Grabber {
     pub fn visible_shares(&self, ids: &[isize]) -> Vec<(isize, f32)> {
         #[cfg(windows)]
         {
+            if self.fake.is_some() {
+                return ids.iter().map(|id| (*id, 1.0)).collect();
+            }
             grindwatch::win::capture::visible_shares(ids)
         }
         #[cfg(not(windows))]
@@ -146,6 +178,9 @@ impl Grabber {
     pub fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
         #[cfg(windows)]
         {
+            if let Some(f) = self.fake.as_mut() {
+                return f.grab(id, x, y, w, h);
+            }
             if let Some(wgc) = self.wgc.as_ref() {
                 match wgc.lock().unwrap().grab_client(id, x, y, w, h) {
                     Ok(img) => {
@@ -176,7 +211,7 @@ impl Grabber {
     pub fn foreign(&self, id: isize, x: i32, y: i32, w: u32, h: u32) -> bool {
         #[cfg(windows)]
         {
-            if !self.from_screen.contains(&id) {
+            if self.fake.is_some() || !self.from_screen.contains(&id) {
                 return false;
             }
             let Some(at) = grindwatch::win::capture::client_area(id) else { return false };
@@ -220,6 +255,10 @@ impl Grabber {
     pub fn with_region<R>(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32, f: impl FnOnce(Pixels) -> R) -> Option<R> {
         #[cfg(windows)]
         {
+            if let Some(fake) = self.fake.as_mut() {
+                let img = fake.grab(id, x, y, w, h)?;
+                return Some(f(Pixels::packed(&img.data, img.w, img.h, false)));
+            }
             let g = self.wins.iter().find(|g| g.hwnd == id)?.clone();
             if g.minimized {
                 return None;
@@ -257,7 +296,6 @@ impl Grabber {
     }
 }
 
-#[cfg(not(windows))]
 mod fake {
     use super::GameWin;
     use grindwatch::imageops::{load_png_rgba, Rgba};
@@ -301,6 +339,11 @@ mod fake {
             Some(Self { dirs, sizes, secs, t0: Instant::now(), cache: vec![None; n] })
         }
 
+        /// No windows at all (the folder is missing).
+        pub fn none() -> Self {
+            Self { dirs: Vec::new(), sizes: Vec::new(), secs: 1.0, t0: Instant::now(), cache: Vec::new() }
+        }
+
         pub fn windows(&self) -> Vec<GameWin> {
             self.sizes.iter().enumerate().map(|(i, &(w, h))| GameWin { id: i as isize + 1, w, h, minimized: false }).collect()
         }
@@ -327,7 +370,7 @@ mod tests {
     #[test]
     fn a_read_from_the_screen_marks_the_window_for_good() {
         let win = grindwatch::win::capture::GameWindow { hwnd: 4242, title: "Ragnarok".into(), x: 0, y: 0, w: 32, h: 32, minimized: false };
-        let mut g = Grabber { wgc: None, wins: vec![win], unavailable: None, from_screen: HashSet::new(), screen_ever: HashSet::new() };
+        let mut g = Grabber { wgc: None, wins: vec![win], unavailable: None, from_screen: HashSet::new(), screen_ever: HashSet::new(), fake: None };
         assert!(!g.screen_read(4242));
         assert!(g.grab(4242, 0, 0, 8, 8).is_some(), "the screen is readable");
         assert!(g.screen_read(4242) && g.from_screen.contains(&4242));
