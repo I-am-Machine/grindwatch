@@ -48,6 +48,8 @@ impl KillTotal {
 
 /// Seconds of messages compared.
 pub const WINDOW: f64 = 300.0;
+/// Seconds of messages kept per character.
+pub const KEEP_SECS: f64 = WINDOW + 60.0;
 /// The newest messages are left out: the other client may not have read its copy yet.
 pub const SETTLE: f64 = 8.0;
 /// How far apart in time the two copies of one message may be read.
@@ -118,6 +120,75 @@ pub fn shares(a: &[(f64, u64)], b: &[(f64, u64)], from: f64, now: f64) -> Option
     } else {
         None
     }
+}
+
+/// A partner's line is taken over only once it is this old: a line may stay on screen for over a
+/// minute before its own battle log is done reading it (72 s seen in a recording of the user's
+/// party on 17.10.2026), and taken before that it would count twice.
+pub const MISSED_AFTER: f64 = 90.0;
+/// The same value read further apart than `PAIR_SECS` is still the same line up to this far: one
+/// battle log read late.
+pub const LATE_SECS: f64 = 15.0;
+/// The character shares EXP around a line when the two battle logs' lines pair up within this
+/// before and after it (it was not dead, away or out of range then).
+pub const AROUND_SECS: f64 = 12.0;
+
+/// One to one, the nearest in time first, within `tol`, of the lines in `a` and `b` not paired yet
+/// (`pa`, `pb`) for which `fits` holds. The nearest first: a line read late must not take the copy
+/// of the next kill with the same EXP and leave that kill's line without its partner.
+fn pair_up(a: &[(f64, u64)], b: &[(f64, u64)], pa: &mut [bool], pb: &mut [bool], tol: f64, fits: impl Fn(u64, u64) -> bool) -> usize {
+    let mut cand: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, x) in a.iter().enumerate().filter(|(i, _)| !pa[*i]) {
+        for (j, y) in b.iter().enumerate().filter(|(j, _)| !pb[*j]) {
+            let d = (x.0 - y.0).abs();
+            if d <= tol && fits(x.1, y.1) {
+                cand.push((d, i, j));
+            }
+        }
+    }
+    cand.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut n = 0;
+    for (_, i, j) in cand {
+        if !pa[i] && !pb[j] {
+            (pa[i], pb[j]) = (true, true);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The base EXP lines `other`'s battle log read that `own` lacks, from a character that shares EXP
+/// with it without an EXP bonus between them (the same values): the game gave every one of them to
+/// both, and the window of `own` let them scroll by or showed them only as a repeat. `own` holds
+/// all the character has of its own (read, estimated and taken over before), `other` what the
+/// partner's battle log read itself (time first read, base EXP). Lines since `from`, at least
+/// `MISSED_AFTER` old.
+///
+/// The two are paired one to one: the same value within `PAIR_SECS`, then within `LATE_SECS` (one
+/// read late); a line left on each side within `PAIR_SECS` is the same line read differently on
+/// one side (a garbled digit in a burst of lines), not a missed one. What stays of `other` is
+/// missed by `own`, where the two pair up within `AROUND_SECS` before and after it (sharing then).
+/// Nothing while fewer than `SHARE_MATCH` of the partner's lines pair up by value: an EXP bonus on
+/// one side, or no sharing. Both are kept for `KEEP_SECS`: a partner's line whose copy here is
+/// just dropped from the end is not taken.
+pub fn missed(own: &[(f64, u64)], other: &[(f64, u64)], from: f64, now: f64) -> Vec<(f64, u64)> {
+    let from = from.max(now - KEEP_SECS + 2.0 * LATE_SECS);
+    let o: Vec<(f64, u64)> = other.iter().copied().filter(|m| m.0 >= from && m.0 <= now - MISSED_AFTER && m.1 > 0).collect();
+    let mine: Vec<(f64, u64)> = own.iter().copied().filter(|m| m.0 >= from - LATE_SECS && m.1 > 0).collect();
+    if o.is_empty() {
+        return Vec::new();
+    }
+    let (mut po, mut pm) = (vec![false; o.len()], vec![false; mine.len()]);
+    let same = |x: u64, y: u64| x == y;
+    let paired = pair_up(&o, &mine, &mut po, &mut pm, PAIR_SECS, same);
+    if (paired as f64) < SHARE_MATCH * o.len() as f64 {
+        return Vec::new();
+    }
+    let at: Vec<f64> = o.iter().zip(&po).filter(|(_, p)| **p).map(|(m, _)| m.0).collect();
+    pair_up(&o, &mine, &mut po, &mut pm, LATE_SECS, same);
+    pair_up(&o, &mine, &mut po, &mut pm, PAIR_SECS, |_, _| true);
+    let sharing = |t: f64| at.iter().any(|a| (t - AROUND_SECS..=t).contains(a)) && at.iter().any(|a| (t..=t + AROUND_SECS).contains(a));
+    o.iter().zip(&po).filter(|(m, p)| !**p && sharing(m.0)).map(|(m, _)| *m).collect()
 }
 
 /// For each of `n` characters on one map, the others it shares EXP with, directly or through a
@@ -240,6 +311,58 @@ mod tests {
         assert_eq!(shares(&a, &[], 0.0, now), Some(false));
         // Only the time both were on the map counts.
         assert_eq!(shares(&a, &b, 45.0, now), None);
+    }
+
+    /// A kill every 2 s for 4 minutes, values of four monsters.
+    fn party() -> Vec<(f64, u64)> {
+        let vals = [12523u64, 3066, 7276, 415, 9811, 4954];
+        (0..120).map(|i| (10.0 + i as f64 * 2.0, vals[(i * 7 + i / 3) % vals.len()])).collect()
+    }
+
+    #[test]
+    fn a_line_the_partner_read_is_added() {
+        let all = party();
+        // Both read the same lines, the partner up to 1.5 s later; this one missed three of them
+        // (scrolled by in a burst), the partner one other.
+        let own: Vec<(f64, u64)> = all.iter().enumerate().filter(|(i, _)| ![30, 31, 77].contains(i)).map(|(_, m)| *m).collect();
+        let other: Vec<(f64, u64)> = all.iter().enumerate().filter(|(i, _)| *i != 50).map(|(i, m)| (m.0 + (i % 4) as f64 * 0.5, m.1)).collect();
+        let now = 300.0;
+        let got = missed(&own, &other, 0.0, now);
+        assert_eq!(got.iter().map(|m| m.1).collect::<Vec<_>>(), [all[30].1, all[31].1, all[77].1]);
+        // Taken over, they are this one's lines: never again.
+        let mut have = own.clone();
+        have.extend(&got);
+        assert!(missed(&have, &other, 0.0, now).is_empty());
+        // The partner gets the one it missed.
+        assert_eq!(missed(&other, &own, 0.0, now).iter().map(|m| m.1).collect::<Vec<_>>(), [all[50].1]);
+        // Not before it is `MISSED_AFTER` old: this battle log may still be reading it.
+        assert_eq!(missed(&own, &other, 0.0, all[77].0 + MISSED_AFTER - 1.0).len(), 2);
+    }
+
+    #[test]
+    fn a_line_read_late_or_read_differently_is_not_missed() {
+        let all = party();
+        let mut own = all.clone();
+        // Read 12 s late (the OCR had much to do), and one digit garbled in a burst.
+        own[40].0 += 12.0;
+        own[60].1 = 7111;
+        assert!(missed(&own, &all, 0.0, 300.0).is_empty());
+        assert!(missed(&all, &own, 0.0, 300.0).is_empty());
+    }
+
+    #[test]
+    fn nothing_from_a_partner_with_a_bonus_or_while_not_sharing() {
+        let all = party();
+        let bonus: Vec<(f64, u64)> = all.iter().map(|(t, v)| (*t, (*v as f64 * 1.0667) as u64)).collect();
+        let own: Vec<(f64, u64)> = all.iter().enumerate().filter(|(i, _)| i % 10 != 0).map(|(_, m)| *m).collect();
+        assert!(missed(&own, &bonus, 0.0, 300.0).is_empty());
+        // Dead (or away) for a minute: none of the lines then were its.
+        let away: Vec<(f64, u64)> = all.iter().copied().filter(|m| !(100.0..160.0).contains(&m.0)).collect();
+        assert!(missed(&away, &all, 0.0, 300.0).is_empty());
+        // Only since both were on the map.
+        let own: Vec<(f64, u64)> = all.iter().enumerate().filter(|(i, _)| *i != 20).map(|(_, m)| *m).collect();
+        assert_eq!(missed(&own, &all, 0.0, 300.0).len(), 1);
+        assert!(missed(&own, &all, all[20].0 + 1.0, 300.0).is_empty());
     }
 
     #[test]

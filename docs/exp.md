@@ -5,11 +5,26 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
 
 ## Gemessen
 
-- **EXP/h**: die Base-EXP der Kampflog-Zeilen der letzten 15 Minuten (`engine.rs`,
-  `Stats::chat_rate`). Ein kleiner Kampflog in einer Party verpasst Zeilen; dann wird die Menge am
-  Balken gemessen: zwischen zwei Pixelschritten des Balkens ist die EXP auf einen Pixel genau
-  bekannt, und Kampflog-Zeilen mal Faktor ergeben die EXP (`expratio.rs`). Zeilen, die das Fenster
-  nur als Wiederholung zeigen konnte, zählen als geschätzt mit, soweit der Balken Platz für sie hat.
+- **EXP/h**: die Base-EXP der Kampflog-Zeilen der letzten 15 Minuten, zusammengezählt, nie mit dem
+  Balken hochgerechnet (`engine.rs`, `Stats::chat_rate`; seit dem 17.10.2026, vorher mal Faktor nach
+  `expratio.rs`, was zwei Chars im Share verschiedene Zahlen gab). Zeilen, die das Fenster nur als
+  Wiederholung zeigen konnte, zählen als geschätzt mit, soweit der Balken Platz für sie hat.
+- **Share-Partner**: Chars, die sich die EXP teilen und dieselben Werte bekommen (kein EXP-Bonus
+  auf einer Seite), bekommen jede Zeile beide. Was die Kampfmeldung eines Partners las und die
+  eigene verpasste, zählt mit (`killshare::missed`, `engine.rs` `partner_lines`): Zeilen werden eins
+  zu eins gepaart (gleicher Wert innerhalb 6 s, dann 15 s für eine spät gelesene; eine übrige Zeile
+  auf jeder Seite innerhalb 6 s ist dieselbe, auf einer Seite anders gelesen). Übernommen wird eine
+  Zeile erst nach 90 s (eine Zeile kann über eine Minute im Fenster stehen, bevor sie fertig gelesen
+  ist) und nur, wo sich beide davor und danach innerhalb 12 s Zeilen teilen. Gemessen an drei Chars
+  der Party des Users (17.10.2026, 3 Minuten): gelesen 615.066 / 585.891 / 629.675 EXP, mit den
+  Zeilen der Partner 642.244 / 631.940 / 642.244; der Rest sind zwei Stellen, an denen Holycashcow
+  in einem Schwall von Zeilen andere Werte las (Test
+  `characters_sharing_exp_add_the_lines_a_partner_read`). `debug/killprobe.flag` schreibt die
+  übernommenen Zeilen nach `killprobe_partner.csv`.
+- **Kampfmeldung verpasst Zeilen**: zeigt der Balken mehr als die Zeilen (`expratio.rs`, zwischen
+  zwei Pixelschritten ist die EXP auf einen Pixel genau bekannt), steht das in der Statuszeile mit
+  dem Anteil; EXP/h bleibt die Summe der Zeilen, ein größeres Fenster der Kampfmeldung hilft. Nur
+  „Level-Up in“ gleicht die Zeilen mit diesem Anteil ab.
 - **Balken**: die Füllung des Base-Balkens in ganzen Pixeln (421 pro Level), im kurzen
   Charakterfenster in Zehntelprozent. Liegt das Ende der Füllung unter dem Chatfenster, rechnet der
   Tracker den letzten sichtbaren Stand mit der seitdem gezählten EXP weiter („≈“ vor dem Prozent).
@@ -25,7 +40,8 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
 ## Hochgerechnet
 
 - **Level-Up in** = was vom Level fehlt (Balken × EXP-Tabelle) / Tempo (`Stats::level_eta`).
-  Das Tempo ist die letzte Stunde Jagdzeit dieser Sitzung (vor der ersten Stunde die ganze
+  Das Tempo ist die letzte Stunde Jagdzeit dieser Sitzung, die Zeilen nach dem Balken abgeglichen,
+  wo die Kampfmeldung Zeilen verpasst (vor der ersten Stunde die ganze
   Jagdzeit seit Messbeginn, ab einer Viertelstunde), gemischt mit dem Tempo früherer Jagd des
   Chars auf dieser Map (`pace::blend`): die frühere Jagd zählt wie höchstens eine Stunde der
   Sitzung, also nach 20 Minuten Sitzung zu drei Vierteln, nach einer Stunde zur Hälfte, nach drei
@@ -45,12 +61,12 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
   Jagdzeit, *Nicht beobachtet* und wie lange das Ende der Füllung verdeckt war. *Prüfung* = Level-Up
   hinein und hinaus gesehen und höchstens 5 Minuten (oder 1 %) nicht beobachtet. Zwei Abweichungen
   zur Tabelle, die Verschiedenes prüfen:
-  - *Abweichung* (Gezählt): was EXP/h für das Level gezählt hat. Wo der Kampflog Zeilen verpasst,
-    sind sie mit dem Balken hochgerechnet, und der Balken wird über die Tabelle gelesen; dann kommt
-    die Summe von selbst auf die Tabelle zurück. Sie prüft, dass unterwegs nichts verloren geht
-    (Lücken, Level-Ups, Faktor), nicht die Tabelle.
-  - *Kampflog Abweichung*: die Zeilen allein, gelesen und geschätzt. Unabhängig von der Tabelle,
-    kann aber nur zu wenig zeigen (verpasste Zeilen), nie zu viel.
+  - *Abweichung* (Gezählt): was EXP/h für das Level gezählt hat, seit dem 17.10.2026 die Zeilen
+    zusammengezählt (gelesen, von Share-Partnern übernommen, geschätzt), nichts hochgerechnet; bis
+    dahin waren verpasste Zeilen mit dem Balken hochgerechnet. Zeigt, wie viel der Level-EXP die
+    Kampfmeldung erfasst hat.
+  - *Kampflog Abweichung*: die Zeilen allein, gelesen (auch die eines Share-Partners) und geschätzt.
+    Unabhängig von der Tabelle, kann aber nur zu wenig zeigen (verpasste Zeilen), nie zu viel.
 - **`exp-tabelle-gelernt.json`** (`needbook.rs`): die EXP-Tabelle am Kampflog. Von einem
   Pixelschritt des Balkens zum nächsten, mindestens 40 Pixel ohne Unterbrechung und ohne geschätzte
   Zeilen, ergibt die Base-EXP der Zeilen geteilt durch den gewonnenen Anteil die EXP des Levels.
@@ -69,9 +85,10 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
 - **Tests** mit nachgebauten Jagden durch die echte Pipeline (Chatfenster-Leser, `Stats::tick_exp`,
   Level-Läufe, Tabellenprüfung), `cargo test --bin grindwatch`:
   - `a_replayed_party_hunt_through_two_level_ups_meets_the_truth`: Party, Kampflog mit vier Zeilen
-    (77 % der EXP), 5,7 h über zwei Level-Ups, Balken sichtbar und unter dem Chatfenster: EXP/h im
-    Mittel 2 % daneben (erlaubt 5 %), „Level-Up in“ mehr als 20 Minuten vorher im Mittel 3 % (erlaubt
-    10 %), Level 55 gezählt +0,7 % / +0,5 % (erlaubt 3 %), Tabelle vom Kampflog nicht bestätigt.
+    (77 % der EXP), 5,7 h über zwei Level-Ups, Balken sichtbar und unter dem Chatfenster: EXP/h zeigt
+    die gelesenen Zeilen (im Mittel −23 %, nie mehr als das Spiel), „Level-Up in“ mehr als 20 Minuten
+    vorher im Mittel 3 % (erlaubt 10 %), Level 55 gezählt = Zeilen gelesen + geschätzt, Balken auf
+    0,1 %, Tabelle vom Kampflog nicht bestätigt.
   - `a_short_session_leans_on_the_earlier_hunts`: 20 Minuten nach einem Neustart, die schneller
     liefen; mit Khabibs 24 echten Viertelstunden: allein die Sitzung 100 statt 121 min, mit
     früherer Jagd 122 min, Spanne 110 bis 138 (erlaubt 12 %, Wahrheit in der Spanne).

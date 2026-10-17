@@ -498,8 +498,9 @@ pub struct CharView {
     pub base_per_h: Option<f64>,
     /// The rate comes from the battle log (exact) rather than the bar.
     pub rate_from_chat: bool,
-    /// The battle log misses lines: its rate is sized by the bar (see `grindwatch::expratio`).
-    pub rate_scaled: bool,
+    /// The battle log misses lines, by the bar (see `grindwatch::expratio`): the rate shows only
+    /// what it read.
+    pub lines_short: bool,
     /// The rate is a rough estimate from the EXP bar's pixel steps (battle log shows no EXP).
     pub rate_estimated: bool,
     /// Pixel steps of the Base bar seen so far and how many the estimate needs.
@@ -885,13 +886,16 @@ struct Stats {
     chat_since: Option<f64>,
     gains: VecDeque<(f64, u64)>,
     counted_base: u64,
-    /// The bar against the lines (see `grindwatch::expratio`), the factor line EXP is scaled with
-    /// (above 1 when the battle log misses lines), and the line EXP so scaled, added up as it
-    /// came.
+    /// The bar against the lines (see `grindwatch::expratio`), the factor it finds (above 1 when
+    /// the battle log misses lines), and the line EXP so scaled, added up as it came. Only "Level-Up
+    /// in" uses them: EXP/h and every EXP total are the lines added up, never scaled.
     share: LineShare,
     line_share: Option<Share>,
     factor: f64,
     scaled_base: f64,
+    /// Base EXP lines a partner's battle log showed and this one missed (see
+    /// `killshare::missed`), with the partner's name, waiting for the next tick to be counted.
+    partner_lines: Vec<(u64, String)>,
     /// Last time the bar's EXP total grew.
     bar_moved_at: Option<f64>,
     /// Lines of the chat window EXP counts from: another size of window misses another share of
@@ -946,6 +950,7 @@ impl Stats {
             line_share: None,
             factor: 1.0,
             scaled_base: 0.0,
+            partner_lines: Vec::new(),
             bar_moved_at: None,
             exp_slots: None,
             known_frac: None,
@@ -987,6 +992,7 @@ impl Stats {
         self.line_share = None;
         self.factor = 1.0;
         self.scaled_base = 0.0;
+        self.partner_lines.clear();
         self.bar_moved_at = None;
         self.exp_slots = None;
         self.steps.reset();
@@ -1033,22 +1039,23 @@ impl Stats {
     }
 
     /// Base EXP per hour over the last `RATE_WINDOW` seconds of real time (or since reading the
-    /// battle log started), the same window for every client. Scaled by the bar when the battle
-    /// log misses lines (see `grindwatch::expratio`).
+    /// battle log started), the same window for every client: the EXP of the lines added up (with
+    /// those of a partner's battle log this one missed), never scaled by the bar.
     fn chat_rate(&self, now: f64) -> Option<f64> {
         let span = (now - self.chat_since?).min(RATE_WINDOW);
         if span < 90.0 || self.rt.session.lines == 0 {
             return None;
         }
         let sum: u64 = self.gains.iter().filter(|g| g.0 >= now - span).map(|g| g.1).sum();
-        Some(sum as f64 / span * 3600.0 * self.factor)
+        Some(sum as f64 / span * 3600.0)
     }
 
     /// Base EXP per hour over the last `FORECAST_WINDOW` seconds of the session's active time,
     /// for "Level-Up in". The 15 minutes of `chat_rate` are right for the rate shown, but far
     /// too short for a forecast over hours: a party pause, a teleport or a minute without
     /// monsters moves the time by a multiple. The battle log's lines (estimated ones included,
-    /// as in `chat_rate`), scaled by the bar like there; pauses the session drops as idle do
+    /// as in `chat_rate`), for this forecast scaled by the bar where the battle log misses lines
+    /// (see `grindwatch::expratio`); pauses the session drops as idle do
     /// not count, a shorter pause does. Before the lines cover a whole hour, all the hunting
     /// time since the first one, once that is `RATE_WINDOW` (until then the 15-minute rate
     /// serves): after a restart a fast quarter of an hour would otherwise stand for the next
@@ -1075,7 +1082,7 @@ impl Stats {
             return Some((f, None));
         }
         let (f, total, _) = self.known_frac.filter(|k| k.2 == self.level)?;
-        let carried = (self.base_total() - total).max(0.0);
+        let carried = (self.forecast_total() - total).max(0.0);
         Some(((f + carried / need(table, self.level)? as f64).min(1.0), Some(carried)))
     }
 
@@ -1093,7 +1100,7 @@ impl Stats {
         let hour = if lines_live { self.hour_rate() } else { None };
         let session = match hour {
             Some((r, _)) => Some((r, hunted)),
-            None if lines_live => base_per_h.map(|r| (r, self.chat_since.map_or(0.0, |t| (now - t).min(RATE_WINDOW)))),
+            None if lines_live => base_per_h.map(|r| (r * self.factor, self.chat_since.map_or(0.0, |t| (now - t).min(RATE_WINDOW)))),
             None => base_per_h.map(|r| (r, RATE_WINDOW / 3.0)),
         };
         let (rate, history) = grindwatch::pace::blend(session, prior)?;
@@ -1132,9 +1139,11 @@ impl Stats {
                 grindwatch::util::fmt_int(c as u64)
             ),
         };
+        // Only this forecast sizes the lines by the bar; EXP/h shows them as read.
+        let sized = if self.factor > 1.0 { format!(", Kampfmeldung nach dem Balken +{:.0} %", (self.factor - 1.0) * 100.0) } else { String::new() };
         let own = match (hour, session) {
-            (Some(_), Some((r, _))) => format!("{:.0} min Jagdzeit dieser Sitzung ({})", (hunted / 60.0).max(1.0), per_h(r)),
-            (None, Some((r, _))) if lines_live => format!("EXP/h der letzten Viertelstunde ({})", per_h(r)),
+            (Some(_), Some((r, _))) => format!("{:.0} min Jagdzeit dieser Sitzung ({}{sized})", (hunted / 60.0).max(1.0), per_h(r)),
+            (None, Some((r, _))) if lines_live => format!("EXP/h der letzten Viertelstunde ({}{sized})", per_h(r)),
             (None, Some((r, _))) => format!("Balkenschritte ({})", per_h(r)),
             _ => String::new(),
         };
@@ -1150,9 +1159,19 @@ impl Stats {
         Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace })
     }
 
-    /// Base EXP gained this session: the battle log once it delivers lines (scaled by the bar
-    /// where it misses lines), else the bar.
+    /// Base EXP gained this session: the battle log's lines added up once it delivers them (with
+    /// those of a partner's battle log this one missed), else the bar.
     fn base_total(&self) -> f64 {
+        if self.rt.session.lines > 0 {
+            self.rt.session.base as f64
+        } else {
+            self.rt.bar.gained
+        }
+    }
+
+    /// The same for "Level-Up in" only: the lines scaled by the bar where the battle log misses
+    /// lines, to carry the fill forward under a cover.
+    fn forecast_total(&self) -> f64 {
         if self.rt.session.lines > 0 {
             self.scaled_base
         } else {
@@ -1210,6 +1229,15 @@ impl Stats {
         let mut level = self.level;
         self.rt.tick_chat(now, exp, bars.and_then(|b| b.base.map(|f| (f, b.len))), k.parser, k.table, k.idle_secs, &mut level, k.hunt_cfg);
         self.level = level;
+        // Lines a partner read that this battle log missed: read lines too, the game gave them
+        // to both.
+        for (base, from) in std::mem::take(&mut self.partner_lines) {
+            let g = grindwatch::parser::ExpGain { base, job: 0 };
+            if self.rt.session.add(now, g) {
+                self.rt.recent.push_front((format!("{} EXP (Kampflog von {from})", grindwatch::util::fmt_int(base)), g));
+                self.rt.recent.truncate(15);
+            }
+        }
         // The bar against the lines: EXP of one bar pixel at this level.
         let px_exp = self.bars.and_then(|b| need(k.table, self.level).map(|n| n as f64 / b.len.max(1) as f64));
         self.compare_bar(now, bar_before, px_exp, exp_slots, k.tolerance_pct);
@@ -1223,7 +1251,7 @@ impl Stats {
         self.counted_base = base;
         // Only a reading of this tick that shows the end of the fill is where it stands now.
         if let Some(f) = bars.and_then(|b| b.base) {
-            self.known_frac = Some((f, self.base_total(), self.level));
+            self.known_frac = Some((f, self.forecast_total(), self.level));
         }
         let s = &self.rt.session;
         let fill = bars.and_then(|b| b.base.map(|_| (b.base_px.0, b.len)));
@@ -1412,6 +1440,10 @@ struct Client {
     /// Base EXP messages of the last minutes (time, base EXP): who gets the same messages shares
     /// EXP with this character.
     exp_log: VecDeque<(f64, u64)>,
+    /// Base EXP lines it has besides those its battle log read (time first read, base EXP):
+    /// repeats estimated from the monsters dying, and lines taken over from a partner whose battle
+    /// log read them (see `killshare::missed`), so that none is taken twice.
+    extra_log: VecDeque<(f64, u64)>,
     /// Since when the character is on its current map.
     map_since: f64,
     /// Last time the map name was read and accepted, and the HUD (autohunt) read from a moving
@@ -1695,6 +1727,7 @@ impl Client {
             bar_seen: None,
             kill_source: KillSource::Bars,
             exp_log: VecDeque::new(),
+            extra_log: VecDeque::new(),
             map_since: 0.0,
             map_at: 0.0,
             hud_at: 0.0,
@@ -2142,7 +2175,17 @@ impl Client {
     fn new_map(&mut self, now: f64) {
         self.map_since = now;
         self.exp_log.clear();
+        self.extra_log.clear();
         self.partners = None;
+    }
+
+    /// Notes base EXP lines it has besides its battle log's reads: estimated ones, and those taken
+    /// over from a partner (see `extra_log`).
+    fn note_extra(&mut self, now: f64, lines: &[(f64, u64)]) {
+        self.extra_log.extend(lines.iter().copied());
+        while self.extra_log.front().map_or(false, |m| m.0 < now - killshare::KEEP_SECS) {
+            self.extra_log.pop_front();
+        }
     }
 
     /// Takes this tick's kills. Sharing EXP with nobody here (alone on the map, or no other
@@ -2161,7 +2204,7 @@ impl Client {
         let exp_new = k.exp.len() as u64;
         self.cover = k.cover;
         self.exp_log.extend(k.exp.iter().copied());
-        while self.exp_log.front().map_or(false, |m| m.0 < now - killshare::WINDOW - 60.0) {
+        while self.exp_log.front().map_or(false, |m| m.0 < now - killshare::KEEP_SECS) {
             self.exp_log.pop_front();
         }
         let keep = |times: &mut VecDeque<f64>, new: u64| {
@@ -2244,9 +2287,29 @@ impl Client {
         self.restart_kills();
         self.reset_kill_totals();
         self.exp_log.clear();
+        self.extra_log.clear();
         self.partners = None;
         self.kill_source = KillSource::Bars;
     }
+}
+
+/// For characters on one map, whose partners (sharing EXP) are known: the base EXP lines each
+/// takes over from its partners' battle logs because its own one missed them (see
+/// `killshare::missed`), with the partner's name. Only for a character whose battle log is read
+/// (`readable`); each line once, also when several partners read it.
+fn partner_lines(cs: &[&Client], partners: &[Option<&Vec<String>>], readable: &[bool], now: f64) -> Vec<Vec<(f64, u64, String)>> {
+    let mut taken: Vec<Vec<(f64, u64, String)>> = vec![Vec::new(); cs.len()];
+    let logs: Vec<Vec<(f64, u64)>> = cs.iter().map(|c| c.exp_log.iter().copied().collect()).collect();
+    for i in (0..cs.len()).filter(|&i| readable[i]) {
+        let Some(partners) = partners[i] else { continue };
+        let mut have: Vec<(f64, u64)> = logs[i].iter().chain(cs[i].extra_log.iter()).copied().collect();
+        for j in (0..cs.len()).filter(|&j| j != i && cs[j].name.as_ref().is_some_and(|n| partners.contains(n))) {
+            let got = killshare::missed(&have, &logs[j], cs[i].map_since.max(cs[j].map_since), now);
+            have.extend(&got);
+            taken[i].extend(got.into_iter().map(|m| (m.0, m.1, cs[j].name.clone().unwrap_or_default())));
+        }
+    }
+    taken
 }
 
 /// What Windows itself reports about the game window: DPI stretching or exclusive fullscreen.
@@ -3221,7 +3284,7 @@ fn sort_by_weight(views: &mut [CharView]) {
 
 fn party_check(views: &mut [CharView]) {
     let rates: Vec<(Option<String>, Option<f64>)> =
-        views.iter().map(|v| (v.map.clone(), v.base_per_h.filter(|_| v.rate_from_chat && !v.rate_scaled && v.state == ClientState::Live))).collect();
+        views.iter().map(|v| (v.map.clone(), v.base_per_h.filter(|_| v.rate_from_chat && !v.lines_short && v.state == ClientState::Live))).collect();
     for (i, v) in views.iter_mut().enumerate() {
         let (Some(map), Some(rate)) = (&rates[i].0, rates[i].1) else { continue };
         let mut others: Vec<f64> =
@@ -6013,6 +6076,7 @@ impl Engine {
         let exp_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_exp.clone() } else { Vec::new() };
         let exp_works = st.rt.session.lines > st.rt.session.est_lines;
         let est_kills = if exp_tick { st.rt.last_estimated.len() as u64 } else { 0 };
+        let est_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_estimated.clone() } else { Vec::new() };
         if st.rt.session.lines > c.probe_lines {
             if let Some(p) = self.kills.lock().unwrap().probe.clone().filter(|p| p.active(Instant::now())) {
                 // The base EXP of each new message too, to tell who shares EXP, and how many
@@ -6203,6 +6267,7 @@ impl Engine {
         }
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
+        c.note_extra(now, &est_vals);
         if c.switch.is_none() {
             let (kills, secs) = (c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
             match c.doubt.as_mut() {
@@ -6582,7 +6647,8 @@ impl Engine {
             // The bar against the lines of the last hour first (see `grindwatch::expratio`); before
             // that, all of the session.
             match (st.line_share, &verdict) {
-                (Some(sh), _) if sh.missing(tol) => (Tone::Good, format!("Kampflog zeigt zu wenige Zeilen, EXP/h nach dem Balken (+{:.0} %)", (sh.ratio - 1.0) * 100.0)),
+                // EXP/h stays what the lines show: a bigger window shows more of them.
+                (Some(sh), _) if sh.missing(tol) => (Tone::Warn, format!("Kampfmeldung verpasst Zeilen (Balken +{:.0} %): Fenster größer ziehen", (sh.ratio - 1.0) * 100.0)),
                 (Some(sh), _) if sh.excess(tol) => (Tone::Warn, off(1.0 / sh.ratio - 1.0)),
                 (Some(sh), _) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", (1.0 / sh.ratio - 1.0) * 100.0).replace('.', ",")),
                 (None, Verdict::Confirmed { dev, .. }) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", dev * 100.0).replace('.', ",")),
@@ -6665,7 +6731,7 @@ impl Engine {
             sp: c.sp.filter(|_| lobby.is_none()),
             base_per_h,
             rate_from_chat: lines_live,
-            rate_scaled: lines_live && st.factor > 1.0,
+            lines_short: lines_live && st.line_share.is_some_and(|sh| sh.missing(self.cfg.tolerance_pct)),
             rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
             zeny_per_h: zeny_live.or(zeny_hist.map(|h| h.0)),
@@ -7388,10 +7454,24 @@ impl Engine {
                 (readable[i] && readable[j]).then(|| killshare::shares(&logs[i], &logs[j], cs[i].map_since.max(cs[j].map_since), now)).flatten()
             });
             let found: Vec<Option<Vec<String>>> = groups.into_iter().map(|g| g.map(|g| g.into_iter().filter_map(|j| cs[j].name.clone()).collect())).collect();
-            for (id, partners) in ids.iter().zip(found) {
-                if let (Some(p), Some(c)) = (partners, self.clients.get_mut(id)) {
+            let partners: Vec<Option<&Vec<String>>> = found.iter().zip(&cs).map(|(f, c)| f.as_ref().or(c.partners.as_ref())).collect();
+            let taken = partner_lines(&cs, &partners, &readable, now);
+            let probe = self.kills.lock().unwrap().probe.clone().filter(|p| p.active(Instant::now()));
+            for ((id, partners), got) in ids.iter().zip(found).zip(taken) {
+                let Some(c) = self.clients.get_mut(id) else { continue };
+                if let Some(p) = partners {
                     c.partners = Some(p);
                 }
+                if got.is_empty() {
+                    continue;
+                }
+                if let Some(p) = &probe {
+                    let vals: Vec<String> = got.iter().map(|g| format!("{}@{:.1}@{}", g.1, now - g.0, g.2)).collect();
+                    killwatch::append("killprobe_partner.csv", &format!("{};{};{};{}\r\n", p.ms(Instant::now()), id, c.name.as_deref().unwrap_or(""), vals.join("|")));
+                }
+                let lines: Vec<(f64, u64)> = got.iter().map(|g| (g.0, g.1)).collect();
+                c.note_extra(now, &lines);
+                c.stats.partner_lines.extend(got.into_iter().map(|g| (g.1, g.2)));
             }
         }
     }
@@ -7399,13 +7479,15 @@ impl Engine {
     /// Starts a 3-minute recording of the kill counter when `debug/killprobe.flag` exists: every
     /// sample's bars, new monsters ("d": first seen dying) and the share of the fight zone under
     /// game windows (`killprobe.csv`), every battle log read that brought EXP messages, with each
-    /// message's base EXP (`killprobe_exp.csv`), the characters (`killprobe_chars.csv`) and 30 s
-    /// of frames of the client named in the flag. `examples/killreplay` replays it.
+    /// message's base EXP (`killprobe_exp.csv`), the lines taken over from a partner's battle log
+    /// (`killprobe_partner.csv`: base EXP, seconds since first read, partner), the characters
+    /// (`killprobe_chars.csv`) and 30 s of frames of the client named in the flag.
+    /// `examples/killreplay` replays it.
     fn debug_killprobe_start(&mut self) {
         let dir = data_dir().join("debug");
         let Ok(want) = std::fs::read_to_string(dir.join("killprobe.flag")) else { return };
         let _ = std::fs::remove_file(dir.join("killprobe.flag"));
-        for f in ["killprobe.csv", "killprobe_exp.csv", "killprobe_chars.csv"] {
+        for f in ["killprobe.csv", "killprobe_exp.csv", "killprobe_chars.csv", "killprobe_partner.csv"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
         let _ = std::fs::remove_dir_all(dir.join("killprobe"));
@@ -8389,6 +8471,71 @@ mod tests {
     }
 
     #[test]
+    fn characters_sharing_exp_add_the_lines_a_partner_read() {
+        // Three of the user's characters in one party without EXP bonus, Nordfeld Cave 2F on
+        // 17.10.2026 at 02:57, four minutes of `killprobe_exp.csv`: every base EXP line each
+        // battle log read (seconds, base EXP). The game gave all three the same lines; each
+        // battle log missed some of them (a burst scrolled by, a repeat), so their sums differed
+        // by 7 %.
+        // A: 97 lines, 618517
+        const A: &str = "2.2:850 3.0:2601 70.0:3066 70.0:7276 70.1:12523 75.2:415 79.7:12523 86.1:337 86.1:12523 89.9:12523 91.0:3597 94.6:9157 95.2:12523 96.8:9475 97.5:7707 99.0:6975 102.6:724 103.5:1746 107.2:12523 108.1:994 112.4:12523 112.5:10701 116.9:3384 116.9:5160 117.9:12801 119.2:7984 120.7:6526 123.7:1608 123.7:9105 124.5:51 126.8:4039 131.3:8364 135.7:12801 138.0:9811 140.2:3318 144.7:4954 144.8:3439 144.8:1272 147.8:46 150.0:1188 150.0:3027 150.1:46 154.1:12075 154.5:6907 156.7:2692 157.5:1459 161.5:11185 161.5:13011 162.0:4348 164.9:2181 165.0:13041 165.7:4312 168.0:811 168.7:5353 171.0:7099 171.0:5197 171.1:5998 171.7:12523 177.6:184 177.6:6682 178.4:3852 179.2:5830 182.1:6189 182.1:1897 182.2:12523 189.6:6900 189.7:291 191.2:388 192.7:8895 194.1:3451 194.8:8520 197.0:955 197.9:4285 199.4:7111 200.9:1099 204.6:13011 205.5:5886 206.2:13011 209.9:5128 209.9:5140 211.4:7093 212.1:8578 217.4:12801 217.4:8026 217.4:42 218.9:7242 220.4:762 221.1:11067 228.0:3471 228.0:6450 232.6:12405 235.4:7534 236.2:13767 237.8:7918 242.1:12801 242.9:8671 244.5:8263";
+        // B: 91 lines, 585891
+        const B: &str = "69.3:3066 69.3:12523 69.9:7276 75.3:415 79.7:12523 85.9:337 85.9:12523 90.1:12523 95.3:9157 95.3:12523 95.6:3597 98.3:6975 98.3:7707 98.3:9475 102.7:724 103.5:1746 107.2:12523 108.0:994 110.3:10701 111.7:12523 117.0:3384 117.0:5160 117.8:12801 119.2:7984 120.7:6526 123.8:1608 123.8:9105 125.2:51 126.0:4039 132.1:8364 135.8:12801 138.7:9811 140.2:3318 145.5:1272 145.5:3439 145.5:4954 147.7:46 149.9:1188 150.0:3027 150.0:46 154.4:12075 154.8:6907 155.2:2692 157.5:1459 161.5:11185 161.5:13011 161.9:4348 164.3:2181 165.0:13041 165.8:4312 167.1:811 168.6:5353 170.9:5197 171.1:7099 171.1:5998 171.8:12523 176.9:6682 176.9:8391 176.9:184 178.3:3852 179.8:5830 182.1:6189 182.2:1897 186.7:4101 188.1:291 189.7:6900 191.2:388 192.6:8895 193.4:3451 194.9:8520 204.6:13011 204.7:7111 208.4:5128 208.4:5140 208.4:12577 211.4:7093 212.9:8578 213.6:4816 214.4:42 216.0:12801 217.4:8026 218.9:7242 220.4:762 221.1:11067 228.0:3471 228.0:6450 232.4:12405 239.3:7918 242.3:12801 242.8:8671 243.8:8263";
+        // C: 99 lines, 633126
+        const C: &str = "2.9:850 2.9:2601 72.2:3066 72.2:7276 75.3:415 79.8:12523 86.9:12523 88.7:337 88.7:12523 94.1:3597 94.1:9157 95.5:12523 95.9:9475 96.7:7707 99.1:6975 102.7:724 103.5:1746 107.2:12523 108.7:994 112.5:10701 112.5:12523 116.9:3384 116.9:5160 117.8:12801 119.3:7984 120.8:6526 124.5:51 124.5:1608 124.6:9105 126.1:4039 131.3:8364 135.8:12801 138.7:9811 140.2:3318 144.0:4954 144.0:3439 144.0:9870 144.8:1272 147.8:46 152.2:1188 152.2:3027 152.9:12075 154.9:6907 155.2:2692 156.7:1459 161.4:11185 161.4:13011 162.0:4348 164.3:2181 164.9:13041 165.7:4312 167.3:811 168.8:5353 171.0:5998 171.0:7099 171.1:5197 171.9:12523 176.9:6682 176.9:184 177.0:8391 177.6:3852 179.1:5830 180.7:12523 182.2:6189 183.0:1897 186.7:4101 188.2:291 189.6:6900 191.1:388 192.6:8895 193.5:3451 194.9:8520 197.1:955 197.8:4285 199.3:7111 200.3:1099 204.6:13011 205.5:5886 206.2:13011 209.9:5128 209.9:5140 211.4:7093 212.1:8578 215.9:4816 215.9:12801 216.0:42 217.4:8026 218.8:7242 219.5:762 221.9:11067 227.9:3471 227.9:6450 232.4:12405 235.4:7534 236.2:13767 237.7:7918 242.4:12801 242.9:8671 243.7:8263";
+        // From 69 s on all three were recorded (the recording started there; two lines before
+        // it were on screen since the tracker's start and finished reading only then, in two of
+        // the windows).
+        let parse = |s: &str| -> Vec<(f64, u64)> { s.split(' ').map(|m| m.split_once(':').map(|(t, v)| (t.parse().unwrap(), v.parse().unwrap())).unwrap()).filter(|m: &(f64, u64)| m.0 >= 69.0).collect() };
+        let names = ["-Sandra-", "Holycashcow", "OnlyAutoHunt"];
+        let mut cs: Vec<Client> = [A, B, C]
+            .iter()
+            .zip(names)
+            .enumerate()
+            .map(|(i, (l, n))| {
+                let mut c = Client::new(i as isize + 1);
+                c.name = Some(n.to_string());
+                c.exp_log = parse(l).into();
+                c
+            })
+            .collect();
+        let read: Vec<u64> = cs.iter().map(|c| c.exp_log.iter().map(|m| m.1).sum()).collect();
+        let now = cs.iter().filter_map(|c| c.exp_log.back()).map(|m| m.0).fold(0.0, f64::max) + killshare::MISSED_AFTER + 1.0;
+        let all: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let others = |i: usize| -> Vec<String> { all.iter().filter(|n| *n != names[i]).cloned().collect() };
+        let partners: Vec<Vec<String>> = (0..3).map(others).collect();
+        let refs: Vec<&Client> = cs.iter().collect();
+        let taken = partner_lines(&refs, &partners.iter().map(Some).collect::<Vec<_>>(), &[true; 3], now);
+        let with: Vec<u64> = (0..3).map(|i| read[i] + taken[i].iter().map(|m| m.1).sum::<u64>()).collect();
+        eprintln!("gelesen {read:?}, mit den Zeilen der Partner {with:?}, übernommen {:?}", taken.iter().map(Vec::len).collect::<Vec<_>>());
+        // Every one gets lines from the others, and the three sums come within 2 % of each
+        // other (left: the same line read with another digit on one side, in a burst).
+        assert!((0..3).all(|i| !taken[i].is_empty()), "{taken:?}");
+        let (lo, hi) = (*with.iter().min().unwrap() as f64, *with.iter().max().unwrap() as f64);
+        let (rlo, rhi) = (*read.iter().min().unwrap() as f64, *read.iter().max().unwrap() as f64);
+        assert!(hi / lo < 1.02 && rhi / rlo > 1.05, "{read:?} {with:?}");
+        // Taken over, they are its lines: the next look takes nothing again.
+        for (c, t) in cs.iter_mut().zip(&taken) {
+            c.note_extra(now, &t.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>());
+        }
+        let refs: Vec<&Client> = cs.iter().collect();
+        let again = partner_lines(&refs, &partners.iter().map(Some).collect::<Vec<_>>(), &[true; 3], now + 5.0);
+        assert!(again.iter().all(Vec::is_empty), "{again:?}");
+        // A partner with an EXP bonus (Khabib_Normagomedov: +6.67 %) gets other values: nothing
+        // from him, nothing for him.
+        let mut bonus = Client::new(9);
+        bonus.name = Some("Khabib_Normagomedov".into());
+        bonus.exp_log = parse(C).iter().map(|m| (m.0 + 0.3, (m.1 as f64 * 1.0667) as u64)).collect();
+        let mut fresh = Client::new(1);
+        fresh.name = Some(names[0].into());
+        fresh.exp_log = parse(A).into();
+        let k = vec!["Khabib_Normagomedov".to_string()];
+        let s = vec![names[0].to_string()];
+        let none = partner_lines(&[&fresh, &bonus], &[Some(&k), Some(&s)], &[true; 2], now);
+        assert!(none.iter().all(Vec::is_empty), "{none:?}");
+    }
+
+    #[test]
     fn one_client_one_character() {
         let mut book = book();
         let mut c = Client::new(1);
@@ -9164,13 +9311,14 @@ mod tests {
             (r.ceil, r.cover) = (ceil, cover);
             let looks = r.run(5.7 * 3600.0);
             assert_eq!((r.level, r.level_ups.len()), (56, 2));
-            // EXP/h from the first half hour on (the bar needs a while to size the lines): within
-            // 5 % in the mean, 15 % at most.
+            // EXP/h is the lines added up, never sized by the bar: it shows what the battle log
+            // read (and the repeats estimated from the monsters dying), never more than the game
+            // gave.
             let errs: Vec<f64> = looks.iter().filter(|l| l.t >= 1800.0).filter_map(|l| Some(l.shown? / l.truth - 1.0)).collect();
-            let mean = errs.iter().map(|e| e.abs()).sum::<f64>() / errs.len() as f64;
-            let max = errs.iter().fold(0.0f64, |m, e| m.max(e.abs()));
-            eprintln!("EXP/h ({ceil}, {cover:?}): {} Blicke, im Mittel {:.1} %, höchstens {:.1} % daneben", errs.len(), mean * 100.0, max * 100.0);
-            assert!(mean < 0.05 && max < 0.15, "{mean} {max}");
+            let mean = errs.iter().sum::<f64>() / errs.len() as f64;
+            let max = errs.iter().fold(f64::MIN, |m, e| m.max(*e));
+            eprintln!("EXP/h ({ceil}, {cover:?}): {} Blicke, im Mittel {:+.1} %, höchstens {:+.1} % gegen das Spiel", errs.len(), mean * 100.0, max * 100.0);
+            assert!(max < 0.02 && mean < -0.05, "{mean} {max}");
             // "Level-Up in" against the time the level really took, from the first half hour on:
             // more than 20 minutes ahead within 10 % in the mean and 25 % at most (the pace of
             // the hour behind against the kills to come); nearer, the truth within the range,
@@ -9191,12 +9339,13 @@ mod tests {
             assert!(mean < 0.10 && max < 0.25, "{mean} {max}");
             assert_eq!(near_out, 0);
             // The level seen from start to end against the table: what EXP/h counted for it is
-            // the EXP the game gave, within 3 %.
+            // exactly the lines added up, read and estimated; the bar knows the rest.
             let done = r.done.iter().find(|d| d.run.level == 55).expect("Level 55 ganz gesehen");
             let dev = done.deviation().unwrap();
             eprintln!("Level 55 ({ceil}, {cover:?}): gezählt {:+.2} %, Kampflog gelesen {:.0} %, Balken {:+.2} %, verdeckt {:.1} h", dev * 100.0, done.run.read / done.need.unwrap() as f64 * 100.0, done.bar_deviation().unwrap() * 100.0, done.run.covered / 3600.0);
             assert!(done.complete() && done.checked(), "{done:?}");
-            assert!(dev.abs() < 0.03, "{dev}");
+            assert!((done.run.counted - done.run.read - done.run.estimated).abs() < 1.0, "{done:?}");
+            assert!(done.bar_deviation().unwrap().abs() < 0.03, "{done:?}");
             assert!(done.run.read < 0.9 * done.need.unwrap() as f64, "der Kampflog zeigt nur einen Teil");
             assert_eq!(done.run.covered > 0.0, cover.is_some());
             // The battle log shows three quarters per bar pixel: the table is not confirmed by
