@@ -41,6 +41,9 @@ pub struct Reply {
     /// The version players can update to, as the market server names it in every answer
     /// (`update::VERSION_HEADER`); for `update::hint`.
     pub version: Option<String>,
+    /// The same once it is tested on the server's PC (`update::READY_HEADER`), for automatic
+    /// updates.
+    pub tested: Option<String>,
 }
 
 /// The parts of an http(s) URL WinHTTP wants separately.
@@ -216,6 +219,7 @@ mod transport {
             let status = number_header(req.0, WINHTTP_QUERY_STATUS_CODE).ok_or(NetError::Offline)?;
             let retry_after = number_header(req.0, WINHTTP_QUERY_RETRY_AFTER).map(u64::from);
             let version = text_header(req.0, crate::update::VERSION_HEADER);
+            let tested = text_header(req.0, crate::update::READY_HEADER);
             let mut out = Vec::new();
             let mut buf = [0u8; 8192];
             loop {
@@ -226,7 +230,7 @@ mod transport {
                 }
                 out.extend_from_slice(&buf[..n as usize]);
             }
-            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version })
+            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested })
         }
     }
 }
@@ -276,9 +280,10 @@ mod transport {
         let mut resp = resp.map_err(map)?;
         let status = resp.status().as_u16();
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse().ok());
-        let version = resp.headers().get(crate::update::VERSION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let (version, tested) = (header(crate::update::VERSION_HEADER), header(crate::update::READY_HEADER));
         let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
-        Ok(Reply { status, body, retry_after, version })
+        Ok(Reply { status, body, retry_after, version, tested })
     }
 }
 

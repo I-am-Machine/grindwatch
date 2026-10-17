@@ -141,13 +141,54 @@ pub struct Options {
     pub limits: Limits,
     /// Where the daily copy goes (`None`: no copies).
     pub backup_dir: Option<PathBuf>,
+    /// The version of the tracker this server runs in, and how long its window must have run
+    /// before the same version on offer counts as tested here ([`Shared::tested`]).
+    pub version: String,
+    pub test_time: Duration,
 }
 
 impl Options {
     pub fn new(bind: &str, db: PathBuf, key: &str) -> Self {
         let backup_dir = db.parent().map(|p| p.join("markt-sicherung"));
-        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir }
+        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME }
     }
+}
+
+/// How long the window of the tracker on the server's PC must have run a release before the
+/// trackers of the players with automatic updates take it at once (the user on 2026-10-17: "2min
+/// nachdem es bei mir im test gelaufen ist ohne probleme"; before, they waited half an hour).
+pub const TEST_TIME: Duration = Duration::from_secs(120);
+
+/// The window's beats ([`window_alive`]) may pause this long and it still counts as running
+/// (frames come every half second, a busy one may take a few).
+const WINDOW_GAP: Duration = Duration::from_secs(10);
+
+/// When the window of this process drew first and last ([`window_alive`]), in milliseconds since
+/// `beat_base`; 0 for never.
+static WINDOW_FIRST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WINDOW_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn beat_base() -> Instant {
+    static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+/// The tracker's window beats, from every frame: the release it runs is tested once it has gone
+/// on for [`TEST_TIME`] without a pause longer than [`WINDOW_GAP`]. A window that hangs (1.3.109
+/// and 1.3.110 did at the start) never gets there, and its release does not go out by itself.
+pub fn window_alive() {
+    let now = Instant::now().saturating_duration_since(beat_base()).as_millis() as u64 + 1;
+    let last = WINDOW_LAST.swap(now, Ordering::SeqCst);
+    if last == 0 || now.saturating_sub(last) > WINDOW_GAP.as_millis() as u64 {
+        WINDOW_FIRST.store(now, Ordering::SeqCst);
+    }
+}
+
+/// How long the window has run without a pause, as of now; `None` when it does not run.
+fn window_running() -> Option<Duration> {
+    let now = Instant::now().saturating_duration_since(beat_base()).as_millis() as u64 + 1;
+    let (first, last) = (WINDOW_FIRST.load(Ordering::SeqCst), WINDOW_LAST.load(Ordering::SeqCst));
+    (first > 0 && now.saturating_sub(last) <= WINDOW_GAP.as_millis() as u64).then(|| Duration::from_millis(now.saturating_sub(first)))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2144,6 +2185,9 @@ struct Shared {
     /// Where the reports of market reading without a store row go (`markt-meldungen`); those of
     /// a map not read after a loading screen go beside it (`map-meldungen`).
     market_reports_dir: Option<PathBuf>,
+    /// This tracker's version and the time its window must run it (`Options::version`, `test_time`).
+    version: Option<String>,
+    test_time: Duration,
 }
 
 pub struct Server {
@@ -2171,6 +2215,8 @@ impl Server {
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
             market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
+            version: crate::update::Version::parse(&opts.version).map(|v| v.to_string()),
+            test_time: opts.test_time,
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2226,7 +2272,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let Ok(mut stream) = stream else { continue };
         if shared.conns.load(Ordering::SeqCst) >= shared.limits.max_conns {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref());
+            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref(), shared.tested().as_deref());
             continue;
         }
         shared.conns.fetch_add(1, Ordering::SeqCst);
@@ -2366,6 +2412,14 @@ impl Shared {
     fn offered(&self) -> Option<String> {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
+
+    /// The version on offer once it is tested here: it is the one this tracker runs, and the
+    /// tracker's window has run it for `test_time` (`window_running`). Named in `READY_HEADER`;
+    /// trackers with automatic updates then install it at once (`update::auto_due`).
+    fn tested(&self) -> Option<String> {
+        let offered = self.offered()?;
+        (self.version.as_deref() == Some(offered.as_str()) && window_running().is_some_and(|t| t >= self.test_time)).then_some(offered)
+    }
 }
 
 /// Update lines open at a time. They are not counted in `Limits::max_conns`, so trackers waiting
@@ -2397,9 +2451,12 @@ impl Drop for Line<'_> {
 /// as soon as the version on offer is another than `have`, else after `update::LINE_HOLD`, both
 /// times "204" with the version in the header like every answer. Without a release on offer it
 /// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
-/// the new one.
+/// the new one. A tracker that says which version it knows as tested here (`tested`, empty for
+/// none; from 1.3.125) is answered as soon as that changes too, with the tested one in
+/// `update::READY_HEADER`.
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
+    let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
     // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
     // list of trackers on this PC's market page.
     if let Some(install) = req.param("install") {
@@ -2419,6 +2476,9 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let until = Instant::now() + crate::update::LINE_HOLD;
     while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
         if shared.offered().is_some_and(|v| Some(v) != have) {
+            break;
+        }
+        if knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -2522,8 +2582,9 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// `offered`: the version on offer (`Shared::offered`), named in every answer.
-fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>) -> std::io::Result<()> {
+/// `offered`: the version on offer (`Shared::offered`), named in every answer; `tested`: the
+/// same once it is tested here (`Shared::tested`).
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -2536,6 +2597,9 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>) -
     }
     if let Some(v) = offered {
         head.push_str(&format!("{}: {}\r\n", crate::update::VERSION_HEADER, v));
+    }
+    if let Some(v) = tested {
+        head.push_str(&format!("{}: {}\r\n", crate::update::READY_HEADER, v));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -2664,7 +2728,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
         }
         Err(r) => r,
     };
-    let sent = write_response(&mut stream, &resp, shared.offered().as_deref()).is_ok();
+    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref()).is_ok();
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
@@ -2955,7 +3019,7 @@ mod tests {
     }
 
     fn opts(tag: &str, key: &str, limits: Limits) -> Options {
-        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None }
+        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME }
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
@@ -3797,11 +3861,14 @@ mod tests {
 
     /// The update line: a tracker whose first check is an hour away shows the button within
     /// seconds of a release, with no market traffic. Lines are held while nothing else is on
-    /// offer, answered at once for an older version, and leave the places for uploads free.
+    /// offer, answered at once for an older version, and leave the places for uploads free. The
+    /// release goes in by itself only once it is tested on the server's PC: the server runs it
+    /// (here 9.9.9, tested after no time at all) and its window beats; the line tells at once.
     #[test]
     fn the_update_line_brings_a_release_at_once() {
         use crate::update;
-        let with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        let mut with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        (with.version, with.test_time) = ("9.9.9".into(), Duration::ZERO);
         let rel = with.db.parent().unwrap().join("release");
         let srv = Server::start(with).unwrap();
         let url = format!("http://{}", srv.addr());
@@ -3849,11 +3916,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(u.state().available.as_ref().map(|r| r.version.to_string()), Some("9.9.9".to_string()));
-        // Automatic updates: since when it is on offer is known; with a store open, or in a run
-        // begun by an update before the half hour, nothing starts.
+        // Automatic updates: not before the server's window has run it.
         assert!(u.state().newer_since.is_some());
-        assert!(!u.auto(Instant::now(), true, false), "a store is open");
-        assert!(!u.auto(Instant::now(), false, true), "begun by an update: it waits");
+        assert_eq!(u.state().tested, None);
+        assert_eq!(get(&url, "/api/v1/health").tested, None);
+        assert!(!u.auto(true), "not tested on the server's PC yet");
+        window_alive();
+        let t = Instant::now();
+        while u.state().tested.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(10), "the line tells of the tested version: {:?}", u.state());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(u.state().tested.as_ref().map(|v| v.to_string()), Some("9.9.9".to_string()));
+        assert_eq!(get(&url, "/api/v1/health").tested.as_deref(), Some("9.9.9"), "every answer names it");
+        {
+            let s = u.state();
+            assert!(update::auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref()));
+        }
+        assert!(!u.auto(false), "a store is open: nothing starts");
         assert_eq!(u.state().install, update::Install::Idle);
 
         let t = Instant::now();

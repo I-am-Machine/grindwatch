@@ -7,7 +7,7 @@
 use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Pos2, RichText, Sense, Vec2};
-use grindwatch::update::{notes_plain, Install, Options, Updater, AFTER_UPDATE, AUTO_AFTER};
+use grindwatch::update::{notes_plain, Install, Options, Updater, AFTER_UPDATE};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,9 +33,6 @@ pub(super) struct UpdateUi {
     auto: bool,
     /// This PC runs the market server: its release script installs here, never the tracker.
     server_here: bool,
-    /// When this run began, and whether the player or Windows began it (not an update).
-    started: Instant,
-    fresh: bool,
     log: PathBuf,
 }
 
@@ -64,8 +61,6 @@ impl UpdateUi {
             asked: None,
             auto: cfg.auto_install,
             server_here: cfg.market.server_on,
-            started: Instant::now(),
-            fresh: !after,
             log,
         }
     }
@@ -99,9 +94,9 @@ impl App {
         // its map would be lost with the restart.
         if self.update.auto && !self.update.server_here {
             let quiet = !self.shared.lock().unwrap().market_busy;
-            if self.update.updater.auto(self.update.started, self.update.fresh, quiet) {
+            if self.update.updater.auto(quiet) {
                 let version = self.update.updater.state().available.as_ref().map(|r| r.version.to_string()).unwrap_or_default();
-                grindwatch::update::note(Some(&self.update.log), &format!("automatisch: Version {} wird installiert (kein Laden offen)", version));
+                grindwatch::update::note(Some(&self.update.log), &format!("automatisch: Version {} wird installiert (auf dem Server-PC getestet, kein Laden offen)", version));
                 // The player sees what happens.
                 self.update.panel = true;
             } else if self.update.updater.state().available.is_some() {
@@ -118,7 +113,7 @@ impl App {
         let tip = if self.update.server_here {
             "Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker."
         } else {
-            "Neue Versionen automatisch installieren: gleich nach dem Start sofort, sonst wenn eine Version eine halbe Stunde da ist, und nie, während ein Laden oder die Shop-Suche offen ist."
+            "Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 2 Minuten ohne Hänger gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist."
         };
         let mut on = self.update.auto && !self.update.server_here;
         let toggle = egui::Checkbox::new(&mut on, RichText::new("Auto-Update").font(reg(11.5)).color(MUTED));
@@ -134,12 +129,15 @@ impl App {
         if !self.update.auto || self.update.server_here || *install != Install::Idle {
             return;
         }
-        let since = self.update.updater.state().newer_since;
+        let tested = {
+            let s = self.update.updater.state();
+            grindwatch::update::auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref())
+        };
         let busy = self.shared.lock().unwrap().market_busy;
-        let text = match since.map(|t| AUTO_AFTER.saturating_sub(t.elapsed())) {
-            _ if busy => "Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.".to_string(),
-            Some(left) if left.as_secs() >= 60 => format!("Kommt von selbst in etwa {} Minuten, oder gleich mit dem Knopf.", left.as_secs().div_ceil(60)),
-            _ => "Kommt gleich von selbst.".to_string(),
+        let text = match () {
+            _ if busy => "Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.",
+            _ if tested => "Kommt gleich von selbst.",
+            _ => "Kommt von selbst, sobald sie auf dem Server-PC 2 Minuten ohne Hänger gelaufen ist, oder gleich mit dem Knopf.",
         };
         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
         ui.ctx().request_repaint_after(Duration::from_secs(5));

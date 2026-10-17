@@ -28,11 +28,14 @@
 //!   by itself a few times (`INSTALL_RETRIES`), until "Später".
 //! * Automatic (`Updater::auto`, the setting "Neue Versionen automatisch installieren", off until
 //!   the player turns it on): the same install without the click, only while no store or Shop
-//!   Search is open and no store row waits for its map (a restart there loses them). A version
-//!   found in the first minutes after the start goes in at once (`AUTO_START`); later one waits
-//!   `AUTO_AFTER` on offer, so a tracker restarts at most twice an hour on a day of many releases,
-//!   and a release mended within that time never reaches it. Not on the PC with the market
-//!   server, where the release script installs.
+//!   Search is open and no store row waits for its map (a restart there loses them), and only a
+//!   version tested on the PC of the market server: its tracker runs that version and its window
+//!   has gone on `market_server::TEST_TIME` (2 minutes) without hanging. The server names it in
+//!   `READY_HEADER`, the update line hears of it the moment it is so, and it goes in at once.
+//!   A version that hangs there (1.3.109) never goes out by itself. Until 1.3.124 a tracker
+//!   waited half an hour after a version came out (the user on 2026-10-17: "2min nachdem es bei
+//!   mir im test gelaufen ist ohne probleme"). Not on the PC with the market server, where the
+//!   release script installs.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
@@ -63,6 +66,9 @@ pub const URL_VAR: &str = "GRINDWATCH_UPDATE_URL";
 /// The header in every answer of the market server that names the version on offer (see
 /// `market_server`, `hint`).
 pub const VERSION_HEADER: &str = "X-Grindwatch-Version";
+/// The header that names the version on offer once it is tested on the server's PC (see
+/// `market_server::TEST_TIME`): automatic updates take only that one, at once.
+pub const READY_HEADER: &str = "X-Grindwatch-Tested";
 
 /// One small request (about 1.5 KB) an hour: a new version shows its button the same hour, not
 /// up to six hours later, which on a day of several releases left players without a button.
@@ -79,12 +85,6 @@ pub const HINT_GAP: Duration = Duration::from_secs(5 * 60);
 /// eight minutes in all, with a fresh check of what is on offer before every try. The player
 /// clicked once; a short outage of the server must not leave the update to a second click.
 pub const INSTALL_RETRIES: [Duration; 6] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(240)];
-/// Automatic installs (`Updater::auto`): a newer version found this soon after the start goes in
-/// at once (the player is just starting, nothing of the tracker's is under way yet).
-pub const AUTO_START: Duration = Duration::from_secs(180);
-/// Later, one goes in once it has been on offer this long: on 16.10.2026 63 versions came out, one
-/// every quarter hour, and a tracker restarting for each would lose a little every time.
-pub const AUTO_AFTER: Duration = Duration::from_secs(30 * 60);
 /// Longest wait for any single step of a request (connect, answer, next piece of a download).
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest the market server keeps an update line open without news (`listen`): then it answers
@@ -783,8 +783,11 @@ pub struct State {
     pub checked: Option<(chrono::DateTime<chrono::Local>, Result<(), UpdError>)>,
     /// A newer version that can be installed.
     pub available: Option<Release>,
-    /// Since when a newer version is on offer (the first one found this run, see `auto_due`).
+    /// Since when a newer version is on offer (the first one found this run).
     pub newer_since: Option<Instant>,
+    /// The version the market server names as tested on its PC (`READY_HEADER`), as the update
+    /// line last heard: automatic updates install only that one (`auto_due`).
+    pub tested: Option<Version>,
     pub install: Install,
     /// After a failed install that may pass (`UpdError::retryable`): when it is tried again by
     /// itself. `None` once the tries are used up or the player said "Später".
@@ -881,6 +884,7 @@ impl Updater {
             checked: None,
             available: None,
             newer_since: None,
+            tested: None,
             install: Install::Idle,
             retry_at: None,
             close_now: false,
@@ -933,12 +937,11 @@ impl Updater {
 
     /// The automatic install: with a newer version on offer and nothing installing, it starts
     /// when `auto_due` says so and the tracker is `quiet` (no store, no Shop Search, no store row
-    /// waiting for its map). `started`: when this run began; `fresh`: begun by the player or
-    /// Windows, not by an update. True when it started. Cheap: one lock.
-    pub fn auto(&self, started: Instant, fresh: bool, quiet: bool) -> bool {
+    /// waiting for its map). True when it started. Cheap: one lock.
+    pub fn auto(&self, quiet: bool) -> bool {
         let due = {
             let s = self.state();
-            s.available.is_some() && s.install == Install::Idle && quiet && auto_due(s.newer_since, started, Instant::now(), fresh)
+            s.install == Install::Idle && quiet && auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref())
         };
         if due {
             self.install();
@@ -1003,13 +1006,11 @@ impl Updater {
     }
 }
 
-/// Whether a newer version on offer since `since` (`State::newer_since`) goes in by itself now:
-/// found within `AUTO_START` of a `fresh` start, at once; else once it has been on offer
-/// `AUTO_AFTER`. A run begun by an update waits the whole time, so one release after another
-/// never restarts the tracker over and over.
-pub fn auto_due(since: Option<Instant>, started: Instant, now: Instant, fresh: bool) -> bool {
-    let Some(since) = since else { return false };
-    (fresh && since.saturating_duration_since(started) <= AUTO_START) || now.saturating_duration_since(since) >= AUTO_AFTER
+/// Whether the newer version on offer (`available`) goes in by itself now: when it is the one the
+/// market server names as tested on its PC (`tested`, see `READY_HEADER`), at once; any other
+/// never, however long it is on offer (the player's click still installs it).
+pub fn auto_due(available: Option<&Version>, tested: Option<&Version>) -> bool {
+    available.is_some_and(|a| Some(a) == tested)
 }
 
 /// The update line of a market server's release address ("…/api/v1/update/wait"); another source
@@ -1018,12 +1019,14 @@ fn line_url(url: &str) -> Option<String> {
     url.ends_with("/api/v1/update").then(|| format!("{}/wait", url))
 }
 
-/// One request of the update line: the version last heard of (`have`), and for the market
-/// server's list of trackers this one's version (`mine`), its installation and whether automatic
-/// updates are on (servers before 1.3.109 ignore them).
-fn line_query(url: &str, have: &Version, mine: &Version, report: Option<(String, bool)>) -> String {
+/// One request of the update line: the version last heard of (`have`) and the one last heard of
+/// as tested (`tested`, empty for none: the server answers when either changes), and for the
+/// market server's list of trackers this one's version (`mine`), its installation and whether
+/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.125 `tested`).
+fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>) -> String {
     let enc = crate::market_net::enc;
-    let mut q = format!("{}?have={}&mine={}", url, enc(&have.to_string()), enc(&mine.to_string()));
+    let tested = tested.map_or(String::new(), |t| t.to_string());
+    let mut q = format!("{}?have={}&tested={}&mine={}", url, enc(&have.to_string()), enc(&tested), enc(&mine.to_string()));
     if let Some((install, auto)) = report {
         q.push_str(&format!("&install={}&auto={}", enc(&install), if auto { 1 } else { 0 }));
     }
@@ -1049,8 +1052,27 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
         let asked = Instant::now();
         // Taken on its own: a lock taken inside the request stays until the answer, the whole
         // hold, and the window and the check wait for it (1.3.109 and 1.3.110 hung at the start).
-        let report = updater.state().report.clone();
-        let reply = crate::market_net::get(&line_query(url, &have, &current, report), &[], LINE_HOLD + TIMEOUT);
+        let (report, tested) = {
+            let s = updater.state();
+            (s.report.clone(), s.tested.clone())
+        };
+        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report), &[], LINE_HOLD + TIMEOUT);
+        // The version tested on the server's PC, as this answer names it: news too.
+        let news = match &reply {
+            Ok(r) if r.status == 200 || r.status == 204 => {
+                let now_tested = r.tested.as_deref().and_then(Version::parse);
+                let changed = now_tested != tested;
+                if changed {
+                    if let Some(t) = &now_tested {
+                        note(log, &format!("Leitung zum Marktserver: Version {} ist auf dem Server-PC getestet", t));
+                    }
+                    // The window looks at it within 20 seconds (`update_ui`), no wake needed.
+                    updater.state().tested = now_tested;
+                }
+                changed
+            }
+            _ => false,
+        };
         let wait = match reply {
             Ok(r) if r.status == 200 || r.status == 204 => match r.version.as_deref().and_then(Version::parse).filter(|v| *v != have) {
                 // A newer version than this one, not found by the check (the server restarting).
@@ -1062,7 +1084,7 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
                 }
                 // Nothing new after the hold. An answer at once without news (something in
                 // between that does not hold) must not turn into a request per moment.
-                None if asked.elapsed() < LINE_HOLD / 2 => failed(&mut pause),
+                None if !news && asked.elapsed() < LINE_HOLD / 2 => failed(&mut pause),
                 None => {
                     pause = LINE_RETRY;
                     Duration::ZERO
@@ -1287,10 +1309,10 @@ mod tests {
     fn the_update_line_says_who_asks() {
         let v = |s: &str| Version::parse(s).unwrap();
         let url = "https://x.example/api/v1/update/wait";
-        assert_eq!(line_query(url, &v("1.3.110"), &v("1.3.108"), None), "https://x.example/api/v1/update/wait?have=1.3.110&mine=1.3.108");
+        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108");
         assert_eq!(
-            line_query(url, &v("1.3.108"), &v("1.3.108"), Some(("b382af66".into(), true))),
-            "https://x.example/api/v1/update/wait?have=1.3.108&mine=1.3.108&install=b382af66&auto=1"
+            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true))),
+            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1"
         );
     }
 
@@ -1321,20 +1343,15 @@ mod tests {
         drop(conn);
     }
 
-    /// Found in the first minutes of a start by the player: at once. Found later, or after a
-    /// start by an update: once it has been on offer half an hour. Nothing on offer: never.
+    /// Only the version tested on the server's PC goes in by itself, at once; another one on
+    /// offer never (a newer one came out and is not tested yet), nothing on offer never.
     #[test]
-    fn automatic_installs_wait_unless_just_started() {
-        let started = Instant::now();
-        let at = |secs: u64| started + Duration::from_secs(secs);
-        assert!(!auto_due(None, started, at(5000), true));
-        // Found 60 s after the start.
-        assert!(auto_due(Some(at(60)), started, at(61), true));
-        assert!(!auto_due(Some(at(60)), started, at(61), false), "a run begun by an update waits");
-        assert!(auto_due(Some(at(60)), started, at(60 + 30 * 60), false));
-        // Found an hour into the run: half an hour later, not before.
-        assert!(!auto_due(Some(at(3600)), started, at(3600 + 29 * 60), true));
-        assert!(auto_due(Some(at(3600)), started, at(3600 + 30 * 60), true));
+    fn automatic_installs_take_the_tested_version_only() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(auto_due(Some(&v("1.3.124")), Some(&v("1.3.124"))));
+        assert!(!auto_due(Some(&v("1.3.124")), None), "not tested yet");
+        assert!(!auto_due(Some(&v("1.3.125")), Some(&v("1.3.124"))), "a newer one, not tested yet");
+        assert!(!auto_due(None, Some(&v("1.3.124"))), "nothing on offer");
     }
 
     /// A release as `GET /repos/I-am-Machine/grindwatch/releases/latest` returns it
