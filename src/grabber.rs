@@ -312,7 +312,18 @@ mod fake {
         /// Client size of each window: the size of its first frame.
         sizes: Vec<(u32, u32)>,
         secs: f64,
-        t0: Instant,
+        /// When the first picture was asked for: the pictures go on from then, not from the start
+        /// of the program, which takes a few seconds before it looks at a window at all.
+        t0: Option<Instant>,
+        /// `GRINDWATCH_FAKE_LOOKS`: each picture stays for this many looks instead of `secs`
+        /// seconds, so a replay goes in step with the program however busy the PC is (the battle
+        /// log is learnt over the first reads, in seconds that grow with the load); and the looks
+        /// so far per window. A look is a read of a part of the window holding the point in
+        /// `GRINDWATCH_FAKE_LOOK_AT` ("x,y"; the battle log's reads), else a read of the whole
+        /// window.
+        looks: Option<u32>,
+        look_at: Option<(i32, i32)>,
+        seen: Vec<u32>,
         cache: Vec<Option<(usize, Rgba)>>,
     }
 
@@ -340,13 +351,18 @@ mod fake {
                 .collect();
             let secs = std::env::var("GRINDWATCH_FAKE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
             let sizes = dirs.iter().map(|frames| png_size(&frames[0]).unwrap_or((0, 0))).collect();
+            let looks = std::env::var("GRINDWATCH_FAKE_LOOKS").ok().and_then(|s| s.parse().ok()).filter(|n: &u32| *n > 0);
+            let look_at = std::env::var("GRINDWATCH_FAKE_LOOK_AT").ok().and_then(|s| {
+                let (x, y) = s.split_once(',')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            });
             let n = dirs.len();
-            Some(Self { dirs, sizes, secs, t0: Instant::now(), cache: vec![None; n] })
+            Some(Self { dirs, sizes, secs, t0: None, looks, look_at, seen: vec![0; n], cache: vec![None; n] })
         }
 
         /// No windows at all (the folder is missing).
         pub fn none() -> Self {
-            Self { dirs: Vec::new(), sizes: Vec::new(), secs: 1.0, t0: Instant::now(), cache: Vec::new() }
+            Self { dirs: Vec::new(), sizes: Vec::new(), secs: 1.0, t0: None, looks: None, look_at: None, seen: Vec::new(), cache: Vec::new() }
         }
 
         pub fn windows(&self) -> Vec<GameWin> {
@@ -356,7 +372,28 @@ mod fake {
         pub fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
             let i = (id - 1) as usize;
             let frames = self.dirs.get(i)?;
-            let idx = ((self.t0.elapsed().as_secs_f64() / self.secs) as usize).min(frames.len() - 1);
+            let t0 = *self.t0.get_or_insert_with(Instant::now);
+            let idx = match self.looks {
+                Some(per) => {
+                    let idx = (self.seen[i] / per) as usize;
+                    let whole = (x, y) == (0, 0) && (w, h) == self.sizes[i];
+                    let look = match self.look_at {
+                        Some((px, py)) => !whole && (x..x + w as i32).contains(&px) && (y..y + h as i32).contains(&py),
+                        None => whole,
+                    };
+                    if look {
+                        self.seen[i] += 1;
+                        // Every window's last picture looked at as often as the others: the test
+                        // has seen it all (`testlauf-bilder-gezeigt` in the data folder).
+                        if self.dirs.iter().zip(&self.seen).all(|(d, n)| *n >= d.len() as u32 * per) {
+                            let _ = std::fs::write(grindwatch::config::data_dir().join("testlauf-bilder-gezeigt"), b"");
+                        }
+                    }
+                    idx
+                }
+                None => (t0.elapsed().as_secs_f64() / self.secs) as usize,
+            }
+            .min(frames.len() - 1);
             let fresh = !matches!(&self.cache[i], Some((c, _)) if *c == idx);
             if fresh {
                 self.cache[i] = Some((idx, load_png_rgba(&frames[idx]).ok()?));

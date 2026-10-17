@@ -172,14 +172,19 @@ impl Place {
     /// every run took its full time, 75 s, though the rows arrive within seconds.
     fn run(&self, root: &Path, secs: u32, seen: impl Fn(&Place) -> bool) -> i32 {
         let each = std::fs::read_to_string(root.join("sekunden.txt")).unwrap();
+        let looks = std::fs::read_to_string(root.join("blicke.txt")).unwrap_or_default();
+        let look_at = std::fs::read_to_string(root.join("blick-auf.txt")).unwrap_or_default();
         let end = self.home.join("testlauf-ende");
         let _ = std::fs::remove_file(&end);
+        let _ = std::fs::remove_file(self.home.join("testlauf-bilder-gezeigt"));
         let _ = std::fs::remove_file(self.home.join("testlauf-ergebnis.json"));
         let mut child = Command::new(exe())
             .args(["--testlauf", &secs.to_string()])
             .env("GRINDWATCH_HOME", &self.home)
             .env("GRINDWATCH_FAKE_WINDOWS", root)
             .env("GRINDWATCH_FAKE_SECS", each.trim())
+            .env("GRINDWATCH_FAKE_LOOKS", looks.trim())
+            .env("GRINDWATCH_FAKE_LOOK_AT", look_at.trim())
             .envs(self.front.map(|n| ("GRINDWATCH_FAKE_FRONT", n.to_string())))
             .env_remove("GRINDWATCH_MARKET_URL")
             .spawn()
@@ -532,4 +537,44 @@ fn offers_of_the_shop_search_arrive_with_their_shops() {
     // Converters for 23,000 z, may come too.
     let shown = |r: &&Row| want.iter().any(|(s, i, pr)| r.shop == *s && r.item == *i && r.price == *pr) || (r.shop == "Ele Converter!!" && r.item == "Elemental Converter (Fire)" && r.price == 23_000);
     assert!(offers.iter().all(shown), "nicht im Fenster: {:?}", offers.iter().filter(|r| !shown(r)).collect::<Vec<_>>());
+}
+
+/// EXP from the battle log over time (Knechtus_Maximus in Nordfeld Cave 2F, autohunt in a party,
+/// 17.10.2026 23:04, classic look; `debug/killprobe.flag`). The client's frame of 23:04:25 with
+/// its battle log ("Kampfmeldung", six lines) as it stood in 16 frames of the next 26 seconds,
+/// each put at its place (0, 940): every step one kill more, a base and a job line. The lines of
+/// the first frame were there before and count nothing; the 15 kills after it, read from the
+/// pictures, give 93,790 base and 18,760 job EXP, the same base value three times (12,523) and
+/// another twice (5,074), each a kill of its own.
+#[test]
+fn exp_of_the_battle_log_is_added_up_line_by_line() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("kampflog");
+    let base = fixture("jagd_kampflog_basis.png");
+    // The pictures go on by the program's reads of the battle log, 2 each, not by the clock: it
+    // learns the log over its first reads (seconds that grow with the PC's load; what scrolls in
+    // before that it never saw), so the first state stays for 5 x 2 of them, and the last for 3 x
+    // 2 (a line counts once reads agree). The run ends once the last had its reads
+    // (`testlauf-bilder-gezeigt`).
+    let frames: Vec<Rgba> = [0, 0, 0, 0, 0]
+        .into_iter()
+        .chain(1..16)
+        .chain([15, 15])
+        .map(|i| {
+            let mut f = base.clone();
+            paste(&mut f, &fixture(&format!("jagd_kampflog_{i:02}.png")), 0, 940);
+            f
+        })
+        .collect();
+    let root = p.window(&frames, 1.0);
+    std::fs::write(root.join("blicke.txt"), "2").unwrap();
+    std::fs::write(root.join("blick-auf.txt"), "60,1000").unwrap();
+    let code = p.run(&root, 240, |p| p.home.join("testlauf-bilder-gezeigt").exists());
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["name"], serde_json::json!(real("Brutalus_Maximus")), "{c}");
+    assert_eq!(c["map"].as_str(), Some("Nordfeld Cave 2F"), "{c}");
+    assert_eq!((c["base_exp"].as_u64(), c["job_exp"].as_u64(), c["kills"].as_u64()), (Some(93_790), Some(18_760), Some(15)), "{c}");
 }
