@@ -1936,10 +1936,20 @@ const PRICE_COMMA: [&str; 4] = [".#", ".#", ".#", "#."];
 /// digits leave too little of the blue in the price's rows ("Taming Ring 1,349,000 Z" in
 /// 179708_panel.png), and no price is drawn in that blue.
 pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
+    price_scan(crop).0
+}
+
+/// [`price_cells`], and where a price shows its "Z" and its last digits but runs on to the left
+/// into something no digit is: the mouse cursor (or a tooltip) over its first digits. Such a
+/// price is dropped, but what is left of it reads as a price of its own to the OCR: Swallex's
+/// client sent Usnea's Shark Family Card (8,998,000 z) at 998,000 z and at 98,000 z on
+/// 17.10.2026 at 14:31, as the cursor moved over its first digits. The places of the digits
+/// read and the "Z" (see [`without_cut_prices`]).
+pub fn price_scan(crop: &Rgba) -> (Vec<PriceCell>, Vec<Rect>) {
     use crate::inventory::GLYPHS;
     let (w, h) = (crop.w as i32, crop.h as i32);
     if w < 24 || h < 12 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut ink = vec![false; (w * h) as usize];
     for y in 0..h {
@@ -1952,6 +1962,7 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
     let fits = |x0: i32, y0: i32, rows: &[&str]| rows.iter().enumerate().all(|(dy, r)| r.bytes().enumerate().all(|(dx, c)| (c == b'#') == at(x0 + dx as i32, y0 + dy as i32)));
     let col = |x: i32, y: i32| (0..11).any(|d| at(x, y + d));
     let mut out = Vec::new();
+    let mut cut = Vec::new();
     for y in 1..h - 10 {
         for x in 1..w - 7 {
             if !at(x, y) || !fits(x, y, &PRICE_Z) {
@@ -2001,13 +2012,17 @@ pub fn price_cells(crop: &Rgba) -> Vec<PriceCell> {
                     break true;
                 }
             };
+            let rect = Rect { x: left as u32, y: y as u32, w: (x + 6 - left) as u32, h: 11 };
+            if !whole && text.chars().any(|c| c.is_ascii_digit()) {
+                cut.push(rect);
+            }
             let value = if whole { number_value(&text, 1).filter(|&(v, grouped)| v > 0 && v <= MAX_PRICE && (grouped || v < 1000)) } else { None };
             if let Some((value, _)) = value {
-                out.push(PriceCell { rect: Rect { x: left as u32, y: y as u32, w: (x + 6 - left) as u32, h: 11 }, value });
+                out.push(PriceCell { rect, value });
             }
         }
     }
-    out
+    (out, cut)
 }
 
 /// A word the OCR made of a price: digits in it, a lone z, or a few of the signs it reads the
@@ -2047,27 +2062,7 @@ pub fn with_pixel_prices(lines: &mut Vec<TextLine>, cells: &[PriceCell]) {
         if agrees {
             continue;
         }
-        for &i in &on {
-            let l = &mut lines[i];
-            if l.x >= x0 - 8.0 {
-                gone[i] = true;
-                continue;
-            }
-            // A name with the price misread after it: only words as far right as the price may go.
-            let right = ((l.x + l.w - x0) / l.w.max(1.0) * l.text.chars().count() as f32).ceil() as usize + 2;
-            let mut words: Vec<&str> = l.text.split_whitespace().collect();
-            let mut cut = 0;
-            while let Some(w) = words.last() {
-                if cut + w.chars().count() > right || !priceish(w) {
-                    break;
-                }
-                cut += w.chars().count() + 1;
-                words.pop();
-            }
-            l.text = words.join(" ");
-            l.w = (x0 - 2.0 - l.x).max(1.0);
-            gone[i] = l.text.is_empty();
-        }
+        drop_price_words(lines, &mut gone, &on, x0, 8.0);
         let name = (0..lines.len())
             .filter(|&i| !gone[i])
             .map(|i| &lines[i])
@@ -2083,6 +2078,57 @@ pub fn with_pixel_prices(lines: &mut Vec<TextLine>, cells: &[PriceCell]) {
     });
     lines.extend(add);
 }
+
+/// What the OCR read at a price's place starting at `x0` out of `lines` (the lines `on` it): a
+/// line that starts there, or up to `reach` pixels left of it, goes; one that starts further left
+/// (a name with the price misread after it) keeps its words left of the price.
+fn drop_price_words(lines: &mut [TextLine], gone: &mut [bool], on: &[usize], x0: f32, reach: f32) {
+    for &i in on {
+        let l = &mut lines[i];
+        if l.x >= x0 - reach {
+            gone[i] = true;
+            continue;
+        }
+        // A name with the price misread after it: only words as far right as the price may go.
+        let right = ((l.x + l.w - x0) / l.w.max(1.0) * l.text.chars().count() as f32).ceil() as usize + 2;
+        let mut words: Vec<&str> = l.text.split_whitespace().collect();
+        let mut cut = 0;
+        while let Some(w) = words.last() {
+            if cut + w.chars().count() > right || !priceish(w) {
+                break;
+            }
+            cut += w.chars().count() + 1;
+            words.pop();
+        }
+        l.text = words.join(" ");
+        l.w = (x0 - 2.0 - l.x).max(1.0);
+        gone[i] = l.text.is_empty();
+    }
+}
+
+/// The OCR's prices at the places where the pixels show a price cut on its left ([`price_scan`]:
+/// the cursor over its first digits) out of `lines`: what the OCR reads there is the rest of the
+/// price ("998,000 z" and "98,000 z" for 8,998,000 z), never the price. The row goes without a
+/// price until a read shows it whole. Reaches further left than [`with_pixel_prices`]: the
+/// digits the cursor covers in part are no digits to the pixels, but may be to the OCR.
+pub fn without_cut_prices(lines: &mut Vec<TextLine>, cuts: &[Rect]) {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let mut gone = vec![false; lines.len()];
+    for c in cuts {
+        let (x0, x1, ccy) = (c.x as f32, (c.x + c.w) as f32, c.y as f32 + 5.5);
+        let on: Vec<usize> = (0..lines.len()).filter(|&i| !gone[i] && (cy(&lines[i]) - ccy).abs() <= 12.0 && lines[i].x < x1 + 4.0 && lines[i].x + lines[i].w > x0 - 2.0).collect();
+        drop_price_words(lines, &mut gone, &on, x0, CUT_REACH);
+    }
+    let mut i = 0;
+    lines.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+}
+
+/// How far left of a cut price's first digit read a line of the OCR may start and still be no
+/// more than that price: two digits and a comma under the cursor.
+const CUT_REACH: f32 = 16.0;
 
 fn with_commas(v: u64) -> String {
     zeny(v).replace('.', ",")
@@ -2135,7 +2181,7 @@ pub struct TitleRead {
 pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
     let band = picked_band(crop);
     let mut pic = panel_for_ocr(crop, band);
-    let prices = price_cells(&pic);
+    let (prices, cut) = price_scan(&pic);
     // The stack counts over the icons come from the pixels and leave the OCR's picture.
     let counts: Vec<(PriceCell, u32)> = prices
         .iter()
@@ -2148,6 +2194,7 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
         })
         .collect();
     let mut lines = ocr(&pic)?;
+    without_cut_prices(&mut lines, &cut);
     with_pixel_prices(&mut lines, &prices);
     let equipped = equipped_areas(crop);
     lines.retain(|l| !on_equipped(crop, &equipped, l));
@@ -3372,12 +3419,16 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> (Vec<String>, bool) {
         rows.push(row);
     }
     rows.sort_by(|a, b| cy(a[0]).total_cmp(&cy(b[0])));
-    // The boxes: rows 15 px apart go together. (top, one row of text only, the option)
+    // The boxes: rows 15 px apart go together, starting where the box's first row does (a
+    // wrapped option goes on at the box's left edge). Not a market sign's text the window lets
+    // through beside the box: "Non" 31 px left of "Physical Damage to Normal Enemies +5%" and
+    // 8 px lower made one box of the two, no option, and Jaypie's +10 Wire Whip went out with two
+    // of its three options (17.10.2026 14:42:17). (top, one row of text only, the option)
     let mut boxes: Vec<(f32, bool, Option<String>)> = Vec::new();
     let mut i = 0;
     while i < rows.len() {
         let mut j = i + 1;
-        while j < rows.len() && cy(rows[j][0]) - cy(rows[j - 1][0]) <= 20.0 {
+        while j < rows.len() && cy(rows[j][0]) - cy(rows[j - 1][0]) <= 20.0 && (rows[j][0].x - rows[i][0].x).abs() <= 6.0 {
             j += 1;
         }
         // A line as tall as two rows is a box's whole text (see `read_option_boxes`).
@@ -4008,6 +4059,29 @@ struct Session {
     /// one picked), with their slots: when the store closes, one goes to the last piece of its
     /// item without a window (see [`last_windows`]).
     strays: Vec<(ItemInfo, Option<SlotRead>)>,
+    /// Crafted rows whose maker the client showed only as its stand-in so far
+    /// ([`crate::market::nameless_maker`]): they become pieces once a read shows the maker;
+    /// those still waiting when the store closes are noted.
+    maker_wait: Vec<MakerWait>,
+}
+
+/// A crafted row of a store whose maker the client had not loaded yet (see [`Session::maker_wait`]).
+#[derive(Clone, Debug)]
+struct MakerWait {
+    /// The item ("Embryo"), or for a row that cut the maker's name ([`CutRow`]) the name as shown.
+    item: String,
+    price: u64,
+    cut: bool,
+}
+
+/// Notes a crafted row whose maker the client shows as its stand-in ("Nameless") as waiting for
+/// the maker, once per store visit.
+fn wait_for_maker(s: &mut Session, r: &StoreRow, cut: bool, out: &mut Outcome) {
+    if s.maker_wait.iter().any(|w| w.item == r.item && w.price == r.price && w.cut == cut) {
+        return;
+    }
+    s.maker_wait.push(MakerWait { item: r.item.clone(), price: r.price, cut });
+    out.notes.push(format!("zurückgehalten: Hersteller vom Client noch nicht geladen (\"Nameless\"): {} ({} z)", r.item, zeny(r.price)));
 }
 
 /// A piece of equipment in a store: a row of an item that can carry random options or
@@ -4657,7 +4731,7 @@ fn piece_row(p: &Piece) -> StoreRow {
         if p.cut.is_some() && !c.item.is_empty() {
             row.item = c.item.clone();
         }
-        affixes.push(format!("Hergestellt von {}", c.maker));
+        affixes.push(format!("{}{}", crate::market::MADE_BY, c.maker));
         affixes.extend(c.stars.iter().chain(c.element.iter()).cloned());
     }
     if let Some((options, cards)) = &p.window {
@@ -4935,6 +5009,10 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
     if !s.undecided.is_empty() {
         out.notes.push(format!("verworfen: ein Lesen des Ladens, bevor die Itembeschreibungen gelesen waren ({} Zeilen)", s.undecided.len()));
     }
+    if !s.maker_wait.is_empty() {
+        let text: Vec<String> = s.maker_wait.iter().map(|w| format!("{} ({} z)", w.item, zeny(w.price))).collect();
+        out.notes.push(format!("verworfen: {} hergestellte Zeilen, kein Lesen zeigte den Hersteller (der Client zeigte \"Nameless\"): {}", text.len(), text.join(", ")));
+    }
     // Rows and pieces no read named the merchant with: the server keeps no price without one.
     let unnamed: Vec<String> = s
         .nameless
@@ -5069,7 +5147,7 @@ fn maker_key(m: &str) -> String {
 /// number of pieces. While the client's descriptions are being read (`ready` false), a row they
 /// have to tell goes nowhere yet: the read waits in the session ([`Session::undecided`]).
 /// Returns the piece of each row of `rows`, and of each crafted row (`crafted`, then `cut`: those
-/// whose row cut the maker's name).
+/// whose row cut the maker's name; none while the client shows its maker as "Nameless").
 #[allow(clippy::too_many_arguments)]
 fn take_rows(
     s: &mut Session,
@@ -5081,7 +5159,7 @@ fn take_rows(
     cut: &[(StoreRow, CutRow)],
     next: &mut u64,
     out: &mut Outcome,
-) -> (Vec<Option<u64>>, Vec<u64>) {
+) -> (Vec<Option<u64>>, Vec<Option<u64>>) {
     let mut plain = Vec::new();
     let mut ids = Vec::new();
     let mut undecided = Vec::new();
@@ -5127,14 +5205,32 @@ fn take_rows(
         }
     }
     let mut crafted_ids = Vec::new();
+    // A crafted row whose maker the client has not loaded yet ("Nameless") is no piece: a read
+    // a moment later shows the maker, and that row is the piece.
     for (k, (r, c)) in crafted.iter().enumerate() {
+        if crate::market::nameless_maker(&c.maker) {
+            wait_for_maker(s, r, false, out);
+            crafted_ids.push(None);
+            continue;
+        }
         let nth = crafted[..k].iter().filter(|(o, oc)| o.item == r.item && o.price == r.price && maker_key(&oc.maker) == maker_key(&c.maker)).count();
-        crafted_ids.push(add_piece(s, r.clone(), nth, Some(c.clone()), None, next, out));
+        crafted_ids.push(Some(add_piece(s, r.clone(), nth, Some(c.clone()), None, next, out)));
     }
     for (k, (r, c)) in cut.iter().enumerate() {
+        if crate::market::nameless_maker(&c.name.maker) {
+            wait_for_maker(s, r, true, out);
+            crafted_ids.push(None);
+            continue;
+        }
         let nth = cut[..k].iter().filter(|(o, _)| o.item == r.item && o.price == r.price).count();
-        crafted_ids.push(add_piece(s, r.clone(), nth, Some(c.crafted()), Some(c.clone()), next, out));
+        crafted_ids.push(Some(add_piece(s, r.clone(), nth, Some(c.crafted()), Some(c.clone()), next, out)));
     }
+    // Rows that waited for their maker and whose piece a read with the maker made since: the
+    // same item, or for a row cut short on one side the same price (the whole maker may cut a
+    // row the stand-in did not, or the other way round: a forged Stunner at 65.000.000 z,
+    // 17.10.2026 14:27:20).
+    let pieces = &s.pieces;
+    s.maker_wait.retain(|w| !pieces.iter().any(|p| p.crafted.is_some() && p.row.price == w.price && (w.cut || p.cut.is_some() || p.row.item == w.item)));
     // The read waits for the descriptions as a whole (rows and pieces already taken are not
     // taken twice); a later read of the store takes its place.
     if undecided.is_empty() {
@@ -5157,7 +5253,8 @@ fn may_show(p: &Piece, info: &ItemInfo) -> bool {
     let (Some(c), Some(m)) = (&p.crafted, &info.maker) else {
         return p.crafted.is_none() && info.maker.is_none() && same_piece(&p.row.item, &info.item);
     };
-    if c.stars != info.stars || c.element != info.element {
+    // A window whose maker the client has not loaded yet tells no piece's.
+    if c.stars != info.stars || c.element != info.element || crate::market::nameless_maker(m) {
         return false;
     }
     let (refine, base) = split_refine(&info.item);
@@ -5933,6 +6030,7 @@ impl ShopWatch {
                         slots_needed: !self.slots_off && enchant_pictures().is_some(),
                         unread: Vec::new(),
                         strays: Vec::new(),
+                        maker_wait: Vec::new(),
                     }
                 }
             };
@@ -5987,7 +6085,7 @@ impl ShopWatch {
             s.picked_piece = scan
                 .selected
                 .and_then(|i| ids.get(i).copied().flatten())
-                .or_else(|| made.iter().zip(&crafted_ids).find(|(c, _)| c.0.lines.iter().any(|i| band_lines.contains(i))).map(|(_, id)| *id));
+                .or_else(|| made.iter().zip(&crafted_ids).find(|(c, _)| c.0.lines.iter().any(|i| band_lines.contains(i))).and_then(|(_, id)| *id));
             let row_lines: Vec<&[usize]> = scan.rows.iter().map(|r| &r.lines[..]).chain(made.iter().map(|c| &c.0.lines[..])).collect();
             s.content = rows_part(&lines, &row_lines, &area);
             s.content_fp = parts_fp(frame, &s.content);
@@ -6112,8 +6210,18 @@ impl ShopWatch {
             let same = prev.as_ref().is_some_and(|l| l.item_fp.is_some() && parts_fp(frame, &l.item_parts) == l.item_fp);
             // A window that shows what the one read there before showed (the same title, the
             // same options or some of them) may be that window, covered by the cursor or drawn
-            // anew: it appeared when that one did.
-            let alike = prev.as_ref().and_then(|l| l.info.as_ref()).is_some_and(|old| old.item == i.item && (old.affixes.iter().all(|a| i.affixes.contains(a)) || i.affixes.iter().all(|a| old.affixes.contains(a))));
+            // anew: it appeared when that one did. Not when its slots show other pictures than
+            // that window's or its piece's: then the client put another row's window in its
+            // place without closing it. Items without options all look alike but for their
+            // slots: MoneyInTheBank's three Subjugation Team's Rings (17.10.2026 14:35:41), the
+            // window of the one at 2.200.000 z took the pick of the one at 1.000.000 z opened
+            // before, and its "AGI +1" fit none of that one's slots: no ring went out.
+            let other_slots = slot_read.as_ref().and_then(|r| r.slots).is_some_and(|now| {
+                let piece = prev.as_ref().and_then(|l| l.item).and_then(|(id, _)| id).and_then(|id| self.session.as_ref()?.pieces.iter().find(|p| p.id == id)?.slots);
+                let then = prev.as_ref().and_then(|l| l.slots.as_ref()).and_then(|r| r.slots);
+                [piece, then].into_iter().flatten().any(|old| old != now)
+            });
+            let alike = !other_slots && prev.as_ref().and_then(|l| l.info.as_ref()).is_some_and(|old| old.item == i.item && (old.affixes.iter().all(|a| i.affixes.contains(a)) || i.affixes.iter().all(|a| old.affixes.contains(a))));
             if same || alike {
                 look_sight = prev.as_ref().and_then(|l| l.sight);
                 look_pick = prev.as_ref().and_then(|l| l.pick);
@@ -6729,6 +6837,32 @@ impl SearchWatch {
         let row = StoreRow { lines: Vec::new(), ..with_window(base, &x.info) };
         ok.then(|| (SearchOffer { kind, shop: r.shop.clone(), row }, pick, sig.clone()))
     }
+
+    /// [`SearchWatch::tie`] where the search changed since it was read (the mouse moved over it):
+    /// the row picked now as [`SearchWatch::picked_in`] tells it from the frame.
+    fn tie_moved(&self, r: &SearchRow, now: f64, gear: fn(&str) -> Option<bool>) -> Option<(SearchOffer, SearchPick, String)> {
+        let sig = self.last_item.as_ref()?;
+        let x = self.seen.iter().find(|x| &x.sig == sig)?;
+        let kind = self.kind?;
+        let pick = search_pick(r);
+        let ok = !x.taken && now - x.at <= SEARCH_TIE_SECS && x.pick.as_ref() == Some(&pick) && same_piece(&r.row.item, &x.info.item) && search_gear(r, gear) != Some(false);
+        let row = StoreRow { lines: Vec::new(), ..with_window(r.row.clone(), &x.info) };
+        ok.then(|| (SearchOffer { kind, shop: r.shop.clone(), row }, pick, sig.clone()))
+    }
+
+    /// The row picked in `frame` where the search changed since it was read: the row on light
+    /// blue now where the search was read, a row the reads of its page confirmed, whose price the
+    /// pixels show there now. The mouse rests on the search while the item window opens, and the
+    /// game's tooltip moves with it: Jaypie's search changed between nearly every two scans
+    /// (17.10.2026 14:42:58), so a piece whose row had to be read in the same picture as its item
+    /// window (for its slots too) went nowhere.
+    fn picked_in(&self, frame: &Rgba) -> Option<SearchRow> {
+        let k = self.key?;
+        let crop = frame.crop(k.x as i32, k.y as i32, k.w, k.h);
+        let index = search_picked(&crop, self.head)?;
+        let row = self.rows.iter().zip(&self.sure).find(|(r, &sure)| sure && r.index == index).map(|(r, _)| r).or_else(|| self.page.iter().find(|r| r.index == index))?;
+        (search_pixel_price(&crop, self.head, index, &mut None) == Some(row.row.price)).then(|| row.clone())
+    }
 }
 
 /// The panels of a picture (those the scan found, see [`with_flat_panels`]) and their pixels, to
@@ -6742,16 +6876,29 @@ fn panel_prints(frame: &Rgba, panels: &[Panel]) -> Vec<(Rect, u64)> {
 /// a row leaves the mouse on it, and the game's tooltip of the row under the mouse lies over the
 /// row's item ("Hill Patrol Boots [1]"), so the row whose item window opens is the one not read
 /// then (Jaypie's ten item windows of +7 Hill Patrol Boots and Guard's Boots, 17.10.2026 12:09:
-/// none went with a row). Only while every row both confirm is the same in both (the same store,
-/// item, cards, amount and price at the same place): another page or another search shows other
-/// rows. Returns the rows by their place, which are sure, which titled, and how many came from
-/// the reads before.
-fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[bool]) -> (Vec<SearchRow>, Vec<bool>, Vec<bool>, usize) {
+/// none went with a row). Only while the page is the same ([`PageIs::Same`]): every row both
+/// confirm is the same in both (the same store, item, cards, amount and price at the same place),
+/// or, where this read confirms none of them, the prices the pixels show (`priced`, by place)
+/// are those of the page's rows there, at least one of them: another page or another search
+/// shows other rows. Jaypie's clicks (17.10.2026 14:42:57) left the cursor on the picked row's
+/// title and the tooltip on the row above for every read until the item window opened; with no
+/// row confirmed then, the page was forgotten and no item window went with a row. Returns the
+/// rows by their place, which are sure, which titled, how many came from the reads before, and
+/// what this read says of the page.
+fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[bool], priced: &[Option<u64>]) -> (Vec<SearchRow>, Vec<bool>, Vec<bool>, usize, PageIs) {
     let same = |a: &SearchRow, b: &SearchRow| a.shop == b.shop && a.row.item == b.row.item && a.row.cards == b.row.cards && a.row.amount == b.row.amount && a.row.price == b.row.price;
     let both: Vec<(&SearchRow, &SearchRow)> = rows.iter().zip(sure).filter(|(_, &k)| k).filter_map(|(r, _)| page.iter().find(|p| p.index == r.index).map(|p| (r, p))).collect();
+    let prices: Vec<bool> = page.iter().filter_map(|p| priced.get(p.index).copied().flatten().map(|v| v == p.row.price)).collect();
+    let is = if both.iter().any(|(r, p)| !same(r, p)) || prices.contains(&false) {
+        PageIs::Other
+    } else if !both.is_empty() || !prices.is_empty() {
+        PageIs::Same
+    } else {
+        PageIs::Unknown
+    };
     let mut out: Vec<(SearchRow, bool, bool)> = rows.iter().zip(sure).zip(titled).map(|((r, &k), &t)| (r.clone(), k, t)).collect();
     let mut carried = 0;
-    if !both.is_empty() && both.iter().all(|(r, p)| same(r, p)) {
+    if is == PageIs::Same {
         for p in page {
             // Its lines were another read's.
             let before = (SearchRow { row: StoreRow { lines: Vec::new(), ..p.row.clone() }, ..p.clone() }, true, true);
@@ -6770,7 +6917,19 @@ fn merged_page(page: &[SearchRow], rows: &[SearchRow], sure: &[bool], titled: &[
         k.push(sure);
         t.push(titled);
     }
-    (r, k, t, carried)
+    (r, k, t, carried, is)
+}
+
+/// What a read of the Shop Search says of the page the reads before confirmed (see
+/// [`merged_page`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageIs {
+    Same,
+    /// A row or a price at a place of the page's rows is another one.
+    Other,
+    /// Nothing at the page's rows' places read: the cursor and the tooltip over the rows, the
+    /// prices too.
+    Unknown,
 }
 
 /// The Shop Search's picked row whose item no read showed: the game's tooltip lay over it from the
@@ -6898,8 +7057,14 @@ impl ShopWatch {
             // clicked) as the reads before showed them, while the page is the same.
             let at = (area.x as f32 + scan.head.0, area.y as f32 + scan.head.1);
             let same_page = (s.page_at.0 - at.0).abs() <= 1.0 && (s.page_at.1 - at.1).abs() <= 1.0;
-            let (rows, sure, titled, carried) = merged_page(if same_page { &s.page } else { &[] }, &scan.rows, &sure, &titled);
-            s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
+            let mut cells = Some(prices.to_vec());
+            let priced: Vec<Option<u64>> = (0..SEARCH_ROWS).map(|k| search_pixel_price(crop, scan.head, k, &mut cells)).collect();
+            let (rows, sure, titled, carried, is) = merged_page(if same_page { &s.page } else { &[] }, &scan.rows, &sure, &titled, &priced);
+            // A read that confirms nothing of the page (no row sure, no price seen) keeps it for
+            // the next read.
+            if !(same_page && is == PageIs::Unknown && !sure.contains(&true)) {
+                s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
+            }
             s.page_at = at;
             s.sure = sure;
             s.titled = titled.clone();
@@ -6985,13 +7150,19 @@ impl ShopWatch {
                 Some(x) => (x.key, x.fp, x.at, x.taken) = (area, fp, now, taken),
                 None => {
                     // The row picked now: as the search was read, or, where it changed since (a
-                    // cursor over it), the one on light blue now among the rows read.
-                    let row = match s.key {
-                        _ if current => s.picked,
-                        Some(k) => search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().position(|r| r.index == k)),
-                        None => None,
+                    // cursor over it), the one on light blue now: a row of the page whose price
+                    // the frame shows there (`picked_in`), else among the rows read.
+                    let (pick, pick_sure) = match s.key {
+                        _ if current => (s.picked.map(|k| search_pick(&s.rows[k])), s.picked.is_some_and(|k| s.sure[k])),
+                        Some(k) => match s.picked_in(frame) {
+                            Some(r) => (Some(search_pick(&r)), true),
+                            None => {
+                                let row = search_picked(&frame.crop(k.x as i32, k.y as i32, k.w, k.h), s.head).and_then(|k| s.rows.iter().position(|r| r.index == k));
+                                (row.map(|k| search_pick(&s.rows[k])), row.is_some_and(|k| s.sure[k]))
+                            }
+                        },
+                        None => (None, false),
                     };
-                    let (pick, pick_sure) = (row.map(|k| search_pick(&s.rows[k])), row.is_some_and(|k| s.sure[k]));
                     s.seen.push(ItemSeen { info: i.clone(), sig: sig.clone(), key: area, fp, at: now, taken, pick, pick_sure, snap: panel_prints(frame, panels), first: now, thumb: thumb(frame) });
                     if s.seen.len() > ITEMS_SEEN {
                         s.seen.remove(0);
@@ -7013,7 +7184,8 @@ impl ShopWatch {
         // is taken too (`told`: a note of this read says what the piece lacks already).
         let (mut news, mut told) = (false, false);
         let mut reread = None;
-        if let Some((o, pick, sig)) = s.tie(now, gear).filter(|_| current) {
+        let tied = if current { s.tie(now, gear) } else { s.picked_in(frame).and_then(|r| s.tie_moved(&r, now, gear)) };
+        if let Some((o, pick, sig)) = tied {
             let k = match s.pieces.iter().position(|p| p.pick == pick) {
                 Some(k) => k,
                 None => {
@@ -7333,6 +7505,41 @@ pub(crate) mod tests {
         text.data.fill(255);
         draw_price(&mut text, 10, 5, "12 Z", [0, 0, 0], Some([231, 231, 231]));
         assert_eq!(price_cells(&text).len(), 1, "a shadow of light grey is no ink");
+    }
+
+    /// The mouse cursor over a price's first digits: Swallex's client sent Usnea's Shark Family
+    /// Card (8,998,000 z) at 998,000 z and at 98,000 z on 17.10.2026, the rest of the price the
+    /// OCR read beside the cursor. The pixels give no price there and tell where its rest is, and
+    /// what the OCR read there goes; the name stays, as does the whole price of the row below.
+    #[test]
+    fn a_price_the_cursor_cuts_is_no_price() {
+        let mut img = Rgba::new(150, 50);
+        img.data.fill(255);
+        draw_price(&mut img, 60, 5, "8,998,000 Z", [0, 0, 0], Some([0, 255, 0]));
+        draw_price(&mut img, 60, 32, "3,000,000 Z", [0, 0, 0], Some([0, 255, 0]));
+        // The cursor (grey with a dark outline) over the "8," of the upper price.
+        for y in 2..20u32 {
+            for x in 54..68u32 {
+                let i = ((y * img.w + x) * 4) as usize;
+                let c = if x == 54 || x == 67 { [7, 7, 8] } else { [175, 167, 199] };
+                img.data[i..i + 3].copy_from_slice(&c);
+            }
+        }
+        let (cells, cut) = price_scan(&img);
+        assert_eq!(cells.iter().map(|c| c.value).collect::<Vec<_>>(), [3_000_000]);
+        assert_eq!(cut.len(), 1, "{cut:?}");
+        assert!(cut[0].x > 67 && cut[0].y == 5, "{cut:?}");
+        let line = |text: &str, x: f32, y: f32, w: f32| TextLine { text: text.into(), x, y, w, h: 13.0 };
+        // As the OCR reads it: the rest of the price on its own, or after the name.
+        for read in [vec![line("Shark Family Card", 2.0, 4.0, 50.0), line("998,000 Z", 69.0, 4.0, 50.0)], vec![line("Shark Family Card 98,000 Z", 2.0, 4.0, 117.0)]] {
+            let mut lines = read;
+            lines.push(line("Jur", 2.0, 31.0, 16.0));
+            lines.push(line("3,000,000 Z", 60.0, 31.0, 60.0));
+            without_cut_prices(&mut lines, &cut);
+            with_pixel_prices(&mut lines, &cells);
+            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, ["Shark Family Card", "Jur", "3,000,000 Z"]);
+        }
     }
 
     /// Draws a stack count in the inventory's font as the client does over an item's icon: a
@@ -7990,6 +8197,36 @@ pub(crate) mod tests {
         assert!(same_piece("+7 Arc Wand", "+7 Arc Wand") && !same_piece("Arc Wand", "Wand"));
         // A row of another refine is another piece (see `an_item_window_goes_with_the_row_of_its_refine`).
         assert!(!same_piece("+7 Arc Wand", "Arc Wand"));
+    }
+
+    /// A market sign's text the window lets through beside an option box ("Non" of "Nordfeld ...",
+    /// 31 px left of the box's text and 8 px lower) is no row of that box: Jaypie's +10 Wire Whip
+    /// of the Shop Search went out with two of its three options (1017-1442172-w0, the OCR's lines
+    /// as read live, 17.10.2026 14:42:17).
+    #[test]
+    fn a_signs_text_beside_an_option_box_is_not_part_of_it() {
+        let mut db = Prices::embedded();
+        let lines = real(&[
+            (216.0, 38.0, 13.0, "+10 Wire Whip"),
+            (220.0, 61.0, 13.0, "A whip made entirely of iron."),
+            (220.0, 98.0, 13.0, "Type : Whip"),
+            (220.0, 117.0, 10.0, "ATK : 95"),
+            (220.0, 135.0, 13.0, "Weight :"),
+            (273.0, 136.0, 10.0, "100"),
+            (11.0, 148.0, 13.0, "Lfo LEAVE OFFE..."),
+            (220.0, 154.0, 13.0, "Weapon Level :"),
+            (220.0, 173.0, 13.0, "Required Level :"),
+            (313.0, 174.0, 10.0, "16"),
+            (220.0, 192.0, 13.0, "Equippable by : Dancer Class"),
+            (107.0, 337.0, 10.0, "Non"),
+            (138.0, 270.0, 13.0, "ATK +18"),
+            (138.0, 299.0, 13.0, "CRI +5"),
+            (138.0, 328.0, 13.0, "Physical Damage to Normal Enemies +5%"),
+        ]);
+        let info = parse_item_info(&lines, &mut db).expect("the whip's item window");
+        assert_eq!(info.item, "+10 Wire Whip");
+        assert_eq!(info.affixes, ["ATK +18", "CRI +5", "Physical Damage to Normal Enemies +5%"]);
+        assert!(!info.unread);
     }
 
     /// Item windows as Windows OCR read them on the user's PC, inside a panel with other windows
@@ -11074,6 +11311,62 @@ pub(crate) mod tests {
         assert!(!a.checked.iter().chain(&b.checked).any(|(i, _)| i == "Embryo"), "no window was read");
     }
 
+    /// A brewed item whose maker the client has not loaded yet: the row shows "Nameless"
+    /// (MSI_NAMELESS_USER), a read later the maker (Sell.all.and.Nothing's Embryo and Blue Potion,
+    /// 17.10.2026 15:34:54 and :55, both went out twice). It goes out once, with its maker; one
+    /// whose maker never showed goes nowhere, and the log says so.
+    #[test]
+    fn a_brewed_item_waits_for_its_maker_while_the_client_shows_nameless() {
+        let mut db = Prices::embedded();
+        let mut lines = forge_store();
+        lines[1].text = "NamelesssEmbryo".into();
+        lines[2].text = "60,000 z".into();
+        let crafted = crafted_rows(&lines, &parse_store(&lines, &mut db), &mut db);
+        assert_eq!(crafted.iter().map(|(r, c)| (r.item.as_str(), c.maker.as_str())).collect::<Vec<_>>()[0], ("Embryo", "Nameless"));
+        let mut w = watch();
+        let a = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 10.0);
+        let b = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 10.5);
+        let waits: Vec<&String> = a.notes.iter().chain(&b.notes).filter(|n| n.starts_with("zurückgehalten: Hersteller vom Client noch nicht geladen")).collect();
+        assert_eq!(waits, ["zurückgehalten: Hersteller vom Client noch nicht geladen (\"Nameless\"): Embryo (60.000 z)"]);
+        lines[1].text = "Fresh2SellsEmbryo".into();
+        let c = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 11.0);
+        let d = look_at(&mut w, &mut db, &[(STORE, lines.clone())], None, 12.0);
+        let mut notes = Vec::new();
+        let mut all: Vec<(String, u64, Vec<String>)> = [&a, &b, &c, &d].into_iter().flat_map(got).collect();
+        for t in [13.0, 13.5, 14.0] {
+            let o = look_at(&mut w, &mut db, &[], None, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        let embryos: Vec<_> = all.into_iter().filter(|r| r.0 == "Embryo").collect();
+        assert_eq!(embryos, [("Embryo".to_string(), 60_000, strings(&["Hergestellt von Fresh2Sell"]))]);
+        assert!(!notes.iter().any(|n| n.contains("Hersteller")), "{notes:?}");
+        // The client never showed the maker before the store closed: nothing, and a note.
+        lines[1].text = "NamelesssEmbryo".into();
+        let mut w = watch();
+        let mut notes = Vec::new();
+        let mut all = Vec::new();
+        for (t, wins) in [(10.0, vec![(STORE, lines.clone())]), (10.5, vec![(STORE, lines.clone())]), (11.0, vec![]), (11.5, vec![]), (12.0, vec![])] {
+            let o = look_at(&mut w, &mut db, &wins, None, t);
+            all.extend(got(&o));
+            notes.extend(o.notes);
+        }
+        assert!(!all.iter().any(|r| r.0 == "Embryo"), "{all:?}");
+        assert!(notes.contains(&"verworfen: 1 hergestellte Zeilen, kein Lesen zeigte den Hersteller (der Client zeigte \"Nameless\"): Embryo (60.000 z)".to_string()), "{notes:?}");
+    }
+
+    /// The client's stand-in for a maker not loaded yet, in every language of its message table,
+    /// also cut short by a row; real makers are none.
+    #[test]
+    fn the_clients_stand_in_for_a_maker_is_no_maker() {
+        for m in ["Nameless", "Unbekannt", "Sans nom", "Sin nombre", "İsimsiz", "Nameless...", "NAMELESS"] {
+            assert!(crate::market::nameless_maker(m), "{m}");
+        }
+        for m in ["Fresh2Sell", "Namelessa", "Nameles", "AlixFey", "Merch_Tali", ""] {
+            assert!(!crate::market::nameless_maker(m), "{m}");
+        }
+    }
+
     /// The item window of a forged piece read before its store's row, and closed before the
     /// store is read: it goes with the row once the store is read, as a plain piece's does
     /// (MesoMaker's +8 Gladius, whose window went with no row on 17.10.2026 01:31:39).
@@ -11175,9 +11468,12 @@ pub(crate) mod tests {
         scene_of(shots.iter().map(|&(stem, x, y)| (capture(stem), x, y)).collect())
     }
 
-    /// [`scene`] of captures and their lines as given.
+    /// [`scene`] of captures and their lines as given (the world larger where they reach further,
+    /// as a client of 1920 x 1440 shows them).
     fn scene_of(shots: Vec<((Rgba, Vec<TextLine>), u32, u32)>) -> (Rgba, impl FnMut(&Rgba) -> Option<Vec<TextLine>>) {
-        let mut f = Rgba::new(1600, 800);
+        let w = shots.iter().map(|((img, _), x, _)| x + img.w).fold(1600, u32::max);
+        let h = shots.iter().map(|((img, _), _, y)| y + img.h).fold(800, u32::max);
+        let mut f = Rgba::new(w, h);
         for (i, px) in f.data.chunks_mut(4).enumerate() {
             let v = 40 + (i * 7 % 23) as u8;
             px.copy_from_slice(&[v, v + 5, v / 2, 255]);
@@ -11664,6 +11960,57 @@ pub(crate) mod tests {
         assert!(complete(&s.pieces[0]) && !complete(&s.pieces[1]));
         assert_eq!(piece_row(&s.pieces[0]).affixes, ["AGI +1"]);
         assert_eq!(piece_row(&s.pieces[0]).enchants, Some(vec!["AGI +1".to_string()]), "the slot's, no option");
+    }
+
+    /// MoneyInTheBank's store of 17.10.2026 14:35 with three Subjugation Team's Rings (2.200.000,
+    /// 1.000.000, 1.000.000 z) as Mafioso's client showed it, the store at 0, 88, the item window
+    /// at 874, 120: the window of the second ring, a red crystal in its fourth slot (1435393),
+    /// then a click on the first ring, and the client puts that one's window in the same place
+    /// without closing the other, a red ball in its fourth slot (1435410), then the cursor on
+    /// that and its tooltip "AGI +1" (1435446). Tracker 1.3.149 took the new window for the old
+    /// one drawn anew (the same title, no options), gave it the row picked when that one
+    /// appeared, refused its slots ("Slots anders als zuvor") and its tooltip ("passt zu keinem
+    /// Slot"): no ring went out.
+    #[test]
+    fn another_rings_window_in_the_place_of_one_goes_with_its_own_row() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        let mut db = Prices::embedded();
+        const RING: &str = "Subjugation Team's Ring";
+        let (store, lines) = capture("1017-1435390-w0");
+        // The store as the frame showed it beside each item window: the row clicked picked.
+        let beside = |stem: &str| {
+            let img = crate::imageops::load_png_rgba(&crate::testdata::path().join("market").join(format!("{stem}_laden.png"))).unwrap();
+            ((img, lines.clone()), 0, 88)
+        };
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        let mut look = |w: &mut ShopWatch, shots: Vec<((Rgba, Vec<TextLine>), u32, u32)>, at: f64| {
+            let (f, mut ocr) = scene_of(shots);
+            let mut got = Outcome::default();
+            for k in 0..4 {
+                let o = w.scan(&f, at + 0.25 * k as f64, &mut db, false, &mut ocr);
+                got.rows.extend(o.rows);
+                got.notes.extend(o.notes);
+            }
+            got
+        };
+        let a = look(&mut w, vec![((store.clone(), lines.clone()), 0, 88)], 10.0);
+        assert!(a.notes.iter().any(|n| n.contains("Händler MoneyInTheBank") && n.contains("8 Ausrüstung zurückgehalten")), "{:#?}", a.notes);
+        let item = |n: &[String]| n.iter().filter(|n| n.starts_with("Item-Fenster: Subjugation Team's Ring")).cloned().collect::<Vec<_>>();
+        let b = look(&mut w, vec![beside("1017-1435393-w0"), (capture("1017-1435393-w0"), 874, 120)], 11.0);
+        assert!(item(&b.notes).first().is_some_and(|n| n.contains("Zeile Subjugation Team's Ring (1.000.000 z)")), "{:#?}", b.notes);
+        let c = look(&mut w, vec![beside("1017-1435410-w0"), (capture("1017-1435410-w0"), 874, 120)], 12.0);
+        let c = item(&c.notes);
+        assert!(c.first().is_some_and(|n| n.contains("Zeile Subjugation Team's Ring (2.200.000 z)")), "{c:#?}");
+        assert!(c.iter().all(|n| n.contains("(2.200.000 z)") && !n.contains("Slots anders")), "{c:#?}");
+        let d = look(&mut w, vec![beside("1017-1435446-w0"), (capture("1017-1435446-w0"), 874, 120)], 13.0);
+        assert!(item(&d.notes).iter().any(|n| n.contains("(2.200.000 z), Slot 4: AGI +1, Enchants: AGI +1")), "{:#?}", d.notes);
+        // The window closed: the ring at 2.200.000 z goes out with its enchantment. The one at
+        // 1.000.000 z waits for its slot's tooltip (its picture is several enchantments').
+        let e = look(&mut w, vec![((store, lines), 0, 88)], 14.0);
+        assert_eq!(got(&e), [(RING.to_string(), 2_200_000, strings(&["AGI +1"]))], "{:#?}", e.notes);
     }
 
     /// The Shop Search of 4809 (ALDI NORD's "Subjugation Team's Ring [1]" for 2,999,999 z picked)
@@ -12929,6 +13276,57 @@ mod search_tests {
         let mut out = Vec::new();
         for k in 0..3 {
             out.extend(w.scan(&g, 20.0 + k as f64, &mut db, false, &mut ocr).search);
+        }
+        assert!(!out.iter().any(|o| o.row.item.contains("Ring")), "{out:?}");
+    }
+
+    /// Jaypie's clicks (17.10.2026 14:42:58): the cursor and the tooltip over the rows in every read
+    /// from the click to the item window, no row read for sure then, and the mouse moving on, so
+    /// the search never looked as read when the item window was. The page stays known by its prices,
+    /// the picked row by its light blue and its price in the picture of the moment.
+    #[test]
+    fn a_ring_goes_out_while_the_mouse_moves_over_the_search() {
+        let mut db = Prices::embedded();
+        let mut f = world(1000, 760);
+        let search = search_window(&mut f, 200, 150, &rows(), None);
+        let mut w = watch();
+        let mut ocr = ocr_for(&f, std::slice::from_ref(&search));
+        assert_eq!(w.scan(&f, 10.0, &mut db, false, &mut ocr).search.len(), 2, "the cards");
+        // The cursor over every row's title (the mouse at `x`), row `picked` on light blue.
+        let clicked = |rows: &[(&'static str, &'static str, u32, u64)], picked: usize, x: u32, item: Option<&str>| {
+            let mut g = world(1000, 760);
+            let search = search_window(&mut g, 200, 150, rows, Some(picked));
+            for k in 0..rows.len() as u32 {
+                fill(&mut g, x, 150 + 15 + 25 * k + 8, 4, 8, [0, 0, 0]);
+            }
+            let mut windows = vec![search];
+            if let Some(option) = item {
+                windows.push(item_window(&mut g, 640, 120, "Subjugation Team's Ring", &[option]));
+            }
+            (g, windows)
+        };
+        let (mut out, mut notes) = (Vec::new(), Vec::new());
+        let (g, windows) = clicked(&rows(), 2, 200, None);
+        let mut ocr = ocr_for(&g, &windows);
+        let o = w.scan(&g, 11.0, &mut db, false, &mut ocr);
+        assert!(o.notes.iter().any(|n| n.contains("0 nicht sicher") && n.contains("verdeckte Zeilen vom Lesen davor, markiert: Shop C")), "{:#?}", o.notes);
+        for (k, x) in [204, 208, 212, 216].into_iter().enumerate() {
+            let (g, windows) = clicked(&rows(), 2, x, Some("MDEF +2"));
+            let mut ocr = ocr_for(&g, &windows);
+            let o = w.scan(&g, 12.0 + k as f64, &mut db, false, &mut ocr);
+            out.extend(o.search);
+            notes.extend(o.notes);
+        }
+        let got: Vec<(&str, &str, u64, &Vec<String>)> = out.iter().map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, &o.row.affixes)).collect();
+        assert_eq!(got, [("Shop C", "Subjugation Team's Ring", 850_000, &vec!["MDEF +2".to_string()])], "{notes:#?}");
+        // The next page at the same place, its prices others: the rows before are not its rows,
+        // and its picked ring under the cursor is not known.
+        let next = vec![("Shop E", "Hydra Card", 1, 400_000), ("Shop F", RING, 1, 900_000), ("Shop G", RING, 1, 950_000), ("Shop H", "Hydra Card", 1, 420_000)];
+        let mut out = Vec::new();
+        for (k, x) in [200, 204, 208, 212].into_iter().enumerate() {
+            let (g, windows) = clicked(&next, 2, x, Some("MDEF +5"));
+            let mut ocr = ocr_for(&g, &windows);
+            out.extend(w.scan(&g, 30.0 + k as f64, &mut db, false, &mut ocr).search);
         }
         assert!(!out.iter().any(|o| o.row.item.contains("Ring")), "{out:?}");
     }

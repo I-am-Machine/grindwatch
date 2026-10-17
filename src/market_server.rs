@@ -1798,6 +1798,14 @@ impl Db {
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
             }
+            // Made by "Nameless": the client's stand-in for a maker it has not loaded yet. Trackers
+            // up to 1.3.163 send that row, then the same one with the maker a moment later, and the
+            // first one of the hour stayed (AlixFey's Embryo, 17.10.2026 14:29:23).
+            if o.affixes.iter().any(|a| a.strip_prefix(market::MADE_BY).is_some_and(market::nameless_maker)) {
+                rep.rejected += 1;
+                refused.push(refused_line(install, client, o, "Hersteller noch nicht geladen (Nameless)"));
+                continue;
+            }
             let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
             // Trackers before 1.2.3 send the window's title "Merchant Shop - Name" as the store's.
             if merchant.is_empty() {
@@ -2068,6 +2076,10 @@ impl Db {
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok);
         let mut out: Vec<market::Offer> = Vec::new();
+        // Per store of a merchant (merchant, title, kind): when it was last seen, and the pieces
+        // (cards, options, price) of that last visit.
+        let mut last_visit: HashMap<(String, String, StoreKind), i64> = HashMap::new();
+        let mut visited: Vec<((String, String, StoreKind), Vec<String>, Vec<String>, u64)> = Vec::new();
         for (shop, merchant, kind, price, amount, map, seen_at, affixes, cards, source, pos, enchants, slots, (reader, install)) in rows {
             if !Variant::holds(variant, &cards, &affixes) {
                 continue;
@@ -2076,6 +2088,21 @@ impl Db {
             let kind = if kind == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending };
             let price = price.max(0) as u64;
             let affixes: Vec<String> = affixes.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect();
+            // A price the merchant's store had before its last visit, where that visit showed the
+            // same piece at another price, is gone: Elunium's Baby Shark Card stood at 19,999,999 z
+            // on 16.10.2026 and at 11,499,999 z when the store was read again on 17.10., and both
+            // stood in the list as offers. Several prices of one visit all stay (two stacks), and a
+            // piece the last visit did not show stays as it was seen.
+            if !merchant.is_empty() {
+                let store = (merchant.clone(), shop.clone(), kind);
+                let last = *last_visit.entry(store.clone()).or_insert(seen_at);
+                let same = |(s, c, a, _): &&(_, Vec<String>, Vec<String>, u64)| *s == store && (*c == cards || c.is_empty() || cards.is_empty()) && *a == affixes;
+                if seen_at >= last - VISIT_SECS {
+                    visited.push((store, cards.clone(), affixes.clone(), price));
+                } else if visited.iter().filter(same).all(|v| v.3 != price) && visited.iter().any(|v| same(&v)) {
+                    continue;
+                }
+            }
             // Newest first: the first row of a store is its last sighting.
             if let Some(o) = out.iter_mut().find(|o| o.shop == shop && o.merchant == merchant && o.kind == kind && o.price == price && o.map == map && (o.cards == cards || o.cards.is_empty() || cards.is_empty())) {
                 if o.affixes.is_empty() && !affixes.is_empty() {
@@ -4858,6 +4885,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// A store read again with another price for the same piece no longer offers it at the old
+    /// one (Elunium's Baby Shark Card, 19,999,999 z on 16.10.2026, 11,499,999 z on 17.10.): two
+    /// prices of one visit stay, as do a piece the last visit did not show, another merchant's
+    /// store and a store of the shop search without a merchant.
+    #[test]
+    fn an_older_price_of_a_store_read_again_is_gone() {
+        let path = temp_db("lastvisit");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let at = |merchant: &str, item: &str, price: u64, ago: i64| Observation { merchant: Some(merchant.into()), seen_at: now - ago, ..o(item, price, StoreKind::Vending, ago) };
+        let rows = [
+            at("Elunium", "Baby Shark Card", 19_999_999, 22 * 3600),
+            at("Elunium", "Baby Shark Card", 11_499_999, 13 * 3600),
+            // Two stacks at two prices, read in one visit, and a price of the visit before.
+            at("Vendingg", "Baby Shark Card", 12_000_000, 3 * 3600),
+            at("Vendingg", "Baby Shark Card", 12_500_000, 3 * 3600 - 20),
+            at("Vendingg", "Baby Shark Card", 13_000_000, 20 * 3600),
+            // Another merchant's price stays, and a title of the shop search.
+            at("Gold_Yellow", "Baby Shark Card", 8_250_000, 2 * 3600),
+            Observation { shop: Some("BabyShark-This...".into()), merchant: None, source: market::SEARCH.into(), seen_at: now - 26 * 3600, ..o("Baby Shark Card", 19_999_999, StoreKind::Vending, 26 * 3600) },
+        ];
+        assert_eq!(db.insert(INSTALL, &rows, now).unwrap().accepted as usize, rows.len());
+        let offers = db.offers("Baby Shark Card", 7, "", now, 60).unwrap().unwrap();
+        let mut seen: Vec<(String, u64)> = offers.iter().map(|x| (format!("{}{}", x.merchant, x.shop), x.price)).collect();
+        seen.sort();
+        let want: Vec<(String, u64)> =
+            [("BabyShark-This...", 19_999_999), ("Elunium", 11_499_999), ("Gold_Yellow", 8_250_000), ("Vendingg", 12_000_000), ("Vendingg", 12_500_000)].iter().map(|(s, p)| (s.to_string(), *p)).collect();
+        assert_eq!(seen, want);
+        // A piece of gear with other options than the one the last visit showed stays.
+        let bow = |affixes: &[&str], price: u64, ago: i64| Observation { affixes: affixes.iter().map(|a| a.to_string()).collect(), ..at("Bow_Shop", "Gakkung Bow", price, ago) };
+        let pieces = [bow(&["ATK +29"], 1_500_000, 600), bow(&["ATK +10"], 300_000, 5 * 3600), bow(&["ATK +29"], 1_900_000, 5 * 3600)];
+        assert_eq!(db.insert(INSTALL, &pieces, now).unwrap().accepted, 3);
+        let offers = db.offers("Gakkung Bow", 7, "", now, 60).unwrap().unwrap();
+        let mut seen: Vec<u64> = offers.iter().map(|x| x.price).collect();
+        seen.sort();
+        assert_eq!(seen, [300_000, 1_500_000], "the ATK +29 bow costs 1,500,000 z now");
+    }
+
     /// Where the store was read goes with its offers, from the upload to `/api/v1/offers`: in a
     /// database made before the place was kept, from trackers that send none, never for a hit of
     /// the shop search.
@@ -5430,5 +5495,23 @@ mod tests {
         drop(st);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A brewed item made by "Nameless" (the client's stand-in for a maker it has not loaded yet)
+    /// is refused; the same row with its maker, sent a moment later by trackers up to 1.3.163, is
+    /// kept (AlixFey's Embryo, 17.10.2026 14:29:23: the server kept the "Nameless" one).
+    #[test]
+    fn a_brewed_item_made_by_nameless_is_refused() {
+        let path = temp_db("nameless");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let made = |maker: &str| Observation { merchant: Some("AlixFey".into()), affixes: vec![format!("{}{maker}", market::MADE_BY)], seen_at: now - 60, ..o("Embryo", 60_000, StoreKind::Vending, 60) };
+        let rep = db.insert(INSTALL, &[made("Nameless"), made("AlixFey"), made("Unbekannt")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 2));
+        let offers = db.offers("Embryo", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!(offers.iter().map(|x| x.affixes.clone()).collect::<Vec<_>>(), [vec!["Hergestellt von AlixFey".to_string()]]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

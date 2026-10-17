@@ -41,11 +41,15 @@ if (Test-Path $offered) {
 # 1. The version, committed and tagged (only Cargo.toml and Cargo.lock; what other sessions have
 #    not committed yet stays as it is and does not go out).
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+# Temporary files of this run alone: two runs at once (three sessions started 1.3.158 within 18
+# seconds) shared one index file, the end of one run deleted it in the middle of another, and that
+# one committed an empty tree as its version and tagged it.
+$tmpBase = Join-Path $env:TEMP "grindwatch-release-$PID"
 $last = git describe --tags --abbrev=0 --match 'v*' 2>$null
 # The commit titles through a file, read as UTF-8: PowerShell 5.1 reads what a program prints in
 # the code page of the console (850 on a German Windows) and made "H├ñnger" of "Hänger" in the
 # notes of every release up to 1.3.57.
-$logFile = Join-Path $env:TEMP 'grindwatch-release-log.txt'
+$logFile = "$tmpBase-log.txt"
 if ($last) { git log --no-merges --format='- %s' --output="$logFile" "$last..HEAD" } else { git log --no-merges --format='- %s' -n 20 --output="$logFile" }
 $log = [IO.File]::ReadAllLines($logFile, $utf8)
 Remove-Item $logFile -ErrorAction SilentlyContinue
@@ -60,26 +64,46 @@ $setVersion = @{
 # Only the version line goes into the commit: the files as last committed with the new version,
 # through an index of its own. Other changes to them in this folder (a new dependency of another
 # session) stay uncommitted in the folder and in its index.
-$tmpIndex = Join-Path $env:TEMP "grindwatch-release-index"
+$base = (git rev-parse HEAD).Trim()
+$tmpIndex = "$tmpBase-index"
 $env:GIT_INDEX_FILE = $tmpIndex
-git read-tree HEAD
+git read-tree $base
 $blobs = @{}
 $old = @{}
 foreach ($f in $setVersion.Keys) {
     # The blob as committed, byte for byte (through cmd: PowerShell would re-encode the text).
-    $tmp = Join-Path $env:TEMP "grindwatch-release-$f"
-    cmd /c "git cat-file -p HEAD:$f > `"$tmp`""
-    $old[$f] = (git rev-parse "HEAD:$f").Trim()
+    $tmp = "$tmpBase-$f"
+    cmd /c "git cat-file -p ${base}:$f > `"$tmp`""
+    $old[$f] = (git rev-parse "${base}:$f").Trim()
     [IO.File]::WriteAllText($tmp, (& $setVersion[$f] ([IO.File]::ReadAllText($tmp))), $utf8)
     $blobs[$f] = (git hash-object -w --no-filters $tmp).Trim()
+    Remove-Item $tmp -ErrorAction SilentlyContinue
     git update-index --cacheinfo "100644,$($blobs[$f]),$f"
+    if ($LASTEXITCODE -ne 0) { Remove-Item Env:GIT_INDEX_FILE; Remove-Item $tmpIndex -ErrorAction SilentlyContinue; throw "Version in $f nicht eingetragen" }
 }
 $tree = (git write-tree).Trim()
 Remove-Item Env:GIT_INDEX_FILE
 Remove-Item $tmpIndex -ErrorAction SilentlyContinue
-$commit = (git -c user.name=I-Am-Machine -c user.email=42501520+I-am-Machine@users.noreply.github.com commit-tree $tree -p HEAD -m "Version $Version").Trim()
+# The version commit changes nothing but the version: a tree that lacks or changes anything else
+# never becomes a version (the empty tree of 1.3.158 would have gone out as one).
+$changed = @(git diff-tree -r --name-only $base $tree)
+$other = @($changed | Where-Object { $_ -notin @('Cargo.toml', 'Cargo.lock') })
+if (-not $tree -or $LASTEXITCODE -ne 0 -or $other.Count -gt 0) { throw "Der Versions-Commit würde mehr als die Version ändern ($($other.Count) Dateien, z. B. $($other | Select-Object -First 3)); nichts committet" }
+$who = @('-c', 'user.name=I-Am-Machine', '-c', 'user.email=42501520+I-am-Machine@users.noreply.github.com')
+$commit = (git @who commit-tree $tree -p $base -m "Version $Version").Trim()
 if (-not $commit) { throw "Versions-Commit fehlgeschlagen" }
-git update-ref -m "Version $Version" HEAD $commit
+# The tag first, never over an existing one: it is what tells two runs of the same number apart.
+# The second run stops here, before its folder, its branch or the other run's tag change (with
+# -f the later run took the earlier one's tag, 1.3.148 and 1.3.158). A run that broke off after
+# this point leaves its tag: take the next number, or delete the tag when nothing went out.
+$tagged = git @who tag -a "v$Version" -m "Version $Version" $commit 2>&1
+if ($LASTEXITCODE -ne 0) {
+    $there = git rev-parse -q --verify --short "v$Version^{commit}" 2>$null
+    if ($there) { throw "v$Version gibt es schon ($there): eine andere Session veröffentlicht diese Nummer, oder ein früherer Lauf brach ab. Nichts geändert; die nächste freie Nummer nehmen." }
+    throw "Tag v$Version nicht angelegt, nichts geändert: $tagged"
+}
+git update-ref -m "Version $Version" HEAD $commit $base
+if ($LASTEXITCODE -ne 0) { git tag -d "v$Version" | Out-Null; throw "Der Stand hat sich während des Laufs geändert; nichts geändert" }
 # The folder gets the new version too, the rest of its changes stays; the folder's index takes
 # the new file where nothing else was staged for it.
 foreach ($f in $setVersion.Keys) {
@@ -87,8 +111,6 @@ foreach ($f in $setVersion.Keys) {
     $staged = ((git ls-files -s -- $f) -split '\s+')[1]
     if ($staged -eq $old[$f]) { git update-index --cacheinfo "100644,$($blobs[$f]),$f" }
 }
-
-git tag -a "v$Version" -m "Version $Version" -f | Out-Null
 
 # 2. The build, from a clean copy of that commit: several sessions work in this folder, and a
 #    half-done change of one must never reach the players. The global git config may name a

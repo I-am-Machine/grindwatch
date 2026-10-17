@@ -679,7 +679,7 @@ fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
 /// The small status beside the title: word, colour of the dot, and the details on hover.
 fn status(st: &MarketState) -> (&'static str, Color32, String) {
     let mine = format!(
-        "Von dir seit dem Start: {} Preise gelesen, {} gesendet{}, {} warten.",
+        "Von dir heute: {} Preise gelesen, {} beim Server angekommen{}, {} warten.",
         fmt_int(st.taken),
         fmt_int(st.sent),
         if st.rejected > 0 { format!(", {} vom Server abgelehnt", fmt_int(st.rejected)) } else { String::new() },
