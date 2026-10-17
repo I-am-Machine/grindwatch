@@ -1798,6 +1798,14 @@ impl Db {
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
             }
+            // Made by "Nameless": the client's stand-in for a maker it has not loaded yet. Trackers
+            // up to 1.3.163 send that row, then the same one with the maker a moment later, and the
+            // first one of the hour stayed (AlixFey's Embryo, 17.10.2026 14:29:23).
+            if o.affixes.iter().any(|a| a.strip_prefix(market::MADE_BY).is_some_and(market::nameless_maker)) {
+                rep.rejected += 1;
+                refused.push(refused_line(install, client, o, "Hersteller noch nicht geladen (Nameless)"));
+                continue;
+            }
             let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
             // Trackers before 1.2.3 send the window's title "Merchant Shop - Name" as the store's.
             if merchant.is_empty() {
@@ -5430,5 +5438,23 @@ mod tests {
         drop(st);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A brewed item made by "Nameless" (the client's stand-in for a maker it has not loaded yet)
+    /// is refused; the same row with its maker, sent a moment later by trackers up to 1.3.163, is
+    /// kept (AlixFey's Embryo, 17.10.2026 14:29:23: the server kept the "Nameless" one).
+    #[test]
+    fn a_brewed_item_made_by_nameless_is_refused() {
+        let path = temp_db("nameless");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let made = |maker: &str| Observation { merchant: Some("AlixFey".into()), affixes: vec![format!("{}{maker}", market::MADE_BY)], seen_at: now - 60, ..o("Embryo", 60_000, StoreKind::Vending, 60) };
+        let rep = db.insert(INSTALL, &[made("Nameless"), made("AlixFey"), made("Unbekannt")], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 2));
+        let offers = db.offers("Embryo", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!(offers.iter().map(|x| x.affixes.clone()).collect::<Vec<_>>(), [vec!["Hergestellt von AlixFey".to_string()]]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

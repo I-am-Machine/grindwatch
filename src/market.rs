@@ -401,6 +401,24 @@ pub struct Crafted {
 /// The longest name a character may have (and so a maker): 23 characters.
 pub const MAKER_MAX: usize = 23;
 
+/// The affix of a crafted piece that names its maker: "Hergestellt von Fresh2Sell".
+pub const MADE_BY: &str = "Hergestellt von ";
+
+/// What the client draws in place of a maker's name it has not got from the game's server yet
+/// (`MSI_NAMELESS_USER` of msgstringtable_ml.csv, every client language): "Nameless's Embryo"
+/// for a few tenths of a second, then the maker's ("Fresh2Sell" in Sell.all.and.Nothing's store,
+/// 17.10.2026 15:34:54 and :55). No maker: up to 1.3.163 such rows went out as made by
+/// "Nameless", and the server kept them over the real maker's row of the same hour.
+pub const NAMELESS_MAKERS: [&str; 11] = ["Nameless", "Unbekannt", "Sans nom", "Sem Nome", "Anónimo", "Sin nombre", "Tanpa nama", "İsimsiz", "Unknown", "未知", "무명"];
+
+/// Whether a maker's name, as a row or window shows it (cut short with "..." too), is the
+/// client's stand-in for one not known yet ([`NAMELESS_MAKERS`]).
+pub fn nameless_maker(maker: &str) -> bool {
+    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let k = key(maker);
+    NAMELESS_MAKERS.iter().any(|n| key(n) == k)
+}
+
 /// The forge's words at the start of a crafted piece's name (the refine taken off): the star
 /// crumbs ("Very Very Very Strong"), spaced or glued to what follows ("StrongBandito"), and the
 /// element ("Fire"), spaced, or glued after the star words (a maker's name may start with one).
