@@ -59,9 +59,23 @@ pub struct WindowState {
     pub stretch: f32,
     /// The window covers its monitor while a Direct3D program holds the screen exclusively.
     pub exclusive_fullscreen: bool,
+    /// The DPI Windows tells the game for this window (96 at 100 %; a per-monitor-aware client
+    /// such as Ragexe.exe gets the monitor's, 125 at 130 %, and may draw its interface larger
+    /// itself, which no stretch shows), and the monitor's. 0 when unknown.
+    pub dpi: u32,
+    pub monitor_dpi: u32,
 }
 
 impl WindowState {
+    /// The display scaling the game is told, in percent (100 when unknown).
+    pub fn percent(&self) -> u32 {
+        if self.dpi == 0 {
+            100
+        } else {
+            (self.dpi as f32 * 100.0 / 96.0).round() as u32
+        }
+    }
+
     /// What keeps the window's picture from being read, if anything.
     pub fn problem(&self) -> Option<Problem> {
         if self.exclusive_fullscreen {
@@ -236,10 +250,14 @@ mod tests {
 
     #[test]
     fn window_state_from_the_system() {
-        let state = |stretch, exclusive_fullscreen| WindowState { stretch, exclusive_fullscreen }.problem();
+        let state = |stretch, exclusive_fullscreen| WindowState { stretch, exclusive_fullscreen, dpi: 96, monitor_dpi: 96 }.problem();
         assert_eq!(state(1.0, false), None);
         assert_eq!(state(1.25, false), Some(Problem::Stretched { percent: 125 }));
         assert_eq!(state(1.75, true), Some(Problem::NoPicture));
         assert_eq!(state(1.05, false), None);
+        // Helly, 17.10.2026: Windows at 130 % tells the per-monitor-aware client 125 DPI.
+        let helly = WindowState { stretch: 1.0, exclusive_fullscreen: false, dpi: 125, monitor_dpi: 125 };
+        assert_eq!((helly.problem(), helly.percent()), (None, 130));
+        assert_eq!(WindowState { dpi: 0, ..helly }.percent(), 100);
     }
 }

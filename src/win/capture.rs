@@ -388,7 +388,7 @@ pub fn display_state(hwnd: isize) -> Option<crate::display::WindowState> {
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let covers_monitor = GetMonitorInfoW(monitor, &mut info).as_bool() && rect == info.rcMonitor;
         let d3d_fullscreen = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
-        Some(crate::display::WindowState { stretch, exclusive_fullscreen: covers_monitor && d3d_fullscreen })
+        Some(crate::display::WindowState { stretch, exclusive_fullscreen: covers_monitor && d3d_fullscreen, dpi: window_dpi, monitor_dpi })
     }
 }
 
