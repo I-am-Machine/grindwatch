@@ -117,23 +117,39 @@ pub fn describe(state: &FunnelState) -> String {
 /// Puts the local server on `port` on the internet with Funnel (kept by Tailscale across
 /// restarts) and says where it is reachable. Takes a few seconds, or until Funnel is allowed in
 /// the Tailscale account (`progress` gets the link for that at once); call it off the window
-/// thread.
-pub fn open(port: u16, progress: &dyn Fn(&FunnelState)) -> FunnelState {
-    let Some(exe) = tailscale_exe() else { return FunnelState::NotInstalled };
+/// thread. Also the public address Tailscale names for this PC (`tailscale status`), when it runs,
+/// whatever the funnel command did (see [`watch_target`]).
+pub fn open(port: u16, progress: &dyn Fn(&FunnelState)) -> (FunnelState, Option<String>) {
+    let Some(exe) = tailscale_exe() else { return (FunnelState::NotInstalled, None) };
     open_with(&exe, port, std::time::Duration::from_secs(20), APPROVAL_WAIT, progress)
+}
+
+/// The address the watch looks at after `open`, and whether Funnel was confirmed there: the
+/// public address the funnel command reported; when that command failed or gave no answer in
+/// time while Tailscale runs, the address Tailscale names for this PC, unconfirmed. Funnel kept
+/// by Tailscale from an earlier start may well stand there: on 2026-10-17 at 13:05 (start of
+/// 1.3.139, the PC busy) the command gave no answer within 20 s, Funnel worked all along, and up
+/// to 1.3.143 such a run had no watch at all, so nothing looked from outside and nothing set Funnel
+/// up again. Nothing to watch while Funnel waits to be allowed, or without Tailscale.
+pub fn watch_target(state: &FunnelState, name: Option<String>) -> Option<(String, bool)> {
+    match state {
+        FunnelState::Public(url) => Some((url.clone(), true)),
+        FunnelState::Failed(_) => name.map(|n| (n, false)),
+        _ => None,
+    }
 }
 
 /// `open` with this Tailscale command line, waiting at most `wait` for the funnel command, or
 /// `approval` once it asked for Funnel to be allowed.
-fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approval: std::time::Duration, progress: &dyn Fn(&FunnelState)) -> FunnelState {
+fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approval: std::time::Duration, progress: &dyn Fn(&FunnelState)) -> (FunnelState, Option<String>) {
     let exe = exe.to_path_buf();
     let status = match command(&exe).args(["status", "--json"]).output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
-        Err(e) => return FunnelState::Failed(format!("Tailscale startet nicht: {}", e)),
+        Err(e) => return (FunnelState::Failed(format!("Tailscale startet nicht: {}", e)), None),
     };
-    let Some((running, name)) = parse_status(&status) else { return FunnelState::NotConnected };
+    let Some((running, name)) = parse_status(&status) else { return (FunnelState::NotConnected, None) };
     if !running {
-        return FunnelState::NotConnected;
+        return (FunnelState::NotConnected, None);
     }
     // While Funnel is not allowed yet, the command waits for it after printing the link.
     let target = format!("http://127.0.0.1:{}", port);
@@ -144,7 +160,7 @@ fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approv
         .spawn();
     let mut child = match child {
         Ok(c) => c,
-        Err(e) => return FunnelState::Failed(format!("Tailscale Funnel startet nicht: {}", e)),
+        Err(e) => return (FunnelState::Failed(format!("Tailscale Funnel startet nicht: {}", e)), name),
     };
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
@@ -188,13 +204,14 @@ fn open_with(exe: &std::path::Path, port: u16, wait: std::time::Duration, approv
         out.push_str(&l);
         out.push('\n');
     }
-    match exit {
-        Some(s) if s.success() => public_address(&out).or(name).map_or_else(|| FunnelState::Failed("Tailscale nennt keine Adresse".into()), FunnelState::Public),
+    let state = match exit {
+        Some(s) if s.success() => public_address(&out).or(name.clone()).map_or_else(|| FunnelState::Failed("Tailscale nennt keine Adresse".into()), FunnelState::Public),
         _ => match approval_link(&out) {
             Some(link) => FunnelState::NeedsApproval(link),
             None => FunnelState::Failed(out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Tailscale Funnel ohne Antwort").trim().to_string()),
         },
-    }
+    };
+    (state, name)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -572,24 +589,29 @@ fn heal_with(exe: &Path, port: u16, wait: Duration) -> (String, FunnelState) {
         Ok(_) => "funnel reset".to_string(),
         Err(e) => format!("funnel reset: {}", e),
     };
-    (reset, open_with(exe, port, wait, wait, &|_| {}))
+    (reset, open_with(exe, port, wait, wait, &|_| {}).0)
 }
 
 /// Watches the public path of the own server at `url` (listening on `port` of this PC) until
 /// `ctl` stops it, as `Watch` says when, on the calling thread. Every change and every attempt
 /// goes to `log` with its time; `show` gets the Funnel state after an attempt, `reach` the
 /// result of every look. Returns at once when the watch of `ctl` already runs. `busy`: a
-/// Funnel setup runs (`Worker::open_funnel`); no attempt meanwhile.
-pub fn watch(url: &str, port: u16, ctl: &WatchCtl, busy: &AtomicBool, log: &Path, show: &dyn Fn(&FunnelState), reach: &dyn Fn(&Reach)) {
+/// Funnel setup runs (`Worker::open_funnel`); no attempt meanwhile. `unconfirmed`: what the
+/// funnel command said at the start when it did not confirm Funnel (see [`watch_target`]); the
+/// first look then tells, and the market page says "öffentlich" once one sees through.
+pub fn watch(url: &str, port: u16, ctl: &WatchCtl, busy: &AtomicBool, log: &Path, show: &dyn Fn(&FunnelState), reach: &dyn Fn(&Reach), unconfirmed: Option<&str>) {
     let Some(exe) = tailscale_exe() else { return };
     if ctl.running.swap(true, Ordering::SeqCst) {
         return;
     }
     let note = |text: &str| crate::update::note(Some(log), text);
     note(&format!("Wache gestartet: prüft {} alle {} Minuten von außen (öffentliches DNS, jede Ingress-Adresse)", url, LOOK_EVERY.as_secs() / 60));
-    // An attempt that ended without Funnel (no answer, an approval asked for): the market page
-    // shows that until a look sees through again.
-    let unsure = std::cell::Cell::new(false);
+    if let Some(why) = unconfirmed {
+        note(&format!("Funnel beim Start nicht bestätigt ({}): die Prüfung in {} Minuten zeigt, ob er steht, sonst wird er neu eingerichtet", why, FIRST_LOOK.as_secs() / 60));
+    }
+    // An attempt that ended without Funnel (no answer, an approval asked for), or a start that did
+    // not confirm it: the market page shows that until a look sees through.
+    let unsure = std::cell::Cell::new(unconfirmed.is_some());
     let mut heal = || {
         if busy.swap(true, Ordering::SeqCst) {
             return "übersprungen, Funnel wird gerade eingerichtet".to_string();
@@ -668,7 +690,7 @@ mod tests {
         let seen = std::cell::RefCell::new(Vec::new());
         let note = |s: &FunnelState| seen.borrow_mut().push(s.clone());
         let ok = fake("ok", "echo 'Available on the internet:'; echo; echo 'https://pc.tail1a2b3c.ts.net/'; echo '|-- proxy http://127.0.0.1:8787'");
-        assert_eq!(open_with(&ok, 8787, wait, wait, &note), FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
+        assert_eq!(open_with(&ok, 8787, wait, wait, &note).0, FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
         let args = std::fs::read_to_string(ok.parent().unwrap().join("args")).unwrap();
         assert_eq!(args.trim(), "funnel --bg --https=443 http://127.0.0.1:8787");
         assert!(seen.borrow().is_empty(), "nothing to allow");
@@ -676,16 +698,16 @@ mod tests {
         // Not allowed yet: the command prints the link and waits; allowed within the wait, it
         // goes on by itself, longer than the normal wait.
         let later = fake("later", "echo 'Funnel is not enabled on your tailnet.'; echo 'To enable, visit:'; echo; echo '  https://login.tailscale.com/f/funnel?node=nAbC123'; sleep 4; echo 'Success.'; echo 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'");
-        let r = open_with(&later, 8787, std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), &note);
+        let r = open_with(&later, 8787, std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), &note).0;
         assert_eq!(r, FunnelState::Public("https://pc.tail1a2b3c.ts.net".into()));
         assert_eq!(*seen.borrow(), vec![FunnelState::NeedsApproval(link.into())], "the link comes at once");
         // Never allowed: it gives up after the wait for the approval and keeps the link.
         let ask = fake("ask", "echo 'Funnel is not enabled on your tailnet.'; echo 'To enable, visit:'; echo; echo '  https://login.tailscale.com/f/funnel?node=nAbC123'; sleep 30");
         let t = std::time::Instant::now();
-        assert_eq!(open_with(&ask, 8787, wait, wait, &note), FunnelState::NeedsApproval(link.into()));
+        assert_eq!(open_with(&ask, 8787, wait, wait, &note).0, FunnelState::NeedsApproval(link.into()));
         assert!(t.elapsed() < std::time::Duration::from_secs(12), "gives up after the wait");
         let bad = fake("bad", "echo 'error: serve config denied' >&2; exit 1");
-        assert_eq!(open_with(&bad, 8787, wait, wait, &note), FunnelState::Failed("error: serve config denied".into()));
+        assert_eq!(open_with(&bad, 8787, wait, wait, &note).0, FunnelState::Failed("error: serve config denied".into()));
     }
 
     #[test]
@@ -918,8 +940,8 @@ mod tests {
 
     /// A stand-in for the Tailscale command line on this system that notes every call but
     /// `status` in `calls` beside it: `funnel reset` answers as `reset` says, `funnel --bg` like
-    /// the real one.
-    fn fake_cli(tag: &str, reset_fails: bool) -> PathBuf {
+    /// the real one, or (`hangs`) only after five seconds, like the real one on a busy PC.
+    fn fake_cli(tag: &str, reset_fails: bool, hangs: bool) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grindwatch_funnel_cli_{}_{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -927,16 +949,18 @@ mod tests {
         let (p, script) = (
             dir.join("tailscale.cmd"),
             format!(
-                "@echo off\r\nif \"%1\"==\"status\" (\r\n  echo {{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}\r\n  exit /b 0\r\n)\r\n>>\"%~dp0calls\" echo %*\r\nif \"%2\"==\"reset\" ({})\r\necho Available on the internet:\r\necho https://pc.tail1a2b3c.ts.net/\r\nexit /b 0\r\n",
-                if reset_fails { "echo error: serve config denied 1>&2 & exit /b 1" } else { "exit /b 0" }
+                "@echo off\r\nif \"%1\"==\"status\" (\r\n  echo {{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}\r\n  exit /b 0\r\n)\r\n>>\"%~dp0calls\" echo %*\r\nif \"%2\"==\"reset\" ({})\r\n{}\r\necho Available on the internet:\r\necho https://pc.tail1a2b3c.ts.net/\r\nexit /b 0\r\n",
+                if reset_fails { "echo error: serve config denied 1>&2 & exit /b 1" } else { "exit /b 0" },
+                if hangs { "ping -n 6 127.0.0.1 >nul" } else { "rem" }
             ),
         );
         #[cfg(not(windows))]
         let (p, script) = (
             dir.join("tailscale"),
             format!(
-                "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}'; exit 0; fi\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\nif [ \"$2\" = reset ]; then {}; fi\necho 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'\n",
-                if reset_fails { "echo 'error: serve config denied' >&2; exit 1" } else { "exit 0" }
+                "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}'; exit 0; fi\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\nif [ \"$2\" = reset ]; then {}; fi\n{}\necho 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'\n",
+                if reset_fails { "echo 'error: serve config denied' >&2; exit 1" } else { "exit 0" },
+                if hangs { "sleep 5" } else { ":" }
             ),
         );
         std::fs::write(&p, script).unwrap();
@@ -956,14 +980,36 @@ mod tests {
     #[test]
     fn healing_resets_and_sets_up_funnel_again() {
         let wait = Duration::from_secs(10);
-        let cli = fake_cli("heal", false);
+        let cli = fake_cli("heal", false, false);
         let (reset, state) = heal_with(&cli, 8787, wait);
         assert_eq!((reset.as_str(), state), ("funnel reset", FunnelState::Public("https://pc.tail1a2b3c.ts.net".into())));
         assert_eq!(calls(&cli), vec!["funnel reset", "funnel --bg --https=443 http://127.0.0.1:8787"], "the same command as at the start");
         // A reset that fails does not keep Funnel from being set up again.
-        let cli = fake_cli("heal_bad", true);
+        let cli = fake_cli("heal_bad", true, false);
         let (reset, state) = heal_with(&cli, 8787, wait);
         assert_eq!((reset.as_str(), state), ("funnel reset: error: serve config denied", FunnelState::Public("https://pc.tail1a2b3c.ts.net".into())));
         assert_eq!(calls(&cli).len(), 2);
+    }
+
+    /// The start of 1.3.139 on 2026-10-17 13:05: Tailscale runs, its funnel command gives no
+    /// answer within the wait. The watch still goes, on the address Tailscale names for the PC,
+    /// unconfirmed; only a funnel command that ran tells the address for sure.
+    #[test]
+    fn a_funnel_command_without_answer_is_still_watched() {
+        let cli = fake_cli("hangs", false, true);
+        let t = Instant::now();
+        let (state, name) = open_with(&cli, 8787, Duration::from_secs(2), Duration::from_secs(2), &|_| {});
+        assert!(t.elapsed() < Duration::from_secs(5), "gives up after the wait: {:?}", t.elapsed());
+        assert_eq!(state, FunnelState::Failed("Tailscale Funnel ohne Antwort".into()));
+        assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), false)));
+        // Answered: watched as confirmed.
+        let (state, name) = open_with(&fake_cli("answers", false, false), 8787, Duration::from_secs(10), Duration::from_secs(10), &|_| {});
+        assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), true)));
+        // Nothing to look at: no address known, Funnel waiting to be allowed, no Tailscale.
+        let url = Some("https://pc.tail1a2b3c.ts.net".to_string());
+        assert_eq!(watch_target(&FunnelState::Failed("Tailscale nennt keine Adresse".into()), None), None);
+        for state in [FunnelState::NeedsApproval("https://login.tailscale.com/f/funnel?node=nAbC123".into()), FunnelState::NotConnected, FunnelState::NotInstalled, FunnelState::Off] {
+            assert_eq!(watch_target(&state, url.clone()), None, "{state:?}");
+        }
     }
 }
