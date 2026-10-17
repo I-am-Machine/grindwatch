@@ -38,11 +38,31 @@ pub fn real(text: &str) -> String {
     pairs.iter().fold(text.to_string(), |t, (stand_in, real)| t.replace(stand_in.as_str(), real))
 }
 
-/// Ends the test early when the test data is not there.
+/// Set (to anything) when no test may be skipped for want of its data: the release's test run
+/// (`tools/release-local.ps1`). A test that would skip fails instead; a release tested without
+/// the pictures would be tested in name only.
+pub const REQUIRED: &str = "GRINDWATCH_REQUIRE_FIXTURES";
+
+/// Whether a test missing its data must fail instead of skipping (see [`REQUIRED`]).
+pub fn required() -> bool {
+    std::env::var_os(REQUIRED).is_some_and(|v| !v.is_empty())
+}
+
+/// The game's `data.grf` for the tests that read the client's own pictures: `None` (skip) on a
+/// PC without the game, a failure when the data is required.
+pub fn game_grf() -> Option<PathBuf> {
+    let found = crate::itemicons::grf_file();
+    assert!(found.is_some() || !required(), "Spiel fehlt: data.grf von Ragnarok Zero nicht gefunden ({REQUIRED} ist gesetzt)");
+    found
+}
+
+/// Ends the test early when the test data is not there; fails it when the data is required
+/// ([`REQUIRED`]).
 #[macro_export]
 macro_rules! skip_without_fixtures {
     () => {
         if $crate::testdata::dir().is_none() {
+            assert!(!$crate::testdata::required(), "Testdaten fehlen: grindwatch-data neben diesem Repository auschecken oder GRINDWATCH_FIXTURES setzen ({} ist gesetzt)", $crate::testdata::REQUIRED);
             eprintln!("übersprungen: Testdaten fehlen (grindwatch-data neben diesem Repository auschecken oder GRINDWATCH_FIXTURES setzen)");
             return;
         }

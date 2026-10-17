@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn pictures_of_the_client_name_the_fixtures() {
         crate::skip_without_fixtures!();
-        let Some(path) = itemicons::grf_file() else { return };
+        let Some(path) = crate::testdata::game_grf() else { return };
         let mut g = Grf::open(&path).expect("data.grf lesbar");
         let bank = Bank::build(&mut g);
         assert!(bank.pictures.len() > 500, "{}", bank.pictures.len());
@@ -583,7 +583,7 @@ mod tests {
     /// its siblings by its minimap, and names whose maps all look the same tell nothing.
     #[test]
     fn fields_of_one_name_are_told_apart() {
-        let Some(path) = itemicons::grf_file() else { return };
+        let Some(path) = crate::testdata::game_grf() else { return };
         let mut g = Grf::open(&path).expect("data.grf lesbar");
         let bank = Bank::build(&mut g);
         let (mut told, mut missed) = (Vec::new(), Vec::new());
@@ -616,7 +616,7 @@ mod tests {
     /// drawn as the client draws it; pictures shared by two towns name nothing.
     #[test]
     fn a_town_drawn_again_for_an_event_field_is_the_town() {
-        let Some(path) = itemicons::grf_file() else { return };
+        let Some(path) = crate::testdata::game_grf() else { return };
         let mut g = Grf::open(&path).expect("data.grf lesbar");
         let bank = Bank::build(&mut g);
         let mut shared = Vec::new();
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn the_market_in_the_classic_look_is_named() {
         crate::skip_without_fixtures!();
-        let Some(path) = itemicons::grf_file() else { return };
+        let Some(path) = crate::testdata::game_grf() else { return };
         let mut g = Grf::open(&path).expect("data.grf lesbar");
         let bank = Bank::build(&mut g);
         for (file, found) in [("minimap_classic_market_a", false), ("minimap_classic_market_b", false), ("minimap_classic_market_c", true)] {
@@ -664,5 +664,15 @@ mod tests {
             let f = load(file);
             assert_eq!(bank.lookup(&f, crate::minimap::usual_place(&f).unwrap()), None, "{file}");
         }
+        // e (Mafioso's market report 15:19, after the restart for 1.3.154): a store's sign lies
+        // over the top left of the minimap. Counted with the rest it took the market to 0.72, and
+        // the store rows waited 18 minutes for the map; without the cells under it 0.85.
+        let e = load("minimap_classic_market_e");
+        let at = crate::minimap::locate(&e).expect("e: Minimap");
+        let live = cells(&e, at).unwrap();
+        let top = bank.ranked(&live).first().map_or(0.0, |r| r.0);
+        let hidden = live.iter().filter(|v| **v == COVERED).count();
+        assert_eq!(bank.name(&live), Some("Prontera Market Street"), "e: {top}, {hidden} Zellen verdeckt");
+        assert!(top >= 0.80 && hidden >= 100, "e: {top}, {hidden} Zellen verdeckt");
     }
 }

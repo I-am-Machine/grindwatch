@@ -3361,7 +3361,9 @@ mod tests {
             std::fs::write(p, from.iter().map(|(c, f)| format!("U+{:04X} {c} {f}\n", *c as u32)).collect::<String>()).unwrap();
         }
         assert!(missing.is_empty(), "ohne Zeichen in der Schrift: {:?}", missing);
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        // Mapped, not read: a few hundred milliseconds alone. In the release's test run (a
+        // thousand tests at once) 2 s were once not enough (4.6 s, 17.10.2026); a hang still shows.
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
         #[cfg(windows)]
         assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
     }

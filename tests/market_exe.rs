@@ -1,0 +1,222 @@
+//! The program itself in the market, as it goes out: `grindwatch --testlauf` with game pictures
+//! instead of game windows (`grabber::use_pictures`), the real OCR of Windows, a data folder of
+//! its own, and a market server of the test on this PC. What the tracker reads in a store must
+//! arrive at the server with its map; it must after a start in front of an open store (every
+//! update restarts the tracker), and rows still waiting for the map must survive a restart.
+//!
+//! On 17.10.2026 the update to 1.3.154 restarted the tracker of the server's PC while its
+//! character stood in the market, in the game's classic look, a store's sign over the minimap:
+//! the map was not read for 18 minutes, and no store row reached the server meanwhile. No test
+//! looked at the way from the picture through the engine to the server, and no release ran the
+//! tests; since then every release does (`tools/release-local.ps1`).
+//!
+//! The program is the one cargo built for the tests, or the one in `GRINDWATCH_TEST_EXE` (the
+//! release script asks the built release exe the same before offering it).
+#![cfg(windows)]
+
+use grindwatch::config::AppConfig;
+use grindwatch::imageops::{load_png_rgba, save_png_rgba, Rgba};
+use grindwatch::market_server::{Options, Server};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+const KEY: &str = "testlauf";
+const MARKET: &str = "Prontera Market Street";
+
+fn exe() -> PathBuf {
+    std::env::var_os("GRINDWATCH_TEST_EXE").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_grindwatch")))
+}
+
+fn fixture(name: &str) -> Rgba {
+    load_png_rgba(&grindwatch::testdata::path().join(name)).unwrap()
+}
+
+/// The store picture of a player's client (Zero look, Prontera Market Street): a vending window
+/// with cards and Arc Wands, the item window of the picked Arc Wand open.
+fn store() -> Rgba {
+    fixture("shop_frame_affixes.png")
+}
+
+/// The store picture with the top right corner of Mafioso's client after the restart for 1.3.154
+/// over its own: the classic look (no map name box), a store's sign over the minimap.
+fn store_sign_over_minimap() -> Rgba {
+    let mut f = store();
+    let corner = fixture("minimap_classic_market_e.png");
+    let x = f.w - corner.w;
+    paste(&mut f, &corner, x, 0);
+    f
+}
+
+/// The store picture with nothing of the map to read: the top right corner (minimap, name box,
+/// coordinates) painted over, as a window lying there would.
+fn store_without_map() -> Rgba {
+    let mut f = store();
+    let cover = Rgba { w: 480, h: 300, data: [60u8, 60, 60, 255].repeat(480 * 300) };
+    let x = f.w - cover.w;
+    paste(&mut f, &cover, x, 0);
+    f
+}
+
+/// The market without the store: its vending window painted over (the character's own windows
+/// at the top left stay), the map readable.
+fn market_without_store() -> Rgba {
+    let mut f = store();
+    let cover = Rgba { w: 600, h: 600, data: [60u8, 60, 60, 255].repeat(600 * 600) };
+    paste(&mut f, &cover, 0, 100);
+    f
+}
+
+fn paste(dst: &mut Rgba, src: &Rgba, x: u32, y: u32) {
+    for row in 0..src.h {
+        let s = (row * src.w * 4) as usize;
+        let d = (((y + row) * dst.w + x) * 4) as usize;
+        dst.data[d..d + (src.w * 4) as usize].copy_from_slice(&src.data[s..s + (src.w * 4) as usize]);
+    }
+}
+
+/// A data folder for the program, its settings pointing at the server of the test, the client's
+/// minimap pictures in place (as on a PC where the tracker ran before).
+struct Place {
+    home: PathBuf,
+    server: Option<Server>,
+    db: PathBuf,
+}
+
+impl Place {
+    fn new(tag: &str) -> Place {
+        let home = std::env::temp_dir().join(format!("grindwatch_testlauf_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let db = home.join("server").join("markt.sqlite");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let server = Server::start(Options::new("127.0.0.1:0", db.clone(), KEY)).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.market.server_url = format!("http://{}", server.addr());
+        cfg.market.upload_key = KEY.into();
+        cfg.save(&home.join("config.json")).unwrap();
+        let bank = grindwatch::maptex::read_bank().expect("Minimap-Bilder des Spiels");
+        bank.save(&home.join(grindwatch::maptex::CACHE_FILE)).unwrap();
+        Place { home, server: Some(server), db }
+    }
+
+    /// The game window shows `frames`, each for `each` seconds, the last one to the end.
+    fn window(&self, frames: &[Rgba], each: f64) -> PathBuf {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let root = self.home.join(format!("fenster-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let dir = root.join("1");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, f) in frames.iter().enumerate() {
+            save_png_rgba(&dir.join(format!("{i:04}.png")), f).unwrap();
+        }
+        std::fs::write(root.join("sekunden.txt"), each.to_string()).unwrap();
+        root
+    }
+
+    /// The program for `secs` seconds on the pictures under `root`; its exit code.
+    fn run(&self, root: &Path, secs: u32) -> i32 {
+        let each = std::fs::read_to_string(root.join("sekunden.txt")).unwrap();
+        let status = Command::new(exe())
+            .args(["--testlauf", &secs.to_string()])
+            .env("GRINDWATCH_HOME", &self.home)
+            .env("GRINDWATCH_FAKE_WINDOWS", root)
+            .env("GRINDWATCH_FAKE_SECS", each.trim())
+            .env_remove("GRINDWATCH_MARKET_URL")
+            .status()
+            .expect("Programm startet");
+        status.code().unwrap_or(-1)
+    }
+
+    /// The rows the server keeps: item, price, map, merchant, when read.
+    fn rows(&self) -> Vec<(String, u64, String, String, i64)> {
+        let c = rusqlite::Connection::open(&self.db).unwrap();
+        let mut q = c.prepare("SELECT item, price, map, merchant, seen_at FROM obs ORDER BY id").unwrap();
+        q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn errors(&self) -> String {
+        std::fs::read_to_string(self.home.join("fehler.txt")).unwrap_or_default()
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.home.join("debug").join("markt-protokoll.txt")).unwrap_or_default()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(s) = self.server.take() {
+            s.stop();
+        }
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.home);
+        }
+    }
+}
+
+/// The cards of the store go out at once (no item window needed); they must arrive.
+const CARDS: [(&str, u64); 3] = [("Isis Card", 189_999), ("Driller Card", 148_888), ("Mummy Card", 144_999)];
+
+fn has_cards(rows: &[(String, u64, String, String, i64)], map: &str) -> Vec<String> {
+    CARDS
+        .iter()
+        .filter(|(item, price)| !rows.iter().any(|r| r.0 == *item && r.1 == *price && r.2.eq_ignore_ascii_case(map)))
+        .map(|(item, price)| format!("{item} {price}"))
+        .collect()
+}
+
+/// Started in front of an open store, as after every update: the map is read from the name box,
+/// the store's rows reach the server with it and the merchant.
+#[test]
+fn a_store_read_after_the_start_reaches_the_server() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("laden");
+    let root = p.window(&[store()], 1.0);
+    let code = p.run(&root, 75);
+    let rows = p.rows();
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let missing = has_cards(&rows, MARKET);
+    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+    let merchant = grindwatch::testdata::real("Haendler_1");
+    assert!(rows.iter().filter(|r| r.0.ends_with("Card")).all(|r| r.3 == merchant), "{rows:?}");
+}
+
+/// The restart for 1.3.154 (17.10.2026): the classic look, a store's sign over the minimap. The
+/// map is read from the minimap all the same, and the store's rows arrive.
+#[test]
+fn a_sign_over_the_minimap_after_an_update_keeps_no_row_waiting() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("schild");
+    let root = p.window(&[store_sign_over_minimap()], 1.0);
+    let code = p.run(&root, 75);
+    let rows = p.rows();
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let missing = has_cards(&rows, MARKET);
+    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+}
+
+/// Rows read while the map could not be read wait for it, also over a restart (an update): the
+/// tracker closes, starts again within seconds, reads the map, and the rows of before arrive
+/// with it (the store is closed by then: only they can bring its cards).
+#[test]
+fn rows_waiting_for_the_map_survive_a_restart() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("neustart");
+    let first = p.window(&[store_without_map()], 1.0);
+    let code = p.run(&first, 30);
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler im ersten Lauf");
+    assert!(p.rows().is_empty(), "ohne Map geht nichts raus: {:?}", p.rows());
+    let waiting = std::fs::read_to_string(p.home.join(grindwatch::market::HELD_FILE)).unwrap_or_default();
+    assert!(CARDS.iter().all(|(item, _)| waiting.contains(item)), "für den Neustart gesichert:\n{waiting}\nMarkt-Protokoll:\n{}", p.log());
+    let restarted = Instant::now();
+    let second = p.window(&[market_without_store()], 1.0);
+    let code = p.run(&second, 75);
+    let rows = p.rows();
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler im zweiten Lauf");
+    let missing = has_cards(&rows, MARKET);
+    assert!(missing.is_empty(), "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}", p.log());
+    // Read in the first run: before the second started.
+    let before = chrono::Utc::now().timestamp() - restarted.elapsed().as_secs() as i64 + 1;
+    assert!(rows.iter().all(|r| r.4 <= before), "die Zeilen von vor dem Neustart: {rows:?}");
+}

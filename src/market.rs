@@ -2483,23 +2483,30 @@ mod tests {
             let market = std::thread::spawn(move || worker.run(rx));
             let (done_tx, done_rx) = std::sync::mpsc::channel();
             let to_market = tx.clone();
-            let engine = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
+            let close = move || {
                 let now = chrono::Utc::now().timestamp();
                 let piece = Piece { map: "Prontera Field".into(), from: now - 600, to: now, loot_secs: 600.0, ..Default::default() };
                 let _ = to_market.send(Cmd::MapPieces(vec![("Khabib".into(), piece)]));
                 let _ = done_tx.send(());
-            });
+            };
             let stop = move || {
                 let _ = tx.send(Cmd::Stop);
                 market.join().unwrap();
             };
             if after {
+                let engine = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    close();
+                });
                 after_engine(&done_rx, ENGINE_FINISH, stop);
+                engine.join().unwrap();
             } else {
+                // The market thread ended before the engine closed its pieces. (Stopped while
+                // the engine's last tick ran, a busy PC let the pieces in before the stop was
+                // handled, and the test failed: since 1.3.141 the thread keeps what is left.)
                 stop();
+                close();
             }
-            engine.join().unwrap();
             let kept = mapshare::Queue::load(&dir.join(mapshare::QUEUE_FILE)).pending.len();
             let _ = std::fs::remove_dir_all(&dir);
             kept
@@ -2511,7 +2518,7 @@ mod tests {
         drop(gone_tx);
         let t = Instant::now();
         after_engine(&gone, ENGINE_FINISH, || {});
-        assert!(t.elapsed() < Duration::from_secs(1));
+        assert!(t.elapsed() < ENGINE_FINISH, "{:?}", t.elapsed());
     }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {

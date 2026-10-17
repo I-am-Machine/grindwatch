@@ -34,6 +34,44 @@ fn selftest_cli(cfg: &AppConfig) -> i32 {
     }
 }
 
+/// The test run (`--testlauf <seconds>`): engine and market thread without a window, the game
+/// windows being the pictures in `GRINDWATCH_FAKE_WINDOWS` (`grabber::use_pictures`), for that
+/// many seconds; then the end of a real close (rows waiting for the map and the queue saved, as
+/// for an update). Only with a data folder of its own (`GRINDWATCH_HOME`) and a market server on
+/// this PC: no Telegram, no update, no market server of its own (no Funnel), no single instance,
+/// no window of this PC looked at. The tests start it beside the tracker running here
+/// (`tests/market_exe.rs`, before every release). Ends with 0, 2 when it may not run, 3 after a
+/// program error (`fehler.txt`).
+fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
+    let own_home = std::env::var_os("GRINDWATCH_HOME").is_some_and(|v| !v.is_empty());
+    let pictures = std::env::var_os("GRINDWATCH_FAKE_WINDOWS").is_some_and(|v| !v.is_empty());
+    cfg.market.server_on = false;
+    // Never the common market server: the rows of a test would be offers for everyone.
+    let local = grindwatch::market::server_url(&cfg.market, None)
+        .and_then(|u| grindwatch::market_net::parse_url(&u))
+        .is_some_and(|u| matches!(u.host.as_str(), "127.0.0.1" | "localhost" | "[::1]"));
+    if !(own_home && pictures && local) {
+        // Not into fehler.txt: without GRINDWATCH_HOME that is the file of the tracker in use.
+        eprintln!("--testlauf nur mit GRINDWATCH_HOME, GRINDWATCH_FAKE_WINDOWS und einem Marktserver auf diesem PC (market.server_url)");
+        return 2;
+    }
+    let secs: f64 = args.iter().position(|a| a == "--testlauf").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(60.0);
+    grabber::use_pictures();
+    grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
+    let shared = Arc::new(Mutex::new(engine::Shared::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done_tx, done) = std::sync::mpsc::channel();
+    engine::spawn(shared, cfg, None, || {}, stop.clone(), done_tx);
+    std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+    stop.store(true, Ordering::Relaxed);
+    grindwatch::market::after_engine(&done, grindwatch::market::ENGINE_FINISH, grindwatch::market::stop);
+    if data_dir().join("fehler.txt").exists() {
+        3
+    } else {
+        0
+    }
+}
+
 #[cfg(windows)]
 fn capture_ro(dir: &std::path::Path, count: u32) -> i32 {
     use grindwatch::win::capture::{capture, find_game_windows};
@@ -157,7 +195,7 @@ fn main() {
     let console = true;
     log_panics();
     // Before anything reads the data folder: a PC that ran the tracker under its former name.
-    if !has("--selftest") && !has("--capture-ro") {
+    if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") {
         if let Some(problem) = platform::take_over_legacy() {
             log_error(&problem);
         }
@@ -168,6 +206,9 @@ fn main() {
 
     if has("--selftest") {
         std::process::exit(selftest_cli(&cfg));
+    }
+    if has("--testlauf") {
+        std::process::exit(testlauf(&args, cfg));
     }
     #[cfg(windows)]
     if has("--capture-ro") {

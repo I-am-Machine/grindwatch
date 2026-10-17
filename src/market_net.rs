@@ -217,7 +217,10 @@ mod transport {
             }
             WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(map)?;
             let status = number_header(req.0, WINHTTP_QUERY_STATUS_CODE).ok_or(NetError::Offline)?;
-            let retry_after = number_header(req.0, WINHTTP_QUERY_RETRY_AFTER).map(u64::from);
+            // As text: WinHTTP gives the Retry-After as no number (`WINHTTP_QUERY_FLAG_NUMBER`
+            // failed for every answer), and a tracker held back by the server waited 300 s
+            // instead of the seconds it was told (`market_server::tests::rate_limits`).
+            let retry_after = text_header(req.0, "Retry-After").and_then(|v| v.parse().ok());
             let version = text_header(req.0, crate::update::VERSION_HEADER);
             let tested = text_header(req.0, crate::update::READY_HEADER);
             let mut out = Vec::new();

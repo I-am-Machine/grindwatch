@@ -654,6 +654,7 @@ pub fn watch(url: &str, port: u16, ctl: &WatchCtl, busy: &AtomicBool, log: &Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn address_from_the_status() {
@@ -775,11 +776,33 @@ mod tests {
         assert_eq!(check(URL, &FakeDns(Ok(vec![])), &all), Check::Down("pc.tail1a2b3c.ts.net hat im öffentlichen DNS keine Adresse".into()));
         assert_eq!(check(URL, &FakeDns(Err("öffentliches DNS nicht erreichbar")), &all), Check::Unknown("öffentliches DNS nicht erreichbar".into()));
         assert!(matches!(check("http://127.0.0.1:8787", &dns, &all), Check::Unknown(_)), "only a public https address");
-        // All addresses at once: hanging handshakes cost one timeout, not three.
-        let slow = FakeIngress(vec![], Duration::from_millis(400));
-        let t = Instant::now();
-        assert!(matches!(check(URL, &dns, &slow), Check::Down(_)));
-        assert!(t.elapsed() < Duration::from_millis(1100), "{:?}", t.elapsed());
+        // All addresses at once: hanging handshakes cost one timeout, not three. Each probe waits
+        // until all three run (measured by the clock this failed whenever the PC was busy).
+        let together = Together::default();
+        assert!(matches!(check(URL, &dns, &together), Check::Down(_)));
+        assert_eq!(together.most.load(Ordering::SeqCst), 3, "the three addresses one after another");
+    }
+
+    /// Probes that answer only once `WANT` of them run at the same time (at most 10 s each), and
+    /// count how many ran at once.
+    #[derive(Default)]
+    struct Together {
+        running: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    impl Prober for Together {
+        fn probe(&self, _: &str, _: IpAddr) -> Result<(), String> {
+            const WANT: usize = 3;
+            let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            let t = Instant::now();
+            while self.most.load(Ordering::SeqCst) < WANT && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.running.fetch_sub(1, Ordering::SeqCst);
+            Err("keine Antwort".into())
+        }
     }
 
     /// The real probe (WinHTTP through a given address) against the market server on this PC,
@@ -979,7 +1002,10 @@ mod tests {
 
     #[test]
     fn healing_resets_and_sets_up_funnel_again() {
-        let wait = Duration::from_secs(10);
+        // The stand-in answers at once; the wait is only the limit, and in the release's test
+        // run (a thousand tests at once, every new script checked by the virus scanner) 10 s
+        // were once not enough for "funnel reset".
+        let wait = Duration::from_secs(60);
         let cli = fake_cli("heal", false, false);
         let (reset, state) = heal_with(&cli, 8787, wait);
         assert_eq!((reset.as_str(), state), ("funnel reset", FunnelState::Public("https://pc.tail1a2b3c.ts.net".into())));
@@ -1003,7 +1029,7 @@ mod tests {
         assert_eq!(state, FunnelState::Failed("Tailscale Funnel ohne Antwort".into()));
         assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), false)));
         // Answered: watched as confirmed.
-        let (state, name) = open_with(&fake_cli("answers", false, false), 8787, Duration::from_secs(10), Duration::from_secs(10), &|_| {});
+        let (state, name) = open_with(&fake_cli("answers", false, false), 8787, Duration::from_secs(60), Duration::from_secs(60), &|_| {});
         assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), true)));
         // Nothing to look at: no address known, Funnel waiting to be allowed, no Tailscale.
         let url = Some("https://pc.tail1a2b3c.ts.net".to_string());
