@@ -2683,19 +2683,27 @@ fn pixel_name(n: &NameLines, db: &mut Prices, icon: &dyn Fn(&[&str]) -> Option<u
         let mut whole: Vec<String> = Vec::new();
         for (text, mask) in texts.iter().zip(&masks) {
             if blue {
-                // The maker whole, the item cut after the genitive "s": the items of the client's
-                // list (what its windows name, see `Prices::client_item`) that start so and make a
-                // piece of that maker.
+                // The maker whole, the item cut after the genitive "s" (and a forged element, "s
+                // Wind"): the items of the client's list (what its windows name, see
+                // `Prices::client_item`) that start so and make a piece of that maker.
                 let chars: Vec<char> = text.chars().collect();
                 let (m, Some(b)) = (maker(text, mask), mask.iter().rposition(|&x| x)) else { continue };
                 if m.is_empty() || chars.get(b + 1) != Some(&'s') {
                     continue;
                 }
                 let (head, start): (String, String) = (chars[..=b].iter().collect(), chars[b + 2..].iter().collect());
+                let element = crate::market::FORGE_ELEMENTS.iter().find(|e| start.strip_prefix(' ').and_then(|s| s.strip_prefix(**e)).is_some_and(|s| s.starts_with(|c: char| c == ' ' || c.is_ascii_uppercase())));
+                let (glue, start) = match element {
+                    Some(e) => (format!("s {e} "), start[1 + e.len()..].trim().to_string()),
+                    None => ("s".to_string(), start.trim().to_string()),
+                };
+                if !start.chars().any(char::is_alphanumeric) {
+                    continue;
+                }
                 let mut ways: Vec<(String, String)> = Vec::new();
-                let starting: Vec<String> = db.game_items_starting_from(start.trim(), 1).into_iter().filter(|i| db.client_item(i)).collect();
+                let starting: Vec<String> = db.game_items_starting_from(&start, 1).into_iter().filter(|i| db.client_item(i)).collect();
                 for item in starting {
-                    let full = format!("{head}s{item}");
+                    let full = format!("{head}{glue}{item}");
                     if crate::market::crafted_piece(&full, db).is_some_and(|c| c.maker == m) {
                         ways.push((full, item));
                     }
@@ -2729,16 +2737,16 @@ fn pixel_name(n: &NameLines, db: &mut Prices, icon: &dyn Fn(&[&str]) -> Option<u
 
 /// A forged or brewed piece whose name the store's row cuts within its maker's name: "+9 Very Very
 /// Ver" over "y StrongBonkji" and "..." (MerchiDerchi's Saber at 79,999,999 z, 179369_panel.png).
-/// The refine, the star crumbs and the element stand in black in front, then the maker's name in
-/// blue ([`MAKER_BLUE`]) up to the cut, nothing after it: neither the whole maker nor the item
-/// stand in the row. Its item window tells them ([`CutRow`], [`may_show`]).
+/// The refine and the star crumbs stand in black in front, then the maker's name in blue
+/// ([`MAKER_BLUE`]) up to the cut, nothing after it: neither the whole maker nor the element and
+/// the item (which follow the maker's name) stand in the row. Its item window tells them
+/// ([`CutRow`], [`may_show`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutName {
     /// The name as the row shows it, "..." at its end.
     pub text: String,
     pub refine: u8,
     pub stars: Option<String>,
-    pub element: Option<String>,
     /// The start of the maker's name: the blue letters (and the spaces between them).
     pub maker: String,
 }
@@ -2785,11 +2793,11 @@ fn cut_name(n: &NameLines) -> Option<CutName> {
             }
             None => (0, head),
         };
-        let (stars, element, rest) = crate::market::forge_words(words);
+        let (stars, rest) = crate::market::forge_words(words);
         if !rest.trim().is_empty() {
             return None;
         }
-        Some(CutName { text: format!("{text}..."), refine, stars, element, maker })
+        Some(CutName { text: format!("{text}..."), refine, stars, maker })
     })
 }
 
@@ -2807,9 +2815,11 @@ struct CutRow {
 const CUT_ICONS: usize = 4;
 
 impl CutRow {
-    /// The piece as it waits for its item window: the start of the maker with "...", no item yet.
+    /// The piece as it waits for its item window: the start of the maker with "...", no item
+    /// yet. The start as the pixels show it, letter for letter.
     fn crafted(&self) -> crate::market::Crafted {
-        crate::market::Crafted { item: String::new(), maker: format!("{}...", self.name.maker.trim_end()), stars: self.name.stars.clone(), element: self.name.element.clone() }
+        let maker = self.name.maker.trim_end();
+        crate::market::Crafted { item: String::new(), maker: format!("{maker}..."), stars: self.name.stars.clone(), element: None, sure: !crate::market::nameless_maker(maker) }
     }
 
     /// Whether the row's icon is the picture of `item` (refine aside), pixel for pixel.
@@ -3176,6 +3186,11 @@ pub struct ItemInfo {
     /// only what it shows after the forge's words ("Bon..."), the item told by its description
     /// (see [`forged_by_description`]).
     pub maker_cut: bool,
+    /// The maker as the title's pixels show it, letter for letter ([`pixel_item_title`]); the
+    /// OCR's read of it otherwise ("Sellings Man" for "Selling`Man"), or the client's stand-in.
+    pub maker_sure: bool,
+    /// The window's title line.
+    pub title: TextLine,
     /// The line the window's option boxes and slots hang under ([`item_part`], [`read_slots`]):
     /// its "Type" line, or the last line of a description longer than the window (see
     /// [`scrolled_window`]).
@@ -3365,7 +3380,38 @@ fn item_info(lines: &[TextLine], db: &mut Prices, cut: TitleCut) -> Option<ItemI
     };
     let (affixes, unread) = piece_options(lines, name);
     let (maker, stars, element) = crafted.map_or((None, None, None), |c| (Some(c.maker), c.stars, c.element));
-    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), unread, maker, stars, element, maker_cut, anchor: anchor.clone() })
+    Some(ItemInfo { item, cards, affixes: affixes.into_iter().take(10).collect(), unread, maker, stars, element, maker_cut, maker_sure: false, title: name.clone(), anchor: anchor.clone() })
+}
+
+/// The title of an item window (`info`, its title line as the OCR read it) read from its pixels
+/// in the window font ([`uifont::read_line`]), black and a maker's blue ([`name_ink`]): the OCR
+/// reads a maker's name letter for letter only by luck ("+8 Sellings MansGladius" for the
+/// client's "+8 Selling`MansGladius", MesoMaker's Gladius at 14,999,999 z on 17.10.2026, whose
+/// window then went to no row and whose price never reached the market). The title stands where
+/// the OCR's line does, its cell top two rows above the line's top (as [`pixel_title`] puts it);
+/// the window's close button right of it is more than a word gap away. `None` where the pixels do
+/// not give the title exactly (the cursor or a tooltip over it, a title the window cut).
+pub fn pixel_item_title(crop: &Rgba, t: &TextLine) -> Option<String> {
+    let (x0, y) = (t.x.round() as i32, t.y.round() as i32);
+    let (text, _, _) = uifont::read_line(crop, (x0 - 6, x0 + t.w.round() as i32 + 40), (y - 6, y + 3), &name_ink)?;
+    Some(text)
+}
+
+/// An item window's forged or brewed piece as its title's pixels give it ([`pixel_item_title`]):
+/// the maker then is the one the game drew (`sure`), unless it is the client's stand-in for a name
+/// not loaded yet. Also for a window whose piece the OCR's title did not tell (its item from the
+/// description): the pixels may name its maker. Not for a title the window cut (`maker_cut`),
+/// whose maker is only a start.
+fn with_pixel_maker(info: &mut ItemInfo, crop: &Rgba, db: &mut Prices) {
+    if info.maker_cut {
+        return;
+    }
+    let Some(c) = pixel_item_title(crop, &info.title).and_then(|t| crate::market::crafted_piece(&t, db)) else { return };
+    if c.item != info.item {
+        return;
+    }
+    info.maker_sure = !crate::market::nameless_maker(&c.maker);
+    (info.maker, info.stars, info.element) = (Some(c.maker), c.stars, c.element);
 }
 
 /// The forged or brewed piece of an item window whose title the window cut within the maker's
@@ -3373,9 +3419,9 @@ fn item_info(lines: &[TextLine], db: &mut Prices, cut: TitleCut) -> Option<ItemI
 /// star crumbs and the element as the title shows them, the item by the description under it
 /// (`itemdesc::Descriptions::identify`, the client's texts, a piece of equipment only), and of
 /// the maker the start the title shows, "..." after it ("Bon..."; "Sellroys..." of 179437 may
-/// hold the genitive "s" already). Only titles as wide as cut ones with star crumbs or an element:
-/// without them nothing in a title tells a maker's name from an item's. Its title's line and the
-/// piece.
+/// hold the genitive "s" already). Only titles as wide as cut ones with star crumbs: without them
+/// nothing in a title tells a maker's name from an item's (the element follows the maker's name,
+/// cut off with it). Its title's line and the piece.
 fn forged_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Prices, cut: TitleCut) -> Option<(&'a TextLine, crate::market::Crafted)> {
     let title = cut_title(lines, t, cut)?;
     // The cut as the OCR reads it: "...", ",..", "…".
@@ -3385,9 +3431,10 @@ fn forged_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Price
     if refine.is_some_and(|r| r > 20) {
         return None;
     }
-    let (stars, element, rest) = crate::market::forge_words(&base);
+    // The element stands after the maker's name: cut off with the rest.
+    let (stars, rest) = crate::market::forge_words(&base);
     let rest = rest.trim();
-    if (stars.is_none() && element.is_none()) || rest.chars().filter(|c| c.is_alphanumeric()).count() < 2 || !rest.chars().all(uifont::name_char) {
+    if stars.is_none() || rest.chars().filter(|c| c.is_alphanumeric()).count() < 2 || !rest.chars().all(uifont::name_char) {
         return None;
     }
     let shown = description_lines(lines, t, title);
@@ -3401,7 +3448,7 @@ fn forged_by_description<'a>(lines: &'a [TextLine], t: &TextLine, db: &mut Price
         Some(r) if r > 0 => format!("+{r} {name}"),
         _ => name,
     };
-    Some((title, crate::market::Crafted { item, maker: format!("{rest}..."), stars, element }))
+    Some((title, crate::market::Crafted { item, maker: format!("{rest}..."), stars, element: None, sure: false }))
 }
 
 /// Lines a window too short for its description shows of it at least: the client draws such a
@@ -4871,6 +4918,25 @@ pub fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Ve
     out
 }
 
+/// Whether a crafted row's maker (`c`, of row `r` in `lines`) is the one the pixels of the row's
+/// name show ([`pixel_name_lines`], [`pixel_name`]): the name read letter for letter, the OCR's read
+/// of it only where the pixels gave none (the cursor over it: "+8 Sellings MansGl" over "adius"
+/// for "Selling`Man", 17.10.2026), and never the client's stand-in for a name it has not loaded
+/// ([`crate::market::nameless_maker`]).
+fn pixel_sure(crop: &Rgba, prices: &[PriceCell], lines: &[TextLine], r: &StoreRow, c: &crate::market::Crafted, db: &mut Prices) -> bool {
+    if crate::market::nameless_maker(&c.maker) {
+        return false;
+    }
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let near = |p: &PriceCell| r.lines.iter().any(|&i| lines.get(i).is_some_and(|l| (cy(l) - (p.rect.y as f32 + 5.5)).abs() <= 14.0));
+    prices.iter().filter(|p| p.value == r.price && near(p)).any(|p| {
+        pixel_name_lines(crop, p)
+            .and_then(|n| pixel_name(&n, db, &|choices: &[&str]| row_icon_item(crop, p, choices)))
+            .and_then(|t| crate::market::crafted_piece(&t, db))
+            .is_some_and(|k| k.maker == c.maker && k.item == c.item)
+    })
+}
+
 /// What a piece goes out as: its row with what was crafted ("Hergestellt von <Maker>", the star
 /// crumbs, the element), the options of its item window and its enchantments, and the cards of
 /// the window's title where the row had none.
@@ -4931,9 +4997,13 @@ fn complete(p: &Piece) -> bool {
     missing(p).is_none()
 }
 
-/// What a piece lacks to go out (see [`complete`]), for the notes and the market page.
+/// What a piece lacks to go out (see [`complete`]), for the notes and the market page. A crafted
+/// piece goes out with its maker read for sure only ([`crate::market::Crafted::sure`]): the
+/// market keeps it under its full name, the maker's in it.
 fn missing(p: &Piece) -> Option<&'static str> {
-    if p.bare {
+    if p.crafted.as_ref().is_some_and(|c| !c.sure) {
+        Some(if p.crafted.as_ref().is_some_and(|c| crate::market::nameless_maker(&c.maker)) { "Hersteller noch nicht geladen" } else { "Hersteller nicht sicher gelesen" })
+    } else if p.bare {
         None
     } else if p.window.is_none() {
         Some("Item-Fenster fehlte")
@@ -5217,7 +5287,12 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
 
 /// A row of a piece of the store, or a crafted one, into the session's pieces: the one it was
 /// already (the same item, price and place among those, the same maker; for one whose row cut
-/// its maker, `cut`, the same name as shown), else a new piece, held. Returns its id.
+/// its maker, `cut`, the same name as shown), else a new piece, held. A crafted piece whose maker
+/// was not read for sure ([`crate::market::Crafted::sure`]: the client's stand-in "Nameless" for a
+/// name it had not loaded, or the OCR's read) is the piece of a row read so of the same item,
+/// price, star crumbs and element where only one piece may be it, and takes the maker read for
+/// sure: MesoMaker's +8 Gladius was three pieces on 17.10.2026 ("Nameless", "Sellings Man",
+/// "Selling`Man"). Returns its id.
 fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::market::Crafted>, cut: Option<CutRow>, next: &mut u64, out: &mut Outcome) -> u64 {
     let maker = |c: &Option<crate::market::Crafted>| c.as_ref().map(|c| maker_key(&c.maker));
     // The store as the last read that showed the row had it. A read that names no merchant (the
@@ -5236,7 +5311,25 @@ fn add_piece(s: &mut Session, r: StoreRow, nth: usize, crafted: Option<crate::ma
                 _ => false,
             }
     };
-    if let Some(p) = s.pieces.iter_mut().find(|p| same(p)) {
+    // A maker not sure on one side: the same piece but for the maker.
+    let unsure = |p: &Piece| match (&p.crafted, &crafted, &p.cut, &cut) {
+        (Some(a), Some(b), None, None) => p.row.item == r.item && p.row.price == r.price && (!a.sure || !b.sure) && a.stars == b.stars && a.element == b.element,
+        _ => false,
+    };
+    let at = s.pieces.iter().position(|p| same(p)).or_else(|| {
+        let mut alike = s.pieces.iter().enumerate().filter(|(_, p)| unsure(p)).map(|(k, _)| k);
+        match (alike.next(), alike.next()) {
+            (Some(k), None) => Some(k),
+            _ => None,
+        }
+    });
+    if let Some(p) = at.map(|k| &mut s.pieces[k]) {
+        if let (Some(old), Some(new)) = (p.crafted.as_mut(), crafted.as_ref()) {
+            if new.sure && !old.sure {
+                (old.maker, old.sure) = (new.maker.clone(), true);
+                p.nth = nth;
+            }
+        }
         p.row.lines = r.lines;
         p.row.amount = r.amount.or(p.row.amount);
         if p.row.cards.is_empty() {
@@ -5441,13 +5534,16 @@ fn take_rows(
 /// ([`ItemInfo::maker_cut`]), whose maker's name and item start as the title goes on. One whose
 /// row cut the maker's name ([`CutRow`]) by a maker whose name starts so (or the window's cut
 /// title starts as the row's name), with the window's refine and the row's icon the picture of
-/// the window's item: the window may also be of a piece elsewhere (the character's own).
+/// the window's item: the window may also be of a piece elsewhere (the character's own). A maker
+/// the row or the window did not show for sure (the client's stand-in "Nameless", the OCR's
+/// read: [`crate::market::Crafted::sure`], [`ItemInfo::maker_sure`]) tells nothing; the element
+/// stands after the maker's name, so a name cut within it does not show it.
 fn may_show(p: &Piece, info: &ItemInfo) -> bool {
     let (Some(c), Some(m)) = (&p.crafted, &info.maker) else {
         return p.crafted.is_none() && info.maker.is_none() && same_piece(&p.row.item, &info.item);
     };
     // A window whose maker the client has not loaded yet tells no piece's.
-    if c.stars != info.stars || c.element != info.element || crate::market::nameless_maker(m) {
+    if c.stars != info.stars || (p.cut.is_none() && !info.maker_cut && c.element != info.element) || crate::market::nameless_maker(m) {
         return false;
     }
     let (refine, base) = split_refine(&info.item);
@@ -5455,7 +5551,7 @@ fn may_show(p: &Piece, info: &ItemInfo) -> bool {
     let shown = if info.maker_cut { maker_key(m) } else { format!("{}s{}", maker_key(m), maker_key(base)) };
     match &p.cut {
         None if info.maker_cut => same_piece(&p.row.item, &info.item) && maker_fit(&format!("{}s{}", c.maker, split_refine(&p.row.item).1), &shown).2,
-        None => same_piece(&p.row.item, &info.item) && maker_fit(&c.maker, &maker_key(m)).0,
+        None => same_piece(&p.row.item, &info.item) && (maker_fit(&c.maker, &maker_key(m)).0 || !c.sure || !info.maker_sure),
         Some(k) => {
             // The row's start of the maker, or the whole one an earlier window told.
             let (_, row_first, read_first) = maker_fit(&c.maker, &shown);
@@ -5651,14 +5747,21 @@ fn window_to_piece(s: &mut Session, id: u64, info: &ItemInfo, now: f64) -> &'sta
         _ => p.window = Some((info.affixes.clone(), info.cards.clone())),
     }
     if let (Some(c), Some(m)) = (p.crafted.as_mut(), info.maker.as_ref()) {
-        // The whole name from the title, but not over a row's that differs from it only in signs
-        // the OCR read as letters or not at all: the row's is read from the pixels ("Selling`Man",
-        // not "Sellings Man").
-        if !info.maker_cut && (p.cut.is_some() || maker_key(&c.maker) == maker_key(m)) {
+        // The maker from a title the window did not cut, read for sure ([`pixel_item_title`]), or
+        // where the row's was not either: a row read for sure from its pixels keeps its maker over
+        // the OCR's read of the title ("Selling`Man", not "Sellings Man"), also one the row cut
+        // ("Bonkji..." rather than a whole name the OCR may have read wrong), and over a title that
+        // differs from it only in signs ([`maker_fit`]): the row's pixels give signs exactly.
+        let signs_only = c.sure && p.cut.is_none() && maker_key(&c.maker) != maker_key(m) && maker_fit(&c.maker, &maker_key(m)).0;
+        if !info.maker_cut && (info.maker_sure || !c.sure) && !signs_only {
             c.maker = m.clone();
+            c.sure = info.maker_sure;
         }
         c.stars = info.stars.clone();
-        c.element = info.element.clone();
+        // The element after the maker's name: a cut title does not show it.
+        if !info.maker_cut {
+            c.element = info.element.clone();
+        }
         if p.cut.is_some() {
             c.item = info.item.clone();
         }
@@ -5797,6 +5900,10 @@ pub struct ShopWatch {
     /// Pieces go out with their item window alone, their slots not read (the tests' drawn item
     /// windows have none); else the slots are read where the client's pictures are there.
     pub(crate) slots_off: bool,
+    /// Crafted pieces' makers count as read for sure as the reads name them (the tests' drawn
+    /// windows show no pixels of their names); else only from the pixels (see
+    /// [`crate::market::Crafted::sure`]).
+    pub(crate) ocr_makers: bool,
     /// Item windows read lately that went with no piece (no store read yet, or no row told),
     /// with when and their slots: the store's next read may tell their piece after they closed
     /// (see `ShopWatch::read_panel`).
@@ -6141,6 +6248,9 @@ impl ShopWatch {
         // the maker's name (another player's vending window only): a store of only such pieces
         // is a store too.
         let mut crafted = if scan.kind.is_some() && !scan.npc { crafted_rows(&lines, &scan, db) } else { Vec::new() };
+        for (r, c) in crafted.iter_mut() {
+            c.sure = (self.ocr_makers && !crate::market::nameless_maker(&c.maker)) || pixel_sure(crop, prices, &lines, r, c, db);
+        }
         let mut cut = if scan.kind == Some(StoreKind::Vending) && !scan.own && !scan.npc { cut_rows(crop, &lines, prices) } else { Vec::new() };
         let store = scan.usable() || (scan.kind.is_some() && !scan.npc && !(crafted.is_empty() && cut.is_empty()));
         // Another player's vending window: the amounts are the counts over the icons.
@@ -6158,14 +6268,19 @@ impl ShopWatch {
         // An item window with an option box no read gave for sure tells no piece's options: it
         // goes with none (an option less would be another piece's offer), and it is read again
         // as a store's windows are, until a read tells them all (the cursor gone from the box).
+        // A crafted piece's maker as the title's pixels give it.
         let mut held_back = false;
-        let info = parse_item_info_pictured(&lines, crop, db).filter(|i| {
+        let mut info = parse_item_info_pictured(&lines, crop, db).filter(|i| {
             if i.unread {
                 out.notes.push(format!("Item-Fenster: {}, ein Optionskasten nicht sicher gelesen, nicht verwendet", i.item));
                 held_back = true;
             }
             !i.unread
         });
+        if let Some(i) = info.as_mut() {
+            with_pixel_maker(i, crop, db);
+            i.maker_sure |= self.ocr_makers && !i.maker_cut && i.maker.as_deref().is_some_and(|m| !crate::market::nameless_maker(m));
+        }
         let enchanted = parse_enchant_window(&lines);
         let mut content: Vec<Rect> = Vec::new();
         let mut store_now = false;
@@ -9734,7 +9849,7 @@ pub(crate) mod tests {
             cut,
         };
         let vvv = Some("Very Very Very Strong".to_string());
-        let want = CutName { text: "+9 Very Very Very StrongBandito...".into(), refine: 9, stars: vvv.clone(), element: None, maker: "Bandito".into() };
+        let want = CutName { text: "+9 Very Very Very StrongBandito...".into(), refine: 9, stars: vvv.clone(), maker: "Bandito".into() };
         assert_eq!(cut_name(&n(&["+9 Very Very Ver", "y StrongBandito"], &["................", "........BBBBBBB"], true)), Some(want));
         // Not cut short: a name `pixel_name` reads, or none.
         assert_eq!(cut_name(&n(&["+9 Very Very Ver", "y StrongBandito"], &["................", "........BBBBBBB"], false)), None);
@@ -9744,9 +9859,12 @@ pub(crate) mod tests {
         assert_eq!(cut_name(&n(&["Weapon +9 Refin", "ement Guaran"], &["...............", "............"], true)), None);
         assert_eq!(cut_name(&n(&["Old Bandito"], &["....BBBBBBB"], true)), None);
         assert_eq!(cut_name(&n(&["+21 Bandito"], &["....BBBBBBB"], true)), None);
-        // The element, and a maker's name with a space, where the client wraps it.
-        let fire = cut_name(&n(&["Very Strong Fire Ban", "dito The"], &[".................BBB", "BBBB.BBB"], true)).expect("a cut name");
-        assert_eq!((fire.refine, fire.stars.as_deref(), fire.element.as_deref(), fire.maker.as_str()), (0, Some("Very Strong"), Some("Fire"), "Bandito The"));
+        // A maker's name with a space, where the client wraps it.
+        let spaced = cut_name(&n(&["Very StrongBan", "dito The"], &["...........BBB", "BBBB.BBB"], true)).expect("a cut name");
+        assert_eq!((spaced.refine, spaced.stars.as_deref(), spaced.maker.as_str()), (0, Some("Very Strong"), "Bandito The"));
+        // The element follows the maker's name ("s Fire"): a word in front of it is none of the
+        // forge's.
+        assert_eq!(cut_name(&n(&["Very Strong Fire Ban", "dito The"], &[".................BBB", "BBBB.BBB"], true)), None);
         // Only the maker, no forge's words: a name long enough to be cut.
         assert_eq!(cut_name(&n(&["Merchant-Sellers-G", "uild"], &["BBBBBBBBBBBBBBBBBB", "BBBB"], true)).map(|k| (k.refine, k.stars, k.maker)), Some((0, None, "Merchant-Sellers-Guild".to_string())));
         // Longer than a character's name may be: no maker.
@@ -9759,7 +9877,7 @@ pub(crate) mod tests {
         let (img, _) = capture("179369");
         let cell = price_cells(&img).into_iter().find(|c| c.value == 79_999_999).expect("the +9 Saber's price");
         let k = pixel_name_lines(&img, &cell).and_then(|n| cut_name(&n)).expect("its name, the maker cut");
-        assert_eq!((k.refine, k.stars.as_deref(), k.element.as_deref()), (9, Some("Very Very Very Strong"), None));
+        assert_eq!((k.refine, k.stars.as_deref()), (9, Some("Very Very Very Strong")));
         assert!(k.maker.len() >= 4 && k.text == format!("+9 Very Very Very Strong{}...", k.maker), "{k:?}");
         // The forged Saber of whole name in the same store (178844, where no tooltip covers it) is none.
         let (img, _) = capture("178844");
@@ -10541,8 +10659,10 @@ pub(crate) mod tests {
 
     /// A watch that knows the pieces of equipment by [`kinds`].
     /// The tests' drawn item windows have no slots: their pieces go out with the window alone.
+    /// Their drawn rows and titles show no pixels of their names: a crafted piece's maker counts
+    /// as the read names it.
     fn watch() -> ShopWatch {
-        ShopWatch { equipment: Some(kinds), slots_off: true, ..Default::default() }
+        ShopWatch { equipment: Some(kinds), slots_off: true, ocr_makers: true, ..Default::default() }
     }
 
     /// Draws a window of the client's look (see `frame_with_window`) into `f`: title bar, white
@@ -11818,6 +11938,42 @@ pub(crate) mod tests {
         let other = sent.iter().find(|r| r.1 == 6_555_555).expect("the Sellroy Saber out");
         assert_eq!((other.0.as_str(), other.2[1].as_str()), ("Saber", "Very Very Very Strong"));
         assert!(other.2[0].starts_with("Hergestellt von ") && !other.2[0].ends_with("..."), "the row's whole maker stays: {other:?}");
+    }
+
+    /// MesoMaker's +8 Gladius by Selling`Man (17.10.2026, 1017-1528284 ff.): the row first shows
+    /// the client's stand-in "Nameless" for the maker it has not loaded yet, which is no maker read
+    /// for sure; the OCR reads the item window's title "+8 Sellings MansGladius", its pixels
+    /// "+8 Selling`MansGladius", the maker for sure. Zerato's axe (1017-1430027) shows the element
+    /// after the maker's name, as the client's texts put it ("s Wind").
+    #[test]
+    fn a_forged_pieces_maker_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let (img, lines) = capture("1017-1528284-w0");
+        let prices = price_cells(&img);
+        let cell = prices.iter().find(|c| c.value == 14_999_999).expect("the Gladius' price");
+        let n = pixel_name_lines(&img, cell).expect("its name from the pixels");
+        assert_eq!(pixel_name(&n, &mut db, &|_: &[&str]| None).as_deref(), Some("+8 NamelesssGladius"));
+        let scan = parse_store(&lines, &mut db);
+        let crafted = crafted_rows(&lines, &scan, &mut db);
+        let (row, c) = crafted.iter().find(|(r, _)| r.price == 14_999_999).expect("the crafted row");
+        assert_eq!((c.item.as_str(), c.maker.as_str()), ("+8 Gladius", "Nameless"));
+        assert!(!pixel_sure(&img, &prices, &lines, row, c, &mut db), "the client's stand-in");
+        let selling = crate::market::Crafted { maker: "Selling`Man".into(), ..c.clone() };
+        assert!(!pixel_sure(&img, &prices, &lines, row, &selling, &mut db), "another maker than the pixels show");
+        // The item window: the OCR's maker is wrong, the pixels' right and sure.
+        let (img, lines) = capture("1017-1528314-w0");
+        let mut info = parse_item_info(&lines, &mut db).expect("the Gladius' window");
+        assert_eq!((info.item.as_str(), info.maker.as_deref(), info.maker_sure), ("+8 Gladius", Some("Sellings Man"), false));
+        assert_eq!(pixel_item_title(&img, &info.title).as_deref(), Some("+8 Selling`MansGladius"));
+        with_pixel_maker(&mut info, &img, &mut db);
+        assert_eq!((info.maker.as_deref(), info.maker_sure), (Some("Selling`Man"), true));
+        assert_eq!(info.affixes, ["ATK +39", "ASPD +14% (After Attack Delay Reduction)", "MHP +352"]);
+        // Zerato's axe: "Very Very Strong", the stand-in, "s Wind", the item cut off.
+        let (img, _) = capture("1017-1430027-w0");
+        let cell = price_cells(&img).into_iter().find(|c| c.value == 1_500_000).expect("the axe's price");
+        let n = pixel_name_lines(&img, &cell).expect("its name from the pixels");
+        assert_eq!((n.lines.join("|"), n.cut), ("Very Very StrongN|amelesss Wind".to_string(), true));
     }
 
     #[test]

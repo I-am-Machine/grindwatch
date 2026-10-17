@@ -1253,7 +1253,9 @@ impl MarketUi {
         if let Some(t) = self.icons.get(item) {
             return t.as_ref().map(|t| t.id());
         }
-        match grindwatch::itemicons::get(item) {
+        // A forged or brewed piece's full name ("+8 Selling`Man's Gladius"): its item's picture.
+        let shown = if grindwatch::itemicons::known(item) { item.to_string() } else { grindwatch::market::crafted_item(item, &|n| grindwatch::itemicons::known(n).then(|| n.to_string())) };
+        match grindwatch::itemicons::get(&shown) {
             Some(icon) => {
                 let img = egui::ColorImage::from_rgba_unmultiplied([icon.w as usize, icon.h as usize], &icon.rgba);
                 let tex = ctx.load_texture(format!("item:{}", item), img, egui::TextureOptions::NEAREST);
@@ -1262,7 +1264,7 @@ impl MarketUi {
                 Some(id)
             }
             None => {
-                if !grindwatch::itemicons::known(item) {
+                if !grindwatch::itemicons::known(&shown) {
                     self.icons.insert(item.to_string(), None);
                 } else if grindwatch::itemicons::pending() {
                     ctx.request_repaint_after(Duration::from_millis(150));
@@ -1944,9 +1946,12 @@ impl MarketUi {
     /// read.
     fn piece_card(&mut self, ui: &mut egui::Ui, item: &str, o: &Offer, own_install: &str) {
         let tex = self.item_icon(ui.ctx(), item);
-        let info = itemdesc::get(item);
-        let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0);
-        let gear = grindwatch::gear::is_gear(item) || slots.is_some() || !o.affixes.is_empty() || !o.cards.is_empty();
+        // A forged or brewed piece's full name ("+8 Selling`Man's Gladius"): its item's
+        // description, no slots (the game keeps the maker where the cards would go).
+        let base = grindwatch::market::crafted_item(item, &|n| itemdesc::get(n).map(|_| n.to_string()));
+        let info = itemdesc::get(&base);
+        let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0 && base == item);
+        let gear = grindwatch::gear::is_gear(&base) || slots.is_some() || !o.affixes.is_empty() || !o.cards.is_empty();
         let top = ui.cursor().top();
         egui::Frame::NONE.fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());

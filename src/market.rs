@@ -382,10 +382,13 @@ pub fn refine_and_base(raw: &str) -> (Option<u8>, String) {
 }
 
 /// A piece forged by a Blacksmith or brewed by an Alchemist, as the RO Zero client names it:
-/// the maker's name glued to the item's with a genitive s, without apostrophe or space
-/// ("Lisel_HexesGladius": "Lisel_Hexe" drawn blue, "sGladius" black; "BanditosEmbryo",
-/// "Merchant-SellersAlcohol"), a forged weapon's star crumbs and element in front ("Very Very Very
-/// StrongBanditosFinger").
+/// the star crumbs of a forged weapon, the maker's name, a genitive s, the element of a forged
+/// weapon and the item, without apostrophe and mostly without spaces: "Lisel_HexesGladius"
+/// ("Lisel_Hexe" drawn blue, "sGladius" black), "BanditosEmbryo", "Very Very Very
+/// StrongBanditosFinger", "Very Very StrongNamelesss Wind..." (Zerato's axe, 17.10.2026). The
+/// client puts it together from its texts (`msgstringtable`): `MSI_ONE_STARPIECE` ("Very Strong")
+/// to `MSI_THREE_STARPIECE`, the name, then `MSI_MANUFACTURED_NORMAL_ITEM` ("s") or
+/// `MSI_MANUFACTURED_FIRE_ITEM` ("s Fire"; Ice, Wind, Earth alike), then the item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crafted {
     /// The market name, the refine in front ("+7 Gladius").
@@ -396,6 +399,12 @@ pub struct Crafted {
     pub stars: Option<String>,
     /// "Fire", "Ice", "Earth" or "Wind": the element forged in.
     pub element: Option<String>,
+    /// The maker as the game drew it, read letter for letter from the pixels: not what the OCR
+    /// made of it ("Sellings Man" for "Selling`Man", MesoMaker's +8 Gladius at 14,999,999 z on
+    /// 17.10.2026), nor the client's stand-in for a name it has not loaded yet
+    /// ([`nameless_maker`]). A piece goes out only with its maker so (the user's rule: no name
+    /// rather than a wrong one).
+    pub sure: bool,
 }
 
 /// The longest name a character may have (and so a maker): 23 characters.
@@ -419,31 +428,24 @@ pub fn nameless_maker(maker: &str) -> bool {
     NAMELESS_MAKERS.iter().any(|n| key(n) == k)
 }
 
-/// The forge's words at the start of a crafted piece's name (the refine taken off): the star
-/// crumbs ("Very Very Very Strong"), spaced or glued to what follows ("StrongBandito"), and the
-/// element ("Fire"), spaced, or glued after the star words (a maker's name may start with one).
-/// With the rest of the name: the maker's and the item's.
-pub fn forge_words(base: &str) -> (Option<String>, Option<String>, &str) {
+/// The star crumbs' words at the start of a crafted piece's name (the refine taken off): "Very
+/// Very Very Strong", spaced or glued to what follows ("StrongBandito"). With the rest of the
+/// name: the maker's, the element and the item.
+pub fn forge_words(base: &str) -> (Option<String>, &str) {
     static STARS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let stars_re = STARS.get_or_init(|| regex::Regex::new(r"(?i)^((?:very\s*){1,3})strong\s*").unwrap());
-    let (stars, mut rest) = match stars_re.captures(base) {
+    match stars_re.captures(base) {
         Some(c) => {
             let n = c[1].to_lowercase().matches("very").count();
             (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..])
         }
         None => (None, base),
-    };
-    let mut element = None;
-    for e in ["Fire", "Ice", "Earth", "Wind"] {
-        let Some(after) = rest.get(..e.len()).filter(|w| w.eq_ignore_ascii_case(e)).map(|_| &rest[e.len()..]) else { continue };
-        if after.starts_with(' ') || (stars.is_some() && after.starts_with(|c: char| c.is_ascii_uppercase())) {
-            element = Some(e.to_string());
-            rest = after.trim_start();
-            break;
-        }
     }
-    (stars, element, rest)
 }
+
+/// The elements a weapon is forged with, as the English client names them after the maker's
+/// genitive ("s Fire", `MSI_MANUFACTURED_FIRE_ITEM` and its kin).
+pub const FORGE_ELEMENTS: [&str; 4] = ["Fire", "Ice", "Wind", "Earth"];
 
 /// The crafted piece ([`Crafted`]) a name stands for when it is no item of the game itself
 /// (`market_piece` fails on it); `None` for anything else. For an item window's title: in a
@@ -451,41 +453,126 @@ pub fn forge_words(base: &str) -> (Option<String>, Option<String>, &str) {
 /// element add to its price), so `market_piece` leaves it out of the shared prices.
 ///
 /// The item is what follows an "s" right after the maker's name (a letter, a digit or "_") and
-/// right before a capital, leftmost first. Names of the game with a genitive ("Guard's Boots",
-/// "Orc's Fang") are no crafted pieces, also with the apostrophe lost ("GuardsBoots").
+/// right before a capital, leftmost first, or a forged element after that "s" ("s Wind",
+/// spaced from the item or not). Names of the game with a genitive ("Guard's Boots", "Orc's
+/// Fang") are no crafted pieces, also with the apostrophe lost ("GuardsBoots").
 /// The maker is a name a character may have, 23 characters at most, each one a name may have
 /// ([`crate::uifont::name_char`]): what the OCR made of a name it read in part ("ery Very Very
 /// StrongSellroy" with the cursor over the "V" in 4136_panel.png, "Very Very Very Strlé
 /// ongSellroy" in 178844_panel.png for a name wrapped after "Str") is no maker, and no maker is
-/// better than a wrong one.
+/// better than a wrong one. The maker is never `sure` here: only the caller knows where the
+/// name came from.
 pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
     let (refine, base) = refine_and_base(raw);
     if refine.is_some_and(|r| r > 20) {
         return None;
     }
-    let (stars, element, rest) = forge_words(&base);
+    let (stars, rest) = forge_words(&base);
     let b = rest.as_bytes();
     for i in 2..b.len().saturating_sub(1) {
         // The maker's last letter may be one beyond ASCII ("Jörgü" + "sGladius").
         let last = rest.get(..i).and_then(|m| m.chars().next_back());
-        if !(b[i] == b's' && b[i + 1].is_ascii_uppercase() && last.is_some_and(|c| c.is_alphanumeric() || c == '_')) {
+        if !(b[i] == b's' && last.is_some_and(|c| c.is_alphanumeric() || c == '_')) {
             continue;
         }
+        // The element after the genitive "s", spaced in front, from the item or not.
+        let after = &rest[i + 1..];
+        let element = FORGE_ELEMENTS.iter().find(|e| after.strip_prefix(' ').and_then(|a| a.strip_prefix(**e)).is_some_and(|a| a.starts_with(|c: char| c == ' ' || c.is_ascii_uppercase())));
+        let tail = match element {
+            Some(e) => after[1 + e.len()..].trim_start(),
+            None if after.starts_with(|c: char| c.is_ascii_uppercase()) => after,
+            None => continue,
+        };
         let maker = rest[..i].trim();
         if maker.chars().count() > MAKER_MAX || !maker.chars().all(crate::uifont::name_char) {
             continue;
         }
-        let tail = &rest[i + 1..];
         // Cut short by the window ("Lisel_HexesGladi..."): the one item that starts so.
         let cut = tail.trim_end().trim_end_matches(['.', '…', ' ']);
         let name = if cut.len() < tail.trim_end().len() { db.game_item_starting(cut) } else { db.game_item(tail) };
         let Some(name) = name.filter(|_| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2) else { continue };
-        if db.possessive_item_like(&base, &name) {
+        if element.is_none() && db.possessive_item_like(&base, &name) {
             continue;
         }
-        return Some(Crafted { item: with_refine(refine, &name), maker: maker.to_string(), stars, element });
+        return Some(Crafted { item: with_refine(refine, &name), maker: maker.to_string(), stars, element: element.map(|e| e.to_string()), sure: false });
     }
     None
+}
+
+/// The crafted piece an upload's options tell ([`MADE_BY`]): its maker, star crumbs and element,
+/// and how many of the options they take; `None` for a piece no maker is named of.
+pub fn made_by(affixes: &[String]) -> Option<(String, Option<String>, Option<String>, usize)> {
+    let maker = affixes.first()?.strip_prefix(MADE_BY)?.trim().to_string();
+    let mut n = 1;
+    let stars = affixes.get(n).filter(|a| forge_words(a).0.as_deref() == Some(a.trim()) && forge_words(a).1.is_empty()).map(|a| a.trim().to_string());
+    n += stars.is_some() as usize;
+    let element = affixes.get(n).and_then(|a| FORGE_ELEMENTS.iter().find(|e| a.trim() == **e)).map(|e| e.to_string());
+    n += element.is_some() as usize;
+    Some((maker, stars, element, n))
+}
+
+/// A crafted piece's full name as the market keeps it: what its name in the game says, with the
+/// maker's genitive written out: refine, star crumbs, "<Maker>'s", element, item ("+8 Selling`Man's
+/// Gladius", "+9 Very Very Very Strong Bonkji's Saber", "Sumosell's Embryo"; the client draws
+/// "+8 Selling`MansGladius"). Pieces of one item by different makers are offers of their own, as
+/// the game names them.
+pub fn crafted_name(c: &Crafted) -> String {
+    let (refine, base) = split_refine(&c.item);
+    let mut name = String::new();
+    if let Some(r) = refine.filter(|r| *r > 0) {
+        name.push_str(&format!("+{r} "));
+    }
+    for words in [c.stars.as_deref(), Some(&format!("{}'s", c.maker.trim())), c.element.as_deref()].into_iter().flatten() {
+        name.push_str(words);
+        name.push(' ');
+    }
+    name.push_str(base);
+    name
+}
+
+/// A maker's name as the market takes it: a name a character may have ([`MAKER_MAX`] characters,
+/// each one [`crate::uifont::name_char`], two letters or digits among them), or the start of one
+/// the client cut ("Bonkji...", see `market_ocr::CutName`); never the client's stand-in.
+pub fn maker_ok(m: &str) -> bool {
+    let shown = m.strip_suffix("...").unwrap_or(m);
+    let n = shown.chars().count();
+    (1..=MAKER_MAX).contains(&n) && shown.chars().all(crate::uifont::name_char) && shown.chars().filter(|c| c.is_alphanumeric()).count() >= 2 && shown.trim() == shown && !nameless_maker(shown)
+}
+
+/// The crafted piece a full name stands for as [`crafted_name`] writes it, each part checked:
+/// the item one of the game (`item` gives its name as the market keeps it), the maker one a
+/// character may have ([`maker_ok`]). The maker's genitive is the leftmost "'s " after which the
+/// rest is an item (with the element in front): "Selling`Man's Sage's Diary", "Bob's Mom's
+/// Gladius".
+pub fn crafted_from_name(name: &str, item: &dyn Fn(&str) -> Option<String>) -> Option<Crafted> {
+    let (refine, rest) = split_refine(name);
+    // An item of the game with a genitive of its own ("Guard's Boots") is none.
+    if refine.is_some_and(|r| r > 20) || item(rest).is_some() {
+        return None;
+    }
+    let (stars, rest) = match forge_words(rest) {
+        // Spelt as `crafted_name` writes them.
+        (Some(s), r) if rest.starts_with(&format!("{s} ")) => (Some(s), r),
+        (Some(_), _) => return None,
+        (None, r) => (None, r),
+    };
+    for (i, _) in rest.match_indices("'s ") {
+        let (maker, tail) = (&rest[..i], &rest[i + 3..]);
+        if !maker_ok(maker) {
+            continue;
+        }
+        let forged = FORGE_ELEMENTS.iter().find_map(|e| tail.strip_prefix(*e).and_then(|t| t.strip_prefix(' ')).and_then(|t| item(t)).map(|base| (Some(e.to_string()), base)));
+        if let Some((element, base)) = forged.or_else(|| item(tail).map(|base| (None, base))) {
+            return Some(Crafted { item: with_refine(refine, &base), maker: maker.to_string(), stars, element, sure: true });
+        }
+    }
+    None
+}
+
+/// The item of a crafted piece's full name ([`crafted_name`]) with its refine ("+8 Gladius" of
+/// "+8 Selling`Man's Gladius"), where `item` knows it; the name itself for any other.
+pub fn crafted_item(name: &str, item: &dyn Fn(&str) -> Option<String>) -> String {
+    crafted_from_name(name, item).map_or_else(|| name.to_string(), |c| c.item)
 }
 
 /// `market_item` and the cards named in the piece's name ("+9 Double Kingbird Gakkung Bow":
@@ -2721,7 +2808,7 @@ mod tests {
     fn forged_and_brewed_pieces() {
         let mut db = Prices::embedded();
         let piece = |item: &str, maker: &str, stars: Option<&str>, element: Option<&str>| {
-            Some(Crafted { item: item.into(), maker: maker.into(), stars: stars.map(String::from), element: element.map(String::from) })
+            Some(Crafted { item: item.into(), maker: maker.into(), stars: stars.map(String::from), element: element.map(String::from), sure: false })
         };
         // As the client names them (2643, 29134, 1584 and 4257_panel.txt of a market walk, the
         // makers' names replaced): maker, genitive s and item glued together.
@@ -2733,8 +2820,16 @@ mod tests {
         assert_eq!(crafted_piece("Fresh2SellsEmbryo", &mut db), piece("Embryo", "Fresh2Sell", None, None));
         assert_eq!(crafted_piece("Merchant-SellersAlcohol", &mut db), piece("Alcohol", "Merchant-Seller", None, None));
         assert_eq!(crafted_piece("Very Very Very StrongBanditosFinger", &mut db), piece("Finger", "Bandito", Some("Very Very Very Strong"), None));
-        assert_eq!(crafted_piece("Very Strong Fire Lisel_HexesGladius", &mut db), piece("Gladius", "Lisel_Hexe", Some("Very Strong"), Some("Fire")));
-        assert_eq!(crafted_piece("Very Very StrongIceBanditosGladius", &mut db), piece("Gladius", "Bandito", Some("Very Very Strong"), Some("Ice")));
+        // The element after the maker's genitive, as the client's texts put it ("s Fire"),
+        // spaced from the item or not; a maker's name that ends in "s" (the client's stand-in).
+        assert_eq!(crafted_piece("Very StrongLisel_Hexes FireGladius", &mut db), piece("Gladius", "Lisel_Hexe", Some("Very Strong"), Some("Fire")));
+        assert_eq!(crafted_piece("Very Very StrongBanditos Ice Gladius", &mut db), piece("Gladius", "Bandito", Some("Very Very Strong"), Some("Ice")));
+        assert_eq!(crafted_piece("Very Very StrongNamelesss Wind Gladius", &mut db), piece("Gladius", "Nameless", Some("Very Very Strong"), Some("Wind")));
+        assert_eq!(crafted_piece("Selling`Mans EarthGladius", &mut db), piece("Gladius", "Selling`Man", None, Some("Earth")));
+        // Cut right after the element: no item to tell.
+        assert_eq!(crafted_piece("Very Very StrongNamelesss Wind...", &mut db), None);
+        // A maker whose name begins like an element is a maker.
+        assert_eq!(crafted_piece("Very StrongFiresGladius", &mut db), piece("Gladius", "Fire", Some("Very Strong"), None));
         assert_eq!(crafted_piece("+7 Lisel_HexesGladius", &mut db), piece("+7 Gladius", "Lisel_Hexe", None, None));
         // A maker whose name has an "s" before a capital: the cut that gives an item.
         assert_eq!(crafted_piece("JamesBondsGladius", &mut db), piece("Gladius", "JamesBond", None, None));
@@ -2754,6 +2849,50 @@ mod tests {
         // A store's row stays without them: no plain piece's price.
         assert_eq!(market_piece("Lisel_HexesGladius", &mut db), None);
         assert_eq!(market_piece("Very Very Very StrongBanditosFinger", &mut db), None);
+    }
+
+    /// A crafted piece in the market under its full name: the maker's prefix as the game names it,
+    /// its options alone as options (the user, 17.10.2026: "mit vollen Namen und Prefix vom
+    /// Schmied und den richtigen Affixen").
+    #[test]
+    fn a_crafted_pieces_full_name() {
+        let db = Prices::embedded();
+        let item = |n: &str| db.exact_game_item(n);
+        let made = |item: &str, maker: &str, stars: Option<&str>, element: Option<&str>| Crafted { item: item.into(), maker: maker.into(), stars: stars.map(String::from), element: element.map(String::from), sure: true };
+        let cases = [
+            (made("+8 Gladius", "Selling`Man", None, None), "+8 Selling`Man's Gladius"),
+            (made("+9 Saber", "Bonkji", Some("Very Very Very Strong"), Some("Fire")), "+9 Very Very Very Strong Bonkji's Fire Saber"),
+            (made("Embryo", "Sumosell", None, None), "Sumosell's Embryo"),
+            (made("Sage's Diary", "Selling`Man", None, None), "Selling`Man's Sage's Diary"),
+            (made("Gladius", "Bob's Mom", None, None), "Bob's Mom's Gladius"),
+            (made("+9 Saber", "Bonkji...", Some("Very Very Very Strong"), None), "+9 Very Very Very Strong Bonkji...'s Saber"),
+        ];
+        for (c, name) in cases {
+            assert_eq!(crafted_name(&c), name);
+            assert_eq!(crafted_from_name(name, &item), Some(c.clone()), "{name}");
+            assert_eq!(crafted_item(name, &item), c.item);
+        }
+        // No crafted piece: an item of the game, a stand-in for the maker, no item after the maker.
+        for name in ["Guard's Boots", "+7 Archeologist's Shoes", "Nameless's Gladius", "Bonkji's Sabre", "+8 Very Strong", "Very  Strong Bonkji's Saber"] {
+            assert_eq!(crafted_from_name(name, &item), None, "{name}");
+        }
+        assert_eq!(crafted_item("+7 Guard's Boots", &item), "+7 Guard's Boots");
+        // The upload's options: maker, star crumbs and element in front of the options.
+        let affixes: Vec<String> = ["Hergestellt von Selling`Man", "Very Strong", "Wind", "ATK +39", "MHP +352"].map(String::from).to_vec();
+        assert_eq!(made_by(&affixes), Some(("Selling`Man".into(), Some("Very Strong".into()), Some("Wind".into()), 3)));
+        assert_eq!(made_by(&affixes[3..]), None);
+        let embryo: Vec<String> = vec!["Hergestellt von Sumosell".into()];
+        assert_eq!(made_by(&embryo), Some(("Sumosell".into(), None, None, 1)));
+        // The client's stand-in for a name not loaded yet, in its languages, is no maker.
+        for m in ["Nameless", "nameless", "Unbekannt", "Sans nom", "Tanpa nama"] {
+            assert!(nameless_maker(m) && !maker_ok(m), "{m}");
+        }
+        for m in ["Selling`Man", "Bonkji...", "Hödr", "Deal with Chipi 2"] {
+            assert!(maker_ok(m), "{m}");
+        }
+        for m in ["", "x", "...", " Bonkji", "Selling`Man the Twenty-Fourth"] {
+            assert!(!maker_ok(m), "{m:?}");
+        }
     }
 
     #[test]

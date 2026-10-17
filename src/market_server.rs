@@ -1229,6 +1229,79 @@ fn settle_titles(conn: &Connection, path: &std::path::Path, now: i64) -> Result<
     conn.execute_batch("PRAGMA user_version = 6;").map_err(|e| e.to_string())
 }
 
+/// Copy of the database before crafted pieces got their full names, and the list of what changed.
+const CRAFTED_BACKUP: &str = "markt-vor-schmiedenamen.sqlite";
+pub const CRAFTED_REPORT: &str = "markt-schmiedenamen.txt";
+
+/// Version 7: forged and brewed pieces kept up to 1.3.171 as the plain item with "Hergestellt
+/// von <Maker>" (and the star crumbs, the element) among their options go under their full name
+/// (`market::crafted_name`: "Sumosell's Embryo"), their options alone as options, as pieces sent
+/// from now on are. Those made by the client's stand-in for a name it had not loaded yet
+/// ("Nameless", `market::nameless_maker`) go: who made them is not known, and no name is better
+/// than a wrong one (the same Embryos of Sell.all.and.Nothing stood there twice, once by
+/// "Fresh2Sell", once by "Nameless"). A row whose full name stands in the same offer already goes
+/// too. Once, with a copy of the database before (`markt-vor-schmiedenamen.sqlite`);
+/// `markt-schmiedenamen.txt` lists what changed.
+fn crafted_names(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 7 {
+        return Ok(());
+    }
+    type Row = (i64, String, String, String, String, i64, i64, String, String);
+    let rows: Vec<Row> = conn
+        .prepare("SELECT id, item, affixes, cards, piece, kind, price, merchant, datetime(seen_at, 'unixepoch') FROM obs WHERE affixes LIKE ?1 ORDER BY id")
+        .and_then(|mut s| s.query_map(params![format!("{}%", market::MADE_BY)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    if !rows.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(CRAFTED_BACKUP);
+        if !backup.exists() && path.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut report = String::new();
+        let (mut named, mut gone) = (0usize, 0usize);
+        for (id, item, affixes, cards, piece, kind, price, merchant, seen) in rows {
+            let list = split_list(&affixes);
+            let Some((maker, stars, element, n)) = market::made_by(&list) else { continue };
+            let options = affix_text(&list[n..]);
+            let full = market::crafted_name(&market::Crafted { item: item.clone(), maker: maker.clone(), stars, element, sure: true });
+            let moved = market::maker_ok(&maker)
+                && tx
+                    .execute(
+                        "UPDATE OR IGNORE obs SET item = ?1, item_key = ?2, affixes = ?3, piece = ?4 WHERE id = ?5",
+                        params![full, full.to_lowercase(), options, if piece.is_empty() { String::new() } else { [options.as_str(), cards.as_str()].join("\u{1}") }, id],
+                    )
+                    .map_err(|e| e.to_string())?
+                    == 1;
+            let after = if moved {
+                named += 1;
+                format!("{full};{options}")
+            } else {
+                tx.execute("DELETE FROM obs WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+                gone += 1;
+                let why = if market::nameless_maker(&maker) { "herausgenommen (Hersteller vom Spiel noch nicht geladen)" } else if market::maker_ok(&maker) { "herausgenommen (steht unter dem vollen Namen schon da)" } else { "herausgenommen (Hersteller kein Name eines Chars)" };
+                format!("{why};")
+            };
+            report.push_str(&format!("{};{};{};{};{};{};{}\r\n", item, affixes, after, if kind == 1 { "Ankauf" } else { "Verkauf" }, price, merchant, seen));
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, 0, 0 FROM obs GROUP BY item_key;
+             DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let head = format!(
+            "Hergestellte Stücke unter vollem Namen am {} ({named} umbenannt, {gone} herausgenommen, vorher gesichert in {CRAFTED_BACKUP}):\r\nItem vorher;Optionen vorher;Item jetzt;Optionen jetzt;Art;Preis;Händler;Gesehen (UTC)\r\n",
+            chrono::Local::now().format("%d.%m.%Y %H:%M")
+        );
+        let _ = std::fs::write(dir.join(CRAFTED_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 7;").map_err(|e| e.to_string())
+}
+
 /// A list kept as one text (`AFFIX_SEP` between), as a list.
 fn split_list(text: &str) -> Vec<String> {
     text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
@@ -1364,6 +1437,7 @@ impl Db {
         gear_needs_window(&conn, path)?;
         mend_merchant_names(&conn, path)?;
         settle_titles(&conn, path, chrono::Utc::now().timestamp())?;
+        crafted_names(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -1762,8 +1836,35 @@ impl Db {
         let mut inserted: Vec<Inserted> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
         for o in obs {
-            let valid: Result<(String, String, String), &str> = (|| {
-                let item = canonical_item(&o.item, &self.items).ok_or("Item unbekannt")?;
+            // A forged or brewed piece goes under its full name, its maker's in it, as the game
+            // names it ("+8 Selling`Man's Gladius", `market::crafted_name`), with its options alone
+            // as options: the tracker names maker, star crumbs and element in front of them
+            // (`market::made_by`). Up to 1.3.171 they were kept as the plain item with "Hergestellt
+            // von <Maker>" among the options (the user, 17.10.2026: "mit vollen Namen und Prefix
+            // vom Schmied und den richtigen Affixen").
+            let made = market::made_by(&o.affixes);
+            let options = &o.affixes[made.as_ref().map_or(0, |m| m.3)..];
+            let valid: Result<(String, String, String, String), &str> = (|| {
+                let (item, base) = match &made {
+                    Some((maker, stars, element, _)) => {
+                        let base = canonical_item(&o.item, &self.items).ok_or("Item unbekannt")?;
+                        if market::nameless_maker(maker) {
+                            return Err("Hersteller noch nicht geladen (Nameless)");
+                        }
+                        if !market::maker_ok(maker) {
+                            return Err("Hersteller kein Name eines Chars");
+                        }
+                        let c = market::Crafted { item: base.clone(), maker: maker.clone(), stars: stars.clone(), element: element.clone(), sure: true };
+                        (market::crafted_name(&c), base)
+                    }
+                    None => match canonical_item(&o.item, &self.items) {
+                        Some(item) => (item.clone(), item),
+                        None => {
+                            let c = market::crafted_from_name(&o.item, &|n| self.items.exact_game_item(n)).ok_or("Item unbekannt")?;
+                            (market::crafted_name(&c), c.item)
+                        }
+                    },
+                };
                 if !(1..=market::MAX_PRICE).contains(&o.price) {
                     return Err("Preis außerhalb");
                 }
@@ -1778,11 +1879,11 @@ impl Db {
                 }
                 let map = map_label(o.map.as_deref()).ok_or("keine Map des Spiels")?;
                 let server = label(o.server.as_deref(), 30).ok_or("Server-Label unbrauchbar")?;
-                Ok((item, map, server))
+                Ok((item, base, map, server))
             })();
             // Cards that are no cards of the game are left out, the price stays.
             let cards = market::canonical_cards(&o.cards, &self.items).unwrap_or_default().join(AFFIX_SEP);
-            let (item, map, server) = match valid {
+            let (item, base, map, server) = match valid {
                 Ok(v) => v,
                 Err(why) => {
                     rep.rejected += 1;
@@ -1796,21 +1897,14 @@ impl Db {
             // Gear without options and enchantments by the game's rules needs no window. Nor does
             // a buying store's row: it asks for the item, whatever options it carries, and has no
             // item window to read (the tracker hands it on as it is; up to 1.3.140 the server
-            // refused every one of them, NuclearCat's +8 Jur on 17.10.2026).
-            if crate::gear::is_gear(&item) && !o.checked && !crate::gear::bare(&item) && o.kind != StoreKind::Buying {
+            // refused every one of them, NuclearCat's +8 Jur on 17.10.2026). A crafted piece by its
+            // item: a forged weapon is gear.
+            if crate::gear::is_gear(&base) && !o.checked && !crate::gear::bare(&base) && o.kind != StoreKind::Buying {
                 rep.rejected += 1;
                 refused.push(refused_line(install, client, o, "Ausrüstung ohne gelesenes Itemfenster"));
                 continue;
             }
-            // Made by "Nameless": the client's stand-in for a maker it has not loaded yet. Trackers
-            // up to 1.3.163 send that row, then the same one with the maker a moment later, and the
-            // first one of the hour stayed (AlixFey's Embryo, 17.10.2026 14:29:23).
-            if o.affixes.iter().any(|a| a.strip_prefix(market::MADE_BY).is_some_and(market::nameless_maker)) {
-                rep.rejected += 1;
-                refused.push(refused_line(install, client, o, "Hersteller noch nicht geladen (Nameless)"));
-                continue;
-            }
-            let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(&o.affixes));
+            let (mut shop, mut merchant, affixes) = (shop_title(o.shop.as_deref()), merchant_name(o.merchant.as_deref()), affix_text(options));
             // Trackers before 1.2.3 send the window's title "Merchant Shop - Name" as the store's.
             if merchant.is_empty() {
                 if let Some(m) = market::merchant_in_title(&shop) {
@@ -3874,7 +3968,7 @@ mod tests {
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
         // 5 for the names, then 6 for the stores' titles (`settle_titles`).
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 6);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -4571,6 +4665,104 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// A forged or brewed piece is kept under its full name, the maker's prefix in it as the game
+    /// names it, with its options alone as options: MesoMaker's +8 Gladius by Selling`Man (sent as
+    /// "+8 Gladius" with "Hergestellt von Selling`Man" in front of its options, as trackers send
+    /// it). A maker the client had not loaded yet ("Nameless") makes no offer; a forged weapon
+    /// without its item window neither. A full name sent as such is taken too.
+    #[test]
+    fn crafted_pieces_are_kept_under_their_full_name() {
+        let path = temp_db("crafted");
+        let now = chrono::Utc::now().timestamp();
+        let mut db = Db::open(&path).unwrap();
+        let made = |item: &str, affixes: &[&str], price: u64| Observation { affixes: affixes.iter().map(|a| a.to_string()).collect(), seen_at: now - 30, ..o(item, price, StoreKind::Vending, 30) };
+        let gladius = made("+8 Gladius", &["Hergestellt von Selling`Man", "ATK +39", "ASPD +14% (After Attack Delay Reduction)", "MHP +352"], 14_999_999);
+        let saber = made("+9 Saber", &["Hergestellt von Bonkji", "Very Very Very Strong", "Fire", "ATK +20"], 79_999_999);
+        let embryo = Observation { checked: false, ..made("Embryo", &["Hergestellt von Sumosell"], 55_555) };
+        let rep = db.insert(INSTALL, &[gladius, saber, embryo], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (3, 0));
+        let rows = |db: &Db| -> Vec<(String, String, String)> {
+            db.conn.prepare("SELECT item, item_key, affixes FROM obs ORDER BY price").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(
+            rows(&db),
+            [
+                ("Sumosell's Embryo".to_string(), "sumosell's embryo".to_string(), String::new()),
+                ("+8 Selling`Man's Gladius".to_string(), "+8 selling`man's gladius".to_string(), "ATK +39 | ASPD +14% (After Attack Delay Reduction) | MHP +352".to_string()),
+                ("+9 Very Very Very Strong Bonkji's Fire Saber".to_string(), "+9 very very very strong bonkji's fire saber".to_string(), "ATK +20".to_string()),
+            ]
+        );
+        assert_eq!(db.item_name("+8 selling`man's gladius").unwrap().as_deref(), Some("+8 Selling`Man's Gladius"));
+        // The client's stand-in for a maker, a name no character has, a forged weapon unread.
+        let nameless = made("Embryo", &["Hergestellt von Nameless"], 60_000);
+        let garbled = made("Alcohol", &["Hergestellt von Merchant-Sellers-GreatGuild"], 19_999);
+        let unread = Observation { checked: false, ..made("Gladius", &["Hergestellt von Selling`Man"], 9_000_000) };
+        let rep = db.insert(INSTALL, &[nameless, garbled, unread], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (0, 3));
+        // The full name itself, as a re-added row has it; a plain item's genitive is none.
+        let full = made("+8 Selling`Man's Gladius", &["ATK +39"], 13_000_000);
+        let boots = made("Guard's Boots", &["MHP +200"], 150_000);
+        assert_eq!(db.insert(INSTALL, &[full, boots], now).unwrap().accepted, 2);
+        let names: Vec<String> = db.conn.prepare("SELECT item FROM obs WHERE price IN (13000000, 150000) ORDER BY price").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(names, ["Guard's Boots", "+8 Selling`Man's Gladius"]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Crafted pieces kept before as the plain item with "Hergestellt von" among the options get
+    /// their full name once, with a copy of the database before; those by the client's stand-in
+    /// "Nameless" go, as does one whose full name stands in the same offer already.
+    #[test]
+    fn crafted_pieces_kept_before_get_their_full_name() {
+        let path = temp_db("crafted-before");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let db = Db::open(&path).unwrap();
+        let rows = [
+            ("Embryo", "Hergestellt von Fresh2Sell", 60_000, "Sell.all.and.Nothing", "Hergestellt von Fres\u{1}"),
+            ("Embryo", "Hergestellt von Nameless", 60_000, "Sell.all.and.Nothing", "Hergestellt von Nameless\u{1}"),
+            ("Alcohol", "Hergestellt von Moafacturing", 14_999, "Moafacturing", ""),
+            ("Alcohol", "Hergestellt von Moafacturing", 14_998, "Moafacturing", ""),
+            ("+8 Gladius", "Hergestellt von Selling`Man | Very Strong | Wind | ATK +39 | MHP +352", 14_999_999, "MesoMaker", ""),
+            ("Moafacturing's Alcohol", "", 14_998, "Moafacturing", ""),
+            ("Elunium", "", 80_000, "Hayz", ""),
+        ];
+        for (item, affixes, price, merchant, piece) in rows {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, affixes, piece, checked)
+                     VALUES (?1, ?2, 0, ?3, 'prontera market street', ?4, ?5, ?4, ?6, ?7, ?8, ?9, 1)",
+                    params![item, item.to_lowercase(), price, now - 100, (now - 100) / 3600, INSTALL, merchant, affixes, piece],
+                )
+                .unwrap();
+            db.conn.execute("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)", params![item.to_lowercase(), item, now - 100]).unwrap();
+        }
+        db.conn.execute_batch("PRAGMA user_version = 6;").unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let kept: Vec<(String, i64, String, String)> =
+            db.conn.prepare("SELECT item, price, affixes, piece FROM obs ORDER BY price, item").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(|r| r.unwrap()).collect();
+        let row = |item: &str, price: i64, affixes: &str, piece: &str| (item.to_string(), price, affixes.to_string(), piece.to_string());
+        assert_eq!(
+            kept,
+            [
+                row("Moafacturing's Alcohol", 14_998, "", ""),
+                row("Moafacturing's Alcohol", 14_999, "", ""),
+                row("Fresh2Sell's Embryo", 60_000, "", "\u{1}"),
+                row("Elunium", 80_000, "", ""),
+                row("+8 Very Strong Selling`Man's Wind Gladius", 14_999_999, "ATK +39 | MHP +352", ""),
+            ]
+        );
+        assert_eq!(db.item_name("embryo").unwrap(), None, "the plain Embryo left the item list");
+        assert!(db.item_name("fresh2sell's embryo").unwrap().is_some());
+        assert!(path.with_file_name(CRAFTED_BACKUP).exists());
+        let report = std::fs::read_to_string(path.with_file_name(CRAFTED_REPORT)).unwrap();
+        assert!(report.contains("(3 umbenannt, 2 herausgenommen,"), "{report}");
+        assert!(report.contains("Embryo;Hergestellt von Nameless;herausgenommen (Hersteller vom Spiel noch nicht geladen);"), "{report}");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// Shields and hats carry no options, only the Nordfeld helm does (the user, 17.10.2026):
     /// their rows are kept without the item window, the helm's is not.
     #[test]
@@ -4897,7 +5089,7 @@ mod tests {
         assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
         assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -5526,8 +5718,9 @@ mod tests {
         let made = |maker: &str| Observation { merchant: Some("AlixFey".into()), affixes: vec![format!("{}{maker}", market::MADE_BY)], seen_at: now - 60, ..o("Embryo", 60_000, StoreKind::Vending, 60) };
         let rep = db.insert(INSTALL, &[made("Nameless"), made("AlixFey"), made("Unbekannt")], now).unwrap();
         assert_eq!((rep.accepted, rep.rejected), (1, 2));
-        let offers = db.offers("Embryo", 7, "", now, 60).unwrap().unwrap();
-        assert_eq!(offers.iter().map(|x| x.affixes.clone()).collect::<Vec<_>>(), [vec!["Hergestellt von AlixFey".to_string()]]);
+        // Under its full name since 1.3.172, its maker's in it (no options).
+        let offers = db.offers("AlixFey's Embryo", 7, "", now, 60).unwrap().unwrap();
+        assert_eq!(offers.iter().map(|x| x.affixes.clone()).collect::<Vec<_>>(), [Vec::<String>::new()]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

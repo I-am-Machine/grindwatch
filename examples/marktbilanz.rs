@@ -102,6 +102,16 @@ fn zeny(v: u64) -> String {
     out
 }
 
+/// The name the server keeps a row under: a forged or brewed piece's full name, its maker's in it
+/// ("+8 Selling`Man's Gladius" of "+8 Gladius" with "Hergestellt von Selling`Man" in front of its
+/// options, `market::crafted_name`), else the item.
+fn kept_name(item: &str, affixes: &[String]) -> String {
+    match grindwatch::market::made_by(affixes) {
+        Some((maker, stars, element, _)) => grindwatch::market::crafted_name(&grindwatch::market::Crafted { item: item.to_string(), maker, stars, element, sure: true }),
+        None => item.to_string(),
+    }
+}
+
 /// A record's time ("2026-10-16 15:52:59.123", local) as Unix seconds.
 fn unix(wall: &str) -> Option<i64> {
     use chrono::TimeZone;
@@ -308,7 +318,7 @@ fn evaluate(dir: &Path, scans: &[RecScan], install: Option<&str>, ask: &Ask, db:
                 let n: i64 = db
                     .query_row(
                         "SELECT COUNT(*) FROM obs WHERE lower(item) = lower(?1) AND price = ?2 AND seen_at BETWEEN ?3 AND ?4 AND (?5 = '' OR merchant = ?5) AND (?6 = '' OR shop = ?6) AND (?7 = '' OR install = ?7)",
-                        rusqlite::params![r.item, r.price as i64, at - 3 * 3600, at + 3 * 3600, merchant, shop, install.unwrap_or_default()],
+                        rusqlite::params![kept_name(&r.item, &r.affixes), r.price as i64, at - 3 * 3600, at + 3 * 3600, merchant, shop, install.unwrap_or_default()],
                         |row| row.get(0),
                     )
                     .unwrap_or(0);
@@ -434,7 +444,7 @@ fn arrived(db: &rusqlite::Connection, o: &Observation, install: &str) -> bool {
     let (merchant, shop) = if o.source == grindwatch::market::SEARCH { (String::new(), o.shop.clone().unwrap_or_default()) } else { (o.merchant.clone().unwrap_or_default(), String::new()) };
     db.query_row(
         "SELECT COUNT(*) FROM obs WHERE lower(item) = lower(?1) AND price = ?2 AND seen_at BETWEEN ?3 AND ?4 AND (?5 = '' OR merchant = ?5) AND (?6 = '' OR shop = ?6) AND install = ?7",
-        rusqlite::params![o.item, o.price as i64, o.seen_at - 3 * 3600, o.seen_at + 3 * 3600, merchant, shop, install],
+        rusqlite::params![kept_name(&o.item, &o.affixes), o.price as i64, o.seen_at - 3 * 3600, o.seen_at + 3 * 3600, merchant, shop, install],
         |row| row.get::<_, i64>(0),
     )
     .map_or(true, |n| n > 0)
