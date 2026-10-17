@@ -2590,6 +2590,11 @@ mod tests {
         assert!(hard.iter().all(|(i, c)| i.starts_with("+9 Subjugation Team") && c == &["Pupa Card"]), "{hard:?}");
         // One item: what `market_piece` gives.
         assert_eq!(shown(&market_piece_choices("+9 Subjugation Team's Ar...", &mut db)), ["+9 Subjugation Team's Armor "]);
+        // Cut where the item's name ends: its slots followed ("Subjugation Team's Armor [1]" in
+        // the Shop Search, 17.10.2026 14:51).
+        assert_eq!(market_piece("Subjugation Team's Armor...", &mut db), Some(("Subjugation Team's Armor".into(), vec![])));
+        assert_eq!(market_piece("+4 Subjugation Team's Armor...", &mut db), Some(("+4 Subjugation Team's Armor".into(), vec![])));
+        assert_eq!(shown(&market_piece_choices("Subjugation Team's Armor...", &mut db)), ["Subjugation Team's Armor "]);
         // Not cut, cut before the item, or too short: nothing.
         assert!(market_piece_choices("Subjugation Team's Ring [1]", &mut db).is_empty());
         assert!(market_piece_choices("Double Bloo...", &mut db).is_empty());

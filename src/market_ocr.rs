@@ -653,14 +653,43 @@ fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
         let f: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
         (6..=10).contains(&f.chars().count()) && strsim::levenshtein(&f, "shopname") <= 1
     };
-    lines.iter().filter(|l| shop_name(&l.text)).find_map(|s| {
-        let heads: Vec<&TextLine> = lines.iter().filter(|l| (cy(l) - cy(s)).abs() <= 6.0 && l.x > s.x && l.x < s.x + 450.0).collect();
-        let column = |words: &[&str]| heads.iter().any(|l| words.contains(&fold(&l.text).as_str()));
-        if !column(&["price", "preis", "qty", "quantity", "menge", "anzahl"]) {
-            return None;
+    lines
+        .iter()
+        .filter(|l| shop_name(&l.text))
+        .find_map(|s| {
+            let heads: Vec<&TextLine> = lines.iter().filter(|l| (cy(l) - cy(s)).abs() <= 6.0 && l.x > s.x && l.x < s.x + 450.0).collect();
+            let column = |words: &[&str]| heads.iter().any(|l| words.contains(&fold(&l.text).as_str()));
+            if !column(&["price", "preis", "qty", "quantity", "menge", "anzahl"]) {
+                return None;
+            }
+            let right = heads.iter().map(|l| l.x + l.w).fold(s.x + s.w, f32::max);
+            Some((s.x - 70.0, s.y - 100.0, right + 60.0, s.y + 300.0))
+        })
+        .or_else(|| {
+            let (hx, hy, right) = head_by_columns(lines)?;
+            Some((hx - 70.0, hy - 100.0, right + 60.0, hy + 300.0))
+        })
+}
+
+/// The left edge and the top of the column head "Shop Name" where the OCR lost it, from the heads
+/// right of it: "Item", "Qty." and "Price", all three on one height where the window draws them
+/// ([`SEARCH_ITEM_HEAD`], [`SEARCH_HEADS`]); and the right edge of "Price". The game's tooltip
+/// of the row under the mouse stands right over the heads when the mouse rests on the first row,
+/// and the OCR read "Shop Name" as "op ame" (17.10.2026 14:55:50–14:55:53: the search was not
+/// read at all while the item window of its first row, a +7 Triple Bloody Wire Whip, was open,
+/// and the piece went out with no slots read, that is not at all).
+fn head_by_columns(lines: &[TextLine]) -> Option<(f32, f32, f32)> {
+    let cy = |l: &TextLine| l.y + l.h / 2.0;
+    lines.iter().filter(|l| fold(&l.text) == "item").find_map(|item| {
+        let hx = item.x - SEARCH_ITEM_HEAD;
+        let mut at = vec![hx];
+        let mut right = item.x + item.w;
+        for (dx, words) in SEARCH_HEADS {
+            let l = lines.iter().find(|l| (cy(l) - cy(item)).abs() <= 4.0 && (l.x - dx - hx).abs() <= 3.0 && words.contains(&fold(&l.text).as_str()))?;
+            at.push(l.x - dx);
+            right = right.max(l.x + l.w);
         }
-        let right = heads.iter().map(|l| l.x + l.w).fold(s.x + s.w, f32::max);
-        Some((s.x - 70.0, s.y - 100.0, right + 60.0, s.y + 300.0))
+        Some((at.iter().sum::<f32>() / at.len() as f32, item.y, right))
     })
 }
 
@@ -696,6 +725,8 @@ const SEARCH_ICON_MIN: usize = 40;
 /// The heads "Qty." and "Price" right of "Shop Name" (their lines' left edges): where they stand,
 /// the table is where [`SEARCH_BORDERS`] say.
 const SEARCH_HEADS: [(f32, &[&str]); 2] = [(260.0, &["qty", "quantity"]), (311.0, &["price"])];
+/// The head "Item" right of "Shop Name" (its line's left edge), in all captures with both.
+const SEARCH_ITEM_HEAD: f32 = 159.0;
 
 /// One offer of the Shop Search's result list.
 #[derive(Clone, Debug, PartialEq)]
@@ -731,18 +762,22 @@ pub struct SearchScan {
     pub skipped: usize,
 }
 
-/// The column head "Shop Name" of a Shop Search in a read, with "Qty." or "Price" right of it
-/// where the window draws them (see [`SEARCH_HEADS`]).
-fn search_head(lines: &[TextLine]) -> Option<&TextLine> {
+/// The left edge and the top of the column head "Shop Name" of a Shop Search in a read, with
+/// "Qty." or "Price" right of it where the window draws them (see [`SEARCH_HEADS`]); where the
+/// OCR lost it, where the heads right of it tell ([`head_by_columns`]).
+fn search_head(lines: &[TextLine]) -> Option<(f32, f32)> {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
     // "Shop Name" a letter off now and then ("S op Name"), as in `search_area`.
     let shop_name = |t: &str| {
         let f: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
         (6..=10).contains(&f.chars().count()) && strsim::levenshtein(&f, "shopname") <= 1
     };
-    lines.iter().filter(|s| shop_name(&s.text)).find(|s| {
-        SEARCH_HEADS.iter().any(|(dx, words)| lines.iter().any(|l| (cy(l) - cy(s)).abs() <= 6.0 && (l.x - s.x - dx).abs() <= 6.0 && words.contains(&fold(&l.text).as_str())))
-    })
+    lines
+        .iter()
+        .filter(|s| shop_name(&s.text))
+        .find(|s| SEARCH_HEADS.iter().any(|(dx, words)| lines.iter().any(|l| (cy(l) - cy(s)).abs() <= 6.0 && (l.x - s.x - dx).abs() <= 6.0 && words.contains(&fold(&l.text).as_str()))))
+        .map(|s| (s.x, s.y))
+        .or_else(|| head_by_columns(lines).map(|(x, y, _)| (x, y)))
 }
 
 /// Reads the Shop Search's result list from the OCR lines of a window; `None` without one. Each
@@ -781,8 +816,7 @@ pub fn parse_search_pictured(crop: &Rgba, lines: &[TextLine], db: &mut Prices) -
 /// The list as [`parse_search`] reads it, the titles and names from the pixels of `crop` where
 /// there is one and they give them (see [`search_row`]).
 fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Option<SearchScan> {
-    let head = search_head(lines)?;
-    let (hx, hy) = (head.x, head.y);
+    let (hx, hy) = search_head(lines)?;
     let b = SEARCH_BORDERS.map(|d| hx + d);
     // Per row the lines of its columns (shop, item, amount, price), and whether a line stands
     // across a border or is as high as a tooltip's two rows.
@@ -6862,6 +6896,20 @@ impl ShopWatch {
                     continue;
                 }
                 let Some(kind) = s.kind else { continue };
+                // Gear never stacks: a store lists each piece in a row of its own, and rows alike
+                // under one title are its pieces, one offer with their number (three Subjugation
+                // Team's Armor at 150,000 z in "Evil, Siege, Sub,...", 17.10.2026 14:51: as twins
+                // none went out).
+                if crate::gear::is_gear(&r.row.item) {
+                    let pieces: Vec<usize> = (0..s.rows.len())
+                        .filter(|&j| s.sure[j] && s.rows[j].row.item == r.row.item && s.rows[j].row.price == r.row.price && s.rows[j].row.cards == r.row.cards && alike(&s.rows[j].shop, &r.shop))
+                        .collect();
+                    if pieces.first() == Some(&i) {
+                        let amount = pieces.iter().map(|&j| s.rows[j].row.amount.unwrap_or(1)).sum();
+                        ready.push(SearchOffer { kind, shop: r.shop.clone(), row: StoreRow { lines: Vec::new(), affixes: Vec::new(), enchants: None, slots: None, amount: Some(amount), ..r.row.clone() } });
+                    }
+                    continue;
+                }
                 let twin = s.rows.iter().enumerate().any(|(j, o)| j != i && o.row.item == r.row.item && o.row.price == r.row.price && o.row.cards == r.row.cards && (!titled[j] || alike(&o.shop, &r.shop)));
                 if twin {
                     twins += 1;
@@ -11975,6 +12023,37 @@ mod search_tests {
         shifted.iter_mut().filter(|l| l.text == "Price").for_each(|l| l.x += 20.0);
         shifted.retain(|l| l.text != "QtY.");
         assert_eq!(parse_search(&shifted, &mut db), None, "the heads not where the window draws them");
+        // "Shop Name" lost under the game's tooltip of the first row ("op ame", 17.10.2026
+        // 14:55:51): "Item", "Qty." and "Price" tell where it is, all three.
+        let mut lost = search_lines();
+        lost.iter_mut().filter(|l| l.text == "Shop Name").for_each(|l| *l = tl(353.0, 219.0, 49.0, 9.0, "op ame"));
+        assert_eq!(parse_search(&lost, &mut db), Some(s.clone()));
+        assert_eq!(search_area(&lost), search_area(&search_lines()));
+        lost.retain(|l| l.text != "QtY.");
+        assert_eq!(parse_search(&lost, &mut db), None, "two heads of three");
+    }
+
+    /// The Shop Search cuts "Subjugation Team's Armor [1]" where the item's name ends
+    /// (1017-1451201-w0_panel.png, 17.10.2026 14:51:20: ten rows of the armor, none read): the
+    /// item whose name the row shows.
+    #[test]
+    fn a_name_cut_where_the_items_name_ends() {
+        let mut db = Prices::embedded();
+        let mut lines: Vec<TextLine> = search_lines().into_iter().take(8).collect();
+        lines.extend([
+            tl(319.0, 238.0, 87.0, 13.0, "Evil, Siege, Sub,..."),
+            tl(429.0, 238.0, 156.0, 13.0, "Subjugation Team's Armor..."),
+            tl(606.0, 238.0, 6.0, 10.0, "1"),
+            tl(643.0, 238.0, 56.0, 12.0, "150,000 z"),
+            tl(319.0, 263.0, 35.0, 10.0, "SUBJU"),
+            tl(429.0, 263.0, 156.0, 13.0, "Subjugation Team's Armor,.."),
+            tl(606.0, 263.0, 6.0, 10.0, "1"),
+            tl(643.0, 263.0, 56.0, 12.0, "Igg,ggg Z"),
+        ]);
+        let s = parse_search(&lines, &mut db).expect("the search");
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.row.item.as_str(), r.row.price)).collect();
+        assert_eq!(rows, [("Subjugation Team's Armor", 150_000), ("Subjugation Team's Armor", 199_999)]);
+        assert_eq!(s.skipped, 0);
     }
 
     #[test]
@@ -12673,6 +12752,17 @@ mod search_tests {
         let t = watch().scan(&f, 10.0, &mut db, false, &mut ocr);
         let got: Vec<(&str, u64, Option<u32>)> = t.search.iter().map(|o| (o.shop.as_str(), o.row.price, o.row.amount)).collect();
         assert_eq!(got, [("Shop B", 510_000, Some(2)), ("Shop B", 520_000, Some(3))]);
+        // Gear never stacks: rows of a piece that needs no item window alike under one title are
+        // pieces of that store, one offer with their number ("Subjugation Team's Armor [1]" cut
+        // where the item's name ends, three at 150,000 z under one title, 17.10.2026 14:51).
+        let armor = "Subjugation Team's Armor...";
+        let pieces = [("Shop A", armor, 1, 150_000), ("Shop A", armor, 1, 150_000), ("Shop A", armor, 1, 150_000), ("Shop B", "Hydra Card", 2, 510_000)];
+        let mut f = world(900, 700);
+        let lines = search_window(&mut f, 200, 150, &pieces, None);
+        let mut ocr = ocr_for(&f, &[lines]);
+        let g = watch().scan(&f, 10.0, &mut db, false, &mut ocr);
+        let got: Vec<(&str, &str, u64, Option<u32>)> = g.search.iter().map(|o| (o.shop.as_str(), o.row.item.as_str(), o.row.price, o.row.amount)).collect();
+        assert_eq!(got, [("Shop A", "Subjugation Team's Armor", 150_000, Some(3)), ("Shop B", "Hydra Card", 510_000, Some(2))]);
         // Without its radio buttons it is not known what it lists: nothing goes out.
         let mut f = world(900, 700);
         let lines = search_window(&mut f, 200, 150, &rows(), None);

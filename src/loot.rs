@@ -220,14 +220,18 @@ impl Prices {
     }
 
     /// The items a name that a window cut short may stand for: those of the client's list (what
-    /// its windows show, see [`Prices::client_item`]) whose names go on past `start` (a name that
-    /// fits is not cut), without the bound ones (no store sells those). "[Costume] Black Witch
-    /// Hat..." is "[Costume] Black Witch Hat with Earflaps": the NPC list's "Costume Black Witch
-    /// Hat" and "... with Ears" are no items of this game, "... (Bound)" no item of a store
-    /// (NyaruVT, 16.10.2026, stored as "Costume Black Witch Hat" without its item window).
+    /// its windows show, see [`Prices::client_item`]) whose names go on past `start`, without the
+    /// bound ones (no store sells those). "[Costume] Black Witch Hat..." is "[Costume] Black
+    /// Witch Hat with Earflaps": the NPC list's "Costume Black Witch Hat" and "... with Ears" are
+    /// no items of this game, "... (Bound)" no item of a store (NyaruVT, 16.10.2026, stored as
+    /// "Costume Black Witch Hat" without its item window). Also the item named `start` itself
+    /// where its slots may follow its name, which the window then cut: the Shop Search shows
+    /// "Subjugation Team's Armor [1]" as "Subjugation Team's Armor..." (17.10.2026 14:51, 14 rows
+    /// over two pages, none read). Not an item the client gives no slots: nothing follows its name.
     pub fn items_cut_from(&self, start: &str) -> Vec<String> {
         let k = key(start);
-        self.game_items_starting(start).into_iter().filter(|n| key(n) != k && self.client_item(n) && !n.ends_with(" (Bound)")).collect()
+        let slotted = |n: &str| crate::itemdesc::get(n).is_none_or(|i| i.slots != Some(0));
+        self.game_items_starting(start).into_iter().filter(|n| (key(n) != k || slotted(n)) && self.client_item(n) && !n.ends_with(" (Bound)")).collect()
     }
 
     /// The one item of [`Prices::items_cut_from`].
@@ -671,6 +675,9 @@ mod tests {
         assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Boots", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
         assert!(p.client_item("+9 Subjugation Team's Armor") && p.client_item("Subjugation Team Boots") && !p.client_item("Subjugation Team's Boots"));
         assert_eq!(p.game_items_starting("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
+        // The whole name, cut before its slots ("Subjugation Team's Armor [1]").
+        assert_eq!(p.items_cut_from("Subjugation Team's Armor"), ["Subjugation Team's Armor"]);
+        assert_eq!(p.items_cut_from("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
         assert!(p.game_items_starting("Sub").is_empty(), "too short to tell");
     }
 

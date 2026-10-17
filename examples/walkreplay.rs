@@ -102,8 +102,10 @@ fn outcome_lines(l: &Live) -> Vec<String> {
     if !l.rows.is_empty() || l.kind.is_some() {
         out.push(format!("{} | Händler {} | Shop {}", l.kind.as_deref().unwrap_or("-"), l.merchant.as_deref().unwrap_or("-"), l.shop.as_deref().unwrap_or("-")));
     }
-    for r in &l.rows {
-        let mut s = format!("+ {} | {} z", r.item, zeny(r.price));
+    // The offers of the Shop Search with their store's title in front.
+    for r in l.rows.iter().chain(&l.search) {
+        let shop = r.shop.as_ref().map(|s| format!("Shop-Suche {s} | ")).unwrap_or_default();
+        let mut s = format!("+ {shop}{} | {} z", r.item, zeny(r.price));
         if let Some(a) = r.amount {
             s.push_str(&format!(" | {a} Stück"));
         }
