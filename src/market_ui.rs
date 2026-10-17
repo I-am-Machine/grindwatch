@@ -39,6 +39,10 @@ const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild 
 const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt das Stück.";
 /// What the place "bei x, y" after the map is.
 const POS_TIP: &str = "„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.";
+/// What the /navi button under an offer's place does.
+const NAVI_TIP: &str = "Klick kopiert den Befehl. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg zu der Stelle, an der der Char stand, der den Laden geöffnet hat. Der Händler steht in Sichtweite davon.";
+/// The /navi button says "kopiert" this long after a click.
+const NAVI_COPIED_FOR: Duration = Duration::from_secs(3);
 /// Why a piece card shows no options, and what reads them.
 const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
 /// What a median is and what stays out of the lowest and highest price.
@@ -157,6 +161,8 @@ pub(super) struct MarketUi {
     map_selected: Option<String>,
     ranking_asked: Option<(Instant, String)>,
     map_detail_asked: Option<(Instant, String)>,
+    /// The /navi command last copied from an offer, and when (see [`navi_button`]).
+    navi_copied: Option<(String, Instant)>,
 }
 
 /// What the ranking is made of.
@@ -404,6 +410,45 @@ fn sender_job(who: &str, size: f32) -> egui::text::LayoutJob {
 /// Whether [`offer_place`] names where the store was opened.
 fn shows_pos(o: &Offer) -> bool {
     o.pos.is_some() && o.source != market::SEARCH && !o.map.trim().is_empty()
+}
+
+/// The game's command that guides a character to where an offer's store was opened ("/navi
+/// prt_mk 152/87"), where [`offer_place`] names that place and the game's navigation knows the
+/// map (`mapnames::navi_command`).
+fn offer_navi(o: &Offer) -> Option<String> {
+    let (x, y) = o.pos.filter(|_| shows_pos(o))?;
+    grindwatch::mapnames::navi_command(&o.map, x, y)
+}
+
+/// The /navi command `cmd` as a small button with "kopieren" after it, "kopiert" a while after a
+/// click (`copied`, see `MarketUi::navi_copied`). A click copies the command; true when clicked.
+fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32) -> bool {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(cmd, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
+    let (note, color) = if copied { ("kopiert", GOOD) } else { ("kopieren", MUTED) };
+    job.append(note, 8.0, egui::TextFormat { font_id: reg(size), color, ..Default::default() });
+    let galley = ui.painter().layout_job(job);
+    let (r, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(14.0, 6.0), Sense::click());
+    let p = ui.painter();
+    // Its own ground: it stands out in a striped row and in the open piece's row alike.
+    p.rect(r, CornerRadius::same(5), if resp.hovered() { SURFACE } else { BG }, Stroke::new(1.0, MUTED.gamma_multiply(0.45)), StrokeKind::Inside);
+    p.galley(r.center() - galley.size() / 2.0, galley, TEXT);
+    if copied {
+        // "kopiert" goes again by itself.
+        ui.ctx().request_repaint_after(NAVI_COPIED_FOR);
+    }
+    let clicked = resp.on_hover_text(NAVI_TIP).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    if clicked {
+        ui.ctx().copy_text(cmd.to_string());
+    }
+    clicked
+}
+
+impl MarketUi {
+    /// Whether the /navi command `cmd` was copied just now (says "kopiert").
+    fn navi_just_copied(&self, cmd: &str) -> bool {
+        self.navi_copied.as_ref().is_some_and(|(c, at)| c == cmd && at.elapsed() < NAVI_COPIED_FOR)
+    }
 }
 
 /// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
@@ -1752,6 +1797,16 @@ impl MarketUi {
         let shown = if all { offers.len() } else { offers.len().min(OFFERS_SHOWN) };
         let open = self.piece.as_ref().and_then(|p| piece_at(p, &offers[..shown]));
         let mut clicked = None;
+        // The /navi commands copied in the table, and which says "kopiert".
+        let mut copied = None;
+        let navi: Vec<Option<(String, bool)>> = offers[..shown]
+            .iter()
+            .map(|o| {
+                let cmd = offer_navi(o)?;
+                let on = self.navi_just_copied(&cmd);
+                Some((cmd, on))
+            })
+            .collect();
         // The middle column takes what price and time leave: the table spans the page.
         let who_w = (ui.available_width() - 200.0).max(160.0);
         let head = |ui: &mut egui::Ui, t: &str| {
@@ -1817,6 +1872,12 @@ impl MarketUi {
                     if !sub.is_empty() {
                         ui.add(egui::Label::new(RichText::new(sub.join(" · ")).font(reg(10.5)).color(MUTED)).wrap()).on_hover_text(with_pos_tip(tip, o));
                     }
+                    // The way there, for the game's chat.
+                    if let Some((cmd, on)) = &navi[i] {
+                        if navi_button(ui, cmd, *on, 10.5) {
+                            copied = Some(cmd.clone());
+                        }
+                    }
                     // Whose tracker sent it, under the merchant: on the server's own PC only.
                     if let Some((who, tip)) = offer_sender(o, own_install) {
                         ui.add(egui::Label::new(sender_job(&who, 10.5)).wrap()).on_hover_text(tip);
@@ -1856,6 +1917,9 @@ impl MarketUi {
                 ui.end_row();
             }
         });
+        if let Some(cmd) = copied {
+            self.navi_copied = Some((cmd, Instant::now()));
+        }
         if let Some(i) = clicked {
             if open == Some(i) {
                 self.piece = None;
@@ -1922,6 +1986,13 @@ impl MarketUi {
                         let line = ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
                         if shows_pos(o) {
                             line.on_hover_text(POS_TIP);
+                        }
+                        // The way there, for the game's chat.
+                        if let Some(cmd) = offer_navi(o) {
+                            ui.add_space(2.0);
+                            if navi_button(ui, &cmd, self.navi_just_copied(&cmd), 11.5) {
+                                self.navi_copied = Some((cmd, Instant::now()));
+                            }
                         }
                         // Whose tracker sent it: on the server's own PC only.
                         if let Some((who, tip)) = offer_sender(o, own_install) {
@@ -2757,6 +2828,12 @@ mod tests {
         let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         let path = std::path::PathBuf::from(path);
         grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
+        // The /navi command of the open piece just copied: "kopiert" in its row and its card.
+        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
+        m.icons.clear();
+        let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("navi.png"), &img).unwrap();
+        m.navi_copied = None;
         // The same, the cheapest first (the pictures loaded anew, as below).
         m.offer_sort = OfferSort::PriceUp;
         m.icons.clear();
@@ -3001,6 +3078,28 @@ mod tests {
         assert_eq!(offer_place(&o), None);
         o.source = market::SEARCH.into();
         assert_eq!(offer_place(&o).as_deref(), Some("Shop-Suche"));
+    }
+
+    /// The /navi command goes where "bei x, y" stands, on the map's code, and nowhere else.
+    #[test]
+    fn navi_to_where_the_store_was_opened() {
+        let o = Offer { map: "prontera market street".into(), ..offer("Seller_1", 850_000, &[], 10) };
+        assert_eq!(offer_navi(&o), None);
+        let at = Offer { pos: Some((152, 87)), ..o.clone() };
+        assert_eq!(offer_navi(&at).as_deref(), Some("/navi prt_mk 152/87"));
+        // A hit of the Shop Search: its store stands elsewhere.
+        assert_eq!(offer_navi(&Offer { source: market::SEARCH.into(), ..at.clone() }), None);
+        assert_eq!(offer_navi(&Offer { map: String::new(), ..at.clone() }), None);
+        // A field of twelve of that name: no code to go to.
+        assert_eq!(offer_navi(&Offer { map: "prontera field".into(), ..at.clone() }), None);
+        assert_eq!(offer_navi(&Offer { map: "Prontera Field (prt_fild08)".into(), ..at.clone() }).as_deref(), Some("/navi prt_fild08 152/87"));
+        // "kopiert" for the command copied, a while.
+        let mut m = MarketUi::default();
+        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
+        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
+        assert!(m.navi_just_copied("/navi prt_mk 152/87") && !m.navi_just_copied("/navi prt_mk 150/90"));
+        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now() - NAVI_COPIED_FOR));
+        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
     }
 
     /// The item's data lines of a description ("Type : Accessory") go into the table, with the
