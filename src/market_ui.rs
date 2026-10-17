@@ -453,12 +453,13 @@ impl MarketUi {
 
 /// A piece's options on one line, wrapped at `width`: its random options, then its enchantments,
 /// in their colours (`enchants`: which are enchantments, see `market::options_and_enchants`;
-/// where that is not recorded, all of them as recorded in `UNSORTED`), " · " between.
-fn affix_job(affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
+/// where that is not recorded, all of them as recorded in `UNSORTED`; `item`'s name tells a
+/// forged piece, see `options_apart`), " · " between.
+fn affix_job(item: &str, affixes: &[String], enchants: Option<&[String]>, width: f32) -> egui::text::LayoutJob {
     let fmt = |color: Color32| egui::TextFormat { font_id: reg(11.5), color, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
     // Not recorded which is which: as recorded, in the colour of neither.
-    let all: Vec<(&str, Color32)> = match market::options_and_enchants(affixes, enchants) {
+    let all: Vec<(&str, Color32)> = match options_apart(item, affixes, enchants) {
         Some((options, slots)) => options.into_iter().map(|a| (a, AFFIX)).chain(slots.into_iter().map(|a| (a, ENCHANT))).collect(),
         None => affixes.iter().map(|a| (a.as_str(), UNSORTED)).collect(),
     };
@@ -563,6 +564,22 @@ const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
 /// 1.3.52): neither colour, and no slot.
 const UNSORTED: Color32 = Color32::from_rgb(214, 214, 224);
 const UNSORTED_TIP: &str = "Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: \"DEF +17\" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.";
+
+/// The item of a forged or brewed piece's full name with its refine ("+8 Gladius" of "+8
+/// Selling`Man's Gladius", see `market::crafted_from_name`), by the client's list of items;
+/// `None` for any other name.
+fn crafted_base(item: &str) -> Option<String> {
+    market::crafted_from_name(item, &|n| grindwatch::itemicons::known(n).then(|| n.to_string())).map(|c| c.item)
+}
+
+/// A piece's random options and its enchantments apart (`market::options_and_enchants`). A forged
+/// or brewed piece has no slot an enchantment could go in (the game keeps its maker, element and
+/// star crumbs where the cards and the enchantment would go), so all its affixes are the options
+/// of its item window; its rows record no slots: "+8 Selling`Man's Gladius" showed its options
+/// as "nicht aufgezeichnet ob Option oder Enchant" (17.10.2026).
+fn options_apart<'a>(item: &str, affixes: &'a [String], enchants: Option<&[String]>) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    market::options_and_enchants(affixes, enchants).or_else(|| crafted_base(item).map(|_| (affixes.iter().map(String::as_str).collect(), Vec::new())))
+}
 
 /// The cards of a piece, each once with how often it is in: ("Archer Skeleton Card", 2).
 fn card_counts(cards: &[String]) -> Vec<(&str, usize)> {
@@ -1562,7 +1579,7 @@ impl MarketUi {
             w(top).max(w(low))
         });
         let room = width - 42.0 - price_w.max(98.0) - 22.0;
-        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.affixes, h.enchants.as_deref(), room)));
+        let options = (!h.affixes.is_empty()).then(|| ui.painter().layout_job(affix_job(&h.item, &h.affixes, h.enchants.as_deref(), room)));
         let extra = options.as_ref().map_or(0.0, |g| g.size().y + 2.0);
         let (r, row) = ui.allocate_exact_size(Vec2::new(width, 42.0 + extra), Sense::click());
         // The list holds every item: rows scrolled out of sight only take their room.
@@ -1705,7 +1722,7 @@ impl MarketUi {
                 if pick.affixes.is_empty() {
                     ui.label(RichText::new(if pick.cards.is_empty() { "Nur Stücke ohne Karten und Affixe" } else { "Nur Stücke mit diesen Karten, ohne Affixe" }).font(reg(12.0)).color(MUTED));
                 } else {
-                    ui.add(egui::Label::new(affix_job(&pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
+                    ui.add(egui::Label::new(affix_job(&pick.item, &pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
                 }
             }
             // The NPC price is always known: what the item brings at any NPC, as a floor.
@@ -1719,7 +1736,8 @@ impl MarketUi {
                 ui.add_space(6.0);
                 egui::Frame::NONE.fill(BG).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    self.description(ui, item);
+                    // A forged or brewed piece: its item's text (the game shows that one).
+                    self.description(ui, &crafted_base(item).unwrap_or_else(|| item.to_string()));
                 });
             }
             // The last answer stays while a refresh runs.
@@ -1743,7 +1761,7 @@ impl MarketUi {
                 }
                 Some(Ok(d)) => {
                     ui.add_space(8.0);
-                    self.offers_list(ui, &d.offers, &st.cfg.install_id);
+                    self.offers_list(ui, item, &d.offers, &st.cfg.install_id);
                     // The piece opened: as listed now, else as it was clicked.
                     // Not while the filter hides its kind of store (it shows again with it).
                     let kind = self.kind_filter;
@@ -1763,8 +1781,8 @@ impl MarketUi {
     /// table: the exact price, who sells or buys (the merchant, or the store's title of the Shop
     /// Search) and where, the day and time, and the piece's cards, enchantments and options under
     /// the merchant (descriptions on hover). A click on a row or "Details" opens the piece's card
-    /// below the table.
-    fn offers_list(&mut self, ui: &mut egui::Ui, offers: &[Offer], own_install: &str) {
+    /// below the table. `item`: whose offers they are.
+    fn offers_list(&mut self, ui: &mut egui::Ui, item: &str, offers: &[Offer], own_install: &str) {
         let kind = self.kind_filter;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
@@ -1889,7 +1907,7 @@ impl MarketUi {
                     }
                     // The random options, then the enchantments in the slots (as read, see
                     // `market::options_and_enchants`); not recorded which is which: as recorded.
-                    match market::options_and_enchants(&o.affixes, o.enchants.as_deref()) {
+                    match options_apart(item, &o.affixes, o.enchants.as_deref()) {
                         Some((options, slots)) => {
                             for a in options {
                                 ui.label(RichText::new(a).font(reg(11.5)).color(AFFIX));
@@ -1948,7 +1966,7 @@ impl MarketUi {
         let tex = self.item_icon(ui.ctx(), item);
         // A forged or brewed piece's full name ("+8 Selling`Man's Gladius"): its item's
         // description, no slots (the game keeps the maker where the cards would go).
-        let base = grindwatch::market::crafted_item(item, &|n| itemdesc::get(n).map(|_| n.to_string()));
+        let base = crafted_base(item).unwrap_or_else(|| item.to_string());
         let info = itemdesc::get(&base);
         let slots = info.as_ref().and_then(|i| i.slots).filter(|s| *s > 0 && base == item);
         let gear = grindwatch::gear::is_gear(&base) || slots.is_some() || !o.affixes.is_empty() || !o.cards.is_empty();
@@ -2006,16 +2024,16 @@ impl MarketUi {
                     });
                 });
             });
-            // The item's text, as the window shows it under the name.
+            // The item's text, as the window shows it under the name (a forged piece's: its item's).
             ui.add_space(8.0);
-            self.description(ui, item);
+            self.description(ui, &base);
         });
         // The boxes under the window: the piece's random options, one box each as the game
         // draws them. Gear without any says so (its window showed none, or was not read: the
         // options are read from the item window opened over the store, nothing else shows them).
         // Where the row does not say which affixes are options and which enchantments, they stand
         // as recorded, in no box and no slot.
-        let split = market::options_and_enchants(&o.affixes, o.enchants.as_deref());
+        let split = options_apart(item, &o.affixes, o.enchants.as_deref());
         let unsorted = split.is_none() && !o.affixes.is_empty();
         let (options, enchants) = split.unwrap_or_default();
         ui.add_space(6.0);
@@ -2776,6 +2794,22 @@ mod tests {
     /// looking at its layout; skipped without. A ring with an offer from a vending window (its
     /// merchant), one of the Shop Search (its store's title), the piece card of the first, and a
     /// month of prices.
+    #[test]
+    fn a_forged_pieces_affixes_are_its_options() {
+        // "+8 Selling`Man's Gladius" (17.10.2026): no slot for an enchantment, so the options of
+        // its item window, and the Gladius's description; its rows record no slots.
+        let affixes: Vec<String> = ["ATK +39", "ASPD +14% (After Attack Delay Reduction)", "MHP +352"].map(String::from).to_vec();
+        assert_eq!(crafted_base("+8 Selling`Man's Gladius").as_deref(), Some("+8 Gladius"));
+        assert_eq!(crafted_base("Sumosell's Embryo").as_deref(), Some("Embryo"));
+        assert_eq!(options_apart("+8 Selling`Man's Gladius", &affixes, None), Some((affixes.iter().map(String::as_str).collect(), Vec::new())));
+        // Any other piece without that record: not known which is which.
+        assert_eq!(options_apart("+8 Gladius", &affixes, None), None);
+        assert_eq!(crafted_base("Guard's Boots"), None, "an item of the game with a genitive");
+        // Recorded: as recorded.
+        let e = vec!["MHP +352".to_string()];
+        assert_eq!(options_apart("+8 Gladius", &affixes, Some(&e)), Some((vec!["ATK +39", "ASPD +14% (After Attack Delay Reduction)"], vec!["MHP +352"])));
+    }
+
     #[test]
     fn market_detail_picture() {
         let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") else { return };

@@ -3060,10 +3060,14 @@ const CUT_ICONS: usize = 4;
 
 impl CutRow {
     /// The piece as it waits for its item window: the start of the maker with "...", no item
-    /// yet. The start as the pixels show it, letter for letter.
+    /// yet. The start as the pixels show it, letter for letter; not for sure where it may be the
+    /// start of the client's stand-in for a name not loaded yet ("y StrongName..." of the +9 Saber
+    /// in 178844_panel.png, "Bonkji..." a moment later).
     fn crafted(&self) -> crate::market::Crafted {
         let maker = self.name.maker.trim_end();
-        crate::market::Crafted { item: String::new(), maker: format!("{maker}..."), stars: self.name.stars.clone(), element: None, sure: !crate::market::nameless_maker(maker) }
+        let key = maker_key(maker);
+        let stand_in = crate::market::NAMELESS_MAKERS.iter().any(|n| maker_key(n).starts_with(&key));
+        crate::market::Crafted { item: String::new(), maker: format!("{maker}..."), stars: self.name.stars.clone(), element: None, sure: !stand_in }
     }
 
     /// Whether the row's icon is the picture of `item` (refine aside), pixel for pixel.
@@ -3179,6 +3183,116 @@ fn name_under_tooltip(crop: &Rgba, c: &PriceCell) -> bool {
         }
     }
     n >= TIP_PIXELS
+}
+
+/// Rows of the darkened ground a row of the tooltip's box has at least.
+const TIP_ROW: usize = 30;
+
+/// The lines of the game's tooltip of the row under the mouse in a store window `crop`, read from
+/// their pixels: its box is the see-through black that darkens the window's white to
+/// [`UNDER_TIP`] (the picked row's blue to [`PICKED_UNDER_TIP`]), its text white with a black
+/// shadow in the window font ([`uifont::read_line`], the white alone as ink). It names the item
+/// under the mouse whole, also a forged piece whose row the client cuts within the maker's name:
+/// "+9 Very Very Very" over "StrongBonkjisSaber [4 Option]" for the row "+9 Very Very Ver" over
+/// "y StrongBonkji..." (MerchiDerchi's Saber at 79,999,999 z, 179187_panel.png). Each line with
+/// its pen and cell top, top down; empty where no box shows or a line does not decode exactly
+/// (the cursor over it).
+pub fn tooltip_lines(crop: &Rgba) -> Vec<(String, i32, i32)> {
+    let dark = |p: [u8; 4]| (0..3).all(|i| (p[i] as i32 - UNDER_TIP[i] as i32).abs() <= 4) || is_picked_under_tip(p);
+    // The rows of the box: the longest run of rows with its ground (a line of text in the box
+    // leaves fewer of it, never none).
+    let mut rows: Vec<(u32, u32, u32)> = Vec::new();
+    for y in 0..crop.h {
+        let xs: Vec<u32> = (0..crop.w).filter(|&x| dark(crop.px(x, y))).collect();
+        if xs.len() >= TIP_ROW {
+            rows.push((y, xs[0], xs[xs.len() - 1]));
+        }
+    }
+    let mut best: &[(u32, u32, u32)] = &[];
+    let mut start = 0;
+    for i in 1..=rows.len() {
+        if i == rows.len() || rows[i].0 > rows[i - 1].0 + 2 {
+            if i - start > best.len() {
+                best = &rows[start..i];
+            }
+            start = i;
+        }
+    }
+    let Some((first, last)) = best.first().zip(best.last()) else { return Vec::new() };
+    if last.0 - first.0 + 1 < uifont::CELL {
+        return Vec::new();
+    }
+    let x0 = best.iter().map(|r| r.1).min().unwrap_or(0) as i32;
+    let x1 = best.iter().map(|r| r.2).max().unwrap_or(0) as i32 + 1;
+    let white = |p: [u8; 4]| p[0] == 255 && p[1] == 255 && p[2] == 255;
+    let mut out = Vec::new();
+    let (mut top, bottom) = (first.0 as i32 - 2, last.0 as i32);
+    while top < bottom {
+        let Some((text, pen, at)) = uifont::read_line(crop, (x0, x1), (top, bottom), &white) else { break };
+        out.push((text, pen, at));
+        top = at + uifont::CELL as i32 - 4;
+    }
+    out
+}
+
+/// The item's whole name a tooltip's lines give ([`tooltip_lines`]), its options' count ("[4
+/// Option]") and slots taken off: the lines put together at the spaces where the client wrapped
+/// them, or right on where it wrapped within a word. Each way.
+fn tooltip_names(lines: &[(String, i32, i32)]) -> Vec<String> {
+    static TAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tail = TAIL.get_or_init(|| regex::Regex::new(r"(\s*\[[^\]]*\])+\s*$").unwrap());
+    let texts: Vec<&str> = lines.iter().map(|l| l.0.trim()).collect();
+    let mut out: Vec<String> = Vec::new();
+    for glue in [" ", ""] {
+        let name = tail.replace(&texts.join(glue), "").trim().to_string();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The whole maker of a crafted piece whose row cut the maker's name ([`CutRow`]), from the game's
+/// tooltip of the row under the mouse ([`tooltip_lines`]): the piece of the store whose row shows
+/// the refine and the star crumbs of the tooltip's name and the start of its maker, and whose icon
+/// is the picture of its item ([`CutRow::shows`]) — the only one. It takes the maker (read letter
+/// for letter) and the item; one of an item that carries no options needs no window then (the
+/// user's rule). Up to 1.3.172 such a piece went into the market as made by "Bonkji..." (the row's
+/// start), the tooltip of the same row named "Bonkji". Returns the note.
+fn tooltip_to_cut_piece(s: &mut Session, crop: &Rgba, db: &mut Prices) -> Option<String> {
+    let open = |p: &Piece| p.cut.is_some() && p.crafted.as_ref().is_some_and(|c| c.maker.ends_with("..."));
+    if !s.pieces.iter().any(open) {
+        return None;
+    }
+    let lines = tooltip_lines(crop);
+    if lines.is_empty() {
+        return None;
+    }
+    let mut fits: Vec<(u64, crate::market::Crafted)> = Vec::new();
+    for name in tooltip_names(&lines) {
+        let Some(c) = crate::market::crafted_piece(&name, db) else { continue };
+        if crate::market::nameless_maker(&c.maker) {
+            continue;
+        }
+        let (refine, _) = split_refine(&c.item);
+        for p in s.pieces.iter().filter(|p| open(p)) {
+            let (Some(k), Some(have)) = (&p.cut, &p.crafted) else { continue };
+            let start = maker_key(have.maker.trim_end_matches('.'));
+            if refine.unwrap_or(0) == k.name.refine && k.name.stars == c.stars && maker_key(&c.maker).starts_with(&start) && k.shows(&c.item) && !fits.iter().any(|f| f.0 == p.id && f.1 == c) {
+                fits.push((p.id, c.clone()));
+            }
+        }
+    }
+    let [(id, c)] = fits.as_slice() else { return None };
+    let p = s.pieces.iter_mut().find(|p| p.id == *id)?;
+    let was = p.row.item.clone();
+    if let Some(have) = p.crafted.as_mut() {
+        (have.maker, have.item, have.element, have.sure) = (c.maker.clone(), c.item.clone(), c.element.clone(), true);
+    }
+    if !crate::gear::is_gear(&c.item) || crate::gear::bare(&c.item) {
+        p.bare = true;
+    }
+    Some(format!("Tooltip: ganzer Hersteller {} für {} ({} z), {}", c.maker, was, zeny(p.row.price), c.item))
 }
 
 /// The stack counts read from the pixels ([`icon_count`]) put into the OCR's read of the window,
@@ -6744,6 +6858,11 @@ impl ShopWatch {
             };
             let before = out.rows.len();
             let (ids, crafted_ids) = take_rows(&mut s, eq, ready, &scan.rows, &fresh, &crafted, &cut, &mut self.next_piece, out);
+            // A row whose maker's name the client cut: the whole one from the tooltip of the row
+            // under the mouse.
+            if let Some(note) = tooltip_to_cut_piece(&mut s, crop, db) {
+                out.notes.push(note);
+            }
             // The crafted rows in the order of their pieces' ids.
             let made: Vec<(StoreRow, crate::market::Crafted)> = crafted.iter().cloned().chain(cut.iter().map(|(r, k)| (r.clone(), k.crafted()))).collect();
             if !scan.own && !scan.npc {
@@ -12526,6 +12645,39 @@ pub(crate) mod tests {
         let other = sent.iter().find(|r| r.1 == 6_555_555).expect("the Sellroy Saber out");
         assert_eq!((other.0.as_str(), other.2[1].as_str()), ("Saber", "Very Very Very Strong"));
         assert!(other.2[0].starts_with("Hergestellt von ") && !other.2[0].ends_with("..."), "the row's whole maker stays: {other:?}");
+    }
+
+    /// The game's tooltip of the row under the mouse names a forged piece whole where its row and
+    /// its item window cut the maker's name: "+9 Very Very Very" over "StrongBonkjisSaber [4
+    /// Option]" (179187) for the row "+9 Very Very Ver" over "y StrongBonkji..." (179369). The +9
+    /// Saber goes out made by "Bonkji", not "Bonkji...". The tooltip over the Sellroy Saber (179369)
+    /// names no cut row's piece.
+    #[test]
+    fn a_cut_makers_whole_name_from_the_rows_tooltip() {
+        crate::skip_without_fixtures!();
+        if crate::itemicons::get_now("Saber").is_none() || crate::itemdesc::all_descriptions(std::time::Duration::from_secs(30)).is_none() {
+            eprintln!("kein Client: Test übersprungen");
+            return;
+        }
+        let texts = |stem: &str| tooltip_lines(&capture(stem).0).into_iter().map(|l| l.0).collect::<Vec<_>>();
+        assert_eq!(texts("179187"), ["+9 Very Very Very", "StrongBonkjisSaber [4 Option]"]);
+        assert_eq!(tooltip_names(&tooltip_lines(&capture("179187").0))[0], "+9 Very Very Very StrongBonkjisSaber");
+        // The cursor over its second line ("[3 Option]"): that one does not decode.
+        assert_eq!(texts("179369"), ["Very Very Very StrongSellroysSaber"]);
+        assert!(texts("178844").is_empty(), "no tooltip");
+        // The whole way: the cut row, the tooltip over it, its item window (cut too).
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let mut outs = Vec::new();
+        for (t, shots) in [(10.0, vec![("179369", 10, 10)]), (11.0, vec![("179187", 10, 10)]), (12.0, vec![("179369", 10, 10), ("179119", 600, 10)]), (13.0, vec![("179369", 10, 10)])] {
+            let (f, mut ocr) = scene(&shots);
+            outs.push(w.scan(&f, t, &mut db, false, &mut ocr));
+        }
+        assert!(outs[1].notes.iter().any(|n| n.starts_with("Tooltip: ganzer Hersteller Bonkji für +9 Very Very Very StrongBonkji... (79.999.999 z), +9 Saber")), "{:?}", outs[1].notes);
+        let sent: Vec<(String, u64, Vec<String>)> = outs.iter().flat_map(got).filter(|r| r.1 == 79_999_999).collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].0.as_str(), &sent[0].2[..2]), ("+9 Saber", &["Hergestellt von Bonkji".to_string(), "Very Very Very Strong".to_string()][..]));
+        assert!(sent[0].2.len() > 2, "with its options: {sent:?}");
     }
 
     /// MesoMaker's +8 Gladius by Selling`Man (17.10.2026, 1017-1528284 ff.): the row first shows
