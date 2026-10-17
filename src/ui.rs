@@ -592,6 +592,9 @@ const LOOT_OFF_FULL_TIP: &str = "Loot ist für diesen Char ausgeschaltet (Schalt
 const LOOT_ON_TIP: &str = "Loot an: der Char hebt beim Farmen Items auf.\nAusschalten für Chars, die nichts looten (z. B. Leecher): dann keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.";
 const LOOT_OFF_TIP: &str = "Loot aus: der Char hebt nichts auf. Keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.\nEinschalten, sobald er wieder lootet.";
 
+/// "Messung neu starten" of a character, in its view and as the circular arrow in its row.
+const RESTART_TIP: &str = "Messung neu starten: Kills, Kills/h und Zeny/h dieses Chars zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.";
+
 fn full_tip(c: &CharView) -> String {
     let mut tip = full_tip_plain(c);
     if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Full) {
@@ -795,7 +798,7 @@ fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
 /// What the session clock means.
 fn session_tip(c: &CharView) -> String {
     let mut t = format!(
-        "Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Klick auf den Char). Die Gesamtwerte laufen weiter, „Map gesamt“ bis zu einem längeren Mapwechsel.",
+        "Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Kreispfeil rechts in der Zeile des Chars oder oben in seiner Ansicht). Die Gesamtwerte laufen weiter, „Map gesamt“ bis zu einem längeren Mapwechsel.",
         c.kills_wall_since.clone().unwrap_or_default(),
         c.kills_secs.map_or(String::new(), |d| format!(" ({})", duration_text(d)))
     );
@@ -1528,7 +1531,7 @@ impl App {
         resp
     }
 
-    /// The button under a character's details that starts its measurement over: the circular
+    /// The button under a character's name that starts its measurement over: the circular
     /// arrow and the label in a framed button. `armed` after the first click: in warning colour,
     /// asking for the second one (like the arrow beside the overlay).
     fn restart_button(ui: &mut egui::Ui, armed: bool) -> egui::Response {
@@ -2961,6 +2964,13 @@ Aus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.")
                 Self::autohunt_tag(ui, c.autohunt);
             });
         });
+        // Right under the name, so it is there without scrolling (at the end of the view it was
+        // out of reach for players who cannot scroll the window well).
+        ui.add_space(8.0);
+        let armed = self.restart_armed(c.id);
+        if Self::restart_button(ui, armed).on_hover_text(RESTART_TIP).clicked() {
+            self.restart_click(c.id, armed);
+        }
         ui.add_space(10.0);
         if let Some(l) = &c.lobby {
             ui.label(RichText::new(format!("{}. Die Werte unten sind von vorher.", l.line)).font(reg(12.5)).color(WARN))
@@ -3411,23 +3421,26 @@ Aus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.")
         }
         ui.add_space(12.0);
         self.calc_card(ui, c);
-        ui.add_space(12.0);
-        // Starts the character's measurement over once clicked twice within 10 seconds (like the
-        // circular arrow beside the overlay): the first click arms the button.
+    }
+
+    /// Whether the character's "Messung neu starten" waits for its second click; a first click
+    /// is forgotten after 10 seconds.
+    fn restart_armed(&mut self, id: isize) -> bool {
         if self.char_reset_ask.map_or(false, |(_, t)| t.elapsed() > Duration::from_secs(10)) {
             self.char_reset_ask = None;
         }
-        let armed = self.char_reset_ask.map_or(false, |(id, _)| id == c.id);
-        if Self::restart_button(ui, armed)
-            .on_hover_text("Startet die Messung dieses Chars neu: Kills, Kills/h und Zeny/h zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
-            .clicked()
-        {
-            if armed {
-                self.char_reset_ask = None;
-                self.reset_char(c.id);
-            } else {
-                self.char_reset_ask = Some((c.id, Instant::now()));
-            }
+        self.char_reset_ask.map_or(false, |(i, _)| i == id)
+    }
+
+    /// A click on a character's restart button (in its view or its row of the overview): the
+    /// first arms it, the second within 10 seconds starts the measurement over, like the circular
+    /// arrow beside the overlay.
+    fn restart_click(&mut self, id: isize, armed: bool) {
+        if armed {
+            self.char_reset_ask = None;
+            self.reset_char(id);
+        } else {
+            self.char_reset_ask = Some((id, Instant::now()));
         }
     }
 
@@ -3561,6 +3574,16 @@ Aus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.")
                 ui.spacing_mut().item_spacing.y = 1.0;
                 // Name and how long the measurement runs
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 17.0), Layout::right_to_left(Align::Center), |ui| {
+                    // Starts this character's measurement over (two clicks); on top of the
+                    // row's click area, so it does not open the character.
+                    let armed = self.restart_armed(c.id);
+                    if Self::reset_icon(ui, armed).on_hover_text(RESTART_TIP).clicked() {
+                        self.restart_click(c.id, armed);
+                    }
+                    if armed {
+                        ui.label(RichText::new("nochmal klicken").font(reg(10.5)).color(WARN));
+                    }
+                    ui.add_space(2.0);
                     if let Some(secs) = c.kills_secs {
                         Self::session_clock(ui, secs, &session_tip(c));
                         ui.add_space(6.0);
