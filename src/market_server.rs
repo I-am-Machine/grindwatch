@@ -2219,6 +2219,8 @@ struct Shared {
     /// in it (counted at the first record, `None` before).
     recordings_dir: Option<PathBuf>,
     recordings_bytes: Mutex<Option<u64>>,
+    /// Where the trackers' own logs go (`protokoll-meldungen`, see `logreport`).
+    logs_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -2250,6 +2252,7 @@ impl Server {
             test_time: opts.test_time,
             recordings_dir: opts.db.parent().map(|d| d.join(crate::marketrec::UPLOAD_DIR)),
             recordings_bytes: Mutex::new(None),
+            logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2708,7 +2711,11 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
         None => 0,
     };
     // The market reading's records carry pictures of store windows.
-    let max_body = if method == "POST" && target.split('?').next() == Some(RECORDING_PATH) { max_body.max(RECORDING_BODY) } else { max_body };
+    let max_body = match (method, target.split('?').next()) {
+        ("POST", Some(RECORDING_PATH)) => max_body.max(RECORDING_BODY),
+        ("POST", Some(crate::logreport::PATH)) => max_body.max(crate::logreport::BODY),
+        _ => max_body,
+    };
     if len > max_body {
         // Read (and drop) what the client sends anyway, up to a point: closing a socket with
         // unread data resets the connection, and the client would never see the answer.
@@ -3063,6 +3070,26 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             *total = Some(bytes);
             Response::json(200, &serde_json::json!({ "ok": true, "stored": checked.len() }))
         }
+        ("POST", crate::logreport::PATH) => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(r) = serde_json::from_slice::<crate::logreport::LogReport>(&req.body) else { return Response::error(400, "bad json") };
+            if let Err(why) = r.check() {
+                return Response::error(400, why);
+            }
+            if let Err(w) = take(format!("logreport:{}", r.install), 1.0, 6.0, 6.0 / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(root) = shared.logs_dir.as_deref() else { return Response::error(500, "storage failed") };
+            if let Ok(db) = shared.db.lock() {
+                let _ = db.seen(&r.install, &r.client, None, unix);
+            }
+            match crate::logreport::store(root, &r, chrono::Local::now()) {
+                Ok(_) => Response::json(200, &serde_json::json!({ "ok": true })),
+                Err(_) => Response::error(500, "storage failed"),
+            }
+        }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
@@ -3087,7 +3114,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | crate::logreport::PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -3228,6 +3255,36 @@ mod tests {
         std::thread::sleep(OFFER_FRESH);
         assert_eq!(get(&url, "/api/v1/update").status, 200);
         srv.stop();
+    }
+
+    /// A tracker's own logs (`logreport`), a megabyte and more, go to `protokoll-meldungen` per
+    /// installation and day; a file not among the logs is refused.
+    #[test]
+    fn tracker_logs_are_kept_next_to_the_database() {
+        let o = opts("logreport", "geheim", Limits::default());
+        let root = o.db.parent().unwrap().join(crate::logreport::DIR);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let market: String = (0..6000).map(|i| format!("17.10. 11:11:{:02}  Kasuu (Prontera Market Street)  Verkaufsstand: Händler Nr{i} (Pixel), 3 Zeilen, 1 neu\r\n", i % 60)).collect();
+        assert!(market.len() > 512 * 1024, "beyond the body of other requests");
+        let file = |name: &str, text: &str| crate::logreport::LogFile { name: name.into(), text: text.into() };
+        let r = crate::logreport::LogReport { install: "test-install-3".into(), client: "1.3.131".into(), files: vec![file("markt-protokoll.txt", &market[..300 * 1024]), file("gewicht-protokoll.csv", "17.10.2026;11:12:00;Kasuu;Prontera Market Street;aus;100;5800;1,7\r\n")] };
+        let post = |r: &crate::logreport::LogReport, key: &str| {
+            let body = serde_json::to_vec(r).unwrap();
+            market_net::post_json(&format!("{url}{}", crate::logreport::PATH), &[("X-Market-Key", key)], &body, Duration::from_secs(10)).unwrap().status
+        };
+        assert_eq!(post(&r, "falsch"), 401);
+        let mut bad = r.clone();
+        bad.files.push(file("config.json", "{}"));
+        assert_eq!(post(&bad, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 200);
+        let day = root.join("test-install-3").join(chrono::Local::now().format("%Y-%m-%d").to_string());
+        let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files.len(), 3, "{files:?}");
+        assert!(files[1].ends_with("_markt-protokoll.txt"), "{files:?}");
+        assert_eq!(std::fs::read_to_string(day.join(&files[1])).unwrap(), r.files[0].text);
+        assert_eq!(get(&url, crate::logreport::PATH).status, 405);
     }
 
     /// A tracker whose market reading sent no store row reports its market log; the server keeps

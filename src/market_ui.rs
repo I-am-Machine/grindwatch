@@ -61,6 +61,8 @@ pub(super) struct MarketUi {
     all_offers: bool,
     /// The order of the stores of the open item and of the pieces of the affix search.
     offer_sort: OfferSort,
+    /// The order of the item list (with a search or without).
+    list_sort: ListSort,
     /// Only vending shops or only buying stores, in the search, the affix search and the open
     /// item's stores (`None`: both).
     kind_filter: Option<StoreKind>,
@@ -173,6 +175,56 @@ const OFFER_SORTS: [(&str, OfferSort, &str); 3] = [
     ("Preis aufsteigend", OfferSort::PriceUp, "Günstigster Preis oben, bei gleichem Preis das neueste"),
     ("Preis absteigend", OfferSort::PriceDown, "Höchster Preis oben, bei gleichem Preis das neueste"),
 ];
+
+/// The order of the item list: `Usual` is the newest first without a search and the best
+/// match first with one (the server's ranking); the others are the same either way. By price
+/// means the price at the right of the row; items without one stand last.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ListSort {
+    #[default]
+    Usual,
+    Newest,
+    PriceUp,
+    PriceDown,
+}
+
+const PRICE_UP_TIP: &str = "Günstigster Preis oben: der Preis rechts in der Zeile (der niedrigste Verkaufspreis, bei Items nur in Kauf-Shops der höchste Ankaufspreis). Items ohne Preis stehen unten.";
+const PRICE_DOWN_TIP: &str = "Höchster Preis oben: der Preis rechts in der Zeile (der niedrigste Verkaufspreis, bei Items nur in Kauf-Shops der höchste Ankaufspreis). Items ohne Preis stehen unten.";
+
+/// The orders to pick from above the item list, with a search typed or without.
+const LIST_SORTS: [(&str, ListSort, &str); 3] = [
+    ("Neueste zuerst", ListSort::Usual, "Zuletzt gesehen oben"),
+    ("Preis aufsteigend", ListSort::PriceUp, PRICE_UP_TIP),
+    ("Preis absteigend", ListSort::PriceDown, PRICE_DOWN_TIP),
+];
+const SEARCH_SORTS: [(&str, ListSort, &str); 4] = [
+    ("Beste Treffer", ListSort::Usual, "Was am besten zum Suchtext passt oben"),
+    ("Neueste zuerst", ListSort::Newest, "Zuletzt gesehen oben"),
+    ("Preis aufsteigend", ListSort::PriceUp, PRICE_UP_TIP),
+    ("Preis absteigend", ListSort::PriceDown, PRICE_DOWN_TIP),
+];
+
+/// The entries of the list in that order (`search`: a search was typed, the hits come in the
+/// server's ranking); at the same price the newest first.
+fn sorted_hits(hits: &[market::ItemHit], by: ListSort, search: bool) -> Vec<&market::ItemHit> {
+    let mut v: Vec<&market::ItemHit> = hits.iter().collect();
+    let newest = |a: &&market::ItemHit, b: &&market::ItemHit| b.last_seen.cmp(&a.last_seen);
+    match by {
+        ListSort::Usual if search => {}
+        ListSort::Usual | ListSort::Newest => v.sort_by(newest),
+        ListSort::PriceUp | ListSort::PriceDown => v.sort_by(|a, b| {
+            let price = match (a.price, b.price) {
+                (Some(x), Some(y)) if by == ListSort::PriceUp => x.cmp(&y),
+                (Some(x), Some(y)) => y.cmp(&x),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            };
+            price.then_with(|| newest(a, b))
+        }),
+    }
+    v
+}
 
 /// The choices of `MarketUi::kind_filter`: label, kind, tooltip.
 const KIND_FILTERS: [(&str, Option<StoreKind>, &str); 3] = [
@@ -436,7 +488,7 @@ fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
 }
 
 /// On the head of the list without a search.
-const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items.";
+const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items.";
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -1192,25 +1244,7 @@ impl App {
                 None => muted(ui, "Kein Item mit Preisen gefunden."),
                 Some(k) => muted(ui, &format!("Kein passendes Item {} der letzten 7 Tage.", kind_place(k))),
             },
-            Some(Ok(hits)) => {
-                // Without a search: what was seen last first. A search keeps the server's ranking.
-                let mut hits: Vec<_> = hits.iter().collect();
-                if q.is_empty() {
-                    hits.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                    let place = kind.map_or(String::new(), |k| format!(" {}", kind_place(k)));
-                    let items = hits.iter().map(|h| h.item.as_str()).collect::<std::collections::HashSet<_>>().len();
-                    let head = format!("Zuletzt{place} gesehen · {} {}", fmt_int(items as u64), if items == 1 { "Item" } else { "Items" });
-                    ui.label(RichText::new(head).font(semi(11.5)).color(MUTED)).on_hover_text(LIST_TIP);
-                    ui.add_space(2.0);
-                }
-                // All of them; with an item open only the first few, its prices below.
-                if self.market.selected.is_some() && std::mem::take(&mut self.market.list_scroll) {
-                    ui.scroll_to_cursor(Some(egui::Align::TOP));
-                }
-                for h in hits.into_iter().take(if self.market.selected.is_some() { 5 } else { usize::MAX }) {
-                    self.market.hit_row(ui, h);
-                }
-            }
+            Some(Ok(hits)) => self.market.hit_list(ui, hits, !q.is_empty()),
         }
     }
 
@@ -1313,6 +1347,37 @@ impl App {
 }
 
 impl MarketUi {
+    /// The list of the search (`search`: a text was typed) or, without one, of every item seen,
+    /// in the order picked above it; with an item open only the first few, its prices below.
+    fn hit_list(&mut self, ui: &mut egui::Ui, hits: &[market::ItemHit], search: bool) {
+        // Without a search "newest first" is the usual order.
+        if !search && self.list_sort == ListSort::Newest {
+            self.list_sort = ListSort::Usual;
+        }
+        let by = self.list_sort;
+        let hits = sorted_hits(hits, by, search);
+        if !search {
+            let place = self.kind_filter.map_or(String::new(), |k| format!(" {}", kind_place(k)));
+            let items = hits.iter().map(|h| h.item.as_str()).collect::<std::collections::HashSet<_>>().len();
+            let count = format!("{} {}", fmt_int(items as u64), if items == 1 { "Item" } else { "Items" });
+            let head = match by {
+                ListSort::Usual | ListSort::Newest => format!("Zuletzt{place} gesehen · {count}"),
+                ListSort::PriceUp | ListSort::PriceDown => format!("{count}{place}"),
+            };
+            ui.label(RichText::new(head).font(semi(11.5)).color(MUTED)).on_hover_text(LIST_TIP);
+        }
+        if hits.len() > 1 {
+            App::sort_chips(ui, if search { &SEARCH_SORTS[..] } else { &LIST_SORTS[..] }, &mut self.list_sort);
+        }
+        ui.add_space(2.0);
+        if self.selected.is_some() && std::mem::take(&mut self.list_scroll) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+        for h in hits.into_iter().take(if self.selected.is_some() { 5 } else { usize::MAX }) {
+            self.hit_row(ui, h);
+        }
+    }
+
     /// One entry of the search's list: an item, or its pieces with these cards and options (each
     /// combination an entry with its own price), with the name as the game gives it with its
     /// card, the options right under it, how often and when it was seen, what it goes for. A
@@ -2536,6 +2601,11 @@ mod tests {
             }
         });
         grindwatch::imageops::save_png_rgba(&path.with_extension("suche.png"), &img).unwrap();
+        // The list of every item, the cheapest first, with the chips to pick the order.
+        list.list_sort = ListSort::PriceUp;
+        list.icons.clear();
+        let img = draw_offscreen(560.0, 4, |ui| list.hit_list(ui, &hits, false));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("liste-preis.png"), &img).unwrap();
         // The piece of a recorded item window (1015-1203086-w0_panel.png): a Nordfeld Soldier's
         // Armor with "MHP +313", "DEF +17" in the middle box and "MSP +25", its slots empty.
         const SOLDIER: &str = "Nordfeld Soldier's Armor";
@@ -2610,6 +2680,31 @@ mod tests {
         // The same price: the newest first.
         assert_eq!(names(OfferSort::PriceUp), ["Cheap", "New", "Old", "Dear"]);
         assert_eq!(names(OfferSort::PriceDown), ["Dear", "New", "Old", "Cheap"]);
+    }
+
+    #[test]
+    fn item_list_by_time_or_price() {
+        let hit = |item: &str, price: Option<u64>, last_seen: i64| market::ItemHit {
+            item: item.into(),
+            count: 1,
+            last_seen,
+            price,
+            buying: false,
+            variant: false,
+            cards: Vec::new(),
+            affixes: Vec::new(),
+            enchants: None,
+        };
+        // As the server ranked them for a search.
+        let hits = vec![hit("Best", Some(500), 10), hit("Unpriced", None, 50), hit("Dear", Some(900), 30), hit("New", Some(500), 40), hit("Cheap", Some(100), 20)];
+        let names = |by: ListSort, search: bool| sorted_hits(&hits, by, search).into_iter().map(|h| h.item.as_str()).collect::<Vec<_>>();
+        // The usual order: newest first without a search, the server's ranking with one.
+        assert_eq!(names(ListSort::Usual, false), ["Unpriced", "New", "Dear", "Cheap", "Best"]);
+        assert_eq!(names(ListSort::Usual, true), ["Best", "Unpriced", "Dear", "New", "Cheap"]);
+        assert_eq!(names(ListSort::Newest, true), ["Unpriced", "New", "Dear", "Cheap", "Best"]);
+        // By price: the same price newest first, no price last either way.
+        assert_eq!(names(ListSort::PriceUp, true), ["Cheap", "New", "Best", "Dear", "Unpriced"]);
+        assert_eq!(names(ListSort::PriceDown, false), ["Dear", "New", "Best", "Cheap", "Unpriced"]);
     }
 
     /// On the server's PC: whether players reach it, as the Funnel watch saw from outside, in the

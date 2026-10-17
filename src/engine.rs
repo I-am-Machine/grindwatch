@@ -66,6 +66,10 @@ const EQUIP_PROBE_SIZE: (u32, u32) = (57 + 2 * EQUIP_PROBE_MARGIN, 131 + 2 * EQU
 const SWITCH_READS: u32 = 3;
 /// Reads of another name further apart than this start its count over.
 const PENDING_STALE: f64 = 60.0;
+/// The market reading skipping a window for a loading screen, noted in the market log only when
+/// the screen lasts this long (a warp takes a few seconds).
+const LOADING_OFF: &str = "Ladebildschirm";
+const MARKET_OFF_LOADING_SECS: f64 = 20.0;
 /// Seconds between searches for the character window when it is not where it was; the search of
 /// the whole picture by OCR (for the big window) only every `UI_SEARCH_FULL` seconds.
 const UI_SEARCH: f64 = 8.0;
@@ -1290,6 +1294,10 @@ struct Client {
     market_out: usize,
     market_reported: bool,
     market_picture: Option<Vec<u8>>,
+    /// Why the market reading skips the window (a name being switched, a loading screen, the
+    /// header not confirmed after a lobby screen, a lobby screen), noted in the market log when it
+    /// begins and ends: the reason, since when, whether it is in the log.
+    market_off: Option<(&'static str, f64, bool)>,
     /// Every chat window of the client, each with its own line memory (see `grindwatch::chatwins`).
     chats: ChatWins,
     map: Option<String>,
@@ -1620,6 +1628,7 @@ impl Client {
             market_lines: VecDeque::new(),
             market_since: None,
             market_read: 0,
+            market_off: None,
             market_out: 0,
             market_reported: false,
             market_picture: None,
@@ -4962,10 +4971,59 @@ impl Engine {
         if !grindwatch::market::scanning() {
             return Duration::ZERO;
         }
-        let Some(c) = self.clients.get(&id) else { return Duration::ZERO };
-        if c.switch.is_some() || c.loading || c.confirm || c.lobby.is_some() {
+        let Some(c) = self.clients.get_mut(&id) else { return Duration::ZERO };
+        // Why the window is skipped goes into the market log when it begins and ends (a loading
+        // screen only when it lasts): on 17.10.2026 a player's tracker read 14 stores and none of
+        // the 200 more he opened, and nothing on the server told why.
+        let off = if c.lobby.is_some() {
+            Some("Lobby-Bild")
+        } else if c.confirm {
+            Some("Name nach einem Lobby-Bild noch nicht bestätigt")
+        } else if c.switch.is_some() {
+            Some("ein anderer Name gelesen, Wechsel noch offen")
+        } else if c.loading {
+            Some(LOADING_OFF)
+        } else {
+            None
+        };
+        let line = match (off, c.market_off) {
+            (Some(w), Some((was, since, logged))) if w == was => {
+                let due = !logged && now - since >= MARKET_OFF_LOADING_SECS;
+                c.market_off = Some((was, since, logged || due));
+                due.then(|| format!("Markt-Lesen aus: {w} (seit {} s)", (now - since) as i64))
+            }
+            (Some(w), was) => {
+                let logged = w != LOADING_OFF;
+                c.market_off = Some((w, now, logged));
+                let ended = was.filter(|o| o.2).map(|o| format!("Markt-Lesen wieder an (war aus: {}), ", o.0)).unwrap_or_default();
+                let pending = c.switch.as_ref().filter(|_| w != LOADING_OFF).map(|p| format!(" ({}, {} mal)", p.name, p.reads)).unwrap_or_default();
+                (logged || !ended.is_empty()).then(|| if logged { format!("{ended}Markt-Lesen aus: {w}{pending}") } else { ended.trim_end_matches(", ").to_string() })
+            }
+            (None, Some((was, since, true))) => {
+                c.market_off = None;
+                Some(format!("Markt-Lesen wieder an (war {} s aus: {was})", (now - since) as i64))
+            }
+            (None, _) => {
+                c.market_off = None;
+                None
+            }
+        };
+        if let Some(line) = line {
+            let stamp = chrono::Local::now().format("%d.%m. %H:%M:%S").to_string();
+            let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
+            let map_label = c.map.clone().unwrap_or_default();
+            let path = data_dir().join("debug").join("markt-protokoll.txt");
+            std::thread::spawn(move || {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                    let _ = f.write_all(format!("{stamp}  {who} ({map_label})  {line}\r\n").as_bytes());
+                }
+            });
+        }
+        if off.is_some() {
             return Duration::ZERO;
         }
+        let Some(c) = self.clients.get(&id) else { return Duration::ZERO };
         // A hunting character's scans stay cheap: only a window whose title bar shows a store
         // gets the OCR (see `ShopWatch::hunting`).
         let hunting = c.autohunt == Some(AutoHunt::On);
