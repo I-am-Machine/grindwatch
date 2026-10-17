@@ -3206,33 +3206,61 @@ fn piece_options(lines: &[TextLine], name: &TextLine) -> Vec<String> {
 
 /// The text of one option box from its rows of OCR lines (each row left to right): `None` when
 /// it is no option for sure. The pieces of a row the OCR split at a gap go together with a
-/// space. A long option wraps where the box ends, also inside its value: "Physical Damage Taken
-/// from Neutral Enemies" and "-8%" (19143_panel.png), "Magical Damage Taken from Earth Enemies
-/// -1" and "0%" (4622_panel.png); a word broken over two rows cannot be told from two words and
-/// makes none. The OCR reads "%" as "0/0" ("MSP +50/0" is MSP +5%). What is left must have the
-/// shape of an option ("MHP +307", "ASPD +14% (After Attack Delay Reduction)") or be an
-/// enchantment's name ([`enchant`]), and an option in percent must show its "%" (see
-/// [`PERCENT_ONLY`]).
+/// space. The OCR reads "%" as "0/0" ("MSP +50/0" is MSP +5%). What is left must be one of the
+/// client's random options ([`crate::options`], kept as the English client writes them) or an
+/// enchantment's name ([`enchant`]): "Enchant Armor with Fire-Property" has no number, an option
+/// in percent shows its "%" ("-7" of "-7%" wrapped to a row of its own and lost, 14248_panel.png,
+/// is none), and what the OCR garbled ("MA TK +9") is none either.
 fn join_option(rows: &[Vec<&TextLine>]) -> Option<String> {
-    option_text(rows).filter(|t| t.contains('%') || !PERCENT_ONLY.iter().any(|w| t.contains(w)))
+    option_text(rows).filter(|t| crate::options::is_option(t) || enchant(t) == Some(t.as_str()))
 }
 
-/// Words of the random options that are always in percent: the damage to and taken from a race
-/// or an element ("Damage Taken from Demon Monsters -3%", "Physical Damage to Angel Monsters
-/// +5%"), "HP Recovery Rate", "SP Recovery Rate" and "Item Healing Received" (every such option
-/// of the captures has its "%"). Without it the read lost it ("-7" of "-7%" wrapped to a row of
-/// its own, 14248_panel.png), and the number alone is no such option.
-const PERCENT_ONLY: &[&str] = &["Damage", "Recovery Rate", "Healing Received"];
-
-/// [`join_option`] before the check of the "%": what a read of a box says, to be compared with
-/// another read of it ([`read_option_boxes`]).
+/// [`join_option`] before the check against the client's options: what a read of a box says, to
+/// be compared with another read of it ([`read_option_boxes`]): a read that lost the "%" says
+/// something else than one that has it.
+///
+/// A long option wraps where the box ends, between words, inside a word or inside its value:
+/// "Physical Damage Taken from Neutral Enemies" and "-8%" (19143_panel.png), "Magical Damage
+/// Taken from Earth Enemies -1" and "0%" (4622_panel.png), "Physical Damage Taken from Small Size
+/// Enemi" and "es -4%" (1209069_panel.png). Each break goes together with a space or without; the
+/// way that makes one of the client's options is the box's text. Where none does, the rows go
+/// together by their signs (with a space before a sign, without one inside a number) and the text
+/// must have the shape of an option.
 fn option_text(rows: &[Vec<&TextLine>]) -> Option<String> {
-    let mut text = String::new();
-    for row in rows {
-        let line = row_text(row);
-        if line.is_empty() {
-            continue;
+    let texts: Vec<String> = rows.iter().map(|r| row_text(r)).filter(|t| !t.is_empty()).collect();
+    if texts.is_empty() || texts.len() > 4 {
+        return None;
+    }
+    static PERCENT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    // "0/0", also "0/o" ("+80/o" in the read of a two-row box as one row, 18236_panel.png).
+    let percent = PERCENT.get_or_init(|| regex::Regex::new(r"([+-][0-9]+)0/[0o]\b").unwrap());
+    let mend = |t: &str| percent.replace_all(t, "${1}%").into_owned();
+    let joined: Vec<String> = (0..1u32 << (texts.len() - 1))
+        .map(|spaces| {
+            let mut text = texts[0].clone();
+            for (k, t) in texts[1..].iter().enumerate() {
+                if spaces >> k & 1 == 1 {
+                    text.push(' ');
+                }
+                text.push_str(t);
+            }
+            mend(&text)
+        })
+        .collect();
+    // An option first: an enchantment's name may be one slip off an option ("STR +3 DEX -3").
+    let known: [fn(&str) -> Option<String>; 2] = [crate::options::english, |t| enchant(t).map(String::from)];
+    for known in known {
+        let mut found: Vec<String> = joined.iter().filter_map(|t| known(t)).collect();
+        found.sort();
+        found.dedup();
+        match found.len() {
+            1 => return found.pop(),
+            0 => {}
+            _ => return None,
         }
+    }
+    let mut text = String::new();
+    for line in texts {
         if text.is_empty() {
             text = line;
             continue;
@@ -3247,21 +3275,14 @@ fn option_text(rows: &[Vec<&TextLine>]) -> Option<String> {
             return None;
         }
     }
-    static PERCENT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    // "0/0", also "0/o" ("+80/o" in the read of a two-row box as one row, 18236_panel.png).
-    let percent = PERCENT.get_or_init(|| regex::Regex::new(r"([+-][0-9]+)0/[0o]\b").unwrap());
-    let text = percent.replace_all(&text, "${1}%").into_owned();
+    let text = mend(&text);
     // A sentence of a description ("ATK +2.") is no option.
     if text.chars().count() > 60 || text.chars().any(char::is_control) || text.ends_with(['.', ',', ':']) {
         return None;
     }
     static SHAPE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let shape = SHAPE.get_or_init(|| regex::Regex::new(r"^[A-Za-z][A-Za-z'./ -]*[A-Za-z)] [+-][0-9]{1,5}%?(?: \([A-Za-z][A-Za-z ]*\))?$").unwrap());
-    if shape.is_match(&text) {
-        Some(text)
-    } else {
-        enchant(&text).map(String::from)
-    }
+    shape.is_match(&text).then_some(text)
 }
 
 /// The text of a row of OCR lines (left to right): the pieces the OCR split at a gap go together
@@ -3590,10 +3611,12 @@ fn read_option_boxes(crop: &Rgba, lines: &mut Vec<TextLine>, t: &TextLine, ocr: 
                 ls.sort_by(|a, b| a.x.total_cmp(&b.x));
                 ls.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")
             });
-            // The head's signs one by one, spaces aside; the rest is the second row.
+            // The head's signs one by one, spaces aside; the rest is the second row, its spaces
+            // as read ("es -4%" of "Enemi" and "es -4%").
             let rest = whole.and_then(|w| {
-                let mut chars = w.chars().filter(|c| !c.is_whitespace());
-                head.chars().filter(|c| !c.is_whitespace()).all(|c| chars.next() == Some(c)).then(|| chars.collect::<String>())
+                let mut chars = w.char_indices().filter(|(_, c)| !c.is_whitespace());
+                let starts = head.chars().filter(|c| !c.is_whitespace()).all(|c| chars.next().map(|(_, x)| x) == Some(c));
+                starts.then(|| chars.next().map_or(String::new(), |(i, _)| w[i..].to_string()))
             });
             if let Some(rest) = rest.filter(|r| !r.is_empty()) {
                 let row = |t: &str| TextLine { text: t.to_string(), x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
@@ -9221,6 +9244,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn four_options_one_without_a_number_or_wrapped_inside_a_word() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        // The pixels give the options; the slots' box under them (a card's picture in it, a shop's
+        // sign over it) goes to the OCR, which reads nothing there.
+        let mut pixels = |_: &Rgba| Some(Vec::new());
+        // 1017-1223228-w0_panel.png: Ilwasto's Hard Nordfeld Soldier's Armor (a Pupa Card) with
+        // four options, the fourth without a number. The market kept it with three, three times
+        // (15.10. to 17.10.2026).
+        let (img, lines) = capture("1017-1223228-w0");
+        let mut read = lines.clone();
+        boxes_under_type(&img, &mut read, &mut pixels);
+        let info = parse_item_info(&read, &mut db).expect("the armor's item window");
+        assert_eq!((info.item.as_str(), info.cards.as_slice()), ("Nordfeld Soldier's Armor", ["Pupa Card".to_string()].as_slice()));
+        assert_eq!(info.affixes, ["MHP +191", "HP Recovery Rate +38%", "MSP +32", "Enchant Armor with Fire-Property"]);
+        // 1017-1209069-w0_panel.png: Hill Patrol Boots of the Shop Search with four options, the
+        // fourth wrapped inside its last word ("... Small Size Enemi" and "es -4%"), which the live
+        // read made "... Enemi -4%".
+        let (img, lines) = capture("1017-1209069-w0");
+        let mut read = lines.clone();
+        boxes_under_type(&img, &mut read, &mut pixels);
+        let info = parse_item_info(&read, &mut db).expect("the boots' item window");
+        assert_eq!(info.item, "Hill Patrol Boots");
+        assert_eq!(info.affixes, ["MSP +31", "FLEE +14", "MSP +35", "Physical Damage Taken from Small Size Enemies -4%"]);
+    }
+
+    #[test]
     fn options_over_two_rows_split_and_with_their_percent_misread() {
         let join = |r: &[&[(f32, &str)]]| {
             let rows: Vec<Vec<TextLine>> = r.iter().enumerate().map(|(i, row)| row.iter().map(|&(x, t)| TextLine { text: t.into(), x, y: 15.0 * i as f32, w: 6.0 * t.len() as f32, h: 12.0 }).collect()).collect();
@@ -9240,8 +9290,25 @@ pub(crate) mod tests {
         assert_eq!(join(&[&[(0.0, "ASPD +14% (After Attack Delay Reduction)")]]).as_deref(), Some("ASPD +14% (After Attack Delay Reduction)"));
         // Named enchantments in a box, as the game spells them.
         assert_eq!(join(&[&[(0.0, "Fighting Spirlt Lv.4")]]).as_deref(), Some("Fighting Spirit Lv.4"));
-        // No options for sure: a word broken over two rows, half a read, a description's line.
-        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Neutral Ene")], &[(0.0, "mies -8%")]]), None);
+        // A word broken over two rows: the client's options tell how the rows go together
+        // (1209069: "Physical Damage Taken from Small Size Enemi" and "es -4%"), also where the
+        // break falls between words of an option without a number. What the OCR lost of the
+        // second row is none (it made "Enemi -4%" of it).
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Neutral Ene")], &[(0.0, "mies -8%")]]).as_deref(), Some("Physical Damage Taken from Neutral Enemies -8%"));
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Small Size Enemi")], &[(0.0, "es -4%")]]).as_deref(), Some("Physical Damage Taken from Small Size Enemies -4%"));
+        assert_eq!(join(&[&[(0.0, "Enchant Weapon with")], &[(0.0, "Fire-Property")]]).as_deref(), Some("Enchant Weapon with Fire-Property"));
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Small Size Enemi")], &[(0.0, "-4%")]]), None);
+        assert_eq!(join(&[&[(0.0, "Physical Damage Taken from Small Size Enemi -4%")]]), None);
+        // Options without a number (1223228: the fourth of Ilwasto's armor).
+        assert_eq!(join(&[&[(0.0, "Enchant Armor with Fire-Property")]]).as_deref(), Some("Enchant Armor with Fire-Property"));
+        assert_eq!(join(&[&[(0.0, "Unbreakable")]]).as_deref(), Some("Unbreakable"));
+        // A German client's options, as the English client writes them.
+        assert_eq!(join(&[&[(0.0, "Verzaubert die Rüstung mit dem")], &[(0.0, "Feuer-Element")]]).as_deref(), Some("Enchant Armor with Fire-Property"));
+        assert_eq!(join(&[&[(0.0, "HP-Regenerationsrate +38%")]]).as_deref(), Some("HP Recovery Rate +38%"));
+        // What the OCR garbled has the shape of an option, but is none of the client's.
+        assert_eq!(join(&[&[(0.0, "MA TK +9")]]), None);
+        assert_eq!(join(&[&[(0.0, "TK +13")]]), None);
+        // No options for sure: half a read, a description's line.
         assert_eq!(join(&[&[(0.0, "MSP")]]), None);
         assert_eq!(join(&[&[(0.0, "+40/0")]]), None);
         assert_eq!(join(&[&[(0.0, "ATK +2.")]]), None);
@@ -12498,4 +12565,3 @@ mod search_tests {
         assert!(o.row.affixes.is_empty(), "{:?}\n{notes:#?}", o.row.affixes);
     }
 }
-
