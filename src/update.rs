@@ -268,6 +268,9 @@ pub enum UpdError {
     Mismatch,
     /// The file is no Windows program.
     NotAnExe,
+    /// The checked download was gone or changed on disk before it went in (Helly, 18.10.2026
+    /// 00:14: deleted under the running download, "0 Bytes", then not found for the swap).
+    Vanished,
     /// Writing the download failed (the system's text).
     Write(String),
     /// The running exe could not be set aside or the new one not put in its place; nothing changed.
@@ -289,10 +292,11 @@ impl UpdError {
     /// A failed install worth trying again by itself: the connection or the server may come
     /// back, a rate limit passes, and a download that came out wrong (another size or checksum
     /// than announced) usually means a newer version landed on the server in between, which the
-    /// next try picks up after a fresh check. Everything about this PC (disk full, the exe not
+    /// next try picks up after a fresh check; a download that went missing before it was put in
+    /// place is simply fetched again. Everything about this PC (disk full, the exe not
     /// replaceable, the new version not starting) stays with the player.
     pub fn retryable(&self) -> bool {
-        self.transient() || matches!(self, UpdError::RateLimited(_) | UpdError::NoAsset | UpdError::Incomplete | UpdError::Mismatch)
+        self.transient() || matches!(self, UpdError::RateLimited(_) | UpdError::NoAsset | UpdError::Incomplete | UpdError::Mismatch | UpdError::Vanished)
     }
 
     /// A failure on the way to the server that an automatic install takes up again once the
@@ -323,6 +327,7 @@ impl UpdError {
             UpdError::Incomplete => "Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.".into(),
             UpdError::Mismatch => "Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.".into(),
             UpdError::NotAnExe => "Die heruntergeladene Datei ist kein Windows-Programm. Es wurde nichts geändert.".into(),
+            UpdError::Vanished => "Die heruntergeladene Datei war vor dem Einsetzen weg oder verändert (oft ein Virenscanner). Es wurde nichts geändert, der Tracker lädt sie gleich noch einmal.".into(),
             UpdError::Write(e) => format!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
             UpdError::Replace(e) => format!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
             UpdError::Start => "Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.".into(),
@@ -629,8 +634,55 @@ pub fn looks_like_exe(start: &[u8]) -> bool {
     !cfg!(windows) || start.starts_with(b"MZ")
 }
 
+/// The exes this process is installing a new version of (`Busy`): the clean-up of leftovers
+/// next to them (`clean_up`) keeps its hands off the download and the old exe meanwhile.
+static INSTALLING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn installing(exe: &Path) -> bool {
+    INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == exe)
+}
+
+/// An install of a new version of `exe` under way in this process, from the download until the
+/// new version runs or the old one is back.
+struct Busy(PathBuf);
+
+impl Busy {
+    fn new(exe: &Path) -> Busy {
+        INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).push(exe.to_path_buf());
+        Busy(exe.to_path_buf())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut list = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = list.iter().position(|p| *p == self.0) {
+            list.remove(k);
+        }
+    }
+}
+
+/// Size and SHA-256 of the file as it is on disk.
+fn file_sha256(path: &Path) -> std::io::Result<(u64, String)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = sha256::Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut len = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok((len, sha256::hex(&hash.finish())));
+        }
+        hash.update(&buf[..n]);
+        len += n as u64;
+    }
+}
+
 /// Downloads the program of `rel` next to `exe` and checks it. Returns the checked file; on any
-/// error nothing is left behind. `progress(done, total)` follows the download.
+/// error nothing is left behind. `progress(done, total)` follows the download. The checksum
+/// holds for the file on disk too, not only for the bytes that came in: a file deleted or
+/// written to under the running download is `Vanished`.
 pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, UpdError> {
     use std::io::Write;
     let asset = rel.exe.as_ref().ok_or(UpdError::NoAsset)?;
@@ -639,6 +691,7 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
     }
     let want = expected_sha256(rel, api_url)?;
     let path = download_path(exe);
+    let _busy = Busy::new(exe);
     let result = (|| {
         let mut file = std::fs::File::create(&path).map_err(|e| UpdError::Write(e.to_string()))?;
         let mut hash = sha256::Sha256::new();
@@ -671,7 +724,11 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
         if !looks_like_exe(&head) {
             return Err(UpdError::NotAnExe);
         }
-        Ok(())
+        drop(file);
+        match file_sha256(&path) {
+            Ok((len, sha)) if len == done && sha == want => Ok(()),
+            _ => Err(UpdError::Vanished),
+        }
     })();
     match result {
         Ok(()) => Ok(path),
@@ -706,8 +763,12 @@ pub struct Swapped {
 }
 
 /// Puts the checked download `new` in place of `exe`; the old exe becomes `alt_path(exe)`.
-/// On failure everything is as before (the download removed).
+/// On failure everything is as before (the download removed); a download gone meanwhile is
+/// `Vanished`, and the exe stays untouched.
 pub fn swap_in(exe: &Path, new: &Path) -> Result<Swapped, UpdError> {
+    if !new.is_file() {
+        return Err(UpdError::Vanished);
+    }
     let alt = alt_path(exe);
     let fail = |e: std::io::Error| {
         let _ = std::fs::remove_file(new);
@@ -750,8 +811,15 @@ pub fn roll_back(s: &Swapped) -> Result<(), UpdError> {
 }
 
 /// Removes what an update left next to `exe`: the old exe (only possible once its process has
-/// ended) and a download that never got in place. True once neither is there.
+/// ended) and a download that never got in place. True once neither is there. Nothing while an
+/// install of this process is under way: on 18.10.2026 at 00:13 Helly's tracker started with a
+/// download left from the run before, the automatic install began at once into the same file,
+/// and this clean-up, 10 s after the start, deleted it under the running download ("0 Bytes",
+/// then "not found", no further try by itself).
 pub fn clean_up(exe: &Path) -> bool {
+    if installing(exe) {
+        return false;
+    }
     let mut clean = true;
     for p in [alt_path(exe), download_path(exe)] {
         if p.exists() && std::fs::remove_file(&p).is_err() {
@@ -1382,6 +1450,7 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
 /// Download, check, swap, start the new version and watch it for `opts.watch`; rolled back if
 /// it does not start or ends at once.
 fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
+    let _busy = Busy::new(&opts.exe);
     let new = download(rel, &opts.exe, url, progress)?;
     log(format!("Version {} heruntergeladen und geprüft: {} Bytes", rel.version, std::fs::metadata(&new).map_or(0, |m| m.len())));
     let swapped = swap_in(&opts.exe, &new)?;
@@ -1730,9 +1799,11 @@ mod tests {
         std::fs::write(&new, b"MZ neu").unwrap();
         assert!(matches!(swap_in(&exe, &new), Err(UpdError::Replace(_))));
         assert!(!new.exists() && !exe.exists() && !alt_path(&exe).exists());
-        // The download vanished before it could be moved in: the old exe is back in place.
+        // The download vanished before it could be moved in: the old exe stays in place, and
+        // the install is tried again by itself.
         std::fs::write(&exe, b"MZ alt").unwrap();
-        assert!(matches!(swap_in(&exe, &new), Err(UpdError::Replace(_))));
+        assert_eq!(swap_in(&exe, &new), Err(UpdError::Vanished));
+        assert!(UpdError::Vanished.retryable());
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ alt");
         assert!(!alt_path(&exe).exists());
         // Rolling back without the old exe fails loudly and leaves the exe where it is.

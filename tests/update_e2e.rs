@@ -503,6 +503,49 @@ fn damaged_or_short_downloads_leave_nothing_behind() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Helly, 18.10.2026 00:13: his tracker started with a download left from the run before
+/// (`Grindwatch.download`), the automatic install began at once into the same file, and the
+/// clean-up of leftovers, 10 s after the start, deleted it under the running download: "0 Bytes",
+/// then "not found" for the swap, and no further try by itself. The clean-up keeps its hands off
+/// while this tracker installs; a download gone anyway (a virus scanner) is `Vanished`, never
+/// checked, and tried again by itself.
+#[test]
+fn a_leftover_download_never_takes_the_running_one() {
+    let good = fake_exe("neu 9.3.0");
+    let hash = sha256::digest_hex(&good);
+    let (base, _) = serve(github_like("v9.3.0", good.clone(), format!("{hash}  Grindwatch.exe\n"), None));
+    let url = format!("{base}{LATEST}");
+    let Ok(Found::Newer(rel)) = Checker::new(&url, v("1.1.0")).check() else { panic!("no update found") };
+    let dir = temp_dir("leftover");
+    let exe = dir.join("Grindwatch.exe");
+    std::fs::write(&exe, fake_exe("alt 1.1.0")).unwrap();
+    std::fs::write(download_path(&exe), b"MZ halb, vom Lauf davor").unwrap();
+    // The clean-up comes along in the middle of the download.
+    let mut cleaned = None;
+    let path = update::download(&rel, &exe, &url, &mut |done, _| {
+        if done > 0 && cleaned.is_none() {
+            cleaned = Some(update::clean_up(&exe));
+        }
+    })
+    .unwrap();
+    assert_eq!(cleaned, Some(false), "nothing removed while the install runs");
+    assert_eq!(std::fs::read(&path).unwrap(), good);
+    // Afterwards it removes a leftover as before.
+    assert!(update::clean_up(&exe) && !download_path(&exe).exists());
+
+    // Deleted under the running download all the same: gone, not "checked".
+    let gone = update::download(&rel, &exe, &url, &mut |done, _| {
+        if done > 0 {
+            let _ = std::fs::remove_file(download_path(&exe));
+        }
+    });
+    assert_eq!(gone, Err(UpdError::Vanished));
+    assert!(UpdError::Vanished.retryable() && UpdError::Vanished.resumable(), "tried again by itself");
+    assert_eq!(update::swap_in(&exe, &download_path(&exe)), Err(UpdError::Vanished));
+    assert_eq!(std::fs::read(&exe).unwrap(), fake_exe("alt 1.1.0"), "the exe untouched");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn checksum_from_the_release_text() {
     let exe_bytes = fake_exe("neu 9.3.0");
