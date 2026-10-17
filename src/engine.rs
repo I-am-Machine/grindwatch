@@ -114,6 +114,12 @@ const BARS_FRESH: f64 = 15.0;
 const ETA_RANGE_SHOWN: f64 = 0.3;
 /// Largest amount one pickup of a monster drop brings; more in one message is a trade or storage.
 const MAX_DROP_STACK: u32 = 2;
+/// Seconds the battle log is read without an item message before the hint "Item-Meldungen
+/// fehlen" may come; and the weight that came in meanwhile beyond which it comes even for a
+/// character whose item messages were read before (see `Stats::items_unseen`). With the item
+/// messages on, a single line read in all that time is enough to keep it away.
+const NO_ITEMS_SECS: f64 = 600.0;
+const NO_ITEMS_RISE: u32 = 100;
 /// Seconds without a single changed pixel before a client's picture counts as standing still: a
 /// lost connection freezes it behind its message box, a hanging client stops drawing. Only
 /// watched while autohunt runs (a live client may stand still too, see `still_hunting`).
@@ -906,6 +912,9 @@ struct Stats {
     loot_unknown: BTreeMap<String, u32>,
     /// Inventory weight when reading the battle log started.
     weight_at_chat: Option<u32>,
+    /// What came into the inventory while hunting since then: the rises of the weight added up
+    /// (potions and arrows only take weight off), see `items_unseen`.
+    weight_rise: u32,
     /// Loot and Zeny/h count from entering the current map.
     loot_since: Option<f64>,
     /// Item messages were seen at all this session (the battle log shows them).
@@ -946,10 +955,36 @@ impl Stats {
             loot_zeny: 0,
             loot_unknown: BTreeMap::new(),
             weight_at_chat: None,
+            weight_rise: 0,
             loot_since: None,
             loot_ever: false,
             loot_clock: None,
         }
+    }
+
+    /// The battle log, read for `NO_ITEMS_SECS`, showed not one item message ("You got …") while
+    /// `NO_ITEMS_RISE` of weight came into the inventory while hunting: the character loots, and
+    /// its item messages are switched off or not where the tracker reads (with them on, the OCR
+    /// reads at least some of the lines). On 17.10.2026 NinaAckermann looted Hoods and Sandals on
+    /// Geffen Field for more than five hours (300 weight a quarter hour) with not one line read,
+    /// and the hint stayed away because a card had been read on another map the day before.
+    fn items_unseen(&self, now: f64) -> bool {
+        !self.loot_ever && self.weight_rise >= NO_ITEMS_RISE && self.chat_since.is_some_and(|t| now - t >= NO_ITEMS_SECS)
+    }
+
+    /// Whether the hint "Item-Meldungen fehlen" shows for a character in the game (`live`) the
+    /// player did not mark as not looting (`loot_off`): its battle log delivers EXP lines but
+    /// showed not one item message for `NO_ITEMS_SECS`, while the weight rose since
+    /// (`picked_up`) or many kills passed. A character whose item messages were read before
+    /// (`items_known`) has them switched on: a quiet spell (it picks up little, one line was
+    /// misread) is no reason for the hint, unless far more came in (`items_unseen`).
+    fn no_items(&self, live: bool, loot_off: bool, picked_up: bool, items_known: bool, now: f64) -> bool {
+        let s = &self.rt.session;
+        live && !loot_off
+            && s.lines > 0
+            && !self.loot_ever
+            && self.chat_since.is_some_and(|t| now - t >= NO_ITEMS_SECS)
+            && ((!items_known && (picked_up || s.lines - s.est_lines >= 160)) || self.items_unseen(now))
     }
 
     /// Starts the loot tally over, on entering another map.
@@ -984,6 +1019,7 @@ impl Stats {
         self.loot_zeny = 0;
         self.loot_unknown.clear();
         self.weight_at_chat = None;
+        self.weight_rise = 0;
     }
 
     /// Value of the pickups per hour (own prices where set, else NPC), over the same window as
@@ -1361,6 +1397,9 @@ struct Client {
     /// (`map_report`); whether that report went out this run.
     map_events: VecDeque<String>,
     map_reported: bool,
+    /// Its chat windows went to the market server this run because it looted without one item
+    /// message read (`loot_report`).
+    loot_reported: bool,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -1693,6 +1732,7 @@ impl Client {
             doubt: None,
             map_events: VecDeque::new(),
             map_reported: false,
+            loot_reported: false,
             label_at: None,
             minimap_at: None,
             toggles_at: None,
@@ -2690,6 +2730,156 @@ fn map_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, found: Opti
     r
 }
 
+/// What came into the inventory between the accepted weight reads `before` and `now` (same
+/// maximum), counted only while the battle log is read (`reading`): potions and arrows only
+/// take weight off, so a rise is something picked up.
+fn weight_rise(before: Option<(u32, u32, f64)>, (cur, max): (u32, u32), reading: bool) -> u32 {
+    match before {
+        Some((was, m, _)) if reading && m == max => cur.saturating_sub(was),
+        _ => 0,
+    }
+}
+
+/// Whether client `c` reports its chat windows now (`loot_report`): in the game with its name
+/// read, hunting, chat windows found, and looting without one item message read
+/// (`Stats::items_unseen`); once per client and run.
+fn loot_report_due(c: &Client, now: f64) -> bool {
+    !c.loot_reported
+        && c.name.is_some()
+        && c.switch.is_none()
+        && !c.confirm
+        && !c.loading
+        && !c.out_of_game()
+        && c.autohunt == Some(AutoHunt::On)
+        && c.chats.found()
+        && c.stats.items_unseen(now)
+}
+
+/// Rows above a chat window's message area that go into its picture: its tabs.
+const CHAT_TABS: i32 = 24;
+/// The bottom left corner of the game window, where the game puts its chat, as it goes into the
+/// picture beside the windows found (a chat window the tracker did not find shows there).
+const CHAT_CORNER: (u32, u32) = (600, 260);
+/// Rows of each window the picture keeps when it is too large whole (its newest lines).
+const CHAT_KEEP: [u32; 3] = [160, 100, 60];
+
+/// The chat windows of `frame` (message areas `rects`, each with its tabs above it) and its
+/// bottom left corner where no window found covers most of it, one under the other, as a PNG
+/// within `marketreport::MAX_PICTURE`. The colours keep 5 bits each: the text reads as well,
+/// and the scene behind see-through windows takes less than half the bytes (the chat of a
+/// 1920 x 1440 autohunt picture: 252 KB whole, 105 KB so); where it is still too large, only
+/// the newest rows of each.
+fn chat_picture(frame: &Rgba, rects: &[grindwatch::chatwins::Rect]) -> Option<Vec<u8>> {
+    type Area = (i32, i32, u32, u32);
+    let clip = |(x, y, w, h): Area| {
+        let (x0, y0) = (x.max(0), y.max(0));
+        let (x1, y1) = ((x + w as i32).min(frame.w as i32), (y + h as i32).min(frame.h as i32));
+        (x1 > x0 && y1 > y0).then(|| (x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
+    };
+    let common = |a: Area, b: Area| {
+        let w = ((a.0 + a.2 as i32).min(b.0 + b.2 as i32) - a.0.max(b.0)).max(0) as u64;
+        let h = ((a.1 + a.3 as i32).min(b.1 + b.3 as i32) - a.1.max(b.1)).max(0) as u64;
+        w * h
+    };
+    let mut parts: Vec<Area> = rects.iter().map(|&(x, y, w, h)| (x - 4, y - CHAT_TABS, w + 8, h + CHAT_TABS as u32 + 4)).filter_map(clip).collect();
+    if let Some(corner) = clip((0, frame.h as i32 - CHAT_CORNER.1 as i32, CHAT_CORNER.0, CHAT_CORNER.1)) {
+        if parts.iter().map(|p| common(*p, corner)).sum::<u64>() * 2 < corner.2 as u64 * corner.3 as u64 {
+            parts.push(corner);
+        }
+    }
+    const GAP: u32 = 6;
+    [u32::MAX].into_iter().chain(CHAT_KEEP).find_map(|keep| {
+        let cuts: Vec<Rgba> = parts
+            .iter()
+            .map(|&(x, y, w, h)| {
+                let mut p = frame.crop(x, y + h.saturating_sub(keep) as i32, w, h.min(keep));
+                p.data.chunks_exact_mut(4).for_each(|px| px[..3].iter_mut().for_each(|v| *v &= 0xF8));
+                p
+            })
+            .collect();
+        let w = cuts.iter().map(|p| p.w).max()?;
+        let h = cuts.iter().map(|p| p.h).sum::<u32>() + GAP * (cuts.len() as u32 - 1);
+        let mut img = Rgba { w, h, data: [255u8, 0, 255, 255].repeat((w * h) as usize) };
+        let mut top = 0;
+        for p in &cuts {
+            for row in 0..p.h {
+                let (from, to) = ((row * p.w * 4) as usize, (((top + row) * w) * 4) as usize);
+                img.data[to..to + (p.w * 4) as usize].copy_from_slice(&p.data[from..from + (p.w * 4) as usize]);
+            }
+            top += p.h + GAP;
+        }
+        grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok().filter(|p| p.len() <= marketreport::MAX_PICTURE)
+    })
+}
+
+/// What client `c` (window `slot` of `clients`) tells the market server when it loots without
+/// one item message read (`marketreport::REASON_LOOT`): the character, its map, how long the
+/// battle log was read and what weight came in meanwhile, each chat window found (where, how
+/// many lines, whether its first tab is open, what it showed, whether EXP or items count from
+/// it) with the lines of its last read, and the picture of the windows and of the bottom left
+/// corner (`chat_picture`): none of a window read from the screen (`from_screen`), which could
+/// show another program in front of the game.
+fn loot_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, from_screen: bool, now: f64) -> marketreport::MarketReport {
+    use grindwatch::chatwins::Kind;
+    let st = &c.stats;
+    let clean = |l: &str| l.chars().filter(|ch| !ch.is_control()).collect::<String>();
+    let state = vec![
+        format!("Client {slot} von {clients}: {}", c.name.as_deref().unwrap_or("?")),
+        format!("Map: {}, Autohunt an", c.map.as_deref().unwrap_or("keine")),
+        format!(
+            "Kampflog gelesen seit {:.0} min, keine einzige Item-Meldung („You got …“) gelesen; dabei Gewicht dazugekommen: {} (jetzt {})",
+            st.chat_since.map_or(0.0, |t| (now - t) / 60.0),
+            st.weight_rise,
+            c.weight.map_or("nicht gelesen".to_string(), |(w, m, _)| format!("{w} / {m}"))
+        ),
+        format!("EXP aus den Kampflog-Zeilen gezählt: {}", st.counted_base),
+        format!("Chatfenster gefunden: {}", c.chats.wins.len()),
+    ];
+    let (exp_src, item_src) = c.chats.sources();
+    let mut log = Vec::new();
+    for (i, w) in c.chats.wins.iter().enumerate() {
+        let (x, y, ww, hh) = w.rect;
+        let (exp, items) = w.counts(now);
+        let shows = match w.kind(now) {
+            Kind::Exp => "EXP-Zeilen",
+            Kind::Items => "nur Item-Zeilen",
+            Kind::Learning => "noch unbekannt (neu)",
+            Kind::Quiet => "weder EXP- noch Item-Zeilen",
+        };
+        let tab = match w.first_tab {
+            Some(true) => "ja",
+            Some(false) => "nein",
+            None => "nicht erkennbar",
+        };
+        let counts = match (exp_src == Some(w.id), item_src == Some(w.id)) {
+            (true, true) => ", EXP und Items zählen von hier",
+            (true, false) => ", EXP zählt von hier",
+            (false, true) => ", Items zählen von hier",
+            (false, false) => "",
+        };
+        log.push(format!(
+            "Fenster {}: x {x} y {y} ({ww} x {hh}), {} Zeilen, erster Tab vorn: {tab}, zeigt: {shows}, in 10 min {exp} EXP- und {items} Item-Zeilen, {}-mal gelesen{counts}",
+            i + 1,
+            w.slots(),
+            w.ocr_reads
+        ));
+        log.extend(w.last_lines().iter().map(|l| format!("  „{}“", clean(l))));
+    }
+    let png = if from_screen {
+        log.push(SCREEN_NO_PICTURE.to_string());
+        None
+    } else {
+        let rects: Vec<_> = c.chats.wins.iter().map(|w| w.rect).collect();
+        chat_picture(frame, &rects)
+    };
+    let mut r = marketreport::MarketReport::new((frame.w, frame.h), &state, &log, png.as_deref());
+    r.reason = marketreport::REASON_LOOT.to_string();
+    if !r.png.is_empty() {
+        r.picture = marketreport::PICTURE_CHAT.to_string();
+    }
+    r
+}
+
 /// The map of this scan with its field where several fields share the name in the box (`read`:
 /// the name read now, `None` when the box was not read again): "Prontera Field (prt_fild08)"
 /// when the minimap shows prt_fild08 (twice in a row), or showed it since the last loading
@@ -3656,6 +3846,8 @@ struct Engine {
     market_reports: usize,
     /// Reports of a map not read after a loading screen sent this run (`marketreport::PER_RUN`).
     map_reports: usize,
+    /// Reports of loot without item messages sent this run (`marketreport::PER_RUN`).
+    loot_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
     /// (`windownames`), and when they were last saved.
     window_names: Vec<windownames::Entry>,
@@ -3787,6 +3979,7 @@ impl Engine {
             name_reports: 0,
             market_reports: 0,
             map_reports: 0,
+            loot_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
             held_saved: grindwatch::market::load_held(&data_dir().join(grindwatch::market::HELD_FILE), chrono::Utc::now().timestamp()),
@@ -4910,8 +5103,9 @@ impl Engine {
         // Whether it picks anything up: judged from the weight reads while hunting only.
         if c.autohunt != Some(AutoHunt::On) || c.switch.is_some() {
             c.loot_watch.reset();
-        } else if let Some((cur, _)) = weight_read {
+        } else if let Some((cur, max)) = weight_read {
             c.loot_watch.weight(now, cur);
+            c.stats.weight_rise += weight_rise(c.weight, (cur, max), c.stats.chat_since.is_some());
         }
         if let Some((cur, max)) = weight_read {
             let was = c.weight.map_or(0.0, |w| w.0 as f64 / w.1.max(1) as f64);
@@ -4957,6 +5151,15 @@ impl Engine {
                     log_weight(name, c.map_shown(now).map(String::as_str), c.autohunt, cur, max);
                 }
             }
+        }
+        // Looting without one item message read: once, its chat windows and what was read in
+        // them go to the market server (`loot_report`).
+        let loot_off = c.name.as_ref().zip(self.notifier.as_ref()).is_some_and(|(n, tg)| tg.state().cfg.loots_nothing(n));
+        if self.loot_reports < marketreport::PER_RUN && !loot_off && loot_report_due(c, now) {
+            c.loot_reported = true;
+            self.loot_reports += 1;
+            let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+            grindwatch::market::market_report(loot_report(c, slot, n_clients, &frame, self.grabber.screen_read(id) || foreign_look, now));
         }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
@@ -6976,17 +7179,8 @@ impl Engine {
         let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
         let picked_up = st.weight_at_chat.zip(c.weight).map_or(false, |(w0, (w, _, _))| w > w0);
-        // A character whose item messages were read before has them switched on: a quiet spell
-        // (it picks up little, one line was misread) is no reason for the hint. One the player
-        // marked as not looting has none to show.
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
-        let no_items = state == ClientState::Live
-            && !loot_off
-            && s.lines > 0
-            && !st.loot_ever
-            && !items_known
-            && st.chat_since.map_or(false, |t| now - t >= 600.0)
-            && (picked_up || s.lines - s.est_lines >= 160);
+        let no_items = st.no_items(state == ClientState::Live, loot_off, picked_up, items_known, now);
         let hints: Vec<ChatHint> = hint.into_iter().chain(no_items.then_some(ChatHint::NoItems)).collect();
         let mut setting_hints: Vec<(String, String, String)> = hints.iter().map(|h| (h.short().to_string(), h.texts().0, h.texts().1)).collect();
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
@@ -9415,6 +9609,89 @@ mod tests {
         // The map left a minute later: noted for the report.
         assert!(c.doubt_expired(161.0).is_empty());
         assert!(c.map_events.back().is_some_and(|l| l.contains("60 s nach dem Ladebildschirm keine Map gelesen: 0 Pickups ohne Map")), "{:?}", c.map_events);
+    }
+
+    /// NinaAckermann, 17.10.2026: more than five hours of Hoods and Sandals on Geffen Field, her
+    /// weight up about 300 a quarter hour, not one "You got" line read, so no Zeny/h; and no
+    /// hint, because a card had been read on another map the day before. What came in tells:
+    /// the rises of the weight while the battle log is read, never what potions or arrows took
+    /// off. A pickup or two the OCR missed, or one line read, keep the hint away.
+    #[test]
+    fn looting_without_one_item_line_is_told_whatever_was_read_before() {
+        assert_eq!(weight_rise(Some((1164, 2630, 0.0)), (1170, 2630), true), 6);
+        assert_eq!(weight_rise(Some((1695, 2630, 0.0)), (1329, 2630), true), 0, "arrows, potions, selling");
+        assert_eq!(weight_rise(Some((1164, 2630, 0.0)), (1170, 2630), false), 0, "battle log not read yet");
+        assert_eq!(weight_rise(Some((1164, 2630, 0.0)), (1170, 2700), true), 0, "another maximum");
+        assert_eq!(weight_rise(None, (1170, 2630), true), 0);
+        let mut st = Stats::new(45);
+        st.chat_since = Some(0.0);
+        st.rt.session.lines = 40;
+        // Her weight from 21:47 to 22:08: storage and arrows took weight off between the rises.
+        let mut weight = Some((1972u32, 2630u32, 0.0));
+        for (t, w) in [(0.0, 1164), (60.0, 1170), (120.0, 1241), (180.0, 1250), (240.0, 1323), (300.0, 1340), (360.0, 1369), (420.0, 1390)] {
+            st.weight_rise += weight_rise(weight, (w, 2630), true);
+            weight = Some((w, 2630, t));
+        }
+        assert_eq!(st.weight_rise, 226);
+        let picked_up = false; // below the weight when the battle log was first read
+        assert!(!st.no_items(true, false, picked_up, true, NO_ITEMS_SECS - 1.0), "read too short");
+        assert!(st.no_items(true, false, picked_up, true, NO_ITEMS_SECS), "a card read the day before keeps it away no more");
+        assert!(!st.no_items(true, true, picked_up, true, NO_ITEMS_SECS), "marked as not looting");
+        assert!(!st.no_items(false, false, picked_up, true, NO_ITEMS_SECS), "not in the game");
+        // A quiet spell of a character with its item messages on: a line or two missed.
+        st.weight_rise = NO_ITEMS_RISE - 1;
+        assert!(!st.no_items(true, false, true, true, 3600.0));
+        assert!(st.no_items(true, false, true, false, 3600.0), "nothing read ever: the rise is enough, as before");
+        st.weight_rise = 300;
+        st.loot_ever = true;
+        assert!(!st.items_unseen(3600.0) && !st.no_items(true, false, true, false, 3600.0), "one item line read: the messages are on");
+        st.restart();
+        assert_eq!(st.weight_rise, 0);
+    }
+
+    /// Looting without one item line read: once per client and run, the chat windows and what was
+    /// read in them go to the market server, with a picture of the windows and of the bottom left
+    /// corner (a real autohunt picture, 1920 x 1440); none of a window read from the screen.
+    #[test]
+    fn looting_without_item_lines_reports_the_chat_windows() {
+        grindwatch::skip_without_fixtures!();
+        let frame = load_png_rgba(&grindwatch::testdata::path().join("jagd_autohunt_sograt_1.png")).unwrap();
+        let mut c = hunting("NinaAckermann");
+        c.map = Some("Geffen Field (gef_fild09)".into());
+        let boxes = find_chat_boxes(&frame);
+        assert!(!boxes.is_empty());
+        c.chats.scan(0.0, &boxes, |b| first_tab_open(&frame, b));
+        c.stats.chat_since = Some(0.0);
+        c.stats.weight_rise = 300;
+        assert!(!loot_report_due(&c, NO_ITEMS_SECS - 1.0));
+        assert!(loot_report_due(&c, NO_ITEMS_SECS));
+        c.autohunt = Some(AutoHunt::Off);
+        assert!(!loot_report_due(&c, NO_ITEMS_SECS), "only while hunting");
+        c.autohunt = Some(AutoHunt::On);
+        let mut r = loot_report(&c, 1, 3, &frame, false, 1200.0);
+        assert_eq!((r.reason.as_str(), r.picture.as_str(), r.window), (marketreport::REASON_LOOT, marketreport::PICTURE_CHAT, (1920, 1440)));
+        let state = r.state.join("\n");
+        for want in ["Client 1 von 3: NinaAckermann", "Map: Geffen Field (gef_fild09), Autohunt an", "Kampflog gelesen seit 20 min", "Gewicht dazugekommen: 300 (jetzt 1500 / 2650)"] {
+            assert!(state.contains(want), "{want}\n{state}");
+        }
+        assert!(r.log[0].starts_with("Fenster 1: x ") && r.log[0].contains("erster Tab vorn"), "{:?}", r.log);
+        r.install = "f19f7ab0a2b2465a8aea86bf43fbaa03".into();
+        let png = r.check().unwrap();
+        let pic = grindwatch::imageops::load_png_rgba_bytes(&png).unwrap();
+        // The window found, whole and with its tabs; the corner it covers comes no second time.
+        let (x, y, w, h) = c.chats.wins[0].rect;
+        assert!(pic.h == h + CHAT_TABS as u32 + 4 && pic.w + 4 >= w + 8, "{} x {} for {:?}", pic.w, pic.h, c.chats.wins[0].rect);
+        assert_eq!(pic.px(pic.w / 2, pic.h / 2), { let p = frame.px(x as u32 + pic.w / 2 - 4, (y - CHAT_TABS) as u32 + pic.h / 2); [p[0] & 0xF8, p[1] & 0xF8, p[2] & 0xF8, p[3]] });
+        assert!(png.len() <= marketreport::MAX_PICTURE);
+        // A battle log elsewhere: the corner, where the chat usually is, comes along.
+        let other = grindwatch::imageops::load_png_rgba_bytes(&chat_picture(&frame, &[(1500, 300, 300, 80)]).unwrap()).unwrap();
+        assert_eq!((other.w, other.h), (CHAT_CORNER.0, 80 + CHAT_TABS as u32 + 4 + 6 + CHAT_CORNER.1));
+        // Read from the screen: the words only.
+        let bare = loot_report(&c, 1, 3, &frame, true, 1200.0);
+        assert!(bare.png.is_empty() && bare.picture.is_empty());
+        assert_eq!(bare.log.last().map(String::as_str), Some(SCREEN_NO_PICTURE));
+        c.loot_reported = true;
+        assert!(!loot_report_due(&c, 1200.0), "once per run");
     }
 
     /// The minimap's picture may still show the map left right after the warp: one such read of
