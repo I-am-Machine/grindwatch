@@ -586,6 +586,87 @@ const BUYING_WORDS: &[&str] = &[
 ];
 const VENDING_WORDS: &[&str] = &["vending", "vend shop", "verkaufsstand", "verkaufsladen", "verkaufsshop", "verkaufs shop", "handelsstand"];
 const OWN_WORDS: &[&str] = &["shop name", "shop title", "store name", "shopname", "ladenname", "shoptitel", "ladentitel", "open shop", "shop offnen", "shop eroffnen", "laden offnen", "laden eroffnen"];
+/// The windows of RO Zero's client in which the player sets up his own store, also through the
+/// Vending and Purchase Part Timer items, which any class can use (Mafioso, an Assassin, had both
+/// open on 17.10.2026): "Vend a Shop" with its items and prices ("* Sell items for Zeny based on
+/// the actual price.", "High-price confirmation") and "Opening purchase shop" ("purchase Zeny
+/// limit", "* When purchasing items, Zeny equal to the actual transaction price is deducted.").
+/// Its title bar is read badly ("a So", "peningpurc ase s"), these lines well. In every language
+/// of the client (its msgstringtable_ml: MSI_WARNING_METCHANT_SHOP_SELL, MSI_WARNING_PRICE7,
+/// MSI_BUYINGSTORE_MAKEWND_LIMITZENY, MSI_WARNING_METCHANT_SHOP_BUY); compared folded.
+const OWN_VENDING_SETUP: &[&str] = &[
+    "Sell items for Zeny based on the actual price",
+    "High-price confirmation",
+    "Vend a Shop",
+    "Beim Verkauf erhält man Zeny",
+    "Sicherheit (10M+ Zeny)",
+    "vous recevez des Zeny au prix réel",
+    "Al vender, obtienes Zeny",
+    "Al vender objetos, obtienes Zeny",
+    "Confirmación de precio alto",
+    "Confirmación de seguridad para más de diez millones",
+    "Ao vender itens, obtém Zeny",
+    "Confirmação de segurança para dez milhões",
+    "Jual item untuk mendapat Zeny",
+    "Konfirmasi harga tinggi",
+    "Eşya satarken",
+    "Yüksek fiyat onayı",
+];
+const OWN_BUYING_SETUP: &[&str] = &[
+    "purchase Zeny limit",
+    "Zeny equal to the actual transaction price",
+    "Opening purchase shop",
+    "Kauflimit",
+    "Beim Kauf wird Zeny",
+    "Limite d'achat",
+    "des Zeny à hauteur du prix réel",
+    "Límite de compra",
+    "se descontará una cantidad de Zeny",
+    "Límite de Zeny para compras",
+    "Limite de Zeny para compras",
+    "Al comprar objetos, se deduce Zeny",
+    "Ao comprar itens, é deduzido Zeny",
+    "Batas Pembelian",
+    "zeny akan dikurangi sesuai harga",
+    "Satın Alma Limiti",
+    "Eşya alırken",
+];
+/// The label before each row's price in those windows (MSI_SELLPRICE, MSI_BUYINGSTORE_MAKEWND_PRICE),
+/// as the client writes it; the longest that fits a line is its label.
+const SETUP_PRICE_LABELS: &[&str] = &[
+    "Price:", "price", "Verkauf:", "Preis:", "Prix :", "Precio de venta:", "Precio de compra :", "Precio:", "Preço de venda :", "Preço de compra :", "Harga Pembelian:", "Harga :", "Alış Fiy. :", "Sat:",
+];
+/// Under each row of the "Vend a Shop": what the player gets after the tax
+/// (MSI_METCHANT_SHOP_PRICE_INCLUDED_CHARGE_FEE), no price anyone sees.
+const SETUP_AFTER_TAX: &[&str] = &["Actual Price:", "Tatsächlich:", "Prix réel :", "Precio real:", "Preço real da transação:", "Harga Sebenarnya:", "Gerçek İşl. Fiy.:", "Precio real de la transacción :"];
+/// What the client shows once the player's own store opened: the Part Timer's question where the
+/// shop stands, asked for a vending and a purchase shop alike (MSI_ASSISTANT_VENDING_POS: Mafioso
+/// 17.10.2026 at 14:19:11 for his purchase shop, 14:20:37 for his vending shop; its first line
+/// as the OCR reads it, the window wraps it), and the window of the own purchase shop
+/// (MSI_BUYINGSTORE_MYSHOPWND_TITLE, "Items I'm buying shop list", from 14:20:58 on). A setup
+/// window closed with "Cancel" shows neither.
+const OWN_STORE_OPENED: &[&str] = &[
+    "Would you like to set up a vending shop",
+    "Möchten Sie hier einen Verkaufsstand",
+    "Voulez-vous installer un stand",
+    "Quieres montar un puesto de venta",
+    "Quieres montar una tienda de venta",
+    "Deseja montar uma loja de venda",
+    "Apakah kamu ingin mendirikan Vending",
+    "Bu alana tezgah kurmak",
+    "buying shop list",
+    "Mein Kaufstand",
+    "Mon stand marchand",
+    "Mi tienda de compra",
+    "Mi tienda de compras",
+    "A minha loja de compras",
+    "Satın alma tezgâhım",
+];
+/// How long the rows of the player's own store wait, after its setup window closed, for the
+/// client to show it opened ([`OWN_STORE_OPENED`]); and how long before the setup window
+/// appeared such a sight still counts (the window shows once more after the question).
+const OWN_OPEN_WAIT: f64 = 60.0;
+const OWN_OPENED_BEFORE: f64 = 10.0;
 /// Another player's vending shop opens a purchase list next to its items ("Buying Items" over Buy
 /// and Cancel). Its title only names the merchant, so this list is what tells it apart; the
 /// window writes no amounts in its rows: they are drawn over the item's icon ([`icon_count`]).
@@ -1659,8 +1740,16 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     };
     let buying = has(BUYING_WORDS, &mut scan);
     let vending = has(VENDING_WORDS, &mut scan);
+    // The player's own store being set up (see `OWN_VENDING_SETUP`): what kind it is.
+    let own_setup = if has(OWN_VENDING_SETUP, &mut scan) {
+        Some(StoreKind::Vending)
+    } else if has(OWN_BUYING_SETUP, &mut scan) {
+        Some(StoreKind::Buying)
+    } else {
+        None
+    };
     // The Shop Search's "Shop Name" is a column head, no field of the player's own store.
-    scan.own = !searching && has(OWN_WORDS, &mut scan);
+    scan.own = !searching && (has(OWN_WORDS, &mut scan) || own_setup.is_some());
     let mut cart = has(CART_WORDS, &mut scan);
     let cart_lines: Vec<usize> = if cart { Vec::new() } else { (0..lines.len()).filter(|&i| cart_line(&lines[i].text)).collect() };
     if !cart_lines.is_empty() {
@@ -1715,7 +1804,10 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
             }
         });
         let (name_start, name_end) = name_span(&text, &nums);
-        let mut name = row_name(&text[name_start..name_end]);
+        // The setup windows of the player's own store write "Price:" between name and price.
+        let raw = text[name_start..name_end].trim_end();
+        let raw = raw.strip_suffix("Price:").unwrap_or(raw);
+        let mut name = row_name(raw);
         let mut row_lines = row.clone();
         row_lines.extend(tails.iter().filter(|(h, _)| row.contains(h)).map(|(_, t)| *t));
         // The name on the line above (a layout with the price below the name).
@@ -1772,6 +1864,11 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // its rows went out (16.10.2026 10:14); a player bought such boxes and the market had none.
     let player_title = lines.iter().any(|l| l.y < top && store_title(&l.text));
     scan.npc = npc_shop || (!player_title && (npc_word || (npc_like > 0 && npc_like * 2 >= known)));
+    // Another player's title over the rows: they are his, whatever the player's own setup window
+    // beside says (NuclearCat's store over Swallnetic's "Opening purchase shop", see below).
+    if player_title && own_setup.is_some() {
+        scan.own = false;
+    }
     if !scan.own && !scan.npc {
         // The window's title names the merchant ("Merchant Shop - Name"). The store's own title
         // is not in the window, only on the sign above the merchant: anything else up there is
@@ -1794,6 +1891,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
 
     scan.kind = match (vending, buying) {
         _ if title_kind.is_some() && !npc_shop => title_kind,
+        _ if own_setup.is_some() && scan.own => own_setup,
         (true, false) => Some(StoreKind::Vending),
         (false, true) => Some(StoreKind::Buying),
         (true, true) => None,
@@ -2212,6 +2310,111 @@ pub struct TitleRead {
 /// shop or the player's own store, whose titles name nobody, nor for a window without rows (an
 /// inventory's "Zeny 31,945,324" is a price to the pixels too): each OCR read costs the tracker
 /// time.
+/// Whether a line holds one of `words` (folded, as whole words).
+fn line_has(l: &TextLine, words: &[&str]) -> bool {
+    let f = format!(" {} ", fold(&l.text));
+    words.iter().any(|w| f.contains(&format!(" {} ", fold(w))))
+}
+
+/// Whether the lines are those of a window in which the player sets up his own store
+/// ([`OWN_VENDING_SETUP`], [`OWN_BUYING_SETUP`]).
+fn own_setup_lines(lines: &[TextLine]) -> bool {
+    lines.iter().any(|l| line_has(l, OWN_VENDING_SETUP) || line_has(l, OWN_BUYING_SETUP))
+}
+
+/// The price label a line starts with ([`SETUP_PRICE_LABELS`], the longest), as the client
+/// writes it.
+fn setup_label(l: &TextLine) -> Option<&'static str> {
+    let f = fold(&l.text);
+    SETUP_PRICE_LABELS
+        .iter()
+        .copied()
+        .filter(|w| {
+            let w = fold(w);
+            f == w || f.starts_with(&format!("{w} "))
+        })
+        .max_by_key(|w| fold(w).len())
+}
+
+/// The prices the player types into the setup windows of his own store, from their pixels: in the
+/// client's window font right of each row's "Price:" ("price" in the purchase shop's), black, or
+/// red for a price of ten million and more; a green one (a million and more) is drawn black with
+/// its green a pixel to the right, so the black alone is its glyphs. The OCR read "9,500,000" in
+/// green as "g, 500,000" and missed the second row's "Price:" (Mafioso's "Vend a Shop",
+/// 17.10.2026 14:20): the column is where the labels it read stand, each row with an item's
+/// name has its field there, no price but one read so stands in such a window, and a field the
+/// pixels do not give has no price. "Actual Price:" under a row is what the player gets after the
+/// tax, no price anyone sees: it goes.
+fn with_setup_prices(crop: &Rgba, lines: &mut Vec<TextLine>) {
+    if !own_setup_lines(lines) {
+        return;
+    }
+    // The after-tax line, also as its first word alone ("Actual").
+    lines.retain(|l| {
+        let f = fold(&l.text);
+        !SETUP_AFTER_TAX.iter().any(|a| {
+            let a = fold(a);
+            f.starts_with(&a) || (f.len() >= 5 && a.starts_with(&f))
+        })
+    });
+    // Where the value starts: right of the label alone, or of the label in a line with the value.
+    let start = |l: &TextLine| match setup_label(l) {
+        Some(w) if fold(w) != fold(&l.text) => l.x + uifont::width(w).unwrap_or(6 * w.chars().count() as i32) as f32,
+        _ => l.x + l.w + 1.0,
+    };
+    let labels: Vec<TextLine> = lines.iter().filter(|l| setup_label(l).is_some()).cloned().collect();
+    let (Some(column), Some(from)) = (labels.iter().map(|l| l.x).reduce(f32::min), labels.iter().map(start).reduce(f32::min)) else {
+        // No label read: no field is known, no value in the window is sure.
+        lines.retain(|l| !l.text.chars().any(|c| c.is_ascii_digit()));
+        return;
+    };
+    // The rows: those with a label, and those with an item's name left of the column, between
+    // the list's head ("Name") and the note under it ("* Sell items ...").
+    let head = lines.iter().filter(|l| fold(&l.text) == "name").map(|l| l.y + l.h).reduce(f32::min).unwrap_or(f32::MIN);
+    let foot = lines.iter().filter(|l| l.text.trim_start().starts_with('*')).map(|l| l.y).reduce(f32::min).unwrap_or(f32::MAX);
+    let mut rows: Vec<f32> = labels.iter().map(|l| l.y).collect();
+    for l in lines.iter().filter(|l| l.x + l.w < column && l.y > head && l.y < foot && l.text.chars().any(char::is_alphabetic)) {
+        if rows.iter().all(|y| (y - l.y).abs() > 8.0) {
+            rows.push(l.y - 2.0);
+        }
+    }
+    let colour = |p: [u8; 4]| (p[0].max(p[1]).max(p[2]) as i32 - p[0].min(p[1]).min(p[2]) as i32) > 90;
+    let mut read: Vec<TextLine> = Vec::new();
+    for &y in &rows {
+        let (xr, tr) = ((from as i32, from as i32 + 160), (y as i32 - 8, y as i32 + 8));
+        let value = [&uifont::is_black as &dyn Fn([u8; 4]) -> bool, &colour].into_iter().find_map(|ink| {
+            let (text, pen, top) = uifont::read_line(crop, xr, tr, ink)?;
+            let digits: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            let grouped = digits.split(',').enumerate().all(|(k, g)| !g.is_empty() && g.chars().all(|c| c.is_ascii_digit()) && (k == 0 || g.len() == 3));
+            let value: u64 = digits.replace(',', "").parse().ok().filter(|_| grouped)?;
+            Some((value, pen, top))
+        });
+        if let Some((value, pen, top)) = value.filter(|(v, _, _)| *v > 0) {
+            read.push(TextLine { text: format!("{} z", value_with_commas(value)), x: pen as f32, y: top as f32 + 2.0, w: 60.0, h: 12.0 });
+        }
+    }
+    // The OCR's words of the fields go; the labels stay as labels.
+    let is_label = |l: &TextLine| labels.iter().any(|b| b.x == l.x && b.y == l.y);
+    lines.retain(|l| is_label(l) || !rows.iter().any(|y| (l.y - y).abs() <= 8.0 && l.x >= column - 2.0 && l.x <= from + 170.0));
+    for l in lines.iter_mut().filter(|l| labels.iter().any(|b| b.x == l.x && b.y == l.y)) {
+        l.text = "Price:".into();
+    }
+    lines.extend(read);
+}
+
+/// A price as the client writes it ("9,500,000").
+fn value_with_commas(v: u64) -> String {
+    let d = v.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> Option<Vec<TextLine>>) -> Option<WindowRead> {
     let band = picked_band(crop);
     let mut pic = panel_for_ocr(crop, band);
@@ -2230,6 +2433,7 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     let mut lines = ocr(&pic)?;
     without_cut_prices(&mut lines, &cut);
     with_pixel_prices(&mut lines, &prices);
+    with_setup_prices(crop, &mut lines);
     let equipped = equipped_areas(crop);
     lines.retain(|l| !on_equipped(crop, &equipped, l));
     // The item window's option boxes, under its "Type" line or a scrolled description's end.
@@ -4192,7 +4396,9 @@ struct Look {
 
 /// A row of a store whose session ended, to go out in this scan or never: the store's kind,
 /// title, merchant and place with it (see [`end_session`]).
-type Parting = (StoreKind, Option<String>, Option<String>, StoreRow, Option<(u16, u16)>);
+/// The rows of a store whose session ended: kind, title, merchant, row, where the character
+/// stood, and for the player's own store when its setup window appeared.
+type Parting = (StoreKind, Option<String>, Option<String>, StoreRow, Option<(u16, u16)>, Option<f64>);
 
 /// The store window being looked at: what was handed on already, and (for the player's own
 /// store) what waits for a second look.
@@ -4237,6 +4443,8 @@ struct Session {
     gone: u32,
     /// When a frame showed the store's window last.
     seen_at: f64,
+    /// When its window appeared.
+    began: f64,
     /// The last store read while the client's descriptions were still being read, when it had
     /// rows they have to tell (a bare "Nordfeld Soldier's Armor" may be a piece of equipment):
     /// its rows and which of them count, taken once the descriptions are there.
@@ -5258,16 +5466,32 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
         out.notes.push(format!("verworfen: {} Zeilen nicht erkannt (kein Item des Spiels gelesen): {}", unread.len(), unread.join(", ")));
     }
     let mut parting = Vec::new();
+    // The player's own store: its setup window closed, its rows as the last read showed them (a
+    // price being typed changes from read to read); they go once the client shows the store
+    // opened (see `ShopWatch::settle_out`). Gear that may carry options goes only with its item
+    // window, as everyone's.
+    if s.own {
+        let (plain, gear): (Vec<StoreRow>, Vec<StoreRow>) = std::mem::take(&mut s.pending).into_iter().partition(|r| !crate::gear::is_gear(&r.item) || crate::gear::bare(&r.item));
+        if !gear.is_empty() {
+            let text: Vec<String> = gear.iter().map(|r| format!("{} ({} z)", r.item, zeny(r.price))).collect();
+            out.notes.push(format!("verworfen: {} Ausrüstung des eigenen Ladens ohne Itemfenster: {}", gear.len(), text.join(", ")));
+        }
+        if !plain.is_empty() {
+            out.notes.push(format!("Eigener {}: {} Zeilen warten, bis das Spiel ihn eröffnet", own_word(s.kind), plain.len()));
+        }
+        parting.extend(plain.into_iter().map(|r| (s.kind, None, None, r, s.pos, Some(s.began))));
+        return parting;
+    }
     let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && (p.merchant.is_some() || s.own) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
     if releasable(&s, now) {
         for (shop, merchant, r, pos) in std::mem::take(&mut s.carry) {
-            parting.push((s.kind, shop, merchant, r, pos));
+            parting.push((s.kind, shop, merchant, r, pos, None));
         }
         for id in due {
             let mut one = Outcome::default();
             if hand_piece(&mut s, id, &mut one) {
                 out.notes.extend(one.notes);
-                parting.extend(one.rows.into_iter().map(|r| (s.kind, one.shop.clone(), one.merchant.clone(), r, one.pos)));
+                parting.extend(one.rows.into_iter().map(|r| (s.kind, one.shop.clone(), one.merchant.clone(), r, one.pos, None)));
             }
         }
     } else {
@@ -5807,6 +6031,9 @@ pub struct Outcome {
     /// Rows (item, price) that went out with their item window read: options and enchants
     /// known, also when there are none (`Observation::checked`).
     pub checked: Vec<(String, u64)>,
+    /// The rows are those of the player's own store (its setup window): the character whose
+    /// window read them is their merchant.
+    pub own: bool,
     /// Pieces of equipment whose store ended (or the Shop Search closed) before they were told
     /// completely: they went nowhere (the market page names them, so the player knows to open
     /// the window or hover over the slot).
@@ -5908,6 +6135,20 @@ pub struct ShopWatch {
     /// with when and their slots: the store's next read may tell their piece after they closed
     /// (see `ShopWatch::read_panel`).
     unmatched: Vec<(f64, ItemInfo, Option<SlotRead>)>,
+    /// The rows of the player's own store whose setup window closed, with when it closed: they
+    /// wait for the client to show the store opened ([`OWN_STORE_OPENED`]).
+    own_waiting: Vec<(Parting, f64)>,
+    /// When the client last showed an own store opened.
+    own_opened: Option<f64>,
+}
+
+/// The player's own store of a kind, for the notes.
+fn own_word(kind: StoreKind) -> &'static str {
+    if kind == StoreKind::Buying {
+        "Kauf-Shop"
+    } else {
+        "Verkaufsstand"
+    }
 }
 
 impl ShopWatch {
@@ -5917,8 +6158,8 @@ impl ShopWatch {
         self.session.is_some() || self.search.key.is_some()
     }
 
-    /// Whether the store being looked at is the player's own (its rows go to no market, nor its
-    /// pictures to the server).
+    /// Whether the store being looked at is the player's own: its pictures go not to the server
+    /// (its rows go once it opened, with the character as merchant, see `end_session`).
     pub fn at_own_store(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.own)
     }
@@ -6052,7 +6293,7 @@ impl ShopWatch {
             let l = &self.looks[i];
             if l.fp == *fp {
                 // Unchanged pixels: the same text. The player's own store gets its second look.
-                if let Some(s) = self.session.as_mut().filter(|s| same_place(&s.key, area) && s.fp == *fp && now - s.at >= CONFIRM_SECS) {
+                if let Some(s) = self.session.as_mut().filter(|s| !s.own && same_place(&s.key, area) && s.fp == *fp && now - s.at >= CONFIRM_SECS) {
                     let pending = std::mem::take(&mut s.pending);
                     let fresh = vec![true; pending.len()];
                     take_rows(s, eq, ready, &pending, &fresh, &[], &[], &mut self.next_piece, &mut out);
@@ -6083,6 +6324,9 @@ impl ShopWatch {
             // window as it is; the lines kept for tests are those parsed (`examples/panelparse`).
             let Some(WindowRead { lines, band, prices, title }) = read_window(crop, db, ocr) else { continue };
             out.read = true;
+            if lines.iter().any(|l| line_has(l, OWN_STORE_OPENED)) {
+                self.own_opened = Some(now);
+            }
             self.read_panel(frame, &panels, &raw_panels, *area, crop, fp, li, lines, band, &prices, title, now, db, capture, ocr, &mut out);
             break;
         }
@@ -6126,25 +6370,57 @@ impl ShopWatch {
     /// store being looked at wait for a later scan when another one's go out.
     fn settle_out(&mut self, panels: &[(Rect, Rgba, u64)], ready: bool, now: f64, out: &mut Outcome) {
         let eq = self.equipment;
+        // The player's own store's rows wait for the client to show it opened; the last setup
+        // of a kind is the store (an earlier one of that kind was left with "Cancel"). Without
+        // the opening in `OWN_OPEN_WAIT` they go nowhere.
+        let (own, mut parting): (Vec<Parting>, Vec<Parting>) = std::mem::take(&mut self.parting).into_iter().partition(|p| p.5.is_some());
+        if let Some(began) = own.first().and_then(|p| p.5) {
+            let kinds: Vec<StoreKind> = own.iter().map(|p| p.0).collect();
+            self.own_waiting.retain(|(p, _)| !kinds.contains(&p.0) || p.5 == Some(began));
+            self.own_waiting.extend(own.into_iter().map(|p| (p, now)));
+        }
+        // A setup window of that kind open again is the store (the client shows it once more
+        // after its question): its rows when it closes.
+        let (opened, setting_up) = (self.own_opened, self.session.as_ref().filter(|s| s.own).map(|s| s.kind));
+        let (go, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.own_waiting)
+            .into_iter()
+            .partition(|(p, _)| setting_up != Some(p.0) && opened.is_some_and(|o| p.5.is_some_and(|b| o >= b - OWN_OPENED_BEFORE)));
+        let (late, wait): (Vec<_>, Vec<_>) = wait.into_iter().partition(|(_, ended)| now - ended > OWN_OPEN_WAIT);
+        self.own_waiting = wait;
+        if let Some(((kind, ..), _)) = late.first() {
+            out.notes.push(format!("verworfen: {} Zeilen des eigenen {}, das Spiel hat ihn nicht eröffnet (abgebrochen?)", late.len(), if *kind == StoreKind::Buying { "Kauf-Shops" } else { "Verkaufsstands" }));
+        }
+        // One store's rows at a time, after those of another store ended in this scan.
+        match go.first().map(|(p, _)| (p.0, p.5)) {
+            Some((kind, began)) if parting.is_empty() => {
+                let (now_go, later): (Vec<_>, Vec<_>) = go.into_iter().partition(|(p, _)| p.0 == kind && p.5 == began);
+                self.own_waiting.extend(later);
+                out.notes.push(format!("Eigener {} eröffnet: {} Zeilen gehen raus", own_word(kind), now_go.len()));
+                parting = now_go.into_iter().map(|(p, _)| p).collect();
+            }
+            _ => self.own_waiting.extend(go),
+        }
         // The rows of an ended session first: they cannot wait. The current store's rows of
         // this scan wait for the next one.
-        let parting = std::mem::take(&mut self.parting);
-        if let Some((kind, shop, merchant, _, pos)) = parting.first().cloned() {
+        if let Some((kind, shop, merchant, _, pos, own)) = parting.first().cloned() {
             let rows = std::mem::take(&mut out.rows);
             match self.session.as_mut() {
                 Some(s) => s.carry.extend(rows.into_iter().map(|r| (out.shop.clone(), out.merchant.clone(), r, out.pos))),
                 None if !rows.is_empty() => out.notes.push(format!("verworfen: {} Zeilen ohne Laden", rows.len())),
                 None => {}
             }
-            let (one, other): (Vec<_>, Vec<_>) = parting.into_iter().partition(|(k, sh, m, _, _)| *k == kind && *sh == shop && *m == merchant);
+            let (one, other): (Vec<_>, Vec<_>) = parting.into_iter().partition(|(k, sh, m, _, _, o)| *k == kind && *sh == shop && *m == merchant && *o == own);
             if !other.is_empty() {
                 out.notes.push(format!("verworfen: {} Zeilen eines anderen Händlers desselben Ladens", other.len()));
             }
             out.rows = one.into_iter().map(|x| x.3).collect();
             // Its pieces went with their item window read, as the carried rows below (see
-            // `end_session`): without saying so the server refuses them as gear unseen.
-            out.checked.extend(out.rows.iter().map(|r| (r.item.clone(), r.price)));
-            (out.kind, out.shop, out.merchant, out.pos) = (Some(kind), shop, merchant, pos);
+            // `end_session`): without saying so the server refuses them as gear unseen. The own
+            // store's rows are no pieces.
+            if own.is_none() {
+                out.checked.extend(out.rows.iter().map(|r| (r.item.clone(), r.price)));
+            }
+            (out.kind, out.shop, out.merchant, out.pos, out.own) = (Some(kind), shop, merchant, pos, own.is_some());
             return;
         }
         let held: Vec<u64> = self
@@ -6312,6 +6588,10 @@ impl ShopWatch {
             // with rows it showed before. Another merchant's store in the same place is another
             // store, and so is one there with none of the rows of the last.
             let same_store = |s: &Session| {
+                // The player's own store being set up: its rows change as he types.
+                if s.own && scan.own {
+                    return s.kind == kind && same_place(&s.key, &area);
+                }
                 let named = s.merchant.is_some() && s.merchant == scan.merchant;
                 let shares = s.rows.is_empty() || scan.rows.iter().any(|r| s.rows.iter().any(|o| o.item == r.item && o.price == r.price));
                 s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant) && (named || (same_place(&s.key, &area) && shares))
@@ -6346,6 +6626,7 @@ impl ShopWatch {
                         slotted: Vec::new(),
                         gone: 0,
                         seen_at: now,
+                        began: now,
                         undecided: Vec::new(),
                         carry: Vec::new(),
                         pos: None,
@@ -6376,11 +6657,11 @@ impl ShopWatch {
                 }
             }
             let fresh: Vec<bool> = if scan.own {
-                // Prices that stayed since the last read count; the rest waits.
-                let stayed = scan.rows.iter().map(|r| s.pending.iter().any(|p| p.item == r.item && p.price == r.price) && now - s.at >= CONFIRM_SECS).collect();
+                // The own store's rows go when its setup window closes (see `end_session`), as
+                // this read shows them if it is the last.
                 s.pending = scan.rows.clone();
                 s.at = now;
-                stayed
+                vec![false; scan.rows.len()]
             } else {
                 s.pending.clear();
                 vec![true; scan.rows.len()]
@@ -9780,18 +10061,37 @@ pub(crate) mod tests {
         assert_eq!(reads, 2);
     }
 
+    /// The player's own store (its "Shop Name" field): nothing goes while its window is open, a
+    /// price may still be typed; when it closes and the client asks where the store stands, its
+    /// rows go as the last read showed them, as the player's own (`Outcome::own`, the tracker
+    /// names his character as their merchant).
     #[test]
-    fn own_store_counts_after_a_second_look() {
+    fn own_store_goes_when_its_window_closes() {
         let mut db = Prices::embedded();
         let f = frame_with_window(200, 100, 320, 180);
-        let lines = window(&[&[("Vending", 20.0)], &[("Shop Name", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)]]);
-        let mut ocr = |_: &Rgba| Some(lines.clone());
+        let typing = window(&[&[("Vending", 20.0)], &[("Shop Name", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("12,000 z", 240.0)]]);
+        let typed = window(&[&[("Vending", 20.0)], &[("Shop Name", 20.0)], &[("Elunium", 20.0), ("5 ea", 180.0), ("120,000 z", 240.0)]]);
+        let question = window(&[&[("message", 20.0)], &[("Would you like to set up a vending shop h", 20.0)], &[("ere?", 20.0)]]);
+        let reads = std::cell::RefCell::new(vec![typing, typed, question]);
+        let mut ocr = |_: &Rgba| {
+            let mut r = reads.borrow_mut();
+            Some(if r.len() > 1 { r.remove(0) } else { r[0].clone() })
+        };
         let mut w = ShopWatch { loading: Some(|| false), ..Default::default() };
-        let a = w.scan(&f, 10.0, &mut db, false, &mut ocr);
-        assert!(a.read && a.rows.is_empty(), "the price may still be typed");
-        let b = w.scan(&f, 14.0, &mut db, false, &mut ocr);
-        assert_eq!(b.rows.len(), 1);
-        assert_eq!(b.rows[0].price, 120_000);
+        // Typed in the window: it changes.
+        for (at, f) in [(10.0, f.clone()), (14.0, frame_with_window(200, 100, 320, 181)), (18.0, frame_with_window(200, 100, 320, 181)), (22.0, frame_with_window(200, 100, 320, 181))] {
+            let o = w.scan(&f, at, &mut db, false, &mut ocr);
+            assert!(o.rows.is_empty(), "the price may still be typed: {:?}", o.rows);
+        }
+        let mut gone = Outcome::default();
+        for at in [26.0, 27.0, 28.0, 29.0] {
+            if gone.rows.is_empty() {
+                gone = w.scan(&frame_with_window(100, 400, 320, 150), at, &mut db, false, &mut ocr);
+            }
+        }
+        let rows: Vec<(&str, u64)> = gone.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(rows, [("Elunium", 120_000)], "{:?}", gone.notes);
+        assert!(gone.own && gone.kind == Some(StoreKind::Vending) && gone.merchant.is_none(), "{gone:?}");
     }
 
     #[test]
@@ -9835,6 +10135,86 @@ pub(crate) mod tests {
             })
             .collect();
         (img, lines)
+    }
+
+    /// The setup windows of Mafioso's own stores, opened with the Purchase and Vending Part Timer
+    /// items (17.10.2026): "Opening purchase shop" at 14:19 (two Baby Shark Cards for 3,000,000,
+    /// a Shark Family Card for 4,000,000) and "Vend a Shop" at 14:20 (a Baby Shark Card for
+    /// 9,500,000 in green, a Shark Family Card for 12,000,000 in red). The OCR read the green
+    /// price "g, 500,000", missed the second row's "Price:" and read the after-tax "Actual
+    /// Price: 11, 400,000": the prices come from the pixels, the after-tax ones go.
+    #[test]
+    fn the_setup_windows_of_the_own_store_give_its_rows() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let mut read = |stem: &str| {
+            let (img, lines) = capture(stem);
+            let read = read_window(&img, &mut db, &mut |_: &Rgba| Some(lines.clone())).unwrap();
+            let s = parse_store(&read.lines, &mut db);
+            let rows: Vec<(String, u64)> = s.rows.iter().map(|r| (r.item.clone(), r.price)).collect();
+            (s.kind, s.own, rows, read.lines)
+        };
+        let (kind, own, rows, lines) = read("1017-1420145-w0");
+        assert_eq!((kind, own), (Some(StoreKind::Vending), true), "{lines:?}");
+        assert_eq!(rows, [("Baby Shark Card".to_string(), 9_500_000), ("Shark Family Card".to_string(), 12_000_000)], "{lines:?}");
+        let (kind, own, rows, lines) = read("1017-1419142-w0");
+        assert_eq!((kind, own), (Some(StoreKind::Buying), true), "{lines:?}");
+        assert_eq!(rows, [("Baby Shark Card".to_string(), 3_000_000), ("Shark Family Card".to_string(), 4_000_000)], "{lines:?}");
+    }
+
+    /// The own store's rows go when the client shows it opened, as the last read of its setup
+    /// window showed them, with `Outcome::own`; while the window is open (the player still
+    /// typing) nothing goes. Mafioso's vending shop, 17.10.2026: the "Vend a Shop" (14:20:14),
+    /// then the Part Timer's question where it stands (14:20:37). Closed without that question
+    /// ("Cancel"), its rows go nowhere.
+    #[test]
+    fn the_own_store_goes_once_the_game_opened_it() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let setup = |w: &mut ShopWatch, db: &mut Prices, at: f64| {
+            for k in 0..4 {
+                let (f, mut ocr) = scene(&[("1017-1420145-w0", 300, 200)]);
+                let o = w.scan(&f, at + k as f64, db, false, &mut ocr);
+                assert!(o.rows.is_empty(), "{:?}", o.rows);
+            }
+        };
+        let rows = |o: &Outcome| o.rows.iter().map(|r| (r.item.clone(), r.price)).collect::<Vec<_>>();
+        // Opened: the question, then the window gone.
+        let mut w = watch();
+        setup(&mut w, &mut db, 10.0);
+        let mut got = Vec::new();
+        let (f, mut ocr) = scene(&[("1017-1420375-w0", 500, 300)]);
+        for k in 0..3 {
+            got.push(w.scan(&f, 15.0 + k as f64, &mut db, false, &mut ocr));
+        }
+        let (f, mut ocr) = scene(&[]);
+        for k in 0..3 {
+            got.push(w.scan(&f, 18.0 + k as f64, &mut db, false, &mut ocr));
+        }
+        let out: Vec<&Outcome> = got.iter().filter(|o| !o.rows.is_empty()).collect();
+        assert_eq!(out.len(), 1, "{:?}", got.iter().flat_map(|o| o.notes.clone()).collect::<Vec<_>>());
+        assert_eq!(rows(out[0]), [("Baby Shark Card".to_string(), 9_500_000), ("Shark Family Card".to_string(), 12_000_000)]);
+        assert!(out[0].own && out[0].kind == Some(StoreKind::Vending) && out[0].merchant.is_none() && out[0].checked.is_empty(), "{:?}", out[0]);
+        // Left with "Cancel": no question; after a minute the rows are dropped.
+        let mut w = watch();
+        setup(&mut w, &mut db, 10.0);
+        let (f, mut ocr) = scene(&[]);
+        let mut notes = Vec::new();
+        for at in [15.0, 16.0, 17.0, 50.0, 80.0, 81.0] {
+            let o = w.scan(&f, at, &mut db, false, &mut ocr);
+            assert!(o.rows.is_empty(), "{:?}", o.rows);
+            notes.extend(o.notes);
+        }
+        assert!(notes.iter().any(|n| n.starts_with("verworfen: 2 Zeilen des eigenen Verkaufsstands, das Spiel hat ihn nicht eröffnet")), "{notes:?}");
+        // A question long before the setup window opened is another store's.
+        let mut w = watch();
+        let (f, mut ocr) = scene(&[("1017-1420375-w0", 500, 300)]);
+        w.scan(&f, 1.0, &mut db, false, &mut ocr);
+        setup(&mut w, &mut db, 30.0);
+        let (f, mut ocr) = scene(&[]);
+        for at in [35.0, 36.0, 37.0, 70.0, 100.0] {
+            assert!(w.scan(&f, at, &mut db, false, &mut ocr).rows.is_empty());
+        }
     }
 
     /// A forged piece whose row cuts its maker's name ("+9 Very Very Ver" over "y StrongBonkji"
