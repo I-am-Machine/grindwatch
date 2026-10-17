@@ -5,7 +5,7 @@
 //! is a gap, every row handed on with a price no picture shows was read wrong.
 //!
 //!   cargo run --release --example marktbilanz -- <Ordner> [--db <markt.sqlite>] [--install <id>] [--luecken <Ordner>] [--alle]
-//!       [--replay [--no-ocr]] [--zeit 1015-2230..1015-2256,1016-0833..1016-0839]
+//!       [--replay [--no-ocr] [--nachtragen <Server> [--senden] [--map-fehlt <Map>]]] [--zeit 1015-2230..1015-2256,1016-0833..1016-0839]
 //!
 //! <Ordner>: a recording (`%APPDATA%\Grindwatch\debug\markt-test`), or the records the trackers
 //! sent the server (`%APPDATA%\Grindwatch\markt-aufnahmen`, every `<install>/<day>/` in it, or one
@@ -24,11 +24,19 @@
 //! `--zeige 1015-22504,1015-2251`: what live and the replay made of the records whose stems
 //! begin so (with `--replay`).
 //!
+//! `--nachtragen http://127.0.0.1:8787` (with `--replay` and `--db`): the rows today's reading
+//! hands on from the records that the server does not keep, listed; with `--senden` posted to
+//! that server as the recording installation's upload, where the server's rules decide (so a
+//! fix of the market reading brings back what the players already looked at, without walking
+//! again). `--map-fehlt <Map>`: the map for store rows whose record names none (Mafioso's classic
+//! look on the market's light paving, 17.10.2026): only for stretches the map is known for.
+//!
 //! NPC shops ("Shop Item" in the title bar, prices like "1000 -> 760 z" with Discount) go to no
 //! market: they are counted apart, not balanced.
 use grindwatch::imageops::{load_png_rgba, save_png_rgba, Rgba};
 use grindwatch::market_ocr::{panel_for_ocr, picked_band, price_cells, PriceCell};
 use grindwatch::marketcheck::{balance, shown, visits, Visit};
+use grindwatch::market::Observation;
 use grindwatch::marketrec::{load_where, replay, RecScan};
 use grindwatch::TextLine;
 use std::collections::{BTreeMap, HashMap};
@@ -368,17 +376,131 @@ fn evaluate(dir: &Path, scans: &[RecScan], install: Option<&str>, ask: &Ask, db:
     }
 }
 
+/// What a replayed scan hands on, as the tracker sends it (`engine::market_scan`): the store's
+/// rows with the record's map (`map_missing` for a record without one), its merchant, title and
+/// where the character stood, the Shop Search's offers with their store's title and no map; the
+/// record's time and character.
+fn observations(st: &grindwatch::marketrec::Step, map_missing: Option<&str>) -> Vec<Observation> {
+    let (meta, out) = (&st.scan.meta, &st.out);
+    let seen_at = unix(&meta.wall).unwrap_or(0);
+    let mut obs = Vec::new();
+    if let Some(kind) = out.kind {
+        let map = meta.map.clone().or_else(|| map_missing.map(str::to_string));
+        obs.extend(out.rows.iter().map(|r| Observation {
+            checked: out.checked.iter().any(|(i, p)| *i == r.item && *p == r.price),
+            item: r.item.clone(),
+            price: r.price,
+            amount: r.amount,
+            kind,
+            map: map.clone(),
+            server: None,
+            shop: out.shop.clone(),
+            merchant: out.merchant.clone(),
+            affixes: r.affixes.clone(),
+            cards: r.cards.clone(),
+            source: String::new(),
+            enchants: r.enchants.clone(),
+            slots: r.slots.clone(),
+            pos: out.pos,
+            seen_at,
+            reader: meta.char.clone(),
+        }));
+    }
+    obs.extend(out.search.iter().map(|o| Observation {
+        checked: grindwatch::gear::is_gear(&o.row.item) && !grindwatch::gear::bare(&o.row.item),
+        item: o.row.item.clone(),
+        price: o.row.price,
+        amount: o.row.amount,
+        kind: o.kind,
+        map: None,
+        server: None,
+        shop: Some(o.shop.clone()),
+        merchant: None,
+        affixes: o.row.affixes.clone(),
+        cards: o.row.cards.clone(),
+        source: grindwatch::market::SEARCH.to_string(),
+        enchants: o.row.enchants.clone(),
+        slots: o.row.slots.clone(),
+        pos: None,
+        seen_at,
+        reader: meta.char.clone(),
+    }));
+    obs
+}
+
+/// Whether the server keeps a price like `o` (same item and price, of the same merchant or the
+/// Shop Search's store, from `install`, read within three hours), as the balance asks it.
+fn arrived(db: &rusqlite::Connection, o: &Observation, install: &str) -> bool {
+    let (merchant, shop) = if o.source == grindwatch::market::SEARCH { (String::new(), o.shop.clone().unwrap_or_default()) } else { (o.merchant.clone().unwrap_or_default(), String::new()) };
+    db.query_row(
+        "SELECT COUNT(*) FROM obs WHERE lower(item) = lower(?1) AND price = ?2 AND seen_at BETWEEN ?3 AND ?4 AND (?5 = '' OR merchant = ?5) AND (?6 = '' OR shop = ?6) AND install = ?7",
+        rusqlite::params![o.item, o.price as i64, o.seen_at - 3 * 3600, o.seen_at + 3 * 3600, merchant, shop, install],
+        |row| row.get::<_, i64>(0),
+    )
+    .map_or(true, |n| n > 0)
+}
+
+/// `--nachtragen`: the rows today's reading hands on from the records of `install` that the
+/// server does not keep (asked in `db`), each once, printed; with `send` posted to the server at
+/// `url` as that installation's upload, where the server's own rules decide what it keeps (gear
+/// without its item window, no map, no merchant: refused and logged in `markt-abgelehnt.txt`). A
+/// store row without a map (the record names none and no `--map-fehlt`) and a row naming neither
+/// merchant nor store go nowhere: the server takes neither.
+fn add_missing(obs: Vec<Observation>, install: &str, db: &rusqlite::Connection, url: &str, send: bool) -> (usize, grindwatch::market::UploadReply) {
+    let mut seen = std::collections::HashSet::new();
+    let mut missing: Vec<Observation> = Vec::new();
+    for o in obs {
+        let named = o.merchant.as_deref().is_some_and(|m| !m.is_empty()) || o.shop.as_deref().is_some_and(|s| !s.is_empty());
+        if !named || (o.source != grindwatch::market::SEARCH && o.map.is_none()) {
+            continue;
+        }
+        let key = (o.item.to_lowercase(), o.price, o.merchant.clone(), o.shop.clone(), o.seen_at / 3600);
+        if !seen.insert(key) || arrived(db, &o, install) {
+            continue;
+        }
+        let when = chrono::DateTime::from_timestamp(o.seen_at, 0).map(|t| t.with_timezone(&chrono::Local).format("%d.%m. %H:%M:%S").to_string()).unwrap_or_default();
+        let who = o.merchant.clone().or_else(|| o.shop.as_ref().map(|s| format!("„{s}“"))).unwrap_or_default();
+        println!("  NACHTRAG: {when} {who}, {} zu {} z{}{}", o.item, zeny(o.price), o.map.as_deref().map(|m| format!(", {m}")).unwrap_or_default(), if o.affixes.is_empty() { String::new() } else { format!(" [{}]", o.affixes.join(" | ")) });
+        missing.push(o);
+    }
+    let mut total = grindwatch::market::UploadReply::default();
+    if !send {
+        return (missing.len(), total);
+    }
+    let client = format!("marktbilanz-nachtrag {}", env!("CARGO_PKG_VERSION"));
+    for part in missing.chunks(200) {
+        let body = serde_json::to_vec(&grindwatch::market::Upload { install: install.to_string(), client: client.clone(), observations: part.to_vec() }).unwrap_or_default();
+        match grindwatch::market_net::post_json(&format!("{}/api/v1/observations", url.trim_end_matches('/')), &[], &body, std::time::Duration::from_secs(30)) {
+            Ok(r) if r.status == 200 => {
+                if let Ok(rep) = serde_json::from_str::<grindwatch::market::UploadReply>(&r.body) {
+                    total.accepted += rep.accepted;
+                    total.duplicates += rep.duplicates;
+                    total.rejected += rep.rejected;
+                }
+            }
+            Ok(r) => eprintln!("Server antwortet {}: {}", r.status, r.body),
+            Err(e) => eprintln!("Senden fehlgeschlagen: {e:?}"),
+        }
+        // The server takes 10 uploads a minute from one installation.
+        std::thread::sleep(std::time::Duration::from_secs(7));
+    }
+    (missing.len(), total)
+}
+
 /// The records as today's market reading makes them: each with what its replay handed on and
-/// noted in place of what live did.
+/// noted in place of what live did, and what it hands on as the tracker would send it
+/// ([`observations`]).
 /// `show`: stems beginning so get printed with what live and the replay made of them.
-fn replayed(dir: &Path, scans: &[RecScan], no_ocr: bool, show: &[String]) -> Vec<RecScan> {
+fn replayed(dir: &Path, scans: &[RecScan], no_ocr: bool, show: &[String], map_missing: Option<&str>) -> (Vec<RecScan>, Vec<Observation>) {
     let mut db = grindwatch::loot::Prices::embedded();
     // The client's descriptions, which tell gear apart, as a running tracker has them.
     let _ = grindwatch::itemdesc::all_descriptions(std::time::Duration::from_secs(60));
     let mut ocr = windows_ocr();
     let mut fallback = |img: &Rgba| if no_ocr { None } else { ocr(img) };
     let mut out = Vec::new();
+    let mut obs = Vec::new();
     replay(dir, scans, &mut db, &mut fallback, &mut |st| {
+        obs.extend(observations(&st, map_missing));
         let mut meta = st.scan.meta.clone();
         meta.live = st.replayed();
         if show.iter().any(|p| st.scan.stem.starts_with(p.as_str())) {
@@ -402,7 +524,7 @@ fn replayed(dir: &Path, scans: &[RecScan], no_ocr: bool, show: &[String]) -> Vec
         meta.version = env!("CARGO_PKG_VERSION").to_string();
         out.push(RecScan { stem: st.scan.stem.clone(), meta });
     });
-    out
+    (out, obs)
 }
 
 /// The stretches of `--zeit` ("1015-2230..1015-2256,1016-0833"): whether a stem lies in one.
@@ -427,7 +549,7 @@ fn main() {
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let Some(root) = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from) else {
-        eprintln!("marktbilanz <Ordner> [--db <markt.sqlite>] [--install <id>] [--luecken <Ordner>] [--alle] [--replay [--no-ocr]] [--zeit MMDD-HHMM..MMDD-HHMM,...]");
+        eprintln!("marktbilanz <Ordner> [--db <markt.sqlite>] [--install <id>] [--luecken <Ordner>] [--alle] [--replay [--no-ocr] [--nachtragen <Server> [--senden] [--map-fehlt <Map>]]] [--zeit MMDD-HHMM..MMDD-HHMM,...]");
         std::process::exit(2);
     };
     let gaps_dir = opt("--luecken").map(PathBuf::from);
@@ -442,6 +564,7 @@ fn main() {
     let mut dirs = Vec::new();
     recordings(&root, 2, &mut dirs);
     let (mut t, mut t_live) = (Totals::default(), Totals::default());
+    let mut nachtrag = (0usize, grindwatch::market::UploadReply::default());
     for dir in &dirs {
         let scans = match load_where(dir, &keep) {
             Ok(s) => s,
@@ -462,8 +585,16 @@ fn main() {
         if replaying {
             evaluate(dir, &scans, install.as_deref(), &ask, db.as_ref(), &mut t_live, true, false);
             let show: Vec<String> = opt("--zeige").map(|s| s.split(',').map(str::to_string).collect()).unwrap_or_default();
-            let again = replayed(dir, &scans, flag("--no-ocr"), &show);
+            let map_missing = opt("--map-fehlt");
+            let (again, obs) = replayed(dir, &scans, flag("--no-ocr"), &show, map_missing.as_deref());
             evaluate(dir, &again, install.as_deref(), &ask, None, &mut t, false, true);
+            if let (Some(url), Some(db), Some(install)) = (opt("--nachtragen"), db.as_ref(), install.as_deref()) {
+                let (n, rep) = add_missing(obs, install, db, &url, flag("--senden"));
+                nachtrag.0 += n;
+                nachtrag.1.accepted += rep.accepted;
+                nachtrag.1.duplicates += rep.duplicates;
+                nachtrag.1.rejected += rep.rejected;
+            }
         } else {
             evaluate(dir, &scans, install.as_deref(), &ask, db.as_ref(), &mut t, false, false);
         }
@@ -476,6 +607,14 @@ fn main() {
         println!("HEUTE (dieselben Aufnahmen durch das Markt-Lesen von {}):", env!("CARGO_PKG_VERSION"));
     }
     t.print(has_db && !replaying);
+    if opt("--nachtragen").is_some() {
+        println!();
+        if flag("--senden") {
+            println!("NACHGETRAGEN: {} Zeilen fehlten beim Server; er nahm {} an, {} hatte er schon, {} lehnte er ab (Gründe in markt-abgelehnt.txt)", nachtrag.0, nachtrag.1.accepted, nachtrag.1.duplicates, nachtrag.1.rejected);
+        } else {
+            println!("PROBELAUF: {} Zeilen fehlen beim Server und würden nachgetragen (--senden schickt sie)", nachtrag.0);
+        }
+    }
 }
 
 fn print_visit(v: &Visit, b: &grindwatch::marketcheck::Balance, pictures: usize, borrowed: bool, missing: &[String]) {
