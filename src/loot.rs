@@ -211,7 +211,6 @@ impl Prices {
         }
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
         // start without one is none of these (the key leaves signs out).
-        let signed = |n: &str| n.starts_with(|c: char| !c.is_alphanumeric() && c != '[' && c != '+');
         let start_signed = signed(start.trim_start());
         let mut hits: Vec<&str> = game_names().iter().filter(|(other, n)| other.starts_with(&k) && (start_signed || !signed(n))).map(|(_, n)| *n).collect();
         hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
@@ -289,18 +288,42 @@ fn foreign_names() -> &'static HashMap<String, &'static str> {
                 continue;
             }
             let e = by.entry(k).or_insert(Some(en));
-            if e.is_some_and(|o| o != en) {
-                *e = None;
-            }
+            *e = match *e {
+                // A star weapon's name is its plain weapon's with the star ("★ Kurzer Speer"):
+                // the plain weapon keeps it (see `game_names`), else a German store's Short
+                // Spear would be two items.
+                Some(o) if o != en && key(o) == key(en) && signed(o) != signed(en) => Some(if signed(o) { en } else { o }),
+                Some(o) if o != en => None,
+                other => other,
+            };
         }
         by.into_iter().filter_map(|(k, e)| e.map(|e| (k, e))).collect()
     })
 }
 
-/// The item names of the game client, by `key`.
+/// Whether the game starts this name with a sign ("★ Stiletto Forging Token"), other than the "["
+/// of a tag and the "+" of a refine.
+fn signed(name: &str) -> bool {
+    name.starts_with(|c: char| !c.is_alphanumeric() && c != '[' && c != '+')
+}
+
+/// The item names of the game client, by `key`. A star weapon ("★ Short Spear") has the key of
+/// its plain weapon, which keeps it: the client lists 17 star weapons, none of them is in the
+/// game yet (17.10.2026), and with the star's name later in the list a store's plain Short Spear
+/// was stored as "★ Short Spear" (Xar'koth-SoulForger, 17.10.2026). The weapons in the NPC price
+/// table were safe, [`Prices::game_item`] looks there first; Short Spear and Hora are not in it.
 fn game_names() -> &'static HashMap<String, &'static str> {
     static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
-    NAMES.get_or_init(|| GAME_ITEMS.lines().map(str::trim).filter(|n| key(n).len() >= 3).map(|n| (key(n), n)).collect())
+    NAMES.get_or_init(|| {
+        let mut names: HashMap<String, &'static str> = HashMap::new();
+        for n in GAME_ITEMS.lines().map(str::trim).filter(|n| key(n).len() >= 3) {
+            let k = key(n);
+            if !(signed(n) && names.get(&k).is_some_and(|other| !signed(other))) {
+                names.insert(k, n);
+            }
+        }
+        names
+    })
 }
 
 fn pickup_re() -> &'static Regex {
@@ -649,6 +672,29 @@ mod tests {
         assert!(p.client_item("+9 Subjugation Team's Armor") && p.client_item("Subjugation Team Boots") && !p.client_item("Subjugation Team's Boots"));
         assert_eq!(p.game_items_starting("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
         assert!(p.game_items_starting("Sub").is_empty(), "too short to tell");
+    }
+
+    #[test]
+    fn a_plain_weapon_is_never_its_star_weapon() {
+        let mut p = Prices::embedded();
+        // Xar'koth-SoulForger's Short Spear (17.10.2026) was stored as "★ Short Spear": the
+        // client's star weapon came later in its list and took the plain one's key.
+        for n in ["Short Spear", "Hora", "Stiletto"] {
+            assert_eq!(p.game_item(n).as_deref(), Some(n));
+            assert_eq!(p.exact_game_item(n).as_deref(), Some(n));
+            assert!(p.client_item(n), "{n}");
+        }
+        assert_eq!(p.game_item("Short Spcar").as_deref(), Some("Short Spear"));
+        // Every star weapon of the client: its name without the star is the plain weapon.
+        for star in GAME_ITEMS.lines().map(str::trim).filter(|n| n.starts_with('★') && !n.ends_with(" Token")) {
+            let plain = star.trim_start_matches('★').trim();
+            assert_eq!(p.game_item(plain).as_deref(), Some(plain), "{star}");
+        }
+        assert_eq!(p.game_item_starting("★ Short Spear Craf").as_deref(), Some("★ Short Spear Crafting Token"));
+        // The other languages of the client: the plain weapon, not none of the two.
+        for (n, en) in [("Kurzer Speer", "Short Spear"), ("Lance courte", "Short Spear"), ("Kısa Mızrak", "Short Spear"), ("Stilett", "Stiletto"), ("Estilete", "Stiletto")] {
+            assert_eq!(p.foreign_item(n).as_deref(), Some(en), "{n}");
+        }
     }
 
     #[test]
