@@ -479,12 +479,18 @@ const WORD_GAP: usize = 5;
 /// none of the window's fonts has.
 const UNREAD: char = char::REPLACEMENT_CHARACTER;
 
+/// The ink of the weight row: black, and the pure red (255, 0, 0) the client paints "Weight: 4932
+/// / 5500" in once the character carries too much (I-Farm-Everything on 2026-10-17 02:09 at 90 %,
+/// the Zeny beside it black). Read in black only, a full character's weight was "verdeckt".
+fn weight_ink(p: [u8; 4]) -> bool {
+    crate::uifont::is_black(p) || (p[0] > 200 && p[1] < 60 && p[2] < 60)
+}
+
 /// The words of a row of the window in one of its fonts (`read`, a `uifont` line reader in that
 /// font), from `cols` at the cell tops `tops`, left to right: each read on its own (see
 /// [`WORD_GAP`]), `None` for one that does not read exactly (a cursor, a tooltip or a chat
 /// window's edge over it).
-fn row_words(img: &Rgba, cols: (i32, i32), tops: (i32, i32), cell: i32, read: fn(&Rgba, (i32, i32), (i32, i32), &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)>) -> Vec<Option<String>> {
-    let ink = &crate::uifont::is_black;
+fn row_words(img: &Rgba, cols: (i32, i32), tops: (i32, i32), cell: i32, read: fn(&Rgba, (i32, i32), (i32, i32), &dyn Fn([u8; 4]) -> bool) -> Option<(String, i32, i32)>, ink: &dyn Fn([u8; 4]) -> bool) -> Vec<Option<String>> {
     let inked: Vec<bool> = (cols.0..cols.1)
         .map(|x| (tops.0..tops.1 + cell).any(|y| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && ink(img.px(x as u32, y as u32))))
         .collect();
@@ -531,7 +537,7 @@ pub struct Values {
 /// HP, SP and weight of the full window from its pixels, read glyph by glyph: the numbers inside
 /// each bar ("823 / 1980", Arial 10) with the percentage right of it ("41%", Arial 11) agreeing
 /// with them (the game drops the fraction), and the two numbers of the weight row ("Weight: 894 /
-/// 5000 Zeny: 346,211", Arial 11). Windows OCR gets them wrong or not at all most of the time:
+/// 5000 Zeny: 346,211", Arial 11, red when the character carries too much). Windows OCR gets them wrong or not at all most of the time:
 /// of the 85 windows the user's clients saved up to 2026-10-17 because OCR lost HP or SP, 60 had
 /// no HP ("823" without the rest, "ggg ggg" for "999 / 999", the percentage lost), and OCR read
 /// the weight's maximum 5800 as "15800" (the slash a "1") or lost the slash ("1721 ! 5800"). The
@@ -544,12 +550,13 @@ pub struct Values {
 pub fn pixel_values(img: &Rgba) -> Option<Values> {
     let (pen, top) = title_at(img)?;
     let tops = |cell: i32| (top + cell + ROW_SLACK.0, top + cell + ROW_SLACK.1);
+    let black = &crate::uifont::is_black;
     let bar = |i: usize| {
-        let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line))?;
-        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line))?;
+        let numbers = row_text(row_words(img, (pen + BAR_COLS.0, pen + BAR_COLS.1), tops(BAR_CELLS[i]), 13, crate::uifont::read_bar_line, black))?;
+        let percent = row_text(row_words(img, (pen + PERCENT_COLS.0, pen + PERCENT_COLS.1), tops(PERCENT_CELLS[i]), 14, crate::uifont::read_small_line, black))?;
         bar_vital(&numbers, &percent)
     };
-    let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line);
+    let words = row_words(img, (pen + WEIGHT_COLS.0, pen + WEIGHT_COLS.1), tops(WEIGHT_CELL), 14, crate::uifont::read_small_line, &weight_ink);
     let weight: Vec<String> = words.into_iter().map(|w| w.unwrap_or_else(|| UNREAD.to_string())).collect();
     Some(Values { hp: bar(0), sp: bar(1), weight: weight_row(&weight.join(" ")), bar_over: bar_over(img) })
 }
@@ -1075,6 +1082,9 @@ mod tests {
         assert_eq!(read("basicinfo_values_chat_over_zeny.png"), values(v(2705, 2781), v(919, 956), Some((1982, 5800))));
         // ThisIsAFK!, 2026-10-16 16:11: the mouse cursor left of the label "Weight".
         assert_eq!(read("basicinfo_values_cursor.png"), values(v(2801, 2981), v(842, 842), Some((3479, 5800))));
+        // I-Farm-Everything, 2026-10-17 02:09, German client: 90 % weight, the row in red. Read in
+        // black only it was "Gewicht verdeckt" with nothing over it.
+        assert_eq!(read("basicinfo_values_red_weight.png"), values(v(3654, 3753), v(147, 944), Some((4932, 5500))));
         // The short window has no title to go by: OCR reads it.
         assert_eq!(pixel_values(&load("basicinfo_short.png")), None);
     }
@@ -1120,13 +1130,16 @@ mod tests {
         assert_eq!(hp("2711  /  2711", "99%"), None, "the percentage disagrees");
         assert_eq!(hp("2711  /  2711", "100"), None, "no percent sign");
         assert_eq!(hp("2711", "100%"), None, "no maximum");
-        let weight = |row: &str| {
+        let painted = |row: &str, color: [u8; 4]| {
             let mut f = img.clone();
             wipe(&mut f, pen - 13, pen + 200, top + WEIGHT_CELL + 1, top + WEIGHT_CELL + 14);
-            crate::uifont::paint_small(&mut f, pen + 20, top + WEIGHT_CELL, row, [0, 0, 0, 255]).unwrap();
+            crate::uifont::paint_small(&mut f, pen + 20, top + WEIGHT_CELL, row, color).unwrap();
             pixel_values(&f).unwrap().weight
         };
+        let weight = |row: &str| painted(row, [0, 0, 0, 255]);
         assert_eq!(weight("Weight: 1 / 2900 Zeny: 0"), Some((1, 2900)));
+        assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [255, 0, 0, 255]), Some((4932, 5500)), "too heavy: red");
+        assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [0, 0, 255, 255]), None, "no colour the client paints it in");
         assert_eq!(weight("Poids : 12011 / 12500 Zeny : 1,234"), Some((12011, 12500)), "another label");
         assert_eq!(weight("Weight: 594 / 2900"), None, "nothing after the maximum: it may be cut short");
         assert_eq!(weight("Weight: 594 2900 Zeny: 29,855"), None, "no slash");
