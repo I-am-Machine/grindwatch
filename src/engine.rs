@@ -4188,6 +4188,7 @@ impl Engine {
     fn run(mut self, repaint: impl Fn(), stop: Arc<AtomicBool>) {
         let mut next_enum = 0.0;
         let mut next_dump = 5.0;
+        let mut next_report = 0.0;
         let mut next_weight_save = 60.0;
         let mut next_ocr_try = 30.0;
         let mut perf_report = perf::Reporter::new();
@@ -4271,6 +4272,12 @@ impl Engine {
             self.save_window_names(now);
             self.save_held(false);
             self.watch_fps();
+            // The test run reports every second, so a test ends once the tracker has read what
+            // it waits for, however busy the PC is (not after a fixed time).
+            if crate::grabber::pictures() && now >= next_report {
+                next_report = now + 1.0;
+                self.testlauf_report();
+            }
             if now >= next_dump {
                 next_dump = now + 3.0;
                 self.debug_dump();
@@ -4382,7 +4389,7 @@ impl Engine {
     /// tests of the program (`tests/market_exe.rs`), in `testlauf-ergebnis.json` in the data
     /// folder: the character, its level, map and autohunt, whether it counts as out of the game,
     /// the EXP lines and kills counted, the pickups, HP, SP and weight, as the window would show
-    /// them.
+    /// them. Every second while it runs, and at its end.
     fn testlauf_report(&self) {
         let clients: Vec<serde_json::Value> = self
             .order

@@ -242,6 +242,14 @@ impl Place {
         want.iter().filter(|(shop, item, price)| !rows.iter().any(|r| r.source == "search" && r.shop == *shop && r.item == *item && r.price == *price)).map(|(shop, item, price)| format!("{shop}: {item} {price}")).collect()
     }
 
+    /// Whether the program has read the first window's character as `want` (field and value)
+    /// so far (`testlauf-ergebnis.json`, written every second while it runs); false while the
+    /// file is missing or half written.
+    fn reads(&self, want: &[(&str, serde_json::Value)]) -> bool {
+        let now: Option<Vec<serde_json::Value>> = std::fs::read_to_string(self.home.join("testlauf-ergebnis.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        now.and_then(|r| r.into_iter().next()).map_or(false, |c| want.iter().all(|(k, v)| c[*k] == *v))
+    }
+
     /// What the program made of each window (`testlauf-ergebnis.json`, written at its end).
     fn result(&self) -> Vec<serde_json::Value> {
         let text = std::fs::read_to_string(self.home.join("testlauf-ergebnis.json")).expect("testlauf-ergebnis.json");
@@ -419,7 +427,11 @@ fn a_hunting_character_is_read_and_others_finds_are_not_its_loot() {
     let p = Place::new("jagd");
     let root = p.window(&[fixture("jagd_autohunt_sograt_1.png"), fixture("jagd_autohunt_sograt_2.png")], 5.0);
     let started = Instant::now();
-    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(20));
+    // At least 20 s, so others' finds had time to be (wrongly) taken as its loot, and until the
+    // second picture's SP are read: on a busy PC (all tests of a release at once) that can take
+    // longer.
+    let want = [("name", serde_json::json!(real("JustSage"))), ("sp", serde_json::json!([73, 260]))];
+    let code = p.run(&root, 60, |p| started.elapsed() > Duration::from_secs(20) && p.reads(&want));
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let result = p.result();
     assert_eq!(result.len(), 1, "{result:?}");
@@ -444,8 +456,10 @@ fn the_classic_look_with_the_toggles_moved_is_in_the_game() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("klassisch_knoepfe");
     let root = p.window(&[classic_cave_toggles_moved()], 1.0);
-    let started = Instant::now();
-    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(20));
+    // Until name, map and autohunt are read, at most the run's 60 s: after a fixed 20 s, as
+    // before, the name was not read yet once in a release with all tests at once (18.10.2026).
+    let want = [("name", serde_json::json!(real("Bandito"))), ("map", serde_json::json!(MARKET)), ("autohunt", serde_json::json!(true))];
+    let code = p.run(&root, 60, |p| p.reads(&want));
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let result = p.result();
     assert_eq!(result.len(), 1, "{result:?}");
