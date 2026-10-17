@@ -32,6 +32,11 @@
 //! - `POST /api/v1/name-report`: a tracker whose character's name stays unreadable sends its
 //!   name log and a picture of what it read (see [`crate::namereport`]), with the key like
 //!   prices; kept in `namen-meldungen/` next to the database, at most 10 an hour per installation.
+//! - `POST /api/v1/market-recording`: `{"install": "<id>", "client": "1.3.124", "records": [...]}`
+//!   (see [`crate::marketrec::Sent`]), what the trackers' market reading looked at and made of it,
+//!   with the key like prices; kept in `markt-aufnahmen/<install>/<day>/` next to the database as
+//!   the test mode keeps a recording, so the replay and the balance of `examples/marktbilanz.rs`
+//!   run on it. Bodies up to [`RECORDING_BODY`]; the oldest days go beyond [`RECORDINGS_CAP`].
 //! - `GET /api/v1/health`.
 //! - `GET /api/v1/update`: the version players update to; `GET /api/v1/update/wait?have=1.3.85`:
 //!   a tracker's update line, held until another version is on offer (see `wait_for_release`).
@@ -68,6 +73,15 @@ use std::time::{Duration, Instant};
 
 /// Largest request head.
 const MAX_HEAD: usize = 16 * 1024;
+/// The market reading's records (see `crate::marketrec::Sent`): their path, the largest body (a
+/// store window's picture is up to a MB), records per minute and their MB per hour from one
+/// installation, the most the folder keeps and for how many days.
+pub const RECORDING_PATH: &str = "/api/v1/market-recording";
+pub const RECORDING_BODY: usize = 4 << 20;
+const RECORDINGS_PER_MIN: f64 = 60.0;
+const RECORDING_MB_PER_HOUR: f64 = 300.0;
+pub const RECORDINGS_CAP: u64 = 20 << 30;
+pub const RECORDINGS_DAYS: i64 = 30;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most items per batch price request.
 const MAX_BATCH_ITEMS: usize = 100;
@@ -2188,6 +2202,10 @@ struct Shared {
     /// This tracker's version and the time its window must run it (`Options::version`, `test_time`).
     version: Option<String>,
     test_time: Duration,
+    /// Where the trackers' records of the market reading go (`markt-aufnahmen`), and the bytes
+    /// in it (counted at the first record, `None` before).
+    recordings_dir: Option<PathBuf>,
+    recordings_bytes: Mutex<Option<u64>>,
 }
 
 pub struct Server {
@@ -2217,6 +2235,8 @@ impl Server {
             market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
             version: crate::update::Version::parse(&opts.version).map(|v| v.to_string()),
             test_time: opts.test_time,
+            recordings_dir: opts.db.parent().map(|d| d.join(crate::marketrec::UPLOAD_DIR)),
+            recordings_bytes: Mutex::new(None),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2666,6 +2686,8 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
         Some((_, v)) => v.parse::<usize>().map_err(|_| Response::error(400, "bad content-length"))?,
         None => 0,
     };
+    // The market reading's records carry pictures of store windows.
+    let max_body = if method == "POST" && target.split('?').next() == Some(RECORDING_PATH) { max_body.max(RECORDING_BODY) } else { max_body };
     if len > max_body {
         // Read (and drop) what the client sends anyway, up to a point: closing a socket with
         // unread data resets the connection, and the client would never see the answer.
@@ -2975,6 +2997,51 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
+        ("POST", RECORDING_PATH) => {
+            if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
+                return Response::error(401, "key missing or wrong");
+            }
+            let Ok(up) = serde_json::from_slice::<crate::marketrec::RecordingUpload>(&req.body) else { return Response::error(400, "bad json") };
+            if !valid_install(&up.install) {
+                return Response::error(400, "bad install id");
+            }
+            if up.client.is_empty() || up.client.len() > 20 || !up.client.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                return Response::error(400, "bad client version");
+            }
+            if up.records.is_empty() || up.records.len() > crate::marketrec::SENT_RECORDS {
+                return Response::error(413, "too many records");
+            }
+            let checked = match up.records.iter().map(|r| r.check().map(|f| (r, f))).collect::<Result<Vec<_>, _>>() {
+                Ok(c) => c,
+                Err(why) => return Response::error(400, why),
+            };
+            if let Err(w) = take(format!("recording:{}", up.install), 1.0, RECORDINGS_PER_MIN, RECORDINGS_PER_MIN / 60.0) {
+                return Response::limited(w);
+            }
+            let mb = req.body.len() as f64 / 1e6;
+            if let Err(w) = take(format!("recmb:{}", up.install), mb, RECORDING_MB_PER_HOUR, RECORDING_MB_PER_HOUR / 3600.0) {
+                return Response::limited(w);
+            }
+            let Some(root) = shared.recordings_dir.as_deref() else { return Response::error(500, "storage failed") };
+            if let Ok(db) = shared.db.lock() {
+                let _ = db.seen(&up.install, &up.client, None, unix);
+            }
+            let today = chrono::Local::now().date_naive();
+            let dir = root.join(&up.install).join(today.format("%Y-%m-%d").to_string());
+            let mut total = shared.recordings_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            let mut bytes = *total.get_or_insert_with(|| crate::marketrec::dir_bytes(root));
+            for (r, files) in &checked {
+                match r.store(&dir, files) {
+                    Ok((_, n)) => bytes += n,
+                    Err(_) => return Response::error(500, "storage failed"),
+                }
+            }
+            if bytes > RECORDINGS_CAP {
+                bytes = crate::marketrec::prune(root, RECORDINGS_CAP / 10 * 9, RECORDINGS_DAYS, today);
+            }
+            *total = Some(bytes);
+            Response::json(200, &serde_json::json!({ "ok": true, "stored": checked.len() }))
+        }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
@@ -2999,7 +3066,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -3184,6 +3251,61 @@ mod tests {
         assert!(text.contains("Spielfenster: 1920 x 1113") && text.contains("Anlass: nach dem Ladebildschirm") && text.contains("Map davor: Al De Baran"), "{text}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the market reports stay apart");
         s.stop();
+    }
+
+    /// The trackers' records of the market reading are kept per installation and day as a
+    /// recording, also with a picture beyond the usual body limit; a wrong key or a record with
+    /// strange names is refused.
+    #[test]
+    fn market_recordings_are_kept_per_installation_and_day() {
+        let o = opts("recording", "geheim", Limits::default());
+        let root = o.db.parent().unwrap().join(crate::marketrec::UPLOAD_DIR);
+        let _ = std::fs::remove_dir_all(&root);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        // A picture larger than the 512 KB of other requests.
+        let mut img = crate::imageops::Rgba::new(420, 420);
+        let mut x: u64 = 88172645463325252;
+        for b in img.data.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = (x >> 32) as u8;
+        }
+        let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
+        assert!(png.len() > 512 * 1024);
+        let stem = "1017-1432051-w0";
+        let meta = crate::marketrec::Meta {
+            client: 7,
+            files: vec![format!("{stem}_panel.png")],
+            live: crate::marketrec::Live { kind: Some("vending".into()), merchant: Some("Bandito".into()), ..Default::default() },
+            ..Default::default()
+        };
+        let files = vec![
+            crate::marketrec::SentFile { name: format!("{stem}_panel.png"), data: crate::namereport::base64_encode(&png) },
+            crate::marketrec::SentFile { name: format!("{stem}_panel.txt"), data: "10 20 80 12 | Elunium\n".into() },
+        ];
+        let rec = crate::marketrec::Sent { stem: stem.into(), meta, files };
+        let post = |records: Vec<crate::marketrec::Sent>, key: &str| {
+            let body = serde_json::to_vec(&crate::marketrec::RecordingUpload { install: INSTALL.into(), client: "1.3.124".into(), records }).unwrap();
+            market_net::post_json(&format!("{url}{RECORDING_PATH}"), &[("X-Market-Key", key)], &body, Duration::from_secs(10)).unwrap().status
+        };
+        assert_eq!(post(vec![rec.clone()], "falsch"), 401);
+        let mut bad = rec.clone();
+        bad.files[1].name = "../markt.sqlite".into();
+        assert_eq!(post(vec![bad], "geheim"), 400);
+        assert_eq!(post(Vec::new(), "geheim"), 413);
+        assert_eq!(post(vec![rec.clone()], "geheim"), 200);
+        let day = root.join(INSTALL).join(chrono::Local::now().format("%Y-%m-%d").to_string());
+        assert_eq!(std::fs::read(day.join(format!("{stem}_panel.png"))).unwrap(), png);
+        let scans = crate::marketrec::load(&day).unwrap();
+        assert_eq!((scans.len(), scans[0].meta.live.merchant.as_deref()), (1, Some("Bandito")));
+        // The same record again: beside the first, nothing overwritten.
+        assert_eq!(post(vec![rec], "geheim"), 200);
+        assert_eq!(crate::marketrec::load(&day).unwrap().len(), 2);
+        assert_eq!(get(&url, RECORDING_PATH).status, 405);
+        s.stop();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     const INSTALL: &str = "0123456789abcdef0123456789abcdef";

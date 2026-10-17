@@ -3470,6 +3470,8 @@ struct Engine {
     shop_saves: (usize, f64),
     /// Test mode of the market reading is on, and when that was last looked at.
     market_test: (bool, Option<f64>),
+    /// Client windows whose recording in the test mode began (see `market_scan`).
+    market_testing: HashSet<isize>,
     /// Test mode: whole frames kept in this run (`marketrec::Meta::whole`), and the merchant
     /// whose store each client window showed last.
     whole_frames: (usize, HashMap<isize, String>),
@@ -3587,6 +3589,7 @@ impl Engine {
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
             market_test: (false, None),
+            market_testing: HashSet::new(),
             whole_frames: (0, HashMap::new()),
         }
     }
@@ -4954,14 +4957,33 @@ impl Engine {
         watch.position = coords.map(|(_, xy)| xy);
         let position = watch.position;
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
-        // Test mode for the market reading (`debug/markt-test.flag`): the scans are recorded as a
-        // walk to replay in `debug/markt-test/` (`grindwatch::marketrec`, `examples/walkreplay.rs`).
-        // Looked for every few seconds only.
+        // Every scan is recorded (`grindwatch::marketrec`): the records of the market go to the
+        // server on every tracker (`marketrec::of_market`; the players are beta testers), to
+        // check there that every row of every store came through. In the test mode for the market
+        // reading (`debug/markt-test.flag`, looked for every few seconds only) all records go to
+        // `debug/markt-test/` as a walk to replay (`examples/walkreplay.rs`) as well. A client's
+        // recording begins with its first scan, its test mode's with its first scan in it
+        // (resumed when its market reading ran before).
         if self.market_test.1.is_none_or(|t: f64| now - t >= 5.0) {
             self.market_test = (data_dir().join("debug").join("markt-test.flag").exists(), Some(now));
+            if !self.market_test.0 {
+                self.market_testing.clear();
+            }
         }
-        let begins = self.market_test.0 && !watch.dev;
-        watch.dev = self.market_test.0;
+        let begins = if !watch.dev {
+            Some(false)
+        } else if self.market_test.0 && !self.market_testing.contains(&id) {
+            Some(known)
+        } else {
+            None
+        };
+        if self.market_test.0 {
+            self.market_testing.insert(id);
+        }
+        watch.dev = true;
+        // A store or the Shop Search being looked at before the scan: its records go to the
+        // server, unless the store is the player's own.
+        let (at_store, own) = (watch.at_store(), watch.at_own_store());
         let ocr = &mut self.ocr;
         let mut spent = Duration::ZERO;
         // Dark text on the windows' white.
@@ -4979,6 +5001,7 @@ impl Engine {
         // map (the store stands wherever it stands, not where the character is). A piece of gear
         // comes out of the search only with its item window read (checked).
         let search = std::mem::take(&mut out.search);
+        let search_live: Vec<grindwatch::marketrec::LiveRow> = search.iter().map(grindwatch::marketrec::LiveRow::of_offer).collect();
         if !search.is_empty() {
             let at = chrono::Utc::now().timestamp();
             let server = grindwatch::market::region();
@@ -5020,8 +5043,8 @@ impl Engine {
         let rec = dev_scan.and_then(|scan| {
             static REC: Mutex<grindwatch::marketrec::Recorder> = Mutex::new(grindwatch::marketrec::Recorder::new());
             let mut recorder = REC.lock().unwrap_or_else(|e| e.into_inner());
-            if begins {
-                recorder.begin(id, known);
+            if let Some(resumed) = begins {
+                recorder.begin(id, resumed);
             }
             let info = grindwatch::marketrec::ScanInfo {
                 client: id,
@@ -5033,14 +5056,15 @@ impl Engine {
                 wall: chrono::Local::now(),
                 tick: now,
             };
-            let live = grindwatch::marketrec::Live::of(&out, &notes);
+            let mut live = grindwatch::marketrec::Live::of(&out, &notes);
+            live.search = search_live;
             recorder.record(info, scan, dev, live)
         });
         // Test mode: the whole frame of the first scan of each store the client opens, with the
         // signs over the merchants and the mouse pointer, which no window shows: what ties a
         // store's title (the sign clicked) to its window can be measured on them.
         let rec = rec.map(|mut r| {
-            if let Some(m) = out.merchant.as_ref().filter(|_| out.kind.is_some()) {
+            if let Some(m) = out.merchant.as_ref().filter(|_| out.kind.is_some() && self.market_test.0) {
                 if self.whole_frames.0 < WHOLE_FRAMES && self.whole_frames.1.get(&id) != Some(m) {
                     self.whole_frames.1.insert(id, m.clone());
                     self.whole_frames.0 += 1;
@@ -5122,6 +5146,23 @@ impl Engine {
         } else {
             (rec, out.capture.take())
         };
+        // The records of the market go to the server; read from the screen (where another
+        // program may have lain in front before), without their pictures. The test mode keeps
+        // every record at home.
+        let rec = rec.and_then(|r| {
+            let test = self.market_test.0;
+            let after = self.shops.get(&id);
+            let own = own || after.is_some_and(|w| w.at_own_store());
+            if own || !grindwatch::marketrec::of_market(&r, at_store || after.is_some_and(|w| w.at_store())) {
+                return test.then_some(r);
+            }
+            let (mut up, keep) = if test { (r.clone(), Some(r)) } else { (r, None) };
+            if self.grabber.screen_read(id) {
+                up.drop_pictures();
+            }
+            grindwatch::market::recording(up);
+            keep
+        });
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
             std::thread::spawn(move || {
