@@ -915,9 +915,40 @@ pub struct Queue {
     pub pending: Vec<Observation>,
     /// Dedup key → when it was taken (Unix seconds).
     pub recent: BTreeMap<String, i64>,
+    /// The prices read, those the server took and those it refused on the local day `day`
+    /// ("2026-10-17"): what the market page says the player gave today. A count since the start
+    /// said "0 gesendet" to a player whose tracker had just installed an update (Jaypie,
+    /// 17.10.2026: four restarts in 25 minutes).
+    pub day: String,
+    pub counts: DayCounts,
+}
+
+/// See [`Queue::day`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DayCounts {
+    pub taken: u64,
+    pub sent: u64,
+    pub rejected: u64,
+}
+
+/// The local day ("2026-10-17") the queue counts the player's prices for ([`Queue::count`]).
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 impl Queue {
+    /// Adds `more` to the counts of the local day `today` (another day starts from nothing);
+    /// returns the day's counts.
+    pub fn count(&mut self, today: &str, more: DayCounts) -> DayCounts {
+        if self.day != today {
+            (self.day, self.counts) = (today.to_string(), DayCounts::default());
+        }
+        let c = &mut self.counts;
+        (c.taken, c.sent, c.rejected) = (c.taken + more.taken, c.sent + more.sent, c.rejected + more.rejected);
+        *c
+    }
+
     pub fn load(path: &Path) -> Self {
         crate::config::load_json_or_keep(path)
     }
@@ -1251,7 +1282,8 @@ pub struct MarketState {
     pub installs: Vec<crate::market_server::InstallRow>,
     /// Prices waiting for the server.
     pub pending: usize,
-    /// Prices read in stores since the start (repeats left out), and taken by the server.
+    /// Prices read in stores today (repeats left out), and taken by the server ([`Queue::count`]:
+    /// over restarts).
     pub taken: u64,
     pub sent: u64,
     /// Prices the server refused (unknown item, no merchant, gear without its item window; the
@@ -1428,7 +1460,16 @@ impl Worker {
         let mut maps = mapshare::Queue::load(&data_dir.join(mapshare::QUEUE_FILE));
         maps.prune(chrono::Utc::now().timestamp());
         maps.pending.retain_mut(mapshare::full_map);
-        let state = Arc::new(Mutex::new(MarketState { cfg: cfg.clone(), pending: queue.pending.len(), maps_pending: maps.pending.len(), ..Default::default() }));
+        let c = queue.count(&today(), DayCounts::default());
+        let state = Arc::new(Mutex::new(MarketState {
+            cfg: cfg.clone(),
+            pending: queue.pending.len(),
+            maps_pending: maps.pending.len(),
+            taken: c.taken,
+            sent: c.sent,
+            rejected: c.rejected,
+            ..Default::default()
+        }));
         let now = Instant::now();
         let mut w = Self {
             state,
@@ -1605,8 +1646,9 @@ impl Worker {
                 }
                 if new > 0 {
                     self.queue_dirty = true;
+                    let c = self.queue.count(&today(), DayCounts { taken: new, ..Default::default() });
                     let mut st = self.st();
-                    st.taken += new;
+                    (st.taken, st.sent, st.rejected) = (c.taken, c.sent, c.rejected);
                     st.pending = self.queue.pending.len();
                     st.ver += 1;
                 }
@@ -1904,9 +1946,9 @@ impl Worker {
                 self.queue.sent(batch.len());
                 self.queue_dirty = true;
                 self.backoff = RETRY_FIRST;
+                let c = self.queue.count(&today(), DayCounts { sent: rep.accepted as u64, rejected: rep.rejected as u64, ..Default::default() });
                 let mut st = self.st();
-                st.sent += rep.accepted as u64;
-                st.rejected += rep.rejected as u64;
+                (st.taken, st.sent, st.rejected) = (c.taken, c.sent, c.rejected);
                 st.duplicates += rep.duplicates as u64;
                 // The own prices are in: the market page shows them without waiting for its next
                 // round (a server on this PC counts them itself, `apply_server`).
@@ -2907,6 +2949,27 @@ mod tests {
         assert_eq!(back.pending.len(), 2);
         back.sent(1);
         assert_eq!(back.pending[0].item, "Oridecon");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The player's counts of the day survive a restart (an update installs one), another day
+    /// starts from nothing.
+    #[test]
+    fn the_days_counts_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_counts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(QUEUE_FILE);
+        let mut q = Queue::default();
+        q.count("2026-10-17", DayCounts { taken: 12, ..Default::default() });
+        q.count("2026-10-17", DayCounts { sent: 9, rejected: 1, ..Default::default() });
+        q.save(&path).unwrap();
+        let mut back = Queue::load(&path);
+        assert_eq!(back.count("2026-10-17", DayCounts::default()), DayCounts { taken: 12, sent: 9, rejected: 1 });
+        assert_eq!(back.count("2026-10-18", DayCounts { taken: 2, ..Default::default() }), DayCounts { taken: 2, sent: 0, rejected: 0 });
+        // A queue of a tracker before: no counts, nothing else lost.
+        std::fs::write(&path, r#"{"pending":[],"recent":{"x":1}}"#).unwrap();
+        let old = Queue::load(&path);
+        assert_eq!((old.recent.len(), old.counts), (1, DayCounts::default()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
