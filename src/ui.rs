@@ -3510,6 +3510,9 @@ impl eframe::App for App {
 
     /// Before every frame and also while the window is minimized or covered (then without one).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // The window runs: on the PC of the market server a release counts as tested once it
+        // has run this way for two minutes (`market_server::window_alive`).
+        grindwatch::market_server::window_alive();
         self.update_logic(ctx);
     }
 

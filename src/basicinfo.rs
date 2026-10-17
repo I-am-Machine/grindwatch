@@ -485,6 +485,58 @@ pub fn pixel_level(img: &Rgba) -> Option<Option<u32>> {
     Some(digits.filter(|d| d.chars().all(|c| c.is_ascii_digit())).and_then(|d| d.parse().ok()).filter(|l| (1..=999).contains(l)))
 }
 
+/// Where the full window draws the character's class, the row under the name, from the pen and
+/// cell top of its title: the cell top 33 rows down on the user's client ("Priest" under
+/// "ThisIsAFK!", the name at 20) and 34 on the others seen (Jaypee's "Wizard" under a name at 19,
+/// the German I-Farm-Everything's "Monk"), one more each way for a step; read from 12 columns
+/// left of the title's pen (the name's starts 7 left of it, a "P" one more) across the window.
+const CLASS_FROM_TITLE: (i32, [i32; 4]) = (-12, [32, 33, 34, 35]);
+const CLASS_COLS: i32 = 190;
+/// The short window's level row ("Lv.66 / Priest / Lv.67 / Exp. 90.2 %", Arial 11) from the top
+/// left of the ring of its left button: 3 columns right of it, its cell top 16 rows down
+/// (`basicinfo_short_exact.png`), read from a little left of it with a few rows of slack.
+const SHORT_ROW_X: i32 = -2;
+const SHORT_ROW_TOPS: (i32, i32) = (13, 20);
+
+/// The character's class (`classes`, the English name of it) from the window's pixels: in the
+/// full window the row under the name (Tahoma 12 as the name, `uifont::read_name_line`), in the
+/// short one the second part of the level row ("Lv.66 / Priest / …", Arial 11). The full
+/// window's row is read at each cell top of [`CLASS_FROM_TITLE`] with the name wiped out (the "y"
+/// of "OnlyAutoHunt" reaches into the top row of "Sage"'s cell); it counts only when one of them
+/// reads the same, and only as a class of the game spelled
+/// exactly as the client writes it in one of its languages. `None` when the window is not to be
+/// found in the pixels; `Some(None)` when it is, but no class reads (the cursor over the row, a
+/// script the window font lacks).
+pub fn pixel_class(img: &Rgba, short: bool) -> Option<Option<&'static str>> {
+    let ink = &crate::uifont::is_black;
+    if short {
+        let (ox, oy) = windows(img).into_iter().next()?;
+        let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+        let row = crate::uifont::read_small_line(img, (rx + SHORT_ROW_X, img.w as i32), (ry + SHORT_ROW_TOPS.0, ry + SHORT_ROW_TOPS.1), ink);
+        return Some(row.and_then(|(text, _, _)| {
+            let parts: Vec<&str> = text.split(" / ").collect();
+            (level_row(&text) && parts.len() >= 3).then(|| crate::classes::canonical(parts[1])).flatten()
+        }));
+    }
+    let (pen, top) = title_at(img)?;
+    // The name wiped glyph by glyph where it reads: its descenders reach into the class row's
+    // top (the "y" of "OnlyAutoHunt" over "Sage").
+    let mut clean = img.clone();
+    for dy in NAME_FROM_TITLE.1 {
+        if let Some(name) = crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + dy, img.w as i32, ink) {
+            crate::uifont::paint(&mut clean, pen + NAME_FROM_TITLE.0, top + dy, &name, [255, 255, 255, 255]);
+        }
+    }
+    let cols = (pen + CLASS_FROM_TITLE.0, (pen + CLASS_COLS).min(img.w as i32));
+    let mut reads: Vec<String> = CLASS_FROM_TITLE.1.iter().filter_map(|dy| crate::uifont::read_name_line(&clean, cols, (top + dy, top + dy + 1), ink).map(|r| r.0)).collect();
+    reads.sort();
+    reads.dedup();
+    Some(match reads.as_slice() {
+        [one] => crate::classes::canonical(one),
+        _ => None,
+    })
+}
+
 /// The HP and SP rows and the weight row of the full window, from the pen and cell top of its title
 /// ([`title_at`]), as OnlySage's window of 2026-10-17 00:52 draws them (`werte_4_005220.png`:
 /// title pen 17, cell top 0): the cell tops of the numbers inside the HP and the SP bar (Arial 10,
@@ -902,6 +954,60 @@ mod tests {
             put(&mut f, x, y, [250, 250, 225, 255]);
         }
         assert_eq!(pixel_name(&f, false), None);
+    }
+
+    /// The class from the window's pixels: under the name of the full window on the user's
+    /// client, a friend's (Jaypee), the German one and the one with the hotkey bar over its lower
+    /// half, and in the level row of the short one; "Sage" with the "y" of "OnlyAutoHunt" reaching
+    /// down to the row right above it. Painted in other languages, the English name; anything not
+    /// a class of the game, none.
+    #[test]
+    fn the_class_reads_from_the_windows_pixels() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        for (file, class) in [("basicinfo_full_exact.png", "Priest"), ("basicinfo_full_jaypee.png", "Wizard"), ("basicinfo_full_german.png", "Monk"), ("basicinfo_full_level64.png", "Sage"), ("basicinfo_full_hotbar.png", "Priest")] {
+            assert_eq!(pixel_class(&load(file), false), Some(Some(class)), "{file}");
+        }
+        for file in ["basicinfo_short_exact.png", "basicinfo_short.png"] {
+            assert_eq!(pixel_class(&load(file), true), Some(Some("Priest")), "{file}");
+        }
+        let (full, short) = (load("basicinfo_full_exact.png"), load("basicinfo_short_exact.png"));
+        let put = |img: &mut Rgba, x: u32, y: u32, p: [u8; 4]| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i..i + 4].copy_from_slice(&p);
+        };
+        let full_with = |class: &str| {
+            let mut f = full.clone();
+            for (x, y) in (8..200).flat_map(|x| (33..47).map(move |y| (x, y))) {
+                put(&mut f, x, y, [255, 255, 255, 255]);
+            }
+            crate::uifont::paint(&mut f, 9, 33, class, [0, 0, 0, 255]).expect(class);
+            f
+        };
+        let short_with = |row: &str| {
+            let mut s = short.clone();
+            for (x, y) in (7..220).flat_map(|x| (18..34).map(move |y| (x, y))) {
+                let p = short.px(5, y);
+                put(&mut s, x, y, p);
+            }
+            crate::uifont::paint_small(&mut s, 7, 20, row, [0, 0, 0, 255]).expect(row);
+            s
+        };
+        for (text, class) in [("Prêtre", "Priest"), ("Mönch", "Monk"), ("Kılıç Ustası", "Swordman"), ("Épéiste", "Swordman"), ("Acólito", "Acolyte"), ("Rouge", "Rogue"), ("Blacksmith", "Blacksmith")] {
+            assert_eq!(pixel_class(&full_with(text), false), Some(Some(class)), "{text}");
+        }
+        for text in ["Bürger", "Priests", "Hödr"] {
+            assert_eq!(pixel_class(&full_with(text), false), Some(None), "{text}");
+        }
+        assert_eq!(pixel_class(&short_with("Lv.66 / Wizard / Lv.67 / Exp. 90.2 %"), true), Some(Some("Wizard")));
+        assert_eq!(pixel_class(&short_with("Niv.66 / Sage / Niv.67 / Exp. 90.2 %"), true), Some(Some("Sage")));
+        assert_eq!(pixel_class(&short_with("Lv.66 / Bauer / Lv.67 / Exp. 90.2 %"), true), Some(None));
+        // The title covered: the full window is not to be found in the pixels.
+        let mut f = full.clone();
+        for (x, y) in (15..40).flat_map(|x| (2..12).map(move |y| (x, y))) {
+            put(&mut f, x, y, [250, 250, 225, 255]);
+        }
+        assert_eq!(pixel_class(&f, false), None);
     }
 
     /// The full window of a colleague's client (1920x1080, the picture of his name report of

@@ -160,47 +160,6 @@ pub enum InvView {
 /// potions left, autohunt drinks one long before the SP is that low.
 const SP_DRY: f64 = 0.10;
 const SP_DRY_NO_EXP: f64 = 180.0;
-/// A character hunting alone with EXP coming in whose window showed no monster HP bar this long
-/// has the client's monster HP display off (`/monsterhp`): OnlySage on 2026-10-17, while every
-/// other client saw 7 to 52 monsters die. The kills that repeat the one before then count for
-/// nothing, so the player is told once per run.
-const MOB_BARS_HIDDEN_AFTER: f64 = 600.0;
-/// EXP within this many seconds keeps the watch for monster bars running.
-const MOB_BARS_GAP: f64 = 120.0;
-
-/// Whether a client shows monster HP bars at all (`MOB_BARS_HIDDEN_AFTER`).
-#[derive(Debug, Default)]
-struct MobWatch {
-    /// Hunting alone with EXP since this time, no monster dying in the window's HP bars.
-    since: Option<f64>,
-    /// The kill thread's death count last seen.
-    died: Option<u64>,
-    /// A death seen this run: the client shows the bars.
-    seen: bool,
-    sent: bool,
-}
-
-impl MobWatch {
-    /// One look: the kill thread's death count, whether the character hunts alone, and seconds
-    /// since its last EXP. Gives the minutes watched once the hint is due, once per run.
-    fn step(&mut self, now: f64, died: Option<u64>, alone_hunting: bool, quiet: f64) -> Option<u32> {
-        if died.is_some_and(|d| self.died.is_some_and(|before| d > before)) {
-            self.seen = true;
-        }
-        self.died = died.or(self.died);
-        if self.seen || !alone_hunting || quiet >= MOB_BARS_GAP {
-            // A short pause between kills keeps the watch, a longer one starts it over.
-            self.since = self.since.filter(|_| !self.seen && alone_hunting && quiet < MOB_BARS_GAP * 2.0);
-            return None;
-        }
-        let since = *self.since.get_or_insert(now);
-        if self.sent || now - since < MOB_BARS_HIDDEN_AFTER {
-            return None;
-        }
-        self.sent = true;
-        Some(((now - since) / 60.0) as u32)
-    }
-}
 /// What the Gym Pass adds to the weight limit (10 levels of 200), and below which weight limit
 /// a hunting character probably lacks it (with it, nearly every character is above).
 const GYM_PASS_WEIGHT: f64 = 2000.0;
@@ -912,9 +871,6 @@ struct Stats {
     steps: BarSteps,
     /// The same for the Job bar (see `job_rate`).
     job_steps: BarSteps,
-    /// Last time the Job bar grew: EXP came in, also where the battle log and the Base bar show
-    /// none (repeats of one kill, a pixel of the Base bar a hundred kills).
-    job_gain_at: Option<f64>,
     /// Pickups from the battle log: item -> (amount, NPC value), and (time, value) per pickup.
     loot: BTreeMap<String, (u32, u64)>,
     /// (time, item, amount, NPC value) of every pickup, for the rate.
@@ -958,7 +914,6 @@ impl Stats {
             need_probe: Default::default(),
             steps: BarSteps::default(),
             job_steps: BarSteps::default(),
-            job_gain_at: None,
             loot: BTreeMap::new(),
             loot_times: VecDeque::new(),
             loot_zeny: 0,
@@ -1033,7 +988,6 @@ impl Stats {
         let ev = self.job.update(f, len, credit, ptable, &mut self.job_level);
         if matches!(ev, BarEvent::Gain(_) | BarEvent::LevelUp | BarEvent::NoTable(_)) {
             self.rt.session.activity(now);
-            self.job_gain_at = Some(now);
         }
         self.job_steps.update(now, filled, len);
     }
@@ -1517,8 +1471,6 @@ struct Client {
     /// the game process (id, start): what `windownames` keeps over a restart.
     strip_px: Option<((u32, u32), (u32, u32))>,
     process: Option<(u32, u64)>,
-    /// Whether the client shows monster HP bars (`MobWatch`).
-    mobs_shown: MobWatch,
     map_fp: Option<u64>,
     /// The frozen picture was checked for the "connection lost" box: Some(found). Once found, the
     /// reads in a row that missed it and since when it stands (see `box_after`).
@@ -1765,7 +1717,6 @@ impl Client {
             name_lines: VecDeque::new(),
             name_reported: false,
             strip_px: None,
-            mobs_shown: MobWatch::default(),
             process: None,
             map_fp: None,
             disconnected: None,
@@ -2826,6 +2777,11 @@ fn kills_path() -> PathBuf {
     data_dir().join("kills-gesamt.json")
 }
 
+/// The class of every character as its window showed it last (`mapshare::Collector::classes`).
+fn classes_path() -> PathBuf {
+    data_dir().join("klassen.json")
+}
+
 fn stays_path() -> PathBuf {
     data_dir().join("map-gesamt.json")
 }
@@ -3249,6 +3205,7 @@ fn own_maps(loot: &LootLog, weight: &WeightLog, own: &grindwatch::mapshare::OwnM
                 exp_per_h: exp,
                 kills_per_h: kills,
                 last,
+                points: Vec::new(),
             };
             let mut items: Vec<MapItem> = l
                 .filter(|l| l.secs > 0.0)
@@ -3482,6 +3439,8 @@ struct Engine {
     /// Pieces of map values: kept for the own maps (EXP and kills, `maps-privat.json`) and sent
     /// to the market server while the player shares them.
     map_values: grindwatch::mapshare::Collector,
+    /// A class read that its classes do not hold yet (saved with the logs).
+    classes_dirty: bool,
     own_maps: grindwatch::mapshare::OwnMaps,
     own_maps_dirty: bool,
     /// When it is next checked who shares EXP with whom.
@@ -3623,7 +3582,8 @@ impl Engine {
             kills_total: load_kill_totals(),
             kills_total_dirty: false,
             stays: grindwatch::mapstay::Stays::load(&stays_path()),
-            map_values: Default::default(),
+            map_values: grindwatch::mapshare::Collector::with_classes(grindwatch::config::load_json_or_keep(&classes_path())),
+            classes_dirty: false,
             own_maps,
             own_maps_dirty: false,
             next_share: 0.0,
@@ -3762,8 +3722,11 @@ impl Engine {
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
-            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty) && now >= next_weight_save {
+            if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty || self.classes_dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
+                if std::mem::take(&mut self.classes_dirty) {
+                    let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
+                }
                 if std::mem::take(&mut self.own_maps_dirty) {
                     let _ = self.own_maps.save(&own_maps_path());
                 }
@@ -3835,6 +3798,9 @@ impl Engine {
         // them for the next start.
         self.map_values.close(chrono::Utc::now().timestamp(), true);
         self.hand_on_pieces();
+        if self.classes_dirty {
+            let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
+        }
         if self.own_maps_dirty {
             let _ = self.own_maps.save(&own_maps_path());
         }
@@ -5405,6 +5371,9 @@ impl Engine {
         // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
         // Where the pixels show the window, only they count; a row they do not read is not read.
         let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&px));
+        // The class under the name (in the short window's level row), from the pixels only: it
+        // goes with the character's map values.
+        let class_px = read.as_ref().and_then(|b| grindwatch::basicinfo::pixel_class(&px, b.short));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
@@ -5462,10 +5431,15 @@ impl Engine {
         c.basic_misses = 0;
         let before = c.name.clone();
         let mut text = format!(
-            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}",
+            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}, Klasse {}",
             if b.short { "klein" } else { "groß" },
             b.name,
-            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string())
+            b.level.map_or("nicht lesbar".to_string(), |l| l.to_string()),
+            match class_px {
+                Some(Some(class)) => class,
+                Some(None) => "nicht lesbar",
+                None => "-",
+            }
         );
         let step = match (b.level, &named) {
             // A name read exactly counts also while the level row is not to be seen (the user's
@@ -5523,6 +5497,14 @@ impl Engine {
         let again = (hp_max.is_some() && b.hp.is_none()) || (sp_max.is_some() && b.sp.is_none());
         c.basic_read = Some(b);
         self.after_name_read(id, before, step, fp, BASIC_EVERY, now);
+        // The class goes to the name the window shows, once the client goes by that name.
+        if let (Some(Some(class)), Some((n, _))) = (class_px, &named) {
+            let shown = self.clients.get(&id).and_then(|c| c.name.as_deref()) == Some(n.as_str());
+            if shown && self.map_values.classes.get(n).map(String::as_str) != Some(class) {
+                self.map_values.classes.insert(n.clone(), class.to_string());
+                self.classes_dirty = true;
+            }
+        }
         self.name_log(id, text, now);
         if let Some(c) = self.clients.get_mut(&id).filter(|_| again) {
             c.header_fp = None;
@@ -6146,12 +6128,6 @@ impl Engine {
             // Hunting again with full SP: new potions.
             c.pot_stage = 0;
             c.pot_guess = false;
-        }
-        // No monster HP bar while the character hunts alone and gains EXP (the Job bar counts:
-        // repeats of one kill leave the battle log as it is): the display is off, told once.
-        let exp_at = quiet_since.max(c.stats.job_gain_at.unwrap_or(f64::NEG_INFINITY));
-        if let Some(mins) = c.mobs_shown.step(now, mobs_died, solo && !frozen && c.autohunt == Some(AutoHunt::On), now - exp_at) {
-            self.events.push(NotifyEvent { char: name.clone(), what: What::MobBarsHidden { mins }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
         }
         match (stuck, c.stuck_since) {
             (true, None) => {
@@ -7601,45 +7577,6 @@ mod tests {
         // Still for a moment only.
         let wk = WinKills { still_since: now.checked_sub(Duration::from_secs(5)), ..wk };
         assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::On), now), None);
-    }
-
-    /// OnlySage on 2026-10-17: hunting alone with EXP coming (his Job bar a pixel every few
-    /// seconds), the kill thread saw no monster die in 25 minutes while every other client saw
-    /// 7 to 52; the client's monster HP display was off. The hint comes once after ten minutes;
-    /// a death seen, a party, a long pause without EXP keep it back.
-    #[test]
-    fn a_client_without_monster_bars_is_told_once() {
-        let run = |w: &mut MobWatch, from: f64, to: f64, died: u64, alone: bool, quiet: f64| -> Vec<(f64, u32)> {
-            let mut out = Vec::new();
-            let mut t = from;
-            while t <= to {
-                if let Some(m) = w.step(t, Some(died), alone, quiet) {
-                    out.push((t, m));
-                }
-                t += 2.0;
-            }
-            out
-        };
-        let mut w = MobWatch::default();
-        assert_eq!(run(&mut w, 0.0, 598.0, 0, true, 5.0), vec![]);
-        assert_eq!(run(&mut w, 600.0, 3000.0, 0, true, 5.0), vec![(600.0, 10)], "once");
-        // A monster dying in sight: the bars are shown, no hint.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 300.0, 3, true, 5.0).is_empty());
-        assert!(run(&mut w, 302.0, 2000.0, 4, true, 5.0).is_empty());
-        // In a party (EXP without own hits) or without EXP: nothing.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 2000.0, 0, false, 5.0).is_empty());
-        assert!(run(&mut w, 0.0, 2000.0, 0, true, MOB_BARS_GAP * 3.0).is_empty());
-        // A pause between kills keeps the count, a long one starts it over.
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 400.0, 0, true, 5.0).is_empty());
-        assert!(run(&mut w, 402.0, 450.0, 0, true, MOB_BARS_GAP + 10.0).is_empty());
-        assert_eq!(run(&mut w, 452.0, 700.0, 0, true, 5.0), vec![(600.0, 10)]);
-        let mut w = MobWatch::default();
-        assert!(run(&mut w, 0.0, 400.0, 0, true, 5.0).is_empty());
-        assert!(run(&mut w, 402.0, 450.0, 0, true, MOB_BARS_GAP * 3.0).is_empty());
-        assert_eq!(run(&mut w, 452.0, 1100.0, 0, true, 5.0), vec![(1052.0, 10)], "counted anew from 452 s");
     }
 
     #[test]

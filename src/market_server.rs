@@ -155,13 +155,54 @@ pub struct Options {
     pub limits: Limits,
     /// Where the daily copy goes (`None`: no copies).
     pub backup_dir: Option<PathBuf>,
+    /// The version of the tracker this server runs in, and how long its window must have run
+    /// before the same version on offer counts as tested here ([`Shared::tested`]).
+    pub version: String,
+    pub test_time: Duration,
 }
 
 impl Options {
     pub fn new(bind: &str, db: PathBuf, key: &str) -> Self {
         let backup_dir = db.parent().map(|p| p.join("markt-sicherung"));
-        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir }
+        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME }
     }
+}
+
+/// How long the window of the tracker on the server's PC must have run a release before the
+/// trackers of the players with automatic updates take it at once (the user on 2026-10-17: "2min
+/// nachdem es bei mir im test gelaufen ist ohne probleme"; before, they waited half an hour).
+pub const TEST_TIME: Duration = Duration::from_secs(120);
+
+/// The window's beats ([`window_alive`]) may pause this long and it still counts as running
+/// (frames come every half second, a busy one may take a few).
+const WINDOW_GAP: Duration = Duration::from_secs(10);
+
+/// When the window of this process drew first and last ([`window_alive`]), in milliseconds since
+/// `beat_base`; 0 for never.
+static WINDOW_FIRST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WINDOW_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn beat_base() -> Instant {
+    static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+/// The tracker's window beats, from every frame: the release it runs is tested once it has gone
+/// on for [`TEST_TIME`] without a pause longer than [`WINDOW_GAP`]. A window that hangs (1.3.109
+/// and 1.3.110 did at the start) never gets there, and its release does not go out by itself.
+pub fn window_alive() {
+    let now = Instant::now().saturating_duration_since(beat_base()).as_millis() as u64 + 1;
+    let last = WINDOW_LAST.swap(now, Ordering::SeqCst);
+    if last == 0 || now.saturating_sub(last) > WINDOW_GAP.as_millis() as u64 {
+        WINDOW_FIRST.store(now, Ordering::SeqCst);
+    }
+}
+
+/// How long the window has run without a pause, as of now; `None` when it does not run.
+fn window_running() -> Option<Duration> {
+    let now = Instant::now().saturating_duration_since(beat_base()).as_millis() as u64 + 1;
+    let (first, last) = (WINDOW_FIRST.load(Ordering::SeqCst), WINDOW_LAST.load(Ordering::SeqCst));
+    (first > 0 && now.saturating_sub(last) <= WINDOW_GAP.as_millis() as u64).then(|| Duration::from_millis(now.saturating_sub(first)))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -741,6 +782,8 @@ fn check_piece(p: &Piece, items: &Prices, now: i64) -> Option<(Piece, String, Ve
     let mut q = p.clone();
     q.map = map.clone();
     q.level = p.level.filter(|l| (1..=255).contains(l));
+    // Shown to every player: only a class of the game under its kept name.
+    q.class = p.class.clone().filter(|c| crate::classes::known(c));
     let per_h = |v: f64, secs: f64| if secs > 0.0 { v / secs * 3600.0 } else { f64::INFINITY };
     if mapshare::exp_implausible(p.base_exp, p.exp_secs) {
         (q.base_exp, q.exp_secs) = (0.0, 0.0);
@@ -1253,6 +1296,11 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hunt_items_hunt ON hunt_items(hunt);",
         )
         .map_err(|e| e.to_string())?;
+        // Up to 1.3.124 no piece named the character's class (`class`, NULL when not known).
+        let has_class = conn.prepare("SELECT name FROM pragma_table_info('hunts') WHERE name = 'class'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
+        if !has_class {
+            conn.execute_batch("ALTER TABLE hunts ADD COLUMN class TEXT;").map_err(|e| e.to_string())?;
+        }
         // Every tracker heard of: its version and the switch for automatic updates (see
         // `Db::seen`).
         conn.execute_batch(
@@ -1388,8 +1436,8 @@ impl Db {
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO hunts (install, char_key, map, map_key, server, level, party, from_at, to_at, received_at,
-                        loot_secs, weight_secs, weight_gain, exp_secs, base_exp, kill_secs, kills)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                        loot_secs, weight_secs, weight_gain, exp_secs, base_exp, kill_secs, kills, class)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     params![
                         install,
                         p.char_key,
@@ -1407,7 +1455,8 @@ impl Db {
                         p.exp_secs,
                         p.base_exp,
                         p.kill_secs,
-                        p.kills as i64
+                        p.kills as i64,
+                        p.class
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1464,7 +1513,9 @@ impl Db {
                 .prepare(&format!(
                     "SELECT h.map_key, h.install, h.char_key, MAX(h.map), MAX(h.level),
                         SUM(max(h.loot_secs, h.weight_secs, h.exp_secs, h.kill_secs)), SUM(h.loot_secs), SUM(h.weight_secs), SUM(h.weight_gain),
-                        SUM(h.exp_secs), SUM(h.base_exp), SUM(h.kill_secs), SUM(h.kills), MAX(h.to_at)
+                        SUM(h.exp_secs), SUM(h.base_exp), SUM(h.kill_secs), SUM(h.kills), MAX(h.to_at), MAX(h.party),
+                        (SELECT c.class FROM hunts c WHERE c.install = h.install AND c.char_key = h.char_key AND c.map_key = h.map_key AND c.class IS NOT NULL
+                         ORDER BY c.to_at DESC LIMIT 1)
                      FROM hunts h WHERE {} GROUP BY h.map_key, h.install, h.char_key",
                     where_
                 ))
@@ -1486,6 +1537,8 @@ impl Db {
                             kill_secs: r.get(11)?,
                             kills: r.get::<_, i64>(12)? as f64,
                             last: r.get(13)?,
+                            party: r.get::<_, i64>(14)? != 0,
+                            class: r.get(15)?,
                             ..Default::default()
                         },
                     ))
@@ -2158,6 +2211,9 @@ struct Shared {
     /// Where the reports of market reading without a store row go (`markt-meldungen`); those of
     /// a map not read after a loading screen go beside it (`map-meldungen`).
     market_reports_dir: Option<PathBuf>,
+    /// This tracker's version and the time its window must run it (`Options::version`, `test_time`).
+    version: Option<String>,
+    test_time: Duration,
     /// Where the trackers' records of the market reading go (`markt-aufnahmen`), and the bytes
     /// in it (counted at the first record, `None` before).
     recordings_dir: Option<PathBuf>,
@@ -2189,6 +2245,8 @@ impl Server {
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
             market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
+            version: crate::update::Version::parse(&opts.version).map(|v| v.to_string()),
+            test_time: opts.test_time,
             recordings_dir: opts.db.parent().map(|d| d.join(crate::marketrec::UPLOAD_DIR)),
             recordings_bytes: Mutex::new(None),
         });
@@ -2246,7 +2304,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let Ok(mut stream) = stream else { continue };
         if shared.conns.load(Ordering::SeqCst) >= shared.limits.max_conns {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref());
+            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref(), shared.tested().as_deref());
             continue;
         }
         shared.conns.fetch_add(1, Ordering::SeqCst);
@@ -2386,6 +2444,14 @@ impl Shared {
     fn offered(&self) -> Option<String> {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
+
+    /// The version on offer once it is tested here: it is the one this tracker runs, and the
+    /// tracker's window has run it for `test_time` (`window_running`). Named in `READY_HEADER`;
+    /// trackers with automatic updates then install it at once (`update::auto_due`).
+    fn tested(&self) -> Option<String> {
+        let offered = self.offered()?;
+        (self.version.as_deref() == Some(offered.as_str()) && window_running().is_some_and(|t| t >= self.test_time)).then_some(offered)
+    }
 }
 
 /// Update lines open at a time. They are not counted in `Limits::max_conns`, so trackers waiting
@@ -2417,9 +2483,12 @@ impl Drop for Line<'_> {
 /// as soon as the version on offer is another than `have`, else after `update::LINE_HOLD`, both
 /// times "204" with the version in the header like every answer. Without a release on offer it
 /// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
-/// the new one.
+/// the new one. A tracker that says which version it knows as tested here (`tested`, empty for
+/// none; from 1.3.127) is answered as soon as that changes too, with the tested one in
+/// `update::READY_HEADER`.
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
+    let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
     // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
     // list of trackers on this PC's market page.
     if let Some(install) = req.param("install") {
@@ -2439,6 +2508,9 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let until = Instant::now() + crate::update::LINE_HOLD;
     while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
         if shared.offered().is_some_and(|v| Some(v) != have) {
+            break;
+        }
+        if knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -2542,8 +2614,9 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// `offered`: the version on offer (`Shared::offered`), named in every answer.
-fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>) -> std::io::Result<()> {
+/// `offered`: the version on offer (`Shared::offered`), named in every answer; `tested`: the
+/// same once it is tested here (`Shared::tested`).
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -2556,6 +2629,9 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>) -
     }
     if let Some(v) = offered {
         head.push_str(&format!("{}: {}\r\n", crate::update::VERSION_HEADER, v));
+    }
+    if let Some(v) = tested {
+        head.push_str(&format!("{}: {}\r\n", crate::update::READY_HEADER, v));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -2686,7 +2762,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
         }
         Err(r) => r,
     };
-    let sent = write_response(&mut stream, &resp, shared.offered().as_deref()).is_ok();
+    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref()).is_ok();
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
@@ -3022,7 +3098,7 @@ mod tests {
     }
 
     fn opts(tag: &str, key: &str, limits: Limits) -> Options {
-        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None }
+        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME }
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
@@ -3919,11 +3995,14 @@ mod tests {
 
     /// The update line: a tracker whose first check is an hour away shows the button within
     /// seconds of a release, with no market traffic. Lines are held while nothing else is on
-    /// offer, answered at once for an older version, and leave the places for uploads free.
+    /// offer, answered at once for an older version, and leave the places for uploads free. The
+    /// release goes in by itself only once it is tested on the server's PC: the server runs it
+    /// (here 9.9.9, tested after no time at all) and its window beats; the line tells at once.
     #[test]
     fn the_update_line_brings_a_release_at_once() {
         use crate::update;
-        let with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        let mut with = opts("line", "", Limits { max_conns: 2, ..Limits::default() });
+        (with.version, with.test_time) = ("9.9.9".into(), Duration::ZERO);
         let rel = with.db.parent().unwrap().join("release");
         let srv = Server::start(with).unwrap();
         let url = format!("http://{}", srv.addr());
@@ -3971,11 +4050,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(u.state().available.as_ref().map(|r| r.version.to_string()), Some("9.9.9".to_string()));
-        // Automatic updates: since when it is on offer is known; with a store open, or in a run
-        // begun by an update before the half hour, nothing starts.
+        // Automatic updates: not before the server's window has run it.
         assert!(u.state().newer_since.is_some());
-        assert!(!u.auto(Instant::now(), true, false), "a store is open");
-        assert!(!u.auto(Instant::now(), false, true), "begun by an update: it waits");
+        assert_eq!(u.state().tested, None);
+        assert_eq!(get(&url, "/api/v1/health").tested, None);
+        assert!(!u.auto(true), "not tested on the server's PC yet");
+        window_alive();
+        let t = Instant::now();
+        while u.state().tested.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(10), "the line tells of the tested version: {:?}", u.state());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(u.state().tested.as_ref().map(|v| v.to_string()), Some("9.9.9".to_string()));
+        assert_eq!(get(&url, "/api/v1/health").tested.as_deref(), Some("9.9.9"), "every answer names it");
+        {
+            let s = u.state();
+            assert!(update::auto_due(s.available.as_ref().map(|r| &r.version), s.tested.as_ref()));
+        }
+        assert!(!u.auto(false), "a store is open: nothing starts");
         assert_eq!(u.state().install, update::Install::Idle);
 
         let t = Instant::now();
@@ -4603,6 +4695,7 @@ mod tests {
             map: map.into(),
             char_key: crate::mapshare::char_key("s", key),
             level: Some(level),
+            class: None,
             party,
             from: now - secs as i64 - 60,
             to: now - 60,
@@ -4636,9 +4729,11 @@ mod tests {
         future.to += 7200;
         let mut wild = piece("Nordfeld Cave 2F", "z", 0.5, &[("Jellopy", 10), ("Erfundenes Item", 3)], 70, false);
         wild.kills = 1_000_000;
+        // Their classes: one the game has, one it has not (kept without).
+        let class = |p: Piece, c: &str| Piece { class: Some(c.into()), ..p };
         let batch = vec![
-            piece(field, "anna", 1.0, &[("Jellopy", 300), ("Elunium", 1)], 50, false),
-            piece(field, "bert", 2.0, &[("Jellopy", 1200)], 60, false),
+            class(piece(field, "anna", 1.0, &[("Jellopy", 300), ("Elunium", 1)], 50, false), "Priest"),
+            class(piece(field, "bert", 2.0, &[("Jellopy", 1200)], 60, false), "Hacker"),
             piece("Nordfeld Cave 2F", "anna", 1.0, &[("Jellopy", 50)], 50, true),
             bad_key,
             future,
@@ -4654,7 +4749,7 @@ mod tests {
         let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), INSTALL, batch[..3].to_vec()).body).unwrap();
         assert_eq!((rep.accepted, rep.duplicates), (0, 3));
         // A second player on the field.
-        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), "another-install-0001", vec![piece(field, "anna", 1.0, &[("Jellopy", 600)], 80, false)]).body).unwrap();
+        let rep: UploadReply = serde_json::from_str(&upload_maps(&url, Some("geheim"), "another-install-0001", vec![class(piece(field, "anna", 1.0, &[("Jellopy", 600)], 80, false), "Sage")]).body).unwrap();
         assert_eq!(rep.accepted, 1);
 
         let jellopy = Prices::embedded().exact("Jellopy").unwrap().1 as f64;
@@ -4671,10 +4766,20 @@ mod tests {
         assert!(near(f.zeny_npc_per_h, 600.0 * jellopy), "{:?}", f.zeny_npc_per_h);
         assert!(near(f.zeny_market_per_h, 600.0 * jellopy), "{:?}", f.zeny_market_per_h);
         assert!(near(f.exp_per_h, 2_000_000.0) && near(f.kills_per_h, 400.0) && near(f.weight_per_h, 1000.0));
+        // Every character behind them with level and class, the most Zeny first: anna with the
+        // Elunium at its market price.
+        let points: Vec<(Option<u32>, Option<&str>)> = f.points.iter().map(|p| (p.level, p.class.as_deref())).collect();
+        assert_eq!(points[0], (Some(50), Some("Priest")));
+        assert!(near(f.points[0].zeny_per_h, 300.0 * jellopy + 100_000.0), "{:?}", f.points[0].zeny_per_h);
+        let mut rest = points[1..].to_vec();
+        rest.sort();
+        assert_eq!(rest, [(Some(60), None), (Some(80), Some("Sage"))]);
+        assert!(f.points.iter().all(|p| !p.party && near(p.exp_per_h, 2_000_000.0)));
         // The cave: kills that cannot be left out, the made-up item too.
         let cave = &r.maps[1];
         assert_eq!(cave.chars, 2);
         assert!(near(cave.kills_per_h, 400.0), "{:?}", cave.kills_per_h);
+        assert_eq!(cave.points.iter().filter(|p| p.party).count(), 1, "anna shared EXP there");
 
         // Only characters on their own, and a level range.
         let solo: RankingReply = serde_json::from_str(&get(&url, "/api/v1/maps?solo=1").body).unwrap();
@@ -4684,6 +4789,7 @@ mod tests {
 
         let d: MapDetail = serde_json::from_str(&get(&url, "/api/v1/maps/detail?map=prontera%20field").body).unwrap();
         assert_eq!(d.rank.map, field);
+        assert_eq!(d.rank.points, f.points);
         let items: Vec<&str> = d.items.iter().map(|i| i.item.as_str()).collect();
         assert_eq!(items, ["Elunium", "Jellopy"], "the market price puts Elunium first");
         assert_eq!(d.items[1].amount, 2100);
