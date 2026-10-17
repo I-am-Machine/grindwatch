@@ -305,20 +305,22 @@ fn main() {
     let options = eframe::NativeOptions { viewport: vp, ..Default::default() };
     let sh = shared.clone();
     let st = stop.clone();
+    let (engine_done_tx, engine_done) = std::sync::mpsc::channel();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eframe::run_native(
             "Grindwatch",
             options,
             Box::new(move |cc| {
                 let ctx = cc.egui_ctx.clone();
-                engine::spawn(sh.clone(), cfg, Some(notifier.clone()), move || ctx.request_repaint(), st);
+                engine::spawn(sh.clone(), cfg, Some(notifier.clone()), move || ctx.request_repaint(), st, engine_done_tx);
                 Ok(Box::new(ui::App::new(cc, sh, notifier, start_minimized, first_start)))
             }),
         )
     }));
     stop.store(true, Ordering::Relaxed);
-    // Prices still waiting are saved for the next start.
-    grindwatch::market::stop();
+    // The engine hands on the map values it closes on the way out; then the market thread saves
+    // them with the prices still waiting for the next start.
+    grindwatch::market::after_engine(&engine_done, grindwatch::market::ENGINE_FINISH, grindwatch::market::stop);
     match result {
         Ok(Ok(())) => {}
         Ok(Err(e)) => window_failed(&e.to_string()),

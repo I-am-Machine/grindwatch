@@ -3267,7 +3267,10 @@ fn party_check(views: &mut [CharView]) {
     }
 }
 
-pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifier>, repaint: impl Fn() + Send + 'static, stop: Arc<AtomicBool>) {
+/// Starts the engine on a thread of its own until `stop`; `done` answers once it has handed on
+/// and saved what it closes on the way out (and hangs up if the thread dies), for the market
+/// thread to stop only then (`market::after_engine`).
+pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifier>, repaint: impl Fn() + Send + 'static, stop: Arc<AtomicBool>, done: std::sync::mpsc::Sender<()>) {
     let kills = Arc::new(Mutex::new(KillShared::default()));
     std::thread::Builder::new()
         .name("grindwatch-engine".into())
@@ -3275,7 +3278,8 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifi
             platform::lower_thread_priority();
             let engine = Engine::new(shared, cfg, kills.clone(), notifier);
             killwatch::spawn(kills, engine.grabber.share(), stop.clone());
-            engine.run(repaint, stop)
+            engine.run(repaint, stop);
+            let _ = done.send(());
         })
         .expect("Engine-Thread");
 }

@@ -2121,6 +2121,23 @@ pub fn flush() {
     send(Cmd::Flush);
 }
 
+/// How long the end of the tracker waits for the engine to hand on what it closes on the way
+/// out ([`after_engine`]). A new version waits 8 s for the old one to end
+/// (`win::shell::close_running_instance`); this and the market thread's 3 s stay about within.
+pub const ENGINE_FINISH: Duration = Duration::from_secs(5);
+
+/// Ends the market thread (`stop`, [`stop`] in the tracker) once the engine is done: on the way
+/// out the engine closes the open pieces of map values and hands them to the market thread,
+/// which saves them for the next start. Stopped first, the market thread was gone before they
+/// came, and every close of the tracker lost up to a quarter of an hour of every character's map
+/// values (17.10.2026: with releases every 5 to 12 minutes, nothing of this PC's reached the
+/// server from 02:24 to 03:52). `engine_done` answers or hangs up when the engine is done; it is
+/// waited for at most `wait`.
+pub fn after_engine(engine_done: &Receiver<()>, wait: Duration, stop: impl FnOnce()) {
+    let _ = engine_done.recv_timeout(wait);
+    stop();
+}
+
 /// Ends the market thread and waits a moment for it (the waiting prices are saved).
 pub fn stop() {
     if let Some(h) = HANDLE.get() {
@@ -2167,6 +2184,54 @@ mod tests {
         assert!(st.server_running());
         // Before the market thread starts there is no server.
         assert!(HANDLE.get().is_some() || !server_running());
+    }
+
+    /// The end of the tracker: the engine closes the open pieces of map values on the way out
+    /// and hands them on, a moment after the window closed (its last tick ends first). Stopped
+    /// after it (`after_engine`), the market thread keeps them for the next start; stopped first,
+    /// as up to 1.3.129, it was gone before they came.
+    #[test]
+    fn map_values_closed_on_the_way_out_are_kept() {
+        let end = |after: bool| -> usize {
+            let dir = std::env::temp_dir().join(format!("grindwatch_market_end_{}_{}", std::process::id(), after));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            // Nowhere to send to: what waits stays waiting.
+            let cfg = MarketConfig { server_url: "http://127.0.0.1:9".into(), share_maps: true, ..Default::default() };
+            let worker = Worker::new(cfg, None, dir.clone());
+            let (tx, rx) = sync_channel(16);
+            let market = std::thread::spawn(move || worker.run(rx));
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let to_market = tx.clone();
+            let engine = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let now = chrono::Utc::now().timestamp();
+                let piece = Piece { map: "Prontera Field".into(), from: now - 600, to: now, loot_secs: 600.0, ..Default::default() };
+                let _ = to_market.send(Cmd::MapPieces(vec![("Khabib".into(), piece)]));
+                let _ = done_tx.send(());
+            });
+            let stop = move || {
+                let _ = tx.send(Cmd::Stop);
+                market.join().unwrap();
+            };
+            if after {
+                after_engine(&done_rx, ENGINE_FINISH, stop);
+            } else {
+                stop();
+            }
+            engine.join().unwrap();
+            let kept = mapshare::Queue::load(&dir.join(mapshare::QUEUE_FILE)).pending.len();
+            let _ = std::fs::remove_dir_all(&dir);
+            kept
+        };
+        assert_eq!(end(true), 1, "stopped after the engine: kept");
+        assert_eq!(end(false), 0, "stopped before it: lost");
+        // An engine that never started (the window failed) or died: no waiting.
+        let (gone_tx, gone) = std::sync::mpsc::channel::<()>();
+        drop(gone_tx);
+        let t = Instant::now();
+        after_engine(&gone, ENGINE_FINISH, || {});
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     fn obs(item: &str, price: u64, kind: StoreKind, map: &str, t: i64) -> Observation {
