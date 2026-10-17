@@ -288,9 +288,14 @@ fn foreign_names() -> &'static HashMap<String, &'static str> {
                 continue;
             }
             let e = by.entry(k).or_insert(Some(en));
-            if e.is_some_and(|o| o != en) {
-                *e = None;
-            }
+            *e = match *e {
+                // A star weapon's name is its plain weapon's with the star ("★ Kurzer Speer"):
+                // the plain weapon keeps it (see `game_names`), else a German store's Short
+                // Spear would be two items.
+                Some(o) if o != en && key(o) == key(en) && signed(o) != signed(en) => Some(if signed(o) { en } else { o }),
+                Some(o) if o != en => None,
+                other => other,
+            };
         }
         by.into_iter().filter_map(|(k, e)| e.map(|e| (k, e))).collect()
     })
@@ -686,6 +691,10 @@ mod tests {
             assert_eq!(p.game_item(plain).as_deref(), Some(plain), "{star}");
         }
         assert_eq!(p.game_item_starting("★ Short Spear Craf").as_deref(), Some("★ Short Spear Crafting Token"));
+        // The other languages of the client: the plain weapon, not none of the two.
+        for (n, en) in [("Kurzer Speer", "Short Spear"), ("Lance courte", "Short Spear"), ("Kısa Mızrak", "Short Spear"), ("Stilett", "Stiletto"), ("Estilete", "Stiletto")] {
+            assert_eq!(p.foreign_item(n).as_deref(), Some(en), "{n}");
+        }
     }
 
     #[test]
