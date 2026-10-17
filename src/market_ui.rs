@@ -732,7 +732,127 @@ fn status(st: &MarketState) -> (&'static str, Color32, String) {
     }
 }
 
+/// Other trackers count as "da" this long after they were last heard of (their update line
+/// answers every minute, uploads come with every store).
+const HEARD_RECENT: i64 = 15 * 60;
+
+/// The light for downloads and updates on the server's PC: whether players come in through
+/// Tailscale Funnel, as the watch saw it from outside (`funnel::watch`, every two minutes); colour
+/// and what it means.
+fn download_light(l: &market::ServerLights) -> (Color32, String) {
+    if !matches!(l.server, ServerStatus::Running { .. }) {
+        return (BAD, "Download und Updates: aus. Der Marktserver auf diesem PC läuft nicht, also bekommen Spieler weder die Downloadseite noch Updates noch Preise.".into());
+    }
+    match &l.funnel {
+        FunnelState::Public(url) => match &l.reach {
+            Reach::Up { at, reached, of } if reached >= of => (
+                GOOD,
+                format!("Download und Updates: von außen erreichbar. Um {} von außen geprüft, so wie Spieler {} aufrufen: alle {} Ingress-Adressen von Tailscale antworten.", funnel::hm(*at), url, of),
+            ),
+            Reach::Up { at, reached, of } => (
+                WARN,
+                format!("Download und Updates: nur teilweise erreichbar. Um {} antworteten {} von {} Ingress-Adressen von Tailscale; wer gerade eine der anderen bekommt, kommt nicht durch.", funnel::hm(*at), reached, of),
+            ),
+            Reach::Down { since, why, healed } => (
+                BAD,
+                format!(
+                    "Download und Updates: von außen nicht erreichbar seit {}. Spieler bekommen {} nicht: keine Downloads, keine Updates, keine Preise. Zuletzt: {}. {} Verlauf in {} im Datenordner.",
+                    funnel::hm(*since),
+                    url,
+                    why,
+                    match healed {
+                        Some(at) => format!("Tailscale Funnel um {} neu eingerichtet.", funnel::hm(*at)),
+                        None => "Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt.".to_string(),
+                    },
+                    funnel::WATCH_LOG
+                ),
+            ),
+            Reach::Unknown { at, why } => (MUTED, format!("Download und Updates: um {} von außen nicht prüfbar ({}). Das sagt nichts über Funnel.", funnel::hm(*at), why)),
+            Reach::Unchecked => (MUTED, format!("Download und Updates: unter {} noch nicht von außen geprüft (das erste Mal 2 Minuten nach dem Start).", url)),
+        },
+        FunnelState::Off | FunnelState::Starting => (MUTED, "Download und Updates: Tailscale Funnel wird gerade eingerichtet.".into()),
+        other => (BAD, format!("Download und Updates: von außen nicht erreichbar. {}.", funnel::describe(other))),
+    }
+}
+
+/// The light for the market server inside this tracker; colour and what it means. `now`: Unix
+/// seconds.
+fn server_light(l: &market::ServerLights, now: i64) -> (Color32, String) {
+    match &l.server {
+        ServerStatus::Running { stored, .. } => {
+            let recent = l.heard.iter().filter(|&&t| now - t <= HEARD_RECENT).count();
+            let last = l.last_heard.map_or_else(|| "noch keiner".to_string(), |t| format!("der letzte {}", ago(t)));
+            (
+                GOOD,
+                format!(
+                    "Marktserver: läuft auf diesem PC, {} Preise gespeichert. Tracker anderer Spieler, die sich in den letzten 15 Minuten gemeldet haben: {} ({}).",
+                    fmt_int(*stored),
+                    recent,
+                    last
+                ),
+            )
+        }
+        ServerStatus::Failed(e) => (BAD, format!("Marktserver: startet nicht ({}). Spieler bekommen keine Downloads, keine Updates und keine Preise.", e)),
+        ServerStatus::Off => (MUTED, "Marktserver: startet gerade.".into()),
+    }
+}
+
+/// What a light shows inside.
+#[derive(Clone, Copy)]
+enum LightGlyph {
+    Download,
+    Server,
+}
+
 impl App {
+    /// The two lights in the header, only on the PC with the market server: downloads and
+    /// updates from outside, and the market server itself. A click opens the market page with
+    /// the whole story.
+    pub(super) fn server_lights(&mut self, ui: &mut egui::Ui) {
+        let Some(l) = market::server_lights() else { return };
+        let now = chrono::Utc::now().timestamp();
+        // Right to left: the server, then downloads to its left.
+        let lights = [(LightGlyph::Server, server_light(&l, now)), (LightGlyph::Download, download_light(&l))];
+        for (glyph, (color, tip)) in lights {
+            if Self::light(ui, glyph, color).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.show_market = true;
+                self.show_prices = false;
+                self.notify = None;
+            }
+        }
+        // The watch looks every two minutes; the colour follows without other reasons to paint.
+        ui.ctx().request_repaint_after(Duration::from_secs(10));
+    }
+
+    /// One light: a lamp in its colour with a soft glow, the glyph cut out of it.
+    fn light(ui: &mut egui::Ui, glyph: LightGlyph, color: Color32) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(7), SURFACE);
+        }
+        let c = r.center();
+        p.circle_filled(c, 10.5, color.gamma_multiply(0.22));
+        p.circle_filled(c, 8.0, color);
+        let s = Stroke::new(1.7, BG);
+        match glyph {
+            LightGlyph::Download => {
+                // An arrow pointing down.
+                p.line_segment([c + Vec2::new(0.0, -4.6), c + Vec2::new(0.0, 3.4)], s);
+                p.line_segment([c + Vec2::new(-3.4, 0.2), c + Vec2::new(0.0, 3.6)], s);
+                p.line_segment([c + Vec2::new(3.4, 0.2), c + Vec2::new(0.0, 3.6)], s);
+            }
+            LightGlyph::Server => {
+                // Two units of a server rack, each with its lamp.
+                for y in [-2.3, 2.3] {
+                    p.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, y), Vec2::new(8.6, 3.2)), CornerRadius::same(1), BG);
+                    p.circle_filled(c + Vec2::new(2.4, y), 0.9, color);
+                }
+            }
+        }
+        resp
+    }
+
     /// The market button in the header: a small stall with an awning.
     pub(super) fn market_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
@@ -3102,6 +3222,70 @@ mod tests {
         );
         st.funnel_reach = Reach::Down { since: now - 30, why: "185.40.234.37: keine Antwort".into(), healed: None };
         assert!(outage_text(url, &st.funnel_reach).unwrap().1.contains("Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt."));
+    }
+
+    /// The two lights in the header: only on the PC with the market server; downloads green while
+    /// the watch reaches every ingress, yellow for some, red for none (the evening of 2026-10-17)
+    /// or with the server down; the server red when it does not start.
+    #[test]
+    fn the_lights_of_the_server_pc() {
+        let url = "https://pc.tail1a2b3c.ts.net";
+        let now = chrono::Utc::now().timestamp();
+        let mut st = MarketState { server: ServerStatus::Running { addr: "127.0.0.1:8787".into(), stored: 1234 }, funnel: FunnelState::Public(url.into()), ..Default::default() };
+        st.cfg.install_id = "eigene".into();
+        let row = |install: &str, last_seen: i64| grindwatch::market_server::InstallRow { install: install.into(), last_seen, ..Default::default() };
+        st.installs = vec![row("eigene", now), row("a", now - 300), row("b", now - 3600)];
+        assert_eq!(st.server_lights(), None, "players' trackers show none");
+        st.cfg.server_on = true;
+        let l = st.server_lights().unwrap();
+        assert_eq!((l.heard.len(), l.last_heard), (2, Some(now - 300)), "the own tracker does not count");
+
+        let (color, tip) = server_light(&l, now);
+        assert_eq!(color, GOOD);
+        assert!(tip.contains("1.234 Preise gespeichert") && tip.contains("in den letzten 15 Minuten gemeldet haben: 1 (der letzte vor 5 Min.)"), "{tip}");
+        assert_eq!(download_light(&l).0, MUTED, "not looked from outside yet");
+
+        let light = |reach: Reach| {
+            let mut s = st.clone();
+            s.funnel_reach = reach;
+            download_light(&s.server_lights().unwrap())
+        };
+        let (color, tip) = light(Reach::Up { at: now, reached: 3, of: 3 });
+        assert_eq!(color, GOOD);
+        assert!(tip.contains("von außen erreichbar") && tip.contains("alle 3 Ingress-Adressen"), "{tip}");
+        let (color, tip) = light(Reach::Up { at: now, reached: 1, of: 3 });
+        assert_eq!(color, WARN);
+        assert!(tip.contains("1 von 3"), "{tip}");
+        let (color, tip) = light(Reach::Down { since: now - 600, why: "176.58.88.82: keine Verbindung".into(), healed: Some(now - 540) });
+        assert_eq!(color, BAD);
+        assert!(tip.contains(&format!("nicht erreichbar seit {}", funnel::hm(now - 600))) && tip.contains("176.58.88.82: keine Verbindung"), "{tip}");
+        assert_eq!(light(Reach::Unknown { at: now, why: "öffentliches DNS nicht erreichbar".into() }).0, MUTED, "no look possible says nothing");
+
+        // Funnel not set up, or the server down: no downloads either.
+        st.funnel = FunnelState::NotConnected;
+        assert_eq!(download_light(&st.server_lights().unwrap()).0, BAD);
+        st.server = ServerStatus::Failed("Port 8787 belegt".into());
+        let l = st.server_lights().unwrap();
+        assert_eq!(download_light(&l).0, BAD);
+        let (color, tip) = server_light(&l, now);
+        assert_eq!(color, BAD);
+        assert!(tip.contains("startet nicht (Port 8787 belegt)"), "{tip}");
+
+        // As the header shows them, beside the market button (`GRINDWATCH_UI_SHOT=<file.png>`
+        // gives `<file>.lampen.png`): green, yellow, red, grey.
+        let img = draw_offscreen(240.0, 3, |ui| {
+            for color in [GOOD, WARN, BAD, MUTED] {
+                ui.horizontal(|ui| {
+                    App::light(ui, LightGlyph::Download, color);
+                    App::light(ui, LightGlyph::Server, color);
+                    App::market_button(ui, false);
+                });
+            }
+        });
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("lampen.png"), &img).unwrap();
+        }
+        assert!(img.h > 4 * 28, "four rows drawn: {} px", img.h);
     }
 
     #[test]
