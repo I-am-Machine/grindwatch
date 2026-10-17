@@ -3983,6 +3983,9 @@ impl Engine {
         // for the next start (every update restarts the tracker).
         self.finish_market();
         self.save_held(true);
+        if crate::grabber::pictures() {
+            self.testlauf_report();
+        }
         if self.classes_dirty {
             let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
         }
@@ -3998,6 +4001,38 @@ impl Engine {
         if self.needs.dirty {
             let _ = self.needs.save(&needs_path());
         }
+    }
+
+    /// The test run on pictures (`--testlauf`): what the tracker made of each window, for the
+    /// tests of the program (`tests/market_exe.rs`), in `testlauf-ergebnis.json` in the data
+    /// folder: the character, its level, map and autohunt, the EXP lines and kills counted, the
+    /// pickups, HP, SP and weight, as the window would show them.
+    fn testlauf_report(&self) {
+        let clients: Vec<serde_json::Value> = self
+            .order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| Some((i, self.clients.get(id)?)))
+            .map(|(i, c)| {
+                let st = &c.stats;
+                serde_json::json!({
+                    "window": i + 1,
+                    "name": c.name,
+                    "level": c.level,
+                    "map": c.map,
+                    "autohunt": c.autohunt.map(|a| a == AutoHunt::On),
+                    "exp_lines": st.rt.session.lines,
+                    "base_exp": st.rt.session.base,
+                    "job_exp": st.rt.session.job,
+                    "kills": c.exp_session.max(c.kill_session),
+                    "loot": st.loot.iter().map(|(item, (n, _))| serde_json::json!([item, n])).collect::<Vec<_>>(),
+                    "hp": c.hp.map(|v| [v.cur, v.max]),
+                    "sp": c.sp.map(|v| [v.cur, v.max]),
+                    "weight": c.weight.map(|(cur, max, _)| [cur, max]),
+                })
+            })
+            .collect();
+        let _ = std::fs::write(data_dir().join("testlauf-ergebnis.json"), serde_json::to_string_pretty(&clients).unwrap_or_default());
     }
 
     /// The frame rate of every client (`fpswatch`): the pictures each showed since the last tick.

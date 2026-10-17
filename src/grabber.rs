@@ -17,6 +17,11 @@ pub fn use_pictures() {
     FAKE.store(true, Ordering::SeqCst);
 }
 
+/// Whether this run is the test run on pictures (`use_pictures`).
+pub fn pictures() -> bool {
+    FAKE.load(Ordering::SeqCst)
+}
+
 #[derive(Clone, Debug)]
 pub struct GameWin {
     pub id: isize,
