@@ -981,7 +981,7 @@ mod tests {
             format!(
                 "@echo off\r\nif \"%1\"==\"status\" (\r\n  echo {{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}\r\n  exit /b 0\r\n)\r\n>>\"%~dp0calls\" echo %*\r\nif \"%2\"==\"reset\" ({})\r\n{}\r\necho Available on the internet:\r\necho https://pc.tail1a2b3c.ts.net/\r\nexit /b 0\r\n",
                 if reset_fails { "echo error: serve config denied 1>&2 & exit /b 1" } else { "exit /b 0" },
-                if hangs { "ping -n 31 127.0.0.1 >nul" } else { "rem" }
+                if hangs { "ping -n 91 127.0.0.1 >nul" } else { "rem" }
             ),
         );
         #[cfg(not(windows))]
@@ -990,7 +990,7 @@ mod tests {
             format!(
                 "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"BackendState\":\"Running\",\"Self\":{{\"DNSName\":\"pc.tail1a2b3c.ts.net.\"}}}}'; exit 0; fi\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\nif [ \"$2\" = reset ]; then {}; fi\n{}\necho 'Available on the internet:'; echo 'https://pc.tail1a2b3c.ts.net/'\n",
                 if reset_fails { "echo 'error: serve config denied' >&2; exit 1" } else { "exit 0" },
-                if hangs { "sleep 30" } else { ":" }
+                if hangs { "sleep 90" } else { ":" }
             ),
         );
         std::fs::write(&p, script).unwrap();
@@ -1032,7 +1032,9 @@ mod tests {
         let cli = fake_cli("hangs", false, true);
         let t = Instant::now();
         let (state, name) = open_with(&cli, 8787, Duration::from_secs(2), Duration::from_secs(2), &|_| {});
-        assert!(t.elapsed() < Duration::from_secs(15), "gives up after the wait, not at the end: {:?}", t.elapsed());
+        // The stand-in hangs 90 s. In the release's test run (every test program at once) giving
+        // up took 22.7 s once (18.10.2026), against 15 s allowed then.
+        assert!(t.elapsed() < Duration::from_secs(45), "gives up after the wait, not at the end: {:?}", t.elapsed());
         assert_eq!(state, FunnelState::Failed("Tailscale Funnel ohne Antwort".into()));
         assert_eq!(watch_target(&state, name), Some(("https://pc.tail1a2b3c.ts.net".into(), false)));
         // Answered: watched as confirmed.

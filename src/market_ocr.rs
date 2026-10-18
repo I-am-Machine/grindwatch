@@ -10558,9 +10558,11 @@ pub(crate) mod tests {
         stems.sort();
         assert!(stems.len() >= 300, "{} Aufnahmen", stems.len());
         let mut differ = Vec::new();
-        for (n, stem) in stems.iter().enumerate() {
+        for stem in &stems {
             let (img, lines) = capture(stem);
-            let percent = if n % 2 == 0 { 130 } else { 117 };
+            // By the name, not by the place in the folder: a picture added by another session
+            // (nine on 18.10.2026 at 11:47) moved every later one to the other setting.
+            let percent = if stem.bytes().map(u32::from).sum::<u32>() % 2 == 0 { 130 } else { 117 };
             let (w, h) = (img.w * percent / 100, img.h * percent / 100);
             let big = crate::uiscale::as_the_game(&img, w, h, 0..0, 0.0);
             let s = crate::uiscale::Stretch { inner: (img.w, img.h), outer: (w, h), steps: (32, 32) };
@@ -10573,9 +10575,12 @@ pub(crate) mod tests {
                 let slots = info.as_ref().filter(|_| there).and_then(|i| read_slots(pic, &i.anchor, i.cards.len()));
                 format!("{band:?}\n{prices:?}\n{search:?}\n{info:?}\n{slots:?}")
             };
-            // The cursor's tooltip over a slot ("INT +1") is not read from the undone picture
-            // at 117 %, so that one read tells no slots; the next read without the tooltip does.
-            if read(&img, &mut db) != read(&back, &mut db) && stem != "1017-2248342-w0" {
+            // The cursor's tooltip over a slot ("INT +1", "MHP +100") is not read from the
+            // undone picture at 117 %, so that one read tells no slots; the next read without
+            // the tooltip does. Every other picture reads the same at 130 and at 117 % (all 400
+            // measured at both on 18.10.2026).
+            let tooltip = ["1017-2248342-w0", "1017-2248380-w0"].contains(&stem.as_str()) && percent == 117;
+            if read(&img, &mut db) != read(&back, &mut db) && !tooltip {
                 differ.push(format!("{stem} ({percent} %)"));
             }
         }

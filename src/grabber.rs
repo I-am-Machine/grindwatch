@@ -208,12 +208,13 @@ impl Grabber {
         }
     }
 
-    /// What the pixels of window `id` say about its game's UI scaling (`uiscale::detect` on
-    /// its whole picture as captured). `None` when it cannot be captured.
+    /// What the pixels of window `id` say about its game's UI scaling (`uiscale::detect_held` on
+    /// its whole picture as captured, with the stretch it is read with now). `None` when it
+    /// cannot be captured.
     pub fn detect_stretch(&mut self, id: isize) -> Option<Verdict> {
         let (w, h) = self.outer_size(id)?;
         let frame = self.grab_raw(id, 0, 0, w, h)?;
-        Some(grindwatch::uiscale::detect(&frame))
+        Some(grindwatch::uiscale::detect_held(&frame, self.stretch_of(id)))
     }
 
     /// The size of window `id` as captured (its client area), stretched or not.

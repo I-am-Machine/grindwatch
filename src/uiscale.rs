@@ -731,12 +731,32 @@ fn best_along(img: &Rgba, along_x: bool, candidates: &[u32]) -> Option<(u32, f64
 /// how: inner widths for every setting from 101 to 200 % are tried along the rows with the most
 /// detail, then inner heights near the same factor along the columns.
 pub fn detect(img: &Rgba) -> Verdict {
+    detect_held(img, None)
+}
+
+/// [`detect`] for a window whose pictures are undone by `held` already: that stretch, height and
+/// graphics card's steps as they are, holds while its inner width is still the one that fits
+/// best, whatever the gap to the next. In a dark cave with little fine detail other widths fit
+/// nearly as well: -Sandra- at 130 % (18.10.2026, Nordfeld Cave 2F) left 1.11 to 1.15 at 1476
+/// and 1.43 to 1.54 at 1845, a gap of 1.3, and every third or fourth picture was told "100 %";
+/// two such looks in a row took the stretch away, nothing was read any more, and she was "nicht
+/// im Spiel" until the next look a minute later, many times a day and each time for one to
+/// three minutes (live the same morning: 8 of 42 of her pictures told "100 %", each with 1476
+/// still the best width). The best width of a picture at 100 % falls anywhere: seven clients at
+/// 100 % the same minutes had it between 1586 and 1899, picture by picture, never at 1476 or
+/// 1640. The height (1106 or 1107) and the steps (32 or 64 along x at 117 %: OnlySage 31 and
+/// 11 times) wobble between pictures of the same setting: each change of them was a new
+/// stretch, which cleared the window's places and chat boxes.
+pub fn detect_held(img: &Rgba, held: Option<Stretch>) -> Verdict {
     if img.w < 320 || img.h < 240 {
         return Verdict::Unknown;
     }
     let Some((iw, mx, nx, sx)) = best_along(img, true, &widths(img.w)) else {
         return Verdict::Unknown;
     };
+    if let Some(stretch) = held.filter(|s| s.outer == (img.w, img.h) && s.inner.0.abs_diff(iw) <= 1 && mx <= MAX_MISFIT) {
+        return Verdict::Stretched { stretch, misfit: mx, next: nx };
+    }
     if mx > MAX_MISFIT || nx < mx * APART {
         return Verdict::Plain { best: mx };
     }
@@ -863,6 +883,45 @@ mod tests {
             // A value the window's bar hides now and then stays unread; what is read is exact.
             assert!(pair(v.hp).is_none_or(|h| h == hp) && pair(v.sp).is_none_or(|s| s == sp) && v.weight.is_none_or(|w| w == weight), "{name}: {:?}", (pair(v.hp), pair(v.sp), v.weight));
             assert!(v.weight.is_some(), "{name}");
+        }
+    }
+
+    /// -Sandra- at 130 % in Nordfeld Cave 2F (18.10.2026 11:48, captured while her tracker kept
+    /// counting her "nicht im Spiel"): 1476 fits her dark cave best (1.11, 1.13), 1845 nearly as
+    /// well (1.45, 1.43), and the picture alone is told 100 %. Held, the stretch stays as it was,
+    /// height and graphics card's steps too, and her Basic Information window reads from it;
+    /// OnlySage at 117 % the same minute, told with steps of 64 along x after 32 before, keeps
+    /// the 32 held. Held for another window size or another width, a picture at 100 % or a
+    /// loading screen, nothing is kept.
+    #[test]
+    fn a_held_stretch_stays_while_its_width_fits_best() {
+        crate::skip_without_fixtures!();
+        let held = Stretch { inner: (1476, 1106), outer: (1920, 1440), steps: (32, 32) };
+        for name in ["uiskalierung_130_sandra_hoehle.png", "uiskalierung_130_sandra_hoehle_2.png"] {
+            let frame = fixture(name);
+            assert!(matches!(detect(&frame), Verdict::Plain { .. }), "{name}: the picture alone {:?}", detect(&frame));
+            let Verdict::Stretched { stretch, misfit, .. } = detect_held(&frame, Some(held)) else { panic!("{name}: {:?}", detect_held(&frame, Some(held))) };
+            assert!(stretch == held && misfit < 1.3, "{name}: {stretch:?} {misfit}");
+            let wobbled = Stretch { inner: (1476, 1107), steps: (64, 32), ..held };
+            assert!(matches!(detect_held(&frame, Some(wobbled)), Verdict::Stretched { stretch, .. } if stretch == wobbled), "{name}");
+            let window = held.grab(0, 0, 300, 180, None, |x, y, w, h| Some(frame.crop(x as i32, y as i32, w, h))).unwrap().0;
+            let window = crate::basicinfo::undim(&window).into_owned();
+            assert_eq!(crate::basicinfo::pixel_name(&window, false), Some(Some(crate::testdata::real("-Bianca-"))), "{name}");
+            let other_size = Stretch { inner: (1476, 830), outer: (1920, 1080), ..held };
+            let other_width = Stretch { inner: (1640, 1230), ..held };
+            for other in [other_size, other_width] {
+                assert!(matches!(detect_held(&frame, Some(other)), Verdict::Plain { .. }), "{name}: {other:?}");
+            }
+        }
+        let sage = fixture("uiskalierung_117_stufen.png");
+        let Verdict::Stretched { stretch, .. } = detect(&sage) else { panic!("{:?}", detect(&sage)) };
+        assert_eq!((stretch.inner, stretch.steps), ((1640, 1230), (64, 32)), "the picture alone");
+        let held_117 = Stretch { inner: (1640, 1230), outer: (1920, 1440), steps: (32, 32) };
+        assert!(matches!(detect_held(&sage, Some(held_117)), Verdict::Stretched { stretch, .. } if stretch == held_117));
+        for name in ["uiskalierung_100.png", "lobby_loading.png"] {
+            for h in [held, held_117] {
+                assert!(matches!(detect_held(&fixture(name), Some(h)), Verdict::Plain { .. }), "{name}: {h:?}");
+            }
         }
     }
 

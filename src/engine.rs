@@ -1599,9 +1599,10 @@ struct Client {
     /// interface larger than 1:1 (`display_report`).
     display_reported: bool,
     /// The game's UI scaling as the pixels tell it (`uiscale`): the stretch its pictures are
-    /// undone by (the grabber's), a different verdict waiting for its second look, and when the
-    /// pixels are looked at next.
+    /// undone by (the grabber's), since when, a different verdict waiting for its second look,
+    /// and when the pixels are looked at next.
     stretch: Option<grindwatch::uiscale::Stretch>,
+    stretch_since: f64,
     stretch_seen: Option<(Option<grindwatch::uiscale::Stretch>, u32)>,
     stretch_check_at: f64,
     /// When the window was found, for hints about what never showed up in it.
@@ -1869,6 +1870,7 @@ impl Client {
             display_seen: display::Persist::default(),
             display_reported: false,
             stretch: None,
+            stretch_since: 0.0,
             stretch_seen: None,
             stretch_check_at: f64::NEG_INFINITY,
             lobby_seen: None,
@@ -2733,6 +2735,11 @@ fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f
         ),
         format!("HUD zuletzt gesehen: {}", ago(c.hud_at)),
         format!(
+            "UI-Skalierung des Spiels: {} seit {}",
+            c.stretch.map_or("100 % (keine erkannt)".to_string(), |s| format!("{} % (es zeichnet {} x {})", s.percent(), s.inner.0, s.inner.1)),
+            ago(c.stretch_since)
+        ),
+        format!(
             "Gemerkte Stellen: Map-Kasten {:?}, Minimap {:?}, Autohunt-Knöpfe {:?}, Basic Information {:?}",
             c.label_at.map(|(_, r)| r),
             c.minimap_at.map(|(_, p)| p),
@@ -2938,11 +2945,33 @@ fn stacked_png(frame: &Rgba, parts: &[(i32, i32, u32, u32)], coarse: bool) -> Op
 /// were.
 const DISPLAY_AFTER_SECS: f64 = 90.0;
 /// Seconds between looks at a window's pixels for the game's UI scaling (`check_stretch`): while
-/// the verdict holds, while another one waits for its second look, while the picture tells
-/// nothing.
+/// the verdict holds and the readers found the HUD with it, while it holds and they have not
+/// (since it was taken: a verdict under which nothing is read is put right within seconds, not
+/// a minute later; a lobby screen is looked at this often too), while another one waits for its
+/// second look, while the picture tells nothing.
 const STRETCH_HOLDS: f64 = 60.0;
+const STRETCH_UNREAD: f64 = 15.0;
 const STRETCH_AGAIN: f64 = 3.0;
 const STRETCH_UNKNOWN: f64 = 5.0;
+/// Seconds after the readers last found the HUD with the stretch held during which a loading
+/// screen or a fade (`Client::loading`) is not looked at for the setting: the stretch was right a
+/// moment ago, and such a picture tells nothing about it (the game may draw its loading picture
+/// 1:1, a plain verdict whose second look took the stretch away).
+const STRETCH_LOADING: f64 = 30.0;
+
+/// Seconds until the next look at the UI scaling of client `c` whose verdict held: a minute once
+/// the readers found the HUD with the stretch it has (`hud_at` after `stretch_since`), else
+/// `STRETCH_UNREAD`.
+fn stretch_holds_for(c: &Client) -> f64 {
+    if c.hud_at > c.stretch_since { STRETCH_HOLDS } else { STRETCH_UNREAD }
+}
+
+/// Whether the look at the UI scaling of client `c` due now waits: its last scan showed a
+/// loading screen or a fade (`loading`) less than `STRETCH_LOADING` seconds after the readers
+/// found the HUD with the stretch it has.
+fn stretch_look_waits(c: &Client, now: f64) -> bool {
+    c.hud_at > c.stretch_since && c.loading && now - c.hud_at < STRETCH_LOADING
+}
 
 /// Whether client `c` sends pieces of its picture now (`display_report`): in the game for
 /// `DISPLAY_AFTER_SECS` with its game's UI scaling on: told by its pixels and undone
@@ -4552,13 +4581,21 @@ impl Engine {
         perf::timed(Stage::Grabs, || self.grabber.grab(id, x, y, w, h))
     }
 
-    /// Looks at the pixels of window `id` for the game's UI scaling (`uiscale::detect`) when it
-    /// is due, and switches how the grabber reads the window: a stretch where none was at once
+    /// Looks at the pixels of window `id` for the game's UI scaling (`uiscale::detect_held`) when
+    /// it is due, and switches how the grabber reads the window: a stretch where none was at once
     /// (until then nothing of it could be read), another stretch or none again only when seen
-    /// twice in a row. Every `STRETCH_HOLDS` seconds while the verdict holds, `STRETCH_AGAIN`
-    /// while a new one waits, `STRETCH_UNKNOWN` while the picture tells nothing (white, black).
+    /// twice in a row. Every `STRETCH_HOLDS` seconds while the verdict holds and the readers found
+    /// the HUD with it, `STRETCH_UNREAD` while they have not, `STRETCH_AGAIN` while a new one
+    /// waits, `STRETCH_UNKNOWN` while the picture tells nothing (white, black, a loading screen
+    /// right after the HUD was read).
     fn check_stretch(&mut self, id: isize, now: f64) {
-        if !self.clients.get(&id).is_some_and(|c| now >= c.stretch_check_at && !c.minimized) {
+        let Some(c) = self.clients.get(&id).filter(|c| now >= c.stretch_check_at && !c.minimized) else {
+            return;
+        };
+        if stretch_look_waits(c, now) {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.stretch_check_at = now + STRETCH_UNKNOWN;
+            }
             return;
         }
         let t = Instant::now();
@@ -4575,7 +4612,7 @@ impl Engine {
         };
         if seen == c.stretch {
             c.stretch_seen = None;
-            c.stretch_check_at = now + STRETCH_HOLDS;
+            c.stretch_check_at = now + stretch_holds_for(c);
             return;
         }
         if c.stretch.is_some() && !matches!(c.stretch_seen, Some((s, _)) if s == seen) {
@@ -4584,7 +4621,7 @@ impl Engine {
             return;
         }
         let before = c.stretch;
-        (c.stretch, c.stretch_seen, c.stretch_check_at) = (seen, None, now + STRETCH_HOLDS);
+        (c.stretch, c.stretch_since, c.stretch_seen, c.stretch_check_at) = (seen, now, None, now + STRETCH_UNREAD);
         // Places found in the picture of the other size are gone.
         (c.basic_at, c.inv_at, c.equip_win, c.win_at, c.header_fp) = (None, None, None, (0, 0), None);
         c.chats = Default::default();
@@ -10204,6 +10241,29 @@ mod tests {
         assert_eq!(bare.log.last().map(String::as_str), Some(SCREEN_NO_PICTURE));
         c.loot_reported = true;
         assert!(!loot_report_due(&c, 1200.0), "once per run");
+    }
+
+    /// -Sandra- at 130 % (18.10.2026): two looks in a row that told her dark cave "100 %" took
+    /// the stretch away, and nothing was read until the next look a minute later. Now the next
+    /// look comes after `STRETCH_UNREAD` seconds while the readers have not found the HUD with
+    /// the stretch taken, a minute only once they have; a loading screen or fade right after the
+    /// HUD was read is not looked at, one that lasts may hide a wrong stretch and is.
+    #[test]
+    fn the_ui_scaling_is_looked_at_again_soon_while_nothing_is_read() {
+        let mut c = Client::new(7);
+        assert_eq!(stretch_holds_for(&c), STRETCH_UNREAD, "nothing read yet");
+        c.hud_at = 100.0;
+        assert_eq!(stretch_holds_for(&c), STRETCH_HOLDS);
+        c.stretch_since = 120.0;
+        assert_eq!(stretch_holds_for(&c), STRETCH_UNREAD, "a new verdict, nothing read with it yet");
+        c.hud_at = 125.0;
+        assert_eq!(stretch_holds_for(&c), STRETCH_HOLDS);
+        assert!(!stretch_look_waits(&c, 130.0), "the game to be seen");
+        c.loading = true;
+        assert!(stretch_look_waits(&c, 130.0));
+        assert!(!stretch_look_waits(&c, 125.0 + STRETCH_LOADING));
+        c.stretch_since = 126.0;
+        assert!(!stretch_look_waits(&c, 130.0), "nothing read with the stretch taken");
     }
 
     /// Helly, 17.10.2026: his game's UI scaling at 130 %, not one name was read and no picture
