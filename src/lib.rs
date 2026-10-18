@@ -46,6 +46,7 @@ pub mod logreport;
 pub mod diagreport;
 pub mod marketreport;
 pub mod market_server;
+pub mod partnerfeed;
 pub mod mapnames;
 pub mod mapshare;
 pub mod mapstay;

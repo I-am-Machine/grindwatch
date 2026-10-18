@@ -42,6 +42,8 @@
 //!   the test mode keeps a recording, so the replay and the balance of `examples/marktbilanz.rs`
 //!   run on it. Bodies up to [`RECORDING_BODY`]; the oldest days go beyond [`RECORDINGS_CAP`].
 //! - `GET /api/v1/health`.
+//! - Not asked for but sent: every offer stored, changed or removed goes to the sites listed in
+//!   `markt-weitergabe.json` next to the database (see [`crate::partnerfeed`], `docs/weitergabe.md`).
 //! - `GET /api/v1/update`: the version players update to; `GET /api/v1/update/wait?have=1.3.85`:
 //!   a tracker's update line, held until another version is on offer (see `wait_for_release`).
 //! `prices`, `history` and `offers` take `variant=1` with `card=…` and `affix=…` (as often as the
@@ -166,12 +168,14 @@ pub struct Options {
     pub test_time: Duration,
     /// Told after every upload of prices that stored or completed rows (see [`OnStored`]).
     pub on_stored: Option<OnStored>,
+    /// Told whenever the state of the feed to other sites changes (see `partnerfeed::Status`).
+    pub on_feed: Option<crate::partnerfeed::OnStatus>,
 }
 
 impl Options {
     pub fn new(bind: &str, db: PathBuf, key: &str) -> Self {
         let backup_dir = db.parent().map(|p| p.join("markt-sicherung"));
-        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME, on_stored: None }
+        Self { bind: bind.trim().to_string(), db, key: key.to_string(), limits: Limits::default(), backup_dir, version: env!("CARGO_PKG_VERSION").to_string(), test_time: TEST_TIME, on_stored: None, on_feed: None }
     }
 }
 
@@ -1352,6 +1356,40 @@ fn affix_text(affixes: &[String]) -> String {
         .join(AFFIX_SEP)
 }
 
+/// The log of changes of the offers for the feed to other sites (`partnerfeed`): the database
+/// itself writes it, with triggers on `obs`, so no insert, update or removal is missed, whoever
+/// makes it (the uploads, the repairs at the start, a hand-made `DELETE`). One row per offer with
+/// the number of its latest change (`seq`, counting up over the whole log); a removed offer keeps
+/// its row, so the sites hear of it. Where each site stands in it is in `partners` (`url`, the
+/// last change it took, offers taken all told, when). An update of a column the sites never get
+/// (`reader`, `checked`, `piece`) and an update that changes nothing are no change.
+/// The first time (a database of 1.3.203 or older) every offer there is goes in, in the order it
+/// was stored: a site seen for the first time gets the whole market.
+fn feed_log(conn: &Connection) -> Result<(), String> {
+    let fresh = !conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
+    let next = "(SELECT ifnull(max(seq), 0) + 1 FROM feed)";
+    let changed = ["item", "kind", "price", "amount", "map", "server", "seen_at", "shop", "merchant", "affixes", "cards", "source", "pos_x", "pos_y", "enchants", "slots"];
+    let when = changed.iter().map(|c| format!("NEW.{c} IS NOT OLD.{c}")).collect::<Vec<_>>().join(" OR ");
+    conn.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS feed (obs INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS feed_seq ON feed(seq);
+         CREATE TABLE IF NOT EXISTS partners (url TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, last_ok INTEGER);
+         {seed}
+         CREATE TRIGGER IF NOT EXISTS feed_insert AFTER INSERT ON obs BEGIN
+             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         END;
+         CREATE TRIGGER IF NOT EXISTS feed_update AFTER UPDATE OF {cols} ON obs WHEN {when} BEGIN
+             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         END;
+         CREATE TRIGGER IF NOT EXISTS feed_delete AFTER DELETE ON obs BEGIN
+             INSERT OR REPLACE INTO feed (obs, seq) VALUES (OLD.id, {next});
+         END;",
+        seed = if fresh { "INSERT OR IGNORE INTO feed (obs, seq) SELECT id, id FROM obs;" } else { "" },
+        cols = changed.join(", "),
+    ))
+    .map_err(|e| e.to_string())
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Db, String> {
         if let Some(dir) = path.parent() {
@@ -1432,6 +1470,7 @@ impl Db {
              CREATE UNIQUE INDEX IF NOT EXISTS obs_once_piece ON obs(item_key, kind, price, map, server, shop, merchant, hour, piece);",
         )
         .map_err(|e| e.to_string())?;
+        feed_log(&conn)?;
         clean_up(&conn, path)?;
         full_map_names(&conn, path)?;
         gear_needs_window(&conn, path)?;
@@ -1820,6 +1859,73 @@ impl Db {
 
     pub fn count(&self) -> u64 {
         self.conn.query_row("SELECT COUNT(*) FROM obs", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64)
+    }
+
+    /// The changes of the offers after the change `seq` (see [`feed_log`]), oldest first, at most
+    /// `limit`: each offer as it is now, `row: None` for one removed.
+    pub fn feed_after(&self, seq: i64, limit: usize) -> Result<Vec<crate::partnerfeed::Change>, String> {
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT f.seq, f.obs, o.item, o.kind, o.price, o.amount, o.map, o.server, o.seen_at, o.shop, o.merchant, o.affixes, o.cards, o.source, o.pos_x, o.pos_y, o.enchants, o.slots
+                 FROM feed f LEFT JOIN obs o ON o.id = f.obs WHERE f.seq > ?1 ORDER BY f.seq LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map(params![seq, limit.min(i64::MAX as usize) as i64], |r| {
+                let item: Option<String> = r.get(2)?;
+                let row = match item {
+                    None => None,
+                    Some(item) => Some(crate::partnerfeed::Row {
+                        item,
+                        kind: if r.get::<_, i64>(3)? == kind_code(StoreKind::Buying) { StoreKind::Buying } else { StoreKind::Vending },
+                        price: r.get::<_, i64>(4)?.max(0) as u64,
+                        amount: r.get::<_, Option<i64>>(5)?.and_then(|a| u32::try_from(a).ok()),
+                        map: r.get(6)?,
+                        server: r.get(7)?,
+                        seen_at: r.get(8)?,
+                        shop: r.get(9)?,
+                        merchant: r.get(10)?,
+                        affixes: split_list(&r.get::<_, String>(11)?),
+                        cards: split_list(&r.get::<_, String>(12)?),
+                        source: r.get(13)?,
+                        pos: cell(r.get(14)?, r.get(15)?),
+                        enchants: r.get::<_, Option<String>>(16)?.map(|e| split_list(&e)),
+                        slots: r.get::<_, Option<String>>(17)?.map(|e| split_list(&e)),
+                    }),
+                };
+                Ok(crate::partnerfeed::Change { seq: r.get(0)?, id: r.get(1)?, row })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Changes after the change `seq`.
+    pub fn feed_waiting(&self, seq: i64) -> Result<u64, String> {
+        self.conn.query_row("SELECT COUNT(*) FROM feed WHERE seq > ?1", params![seq], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u64).map_err(|e| e.to_string())
+    }
+
+    /// A site's place in the log of changes (0: none sent yet, so it gets everything), the offers
+    /// it took all told and when it last did.
+    pub fn partner_place(&self, url: &str) -> Result<(i64, u64, Option<i64>), String> {
+        self.conn
+            .query_row("SELECT seq, sent, last_ok FROM partners WHERE url = ?1", params![url.trim()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?.max(0) as u64, r.get::<_, Option<i64>>(2)?)))
+            .optional()
+            .map(|p| p.unwrap_or((0, 0, None)))
+            .map_err(|e| e.to_string())
+    }
+
+    /// The site took the changes up to `seq`, `offers` of them offers: its place moves there.
+    /// Never back: two feeds of one database at once (the program restarting) may answer late.
+    pub fn partner_sent(&self, url: &str, seq: i64, offers: u64, now: i64) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO partners (url, seq, sent, last_ok) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(url) DO UPDATE SET seq = max(seq, excluded.seq), sent = sent + excluded.sent, last_ok = excluded.last_ok",
+                params![url.trim(), seq, offers as i64, now],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// Checks and stores the prices of one upload. The same store row seen by several players
@@ -2462,7 +2568,9 @@ impl RateLimiter {
 // HTTP
 
 struct Shared {
-    db: Mutex<Db>,
+    db: Arc<Mutex<Db>>,
+    /// The feed to other sites, woken after every stored upload.
+    feed: crate::partnerfeed::Feed,
     key: String,
     limits: Limits,
     rate: Mutex<RateLimiter>,
@@ -2507,8 +2615,11 @@ impl Server {
         let db = Db::open(&opts.db).map_err(|e| format!("Datenbank {}: {}", opts.db.display(), e))?;
         let listener = TcpListener::bind(opts.bind.as_str()).map_err(|e| format!("{} lässt sich nicht öffnen: {}", opts.bind, e))?;
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let db = Arc::new(Mutex::new(db));
+        let feed = crate::partnerfeed::Feed::start(opts.db.parent().map(std::path::Path::to_path_buf).unwrap_or_default(), db.clone(), opts.version.clone(), opts.on_feed.clone());
         let shared = Arc::new(Shared {
-            db: Mutex::new(db),
+            db,
+            feed,
             key: opts.key.clone(),
             limits: opts.limits.clone(),
             rate: Mutex::new(RateLimiter::default()),
@@ -2563,7 +2674,13 @@ impl Server {
         self.shared.db.lock().ok().and_then(|d| d.installs(chrono::Utc::now().timestamp()).ok()).unwrap_or_default()
     }
 
+    /// Switches the feed to the site `name` on or off (`partnerfeed::Feed::switch`).
+    pub fn switch_partner(&self, name: &str, on: bool) {
+        self.shared.feed.switch(name, on);
+    }
+
     pub fn stop(mut self) {
+        self.shared.feed.stop();
         self.shared.stop.store(true, Ordering::SeqCst);
         // Wakes the accept loop, which then sees the flag.
         let wake = if self.addr.ip().is_unspecified() { SocketAddr::new(IpAddr::from([127, 0, 0, 1]), self.addr.port()) } else { self.addr };
@@ -3110,9 +3227,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 db.insert_from(&up.install, &up.client, &up.observations, unix)
             }) {
                 Ok(rep) => {
-                    // The database is free again: the market page may ask at once.
+                    // The database is free again: the market page may ask at once, and what is new
+                    // or more complete goes to the other sites.
                     if let Some(f) = shared.on_stored.as_ref().filter(|_| !rep.items.is_empty()) {
                         (f.0)(rep.accepted as u64, &rep.items);
+                    }
+                    if !rep.items.is_empty() {
+                        shared.feed.poke();
                     }
                     Response::json(200, &rep)
                 }
@@ -3439,7 +3560,7 @@ mod tests {
     }
 
     fn opts(tag: &str, key: &str, limits: Limits) -> Options {
-        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME, on_stored: None }
+        Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME, on_stored: None, on_feed: None }
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
@@ -5816,6 +5937,327 @@ mod tests {
         // Under its full name since 1.3.172, its maker's in it (no options).
         let offers = db.offers("AlixFey's Embryo", 7, "", now, 60).unwrap().unwrap();
         assert_eq!(offers.iter().map(|x| x.affixes.clone()).collect::<Vec<_>>(), [Vec::<String>::new()]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A request a site of the feed's tests got, and what it answered.
+    struct SiteRequest {
+        headers: HashMap<String, String>,
+        body: Vec<u8>,
+        status: u16,
+    }
+
+    impl SiteRequest {
+        fn json(&self) -> serde_json::Value {
+            serde_json::from_slice(&self.body).unwrap()
+        }
+        fn ids(&self) -> Vec<i64> {
+            self.json()["offers"].as_array().unwrap().iter().map(|o| o["id"].as_i64().unwrap()).collect()
+        }
+    }
+
+    type Answer = Box<dyn FnMut(&serde_json::Value) -> (u16, String) + Send>;
+
+    /// A site for the feed (`partnerfeed`) on this PC: keeps every request, answers as `answer`
+    /// says (`{"ok":true}` unless set otherwise).
+    struct Site {
+        url: String,
+        got: Arc<Mutex<Vec<SiteRequest>>>,
+        answer: Arc<Mutex<Answer>>,
+    }
+
+    impl Site {
+        fn start() -> Site {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/market-api/ingest.php", l.local_addr().unwrap());
+            let got: Arc<Mutex<Vec<SiteRequest>>> = Default::default();
+            let answer: Arc<Mutex<Answer>> = Arc::new(Mutex::new(Box::new(|_| (200, r#"{"ok":true}"#.to_string()))));
+            let (g, a) = (got.clone(), answer.clone());
+            std::thread::spawn(move || {
+                for c in l.incoming() {
+                    let Ok(mut c) = c else { continue };
+                    let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+                    let (mut buf, mut b) = (Vec::new(), [0u8; 8192]);
+                    let head_end = loop {
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(i + 4);
+                        }
+                        match c.read(&mut b) {
+                            Ok(n) if n > 0 => buf.extend_from_slice(&b[..n]),
+                            _ => break None,
+                        }
+                    };
+                    let Some(h) = head_end else { continue };
+                    let head = String::from_utf8_lossy(&buf[..h]).to_string();
+                    let headers: HashMap<String, String> = head.lines().skip(1).filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())).collect();
+                    let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    while buf.len() < h + len {
+                        match c.read(&mut b) {
+                            Ok(n) if n > 0 => buf.extend_from_slice(&b[..n]),
+                            _ => break,
+                        }
+                    }
+                    let body = buf[h..(h + len).min(buf.len())].to_vec();
+                    let v = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+                    let (status, text) = (a.lock().unwrap())(&v);
+                    g.lock().unwrap().push(SiteRequest { headers, body, status });
+                    let _ = c.write_all(format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes());
+                }
+            });
+            Site { url, got, answer }
+        }
+
+        /// Waits up to `secs` for the `n`th request.
+        fn wait(&self, n: usize, secs: u64) -> bool {
+            let until = Instant::now() + Duration::from_secs(secs);
+            while Instant::now() < until {
+                if self.got.lock().unwrap().len() >= n {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+
+        fn count(&self) -> usize {
+            self.got.lock().unwrap().len()
+        }
+
+        /// Sets up this site in `markt-weitergabe.json` next to the database, without a secret
+        /// (the feed makes one).
+        fn set_up(&self, db: &std::path::Path, on: bool) {
+            let dir = db.parent().unwrap();
+            std::fs::create_dir_all(dir).unwrap();
+            let file = serde_json::json!({ "partners": [{ "name": "Testseite", "url": self.url, "secret": "", "on": on }] });
+            std::fs::write(dir.join(crate::partnerfeed::FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        }
+    }
+
+    /// The secret the feed made for the test site (it writes it into the file as it starts).
+    fn site_secret(db: &std::path::Path) -> String {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(s) = crate::partnerfeed::secret_of(db.parent().unwrap(), "Testseite") {
+                return s;
+            }
+            assert!(Instant::now() < until, "no secret made");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Every offer stored goes to the site at once, signed so the site can check it came from
+    /// here and now, with the client's item id, map code and /navi; who read and sent it stays
+    /// here. A row read again with more of it goes again, the same row again does not, and a row
+    /// removed by hand in the database goes as removed.
+    #[test]
+    fn feed_sends_every_change_signed_at_once() {
+        let site = Site::start();
+        let opt = opts("feed1", "", Limits::default());
+        let path = opt.db.clone();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        site.set_up(&path, true);
+        let s = Server::start(opt).unwrap();
+        let url = format!("http://{}", s.addr());
+        let secret = site_secret(&path);
+        assert_eq!(secret.len(), 64);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(site.count(), 0, "an empty market sends nothing");
+        let reader = Observation { reader: Some("Lesechar".into()), ..o("Elunium", 9_000, StoreKind::Vending, 30) };
+        let blade = Observation { map: Some("Prontera Market Street".into()), ..o("+7 Blade", 250_000, StoreKind::Vending, 30) };
+        let sent_at = Instant::now();
+        assert_eq!(upload(&url, None, INSTALL, vec![reader.clone(), blade.clone()]).status, 200);
+        assert!(site.wait(1, 5), "nothing reached the site");
+        assert!(sent_at.elapsed() < Duration::from_secs(4), "took {:?}", sent_at.elapsed());
+        {
+            let got = site.got.lock().unwrap();
+            let r = &got[0];
+            let ts: i64 = r.headers["x-grindwatch-timestamp"].parse().unwrap();
+            assert!((chrono::Utc::now().timestamp() - ts).abs() <= 5);
+            assert_eq!(r.headers["x-grindwatch-signature"], crate::partnerfeed::sign(&secret, ts, &r.body), "signature");
+            assert_ne!(r.headers["x-grindwatch-signature"], crate::partnerfeed::sign("someone else's", ts, &r.body));
+            assert!(r.headers["content-type"].starts_with("application/json"));
+            let v = r.json();
+            assert_eq!((v["schema"].as_u64(), v["source"].as_str(), v["more"].as_bool()), (Some(1), Some("grindwatch"), Some(false)));
+            assert_eq!(v["delivery"].as_str(), Some(r.headers["x-grindwatch-delivery"].as_str()));
+            let offers = v["offers"].as_array().unwrap();
+            assert_eq!(offers.len(), 2);
+            let elu = offers.iter().find(|o| o["item"] == "Elunium").unwrap();
+            assert_eq!((elu["item_id"].as_u64(), elu["price"].as_u64(), elu["amount"].as_u64(), elu["kind"].as_str(), elu["merchant"].as_str()), (Some(985), Some(9_000), Some(2), Some("vending"), Some("Annex")));
+            assert_eq!((elu["map"].as_str(), elu["map_code"].as_str(), elu["source"].as_str()), (Some("Prontera"), Some("prontera"), Some("store")));
+            let b = offers.iter().find(|o| o["item"] == "+7 Blade").unwrap();
+            assert_eq!((b["base_item"].as_str(), b["refine"].as_u64(), b["item_id"].is_null(), b["map_code"].as_str()), (Some("Blade"), Some(7), true, Some("prt_mk")));
+            let text = String::from_utf8_lossy(&r.body);
+            assert!(!text.contains("Lesechar") && !text.contains(INSTALL) && !text.contains("reader") && !text.contains("install"), "{text}");
+        }
+        let elu_id = site.got.lock().unwrap()[0].json()["offers"].as_array().unwrap().iter().find(|o| o["item"] == "Elunium").unwrap()["id"].as_i64().unwrap();
+        // Read again, now with the place where the store was: the offer goes again, with it.
+        assert_eq!(upload(&url, None, INSTALL, vec![Observation { pos: Some((150, 90)), ..reader.clone() }]).status, 200);
+        assert!(site.wait(2, 5));
+        {
+            let got = site.got.lock().unwrap();
+            let v = got[1].json();
+            assert_eq!(got[1].ids(), vec![elu_id]);
+            assert_eq!((v["offers"][0]["x"].as_u64(), v["offers"][0]["y"].as_u64(), v["offers"][0]["navi"].as_str()), (Some(150), Some(90), Some("/navi prontera 150/90")));
+        }
+        // The same row once more (another tracker in the same store): nothing changed, nothing goes.
+        assert_eq!(upload(&url, None, "another-install-1", vec![Observation { pos: Some((150, 90)), ..reader.clone() }]).status, 200);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(site.count(), 2, "an unchanged row went again");
+        // Removed by hand, in another connection: it goes as removed with the next wake.
+        let c = Connection::open(&path).unwrap();
+        c.execute("DELETE FROM obs WHERE id = ?1", params![elu_id]).unwrap();
+        drop(c);
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Oridecon", 13_000, StoreKind::Vending, 30)]).status, 200);
+        assert!(site.wait(3, 5));
+        {
+            let got = site.got.lock().unwrap();
+            let v = got[2].json();
+            assert_eq!(v["removed"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>(), [elu_id]);
+            let seqs: Vec<i64> = got.iter().flat_map(|r| r.json()["offers"].as_array().unwrap().iter().map(|o| o["seq"].as_i64().unwrap()).collect::<Vec<_>>()).collect();
+            assert!(seqs.windows(2).all(|w| w[0] < w[1]) && v["removed"][0]["seq"].as_i64().unwrap() > seqs[seqs.len() - 2], "changes numbered in order: {seqs:?}");
+            assert_eq!(v["offers"].as_array().unwrap().iter().map(|o| o["item"].as_str().unwrap()).collect::<Vec<_>>(), ["Oridecon"]);
+        }
+        s.stop();
+        assert!(std::fs::read_to_string(path.parent().unwrap().join(crate::partnerfeed::LOG)).unwrap().contains("Testseite: verbunden"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A site that fails gets the same changes again until it says it kept them (nothing lost,
+    /// nothing skipped); the window hears why it fails. After a restart of the program nothing it
+    /// kept goes again, only what is new. A site switched off gets nothing until it is on again,
+    /// then everything since.
+    #[test]
+    fn feed_retries_until_kept_and_survives_a_restart() {
+        let site = Site::start();
+        let mut opt = opts("feed2", "", Limits::default());
+        let path = opt.db.clone();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        site.set_up(&path, true);
+        let told: Arc<Mutex<Vec<crate::partnerfeed::Status>>> = Default::default();
+        let t = told.clone();
+        opt.on_feed = Some(crate::partnerfeed::OnStatus(Arc::new(move |all| *t.lock().unwrap() = all)));
+        let mut fails = 2;
+        *site.answer.lock().unwrap() = Box::new(move |_| {
+            if fails > 0 {
+                fails -= 1;
+                (503, r#"{"ok":false,"error":"ingest_not_configured"}"#.into())
+            } else {
+                (200, r#"{"ok":true}"#.into())
+            }
+        });
+        let s = Server::start(opt.clone()).unwrap();
+        let url = format!("http://{}", s.addr());
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Vending, 30)]).status, 200);
+        assert!(site.wait(1, 5));
+        // The window hears of the failure.
+        let until = Instant::now() + Duration::from_secs(5);
+        while told.lock().unwrap().first().is_none_or(|st| st.error.is_none()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let failing = told.lock().unwrap()[0].clone();
+        assert!(failing.error.as_deref().is_some_and(|e| e.contains("503") && e.contains("ingest_not_configured")), "{failing:?}");
+        assert!(site.wait(3, 10), "no retries");
+        {
+            let got = site.got.lock().unwrap();
+            assert_eq!(got.iter().map(|r| r.status).collect::<Vec<_>>(), [503, 503, 200]);
+            assert_eq!(got[0].ids(), got[2].ids(), "the same changes again");
+            assert_eq!(got[2].ids().len(), 2);
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while told.lock().unwrap().first().is_none_or(|st| st.error.is_some() || st.sent != 2) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ok = told.lock().unwrap()[0].clone();
+        assert_eq!((ok.sent, ok.waiting, ok.error.is_none(), ok.last_ok.is_some()), (2, 0, true, true), "{ok:?}");
+        s.stop();
+        // A restart: what the site kept does not go again.
+        let s = Server::start(opt.clone()).unwrap();
+        let url = format!("http://{}", s.addr());
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(site.count(), 3, "kept changes went again after the restart");
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Jellopy", 10, StoreKind::Vending, 30)]).status, 200);
+        assert!(site.wait(4, 5));
+        assert_eq!(site.got.lock().unwrap()[3].json()["offers"].as_array().unwrap().iter().map(|o| o["item"].as_str().unwrap()).collect::<Vec<_>>(), ["Jellopy"]);
+        // Off: nothing goes, and the file says so.
+        s.switch_partner("Testseite", false);
+        let until = Instant::now() + Duration::from_secs(5);
+        while crate::partnerfeed::load(path.parent().unwrap()).first().is_none_or(|p| p.on) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!crate::partnerfeed::load(path.parent().unwrap())[0].on);
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 9_100, StoreKind::Vending, 30)]).status, 200);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(site.count(), 4, "a site switched off got something");
+        // On again: what came meanwhile goes.
+        s.switch_partner("Testseite", true);
+        assert!(site.wait(5, 5));
+        assert_eq!(site.got.lock().unwrap()[4].json()["offers"][0]["price"].as_u64(), Some(9_100));
+        s.stop();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A database from before the feed (1.3.203 and older): every offer in it goes to a site seen
+    /// for the first time, oldest first, in batches; a site that finds a batch too large (413)
+    /// gets smaller ones; each offer arrives once.
+    #[test]
+    fn feed_sends_the_whole_market_to_a_new_site() {
+        let opt = opts("feed3", "", Limits::default());
+        let path = opt.db.clone();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let now = chrono::Utc::now().timestamp();
+        {
+            let mut db = Db::open(&path).unwrap();
+            let items = ["Elunium", "Oridecon", "Jellopy", "Phracon", "Emveretarcon", "Red Potion", "Blue Herb"];
+            for (i, item) in items.iter().enumerate() {
+                db.insert(INSTALL, &[o(item, 1_000 + i as u64, StoreKind::Vending, 60 - i as i64)], now).unwrap();
+            }
+            // As an older version left it: no log of changes.
+            db.conn.execute_batch("DROP TRIGGER feed_insert; DROP TRIGGER feed_update; DROP TRIGGER feed_delete; DROP TABLE feed; DROP TABLE partners;").unwrap();
+        }
+        let site = Site::start();
+        site.set_up(&path, true);
+        *site.answer.lock().unwrap() = Box::new(|v| if v["offers"].as_array().map_or(0, Vec::len) > 3 { (413, r#"{"ok":false,"error":"too_large"}"#.into()) } else { (200, r#"{"ok":true}"#.into()) });
+        let s = Server::start(opt).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let kept = |site: &Site| site.got.lock().unwrap().iter().filter(|r| r.status == 200).flat_map(|r| r.ids()).collect::<Vec<i64>>();
+        while kept(&site).len() < 7 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ids = kept(&site);
+        assert_eq!(ids, (1..=7).collect::<Vec<i64>>(), "each offer once, oldest first");
+        let got = site.got.lock().unwrap();
+        let ok: Vec<&SiteRequest> = got.iter().filter(|r| r.status == 200).collect();
+        assert_eq!(ok.iter().map(|r| r.json()["more"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true, false]);
+        drop(got);
+        s.stop();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The log of changes in the database: an update of what the sites get is a change, one of
+    /// who read it or one that changes nothing is none; a removed offer stays in the log.
+    #[test]
+    fn feed_log_holds_each_offer_with_its_latest_change() {
+        let path = temp_db("feedlog");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        db.insert(INSTALL, &[o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Buying, 30)], now).unwrap();
+        let all = db.feed_after(0, 10).unwrap();
+        assert_eq!(all.iter().map(|c| (c.seq, c.id)).collect::<Vec<_>>(), [(1, 1), (2, 2)]);
+        assert_eq!(all[1].row.as_ref().map(|r| (r.kind, r.price, r.merchant.as_str())), Some((StoreKind::Buying, 13_000, "Annex")));
+        db.conn.execute("UPDATE obs SET reader = 'Lesechar', checked = 1 WHERE id = 1", []).unwrap();
+        db.conn.execute("UPDATE obs SET price = price WHERE id = 1", []).unwrap();
+        assert_eq!(db.feed_waiting(2).unwrap(), 0, "no change the sites get");
+        db.conn.execute("UPDATE obs SET shop = 'Billig' WHERE id = 1", []).unwrap();
+        let after = db.feed_after(2, 10).unwrap();
+        assert_eq!(after.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.shop.clone()))).collect::<Vec<_>>(), [(3, 1, Some("Billig".to_string()))]);
+        db.conn.execute("DELETE FROM obs WHERE id = 2", []).unwrap();
+        assert_eq!(db.feed_after(3, 10).unwrap(), vec![crate::partnerfeed::Change { seq: 4, id: 2, row: None }]);
+        assert_eq!(db.feed_after(0, 10).unwrap().len(), 2, "one row per offer");
+        assert_eq!(db.partner_place("https://x.de/i").unwrap(), (0, 0, None));
+        db.partner_sent("https://x.de/i", 3, 2, now).unwrap();
+        db.partner_sent("https://x.de/i", 1, 0, now).unwrap();
+        assert_eq!(db.partner_place("https://x.de/i").unwrap(), (3, 2, Some(now)), "never back");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

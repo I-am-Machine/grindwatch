@@ -92,7 +92,7 @@ pub fn enc(s: &str) -> String {
 
 pub fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
-    transport::request("GET", &u, headers, None, timeout, None)
+    transport::request("GET", &u, headers, None, timeout, None, true)
 }
 
 /// `get` through this address instead of the one the name resolves to, like curl's
@@ -102,14 +102,24 @@ pub fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Rep
 /// `WINHTTP_OPTION_RESOLUTION_HOSTNAME`); elsewhere always `Offline`.
 pub fn get_via(url: &str, addr: std::net::IpAddr, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
-    transport::request("GET", &u, headers, None, timeout, Some(addr))
+    transport::request("GET", &u, headers, None, timeout, Some(addr), true)
 }
 
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
     let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
     h.extend_from_slice(headers);
-    transport::request("POST", &u, &h, Some(body), timeout, None)
+    transport::request("POST", &u, &h, Some(body), timeout, None, true)
+}
+
+/// `post_json` that follows no redirect: the answer is the one of this address, a redirect comes
+/// back as it is (3xx). For the market's feed to other sites (`partnerfeed`), whose batches must
+/// reach the address set up and no other.
+pub fn post_json_direct(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<Reply, NetError> {
+    let u = parse_url(url).ok_or(NetError::BadUrl)?;
+    let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
+    h.extend_from_slice(headers);
+    transport::request("POST", &u, &h, Some(body), timeout, None, false)
 }
 
 #[cfg(windows)]
@@ -167,7 +177,7 @@ mod transport {
             .map(|_| v)
     }
 
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>) -> Result<Reply, NetError> {
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, redirects: bool) -> Result<Reply, NetError> {
         unsafe {
             let agent = HSTRING::from("Grindwatch");
             // Through a given address: a proxy would resolve the name itself.
@@ -195,6 +205,10 @@ mod transport {
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            if !redirects {
+                // The 3xx itself is the answer.
+                WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())).map_err(map)?;
+            }
             if let Some(addr) = via {
                 // The address to connect to, resolved instead of the host name (Windows 10 2004
                 // and newer); without it the request would go where the name points. The length
@@ -243,7 +257,8 @@ mod transport {
     use super::{NetError, Reply, Url, MAX_BODY};
     use std::time::Duration;
 
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>) -> Result<Reply, NetError> {
+    /// `ureq` here never follows a redirect (`max_redirects(0)`), so `_redirects` changes nothing.
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, _redirects: bool) -> Result<Reply, NetError> {
         if via.is_some() {
             return Err(NetError::Offline);
         }

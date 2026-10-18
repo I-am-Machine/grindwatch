@@ -937,6 +937,7 @@ impl App {
         if st.cfg.server_on {
             Self::server_notice(ui, &st);
             Self::player_trackers(ui, &st);
+            Self::partner_feed(ui, &st);
         }
         ui.add_space(18.0);
         Self::share_footer(ui);
@@ -2711,6 +2712,80 @@ impl App {
             });
     }
 
+    /// On the PC with the market server: the sites the market goes to (`markt-weitergabe.json`,
+    /// see `partnerfeed`), each with how it goes, a switch and its key to hand over. Nothing
+    /// while no site is set up.
+    fn partner_feed(ui: &mut egui::Ui, st: &MarketState) {
+        if st.partners.is_empty() {
+            return;
+        }
+        ui.add_space(14.0);
+        egui::CollapsingHeader::new(RichText::new(format!("Weitergabe an andere Seiten ({})", st.partners.len())).font(semi(13.5)).color(TEXT))
+            .id_salt("partner_feed")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Jedes Angebot, das hier ankommt, geht sofort an diese Seiten, signiert mit dem Schlüssel der Seite. Wer gelesen und gesendet hat, geht nicht mit. Ist eine Seite nicht erreichbar, geht nichts verloren: Sie bekommt alles, sobald sie wieder antwortet.")
+                            .font(reg(11.5))
+                            .color(MUTED),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                for p in &st.partners {
+                    egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&p.name).font(semi(12.5)).color(TEXT)).on_hover_text(&p.url);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (word, color) = match (p.on, &p.problem, &p.error) {
+                                    (false, _, _) => ("Aus", MUTED),
+                                    (true, Some(_), _) => ("Einrichtung fehlt", BAD),
+                                    (true, None, Some(_)) => ("Gestört", BAD),
+                                    (true, None, None) if p.last_ok.is_none() => ("Wartet auf Antwort", WARN),
+                                    (true, None, None) => ("Verbunden", GOOD),
+                                };
+                                Self::status_chip(ui, word, color);
+                            });
+                        });
+                        let line = match (&p.problem, &p.error, p.last_ok) {
+                            (Some(why), _, _) => format!("{why}. In {} neben der Datenbank einstellen.", grindwatch::partnerfeed::FILE),
+                            (None, Some(why), _) => format!(
+                                "{why}. Gestört seit {}, nächster Versuch {}. {} Änderungen warten.",
+                                p.failing_since.map_or_else(|| "–".into(), seen_when),
+                                p.next_try.map_or_else(|| "gleich".into(), seen_when),
+                                fmt_int(p.waiting)
+                            ),
+                            (None, None, Some(at)) => format!("Zuletzt angenommen {} · {} Angebote insgesamt · {} warten", ago(at), fmt_int(p.sent), fmt_int(p.waiting)),
+                            (None, None, None) => format!("Noch nichts angenommen · {} Änderungen warten", fmt_int(p.waiting)),
+                        };
+                        let color = if p.on && (p.problem.is_some() || p.error.is_some()) { BAD } else { MUTED };
+                        ui.add(egui::Label::new(RichText::new(line).font(reg(11.5)).color(color)).wrap());
+                        ui.horizontal(|ui| {
+                            let mut on = p.on;
+                            if ui.checkbox(&mut on, RichText::new("Senden").font(reg(12.0)).color(TEXT)).on_hover_text("Aus: nichts geht an diese Seite. Beim Einschalten bekommt sie alles, was seitdem dazukam.").changed() {
+                                market::switch_partner(&p.name, on);
+                            }
+                            ui.add_space(8.0);
+                            let copied_id = egui::Id::new(("partner_key_copied", &p.name));
+                            let copied = ui.data(|d| d.get_temp::<Instant>(copied_id)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                            let label = if copied { "Schlüssel kopiert" } else { "Schlüssel kopieren" };
+                            let tip = "Kopiert den Schlüssel dieser Seite. Nur der Seite selbst geben, auf einem sicheren Weg: Sie trägt ihn bei sich ein und prüft damit, dass jede Sendung von hier kommt. Der Schlüssel selbst geht nie mit.";
+                            if ui.button(RichText::new(label).font(reg(12.0))).on_hover_text(tip).clicked() {
+                                if let Some(secret) = market::partner_secret(&p.name) {
+                                    ui.ctx().copy_text(secret);
+                                    ui.data_mut(|d| d.insert_temp(copied_id, Instant::now()));
+                                    ui.ctx().request_repaint_after(Duration::from_secs(3));
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+    }
+
     /// One quiet line about sharing: the shops opened in the game always go to the market.
     fn share_footer(ui: &mut egui::Ui) {
         ui.label(RichText::new("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.").font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
@@ -2846,6 +2921,34 @@ mod tests {
             grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("tracker.png"), &img).unwrap();
         }
         assert!(img.h > 150, "four trackers drawn: {} px", img.h);
+    }
+
+    /// The sites the market goes to, on the server's PC (`GRINDWATCH_UI_SHOT=<file.png>` gives
+    /// `<file>.weitergabe.png`): connected, failing with the site's own word for it, switched off,
+    /// and one set up without https. Nothing while no site is set up.
+    #[test]
+    fn partner_feed_picture() {
+        let now = chrono::Utc::now().timestamp();
+        let site = |name: &str, on: bool| grindwatch::partnerfeed::Status { name: name.into(), url: format!("https://{name}/market-api/ingest.php"), on, ..Default::default() };
+        let mut st = MarketState::default();
+        assert_eq!(draw_offscreen(560.0, 3, |ui| App::partner_feed(ui, &st)).h, draw_offscreen(560.0, 3, |_| {}).h, "nothing without a site");
+        st.partners = vec![
+            grindwatch::partnerfeed::Status { sent: 4_211, last_ok: Some(now - 20), ..site("einh-guild.de", true) },
+            grindwatch::partnerfeed::Status {
+                error: Some("andere-seite.de antwortet 503 („ingest_not_configured“)".into()),
+                failing_since: Some(now - 600),
+                next_try: Some(now + 240),
+                waiting: 4_211,
+                ..site("andere-seite.de", true)
+            },
+            site("dritte-seite.de", false),
+            grindwatch::partnerfeed::Status { problem: Some("Die Adresse muss mit https:// beginnen".into()), url: "http://vierte.de/x".into(), ..site("vierte.de", true) },
+        ];
+        let img = draw_offscreen(560.0, 3, |ui| App::partner_feed(ui, &st));
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("weitergabe.png"), &img).unwrap();
+        }
+        assert!(img.h > 250, "four sites drawn: {} px", img.h);
     }
 
     /// A map of all players opened on the Zeny page: its numbers, the classes compared and every

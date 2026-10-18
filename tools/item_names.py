@@ -57,3 +57,19 @@ with open(path, "w", encoding="utf-8", newline="\n") as f:
     for r in sorted(other):
         f.write("\t".join(r) + "\n")
 print(len(other), "Namen in anderen Sprachen nach", path)
+
+
+# assets/roz_item_ids.tsv: the client's item ids of every English name, for the market server's
+# feed to other sites (src/partnerfeed.rs), which list items by id. A name can stand for several
+# ids (Blade: 1107, 500085, 500099, the same weapon with other slots); all of them are listed,
+# the smallest first.
+ids = {}
+for k, name in english.items():
+    if name:
+        ids.setdefault(name, []).append(int(k))
+path = os.path.join(here, "assets", "roz_item_ids.tsv")
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write("# Item ids of the Ragnarok Zero client by English name (tools/item_names.py): name, ids (comma separated, smallest first)\n")
+    for name in sorted(ids):
+        f.write(name + "\t" + ",".join(str(i) for i in sorted(ids[name])) + "\n")
+print(len(ids), "Namen mit Item-IDs nach", path)

@@ -1367,6 +1367,9 @@ pub struct MarketState {
     /// On the PC with the market server: the players' trackers it heard of (version, automatic
     /// updates, what they sent), refreshed every half minute.
     pub installs: Vec<crate::market_server::InstallRow>,
+    /// On the PC with the market server: the sites the market goes to (`markt-weitergabe.json`)
+    /// and how it goes, as the feed tells it (see `partnerfeed`).
+    pub partners: Vec<crate::partnerfeed::Status>,
     /// Prices waiting for the server.
     pub pending: usize,
     /// Prices read in stores today (repeats left out), and taken by the server ([`Queue::count`]:
@@ -1466,6 +1469,8 @@ pub enum Cmd {
     Ranking(String),
     /// One map's details, with the filter's query string.
     MapDetail(String, String),
+    /// The feed of the own server to the site named so: on or off (see `partnerfeed`).
+    SwitchPartner(String, bool),
     Stop,
 }
 
@@ -1646,6 +1651,13 @@ impl Worker {
                 opts.on_stored = Some(crate::market_server::OnStored(Arc::new(move |added, items| {
                     state.lock().unwrap_or_else(|e| e.into_inner()).stored(added, items.iter().cloned());
                 })));
+                // How the market goes to other sites, for the window.
+                let state = self.state.clone();
+                opts.on_feed = Some(crate::partnerfeed::OnStatus(Arc::new(move |all| {
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.partners = all;
+                    st.ver += 1;
+                })));
                 match crate::market_server::Server::start(opts) {
                     Ok(s) => {
                         let st = ServerStatus::Running { addr: s.addr().to_string(), stored: s.stored() };
@@ -1659,6 +1671,9 @@ impl Worker {
         let local = self.server.as_ref().map(|s| s.addr()).filter(|a| a.ip().is_loopback());
         {
             let mut st = self.st();
+            if self.server.is_none() {
+                st.partners.clear();
+            }
             st.server = status;
             st.funnel = crate::funnel::FunnelState::Off;
             st.funnel_reach = crate::funnel::Reach::Unchecked;
@@ -1721,6 +1736,11 @@ impl Worker {
 
     fn handle(&mut self, cmd: Cmd) -> bool {
         match cmd {
+            Cmd::SwitchPartner(name, on) => {
+                if let Some(s) = &self.server {
+                    s.switch_partner(&name, on);
+                }
+            }
             Cmd::RetryFunnel => {
                 // Public already: the watch sets it up again from scratch (`funnel reset`).
                 if let Some(addr) = self.own_addr().filter(|a| a.ip().is_loopback()) {
@@ -2275,6 +2295,8 @@ struct Handle {
     state: Arc<Mutex<MarketState>>,
     /// Gets a message when the thread has finished (waiting prices saved, server stopped).
     done: Mutex<Receiver<()>>,
+    /// Where the market's files lie (the database, `markt-weitergabe.json`).
+    data_dir: PathBuf,
 }
 
 static HANDLE: OnceLock<Handle> = OnceLock::new();
@@ -2288,7 +2310,7 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     // every client window sends one per scan, and a full channel drops them (see `send`).
     let (tx, rx) = sync_channel(1024);
     let (done_tx, done_rx) = sync_channel(1);
-    let worker = Worker::new(cfg, Some(config_path), data_dir);
+    let worker = Worker::new(cfg, Some(config_path), data_dir.clone());
     let state = worker.state();
     let watch = state.clone();
     // The records of the market reading go on a thread of their own: an upload of pictures may
@@ -2307,7 +2329,7 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
         }
         std::thread::sleep(DEFAULT_REFRESH);
     });
-    if HANDLE.set(Handle { tx, recs, state, done: Mutex::new(done_rx) }).is_ok() {
+    if HANDLE.set(Handle { tx, recs, state, done: Mutex::new(done_rx), data_dir }).is_ok() {
         let _ = std::thread::Builder::new().name("markt".into()).spawn(move || {
             worker.run(rx);
             let _ = done_tx.send(());
@@ -2451,6 +2473,17 @@ fn recordings_loop(rx: Receiver<crate::marketrec::ScanRecord>, target: Arc<Mutex
 /// Sets up Tailscale Funnel for the own server again.
 pub fn retry_funnel() {
     send(Cmd::RetryFunnel);
+}
+
+/// Switches the own server's feed to the site `name` on or off.
+pub fn switch_partner(name: &str, on: bool) {
+    send(Cmd::SwitchPartner(name.to_string(), on));
+}
+
+/// The secret shared with the site `name`, read from `markt-weitergabe.json` when asked for (the
+/// window's "Schlüssel kopieren"); it is never part of the window's state.
+pub fn partner_secret(name: &str) -> Option<String> {
+    HANDLE.get().and_then(|h| crate::partnerfeed::secret_of(&h.data_dir, name))
 }
 
 pub fn set_config(mut cfg: MarketConfig) {

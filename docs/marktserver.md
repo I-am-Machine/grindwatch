@@ -71,6 +71,29 @@ Wie schnell ein gelesener Preis auf der Markt-Seite steht: Der Tracker schickt n
 
 Gespeichert werden Item, Preis, Menge, Art des Shops, Map, wo der Char beim Lesen des Ladens stand (Spalten `pos_x`, `pos_y`, die Koordinaten unter seiner Minimap; leer bei Treffern der Shop-Suche und von Trackern vor 1.3.48), welche der Affixe Enchants aus den Slots sind (Spalte `enchants`, seit 1.3.52; leer heißt unbekannt, dann trennt die Markt-Seite nach dem Namen), Server-Label, Zeit, der Titel fremder Shops und die zufällige Installations-ID des Trackers. Keine IP-Adressen, keine Spielernamen. Die Shop-Titel sind für einen späteren Verlauf nach Händler gedacht; die API gibt sie noch nicht aus. Derselbe Shop-Eintrag (gleicher Titel) von mehreren Trackern in derselben Stunde zählt einmal. Seit 1.3.150 sind zwei Stücke desselben Items zum selben Preis im selben Laden zwei Angebote, wenn ihre Affixe oder Karten verschieden sind (Spalte `piece`, `same_piece`); dasselbe Stück noch einmal, auch mit mehr gelesen (der Enchant kam später), bleibt eins. Bis 1.3.149 war jede weitere Zeile dort „schon da“: am 17.10.2026 öffnete der User in Minokkos Laden alle 12 Itemfenster (3 Sorten Schuhe, je 4), 10 Stücke kamen beim Server an, 6 blieben. Die Koordinaten liest der Tracker Pixel für Pixel: weiß gefüllte Ziffern mit schwarzem Schatten eine Spalte links. Seit 1.3.159 zählt Weiß nur, wenn sein Abschnitt links mit Schwarz beginnt; bis 1.3.158 machte reinweißes Pflaster der Prontera Market Street direkt unter den Ziffern sie unlesbar, und Ladenzeilen gingen ohne Stelle raus (Mafioso ab 17.10.2026 14:13).
 
+## Weitergabe an andere Seiten (einh-guild.de)
+
+Seit 1.3.204 schickt der Server jedes Angebot, das er speichert, ändert oder herausnimmt, sofort an andere Seiten weiter. Den Anfang macht einh-guild.de (Einherjar, eine Ragnarok-Zero-Datenbank mit eigener Marktseite), die am 18.10.2026 darum bat. Das Format legt Grindwatch fest; die Beschreibung für die Entwickler der Seite, mit fertigem `ingest.php`, steht in `docs/weitergabe.md` (englisch).
+
+**Einrichten**, nur auf dem PC mit dem Marktserver: `markt-weitergabe.json` neben `markt.sqlite`.
+
+```json
+{
+  "partners": [
+    { "name": "einh-guild.de", "url": "https://einh-guild.de/market-api/ingest.php", "secret": "", "on": true }
+  ]
+}
+```
+
+Ist `secret` leer, erzeugt der Server beim Start einen Schlüssel: 64 Hex-Ziffern (256 Bit) aus dem Zufall des Systems. Er schreibt ihn in die Datei, und die Markt-Seite zeigt unter „Weitergabe an andere Seiten“ den Knopf „Schlüssel kopieren“. Den Schlüssel bekommt nur die Seite selbst, auf einem privaten Weg; sie trägt ihn bei sich ein. Ohne Datei geht nichts raus. Das gilt auch für jeden Test, den Testlauf des Releases und die Tracker der Spieler: Die Adresse steht nicht im Programm, nur in dieser Datei. Wer die Datei von Hand ändert, braucht keinen Neustart: Der Server liest sie beim nächsten gespeicherten Upload neu. Der Haken „Senden“ auf der Markt-Seite schaltet eine Seite aus und ein (steht dann in der Datei als `"on"`).
+
+**Was rausgeht**, je Angebot: Item (Name wie im Spiel, Item, Item-ID des Clients, Veredelung, Schmied), Art, Preis, Menge, Händler, Ladenschild, Map mit Code für `/navi`, die Stelle unter der Minimap, Zeit, Karten, Optionen, Enchants. Das ist dasselbe, was jeder Tracker über die API ohnehin bekommt. **Nicht raus** gehen der Char, der den Laden gelesen hat (`reader`), und die Installation, die ihn geschickt hat. Die Item-IDs kommen aus `assets/roz_item_ids.tsv` (`tools/item_names.py` aus der `iteminfo_enUS.lub` des Clients): Eine ID steht nur dabei, wenn der Name genau ein Item meint. Bei 171 Namen sind es mehrere, etwa Blade mit 1107, 500085 und 500099 (dieselbe Waffe mit anderen Slots), und der Laden sagt nicht, welche es ist. Dann gehen alle mit, aber keine als „die“ ID.
+
+**Wie es geht:** Die Datenbank schreibt jede Änderung an `obs` selbst mit (Trigger in die Tabelle `feed`: je Angebot die Nummer seiner letzten Änderung). In `partners` steht, bis zu welcher Nummer jede Seite bestätigt hat. Nach jedem gespeicherten Upload weckt der Server die Weitergabe (`partnerfeed::Feed`, Thread „markt-weitergabe“). Sie schickt alles nach dieser Nummer, die älteste Änderung zuerst, bis 500 Angebote je Anfrage, und rückt erst weiter, wenn die Seite `{"ok": true}` antwortet. Jede Anfrage ist mit HMAC-SHA256 signiert, über Uhrzeit und Inhalt (`X-Grindwatch-Signature`, `X-Grindwatch-Timestamp`): Die Seite erkennt so, dass die Sendung von hier kommt, unverändert und frisch ist. Der Schlüssel selbst geht nie mit. Nur `https://`, Weiterleitungen folgt der Server nicht.
+
+**Nichts geht verloren:** Antwortet die Seite nicht oder mit einem Fehler, kommen dieselben Änderungen nach 10 Sekunden wieder, dann nach 20, 40 … höchstens alle 5 Minuten, bis sie angenommen sind. Ein Neustart des Trackers (jedes Release) setzt genau dort fort. Eine Seite, die zum ersten Mal dabei ist, bekommt den ganzen Markt seit dem 14.10.2026. Auch Zeilen, die jemand von Hand mit `DELETE` aus der Datenbank nimmt, gehen als entfernt an die Seiten.
+
+**Status:** Auf der Markt-Seite des Server-PCs unter „Weitergabe an andere Seiten“: je Seite verbunden, gestört (mit Grund, seit wann, nächster Versuch) oder Einrichtung fehlt, dazu zuletzt angenommen, Angebote insgesamt und wie viele Änderungen warten. Jeder Wechsel steht mit Uhrzeit in `markt-weitergabe.txt` neben der Datenbank (verbunden, gestört mit Grund, alles übertragen; ab 256 KB geht die ältere Hälfte). Stand 18.10.2026: Der Empfänger von einh-guild.de (`/market-api/ingest.php`) antwortet `ingest_not_configured`, bis der Schlüssel dort eingetragen ist. Bis dahin steht die Seite auf „Gestört“, und alles wartet.
 
 ## Zeilen-Bilanz: kommt jede Zeile an?
 

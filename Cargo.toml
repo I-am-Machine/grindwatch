@@ -28,6 +28,12 @@ rusqlite = { version = "0.40", default-features = false, features = ["bundled"] 
 # The fonts of Windows for other scripts and emoji, mapped instead of copied (already in the tree
 # through winit).
 memmap2 = "0.9"
+# The market server's feed to other sites (`partnerfeed`): every batch signed with HMAC-SHA256 of
+# a secret shared with the site, the secret made from the system's random source (getrandom is
+# already in the tree).
+sha2 = "0.10"
+hmac = "0.12"
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
