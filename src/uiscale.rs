@@ -1,0 +1,885 @@
+//! The game's own "UI-Skalierung" (Game Settings, `MSI_GAME_SETTINGS_RENDER_SCALING`, kept as
+//! `RenderScalingPercent` in `savedata/OptionInfo.lua`): the client draws its picture at a
+//! smaller inner size and stretches it to its window, bilinear, pixel centre on pixel centre,
+//! with the weights in steps of 1/32. At 117 % a 1920 x 1440 window is drawn at 1640 x 1230
+//! (measured on OnlyAutoHunt, 18.10.2026: with this model the stretched picture leaves no more
+//! than rounding, 0.2 to 0.6 steps of colour, in windows, chat and world alike). Each window of
+//! the interface is placed on whole pixels of the window by itself, so each comes with a shift of
+//! its own of up to half an inner pixel (the Basic Information window at the corner none, the
+//! message box in the middle -0.06, the minimap corner -0.12); [`Stretch::undo`] measures the
+//! shift tile by tile. Windows' display scaling has nothing to do with it: Ragexe.exe draws its
+//! own pixels at any DPI (the user's clients at 150 % read 1:1).
+//!
+//! Every reader of the tracker knows the game's letters, bars and windows pixel for pixel at
+//! 100 %; on the stretched picture none of them finds anything (Helly at 125 %, 17.10.2026: no
+//! name, no values, nothing counted). The stretch is linear and makes more pixels than it takes,
+//! so least squares along each axis gives the inner picture back to within a step or two of
+//! colour, close enough for the readers: OnlyAutoHunt's Basic Information window at 117 % reads
+//! name, class, HP, SP and weight exactly once undone. [`detect`] finds the inner size from the
+//! pixels alone, for any setting of the option.
+
+use crate::imageops::Rgba;
+use std::collections::HashMap;
+
+/// A window whose game draws at `inner` size and stretches to `outer` (its client area), the
+/// graphics card mixing two inner pixels in `steps` along x and y (`WEIGHT_STEPS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    pub inner: (u32, u32),
+    pub outer: (u32, u32),
+    pub steps: (u32, u32),
+}
+
+/// The shift of each tile of the inner picture (`TILE` pixels, counted from its top left) along
+/// x and along y where it was measured, and the tiles looked at (those without detail have no
+/// shift). The windows of the interface keep their shifts until they are moved, so a window's
+/// shifts measured once serve its next pictures (`Stretch::undo`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shifts {
+    x: HashMap<(u32, u32), f64>,
+    y: HashMap<(u32, u32), f64>,
+    measured: std::collections::HashSet<(u32, u32)>,
+}
+
+impl Shifts {
+    /// Takes the tiles of `newer` over.
+    pub fn merge(&mut self, newer: Shifts) {
+        for at in &newer.measured {
+            self.x.remove(at);
+            self.y.remove(at);
+        }
+        self.x.extend(newer.x);
+        self.y.extend(newer.y);
+        self.measured.extend(newer.measured);
+    }
+
+    /// Tiles looked at.
+    pub fn len(&self) -> usize {
+        self.measured.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.measured.is_empty()
+    }
+}
+
+/// Steps of the weights graphics cards mix two inner pixels with: the user's in 32 (OnlyAutoHunt,
+/// 18.10.2026), Helly's in 64 along x and finer along y; the first is taken while the inner size
+/// is looked for, the one that fits best after.
+pub const WEIGHT_STEPS: [u32; 4] = [32, 64, 128, 256];
+/// Inner pixels of margin around a part or tile undone: the solution near the edge of a part
+/// leans on the pixels beyond it, a few pixels in it is the one of the whole picture.
+const MARGIN: u32 = 8;
+/// Inner pixels of a tile with a shift of its own.
+const TILE: u32 = 48;
+/// Shifts tried for a tile, in inner pixels: coarse, then finer around the best.
+const SHIFT_COARSE: [f64; 11] = [-0.45, -0.36, -0.27, -0.18, -0.09, 0.0, 0.09, 0.18, 0.27, 0.36, 0.45];
+const SHIFT_FINE: [f64; 4] = [-0.06, -0.03, 0.03, 0.06];
+/// Lines of a tile the shift is measured on, and the detail a line needs (mean change between
+/// neighbours, steps of colour summed over the channels).
+const TILE_LINES: usize = 6;
+/// A tile takes its neighbours' shift (the median of the eight) where it differs by more than
+/// `SETTLE_APART` and the neighbours' leaves at most `SETTLE` times its own miss.
+const SETTLE_APART: f64 = 0.02;
+const SETTLE: f64 = 1.15;
+const TILE_DETAIL: f64 = 4.0;
+
+/// For each outer pixel of an axis: its two inner pixels and the weight of the second, with the
+/// samples shifted by `shift` inner pixels.
+fn taps(n_src: u32, n_dst: u32, shift: f64, steps: u32) -> Vec<(u32, u32, f32)> {
+    let s = n_src as f64 / n_dst as f64;
+    let steps = steps as f64;
+    let last = n_src as i64 - 1;
+    (0..n_dst)
+        .map(|x| {
+            let u = (x as f64 + 0.5) * s - 0.5 + shift;
+            let x0 = u.floor();
+            let f = ((u - x0) * steps).floor() / steps;
+            let x0 = x0 as i64;
+            (x0.clamp(0, last) as u32, (x0 + 1).clamp(0, last) as u32, f as f32)
+        })
+        .collect()
+}
+
+/// Least squares along one axis for the outer pixels `o0..o1`: the normal equations of the inner
+/// pixels they touch are tridiagonal, factored once and solved for every row (or column).
+struct Axis {
+    /// Per outer pixel: inner pixels relative to `i0`, and their weights.
+    taps: Vec<(usize, usize, f32, f32)>,
+    i0: u32,
+    n: usize,
+    /// The factored normal equations (Thomas algorithm): off-diagonal, modified upper
+    /// coefficients, pivots.
+    off: Vec<f32>,
+    upper: Vec<f32>,
+    pivot: Vec<f32>,
+}
+
+impl Axis {
+    fn new(all: &[(u32, u32, f32)], o0: u32, o1: u32) -> Option<Axis> {
+        let part = all.get(o0 as usize..o1 as usize).filter(|p| !p.is_empty())?;
+        let i0 = part.iter().map(|t| t.0).min()?;
+        let i1 = part.iter().map(|t| t.1).max()? + 1;
+        let n = (i1 - i0) as usize;
+        let taps: Vec<(usize, usize, f32, f32)> = part.iter().map(|&(a, b, f)| ((a - i0) as usize, (b - i0) as usize, 1.0 - f, f)).collect();
+        let (mut diag, mut off) = (vec![1e-4f32; n], vec![0f32; n]);
+        for &(a, b, wa, wb) in &taps {
+            if a == b {
+                diag[a] += 1.0;
+            } else {
+                diag[a] += wa * wa;
+                diag[b] += wb * wb;
+                off[a] += wa * wb;
+            }
+        }
+        let (mut upper, mut pivot) = (vec![0f32; n], vec![0f32; n]);
+        for k in 0..n {
+            pivot[k] = diag[k] - if k > 0 { off[k - 1] * upper[k - 1] } else { 0.0 };
+            upper[k] = off[k] / pivot[k];
+        }
+        Some(Axis { taps, i0, n, off, upper, pivot })
+    }
+
+    /// The inner pixels (3 channels) whose stretch is closest to the outer pixels `get(i)`.
+    fn solve(&self, get: impl Fn(usize) -> [f32; 3], out: &mut [[f32; 3]]) {
+        let n = self.n;
+        out[..n].iter_mut().for_each(|v| *v = [0.0; 3]);
+        for (i, &(a, b, wa, wb)) in self.taps.iter().enumerate() {
+            let v = get(i);
+            for c in 0..3 {
+                out[a][c] += wa * v[c];
+                out[b][c] += wb * v[c];
+            }
+        }
+        for k in 0..n {
+            for c in 0..3 {
+                let prev = if k > 0 { self.off[k - 1] * out[k - 1][c] } else { 0.0 };
+                out[k][c] = (out[k][c] - prev) / self.pivot[k];
+            }
+        }
+        for k in (0..n.saturating_sub(1)).rev() {
+            for c in 0..3 {
+                out[k][c] -= self.upper[k] * out[k + 1][c];
+            }
+        }
+    }
+
+    /// The squared misses of the stretch of `x` against the outer pixels `get(i)`, per outer
+    /// pixel (summed over the channels).
+    fn misses(&self, get: impl Fn(usize) -> [f32; 3], x: &[[f32; 3]]) -> Vec<f64> {
+        self.taps
+            .iter()
+            .enumerate()
+            .map(|(i, &(a, b, wa, wb))| {
+                let v = get(i);
+                (0..3).map(|c| ((wa * x[a][c] + wb * x[b][c] - v[c]) as f64).powi(2)).sum::<f64>()
+            })
+            .collect()
+    }
+
+    /// Root mean square miss of the best solution for the lines `get(line, i)`.
+    fn misfit(&self, lines: &[u32], get: impl Fn(u32, usize) -> [f32; 3]) -> f64 {
+        let mut x = vec![[0f32; 3]; self.n];
+        let (mut sum, mut count) = (0.0, 0usize);
+        for &line in lines {
+            self.solve(|i| get(line, i), &mut x);
+            sum += self.misses(|i| get(line, i), &x).iter().sum::<f64>();
+            count += self.taps.len() * 3;
+        }
+        (sum / count.max(1) as f64).sqrt()
+    }
+}
+
+fn rgb(img: &Rgba, x: u32, y: u32) -> [f32; 3] {
+    let i = ((y * img.w + x) * 4) as usize;
+    [img.data[i] as f32, img.data[i + 1] as f32, img.data[i + 2] as f32]
+}
+
+/// Mean change between neighbouring pixels of `len` pixels from `get` (steps of colour summed
+/// over the channels).
+fn detail(len: u32, get: impl Fn(u32) -> [f32; 3]) -> f64 {
+    if len < 2 {
+        return 0.0;
+    }
+    let mut d = 0.0f64;
+    let mut prev = get(0);
+    for i in 1..len {
+        let v = get(i);
+        d += (0..3).map(|c| (v[c] - prev[c]).abs() as f64).sum::<f64>();
+        prev = v;
+    }
+    d / (len - 1) as f64
+}
+
+/// The taps of an axis for each shift used, made once.
+struct Taps {
+    n_src: u32,
+    n_dst: u32,
+    steps: u32,
+    by_shift: HashMap<i32, Vec<(u32, u32, f32)>>,
+}
+
+impl Taps {
+    fn new(n_src: u32, n_dst: u32, steps: u32) -> Taps {
+        Taps { n_src, n_dst, steps, by_shift: HashMap::new() }
+    }
+
+    fn get(&mut self, shift: f64) -> &[(u32, u32, f32)] {
+        let key = (shift * 1000.0).round() as i32;
+        let (n_src, n_dst) = (self.n_src, self.n_dst);
+        let steps = self.steps;
+        self.by_shift.entry(key).or_insert_with(|| taps(n_src, n_dst, key as f64 / 1000.0, steps))
+    }
+
+    /// The outer pixels within `[o0, o1)` whose inner pixels lie in `[lo, hi)` at `shift`.
+    fn outer_for(&mut self, shift: f64, lo: u32, hi: u32, o0: u32, o1: u32) -> Option<(u32, u32)> {
+        let t = self.get(shift);
+        let from = (o0..o1).find(|&o| t[o as usize].0 >= lo)?;
+        let to = (from..o1).rev().find(|&o| t[o as usize].1 < hi)? + 1;
+        (to > from).then_some((from, to))
+    }
+}
+
+/// The best shift along one axis for the outer pixels `o0..o1` over the lines `lines`.
+fn best_shift(taps: &mut Taps, o0: u32, o1: u32, lines: &[u32], get: &impl Fn(u32, usize) -> [f32; 3]) -> f64 {
+    let mut try_shift = |d: f64| Axis::new(taps.get(d), o0, o1).map_or(f64::INFINITY, |a| a.misfit(lines, |l, i| get(l, i)));
+    let mut best = (f64::INFINITY, 0.0);
+    for d in SHIFT_COARSE {
+        let m = try_shift(d);
+        if m < best.0 {
+            best = (m, d);
+        }
+    }
+    let centre = best.1;
+    for d in SHIFT_FINE.map(|f| centre + f) {
+        let m = try_shift(d);
+        if m < best.0 {
+            best = (m, d);
+        }
+    }
+    best.1
+}
+
+impl Stretch {
+    /// The setting of the option, in percent.
+    pub fn percent(&self) -> u32 {
+        (self.outer.1 * 100 + self.inner.1 / 2) / self.inner.1
+    }
+
+    /// The outer part to capture for the inner part `(x, y, w, h)` (clipped to the inner
+    /// picture), with a margin: (outer x, y, w, h). `None` when nothing of it is inside.
+    pub fn outer_part(&self, x: i32, y: i32, w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+        let (ox0, ox1) = outer_range(self.inner.0, self.outer.0, x, w)?;
+        let (oy0, oy1) = outer_range(self.inner.1, self.outer.1, y, h)?;
+        Some((ox0, oy0, ox1 - ox0, oy1 - oy0))
+    }
+
+    /// The inner picture of the outer part `part`, captured at outer pixel `(ox, oy)`, where it
+    /// starts in the inner picture, and the shifts of its tiles. Tile by tile (`TILE` inner
+    /// pixels, counted from the picture's top left) with the shift each tile shows: taken from
+    /// `known` where it has the tile, measured on the part where not.
+    pub fn undo(&self, part: &Rgba, ox: u32, oy: u32, known: Option<&Shifts>) -> Option<(Rgba, u32, u32, Shifts)> {
+        let (mut tx, mut ty) = (Taps::new(self.inner.0, self.outer.0, self.steps.0), Taps::new(self.inner.1, self.outer.1, self.steps.1));
+        let (ox1, oy1) = (ox + part.w, oy + part.h);
+        let whole_x = Axis::new(tx.get(0.0), ox, ox1)?;
+        let whole_y = Axis::new(ty.get(0.0), oy, oy1)?;
+        let (ix0, ix1) = (whole_x.i0, whole_x.i0 + whole_x.n as u32);
+        let (iy0, iy1) = (whole_y.i0, whole_y.i0 + whole_y.n as u32);
+        // Cut at the tiles of the whole picture, so the shifts of a part are those of the whole.
+        let cuts = |a: u32, b: u32| {
+            let mut v = vec![a];
+            v.extend((a / TILE + 1..).map(|k| k * TILE).take_while(|&c| c < b));
+            v.push(b);
+            v
+        };
+        let (xs, ys) = (cuts(ix0, ix1), cuts(iy0, iy1));
+        let (nx, ny) = (xs.len() - 1, ys.len() - 1);
+        let tile = |i: usize, j: usize| (xs[i] / TILE, ys[j] / TILE);
+        let get_part = |x: u32, y: u32| rgb(part, x - ox, y - oy);
+        // The shift of each tile along x (from its rows) and along y (from its columns).
+        let mut found = Shifts::default();
+        let mut shift_x = vec![vec![None; nx]; ny];
+        let mut shift_y = vec![vec![None; nx]; ny];
+        // What each tile's shift was measured on: its lines and outer pixels.
+        let mut probe_x: Vec<Vec<Option<(Vec<u32>, u32, u32)>>> = vec![vec![None; nx]; ny];
+        let mut probe_y: Vec<Vec<Option<(Vec<u32>, u32, u32)>>> = vec![vec![None; nx]; ny];
+        for j in 0..ny {
+            let Some((ry0, ry1)) = ty.outer_for(0.0, ys[j], ys[j + 1], oy, oy1) else {
+                continue;
+            };
+            for i in 0..nx {
+                let at = tile(i, j);
+                if let Some(k) = known {
+                    shift_x[j][i] = k.x.get(&at).copied();
+                    shift_y[j][i] = k.y.get(&at).copied();
+                    if k.measured.contains(&at) {
+                        found.measured.insert(at);
+                        continue;
+                    }
+                }
+                let Some((rx0, rx1)) = tx.outer_for(0.0, xs[i], xs[i + 1], ox, ox1) else {
+                    continue;
+                };
+                let (cx0, cx1) = tx.outer_for(0.0, xs[i].saturating_sub(MARGIN), xs[i + 1] + MARGIN, ox, ox1).unwrap_or((rx0, rx1));
+                let (cy0, cy1) = ty.outer_for(0.0, ys[j].saturating_sub(MARGIN), ys[j + 1] + MARGIN, oy, oy1).unwrap_or((ry0, ry1));
+                let rows = lines_with_detail(ry0..ry1, |r| detail(cx1 - cx0, |k| get_part(cx0 + k, r)));
+                if !rows.is_empty() {
+                    shift_x[j][i] = Some(best_shift(&mut tx, cx0, cx1, &rows, &|r, k| get_part(cx0 + k as u32, r)));
+                    probe_x[j][i] = Some((rows, cx0, cx1));
+                }
+                let cols = lines_with_detail(rx0..rx1, |c| detail(cy1 - cy0, |k| get_part(c, cy0 + k)));
+                if !cols.is_empty() {
+                    shift_y[j][i] = Some(best_shift(&mut ty, cy0, cy1, &cols, &|c, k| get_part(c, cy0 + k as u32)));
+                    probe_y[j][i] = Some((cols, cy0, cy1));
+                }
+                found.measured.insert(at);
+            }
+        }
+        // A tile with little to go by can show a shift its neighbours do not share (one of 120
+        // tiles of an item window at -0.12 came out at +0.42, its slots' diamonds lost): it takes
+        // theirs, or the one most tiles show, where that explains its pixels nearly as well. At
+        // a window's edge the other window's shift does not.
+        let neighbours = |s: &Vec<Vec<Option<f64>>>, i: usize, j: usize| -> Option<f64> {
+            let mut v: Vec<f64> = (j.saturating_sub(1)..(j + 2).min(ny))
+                .flat_map(|jj| (i.saturating_sub(1)..(i + 2).min(nx)).map(move |ii| (ii, jj)))
+                .filter(|&at| at != (i, j))
+                .filter_map(|(ii, jj)| s[jj][ii])
+                .collect();
+            if v.len() < 3 {
+                return None;
+            }
+            v.sort_by(f64::total_cmp);
+            Some(v[v.len() / 2])
+        };
+        // The shift most tiles of the part show (the world's, or the one window's that fills it).
+        let mode = |s: &Vec<Vec<Option<f64>>>| -> Option<f64> {
+            let mut count: Vec<(i64, usize)> = Vec::new();
+            for d in s.iter().flatten().flatten() {
+                let k = (d * 1000.0).round() as i64;
+                match count.iter_mut().find(|c| c.0 == k) {
+                    Some(c) => c.1 += 1,
+                    None => count.push((k, 1)),
+                }
+            }
+            count.iter().max_by_key(|c| c.1).map(|c| c.0 as f64 / 1000.0)
+        };
+        for _ in 0..2 {
+            let before = shift_x.clone();
+            for (j, i) in (0..ny).flat_map(|j| (0..nx).map(move |i| (j, i))) {
+                let (Some((rows, a, b)), Some(own)) = (&probe_x[j][i], before[j][i]) else {
+                    continue;
+                };
+                let miss = |d: f64, tx: &mut Taps| Axis::new(tx.get(d), *a, *b).map_or(f64::INFINITY, |ax| ax.misfit(rows, |r, k| get_part(*a + k as u32, r)));
+                let own_miss = miss(own, &mut tx);
+                for m in [neighbours(&before, i, j), mode(&before)].into_iter().flatten().filter(|m| (m - own).abs() > SETTLE_APART) {
+                    if miss(m, &mut tx) <= own_miss * SETTLE {
+                        shift_x[j][i] = Some(m);
+                        break;
+                    }
+                }
+            }
+        }
+        for _ in 0..2 {
+            let before = shift_y.clone();
+            for (j, i) in (0..ny).flat_map(|j| (0..nx).map(move |i| (j, i))) {
+                let (Some((cols, a, b)), Some(own)) = (&probe_y[j][i], before[j][i]) else {
+                    continue;
+                };
+                let miss = |d: f64, ty: &mut Taps| Axis::new(ty.get(d), *a, *b).map_or(f64::INFINITY, |ax| ax.misfit(cols, |c, k| get_part(c, *a + k as u32)));
+                let own_miss = miss(own, &mut ty);
+                for m in [neighbours(&before, i, j), mode(&before)].into_iter().flatten().filter(|m| (m - own).abs() > SETTLE_APART) {
+                    if miss(m, &mut ty) <= own_miss * SETTLE {
+                        shift_y[j][i] = Some(m);
+                        break;
+                    }
+                }
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                if let Some(d) = shift_x[j][i] {
+                    found.x.insert(tile(i, j), d);
+                }
+                if let Some(d) = shift_y[j][i] {
+                    found.y.insert(tile(i, j), d);
+                }
+            }
+        }
+        let fill = |s: Vec<Vec<Option<f64>>>| -> Vec<Vec<f64>> {
+            // A tile without detail takes the shift most tiles show: rows lying across its edge
+            // to a tile with detail are undone with it.
+            let most = mode(&s).unwrap_or(0.0);
+            s.iter().map(|row| row.iter().map(|d| d.unwrap_or(most)).collect()).collect()
+        };
+        let (shift_x, shift_y) = (fill(shift_x), fill(shift_y));
+        let key = |d: f64| (d * 1000.0).round() as i32;
+        // The solvers of every tile and shift, made before the work is shared out.
+        let mut axes_x: HashMap<(usize, i32), (Axis, u32)> = HashMap::new();
+        for (j, i) in (0..ny).flat_map(|j| (0..nx).map(move |i| (j, i))) {
+            let d = shift_x[j][i];
+            if let std::collections::hash_map::Entry::Vacant(e) = axes_x.entry((i, key(d))) {
+                if let Some((a, b)) = tx.outer_for(d, xs[i].saturating_sub(MARGIN), xs[i + 1] + MARGIN, ox, ox1) {
+                    if let Some(ax) = Axis::new(tx.get(d), a, b) {
+                        e.insert((ax, a));
+                    }
+                }
+            }
+        }
+        let mut axes_y: HashMap<(usize, i32), (Axis, u32)> = HashMap::new();
+        for (j, i) in (0..ny).flat_map(|j| (0..nx).map(move |i| (j, i))) {
+            let d = shift_y[j][i];
+            if let std::collections::hash_map::Entry::Vacant(e) = axes_y.entry((j, key(d))) {
+                if let Some((a, b)) = ty.outer_for(d, ys[j].saturating_sub(MARGIN), ys[j + 1] + MARGIN, oy, oy1) {
+                    if let Some(ax) = Axis::new(ty.get(d), a, b) {
+                        e.insert((ax, a));
+                    }
+                }
+            }
+        }
+        // Each outer row with the tile its centre lies in.
+        let sy = self.inner.1 as f64 / self.outer.1 as f64;
+        let band_of_row: Vec<usize> = (oy..oy1)
+            .map(|y| {
+                let centre = ((y as f64 + 0.5) * sy - 0.5).round().max(0.0) as u32;
+                ys.partition_point(|&c| c <= centre).saturating_sub(1).min(ny - 1)
+            })
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+        let threads = if (part.w as usize) * (part.h as usize) < 200_000 { 1 } else { threads };
+        // Along x, row by row of the part, each tile with its shift.
+        let w = (ix1 - ix0) as usize;
+        let mut rows = vec![[0f32; 3]; w * part.h as usize];
+        let per = (part.h as usize).div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for (t, chunk) in rows.chunks_mut(per * w).enumerate() {
+                let (axes_x, shift_x, xs, band_of_row) = (&axes_x, &shift_x, &xs, &band_of_row);
+                scope.spawn(move || {
+                    let mut buf = vec![[0f32; 3]; 4 * TILE as usize + 64];
+                    for (r, row) in chunk.chunks_mut(w).enumerate() {
+                        let y = oy + (t * per + r) as u32;
+                        let j = band_of_row[(y - oy) as usize];
+                        for i in 0..nx {
+                            let Some((axis, a)) = axes_x.get(&(i, key(shift_x[j][i]))) else {
+                                continue;
+                            };
+                            if buf.len() < axis.n {
+                                buf.resize(axis.n, [0.0; 3]);
+                            }
+                            axis.solve(|k| rgb(part, *a + k as u32 - ox, y - oy), &mut buf);
+                            for x in xs[i]..xs[i + 1] {
+                                let k = (x as i64 - axis.i0 as i64) as usize;
+                                if k < axis.n {
+                                    row[(x - ix0) as usize] = buf[k];
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        // Along y, column by column of the inner picture, each tile with its shift; each thread
+        // its own columns, put together after.
+        let h = (iy1 - iy0) as usize;
+        let per = w.div_ceil(threads).max(1);
+        let columns: Vec<Vec<u8>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..w.div_ceil(per))
+                .map(|t| {
+                    let (axes_y, shift_y, xs, ys, rows) = (&axes_y, &shift_y, &xs, &ys, &rows);
+                    scope.spawn(move || {
+                        let cols = (t * per)..((t + 1) * per).min(w);
+                        let mut out = vec![0u8; cols.len() * h * 3];
+                        let mut buf = vec![[0f32; 3]; 4 * TILE as usize + 64];
+                        for (n, col) in cols.enumerate() {
+                            let x = ix0 + col as u32;
+                            let i = xs.partition_point(|&c| c <= x).saturating_sub(1).min(nx - 1);
+                            for j in 0..ny {
+                                let Some((axis, a)) = axes_y.get(&(j, key(shift_y[j][i]))) else {
+                                    continue;
+                                };
+                                if buf.len() < axis.n {
+                                    buf.resize(axis.n, [0.0; 3]);
+                                }
+                                axis.solve(|k| rows[(*a - oy + k as u32) as usize * w + col], &mut buf);
+                                for y in ys[j]..ys[j + 1] {
+                                    let k = (y as i64 - axis.i0 as i64) as usize;
+                                    if k < axis.n {
+                                        let at = (n * h + (y - iy0) as usize) * 3;
+                                        for c in 0..3 {
+                                            out[at + c] = buf[k][c].round().clamp(0.0, 255.0) as u8;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        out
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("a thread of the undoing")).collect()
+        });
+        let mut out = Rgba::new(w as u32, h as u32);
+        for (t, part_cols) in columns.iter().enumerate() {
+            for (n, column) in part_cols.chunks(h * 3).enumerate() {
+                let col = t * per + n;
+                for y in 0..h {
+                    let at = (y * w + col) * 4;
+                    out.data[at..at + 3].copy_from_slice(&column[y * 3..y * 3 + 3]);
+                    out.data[at + 3] = 255;
+                }
+            }
+        }
+        Some((out, ix0, iy0, found))
+    }
+
+    /// The inner part `(x, y, w, h)` from `capture(outer x, y, w, h)`, clipped to the inner
+    /// picture like a capture is clipped to its window, and the shifts of its tiles (`undo`).
+    pub fn grab(&self, x: i32, y: i32, w: u32, h: u32, known: Option<&Shifts>, capture: impl FnOnce(u32, u32, u32, u32) -> Option<Rgba>) -> Option<(Rgba, Shifts)> {
+        let (ox, oy, ow, oh) = self.outer_part(x, y, w, h)?;
+        let part = capture(ox, oy, ow, oh)?;
+        let (inner, ix, iy, shifts) = self.undo(&part, ox, oy, known)?;
+        let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
+        let (x1, y1) = (((x + w as i32).max(0) as u32).min(self.inner.0), ((y + h as i32).max(0) as u32).min(self.inner.1));
+        (x1 > x0 && y1 > y0).then(|| (inner.crop(x0 as i32 - ix as i32, y0 as i32 - iy as i32, x1 - x0, y1 - y0), shifts))
+    }
+
+    /// An inner position in outer pixels (for questions to Windows about the screen there).
+    pub fn to_outer(&self, x: i32, y: i32) -> (i32, i32) {
+        ((x as f64 * self.outer.0 as f64 / self.inner.0 as f64).round() as i32, (y as f64 * self.outer.1 as f64 / self.inner.1 as f64).round() as i32)
+    }
+}
+
+/// Up to `TILE_LINES` of the lines `range` with the most detail (at least `TILE_DETAIL`).
+fn lines_with_detail(range: std::ops::Range<u32>, detail_of: impl Fn(u32) -> f64) -> Vec<u32> {
+    let mut scored: Vec<(u32, f64)> = range.map(|l| (l, detail_of(l))).filter(|l| l.1 >= TILE_DETAIL).collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scored.into_iter().take(TILE_LINES).map(|l| l.0).collect()
+}
+
+/// The outer pixels whose inner pixels lie in `[at - MARGIN, at + len + MARGIN)` (clipped to the
+/// inner picture), as `[from, to)`, with one more outer pixel each side for the shifts.
+fn outer_range(n_src: u32, n_dst: u32, at: i32, len: u32) -> Option<(u32, u32)> {
+    if at >= n_src as i32 || at + len as i32 <= 0 || len == 0 {
+        return None;
+    }
+    let lo = (at - MARGIN as i32).max(0) as u32;
+    let hi = ((at + len as i32 + MARGIN as i32).max(0) as u32).min(n_src);
+    let s = n_dst as f64 / n_src as f64;
+    let from = ((lo as f64 * s).floor() as u32).saturating_sub(1).min(n_dst);
+    let to = ((hi as f64 * s).ceil() as u32 + 1).min(n_dst);
+    (to > from).then_some((from, to))
+}
+
+/// `img` stretched to `w` x `h` as the game stretches its picture (`taps`), the outer columns
+/// `shifted` sampled `shift` inner pixels further, like a window of the interface the game put on
+/// whole pixels. For tests and probes: a capture at 100 % shown as by a client with its UI
+/// scaling on.
+pub fn as_the_game(img: &Rgba, w: u32, h: u32, shifted: std::ops::Range<u32>, shift: f64) -> Rgba {
+    let (t0, ts, ty) = (taps(img.w, w, 0.0, WEIGHT_STEPS[0]), taps(img.w, w, shift, WEIGHT_STEPS[0]), taps(img.h, h, 0.0, WEIGHT_STEPS[0]));
+    let mut out = Rgba::new(w, h);
+    for (y, &(ya, yb, fy)) in ty.iter().enumerate() {
+        for x in 0..w {
+            let (xa, xb, fx) = if shifted.contains(&x) { ts[x as usize] } else { t0[x as usize] };
+            let (a, b, c, d) = (rgb(img, xa, ya), rgb(img, xb, ya), rgb(img, xa, yb), rgb(img, xb, yb));
+            let i = ((y as u32 * w + x) * 4) as usize;
+            for k in 0..3 {
+                let top = a[k] * (1.0 - fx) + b[k] * fx;
+                let bottom = c[k] * (1.0 - fx) + d[k] * fx;
+                out.data[i + k] = (top * (1.0 - fy) + bottom * fy).round() as u8;
+            }
+            out.data[i + 3] = 255;
+        }
+    }
+    out
+}
+
+/// What the pixels of a full frame say about the UI scaling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Verdict {
+    /// Drawn at the inner size of the stretch and stretched; `misfit` is what the best model
+    /// leaves (steps of colour), `next` what the best other size leaves.
+    Stretched { stretch: Stretch, misfit: f64, next: f64 },
+    /// Drawn 1:1: no stretch explains the fine detail of the picture.
+    Plain { best: f64 },
+    /// Too little detail to tell (a black or white screen, a fade).
+    Unknown,
+}
+
+/// Lines used to tell a stretch, the outer pixels of a stretch of one, and the detail a stretch
+/// needs to count.
+const LINES: usize = 12;
+const SEGMENT: u32 = 64;
+const SEGMENT_DETAIL: f64 = 8.0;
+/// A stretch is taken when every other width tried leaves at least `APART` times what its own
+/// leaves on the median segment, and that at most `MAX_MISFIT` (rounding alone leaves about 0.3).
+/// What tells is the gap, not the miss itself (18.10.2026): OnlyAutoHunt at 117 % 0.74 (the next
+/// width 2.15), the server choice at 130 % 0.72 (1.09), Helly's clients at 130 % 1.25 to 1.50
+/// (2.19 to 2.36), while clients at 100 % leave 1.29 to 2.84 for their best width and about as
+/// much for the next (at most 1.1 times).
+const MAX_MISFIT: f64 = 2.0;
+const APART: f64 = 1.4;
+/// Settings of the option looked for, in percent.
+const PERCENTS: std::ops::RangeInclusive<u32> = 101..=200;
+
+/// The misfit of a stretch from `n_src` inner pixels along `lines` (rows when `along_x`): per
+/// segment with detail, the miss per pixel the stretch cannot choose freely there (a size close
+/// to the whole has nearly as many unknowns as pixels and would fit anything), and of those the
+/// median, so a window of the interface with a shift of its own (or the mouse pointer, drawn over
+/// the stretched picture) does not hide the fit of the rest. Rounding alone gives about 0.3.
+fn median_misfit(img: &Rgba, along_x: bool, lines: &[u32], n_src: u32, steps: u32) -> f64 {
+    let n_dst = if along_x { img.w } else { img.h };
+    let all = taps(n_src, n_dst, 0.0, steps);
+    let Some(axis) = Axis::new(&all, 0, n_dst) else {
+        return f64::INFINITY;
+    };
+    let get = |line: u32, i: usize| {
+        if along_x {
+            rgb(img, i as u32, line)
+        } else {
+            rgb(img, line, i as u32)
+        }
+    };
+    // Long enough that the stretch is bound at about six pixels in each.
+    let len = SEGMENT.max((6.0 / (1.0 - n_src as f64 / n_dst as f64)).ceil() as u32);
+    let mut x = vec![[0f32; 3]; axis.n];
+    let mut segments = Vec::new();
+    for &line in lines {
+        axis.solve(|i| get(line, i), &mut x);
+        let misses = axis.misses(|i| get(line, i), &x);
+        for s in (0..n_dst).step_by(len as usize) {
+            let e = (s + len).min(n_dst);
+            let bound = (e - s) as i64 - (all[e as usize - 1].1 as i64 - all[s as usize].0 as i64 + 1);
+            if bound >= 2 && detail(e - s, |k| get(line, (s + k) as usize)) >= SEGMENT_DETAIL {
+                segments.push((misses[s as usize..e as usize].iter().sum::<f64>() / (bound * 3) as f64).sqrt());
+            }
+        }
+    }
+    if segments.len() < 4 {
+        return f64::INFINITY;
+    }
+    segments.sort_by(|a, b| a.total_cmp(b));
+    segments[segments.len() / 2]
+}
+
+/// The lines (rows when `along_x`) a stretch is told by: those with the most detail among evenly
+/// spaced ones; empty when too few have any.
+fn detailed(img: &Rgba, along_x: bool) -> Vec<u32> {
+    let (len, count) = if along_x { (img.w, img.h) } else { (img.h, img.w) };
+    let get = |line: u32, i: u32| {
+        if along_x {
+            rgb(img, i, line)
+        } else {
+            rgb(img, line, i)
+        }
+    };
+    let step = (count / 64).max(1);
+    let mut scored: Vec<(u32, f64)> = (step / 2..count).step_by(step as usize).map(|l| (l, detail(len, |i| get(l, i)))).collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let lines: Vec<u32> = scored.iter().take(LINES).filter(|l| l.1 >= SEGMENT_DETAIL / 4.0).map(|l| l.0).collect();
+    if lines.len() < LINES / 2 {
+        return Vec::new();
+    }
+    lines
+}
+
+/// Each of `candidates` with its misfit along one axis in the user's graphics card's steps, best
+/// first (for `examples/uiscaleprobe`).
+pub fn fits(img: &Rgba, along_x: bool, candidates: &[u32]) -> Vec<(u32, f64)> {
+    let lines = detailed(img, along_x);
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let mut fits: Vec<(u32, f64)> = candidates.iter().map(|&n| (n, median_misfit(img, along_x, &lines, n, WEIGHT_STEPS[0]))).collect();
+    fits.sort_by(|a, b| a.1.total_cmp(&b.1));
+    fits
+}
+
+/// The inner widths tried for a frame `w` wide.
+pub fn widths(w: u32) -> Vec<u32> {
+    let mut v: Vec<u32> = PERCENTS
+        .flat_map(|p| {
+            let c = w * 100 / p;
+            [c.saturating_sub(1), c, c + 1]
+        })
+        .filter(|&n| n >= w / 2 && n < w)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The best inner size along one axis among `candidates`: (size, misfit in the weight steps that
+/// fit it best, misfit of the best size more than one pixel away, those steps). `None` without
+/// enough detail.
+fn best_along(img: &Rgba, along_x: bool, candidates: &[u32]) -> Option<(u32, f64, f64, u32)> {
+    let fits = fits(img, along_x, candidates);
+    let (n, m) = *fits.first()?;
+    if !m.is_finite() {
+        return None;
+    }
+    let next = fits.iter().find(|(k, _)| k.abs_diff(n) > 1).map_or(f64::INFINITY, |s| s.1);
+    // The graphics card's steps for that size: Helly's 1476 x 830 at 130 % left 1.25 to 1.5 in
+    // the user's card's 32 and 0.15 in 64 (18.10.2026).
+    let lines = detailed(img, along_x);
+    let (steps, m) = WEIGHT_STEPS.iter().skip(1).fold((WEIGHT_STEPS[0], m), |best, &q| {
+        let mq = median_misfit(img, along_x, &lines, n, q);
+        if mq < best.1 { (q, mq) } else { best }
+    });
+    Some((n, m, next, steps))
+}
+
+/// Whether the full frame `img` (a window's client area) was drawn smaller and stretched, and
+/// how: inner widths for every setting from 101 to 200 % are tried along the rows with the most
+/// detail, then inner heights near the same factor along the columns.
+pub fn detect(img: &Rgba) -> Verdict {
+    if img.w < 320 || img.h < 240 {
+        return Verdict::Unknown;
+    }
+    let Some((iw, mx, nx, sx)) = best_along(img, true, &widths(img.w)) else {
+        return Verdict::Unknown;
+    };
+    if mx > MAX_MISFIT || nx < mx * APART {
+        return Verdict::Plain { best: mx };
+    }
+    let guess = (img.h as f64 * iw as f64 / img.w as f64).round() as u32;
+    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / 2 && n < img.h).collect();
+    let Some((ih, _, _, sy)) = best_along(img, false, &heights) else {
+        return Verdict::Unknown;
+    };
+    // The height follows the width's factor; of the few tried the best is taken (Helly's 830
+    // left 2.6 to 3.9 in the columns, the next 3.9 to 5.5).
+    Verdict::Stretched { stretch: Stretch { inner: (iw, ih), outer: (img.w, img.h), steps: (sx, sy) }, misfit: mx, next: nx }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imageops::load_png_rgba;
+
+    fn fixture(name: &str) -> Rgba {
+        load_png_rgba(&crate::testdata::path().join(name)).unwrap()
+    }
+
+    fn worst(a: &Rgba, b: &Rgba) -> u8 {
+        a.data.iter().zip(&b.data).map(|(x, y)| x.abs_diff(*y)).max().unwrap()
+    }
+
+    #[test]
+    fn the_stretch_samples_pixel_centres_in_steps_of_a_32nd() {
+        let t = taps(1640, 1920, 0.0, 32);
+        assert_eq!(t.len(), 1920);
+        // The first outer pixel lies just left of the first inner one's centre: both taps at 0.
+        assert_eq!(t[0], (0, 0, 29.0 / 32.0));
+        assert_eq!(t[1919].1, 1639);
+        // Outer pixel 7: u = 7.5 * 1640 / 1920 - 0.5 = 5.906..., the weight 29/32.
+        assert_eq!(t[7], (5, 6, 29.0 / 32.0));
+        assert!(t.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].0 - w[0].0 <= 1));
+        let s = Stretch { inner: (1640, 1230), outer: (1920, 1440), steps: (32, 32) };
+        assert_eq!(s.percent(), 117);
+        assert_eq!(s.to_outer(820, 615), (960, 720));
+        assert_eq!(s.outer_part(-50, -50, 10, 10), None);
+        assert_eq!(s.outer_part(2000, 0, 10, 10), None);
+        let (ox, _, ow, _) = s.outer_part(100, 200, 50, 20).unwrap();
+        assert!(ox <= (92.0 * 1920.0 / 1640.0) as u32 && ox + ow >= (158.0 * 1920.0 / 1640.0) as u32, "{ox} {ow}");
+    }
+
+    /// A real Basic Information window (1:1) stretched to 117 % and undone: every pixel within a
+    /// few steps of colour and the readers read it as before, also with a part of it shifted like
+    /// a window placed on whole pixels; a part undone alone gives the pixels of the whole.
+    #[test]
+    fn a_stretched_window_comes_back_close_enough_for_the_readers() {
+        crate::skip_without_fixtures!();
+        let one = fixture("basicinfo_full.png");
+        let (w, h) = ((one.w as f64 * 1.17).round() as u32, (one.h as f64 * 1.17).round() as u32);
+        let s = Stretch { inner: (one.w, one.h), outer: (w, h), steps: (32, 32) };
+        for (shifted, shift) in [((0, 0), 0.0), ((0, w), -0.12), ((0, w), 0.3)] {
+            let big = as_the_game(&one, w, h, shifted.0..shifted.1, shift);
+            let (back, ix, iy, _) = s.undo(&big, 0, 0, None).unwrap();
+            assert_eq!((back.w, back.h, ix, iy), (one.w, one.h, 0, 0));
+            let inside = |img: &Rgba| img.crop(2, 2, img.w - 4, img.h - 4);
+            assert!(worst(&inside(&back), &inside(&one)) <= 4, "shift {shift}: {}", worst(&inside(&back), &inside(&one)));
+            assert_eq!(crate::basicinfo::pixel_name(&back, false), crate::basicinfo::pixel_name(&one, false), "shift {shift}");
+            assert_eq!(crate::basicinfo::pixel_values(&back).map(|v| (v.hp, v.sp, v.weight)), crate::basicinfo::pixel_values(&one).map(|v| (v.hp, v.sp, v.weight)), "shift {shift}");
+        }
+        assert!(crate::basicinfo::pixel_name(&one, false).flatten().is_some());
+        // A part, as the readers ask for them: the same pixels as from the whole.
+        let big = as_the_game(&one, w, h, 0..0, 0.0);
+        let (back, _, _, shifts) = s.undo(&big, 0, 0, None).unwrap();
+        let part = s.grab(40, 30, 120, 50, None, |x, y, w, h| Some(big.crop(x as i32, y as i32, w, h))).unwrap().0;
+        assert_eq!((part.w, part.h), (120, 50));
+        assert!(worst(&part, &back.crop(40, 30, 120, 50)) <= 2, "{}", worst(&part, &back.crop(40, 30, 120, 50)));
+        // With the shifts of the whole kept: nothing measured again, the same pixels.
+        assert!(!shifts.is_empty());
+        let (kept, again) = s.grab(40, 30, 120, 50, Some(&shifts), |x, y, w, h| Some(big.crop(x as i32, y as i32, w, h))).unwrap();
+        assert!(worst(&kept, &back.crop(40, 30, 120, 50)) <= 2, "{}", worst(&kept, &back.crop(40, 30, 120, 50)));
+        assert!(again.len() > 0 && again.measured.iter().all(|t| shifts.measured.contains(t)));
+        // Clipped at the edges like a capture.
+        let edge = s.grab(one.w as i32 - 20, -5, 50, 30, None, |x, y, w, h| Some(big.crop(x as i32, y as i32, w, h))).unwrap().0;
+        assert_eq!((edge.w, edge.h), (20, 25));
+    }
+
+    /// OnlyAutoHunt, 18.10.2026, the game's UI scaling at 117 % on a 1920 x 1440 window: found
+    /// as 1640 x 1230 from the pixels alone, and the Basic Information window undone reads name,
+    /// level, class, HP, SP and weight; a client at 100 % (Mafioso, the same minute) is told
+    /// plain, a white screen unknown.
+    #[test]
+    fn the_game_at_117_percent_is_found_and_read() {
+        crate::skip_without_fixtures!();
+        let frame = fixture("uiskalierung_117.png");
+        let Verdict::Stretched { stretch, misfit, next } = detect(&frame) else { panic!("{:?}", detect(&frame)) };
+        assert_eq!((stretch.inner, stretch.outer, stretch.steps.0), ((1640, 1230), (1920, 1440), 32));
+        assert!(misfit < 0.8 && next > misfit * 2.5, "{misfit} {next}");
+        let window = stretch.grab(0, 0, 300, 180, None, |x, y, w, h| Some(frame.crop(x as i32, y as i32, w, h))).unwrap().0;
+        assert_eq!(crate::basicinfo::pixel_name(&window, false), Some(Some("OnlyAutoHunt".to_string())));
+        assert_eq!(crate::basicinfo::pixel_level(&window), Some(Some(65)));
+        let v = crate::basicinfo::pixel_values(&window).unwrap();
+        assert_eq!((v.hp.map(|h| (h.cur, h.max)), v.sp.map(|s| (s.cur, s.max)), v.weight), (Some((2651, 2651)), Some((927, 927)), Some((2265, 5300))));
+        let plain = fixture("uiskalierung_100.png");
+        assert!(matches!(detect(&plain), Verdict::Plain { .. }), "{:?}", detect(&plain));
+        let blank = Rgba { w: 1920, h: 1440, data: vec![255; 1920 * 1440 * 4] };
+        assert_eq!(detect(&blank), Verdict::Unknown);
+    }
+
+    /// Helly's clients at 130 % on a 1920 x 1080 window (18.10.2026 01:01 and 01:11), his graphics
+    /// card mixing in finer steps than the user's: told as 1476 x 830 from the pixels alone, and
+    /// both Basic Information windows read from the undone pictures as they show them.
+    #[test]
+    fn hellys_clients_at_130_percent_are_found_and_read() {
+        crate::skip_without_fixtures!();
+        for (name, char_name, level, hp, sp, weight) in [
+            ("uiskalierung_130_helly_rogue.png", "heIIyy", 59, (5987, 5987), (648, 648), (2226, 4430)),
+            ("uiskalierung_130_helly_assassin.png", "helIyy", 63, (2835, 2835), (240, 240), (517, 6950)),
+            ("uiskalierung_130_helly_rogue_2.png", "heIIyy", 59, (5987, 5987), (610, 648), (2457, 4430)),
+            ("uiskalierung_130_helly_assassin_2.png", "helIyy", 63, (2830, 2835), (240, 240), (624, 6950)),
+        ] {
+            let frame = fixture(name);
+            let Verdict::Stretched { stretch, .. } = detect(&frame) else { panic!("{name}: {:?}", detect(&frame)) };
+            assert_eq!((stretch.inner, stretch.outer), ((1476, 830), (1920, 1080)), "{name}");
+            let window = stretch.grab(0, 0, 300, 180, None, |x, y, w, h| Some(frame.crop(x as i32, y as i32, w, h))).unwrap().0;
+            let window = crate::basicinfo::undim(&window).into_owned();
+            assert_eq!(crate::basicinfo::pixel_name(&window, false), Some(Some(char_name.to_string())), "{name}");
+            assert_eq!(crate::basicinfo::pixel_level(&window), Some(Some(level)), "{name}");
+            let v = crate::basicinfo::pixel_values(&window).unwrap();
+            let pair = |v: Option<crate::vitals::Vital>| v.map(|v| (v.cur, v.max));
+            // A value the window's bar hides now and then stays unread; what is read is exact.
+            assert!(pair(v.hp).is_none_or(|h| h == hp) && pair(v.sp).is_none_or(|s| s == sp) && v.weight.is_none_or(|w| w == weight), "{name}: {:?}", (pair(v.hp), pair(v.sp), v.weight));
+            assert!(v.weight.is_some(), "{name}");
+        }
+    }
+
+    /// The lobby screens are stretched too, with less fine detail: the user's client set to
+    /// 130 % at the server choice (inner 1476 wide, nobody had said which client it was), and
+    /// OnlyAutoHunt's at 117 % at the character choice.
+    #[test]
+    fn lobby_screens_tell_the_setting_too() {
+        crate::skip_without_fixtures!();
+        for (name, width) in [("uiskalierung_130_serverwahl.png", 1476), ("uiskalierung_117_charwahl.png", 1640)] {
+            match detect(&fixture(name)) {
+                Verdict::Stretched { stretch, .. } => {
+                    assert_eq!(stretch.inner.0, width, "{name}");
+                    assert!(stretch.inner.1.abs_diff(stretch.inner.0 * 3 / 4) <= 2, "{name}: {stretch:?}");
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+    }
+}

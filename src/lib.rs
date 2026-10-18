@@ -71,6 +71,7 @@ pub mod textfile;
 pub mod testdata;
 pub mod setup;
 pub mod uifont;
+pub mod uiscale;
 pub mod update;
 pub mod util;
 pub mod vitals;

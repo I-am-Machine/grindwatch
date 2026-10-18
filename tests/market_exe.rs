@@ -90,6 +90,16 @@ fn classic_cave_toggles_moved() -> Rgba {
     f
 }
 
+/// `frame` as a client shows it with the game's UI scaling at `percent` %: drawn at the
+/// capture's size and stretched as the game does it (`uiscale::as_the_game`, measured on
+/// OnlyAutoHunt's client at 117 %), the columns `shifted` of the capture (a window of the
+/// interface) sampled with a shift of their own, as the game puts each window on whole pixels.
+fn scaled(frame: &Rgba, percent: u32, shifted: std::ops::Range<u32>, shift: f64) -> Rgba {
+    let (w, h) = (frame.w * percent / 100, frame.h * percent / 100);
+    let outer = |x: u32| x * w / frame.w;
+    grindwatch::uiscale::as_the_game(frame, w, h, outer(shifted.start)..outer(shifted.end), shift)
+}
+
 /// `frame` with every colour times `k`, as the fade around a teleport lays it over the picture.
 fn dimmed(frame: &Rgba, k: f32) -> Rgba {
     let mut out = frame.clone();
@@ -457,6 +467,44 @@ fn a_hunting_character_is_read_and_others_finds_are_not_its_loot() {
     assert!(!loot_log.lines().any(|l| l.contains(&real("JustSage"))), "{loot_log}");
 }
 
+/// The game's own UI scaling (Game Settings, "UI-Skalierung"): OnlyAutoHunt's client at 117 % on
+/// 18.10.2026 00:27, the whole picture drawn at 1640 x 1230 and stretched to its 1920 x 1440
+/// window, a message box ("The connection to the server has been lost") in the middle. The
+/// program tells the scaling from the pixels and reads the undone pictures like any other:
+/// name, level, HP, SP and weight of its Basic Information window, as the window shows them.
+/// Before, not one of them was read (Helly at 130 %, 17.10.2026).
+#[test]
+fn the_games_ui_scaling_is_undone_before_anything_is_read() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("uiskalierung");
+    let root = p.window(&[fixture("uiskalierung_117.png")], 1.0);
+    let started = Instant::now();
+    // The name is taken after three equal reads over ten seconds; the window is searched for
+    // first.
+    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(40));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    let names = std::fs::read_to_string(p.home.join("debug").join("namen-protokoll.txt"))
+        .unwrap_or_default();
+    assert!(
+        names.contains("UI-Skalierung des Spiels 117 %: es zeichnet 1640 x 1230"),
+        "{names}"
+    );
+    assert_eq!(c["name"], serde_json::json!("OnlyAutoHunt"), "{c}\n{names}");
+    assert_eq!(c["level"].as_u64(), Some(65), "{c}");
+    assert_eq!(
+        (c["hp"].clone(), c["sp"].clone(), c["weight"].clone()),
+        (
+            serde_json::json!([2651, 2651]),
+            serde_json::json!([927, 927]),
+            serde_json::json!([2265, 5300])
+        ),
+        "{c}"
+    );
+}
+
 /// The classic look has neither the Zero look's HP lines nor a map box; the autohunt toggles tell
 /// the character is in the game, wherever the player put them. Zantetzu's hunting character
 /// showed "Nicht im Spiel" on 17.10.2026 22:44 in a dark cave, his toggles a third of the way in
@@ -712,4 +760,301 @@ fn exp_of_the_battle_log_is_added_up_line_by_line() {
     assert_eq!(c["name"], serde_json::json!(real("Brutalus_Maximus")), "{c}");
     assert_eq!(c["map"].as_str(), Some("Nordfeld Cave 2F"), "{c}");
     assert_eq!((c["base_exp"].as_u64(), c["job_exp"].as_u64(), c["kills"].as_u64()), (Some(93_790), Some(18_760), Some(15)), "{c}");
+}
+
+// The game's UI scaling on (Game Settings, "UI-Skalierung"): the same pictures as above, shown
+// as a client with the scaling on shows them (`scaled`). Every one of them must give what it
+// gives at 100 %: the program tells the scaling from the pixels and reads the undone pictures.
+
+/// The store at 117 %: its cards arrive with the market's map and their merchant.
+#[test]
+fn ui_scaling_117_a_store_reaches_the_server() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_laden");
+    let rows = p.run_until_arrived(
+        &p.window(&[scaled(&store(), 117, 0..0, 0.0)], 1.0),
+        &CARDS,
+        MARKET,
+    );
+    let merchant = real("Haendler_1");
+    assert!(
+        rows.iter()
+            .filter(|r| r.item.ends_with("Card"))
+            .all(|r| r.merchant == merchant && r.kind == 0),
+        "{rows:?}"
+    );
+}
+
+/// The buying store at 130 %: its rows arrive as buying offers with the amounts it buys.
+#[test]
+fn ui_scaling_130_a_buying_store_arrives_as_buying() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_ankauf");
+    let want = [
+        ("Amethyst", 10_000),
+        ("Star Crumb", 3_000),
+        ("Iron Ore", 400),
+    ];
+    let rows = p.run_until_arrived(
+        &p.window(
+            &[scaled(
+                &fixture("markt_vollbild_ankauf.png"),
+                130,
+                0..0,
+                0.0,
+            )],
+            1.0,
+        ),
+        &want,
+        MARKET,
+    );
+    let merchant = real("Laden_Ankauf");
+    assert!(
+        rows.iter().all(|r| r.kind == 1 && r.merchant == merchant),
+        "alle als Ankauf von {merchant}: {rows:?}"
+    );
+    let amount = |item: &str| rows.iter().find(|r| r.item == item).and_then(|r| r.amount);
+    assert_eq!(
+        (amount("Amethyst"), amount("Iron Ore")),
+        (Some(46), Some(280)),
+        "{rows:?}"
+    );
+}
+
+/// The store of the restart on 17.10.2026 (classic look, a sign over the minimap) at 125 %, its
+/// left part with a shift of its own: what needs no item window arrives with the market's map
+/// (read from the minimap), the gear without its window does not.
+#[test]
+fn ui_scaling_125_the_store_of_the_restart_arrives() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_vorfall");
+    let want = [
+        ("Weapon +7 Refinement Guarantee Ticket", 10_600_000),
+        ("Crystal Blue", 5_500),
+        ("Silver Guard", 49_000),
+        ("Shield", 39_000),
+        ("Poo Poo Hat", 49_000),
+    ];
+    let frame = scaled(
+        &fixture("markt_vollbild_klassisch_schild.png"),
+        125,
+        0..700,
+        -0.12,
+    );
+    let rows = p.run_until_arrived(&p.window(&[frame], 1.0), &want, MARKET);
+    let merchant = real("Laden_Schild");
+    assert!(
+        rows.iter().all(|r| r.merchant == merchant && r.kind == 0),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.item == "Crystal Blue")
+            .and_then(|r| r.amount),
+        Some(102)
+    );
+    for gear in ["Jur", "Composite Bow", "Coat", "Gladius", "Crossbow"] {
+        assert!(
+            !rows.iter().any(|r| r.item == gear),
+            "{gear} ohne Itemfenster: {rows:?}"
+        );
+    }
+}
+
+/// The piece of gear with its item window at 117 %: it arrives with the options its window
+/// shows, the others of its kind without a window do not.
+#[test]
+fn ui_scaling_117_gear_arrives_with_the_options_of_its_window() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_itemfenster");
+    let frames: Vec<Rgba> = [store(), store(), store(), market_without_store()]
+        .iter()
+        .map(|f| scaled(f, 117, 0..0, 0.0))
+        .collect();
+    let rows = p.run_until_arrived(&p.window(&frames, 4.0), &[("Arc Wand", 2_599_999)], MARKET);
+    let wand = rows.iter().find(|r| r.item == "Arc Wand").unwrap();
+    for option in [
+        "MATK +23",
+        "Variable Casting Time -10%",
+        "Magical Damage to Demon Monsters +10%",
+    ] {
+        assert!(wand.affixes.contains(option), "{option}: {wand:?}");
+    }
+    assert_eq!(
+        rows.iter().filter(|r| r.item == "Arc Wand").count(),
+        1,
+        "nur das Stück mit Itemfenster: {rows:?}"
+    );
+}
+
+/// The game's Shop Search at 130 %: its offers arrive under their shops' titles, without a map,
+/// none made up.
+#[test]
+fn ui_scaling_130_offers_of_the_shop_search_arrive() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_suche");
+    let mut frame = fixture("markt_vollbild_klassisch.png");
+    paste(&mut frame, &fixture("markt_suche_fenster.png"), 554, 176);
+    let want = [
+        ("Ele Converter!!", "Elemental Converter (Earth)", 16_000),
+        ("+7 GODLIKE IT...", "Elemental Converter (Earth)", 16_500),
+        ("Nord", "Elemental Converter (Wind)", 19_000),
+        ("Nordfeld Beer", "Elemental Converter (Fire)", 22_990),
+        ("+7 for All", "Elemental Converter (Fire)", 24_999),
+    ];
+    let root = p.window(&[scaled(&frame, 130, 0..0, 0.0)], 1.0);
+    let code = p.run(&root, 75, |p| p.missing_offers(&want).is_empty());
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let missing = p.missing_offers(&want);
+    let rows = p.rows();
+    assert!(
+        missing.is_empty(),
+        "nicht angekommen: {missing:?}\nangekommen: {rows:?}\nMarkt-Protokoll:\n{}",
+        p.log()
+    );
+    let offers: Vec<&Row> = rows.iter().filter(|r| r.source == "search").collect();
+    assert!(
+        offers
+            .iter()
+            .all(|r| r.map.is_empty() && r.merchant.is_empty()),
+        "{offers:?}"
+    );
+}
+
+/// The character's own vending shop at 117 % (his window in front): the rows arrive as his own.
+#[test]
+fn ui_scaling_117_the_characters_own_shop_arrives_as_his() {
+    grindwatch::skip_without_fixtures!();
+    let mut p = Place::new("skaliert_eigenladen");
+    p.front = Some(1);
+    let mut market = fixture("markt_vollbild_klassisch.png");
+    let cover = Rgba {
+        w: 565,
+        h: 415,
+        data: [60u8, 60, 60, 255].repeat(565 * 415),
+    };
+    paste(&mut market, &cover, 0, 116);
+    let mut setup = market.clone();
+    paste(
+        &mut setup,
+        &fixture("market/1017-1911541-w0_panel.png"),
+        0,
+        184,
+    );
+    let mut question = market.clone();
+    paste(
+        &mut question,
+        &fixture("market/1017-1912012-w0_panel.png"),
+        762,
+        656,
+    );
+    let mut frames = vec![market.clone(); 10];
+    frames.extend([
+        setup.clone(),
+        setup.clone(),
+        setup,
+        question.clone(),
+        question,
+        market,
+    ]);
+    let frames: Vec<Rgba> = frames.iter().map(|f| scaled(f, 117, 0..0, 0.0)).collect();
+    let root = p.window(&frames, 2.0);
+    let want = [
+        ("Shark Family Card", 8_500_000),
+        ("Baby Shark Card", 9_999_999),
+    ];
+    let rows = p.run_until_arrived(&root, &want, MARKET);
+    let me = real("Bandito");
+    assert!(
+        rows.iter()
+            .all(|r| r.merchant == me && r.reader == me && r.kind == 0),
+        "{rows:?}"
+    );
+    assert_eq!(rows.len(), 2, "nur die beiden Karten: {rows:?}");
+}
+
+/// The character hunting with autohunt (OnlySage in Sograt Desert, Zero look) at 130 %: name,
+/// level, HP, SP, map with its field from the minimap, autohunt on, and none of the others' finds
+/// in the chat as its loot.
+#[test]
+fn ui_scaling_130_a_hunting_character_is_read() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_jagd");
+    let frames = [
+        scaled(&fixture("jagd_autohunt_sograt_1.png"), 130, 0..0, 0.0),
+        scaled(&fixture("jagd_autohunt_sograt_2.png"), 130, 0..0, 0.0),
+    ];
+    let root = p.window(&frames, 5.0);
+    let started = Instant::now();
+    let code = p.run(&root, 60, |_| started.elapsed() > Duration::from_secs(25));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["name"], serde_json::json!(real("JustSage")), "{c}");
+    assert_eq!(
+        (
+            c["level"].as_u64(),
+            c["map"].as_str(),
+            c["autohunt"].as_bool()
+        ),
+        (Some(38), Some("Sograt Desert (moc_fild13)"), Some(true)),
+        "{c}"
+    );
+    assert_eq!(
+        (c["hp"].clone(), c["sp"].clone()),
+        (serde_json::json!([332, 332]), serde_json::json!([73, 260])),
+        "{c}"
+    );
+    assert_eq!(c["loot"], serde_json::json!([]), "{c}");
+}
+
+/// EXP from the battle log over time at 125 %: the 15 kills after the first picture give 93,790
+/// base and 18,760 job EXP, as at 100 %.
+#[test]
+fn ui_scaling_125_exp_of_the_battle_log_is_added_up() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("skaliert_kampflog");
+    let base = fixture("jagd_kampflog_basis.png");
+    let frames: Vec<Rgba> = [0, 0, 0, 0, 0]
+        .into_iter()
+        .chain(1..16)
+        .chain([15, 15])
+        .map(|i| {
+            let mut f = base.clone();
+            paste(
+                &mut f,
+                &fixture(&format!("jagd_kampflog_{i:02}.png")),
+                0,
+                940,
+            );
+            scaled(&f, 125, 0..0, 0.0)
+        })
+        .collect();
+    let root = p.window(&frames, 1.0);
+    std::fs::write(root.join("blicke.txt"), "2").unwrap();
+    // The point the battle log covers, where it lies in the stretched picture.
+    std::fs::write(root.join("blick-auf.txt"), "75,1250").unwrap();
+    let code = p.run(&root, 240, |p| {
+        p.home.join("testlauf-bilder-gezeigt").exists()
+    });
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(
+        c["name"],
+        serde_json::json!(real("Brutalus_Maximus")),
+        "{c}"
+    );
+    assert_eq!(c["map"].as_str(), Some("Nordfeld Cave 2F"), "{c}");
+    assert_eq!(
+        (
+            c["base_exp"].as_u64(),
+            c["job_exp"].as_u64(),
+            c["kills"].as_u64()
+        ),
+        (Some(93_790), Some(18_760), Some(15)),
+        "{c}"
+    );
 }

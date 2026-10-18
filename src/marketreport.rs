@@ -14,8 +14,8 @@
 //! And for a third (`REASON_LOOT`): a hunting character that picks things up (its weight rises)
 //! while not one item message is read, with its chat windows.
 //!
-//! And for a fourth (`REASON_DISPLAY`): a game that draws its interface larger than 1:1 (Windows
-//! display scaling above 100 %), with pieces of its picture where the readers look.
+//! And for a fourth (`REASON_DISPLAY`): a game with its UI scaling on (it draws smaller and
+//! stretches the picture, see `uiscale`), with pieces of its picture where the readers look.
 //!
 //! The server keeps each report as a text file, with the picture beside it when there is one, in
 //! `markt-meldungen/` next to its database ([`store`]), the map reports in `map-meldungen/`, the
@@ -64,10 +64,12 @@ pub const MAP_AFTER_SECS: f64 = 180.0;
 pub const REASON_LOOT: &str = "loot";
 pub const LOOT_DIR: &str = "loot-meldungen";
 pub const PICTURE_CHAT: &str = "chat";
-/// A fourth reason (`REASON_DISPLAY`): the game draws its interface larger than 1:1, so the
-/// readers, which know its letters and bars at their real size, find nothing. The report carries
-/// pieces of the picture (`PICTURE_UI`); the server keeps it in `DISPLAY_DIR`. On 17.10.2026
-/// Helly played with Windows at 130 %: his tracker never read a name and sent no picture.
+/// A fourth reason (`REASON_DISPLAY`): the game's UI scaling is on, so its picture is stretched
+/// and has to be undone before the readers, which know its letters and bars at their real size,
+/// find anything (`uiscale`). The report carries pieces of the picture as the game stretched it
+/// (`PICTURE_UI`), to check on the server PC that undoing it works on that PC too; the server
+/// keeps it in `DISPLAY_DIR`. On 17.10.2026 Helly played at 130 %: his tracker never read a name
+/// and sent no picture.
 pub const REASON_DISPLAY: &str = "anzeige";
 pub const DISPLAY_DIR: &str = "anzeige-meldungen";
 pub const PICTURE_UI: &str = "oberflaeche";
@@ -213,7 +215,7 @@ pub fn store(dir: &Path, r: &MarketReport, png: &[u8], now: chrono::DateTime<chr
         text.push_str("Anlass: beim Farmen kam Gewicht dazu, aber keine einzige Item-Meldung („You got …“) wurde gelesen\r\n\r\n");
     }
     if r.of_display() {
-        text.push_str("Anlass: das Spiel zeichnet seine Oberfläche größer als 1:1 (Windows-Skalierung über 100 %)\r\n\r\n");
+        text.push_str("Anlass: die UI-Skalierung des Spiels ist an (es zeichnet kleiner und zieht das Bild auf das Fenster auf)\r\n\r\n");
     }
     for l in r.state.iter().chain([String::new()].iter()).chain(r.log.iter()) {
         text.push_str(l);
@@ -284,7 +286,7 @@ mod tests {
         assert!(display.folder(&dir).ends_with(DISPLAY_DIR));
         let fifth = store(&dir, &display, &png, now).unwrap();
         let text = std::fs::read_to_string(dir.join(format!("{fifth}.txt"))).unwrap();
-        assert!(text.contains("Anlass: das Spiel zeichnet seine Oberfläche größer") && text.contains("Bild: Stücke des Spielbilds"), "{text}");
+        assert!(text.contains("Anlass: die UI-Skalierung des Spiels ist an") && text.contains("Bild: Stücke des Spielbilds"), "{text}");
         // Refused: no PNG, a control character, no log at all, a strange version, picture or reason.
         for bad in [
             MarketReport { reason: "alles".into(), ..r.clone() },

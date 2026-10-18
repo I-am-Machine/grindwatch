@@ -3721,7 +3721,7 @@ mod tests {
         files.sort();
         assert_eq!(files.len(), 2, "text and picture: {files:?}");
         let text = std::fs::read_to_string(shown.join(&files[1])).unwrap();
-        assert!(text.contains("Bild: Stücke des Spielbilds") && text.contains("Oberfläche größer als 1:1") && text.contains("hellyy"), "{text}");
+        assert!(text.contains("Bild: Stücke des Spielbilds") && text.contains("UI-Skalierung des Spiels ist an") && text.contains("hellyy"), "{text}");
         assert_eq!(std::fs::read_dir(&loot).unwrap().count(), 2, "the other reports stay apart");
         s.stop();
     }

@@ -42,7 +42,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: "Windows",
         items: &[
-            "Anzeigeskalierung: Steht Windows auf 125 % oder mehr, vergrößert es das Spielfenster unscharf, dann kann der Tracker nichts lesen. Er meldet das beim Char und sagt, was hilft.",
+            "UI-Skalierung im Spiel (Spieleinstellungen, etwa 117 % oder 130 %): Das Spiel zeichnet dann kleiner und zieht das Bild weich auf das Fenster auf. Der Tracker erkennt das bei jedem Wert von selbst und rechnet jedes Bild vor dem Lesen genau zurück, alles wird gelesen wie bei 100 %. Die Anzeigeskalierung von Windows spielt für das Spiel keine Rolle.",
             "Windows 10 zeichnet um jedes Spielfenster, das der Tracker liest, einen gelben Rahmen. Das ist ein Hinweis von Windows und harmlos; unter Windows 11 schaltet der Tracker ihn ab.",
             "Die Texterkennung braucht eine Windows-Sprache mit lateinischer Schrift (Deutsch, Englisch, Französisch, Polnisch …). Fehlt sie, erscheint oben ein Hinweis mit den Schritten.",
         ],

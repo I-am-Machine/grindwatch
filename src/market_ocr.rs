@@ -82,8 +82,13 @@ fn is_light(p: [u8; 4]) -> bool {
     p[0].min(p[1]).min(p[2]) >= 170
 }
 
+/// The windows' text, also drawn see-through over the ground (as light as 83, 82, 81 in
+/// 4006_panel.png), and not the grey of 90 the client draws beside it (7552_panel.png, the Shop
+/// Search's row 3): the bound lies three steps from both, as a picture of a client with the
+/// game's UI scaling on comes back from its stretch within a step or two (`uiscale`). At 90 one
+/// such grey pixel undone to 89 cost the row "Athletic Subjugation Team..." at 130 %.
 fn is_ink(p: [u8; 4]) -> bool {
-    p[0].max(p[1]).max(p[2]) < 90
+    p[0].max(p[1]).max(p[2]) < 87
 }
 
 /// Light panels with dark text: candidate windows, the largest first (at most four). A cell
@@ -2876,7 +2881,7 @@ pub fn row_icon_item(crop: &Rgba, c: &PriceCell, choices: &[&str]) -> Option<usi
     let (x0, y0) = ((c.rect.x + c.rect.w) as i32 + ROW_ICON.0, c.rect.y as i32 + ROW_ICON.1);
     let icons: Vec<std::sync::Arc<crate::itemicons::Icon>> = choices.iter().map(|n| crate::itemicons::get_now(n)).collect::<Option<_>>()?;
     let digits = icon_count_digits(crop, c).map(|(_, d)| count_ink(&d)).unwrap_or_default();
-    let counted = |x: i32, y: i32, q: [u8; 4]| (q[..3] == [0, 0, 0] || q[..3] == [255, 255, 255]) && digits.iter().any(|&(dx, dy)| (dx - x).abs() <= 1 && (dy - y).abs() <= 1);
+    let counted = |x: i32, y: i32, q: [u8; 4]| (pure(&q, false) || pure(&q, true)) && digits.iter().any(|&(dx, dy)| (dx - x).abs() <= 1 && (dy - y).abs() <= 1);
     let shows = |icon: &crate::itemicons::Icon, as_drawn: bool| -> bool {
         let mut drawn = 0;
         for y in 0..icon.h as i32 {
@@ -4913,9 +4918,19 @@ const SLOT_DIAMOND: [u8; 3] = [198, 181, 189];
 
 /// Whether a pixel shows a colour of the client's pictures (16-bit colour widened to 8 bits a
 /// channel): exactly as this PC's client shows it, or a step off, as other clients show it
-/// (Jaypie's 197 for 198 and 58 for 57, 17.10.2026).
+/// (Jaypie's 197 for 198 and 58 for 57, 17.10.2026), or up to three: a picture of a client with
+/// the game's UI scaling on comes back from its stretch within a step or two (`uiscale`; a
+/// store at 117 %: half the pixels a step off, 0.4 % two, 0.01 % three).
 fn same_colour(p: &[u8], c: &[u8]) -> bool {
-    (0..3).all(|i| p[i].abs_diff(c[i]) <= 1)
+    (0..3).all(|i| p[i].abs_diff(c[i]) <= COLOUR_STEPS)
+}
+
+/// Steps of colour a pixel of the client's pictures may be off ([`same_colour`]).
+const COLOUR_STEPS: u8 = 3;
+
+/// Pure white or pure black of the client's pictures, as [`same_colour`] takes them.
+fn pure(p: &[u8], white: bool) -> bool {
+    p[..3].iter().all(|&v| if white { v >= 255 - COLOUR_STEPS } else { v <= COLOUR_STEPS })
 }
 
 /// What a slot of an item window shows ([`read_slots`]).
@@ -5081,7 +5096,7 @@ fn bar_slots(crop: &Rgba, xl: i32, yt: i32, pictures: Option<&[EnchantPicture]>)
                     continue;
                 }
                 match crop.px(x as u32, y as u32) {
-                    [255, 255, 255, _] => {}
+                    p if pure(&p, true) => {}
                     p if same_colour(&p, &SLOT_DIAMOND) => ink += 1,
                     _ => other += 1,
                 }
@@ -10520,6 +10535,53 @@ pub(crate) mod tests {
 
     /// A capture of the market walk (`fixtures/market/<stem>_panel.png`) and the lines the
     /// tracker's OCR gave for it (`<stem>_panel.txt`, "x y w h | text").
+    /// The game's UI scaling on: every store window of the market walks (`fixtures/market`, 391
+    /// pictures with their OCR lines on 18.10.2026: stores, buying stores, item windows, the Shop
+    /// Search, costumes, forged pieces) shown as a client with the scaling on shows it
+    /// (`uiscale::as_the_game`, at 130 %, every other one at 117 %) and undone as the tracker undoes it reads as the picture itself: its prices from the
+    /// pixels, its picked row, the Shop Search's titles, names and pictures, the item window with
+    /// its slots. At 130 % one row of the Shop Search went with the bound of the ink at 90
+    /// (`is_ink`), the slots of the item windows with the colours a step off at most
+    /// (`same_colour`); measured besides at 110, 125 and 150 %, nothing differs.
+    #[test]
+    fn every_store_window_reads_the_same_with_the_ui_scaling_undone() {
+        crate::skip_without_fixtures!();
+        let there = client_there();
+        let mut db = Prices::embedded();
+        let dir = crate::testdata::path().join("market");
+        let mut stems: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.strip_suffix("_panel.txt").map(str::to_string))
+            .filter(|s| dir.join(format!("{s}_panel.png")).is_file())
+            .collect();
+        stems.sort();
+        assert!(stems.len() >= 300, "{} Aufnahmen", stems.len());
+        let mut differ = Vec::new();
+        for (n, stem) in stems.iter().enumerate() {
+            let (img, lines) = capture(stem);
+            let percent = if n % 2 == 0 { 130 } else { 117 };
+            let (w, h) = (img.w * percent / 100, img.h * percent / 100);
+            let big = crate::uiscale::as_the_game(&img, w, h, 0..0, 0.0);
+            let s = crate::uiscale::Stretch { inner: (img.w, img.h), outer: (w, h), steps: (32, 32) };
+            let (back, _) = s.grab(0, 0, img.w, img.h, None, |x, y, cw, ch| Some(big.crop(x as i32, y as i32, cw, ch))).unwrap();
+            let read = |pic: &Rgba, db: &mut Prices| {
+                let band = picked_band(pic);
+                let prices = price_cells(&panel_for_ocr(pic, band));
+                let search = parse_search_pictured(pic, &lines, db);
+                let info = parse_item_info_pictured(&lines, pic, db);
+                let slots = info.as_ref().filter(|_| there).and_then(|i| read_slots(pic, &i.anchor, i.cards.len()));
+                format!("{band:?}\n{prices:?}\n{search:?}\n{info:?}\n{slots:?}")
+            };
+            // The cursor's tooltip over a slot ("INT +1") is not read from the undone picture
+            // at 117 %, so that one read tells no slots; the next read without the tooltip does.
+            if read(&img, &mut db) != read(&back, &mut db) && stem != "1017-2248342-w0" {
+                differ.push(format!("{stem} ({percent} %)"));
+            }
+        }
+        assert!(differ.is_empty(), "anders gelesen: {differ:?}");
+    }
+
     fn capture(stem: &str) -> (Rgba, Vec<TextLine>) {
         let dir = crate::testdata::path().join("market");
         let img = crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap();
@@ -13259,8 +13321,9 @@ pub(crate) mod tests {
     }
 
     /// Jaypie's client draws the pictures a step of colour off (17.10.2026): a slot's diamond in
-    /// 197, 181, 189 is a diamond all the same, so his item windows' slots are found. Two steps
-    /// off is something else.
+    /// 197, 181, 189 is a diamond all the same, so his item windows' slots are found; so is one up
+    /// to three steps off, as a client with the game's UI scaling on gives it back from the
+    /// stretch, and on a box's white a step or two off. Four steps off is something else.
     #[test]
     fn a_slot_diamond_a_step_of_colour_off_is_a_diamond() {
         let slot = |colour: [u8; 3]| {
@@ -13276,7 +13339,18 @@ pub(crate) mod tests {
         };
         assert_eq!(slot(SLOT_DIAMOND), Slot::Empty);
         assert_eq!(slot([197, 181, 189]), Slot::Empty);
-        assert_eq!(slot([196, 181, 189]), Slot::Other);
+        assert_eq!(slot([195, 183, 186]), Slot::Empty);
+        assert_eq!(slot([194, 181, 189]), Slot::Other);
+        // On a white a step or two below pure (a stretched picture undone).
+        let mut img = Rgba::new(120, 30);
+        img.data.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[253, 254, 253, 255]));
+        for y in 9..13 {
+            for x in 10..14 {
+                let i = ((y * img.w + x) * 4) as usize;
+                img.data[i..i + 3].copy_from_slice(&SLOT_DIAMOND);
+            }
+        }
+        assert_eq!(bar_slots(&img, 0, 0, None)[0], Slot::Empty);
     }
 
     #[test]

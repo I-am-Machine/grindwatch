@@ -1598,6 +1598,12 @@ struct Client {
     /// Pieces of its picture went to the market server this run because the game draws its
     /// interface larger than 1:1 (`display_report`).
     display_reported: bool,
+    /// The game's UI scaling as the pixels tell it (`uiscale`): the stretch its pictures are
+    /// undone by (the grabber's), a different verdict waiting for its second look, and when the
+    /// pixels are looked at next.
+    stretch: Option<grindwatch::uiscale::Stretch>,
+    stretch_seen: Option<(Option<grindwatch::uiscale::Stretch>, u32)>,
+    stretch_check_at: f64,
     /// When the window was found, for hints about what never showed up in it.
     first_seen: f64,
     /// Out of the game (title, login, server list, character select): since when the full scans
@@ -1862,6 +1868,9 @@ impl Client {
             display: None,
             display_seen: display::Persist::default(),
             display_reported: false,
+            stretch: None,
+            stretch_seen: None,
+            stretch_check_at: f64::NEG_INFINITY,
             lobby_seen: None,
             lobby: None,
             lobby_kind: Lobby::Unknown,
@@ -2924,23 +2933,32 @@ fn stacked_png(frame: &Rgba, parts: &[(i32, i32, u32, u32)], coarse: bool) -> Op
     grindwatch::imageops::png_bytes_rgba(img.w, img.h, &img.data).ok().filter(|p| p.len() <= marketreport::MAX_PICTURE)
 }
 
-/// Seconds a client goes without a name, from when it was first seen, before it reports an
-/// interface drawn larger than 1:1.
-const DISPLAY_AFTER_SECS: f64 = 60.0;
+/// Seconds from when a client was first seen before it reports its game's UI scaling: time for
+/// its name and values to be read from the undone pictures, so the report tells whether they
+/// were.
+const DISPLAY_AFTER_SECS: f64 = 90.0;
+/// Seconds between looks at a window's pixels for the game's UI scaling (`check_stretch`): while
+/// the verdict holds, while another one waits for its second look, while the picture tells
+/// nothing.
+const STRETCH_HOLDS: f64 = 60.0;
+const STRETCH_AGAIN: f64 = 3.0;
+const STRETCH_UNKNOWN: f64 = 5.0;
 
-/// Whether client `c` sends pieces of its picture now (`display_report`): in the game, no name
-/// read for `DISPLAY_AFTER_SECS`, and its interface drawn larger than 1:1: the EXP strip's label
-/// measures wider (`scale`, from `display::ui_scale`), or Windows tells the game more than 96 DPI
-/// (`state`; the classic look has no strip). Once per client and run.
-fn display_report_due(c: &Client, scale: Option<f32>, state: Option<display::WindowState>, now: f64) -> bool {
-    let larger = scale.is_some_and(|s| s >= 1.1) || state.is_some_and(|s| s.dpi > 96);
-    !c.display_reported && larger && c.name.is_none() && !c.loading && !c.out_of_game() && now - c.first_seen >= DISPLAY_AFTER_SECS
+/// Whether client `c` sends pieces of its picture now (`display_report`): in the game for
+/// `DISPLAY_AFTER_SECS` with its game's UI scaling on: told by its pixels and undone
+/// (`c.stretch`), or not told yet while the EXP strip's label of the picture the readers get
+/// measures wider (`scale`, from `display::ui_scale`). Windows' DPI says nothing about it: the
+/// user's clients get 144 DPI and draw 1:1. Once per client and run.
+fn display_report_due(c: &Client, scale: Option<f32>, now: f64) -> bool {
+    let larger = c.stretch.is_some() || scale.is_some_and(|s| s >= 1.1);
+    !c.display_reported && larger && !c.loading && !c.out_of_game() && now - c.first_seen >= DISPLAY_AFTER_SECS
 }
 
-/// Pieces of a picture drawn larger than 1:1, where the readers look: the top left corner (the
-/// line over the HP bar, the Basic Information window), the middle of the bottom edge (the EXP
-/// strip's label), the top right corner (minimap, map box) and the bottom left one (chat). In
-/// full colour when that fits `marketreport::MAX_PICTURE`, else with 5 bits each, else smaller.
+/// Pieces of a picture as the game stretched it, where the readers look: the top left corner
+/// (the line over the HP bar, the Basic Information window), the middle of the bottom edge (the
+/// EXP strip's label), the top right corner (minimap, map box) and the bottom left one (chat).
+/// In full colour where that fits `marketreport::MAX_PICTURE` (the stretch can only be checked
+/// on exact pixels), else smaller, else with 5 bits each.
 fn ui_picture(frame: &Rgba) -> Option<Vec<u8>> {
     let (w, h) = (frame.w as i32, frame.h as i32);
     let pieces = |tl: (u32, u32), strip: (u32, u32), tr: (u32, u32), bl: (u32, u32)| {
@@ -2948,14 +2966,15 @@ fn ui_picture(frame: &Rgba) -> Option<Vec<u8>> {
     };
     let big = pieces((560, 260), (640, 40), (280, 340), (560, 260));
     let small = pieces((440, 200), (640, 32), (240, 300), (440, 180));
-    let tries = [(&big[..], false), (&big[..], true), (&small[..], true), (&small[..2], true)];
+    let tries = [(&big[..], false), (&small[..], false), (&small[..2], false), (&big[..], true), (&small[..], true), (&small[..2], true)];
     tries.iter().find_map(|&(parts, coarse)| stacked_png(frame, parts, coarse))
 }
 
-/// What client `c` (window `slot` of `clients`) tells the market server when its game draws the
-/// interface larger than 1:1 (`marketreport::REASON_DISPLAY`): its name state, what Windows
-/// tells the game (DPI, stretch), how wide the EXP strip's label measured (`scale`), the hint the
-/// tracker shows, the client's name log, and pieces of the picture (`ui_picture`): none of a
+/// What client `c` (window `slot` of `clients`) tells the market server when its game's UI
+/// scaling is on (`marketreport::REASON_DISPLAY`): its name state, the scaling its pixels told
+/// and whether the pictures are undone, how wide the EXP strip's label of the undone picture
+/// measured (`scale`), what Windows tells the game, the hint the tracker shows, the client's name
+/// log, and pieces of `frame`, the picture as the game stretched it (`ui_picture`): none of a
 /// window read from the screen (`from_screen`), which could show another program in front of the
 /// game.
 #[allow(clippy::too_many_arguments)]
@@ -2963,17 +2982,20 @@ fn display_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, scale: 
     let lines = vec![
         format!("Client {slot} von {clients}: Name {}", c.name.as_deref().map_or("nicht gelesen".to_string(), |n| format!("gelesen ({n})"))),
         format!("Spielfenster {} x {}, seit {:.0} s gesehen", frame.w, frame.h, now - c.first_seen),
+        match c.stretch {
+            Some(s) => format!("UI-Skalierung des Spiels erkannt: {} % (es zeichnet {} x {}), die Bilder werden vor dem Lesen zurückgerechnet", s.percent(), s.inner.0, s.inner.1),
+            None => "UI-Skalierung des Spiels: aus den Pixeln noch nicht erkannt".to_string(),
+        },
+        format!("EXP-Leiste unten gemessen (im zurückgerechneten Bild): {}", scale.map_or("nicht zu sehen".to_string(), |s| format!("{:.0} % der normalen Breite", s * 100.0))),
         match state {
             Some(s) => format!(
-                "Windows meldet dem Spiel {} DPI ({} %), Monitor {} DPI; Windows streckt das Bild {}",
+                "Windows meldet dem Spiel {} DPI ({} %, sagt nichts über die UI-Skalierung des Spiels); Windows streckt das Bild {}",
                 s.dpi,
                 s.percent(),
-                s.monitor_dpi,
                 if s.stretch >= 1.1 { format!("auf {:.0} %", s.stretch * 100.0) } else { "nicht".to_string() }
             ),
             None => "Windows-Angaben zum Spielfenster: keine".to_string(),
         },
-        format!("EXP-Leiste unten gemessen: {}", scale.map_or("nicht zu sehen".to_string(), |s| format!("{:.0} % der normalen Breite", s * 100.0))),
         format!("Hinweis des Trackers: {}", c.display.map_or("keiner".to_string(), |p| p.summary())),
     ];
     let mut log: Vec<String> = c.name_lines.iter().cloned().collect();
@@ -4530,6 +4552,59 @@ impl Engine {
         perf::timed(Stage::Grabs, || self.grabber.grab(id, x, y, w, h))
     }
 
+    /// Looks at the pixels of window `id` for the game's UI scaling (`uiscale::detect`) when it
+    /// is due, and switches how the grabber reads the window: a stretch where none was at once
+    /// (until then nothing of it could be read), another stretch or none again only when seen
+    /// twice in a row. Every `STRETCH_HOLDS` seconds while the verdict holds, `STRETCH_AGAIN`
+    /// while a new one waits, `STRETCH_UNKNOWN` while the picture tells nothing (white, black).
+    fn check_stretch(&mut self, id: isize, now: f64) {
+        if !self.clients.get(&id).is_some_and(|c| now >= c.stretch_check_at && !c.minimized) {
+            return;
+        }
+        let t = Instant::now();
+        let verdict = self.grabber.detect_stretch(id);
+        perf::add(Stage::FullScan, t.elapsed());
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let seen = match verdict {
+            Some(grindwatch::uiscale::Verdict::Stretched { stretch, .. }) => Some(stretch),
+            Some(grindwatch::uiscale::Verdict::Plain { .. }) => None,
+            _ => {
+                c.stretch_check_at = now + STRETCH_UNKNOWN;
+                return;
+            }
+        };
+        if seen == c.stretch {
+            c.stretch_seen = None;
+            c.stretch_check_at = now + STRETCH_HOLDS;
+            return;
+        }
+        if c.stretch.is_some() && !matches!(c.stretch_seen, Some((s, _)) if s == seen) {
+            c.stretch_seen = Some((seen, 1));
+            c.stretch_check_at = now + STRETCH_AGAIN;
+            return;
+        }
+        let before = c.stretch;
+        (c.stretch, c.stretch_seen, c.stretch_check_at) = (seen, None, now + STRETCH_HOLDS);
+        // Places found in the picture of the other size are gone.
+        (c.basic_at, c.inv_at, c.equip_win, c.win_at, c.header_fp) = (None, None, None, (0, 0), None);
+        c.chats = Default::default();
+        self.grabber.set_stretch(id, seen);
+        self.wins = self.grabber.windows();
+        let text = match (seen, before) {
+            (Some(s), _) => format!(
+                "UI-Skalierung des Spiels {} %: es zeichnet {} x {} und zieht das auf {} x {}, jedes Bild wird vor dem Lesen zurückgerechnet",
+                s.percent(),
+                s.inner.0,
+                s.inner.1,
+                s.outer.0,
+                s.outer.1
+            ),
+            (None, Some(b)) => format!("UI-Skalierung des Spiels wieder 100 % (vorher {} %)", b.percent()),
+            (None, None) => return,
+        };
+        self.name_log(id, text, now);
+    }
+
     fn win(&self, id: isize) -> Option<GameWin> {
         self.wins.iter().find(|w| w.id == id).cloned()
     }
@@ -4998,6 +5073,8 @@ impl Engine {
     }
 
     fn scan_client(&mut self, id: isize, now: f64) {
+        // The game's UI scaling first: it decides the size every reader sees the window at.
+        self.check_stretch(id, now);
         let Some(w) = self.win(id) else { return };
         let _client = perf::client(id);
         let scan_start = Instant::now();
@@ -5014,20 +5091,35 @@ impl Engine {
         // reading nothing (or a loading screen) from it. Windows' own report counts at once, the
         // pixels only when they keep saying it.
         let seen = frame.as_ref().and_then(display::inspect);
+        // The EXP strip's label wider than 1:1 although no stretch is undone: the game's UI
+        // scaling, not told by its pixels yet (a picture with little detail). Looked for again
+        // at the next scan; never a reason to stop reading or to point at Windows, whose own
+        // stretching `state` tells.
+        let seen = match seen {
+            Some(Problem::Stretched { .. }) => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.stretch_check_at = c.stretch_check_at.min(now);
+                }
+                None
+            }
+            other => other,
+        };
         let state = window_state(id);
-        // The interface drawn larger than 1:1: once, pieces of the picture go to the market
-        // server (`display_report`), also when the reading stops below.
+        // A game with its UI scaling on: once, pieces of the picture as it came go to the market
+        // server (`display_report`), to see on the server PC that undoing it works there too.
         let scale = frame.as_ref().and_then(display::ui_scale);
-        let due = self.display_reports < marketreport::PER_RUN && self.clients.get(&id).is_some_and(|c| display_report_due(c, scale, state, now));
+        let due = self.display_reports < marketreport::PER_RUN && self.clients.get(&id).is_some_and(|c| display_report_due(c, scale, now));
         if let (true, Some(f)) = (due, frame.as_ref()) {
             self.display_reports += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
             let from_screen = self.grabber.screen_read(id) || self.shows_other(id);
+            let outer = self.clients.get(&id).and_then(|c| c.stretch).map_or((f.w, f.h), |s| s.outer);
+            let raw = self.grabber.grab_raw(id, 0, 0, outer.0, outer.1);
             if let Some(c) = self.clients.get_mut(&id) {
                 c.display_reported = true;
             }
             if let Some(c) = self.clients.get(&id) {
-                grindwatch::market::market_report(display_report(c, slot, self.clients.len(), f, scale, state, from_screen, now));
+                grindwatch::market::market_report(display_report(c, slot, self.clients.len(), raw.as_ref().unwrap_or(f), scale, state, from_screen, now));
             }
         }
         if let Some(c) = self.clients.get_mut(&id) {
@@ -10114,63 +10206,45 @@ mod tests {
         assert!(!loot_report_due(&c, 1200.0), "once per run");
     }
 
-    /// `frame` drawn `percent` % as large, each pixel the nearest of the original.
-    fn drawn_larger(frame: &Rgba, percent: u32) -> Rgba {
-        let (w, h) = (frame.w * percent / 100, frame.h * percent / 100);
-        let mut img = Rgba::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let p = frame.px((x * 100 / percent).min(frame.w - 1), (y * 100 / percent).min(frame.h - 1));
-                img.data[((y * w + x) * 4) as usize..][..4].copy_from_slice(&p);
-            }
-        }
-        img
-    }
-
-    /// Helly, 17.10.2026: Windows at 130 %, his game drew its interface larger, not one name was
-    /// read and no picture came (the name report waits for three minutes of reading, but the
-    /// widened EXP strip stopped the reading before). Now, after a minute without a name, pieces
-    /// of the picture go to the market server once per client and run, with what Windows tells
-    /// the game; a game at 100 % or a character whose name is read sends nothing.
+    /// Helly, 17.10.2026: his game's UI scaling at 130 %, not one name was read and no picture
+    /// came. Now a client whose game stretches its picture (told by the pixels, `uiscale`) sends,
+    /// once per run and after `DISPLAY_AFTER_SECS`, pieces of the picture as the game drew it, with
+    /// the scaling found and whether its name was read; a game at 100 % sends nothing, whatever
+    /// DPI Windows tells it (the user's clients get 144 and draw 1:1).
     #[test]
-    fn an_interface_drawn_larger_sends_pieces_of_its_picture() {
+    fn a_game_with_its_ui_scaling_on_sends_pieces_of_its_picture() {
         grindwatch::skip_without_fixtures!();
-        let frame = load_png_rgba(&grindwatch::testdata::path().join("jagd_autohunt_sograt_1.png")).unwrap();
-        let larger = drawn_larger(&frame, 130);
-        let scale = display::ui_scale(&larger);
-        assert_eq!((display::ui_scale(&frame), scale), (Some(1.0), Some(1.3)));
-        let told = display::WindowState { stretch: 1.0, exclusive_fullscreen: false, dpi: 125, monitor_dpi: 125 };
-        let plain = display::WindowState { dpi: 96, monitor_dpi: 96, ..told };
+        let frame = load_png_rgba(&grindwatch::testdata::path().join("uiskalierung_117.png")).unwrap();
+        let stretch = grindwatch::uiscale::Stretch { inner: (1640, 1230), outer: (1920, 1440), steps: (32, 32) };
+        let told = display::WindowState { stretch: 1.0, exclusive_fullscreen: false, dpi: 144, monitor_dpi: 144 };
         let mut c = Client { first_seen: 0.0, ..Client::new(7) };
-        assert!(!display_report_due(&c, scale, Some(told), DISPLAY_AFTER_SECS - 1.0), "a minute without a name first");
-        assert!(display_report_due(&c, scale, Some(plain), DISPLAY_AFTER_SECS), "the strip alone tells");
-        assert!(display_report_due(&c, None, Some(told), DISPLAY_AFTER_SECS), "the classic look has no strip: Windows tells");
-        assert!(!display_report_due(&c, Some(1.0), Some(plain), 600.0), "100 %");
-        assert!(!display_report_due(&c, None, None, 600.0));
-        let mut r = display_report(&c, 1, 2, &larger, scale, Some(told), false, 120.0);
-        assert_eq!((r.reason.as_str(), r.picture.as_str(), r.window), (marketreport::REASON_DISPLAY, marketreport::PICTURE_UI, (larger.w, larger.h)));
+        assert!(!display_report_due(&c, Some(1.0), DISPLAY_AFTER_SECS + 1.0), "100 %, whatever Windows tells the game");
+        assert!(display_report_due(&c, Some(1.17), DISPLAY_AFTER_SECS), "the strip wider, the scaling not told yet");
+        c.stretch = Some(stretch);
+        assert!(!display_report_due(&c, Some(1.0), DISPLAY_AFTER_SECS - 1.0), "time to read the name first");
+        assert!(display_report_due(&c, Some(1.0), DISPLAY_AFTER_SECS));
+        c.name = Some("OnlyAutoHunt".into());
+        let mut r = display_report(&c, 3, 9, &frame, Some(1.0), Some(told), false, 120.0);
+        assert_eq!((r.reason.as_str(), r.picture.as_str(), r.window), (marketreport::REASON_DISPLAY, marketreport::PICTURE_UI, (1920, 1440)));
         let state = r.state.join("\n");
-        for want in ["Client 1 von 2: Name nicht gelesen", "125 DPI (130 %)", "streckt das Bild nicht", "130 % der normalen Breite", "Hinweis des Trackers: keiner"] {
+        for want in ["Client 3 von 9: Name gelesen (OnlyAutoHunt)", "UI-Skalierung des Spiels erkannt: 117 % (es zeichnet 1640 x 1230)", "100 % der normalen Breite", "144 DPI (150 %, sagt nichts", "streckt das Bild nicht"] {
             assert!(state.contains(want), "{want}\n{state}");
         }
         assert_eq!(r.log, vec!["Keine Zeilen im Namensprotokoll".to_string()]);
         r.install = "c84894c6e5c8b6e9392148439bd11d84".into();
         let png = r.check().unwrap();
         assert!(png.len() <= marketreport::MAX_PICTURE);
-        // The top left corner first, at its real pixels (5 bits each when it had to shrink).
+        // The top left corner first, at the pixels as the game drew them.
         let pic = grindwatch::imageops::load_png_rgba_bytes(&png).unwrap();
         assert!(pic.w >= 440 && pic.h >= 200 + 6 + 32, "{} x {}", pic.w, pic.h);
-        let (a, b) = (pic.px(100, 50), larger.px(100, 50));
+        let (a, b) = (pic.px(100, 50), frame.px(100, 50));
         assert!(a == b || a[..3] == [b[0] & 0xF8, b[1] & 0xF8, b[2] & 0xF8], "{a:?} {b:?}");
         // Read from the screen: the words only.
-        let bare = display_report(&c, 1, 2, &larger, scale, Some(told), true, 120.0);
+        let bare = display_report(&c, 3, 9, &frame, Some(1.0), Some(told), true, 120.0);
         assert!(bare.png.is_empty() && bare.picture.is_empty());
         assert_eq!(bare.log.last().map(String::as_str), Some(SCREEN_NO_PICTURE));
-        c.name = Some("hellyy".into());
-        assert!(!display_report_due(&c, scale, Some(told), 600.0), "a name read: nothing to show");
-        c.name = None;
         c.display_reported = true;
-        assert!(!display_report_due(&c, scale, Some(told), 600.0), "once per run");
+        assert!(!display_report_due(&c, Some(1.0), 600.0), "once per run");
     }
 
     /// The minimap's picture may still show the map left right after the warp: one such read of
