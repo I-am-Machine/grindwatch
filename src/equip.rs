@@ -246,27 +246,29 @@ impl Slot {
         }
     }
 
+    /// The slot's name in the player's language (shown in the calculator).
     pub fn label(self) -> &'static str {
+        use crate::tr;
         match self {
-            Slot::HeadTop => "Kopf oben",
-            Slot::HeadMid => "Kopf Mitte",
-            Slot::HeadLow => "Kopf unten",
-            Slot::Armor => "Rüstung",
-            Slot::Weapon => "Waffe",
-            Slot::Shield => "Schild",
-            Slot::Garment => "Umhang",
-            Slot::Shoes => "Schuhe",
-            Slot::AccLeft => "Accessoire 1",
-            Slot::AccRight => "Accessoire 2",
-            Slot::CostumeTop => "Kostüm oben",
-            Slot::CostumeMid => "Kostüm Mitte",
-            Slot::CostumeLow => "Kostüm unten",
-            Slot::CostumeGarment => "Kostüm Umhang",
-            Slot::ShadowWeapon => "Schatten Waffe",
-            Slot::ShadowShield => "Schatten Schild",
-            Slot::ShadowArmor => "Schatten Rüstung",
-            Slot::ShadowShoes => "Schatten Schuhe",
-            Slot::ShadowAccLeft | Slot::ShadowAccRight => "Schatten Accessoire",
+            Slot::HeadTop => tr!("Kopf oben"),
+            Slot::HeadMid => tr!("Kopf Mitte"),
+            Slot::HeadLow => tr!("Kopf unten"),
+            Slot::Armor => tr!("Rüstung"),
+            Slot::Weapon => tr!("Waffe"),
+            Slot::Shield => tr!("Schild"),
+            Slot::Garment => tr!("Umhang"),
+            Slot::Shoes => tr!("Schuhe"),
+            Slot::AccLeft => tr!("Accessoire 1"),
+            Slot::AccRight => tr!("Accessoire 2"),
+            Slot::CostumeTop => tr!("Kostüm oben"),
+            Slot::CostumeMid => tr!("Kostüm Mitte"),
+            Slot::CostumeLow => tr!("Kostüm unten"),
+            Slot::CostumeGarment => tr!("Kostüm Umhang"),
+            Slot::ShadowWeapon => tr!("Schatten Waffe"),
+            Slot::ShadowShield => tr!("Schatten Schild"),
+            Slot::ShadowArmor => tr!("Schatten Rüstung"),
+            Slot::ShadowShoes => tr!("Schatten Schuhe"),
+            Slot::ShadowAccLeft | Slot::ShadowAccRight => tr!("Schatten Accessoire"),
         }
     }
 

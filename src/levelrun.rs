@@ -21,6 +21,7 @@
 //! more. `needbook` compares the two per bar pixel.
 
 use crate::exptable::{need, ExpTable};
+use crate::{tr, trf};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -125,19 +126,20 @@ impl Done {
     /// For the "Level-Up in" tooltip: the last complete level of the character against the table.
     pub fn summary(&self) -> Option<String> {
         let dev = self.deviation()?;
+        let shown = |v: f64| crate::i18n::decimal(&format!("{:.1}", v));
         let watched = if self.checked() {
-            "ganz beobachtet".to_string()
+            tr!("ganz beobachtet").to_string()
         } else {
-            format!("{} h davon nicht beobachtet", de1(self.unwatched() / 3600.0))
+            trf!("{} h davon nicht beobachtet", shown(self.unwatched() / 3600.0))
         };
-        Some(format!(
+        Some(trf!(
             "Lv. {} bis {} in {} h ({}): gezählt {} % der EXP-Tabelle, Kampflog allein {} %.",
             self.run.level,
             self.run.level + 1,
-            de1(self.wall() / 3600.0),
+            shown(self.wall() / 3600.0),
             watched,
-            de1((1.0 + dev) * 100.0),
-            de1((1.0 + self.lines_deviation().unwrap_or(-1.0)) * 100.0)
+            shown((1.0 + dev) * 100.0),
+            shown((1.0 + self.lines_deviation().unwrap_or(-1.0)) * 100.0)
         ))
     }
 

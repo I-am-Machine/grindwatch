@@ -6,6 +6,8 @@
 //! (Cyrillic, Greek, Arabic, Chinese, Japanese, Korean) turn Latin letters into their own and are
 //! never used.
 
+use crate::{tr, trf};
+
 /// Primary language subtags whose OCR model reads a script other than Latin.
 const NON_LATIN: [&str; 16] = ["ar", "be", "bg", "el", "fa", "he", "hi", "ja", "ka", "kk", "ko", "mk", "ru", "th", "uk", "zh"];
 
@@ -51,33 +53,35 @@ pub fn candidates(configured: &str, available: &[(String, String)]) -> Vec<Strin
     out
 }
 
-/// Why no OCR could be created, as one German sentence for the status and the self-test.
+/// Why no OCR could be created, as one sentence in the player's language for the status and the
+/// self-test.
 pub fn missing_reason(available: &[(String, String)]) -> String {
     if available.is_empty() {
-        "Windows hat auf diesem PC keine Texterkennung (OCR) installiert.".into()
+        tr!("Windows hat auf diesem PC keine Texterkennung (OCR) installiert.").into()
     } else {
         let tags: Vec<&str> = available.iter().map(|(t, _)| t.as_str()).collect();
-        format!(
-            "Die installierte Windows-Texterkennung ({}) liest keine lateinische Schrift, das Spiel ist aber englisch.",
-            tags.join(", ")
-        )
+        trf!("Die installierte Windows-Texterkennung ({}) liest keine lateinische Schrift, das Spiel ist aber englisch.", tags.join(", "))
     }
 }
 
 /// Title of the notice shown when no OCR is available.
-pub const MISSING_TITLE: &str = "Texterkennung von Windows fehlt";
+pub fn missing_title() -> &'static str {
+    tr!("Texterkennung von Windows fehlt")
+}
 
 /// What the user can do, following Microsoft's steps for adding a language
 /// (support.microsoft.com, "Sprachpakete für Windows"). The added language brings its OCR model;
 /// Windows itself stays in its language.
-pub const MISSING_STEPS: &str = "Ohne die Texterkennung kann der Tracker keine Namen und keine Kampfmeldung lesen. \
+pub fn missing_steps() -> &'static str {
+    tr!("Ohne die Texterkennung kann der Tracker keine Namen und keine Kampfmeldung lesen. \
 So fügst du Englisch hinzu, Windows bleibt dabei in deiner Sprache:\n\
 1. Start > Einstellungen > Zeit und Sprache > Sprache und Region öffnen (im Tracker auch über den Knopf unter diesem Hinweis).\n\
 2. Bei „Bevorzugte Sprachen“ auf „Sprache hinzufügen“ klicken.\n\
 3. „Englisch (Vereinigte Staaten)“ wählen und „Weiter“ klicken.\n\
 4. „Als meine Windows-Anzeigesprache festlegen“ nicht auswählen, dann „Installieren“.\n\
 5. Warten, bis Windows fertig ist. Der Tracker bemerkt es von selbst, sonst den Tracker einmal neu starten.\n\
-Unter Windows 10 heißt der Weg: Einstellungen > Zeit und Sprache > Sprache > „Bevorzugte Sprache hinzufügen“.";
+Unter Windows 10 heißt der Weg: Einstellungen > Zeit und Sprache > Sprache > „Bevorzugte Sprache hinzufügen“.")
+}
 
 #[cfg(test)]
 mod tests {

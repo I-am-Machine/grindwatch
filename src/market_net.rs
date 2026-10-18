@@ -5,6 +5,7 @@
 //! Errors are kinds only: the upload key travels in a header and must never end up in
 //! an error text.
 
+use crate::tr;
 use std::time::Duration;
 
 /// Largest answer read: a history of a year or a search stays far below.
@@ -22,12 +23,13 @@ pub enum NetError {
 }
 
 impl NetError {
-    pub fn german(&self) -> String {
+    /// What went wrong, in the player's language (for the market page).
+    pub fn text(&self) -> String {
         match self {
-            NetError::BadUrl => "Die Adresse des Marktservers ist keine gültige http- oder https-Adresse".into(),
-            NetError::Offline => "Marktserver nicht erreichbar".into(),
-            NetError::Timeout => "Marktserver antwortet nicht".into(),
-            NetError::Tls => "Sichere Verbindung zum Marktserver fehlgeschlagen".into(),
+            NetError::BadUrl => tr!("Die Adresse des Marktservers ist keine gültige http- oder https-Adresse").into(),
+            NetError::Offline => tr!("Marktserver nicht erreichbar").into(),
+            NetError::Timeout => tr!("Marktserver antwortet nicht").into(),
+            NetError::Tls => tr!("Sichere Verbindung zum Marktserver fehlgeschlagen").into(),
         }
     }
 }

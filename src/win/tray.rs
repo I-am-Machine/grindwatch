@@ -10,6 +10,7 @@
 //! its window the way its "×" does (`shell::close_window_titled`), they set its quit event
 //! (`ask_to_quit`), which `quit_asked` sees.
 
+use crate::tr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::OnceLock;
 use windows::core::PCWSTR;
@@ -35,7 +36,14 @@ const SHOW_MSG: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
 const MENU_OPEN: usize = 1;
 const MENU_QUIT: usize = 2;
+/// The German text of `tip`, for the tests.
+#[cfg(test)]
 const TIP: &str = "Grindwatch: Klicken öffnet das Fenster, Rechtsklick zum Beenden";
+
+/// The icon's tip, in the player's language.
+fn tip() -> &'static str {
+    tr!("Grindwatch: Klicken öffnet das Fenster, Rechtsklick zum Beenden")
+}
 
 static SHOW: AtomicBool = AtomicBool::new(false);
 static QUIT: AtomicBool = AtomicBool::new(false);
@@ -190,7 +198,8 @@ fn add() {
     d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     d.uCallbackMessage = CALLBACK;
     d.hIcon = HICON(ICON.load(Ordering::Relaxed) as *mut _);
-    fill(&mut d.szTip, TIP);
+    // In the language of the moment the icon is added (at the start, or after Explorer restarted).
+    fill(&mut d.szTip, tip());
     unsafe {
         // Fails while Explorer does not run yet; its "TaskbarCreated" then brings the icon.
         if Shell_NotifyIconW(NIM_ADD, &d).as_bool() {
@@ -215,7 +224,7 @@ fn show() {
 fn menu(h: HWND, x: i32, y: i32) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let (open, quit) = (wide("Grindwatch öffnen"), wide("Beenden"));
+        let (open, quit) = (wide(tr!("Grindwatch öffnen")), wide(tr!("Beenden")));
         let _ = AppendMenuW(m, MF_STRING, MENU_OPEN, PCWSTR(open.as_ptr()));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr()));
@@ -310,6 +319,17 @@ mod tests {
         assert_eq!(&f, &[b'a' as u16, b'b' as u16, 0, 0]);
         // The tip and the note fit their fields.
         assert!(TIP.encode_utf16().count() < 128);
+    }
+
+    #[test]
+    fn the_tip_fits_its_field_in_every_language() {
+        use crate::i18n::{tr_in, Lang};
+        // The constant is the text of `tip`: it has translations.
+        assert!(tr_in(Lang::En, TIP) != TIP);
+        for l in Lang::ALL {
+            let t = tr_in(l, TIP);
+            assert!(t.encode_utf16().count() < 128, "{t}");
+        }
     }
 
     #[test]

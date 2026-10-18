@@ -17,6 +17,7 @@ use crate::config::MarketConfig;
 use crate::loot::Prices;
 use crate::mapshare::{self, MapDetail, MapRank, MapUpload, Piece, RankingReply};
 use crate::market_net::{self, enc, NetError};
+use crate::{tr, trf};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -1966,16 +1967,16 @@ impl Worker {
                 self.st().maps_sent += rep.accepted as u64;
                 (Ok(rep.accepted), if self.maps.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
             }
-            Ok(r) if r.status == 429 => (Err("Marktserver: zu viele Map-Werte auf einmal, später weiter".to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
-            Ok(r) if r.status == 401 || r.status == 403 => (Err("Marktserver: Schlüssel fehlt oder ist falsch".to_string()), BACKOFF_MAX),
-            Ok(r) if r.status == 404 || r.status == 405 => (Err("Der Marktserver kennt Map-Werte noch nicht".to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 429 => (Err(tr!("Marktserver: zu viele Map-Werte auf einmal, später weiter").to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
+            Ok(r) if r.status == 401 || r.status == 403 => (Err(tr!("Marktserver: Schlüssel fehlt oder ist falsch").to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 404 || r.status == 405 => (Err(tr!("Der Marktserver kennt Map-Werte noch nicht").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
                 self.maps.sent(batch.len());
                 self.maps_dirty = true;
-                (Err(format!("Marktserver hat {} Map-Werte abgelehnt", batch.len())), UPLOAD_EVERY)
+                (Err(trf!("Marktserver hat {} Map-Werte abgelehnt", batch.len())), UPLOAD_EVERY)
             }
-            Ok(r) => (Err(format!("Marktserver: Fehler {}", r.status)), backoff),
-            Err(e) => (Err(e.german()), backoff),
+            Ok(r) => (Err(trf!("Marktserver: Fehler {}", r.status)), backoff),
+            Err(e) => (Err(e.text()), backoff),
         };
         if wait == backoff && result.is_err() {
             self.maps_backoff = (self.maps_backoff * 2).min(BACKOFF_MAX);
@@ -1990,7 +1991,8 @@ impl Worker {
     fn query_ranking(&self, filter: String) {
         let f = filter.clone();
         self.ask(filter, |s| &mut s.ranking, move |url| {
-            let r: RankingReply = get_json(&format!("{}/api/v1/maps?{}", url, f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Der Marktserver kennt Map-Werte noch nicht".to_string() } else { e })?;
+            // Nothing there (404): a server that does not know map values yet.
+            let r: RankingReply = get_json_or(&format!("{}/api/v1/maps?{}", url, f), || tr!("Der Marktserver kennt Map-Werte noch nicht"))?;
             Ok(r.maps)
         });
     }
@@ -1998,7 +2000,7 @@ impl Worker {
     fn query_map_detail(&self, map: String, filter: String) {
         let (m, f) = (map.clone(), filter.clone());
         self.ask(format!("{}|{}", map, filter), |s| &mut s.map_detail, move |url| {
-            get_json::<MapDetail>(&format!("{}/api/v1/maps/detail?map={}&{}", url, enc(&m), f)).map_err(|e| if e.starts_with("Noch keine Preise") { "Noch keine Werte für diese Map".to_string() } else { e })
+            get_json_or::<MapDetail>(&format!("{}/api/v1/maps/detail?map={}&{}", url, enc(&m), f), || tr!("Noch keine Werte für diese Map"))
         });
     }
 
@@ -2063,7 +2065,7 @@ impl Worker {
             Ok(r) if r.status == 200 && serde_json::from_str::<UploadReply>(&r.body).is_err() => {
                 let w = self.backoff;
                 self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
-                (Err("Marktserver: Antwort nicht lesbar, die Preise warten".to_string()), w)
+                (Err(tr!("Marktserver: Antwort nicht lesbar, die Preise warten").to_string()), w)
             }
             Ok(r) if r.status == 200 => {
                 let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
@@ -2084,22 +2086,22 @@ impl Worker {
                 let wait = if self.queue.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) };
                 (Ok(rep.accepted), wait)
             }
-            Ok(r) if r.status == 429 => (Err("Marktserver: zu viele Preise auf einmal, später weiter".to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
-            Ok(r) if r.status == 401 || r.status == 403 => (Err("Marktserver: Schlüssel fehlt oder ist falsch".to_string()), BACKOFF_MAX),
+            Ok(r) if r.status == 429 => (Err(tr!("Marktserver: zu viele Preise auf einmal, später weiter").to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
+            Ok(r) if r.status == 401 || r.status == 403 => (Err(tr!("Marktserver: Schlüssel fehlt oder ist falsch").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
                 self.queue.sent(batch.len());
                 self.queue_dirty = true;
-                (Err(format!("Marktserver hat {} Preise abgelehnt", batch.len())), UPLOAD_EVERY)
+                (Err(trf!("Marktserver hat {} Preise abgelehnt", batch.len())), UPLOAD_EVERY)
             }
             Ok(r) => {
                 let w = self.backoff;
                 self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
-                (Err(format!("Marktserver: Fehler {}", r.status)), w)
+                (Err(trf!("Marktserver: Fehler {}", r.status)), w)
             }
             Err(e) => {
                 let w = self.backoff;
                 self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
-                (Err(e.german()), w)
+                (Err(e.text()), w)
             }
         };
         self.next_upload = Instant::now() + wait;
@@ -2116,7 +2118,7 @@ impl Worker {
     fn ask<T: Send + 'static>(&self, key: String, pick: fn(&mut MarketState) -> &mut Query<T>, f: impl FnOnce(&str) -> Result<T, String> + Send + 'static) {
         let Some(url) = self.url() else {
             let mut st = self.st();
-            *pick(&mut st) = Query { key, busy: false, result: Some(Err("Kein Marktserver eingestellt".into())) };
+            *pick(&mut st) = Query { key, busy: false, result: Some(Err(tr!("Kein Marktserver eingestellt").into())) };
             st.ver += 1;
             return;
         };
@@ -2270,18 +2272,24 @@ fn heard(reply: &Result<market_net::Reply, NetError>) {
 }
 
 fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
+    get_json_or(url, || tr!("Noch keine Preise für dieses Item"))
+}
+
+/// `get_json` with `missing` as the error when the server has nothing there (404). The errors
+/// are the player's language: they are shown, never compared.
+fn get_json_or<T: serde::de::DeserializeOwned>(url: &str, missing: fn() -> &'static str) -> Result<T, String> {
     // A question to a server on this PC, the own one: with this tracker's owner key, so the
     // operator's market page shows who sent each price (see `market_server::owner_key`).
     let own = market_net::parse_url(url).is_some_and(|u| matches!(u.host.as_str(), "127.0.0.1" | "localhost" | "[::1]"));
     let owner = [(crate::market_server::OWNER_HEADER, crate::market_server::owner_key())];
     let r = market_net::get(url, if own { &owner } else { &[] }, TIMEOUT);
     heard(&r);
-    let r = r.map_err(|e: NetError| e.german())?;
+    let r = r.map_err(|e: NetError| e.text())?;
     match r.status {
-        200 => serde_json::from_str(&r.body).map_err(|_| "Unerwartete Antwort vom Marktserver".to_string()),
-        404 => Err("Noch keine Preise für dieses Item".to_string()),
-        429 => Err("Marktserver: zu viele Anfragen, gleich noch einmal versuchen".to_string()),
-        s => Err(format!("Marktserver: Fehler {}", s)),
+        200 => serde_json::from_str(&r.body).map_err(|_| tr!("Unerwartete Antwort vom Marktserver").to_string()),
+        404 => Err(missing().to_string()),
+        429 => Err(tr!("Marktserver: zu viele Anfragen, gleich noch einmal versuchen").to_string()),
+        s => Err(trf!("Marktserver: Fehler {}", s)),
     }
 }
 

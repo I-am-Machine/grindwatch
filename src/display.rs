@@ -15,6 +15,7 @@
 use crate::imageops::Rgba;
 use crate::pixel;
 use crate::rozero;
+use crate::{tr, trf};
 
 /// Why a client's picture cannot be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,8 +27,16 @@ pub enum Problem {
 }
 
 impl Problem {
-    /// One-line status for the client's card.
+    /// One-line status for the client's card, in the player's language.
     pub fn summary(&self) -> String {
+        match self {
+            Problem::NoPicture => tr!("Vollbild kann nicht gelesen werden").to_string(),
+            Problem::Stretched { percent } => trf!("Windows vergrößert das Spiel auf {} %, Bild nicht lesbar", percent),
+        }
+    }
+
+    /// The same in German, for the diagnostic reports.
+    pub fn summary_de(&self) -> String {
         match self {
             Problem::NoPicture => "Vollbild kann nicht gelesen werden".to_string(),
             Problem::Stretched { percent } => format!("Windows vergrößert das Spiel auf {percent} %, Bild nicht lesbar"),
@@ -37,15 +46,18 @@ impl Problem {
     /// What the user can do about it.
     pub fn remedy(&self) -> String {
         match self {
-            Problem::NoPicture => "Bitte im Spiel bzw. in den Spieleinstellungen (Setup) den Fenstermodus wählen. \
-                                   Im Vollbild liefert Windows kein Bild des Spiels an andere Programme."
-                .to_string(),
-            Problem::Stretched { percent } => format!(
-                "Die Windows-Anzeigeskalierung ({percent} %) streckt das Spielfenster und macht Schrift und Balken unscharf. \
+            Problem::NoPicture => tr!(
+                "Bitte im Spiel bzw. in den Spieleinstellungen (Setup) den Fenstermodus wählen. \
+                 Im Vollbild liefert Windows kein Bild des Spiels an andere Programme."
+            )
+            .to_string(),
+            Problem::Stretched { percent } => trf!(
+                "Die Windows-Anzeigeskalierung ({} %) streckt das Spielfenster und macht Schrift und Balken unscharf. \
                  Abhilfe: Rechtsklick auf Ragexe.exe, Eigenschaften, Kompatibilität, \"Einstellungen für hohe DPI-Werte ändern\", \
                  \"Verhalten bei hoher DPI-Skalierung überschreiben\" mit \"Anwendung\" wählen und das Spiel neu starten. \
                  Die Spieloberfläche wird dadurch kleiner, aber scharf; bei Bedarf im Spiel eine kleinere Auflösung wählen. \
-                 Alternativ die Skalierung in Windows auf 100 % stellen."
+                 Alternativ die Skalierung in Windows auf 100 % stellen.",
+                percent
             ),
         }
     }

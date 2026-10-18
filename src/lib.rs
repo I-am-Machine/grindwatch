@@ -20,6 +20,7 @@ pub mod expratio;
 pub mod funnel;
 pub mod gear;
 pub mod help;
+pub mod i18n;
 pub mod hotbar;
 pub mod hud;
 pub mod hunt;

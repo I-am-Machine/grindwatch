@@ -7,8 +7,21 @@
 use super::App;
 use crate::platform;
 use eframe::egui;
+use grindwatch::tr;
 
+/// The note when the window goes behind its icon, in the player's language.
+fn note_title() -> &'static str {
+    tr!("Grindwatch läuft im Hintergrund weiter")
+}
+
+fn note() -> &'static str {
+    tr!("Messung, Markt und Benachrichtigungen laufen weiter. Ein Klick auf das Symbol unten rechts öffnet das Fenster wieder, Rechtsklick und „Beenden“ schließt den Tracker.")
+}
+
+/// The German texts of `note_title` and `note`, for the tests.
+#[cfg(test)]
 const NOTE_TITLE: &str = "Grindwatch läuft im Hintergrund weiter";
+#[cfg(test)]
 const NOTE: &str = "Messung, Markt und Benachrichtigungen laufen weiter. Ein Klick auf das Symbol unten rechts öffnet das Fenster wieder, Rechtsklick und „Beenden“ schließt den Tracker.";
 
 #[derive(Default)]
@@ -54,7 +67,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             if !std::mem::replace(&mut self.background.told, true) {
-                platform::tray_balloon(NOTE_TITLE, NOTE);
+                platform::tray_balloon(note_title(), note());
             }
         }
     }
@@ -89,5 +102,17 @@ mod tests {
         // The fields of the notification area: 64 and 256 UTF-16 units with the closing 0.
         assert!(NOTE_TITLE.encode_utf16().count() < 64);
         assert!(NOTE.encode_utf16().count() < 256);
+    }
+
+    #[test]
+    fn the_note_fits_the_notification_in_every_language() {
+        use grindwatch::i18n::{tr_in, Lang};
+        // The constants are the texts of `note_title` and `note`: they have translations.
+        assert!(tr_in(Lang::En, NOTE_TITLE) != NOTE_TITLE && tr_in(Lang::En, NOTE) != NOTE);
+        for l in Lang::ALL {
+            let (title, text) = (tr_in(l, NOTE_TITLE), tr_in(l, NOTE));
+            assert!(title.encode_utf16().count() < 64, "{title}");
+            assert!(text.encode_utf16().count() < 256, "{text}");
+        }
     }
 }

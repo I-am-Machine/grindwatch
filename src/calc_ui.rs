@@ -7,13 +7,14 @@ use crate::engine::CharView;
 use eframe::egui::{self, RichText};
 use grindwatch::calc;
 use grindwatch::telegram::Cmd;
+use grindwatch::{tr, trf};
 
 fn ago(secs: i64) -> String {
     match secs {
-        s if s < 90 => "eben gelesen".into(),
-        s if s < 5400 => format!("gelesen vor {} Min.", (s + 30) / 60),
-        s if s < 129_600 => format!("gelesen vor {} Std.", (s + 1800) / 3600),
-        s => format!("gelesen vor {} Tagen", (s + 43_200) / 86_400),
+        s if s < 90 => tr!("eben gelesen").into(),
+        s if s < 5400 => trf!("gelesen vor {} Min.", (s + 30) / 60),
+        s if s < 129_600 => trf!("gelesen vor {} Std.", (s + 1800) / 3600),
+        s => trf!("gelesen vor {} Tagen", (s + 43_200) / 86_400),
     }
 }
 
@@ -32,13 +33,13 @@ fn known_lines(name: &str) -> Vec<(String, bool)> {
     let d = calc::char_data(name).unwrap_or_default();
     let now = chrono::Local::now().timestamp();
     let equip = match (&d.equip, d.equip_at) {
-        (Some(items), Some(at)) => (sentence(format!("Ausrüstung: {} Teile, {}", items.len(), ago(now - at))), false),
-        _ => ("Ausrüstung: im Spiel einmal Alt+Q öffnen.".to_string(), true),
+        (Some(items), Some(at)) => (sentence(trf!("Ausrüstung: {} Teile, {}", items.len(), ago(now - at))), false),
+        _ => (tr!("Ausrüstung: im Spiel einmal Alt+Q öffnen.").to_string(), true),
     };
     let job = d.job_level.map_or(String::new(), |j| format!(" Job Lv {}.", j));
     let stats = match d.stats_at {
-        Some(at) => (sentence(format!("Stats: {}", ago(now - at))) + &job, false),
-        None => (format!("Stats: im Spiel einmal das Statusfenster öffnen (Alt+A).{}", job), true),
+        Some(at) => (sentence(trf!("Stats: {}", ago(now - at))) + &job, false),
+        None => (trf!("Stats: im Spiel einmal das Statusfenster öffnen (Alt+A).{}", job), true),
     };
     vec![equip, stats]
 }
@@ -61,8 +62,8 @@ impl App {
     pub(super) fn calc_settings(&mut self, ui: &mut egui::Ui) {
         let mut on_top = self.notifier.state().cfg.calc.on_top;
         if ui
-            .checkbox(&mut on_top, RichText::new("Rechner über dem Spiel halten").font(reg(13.0)).color(TEXT))
-            .on_hover_text("Das Rechner-Fenster bleibt vor den Spielfenstern. Es ist ein eigenes Fenster, das Spiel bleibt unberührt.")
+            .checkbox(&mut on_top, RichText::new(tr!("Rechner über dem Spiel halten")).font(reg(13.0)).color(TEXT))
+            .on_hover_text(tr!("Das Rechner-Fenster bleibt vor den Spielfenstern. Es ist ein eigenes Fenster, das Spiel bleibt unberührt."))
             .changed()
         {
             self.notifier.state().cfg.calc.on_top = on_top;
@@ -71,9 +72,9 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new("Landgris RO Calculator von Landgris, GPL-3.0:").font(reg(11.5)).color(MUTED));
-            ui.hyperlink_to(RichText::new("Quelltext").font(reg(11.5)), calc::SOURCE_URL);
-            ui.hyperlink_to(RichText::new("Lizenz").font(reg(11.5)), calc::LICENSE_URL);
+            ui.label(RichText::new(tr!("Landgris RO Calculator von Landgris, GPL-3.0:")).font(reg(11.5)).color(MUTED));
+            ui.hyperlink_to(RichText::new(tr!("Quelltext")).font(reg(11.5)), calc::SOURCE_URL);
+            ui.hyperlink_to(RichText::new(tr!("Lizenz")).font(reg(11.5)), calc::LICENSE_URL);
         });
     }
 
@@ -84,11 +85,11 @@ impl App {
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Landgris Rechner").font(semi(14.0)).color(TEXT));
+                ui.label(RichText::new(tr!("Landgris Rechner")).font(semi(14.0)).color(TEXT));
                 let open = ui
-                    .add_enabled(named, egui::Button::new(RichText::new("Im Rechner öffnen").font(reg(13.0)).color(TEXT)))
-                    .on_hover_text("Öffnet den Landgris RO Calculator in einem eigenen Fenster mit Level, Stats und Ausrüstung dieses Chars. Wunschsets speichert und lädt der Rechner selbst.")
-                    .on_disabled_hover_text("Erst wenn der Name des Chars erkannt ist.");
+                    .add_enabled(named, egui::Button::new(RichText::new(tr!("Im Rechner öffnen")).font(reg(13.0)).color(TEXT)))
+                    .on_hover_text(tr!("Öffnet den Landgris RO Calculator in einem eigenen Fenster mit Level, Stats und Ausrüstung dieses Chars. Wunschsets speichert und lädt der Rechner selbst."))
+                    .on_disabled_hover_text(tr!("Erst wenn der Name des Chars erkannt ist."));
                 if open.clicked() {
                     self.open_calculator(c.id);
                 }

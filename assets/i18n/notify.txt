@@ -1,0 +1,730 @@
+# Übersetzungen der Texte (siehe src/i18n.rs): de: wie im Code, dann en:, fr:, es:, eine Leerzeile zwischen den Blöcken.
+
+# src/notify.rs: Nachrichten an Telegram/WhatsApp, Warnbanner, Zeilenstatus, Übersicht
+
+de: aus dem Spiel geworfen, der Client steht beim Login
+en: thrown out of the game, the client is at the login screen
+fr: expulsion du jeu, le client est sur l'écran de connexion
+es: expulsión del juego, el cliente está en la pantalla de inicio de sesión
+
+de: ausgeloggt, steht in der Char-Auswahl
+en: logged out, at the char select
+fr: déconnexion, retour à la sélection des persos
+es: sesión cerrada, en la selección de pj
+
+de: nicht mehr im Spiel
+en: no longer in the game
+fr: n'est plus en jeu
+es: ya no está en el juego
+
+de: Nach dem Tod läuft der Autohunt wieder
+en: Autohunt is running again after the death
+fr: Après la mort, l'Autohunt tourne de nouveau
+es: Tras la muerte, el Autohunt vuelve a funcionar
+
+de: Der Autohunt läuft wieder
+en: Autohunt is running again
+fr: L'Autohunt tourne de nouveau
+es: El Autohunt vuelve a funcionar
+
+de: Wieder verbunden, der Autohunt läuft
+en: Connected again, Autohunt is running
+fr: Reconnecté, l'Autohunt tourne
+es: Conectado de nuevo, el Autohunt funciona
+
+de: Der Client läuft wieder, Autohunt an
+en: The client is running again, Autohunt on
+fr: Le client tourne de nouveau, Autohunt activé
+es: El cliente vuelve a funcionar, Autohunt activado
+
+de: Es kommt wieder EXP
+en: EXP is coming in again
+fr: L'EXP rentre de nouveau
+es: Vuelve a entrar EXP
+
+de: Wieder im Spiel, der Autohunt läuft
+en: Back in the game, Autohunt is running
+fr: De retour en jeu, l'Autohunt tourne
+es: De vuelta en el juego, el Autohunt funciona
+
+de: {}\nWie: {}
+en: {}\nHow: {}
+fr: {}\nComment : {}
+es: {}\nCómo: {}
+
+de: 🔁 Noch immer, seit {}: {}
+en: 🔁 Still ongoing, since {}: {}
+fr: 🔁 Toujours en cours, depuis {} : {}
+es: 🔁 Sigue igual, desde las {}: {}
+
+de: lootet nicht
+en: no loot
+fr: ne loote pas
+es: no lootea
+
+de: Inventar voll in etwa {} (gegen {})
+en: inventory full in about {} (around {})
+fr: inventaire plein dans environ {} (vers {})
+es: inventario lleno en unos {} (hacia las {})
+
+de: ⚖️ {}: Gewicht ohne Pots {} % ({}/{}), mit Pots {:.0} %{}{} · {}
+en: ⚖️ {}: weight without pots {}% ({}/{}), with pots {:.0}%{}{} · {}
+fr: ⚖️ {} : poids sans potions {} % ({}/{}), avec potions {:.0} %{}{} · {}
+es: ⚖️ {}: peso sin pociones {} % ({}/{}), con pociones {:.0} %{}{} · {}
+
+de: ⚖️ {}: Gewicht {} % ({}/{}){}{} · {}
+en: ⚖️ {}: weight {}% ({}/{}){}{} · {}
+fr: ⚖️ {} : poids {} % ({}/{}){}{} · {}
+es: ⚖️ {}: peso {} % ({}/{}){}{} · {}
+
+de: 🃏 {} hat eine Karte gefunden: {}{} · {}
+en: 🃏 {} found a card: {}{} · {}
+fr: 🃏 {} a trouvé une carte : {}{} · {}
+es: 🃏 {} ha encontrado una carta: {}{} · {}
+
+de: ❤️ {}: Heal-Pots sind alle{} · {}
+en: ❤️ {}: out of heal pots{} · {}
+fr: ❤️ {} : plus de potions de soin{} · {}
+es: ❤️ {}: se acabaron las pociones de curación{} · {}
+
+de: 🧪 {}: SP-Pots sind alle{} · {}
+en: 🧪 {}: out of SP pots{} · {}
+fr: 🧪 {} : plus de potions SP{} · {}
+es: 🧪 {}: se acabaron las pociones SP{} · {}
+
+de: 📜 {}: Converter sind alle. Der zuletzt genommene wirkt noch etwa {} (bis gegen {}), dann verliert die Waffe ihr Element{} · {}
+en: 📜 {}: out of converters. The last one taken still works for about {} (until around {}), then the weapon loses its element{} · {}
+fr: 📜 {} : plus de Converters. Le dernier utilisé agit encore environ {} (jusque vers {}), puis l'arme perd son élément{} · {}
+es: 📜 {}: se acabaron los Converters. El último usado dura todavía unos {} (hasta eso de las {}), luego el arma pierde su elemento{} · {}
+
+de: 📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}
+en: 📜 {}: converters left: {}, lasting about {} (until around {}){} · {}
+fr: 📜 {} : Converters restants : {}, de quoi tenir environ {} (jusque vers {}){} · {}
+es: 📜 {}: Converters restantes: {}, duran unos {} (hasta eso de las {}){} · {}
+
+de: 📜 {}: noch {} Converter{} · {}
+en: 📜 {}: converters left: {}{} · {}
+fr: 📜 {} : Converters restants : {}{} · {}
+es: 📜 {}: Converters restantes: {}{} · {}
+
+de: 🏹 {}: Pfeile sind alle{} · {}
+en: 🏹 {}: out of arrows{} · {}
+fr: 🏹 {} : plus de flèches{} · {}
+es: 🏹 {}: se acabaron las flechas{} · {}
+
+de: 🏹 {}: noch {} Pfeile, reichen etwa {} (bis gegen {}){} · {}
+en: 🏹 {}: {} arrows left, lasting about {} (until around {}){} · {}
+fr: 🏹 {} : encore {} flèches, de quoi tenir environ {} (jusque vers {}){} · {}
+es: 🏹 {}: quedan {} flechas, duran unos {} (hasta eso de las {}){} · {}
+
+de: 🏹 {}: noch {} Pfeile{} · {}
+en: 🏹 {}: {} arrows left{} · {}
+fr: 🏹 {} : encore {} flèches{} · {}
+es: 🏹 {}: quedan {} flechas{} · {}
+
+de: ✅ {}: wieder alles grün. {} (Problem seit {}, {}){} · {}
+en: ✅ {}: all green again. {} (problem since {}, {}){} · {}
+fr: ✅ {} : tout est de nouveau au vert. {} (problème depuis {}, {}){} · {}
+es: ✅ {}: todo en verde otra vez. {} (problema desde las {}, {}){} · {}
+
+de: 🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}
+en: 🎒 {}: inventory is closed, pots and weight are not read. Please leave the inventory open on the tab with the potions{} · {}
+fr: 🎒 {} : l'inventaire est fermé, les potions et le poids ne sont pas lus. Laisse l'inventaire ouvert sur l'onglet des potions{} · {}
+es: 🎒 {}: el inventario está cerrado, no se leen las pociones ni el peso. Deja el inventario abierto en la pestaña de las pociones{} · {}
+
+de: 🎒 {}: Inventar ist zu, die Pots werden nicht gezählt. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}
+en: 🎒 {}: inventory is closed, pots are not counted. Please leave the inventory open on the tab with the potions{} · {}
+fr: 🎒 {} : l'inventaire est fermé, les potions ne sont pas comptées. Laisse l'inventaire ouvert sur l'onglet des potions{} · {}
+es: 🎒 {}: el inventario está cerrado, no se cuentan las pociones. Deja el inventario abierto en la pestaña de las pociones{} · {}
+
+de: 🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}
+en: 🎒 {}: inventory is closed, the weight is not read. Please leave the inventory open{} · {}
+fr: 🎒 {} : l'inventaire est fermé, le poids n'est pas lu. Laisse l'inventaire ouvert{} · {}
+es: 🎒 {}: el inventario está cerrado, no se lee el peso. Deja el inventario abierto{} · {}
+
+de: 🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}
+en: 🎒 {}: inventory is not on the tab with the potions, pots and converters are not counted{} · {}
+fr: 🎒 {} : l'inventaire n'est pas sur l'onglet des potions, les potions et les Converters ne sont pas comptés{} · {}
+es: 🎒 {}: el inventario no está en la pestaña de las pociones, no se cuentan las pociones ni los Converters{} · {}
+
+de: 🎒 {}: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster){} · {}
+en: 🎒 {}: weight is not read, the Basic Information window is collapsed. Please expand it (round button at the top right of the window){} · {}
+fr: 🎒 {} : le poids n'est pas lu, la fenêtre Basic Information est réduite. Agrandis-la (bouton rond en haut à droite de la fenêtre){} · {}
+es: 🎒 {}: no se lee el peso, la ventana Basic Information está reducida. Amplíala (botón redondo arriba a la derecha de la ventana){} · {}
+
+de: 🎒 {}: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben{} · {}
+en: 🎒 {}: weight is not read, the skill bar covers the Basic Information window. Please move the bar or the window aside{} · {}
+fr: 🎒 {} : le poids n'est pas lu, la barre de compétences recouvre la fenêtre Basic Information. Déplace la barre ou la fenêtre sur le côté{} · {}
+es: 🎒 {}: no se lee el peso, la barra de habilidades tapa la ventana Basic Information. Aparta la barra o la ventana{} · {}
+
+de: 🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}
+en: 🎒 {}: weight is not read. Please keep the Basic Information window open and expanded (Alt+V), with the weight line uncovered{} · {}
+fr: 🎒 {} : le poids n'est pas lu. Laisse la fenêtre Basic Information ouverte en grand (Alt+V), la ligne du poids bien visible{} · {}
+es: 🎒 {}: no se lee el peso. Deja la ventana Basic Information abierta y ampliada (Alt+V), con la línea del peso a la vista{} · {}
+
+de: 🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}
+en: 🧪 {}: SP empty and no EXP since {}, although Autohunt is on. The SP pots are probably used up (the inventory was closed, so they were not counted){} · {}
+fr: 🧪 {} : SP à zéro et plus d'EXP depuis {}, alors que l'Autohunt est actif. Les potions SP sont sans doute épuisées (l'inventaire était fermé, donc elles n'ont pas été comptées){} · {}
+es: 🧪 {}: SP vacíos y sin EXP desde las {}, aunque el Autohunt está activo. Seguramente se acabaron las pociones SP (el inventario estaba cerrado, por eso no se contaron){} · {}
+
+de: ❤️ {}: noch {} Heal-Pots, reichen etwa {} (bis gegen {}){} · {}
+en: ❤️ {}: {} heal pots left, lasting about {} (until around {}){} · {}
+fr: ❤️ {} : encore {} potions de soin, de quoi tenir environ {} (jusque vers {}){} · {}
+es: ❤️ {}: quedan {} pociones de curación, duran unos {} (hasta eso de las {}){} · {}
+
+de: ❤️ {}: noch {} Heal-Pots{} · {}
+en: ❤️ {}: {} heal pots left{} · {}
+fr: ❤️ {} : encore {} potions de soin{} · {}
+es: ❤️ {}: quedan {} pociones de curación{} · {}
+
+de: 🧪 {}: noch {} SP-Pots, reichen etwa {} (bis gegen {}){} · {}
+en: 🧪 {}: {} SP pots left, lasting about {} (until around {}){} · {}
+fr: 🧪 {} : encore {} potions SP, de quoi tenir environ {} (jusque vers {}){} · {}
+es: 🧪 {}: quedan {} pociones SP, duran unos {} (hasta eso de las {}){} · {}
+
+de: 🧪 {}: noch {} SP-Pots{} · {}
+en: 🧪 {}: {} SP pots left{} · {}
+fr: 🧪 {} : encore {} potions SP{} · {}
+es: 🧪 {}: quedan {} pociones SP{} · {}
+
+de: ☠️ {} ist vermutlich gestorben: jetzt in {} (vorher {}) · {}
+en: ☠️ {} probably died: now in {} (before: {}) · {}
+fr: ☠️ Mort probable de {} : maintenant à {} (avant : {}) · {}
+es: ☠️ {} probablemente ha muerto: ahora en {} (antes: {}) · {}
+
+de: 🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}
+en: 🏠 {} went to town: now in {} (before: {}), the inventory was full ({:.0}%) · {}
+fr: 🏠 {} a rejoint la ville : maintenant à {} (avant : {}), l'inventaire était plein ({:.0} %) · {}
+es: 🏠 {} se fue a la ciudad: ahora en {} (antes: {}), el inventario estaba lleno ({:.0} %) · {}
+
+de: ☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}
+en: ☠️ {} probably died: map changed to {} (before: {}), Autohunt off · {}
+fr: ☠️ Mort probable de {} : changement de map vers {} (avant : {}), Autohunt désactivé · {}
+es: ☠️ {} probablemente ha muerto: cambio de mapa a {} (antes: {}), Autohunt desactivado · {}
+
+de: ☠️ {} ist tot{} · {}
+en: ☠️ {} is dead{} · {}
+fr: ☠️ Mort de {}{} · {}
+es: ☠️ {} ha muerto{} · {}
+
+de: ⏸️ {}: Autohunt läuft nicht mehr (seit {}){}
+en: ⏸️ {}: Autohunt is no longer running (since {}){}
+fr: ⏸️ {} : l'Autohunt ne tourne plus (depuis {}){}
+es: ⏸️ {}: el Autohunt ya no funciona (desde las {}){}
+
+de: 🔌 {}: Verbindung getrennt{} · {}
+en: 🔌 {}: disconnected{} · {}
+fr: 🔌 {} : connexion perdue{} · {}
+es: 🔌 {}: conexión perdida{} · {}
+
+de: 🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}
+en: 🔌 {}: client is frozen (Windows reports it as not responding){} · {}
+fr: 🔌 {} : le client est figé (Windows signale qu'il ne répond pas){} · {}
+es: 🔌 {}: el cliente está colgado (Windows indica que no responde){} · {}
+
+de: 🔌 {}: Client geschlossen oder abgestürzt{} · {}
+en: 🔌 {}: client closed or crashed{} · {}
+fr: 🔌 {} : client fermé ou planté{} · {}
+es: 🔌 {}: cliente cerrado o caído{} · {}
+
+de: 🔌 {}: {}{} · {}
+en: 🔌 {}: {}{} · {}
+fr: 🔌 {} : {}{} · {}
+es: 🔌 {}: {}{} · {}
+
+de: ⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?
+en: ⏳ {}: no EXP and no Zeny since {}{} (steady for a long time before). Disconnected, dead, or is Autohunt stuck?
+fr: ⏳ {} : plus d'EXP ni de Zeny depuis {}{} (régulier pendant longtemps avant). Déconnexion, mort ou Autohunt bloqué ?
+es: ⏳ {}: sin EXP ni Zeny desde las {}{} (antes, mucho tiempo constante). ¿Desconexión, muerte o el Autohunt se ha atascado?
+
+de: {} hat eine Karte gefunden: {}
+en: {} found a card: {}
+fr: {} a trouvé une carte : {}
+es: {} ha encontrado una carta: {}
+
+de: {}: Heal-Pots sind alle
+en: {}: out of heal pots
+fr: {} : plus de potions de soin
+es: {}: se acabaron las pociones de curación
+
+de: {}: SP-Pots sind alle
+en: {}: out of SP pots
+fr: {} : plus de potions SP
+es: {}: se acabaron las pociones SP
+
+de: {}: SP leer, SP-Pots vermutlich alle
+en: {}: SP empty, SP pots probably used up
+fr: {} : SP à zéro, potions SP sans doute épuisées
+es: {}: SP vacíos, seguramente se acabaron las pociones SP
+
+de: {}: nur noch {} Heal-Pots
+en: {}: only {} heal pots left
+fr: {} : plus que {} potions de soin
+es: {}: solo quedan {} pociones de curación
+
+de: {}: nur noch {} SP-Pots
+en: {}: only {} SP pots left
+fr: {} : plus que {} potions SP
+es: {}: solo quedan {} pociones SP
+
+de: {}: Converter sind alle
+en: {}: out of converters
+fr: {} : plus de Converters
+es: {}: se acabaron los Converters
+
+de: {}: nur noch {} Converter
+en: {}: converters left: {}
+fr: {} : Converters restants : {}
+es: {}: Converters restantes: {}
+
+de: {}: Pfeile sind alle
+en: {}: out of arrows
+fr: {} : plus de flèches
+es: {}: se acabaron las flechas
+
+de: {}: nur noch {} Pfeile
+en: {}: only {} arrows left
+fr: {} : plus que {} flèches
+es: {}: solo quedan {} flechas
+
+de: {}: Inventar ist zu, Pots werden nicht gezählt
+en: {}: inventory closed, pots are not counted
+fr: {} : inventaire fermé, les potions ne sont pas comptées
+es: {}: inventario cerrado, no se cuentan las pociones
+
+de: {}: Inventar ist zu, Gewicht wird nicht gelesen
+en: {}: inventory closed, weight is not read
+fr: {} : inventaire fermé, le poids n'est pas lu
+es: {}: inventario cerrado, no se lee el peso
+
+de: {}: wieder alles grün
+en: {}: all green again
+fr: {} : tout est de nouveau au vert
+es: {}: todo en verde otra vez
+
+de: {}: Inventar nicht im Tab mit den Tränken
+en: {}: inventory not on the tab with the potions
+fr: {} : inventaire pas sur l'onglet des potions
+es: {}: inventario fuera de la pestaña de las pociones
+
+de: {}: Gewicht verdeckt (Skill-Leiste)
+en: {}: weight covered (skill bar)
+fr: {} : poids masqué (barre de compétences)
+es: {}: peso tapado (barra de habilidades)
+
+de: {}: Gewicht wird nicht gelesen
+en: {}: weight is not read
+fr: {} : le poids n'est pas lu
+es: {}: no se lee el peso
+
+de: {} ist vermutlich gestorben: jetzt in {} (vorher {})
+en: {} probably died: now in {} (before: {})
+fr: Mort probable de {} : maintenant à {} (avant : {})
+es: {} probablemente ha muerto: ahora en {} (antes: {})
+
+de: {} ist in die Stadt gewechselt ({}), das Inventar war voll
+en: {} went to town ({}), the inventory was full
+fr: {} a rejoint la ville ({}), l'inventaire était plein
+es: {} se fue a la ciudad ({}), el inventario estaba lleno
+
+de: {} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus
+en: {} probably died: now on {} (before: {}), Autohunt off
+fr: Mort probable de {} : maintenant sur {} (avant : {}), Autohunt désactivé
+es: {} probablemente ha muerto: ahora en {} (antes: {}), Autohunt desactivado
+
+de: {} ist tot
+en: {} is dead
+fr: Mort de {}
+es: {} ha muerto
+
+de: {}: Autohunt läuft nicht mehr
+en: {}: Autohunt is no longer running
+fr: {} : l'Autohunt ne tourne plus
+es: {}: el Autohunt ya no funciona
+
+de: {}: Client geschlossen oder abgestürzt
+en: {}: client closed or crashed
+fr: {} : client fermé ou planté
+es: {}: cliente cerrado o caído
+
+de: {}: keine EXP und kein Zeny mehr
+en: {}: no more EXP and no Zeny
+fr: {} : plus d'EXP ni de Zeny
+es: {}: ya no entra EXP ni Zeny
+
+de: {}: {}
+en: {}: {}
+fr: {} : {}
+es: {}: {}
+
+de: HP {}/{} gelesen
+en: HP read as {}/{}
+fr: lecture HP {}/{}
+es: lectura de HP {}/{}
+
+de: EXP-Balken gefallen
+en: EXP bar dropped
+fr: barre d'EXP en baisse
+es: la barra de EXP bajó
+
+de: HP fast auf einen Schlag von {:.0} % auf 0 ({} s)
+en: HP fell from {:.0}% to 0 almost in one hit ({} s)
+fr: HP tombés de {:.0} % à 0 presque d'un coup ({} s)
+es: HP cayeron de {:.0} % a 0 casi de un golpe ({} s)
+
+de: HP schnell von {:.0} % auf 0 ({} s)
+en: HP fell fast from {:.0}% to 0 ({} s)
+fr: HP tombés vite de {:.0} % à 0 ({} s)
+es: HP cayeron rápido de {:.0} % a 0 ({} s)
+
+de: HP langsam von {:.0} % auf 0 ({} s)
+en: HP fell slowly from {:.0}% to 0 ({} s)
+fr: HP tombés lentement de {:.0} % à 0 ({} s)
+es: HP cayeron despacio de {:.0} % a 0 ({} s)
+
+de: SP fast leer ({:.0} %)
+en: SP almost empty ({:.0}%)
+fr: SP presque vides ({:.0} %)
+es: SP casi vacíos ({:.0} %)
+
+de: {} Monster gleichzeitig im Kampf
+en: {} monsters fighting at once
+fr: {} monstres en combat en même temps
+es: {} monstruos luchando a la vez
+
+de: gegen ein Monster
+en: against one monster
+fr: contre un seul monstre
+es: contra un solo monstruo
+
+de: Gewicht über 90 %: keine Skills mehr
+en: weight over 90%: no more skills
+fr: poids au-dessus de 90 % : plus de compétences
+es: peso por encima del 90 %: sin habilidades
+
+de: Tot
+en: Dead
+fr: Mort
+es: Ha muerto
+
+de: Tot · jetzt in {}
+en: Dead · now in {}
+fr: Mort · maintenant à {}
+es: Ha muerto · ahora en {}
+
+de: Nach dem Tod wieder am Leben
+en: Alive again after dying
+fr: De nouveau en vie après la mort
+es: De vuelta a la vida tras morir
+
+de: In der Stadt · {} (Inventar war voll)
+en: In town · {} (inventory was full)
+fr: En ville · {} (l'inventaire était plein)
+es: En la ciudad · {} (el inventario estaba lleno)
+
+de: Vermutlich tot · jetzt auf {}
+en: Probably dead · now on {}
+fr: Mort probable · maintenant sur {}
+es: Posible muerte · ahora en {}
+
+de: Autohunt gestoppt seit {}
+en: Autohunt stopped since {}
+fr: Autohunt arrêté depuis {}
+es: Autohunt detenido desde las {}
+
+de: Keine EXP/Zeny seit {}
+en: No EXP/Zeny since {}
+fr: Pas d'EXP/Zeny depuis {}
+es: Sin EXP/Zeny desde las {}
+
+de: Übersicht {}:
+en: Overview at {}:
+fr: Aperçu à {} :
+es: Resumen a las {}:
+
+de: Probleme:
+en: Problems:
+fr: Problèmes :
+es: Problemas:
+
+de: • {}: {}
+en: • {}: {}
+fr: • {} : {}
+es: • {}: {}
+
+de: • {}{}: {}
+en: • {}{}: {}
+fr: • {}{} : {}
+es: • {}{}: {}
+
+de: Bald voll: keiner. Als Nächstes {} in {} (gegen {})
+en: Soon full: none. Next: {} in {} (around {})
+fr: Bientôt pleins : aucun. Prochain : {} dans {} (vers {})
+es: Pronto llenos: ninguno. El siguiente: {} en {} (hacia las {})
+
+de: Bald voll: keiner
+en: Soon full: none
+fr: Bientôt pleins : aucun
+es: Pronto llenos: ninguno
+
+de: Bald voll:
+en: Soon full:
+fr: Bientôt pleins :
+es: Pronto llenos:
+
+de: • {}: {}voll
+en: • {}: {}full
+fr: • {} : {}plein
+es: • {}: {}lleno
+
+de: • {}: {}voll in {} (gegen {})
+en: • {}: {}full in {} (around {})
+fr: • {} : {}plein dans {} (vers {})
+es: • {}: {}lleno en {} (hacia las {})
+
+de: • {}: {}Zeit noch unbekannt
+en: • {}: {}time still unknown
+fr: • {} : {}délai encore inconnu
+es: • {}: {}tiempo aún desconocido
+
+de: Alle Chars:
+en: All chars:
+fr: Tous les persos :
+es: Todos los pj:
+
+de: Gewicht ?
+en: weight: ?
+fr: poids : ?
+es: peso: ?
+
+de: Autohunt aus
+en: Autohunt off
+fr: Autohunt désactivé
+es: Autohunt desactivado
+
+de: voll
+en: full
+fr: plein
+es: lleno
+
+de: voll in {}
+en: full in {}
+fr: plein dans {}
+es: lleno en {}
+
+# src/telegram.rs, src/whatsapp.rs: Testnachricht, Fehler und Status auf der Einstellungsseite, Verlauf
+
+de: ✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.
+en: ✅ Grindwatch: test message. Notifications arrive here.
+fr: ✅ Grindwatch : message test. Les notifications arrivent bien ici.
+es: ✅ Grindwatch: mensaje de prueba. Las notificaciones llegan aquí.
+
+de: Das sieht nicht wie ein Bot-Token aus. Er hat die Form 123456789:AAH… (Zahlen, Doppelpunkt, rund 35 Zeichen). Am besten in der Nachricht von BotFather kopieren und hier einfügen.
+en: That doesn't look like a bot token. It looks like 123456789:AAH… (digits, a colon, about 35 characters). It's best to copy it from BotFather's message and paste it here.
+fr: Ça ne ressemble pas à un token de bot. Il a la forme 123456789:AAH… (des chiffres, deux-points, environ 35 caractères). Le mieux est de le copier dans le message de BotFather et de le coller ici.
+es: Eso no parece un token de bot. Tiene la forma 123456789:AAH… (números, dos puntos, unos 35 caracteres). Lo mejor es copiarlo del mensaje de BotFather y pegarlo aquí.
+
+de: Telegram kennt diesen Token nicht (401). Bitte genau so einfügen, wie BotFather ihn geschickt hat, oder bei BotFather mit /token einen neuen holen.
+en: Telegram doesn't know this token (401). Please paste it exactly as BotFather sent it, or get a new one from BotFather with /token.
+fr: Telegram ne connaît pas ce token (401). Colle-le exactement comme BotFather l'a envoyé, ou demandes-en un nouveau à BotFather avec /token.
+es: Telegram no reconoce este token (401). Pégalo exactamente como te lo envió BotFather, o pide uno nuevo a BotFather con /token.
+
+de: deinem Bot
+en: your bot
+fr: ton bot
+es: tu bot
+
+de: Noch keine Nachricht an den Bot gefunden. Öffne in Telegram den Chat mit {}, tippe auf „Starten“ oder schick /start und klick dann noch mal auf „Verbinden“.
+en: No message to the bot found yet. In Telegram, open the chat with {}, tap “Start” or send /start, then click “Connect” again.
+fr: Aucun message au bot trouvé pour l'instant. Dans Telegram, ouvre le chat avec {}, appuie sur « Démarrer » ou envoie /start, puis clique encore une fois sur « Connecter ».
+es: Todavía no hay ningún mensaje al bot. En Telegram, abre el chat con {}, toca «Iniciar» o envía /start y luego vuelve a hacer clic en «Conectar».
+
+de: Telegram meldet einen Konflikt (409): Für diesen Bot ist ein Webhook eingerichtet oder ein anderes Programm ruft seine Nachrichten ab. Am besten einen eigenen Bot nur für den Tracker anlegen.
+en: Telegram reports a conflict (409): a webhook is set up for this bot, or another program is fetching its messages. It's best to create a separate bot just for the tracker.
+fr: Telegram signale un conflit (409) : un webhook est configuré pour ce bot, ou un autre programme récupère ses messages. Le mieux est de créer un bot rien que pour le tracker.
+es: Telegram informa de un conflicto (409): este bot tiene un webhook configurado u otro programa está recogiendo sus mensajes. Lo mejor es crear un bot propio solo para el tracker.
+
+de: Der Bot darf dir nicht schreiben (403): In Telegram blockiert oder der Chat gelöscht. Schick dem Bot /start und klick auf „Verbinden“.
+en: The bot isn't allowed to message you (403): blocked in Telegram, or the chat was deleted. Send the bot /start and click “Connect”.
+fr: Le bot n'a pas le droit de t'écrire (403) : bloqué dans Telegram ou chat supprimé. Envoie /start au bot et clique sur « Connecter ».
+es: El bot no puede escribirte (403): está bloqueado en Telegram o se borró el chat. Envía /start al bot y haz clic en «Conectar».
+
+de: Telegram findet den Chat nicht mehr. Schick dem Bot /start und klick auf „Verbinden“.
+en: Telegram can't find the chat any more. Send the bot /start and click “Connect”.
+fr: Telegram ne trouve plus le chat. Envoie /start au bot et clique sur « Connecter ».
+es: Telegram ya no encuentra el chat. Envía /start al bot y haz clic en «Conectar».
+
+de: Telegram bremst gerade (zu viele Nachrichten). In {} Sekunden geht es wieder.
+en: Telegram is throttling right now (too many messages). It will work again in {} seconds.
+fr: Telegram freine en ce moment (trop de messages). Ça remarche dans {} secondes.
+es: Telegram está frenando los envíos (demasiados mensajes). Vuelve a funcionar en {} segundos.
+
+de: Keine Verbindung zu Telegram: kein Internet, oder api.telegram.org ist nicht erreichbar.
+en: No connection to Telegram: no internet, or api.telegram.org can't be reached.
+fr: Pas de connexion à Telegram : pas d'internet, ou api.telegram.org est injoignable.
+es: Sin conexión con Telegram: no hay internet o no se puede acceder a api.telegram.org.
+
+de: Telegram antwortet nicht (Zeitüberschreitung). Internetverbindung prüfen und später noch mal versuchen.
+en: Telegram isn't answering (timeout). Check your internet connection and try again later.
+fr: Telegram ne répond pas (délai dépassé). Vérifie ta connexion internet et réessaie plus tard.
+es: Telegram no responde (tiempo de espera agotado). Revisa tu conexión a internet e inténtalo más tarde.
+
+de: Sichere Verbindung zu Telegram fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.
+en: Secure connection to Telegram failed (certificate). Check the PC's date and time; some antivirus programs interfere here.
+fr: La connexion sécurisée à Telegram a échoué (certificat). Vérifie la date et l'heure du PC ; certains antivirus gênent ici.
+es: Falló la conexión segura con Telegram (certificado). Revisa la fecha y la hora del PC; algunos antivirus interfieren aquí.
+
+de: Telegram hat gerade Probleme (Fehler {}). Später noch mal versuchen.
+en: Telegram is having problems right now (error {}). Try again later.
+fr: Telegram a des problèmes en ce moment (erreur {}). Réessaie plus tard.
+es: Telegram tiene problemas ahora mismo (error {}). Inténtalo más tarde.
+
+de: Telegram meldet einen Fehler ({}): {}
+en: Telegram reports an error ({}): {}
+fr: Telegram signale une erreur ({}) : {}
+es: Telegram informa de un error ({}): {}
+
+de: Unerwartete Antwort von Telegram. Später noch mal versuchen.
+en: Unexpected answer from Telegram. Try again later.
+fr: Réponse inattendue de Telegram. Réessaie plus tard.
+es: Respuesta inesperada de Telegram. Inténtalo más tarde.
+
+de: Gerade beschäftigt, bitte gleich noch mal versuchen.
+en: Busy right now, please try again in a moment.
+fr: Occupé pour l'instant, réessaie dans un instant.
+es: Ocupado ahora mismo, inténtalo de nuevo en un momento.
+
+de: diese Art ist ausgeschaltet
+en: this kind is switched off
+fr: ce type est désactivé
+es: este tipo está desactivado
+
+de: für diesen Char ausgeschaltet
+en: switched off for this char
+fr: désactivé pour ce perso
+es: desactivado para este pj
+
+de: schon gemeldet (höchstens eine pro Char und Art in 10 Minuten)
+en: already reported (at most one per char and kind in 10 minutes)
+fr: déjà signalé (au plus un par perso et par type en 10 minutes)
+es: ya avisado (como máximo uno por pj y tipo cada 10 minutos)
+
+de: Nachricht nicht gesendet: {}
+en: Message not sent: {}
+fr: Message non envoyé : {}
+es: Mensaje no enviado: {}
+
+de: Verbunden. Jetzt „Testnachricht senden“ drücken.
+en: Connected. Now press “Send test message”.
+fr: Connecté. Appuie maintenant sur « Envoyer un message test ».
+es: Conectado. Ahora pulsa «Enviar mensaje de prueba».
+
+de: Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}
+en: Connected, but the settings could not be saved: {}
+fr: Connecté, mais les réglages n'ont pas pu être enregistrés : {}
+es: Conectado, pero no se pudieron guardar los ajustes: {}
+
+de: Test
+en: Test
+fr: Test
+es: Prueba
+
+de: Testnachricht gesendet um {}. Ist sie in Telegram angekommen, ist alles fertig.
+en: Test message sent at {}. If it arrived in Telegram, you're all set.
+fr: Message test envoyé à {}. S'il est arrivé dans Telegram, tout est prêt.
+es: Mensaje de prueba enviado a las {}. Si ha llegado a Telegram, ya está todo listo.
+
+de: Getrennt. Token und Chat sind von diesem PC entfernt.
+en: Disconnected. Token and chat have been removed from this PC.
+fr: Déconnecté. Le token et le chat ont été supprimés de ce PC.
+es: Desconectado. El token y el chat se han borrado de este PC.
+
+de: Einstellungen konnten nicht gespeichert werden: {}
+en: The settings could not be saved: {}
+fr: Les réglages n'ont pas pu être enregistrés : {}
+es: No se pudieron guardar los ajustes: {}
+
+de: Alle Chars
+en: All chars
+fr: Tous les persos
+es: Todos los pj
+
+de: Storage Plan wird nicht per Telegram geschickt
+en: Storage Plan is not sent via Telegram
+fr: le Storage Plan n'est pas envoyé par Telegram
+es: el Storage Plan no se envía por Telegram
+
+de: Status in Grindwatch
+en: Status in Grindwatch
+fr: Statut dans Grindwatch
+es: Estado en Grindwatch
+
+de: {}\n(mit Bild der Übersicht)
+en: {}\n(with a picture of the overview)
+fr: {}\n(avec une image de l'aperçu)
+es: {}\n(con una imagen del resumen)
+
+de: Verbunden. Eine Testnachricht ist unterwegs zu WhatsApp (kann ein, zwei Minuten dauern).
+en: Connected. A test message is on its way to WhatsApp (may take a minute or two).
+fr: Connecté. Un message test est en route vers WhatsApp (ça peut prendre une ou deux minutes).
+es: Conectado. Un mensaje de prueba va de camino a WhatsApp (puede tardar uno o dos minutos).
+
+de: Testnachricht abgeschickt um {}. Kommt sie in WhatsApp an, ist alles fertig.
+en: Test message sent at {}. If it arrives in WhatsApp, you're all set.
+fr: Message test envoyé à {}. S'il arrive dans WhatsApp, tout est prêt.
+es: Mensaje de prueba enviado a las {}. Si llega a WhatsApp, ya está todo listo.
+
+de: Getrennt. Nummer und Key sind von diesem PC entfernt.
+en: Disconnected. Number and key have been removed from this PC.
+fr: Déconnecté. Le numéro et la clé ont été supprimés de ce PC.
+es: Desconectado. El número y la clave se han borrado de este PC.
+
+de: Die Handynummer bitte mit Ländervorwahl eingeben, z. B. +49 151 12345678 (Deutschland) oder +43 … (Österreich).
+en: Please enter your mobile number with the country code, e.g. +44 7700 900123 (UK) or +1 … (USA).
+fr: Saisis ton numéro de portable avec l'indicatif du pays, par ex. +33 6 12 34 56 78 (France) ou +32 … (Belgique).
+es: Escribe tu número de móvil con el prefijo del país, p. ej. +34 612 34 56 78 (España) o +52 … (México).
+
+de: Das sieht nicht wie ein CallMeBot-Key aus. Er besteht nur aus Ziffern (manchmal auch Buchstaben) und steht in der Antwort von CallMeBot nach „APIKEY is“.
+en: That doesn't look like a CallMeBot key. It is made of digits only (sometimes letters too) and comes in CallMeBot's reply after “APIKEY is”.
+fr: Ça ne ressemble pas à une clé CallMeBot. Elle ne contient que des chiffres (parfois aussi des lettres) et se trouve dans la réponse de CallMeBot après « APIKEY is ».
+es: Eso no parece una clave de CallMeBot. Solo tiene números (a veces también letras) y aparece en la respuesta de CallMeBot después de «APIKEY is».
+
+de: CallMeBot kennt diesen Key für diese Nummer nicht. Nummer und Key prüfen, oder in WhatsApp an {} noch einmal „{}“ schicken und den neuen Key einfügen.
+en: CallMeBot doesn't know this key for this number. Check number and key, or send “{1}” to {0} in WhatsApp once more and paste the new key.
+fr: CallMeBot ne connaît pas cette clé pour ce numéro. Vérifie le numéro et la clé, ou renvoie « {1} » au {0} dans WhatsApp et colle la nouvelle clé.
+es: CallMeBot no reconoce esta clave para este número. Revisa el número y la clave, o vuelve a enviar «{1}» al {0} por WhatsApp y pega la clave nueva.
+
+de: CallMeBot bremst gerade (zu viele Nachrichten). In ein paar Minuten noch mal versuchen.
+en: CallMeBot is throttling right now (too many messages). Try again in a few minutes.
+fr: CallMeBot freine en ce moment (trop de messages). Réessaie dans quelques minutes.
+es: CallMeBot está frenando los envíos (demasiados mensajes). Inténtalo de nuevo en unos minutos.
+
+de: Keine Verbindung zu CallMeBot: kein Internet, oder api.callmebot.com ist nicht erreichbar.
+en: No connection to CallMeBot: no internet, or api.callmebot.com can't be reached.
+fr: Pas de connexion à CallMeBot : pas d'internet, ou api.callmebot.com est injoignable.
+es: Sin conexión con CallMeBot: no hay internet o no se puede acceder a api.callmebot.com.
+
+de: CallMeBot antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.
+en: CallMeBot isn't answering (timeout). Try again later.
+fr: CallMeBot ne répond pas (délai dépassé). Réessaie plus tard.
+es: CallMeBot no responde (tiempo de espera agotado). Inténtalo más tarde.
+
+de: Sichere Verbindung zu CallMeBot fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.
+en: Secure connection to CallMeBot failed (certificate). Check the PC's date and time; some antivirus programs interfere here.
+fr: La connexion sécurisée à CallMeBot a échoué (certificat). Vérifie la date et l'heure du PC ; certains antivirus gênent ici.
+es: Falló la conexión segura con CallMeBot (certificado). Revisa la fecha y la hora del PC; algunos antivirus interfieren aquí.
+
+de: CallMeBot hat gerade Probleme (Fehler {}). Später noch mal versuchen.
+en: CallMeBot is having problems right now (error {}). Try again later.
+fr: CallMeBot a des problèmes en ce moment (erreur {}). Réessaie plus tard.
+es: CallMeBot tiene problemas ahora mismo (error {}). Inténtalo más tarde.
+
+de: CallMeBot meldet ({}): {}
+en: CallMeBot says ({}): {}
+fr: CallMeBot répond ({}) : {}
+es: CallMeBot responde ({}): {}
+
+de: leere Antwort
+en: empty answer
+fr: réponse vide
+es: respuesta vacía

@@ -8,6 +8,7 @@
 
 use crate::config::TelegramConfig;
 use crate::notify::{Gate, Note};
+use crate::{tr, trf};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
@@ -26,7 +27,13 @@ const QUEUE: usize = 64;
 /// Largest answer read (getUpdates with 100 messages stays far below).
 const MAX_BODY: usize = 1 << 20;
 
+/// The test message in German; [`test_text`] is what goes out.
 pub const TEST_TEXT: &str = "✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.";
+
+/// The test message in the player's language.
+pub fn test_text() -> &'static str {
+    tr!("✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.")
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TgError {
@@ -66,25 +73,25 @@ impl TgError {
         }
     }
 
-    /// Plain German for the settings page.
+    /// Plain words for the settings page, in the player's language (German in the code).
     pub fn german(&self) -> String {
         match self {
-            TgError::TokenFormat => "Das sieht nicht wie ein Bot-Token aus. Er hat die Form 123456789:AAH… (Zahlen, Doppelpunkt, rund 35 Zeichen). Am besten in der Nachricht von BotFather kopieren und hier einfügen.".into(),
-            TgError::Unauthorized => "Telegram kennt diesen Token nicht (401). Bitte genau so einfügen, wie BotFather ihn geschickt hat, oder bei BotFather mit /token einen neuen holen.".into(),
+            TgError::TokenFormat => tr!("Das sieht nicht wie ein Bot-Token aus. Er hat die Form 123456789:AAH… (Zahlen, Doppelpunkt, rund 35 Zeichen). Am besten in der Nachricht von BotFather kopieren und hier einfügen.").into(),
+            TgError::Unauthorized => tr!("Telegram kennt diesen Token nicht (401). Bitte genau so einfügen, wie BotFather ihn geschickt hat, oder bei BotFather mit /token einen neuen holen.").into(),
             TgError::NoMessage(bot) => {
-                let who = if bot.is_empty() { "deinem Bot".to_string() } else { format!("@{}", bot) };
-                format!("Noch keine Nachricht an den Bot gefunden. Öffne in Telegram den Chat mit {}, tippe auf „Starten“ oder schick /start und klick dann noch mal auf „Verbinden“.", who)
+                let who = if bot.is_empty() { tr!("deinem Bot").to_string() } else { format!("@{}", bot) };
+                trf!("Noch keine Nachricht an den Bot gefunden. Öffne in Telegram den Chat mit {}, tippe auf „Starten“ oder schick /start und klick dann noch mal auf „Verbinden“.", who)
             }
-            TgError::Conflict => "Telegram meldet einen Konflikt (409): Für diesen Bot ist ein Webhook eingerichtet oder ein anderes Programm ruft seine Nachrichten ab. Am besten einen eigenen Bot nur für den Tracker anlegen.".into(),
-            TgError::Forbidden => "Der Bot darf dir nicht schreiben (403): In Telegram blockiert oder der Chat gelöscht. Schick dem Bot /start und klick auf „Verbinden“.".into(),
-            TgError::ChatNotFound => "Telegram findet den Chat nicht mehr. Schick dem Bot /start und klick auf „Verbinden“.".into(),
-            TgError::Flood(s) => format!("Telegram bremst gerade (zu viele Nachrichten). In {} Sekunden geht es wieder.", s),
-            TgError::Offline => "Keine Verbindung zu Telegram: kein Internet, oder api.telegram.org ist nicht erreichbar.".into(),
-            TgError::Timeout => "Telegram antwortet nicht (Zeitüberschreitung). Internetverbindung prüfen und später noch mal versuchen.".into(),
-            TgError::Tls => "Sichere Verbindung zu Telegram fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
-            TgError::Server(code) => format!("Telegram hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
-            TgError::Api(code, desc) => format!("Telegram meldet einen Fehler ({}): {}", code, desc),
-            TgError::BadAnswer => "Unerwartete Antwort von Telegram. Später noch mal versuchen.".into(),
+            TgError::Conflict => tr!("Telegram meldet einen Konflikt (409): Für diesen Bot ist ein Webhook eingerichtet oder ein anderes Programm ruft seine Nachrichten ab. Am besten einen eigenen Bot nur für den Tracker anlegen.").into(),
+            TgError::Forbidden => tr!("Der Bot darf dir nicht schreiben (403): In Telegram blockiert oder der Chat gelöscht. Schick dem Bot /start und klick auf „Verbinden“.").into(),
+            TgError::ChatNotFound => tr!("Telegram findet den Chat nicht mehr. Schick dem Bot /start und klick auf „Verbinden“.").into(),
+            TgError::Flood(s) => trf!("Telegram bremst gerade (zu viele Nachrichten). In {} Sekunden geht es wieder.", s),
+            TgError::Offline => tr!("Keine Verbindung zu Telegram: kein Internet, oder api.telegram.org ist nicht erreichbar.").into(),
+            TgError::Timeout => tr!("Telegram antwortet nicht (Zeitüberschreitung). Internetverbindung prüfen und später noch mal versuchen.").into(),
+            TgError::Tls => tr!("Sichere Verbindung zu Telegram fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.").into(),
+            TgError::Server(code) => trf!("Telegram hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            TgError::Api(code, desc) => trf!("Telegram meldet einen Fehler ({}): {}", code, desc),
+            TgError::BadAnswer => tr!("Unerwartete Antwort von Telegram. Später noch mal versuchen.").into(),
         }
     }
 }
@@ -523,6 +530,8 @@ pub enum SendResult {
 }
 
 impl SendResult {
+    /// The "Ergebnis" column of `telegram-verlauf.csv`, which `read_history` parses back: German
+    /// in every language.
     pub fn label(&self) -> String {
         match self {
             SendResult::Sent => "gesendet".into(),
@@ -649,7 +658,7 @@ impl Notifier {
         };
         set(Status::Busy(busy.to_string()));
         if !self.send(cmd) {
-            set(Status::Failed("Gerade beschäftigt, bitte gleich noch mal versuchen.".into()));
+            set(Status::Failed(tr!("Gerade beschäftigt, bitte gleich noch mal versuchen.").into()));
         }
     }
 }
@@ -692,11 +701,11 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                     continue;
                 }
                 let why = if !cfg.wants(note.category) {
-                    Some("diese Art ist ausgeschaltet".to_string())
+                    Some(tr!("diese Art ist ausgeschaltet").to_string())
                 } else if cfg.silenced(&note.char, note.category) {
-                    Some("für diesen Char ausgeschaltet".to_string())
+                    Some(tr!("für diesen Char ausgeschaltet").to_string())
                 } else if !gate.pass(&note, &cfg, t0.elapsed().as_secs_f64()) {
-                    Some("schon gemeldet (höchstens eine pro Char und Art in 10 Minuten)".to_string())
+                    Some(tr!("schon gemeldet (höchstens eine pro Char und Art in 10 Minuten)").to_string())
                 } else {
                     None
                 };
@@ -715,7 +724,7 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                             }
                         }
                         Err(e) => {
-                            s.status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                            s.status = Status::Failed(trf!("Nachricht nicht gesendet: {}", e.german()));
                             fails.push(("Telegram", e.german()));
                         }
                     }
@@ -730,7 +739,7 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                             }
                         }
                         Err(e) => {
-                            s.wa_status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                            s.wa_status = Status::Failed(trf!("Nachricht nicht gesendet: {}", e.german()));
                             fails.push(("WhatsApp", e.german()));
                         }
                     }
@@ -756,8 +765,8 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                         };
                         let saved = save(&cfg);
                         lock().status = match saved {
-                            Ok(()) => Status::Done("Verbunden. Jetzt „Testnachricht senden“ drücken.".into()),
-                            Err(e) => Status::Failed(format!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
+                            Ok(()) => Status::Done(tr!("Verbunden. Jetzt „Testnachricht senden“ drücken.").into()),
+                            Err(e) => Status::Failed(trf!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
                         };
                     }
                     Err(e) => lock().status = Status::Failed(e.german()),
@@ -766,12 +775,12 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
             Cmd::Test => {
                 let cfg = lock().cfg.clone();
                 let r = match (Bot::with_base(&base, &cfg.token), cfg.chat_id) {
-                    (Ok(bot), Some(chat)) => bot.send(chat, TEST_TEXT),
+                    (Ok(bot), Some(chat)) => bot.send(chat, test_text()),
                     _ => Err(TgError::NoMessage(cfg.bot_username.clone())),
                 };
-                record(&state, "Test", TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
+                record(&state, tr!("Test"), test_text(), r.as_ref().map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
                 lock().status = match r {
-                    Ok(()) => Status::Done(format!(
+                    Ok(()) => Status::Done(trf!(
                         "Testnachricht gesendet um {}. Ist sie in Telegram angekommen, ist alles fertig.",
                         chrono::Local::now().format("%H:%M")
                     )),
@@ -789,8 +798,8 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                     s.cfg.clone()
                 };
                 lock().status = match save(&cfg) {
-                    Ok(()) => Status::Done("Getrennt. Token und Chat sind von diesem PC entfernt.".into()),
-                    Err(e) => Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e)),
+                    Ok(()) => Status::Done(tr!("Getrennt. Token und Chat sind von diesem PC entfernt.").into()),
+                    Err(e) => Status::Failed(trf!("Einstellungen konnten nicht gespeichert werden: {}", e)),
                 };
             }
             Cmd::Status { text, png } => {
@@ -799,7 +808,7 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                     continue;
                 }
                 if !cfg.wants(crate::notify::Category::Plan) {
-                    record(&state, "Alle Chars", &text, SendResult::Skipped("Storage Plan wird nicht per Telegram geschickt".into()));
+                    record(&state, tr!("Alle Chars"), &text, SendResult::Skipped(tr!("Storage Plan wird nicht per Telegram geschickt").into()));
                     continue;
                 }
                 let mut fails = Vec::new();
@@ -807,24 +816,24 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                 if let (true, Ok(bot), Some(chat)) = (cfg.connected(), Bot::with_base(&base, &cfg.token), cfg.chat_id) {
                     let mut r = bot.send(chat, &text);
                     if let (Ok(()), Some(png)) = (&r, &png) {
-                        r = bot.send_photo(chat, png, "Status in Grindwatch");
+                        r = bot.send_photo(chat, png, tr!("Status in Grindwatch"));
                     }
                     if png.is_some() {
-                        shown = format!("{}\n(mit Bild der Übersicht)", text);
+                        shown = trf!("{}\n(mit Bild der Übersicht)", text);
                     }
                     if let Err(e) = r {
-                        lock().status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                        lock().status = Status::Failed(trf!("Nachricht nicht gesendet: {}", e.german()));
                         fails.push(("Telegram", e.german()));
                     }
                 }
                 // WhatsApp through CallMeBot takes text only.
                 if cfg.wa_connected() {
                     if let Err(e) = wa_send(&cfg, &text) {
-                        lock().wa_status = Status::Failed(format!("Nachricht nicht gesendet: {}", e.german()));
+                        lock().wa_status = Status::Failed(trf!("Nachricht nicht gesendet: {}", e.german()));
                         fails.push(("WhatsApp", e.german()));
                     }
                 }
-                record(&state, "Alle Chars", &shown, outcome(&fails, cfg.connected() && cfg.wa_connected()));
+                record(&state, tr!("Alle Chars"), &shown, outcome(&fails, cfg.connected() && cfg.wa_connected()));
             }
             Cmd::WaConnect { phone, key } => {
                 let r = match (crate::whatsapp::clean_phone(&phone), crate::whatsapp::clean_key(&key)) {
@@ -834,10 +843,10 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                         let mut probe = lock().cfg.clone();
                         probe.wa_phone = phone.clone();
                         probe.wa_key = key.clone();
-                        wa_send(&probe, crate::whatsapp::TEST_TEXT).map(|_| (phone, key))
+                        wa_send(&probe, crate::whatsapp::test_text()).map(|_| (phone, key))
                     }
                 };
-                record(&state, "Test", crate::whatsapp::TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
+                record(&state, tr!("Test"), crate::whatsapp::test_text(), r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
                 match r {
                     Ok((phone, key)) => {
                         let cfg = {
@@ -848,8 +857,8 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                         };
                         let saved = save(&cfg);
                         lock().wa_status = match saved {
-                            Ok(()) => Status::Done("Verbunden. Eine Testnachricht ist unterwegs zu WhatsApp (kann ein, zwei Minuten dauern).".into()),
-                            Err(e) => Status::Failed(format!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
+                            Ok(()) => Status::Done(tr!("Verbunden. Eine Testnachricht ist unterwegs zu WhatsApp (kann ein, zwei Minuten dauern).").into()),
+                            Err(e) => Status::Failed(trf!("Verbunden, aber die Einstellungen konnten nicht gespeichert werden: {}", e)),
                         };
                     }
                     Err(e) => lock().wa_status = Status::Failed(e.german()),
@@ -857,10 +866,10 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
             }
             Cmd::WaTest => {
                 let cfg = lock().cfg.clone();
-                let r = if cfg.wa_connected() { wa_send(&cfg, crate::whatsapp::TEST_TEXT) } else { Err(crate::whatsapp::WaError::KeyFormat) };
-                record(&state, "Test", crate::whatsapp::TEST_TEXT, r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
+                let r = if cfg.wa_connected() { wa_send(&cfg, crate::whatsapp::test_text()) } else { Err(crate::whatsapp::WaError::KeyFormat) };
+                record(&state, tr!("Test"), crate::whatsapp::test_text(), r.as_ref().map_or_else(|e| SendResult::Failed(format!("WhatsApp: {}", e.german())), |_| SendResult::Sent));
                 lock().wa_status = match r {
-                    Ok(()) => Status::Done(format!(
+                    Ok(()) => Status::Done(trf!(
                         "Testnachricht abgeschickt um {}. Kommt sie in WhatsApp an, ist alles fertig.",
                         chrono::Local::now().format("%H:%M")
                     )),
@@ -876,14 +885,14 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                 };
                 let saved = save(&cfg);
                 lock().wa_status = match saved {
-                    Ok(()) => Status::Done("Getrennt. Nummer und Key sind von diesem PC entfernt.".into()),
-                    Err(e) => Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e)),
+                    Ok(()) => Status::Done(tr!("Getrennt. Nummer und Key sind von diesem PC entfernt.").into()),
+                    Err(e) => Status::Failed(trf!("Einstellungen konnten nicht gespeichert werden: {}", e)),
                 };
             }
             Cmd::Save => {
                 let cfg = lock().cfg.clone();
                 if let Err(e) = save(&cfg) {
-                    lock().status = Status::Failed(format!("Einstellungen konnten nicht gespeichert werden: {}", e));
+                    lock().status = Status::Failed(trf!("Einstellungen konnten nicht gespeichert werden: {}", e));
                 }
             }
         }

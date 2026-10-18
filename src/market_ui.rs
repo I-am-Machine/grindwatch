@@ -11,6 +11,7 @@ use grindwatch::itemdesc::{self, Tone};
 use grindwatch::mapshare::{CharPoint, ClassRow, MapDetail, MapRank};
 use grindwatch::market::{self, HistoryDay, ItemDetail, KindStats, MarketState, Offer, ServerStatus, StoreKind};
 use grindwatch::pricebook::{PriceBook, OVERCHARGE_PCT};
+use grindwatch::{tr, trf};
 use std::time::{Duration, Instant};
 
 /// The search goes out once the typing paused this long.
@@ -29,44 +30,71 @@ const LIST_EVERY: Duration = Duration::from_secs(30);
 /// New prices on the server (`MarketState::fresh`) have the list, a search and an open item asked
 /// again at once, but at most this often: one store's rows come in a few uploads.
 const FRESH_GAP: Duration = Duration::from_secs(3);
-pub(super) const SHARE_NOTE: &str = "Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Verkaufs- oder Kauf-Shop (auch über Part Timer) geht mit dem Namen deines Chars als Händler mit, sobald das Spiel ihn eröffnet hat; Bilder davon nie.";
+/// What a store window shares, on hover of the line about sharing.
+fn share_note() -> &'static str {
+    tr!("Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Verkaufs- oder Kauf-Shop (auch über Part Timer) geht mit dem Namen deines Chars als Händler mit, sobald das Spiel ihn eröffnet hat; Bilder davon nie.")
+}
 const SEARCH_ID: &str = "market_query";
 const AFFIX_ID: &str = "market_affix";
-const AFFIX_QUERY_TIP: &str = "Jede Bedingung muss passen, jede auf einem Affix des Stücks (ein Stück hat bis zu 4). Eine Zahl gehört zum Affix daneben und heißt „mindestens“: ATK 30 findet ATK +30 und mehr, aber nicht MATK +30. Bei Minus-Affixen zählt der Betrag (Demon 10 findet -10 %), mit % nur Prozentwerte. Ein Wort allein (MATK, Demon, Hydra) sucht ein Affix oder eine Karte mit diesem Wort.";
+fn affix_query_tip() -> &'static str {
+    tr!("Jede Bedingung muss passen, jede auf einem Affix des Stücks (ein Stück hat bis zu 4). Eine Zahl gehört zum Affix daneben und heißt „mindestens“: ATK 30 findet ATK +30 und mehr, aber nicht MATK +30. Bei Minus-Affixen zählt der Betrag (Demon 10 findet -10 %), mit % nur Prozentwerte. Ein Wort allein (MATK, Demon, Hydra) sucht ein Affix oder eine Karte mit diesem Wort.")
+}
 /// What the name in an offer is: a vending window names its merchant, the Shop Search the store.
-const WHO_MERCHANT_TIP: &str = "Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.";
-const WHO_SHOP_TIP: &str = "Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.";
-const WHO_UNKNOWN_TIP: &str = "Weder Händler noch Laden gelesen. Klick zeigt das Stück.";
+fn who_merchant_tip() -> &'static str {
+    tr!("Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.")
+}
+fn who_shop_tip() -> &'static str {
+    tr!("Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.")
+}
+fn who_unknown_tip() -> &'static str {
+    tr!("Weder Händler noch Laden gelesen. Klick zeigt das Stück.")
+}
 /// What the place "bei x, y" after the map is.
-const POS_TIP: &str = "„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.";
+fn pos_tip() -> &'static str {
+    tr!("„bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.")
+}
 /// What the /navi button under an offer's place does.
-const NAVI_TIP: &str = "Klick kopiert den Befehl. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg zu der Stelle, an der der Char stand, der den Laden geöffnet hat. Der Händler steht in Sichtweite davon.";
+fn navi_tip() -> &'static str {
+    tr!("Klick kopiert den Befehl. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg zu der Stelle, an der der Char stand, der den Laden geöffnet hat. Der Händler steht in Sichtweite davon.")
+}
 /// The /navi button says "kopiert" this long after a click.
 const NAVI_COPIED_FOR: Duration = Duration::from_secs(3);
 /// Why a piece card shows no options, and what reads them.
-const NO_AFFIXES_TIP: &str = "Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.";
+fn no_affixes_tip() -> &'static str {
+    tr!("Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.")
+}
 /// What a median is and what stays out of the lowest and highest price.
-const MEDIAN_RULE: &str = "Median = der mittlere Preis: alle Preise der Größe nach sortiert, der in der Mitte (bei gerader Anzahl der Schnitt der beiden mittleren). Die Hälfte der Angebote ist billiger, die Hälfte teurer; ein einzelner Wucher- oder Tippfehlerpreis verschiebt ihn kaum, anders als einen Durchschnitt.";
-const OUTLIER_RULE: &str = "Niedrigster und höchster Preis lassen Ausreißer weg: Preise unter einem Zehntel oder über dem Zehnfachen des Medians (Tippfehler eines Händlers, falsch gelesene Ziffer).";
+fn median_rule() -> &'static str {
+    tr!("Median = der mittlere Preis: alle Preise der Größe nach sortiert, der in der Mitte (bei gerader Anzahl der Schnitt der beiden mittleren). Die Hälfte der Angebote ist billiger, die Hälfte teurer; ein einzelner Wucher- oder Tippfehlerpreis verschiebt ihn kaum, anders als einen Durchschnitt.")
+}
+fn outlier_rule() -> &'static str {
+    tr!("Niedrigster und höchster Preis lassen Ausreißer weg: Preise unter einem Zehntel oder über dem Zehnfachen des Medians (Tippfehler eines Händlers, falsch gelesene Ziffer).")
+}
 /// How the per-hour values of the map ranking come about: all players' (medians over the
 /// characters) or the own characters' (their totals over their time).
-const SHARED_RATE_RULE: &str = "Rechnung: jeder Char für sich, sein Wert dort ÷ seine Zeit dort (ab 10 Minuten), davon der Median über die Chars: der mittlere Wert, die Hälfte der Chars liegt darüber, die Hälfte darunter. Ein einzelner Ausreißer-Char verschiebt ihn kaum.";
-const OWN_RATE_RULE: &str = "Rechnung: was deine Chars dort zusammen bekommen haben ÷ ihre Zeit dort zusammen.";
+fn rate_rule(own: bool) -> &'static str {
+    if own {
+        tr!("Rechnung: was deine Chars dort zusammen bekommen haben ÷ ihre Zeit dort zusammen.")
+    } else {
+        tr!("Rechnung: jeder Char für sich, sein Wert dort ÷ seine Zeit dort (ab 10 Minuten), davon der Median über die Chars: der mittlere Wert, die Hälfte der Chars liegt darüber, die Hälfte darunter. Ein einzelner Ausreißer-Char verschiebt ihn kaum.")
+    }
+}
 /// How the Zeny of the maps are counted: as the "Zeny" page's settings say (own prices, "Marktpreise
 /// verwenden", Overcharge), "wie auf deiner Zeny-Seite eingestellt: Marktpreis (wo bekannt), sonst
 /// NPC-Preis mit Overcharge (+24 %)".
 fn pricing_text(prices: &PriceBook) -> String {
     let mut steps = Vec::new();
     if !prices.custom.is_empty() {
-        steps.push("dein eigener Preis".to_string());
+        steps.push(tr!("dein eigener Preis").to_string());
     }
     if prices.use_market {
-        steps.push("Marktpreis (wo bekannt)".to_string());
+        steps.push(tr!("Marktpreis (wo bekannt)").to_string());
     }
-    steps.push(if prices.overcharge { format!("NPC-Preis mit Overcharge (+{} %)", OVERCHARGE_PCT) } else { "NPC-Preis".to_string() });
-    let mut t = format!("wie auf deiner Zeny-Seite eingestellt: {}", steps.join(", sonst "));
+    steps.push(if prices.overcharge { trf!("NPC-Preis mit Overcharge (+{} %)", OVERCHARGE_PCT) } else { tr!("NPC-Preis").to_string() });
+    let mut t = trf!("wie auf deiner Zeny-Seite eingestellt: {}", steps.join(&format!(", {} ", tr!("sonst"))));
     if !prices.use_market {
-        t.push_str("; „Marktpreise verwenden“ ist dort aus");
+        t.push_str("; ");
+        t.push_str(tr!("„Marktpreise verwenden“ ist dort aus"));
     }
     t
 }
@@ -77,16 +105,39 @@ fn item_price(prices: &PriceBook, i: &grindwatch::mapshare::MapItem) -> (u64, Co
     let own = prices.custom.iter().find(|(item, _)| item.to_lowercase() == i.item.to_lowercase()).map(|(_, p)| *p as u64);
     let npc = zeny_short(i.npc as f64);
     match (own, i.market.filter(|_| prices.use_market)) {
-        (Some(p), _) => (p, BASE, format!("Dein eigener Preis (NPC: {}{})", npc, i.market.map_or(String::new(), |m| format!(", Markt: {}", zeny_short(m as f64))))),
-        (None, Some(m)) => (m, BASE, format!("Marktpreis (NPC: {})", npc)),
-        (None, None) => {
-            let mut t = if prices.overcharge { format!("NPC-Preis mit Overcharge (+{} %), ohne: {}", OVERCHARGE_PCT, npc) } else { "NPC-Preis".to_string() };
+        (Some(p), _) => (
+            p,
+            BASE,
             match i.market {
-                Some(m) => t.push_str(&format!(". Marktpreis {} zählt nicht: „Marktpreise verwenden“ ist auf der Zeny-Seite aus", zeny_short(m as f64))),
-                None => t.push_str(", am Markt noch nicht gesehen"),
+                Some(m) => trf!("Dein eigener Preis (NPC: {}, Markt: {})", npc, zeny_short(m as f64)),
+                None => trf!("Dein eigener Preis (NPC: {})", npc),
+            },
+        ),
+        (None, Some(m)) => (m, BASE, trf!("Marktpreis (NPC: {})", npc)),
+        (None, None) => {
+            let mut t = if prices.overcharge { trf!("NPC-Preis mit Overcharge (+{} %), ohne: {}", OVERCHARGE_PCT, npc) } else { tr!("NPC-Preis").to_string() };
+            match i.market {
+                Some(m) => {
+                    t.push_str(". ");
+                    t.push_str(&trf!("Marktpreis {} zählt nicht: „Marktpreise verwenden“ ist auf der Zeny-Seite aus", zeny_short(m as f64)));
+                }
+                None => {
+                    t.push_str(", ");
+                    t.push_str(tr!("am Markt noch nicht gesehen"));
+                }
             }
             (prices.npc(i.npc), MUTED, t)
         }
+    }
+}
+
+/// "2 Chars, zusammen 5 h gefarmt": the own characters behind a map and their time there.
+fn farmed(chars: u32, hours: f64) -> String {
+    let time = duration_short(hours * 3600.0);
+    if chars == 1 {
+        trf!("{} Char, zusammen {} gefarmt", chars, time)
+    } else {
+        trf!("{} Chars, zusammen {} gefarmt", chars, time)
     }
 }
 
@@ -95,7 +146,9 @@ fn npc_differs(zeny: f64, npc: f64) -> bool {
     (zeny - npc).abs() > 0.005 * npc.max(1.0)
 }
 
-const MAPS_NOTE: &str = "Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.";
+fn maps_note() -> &'static str {
+    tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
+}
 
 #[derive(Default)]
 pub(super) struct MarketUi {
@@ -169,7 +222,7 @@ pub(super) struct MarketUi {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MapFilter {
     days: u32,
-    /// Index into `LEVELS`.
+    /// Index into `levels()`.
     level: usize,
     solo: bool,
 }
@@ -181,12 +234,16 @@ impl Default for MapFilter {
 }
 
 /// Level ranges to pick from: label, from, to (0: open).
-const LEVELS: &[(&str, u32, u32)] = &[("Alle Level", 0, 0), ("Level 1–49", 1, 49), ("Level 50–69", 50, 69), ("Level 70–89", 70, 89), ("Level 90+", 90, 0)];
-const PERIODS: &[(u32, &str)] = &[(7, "7 Tage"), (30, "30 Tage"), (90, "90 Tage")];
+fn levels() -> [(&'static str, u32, u32); 5] {
+    [(tr!("Alle Level"), 0, 0), (tr!("Level 1–49"), 1, 49), (tr!("Level 50–69"), 50, 69), (tr!("Level 70–89"), 70, 89), (tr!("Level 90+"), 90, 0)]
+}
+/// Periods to pick from, in days.
+const PERIODS: [u32; 3] = [7, 30, 90];
 
 impl MapFilter {
     fn query(&self) -> String {
-        let (_, from, to) = LEVELS[self.level.min(LEVELS.len() - 1)];
+        let levels = levels();
+        let (_, from, to) = levels[self.level.min(levels.len() - 1)];
         format!("days={}&level_min={}&level_max={}&solo={}", self.days, from, to, self.solo as u8)
     }
 }
@@ -234,11 +291,13 @@ enum OfferSort {
     PriceDown,
 }
 
-const OFFER_SORTS: [(&str, OfferSort, &str); 3] = [
-    ("Neueste zuerst", OfferSort::Newest, "Zuletzt gesehen oben"),
-    ("Preis aufsteigend", OfferSort::PriceUp, "Günstigster Preis oben, bei gleichem Preis das neueste"),
-    ("Preis absteigend", OfferSort::PriceDown, "Höchster Preis oben, bei gleichem Preis das neueste"),
-];
+fn offer_sorts() -> [(&'static str, OfferSort, &'static str); 3] {
+    [
+        (tr!("Neueste zuerst"), OfferSort::Newest, tr!("Zuletzt gesehen oben")),
+        (tr!("Preis aufsteigend"), OfferSort::PriceUp, tr!("Günstigster Preis oben, bei gleichem Preis das neueste")),
+        (tr!("Preis absteigend"), OfferSort::PriceDown, tr!("Höchster Preis oben, bei gleichem Preis das neueste")),
+    ]
+}
 
 /// The order of the item list: `Usual` is the newest first without a search and the best
 /// match first with one (the server's ranking); the others are the same either way. By price
@@ -252,21 +311,21 @@ enum ListSort {
     PriceDown,
 }
 
-const PRICE_UP_TIP: &str = "Günstigster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.";
-const PRICE_DOWN_TIP: &str = "Höchster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.";
-
-/// The orders to pick from above the item list, with a search typed or without.
-const LIST_SORTS: [(&str, ListSort, &str); 3] = [
-    ("Neueste zuerst", ListSort::Usual, "Zuletzt gesehen oben"),
-    ("Preis aufsteigend", ListSort::PriceUp, PRICE_UP_TIP),
-    ("Preis absteigend", ListSort::PriceDown, PRICE_DOWN_TIP),
-];
-const SEARCH_SORTS: [(&str, ListSort, &str); 4] = [
-    ("Beste Treffer", ListSort::Usual, "Was am besten zum Suchtext passt oben"),
-    ("Neueste zuerst", ListSort::Newest, "Zuletzt gesehen oben"),
-    ("Preis aufsteigend", ListSort::PriceUp, PRICE_UP_TIP),
-    ("Preis absteigend", ListSort::PriceDown, PRICE_DOWN_TIP),
-];
+/// The orders to pick from above the item list, with a search typed (`search`) or without.
+fn list_sorts(search: bool) -> Vec<(&'static str, ListSort, &'static str)> {
+    let up = tr!("Günstigster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.");
+    let down = tr!("Höchster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.");
+    let mut v = Vec::with_capacity(4);
+    if search {
+        v.push((tr!("Beste Treffer"), ListSort::Usual, tr!("Was am besten zum Suchtext passt oben")));
+        v.push((tr!("Neueste zuerst"), ListSort::Newest, tr!("Zuletzt gesehen oben")));
+    } else {
+        v.push((tr!("Neueste zuerst"), ListSort::Usual, tr!("Zuletzt gesehen oben")));
+    }
+    v.push((tr!("Preis aufsteigend"), ListSort::PriceUp, up));
+    v.push((tr!("Preis absteigend"), ListSort::PriceDown, down));
+    v
+}
 
 /// The entries of the list in that order (`search`: a search was typed, the hits come in the
 /// server's ranking); at the same price the newest first.
@@ -293,11 +352,13 @@ fn sorted_hits(hits: &[market::ItemHit], by: ListSort, search: bool) -> Vec<&mar
 }
 
 /// The choices of `MarketUi::kind_filter`: label, kind, tooltip.
-const KIND_FILTERS: [(&str, Option<StoreKind>, &str); 3] = [
-    ("Alle Läden", None, "Verkaufsstände und Kauf-Shops"),
-    ("Verkaufsstände", Some(StoreKind::Vending), "Nur wer das Item verkauft („bietet an“): dort kaufst du es"),
-    ("Kauf-Shops", Some(StoreKind::Buying), "Nur wer das Item ankauft („kauft an“): dort verkaufst du es"),
-];
+fn kind_filters() -> [(&'static str, Option<StoreKind>, &'static str); 3] {
+    [
+        (tr!("Alle Läden"), None, tr!("Verkaufsstände und Kauf-Shops")),
+        (tr!("Verkaufsstände"), Some(StoreKind::Vending), tr!("Nur wer das Item verkauft („bietet an“): dort kaufst du es")),
+        (tr!("Kauf-Shops"), Some(StoreKind::Buying), tr!("Nur wer das Item ankauft („kauft an“): dort verkaufst du es")),
+    ]
+}
 
 /// The background of a buying store's row: it buys, there is nothing to buy there.
 const BUY_ROW: Color32 = Color32::from_rgb(33, 62, 80);
@@ -305,8 +366,17 @@ const BUY_ROW: Color32 = Color32::from_rgb(33, 62, 80);
 /// "in Kauf-Shops", for texts about what a filter of one kind found.
 fn kind_place(kind: StoreKind) -> &'static str {
     match kind {
-        StoreKind::Vending => "in Verkaufsständen",
-        StoreKind::Buying => "in Kauf-Shops",
+        StoreKind::Vending => tr!("in Verkaufsständen"),
+        StoreKind::Buying => tr!("in Kauf-Shops"),
+    }
+}
+
+/// "bietet an" for a vending shop's offer, "kauft an" for a buying shop's.
+fn offer_word(selling: bool) -> &'static str {
+    if selling {
+        tr!("bietet an")
+    } else {
+        tr!("kauft an")
     }
 }
 
@@ -337,10 +407,10 @@ fn per_h(v: Option<f64>, signed: bool) -> String {
 fn ago(at: i64) -> String {
     let s = (chrono::Utc::now().timestamp() - at).max(0);
     match s {
-        s if s < 90 => "gerade eben".into(),
-        s if s < 5400 => format!("vor {} Min.", (s + 30) / 60),
-        s if s < 129_600 => format!("vor {} Std.", (s + 1800) / 3600),
-        s => format!("vor {} Tagen", (s + 43_200) / 86_400),
+        s if s < 90 => tr!("gerade eben").into(),
+        s if s < 5400 => trf!("vor {} Min.", (s + 30) / 60),
+        s if s < 129_600 => trf!("vor {} Std.", (s + 1800) / 3600),
+        s => trf!("vor {} Tagen", (s + 43_200) / 86_400),
     }
 }
 
@@ -361,16 +431,16 @@ fn short_date(d: &str) -> String {
 
 /// Where an offer was seen, as the lists show it in place of the map: "Shop-Suche" for a hit of
 /// the game's shop search (it names the store, but no map), else its map, with where the store
-/// was opened when that is known ("Prontera Market Street bei 152, 87", see [`POS_TIP`]); `None`
+/// was opened when that is known ("Prontera Market Street bei 152, 87", see [`pos_tip`]); `None`
 /// without a map.
 fn offer_place(o: &Offer) -> Option<String> {
     if o.source == market::SEARCH {
-        Some("Shop-Suche".to_string())
+        Some(tr!("Shop-Suche").to_string())
     } else if o.map.trim().is_empty() {
         None
     } else {
         Some(match o.pos {
-            Some((x, y)) => format!("{} bei {x}, {y}", map_name(&o.map)),
+            Some((x, y)) => trf!("{} bei {}, {}", map_name(&o.map), x, y),
             None => map_name(&o.map),
         })
     }
@@ -386,23 +456,23 @@ fn offer_sender(o: &Offer, own_install: &str) -> Option<(String, String)> {
     }
     let own = own_install.starts_with(o.install.as_str());
     let label = match (o.reader.trim(), own) {
-        ("", true) => "deinem Tracker".to_string(),
+        ("", true) => tr!("deinem Tracker").to_string(),
         ("", false) => format!("Tracker {}", o.install),
         (r, _) => r.to_string(),
     };
-    let who = if own { format!("deinem Tracker ({})", o.install) } else { format!("dem Tracker {}", o.install) };
+    let who = if own { trf!("Gesendet von deinem Tracker ({}).", o.install) } else { trf!("Gesendet von dem Tracker {}.", o.install) };
     let char = match o.reader.trim() {
-        "" => "Den Char kennt der Server nicht: ältere Tracker schicken ihn nicht mit, und ohne gelesenen Namen gibt es keinen.".to_string(),
-        r => format!("Gelesen im Spielfenster von {r}."),
+        "" => tr!("Den Char kennt der Server nicht: ältere Tracker schicken ihn nicht mit, und ohne gelesenen Namen gibt es keinen.").to_string(),
+        r => trf!("Gelesen im Spielfenster von {}.", r),
     };
-    Some((label, format!("Gesendet von {who}. {char} Das siehst nur du, als Betreiber des Marktservers.")))
+    Some((label, format!("{who} {char} {}", tr!("Das siehst nur du, als Betreiber des Marktservers."))))
 }
 
 /// The line under the merchant with who sent the offer (`who` of [`offer_sender`]): "gesendet
 /// von" muted, the character in the text's colour, so it does not pass for the merchant.
 fn sender_job(who: &str, size: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    job.append("gesendet von ", 0.0, egui::TextFormat { font_id: reg(size), color: MUTED, ..Default::default() });
+    job.append(&format!("{} ", tr!("gesendet von")), 0.0, egui::TextFormat { font_id: reg(size), color: MUTED, ..Default::default() });
     job.append(who, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
     job
 }
@@ -425,7 +495,7 @@ fn offer_navi(o: &Offer) -> Option<String> {
 fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32) -> bool {
     let mut job = egui::text::LayoutJob::default();
     job.append(cmd, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
-    let (note, color) = if copied { ("kopiert", GOOD) } else { ("kopieren", MUTED) };
+    let (note, color) = if copied { (tr!("kopiert"), GOOD) } else { (tr!("kopieren"), MUTED) };
     job.append(note, 8.0, egui::TextFormat { font_id: reg(size), color, ..Default::default() });
     let galley = ui.painter().layout_job(job);
     let (r, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(14.0, 6.0), Sense::click());
@@ -437,7 +507,7 @@ fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32) -> bool {
         // "kopiert" goes again by itself.
         ui.ctx().request_repaint_after(NAVI_COPIED_FOR);
     }
-    let clicked = resp.on_hover_text(NAVI_TIP).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    let clicked = resp.on_hover_text(navi_tip()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
     if clicked {
         ui.ctx().copy_text(cmd.to_string());
     }
@@ -482,27 +552,35 @@ fn hit_prices(h: &market::ItemHit, kind: Option<StoreKind>) -> Option<(egui::tex
     let last = h.last_price?;
     let fmt = |font: egui::FontId, color: Color32| egui::TextFormat { font_id: font, color, valign: egui::Align::Center, ..Default::default() };
     let mut top = egui::text::LayoutJob::default();
-    let (label, color) = if h.last_buying { ("zuletzt Ankauf", JOB) } else { ("zuletzt", BASE) };
+    let (label, color) = if h.last_buying { (tr!("zuletzt Ankauf"), JOB) } else { (tr!("zuletzt"), BASE) };
     top.append(label, 0.0, fmt(reg(10.5), if h.last_buying { JOB } else { MUTED }));
     top.append(&format!("{} z", fmt_int(last)), 5.0, fmt(semi(14.0), color));
-    let (store, done) = if h.last_buying { ("Kauf-Shop", "angekauft") } else { ("Verkaufsstand", "angeboten") };
-    let mut tip = format!("Zuletzt gesehen am {} ({}): in einem {store} für {} z {done}. Das ist der Preis, der dort stand, nichts gemittelt.", seen_when(h.last_seen), ago(h.last_seen), fmt_int(last));
+    let mut tip = if h.last_buying {
+        trf!("Zuletzt gesehen am {} ({}): in einem Kauf-Shop für {} z angekauft. Das ist der Preis, der dort stand, nichts gemittelt.", seen_when(h.last_seen), ago(h.last_seen), fmt_int(last))
+    } else {
+        trf!("Zuletzt gesehen am {} ({}): in einem Verkaufsstand für {} z angeboten. Das ist der Preis, der dort stand, nichts gemittelt.", seen_when(h.last_seen), ago(h.last_seen), fmt_int(last))
+    };
     let mut low = egui::text::LayoutJob::default();
     match h.price {
         Some(best) if h.buying => {
-            low.append("Ankauf 7-Tage-Hoch", 0.0, fmt(reg(10.5), JOB));
+            low.append(tr!("Ankauf 7-Tage-Hoch"), 0.0, fmt(reg(10.5), JOB));
             low.append(&format!("{} z", fmt_int(best)), 4.0, fmt(semi(11.0), JOB));
-            let why = if kind.is_none() { " (verkauft hat es in den 7 Tagen niemand)" } else { "" };
-            tip.push_str(&format!("\nDarunter der höchste Ankaufspreis der letzten 7 Tage{why}: {} z.\n{OUTLIER_RULE}", fmt_int(best)));
+            let line = if kind.is_none() {
+                trf!("Darunter der höchste Ankaufspreis der letzten 7 Tage (verkauft hat es in den 7 Tagen niemand): {} z.", fmt_int(best))
+            } else {
+                trf!("Darunter der höchste Ankaufspreis der letzten 7 Tage: {} z.", fmt_int(best))
+            };
+            tip.push_str(&format!("\n{line}\n{}", outlier_rule()));
         }
         Some(best) => {
-            low.append("7-Tage-Tief", 0.0, fmt(reg(10.5), MUTED));
+            low.append(tr!("7-Tage-Tief"), 0.0, fmt(reg(10.5), MUTED));
             low.append(&format!("{} z", fmt_int(best)), 4.0, fmt(semi(11.0), BASE));
-            tip.push_str(&format!("\nDarunter der niedrigste Verkaufspreis der letzten 7 Tage: {} z.\n{OUTLIER_RULE}", fmt_int(best)));
+            tip.push_str(&format!("\n{}\n{}", trf!("Darunter der niedrigste Verkaufspreis der letzten 7 Tage: {} z.", fmt_int(best)), outlier_rule()));
         }
         None => {
-            low.append("in 7 Tagen nicht gesehen", 0.0, fmt(reg(10.5), MUTED));
-            tip.push_str("\nIn den letzten 7 Tagen hat es niemand mit Grindwatch in einem Laden gesehen.");
+            low.append(tr!("in 7 Tagen nicht gesehen"), 0.0, fmt(reg(10.5), MUTED));
+            tip.push('\n');
+            tip.push_str(tr!("In den letzten 7 Tagen hat es niemand mit Grindwatch in einem Laden gesehen."));
         }
     }
     Some((top, low, tip))
@@ -515,8 +593,8 @@ fn variant_tip(pick: &market::Pick) -> String {
     lines.extend(pick.affixes.iter().cloned());
     lines.push(String::new());
     lines.push(match (pick.cards.is_empty(), pick.affixes.is_empty()) {
-        (true, true) => "Nur Stücke ohne Karten und Affixe: Preis und Angebote dieser Stücke allein.".to_string(),
-        _ => "Nur Stücke mit genau diesen Karten und Affixen: Preis und Angebote dieser Stücke allein.".to_string(),
+        (true, true) => tr!("Nur Stücke ohne Karten und Affixe: Preis und Angebote dieser Stücke allein.").to_string(),
+        _ => tr!("Nur Stücke mit genau diesen Karten und Affixen: Preis und Angebote dieser Stücke allein.").to_string(),
     });
     lines.join("\n")
 }
@@ -524,7 +602,7 @@ fn variant_tip(pick: &market::Pick) -> String {
 /// The tooltip of a line that names an offer's place: `tip`, and what "bei x, y" is when shown.
 fn with_pos_tip(tip: &str, o: &Offer) -> String {
     if shows_pos(o) {
-        format!("{tip}\n\n{POS_TIP}")
+        format!("{tip}\n\n{}", pos_tip())
     } else {
         tip.to_string()
     }
@@ -563,7 +641,9 @@ const ENCHANT: Color32 = Color32::from_rgb(120, 220, 170);
 /// Affixes of a row that does not say which are options and which enchantments (trackers before
 /// 1.3.52): neither colour, and no slot.
 const UNSORTED: Color32 = Color32::from_rgb(214, 214, 224);
-const UNSORTED_TIP: &str = "Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: \"DEF +17\" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.";
+fn unsorted_tip() -> &'static str {
+    tr!("Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: \"DEF +17\" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.")
+}
 
 /// The item of a forged or brewed piece's full name with its refine ("+8 Gladius" of "+8
 /// Selling`Man's Gladius", see `market::crafted_from_name`), by the client's list of items;
@@ -654,7 +734,9 @@ fn game_colour(c: Option<itemdesc::Rgb>) -> Color32 {
 }
 
 /// On the head of the list without a search.
-const LIST_TIP: &str = "Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items. Rechts groß der Preis, zu dem es zuletzt gesehen wurde, darunter der niedrigste Verkaufspreis der letzten 7 Tage.";
+fn list_tip() -> &'static str {
+    tr!("Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items. Rechts groß der Preis, zu dem es zuletzt gesehen wurde, darunter der niedrigste Verkaufspreis der letzten 7 Tage.")
+}
 
 /// Rows of stores shown before "Alle anzeigen".
 const OFFERS_SHOWN: usize = 8;
@@ -674,16 +756,16 @@ fn has_server(st: &MarketState) -> bool {
 fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
     let Reach::Down { since, why, healed } = reach else { return None };
     let tried = match healed {
-        Some(at) => format!(
+        Some(at) => trf!(
             "Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle {} Minuten wieder",
             funnel::hm(*at),
             funnel::HEAL_GAP.as_secs() / 60
         ),
-        None => "Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt".to_string(),
+        None => tr!("Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt").to_string(),
     };
     Some((
-        format!("Öffentlich gestört seit {}", funnel::hm(*since)),
-        format!(
+        trf!("Öffentlich gestört seit {}", funnel::hm(*since)),
+        trf!(
             "Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. {}. Zuletzt von außen: {}. Was passiert ist, steht in {} im Datenordner.",
             url,
             tried,
@@ -695,40 +777,44 @@ fn outage_text(url: &str, reach: &Reach) -> Option<(String, String)> {
 
 /// The small status beside the title: word, colour of the dot, and the details on hover.
 fn status(st: &MarketState) -> (&'static str, Color32, String) {
-    let mine = format!(
-        "Von dir heute: {} Preise gelesen, {} beim Server angekommen{}, {} warten.",
-        fmt_int(st.taken),
-        fmt_int(st.sent),
-        if st.rejected > 0 { format!(", {} vom Server abgelehnt", fmt_int(st.rejected)) } else { String::new() },
-        fmt_int(st.pending as u64)
-    );
+    let mine = if st.rejected > 0 {
+        trf!(
+            "Von dir heute: {} Preise gelesen, {} beim Server angekommen, {} vom Server abgelehnt, {} warten.",
+            fmt_int(st.taken),
+            fmt_int(st.sent),
+            fmt_int(st.rejected),
+            fmt_int(st.pending as u64)
+        )
+    } else {
+        trf!("Von dir heute: {} Preise gelesen, {} beim Server angekommen, {} warten.", fmt_int(st.taken), fmt_int(st.sent), fmt_int(st.pending as u64))
+    };
     match &st.server {
         ServerStatus::Running { stored, .. } => {
             let (color, reach) = match &st.funnel {
                 // As the watch saw it from outside, the way players come in.
                 FunnelState::Public(url) => match (funnel::reach_text(&st.funnel_reach), &st.funnel_reach) {
-                    (Some(r), Reach::Down { .. }) => (BAD, format!("Für alle unter {}: {}. Siehe unten.", url, r)),
-                    (Some(r), _) => (GOOD, format!("Für alle unter {}: {}.", url, r)),
-                    (None, _) => (GOOD, format!("Für alle erreichbar unter {}.", url)),
+                    (Some(r), Reach::Down { .. }) => (BAD, trf!("Für alle unter {}: {}. Siehe unten.", url, r)),
+                    (Some(r), _) => (GOOD, trf!("Für alle unter {}: {}.", url, r)),
+                    (None, _) => (GOOD, trf!("Für alle erreichbar unter {}.", url)),
                 },
-                FunnelState::Off | FunnelState::Starting => (MUTED, "Wird gerade für alle erreichbar gemacht.".to_string()),
-                _ => (WARN, "Noch nicht für alle erreichbar, siehe unten.".to_string()),
+                FunnelState::Off | FunnelState::Starting => (MUTED, tr!("Wird gerade für alle erreichbar gemacht.").to_string()),
+                _ => (WARN, tr!("Noch nicht für alle erreichbar, siehe unten.").to_string()),
             };
-            return ("Server", color, format!("Dieser PC ist der Marktserver für alle: {} Preise gespeichert. {}", fmt_int(*stored), reach));
+            return (tr!("Server"), color, trf!("Dieser PC ist der Marktserver für alle: {} Preise gespeichert. {}", fmt_int(*stored), reach));
         }
-        ServerStatus::Failed(e) => return ("Server aus", BAD, format!("Der Marktserver auf diesem PC startet nicht: {}", e)),
+        ServerStatus::Failed(e) => return (tr!("Server aus"), BAD, trf!("Der Marktserver auf diesem PC startet nicht: {}", e)),
         ServerStatus::Off => {}
     }
     if market::server_url(&st.cfg, None).is_none() {
-        return ("Verbinde", MUTED, "Grindwatch sucht den Marktserver.".into());
+        return (tr!("Verbinde"), MUTED, tr!("Grindwatch sucht den Marktserver.").into());
     }
     let error = match (&st.search.result, &st.upload) {
         (Some(Err(e)), _) | (_, Some((_, Err(e)))) => Some(e.clone()),
         _ => None,
     };
     match error {
-        Some(e) => ("Offline", BAD, format!("Der Markt ist gerade nicht erreichbar ({}). Gelesene Preise warten auf diesem PC und gehen später raus. {}", e, mine)),
-        None => ("Live", GOOD, format!("Verbunden mit dem Markt aller Grindwatch-Nutzer. {}", mine)),
+        Some(e) => (tr!("Offline"), BAD, trf!("Der Markt ist gerade nicht erreichbar ({}). Gelesene Preise warten auf diesem PC und gehen später raus. {}", e, mine)),
+        None => (tr!("Live"), GOOD, trf!("Verbunden mit dem Markt aller Grindwatch-Nutzer. {}", mine)),
     }
 }
 
@@ -741,37 +827,37 @@ const HEARD_RECENT: i64 = 15 * 60;
 /// and what it means.
 fn download_light(l: &market::ServerLights) -> (Color32, String) {
     if !matches!(l.server, ServerStatus::Running { .. }) {
-        return (BAD, "Download und Updates: aus. Der Marktserver auf diesem PC läuft nicht, also bekommen Spieler weder die Downloadseite noch Updates noch Preise.".into());
+        return (BAD, tr!("Download und Updates: aus. Der Marktserver auf diesem PC läuft nicht, also bekommen Spieler weder die Downloadseite noch Updates noch Preise.").into());
     }
     match &l.funnel {
         FunnelState::Public(url) => match &l.reach {
             Reach::Up { at, reached, of } if reached >= of => (
                 GOOD,
-                format!("Download und Updates: von außen erreichbar. Um {} von außen geprüft, so wie Spieler {} aufrufen: alle {} Ingress-Adressen von Tailscale antworten.", funnel::hm(*at), url, of),
+                trf!("Download und Updates: von außen erreichbar. Um {} von außen geprüft, so wie Spieler {} aufrufen: alle {} Ingress-Adressen von Tailscale antworten.", funnel::hm(*at), url, of),
             ),
             Reach::Up { at, reached, of } => (
                 WARN,
-                format!("Download und Updates: nur teilweise erreichbar. Um {} antworteten {} von {} Ingress-Adressen von Tailscale; wer gerade eine der anderen bekommt, kommt nicht durch.", funnel::hm(*at), reached, of),
+                trf!("Download und Updates: nur teilweise erreichbar. Um {} antworteten {} von {} Ingress-Adressen von Tailscale; wer gerade eine der anderen bekommt, kommt nicht durch.", funnel::hm(*at), reached, of),
             ),
             Reach::Down { since, why, healed } => (
                 BAD,
-                format!(
+                trf!(
                     "Download und Updates: von außen nicht erreichbar seit {}. Spieler bekommen {} nicht: keine Downloads, keine Updates, keine Preise. Zuletzt: {}. {} Verlauf in {} im Datenordner.",
                     funnel::hm(*since),
                     url,
                     why,
                     match healed {
-                        Some(at) => format!("Tailscale Funnel um {} neu eingerichtet.", funnel::hm(*at)),
-                        None => "Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt.".to_string(),
+                        Some(at) => trf!("Tailscale Funnel um {} neu eingerichtet.", funnel::hm(*at)),
+                        None => tr!("Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt.").to_string(),
                     },
                     funnel::WATCH_LOG
                 ),
             ),
-            Reach::Unknown { at, why } => (MUTED, format!("Download und Updates: um {} von außen nicht prüfbar ({}). Das sagt nichts über Funnel.", funnel::hm(*at), why)),
-            Reach::Unchecked => (MUTED, format!("Download und Updates: unter {} noch nicht von außen geprüft (das erste Mal 2 Minuten nach dem Start).", url)),
+            Reach::Unknown { at, why } => (MUTED, trf!("Download und Updates: um {} von außen nicht prüfbar ({}). Das sagt nichts über Funnel.", funnel::hm(*at), why)),
+            Reach::Unchecked => (MUTED, trf!("Download und Updates: unter {} noch nicht von außen geprüft (das erste Mal 2 Minuten nach dem Start).", url)),
         },
-        FunnelState::Off | FunnelState::Starting => (MUTED, "Download und Updates: Tailscale Funnel wird gerade eingerichtet.".into()),
-        other => (BAD, format!("Download und Updates: von außen nicht erreichbar. {}.", funnel::describe(other))),
+        FunnelState::Off | FunnelState::Starting => (MUTED, tr!("Download und Updates: Tailscale Funnel wird gerade eingerichtet.").into()),
+        other => (BAD, trf!("Download und Updates: von außen nicht erreichbar. {}.", funnel::describe(other))),
     }
 }
 
@@ -781,10 +867,10 @@ fn server_light(l: &market::ServerLights, now: i64) -> (Color32, String) {
     match &l.server {
         ServerStatus::Running { stored, .. } => {
             let recent = l.heard.iter().filter(|&&t| now - t <= HEARD_RECENT).count();
-            let last = l.last_heard.map_or_else(|| "noch keiner".to_string(), |t| format!("der letzte {}", ago(t)));
+            let last = l.last_heard.map_or_else(|| tr!("noch keiner").to_string(), |t| trf!("der letzte {}", ago(t)));
             (
                 GOOD,
-                format!(
+                trf!(
                     "Marktserver: läuft auf diesem PC, {} Preise gespeichert. Tracker anderer Spieler, die sich in den letzten 15 Minuten gemeldet haben: {} ({}).",
                     fmt_int(*stored),
                     recent,
@@ -792,8 +878,8 @@ fn server_light(l: &market::ServerLights, now: i64) -> (Color32, String) {
                 ),
             )
         }
-        ServerStatus::Failed(e) => (BAD, format!("Marktserver: startet nicht ({}). Spieler bekommen keine Downloads, keine Updates und keine Preise.", e)),
-        ServerStatus::Off => (MUTED, "Marktserver: startet gerade.".into()),
+        ServerStatus::Failed(e) => (BAD, trf!("Marktserver: startet nicht ({}). Spieler bekommen keine Downloads, keine Updates und keine Preise.", e)),
+        ServerStatus::Off => (MUTED, tr!("Marktserver: startet gerade.").into()),
     }
 }
 
@@ -914,20 +1000,20 @@ impl App {
 
     pub(super) fn market_view(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        if ui.add(egui::Button::new(RichText::new("‹  Zurück").font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
+        if ui.add(egui::Button::new(RichText::new(tr!("‹  Zurück")).font(reg(13.0)).color(MUTED)).frame(false)).clicked() {
             self.show_market = false;
             self.market.focused = false;
         }
         let st = self.market_state();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Markt").font(semi(18.0)).color(TEXT));
+            ui.label(RichText::new(tr!("Markt")).font(semi(18.0)).color(TEXT));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (word, color, hover) = status(&st);
                 Self::status_chip(ui, word, color).on_hover_text(hover);
             });
         });
-        ui.add(egui::Label::new(RichText::new("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.").font(reg(12.0)).color(MUTED)).wrap());
+        ui.add(egui::Label::new(RichText::new(tr!("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.")).font(reg(12.0)).color(MUTED)).wrap());
         ui.add_space(10.0);
         self.market_search(ui, &st);
         if let Some(pick) = self.market.selected.clone() {
@@ -951,7 +1037,10 @@ impl App {
         {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (shared, label, tip) in [(false, "Privat", "Nur deine Chars, aus den Daten auf diesem PC"), (true, "Alle Spieler", "Alle Grindwatch-Nutzer, die Map-Werte teilen, jeweils der Median über die Chars")] {
+                for (shared, label, tip) in [
+                    (false, tr!("Privat"), tr!("Nur deine Chars, aus den Daten auf diesem PC")),
+                    (true, tr!("Alle Spieler"), tr!("Alle Grindwatch-Nutzer, die Map-Werte teilen, jeweils der Median über die Chars")),
+                ] {
                     let on = self.market.maps_shared == shared;
                     let galley = ui.painter().layout_no_wrap(label.to_string(), if on { semi(12.0) } else { reg(12.0) }, Color32::PLACEHOLDER);
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
@@ -981,24 +1070,26 @@ impl App {
     fn shared_maps_view(&mut self, ui: &mut egui::Ui, st: &MarketState) {
         let mut f = self.market.map_filter;
         ui.horizontal_wrapped(|ui| {
+            let days = |d: u32| trf!("{} Tage", d);
             egui::ComboBox::from_id_salt("map_days")
-                .selected_text(RichText::new(PERIODS.iter().find(|p| p.0 == f.days).map_or("30 Tage", |p| p.1)).font(reg(12.5)))
+                .selected_text(RichText::new(days(if PERIODS.contains(&f.days) { f.days } else { 30 })).font(reg(12.5)))
                 .width(90.0)
                 .show_ui(ui, |ui| {
-                    for (d, label) in PERIODS {
-                        ui.selectable_value(&mut f.days, *d, *label);
+                    for d in PERIODS {
+                        ui.selectable_value(&mut f.days, d, days(d));
                     }
                 });
+            let levels = levels();
             egui::ComboBox::from_id_salt("map_level")
-                .selected_text(RichText::new(LEVELS[f.level].0).font(reg(12.5)))
+                .selected_text(RichText::new(levels[f.level].0).font(reg(12.5)))
                 .width(110.0)
                 .show_ui(ui, |ui| {
-                    for (i, l) in LEVELS.iter().enumerate() {
+                    for (i, l) in levels.iter().enumerate() {
                         ui.selectable_value(&mut f.level, i, l.0);
                     }
                 });
-            ui.checkbox(&mut f.solo, RichText::new("Nur ohne Party").font(reg(12.5)))
-                .on_hover_text("Nur Chars, die ihre EXP mit niemandem geteilt haben. In einer Party teilen sich die Chars EXP und Kills.");
+            ui.checkbox(&mut f.solo, RichText::new(tr!("Nur ohne Party")).font(reg(12.5)))
+                .on_hover_text(tr!("Nur Chars, die ihre EXP mit niemandem geteilt haben. In einer Party teilen sich die Chars EXP und Kills."));
         });
         // The server counts the loot as the "Zeny" page does: with its settings and own prices.
         let prices = {
@@ -1022,14 +1113,14 @@ impl App {
         };
         let result = (st.ranking.key == filter).then_some(st.ranking.result.as_ref()).flatten();
         match result {
-            None => muted(ui, "Lade Maps…"),
-            Some(Err(e)) => muted(ui, &format!("{}. Grindwatch versucht es weiter.", e)),
+            None => muted(ui, tr!("Lade Maps…")),
+            Some(Err(e)) => muted(ui, &trf!("{}. Grindwatch versucht es weiter.", e)),
             Some(Ok(maps)) if maps.is_empty() => muted(
                 ui,
                 if f == MapFilter::default() {
-                    "Noch keine Map-Werte. Sobald Grindwatch-Nutzer mit „Map-Werte teilen“ im Autohunt farmen, stehen die Maps hier."
+                    tr!("Noch keine Map-Werte. Sobald Grindwatch-Nutzer mit „Map-Werte teilen“ im Autohunt farmen, stehen die Maps hier.")
                 } else {
-                    "Keine Map mit Werten für diese Auswahl."
+                    tr!("Keine Map mit Werten für diese Auswahl.")
                 },
             ),
             Some(Ok(maps)) => {
@@ -1046,16 +1137,16 @@ impl App {
     /// The maps as a list: name and Zeny/h, below them weight, EXP and kills per hour and how
     /// much data stands behind them; the value sorted by stands out. Chips above pick the order.
     fn maps_table(&mut self, ui: &mut egui::Ui, maps: &[MapRank], own: bool, prices: &PriceBook) {
-        let zeny_tip = format!("Wert der Beute pro Stunde und Char, gezählt {}", pricing_text(prices));
+        let zeny_tip = trf!("Wert der Beute pro Stunde und Char, gezählt {}", pricing_text(prices));
         let sorts: [(&str, MapSort, &str); 5] = [
             ("Zeny/h", MapSort::Zeny, &zeny_tip),
-            ("Gewicht/h", MapSort::Weight, "Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)"),
-            ("EXP/h", MapSort::Exp, "Base-EXP pro Stunde und Char, gezählt aus der Kampfmeldung"),
-            ("Kills/h", MapSort::Kills, "Kills pro Stunde und Char"),
-            ("Daten", MapSort::Hours, "Wo am längsten gemessen wurde"),
+            (tr!("Gewicht/h"), MapSort::Weight, tr!("Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)")),
+            ("EXP/h", MapSort::Exp, tr!("Base-EXP pro Stunde und Char, gezählt aus der Kampfmeldung")),
+            ("Kills/h", MapSort::Kills, tr!("Kills pro Stunde und Char")),
+            (tr!("Daten"), MapSort::Hours, tr!("Wo am längsten gemessen wurde")),
         ];
         // Every chip says how its value comes about.
-        let sorts = sorts.map(|(label, sort, tip)| (label, sort, format!("{tip}.\n{}", if own { OWN_RATE_RULE } else { SHARED_RATE_RULE })));
+        let sorts = sorts.map(|(label, sort, tip)| (label, sort, format!("{tip}.\n{}", rate_rule(own))));
         let sorts: Vec<(&str, MapSort, &str)> = sorts.iter().map(|(l, s, t)| (*l, *s, t.as_str())).collect();
         Self::sort_chips(ui, &sorts, &mut self.market.map_sort);
         ui.add_space(4.0);
@@ -1078,10 +1169,10 @@ impl App {
             // The other values, the one sorted by in full colour.
             let mut job = egui::text::LayoutJob::default();
             let parts = [
-                (MapSort::Weight, format!("Gewicht {}", per_h(m.weight_per_h, true))),
+                (MapSort::Weight, trf!("Gewicht {}", per_h(m.weight_per_h, true))),
                 (MapSort::Exp, format!("EXP {}", m.exp_per_h.map_or("–".into(), fmt_compact))),
                 (MapSort::Kills, format!("Kills {}", per_h(m.kills_per_h, false))),
-                (MapSort::Hours, format!("{} {}, {}", m.chars, if m.chars == 1 { "Char" } else { "Chars" }, duration_short(m.hours * 3600.0))),
+                (MapSort::Hours, if m.chars == 1 { trf!("{} Char, {}", m.chars, duration_short(m.hours * 3600.0)) } else { trf!("{} Chars, {}", m.chars, duration_short(m.hours * 3600.0)) }),
             ];
             for (i, (sort, text)) in parts.iter().enumerate() {
                 if i > 0 {
@@ -1095,23 +1186,27 @@ impl App {
             let galley = ui.painter().layout_job(job);
             ui.painter().galley(Pos2::new(r.left() + 10.0, top + 17.0 - galley.size().y / 2.0), galley, MUTED);
             let mut tip = if own {
-                format!("{} {}, zusammen {} gefarmt", m.chars, if m.chars == 1 { "Char" } else { "Chars" }, duration_short(m.hours * 3600.0))
+                farmed(m.chars, m.hours)
             } else {
-                format!("{} Spieler, zusammen {} gemessen, zuletzt {}", m.players, duration_short(m.hours * 3600.0), ago(m.last))
+                trf!("{} Spieler, zusammen {} gemessen, zuletzt {}", m.players, duration_short(m.hours * 3600.0), ago(m.last))
             };
             if let Some(l) = m.level {
-                tip.push_str(&format!(". Typisches Level: {}", l));
+                tip.push_str(". ");
+                tip.push_str(&trf!("Typisches Level: {}", l));
             }
             if let Some(z) = zeny {
-                tip.push_str(&format!(".\nZeny/h {} gezählt {}", zeny_short(z), pricing_text(prices)));
+                tip.push_str(".\n");
+                tip.push_str(&trf!("Zeny/h {} gezählt {}", zeny_short(z), pricing_text(prices)));
                 if let Some(npc) = m.zeny_npc_per_h.map(|n| prices.npc_rate(n)).filter(|n| npc_differs(z, *n)) {
-                    tip.push_str(&format!("; nur zum NPC-Preis{} {}", if prices.overcharge { " mit Overcharge" } else { "" }, zeny_short(npc)));
+                    tip.push_str("; ");
+                    tip.push_str(&if prices.overcharge { trf!("nur zum NPC-Preis mit Overcharge {}", zeny_short(npc)) } else { trf!("nur zum NPC-Preis {}", zeny_short(npc)) });
                 }
             }
             // All players' maps: every character behind the numbers, with level and class.
-            tip.push_str(&format!(".\n{}", if own { OWN_RATE_RULE } else { SHARED_RATE_RULE }));
+            tip.push_str(&format!(".\n{}", rate_rule(own)));
             let row = if m.points.is_empty() {
-                tip.push_str("\nKlick zeigt, was dort droppt.");
+                tip.push('\n');
+                tip.push_str(tr!("Klick zeigt, was dort droppt."));
                 row.on_hover_text(tip)
             } else {
                 row.on_hover_ui(|ui| {
@@ -1119,7 +1214,7 @@ impl App {
                     ui.add_space(6.0);
                     Self::char_points(ui, &m.points, TIP_POINTS, "map_points_tip");
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Klick zeigt alle Chars, die Klassen im Vergleich und was dort droppt.").font(reg(11.5)).color(MUTED));
+                    ui.label(RichText::new(tr!("Klick zeigt alle Chars, die Klassen im Vergleich und was dort droppt.")).font(reg(11.5)).color(MUTED));
                 })
             };
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1138,10 +1233,10 @@ impl App {
     /// per hour and how long they were measured there, the most Zeny per hour first; at most
     /// `limit` of them, with a line for the rest. A rate under 10 minutes measured is "–".
     fn char_points(ui: &mut egui::Ui, points: &[CharPoint], limit: usize, id: &str) {
-        ui.label(RichText::new("Je Char, die meisten Zeny/h zuerst. „–“: noch keine 10 Minuten gemessen. Klasse unbekannt: Charakterfenster nie offen gesehen oder Tracker vor 1.3.125.").font(reg(11.0)).color(MUTED));
+        ui.label(RichText::new(tr!("Je Char, die meisten Zeny/h zuerst. „–“: noch keine 10 Minuten gemessen. Klasse unbekannt: Charakterfenster nie offen gesehen oder Tracker vor 1.3.125.")).font(reg(11.0)).color(MUTED));
         ui.add_space(2.0);
         egui::Grid::new(id).num_columns(5).striped(true).spacing(Vec2::new(12.0, 3.0)).show(ui, |ui| {
-            for h in ["Level", "Klasse", "Zeny/h", "EXP/h", "Gemessen"] {
+            for h in [tr!("Level"), tr!("Klasse"), "Zeny/h", "EXP/h", tr!("Gemessen")] {
                 ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
             }
             ui.end_row();
@@ -1149,34 +1244,34 @@ impl App {
                 ui.label(RichText::new(p.level.map_or("–".into(), |l| l.to_string())).font(reg(12.0)).color(TEXT));
                 match &p.class {
                     Some(c) => ui.label(RichText::new(c).font(reg(12.0)).color(TEXT)),
-                    None => ui.label(RichText::new("unbekannt").font(reg(12.0)).color(MUTED)),
+                    None => ui.label(RichText::new(tr!("unbekannt")).font(reg(12.0)).color(MUTED)),
                 };
                 ui.label(RichText::new(p.zeny_per_h.map_or("–".into(), zeny_short)).font(semi(12.0)).color(BASE));
                 let exp = p.exp_per_h.map_or("–".into(), fmt_compact);
-                ui.label(RichText::new(if p.party { format!("{exp} (Party)") } else { exp }).font(reg(12.0)).color(JOB));
+                ui.label(RichText::new(if p.party { trf!("{} (Party)", exp) } else { exp }).font(reg(12.0)).color(JOB));
                 ui.label(RichText::new(duration_short(p.hours * 3600.0)).font(reg(12.0)).color(MUTED));
                 ui.end_row();
             }
         });
         if points.len() > limit {
-            ui.label(RichText::new(format!("und {} weitere", points.len() - limit)).font(reg(11.5)).color(MUTED));
+            ui.label(RichText::new(trf!("und {} weitere", points.len() - limit)).font(reg(11.5)).color(MUTED));
         }
     }
 
     /// The classes on a map of all players (`mapshare::by_class`): how many characters of each
     /// and the median of their Zeny and EXP per hour, the most Zeny first.
     fn class_rows(ui: &mut egui::Ui, rows: &[ClassRow]) {
-        ui.label(RichText::new("Je Klasse der Mittelwert (Median) ihrer Chars; „–“: kein Char der Klasse 10 Minuten gemessen.").font(reg(11.0)).color(MUTED));
+        ui.label(RichText::new(tr!("Je Klasse der Mittelwert (Median) ihrer Chars; „–“: kein Char der Klasse 10 Minuten gemessen.")).font(reg(11.0)).color(MUTED));
         ui.add_space(2.0);
         egui::Grid::new("map_classes").num_columns(4).striped(true).spacing(Vec2::new(12.0, 3.0)).show(ui, |ui| {
-            for h in ["Klasse", "Chars", "Zeny/h", "EXP/h"] {
+            for h in [tr!("Klasse"), tr!("Chars"), "Zeny/h", "EXP/h"] {
                 ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
             }
             ui.end_row();
             for c in rows {
                 match &c.class {
                     Some(name) => ui.label(RichText::new(name).font(semi(12.0)).color(TEXT)),
-                    None => ui.label(RichText::new("unbekannt").font(reg(12.0)).color(MUTED)),
+                    None => ui.label(RichText::new(tr!("unbekannt")).font(reg(12.0)).color(MUTED)),
                 };
                 ui.label(RichText::new(c.chars.to_string()).font(reg(12.0)).color(TEXT));
                 ui.label(RichText::new(c.zeny_per_h.map_or("–".into(), zeny_short)).font(semi(12.0)).color(BASE));
@@ -1201,14 +1296,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(map_name(map)).font(semi(16.0)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text(tr!("Schließen")).clicked() {
                         self.market.map_selected = None;
                     }
                 });
             });
             match mine.then_some(st.map_detail.result.as_ref()).flatten() {
                 None => {
-                    ui.label(RichText::new("Lade…").font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(tr!("Lade…")).font(reg(12.0)).color(MUTED));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).font(reg(12.0)).color(MUTED));
@@ -1236,31 +1331,38 @@ impl App {
             // At NPC prices only where the prices make a difference.
             if let (Some(z), Some(npc)) = (zeny, r.zeny_npc_per_h.map(|n| prices.npc_rate(n))) {
                 if npc_differs(z, npc) {
-                    stat(ui, if prices.overcharge { "NPC-Wert/h (Overcharge)" } else { "NPC-Wert/h" }, zeny_short(npc), TEXT);
+                    stat(ui, if prices.overcharge { tr!("NPC-Wert/h (Overcharge)") } else { tr!("NPC-Wert/h") }, zeny_short(npc), TEXT);
                 }
             }
-            stat(ui, "Gewicht/h", per_h(r.weight_per_h, true), TEXT);
+            stat(ui, tr!("Gewicht/h"), per_h(r.weight_per_h, true), TEXT);
             stat(ui, "EXP/h", r.exp_per_h.map_or("–".into(), fmt_compact), JOB);
             stat(ui, "Kills/h", per_h(r.kills_per_h, false), TEXT);
         });
         let mut basis = if own {
-            format!("{} {}, zusammen {} gefarmt", r.chars, if r.chars == 1 { "Char" } else { "Chars" }, duration_short(r.hours * 3600.0))
+            farmed(r.chars, r.hours)
         } else {
-            format!("{} {} von {} Spieler{}, {} gemessen", r.chars, if r.chars == 1 { "Char" } else { "Chars" }, r.players, if r.players == 1 { "" } else { "n" }, duration_short(r.hours * 3600.0))
+            let time = duration_short(r.hours * 3600.0);
+            match (r.chars == 1, r.players == 1) {
+                (true, true) => trf!("{} Char von {} Spieler, {} gemessen", r.chars, r.players, time),
+                (true, false) => trf!("{} Char von {} Spielern, {} gemessen", r.chars, r.players, time),
+                (false, true) => trf!("{} Chars von {} Spieler, {} gemessen", r.chars, r.players, time),
+                (false, false) => trf!("{} Chars von {} Spielern, {} gemessen", r.chars, r.players, time),
+            }
         };
         if let Some(l) = r.level {
-            basis.push_str(&format!(", typisch Level {}", l));
+            basis.push_str(", ");
+            basis.push_str(&trf!("typisch Level {}", l));
         }
         ui.add_space(4.0);
         ui.label(RichText::new(basis).font(reg(11.5)).color(MUTED));
-        ui.add(egui::Label::new(RichText::new(format!("Zeny gezählt {}.", pricing_text(prices))).font(reg(11.5)).color(MUTED)).wrap());
+        ui.add(egui::Label::new(RichText::new(trf!("Zeny gezählt {}.", pricing_text(prices))).font(reg(11.5)).color(MUTED)).wrap());
         if !own && !r.points.is_empty() {
             ui.add_space(12.0);
-            ui.label(RichText::new("Nach Klasse").font(semi(13.5)).color(TEXT));
+            ui.label(RichText::new(tr!("Nach Klasse")).font(semi(13.5)).color(TEXT));
             ui.add_space(4.0);
             Self::class_rows(ui, &grindwatch::mapshare::by_class(&r.points));
             ui.add_space(12.0);
-            ui.label(RichText::new("Chars").font(semi(13.5)).color(TEXT));
+            ui.label(RichText::new(tr!("Chars")).font(semi(13.5)).color(TEXT));
             ui.add_space(4.0);
             Self::char_points(ui, &r.points, usize::MAX, "map_points");
         }
@@ -1268,11 +1370,11 @@ impl App {
             return;
         }
         ui.add_space(12.0);
-        ui.label(RichText::new("Beute pro Stunde").font(semi(13.5)).color(TEXT));
+        ui.label(RichText::new(tr!("Beute pro Stunde")).font(semi(13.5)).color(TEXT));
         ui.add_space(4.0);
         let item_w = (ui.available_width() - 3.0 * 76.0 - 3.0 * 8.0).max(90.0);
         egui::Grid::new("map_items").num_columns(4).striped(true).spacing(Vec2::new(8.0, 4.0)).show(ui, |ui| {
-            for h in ["Item", "Stück/h", "Preis", "Wert/h"] {
+            for h in [tr!("Item"), tr!("Stück/h"), tr!("Preis"), tr!("Wert/h")] {
                 ui.label(RichText::new(h).font(reg(11.0)).color(MUTED));
             }
             ui.end_row();
@@ -1281,7 +1383,7 @@ impl App {
                     ui.set_min_width(item_w);
                     ui.add(egui::Label::new(RichText::new(&i.item).font(reg(12.0)).color(TEXT)).truncate());
                 });
-                let n = if i.per_h >= 10.0 { fmt_int(i.per_h.round() as u64) } else { format!("{:.1}", i.per_h).replace('.', ",") };
+                let n = if i.per_h >= 10.0 { fmt_int(i.per_h.round() as u64) } else { grindwatch::i18n::decimal(&format!("{:.1}", i.per_h)) };
                 ui.label(RichText::new(n).font(reg(12.0)).color(TEXT));
                 let (price, color, tip) = item_price(prices, i);
                 ui.label(RichText::new(zeny_short(price as f64)).font(reg(12.0)).color(color)).on_hover_text(tip);
@@ -1295,22 +1397,22 @@ impl App {
     fn maps_footer(ui: &mut egui::Ui, st: &MarketState) {
         let mut on = st.cfg.share_maps;
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut on, RichText::new("Map-Werte meiner Chars teilen").font(reg(12.0)).color(TEXT)).on_hover_text(MAPS_NOTE).changed() {
+            if ui.checkbox(&mut on, RichText::new(tr!("Map-Werte meiner Chars teilen")).font(reg(12.0)).color(TEXT)).on_hover_text(maps_note()).changed() {
                 let mut cfg = st.cfg.clone();
                 cfg.share_maps = on;
                 market::set_config(cfg);
             }
         });
         let line = if !st.cfg.share_maps {
-            "Aus: deine Chars fließen nicht in die Liste ein, ansehen kannst du sie trotzdem.".to_string()
+            tr!("Aus: deine Chars fließen nicht in die Liste ein, ansehen kannst du sie trotzdem.").to_string()
         } else {
             match &st.maps_upload {
-                Some((_, Err(e))) => format!("{}. {} warten auf dem PC.", e, fmt_int(st.maps_pending as u64)),
-                Some((at, Ok(_))) => format!("Zuletzt gesendet {}, seit dem Start {} Stücke, {} warten.", ago(*at), fmt_int(st.maps_sent), fmt_int(st.maps_pending as u64)),
-                None => format!("Geht alle Viertelstunde raus. {} warten.", fmt_int(st.maps_pending as u64)),
+                Some((_, Err(e))) => trf!("{}. {} warten auf dem PC.", e, fmt_int(st.maps_pending as u64)),
+                Some((at, Ok(_))) => trf!("Zuletzt gesendet {}, seit dem Start {} Stücke, {} warten.", ago(*at), fmt_int(st.maps_sent), fmt_int(st.maps_pending as u64)),
+                None => trf!("Geht alle Viertelstunde raus. {} warten.", fmt_int(st.maps_pending as u64)),
             }
         };
-        ui.label(RichText::new(line).font(reg(11.0)).color(MUTED)).on_hover_text(MAPS_NOTE);
+        ui.label(RichText::new(line).font(reg(11.0)).color(MUTED)).on_hover_text(maps_note());
     }
 
     /// A small rounded status: a coloured dot and a word.
@@ -1344,7 +1446,7 @@ impl App {
                     let clear = !text.is_empty();
                     let w = ui.available_width() - if clear { 22.0 } else { 0.0 };
                     let r = ui.add(egui::TextEdit::singleline(text).id(id).frame(egui::Frame::NONE).hint_text(RichText::new(hint).color(MUTED)).desired_width(w).font(reg(14.0)));
-                    if clear && ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Leeren").clicked() {
+                    if clear && ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text(tr!("Leeren")).clicked() {
                         text.clear();
                         cleared = true;
                         r.request_focus();
@@ -1431,16 +1533,16 @@ impl App {
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let (edit, c) = Self::search_box(ui, SEARCH_ID, &mut self.market.query, "Item, z. B. Arc Wand oder nur arc", full - toggle_w - 8.0, false);
+            let (edit, c) = Self::search_box(ui, SEARCH_ID, &mut self.market.query, tr!("Item, z. B. Arc Wand oder nur arc"), full - toggle_w - 8.0, false);
             changed |= c;
             if !self.market.focused {
                 self.market.focused = true;
                 edit.request_focus();
             }
             let on = self.market.affix_on;
-            let label = RichText::new("Affix-Suche").font(semi(12.5)).color(if on { BG } else { MUTED });
+            let label = RichText::new(tr!("Affix-Suche")).font(semi(12.5)).color(if on { BG } else { MUTED });
             let button = egui::Button::new(label).fill(if on { AFFIX } else { SURFACE }).stroke(Stroke::new(1.0, if on { AFFIX } else { LINE })).corner_radius(10);
-            let tip = if on { "Affix-Suche aus: nur nach dem Itemnamen suchen" } else { "Affix-Suche an: zusätzlich nach Affixen der Stücke suchen, zusammen mit dem Itemnamen" };
+            let tip = if on { tr!("Affix-Suche aus: nur nach dem Itemnamen suchen") } else { tr!("Affix-Suche an: zusätzlich nach Affixen der Stücke suchen, zusammen mit dem Itemnamen") };
             if ui.add_sized(Vec2::new(toggle_w, 36.0), button).on_hover_text(tip).clicked() {
                 self.market.affix_on = !on;
                 changed = true;
@@ -1451,20 +1553,20 @@ impl App {
         });
         if self.market.affix_on {
             ui.add_space(6.0);
-            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, "Affixe, z. B. ATK 30 CRIT 5 oder MATK", full, true);
+            let (_, c) = Self::search_box(ui, AFFIX_ID, &mut self.market.affix, tr!("Affixe, z. B. ATK 30 CRIT 5 oder MATK"), full, true);
             changed |= c;
             // How the text was understood: which number goes with which option.
             if let Some(text) = grindwatch::affixquery::describe(&grindwatch::affixquery::parse(&self.market.affix)) {
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(RichText::new(format!("Gesucht: {text}")).font(reg(11.5)).color(MUTED)).wrap()).on_hover_text(AFFIX_QUERY_TIP);
+                ui.add(egui::Label::new(RichText::new(trf!("Gesucht: {}", text)).font(reg(11.5)).color(MUTED)).wrap()).on_hover_text(affix_query_tip());
             }
         }
         // Who: everyone, only who sells or only who buys; in the colours of their prices.
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new("Zeigen").font(reg(11.5)).color(MUTED));
-            for (label, kind, tip) in KIND_FILTERS {
+            ui.label(RichText::new(tr!("Zeigen")).font(reg(11.5)).color(MUTED));
+            for (label, kind, tip) in kind_filters() {
                 let color = match kind {
                     None => TEXT,
                     Some(StoreKind::Vending) => BASE,
@@ -1539,17 +1641,17 @@ impl App {
         }
         // A result stays while the same search is asked again.
         match &st.search.result {
-            None if st.search.busy => muted(ui, "Suche…"),
-            None => muted(ui, "Verbinde mit dem Markt…"),
-            Some(Err(_)) => muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
+            None if st.search.busy => muted(ui, tr!("Suche…")),
+            None => muted(ui, tr!("Verbinde mit dem Markt…")),
+            Some(Err(_)) => muted(ui, tr!("Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter.")),
             Some(Ok(hits)) if hits.is_empty() && q.is_empty() => match kind {
-                None => muted(ui, "Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier."),
-                Some(StoreKind::Vending) => muted(ui, "In den letzten 7 Tagen hat niemand mit Grindwatch einen Verkaufsstand geöffnet."),
-                Some(StoreKind::Buying) => muted(ui, "In den letzten 7 Tagen hat niemand mit Grindwatch einen Kauf-Shop geöffnet. Sobald jemand im Spiel einen öffnet, steht hier, was dort angekauft wird."),
+                None => muted(ui, tr!("Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier.")),
+                Some(StoreKind::Vending) => muted(ui, tr!("In den letzten 7 Tagen hat niemand mit Grindwatch einen Verkaufsstand geöffnet.")),
+                Some(StoreKind::Buying) => muted(ui, tr!("In den letzten 7 Tagen hat niemand mit Grindwatch einen Kauf-Shop geöffnet. Sobald jemand im Spiel einen öffnet, steht hier, was dort angekauft wird.")),
             },
             Some(Ok(hits)) if hits.is_empty() => match kind {
-                None => muted(ui, "Kein Item mit Preisen gefunden."),
-                Some(k) => muted(ui, &format!("Kein passendes Item {} der letzten 7 Tage.", kind_place(k))),
+                None => muted(ui, tr!("Kein Item mit Preisen gefunden.")),
+                Some(k) => muted(ui, &trf!("Kein passendes Item {} der letzten 7 Tage.", kind_place(k))),
             },
             Some(Ok(hits)) => self.market.hit_list(ui, hits, !q.is_empty()),
         }
@@ -1563,9 +1665,9 @@ impl App {
         // Only the answer to what is typed now (an older one stays while the same is asked again).
         let result = st.affix_search.result.as_ref().filter(|_| st.affix_search.key == key);
         let all = match result {
-            None if st.affix_search.busy || st.affix_search.key != key => return muted(ui, "Suche…"),
-            None => return muted(ui, "Verbinde mit dem Markt…"),
-            Some(Err(_)) => return muted(ui, "Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter."),
+            None if st.affix_search.busy || st.affix_search.key != key => return muted(ui, tr!("Suche…")),
+            None => return muted(ui, tr!("Verbinde mit dem Markt…")),
+            Some(Err(_)) => return muted(ui, tr!("Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter.")),
             Some(Ok(h)) => h,
         };
         // Of one kind of store only (the server asked does that too).
@@ -1574,14 +1676,15 @@ impl App {
         let mut hits = sorted_offers(all, self.market.offer_sort);
         hits.retain(|o| kind.is_none_or(|k| o.kind == k));
         if hits.is_empty() && item.is_empty() {
-            return muted(ui, &format!("Kein Stück mit diesen Affixen oder Karten{place} gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet."));
+            return muted(ui, &trf!("Kein Stück mit diesen Affixen oder Karten{} gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet.", place));
         }
         if hits.is_empty() {
-            return muted(ui, &format!("Kein {item} mit diesen Affixen oder Karten{place} gesehen."));
+            return muted(ui, &trf!("Kein {} mit diesen Affixen oder Karten{} gesehen.", item, place));
         }
-        ui.label(RichText::new(format!("{} {} mit diesen Affixen oder Karten{place}", hits.len(), if hits.len() == 1 { "Stück" } else { "Stücke" })).font(semi(11.5)).color(MUTED));
+        let found = if hits.len() == 1 { trf!("{} Stück mit diesen Affixen oder Karten{}", hits.len(), place) } else { trf!("{} Stücke mit diesen Affixen oder Karten{}", hits.len(), place) };
+        ui.label(RichText::new(found).font(semi(11.5)).color(MUTED));
         if hits.len() > 1 {
-            Self::sort_chips(ui, &OFFER_SORTS, &mut self.market.offer_sort);
+            Self::sort_chips(ui, &offer_sorts(), &mut self.market.offer_sort);
         }
         ui.add_space(2.0);
         for o in hits.iter().take(if self.market.selected.is_some() { 4 } else { usize::MAX }) {
@@ -1614,7 +1717,7 @@ impl App {
             };
             p.text(Pos2::new(x, top + 17.0), Align2::LEFT_CENTER, cut(&text, ((r.width() - 56.0) / 6.4) as usize), reg(11.0), color);
             // "kauft an" in the colour of the buying stores, the rest muted.
-            let what = p.layout_no_wrap(if selling { "bietet an" } else { "kauft an" }.to_string(), if selling { reg(11.0) } else { semi(11.0) }, if selling { MUTED } else { JOB });
+            let what = p.layout_no_wrap(offer_word(selling).to_string(), if selling { reg(11.0) } else { semi(11.0) }, if selling { MUTED } else { JOB });
             let what_w = what.size().x;
             p.galley(Pos2::new(x, top + 33.0 - what.size().y / 2.0), what, MUTED);
             let mut parts = Vec::new();
@@ -1629,14 +1732,14 @@ impl App {
             parts.push(ago(o.seen_at));
             // Whose tracker sent it: on the server's own PC only.
             let sender = offer_sender(o, &st.cfg.install_id);
-            parts.extend(sender.as_ref().map(|s| format!("gesendet von {}", s.0)));
+            parts.extend(sender.as_ref().map(|s| trf!("gesendet von {}", s.0)));
             p.text(Pos2::new(x + what_w, top + 33.0), Align2::LEFT_CENTER, format!(" · {}", parts.join(" · ")), reg(11.0), MUTED);
             let mut tip: Vec<String> = card_lines(&o.cards).into_iter().chain(o.affixes.iter().cloned()).collect();
             if shows_pos(o) {
-                tip.push(POS_TIP.into());
+                tip.push(pos_tip().into());
             }
             tip.extend(sender.map(|s| s.1));
-            tip.push("Klick zeigt das Stück mit allen Beschreibungen.".into());
+            tip.push(tr!("Klick zeigt das Stück mit allen Beschreibungen.").into());
             let row = row.on_hover_text(tip.join("\n"));
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 // The piece's entry: the pieces alike to it, its card open.
@@ -1666,15 +1769,15 @@ impl MarketUi {
         if !search {
             let place = self.kind_filter.map_or(String::new(), |k| format!(" {}", kind_place(k)));
             let items = hits.iter().map(|h| h.item.as_str()).collect::<std::collections::HashSet<_>>().len();
-            let count = format!("{} {}", fmt_int(items as u64), if items == 1 { "Item" } else { "Items" });
+            let count = if items == 1 { trf!("{} Item", fmt_int(items as u64)) } else { trf!("{} Items", fmt_int(items as u64)) };
             let head = match by {
-                ListSort::Usual | ListSort::Newest => format!("Zuletzt{place} gesehen · {count}"),
+                ListSort::Usual | ListSort::Newest => trf!("Zuletzt{} gesehen · {}", place, count),
                 ListSort::PriceUp | ListSort::PriceDown => format!("{count}{place}"),
             };
-            ui.label(RichText::new(head).font(semi(11.5)).color(MUTED)).on_hover_text(LIST_TIP);
+            ui.label(RichText::new(head).font(semi(11.5)).color(MUTED)).on_hover_text(list_tip());
         }
         if hits.len() > 1 {
-            App::sort_chips(ui, if search { &SEARCH_SORTS[..] } else { &LIST_SORTS[..] }, &mut self.list_sort);
+            App::sort_chips(ui, &list_sorts(search), &mut self.list_sort);
         }
         ui.add_space(2.0);
         if self.selected.is_some() && std::mem::take(&mut self.list_scroll) {
@@ -1730,12 +1833,13 @@ impl MarketUi {
             p.galley(Pos2::new(x, mid + 1.0), g, AFFIX);
         }
         // Of one kind of store the server counts its prices of the 7 days, else all ever seen.
+        let one = h.count == 1;
         let prices = match self.kind_filter {
-            None => if h.count == 1 { "Preis" } else { "Preise" },
-            Some(StoreKind::Vending) => if h.count == 1 { "Verkaufspreis in 7 Tagen" } else { "Verkaufspreise in 7 Tagen" },
-            Some(StoreKind::Buying) => if h.count == 1 { "Ankaufpreis in 7 Tagen" } else { "Ankaufpreise in 7 Tagen" },
+            None => if one { trf!("{} Preis", fmt_int(h.count)) } else { trf!("{} Preise", fmt_int(h.count)) },
+            Some(StoreKind::Vending) => if one { trf!("{} Verkaufspreis in 7 Tagen", fmt_int(h.count)) } else { trf!("{} Verkaufspreise in 7 Tagen", fmt_int(h.count)) },
+            Some(StoreKind::Buying) => if one { trf!("{} Ankaufpreis in 7 Tagen", fmt_int(h.count)) } else { trf!("{} Ankaufpreise in 7 Tagen", fmt_int(h.count)) },
         };
-        let info = format!("{} {} · zuletzt {} ({})", fmt_int(h.count), prices, seen_when(h.last_seen), ago(h.last_seen));
+        let info = trf!("{} · zuletzt {} ({})", prices, seen_when(h.last_seen), ago(h.last_seen));
         // Beside the 7-day price under the prices it ends with "…" where the row is narrow.
         let mut info = egui::text::LayoutJob::simple_singleline(info, reg(11.0), MUTED);
         info.wrap = egui::text::TextWrapping::truncate_at_width(if extra > 0.0 { width - 54.0 } else { room });
@@ -1756,7 +1860,7 @@ impl MarketUi {
             None => {
                 match h.price {
                     Some(v) => {
-                        let (color, word) = if h.buying { (JOB, "Ankauf") } else { (BASE, "Verkauf") };
+                        let (color, word) = if h.buying { (JOB, tr!("Ankauf")) } else { (BASE, tr!("Verkauf")) };
                         p.text(Pos2::new(right, mid - 8.0), Align2::RIGHT_CENTER, format!("{} z", fmt_int(v)), semi(14.0), color);
                         p.text(Pos2::new(right, mid + 9.0), Align2::RIGHT_CENTER, word, reg(10.5), color);
                     }
@@ -1785,7 +1889,7 @@ impl MarketUi {
         let either: Vec<&str> = c.split(" / ").map(str::trim).filter(|n| !n.is_empty()).collect();
         for (i, n) in either.iter().enumerate() {
             if i > 0 {
-                ui.label(RichText::new("oder").font(reg(11.5)).color(MUTED)).on_hover_text("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.");
+                ui.label(RichText::new(tr!("oder")).font(reg(11.5)).color(MUTED)).on_hover_text(tr!("Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche."));
             }
             if self.desc_chip(ui, n, CARD) && !unfold.iter().any(|(u, _)| u == n) {
                 unfold.push((n, CARD));
@@ -1826,14 +1930,14 @@ impl MarketUi {
                     title.on_hover_text(variant_tip(pick));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text(tr!("Schließen")).clicked() {
                         self.selected = None;
                         self.piece = None;
                     }
                     // The item's text; an open piece card shows it already.
                     let open = self.item_desc_open;
-                    let label = RichText::new("Beschreibung").font(reg(12.5)).color(if open { TEXT } else { MUTED });
-                    if !piece_shown && ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { "Beschreibung ausblenden" } else { "Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt" }).clicked() {
+                    let label = RichText::new(tr!("Beschreibung")).font(reg(12.5)).color(if open { TEXT } else { MUTED });
+                    if !piece_shown && ui.add(egui::Button::new(label).frame(false)).on_hover_text(if open { tr!("Beschreibung ausblenden") } else { tr!("Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt") }).clicked() {
                         self.item_desc_open = !open;
                     }
                 });
@@ -1841,7 +1945,7 @@ impl MarketUi {
             // Only the pieces alike: their options, or that they have none.
             if pick.variant {
                 if pick.affixes.is_empty() {
-                    ui.label(RichText::new(if pick.cards.is_empty() { "Nur Stücke ohne Karten und Affixe" } else { "Nur Stücke mit diesen Karten, ohne Affixe" }).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(if pick.cards.is_empty() { tr!("Nur Stücke ohne Karten und Affixe") } else { tr!("Nur Stücke mit diesen Karten, ohne Affixe") }).font(reg(12.0)).color(MUTED));
                 } else {
                     ui.add(egui::Label::new(affix_job(&pick.item, &pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
                 }
@@ -1849,7 +1953,7 @@ impl MarketUi {
             // The NPC price is always known: what the item brings at any NPC, as a floor.
             static NPC: std::sync::OnceLock<grindwatch::loot::Prices> = std::sync::OnceLock::new();
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
-                ui.label(RichText::new(format!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
+                ui.label(RichText::new(trf!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
             }
             // The item's text from the game, also when nobody offers it; with a piece open its card
             // shows it.
@@ -1864,13 +1968,13 @@ impl MarketUi {
             // The last answer stays while a refresh runs.
             match detail.and_then(|d| d.result.as_ref()) {
                 None => {
-                    ui.label(RichText::new("Lade Preise…").font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(tr!("Lade Preise…")).font(reg(12.0)).color(MUTED));
                 }
                 Some(Err(e)) if st.cfg.server_url.trim().is_empty() && std::env::var_os("GRINDWATCH_MARKET_URL").is_none() => {
                     let _ = e;
                     ui.add(
                         egui::Label::new(
-                            RichText::new("Marktpreise kommen vom Marktserver. Sobald seine Adresse unter Einstellungen steht, siehst du hier die Preise aus Verkaufsständen und Kauf-Shops.")
+                            RichText::new(tr!("Marktpreise kommen vom Marktserver. Sobald seine Adresse unter Einstellungen steht, siehst du hier die Preise aus Verkaufsständen und Kauf-Shops."))
                                 .font(reg(12.5))
                                 .color(WARN),
                         )
@@ -1906,31 +2010,31 @@ impl MarketUi {
     fn offers_list(&mut self, ui: &mut egui::Ui, item: &str, offers: &[Offer], own_install: &str) {
         let kind = self.kind_filter;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Angebote").font(semi(14.0)).color(TEXT));
+            ui.label(RichText::new(tr!("Angebote")).font(semi(14.0)).color(TEXT));
             let sub = match kind {
-                None => "letzte 7 Tage",
-                Some(StoreKind::Vending) => "letzte 7 Tage, nur Verkaufsstände",
-                Some(StoreKind::Buying) => "letzte 7 Tage, nur Kauf-Shops",
+                None => tr!("letzte 7 Tage"),
+                Some(StoreKind::Vending) => tr!("letzte 7 Tage, nur Verkaufsstände"),
+                Some(StoreKind::Buying) => tr!("letzte 7 Tage, nur Kauf-Shops"),
             };
             ui.label(RichText::new(sub).font(reg(11.5)).color(MUTED));
         });
         ui.add_space(4.0);
         if offers.is_empty() {
-            ui.label(RichText::new("Noch keinen Shop mit diesem Item gesehen.").font(reg(12.0)).color(MUTED));
+            ui.label(RichText::new(tr!("Noch keinen Shop mit diesem Item gesehen.")).font(reg(12.0)).color(MUTED));
             return;
         }
         let mut list = sorted_offers(offers, self.offer_sort);
         list.retain(|o| kind.is_none_or(|k| o.kind == k));
         if list.is_empty() {
             let text = match kind {
-                Some(StoreKind::Buying) => "Kein Kauf-Shop mit diesem Item in den letzten 7 Tagen, nur Verkaufsstände. „Alle Läden“ oben zeigt sie.",
-                _ => "Kein Verkaufsstand mit diesem Item in den letzten 7 Tagen, nur Kauf-Shops. „Alle Läden“ oben zeigt sie.",
+                Some(StoreKind::Buying) => tr!("Kein Kauf-Shop mit diesem Item in den letzten 7 Tagen, nur Verkaufsstände. „Alle Läden“ oben zeigt sie."),
+                _ => tr!("Kein Verkaufsstand mit diesem Item in den letzten 7 Tagen, nur Kauf-Shops. „Alle Läden“ oben zeigt sie."),
             };
             ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(MUTED)).wrap());
             return;
         }
         if list.len() > 1 {
-            App::sort_chips(ui, &OFFER_SORTS, &mut self.offer_sort);
+            App::sort_chips(ui, &offer_sorts(), &mut self.offer_sort);
             ui.add_space(4.0);
         }
         let offers = &list[..];
@@ -1963,9 +2067,9 @@ impl MarketUi {
             _ => None,
         };
         egui::Grid::new("market_offers").num_columns(3).with_row_color(rows).spacing(Vec2::new(14.0, 7.0)).min_col_width(40.0).show(ui, |ui| {
-            head(ui, "Preis");
-            head(ui, "Händler oder Laden · Ort");
-            head(ui, "Gesehen");
+            head(ui, tr!("Preis"));
+            head(ui, tr!("Händler oder Laden · Ort"));
+            head(ui, tr!("Gesehen"));
             ui.end_row();
             for (i, o) in offers[..shown].iter().enumerate() {
                 let selling = o.kind == StoreKind::Vending;
@@ -1977,9 +2081,10 @@ impl MarketUi {
                 // The price on one line: a number broken over three is no price to read.
                 let price = ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(o.price))).font(semi(13.5)).color(color)).wrap_mode(egui::TextWrapMode::Extend));
-                    let mut sub = if selling { "bietet an" } else { "kauft an" }.to_string();
+                    let mut sub = offer_word(selling).to_string();
                     if let Some(a) = o.amount.filter(|a| *a > 1) {
-                        sub.push_str(&format!(" · {} Stk.", fmt_int(a as u64)));
+                        sub.push_str(" · ");
+                        sub.push_str(&trf!("{} Stk.", fmt_int(a as u64)));
                     }
                     let sub = if selling { RichText::new(sub).font(reg(10.5)).color(MUTED) } else { RichText::new(sub).font(semi(10.5)).color(JOB) };
                     ui.add(egui::Label::new(sub).wrap_mode(egui::TextWrapMode::Extend));
@@ -1994,9 +2099,9 @@ impl MarketUi {
                     // store's title (the sign over the merchant) and no merchant.
                     let (merchant, shop) = (o.merchant.trim(), o.shop.trim());
                     let (name, tip) = match (merchant, shop) {
-                        ("", "") => (RichText::new("Händler unbekannt").font(reg(13.0)).color(MUTED), WHO_UNKNOWN_TIP),
-                        ("", s) => (RichText::new(format!("„{s}“")).font(semi(13.0)).color(TEXT), WHO_SHOP_TIP),
-                        (m, _) => (RichText::new(m).font(semi(13.0)).color(TEXT), WHO_MERCHANT_TIP),
+                        ("", "") => (RichText::new(tr!("Händler unbekannt")).font(reg(13.0)).color(MUTED), who_unknown_tip()),
+                        ("", s) => (RichText::new(trf!("„{}“", s)).font(semi(13.0)).color(TEXT), who_shop_tip()),
+                        (m, _) => (RichText::new(m).font(semi(13.0)).color(TEXT), who_merchant_tip()),
                     };
                     let name = ui.add(egui::Label::new(name).sense(Sense::click()));
                     if name.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -2005,9 +2110,9 @@ impl MarketUi {
                     // What the name is, and where: the map, or the Shop Search (no map).
                     let mut sub: Vec<String> = match (merchant, shop) {
                         ("", "") => Vec::new(),
-                        ("", _) => vec!["Laden, Händler unbekannt".to_string()],
-                        (_, "") => vec!["Händler".to_string()],
-                        (_, s) => vec![format!("Händler, Laden „{s}“")],
+                        ("", _) => vec![tr!("Laden, Händler unbekannt").to_string()],
+                        (_, "") => vec![tr!("Händler").to_string()],
+                        (_, s) => vec![trf!("Händler, Laden „{}“", s)],
                     };
                     sub.extend(offer_place(o));
                     if !sub.is_empty() {
@@ -2039,11 +2144,11 @@ impl MarketUi {
                         }
                         None => {
                             for a in &o.affixes {
-                                ui.label(RichText::new(a).font(reg(11.5)).color(UNSORTED)).on_hover_text(UNSORTED_TIP);
+                                ui.label(RichText::new(a).font(reg(11.5)).color(UNSORTED)).on_hover_text(unsorted_tip());
                             }
                         }
                     }
-                    let details = RichText::new(if is_open { "Details schließen" } else { "Details ›" }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
+                    let details = RichText::new(if is_open { tr!("Details schließen") } else { tr!("Details ›") }).font(reg(11.0)).color(if is_open { TEXT } else { MUTED });
                     if ui.add(egui::Label::new(details).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         clicked = Some(i);
                     }
@@ -2070,7 +2175,7 @@ impl MarketUi {
             }
         }
         if offers.len() > OFFERS_SHOWN {
-            let text = if all { "Weniger anzeigen".to_string() } else { format!("Alle {} anzeigen", offers.len()) };
+            let text = if all { tr!("Weniger anzeigen").to_string() } else { trf!("Alle {} anzeigen", offers.len()) };
             if ui.add(egui::Button::new(RichText::new(text).font(reg(12.0)).color(MUTED)).frame(false)).clicked() {
                 self.all_offers = !all;
             }
@@ -2101,7 +2206,7 @@ impl MarketUi {
                     ui.add_space(4.0);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text("Schließen").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("×").font(reg(15.0)).color(MUTED)).frame(false)).on_hover_text(tr!("Schließen")).clicked() {
                         self.piece = None;
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -2113,15 +2218,15 @@ impl MarketUi {
                         // The price, then who, where and when on a line of their own.
                         let selling = o.kind == StoreKind::Vending;
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(if selling { "Angebot " } else { "Ankauf " }, 0.0, egui::TextFormat { font_id: reg(12.0), color: MUTED, ..Default::default() });
+                        job.append(&format!("{} ", if selling { tr!("Angebot") } else { tr!("Ankauf") }), 0.0, egui::TextFormat { font_id: reg(12.0), color: MUTED, ..Default::default() });
                         job.append(&format!("{} z", fmt_int(o.price)), 0.0, egui::TextFormat { font_id: semi(12.0), color: if selling { BASE } else { JOB }, ..Default::default() });
                         ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                         let mut rest = Vec::new();
                         match (o.merchant.trim(), o.shop.trim()) {
                             ("", "") => {}
-                            ("", s) => rest.push(format!("Laden „{}“", s)),
-                            (m, "") => rest.push(format!("Händler {m}")),
-                            (m, s) => rest.push(format!("Händler {m}, Laden „{s}“")),
+                            ("", s) => rest.push(trf!("Laden „{}“", s)),
+                            (m, "") => rest.push(trf!("Händler {}", m)),
+                            (m, s) => rest.push(trf!("Händler {}, Laden „{}“", m, s)),
                         }
                         if let Some(place) = offer_place(o) {
                             rest.push(place);
@@ -2129,7 +2234,7 @@ impl MarketUi {
                         rest.push(ago(o.seen_at));
                         let line = ui.add(egui::Label::new(RichText::new(rest.join(" · ")).font(reg(11.5)).color(MUTED)).wrap());
                         if shows_pos(o) {
-                            line.on_hover_text(POS_TIP);
+                            line.on_hover_text(pos_tip());
                         }
                         // The way there, for the game's chat.
                         if let Some(cmd) = offer_navi(o) {
@@ -2164,14 +2269,14 @@ impl MarketUi {
                 App::option_box(ui, a, AFFIX);
             }
             if unsorted {
-                ui.label(RichText::new("Affixe, nicht aufgezeichnet ob Option oder Enchant:").font(reg(11.5)).color(MUTED)).on_hover_text(UNSORTED_TIP);
+                ui.label(RichText::new(tr!("Affixe, nicht aufgezeichnet ob Option oder Enchant:")).font(reg(11.5)).color(MUTED)).on_hover_text(unsorted_tip());
                 ui.horizontal_wrapped(|ui| {
                     for a in &o.affixes {
-                        App::chip(ui, a, UNSORTED, false).on_hover_text(UNSORTED_TIP);
+                        App::chip(ui, a, UNSORTED, false).on_hover_text(unsorted_tip());
                     }
                 });
             } else if options.is_empty() && gear {
-                App::option_box(ui, "Keine Affixe", MUTED).on_hover_text(NO_AFFIXES_TIP);
+                App::option_box(ui, tr!("Keine Affixe"), MUTED).on_hover_text(no_affixes_tip());
             }
         });
         // The slots in their places as the item window showed them, where that was recorded:
@@ -2196,12 +2301,12 @@ impl MarketUi {
                             for slot in l {
                                 match slot.as_str() {
                                     market::SLOT_EMPTY => {
-                                        App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant");
+                                        App::chip(ui, tr!("leer"), MUTED, false).on_hover_text(tr!("Freier Slot: keine Karte und kein Enchant"));
                                     }
                                     market::SLOT_OTHER => match cards.next() {
                                         Some(c) => self.card_chips(ui, c, &mut unfold),
                                         None => {
-                                            App::chip(ui, "Karte", CARD, false).on_hover_text("Im Slot steckt ein Bild, das kein Enchant ist; welche Karte, sagt der Name des Items nicht.");
+                                            App::chip(ui, tr!("Karte"), CARD, false).on_hover_text(tr!("Im Slot steckt ein Bild, das kein Enchant ist; welche Karte, sagt der Name des Items nicht."));
                                         }
                                     },
                                     e => {
@@ -2226,9 +2331,9 @@ impl MarketUi {
                             }
                             for _ in 0..free {
                                 if unsorted {
-                                    App::chip(ui, "?", MUTED, false).on_hover_text(UNSORTED_TIP);
+                                    App::chip(ui, "?", MUTED, false).on_hover_text(unsorted_tip());
                                 } else {
-                                    App::chip(ui, "leer", MUTED, false).on_hover_text("Freier Slot: keine Karte und kein Enchant gelesen");
+                                    App::chip(ui, tr!("leer"), MUTED, false).on_hover_text(tr!("Freier Slot: keine Karte und kein Enchant gelesen"));
                                 }
                             }
                         }
@@ -2274,7 +2379,7 @@ impl App {
     fn sort_chips<T: Copy + PartialEq>(ui: &mut egui::Ui, sorts: &[(&str, T, &str)], by: &mut T) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new("Sortiert nach").font(reg(11.5)).color(MUTED));
+            ui.label(RichText::new(tr!("Sortiert nach")).font(reg(11.5)).color(MUTED));
             for &(label, sort, tip) in sorts {
                 let on = *by == sort;
                 let galley = ui.painter().layout_no_wrap(label.to_string(), reg(11.5), Color32::PLACEHOLDER);
@@ -2398,11 +2503,11 @@ impl App {
     fn no_description(ui: &mut egui::Ui) {
         let text = if itemdesc::pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
-            "Lade Beschreibung…"
+            tr!("Lade Beschreibung…")
         } else if itemdesc::missing() {
-            "Keine Beschreibung: Grindwatch liest sie aus dem Spielclient, der auf diesem PC nicht gefunden wurde."
+            tr!("Keine Beschreibung: Grindwatch liest sie aus dem Spielclient, der auf diesem PC nicht gefunden wurde.")
         } else {
-            "Keine Beschreibung im Spiel."
+            tr!("Keine Beschreibung im Spiel.")
         };
         ui.add(egui::Label::new(RichText::new(text).font(reg(12.0)).color(MUTED)).wrap());
     }
@@ -2433,8 +2538,8 @@ impl MarketUi {
         App::desc_block(ui, &item.texts[at].lines);
         if n > 1 {
             ui.add_space(2.0);
-            let label = RichText::new(format!("Variante {} von {} ›", at + 1, n)).font(reg(11.5)).color(MUTED);
-            let tip = "Das Spiel hat für diesen Namen mehrere Beschreibungen, etwa für verschiedene Slots. Welche das Stück hat, zeigt das Item-Fenster im Spiel.";
+            let label = RichText::new(trf!("Variante {} von {} ›", at + 1, n)).font(reg(11.5)).color(MUTED);
+            let tip = tr!("Das Spiel hat für diesen Namen mehrere Beschreibungen, etwa für verschiedene Slots. Welche das Stück hat, zeigt das Item-Fenster im Spiel.");
             if ui.add(egui::Button::new(label).frame(false)).on_hover_text(tip).clicked() {
                 self.desc_variant.insert(key, (at + 1) % n);
             }
@@ -2445,11 +2550,11 @@ impl MarketUi {
 impl App {
 
     fn market_prices(ui: &mut egui::Ui, d: &ItemDetail) {
-        ui.label(RichText::new("Preise").font(semi(14.0)).color(TEXT));
+        ui.label(RichText::new(tr!("Preise")).font(semi(14.0)).color(TEXT));
         ui.add_space(2.0);
         ui.columns(2, |cols| {
-            Self::kind_card(&mut cols[0], "Verkaufsstände", "Spieler bieten an", &d.prices.vending, BASE, false);
-            Self::kind_card(&mut cols[1], "Kauf-Shops", "Spieler kaufen an", &d.prices.buying, JOB, true);
+            Self::kind_card(&mut cols[0], tr!("Verkaufsstände"), tr!("Spieler bieten an"), &d.prices.vending, BASE, false);
+            Self::kind_card(&mut cols[1], tr!("Kauf-Shops"), tr!("Spieler kaufen an"), &d.prices.buying, JOB, true);
         });
         // A line needs prices on two days at least; one dot in an empty chart says nothing.
         if d.history.iter().filter(|h| h.vending.is_some() || h.buying.is_some()).count() < 2 {
@@ -2457,10 +2562,10 @@ impl App {
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tagesmedian, 30 Tage").font(reg(12.0)).color(MUTED));
+            ui.label(RichText::new(tr!("Tagesmedian, 30 Tage")).font(reg(12.0)).color(MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("Kauf-Shops").font(reg(11.0)).color(JOB));
-                ui.label(RichText::new("Verkaufsstände").font(reg(11.0)).color(BASE));
+                ui.label(RichText::new(tr!("Kauf-Shops")).font(reg(11.0)).color(JOB));
+                ui.label(RichText::new(tr!("Verkaufsstände")).font(reg(11.0)).color(BASE));
             });
         });
         Self::history_chart(ui, &d.history);
@@ -2475,23 +2580,27 @@ impl App {
             ui.label(RichText::new(title).font(semi(12.5)).color(color)).on_hover_text(sub);
             let Some(week) = &k.week else {
                 ui.add_space(2.0);
-                ui.add(egui::Label::new(RichText::new("keine Preise in den letzten 7 Tagen").font(reg(11.5)).color(MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(tr!("keine Preise in den letzten 7 Tagen")).font(reg(11.5)).color(MUTED)).wrap());
                 if let Some(t) = k.last_seen {
-                    ui.label(RichText::new(format!("zuletzt gesehen {}", ago(t))).font(reg(11.5)).color(MUTED));
+                    ui.label(RichText::new(trf!("zuletzt gesehen {}", ago(t))).font(reg(11.5)).color(MUTED));
                 }
                 return;
             };
             // The best price of the week large: the lowest a store sells for, the highest one buys
             // for (the user asked for the lowest instead of the median, 16.10.2026). Prices more
             // than ten times off the median stay out (see `market::stats`).
-            let (best, what) = if buying { (week.max, "Höchster Ankaufspreis") } else { (week.min, "Niedrigster Preis") };
+            let best = if buying { week.max } else { week.min };
+            let week_tip = if buying {
+                trf!("Höchster Ankaufspreis der letzten 7 Tage: {} z. Median {} z.", fmt_int(best), fmt_int(week.median))
+            } else {
+                trf!("Niedrigster Preis der letzten 7 Tage: {} z. Median {} z.", fmt_int(best), fmt_int(week.median))
+            };
             ui.add(egui::Label::new(RichText::new(format!("{} z", fmt_int(best))).font(semi(18.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Extend))
-                .on_hover_text(format!("{what} der letzten 7 Tage: {} z. Median {} z.
-{OUTLIER_RULE}", fmt_int(best), fmt_int(week.median)));
-            ui.label(RichText::new(format!("{}, 7 Tage", if buying { "Höchster" } else { "Niedrigster" })).font(reg(10.5)).color(MUTED));
+                .on_hover_text(format!("{week_tip}\n{}", outlier_rule()));
+            ui.label(RichText::new(if buying { tr!("Höchster, 7 Tage") } else { tr!("Niedrigster, 7 Tage") }).font(reg(10.5)).color(MUTED));
             ui.add_space(6.0);
-            let count = |n: u32| format!("{} {}", fmt_int(n as u64), if n == 1 { "Preis" } else { "Preise" });
-            egui::Grid::new(ui.id().with(title)).num_columns(2).spacing(Vec2::new(10.0, 3.0)).show(ui, |ui| {
+            let count = |n: u32| if n == 1 { trf!("{} Preis", fmt_int(n as u64)) } else { trf!("{} Preise", fmt_int(n as u64)) };
+            egui::Grid::new(ui.id().with(buying)).num_columns(2).spacing(Vec2::new(10.0, 3.0)).show(ui, |ui| {
                 let row = |ui: &mut egui::Ui, name: &str, value: String, more: String| {
                     ui.label(RichText::new(name).font(reg(11.5)).color(MUTED));
                     let mut job = egui::text::LayoutJob::default();
@@ -2506,25 +2615,25 @@ impl App {
                 match &k.day {
                     Some(day) => {
                         let best = if buying { day.max } else { day.min };
-                        row(ui, "24 Std.", format!("{} z", fmt_int(best)), count(day.count))
-                            .on_hover_text(format!("{what} der letzten 24 Stunden; Median {} z, {} bis {} z.
-{MEDIAN_RULE}
-{OUTLIER_RULE}", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max)));
+                        let day_tip = if buying {
+                            trf!("Höchster Ankaufspreis der letzten 24 Stunden; Median {} z, {} bis {} z.", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max))
+                        } else {
+                            trf!("Niedrigster Preis der letzten 24 Stunden; Median {} z, {} bis {} z.", fmt_int(day.median), fmt_int(day.min), fmt_int(day.max))
+                        };
+                        row(ui, tr!("24 Std."), format!("{} z", fmt_int(best)), count(day.count)).on_hover_text(format!("{day_tip}\n{}\n{}", median_rule(), outlier_rule()));
                     }
                     None => {
-                        row(ui, "24 Std.", "–".into(), "keine Preise".into());
+                        row(ui, tr!("24 Std."), "–".into(), tr!("keine Preise").into());
                     }
                 }
-                row(ui, "7 Tage", count(week.count), String::new()).on_hover_text("So oft wurde das Item in den letzten 7 Tagen mit Preis gesehen, von allen Grindwatch-Nutzern zusammen. Gezählt werden alle, auch Ausreißer.");
-                row(ui, "Median", format!("{} z", fmt_int(week.median)), String::new()).on_hover_text(format!("Median der letzten 7 Tage aus {}.
-{MEDIAN_RULE}", count(week.count)));
+                row(ui, tr!("7 Tage"), count(week.count), String::new()).on_hover_text(tr!("So oft wurde das Item in den letzten 7 Tagen mit Preis gesehen, von allen Grindwatch-Nutzern zusammen. Gezählt werden alle, auch Ausreißer."));
+                row(ui, tr!("Median"), format!("{} z", fmt_int(week.median)), String::new()).on_hover_text(format!("{}\n{}", trf!("Median der letzten 7 Tage aus {}.", count(week.count)), median_rule()));
                 if week.min != week.max {
-                    row(ui, "Spanne", format!("{} – {} z", fmt_int(week.min), fmt_int(week.max)), String::new())
-                        .on_hover_text(format!("Niedrigster und höchster Preis der letzten 7 Tage.
-{OUTLIER_RULE}"));
+                    row(ui, tr!("Spanne"), format!("{} – {} z", fmt_int(week.min), fmt_int(week.max)), String::new())
+                        .on_hover_text(format!("{}\n{}", tr!("Niedrigster und höchster Preis der letzten 7 Tage."), outlier_rule()));
                 }
                 if let Some(t) = k.last_seen {
-                    row(ui, "Zuletzt", ago(t), String::new());
+                    row(ui, tr!("Zuletzt"), ago(t), String::new());
                 }
             });
         });
@@ -2549,7 +2658,7 @@ impl App {
         };
         let (vend, buy) = (pts(true), pts(false));
         if vend.is_empty() && buy.is_empty() {
-            p.text(rect.center(), Align2::CENTER_CENTER, "Noch kein Verlauf", reg(12.0), MUTED);
+            p.text(rect.center(), Align2::CENTER_CENTER, tr!("Noch kein Verlauf"), reg(12.0), MUTED);
             return;
         }
         let all: Vec<u64> = vend.iter().chain(buy.iter()).map(|x| x.1).collect();
@@ -2597,8 +2706,8 @@ impl App {
             let n = (first + (((pos.x - plot.left()) / plot.width()) * 29.0).round() as i64).clamp(first, today);
             p.line_segment([Pos2::new(x_of(n), plot.top()), Pos2::new(x_of(n), plot.bottom())], Stroke::new(1.0, MUTED));
             let part = |s: &[(i64, u64, u32)], word: &str| s.iter().find(|x| x.0 == n).map(|x| format!("{} {} ({})", word, zeny_short(x.1 as f64), x.2));
-            let text = [part(&vend, "Angebote"), part(&buy, "Ankauf")].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            let text = if text.is_empty() { format!("{}: keine Preise", date(n)) } else { format!("{}: {}", date(n), text) };
+            let text = [part(&vend, tr!("Angebote")), part(&buy, tr!("Ankauf"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let text = if text.is_empty() { trf!("{}: keine Preise", date(n)) } else { format!("{}: {}", date(n), text) };
             p.text(Pos2::new(rect.right() - 8.0, rect.top() + 10.0), Align2::RIGHT_CENTER, text, reg(11.0), TEXT);
         }
     }
@@ -2611,24 +2720,24 @@ impl App {
                 ui.add_space(12.0);
                 Self::notice(ui, &title, &body, BAD);
                 ui.add_space(4.0);
-                if ui.button(RichText::new("Jetzt neu einrichten").font(reg(12.0))).clicked() {
+                if ui.button(RichText::new(tr!("Jetzt neu einrichten")).font(reg(12.0))).clicked() {
                     market::retry_funnel();
                 }
             }
             return;
         }
         let (title, body) = match (&st.server, &st.funnel) {
-            (ServerStatus::Failed(e), _) => ("Marktserver startet nicht", e.clone()),
+            (ServerStatus::Failed(e), _) => (tr!("Marktserver startet nicht"), e.clone()),
             (ServerStatus::Running { .. }, FunnelState::NotInstalled) => {
-                ("Marktserver nur auf diesem PC", "Für alle erreichbar wird er mit Tailscale (kostenlos, tailscale.com). Danach Grindwatch neu starten.".to_string())
+                (tr!("Marktserver nur auf diesem PC"), tr!("Für alle erreichbar wird er mit Tailscale (kostenlos, tailscale.com). Danach Grindwatch neu starten.").to_string())
             }
             (ServerStatus::Running { .. }, FunnelState::NotConnected) => {
-                ("Marktserver nur auf diesem PC", "Tailscale ist nicht angemeldet oder nicht verbunden. Sobald es verbunden ist, auf „Erneut versuchen“ klicken.".to_string())
+                (tr!("Marktserver nur auf diesem PC"), tr!("Tailscale ist nicht angemeldet oder nicht verbunden. Sobald es verbunden ist, auf „Erneut versuchen“ klicken.").to_string())
             }
             (ServerStatus::Running { .. }, FunnelState::NeedsApproval(_)) => {
-                ("Ein Klick fehlt noch", "Funnel einmal in deinem Tailscale-Konto erlauben. Danach ist der Server von selbst für alle erreichbar.".to_string())
+                (tr!("Ein Klick fehlt noch"), tr!("Funnel einmal in deinem Tailscale-Konto erlauben. Danach ist der Server von selbst für alle erreichbar.").to_string())
             }
-            (ServerStatus::Running { .. }, FunnelState::Failed(e)) => ("Marktserver nur auf diesem PC", format!("Tailscale Funnel: {}", e)),
+            (ServerStatus::Running { .. }, FunnelState::Failed(e)) => (tr!("Marktserver nur auf diesem PC"), format!("Tailscale Funnel: {}", e)),
             _ => return,
         };
         ui.add_space(12.0);
@@ -2636,10 +2745,10 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if let FunnelState::NeedsApproval(link) = &st.funnel {
-                ui.hyperlink_to(RichText::new("Funnel erlauben").font(reg(12.5)), link);
+                ui.hyperlink_to(RichText::new(tr!("Funnel erlauben")).font(reg(12.5)), link);
                 ui.add_space(8.0);
             }
-            if matches!(st.server, ServerStatus::Running { .. }) && ui.button(RichText::new("Erneut versuchen").font(reg(12.0))).clicked() {
+            if matches!(st.server, ServerStatus::Running { .. }) && ui.button(RichText::new(tr!("Erneut versuchen")).font(reg(12.0))).clicked() {
                 market::retry_funnel();
             }
         });
@@ -2654,13 +2763,13 @@ impl App {
         }
         let current = env!("CARGO_PKG_VERSION");
         ui.add_space(14.0);
-        egui::CollapsingHeader::new(RichText::new(format!("Tracker der Spieler ({})", st.installs.len())).font(semi(13.5)).color(TEXT))
+        egui::CollapsingHeader::new(RichText::new(trf!("Tracker der Spieler ({})", st.installs.len())).font(semi(13.5)).color(TEXT))
             .id_salt("player_trackers")
             .default_open(true)
             .show(ui, |ui| {
                 ui.add(
                     egui::Label::new(
-                        RichText::new("Jede Installation, von der dieser Server in den letzten 7 Tagen gehört hat. Version und Auto-Update sagt der Tracker selbst (ab 1.3.109), die Zahlen zählen, was in den letzten 24 Stunden ankam.")
+                        RichText::new(tr!("Jede Installation, von der dieser Server in den letzten 7 Tagen gehört hat. Version und Auto-Update sagt der Tracker selbst (ab 1.3.109), die Zahlen zählen, was in den letzten 24 Stunden ankam."))
                             .font(reg(11.5))
                             .color(MUTED),
                     )
@@ -2674,38 +2783,40 @@ impl App {
                         ui.horizontal(|ui| {
                             let short = &r.install[..8.min(r.install.len())];
                             let who = match (own, r.chars.is_empty()) {
-                                (true, _) => "Dieser PC".to_string(),
-                                (false, true) => format!("Installation {short}"),
+                                (true, _) => tr!("Dieser PC").to_string(),
+                                (false, true) => trf!("Installation {}", short),
                                 (false, false) => r.chars.join(", "),
                             };
-                            ui.label(RichText::new(who).font(semi(12.5)).color(TEXT)).on_hover_text(format!("Installation {}", r.install));
+                            ui.label(RichText::new(who).font(semi(12.5)).color(TEXT)).on_hover_text(trf!("Installation {}", r.install));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let (auto, auto_color, auto_tip) = match r.auto {
-                                    Some(true) => ("Auto-Update an", GOOD, "Der Tracker installiert neue Versionen selbst."),
-                                    Some(false) => ("Auto-Update aus", MUTED, "Neue Versionen nur mit Klick des Spielers."),
-                                    None => ("Auto-Update ?", MUTED, "Dieser Tracker sagt es nicht (vor 1.3.109)."),
+                                    Some(true) => (tr!("Auto-Update an"), GOOD, tr!("Der Tracker installiert neue Versionen selbst.")),
+                                    Some(false) => (tr!("Auto-Update aus"), MUTED, tr!("Neue Versionen nur mit Klick des Spielers.")),
+                                    None => (tr!("Auto-Update ?"), MUTED, tr!("Dieser Tracker sagt es nicht (vor 1.3.109).")),
                                 };
                                 ui.label(RichText::new(auto).font(reg(11.5)).color(auto_color)).on_hover_text(auto_tip);
                                 ui.add_space(8.0);
                                 let (version, color, tip) = match r.version.as_str() {
-                                    "" => ("v?".to_string(), MUTED, "Dieser Tracker hat seine Version nie genannt.".to_string()),
-                                    v if grindwatch::update::Version::parse(v).is_some_and(|v| v.banned()) => {
-                                        (format!("v{v} gesperrt"), BAD, format!("Diese Version hängt beim Start und ist gesperrt. Der Tracker braucht v{current}: von selbst mit Auto-Update, sonst mit Klick des Spielers."))
-                                    }
-                                    v if v == current => (format!("v{v}"), GOOD, "Die neueste Version.".to_string()),
-                                    v => (format!("v{v}"), WARN, format!("Nicht die neueste (v{current}).")),
+                                    "" => ("v?".to_string(), MUTED, tr!("Dieser Tracker hat seine Version nie genannt.").to_string()),
+                                    v if grindwatch::update::Version::parse(v).is_some_and(|v| v.banned()) => (
+                                        trf!("v{} gesperrt", v),
+                                        BAD,
+                                        trf!("Diese Version hängt beim Start und ist gesperrt. Der Tracker braucht v{}: von selbst mit Auto-Update, sonst mit Klick des Spielers.", current),
+                                    ),
+                                    v if v == current => (format!("v{v}"), GOOD, tr!("Die neueste Version.").to_string()),
+                                    v => (format!("v{v}"), WARN, trf!("Nicht die neueste (v{}).", current)),
                                 };
                                 ui.label(RichText::new(version).font(semi(11.5)).color(color)).on_hover_text(tip);
                             });
                         });
-                        let sent = format!(
+                        let sent = trf!(
                             "zuletzt {} · Läden {} · Shop-Suche {} · Map-Stücke {}",
                             ago(r.last_seen),
                             fmt_int(r.stores_day),
                             fmt_int(r.search_day),
                             fmt_int(r.pieces_day)
                         );
-                        ui.label(RichText::new(sent).font(reg(11.5)).color(MUTED)).on_hover_text(format!("Zuerst gehört: {}, zuletzt: {}", seen_when(r.first_seen), seen_when(r.last_seen)));
+                        ui.label(RichText::new(sent).font(reg(11.5)).color(MUTED)).on_hover_text(trf!("Zuerst gehört: {}, zuletzt: {}", seen_when(r.first_seen), seen_when(r.last_seen)));
                     });
                     ui.add_space(4.0);
                 }
@@ -2788,7 +2899,7 @@ impl App {
 
     /// One quiet line about sharing: the shops opened in the game always go to the market.
     fn share_footer(ui: &mut egui::Ui) {
-        ui.label(RichText::new("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.").font(reg(11.0)).color(MUTED)).on_hover_text(SHARE_NOTE);
+        ui.label(RichText::new(tr!("Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.")).font(reg(11.0)).color(MUTED)).on_hover_text(share_note());
     }
 }
 
@@ -3398,7 +3509,7 @@ mod tests {
         // Where the store was opened, after the map.
         let at = Offer { pos: Some((152, 87)), ..o.clone() };
         assert_eq!(offer_place(&at).as_deref(), Some("Prontera bei 152, 87"));
-        assert!(with_pos_tip("Der Händler.", &at).ends_with(POS_TIP));
+        assert!(with_pos_tip("Der Händler.", &at).ends_with(pos_tip()));
         assert_eq!(with_pos_tip("Der Händler.", &o), "Der Händler.");
         o.map.clear();
         assert_eq!(offer_place(&o), None);
@@ -3558,6 +3669,114 @@ mod tests {
         assert!(tip.starts_with("Auf Payon Cave 1F seit 14:05 Uhr") && tip.contains("Gerade auf Payon (seit 3 min weg)") && tip.contains("in 7 min neu"), "{tip}");
     }
 
+    /// The window's pages in one language, for a look at the layout with the translations:
+    /// `GRINDWATCH_UI_SHOT=<file.png> GRINDWATCH_UI_LANG=fr cargo test --bin grindwatch
+    /// window_picture` gives `<file>.fenster-fr.png` (overview, a character's page, the Telegram
+    /// page). Only then the language of the whole test run is set, so run it alone.
+    #[test]
+    fn window_picture() {
+        use crate::engine::{CharView, ClientState, PotItem, Shared, StayView, Tone, WeightSource};
+        let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") else { return };
+        let lang = std::env::var("GRINDWATCH_UI_LANG").unwrap_or_default();
+        grindwatch::i18n::set_lang(grindwatch::i18n::Lang::from_code(&lang).unwrap_or(grindwatch::i18n::Lang::De));
+        let notifier = grindwatch::telegram::Notifier::spawn_with(Default::default(), "http://127.0.0.1:9", "http://127.0.0.1:9", Box::new(|_| Ok(())));
+        let mut app = App {
+            shared: std::sync::Arc::new(std::sync::Mutex::new(Shared::new())),
+            selected: None,
+            tex: Default::default(),
+            pot_tex: Default::default(),
+            icon: None,
+            banner: None,
+            first: false,
+            start_minimized: false,
+            show_prices: false,
+            price_edit: Default::default(),
+            notifier,
+            notify: None,
+            tg_token: String::new(),
+            tg_token_seen: String::new(),
+            tg_show: false,
+            wa_phone: String::new(),
+            wa_key: String::new(),
+            wa_seen: Default::default(),
+            wa_show: false,
+            capture: None,
+            overlay: Default::default(),
+            show_plan: false,
+            zeny_reset_ask: None,
+            show_market: false,
+            market: Default::default(),
+            map_reset_ask: None,
+            char_reset_ask: None,
+            name_remove_ask: None,
+            update: super::super::update_ui::UpdateUi::offline(),
+            background: Default::default(),
+            lang: super::super::lang_ui::LangUi::new(),
+        };
+        let farmer = CharView {
+            id: 1,
+            name: "I-Farm-Everything".into(),
+            state: ClientState::Live,
+            level: Some(66),
+            map: Some("Payon Cave 1F".into()),
+            autohunt: Some(true),
+            hunt: (Tone::Good, "läuft".into()),
+            rate_from_chat: true,
+            base_per_h: Some(1_649_200.0),
+            exp_window: Some((412_300, 900.0)),
+            base_frac: Some(266.0 / 421.0),
+            eta_fill: "Füllung 266/421 px".into(),
+            eta_fill_px: Some((266, 421)),
+            eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
+            eta_secs: Some(44.16 * 60.0),
+            job_pct_per_h: Some(12.4),
+            active_secs: 2700.0,
+            kills: Some(310),
+            kills_per_h: Some(492.0),
+            kill_window: Some((123, 900.0)),
+            kills_total: 18_240,
+            kills_total_secs: 40.0 * 3600.0,
+            loot: vec![("Jellopy".into(), 30, 90), ("Elunium".into(), 2, 220_000)],
+            loot_zeny: 220_090,
+            zeny_per_h: Some(181_200.0),
+            zeny_window: Some((45_300, 900.0)),
+            zeny_secs: Some(2700.0),
+            weight: Some((2_100, 5_500, 0.0)),
+            weight_full: 0.68,
+            weight_warn: 0.6,
+            weight_soon: 0.5,
+            weight_per_h: Some((410.0, WeightSource::Live)),
+            weight_full_secs: Some((3_740.0 - 2_100.0) / 410.0 * 3600.0),
+            pots_on: true,
+            pots_active: true,
+            pots: Some((649, Some(192.0), 0.0)),
+            pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
+            heal_on: true,
+            heal: Some((88, Some(40.0), 0.0)),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            ..Default::default()
+        };
+        let unnamed = CharView { id: 2, name: crate::engine::UNNAMED.into(), state: ClientState::Live, hunt: (Tone::Warn, "Autohunt aus".into()), ..Default::default() };
+        let views = vec![farmer.clone(), unnamed];
+        let shot = |name: &str, img: &grindwatch::imageops::Rgba| {
+            let file = std::path::PathBuf::from(&path).with_extension(format!("{name}-{}.png", grindwatch::i18n::lang().code()));
+            grindwatch::imageops::save_png_rgba(&file, img).unwrap();
+        };
+        let img = draw_offscreen(900.0, 4, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| app.language_choice(ui));
+            });
+            app.overview(ui, &views);
+        });
+        shot("fenster", &img);
+        let img = draw_offscreen(900.0, 4, |ui| app.detail(ui, &farmer));
+        shot("char", &img);
+        let img = draw_offscreen(900.0, 4, |ui| app.notify_view(ui, &views, super::super::Channel::Telegram));
+        shot("telegram", &img);
+        let img = draw_offscreen(900.0, 4, |ui| app.plan_panel(ui));
+        shot("plan", &img);
+    }
+
     /// The explanations of a character's values as their tooltips show them (500 px wide), for a
     /// look at them: `GRINDWATCH_UI_SHOT=<png> cargo test --bin grindwatch explanations_picture`.
     #[test]
@@ -3574,6 +3793,8 @@ mod tests {
             exp_window: Some((412_300, 900.0)),
             base_frac: Some(266.0 / 421.0),
             eta_fill: "Füllung 266/421 px".into(),
+            eta_fill_px: Some((266, 421)),
+            eta_earlier: true,
             eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
             eta_secs: Some(44.16 * 60.0),
             eta_pace: "1,2 M EXP/h aus 45 min Jagdzeit dieser Sitzung (1,1 M) und 3,2 h frühere Jagd auf dieser Map (1,3 M, Lv. 66), diese zu 57 %".into(),

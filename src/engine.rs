@@ -38,6 +38,7 @@ use grindwatch::telegram::{Cmd, Notifier};
 use grindwatch::vitals::{self, Vital};
 use grindwatch::weightlog::{self, WeightLog};
 use grindwatch::TextLine;
+use grindwatch::{tr, trf};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -213,21 +214,21 @@ fn day_plan_text(day: &[grindwatch::storageplan::Run], _nights: &[grindwatch::st
     let at = |secs: f64| (now + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
     let runs: Vec<&grindwatch::storageplan::Run> = day.iter().filter(|r| r.until <= 24.0 * 3600.0).collect();
     if runs.is_empty() {
-        return "🗓️ Storage Plan: in den nächsten 24 Stunden musst du kein Inventar entleeren.".into();
+        return tr!("🗓️ Storage Plan: in den nächsten 24 Stunden musst du kein Inventar entleeren.").into();
     }
-    let mut text = format!("🗓️ Storage Plan, nächste 24 Stunden: {}× Inventare entleeren", runs.len());
+    let mut text = trf!("🗓️ Storage Plan, nächste 24 Stunden: {}× Inventare entleeren", runs.len());
     for r in &runs {
-        let when = if r.until <= 60.0 { "jetzt".to_string() } else { format!("bis {}", at(r.until)) };
+        let when = if r.until <= 60.0 { tr!("jetzt").to_string() } else { trf!("bis {}", at(r.until)) };
         let mark = if r.before_woe {
-            " · vor der WoE"
+            format!(" · {}", tr!("vor der WoE"))
         } else if r.before_away {
-            " · bevor du weg bist"
+            format!(" · {}", tr!("bevor du weg bist"))
         } else if r.before_sleep {
-            " · vor dem Schlafen"
+            format!(" · {}", tr!("vor dem Schlafen"))
         } else if r.everyone {
-            " · einmal alle"
+            format!(" · {}", tr!("einmal alle"))
         } else {
-            ""
+            String::new()
         };
         text.push_str(&format!("\n{}  {}{}", when, r.chars.join(", "), mark));
     }
@@ -246,28 +247,30 @@ fn plan_text(plan: &[grindwatch::storageplan::Run], _invs: &[grindwatch::storage
     let at = |secs: f64| (now + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
     let Some(next) = plan.first() else { return String::new() };
     let why = if next.before_woe {
-        " (vor der WoE)"
+        format!(" ({})", tr!("vor der WoE"))
     } else if next.before_away {
-        " (bevor du weg bist)"
+        format!(" ({})", tr!("bevor du weg bist"))
     } else if next.before_sleep {
-        " (vor dem Schlafen)"
+        format!(" ({})", tr!("vor dem Schlafen"))
     } else {
-        ""
+        String::new()
     };
     let what = next.inventories();
     let mut text = if last {
-        format!("Noch 15 Minuten: bis {} {} entleeren{}: {}", at(next.until), what, why, next.chars.join(", "))
+        trf!("Noch 15 Minuten: bis {} {} entleeren{}: {}", at(next.until), what, why, next.chars.join(", "))
     } else if next.until <= 60.0 {
-        format!("Jetzt {} entleeren{}: {}", what, why, next.chars.join(", "))
+        trf!("Jetzt {} entleeren{}: {}", what, why, next.chars.join(", "))
     } else {
-        format!("{} entleeren bis {}{}: {}", what, at(next.until), why, next.chars.join(", "))
+        trf!("{} entleeren bis {}{}: {}", what, at(next.until), why, next.chars.join(", "))
     };
     if !next.full_at_night.is_empty() {
         let late: Vec<String> = next.full_at_night.iter().map(|(n, t)| format!("{} ~{}", n, at(*t))).collect();
-        text.push_str(&format!("\nTrotzdem vorher voll: {}", late.join(", ")));
+        text.push('\n');
+        text.push_str(&trf!("Trotzdem vorher voll: {}", late.join(", ")));
     }
     if let Some(after) = plan.get(1) {
-        text.push_str(&format!("\nDanach erst wieder gegen {}", at(after.until)));
+        text.push('\n');
+        text.push_str(&trf!("Danach erst wieder gegen {}", at(after.until)));
     }
     text
 }
@@ -553,6 +556,11 @@ pub struct CharView {
     /// for the forecast protocol.
     pub eta_pace: String,
     pub eta_fill: String,
+    /// Where the fill comes from (see `LevelEta`): the character window, or the bar's pixels
+    /// (filled, length); and whether the pace holds earlier hunting on the map.
+    pub eta_fill_window: bool,
+    pub eta_fill_px: Option<(u32, u32)>,
+    pub eta_earlier: bool,
     pub eta_basis: String,
     /// The calculation of "Level-Up in": EXP left, EXP of the whole level, pace (EXP per hour).
     pub eta_calc: Option<(f64, f64, f64)>,
@@ -679,7 +687,7 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             views: Vec::new(),
-            status: "Starte…".into(),
+            status: tr!("Starte…").into(),
             alerts: Vec::new(),
             reset: None,
             reset_zeny_total: false,
@@ -733,20 +741,20 @@ impl ChatHint {
     pub fn texts(self) -> (String, String) {
         let (title, body) = match self {
             ChatHint::NoExp => (
-                "Kampflog nicht erkannt: keine EXP-Meldungen",
-                "Kein Chatfenster zeigt EXP-Meldungen. Im Spiel den Kampflog offen lassen (Tab „Kampfmeldung“, vorn im Chatfenster oder als eigenes Fenster) und dort in den Einstellungen die EXP-Meldungen anhaken. Bis dahin misst der Tracker nur über den EXP-Balken.",
+                tr!("Kampflog nicht erkannt: keine EXP-Meldungen"),
+                tr!("Kein Chatfenster zeigt EXP-Meldungen. Im Spiel den Kampflog offen lassen (Tab „Kampfmeldung“, vorn im Chatfenster oder als eigenes Fenster) und dort in den Einstellungen die EXP-Meldungen anhaken. Bis dahin misst der Tracker nur über den EXP-Balken."),
             ),
             ChatHint::WrongTab => (
-                "Kampflog nicht erkannt: anderer Chat-Tab offen",
-                "Im Spiel im Chatfenster den ersten Tab links anklicken (deutscher Client: „Kampfmeldung“). Gerade ist ein anderer Tab offen, deshalb sieht der Tracker die Kampfmeldungen nicht.",
+                tr!("Kampflog nicht erkannt: anderer Chat-Tab offen"),
+                tr!("Im Spiel im Chatfenster den ersten Tab links anklicken (deutscher Client: „Kampfmeldung“). Gerade ist ein anderer Tab offen, deshalb sieht der Tracker die Kampfmeldungen nicht."),
             ),
             ChatHint::NoItems => (
-                "Item-Meldungen fehlen, keine Zeny/h",
-                "Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis.",
+                tr!("Item-Meldungen fehlen, keine Zeny/h"),
+                tr!("Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis."),
             ),
             ChatHint::NoTab => (
-                "Kampflog nicht erkannt",
-                "Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken.",
+                tr!("Kampflog nicht erkannt"),
+                tr!("Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken."),
             ),
         };
         (title.into(), body.into())
@@ -755,10 +763,10 @@ impl ChatHint {
     /// Short line for the overview.
     pub fn short(self) -> &'static str {
         match self {
-            ChatHint::NoExp => "Kampflog nicht erkannt: keine EXP-Meldungen",
-            ChatHint::WrongTab => "Kampflog nicht erkannt: ersten Chat-Tab öffnen",
-            ChatHint::NoTab => "Kampflog nicht erkannt",
-            ChatHint::NoItems => "Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)",
+            ChatHint::NoExp => tr!("Kampflog nicht erkannt: keine EXP-Meldungen"),
+            ChatHint::WrongTab => tr!("Kampflog nicht erkannt: ersten Chat-Tab öffnen"),
+            ChatHint::NoTab => tr!("Kampflog nicht erkannt"),
+            ChatHint::NoItems => tr!("Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)"),
         }
     }
 }
@@ -826,9 +834,18 @@ struct LevelEta {
     exp_hi: f64,
     /// `lo` and `hi` hold the pace's spread too.
     spread: bool,
-    /// What it rests on: the fill ("Füllung 420/421 px") and the pace ("7,3 M EXP/h: …").
+    /// What it rests on: the fill ("Füllung 420/421 px") and the pace ("7,3 M EXP/h: …"), in
+    /// German for the forecast protocol, and the same in the player's language for the tooltip.
     fill: String,
     pace: String,
+    fill_shown: String,
+    pace_shown: String,
+    /// Where the fill comes from, for the tooltip: the character window (to 0.1 %), or the
+    /// pixels of the bar (filled, length); neither while its end is covered.
+    fill_window: bool,
+    fill_px: Option<(u32, u32)>,
+    /// The pace holds earlier hunting on this map.
+    earlier: bool,
     /// The numbers of the calculation: EXP left to the next level, EXP of the whole level, and
     /// the pace (EXP per hour) the time rests on.
     left: f64,
@@ -1186,7 +1203,54 @@ impl Stats {
             (true, Some(e)) => format!("{} EXP/h aus {e}", per_h(rate)),
             _ => format!("{} EXP/h aus {own}", per_h(rate)),
         };
-        Some(LevelEta { secs: center, lo: secs(lo) / f_hi, hi: secs(hi) / f_lo, exp_lo: secs(lo), exp_hi: secs(hi), spread: spread.is_some(), fill, pace, left, need: n, rate })
+        // The same in the player's language for the tooltip (the German ones above go into the
+        // forecast protocol).
+        let pct_shown = |f: f64| grindwatch::i18n::decimal(&format!("{:.2} %", f * 100.0));
+        let per_h_shown = |r: f64| if r >= 1e6 { grindwatch::i18n::decimal(&format!("{:.1} M", r / 1e6)) } else { grindwatch::util::fmt_int(r.round() as u64) };
+        let fill_shown = match carried {
+            None if bars.len == 1000 => trf!("Füllung {} (Charakterfenster)", pct_shown(frac)),
+            None => trf!("Füllung {}/{} px", bars.base_px.0, bars.len),
+            Some(c) => trf!(
+                "Füllung verdeckt: zuletzt {} gesehen, seitdem {} EXP gezählt",
+                pct_shown(self.known_frac.map_or(frac, |k| k.0)),
+                grindwatch::util::fmt_int(c as u64)
+            ),
+        };
+        let sized_shown = if self.factor > 1.0 { format!(", {}", trf!("Kampfmeldung nach dem Balken +{:.0} %", (self.factor - 1.0) * 100.0)) } else { String::new() };
+        let own_shown = match (hour, session) {
+            (Some(_), Some((r, _))) => trf!("{:.0} min Jagdzeit dieser Sitzung ({}{})", (hunted / 60.0).max(1.0), per_h_shown(r), sized_shown),
+            (None, Some((r, _))) if lines_live => trf!("EXP/h der letzten Viertelstunde ({}{})", per_h_shown(r), sized_shown),
+            (None, Some((r, _))) => trf!("Balkenschritte ({})", per_h_shown(r)),
+            _ => String::new(),
+        };
+        let earlier_shown = prior.filter(|_| history > 0.0).map(|p| {
+            let at = p.level.map_or(format!(" ({})", tr!("alle Level")), |l| format!(", Lv. {l}"));
+            trf!("{} h frühere Jagd auf dieser Map ({}{})", grindwatch::i18n::decimal(&format!("{:.1}", p.secs / 3600.0)), per_h_shown(p.rate), at)
+        });
+        let earlier = earlier_shown.is_some();
+        let pace_shown = match (own_shown.is_empty(), earlier_shown) {
+            (false, Some(e)) => trf!("{} EXP/h aus {} und {}, diese zu {:.0} %", per_h_shown(rate), own_shown, e, history * 100.0),
+            (true, Some(e)) => trf!("{} EXP/h aus {}", per_h_shown(rate), e),
+            _ => trf!("{} EXP/h aus {}", per_h_shown(rate), own_shown),
+        };
+        Some(LevelEta {
+            secs: center,
+            lo: secs(lo) / f_hi,
+            hi: secs(hi) / f_lo,
+            exp_lo: secs(lo),
+            exp_hi: secs(hi),
+            spread: spread.is_some(),
+            fill,
+            pace,
+            fill_shown,
+            pace_shown,
+            fill_window: carried.is_none() && bars.len == 1000,
+            fill_px: (carried.is_none() && bars.len != 1000).then_some((bars.base_px.0, bars.len)),
+            earlier,
+            left,
+            need: n,
+            rate,
+        })
     }
 
     /// Base EXP gained this session: the battle log's lines added up once it delivers them (with
@@ -2746,7 +2810,7 @@ fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f
             c.toggles_at.map(|(_, p)| p),
             c.basic_at
         ),
-        format!("Anzeige: {}, vom Bildschirm gelesen: {}", c.display.map_or("in Ordnung".to_string(), |p| p.summary()), yes(screen_read)),
+        format!("Anzeige: {}, vom Bildschirm gelesen: {}", c.display.map_or("in Ordnung".to_string(), |p| p.summary_de()), yes(screen_read)),
     ];
     lines.extend(c.map_events.iter().rev().take(8).rev().map(|e| format!("Map-Ereignis: {e}")));
     lines
@@ -3025,7 +3089,7 @@ fn display_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, scale: 
             ),
             None => "Windows-Angaben zum Spielfenster: keine".to_string(),
         },
-        format!("Hinweis des Trackers: {}", c.display.map_or("keiner".to_string(), |p| p.summary())),
+        format!("Hinweis des Trackers: {}", c.display.map_or("keiner".to_string(), |p| p.summary_de())),
     ];
     let mut log: Vec<String> = c.name_lines.iter().cloned().collect();
     if log.is_empty() {
@@ -3706,7 +3770,7 @@ fn hunt_line(
     let mins = |secs: f64| {
         let m = (secs / 60.0).round() as i64;
         if m < 1 {
-            "unter 1 min".to_string()
+            tr!("unter 1 min").to_string()
         } else if m < 60 {
             format!("{} min", m)
         } else {
@@ -3714,39 +3778,39 @@ fn hunt_line(
         }
     };
     if let Some(since) = stuck_since {
-        return (Tone::Bad, format!("Autohunt hängt seit {}: steht still ohne EXP (Monster schon weg?)", at(since)));
+        return (Tone::Bad, trf!("Autohunt hängt seit {}: steht still ohne EXP (Monster schon weg?)", at(since)));
     }
     if autohunt == Some(AutoHunt::Off) {
         return match last_gain {
-            Some(g) if now - g < 90.0 => (Tone::Warn, "Autohunt aus, bekommt aber EXP".into()),
-            Some(g) => (Tone::Warn, format!("Autohunt aus, letzte EXP vor {}", mins(now - g))),
-            None => (Tone::Warn, "Autohunt aus".into()),
+            Some(g) if now - g < 90.0 => (Tone::Warn, tr!("Autohunt aus, bekommt aber EXP").into()),
+            Some(g) => (Tone::Warn, trf!("Autohunt aus, letzte EXP vor {}", mins(now - g))),
+            None => (Tone::Warn, tr!("Autohunt aus").into()),
         };
     }
     match st {
-        HuntStatus::Off => (Tone::Quiet, "Überwachung aus".into()),
-        HuntStatus::Unknown => (Tone::Quiet, "Wartet auf die erste EXP".into()),
+        HuntStatus::Off => (Tone::Quiet, tr!("Überwachung aus").into()),
+        HuntStatus::Unknown => (Tone::Quiet, tr!("Wartet auf die erste EXP").into()),
         HuntStatus::Ok => {
             let ago = last_gain.map_or(0.0, |g| now - g);
-            (Tone::Good, if ago < 60.0 { "Läuft".into() } else { format!("Läuft, letzte EXP vor {}", mins(ago)) })
+            (Tone::Good, if ago < 60.0 { tr!("Läuft").into() } else { trf!("Läuft, letzte EXP vor {}", mins(ago)) })
         }
         HuntStatus::Looting => (
             Tone::Good,
             match last_gain {
-                Some(g) => format!("Läuft, sammelt ohne EXP (letzte EXP vor {})", mins(now - g)),
-                None => "Läuft, sammelt ohne EXP".into(),
+                Some(g) => trf!("Läuft, sammelt ohne EXP (letzte EXP vor {})", mins(now - g)),
+                None => tr!("Läuft, sammelt ohne EXP").into(),
             },
         ),
-        HuntStatus::Warning(_, since) => (Tone::Warn, format!("EXP/h eingebrochen seit {} ({})", at(*since), mins(now - since))),
+        HuntStatus::Warning(_, since) => (Tone::Warn, trf!("EXP/h eingebrochen seit {} ({})", at(*since), mins(now - since))),
         HuntStatus::Problem(k, since) => {
-            let what = match k {
-                IncidentKind::NoExp => "Keine EXP",
-                IncidentKind::Death => "Keine EXP",
-                IncidentKind::NotVisible => "Balken nicht lesbar",
-                IncidentKind::RateDrop => "EXP/h eingebrochen",
-                IncidentKind::NoLoot => "Keine EXP und keine Beute",
+            let (at, mins) = (at(*since), mins(now - since));
+            let line = match k {
+                IncidentKind::NoExp | IncidentKind::Death => trf!("Keine EXP seit {} ({})", at, mins),
+                IncidentKind::NotVisible => trf!("Balken nicht lesbar seit {} ({})", at, mins),
+                IncidentKind::RateDrop => trf!("EXP/h eingebrochen seit {} ({})", at, mins),
+                IncidentKind::NoLoot => trf!("Keine EXP und keine Beute seit {} ({})", at, mins),
             };
-            (Tone::Bad, format!("{} seit {} ({})", what, at(*since), mins(now - since)))
+            (Tone::Bad, line)
         }
     }
 }
@@ -3841,12 +3905,12 @@ fn party_check(views: &mut [CharView]) {
         let dev = (rate - median) / median;
         let pct = format!("{:.0}", dev.abs() * 100.0);
         v.control = if dev.abs() <= 0.03 {
-            (Tone::Good, format!("Gleiche EXP wie die {} anderen Chars auf der Map", others.len()))
+            (Tone::Good, trf!("Gleiche EXP wie die {} anderen Chars auf der Map", others.len()))
         } else if dev > 0.0 {
             // Seen in practice: a char with an EXP buff gets a constant extra share per kill.
-            (Tone::Good, format!("{} % mehr EXP als die anderen Chars auf der Map (EXP-Bonus)", pct))
+            (Tone::Good, trf!("{} % mehr EXP als die anderen Chars auf der Map (EXP-Bonus)", pct))
         } else {
-            (Tone::Warn, format!("{} % weniger EXP als die anderen Chars auf der Map", pct))
+            (Tone::Warn, trf!("{} % weniger EXP als die anderen Chars auf der Map", pct))
         };
     }
 }
@@ -5162,7 +5226,7 @@ impl Engine {
         if let Some(c) = self.clients.get_mut(&id) {
             let problem = state.and_then(|s| s.problem()).or_else(|| c.display_seen.update(now, seen));
             if let Some(p) = problem.filter(|_| c.display != problem) {
-                let who = c.name.clone().unwrap_or_else(|| "Ein Client".into());
+                let who = c.name.clone().unwrap_or_else(|| tr!("Ein Client").into());
                 self.alerts.push(format!("{}: {}. {}", who, p.summary(), p.remedy()));
             }
             c.display = problem;
@@ -5598,11 +5662,11 @@ impl Engine {
             // During a character change the weight may be the new one's: it goes to nobody.
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 if share >= WEIGHT_NO_CAST && was < WEIGHT_NO_CAST {
-                    self.alerts.push(format!("{}: Gewicht {:.0} %, ab 90 % kann der Char nicht mehr casten", n, share * 100.0));
+                    self.alerts.push(trf!("{}: Gewicht {:.0} %, ab 90 % kann der Char nicht mehr casten", n, share * 100.0));
                 } else if full_now >= warn && full_was < warn {
                     match load {
-                        Some(_) => self.alerts.push(format!("{}: Inventar voll ({:.0} % Gewicht ohne Pots)", n, full_now * 100.0)),
-                        None => self.alerts.push(format!("{}: Inventar voll ({:.0} % Gewicht)", n, share * 100.0)),
+                        Some(_) => self.alerts.push(trf!("{}: Inventar voll ({:.0} % Gewicht ohne Pots)", n, full_now * 100.0)),
+                        None => self.alerts.push(trf!("{}: Inventar voll ({:.0} % Gewicht)", n, share * 100.0)),
                     }
                 }
             }
@@ -7196,7 +7260,7 @@ impl Engine {
             c.probe_lines = st.rt.session.lines;
         }
         if let Some(k) = st.rt.hunt.new_problem {
-            self.alerts.push(format!("{}: {}", name, k.label()));
+            self.alerts.push(format!("{}: {}", name, k.shown()));
         }
         for inc in st.rt.hunt.incidents.iter_mut().filter(|i| i.end.is_some() && !i.logged) {
             inc.logged = true;
@@ -7247,7 +7311,7 @@ impl Engine {
         match (stuck, c.stuck_since) {
             (true, None) => {
                 c.stuck_since = Some(c.position.map_or(now, |p| p.1).max(quiet_since));
-                self.alerts.push(format!("{}: Autohunt hängt, steht still ohne EXP", name));
+                self.alerts.push(trf!("{}: Autohunt hängt, steht still ohne EXP", name));
             }
             (false, Some(start)) => {
                 let wall = |t: f64| self.wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64);
@@ -7658,32 +7722,32 @@ impl Engine {
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
         if visible && c.name.is_none() && now - c.first_seen >= NAME_HINT_AFTER {
             setting_hints.push((
-                "Name nicht lesbar: Charakterfenster offen lassen (Alt+V)".into(),
-                "Name und Level nicht lesbar".into(),
-                "Der Tracker erkennt den Char am Namen in seinem Charakterfenster: entweder die kleine Zeile mit Lv, Name, HP und SP \
+                tr!("Name nicht lesbar: Charakterfenster offen lassen (Alt+V)").into(),
+                tr!("Name und Level nicht lesbar").into(),
+                tr!("Der Tracker erkennt den Char am Namen in seinem Charakterfenster: entweder die kleine Zeile mit Lv, Name, HP und SP \
                  oder das große Fenster „Basic Information“ (Alt+V schaltet um). Beide dürfen irgendwo im Spielfenster stehen, \
-                 sie müssen nur offen und nicht von anderen Fenstern verdeckt sein. Ohne den Namen misst der Tracker bei diesem Client nichts."
+                 sie müssen nur offen und nicht von anderen Fenstern verdeckt sein. Ohne den Namen misst der Tracker bei diesem Client nichts.")
                     .into(),
             ));
         }
         // The classic look has no map name under its minimap: nothing the player could change.
         if visible && c.name.is_some() && !c.confirm && c.map.is_none() && c.map_scan >= MAP_HINT_SCANS && c.basic_at.is_none() {
             setting_hints.push((
-                "Kartenname nicht lesbar: Minimap oben rechts zeigen".into(),
-                "Kartenname nicht lesbar".into(),
-                "Den Namen der Map liest der Tracker unter der Minimap oben rechts im Spielfenster. Bitte die Minimap eingeblendet lassen. \
-                 Ohne Kartennamen fehlen die Werte pro Map (Zeny/h-Schätzung, Loot-Statistik) und die Kills zählen nur über die HP-Leisten."
+                tr!("Kartenname nicht lesbar: Minimap oben rechts zeigen").into(),
+                tr!("Kartenname nicht lesbar").into(),
+                tr!("Den Namen der Map liest der Tracker unter der Minimap oben rechts im Spielfenster. Bitte die Minimap eingeblendet lassen. \
+                 Ohne Kartennamen fehlen die Werte pro Map (Zeny/h-Schätzung, Loot-Statistik) und die Kills zählen nur über die HP-Leisten.")
                     .into(),
             ));
         }
         // A loading screen and no map read since: what it gets now counts for no map.
         if visible && c.name.is_some() && !c.confirm && c.map.is_some() && c.doubt.as_ref().is_some_and(|d| d.too_long(now)) {
             setting_hints.push((
-                "Map nach dem Teleport nicht gelesen: Minimap oben rechts zeigen".into(),
-                "Map nach dem Teleport nicht gelesen".into(),
-                "Seit dem letzten Ladebildschirm konnte der Tracker den Namen der Map unter der Minimap nicht lesen. Loot, Kills und EXP \
+                tr!("Map nach dem Teleport nicht gelesen: Minimap oben rechts zeigen").into(),
+                tr!("Map nach dem Teleport nicht gelesen").into(),
+                tr!("Seit dem letzten Ladebildschirm konnte der Tracker den Namen der Map unter der Minimap nicht lesen. Loot, Kills und EXP \
                  zählen beim Char weiter, aber für keine Map: lieber keine Map als die, die er verlassen hat. Sobald der Name wieder \
-                 lesbar ist, zählt alles wieder für die Map. Bitte die Minimap eingeblendet und unverdeckt lassen."
+                 lesbar ist, zählt alles wieder für die Map. Bitte die Minimap eingeblendet und unverdeckt lassen.")
                     .into(),
             ));
         }
@@ -7696,53 +7760,54 @@ impl Engine {
         let confirming = c.confirm && state == ClientState::Live;
         if visible && confirming && now - c.back_at >= NAME_HINT_AFTER {
             setting_hints.push((
-                "Name nicht lesbar: Charakterfenster offen lassen (Alt+V)".into(),
-                "Name nach dem Login nicht lesbar".into(),
-                "Nach der Char-Auswahl misst der Tracker erst weiter, wenn er den Namen im Charakterfenster gelesen hat: \
-                 es könnte ein anderer Char eingeloggt sein. Bitte das Charakterfenster (kleine Zeile oder großes Fenster, Alt+V schaltet um) offen lassen."
+                tr!("Name nicht lesbar: Charakterfenster offen lassen (Alt+V)").into(),
+                tr!("Name nach dem Login nicht lesbar").into(),
+                tr!("Nach der Char-Auswahl misst der Tracker erst weiter, wenn er den Namen im Charakterfenster gelesen hat: \
+                 es könnte ein anderer Char eingeloggt sein. Bitte das Charakterfenster (kleine Zeile oder großes Fenster, Alt+V schaltet um) offen lassen.")
                     .into(),
             ));
         }
         let control = if state == ClientState::Minimized {
-            (Tone::Quiet, "Fenster minimiert, wird nicht gelesen".to_string())
+            (Tone::Quiet, tr!("Fenster minimiert, wird nicht gelesen").to_string())
         } else if state == ClientState::Lobby {
-            (Tone::Quiet, "Misst weiter, sobald der Char im Spiel ist und sein Name gelesen wurde".to_string())
+            (Tone::Quiet, tr!("Misst weiter, sobald der Char im Spiel ist und sein Name gelesen wurde").to_string())
         } else if confirming {
-            (Tone::Quiet, "Wieder im Spiel, wartet auf den Namen im Charakterfenster".to_string())
+            (Tone::Quiet, tr!("Wieder im Spiel, wartet auf den Namen im Charakterfenster").to_string())
         } else if let Some(p) = c.display {
             (Tone::Bad, p.summary())
         } else if c.name.is_none() && self.ocr.is_none() {
-            (Tone::Bad, "Texterkennung von Windows fehlt, siehe Hinweis oben".to_string())
+            (Tone::Bad, tr!("Texterkennung von Windows fehlt, siehe Hinweis oben").to_string())
         } else if c.name.is_none() {
-            (Tone::Quiet, "Wartet auf Name und Level im Charakterfenster (Alt+V)".to_string())
+            (Tone::Quiet, tr!("Wartet auf Name und Level im Charakterfenster (Alt+V)").to_string())
         } else if st.bars.is_none() {
-            (Tone::Bad, "EXP-Balken nicht lesbar".to_string())
+            (Tone::Bad, tr!("EXP-Balken nicht lesbar").to_string())
         } else if let Some(h) = hint {
             (Tone::Warn, h.texts().0)
         } else if s.lines > 0 {
             let tol = self.cfg.tolerance_pct;
             let verdict = st.rt.verdict(table, st.level, tol);
             let off = |dev: f64| match verdict {
-                Verdict::Mismatch { level_hint: Some(l), .. } => format!("Kampfmeldung weicht {:+.0} % ab, passt zu Lv {}", dev * 100.0, l),
-                _ => format!("Kampfmeldung weicht {:+.0} % vom Balken ab", dev * 100.0),
+                Verdict::Mismatch { level_hint: Some(l), .. } => trf!("Kampfmeldung weicht {} % ab, passt zu Lv {}", format!("{:+.0}", dev * 100.0), l),
+                _ => trf!("Kampfmeldung weicht {} % vom Balken ab", format!("{:+.0}", dev * 100.0)),
             };
+            let signed = |pct: f64| grindwatch::i18n::decimal(&format!("{:+.1}", pct));
             // The bar against the lines of the last hour first (see `grindwatch::expratio`); before
             // that, all of the session.
             match (st.line_share, &verdict) {
                 // EXP/h stays what the lines show: a bigger window shows more of them.
-                (Some(sh), _) if sh.missing(tol) => (Tone::Warn, format!("Kampfmeldung verpasst Zeilen (Balken +{:.0} %): Fenster größer ziehen", (sh.ratio - 1.0) * 100.0)),
+                (Some(sh), _) if sh.missing(tol) => (Tone::Warn, trf!("Kampfmeldung verpasst Zeilen (Balken +{:.0} %): Fenster größer ziehen", (sh.ratio - 1.0) * 100.0)),
                 (Some(sh), _) if sh.excess(tol) => (Tone::Warn, off(1.0 / sh.ratio - 1.0)),
-                (Some(sh), _) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", (1.0 / sh.ratio - 1.0) * 100.0).replace('.', ",")),
-                (None, Verdict::Confirmed { dev, .. }) => (Tone::Good, format!("Kampfmeldung und Balken stimmen überein ({:+.1} %)", dev * 100.0).replace('.', ",")),
+                (Some(sh), _) => (Tone::Good, trf!("Kampfmeldung und Balken stimmen überein ({} %)", signed((1.0 / sh.ratio - 1.0) * 100.0))),
+                (None, Verdict::Confirmed { dev, .. }) => (Tone::Good, trf!("Kampfmeldung und Balken stimmen überein ({} %)", signed(dev * 100.0))),
                 (None, Verdict::Mismatch { dev, .. }) => (Tone::Warn, off(*dev)),
-                (None, Verdict::Collecting { .. }) => (Tone::Good, "Kampfmeldung wird gelesen, Abgleich mit dem Balken läuft".to_string()),
-                (None, Verdict::NoTable(l)) => (Tone::Warn, format!("Keine EXP-Tabelle für Lv {}", l)),
-                (None, Verdict::NoBar) => (Tone::Good, "Kampfmeldung wird gelesen, Balken verdeckt".to_string()),
+                (None, Verdict::Collecting { .. }) => (Tone::Good, tr!("Kampfmeldung wird gelesen, Abgleich mit dem Balken läuft").to_string()),
+                (None, Verdict::NoTable(l)) => (Tone::Warn, trf!("Keine EXP-Tabelle für Lv {}", l)),
+                (None, Verdict::NoBar) => (Tone::Good, tr!("Kampfmeldung wird gelesen, Balken verdeckt").to_string()),
             }
         } else if cons_ok {
-            (Tone::Good, "Balken doppelt gelesen, beide Werte gleich".to_string())
+            (Tone::Good, tr!("Balken doppelt gelesen, beide Werte gleich").to_string())
         } else {
-            (Tone::Warn, "Balken teilweise verdeckt".to_string())
+            (Tone::Warn, tr!("Balken teilweise verdeckt").to_string())
         };
         let at = |t: Instant| (chrono::Local::now() - chrono::Duration::milliseconds(Instant::now().saturating_duration_since(t).as_millis() as i64)).format("%H:%M").to_string();
         let frozen = still_hunting(kills.get(&c.id), c.autohunt, Instant::now());
@@ -7752,18 +7817,18 @@ impl Engine {
         let held = c.name.as_ref().is_some_and(|n| self.held.iter().any(|(e, _)| &e.char == n));
         let incident = watch.filter(|_| !held).and_then(|w| w.status(&|t| self.clock(t)));
         let hunt = match (state, frozen) {
-            (ClientState::Minimized, _) => (Tone::Quiet, "Fenster minimiert".to_string()),
+            (ClientState::Minimized, _) => (Tone::Quiet, tr!("Fenster minimiert").to_string()),
             // A fullscreen client's capture stands still: not a hanging client.
             (_, _) if c.display.is_some() => (Tone::Bad, c.display.map(|p| p.remedy()).unwrap_or_default()),
             // Until the box is gone, even when the picture behind it moves a little.
-            (_, _) if c.disconnected == Some(true) => (Tone::Bad, format!("Verbindung getrennt seit {}", at(c.box_since.unwrap_or_else(Instant::now)))),
+            (_, _) if c.disconnected == Some(true) => (Tone::Bad, trf!("Verbindung getrennt seit {}", at(c.box_since.unwrap_or_else(Instant::now)))),
             // A lobby screen may stand still: that is no hanging client.
             (ClientState::Lobby, _) => (Tone::Quiet, lobby.as_ref().map(|l| l.line.clone()).unwrap_or_default()),
-            (_, Some(_)) if c.out_of_game() => (Tone::Quiet, "Lädt oder nicht im Spiel".to_string()),
-            (_, _) if c.hangs => (Tone::Bad, format!("Client hängt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
+            (_, Some(_)) if c.out_of_game() => (Tone::Quiet, tr!("Lädt oder nicht im Spiel").to_string()),
+            (_, _) if c.hangs => (Tone::Bad, trf!("Client hängt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
             (_, _) if incident.is_some() => (Tone::Bad, incident.unwrap_or_default()),
-            (ClientState::Loading, _) => (Tone::Quiet, "Lädt (Teleport)".to_string()),
-            (ClientState::Live, _) if confirming => (Tone::Quiet, "Wieder im Spiel, liest den Namen".to_string()),
+            (ClientState::Loading, _) => (Tone::Quiet, tr!("Lädt (Teleport)").to_string()),
+            (ClientState::Live, _) if confirming => (Tone::Quiet, tr!("Wieder im Spiel, liest den Namen").to_string()),
             (ClientState::Live, _) => hunt_line(&st.rt.hunt.status(&self.hunt_cfg), c.autohunt, c.stuck_since, now, self.wall0, st.rt.hunt.last_gain),
         };
         CharView {
@@ -7865,9 +7930,12 @@ impl Engine {
             eta_exp_wide: level_eta.as_ref().is_some_and(|e| e.wide()),
             eta_spread: level_eta.as_ref().is_some_and(|e| e.spread),
             eta_basis: level_eta.as_ref().map(|e| e.basis()).unwrap_or_default(),
-            eta_pace: level_eta.as_ref().map(|e| e.pace.clone()).unwrap_or_default(),
+            eta_pace: level_eta.as_ref().map(|e| e.pace_shown.clone()).unwrap_or_default(),
             eta_calc: level_eta.as_ref().map(|e| (e.left, e.need, e.rate)),
-            eta_fill: level_eta.map(|e| e.fill).unwrap_or_default(),
+            eta_fill_window: level_eta.as_ref().is_some_and(|e| e.fill_window),
+            eta_fill_px: level_eta.as_ref().and_then(|e| e.fill_px),
+            eta_earlier: level_eta.as_ref().is_some_and(|e| e.earlier),
+            eta_fill: level_eta.map(|e| e.fill_shown).unwrap_or_default(),
             level_check: c.name.as_ref().and_then(|n| self.level_runs.recent.get(n)).map_or(Vec::new(), |v| v.iter().filter_map(|d| d.summary()).collect()),
             table_check: self.needs.check(st.level, &self.cfg.base_exp_table).map(|k| k.text(st.level)),
             level_quality_all: self.forecasts.quality_all(grindwatch::prognose::Kind::Level),
@@ -7889,7 +7957,7 @@ impl Engine {
             hunt,
             state,
             lobby,
-            card: watch.and_then(|w| w.recent_card(now)).map(|n| format!("Karte gefunden: {}", n)),
+            card: watch.and_then(|w| w.recent_card(now)).map(|n| trf!("Karte gefunden: {}", n)),
             cards: watch.map_or(Vec::new(), |w| w.cards().map(|(t, n)| (self.clock(*t), n.clone())).collect()),
             equip_win: c.equip_win.filter(|_| c.calc_ready()),
         }
@@ -8035,11 +8103,11 @@ impl Engine {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                     self.events.extend(w.lost(now, disconnected));
                 }
-                let name = c.name.clone().unwrap_or_else(|| "Ein Client".into());
+                let name = c.name.clone().unwrap_or_else(|| tr!("Ein Client").into());
                 self.alerts.push(if disconnected {
-                    format!("{}: Verbindung zum Server getrennt", name)
+                    trf!("{}: Verbindung zum Server getrennt", name)
                 } else {
-                    format!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
+                    trf!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
                 });
             }
         }
@@ -8070,13 +8138,15 @@ impl Engine {
         s.market_busy = market_busy;
         s.views = views;
         s.status = if self.wins.is_empty() {
-            "Kein Ragnarok-Client geöffnet".into()
+            tr!("Kein Ragnarok-Client geöffnet").into()
         } else if self.ocr.is_none() {
-            "Texterkennung nicht verfügbar".into()
+            tr!("Texterkennung nicht verfügbar").into()
         } else if named < self.wins.len() {
-            format!("{} Clients, {} erkannt", self.wins.len(), named)
+            trf!("{} Clients, {} erkannt", self.wins.len(), named)
+        } else if self.wins.len() == 1 {
+            tr!("1 Client erkannt").into()
         } else {
-            format!("{} Client{} erkannt", self.wins.len(), if self.wins.len() == 1 { "" } else { "s" })
+            trf!("{} Clients erkannt", self.wins.len())
         };
         s.alerts.append(&mut self.alerts);
     }
@@ -8343,15 +8413,15 @@ impl Engine {
             .map(|v| format!("{} ({})", v.name, v.hunt.1))
             .collect();
         if !others.is_empty() {
-            out.push(format!("Außerdem: {}", others.join(", ")));
+            out.push(trf!("Außerdem: {}", others.join(", ")));
         }
         let plan_on = self.notifier.as_ref().map_or(false, |n| n.state().cfg.wants(grindwatch::notify::Category::Plan));
         if !plan_message && plan_on {
             if let Some(r) = plan.first() {
                 let now = chrono::Local::now();
                 let at = |secs: f64| (now + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
-                let when = if r.until <= 60.0 { "jetzt".to_string() } else { format!("bis {}", at(r.until)) };
-                out.push(format!("Nächstes Entleeren {}: {}", when, r.chars.join(", ")));
+                let when = if r.until <= 60.0 { tr!("jetzt").to_string() } else { trf!("bis {}", at(r.until)) };
+                out.push(trf!("Nächstes Entleeren {}: {}", when, r.chars.join(", ")));
             }
         }
         out.join("\n")
@@ -8379,17 +8449,18 @@ impl Engine {
         let mut text = grindwatch::notify::overview(&lines, low_pct, &now.format("%H:%M").to_string(), &at);
         let plan = self.shared.lock().unwrap().plan.clone();
         if !plan.is_empty() {
-            text.push_str("\nStorage Plan (Inventare entleeren, so selten wie möglich an den PC):");
+            text.push('\n');
+            text.push_str(tr!("Storage Plan (Inventare entleeren, so selten wie möglich an den PC):"));
             for (k, r) in plan.iter().enumerate() {
                 let when = if r.until <= 60.0 {
-                    "jetzt".to_string()
+                    tr!("jetzt").to_string()
                 } else if r.from <= 60.0 {
-                    format!("bis {}", at(r.until))
+                    trf!("bis {}", at(r.until))
                 } else {
-                    format!("{} bis {}", at(r.from), at(r.until))
+                    trf!("{} bis {}", at(r.from), at(r.until))
                 };
-                let all = if r.everyone { " (einmal alle)" } else { "" };
-                let bed = if r.before_sleep { " (vor dem Schlafen)" } else { "" };
+                let all = if r.everyone { format!(" ({})", tr!("einmal alle")) } else { String::new() };
+                let bed = if r.before_sleep { format!(" ({})", tr!("vor dem Schlafen")) } else { String::new() };
                 text.push_str(&format!("\n{}. {}: {}{}{}", k + 1, when, r.chars.join(", "), all, bed));
             }
         }
@@ -8436,15 +8507,15 @@ impl Engine {
         let mut out = Vec::new();
         if self.ocr.is_none() {
             out.push(Notice {
-                title: grindwatch::ocrlang::MISSING_TITLE.into(),
-                body: format!("{} {}", self.ocr_error.clone().unwrap_or_default(), grindwatch::ocrlang::MISSING_STEPS),
-                action: Some(("Spracheinstellungen öffnen".into(), "ms-settings:regionlanguage".into())),
+                title: grindwatch::ocrlang::missing_title().into(),
+                body: format!("{} {}", self.ocr_error.clone().unwrap_or_default(), grindwatch::ocrlang::missing_steps()),
+                action: Some((tr!("Spracheinstellungen öffnen").into(), "ms-settings:regionlanguage".into())),
             });
         }
         if let Some(p) = &capture.problem {
             out.push(Notice {
-                title: "Spielfenster nur lesbar, solange sie sichtbar sind".into(),
-                body: format!(
+                title: tr!("Spielfenster nur lesbar, solange sie sichtbar sind").into(),
+                body: trf!(
                     "Windows liefert die Spielfenster nicht im Hintergrund ({}). Der Tracker liest sie deshalb vom Bildschirm: \
                      nur Spielfenster, die nicht minimiert und nicht von anderen Fenstern verdeckt sind. \
                      Abhilfe: Windows über Windows Update aktualisieren (Windows 10 ab Version 1903 oder Windows 11) und den Grafiktreiber aktuell halten.",
@@ -8455,11 +8526,12 @@ impl Engine {
         }
         if let Some((dir, e)) = &self.data_problem {
             out.push(Notice {
-                title: "Einstellungen werden nicht gespeichert".into(),
-                body: format!(
+                title: tr!("Einstellungen werden nicht gespeichert").into(),
+                body: trf!(
                     "Der Ordner {} lässt sich nicht beschreiben ({}). Der Tracker misst trotzdem, vergisst aber beim Beenden eigene Preise, Kill- und Loot-Summen. \
                      Bitte im Explorer prüfen, ob der Ordner schreibgeschützt ist (Rechtsklick, Eigenschaften).",
-                    dir, e
+                    dir,
+                    e
                 ),
                 action: None,
             });

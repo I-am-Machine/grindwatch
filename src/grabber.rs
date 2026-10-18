@@ -92,7 +92,7 @@ impl Grabber {
             let wgc = if grindwatch::win::wgc::Wgc::supported() {
                 grindwatch::win::wgc::Wgc::new()
             } else {
-                Err("Windows meldet, dass es hier keine Fensteraufnahme anbietet".into())
+                Err(grindwatch::tr!("Windows meldet, dass es hier keine Fensteraufnahme anbietet").into())
             };
             let unavailable = wgc.as_ref().err().cloned();
             Self {

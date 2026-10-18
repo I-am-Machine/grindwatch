@@ -16,6 +16,19 @@ pub enum IncidentKind {
 }
 
 impl IncidentKind {
+    /// The label in the player's language, for the alert banner (`label` stays German: the
+    /// autohunt protocol).
+    pub fn shown(&self) -> &'static str {
+        use crate::tr;
+        match self {
+            IncidentKind::NoExp => tr!("Keine EXP mehr"),
+            IncidentKind::Death => tr!("Tod erkannt"),
+            IncidentKind::RateDrop => tr!("EXP/h eingebrochen"),
+            IncidentKind::NotVisible => tr!("Spiel nicht sichtbar"),
+            IncidentKind::NoLoot => tr!("Keine Beute mehr (jagt ohne EXP)"),
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             IncidentKind::NoExp => "Keine EXP mehr",

@@ -1,5 +1,6 @@
 use grindwatch::imageops::{load_png_rgba, Rgba};
 use grindwatch::Ocr;
+use grindwatch::{tr, trf};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -628,26 +629,26 @@ pub fn selftest(ocr_lang: &str, data_dir: &std::path::Path) -> Vec<CheckResult> 
     let mut out: Vec<CheckResult> = Vec::new();
     let (vx, vy, vw, vh) = virtual_screen();
     match capture(vx, vy, 64.min(vw), 64.min(vh)) {
-        Ok(img) => out.push(("Bildschirm lesen".into(), img.w == 64.min(vw), format!("Desktop {}×{} lesbar (nur Pixel lesen)", vw, vh))),
-        Err(e) => out.push(("Bildschirm lesen".into(), false, e)),
+        Ok(img) => out.push((tr!("Bildschirm lesen").into(), img.w == 64.min(vw), trf!("Desktop {}×{} lesbar (nur Pixel lesen)", vw, vh))),
+        Err(e) => out.push((tr!("Bildschirm lesen").into(), false, e)),
     }
     let parser = ExpParser::new(&ParserConfig::default()).unwrap();
     let ok_parse = parser.parse("You gained 1,234,567 Base EXP and 89,012 Job EXP.") == Some(ExpGain { base: 1_234_567, job: 89_012 });
-    out.push(("EXP-Parser".into(), ok_parse, "Beispielzeile korrekt zerlegt".into()));
+    out.push((tr!("EXP-Parser").into(), ok_parse, tr!("Beispielzeile korrekt zerlegt").into()));
     ocr_thread_init();
     #[cfg(windows)]
     {
         use grindwatch::win::wgc::Wgc;
-        let capture = if Wgc::supported() { Wgc::new() } else { Err("Windows bietet hier keine Fensteraufnahme an".into()) };
+        let capture = if Wgc::supported() { Wgc::new() } else { Err(tr!("Windows bietet hier keine Fensteraufnahme an").into()) };
         out.push(match capture {
-            Ok(w) if w.border_removable => ("Fensteraufnahme".into(), true, "im Hintergrund, ohne gelben Rahmen".into()),
-            Ok(_) => ("Fensteraufnahme".into(), true, "im Hintergrund; Windows zeigt um gelesene Spielfenster einen gelben Rahmen".into()),
-            Err(e) => ("Fensteraufnahme".into(), false, format!("{}: Spielfenster nur lesbar, solange sie sichtbar sind", e)),
+            Ok(w) if w.border_removable => (tr!("Fensteraufnahme").into(), true, tr!("im Hintergrund, ohne gelben Rahmen").into()),
+            Ok(_) => (tr!("Fensteraufnahme").into(), true, tr!("im Hintergrund; Windows zeigt um gelesene Spielfenster einen gelben Rahmen").into()),
+            Err(e) => (tr!("Fensteraufnahme").into(), false, trf!("{}: Spielfenster nur lesbar, solange sie sichtbar sind", e)),
         });
     }
     match make_ocr(ocr_lang) {
         Ok(mut h) => {
-            out.push(("OCR-Engine".into(), true, h.info.clone()));
+            out.push((tr!("OCR-Engine").into(), true, h.info.clone()));
             #[cfg(windows)]
             let img = grindwatch::win::textrender::render_lines(
                 &[
@@ -669,28 +670,28 @@ pub fn selftest(ocr_lang: &str, data_dir: &std::path::Path) -> Vec<CheckResult> 
                             let gains: Vec<ExpGain> = lines.iter().filter_map(|l| parser.parse(l)).collect();
                             let ok = gains.contains(&ExpGain { base: 1_234_567, job: 89_012 })
                                 && gains.contains(&ExpGain { base: 48_215_300, job: 31_204_100 });
-                            out.push(("OCR-Erkennung".into(), ok, format!("{:?}", lines)));
+                            out.push((tr!("OCR-Erkennung").into(), ok, format!("{:?}", lines)));
                         }
-                        Err(e) => out.push(("OCR-Erkennung".into(), false, e)),
+                        Err(e) => out.push((tr!("OCR-Erkennung").into(), false, e)),
                     }
                 }
-                Err(e) => out.push(("OCR-Erkennung".into(), false, e)),
+                Err(e) => out.push((tr!("OCR-Erkennung").into(), false, e)),
             }
         }
-        Err(e) => out.push(("OCR-Engine".into(), false, format!("{} {}", e, grindwatch::ocrlang::MISSING_STEPS))),
+        Err(e) => out.push((tr!("OCR-Engine").into(), false, format!("{} {}", e, grindwatch::ocrlang::missing_steps()))),
     }
     let probe = data_dir.join(".schreibtest");
     let w = std::fs::create_dir_all(data_dir).and_then(|_| std::fs::write(&probe, b"ok"));
     let _ = std::fs::remove_file(&probe);
-    out.push(("Einstellungen speichern".into(), w.is_ok(), data_dir.display().to_string()));
+    out.push((tr!("Einstellungen speichern").into(), w.is_ok(), data_dir.display().to_string()));
     #[cfg(windows)]
     {
         let a = autostart_get();
-        out.push(("Autostart".into(), true, a.unwrap_or_else(|| "aus".into())));
+        out.push((tr!("Autostart").into(), true, a.unwrap_or_else(|| tr!("aus").into())));
         out.push((
-            "Startmenü".into(),
+            tr!("Startmenü").into(),
             true,
-            if start_menu_exists() { "Eintrag vorhanden".into() } else { "kein Eintrag".into() },
+            if start_menu_exists() { tr!("Eintrag vorhanden").into() } else { tr!("kein Eintrag").into() },
         ));
     }
     out

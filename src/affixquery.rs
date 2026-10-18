@@ -7,6 +7,8 @@
 //! "CRIT +5" and "Critical". A number is the least amount of that option, whatever its sign
 //! ("demon 10" finds "Damage Taken from Demon Monsters -10%"); with "%" only percentages count.
 
+use crate::trf;
+
 /// The amount of a number: without its sign, and whether it was a percentage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Amount {
@@ -170,9 +172,9 @@ pub fn matches<'a>(terms: &[Term], lines: impl IntoIterator<Item = &'a str>) -> 
     terms.iter().all(|t| lines.iter().any(|l| t.holds(l)))
 }
 
-/// The amount as written in German ("30", "1,5", "5 %").
+/// The amount as written in the player's language ("30", "1,5", "5 %").
 fn amount_text(a: Amount) -> String {
-    let n = if a.value.fract() == 0.0 { format!("{}", a.value as u64) } else { format!("{}", a.value).replace('.', ",") };
+    let n = if a.value.fract() == 0.0 { format!("{}", a.value as u64) } else { crate::i18n::decimal(&format!("{}", a.value)) };
     if a.percent {
         format!("{n} %")
     } else {
@@ -191,8 +193,8 @@ pub fn describe(terms: &[Term]) -> Option<String> {
         .map(|t| {
             let word = if CAPITALS.contains(&t.word.as_str()) { t.word.to_uppercase() } else { t.word.clone() };
             match (t.word.is_empty(), t.min) {
-                (true, Some(m)) => format!("irgendein Affix ab {}", amount_text(m)),
-                (_, Some(m)) => format!("{word} ab {}", amount_text(m)),
+                (true, Some(m)) => trf!("irgendein Affix ab {}", amount_text(m)),
+                (_, Some(m)) => trf!("{} ab {}", word, amount_text(m)),
                 _ => word,
             }
         })

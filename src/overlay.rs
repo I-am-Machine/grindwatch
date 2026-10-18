@@ -18,6 +18,7 @@ use grindwatch::imageops::Rgba;
 use grindwatch::storageplan::Run;
 use grindwatch::telegram::Cmd;
 use grindwatch::util::fmt_compact;
+use grindwatch::{tr, trf};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -211,8 +212,8 @@ fn status_line(hunt: &(Tone, String), autohunt: Option<bool>, full_secs: Option<
     }
     match full_secs {
         _ if autohunt == Some(false) => None,
-        Some(s) if s <= 0.0 => Some(("Inventar voll".into(), BAD)),
-        Some(s) if s < 1800.0 => Some((format!("Inventar voll in {}", duration_short(s)), if s < 600.0 { BAD } else { WARN })),
+        Some(s) if s <= 0.0 => Some((tr!("Inventar voll").to_string(), BAD)),
+        Some(s) if s < 1800.0 => Some((trf!("Inventar voll in {}", duration_short(s)), if s < 600.0 { BAD } else { WARN })),
         _ => None,
     }
 }
@@ -221,7 +222,7 @@ fn status_line(hunt: &(Tone, String), autohunt: Option<bool>, full_secs: Option<
 /// picked up, but the autopot frees it by itself).
 fn full_status(hunt: &(Tone, String), c: &CharView) -> Option<(String, Color32)> {
     if c.pots_over.is_some() && c.autohunt != Some(false) && !matches!(hunt.0, Tone::Bad | Tone::Warn) {
-        return Some(("Inventar voll durch Pots".into(), WARN));
+        return Some((tr!("Inventar voll durch Pots").to_string(), WARN));
     }
     status_line(hunt, c.autohunt, c.weight_full_secs)
 }
@@ -230,7 +231,7 @@ fn row(c: &CharView) -> Row {
     let exp = match c.base_per_h {
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED),
         Some(v) => (fmt_compact(v), BASE),
-        None => ("misst…".to_string(), MUTED),
+        None => (tr!("misst…").to_string(), MUTED),
     };
     // Not shown (the game shows the weight), but almost full is a warning.
     let heavy = c.weight.is_some_and(|w| matches!(weight_share(w, c).1, WARN | BAD));
@@ -256,8 +257,8 @@ fn row(c: &CharView) -> Row {
             inv_hint(c).map(|_| {
                 let s = match () {
                     _ if c.weight_hidden => inv_short(c),
-                    _ if c.pots_active || c.conv_on => "Inventar zu oder falscher Tab",
-                    _ => "Inventar zu",
+                    _ if c.pots_active || c.conv_on => tr!("Inventar zu oder falscher Tab"),
+                    _ => tr!("Inventar zu"),
                 };
                 (s.to_string(), WARN)
             })
@@ -266,7 +267,8 @@ fn row(c: &CharView) -> Row {
     let warn = status.is_some() || heavy || [&pots, &heal, &conv, &arrows].iter().any(|p| p.as_ref().is_some_and(|p| matches!(p.1, WARN | BAD)));
     Row {
         id: c.id,
-        name: c.name.clone(),
+        // Only drawn: the engine's placeholder while the name is read, in the player's language.
+        name: if c.name == crate::engine::UNNAMED { tr!("Name wird erkannt…").to_string() } else { c.name.clone() },
         avatar: c.avatar.clone(),
         minimized: c.state == ClientState::Minimized,
         exp,
@@ -320,7 +322,7 @@ fn plan_block(plan: &[Run], elapsed: f64, views: &[CharView], width: f32, clock:
             let (when, fg, bg) = run_when_at(from, until, k == 0, false, &clock);
             let mut side: Vec<String> = Vec::new();
             if k == 0 && until > 60.0 && from <= 60.0 {
-                side.push(format!("noch {}", duration_short(until)));
+                side.push(trf!("noch {}", duration_short(until)));
             }
             let reason = App::run_reason(r);
             if !reason.is_empty() {
@@ -344,7 +346,8 @@ fn plan_block(plan: &[Run], elapsed: f64, views: &[CharView], width: f32, clock:
     if runs.len() > 1 {
         height += PLAN_GAP + 2.0 + PLAN_LINE_H;
     }
-    let title = if runs.len() == 1 { format!("{} entleeren", first.inventories()) } else { "Inventare entleeren".to_string() };
+    // One run of one character: its inventory; else inventories (as `Run::inventories`).
+    let title = if runs.len() == 1 && first.chars.len() == 1 { tr!("Inventar entleeren") } else { tr!("Inventare entleeren") }.to_string();
     Some(PlanBlock { title, runs, rows, height })
 }
 
@@ -456,9 +459,9 @@ impl App {
         }
         let hidden = on && self.notifier.state().cfg.overlay.hidden;
         let tip = match (on, hidden) {
-            (true, true) => "Game-Overlay (ausgeblendet)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
-            (true, false) => "Game-Overlay (an)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
-            _ => "Game-Overlay\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein",
+            (true, true) => tr!("Game-Overlay (ausgeblendet)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein"),
+            (true, false) => tr!("Game-Overlay (an)\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein"),
+            _ => tr!("Game-Overlay\nEigene Fenster über dem Spiel, greifen nicht ins Spiel ein"),
         };
         let clicked = resp.on_hover_text(tip).clicked();
         // The header panels and pages close each other; another one opening closes ours.
@@ -506,10 +509,10 @@ impl App {
         ui.add_space(6.0);
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Game-Overlay").font(semi(15.0)).color(TEXT))
-                .on_hover_text("Eigene Fenster über dem Spiel, sie greifen nicht ins Spiel ein. Daneben kleine Knöpfe: das Auge blendet aus und ein, der Kreispfeil startet die Messung des Chars neu, am Kreuz ziehst du es an eine andere Stelle.");
+            ui.label(RichText::new(tr!("Game-Overlay")).font(semi(15.0)).color(TEXT))
+                .on_hover_text(tr!("Eigene Fenster über dem Spiel, sie greifen nicht ins Spiel ein. Daneben kleine Knöpfe: das Auge blendet aus und ein, der Kreispfeil startet die Messung des Chars neu, am Kreuz ziehst du es an eine andere Stelle."));
             ui.add_space(4.0);
-            if ui.checkbox(&mut o.on, RichText::new("Overlay anzeigen").font(reg(13.0)).color(TEXT)).changed() {
+            if ui.checkbox(&mut o.on, RichText::new(tr!("Overlay anzeigen")).font(reg(13.0)).color(TEXT)).changed() {
                 // Switched on: shown, also when it was folded away before.
                 o.hidden = false;
                 save = true;
@@ -517,8 +520,8 @@ impl App {
             if o.on && o.hidden {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(20.0);
-                    ui.label(RichText::new("Ausgeblendet, nur die kleinen Knöpfe sind zu sehen.").font(reg(12.0)).color(MUTED));
-                    if ui.add(egui::Button::new(RichText::new("Wieder einblenden").font(reg(12.0)))).clicked() {
+                    ui.label(RichText::new(tr!("Ausgeblendet, nur die kleinen Knöpfe sind zu sehen.")).font(reg(12.0)).color(MUTED));
+                    if ui.add(egui::Button::new(RichText::new(tr!("Wieder einblenden")).font(reg(12.0)))).clicked() {
                         o.hidden = false;
                         save = true;
                     }
@@ -537,9 +540,9 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     let choices = [
-                        ("Auf jedem Spielfenster", "Ein Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die kleinen Knöpfe daneben (Ausblenden, Messung neu starten, Verschieben). Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist."),
-                        ("Übersicht in einem Fenster", "Ein Fenster mit allen Chars untereinander, frei verschiebbar."),
-                        ("Beides", "Die Felder auf den Spielfenstern und die Übersicht."),
+                        (tr!("Auf jedem Spielfenster"), tr!("Ein Feld in jedem Spielfenster, das mit dem Fenster mitwandert. Klicks gehen durch ins Spiel, außer auf die kleinen Knöpfe daneben (Ausblenden, Messung neu starten, Verschieben). Es verschwindet, solange das Spielfenster minimiert oder an der Stelle verdeckt ist.")),
+                        (tr!("Übersicht in einem Fenster"), tr!("Ein Fenster mit allen Chars untereinander, frei verschiebbar.")),
+                        (tr!("Beides"), tr!("Die Felder auf den Spielfenstern und die Übersicht.")),
                     ];
                     for (k, (label, tip)) in choices.into_iter().enumerate() {
                         save |= ui.radio_value(&mut mode, k, RichText::new(label).font(reg(13.0)).color(TEXT)).on_hover_text(tip).changed();
@@ -553,9 +556,9 @@ impl App {
             };
             if o.per_client {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Platz im Spielfenster").font(reg(13.0)).color(TEXT));
+                    ui.label(RichText::new(tr!("Platz im Spielfenster")).font(reg(13.0)).color(TEXT));
                     // Dragged with the cross: "verschoben" until one of the places is picked again.
-                    let current = if o.offset.is_some() { "verschoben" } else { o.anchor.label() };
+                    let current = if o.offset.is_some() { tr!("verschoben") } else { o.anchor.label() };
                     egui::ComboBox::from_id_salt("overlay_anchor").selected_text(RichText::new(current).font(reg(13.0))).width(210.0).show_ui(ui, |ui| {
                         for a in OverlayAnchor::ALL {
                             if ui.selectable_label(o.offset.is_none() && o.anchor == a, RichText::new(a.label()).font(reg(13.0))).clicked() {
@@ -567,23 +570,23 @@ impl App {
                     });
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Ansicht").font(reg(13.0)).color(TEXT));
-                    save |= ui.radio_value(&mut o.compact, false, RichText::new("Karte").font(reg(13.0)).color(TEXT)).on_hover_text("Untereinander, mit Symbolen der Pots.").changed();
-                    save |= ui.radio_value(&mut o.compact, true, RichText::new("Eine Zeile").font(reg(13.0)).color(TEXT)).on_hover_text("Alles in einer schmalen Zeile, nur die wichtigste Warnung.").changed();
+                    ui.label(RichText::new(tr!("Ansicht")).font(reg(13.0)).color(TEXT));
+                    save |= ui.radio_value(&mut o.compact, false, RichText::new(tr!("Karte")).font(reg(13.0)).color(TEXT)).on_hover_text(tr!("Untereinander, mit Symbolen der Pots.")).changed();
+                    save |= ui.radio_value(&mut o.compact, true, RichText::new(tr!("Eine Zeile")).font(reg(13.0)).color(TEXT)).on_hover_text(tr!("Alles in einer schmalen Zeile, nur die wichtigste Warnung.")).changed();
                 });
                 // What the panels show: one switch each, lit while on. Shown at once in the game.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-                    ui.label(RichText::new("Zeigen").font(reg(13.0)).color(TEXT));
+                    ui.label(RichText::new(tr!("Zeigen")).font(reg(13.0)).color(TEXT));
                     let f = &mut o.fields;
                     for (on, label) in [
                         (&mut f.exp, "EXP/h"),
-                        (&mut f.level_up, "Level-Up"),
+                        (&mut f.level_up, tr!("Level-Up")),
                         (&mut f.zeny, "Zeny/h"),
                         (&mut f.kills, "Kills"),
-                        (&mut f.run, "Entleeren"),
-                        (&mut f.pots, "Pots"),
-                        (&mut f.warnings, "Warnungen"),
+                        (&mut f.run, tr!("Entleeren")),
+                        (&mut f.pots, tr!("Pots")),
+                        (&mut f.warnings, tr!("Warnungen")),
                     ] {
                         if Self::field_chip(ui, label, *on).clicked() {
                             *on = !*on;
@@ -593,17 +596,17 @@ impl App {
                 });
             }
             save |= ui
-                .checkbox(&mut o.calc_button, RichText::new("Rechner-Knopf am Ausrüstungsfenster").font(reg(13.0)).color(TEXT))
-                .on_hover_text("Solange im Spiel das Ausrüstungsfenster offen ist (Alt+Q), sitzt neben seiner Titelleiste ein kleiner Knopf „Rechner“. Er öffnet den Char im Landgris Rechner. Der Klick geht nicht ans Spiel, das Spielfenster behält den Fokus.")
+                .checkbox(&mut o.calc_button, RichText::new(tr!("Rechner-Knopf am Ausrüstungsfenster")).font(reg(13.0)).color(TEXT))
+                .on_hover_text(tr!("Solange im Spiel das Ausrüstungsfenster offen ist (Alt+Q), sitzt neben seiner Titelleiste ein kleiner Knopf „Rechner“. Er öffnet den Char im Landgris Rechner. Der Klick geht nicht ans Spiel, das Spielfenster behält den Fokus."))
                 .changed();
             if o.overview {
                 save |= ui
-                    .checkbox(&mut o.click_through, RichText::new("Übersicht durchklicken").font(reg(13.0)).color(TEXT))
-                    .on_hover_text("Klicks gehen durch die Übersicht ins Spiel. Zum Verschieben ausschalten, dann die Übersicht mit der Maus ziehen. Die Felder auf den Spielfenstern lassen Klicks immer durch.")
+                    .checkbox(&mut o.click_through, RichText::new(tr!("Übersicht durchklicken")).font(reg(13.0)).color(TEXT))
+                    .on_hover_text(tr!("Klicks gehen durch die Übersicht ins Spiel. Zum Verschieben ausschalten, dann die Übersicht mit der Maus ziehen. Die Felder auf den Spielfenstern lassen Klicks immer durch."))
                     .changed();
             }
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Deckkraft").font(reg(13.0)).color(TEXT));
+                ui.label(RichText::new(tr!("Deckkraft")).font(reg(13.0)).color(TEXT));
                 ui.spacing_mut().slider_width = 150.0;
                 // The rail has the panel's colour by default and would vanish in it.
                 ui.visuals_mut().widgets.inactive.bg_fill = LINE;
@@ -612,13 +615,13 @@ impl App {
                 save |= r.drag_stopped() || (r.changed() && !r.dragged());
             });
             save |= ui
-                .checkbox(&mut o.only_warnings, RichText::new("Nur Chars mit Warnung").font(reg(13.0)).color(TEXT))
-                .on_hover_text("Zeigt nur Chars, bei denen gerade etwas nicht stimmt: tot, Autohunt aus, keine EXP, Verbindung getrennt, Inventar fast voll oder zu, Pots knapp.")
+                .checkbox(&mut o.only_warnings, RichText::new(tr!("Nur Chars mit Warnung")).font(reg(13.0)).color(TEXT))
+                .on_hover_text(tr!("Zeigt nur Chars, bei denen gerade etwas nicht stimmt: tot, Autohunt aus, keine EXP, Verbindung getrennt, Inventar fast voll oder zu, Pots knapp."))
                 .changed();
             if o.overview
                 && ui
-                    .add(egui::Button::new(RichText::new("Position der Übersicht zurücksetzen").font(reg(12.0)).color(MUTED)).frame(false))
-                    .on_hover_text("Setzt die Übersicht wieder neben dieses Fenster, falls sie nicht mehr zu sehen ist.")
+                    .add(egui::Button::new(RichText::new(tr!("Position der Übersicht zurücksetzen")).font(reg(12.0)).color(MUTED)).frame(false))
+                    .on_hover_text(tr!("Setzt die Übersicht wieder neben dieses Fenster, falls sie nicht mehr zu sehen ist."))
                     .clicked()
             {
                 o.pos = None;
@@ -632,16 +635,16 @@ impl App {
                 self.overlay.moved = None;
                 save = true;
             }
-            ui.add(egui::Label::new(RichText::new("Das Spiel muss im Fenstermodus laufen: über Vollbild zeigt Windows keine anderen Fenster.").font(reg(11.5)).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(tr!("Das Spiel muss im Fenstermodus laufen: über Vollbild zeigt Windows keine anderen Fenster.")).font(reg(11.5)).color(MUTED)).wrap());
             // The Landgris calculator for one of the characters, in its own window over the game.
             ui.add_space(6.0);
             ui.separator();
-            ui.label(RichText::new("Landgris Rechner").font(semi(13.5)).color(TEXT));
+            ui.label(RichText::new(tr!("Landgris Rechner")).font(semi(13.5)).color(TEXT));
             let chars: Vec<(isize, String)> = self.shared.lock().unwrap().views.iter().filter(|v| !v.name.starts_with("Name wird")).map(|v| (v.id, v.name.clone())).collect();
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                 for (id, name) in &chars {
-                    if ui.add(egui::Button::new(RichText::new(name).font(reg(12.0)))).on_hover_text("Diesen Char im Landgris Rechner öffnen").clicked() {
+                    if ui.add(egui::Button::new(RichText::new(name).font(reg(12.0)))).on_hover_text(tr!("Diesen Char im Landgris Rechner öffnen")).clicked() {
                         self.open_calculator(*id);
                     }
                 }
@@ -922,7 +925,7 @@ impl App {
             let (a, b) = (close.shrink(4.5).left_top(), close.shrink(4.5).right_bottom());
             ui.painter().line_segment([a, b], Stroke::new(1.4, col));
             ui.painter().line_segment([Pos2::new(a.x, b.y), Pos2::new(b.x, a.y)], Stroke::new(1.4, col));
-            let tip = if o.per_client { "Übersicht ausblenden" } else { "Overlay ausschalten" };
+            let tip = if o.per_client { tr!("Übersicht ausblenden") } else { tr!("Overlay ausschalten") };
             if x.on_hover_text(tip).clicked() {
                 self.overview_off();
             }
@@ -934,14 +937,14 @@ impl App {
         match plan {
             Some(b) => self.plan_head(ui, &p, inner, b, head_w),
             None => {
-                let t = if o.click_through { "Grindwatch" } else { "Grindwatch · zum Verschieben ziehen" };
+                let t = if o.click_through { "Grindwatch" } else { tr!("Grindwatch · zum Verschieben ziehen") };
                 text(&p, Pos2::new(inner.left(), inner.top() + HEAD_H / 2.0), Align2::LEFT_CENTER, t, reg(11.0), MUTED, head_w);
             }
         }
         let mut y = inner.top() + plan.map_or(HEAD_H, |b| b.height) + HEAD_GAP;
         p.line_segment([Pos2::new(inner.left(), y - HEAD_GAP / 2.0), Pos2::new(inner.right(), y - HEAD_GAP / 2.0)], Stroke::new(1.0, LINE));
         if rows.is_empty() {
-            let (msg, color) = if total == 0 { ("Kein Ragnarok-Client gefunden", MUTED) } else { ("Alle Chars ohne Warnung", GOOD) };
+            let (msg, color) = if total == 0 { (tr!("Kein Ragnarok-Client gefunden"), MUTED) } else { (tr!("Alle Chars ohne Warnung"), GOOD) };
             let c = Pos2::new(inner.left() + 4.0, y + ROW_H / 2.0);
             if total > 0 {
                 p.circle_filled(c, 3.5, GOOD);
@@ -994,7 +997,7 @@ impl App {
             // Not click-through: a click on the name opens the character in the Landgris calculator.
             if !o.click_through {
                 let hit = ui.interact(name_rect.expand(2.0), ui.id().with(("overlay_calc", r.id)), Sense::click());
-                if hit.on_hover_text("Im Landgris Rechner öffnen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if hit.on_hover_text(tr!("Im Landgris Rechner öffnen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.open_calculator(r.id);
                 }
             }
