@@ -102,6 +102,29 @@ pub fn read_vitals(img: &Rgba) -> (Option<Vital>, Option<Vital>) {
     (read_line(img, HP_ROW), read_line(img, SP_ROW))
 }
 
+/// Where the "L" of the "Lv." line above the bars stands in `AREA` (its left edge and top row):
+/// the engine finds the bars by that line wherever the game draws them.
+pub const LEVEL_AT: (i32, i32) = (48, 7);
+
+/// Reads (HP, SP) of a whole client frame: at its top-left, else where the "Lv." line above the
+/// bars puts them (`LEVEL_AT`), as the engine reads them once it found that line. NinaAckermann's
+/// clients (1280 x 960, 18.10.2026) draw the whole box 17 px further right: read at the top-left,
+/// the frame's edge stands among the digits, and every diagnostic sheet said "nicht lesbar".
+pub fn read_frame(frame: &Rgba) -> (Option<Vital>, Option<Vital>) {
+    let (w, h) = AREA;
+    let at = |x: i32, y: i32| read_vitals(&frame.crop(x, y, w, h));
+    let first = at(0, 0);
+    if first.0.is_some() || first.1.is_some() {
+        return first;
+    }
+    let (hw, hh) = crate::rozero::HEADER;
+    crate::names::level_anchors(&frame.crop(0, 0, hw.min(frame.w), hh.min(frame.h)))
+        .into_iter()
+        .map(|(lx, ly)| at(lx as i32 - LEVEL_AT.0, ly as i32 - LEVEL_AT.1))
+        .find(|v| v.0.is_some() || v.1.is_some())
+        .unwrap_or(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +143,21 @@ mod tests {
         assert_eq!(read_vitals(&fixture("vitals_win2.png")), (v(1828, 2094), v(1108, 1108)));
         // The game's mouse cursor rests on both bars, left of the numbers.
         assert_eq!(read_vitals(&fixture("vitals_cursor.png")), (v(3121, 3121), v(477, 477)));
+    }
+
+    #[test]
+    fn the_bars_are_read_where_the_level_line_puts_them() {
+        crate::skip_without_fixtures!();
+        // NinaAckermann's PC (1280 x 960, 18./19.10.2026): the box with the bars 17 px further
+        // right than usual. At the top-left the frame's edge stands among the digits.
+        let v = |cur, max| Some(Vital { cur, max });
+        let nina = fixture("vitals_versetzt_1.png");
+        assert_eq!(read_vitals(&nina.crop(0, 0, AREA.0, AREA.1)), (None, None));
+        assert_eq!(read_frame(&nina), (v(1492, 1492), v(2, 80)));
+        assert_eq!(read_frame(&fixture("vitals_versetzt_3.png")), (v(1419, 1511), v(40, 83)));
+        assert_eq!(read_frame(&fixture("vitals_versetzt_2.png")), (v(2779, 3087), v(1039, 1065)));
+        // Where the bars are at the top-left, they are read there.
+        assert_eq!(read_frame(&fixture("vitals_win0.png")), (v(2918, 2918), v(841, 857)));
     }
 
     #[test]

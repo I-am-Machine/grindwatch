@@ -4,6 +4,9 @@ use std::collections::VecDeque;
 /// Not every monster drops, so pickups come unevenly: on 16.10.2026 Fiese_Hexe's in Western Cave
 /// Karu came a median 22 s apart, but 2 to 3 minutes several times.
 pub const LOOT_QUIET_MIN: f64 = 300.0;
+/// Loot picked up this long after the last EXP shows the hunt went on: "no EXP" counts from that
+/// pickup. A stalled autohunt picks up its last drops within seconds of its last kill.
+pub const LOOT_AFTER_EXP: f64 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentKind {
@@ -242,7 +245,10 @@ impl HuntMonitor {
                 self.start(IncidentKind::NoLoot, ll);
             }
         } else if let Some(lg) = self.last_gain {
-            if inp.readable && inp.now - lg > self.threshold(cfg) {
+            // Loot well after the last EXP: the hunt goes on, its EXP only not to be seen (a
+            // battle log that shows one kill again and again), and the pause counts from there.
+            let from = self.last_loot.filter(|l| *l - lg >= LOOT_AFTER_EXP).unwrap_or(lg);
+            if inp.readable && inp.now - from > self.threshold(cfg) {
                 self.start(IncidentKind::NoExp, lg);
             }
         }
@@ -475,6 +481,57 @@ mod tests {
         }
         assert!(!m.looting(&cfg));
         assert_eq!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoExp, 300.0));
+    }
+
+    /// NinaAckermann on 18.10.2026 18:22–18:47 in Geffen Field: her battle log showed one kill
+    /// again and again, so EXP came only with her bar's pixel steps (minutes apart), while her
+    /// weight rose almost every minute (what she picked up, read once a minute in her weight
+    /// log). Eight times "Keine EXP mehr" then; with the weight one.
+    #[test]
+    fn loot_between_rare_exp_keeps_the_hunt_going() {
+        let cfg = HuntConfig::default();
+        let clock = |hms: &str| {
+            let v: Vec<f64> = hms.split(':').map(|x| x.parse().unwrap()).collect();
+            v[0] * 3600.0 + v[1] * 60.0 + v[2]
+        };
+        let gains: Vec<f64> = ["18:25:41", "18:29:25", "18:33:04", "18:34:44", "18:37:10", "18:39:45", "18:41:54", "18:44:22", "18:46:29"].iter().map(|t| clock(t)).collect();
+        let weights: Vec<(f64, u32)> = [
+            ("18:22:28", 475), ("18:23:31", 479), ("18:24:34", 521), ("18:25:37", 535), ("18:26:40", 539), ("18:27:43", 551), ("18:28:46", 554),
+            ("18:29:49", 561), ("18:30:52", 574), ("18:31:55", 580), ("18:32:58", 589), ("18:34:01", 656), ("18:35:04", 735), ("18:36:07", 747),
+            ("18:37:10", 756), ("18:38:13", 763), ("18:39:16", 774), ("18:40:19", 782), ("18:41:22", 791), ("18:42:25", 800), ("18:43:28", 759),
+            ("18:44:31", 767), ("18:45:34", 759), ("18:46:37", 765),
+        ]
+        .iter()
+        .map(|(t, w)| (clock(t), *w))
+        .collect();
+        let play = |with_weight: bool| {
+            let mut m = HuntMonitor::default();
+            let start = clock("18:22:28") - 600.0;
+            let mut alerts = 0;
+            let mut last_w: Option<u32> = None;
+            let mut t = start;
+            while t <= clock("18:47:00") {
+                // Before: a kill every 6.4 s, as long as the kill thread saw her monsters die.
+                let gained = if t < clock("18:22:28") { ((t - start) / 6.4).fract() < 1.0 / 6.4 } else { gains.iter().any(|g| (t - g).abs() < 0.5) };
+                m.update(inp(t, gained), &cfg);
+                if let Some(&(_, w)) = weights.iter().find(|(wt, _)| (t - wt).abs() < 0.5) {
+                    if with_weight && last_w.is_some_and(|l| w > l) {
+                        m.loot(t, &cfg);
+                    }
+                    last_w = Some(w);
+                }
+                alerts += m.new_problem.is_some() as u32;
+                t += 1.0;
+            }
+            (alerts, m.status(&cfg))
+        };
+        assert_eq!(play(false).0, 8, "nur EXP: wie im Spiel achtmal „Keine EXP mehr“");
+        // One is left: 18:46:23, six seconds before her next EXP; the weight log's one row
+        // since the EXP before came 9 s after it (the tracker reads the weight every few
+        // seconds, the log keeps one read a minute).
+        let (alerts, status) = play(true);
+        assert_eq!(alerts, 1);
+        assert_eq!(status, HuntStatus::Ok);
     }
 
     /// Without any EXP since the start: loot over more than two minutes is hunting too.

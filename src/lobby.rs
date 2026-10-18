@@ -105,8 +105,7 @@ pub fn out_of_game(frame: &Rgba) -> bool {
 pub fn explain(frame: &Rgba) -> Vec<String> {
     let yes = |b: bool| if b { "ja" } else { "nein" };
     let vital = |v: Option<vitals::Vital>| v.map_or("nicht lesbar".to_string(), |v| format!("{} / {}", v.cur, v.max));
-    let (vw, vh) = vitals::AREA;
-    let (hp, sp) = vitals::read_vitals(&frame.crop(0, 0, vw.min(frame.w), vh.min(frame.h)));
+    let (hp, sp) = vitals::read_frame(frame);
     let (hw, hh) = crate::rozero::HEADER;
     let header = crate::names::read_header_exact(&frame.crop(0, 0, hw.min(frame.w), hh.min(frame.h)));
     let strip = frame.h >= STRIP_H && read_bars(&frame.crop(0, (frame.h - STRIP_H) as i32, frame.w, STRIP_H)).is_some();

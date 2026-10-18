@@ -91,7 +91,7 @@ const MARKET_OFF_LOADING_SECS: f64 = 20.0;
 const UI_SEARCH: f64 = 8.0;
 const UI_SEARCH_FULL: f64 = 45.0;
 /// Where the "L" of "Lv." sits in the small HUD line at its usual place.
-const HUD_L: (i32, i32) = (48, 7);
+const HUD_L: (i32, i32) = vitals::LEVEL_AT;
 /// A client without a name this long keeps pictures of its reads (`debug/name_*`), for a few
 /// seconds every `NAME_DIAG_EVERY`, at most `NAME_SAVES` per run.
 const NAME_DIAG_AFTER: f64 = 60.0;
@@ -1489,6 +1489,8 @@ struct Client {
     /// Its chat windows went to the market server this run because it looted without one item
     /// message read (`loot_report`).
     loot_reported: bool,
+    /// What it did since EXP last came in while it farms (`exp_report_due`).
+    exp_quiet: ExpQuiet,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -1546,6 +1548,9 @@ struct Client {
     /// Whether the character picks anything up while hunting (see `loot::LootWatch`), and
     /// whether the last view said it does not (its weight then stays out of the per-map log).
     loot_watch: loot::LootWatch,
+    /// The weight rose between two reads while autohunt ran, not yet taken by the tick: the char
+    /// picked something up (see `farm_weight`).
+    weight_up: bool,
     no_loot: bool,
     /// The last raw weight read, to confirm a big change by a second identical read.
     weight_raw: Option<(u32, u32)>,
@@ -1851,6 +1856,7 @@ impl Client {
             map_events: VecDeque::new(),
             map_reported: false,
             loot_reported: false,
+            exp_quiet: ExpQuiet::default(),
             label_at: None,
             minimap_at: None,
             toggles_at: None,
@@ -1880,6 +1886,7 @@ impl Client {
             weight_prev: None,
             weight_pots: false,
             loot_watch: Default::default(),
+            weight_up: false,
             no_loot: false,
             weight_raw: None,
             fc_prev: ForecastPrev::default(),
@@ -2927,6 +2934,18 @@ fn map_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, found: Opti
     r
 }
 
+/// Whether the weight rose since the last tick while the character farms (`up`, set by the
+/// weight reads and taken here): it picked something up, a sign of the hunt like a "You got …"
+/// line. Potions and arrows only take weight off, and buying, trading or the storage happen with
+/// autohunt off. NinaAckermann (18.10.2026, Geffen Field) showed why it counts: her battle log
+/// held only "1817' EXP received" three times (Job Lv. 50, so no job line), so a kill left its
+/// picture as it was, and while the kill thread saw no monster die, no EXP came for minutes. From
+/// 18:22 to 18:47 her weight rose almost every minute (475 to 898) while the overview said "Keine
+/// EXP mehr" eight times; her item messages are not in a window the tracker reads.
+fn farm_weight(up: &mut bool, farming: bool) -> bool {
+    std::mem::take(up) && farming
+}
+
 /// What came into the inventory between the accepted weight reads `before` and `now` (same
 /// maximum), counted only while the battle log is read (`reading`): potions and arrows only
 /// take weight off, so a rise is something picked up.
@@ -3128,29 +3147,11 @@ fn display_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, scale: 
     r
 }
 
-/// What client `c` (window `slot` of `clients`) tells the market server when it loots without
-/// one item message read (`marketreport::REASON_LOOT`): the character, its map, how long the
-/// battle log was read and what weight came in meanwhile, each chat window found (where, how
-/// many lines, whether its first tab is open, what it showed, whether EXP or items count from
-/// it) with the lines of its last read, and the picture of the windows and of the bottom left
-/// corner (`chat_picture`): none of a window read from the screen (`from_screen`), which could
-/// show another program in front of the game.
-fn loot_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, from_screen: bool, now: f64) -> marketreport::MarketReport {
+/// Each chat window of client `c`, for the reports: where, how many lines, whether its first tab
+/// is open, what it showed, whether EXP or items count from it, and the lines of its last read.
+fn chat_window_lines(c: &Client, now: f64) -> Vec<String> {
     use grindwatch::chatwins::Kind;
-    let st = &c.stats;
     let clean = |l: &str| l.chars().filter(|ch| !ch.is_control()).collect::<String>();
-    let state = vec![
-        format!("Client {slot} von {clients}: {}", c.name.as_deref().unwrap_or("?")),
-        format!("Map: {}, Autohunt an", c.map.as_deref().unwrap_or("keine")),
-        format!(
-            "Kampflog gelesen seit {:.0} min, keine einzige Item-Meldung („You got …“) gelesen; dabei Gewicht dazugekommen: {} (jetzt {})",
-            st.chat_since.map_or(0.0, |t| (now - t) / 60.0),
-            st.weight_rise,
-            c.weight.map_or("nicht gelesen".to_string(), |(w, m, _)| format!("{w} / {m}"))
-        ),
-        format!("EXP aus den Kampflog-Zeilen gezählt: {}", st.counted_base),
-        format!("Chatfenster gefunden: {}", c.chats.wins.len()),
-    ];
     let (exp_src, item_src) = c.chats.sources();
     let mut log = Vec::new();
     for (i, w) in c.chats.wins.iter().enumerate() {
@@ -3173,14 +3174,134 @@ fn loot_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, from_scree
             (false, true) => ", Items zählen von hier",
             (false, false) => "",
         };
+        let repeat = if w.repeating() { ", zeigt nur Wiederholungen eines Kills (ein weiterer ändert das Bild nicht)" } else { "" };
         log.push(format!(
-            "Fenster {}: x {x} y {y} ({ww} x {hh}), {} Zeilen, erster Tab vorn: {tab}, zeigt: {shows}, in 10 min {exp} EXP- und {items} Item-Zeilen, {}-mal gelesen{counts}",
+            "Fenster {}: x {x} y {y} ({ww} x {hh}), {} Zeilen, erster Tab vorn: {tab}, zeigt: {shows}, in 10 min {exp} EXP- und {items} Item-Zeilen, {}-mal gelesen{counts}{repeat}",
             i + 1,
             w.slots(),
             w.ocr_reads
         ));
         log.extend(w.last_lines().iter().map(|l| format!("  „{}“", clean(l))));
     }
+    log
+}
+
+/// What a farming character did since EXP last came in (read from its battle log or estimated),
+/// for the diagnostic picture of a hunt the tracker gets no EXP from (`exp_report_due`).
+#[derive(Clone, Copy, Debug, Default)]
+struct ExpQuiet {
+    /// Since when (`None`: not farming), the EXP counted then, the kill thread's count of
+    /// monsters hit then, and how often the weight rose since.
+    since: Option<f64>,
+    base: u64,
+    hits: Option<u64>,
+    weight_ups: u32,
+    /// The picture went this run.
+    sent: bool,
+}
+
+impl ExpQuiet {
+    /// One tick: whether it farms (autohunt on, in the game, its name confirmed), the EXP counted
+    /// so far, the kill thread's monsters hit, and whether its weight rose.
+    fn track(&mut self, now: f64, farming: bool, base: u64, hits: Option<u64>, weighed: bool) {
+        if !farming {
+            *self = ExpQuiet { sent: self.sent, ..ExpQuiet::default() };
+            return;
+        }
+        if self.since.is_none() || base != self.base {
+            *self = ExpQuiet { since: Some(now), base, hits, weight_ups: 0, sent: self.sent };
+            return;
+        }
+        self.hits = self.hits.or(hits);
+        self.weight_ups += weighed as u32;
+    }
+
+    /// Monsters the kill thread saw hit since, by its count `hits` now.
+    fn hit_since(&self, hits: Option<u64>) -> u64 {
+        match (self.hits, hits) {
+            (Some(a), Some(b)) => b.saturating_sub(a),
+            _ => 0,
+        }
+    }
+}
+
+/// Farming without EXP this long before the picture goes, and what must show meanwhile that it
+/// hunts: the weight rising this often, this many monsters hit, or the EXP bar moving.
+const EXP_QUIET_SECS: f64 = 600.0;
+const EXP_QUIET_WEIGHT_UPS: u32 = 3;
+const EXP_QUIET_HITS: u64 = 10;
+
+/// Whether client `c` sends its picture of farming without EXP now (`exp_report`):
+/// `EXP_QUIET_SECS` of autohunt in the game without one EXP line read or estimated, while its
+/// weight rose, the kill thread saw monsters hit or its EXP bar moved; once per client and run.
+/// NinaAckermann (18.10.2026) got no EXP from 18:22 to 18:47 while her weight rose, and her
+/// character nico none from 22:08 on for hours while the kill thread saw 44 monsters hit every
+/// quarter hour; neither sent anything that told why.
+fn exp_report_due(c: &Client, now: f64) -> bool {
+    let q = &c.exp_quiet;
+    let Some(since) = q.since else { return false };
+    let hunts = q.weight_ups >= EXP_QUIET_WEIGHT_UPS || q.hit_since(c.bar_seen) >= EXP_QUIET_HITS || c.stats.bar_moved_at.is_some_and(|t| t > since);
+    !q.sent && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts
+}
+
+/// The sheet of the picture of farming without EXP (`diagreport::REASON_EXP`, window `slot` of
+/// `clients`): the client as for every picture (`diag_state`), what showed it hunts since its last
+/// EXP, what the kill thread sees (`kills`), what the battle log brought so far and where EXP
+/// counts from, and each chat window with its last lines.
+fn exp_report(c: &Client, slot: usize, clients: usize, screen_read: bool, kills: Option<&killwatch::WinKills>, now: f64) -> Vec<String> {
+    let st = &c.stats;
+    let s = &st.rt.session;
+    let q = &c.exp_quiet;
+    let since = q.since.unwrap_or(now);
+    let mut lines = diag_state(c, slot, clients, screen_read, now);
+    lines.push(format!("Seit {:.0} min keine EXP gezählt (weder aus Kampflog-Zeilen noch geschätzt), Autohunt die ganze Zeit an", (now - since) / 60.0));
+    lines.push(format!(
+        "Seitdem: Gewicht {}-mal gestiegen (jetzt {}), Monster getroffen (Kill-Thread) {}, EXP-Balken bewegt: {}",
+        q.weight_ups,
+        c.weight.map_or("nicht gelesen".to_string(), |(w, m, _)| format!("{w} / {m}")),
+        q.hit_since(c.bar_seen),
+        if st.bar_moved_at.is_some_and(|t| t > since) { "ja" } else { "nein" }
+    ));
+    lines.push(match kills {
+        Some(k) => format!("Kill-Thread: Monster getroffen {}, davon sterbend gesehen {}, gerade {} Balken zu sehen, Kampfplatz zu {:.0} % unter Fenstern", k.total, k.died, k.visible, k.cover * 100.0),
+        None => "Kill-Thread: sieht dieses Fenster nicht".to_string(),
+    });
+    lines.push(format!(
+        "Kampflog bisher: {} Zeilen gelesen, {} geschätzt, {} EXP gezählt (davon {} geschätzt); Kills zählen aus {:?}, Share-Partner: {}",
+        s.lines,
+        s.est_lines,
+        s.base,
+        s.est_base,
+        c.kill_source,
+        c.partners.as_ref().map_or("noch nicht geprüft".to_string(), |p| if p.is_empty() { "keine".to_string() } else { p.join(", ") })
+    ));
+    lines.push(format!("Chatfenster: {}", c.chats.describe(now)));
+    lines.extend(chat_window_lines(c, now));
+    lines
+}
+
+/// What client `c` (window `slot` of `clients`) tells the market server when it loots without
+/// one item message read (`marketreport::REASON_LOOT`): the character, its map, how long the
+/// battle log was read and what weight came in meanwhile, each chat window found (where, how
+/// many lines, whether its first tab is open, what it showed, whether EXP or items count from
+/// it) with the lines of its last read, and the picture of the windows and of the bottom left
+/// corner (`chat_picture`): none of a window read from the screen (`from_screen`), which could
+/// show another program in front of the game.
+fn loot_report(c: &Client, slot: usize, clients: usize, frame: &Rgba, from_screen: bool, now: f64) -> marketreport::MarketReport {
+    let st = &c.stats;
+    let state = vec![
+        format!("Client {slot} von {clients}: {}", c.name.as_deref().unwrap_or("?")),
+        format!("Map: {}, Autohunt an", c.map.as_deref().unwrap_or("keine")),
+        format!(
+            "Kampflog gelesen seit {:.0} min, keine einzige Item-Meldung („You got …“) gelesen; dabei Gewicht dazugekommen: {} (jetzt {})",
+            st.chat_since.map_or(0.0, |t| (now - t) / 60.0),
+            st.weight_rise,
+            c.weight.map_or("nicht gelesen".to_string(), |(w, m, _)| format!("{w} / {m}"))
+        ),
+        format!("EXP aus den Kampflog-Zeilen gezählt: {}", st.counted_base),
+        format!("Chatfenster gefunden: {}", c.chats.wins.len()),
+    ];
+    let mut log = chat_window_lines(c, now);
     let png = if from_screen {
         log.push(SCREEN_NO_PICTURE.to_string());
         None
@@ -4168,6 +4289,8 @@ struct Engine {
     /// sent this run (`DIAG_BLIPS`, `DIAG_OUTS`).
     diag_blips: usize,
     diag_outs: usize,
+    /// Diagnostic pictures of farming without EXP sent this run (`DIAG_EXPS`).
+    diag_exps: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
     display_reports: usize,
     /// The names the windows showed before the tracker restarted, still to be taken over
@@ -4205,6 +4328,8 @@ const WHOLE_FRAMES: usize = 300;
 /// for a lobby screen, and of minutes out of the game with words of no lobby screen.
 const DIAG_BLIPS: usize = 4;
 const DIAG_OUTS: usize = 2;
+/// Diagnostic pictures per run of a character farming without EXP (`exp_report_due`).
+const DIAG_EXPS: usize = 3;
 /// A lobby picture counts as such a moment when the HUD was seen this shortly before, and goes
 /// when the HUD is back within `DIAG_BACK_SECS` (a real lobby screen takes longer than
 /// `lobby::START_SECS` and so never goes this way); out of the game this long, a picture goes.
@@ -4318,6 +4443,7 @@ impl Engine {
             loot_reports: 0,
             diag_blips: 0,
             diag_outs: 0,
+            diag_exps: 0,
             display_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
@@ -5662,6 +5788,7 @@ impl Engine {
         } else if let Some((cur, max)) = weight_read {
             c.loot_watch.weight(now, cur);
             c.stats.weight_rise += weight_rise(c.weight, (cur, max), c.stats.chat_since.is_some());
+            c.weight_up |= weight_rise(c.weight, (cur, max), true) > 0;
         }
         if let Some((cur, max)) = weight_read {
             let was = c.weight.map_or(0.0, |w| w.0 as f64 / w.1.max(1) as f64);
@@ -5716,6 +5843,16 @@ impl Engine {
             self.loot_reports += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
             grindwatch::market::market_report(loot_report(c, slot, n_clients, &frame, self.grabber.screen_read(id) || foreign_look, now));
+        }
+        // Farming without any EXP coming in: once, the whole picture with what the battle log and
+        // the kill thread made of it (`exp_report`).
+        if self.diag_exps < DIAG_EXPS && exp_report_due(c, now) {
+            c.exp_quiet.sent = true;
+            self.diag_exps += 1;
+            let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+            let kills = self.kills.lock().unwrap().wins.get(&id).cloned();
+            let lines = exp_report(c, slot, n_clients, self.grabber.screen_read(id), kills.as_ref(), now);
+            diag_queue(slot, self.grabber.screen_read(id) || foreign_look, grindwatch::diagreport::REASON_EXP, frame.clone(), lines);
         }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
@@ -7429,6 +7566,9 @@ impl Engine {
         while st.loot_times.front().map_or(false, |l| l.0 < now - RATE_WINDOW - 60.0) {
             st.loot_times.pop_front();
         }
+        // The weight rose while it farms: something picked up, read or not (`farm_weight`).
+        let weighed = farm_weight(&mut c.weight_up, farming);
+        let looted = looted || weighed;
         // Without EXP the loot shows the hunt goes on (the status line, see `HuntMonitor::loot`).
         if looted {
             st.rt.hunt.loot(now, &self.hunt_cfg);
@@ -7442,6 +7582,9 @@ impl Engine {
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
         c.note_extra(now, &est_vals);
+        let base = c.stats.rt.session.base;
+        let hunting = farming && !c.out_of_game() && !c.loading && !c.confirm;
+        c.exp_quiet.track(now, hunting, base, bar_total, weighed);
         if c.switch.is_none() {
             let (kills, secs) = (c.kill_total.saturating_sub(before.0), c.kill_total_secs - before.1);
             match c.doubt.as_mut() {
@@ -10360,6 +10503,66 @@ mod tests {
         assert_eq!(bare.log.last().map(String::as_str), Some(SCREEN_NO_PICTURE));
         c.loot_reported = true;
         assert!(!loot_report_due(&c, 1200.0), "once per run");
+    }
+
+    /// A weight rise while farming is a sign of the hunt, taken once; without autohunt none.
+    #[test]
+    fn a_weight_rise_while_farming_counts_once() {
+        let mut up = true;
+        assert!(farm_weight(&mut up, true));
+        assert!(!farm_weight(&mut up, true), "taken");
+        up = true;
+        assert!(!farm_weight(&mut up, false), "autohunt off: buying, trading, the storage");
+        assert!(!up);
+    }
+
+    /// Farming ten minutes without EXP (NinaAckermann, 18.10.2026 18:22: her battle log showed
+    /// one kill again and again, the kill thread saw no monster die): once per client and run the
+    /// whole picture goes, with what showed the hunt, the kill thread's counts and the windows.
+    #[test]
+    fn farming_without_exp_sends_one_picture() {
+        let mut c = hunting("NinaAckermann");
+        c.map = Some("Geffen Field (gef_fild09)".into());
+        c.stats.rt.session.base = 5000;
+        c.exp_quiet.track(0.0, true, 5000, Some(40), false);
+        for t in 1..=700 {
+            c.exp_quiet.track(t as f64, true, 5000, Some(40), t % 60 == 0);
+        }
+        assert_eq!(c.exp_quiet.weight_ups, 11);
+        assert!(!exp_report_due(&c, 599.0));
+        assert!(exp_report_due(&c, 700.0));
+        // Nothing that shows it hunts: a character standing in the field sends nothing.
+        let mut idle = c.exp_quiet;
+        idle.weight_ups = 0;
+        let mut still = hunting("NinaAckermann");
+        still.exp_quiet = idle;
+        assert!(!exp_report_due(&still, 700.0));
+        // The kill thread saw monsters hit: that shows it too (nico, 18.10.2026 from 22:08).
+        still.bar_seen = Some(55);
+        assert!(exp_report_due(&still, 700.0));
+        // EXP came in: it starts over.
+        c.exp_quiet.track(701.0, true, 6817, Some(40), false);
+        assert!(!exp_report_due(&c, 1200.0));
+        // Autohunt off: nothing farms.
+        c.exp_quiet.track(1300.0, false, 6817, Some(40), true);
+        assert_eq!(c.exp_quiet.since, None);
+        let kills = killwatch::WinKills { total: 312, died: 4, visible: 1, cover: 0.31, still_since: None };
+        let lines = exp_report(&still, 1, 3, false, Some(&kills), 700.0);
+        let sheet = lines.join("\n");
+        for want in [
+            "Client 1 von 3, Char: NinaAckermann",
+            "Seit 12 min keine EXP gezählt",
+            "Monster getroffen (Kill-Thread) 15",
+            "Kill-Thread: Monster getroffen 312, davon sterbend gesehen 4, gerade 1 Balken zu sehen, Kampfplatz zu 31 % unter Fenstern",
+            "Kampflog bisher: 0 Zeilen gelesen",
+            "Chatfenster: [",
+        ] {
+            assert!(sheet.contains(want), "{want}\n{sheet}");
+        }
+        let r = grindwatch::diagreport::DiagReport { install: "f19f7ab0a2b2465a8aea86bf43fbaa03".into(), ..grindwatch::diagreport::DiagReport::new(grindwatch::diagreport::REASON_EXP, 1, (1280, 960), &lines) };
+        assert!(r.check().is_ok(), "the server takes it");
+        still.exp_quiet.sent = true;
+        assert!(!exp_report_due(&still, 700.0), "once per run");
     }
 
     /// -Sandra- at 130 % (18.10.2026): two looks in a row that told her dark cave "100 %" took

@@ -54,11 +54,15 @@ pub const REASON_BLIP: &str = "lobby-kurz";
 pub const REASON_OUT: &str = "nicht-im-spiel";
 /// Once a day per character: the window while it plays, the player's layout.
 pub const REASON_DAY: &str = "tagesbild";
+/// A character farming for 10 minutes without one EXP line read or estimated, while its weight
+/// rose, monsters were hit or its EXP bar moved: the battle log and what the kill thread sees.
+pub const REASON_EXP: &str = "exp-fehlt";
 /// Every reason with what it means, for the server's sheet.
 pub const REASONS: &[(&str, &str)] = &[
     (REASON_BLIP, "für einen Moment als Lobby- oder Ladebild gezählt, kurz danach wieder im Spiel"),
     (REASON_OUT, "seit einer Minute als „nicht im Spiel“ gezählt, die Texte des Bildes sagen aber keinen Login und keine Char-Auswahl"),
     (REASON_DAY, "Tagesbild: der Char beim Spielen, einmal am Tag"),
+    (REASON_EXP, "jagt seit 10 Minuten mit Autohunt, aber keine EXP kam an (weder gelesen noch geschätzt), obwohl das Gewicht stieg, Monster getroffen wurden oder der EXP-Balken wuchs"),
 ];
 
 /// One report (`POST` [`PATH`]).

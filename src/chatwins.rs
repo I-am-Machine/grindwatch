@@ -1245,6 +1245,29 @@ mod tests {
     }
 
     #[test]
+    fn one_line_per_kill_repeated_counts_from_the_deaths() {
+        // NinaAckermann (18.10.2026, Geffen Field): Job Lv. 50, so a kill prints only its base
+        // line; her battle log shows three lines, all "1817' EXP received", a kill every 6.4 s.
+        // No kill changes the picture: each death the kill thread sees stands for one.
+        let p = parser();
+        const NINA: Rect = (4, 840, 580, 55);
+        let mut g = Game::new(0);
+        for _ in 0..3 {
+            g.s.push(NINA, "1817' EXP received");
+        }
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[NINA], |_| None);
+        assert_eq!(g.play(&mut cw, NINA, &[], 10.0, &p), (0, 0, 0));
+        assert!(cw.wins[0].repeating());
+        let events: Vec<(f64, Ev)> = (0..50).flat_map(|k| [(k as f64 * 6.4 + 1.5, Ev::Line("1817' EXP received")), (k as f64 * 6.4 + 1.8, Ev::Death)]).collect();
+        assert_eq!(g.play(&mut cw, NINA, &events, 340.0, &p), (0, 50 * 1817, 0));
+        // Kills whose monsters the kill thread does not see die (behind a window) add nothing:
+        // the picture stays as it is.
+        let events: Vec<(f64, Ev)> = (0..20).map(|k| (k as f64 * 6.4 + 1.5, Ev::Line("1817' EXP received"))).collect();
+        assert_eq!(g.play(&mut cw, NINA, &events, 140.0, &p), (0, 0, 0));
+    }
+
+    #[test]
     fn a_kill_read_cut_short_at_first_sight_is_a_kill() {
         // Its lines first read with something over them: fragments of lines the window showed.
         let p = parser();
