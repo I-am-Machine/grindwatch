@@ -367,6 +367,8 @@ pub struct OverlayConfig {
 #[serde(default)]
 pub struct OverlayFields {
     pub exp: bool,
+    /// EXP/h of the last 5 minutes, beside the 15 minutes of `exp`.
+    pub exp_short: bool,
     pub level_up: bool,
     pub zeny: bool,
     pub kills: bool,
@@ -379,7 +381,7 @@ pub struct OverlayFields {
 
 impl Default for OverlayFields {
     fn default() -> Self {
-        Self { exp: true, level_up: true, zeny: true, kills: true, run: true, pots: true, warnings: true }
+        Self { exp: true, exp_short: true, level_up: true, zeny: true, kills: true, run: true, pots: true, warnings: true }
     }
 }
 

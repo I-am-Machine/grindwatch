@@ -1,6 +1,6 @@
 //! The panels on the game windows: one window of the tracker's own per game client, placed
 //! inside that client's window and moving with it. A panel shows what the game itself does not:
-//! EXP/h, the time to the next level, Zeny/h and kills per hour, the character's next storage
+//! EXP/h (also over the last 5 minutes), the time to the next level, Zeny/h and kills per hour, the character's next storage
 //! run, the potions the autopot drinks with how long they last, and warnings while something is
 //! wrong; each of them can be switched off (`OverlayFields`). HP, SP and the weight are left out,
 //! the game shows them itself. "Kompakt" puts the same in a single line.
@@ -20,7 +20,7 @@
 //! of them), so ten panels stay cheap. A small watcher thread polls the game windows' places and
 //! wakes the main window only when one moved, was minimized or got covered.
 //!
-//! Beside each panel sit its small buttons (see `overlay_handle.rs`): the eye folds all panels
+//! Beside each panel sit its small buttons in a row (see `overlay_handle.rs`): the eye folds all panels
 //! away and back, the cross drags them to another place, the same in every game window, and the
 //! circular arrow starts the character's measurement over, like "Messung neu starten" in its
 //! view. A second click within `RESET_CONFIRM` confirms it; until then the arrow is lit, and a
@@ -57,9 +57,10 @@ const KEEPER_TITLE: &str = "Grindwatch Overlay · Wache";
 const FULL_W: f32 = 304.0;
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
-/// The four figures at the top, label over value; EXP/h, the most important, wider and larger.
-/// Together as wide as the card inside its padding.
-const STAT_W: [f32; 4] = [88.0, 64.0, 60.0, 72.0];
+/// The figures at the top, label over value: EXP/h (the most important, wider and larger), time to
+/// the level-up, Zeny/h, kills per hour, and EXP/h of the last 5 minutes. The first four together
+/// are as wide as the card inside its padding; the fifth widens the card (see `card_width`).
+const STAT_W: [f32; 5] = [88.0, 64.0, 60.0, 72.0, 78.0];
 const STAT_GAP: f32 = 4.0;
 const STATS_H: f32 = 31.0;
 /// Space around the line under the figures.
@@ -99,7 +100,7 @@ const COMPACT_ICON: f32 = 18.0;
 /// A thin upright line with room on both sides, between the groups of the line.
 const SEP: f32 = 15.0;
 const COMPACT_WARN_MAX: f32 = 200.0;
-const COMPACT_MAX: f32 = 520.0;
+const COMPACT_MAX: f32 = 600.0;
 /// The calculator button (points), and its gap to the equipment window (screen pixels, like the
 /// window itself). Its tip below it: the text, its font, padding and height.
 const BUTTON_W: f32 = 84.0;
@@ -155,7 +156,7 @@ const BELOW_MINIMAP: i32 = 256;
 const WATCH_SLOW: Duration = Duration::from_millis(120);
 const WATCH_FAST: Duration = Duration::from_millis(33);
 
-/// One of the four figures at the top of a panel.
+/// One of the figures at the top of a panel.
 #[derive(Clone, Debug, PartialEq)]
 struct Stat {
     label: &'static str,
@@ -243,13 +244,21 @@ impl Panel {
     }
 }
 
-/// The four figures: EXP/h, time to the level-up, Zeny/h and kills per hour (the count while
-/// there is no rate yet). Out of the game (character select) the values are from before: muted.
+/// The figures: EXP/h (the last 15 minutes) and beside it the last 5 minutes, time to the
+/// level-up, Zeny/h and kills per hour (the count while there is no rate yet). Out of the game
+/// (character select) the values are from before: muted.
 fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     let exp = match c.base_per_h {
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
         Some(v) => (fmt_compact(v), BASE),
         None => (measuring().to_string(), MUTED),
+    };
+    // Only from the battle log; a rate guessed from the bar's steps has no 5 minutes: "–".
+    let short = match c.base_per_h_short {
+        Some(v) if c.short_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
+        Some(v) => (fmt_compact(v), BASE),
+        None if c.base_per_h.is_none() => (measuring().to_string(), MUTED),
+        None => ("–".to_string(), MUTED),
     };
     let level_up = match (level_up_text(c, true), c.base_per_h) {
         (Some(t), _) => (t, TEXT),
@@ -270,8 +279,20 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     };
     let stale = c.lobby.is_some();
     let stat = |k: usize, label: &'static str, (value, color): (String, Color32)| Stat { label, value, color: if stale { MUTED } else { color }, width: STAT_W[k], big: k == 0 };
-    let all = [(f.exp, stat(0, "EXP/h", exp)), (f.level_up, stat(1, tr!("Level-Up in", "Overlay"), level_up)), (f.zeny, stat(2, "Zeny/h", zeny)), (f.kills, stat(3, kills_label, kills))];
+    let all = [
+        (f.exp, stat(0, "EXP/h", exp)),
+        (f.exp_short, stat(4, tr!("EXP/h 5 Min"), short)),
+        (f.level_up, stat(1, tr!("Level-Up in", "Overlay"), level_up)),
+        (f.zeny, stat(2, "Zeny/h", zeny)),
+        (f.kills, stat(3, kills_label, kills)),
+    ];
     all.into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect()
+}
+
+/// Width of the card: the figures switched on share the room inside its padding, all five need
+/// more than the usual width.
+fn card_width(stats: &[Stat]) -> f32 {
+    (stats.iter().map(|s| s.width).sum::<f32>() + 2.0 * PAD_X).max(FULL_W)
 }
 
 /// This character's next storage run, if the plan has one for it. `elapsed`: seconds since the
@@ -1109,10 +1130,11 @@ impl App {
         }
         let f = &o.fields;
         let keep = if !f.warnings { 0 } else if o.compact { 1 } else { MAX_WARNINGS };
+        let stats = stats(c, f);
         let mut panel = Panel {
             compact: o.compact,
-            width: FULL_W,
-            stats: stats(c, f),
+            width: card_width(&stats),
+            stats,
             run: run.filter(|_| f.run),
             pots: if f.pots { pots } else { Vec::new() },
             warnings: warnings(c).into_iter().take(keep).collect(),
@@ -1195,8 +1217,9 @@ impl App {
                         panel: (px(p.size().x, k), px(p.size().y, k)),
                         handle: (px(strip.x, kh), px(strip.y, kh)),
                         gap: (handle::GAP * k).round() as i32,
-                        // Level with the panel's top: the figures sit there.
-                        dy: 0,
+                        // A row beside the panel's top, where the figures sit: centred on the
+                        // single line, which is about as high.
+                        dy: ((COMPACT_H - strip.y) / 2.0 * kh).round() as i32,
                     }),
                     button: equip.map(|win| ButtonAsk { size: (px(button_w, bk), px(BUTTON_H, bk)), tip: (px(calc_tip.x, tk), px(calc_tip.y, tk)), win }),
                 }
@@ -1446,32 +1469,37 @@ mod tests {
     #[test]
     fn buttons_beside_the_panel() {
         let a = area(100, 50, 1920, 1440);
-        let s = Sizes { panel: (304, 120), handle: (22, 62), gap: 3, dy: 0 };
-        // Right of the panel, level with its top.
-        assert_eq!(handle_place(a, (900, 56), s), (900 + 304 + 3, 56));
+        // The three buttons in a row, centred on the single line's height.
+        let s = Sizes { panel: (304, 120), handle: (62, 22), gap: 3, dy: 2 };
+        // Right of the panel, beside its top.
+        assert_eq!(handle_place(a, (900, 56), s), (900 + 304 + 3, 58));
         // At the right edge of the game window: left of the panel.
         let right = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
-        assert_eq!(handle_place(a, right, s), (right.0 - 3 - 22, right.1));
+        assert_eq!(handle_place(a, right, s), (right.0 - 3 - 62, right.1 + 2));
         // Never outside the game window, also at its bottom edge.
-        assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 62);
+        assert_eq!(handle_place(a, (100, 50 + 1440 - 20), s).1, 50 + 1440 - 22);
+        // Beside the single line: the row no higher than the line, level with it.
+        let line = Sizes { panel: (380, COMPACT_H as u32), ..s };
+        let at = handle_place(a, (900, 56), line);
+        assert!(at.1 >= 56 && at.1 + 22 <= 56 + COMPACT_H as i32, "{at:?}");
     }
 
     #[test]
     fn tip_under_the_arrow_beside_the_panel() {
         let a = area(100, 50, 1920, 1440);
-        let s = Sizes { panel: (304, 120), handle: (22, 62), gap: 3, dy: 0 };
+        let s = Sizes { panel: (304, 120), handle: (62, 22), gap: 3, dy: 2 };
         let tip = (260, 22);
         // The strip right of the panel: the tip below the strip, reaching right.
         let pos = (900, 56);
         let strip = handle_place(a, pos, s);
         let win = (pos.0 - a.x, pos.1 - a.y, 304, 120);
-        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0, strip.1 + 62 + TIP_GAP));
+        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0, strip.1 + 22 + TIP_GAP));
         // At the right edge the strip stands left of the panel: the tip reaches left, away from it.
         let pos = place(Place::Anchor(OverlayAnchor::TopRight), a, s.panel);
         let strip = handle_place(a, pos, s);
-        assert_eq!(strip, (pos.0 - 3 - 22, pos.1));
+        assert_eq!(strip, (pos.0 - 3 - 62, pos.1 + 2));
         let win = (pos.0 - a.x, pos.1 - a.y, 304, 120);
-        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0 + 22 - 260, strip.1 + 62 + TIP_GAP));
+        assert_eq!(tip_place(a, win, strip, s.handle, tip), (strip.0 + 62 - 260, strip.1 + 22 + TIP_GAP));
     }
 
     #[test]
@@ -1596,6 +1624,21 @@ mod tests {
     }
 
     #[test]
+    fn the_five_minutes_widen_the_card() {
+        // Four figures or fewer: the usual card, they share its width.
+        assert_eq!(card_width(&four()), FULL_W);
+        assert_eq!(card_width(&four()[..2]), FULL_W);
+        assert_eq!(card_width(&[]), FULL_W);
+        // EXP/h of the last 5 minutes on top: each figure keeps its width, the card grows by it.
+        let mut five = four();
+        five.insert(1, stat(4, "EXP/h 5 Min", "9,40 Mio", BASE));
+        assert_eq!(card_width(&five), FULL_W + STAT_W[4]);
+        // Without the 15 minutes the four still fit the usual card.
+        five.remove(0);
+        assert_eq!(card_width(&five), FULL_W);
+    }
+
+    #[test]
     fn compact_line_is_as_wide_as_its_content() {
         // Every character 7 points wide.
         let measure = |s: &str, _: FontId| s.chars().count() as f32 * 7.0;
@@ -1624,7 +1667,7 @@ mod tests {
     #[test]
     fn longest_texts_fit_their_columns() {
         let inner = FULL_W - 2.0 * PAD_X;
-        assert_eq!(STAT_W.iter().sum::<f32>(), inner);
+        assert_eq!(STAT_W[..4].iter().sum::<f32>(), inner);
         assert!(COL_EXTRA + MAX_ICONS as f32 * ICON + (MAX_ICONS - 1) as f32 * ICON_GAP <= COL_TAIL - 4.0);
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::ui::font_definitions());
@@ -1637,9 +1680,15 @@ mod tests {
                 }
             };
             // The figures, label over value.
-            let stat_values: [&[&str]; 4] = [&["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING], &["9:59 h", "123 h", "< 16 min", "≈ 9:59 h", MEASURING], &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING], &["12.345", "1.412"]];
-            let stat_labels: [&[&str]; 4] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"]];
-            for k in 0..4 {
+            let stat_values: [&[&str]; 5] = [
+                &["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING],
+                &["9:59 h", "123 h", "< 16 min", "≈ 9:59 h", MEASURING],
+                &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING],
+                &["12.345", "1.412"],
+                &["≈ 88,8 Mio", "≈ 8,88 Mio", "888k", MEASURING],
+            ];
+            let stat_labels: [&[&str]; 5] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"], &["EXP/h 5 Min"]];
+            for k in 0..5 {
                 let room = STAT_W[k] - STAT_GAP;
                 for l in stat_labels[k] {
                     fits(l, w(l, reg(F_STAT_LABEL)), room);
@@ -1694,7 +1743,8 @@ mod tests {
                 };
                 fits(tr_ctx_in(l, "Overlay", "Level-Up in").to_string(), reg(F_STAT_LABEL), STAT_W[1] - STAT_GAP);
                 fits(t("Party-Kills/h"), reg(F_STAT_LABEL), STAT_W[3] - STAT_GAP);
-                for k in 1..4 {
+                fits(t("EXP/h 5 Min"), reg(F_STAT_LABEL), STAT_W[4] - STAT_GAP);
+                for k in 1..5 {
                     fits(t("misst…"), semi(F_STAT), STAT_W[k] - STAT_GAP);
                 }
                 fits(t("misst…"), semi(F_EXP), STAT_W[0] - STAT_GAP);
@@ -1764,28 +1814,38 @@ mod tests {
         let mut c = char_view();
         let all = OverlayFields::default();
         let s = stats(&c, &all);
-        assert_eq!(s.iter().map(|s| s.value.as_str()).collect::<Vec<_>>(), vec![MEASURING, MEASURING, "–", "–"]);
+        assert_eq!(s.iter().map(|s| s.value.as_str()).collect::<Vec<_>>(), vec![MEASURING, MEASURING, MEASURING, "–", "–"]);
         c.base_per_h = Some(8_800_000.0);
+        c.base_per_h_short = Some(9_400_000.0);
         c.eta_secs = Some(6300.0);
         c.zeny_per_h = Some(82_700.0);
         c.kills = Some(37);
         let s = stats(&c, &all);
         assert_eq!(s[0], stat(0, "EXP/h", "8,80 Mio", BASE));
-        assert_eq!(s[1].value, "1:45 h");
-        assert_eq!(s[2].value, "82,7k");
+        // The last 5 minutes right beside the 15.
+        assert_eq!(s[1], stat(4, "EXP/h 5 Min", "9,40 Mio", BASE));
+        assert_eq!(s[2].value, "1:45 h");
+        assert_eq!(s[3].value, "82,7k");
         // The count until there is a rate, then the rate.
-        assert_eq!((s[3].label, s[3].value.as_str()), ("Kills", "37"));
+        assert_eq!((s[4].label, s[4].value.as_str()), ("Kills", "37"));
         c.kills_per_h = Some(411.6);
-        assert_eq!((stats(&c, &all)[3].label, stats(&c, &all)[3].value.as_str()), ("Kills/h", "412"));
-        // Estimated from the bar: "≈", still in the colour of base EXP.
+        assert_eq!((stats(&c, &all)[4].label, stats(&c, &all)[4].value.as_str()), ("Kills/h", "412"));
+        // Mostly estimated lines in the 5 minutes: "≈".
+        c.short_estimated = true;
+        assert_eq!(stats(&c, &all)[1].value, "≈ 9,40 Mio");
+        // Estimated from the bar: "≈", still in the colour of base EXP; no 5 minutes then.
         c.rate_estimated = true;
+        c.base_per_h_short = None;
         assert_eq!(stats(&c, &all)[0], stat(0, "EXP/h", "≈ 8,80 Mio", BASE));
+        assert_eq!((stats(&c, &all)[1].value.as_str(), stats(&c, &all)[1].color), ("–", MUTED));
         // In the character select the values are from before.
         c.lobby = Some(LobbyView { label: "Char-Auswahl".into(), since: "22:41".into(), line: "In der Char-Auswahl seit 22:41".into() });
         assert!(stats(&c, &all).iter().all(|s| s.color == MUTED));
         // Only the figures switched on, in their order.
         let some = OverlayFields { level_up: false, zeny: false, ..all };
-        assert_eq!(stats(&c, &some).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "Kills/h"]);
+        assert_eq!(stats(&c, &some).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "EXP/h 5 Min", "Kills/h"]);
+        let no_short = OverlayFields { exp_short: false, ..some };
+        assert_eq!(stats(&c, &no_short).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "Kills/h"]);
         assert_eq!(warnings(&c), vec![("In der Char-Auswahl seit 22:41".to_string(), WARN)]);
     }
 

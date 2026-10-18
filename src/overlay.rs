@@ -581,6 +581,7 @@ impl App {
                     let f = &mut o.fields;
                     for (on, label) in [
                         (&mut f.exp, "EXP/h"),
+                        (&mut f.exp_short, tr!("EXP/h 5 Min")),
                         (&mut f.level_up, tr!("Level-Up")),
                         (&mut f.zeny, "Zeny/h"),
                         (&mut f.kills, "Kills"),
