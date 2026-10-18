@@ -2359,3 +2359,18 @@ de: noch {}
 en: {} left
 fr: encore {}
 es: quedan {}
+
+de: Pots an: der Tracker zählt die Pots, die der Autopot nimmt, und zeigt, wie lange sie noch reichen.\nAusschalten für Chars ohne Autopot: dann keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz. Converter zählen weiter.
+en: Pots on: the tracker counts the pots the autopot takes and shows how long they last.\nSwitch off for chars without autopot: then no pots, no messages about pots, the whole weight counts. Converters are still counted.
+fr: Potions activées : le tracker compte les potions que l'Autopot prend et montre combien de temps elles durent.\nDésactive pour les persos sans Autopot : plus de potions, plus de messages sur les potions, tout le poids compte. Les Converters sont toujours comptés.
+es: Pociones activadas: el tracker cuenta las pociones que toma el Autopot y muestra cuánto duran.\nDesactívalo para pjs sin Autopot: entonces no hay pociones ni mensajes sobre pociones, y cuenta todo el peso. Los Converters se siguen contando.
+
+de: Pots aus: keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz. Converter zählen weiter.\nEinschalten, sobald der Char Pots nimmt: der Tracker sagt dann, was er zum Zählen braucht.
+en: Pots off: no pots, no messages about pots, the whole weight counts. Converters are still counted.\nSwitch on as soon as the char takes pots: the tracker then tells you what it needs to count them.
+fr: Potions désactivées : plus de potions, plus de messages sur les potions, tout le poids compte. Les Converters sont toujours comptés.\nActive dès que le perso prend des potions : le tracker te dit alors ce qu'il lui faut pour les compter.
+es: Pociones desactivadas: no hay pociones ni mensajes sobre pociones, y cuenta todo el peso. Los Converters se siguen contando.\nActívalo en cuanto el pj tome pociones: el tracker te dirá entonces qué necesita para contarlas.
+
+de: Steht auf „Automatisch“: geht von selbst an, sobald der Tracker die Pots des Autopots erkannt hat. Ein Klick stellt fest auf an oder aus; „Automatisch“ gibt es wieder unter „Pots“ in der Ansicht des Chars.
+en: Set to “Automatic”: switches on by itself as soon as the tracker has recognised the autopot's pots. A click sets it to on or off for good; “Automatic” is back under “Pots” in the char's view.
+fr: Réglé sur « Automatique » : s'active tout seul dès que le tracker a reconnu les potions de l'Autopot. Un clic le règle durablement sur activé ou désactivé ; « Automatique » se retrouve sous « Potions » dans la vue du perso.
+es: En «Automático»: se activa solo en cuanto el tracker reconoce las pociones del Autopot. Un clic lo fija en activado o desactivado; «Automático» vuelve a estar en «Pociones» en la vista del pj.

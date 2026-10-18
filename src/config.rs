@@ -244,7 +244,8 @@ pub struct TelegramConfig {
     pub sp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_items: std::collections::BTreeMap<String, Vec<String>>,
     pub hp_pot_removed: std::collections::BTreeMap<String, Vec<String>>,
-    /// Pots mode per character, set by the player: on or off. A character not listed is
+    /// Pots mode per character, set by the player (in its view, or with the switch in the
+    /// overview): on or off. A character not listed is
     /// automatic: on once one of its autopot's potions is known (see `pots_active`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pots_mode: std::collections::BTreeMap<String, bool>,

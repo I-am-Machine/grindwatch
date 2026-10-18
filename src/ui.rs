@@ -654,6 +654,21 @@ fn loot_tip(on: bool) -> &'static str {
     }
 }
 
+/// The pots switch beside it: the pots mode of the character's view, on and off, and whether it
+/// is still automatic.
+fn pots_tip(on: bool, auto: bool) -> String {
+    let tip = if on {
+        tr!("Pots an: der Tracker zählt die Pots, die der Autopot nimmt, und zeigt, wie lange sie noch reichen.\nAusschalten für Chars ohne Autopot: dann keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz. Converter zählen weiter.")
+    } else {
+        tr!("Pots aus: keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz. Converter zählen weiter.\nEinschalten, sobald der Char Pots nimmt: der Tracker sagt dann, was er zum Zählen braucht.")
+    };
+    if auto {
+        format!("{tip}\n{}", tr!("Steht auf „Automatisch“: geht von selbst an, sobald der Tracker die Pots des Autopots erkannt hat. Ein Klick stellt fest auf an oder aus; „Automatisch“ gibt es wieder unter „Pots“ in der Ansicht des Chars."))
+    } else {
+        tip.to_string()
+    }
+}
+
 /// "Messung neu starten" of a character, in its view and as the circular arrow in its row.
 fn restart_tip() -> &'static str {
     tr!("Messung neu starten: Kills, Kills/h und Zeny/h dieses Chars zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
@@ -2955,19 +2970,19 @@ impl App {
         p.line_segment([c, c + Vec2::new(2.4, 0.0)], stroke);
     }
 
-    /// The loot switch in a row of the overview: "Loot" and a small switch, on while the
-    /// character picks up its loot.
-    fn loot_switch(ui: &mut egui::Ui, loots: bool) -> egui::Response {
-        let galley = ui.painter().layout_no_wrap("Loot".to_string(), reg(10.5), Color32::PLACEHOLDER);
+    /// A switch in a row of the overview: its word ("Loot", "Pots") and a small switch, on while
+    /// the character picks up its loot, or while its pots are counted.
+    fn row_switch(ui: &mut egui::Ui, word: &str, on: bool) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(word.to_string(), reg(10.5), Color32::PLACEHOLDER);
         let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 4.0 + 20.0, 14.0), Sense::click());
         if ui.is_rect_visible(r) {
             let p = ui.painter();
             let hot = resp.hovered();
             p.galley(Pos2::new(r.left(), r.center().y - galley.size().y / 2.0), galley, if hot { TEXT } else { MUTED });
             let track = Rect::from_min_size(Pos2::new(r.right() - 20.0, r.center().y - 5.5), Vec2::new(20.0, 11.0));
-            p.rect_filled(track, CornerRadius::same(6), if loots { GOOD.gamma_multiply(0.55) } else { LINE });
-            let x = if loots { track.right() - 5.5 } else { track.left() + 5.5 };
-            p.circle_filled(Pos2::new(x, track.center().y), 4.0, if loots || hot { TEXT } else { MUTED });
+            p.rect_filled(track, CornerRadius::same(6), if on { GOOD.gamma_multiply(0.55) } else { LINE });
+            let x = if on { track.right() - 5.5 } else { track.left() + 5.5 };
+            p.circle_filled(Pos2::new(x, track.center().y), 4.0, if on || hot { TEXT } else { MUTED });
         }
         resp
     }
@@ -3654,11 +3669,22 @@ impl App {
                         Self::session_clock(ui, secs, &session_tip(c));
                         ui.add_space(6.0);
                     }
-                    // Loot on or off, set by the player; read from the settings, so the switch
-                    // moves at once (the row follows with the next reading).
+                    // Loot and pots on or off, set by the player; read from the settings, so the
+                    // switches move at once (the row follows with the next reading). Pots is the
+                    // pots mode of the character's view: a click sets it on or off for good, out
+                    // of "automatic".
                     if c.name != UNNAMED {
+                        let (pots, auto) = {
+                            let st = self.notifier.state();
+                            (st.cfg.pots_active(&c.name), st.cfg.pots_mode(&c.name).is_none())
+                        };
+                        if Self::row_switch(ui, tr!("Pots"), pots).on_hover_text(pots_tip(pots, auto)).clicked() {
+                            self.notifier.state().cfg.set_pots_mode(&c.name, Some(!pots));
+                            self.notifier.send(Cmd::Save);
+                        }
+                        ui.add_space(4.0);
                         let loots = !self.notifier.state().cfg.loots_nothing(&c.name);
-                        if Self::loot_switch(ui, loots).on_hover_text(loot_tip(loots)).clicked() {
+                        if Self::row_switch(ui, "Loot", loots).on_hover_text(loot_tip(loots)).clicked() {
                             self.notifier.state().cfg.set_loots_nothing(&c.name, loots);
                             self.notifier.send(Cmd::Save);
                         }
