@@ -5094,6 +5094,36 @@ impl EnchantPicture {
             _ => None,
         }
     }
+
+    /// [`EnchantPicture::only`] in a slot of `item`: for an item whose enchantments the game
+    /// gives from a list of its own ([`carried`]), the one of that list with the picture, else
+    /// none (the slot's tooltip names it). The white cat's eye of a Subjugation Team's Ring is
+    /// Crit Lv.1, though eight more enchantments have it.
+    fn only_on(&self, item: &str) -> Option<&'static str> {
+        let Some(list) = carried(item) else { return self.only() };
+        match self.names.iter().copied().filter(|n| list.contains(n)).collect::<Vec<_>>().as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+}
+
+/// The enchantments the game gives a Subjugation Team's Ring (with the ring of a pursuit mission;
+/// no NPC enchants it, the client's enchant list does not name it): every one the trackers of all
+/// installs read on a ring by its slot's tooltip up to 18.10.2026 (4,618 reads of ring windows,
+/// the market's 32 rings). The client draws the stats with one picture (a red ball,
+/// "용의보주_홍", also INT +2: one ring at 2,100,000 z, 18.10.2026 10:57) and MHP +100 and +200
+/// with another (a red crystal): those still need the slot's tooltip. Crit Lv.1 (a white cat's
+/// eye, ~5 rings), FLEE +3 (Ancilla, ~3), MDEF +2 (a green crystal, ~3) and DEF +15 (a black one,
+/// ~3) are the only ones of the ring with their picture: the player on 18.10.2026, asked whether a
+/// ring can carry DEF +20, MDEF +4, FLEE +1 or Critical Lv.2 (the same pictures): "Nein, keine
+/// davon".
+const SUBJUGATION_RING: [&str; 13] = ["STR +1", "AGI +1", "VIT +1", "INT +1", "DEX +1", "LUK +1", "INT +2", "MHP +100", "MHP +200", "Crit Lv.1", "FLEE +3", "MDEF +2", "DEF +15"];
+
+/// The enchantments `item` takes in the game, for an item that takes only some ("+9 Subjugation
+/// Team's Ring": [`SUBJUGATION_RING`]); `None` for any other.
+fn carried(item: &str) -> Option<&'static [&'static str]> {
+    (split_refine(item).1 == "Subjugation Team's Ring").then_some(&SUBJUGATION_RING[..])
 }
 
 /// The first classes, the only ones whose essences the game hands out (see [`in_game`]).
@@ -5604,7 +5634,7 @@ fn missing(p: &Piece) -> Option<&'static str> {
 /// Names a piece's enchanted slots from what is known (see [`Piece::slot_names`]): the tooltip
 /// of each slot first (tooltips read before the slots go to the nearest slot whose picture is the
 /// enchantment's), then the enchantments' windows, each for one slot showing its picture, then a
-/// picture that names one enchantment by itself ([`EnchantPicture::only`]). An enchantment's
+/// picture that names one enchantment by itself on that item ([`EnchantPicture::only_on`]). An enchantment's
 /// window no slot shows the picture of belongs to another piece and names none.
 fn name_slots(p: &mut Piece) {
     p.slot_names = None;
@@ -5623,7 +5653,7 @@ fn name_slots(p: &mut Piece) {
             Some(n) => n,
             None => match pool.iter().position(|e| pic.names.contains(e)) {
                 Some(i) => pool.remove(i),
-                None => match pic.only() {
+                None => match pic.only_on(&p.row.item) {
                     Some(n) => n,
                     None => return,
                 },
@@ -13523,7 +13553,8 @@ pub(crate) mod tests {
     /// the picture of Thief's, Rogue's and Assassin Essence Lv.1 and Lv.2, of which the game hands
     /// out Thief's Essence Lv.1 alone: the armor is told completely by its window, no tooltip
     /// needed, and goes out with it. The ring's Crit picture stands for nine enchantments the game
-    /// all has: it still needs its tooltip.
+    /// all has: by itself it names none (on a Subjugation Team's Ring it does, see
+    /// `a_rings_picture_names_its_enchantment_where_only_one_of_the_rings_has_it`).
     #[test]
     fn an_essences_picture_names_the_first_class_essence() {
         crate::skip_without_fixtures!();
@@ -13645,10 +13676,11 @@ pub(crate) mod tests {
     }
 
     /// A piece goes out only told completely: its item window read, its slots read, every
-    /// enchanted slot named. The ring of Eitr of 15.10.2026 (22:31): the picture in its fourth
-    /// slot is that of nine enchantments, so the window alone leaves it held; the tooltip over the
-    /// slot names it ("Crit Lv.1"), read before the slots or after; then it goes out with it once
-    /// the window is closed, checked. Without the tooltip the store's end drops it and says why.
+    /// enchanted slot named. A ring of MoneyInTheBank of 15.10.2026 (22:45): the red crystal in
+    /// its fourth slot is MHP +100's and MHP +200's, both a ring's, so the window alone leaves it
+    /// held; the tooltip over the slot names it ("MHP +100"), read before the slots or after; then
+    /// it goes out with it once the window is closed, checked. Without the tooltip the store's end
+    /// drops it and says why.
     #[test]
     fn a_piece_goes_out_once_every_enchanted_slot_is_named() {
         crate::skip_without_fixtures!();
@@ -13657,8 +13689,8 @@ pub(crate) mod tests {
         }
         let mut db = Prices::embedded();
         const RING: &str = "Subjugation Team's Ring";
-        let (clean, hovered) = (slots_of("1015-2231209-w0"), slots_of("1015-2231184-w0"));
-        let store = window(&[&[("Merchant Shop - Eitr", 20.0)], &[(RING, 20.0), ("900,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let (clean, hovered) = (slots_of("1015-2245106-w0"), slots_of("1015-2245159-w0"));
+        let store = window(&[&[("Merchant Shop - MoneyInTheBank", 20.0)], &[(RING, 20.0), ("900,000 z", 200.0)], &[("Buying Items", 250.0)]]);
         for tooltip_first in [false, true] {
             let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
             let a = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
@@ -13672,22 +13704,22 @@ pub(crate) mod tests {
             let one = slots_to_piece(s, id, first, 12.0);
             if tooltip_first {
                 // The tooltip over the slot the cursor covers tells the slot and names it.
-                assert!(one.ends_with(", Slot 4: Crit Lv.1, Enchants: Crit Lv.1"), "{one}");
+                assert!(one.ends_with(", Slot 4: MHP +100, Enchants: MHP +100"), "{one}");
                 assert!(complete(&s.pieces[0]));
             } else {
                 assert!(one.contains("fehlt:"), "{one}");
                 assert!(!complete(&s.pieces[0]));
             }
             let two = slots_to_piece(s, id, second, 13.0);
-            assert!(two.ends_with(", Enchants: Crit Lv.1"), "{two}");
+            assert!(two.ends_with(", Enchants: MHP +100"), "{two}");
             assert!(complete(&s.pieces[0]));
             // The window closed: out with the enchantment, checked.
             let c = look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 14.0);
-            assert_eq!(got(&c), [(RING.to_string(), 900_000, strings(&["Crit Lv.1"]))]);
+            assert_eq!(got(&c), [(RING.to_string(), 900_000, strings(&["MHP +100"]))]);
             assert_eq!(c.checked, [(RING.to_string(), 900_000)]);
             // The slots as the window shows them: three empty, the enchantment in the fourth.
-            assert_eq!(c.rows[0].enchants, Some(strings(&["Crit Lv.1"])));
-            assert_eq!(c.rows[0].slots, Some(strings(&["-", "-", "-", "Crit Lv.1"])));
+            assert_eq!(c.rows[0].enchants, Some(strings(&["MHP +100"])));
+            assert_eq!(c.rows[0].slots, Some(strings(&["-", "-", "-", "MHP +100"])));
         }
         // Only the window and the slots: the store's end drops it, named with what is missing.
         let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
@@ -13705,6 +13737,60 @@ pub(crate) mod tests {
         }
         assert!(gone.rows.is_empty(), "{:?}", gone.rows);
         assert_eq!(gone.unchecked.iter().map(|u| (u.item.as_str(), u.missing.as_str())).collect::<Vec<_>>(), [(RING, "Enchant nicht gelesen")]);
+    }
+
+    /// A Subjugation Team's Ring's picture names its enchantment where no other enchantment of
+    /// the ring has it: the white cat's eye of Eitr's ring (15.10.2026 22:31, 2231209) is Crit
+    /// Lv.1, though eight other enchantments of the client have that picture; the ring goes out
+    /// with it, no tooltip needed. The red ball of MoneyInTheBank's (2244571) is any of the six
+    /// stats +1: that ring waits for its tooltip. On other items the picture names as before.
+    #[test]
+    fn a_rings_picture_names_its_enchantment_where_only_one_of_the_rings_has_it() {
+        crate::skip_without_fixtures!();
+        if !client_there() {
+            return;
+        }
+        const RING: &str = "Subjugation Team's Ring";
+        let pictures = enchant_pictures().unwrap();
+        let named = |e: &str, item: &str| pictures.iter().find(|p| p.names.contains(&e)).and_then(|p| p.only_on(item));
+        for e in ["Crit Lv.1", "FLEE +3", "MDEF +2", "DEF +15"] {
+            assert_eq!(named(e, RING), Some(e), "{e}");
+            assert_eq!(named(e, "+9 Subjugation Team's Ring"), Some(e), "{e}");
+            assert_eq!(named(e, "Taming Ring"), None, "{e}: several enchantments of the client have its picture");
+        }
+        for e in ["STR +1", "AGI +1", "VIT +1", "INT +1", "DEX +1", "LUK +1", "INT +2", "MHP +100", "MHP +200"] {
+            assert_eq!(named(e, RING), None, "{e}: another of the ring's has its picture");
+        }
+        assert_eq!(named("Thief's Essence Lv.1", "+9 Subjugation Team's Armor"), Some("Thief's Essence Lv.1"));
+        assert_eq!(named("Thief's Essence Lv.1", RING), None, "no enchantment of the ring");
+        let mut db = Prices::embedded();
+        let store = window(&[&[("Merchant Shop - Eitr", 20.0)], &[(RING, 20.0), ("900,000 z", 200.0)], &[(RING, 20.0), ("1,000,000 z", 200.0)], &[("Buying Items", 250.0)]]);
+        let mut w = ShopWatch { equipment: Some(kinds), ..Default::default() };
+        look_at(&mut w, &mut db, &[(STORE, store.clone())], None, 10.0);
+        let s = w.session.as_mut().unwrap();
+        let (crit, stat) = (s.pieces[0].id, s.pieces[1].id);
+        for p in s.pieces.iter_mut() {
+            p.window = Some((Vec::new(), Vec::new()));
+        }
+        let note = slots_to_piece(s, crit, &slots_of("1015-2231209-w0"), 11.0);
+        assert!(note.ends_with(", Enchants: Crit Lv.1"), "{note}");
+        let note = slots_to_piece(s, stat, &slots_of("1015-2244571-w0"), 11.0);
+        assert!(note.ends_with(", fehlt: Enchant nicht gelesen (mit der Maus über den Slot fahren)"), "{note}");
+        // The windows closed: the Crit ring goes out with its enchantment, checked.
+        let out = look_at(&mut w, &mut db, &[(STORE, store)], None, 12.0);
+        assert_eq!(got(&out), [(RING.to_string(), 900_000, strings(&["Crit Lv.1"]))], "{:#?}", out.notes);
+        assert_eq!(out.rows[0].enchants, Some(strings(&["Crit Lv.1"])));
+        assert_eq!(out.rows[0].slots, Some(strings(&["-", "-", "-", "Crit Lv.1"])));
+        assert_eq!(out.checked, [(RING.to_string(), 900_000)]);
+        // The store's end drops the other, named with what is missing.
+        let mut gone = Outcome::default();
+        for k in 0..=GONE_SCANS {
+            let o = look_at(&mut w, &mut db, &[], None, 13.0 + k as f64);
+            gone.rows.extend(o.rows);
+            gone.unchecked.extend(o.unchecked);
+        }
+        assert!(gone.rows.is_empty(), "{:?}", gone.rows);
+        assert_eq!(gone.unchecked.iter().map(|u| (u.item.as_str(), u.price, u.missing.as_str())).collect::<Vec<_>>(), [(RING, 1_000_000, "Enchant nicht gelesen")]);
     }
 
     /// A costume takes a costume enchant stone of the Costume Enchant Master in its 4th slot (the
