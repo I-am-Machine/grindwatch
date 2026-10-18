@@ -163,6 +163,14 @@ pub fn queued(data: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Empties the queue: the player switched the diagnostic reports off, and nothing made before
+/// may go later.
+pub fn clear(data: &Path) {
+    for path in queued(data) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Sends the waiting reports as installation `install`, oldest first; each one the server took
 /// (or refused as wrong, which sending again would not change) leaves the queue. Whether none is
 /// left waiting.

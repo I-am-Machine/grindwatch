@@ -2847,6 +2847,10 @@ fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f
 /// window is read from the screen (it could show another program). Made on a thread of its own:
 /// the readers and the PNG of a whole picture take a while.
 fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba, mut lines: Vec<String>) {
+    // The player switched the diagnostic reports off.
+    if !grindwatch::market::diagnostics() {
+        return;
+    }
     if screen_read {
         lines.push(SCREEN_NO_PICTURE.to_string());
     }
@@ -4940,6 +4944,9 @@ impl Engine {
     /// Only a live picture of a confirmed character, `DIAG_DAY_AFTER` into the run; the days sent
     /// are kept in `DIAG_DAYS_FILE`.
     fn diagnose_day(&mut self, id: isize, frame: &Rgba, frozen: bool, now: f64) {
+        if !grindwatch::market::diagnostics() {
+            return;
+        }
         let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
         let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
         let Some(c) = self.clients.get_mut(&id) else { return };
@@ -5354,7 +5361,7 @@ impl Engine {
         // A game with its UI scaling on: once, pieces of the picture as it came go to the market
         // server (`display_report`), to see on the server PC that undoing it works there too.
         let scale = frame.as_ref().and_then(display::ui_scale);
-        let due = self.display_reports < marketreport::PER_RUN && self.clients.get(&id).is_some_and(|c| display_report_due(c, scale, now));
+        let due = self.display_reports < marketreport::PER_RUN && grindwatch::market::diagnostics() && self.clients.get(&id).is_some_and(|c| display_report_due(c, scale, now));
         if let (true, Some(f)) = (due, frame.as_ref()) {
             self.display_reports += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
@@ -5760,7 +5767,7 @@ impl Engine {
         }
         // No map read for minutes after a loading screen: once, what each map reader makes of
         // this picture and its top right corner go to the market server (`map_report`).
-        if self.map_reports < marketreport::PER_RUN && map_report_due(c, now) {
+        if self.map_reports < marketreport::PER_RUN && grindwatch::market::diagnostics() && map_report_due(c, now) {
             c.map_reported = true;
             self.map_reports += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
@@ -5838,7 +5845,7 @@ impl Engine {
         // Looting without one item message read: once, its chat windows and what was read in
         // them go to the market server (`loot_report`).
         let loot_off = c.name.as_ref().zip(self.notifier.as_ref()).is_some_and(|(n, tg)| tg.state().cfg.loots_nothing(n));
-        if self.loot_reports < marketreport::PER_RUN && !loot_off && loot_report_due(c, now) {
+        if self.loot_reports < marketreport::PER_RUN && !loot_off && grindwatch::market::diagnostics() && loot_report_due(c, now) {
             c.loot_reported = true;
             self.loot_reports += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
@@ -7024,7 +7031,7 @@ impl Engine {
     /// its item window) never reach the server; so the server PC sees why without asking him for
     /// files. The line for the market log when it went.
     fn market_report(&mut self, id: isize, now: f64) -> Option<String> {
-        if self.market_reports >= marketreport::PER_RUN {
+        if self.market_reports >= marketreport::PER_RUN || !grindwatch::market::diagnostics() {
             return None;
         }
         let w = self.win(id)?;
@@ -7088,7 +7095,7 @@ impl Engine {
             c.name_lines.clear();
             return;
         }
-        let report = c.name.is_none() && !c.name_reported && !c.name_lines.is_empty() && now - c.first_seen >= namereport::AFTER_SECS && self.name_reports < namereport::PER_RUN;
+        let report = c.name.is_none() && !c.name_reported && !c.name_lines.is_empty() && now - c.first_seen >= namereport::AFTER_SECS && self.name_reports < namereport::PER_RUN && grindwatch::market::diagnostics();
         if c.name_log.as_ref().is_some_and(|(t, at)| *t == what && now - at < NAME_LOG_EVERY) {
             if report {
                 self.name_report(id, now);

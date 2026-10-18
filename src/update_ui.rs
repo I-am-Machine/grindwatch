@@ -333,6 +333,8 @@ impl App {
         }
         ui.add_space(6.0);
         self.auto_toggle(ui);
+        ui.add_space(6.0);
+        self.diagnostics_toggle(ui);
     }
 }
 

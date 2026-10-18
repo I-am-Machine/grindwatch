@@ -5930,6 +5930,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The diagnostic reports are on unless the player switches them off (also in a settings
+    /// file of an older tracker without the setting). Off, a report the engine hands over never
+    /// reaches the server, and the pictures waiting in the queue go, at once and at the next
+    /// start, so nothing made before goes later.
+    #[test]
+    fn switched_off_the_tracker_sends_no_diagnostics() {
+        let old: crate::config::MarketConfig = serde_json::from_str(r#"{"server_url":"http://127.0.0.1:9","share_maps":false}"#).unwrap();
+        assert!(old.diagnostics, "on unless switched off");
+        let o = opts("worker_diag_off", "k", Limits::default());
+        let names = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let srv = Server::start(o).unwrap();
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_diag_off_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let picture = || {
+            let r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_DAY, 1, (640, 480), &["Char: Tester".to_string()]);
+            crate::diagreport::queue(&dir, r, None, chrono::Local::now()).unwrap();
+        };
+        picture();
+        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        assert_eq!(crate::diagreport::queued(&dir).len(), 1, "on: the picture waits for the server");
+        let off = crate::config::MarketConfig { diagnostics: false, ..w.state().lock().unwrap().cfg.clone() };
+        w.command(market::Cmd::Config(off.clone()));
+        assert!(!w.state().lock().unwrap().cfg.diagnostics);
+        assert!(crate::diagreport::queued(&dir).is_empty(), "switched off: the waiting picture is gone");
+        let png = crate::imageops::png_bytes_rgba(64, 8, &[30; 64 * 8 * 4]).unwrap();
+        w.command(market::Cmd::NameReport(crate::namereport::NameReport::new((1024, 768), "zeile", &["Zeile über der HP-Leiste: keine Zeile".to_string()], &png)));
+        w.tick();
+        let sent = std::fs::read_dir(&names).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(sent, 0, "no name report reaches the server");
+        // A picture left from a run before the switch goes at the next start.
+        picture();
+        drop(w);
+        let _w = market::Worker::new(off, None, dir.clone());
+        assert!(crate::diagreport::queued(&dir).is_empty());
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_tracker_uploads_its_queue() {
         let srv = Server::start(opts("worker", "k", Limits::default())).unwrap();

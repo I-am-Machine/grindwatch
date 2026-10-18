@@ -107,6 +107,15 @@ pub fn sent(data: &Path, at: i64) {
     let _ = std::fs::write(p, at.to_string());
 }
 
+/// Counts the market log as it is now as sent: with the diagnostic reports switched on again,
+/// the logs go once the market reading writes something new, not at once for the time they
+/// were off.
+pub fn skip(data: &Path) {
+    if let Some(at) = changed(data) {
+        sent(data, at);
+    }
+}
+
 /// Sends the logs when they changed (see [`collect`]); whether the server took them (also when
 /// nothing was to go).
 pub fn send(data: &Path, url: &str, install: &str, key: &str) -> bool {
@@ -220,5 +229,18 @@ mod tests {
         assert!(std::fs::read_to_string(dir.join(format!("{stamp}_version.txt"))).unwrap().contains(env!("CARGO_PKG_VERSION")));
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With the diagnostic reports switched on again, the logs wait for a new line of the market
+    /// log instead of going at once.
+    #[test]
+    fn switched_on_again_the_logs_wait_for_the_market_log() {
+        let data = folder("skip");
+        std::fs::write(data.join(FILES[0].0), "13:00 Verkaufsstand: Laden\n").unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert!(collect(&data, "abcdefgh", now).is_some(), "a fresh market log goes");
+        skip(&data);
+        assert!(collect(&data, "abcdefgh", now).is_none(), "nothing new since switching on");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

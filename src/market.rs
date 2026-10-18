@@ -1535,6 +1535,8 @@ struct RecTarget {
     url: Option<String>,
     key: String,
     install: String,
+    /// The player sends diagnostic reports (`MarketConfig::diagnostics`); off, the records go.
+    diagnostics: bool,
 }
 
 /// Name reports kept waiting at most, and tries for each.
@@ -1566,6 +1568,11 @@ impl Worker {
         maps.prune(chrono::Utc::now().timestamp());
         maps.pending.retain_mut(mapshare::full_map);
         let c = queue.count(&today(), DayCounts::default());
+        // Diagnostic pictures waiting from a run before the player switched them off.
+        if !cfg.diagnostics {
+            crate::diagreport::clear(&data_dir);
+        }
+        let rec_target = RecTarget { diagnostics: cfg.diagnostics, ..Default::default() };
         let state = Arc::new(Mutex::new(MarketState {
             cfg: cfg.clone(),
             pending: queue.pending.len(),
@@ -1600,7 +1607,7 @@ impl Worker {
             next_name_report: now,
             market_reports: Vec::new(),
             next_market_report: now,
-            rec_target: Arc::new(Mutex::new(RecTarget::default())),
+            rec_target: Arc::new(Mutex::new(rec_target)),
             next_log_report: now + crate::logreport::FIRST_AFTER,
             log_report_done: Arc::new(Mutex::new(None)),
             next_diag_report: now + Duration::from_secs(20),
@@ -1612,6 +1619,15 @@ impl Worker {
 
     pub fn state(&self) -> Arc<Mutex<MarketState>> {
         self.state.clone()
+    }
+
+    /// The player switched the diagnostic reports off: what waits for the server goes, here and
+    /// in the queue of pictures on disk (the records of the market reading on their thread, see
+    /// `recordings_loop`).
+    fn drop_diagnostics(&mut self) {
+        self.name_reports.clear();
+        self.market_reports.clear();
+        crate::diagreport::clear(&self.data_dir);
     }
 
     fn st(&self) -> MutexGuard<'_, MarketState> {
@@ -1799,20 +1815,21 @@ impl Worker {
                 st.ver += 1;
             }
             Cmd::MapPieces(_) => {}
-            Cmd::NameReport(mut r) => {
+            Cmd::NameReport(mut r) if self.cfg.diagnostics => {
                 r.install = self.cfg.install_id.clone();
                 if self.name_reports.len() < NAME_REPORTS_KEPT {
                     self.name_reports.push((r, 0));
                 }
                 self.next_name_report = Instant::now();
             }
-            Cmd::MarketReport(mut r) => {
+            Cmd::MarketReport(mut r) if self.cfg.diagnostics => {
                 r.install = self.cfg.install_id.clone();
                 if self.market_reports.len() < NAME_REPORTS_KEPT {
                     self.market_reports.push((r, 0));
                 }
                 self.next_market_report = Instant::now();
             }
+            Cmd::NameReport(_) | Cmd::MarketReport(_) => {}
             Cmd::Ranking(filter) => self.query_ranking(filter),
             Cmd::MapDetail(map, filter) => self.query_map_detail(map, filter),
             Cmd::Config(cfg) => {
@@ -1828,6 +1845,13 @@ impl Worker {
                     if !cfg.share_maps && !self.maps.pending.is_empty() {
                         self.maps.pending.clear();
                         self.maps_dirty = true;
+                    }
+                    if cfg.diagnostics != self.cfg.diagnostics {
+                        if cfg.diagnostics {
+                            crate::logreport::skip(&self.data_dir);
+                        } else {
+                            self.drop_diagnostics();
+                        }
                     }
                     self.next_maps_upload = Instant::now();
                     self.maps_backoff = Duration::from_secs(60);
@@ -1891,11 +1915,11 @@ impl Worker {
                 self.send_market_report(&url);
             }
         }
-        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone() };
+        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone(), diagnostics: self.cfg.diagnostics };
         if self.log_report_done.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
             self.next_log_report = self.next_log_report.min(now + Duration::from_secs(300));
         }
-        if now >= self.next_log_report && !self.cfg.install_id.is_empty() {
+        if now >= self.next_log_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() {
             if let Some(url) = self.url() {
                 // A body of up to a megabyte on a slow line: never in the way of the prices.
                 self.next_log_report = now + crate::logreport::EVERY;
@@ -1906,7 +1930,7 @@ impl Worker {
                 });
             }
         }
-        if now >= self.next_diag_report && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
+        if now >= self.next_diag_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
             self.next_diag_report = now + Duration::from_secs(15);
             if let (Some(url), false) = (self.url(), crate::diagreport::queued(&self.data_dir).is_empty()) {
                 let (data, install, key, busy) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.diag_busy.clone());
@@ -2320,11 +2344,23 @@ struct Handle {
 
 static HANDLE: OnceLock<Handle> = OnceLock::new();
 
+/// Whether the diagnostic reports are made and sent (`MarketConfig::diagnostics`), for the
+/// engine without a lock: set when the market thread starts and with every change of the
+/// setting.
+static DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the player sends diagnostic reports (on unless switched off): pictures of the game,
+/// the logs, the reports of names, maps, loot and stores, the records of the market reading.
+pub fn diagnostics() -> bool {
+    DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Starts the market thread (once per process).
 pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     if HANDLE.get().is_some() {
         return;
     }
+    DIAGNOSTICS.store(cfg.diagnostics, std::sync::atomic::Ordering::Relaxed);
     // Room for the engine's commands while an upload (up to `TIMEOUT`) keeps the thread busy:
     // every client window sends one per scan, and a full channel drops them (see `send`).
     let (tx, rx) = sync_channel(1024);
@@ -2412,21 +2448,29 @@ pub fn unchecked(pieces: Vec<crate::market_ocr::Unchecked>) {
 }
 
 /// A character's name stayed unreadable: its name log and picture go to the market server (see
-/// `namereport`), when one is set.
+/// `namereport`), when one is set and the player sends diagnostic reports.
 pub fn name_report(r: crate::namereport::NameReport) {
-    send(Cmd::NameReport(r));
+    if diagnostics() {
+        send(Cmd::NameReport(r));
+    }
 }
 
-/// A client saw stores but not one store row went out: its market log goes to the server.
+/// A client saw stores but not one store row went out: its market log goes to the server, when
+/// the player sends diagnostic reports.
 pub fn market_report(r: crate::marketreport::MarketReport) {
-    send(Cmd::MarketReport(r));
+    if diagnostics() {
+        send(Cmd::MarketReport(r));
+    }
 }
 
 /// A record of the market reading (`marketrec::of_market`) goes to the server: what the
 /// client's market reading looked at and made of it, to check on the server PC that every row of
 /// every store came through (`examples/marktbilanz.rs`). The engine never waits: a full channel
-/// leaves the record home.
+/// leaves the record home. Only while the player sends diagnostic reports.
 pub fn recording(rec: crate::marketrec::ScanRecord) {
+    if !diagnostics() {
+        return;
+    }
     if let Some(h) = HANDLE.get() {
         let _ = h.recs.try_send(rec);
     }
@@ -2457,6 +2501,10 @@ fn recordings_loop(rx: Receiver<crate::marketrec::ScanRecord>, target: Arc<Mutex
             continue;
         }
         let t = target.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !t.diagnostics {
+            outbox.clear();
+            continue;
+        }
         let Some(url) = t.url.filter(|_| !t.install.is_empty()) else { continue };
         let records = outbox.batch();
         let n = records.len();
@@ -2508,6 +2556,7 @@ pub fn partner_secret(name: &str) -> Option<String> {
 pub fn set_config(mut cfg: MarketConfig) {
     cfg.share = true;
     if let Some(h) = HANDLE.get() {
+        DIAGNOSTICS.store(cfg.diagnostics, std::sync::atomic::Ordering::Relaxed);
         // Shown at once; the thread saves it and starts or stops the server.
         h.state.lock().unwrap_or_else(|e| e.into_inner()).cfg = cfg.clone();
         let _ = h.tx.send(Cmd::Config(cfg));

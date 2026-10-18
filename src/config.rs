@@ -134,6 +134,11 @@ pub struct MarketConfig {
     pub share_maps: bool,
     /// Secret the characters' keys are made with; never leaves this PC.
     pub map_secret: String,
+    /// What helps find faults goes to the market server: pictures of the game (`diagreport`),
+    /// the tracker's logs (`logreport`), reports of unread names, maps, loot and stores
+    /// (`namereport`, `marketreport`) and the records of the market reading (`marketrec`). On
+    /// unless the player turns it off; off, none of it is made or sent.
+    pub diagnostics: bool,
 }
 
 impl Default for MarketConfig {
@@ -149,6 +154,7 @@ impl Default for MarketConfig {
             server_key: String::new(),
             share_maps: true,
             map_secret: String::new(),
+            diagnostics: true,
         }
     }
 }
@@ -166,6 +172,7 @@ impl std::fmt::Debug for MarketConfig {
             .field("server_key", &set(&self.server_key))
             .field("share_maps", &self.share_maps)
             .field("map_secret", &set(&self.map_secret))
+            .field("diagnostics", &self.diagnostics)
             .finish()
     }
 }

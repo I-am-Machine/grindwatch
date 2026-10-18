@@ -146,6 +146,11 @@ fn npc_differs(zeny: f64, npc: f64) -> bool {
     (zeny - npc).abs() > 0.005 * npc.max(1.0)
 }
 
+/// What the diagnostic reports send, on hover of their switch.
+fn diagnostics_note() -> &'static str {
+    tr!("Hilft, Fehler des Trackers zu finden. Gesendet werden an den Marktserver: Bilder des Spielfensters, wenn der Tracker es falsch zu lesen scheint, und einmal am Tag eins pro Char; die Protokolle des Trackers; Meldungen zu Namen, Maps, Beute und Shops, die er nicht lesen kann, mit Ausschnitten des Spielbilds; die Aufnahmen des Markt-Lesens. Darauf ist zu sehen, was das Spiel zeigt, auch Namen anderer Spieler und der Chat. Das sieht nur der Betreiber des Marktservers, andere Spieler nie, und kein Bild, solange ein anderes Fenster vor dem Spiel liegt. Aus: nichts davon wird gemacht oder gesendet. Die Preise aus Shops gehen weiter, die Map-Werte, solange sie geteilt werden.")
+}
+
 fn maps_note() -> &'static str {
     tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
 }
@@ -1446,6 +1451,19 @@ impl App {
             }
         };
         ui.label(RichText::new(line).font(reg(11.0)).color(MUTED)).on_hover_text(maps_note());
+    }
+
+    /// The switch for the diagnostic reports, in the footer beside "Auto-Update": on unless the
+    /// player turns it off (`MarketConfig::diagnostics`).
+    pub(super) fn diagnostics_toggle(&mut self, ui: &mut egui::Ui) {
+        let mut on = market::diagnostics();
+        let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Diagnose")).font(reg(11.5)).color(MUTED));
+        if ui.add(toggle).on_hover_text(diagnostics_note()).changed() {
+            if let Some(mut cfg) = market::state().map(|s| s.cfg) {
+                cfg.diagnostics = on;
+                market::set_config(cfg);
+            }
+        }
     }
 
     /// A small rounded status: a coloured dot and a word.
