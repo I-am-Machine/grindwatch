@@ -855,6 +855,44 @@ mod tests {
         assert_eq!(total, 2099 + 3449);
     }
 
+    /// A German client's chat (I-Farm-Everything, 17.10.2026): its pickups count, under the
+    /// items' English names, and other players' finds do not.
+    #[test]
+    fn pickups_from_the_chat_of_a_german_client() {
+        let p = parser();
+        let mut s = Screen::default();
+        for k in 0..16 {
+            s.push(CHAT, format!("von Knechtus_Maximus Segen-Status aufgehoben. {k}"));
+        }
+        kill(&mut s, LOG, 100);
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[CHAT, LOG], |_| None);
+        let (mut items, mut now) = (Vec::new(), 0.0);
+        for k in 0..120 {
+            if k % 3 == 1 {
+                kill(&mut s, LOG, 3066);
+            }
+            if k % 7 == 3 {
+                s.push(CHAT, format!("[Rpm**] hat '[Kostüm] Hörner des Major Uros (Gebunden)' von [Minorous] erhalten. {k}"));
+            }
+            if k % 20 == 10 {
+                s.push(CHAT, format!("{} x {} erhalten", if k % 40 == 10 { "Hochrangiges Zeichen des Felsenzwergs" } else { "Flügel einer Fliege" }, 1 + k % 2));
+            }
+            for _ in 0..3 {
+                now += 0.75;
+                items.extend(tick(&mut cw, &s, now, &p).0.items);
+            }
+        }
+        for _ in 0..8 {
+            now += 0.75;
+            items.extend(tick(&mut cw, &s, now, &p).0.items);
+        }
+        let want: Vec<(String, u32)> =
+            (0..120).filter(|k| k % 20 == 10).map(|k| ((if k % 40 == 10 { "Advanced Boulder Dwarf Token" } else { "Fly Wing" }).to_string(), 1 + k as u32 % 2)).collect();
+        assert_eq!(items, want);
+        assert_eq!(cw.item_window().map(|w| w.rect), Some(CHAT));
+    }
+
     #[test]
     fn exp_from_the_battle_log_and_pickups_from_the_chat() {
         let p = parser();

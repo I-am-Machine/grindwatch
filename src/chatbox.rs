@@ -110,9 +110,11 @@ fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u
             return Some(y);
         }
     }
-    // Typing state: both borders stop at the same row and the bright input bar follows.
+    // Typing state: both borders stop at the same row and the bright input bar follows, right
+    // there or, the white input bar with two round buttons on its right, one dark row lower
+    // (I-Farm-Everything, Knechtus_Maximus and others, 17.10.2026).
     let bright = |p: [u8; 4]| p[..3].iter().all(|&v| v >= TEXT_MIN);
-    if left_end == right_end && row_share(img, left_end, l + 1, r, bright) >= 0.9 {
+    if left_end == right_end && (left_end..=left_end + 1).any(|y| row_share(img, y, l + 1, r, bright) >= 0.9) {
         return Some(left_end);
     }
     // An extra chat window (e.g. one only for the battle messages) has no input bar: both borders
@@ -328,11 +330,15 @@ mod tests {
     }
 
     /// Crops of real 1920x1440 frames: name, message area inside the crop, EXP lines shown.
-    const REAL: [(&str, (i32, i32, u32, u32), bool); 4] = [
+    /// `chat_input_buttons_de.png`: I-Farm-Everything's German chat with the white input bar with
+    /// two round buttons one dark row below the borders (17.10.2026), its pickup line "Hochrangiges
+    /// Zeichen des Felsenzwergs x 1 erhalten"; the yellow lines are other players' finds.
+    const REAL: [(&str, (i32, i32, u32, u32), bool); 5] = [
         ("chat_exp_map.png", (4, 19, 580, 251), true),
         ("chat_exp_moved.png", (12, 26, 580, 251), true),
         ("chat_typing.png", (4, 19, 580, 251), false),
         ("chat_system.png", (4, 19, 580, 251), false),
+        ("chat_input_buttons_de.png", (4, 19, 580, 251), true),
     ];
 
     fn fill(w: u32, h: u32, c: [u8; 3]) -> Rgba {

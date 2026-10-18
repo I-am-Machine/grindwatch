@@ -742,7 +742,7 @@ impl ChatHint {
             ),
             ChatHint::NoItems => (
                 "Item-Meldungen fehlen, keine Zeny/h",
-                "Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis.",
+                "Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis.",
             ),
             ChatHint::NoTab => (
                 "Kampflog nicht erkannt",

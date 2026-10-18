@@ -1,6 +1,7 @@
 //! Loot value from the battle log: with item messages enabled the client writes
-//! "You got Fly Wing (1)." for every pickup. Each item is valued at its NPC sell price, so the
-//! sum is what the loot would bring at an NPC vendor (no Overcharge, no player market).
+//! "You got Fly Wing (1)." for every pickup (a German client "Flügel einer Fliege x 1 erhalten",
+//! see [`PICKUP_LINES`]). Each item is valued at its NPC sell price, so the sum is what the loot
+//! would bring at an NPC vendor (no Overcharge, no player market).
 //!
 //! The price list (`assets/npc_sell.tsv`, name and NPC sell price) is generated from the rAthena
 //! renewal item database: sell price = the database's Sell value, else half the Buy value.
@@ -308,17 +309,22 @@ fn foreign_names() -> &'static HashMap<String, &'static str> {
                 continue;
             }
             let e = by.entry(k).or_insert(Some(en));
-            *e = match *e {
-                // A star weapon's name is its plain weapon's with the star ("★ Kurzer Speer"):
-                // the plain weapon keeps it (see `game_names`), else a German store's Short
-                // Spear would be two items.
-                Some(o) if o != en && key(o) == key(en) && signed(o) != signed(en) => Some(if signed(o) { en } else { o }),
-                Some(o) if o != en => None,
-                other => other,
-            };
+            *e = one_item(*e, en);
         }
         by.into_iter().filter_map(|(k, e)| e.map(|e| (k, e))).collect()
     })
+}
+
+/// The item a name of another language stands for, `named` so far (`None`: two items), now also
+/// found for `en`.
+fn one_item(named: Option<&'static str>, en: &'static str) -> Option<&'static str> {
+    match named {
+        // A star weapon's name is its plain weapon's with the star ("★ Kurzer Speer"): the plain
+        // weapon keeps it (see `game_names`), else a German store's Short Spear would be two items.
+        Some(o) if o != en && key(o) == key(en) && signed(o) != signed(en) => Some(if signed(o) { en } else { o }),
+        Some(o) if o != en => None,
+        other => other,
+    }
 }
 
 /// Whether the game starts this name with a sign ("★ Stiletto Forging Token"), other than the "["
@@ -346,21 +352,86 @@ fn game_names() -> &'static HashMap<String, &'static str> {
     })
 }
 
-fn pickup_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?i)^\W*y\s*o\s*u\s*g\s*o\s*t\s+(.+?)\s*[(\[{]\s*([0-9OoIl]{1,5})\s*[)\]}]\s*[.,:;]?\s*$").unwrap())
+/// The pickup line in every language of the client written in Latin letters (`MSI_GET_ITEM` in
+/// its `data\msgstringtable_ml.csv`; `#` the amount), with the language its item names are in
+/// (see [`lang_names`]). A German client writes "Hochrangiges Zeichen des Felsenzwergs x 1
+/// erhalten" (seen live, I-Farm-Everything 17.10.2026); no capture of the others exists. The
+/// client's files hold no Portuguese item names; Latin American Spanish takes Spain's.
+const PICKUP_LINES: [(&str, &str); 8] = [
+    // "You got %s (%d)."
+    ("en", r"\W*y\s*o\s*u\s*g\s*o\s*t\s+(.+?)\s*[(\[{]\s*(#)\s*[)\]}]"),
+    // "%s x %d erhalten"
+    ("de", r"(.+?)\s+[x×]\s*(#)\s+erhalten"),
+    // "Obtenu : %s ×%d"
+    ("fr", r"\W*obtenu\s*:\s*(.+?)\s*[x×]\s*(#)"),
+    // "Has obtenido %s (%d)."
+    ("es", r"\W*has\s+obtenido\s+(.+?)\s*[(\[{]\s*(#)\s*[)\]}]"),
+    // "Mendapatkan %s (%d)"
+    ("id", r"\W*mendapatkan\s+(.+?)\s*[(\[{]\s*(#)\s*[)\]}]"),
+    // "%s %d adet elde ettin."
+    ("tr", r"(.+?)\s+(#)\s+adet\s+elde\s+ettin"),
+    // "%s %d obtido(s)"
+    ("pt", r"(.+?)\s+(#)\s+obtido\s*[(\[{]\s*s\s*[)\]}]"),
+    // Latin American Spanish: "%s %d obtenidos"
+    ("es", r"(.+?)\s+(#)\s+obtenidos"),
+];
+
+fn pickup_res() -> &'static [(&'static str, Regex)] {
+    static R: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    R.get_or_init(|| {
+        PICKUP_LINES.iter().map(|&(lang, p)| (lang, Regex::new(&format!(r"(?i)^{}\s*[.,:;]?\s*$", p.replace('#', "[0-9OoIl]{1,5}"))).unwrap())).collect()
+    })
 }
 
-/// Parses "You got Fly Wing (1)." into the item name and amount.
+/// Parses a pickup line ("You got Fly Wing (1).", a German client's "Flügel einer Fliege x 1
+/// erhalten") into the item's English name and the amount (see [`PICKUP_LINES`],
+/// [`english_name`]).
 pub fn parse_pickup(line: &str) -> Option<(String, u32)> {
-    let c = pickup_re().captures(line.trim())?;
+    let line = line.trim();
+    let (lang, c) = pickup_res().iter().find_map(|(lang, re)| re.captures(line).map(|c| (*lang, c)))?;
     let n: String = c[2].chars().map(|ch| match ch {
         'O' | 'o' => '0',
         'I' | 'l' => '1',
         d => d,
     }).collect();
-    let name = c[1].trim().to_string();
-    (!name.is_empty()).then_some((name, n.parse().ok()?)).filter(|(_, n)| *n > 0)
+    let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
+    let name = c[1].trim();
+    (!name.is_empty()).then(|| (english_name(name, lang), n))
+}
+
+/// The English name of an item a pickup line in language `lang` names `name`: in another
+/// language the item named so there ([`lang_names`]), else the one whose name there is closest
+/// where no other is as close (an OCR slip, see [`fuzzy`]); `name` itself in English, where it
+/// is an English name of the game (many names are the same in all languages: "Elunium") and
+/// where no item is named so.
+fn english_name(name: &str, lang: &str) -> String {
+    let k = key(name);
+    let Some(names) = lang_names(lang).filter(|_| !game_names().contains_key(&k)) else { return name.to_string() };
+    names.get(&k).copied().or_else(|| fuzzy(&k, || names.iter().map(|(o, en)| (o.as_str(), *en)))).map_or_else(|| name.to_string(), str::to_string)
+}
+
+/// The item names of the client in language `lang` (`assets/roz_items_lang.tsv`, from its
+/// `iteminfo_<ll><CC>.lub`), by `key`, each with its English name: only names that tell one
+/// item there and are no English name of the game. `None` for English and languages without
+/// names of their own.
+fn lang_names(lang: &str) -> Option<&'static HashMap<String, &'static str>> {
+    static NAMES: OnceLock<HashMap<&'static str, HashMap<String, &'static str>>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            let mut by: HashMap<&'static str, HashMap<String, Option<&'static str>>> = HashMap::new();
+            for l in FOREIGN_ITEMS.lines().filter(|l| !l.starts_with('#')) {
+                let mut f = l.split('\t');
+                let (Some(en), Some(lang), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+                let k = key(name);
+                if k.len() < 3 || game_names().contains_key(&k) {
+                    continue;
+                }
+                let e = by.entry(lang).or_default().entry(k).or_insert(Some(en));
+                *e = one_item(*e, en);
+            }
+            by.into_iter().map(|(lang, names)| (lang, names.into_iter().filter_map(|(k, e)| e.map(|e| (k, e))).collect())).collect()
+        })
+        .get(lang)
 }
 
 /// Combines the OCR readings of one chat line into a pickup, if most readings agree.
@@ -572,6 +643,42 @@ mod tests {
         assert_eq!(parse_pickup("Yougot Elunium (l)."), Some(("Elunium".into(), 1)));
         assert_eq!(parse_pickup("577' EXP received"), None);
         assert_eq!(parse_pickup("Guildsman Mixologist has connected."), None);
+    }
+
+    /// The pickup lines of clients in other languages count under the item's English name, which
+    /// its price and weight go by.
+    #[test]
+    fn pickup_lines_of_clients_in_other_languages() {
+        let got = |line: &str| parse_pickup(line);
+        let item = |name: &str, n: u32| Some((name.to_string(), n));
+        // Read so by the OCR in I-Farm-Everything's chat (17.10.2026).
+        assert_eq!(got("Hochrangiges Zeichen des Felsenzwergs x 1 erhalten"), item("Advanced Boulder Dwarf Token", 1));
+        // A letter off: the one item named nearly so.
+        assert_eq!(got("Hochrangiges Zeichen des Felsenzwerqs x 1 erhalten"), item("Advanced Boulder Dwarf Token", 1));
+        assert_eq!(got("Zeichen des Felsenzwergs x 2 erhalten."), item("Boulder Dwarf Token", 2));
+        assert_eq!(got("Flügel einer Fliege x l erhalten"), item("Fly Wing", 1));
+        // The same name in German and English.
+        assert_eq!(got("Elunium x 1 erhalten"), item("Elunium", 1));
+        // No item of the game: counted as read (no price).
+        assert_eq!(got("Qwxzy Bananarama x 1 erhalten"), item("Qwxzy Bananarama", 1));
+        assert_eq!(got("Obtenu : Aile de mouche ×3"), item("Fly Wing", 3));
+        assert_eq!(got("Obtenu : Pomme x1"), item("Apple", 1));
+        assert_eq!(got("Has obtenido Poción roja (2)."), item("Red Potion", 2));
+        assert_eq!(got("Erunio 1 obtenidos"), item("Elunium", 1));
+        assert_eq!(got("Kırmızı İksir 4 adet elde ettin."), item("Red Potion", 4));
+        assert_eq!(got("Mendapatkan Jellopy (1)"), item("Jellopy", 1));
+        assert_eq!(got("Jellopy 5 obtido(s)"), item("Jellopy", 5));
+        // Other lines of a German client's chat (I-Farm-Everything, 17.10.2026) are none.
+        for line in [
+            "3066' EXP erhalten.",
+            "579' Job-EXP erhalten.",
+            "[Rpm**] hat '[Kostüm] Hörner des Major Uros (Gebunden)' von [Minorous] erhalten.",
+            "von Knechtus_Maximus Segen-Status aufgehoben.",
+            "1.000 Zeny erhalten",
+            "Obtenu : 3 objets",
+        ] {
+            assert_eq!(got(line), None, "{line}");
+        }
     }
 
     #[test]

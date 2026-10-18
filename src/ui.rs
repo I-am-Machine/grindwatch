@@ -919,7 +919,7 @@ fn zeny_tip_rate(c: &CharView) -> String {
         );
     }
     if c.loot.is_empty() && c.loot_unknown.is_empty() {
-        return "Wert der aufgehobenen Items pro Stunde. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“) einschalten.\nDann: Wert des Loots der letzten 15 Minuten × 4.".into();
+        return "Wert der aufgehobenen Items pro Stunde. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) einschalten.\nDann: Wert des Loots der letzten 15 Minuten × 4.".into();
     }
     let calc = match (c.zeny_per_h, c.zeny_window) {
         (Some(z), Some((w, span))) => format!("Rechnung: {}.", per_hour_calc(&format!("{} Loot", zeny_text(w as f64)), span, true, &zeny_text(z))),
