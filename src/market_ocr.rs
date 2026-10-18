@@ -701,9 +701,40 @@ const CART_WORDS: &[&str] = &[
     "Tüccardan almak istediğiniz ürün",
 ];
 /// The Shop Search window (searching the stores of the whole server): its title, its search
-/// field and its count of searches left. Its result table has the column heads "Shop Name |
-/// Item | Qty. | Price" (see [`search_area`]).
-const SEARCH_WORDS: &[&str] = &["shop search", "contains word", "remaining searches", "search results"];
+/// field and its count of searches left, in every language of the client written in Latin
+/// letters (`MSI_SEARCH_STOREINFO`, `MSI_SEARCH_INCLUDED`, `MSI_SSI_REST_OF_NUMBER_OF_SEARCHES`;
+/// compared folded, see [`fold`]). Its result table has the column heads "Shop Name | Item |
+/// Qty. | Price" (see [`search_area`], [`SEARCH_HEAD_WORDS`]).
+const SEARCH_WORDS: &[&str] = &[
+    "shop search",
+    "contains word",
+    "remaining searches",
+    "search results",
+    "Shop-Suche",
+    "Wort enthalten",
+    "Verbleibende Suchen",
+    "Recherche de stand",
+    "Mot inclus",
+    "Rech. restantes",
+    "Búsqueda de tiendas",
+    "Contiene término",
+    "Contiene palabra",
+    "Búsquedas restantes",
+    "Pesquisa de Lojas",
+    "Contém palavra",
+    "Pesquisas restantes",
+    "Mengandung kata",
+    "Sisa pencarian",
+    "Tezgâh Ara",
+    "Kelime içeren",
+    "Kalan arama",
+];
+
+/// Whether a line holds one of the Shop Search's words ([`SEARCH_WORDS`]).
+fn search_word(text: &str) -> bool {
+    let line = format!(" {} ", fold(text));
+    SEARCH_WORDS.iter().any(|w| line.contains(&format!(" {} ", fold(w))))
+}
 
 /// The NPC shop window has a purchase list too, below its "Shop Items" (`MSI_SHOPITEMS` in the
 /// client's other languages).
@@ -747,18 +778,14 @@ fn cart_line(text: &str) -> bool {
 /// 275 px below it, the prices up to 25 px right of "Price".
 fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
-    // "Shop Name" a letter off now and then ("S op Name").
-    let shop_name = |t: &str| {
-        let f: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
-        (6..=10).contains(&f.chars().count()) && strsim::levenshtein(&f, "shopname") <= 1
-    };
+    // "Shop Name" (or the head of another language) a letter off now and then ("S op Name").
     lines
         .iter()
-        .filter(|l| shop_name(&l.text))
+        .filter(|l| SEARCH_HEAD_WORDS.iter().any(|h| shop_head(&l.text, h.0)))
         .find_map(|s| {
             let heads: Vec<&TextLine> = lines.iter().filter(|l| (cy(l) - cy(s)).abs() <= 6.0 && l.x > s.x && l.x < s.x + 450.0).collect();
-            let column = |words: &[&str]| heads.iter().any(|l| words.contains(&fold(&l.text).as_str()));
-            if !column(&["price", "preis", "qty", "quantity", "menge", "anzahl"]) {
+            let words = ["menge", "anzahl", "quantity"].into_iter().map(str::to_string).chain(SEARCH_HEAD_WORDS.iter().flat_map(|h| [plain(h.1), plain(h.2)])).collect::<Vec<_>>();
+            if !heads.iter().any(|l| words.contains(&plain(&l.text))) {
                 return None;
             }
             let right = heads.iter().map(|l| l.x + l.w).fold(s.x + s.w, f32::max);
@@ -776,14 +803,15 @@ fn search_area(lines: &[TextLine]) -> Option<(f32, f32, f32, f32)> {
 /// of the row under the mouse stands right over the heads when the mouse rests on the first row,
 /// and the OCR read "Shop Name" as "op ame" (17.10.2026 14:55:50–14:55:53: the search was not
 /// read at all while the item window of its first row, a +7 Triple Bloody Wire Whip, was open,
-/// and the piece went out with no slots read, that is not at all).
+/// and the piece went out with no slots read, that is not at all). English heads only.
 fn head_by_columns(lines: &[TextLine]) -> Option<(f32, f32, f32)> {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
+    let words: [&[&str]; 2] = [&["qty", "quantity"], &["price"]];
     lines.iter().filter(|l| fold(&l.text) == "item").find_map(|item| {
         let hx = item.x - SEARCH_ITEM_HEAD;
         let mut at = vec![hx];
         let mut right = item.x + item.w;
-        for (dx, words) in SEARCH_HEADS {
+        for (dx, words) in SEARCH_HEADS.iter().zip(words) {
             let l = lines.iter().find(|l| (cy(l) - cy(item)).abs() <= 4.0 && (l.x - dx - hx).abs() <= 3.0 && words.contains(&fold(&l.text).as_str()))?;
             at.push(l.x - dx);
             right = right.max(l.x + l.w);
@@ -823,7 +851,60 @@ const SEARCH_ICON_X: f32 = -60.0;
 const SEARCH_ICON_MIN: usize = 40;
 /// The heads "Qty." and "Price" right of "Shop Name" (their lines' left edges): where they stand,
 /// the table is where [`SEARCH_BORDERS`] say.
-const SEARCH_HEADS: [(f32, &[&str]); 2] = [(260.0, &["qty", "quantity"]), (311.0, &["price"])];
+const SEARCH_HEADS: [f32; 2] = [260.0, 311.0];
+
+/// The Shop Search's column heads in every language of the client written in Latin letters
+/// (`MSI_STORE_NAME`, `MSI_SEARCH_ITEM_COUNT`, `MSI_SEARCH_ITEM_PRICE`): the shop's name, the
+/// amount, the price. The client draws each centred in its column: the English heads stand where
+/// [`SEARCH_BORDERS`] and [`SEARCH_HEADS`] say (in the window font "Shop Name" centred in its column
+/// starts at 0, "Qty." at 259.5, "Price" at 313: measured 0, 260, 311), another language's head
+/// half its difference in width from the English one away. A German client's "Shop-Name", "Stk.",
+/// "Preis" stand within a pixel of the English ones. No capture of a client in another language
+/// with its Shop Search exists (17.10.2026).
+const SEARCH_HEAD_WORDS: [(&str, &str, &str); 8] = [
+    ("Shop Name", "Qty.", "Price"),
+    ("Shop-Name", "Stk.", "Preis"),
+    ("Nom du stand", "Qté.", "Prix"),
+    ("Nombre de la tienda", "Cant.", "Precio"),
+    ("Nombre de tienda", "Cant.", "Precio"),
+    ("Nome da Loja", "Qtd.", "Preço"),
+    ("Nama Shop", "Jml.", "Harga"),
+    ("Tezgâh Adı", "Adet", "Fiyat"),
+];
+
+/// A text folded ([`fold`]) without its accents and spaces, as the OCR may read them or not
+/// ("Qté." as "Qte", "Preço" as "Preco", "Shop-Name" as "Shop Name").
+fn plain(text: &str) -> String {
+    fold(text)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'è' | 'ê' => 'e',
+            'í' | 'ı' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' => 'u',
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ş' => 's',
+            c => c,
+        })
+        .collect()
+}
+
+/// Whether a line is the shop's column head `head` ("Shop Name"), a letter off now and then
+/// ("S op Name").
+fn shop_head(text: &str, head: &str) -> bool {
+    let (f, h) = (plain(text), plain(head));
+    let n = h.chars().count();
+    (n - 2..=n + 2).contains(&f.chars().count()) && strsim::levenshtein(&f, &h) <= 1
+}
+
+/// How far right of a head the English one would stand, both centred in one column (see
+/// [`SEARCH_HEAD_WORDS`]): half the difference of their widths in the window font.
+fn head_shift(head: &str, english: &str) -> f32 {
+    (uifont::width(head).unwrap_or(0) - uifont::width(english).unwrap_or(0)) as f32 / 2.0
+}
 /// The head "Item" right of "Shop Name" (its line's left edge), in all captures with both.
 const SEARCH_ITEM_HEAD: f32 = 159.0;
 
@@ -861,22 +942,26 @@ pub struct SearchScan {
     pub skipped: usize,
 }
 
-/// The left edge and the top of the column head "Shop Name" of a Shop Search in a read, with
-/// "Qty." or "Price" right of it where the window draws them (see [`SEARCH_HEADS`]); where the
-/// OCR lost it, where the heads right of it tell ([`head_by_columns`]).
+/// Where a Shop Search's table is in a read: the left edge and the top of its column head "Shop
+/// Name", with "Qty." or "Price" right of it where the window draws them (see [`SEARCH_HEADS`]).
+/// In a client of another language the place the English head would have, which the borders,
+/// cells and radio buttons of the window go from (see [`SEARCH_HEAD_WORDS`]). Where the OCR lost
+/// it, where the heads right of it tell ([`head_by_columns`]).
 fn search_head(lines: &[TextLine]) -> Option<(f32, f32)> {
     let cy = |l: &TextLine| l.y + l.h / 2.0;
-    // "Shop Name" a letter off now and then ("S op Name"), as in `search_area`.
-    let shop_name = |t: &str| {
-        let f: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
-        (6..=10).contains(&f.chars().count()) && strsim::levenshtein(&f, "shopname") <= 1
-    };
-    lines
-        .iter()
-        .filter(|s| shop_name(&s.text))
-        .find(|s| SEARCH_HEADS.iter().any(|(dx, words)| lines.iter().any(|l| (cy(l) - cy(s)).abs() <= 6.0 && (l.x - s.x - dx).abs() <= 6.0 && words.contains(&fold(&l.text).as_str()))))
-        .map(|s| (s.x, s.y))
-        .or_else(|| head_by_columns(lines).map(|(x, y, _)| (x, y)))
+    let [english, ..] = SEARCH_HEAD_WORDS;
+    SEARCH_HEAD_WORDS.iter().find_map(|&(shop, qty, price)| {
+        let hx = |s: &TextLine| s.x + head_shift(shop, english.0);
+        // The amount's and the price's heads, centred as the English ones; the English amount
+        // "Quantity" too.
+        let heads = [(SEARCH_HEADS[0] + head_shift(english.1, qty), plain(qty)), (SEARCH_HEADS[1] + head_shift(english.2, price), plain(price))];
+        lines.iter().filter(|s| shop_head(&s.text, shop)).find_map(|s| {
+            let at = |dx: f32, l: &TextLine| (cy(l) - cy(s)).abs() <= 6.0 && (l.x - hx(s) - dx).abs() <= 6.0;
+            let found = heads.iter().any(|(dx, word)| lines.iter().any(|l| at(*dx, l) && (plain(&l.text) == *word || (shop == english.0 && plain(&l.text) == "quantity"))));
+            found.then(|| (hx(s), s.y))
+        })
+    })
+    .or_else(|| head_by_columns(lines).map(|(x, y, _)| (x, y)))
 }
 
 /// Reads the Shop Search's result list from the OCR lines of a window; `None` without one. Each
@@ -1740,7 +1825,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // emptied rather than dropped, so the rows' line numbers stay those of `lines`. Where its
     // column heads were not read, its words still say that "Shop Name" may be its column.
     let area = search_area(lines);
-    let searching = area.is_none() && lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w))));
+    let searching = area.is_none() && lines.iter().any(|l| search_word(&l.text));
     let emptied: Vec<TextLine>;
     let lines = match area {
         Some((x0, y0, x1, y1)) => {
@@ -3121,7 +3206,7 @@ fn row_icon(crop: &Rgba, c: &PriceCell) -> (Rgba, PriceCell) {
 /// of their names: each as a row (its name as shown, its price, the lines [`with_pixel_names`]
 /// put in for it) with what it shows of the piece. Never beside a Shop Search.
 fn cut_rows(crop: &Rgba, lines: &[TextLine], prices: &[PriceCell]) -> Vec<(StoreRow, CutRow)> {
-    if search_area(lines).is_some() || lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
+    if search_area(lines).is_some() || lines.iter().any(|l| search_word(&l.text)) {
         return Vec::new();
     }
     let cy = |l: &TextLine| l.y + l.h / 2.0;
@@ -3154,7 +3239,7 @@ fn cut_rows(crop: &Rgba, lines: &[TextLine], prices: &[PriceCell]) -> Vec<(Store
 /// columns stand elsewhere.
 fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell], db: &mut Prices) {
     let area = search_area(lines);
-    if area.is_none() && lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
+    if area.is_none() && lines.iter().any(|l| search_word(&l.text)) {
         return;
     }
     let cy = |l: &TextLine| l.y + l.h / 2.0;
@@ -5294,7 +5379,7 @@ pub fn unread_rows(lines: &[TextLine], scan: &StoreScan, crafted: &[(StoreRow, c
 /// ("Finger", the refine in front) with what was crafted; never beside a Shop Search, whose
 /// rows are other stores' offers.
 pub fn crafted_rows(lines: &[TextLine], scan: &StoreScan, db: &mut Prices) -> Vec<(StoreRow, crate::market::Crafted)> {
-    if search_area(lines).is_some() || lines.iter().any(|l| SEARCH_WORDS.iter().any(|w| format!(" {} ", fold(&l.text)).contains(&format!(" {} ", w)))) {
+    if search_area(lines).is_some() || lines.iter().any(|l| search_word(&l.text)) {
         return Vec::new();
     }
     let taken: Vec<usize> = scan.rows.iter().flat_map(|r| r.lines.iter().copied()).collect();
@@ -14921,6 +15006,43 @@ mod search_tests {
         // A card is no equipment, nothing else is known.
         w.search.gear = Some(|item| item.ends_with(" Card").then_some(false));
         w
+    }
+
+    /// The Shop Search of a client in another language reads as the English one: a German
+    /// client's "Shop-Suche" with its heads "Shop-Name", "Stk.", "Preis" and items by their
+    /// German names, a French client's whose wider head "Nom du stand" stands 7 px further left
+    /// (each head centred in its column, see `SEARCH_HEAD_WORDS`). A name cut in the client's
+    /// language is the one item it starts.
+    #[test]
+    fn the_search_of_clients_in_other_languages() {
+        let w = |t: &str| uifont::width(t).unwrap() as f32;
+        for (title, shop_head, qty, price, items) in [
+            ("Shop-Suche", "Shop-Name", "Stk.", "Preis", ["Hydra-Karte", "Roter Trank", "Nordfeld-Platinh..."]),
+            ("Recherche de stand", "Nom du stand", "Qté.", "Prix", ["Carte d'Hydre", "Potion rouge", "Heaume de platine de Nor..."]),
+        ] {
+            let mut db = Prices::embedded();
+            let mut f = world(900, 700);
+            let rows = [("Shop B", items[0], 2, 510_000), ("Shop C", items[1], 30, 40), ("Shop D", items[2], 1, 4_999_999)];
+            let mut lines = search_window(&mut f, 200, 150, &rows, None);
+            lines[0].text = title.into();
+            lines[1] = tl(200.0 + (w("Shop Name") - w(shop_head)) / 2.0, 150.0, w(shop_head), 13.0, shop_head);
+            lines[3] = tl(460.0 + (w("Qty.") - w(qty)) / 2.0, 150.0, w(qty), 12.0, qty);
+            lines[4] = tl(511.0 + (w("Price") - w(price)) / 2.0, 150.0, w(price), 10.0, price);
+            let scan = parse_search(&lines, &mut db).expect(title);
+            assert_eq!(scan.head, (200.0, 150.0), "{title}");
+            let read: Vec<(&str, &str, u64, Option<u32>)> = scan.rows.iter().map(|r| (r.shop.as_str(), r.row.item.as_str(), r.row.price, r.row.amount)).collect();
+            assert_eq!(read, [("Shop B", "Hydra Card", 510_000, Some(2)), ("Shop C", "Red Potion", 40, Some(30)), ("Shop D", "Nordfeld Platinum Helm", 4_999_999, Some(1))], "{title}");
+            // The watcher hands the card and the potion on as offers of selling stores; the helm,
+            // a piece of equipment, waits for its item window.
+            // Its words keep a store beside it from taking its rows.
+            assert!(search_word(title) && search_area(&lines).is_some(), "{title}");
+            let mut ocr = ocr_for(&f, &[lines]);
+            let mut wch = watch();
+            wch.search.gear = Some(|item| if item.contains("Helm") { Some(true) } else { Some(false) });
+            let a = wch.scan(&f, 10.0, &mut db, false, &mut ocr);
+            let got: Vec<(StoreKind, &str, &str, u64)> = a.search.iter().map(|o| (o.kind, o.shop.as_str(), o.row.item.as_str(), o.row.price)).collect();
+            assert_eq!(got, [(StoreKind::Vending, "Shop B", "Hydra Card", 510_000), (StoreKind::Vending, "Shop C", "Red Potion", 40)], "{title}");
+        }
     }
 
     #[test]

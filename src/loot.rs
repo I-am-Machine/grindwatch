@@ -231,7 +231,23 @@ impl Prices {
     pub fn items_cut_from(&self, start: &str) -> Vec<String> {
         let k = key(start);
         let slotted = |n: &str| crate::itemdesc::get(n).is_none_or(|i| i.slots != Some(0));
-        self.game_items_starting(start).into_iter().filter(|n| (key(n) != k || slotted(n)) && self.client_item(n) && !n.ends_with(" (Bound)")).collect()
+        let english: Vec<String> = self.game_items_starting(start).into_iter().filter(|n| (key(n) != k || slotted(n)) && self.client_item(n) && !n.ends_with(" (Bound)")).collect();
+        if !english.is_empty() || k.len() < 4 {
+            return english;
+        }
+        // A name cut in another language of the client ("Nordfeld-Platinh..." of a German
+        // client's Shop Search): the items whose name there goes on so, or is so where its slots
+        // may follow, under their English names; only where no English name goes on so, which
+        // stay as they were.
+        let mut out: Vec<String> = foreign_names()
+            .iter()
+            .filter(|(f, en)| f.starts_with(&k) && (f.len() > k.len() || slotted(en)))
+            .map(|(_, en)| en.to_string())
+            .filter(|n| self.client_item(n) && !n.ends_with(" (Bound)"))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// The one item of [`Prices::items_cut_from`].
