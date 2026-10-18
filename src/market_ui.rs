@@ -178,6 +178,9 @@ pub(super) struct MarketUi {
     offer_sort: OfferSort,
     /// The order of the item list (with a search or without).
     list_sort: ListSort,
+    /// The item list holds one entry per item (the view "Nach Item"), not every set of cards and
+    /// options of a piece of gear apart.
+    grouped: bool,
     /// Only vending shops or only buying stores, in the search, the affix search and the open
     /// item's stores (`None`: both).
     kind_filter: Option<StoreKind>,
@@ -349,6 +352,36 @@ fn sorted_hits(hits: &[market::ItemHit], by: ListSort, search: bool) -> Vec<&mar
         }),
     }
     v
+}
+
+/// The choices of `MarketUi::grouped`: label, grouped, tooltip.
+fn list_views() -> [(&'static str, bool, &'static str); 2] {
+    [
+        (tr!("Alle Varianten"), false, tr!("Jedes Ausrüstungsteil einmal je Kombination aus Karten, Affixen und Enchants, jede mit ihrem eigenen Preis. Materialien und Karten stehen einmal da.")),
+        (
+            tr!("Nach Item"),
+            true,
+            tr!("Eine Zeile pro Item: alle Stücke zusammen, egal mit welchen Karten, Affixen und Enchants, mit dem Preis des ganzen Items. Klick zeigt alle Angebote, jedes mit seinen Affixen. Verfeinerte Stücke (+7, +9 …) haben eine eigene Zeile: Sie kosten meist ein Vielfaches."),
+        ),
+    ]
+}
+
+/// "12 Varianten" under an entry of the view "Nach Item".
+fn variant_count_text(n: u64) -> String {
+    if n == 1 {
+        trf!("{} Variante", fmt_int(n))
+    } else {
+        trf!("{} Varianten", fmt_int(n))
+    }
+}
+
+/// What an entry of the view "Nach Item" stands for: all pieces of the item, `n` entries of the
+/// view "Alle Varianten" (of the stores of `kind` only, when the list shows one kind).
+fn group_tip(n: u64, kind: Option<StoreKind>) -> String {
+    match kind {
+        None => trf!("Alle Stücke dieses Items zusammen: {} verschiedene Kombinationen aus Karten, Affixen und Enchants in den letzten 30 Tagen, unter „Alle Varianten“ jede eine eigene Zeile. Klick zeigt alle Angebote, jedes mit seinen Affixen.", fmt_int(n)),
+        Some(k) => trf!("Alle Stücke dieses Items zusammen: {} verschiedene Kombinationen aus Karten, Affixen und Enchants {} in den letzten 7 Tagen, unter „Alle Varianten“ jede eine eigene Zeile. Klick zeigt alle Angebote, jedes mit seinen Affixen.", fmt_int(n), kind_place(k)),
+    }
 }
 
 /// The choices of `MarketUi::kind_filter`: label, kind, tooltip.
@@ -1578,6 +1611,21 @@ impl App {
                 }
             }
         });
+        // How the item list holds gear: every set of cards and options apart, or one entry per
+        // item. The affix search lists single pieces, either way.
+        if !self.market.affix_on {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(tr!("Ansicht")).font(reg(11.5)).color(MUTED));
+                for (label, grouped, tip) in list_views() {
+                    let on = self.market.grouped == grouped;
+                    if Self::chip(ui, label, TEXT, on).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.market.grouped = grouped;
+                    }
+                }
+            });
+        }
         if changed {
             self.market.typed_at = Some(Instant::now());
             if self.market.selected.as_ref().map(|p| p.item.as_str()) != Some(self.market.query.trim()) {
@@ -1588,8 +1636,9 @@ impl App {
         let affix = if self.market.affix_on { self.market.affix.trim().to_string() } else { String::new() };
         let by_affix = !affix.is_empty();
         let kind = self.market.kind_filter;
-        let key = if by_affix { market::affix_key(&q, &affix, kind) } else { market::search_key(&q, kind) };
-        let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q, kind) } else { market::affix_search(q, affix, kind) };
+        let grouped = self.market.grouped;
+        let key = if by_affix { market::affix_key(&q, &affix, kind) } else { market::search_key(&q, kind, grouped) };
+        let send = |q: &str, affix: &str| if affix.is_empty() { market::search(q, kind, grouped) } else { market::affix_search(q, affix, kind) };
         // The server is asked for the names it has prices of: all of them (the most priced
         // first) when the page opens, then what matches the typed text once the typing paused.
         // The suggestions are ranked here, so a typo still finds the item. With options typed,
@@ -1834,11 +1883,16 @@ impl MarketUi {
         }
         // Of one kind of store the server counts its prices of the 7 days, else all ever seen.
         let one = h.count == 1;
-        let prices = match self.kind_filter {
+        let mut prices = match self.kind_filter {
             None => if one { trf!("{} Preis", fmt_int(h.count)) } else { trf!("{} Preise", fmt_int(h.count)) },
             Some(StoreKind::Vending) => if one { trf!("{} Verkaufspreis in 7 Tagen", fmt_int(h.count)) } else { trf!("{} Verkaufspreise in 7 Tagen", fmt_int(h.count)) },
             Some(StoreKind::Buying) => if one { trf!("{} Ankaufpreis in 7 Tagen", fmt_int(h.count)) } else { trf!("{} Ankaufpreise in 7 Tagen", fmt_int(h.count)) },
         };
+        // An item of the view "Nach Item": how many entries of "Alle Varianten" it holds.
+        let group = h.variant_count.filter(|_| !h.variant);
+        if let Some(n) = group {
+            prices = format!("{} · {prices}", variant_count_text(n));
+        }
         let info = trf!("{} · zuletzt {} ({})", prices, seen_when(h.last_seen), ago(h.last_seen));
         // Beside the 7-day price under the prices it ends with "…" where the row is narrow.
         let mut info = egui::text::LayoutJob::simple_singleline(info, reg(11.0), MUTED);
@@ -1871,7 +1925,7 @@ impl MarketUi {
                 None
             }
         };
-        let tip: Vec<String> = pick.variant.then(|| variant_tip(&pick)).into_iter().chain(tip).collect();
+        let tip: Vec<String> = pick.variant.then(|| variant_tip(&pick)).into_iter().chain(group.map(|n| group_tip(n, self.kind_filter))).chain(tip).collect();
         let row = if tip.is_empty() { row } else { row.on_hover_text(tip.join("\n\n")) };
         if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.selected = Some(pick.clone());
@@ -3269,6 +3323,20 @@ mod tests {
         list.icons.clear();
         let img = draw_offscreen(560.0, 4, |ui| list.hit_list(ui, &hits, false));
         grindwatch::imageops::save_png_rgba(&path.with_extension("liste-preis.png"), &img).unwrap();
+        // The view "Nach Item" of a search for "nordfeld": one entry per item, each piece of gear
+        // saying how many entries of "Alle Varianten" it holds; the refined ones apart.
+        let _ = grindwatch::itemicons::get_now(SOLDIER);
+        let grouped = [
+            market::ItemHit { variant_count: Some(23), ..hit(SOLDIER, false, &[], &[], 120_000, 35_000_000, 40, 300) },
+            market::ItemHit { variant_count: Some(4), ..hit("+7 Nordfeld Soldier's Armor", false, &[], &[], 6_500_000, 6_500_000, 4, 3_600) },
+            market::ItemHit { variant_count: Some(1), ..hit("+9 Nordfeld Soldier's Armor", false, &[], &[], 43_999_999, 44_444_444, 3, 80_000) },
+        ];
+        let mut list = MarketUi { grouped: true, ..Default::default() };
+        let img = draw_offscreen(560.0, 4, |ui| list.hit_list(ui, &grouped, true));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("nach-item.png"), &img).unwrap();
+        list.icons.clear();
+        let img = draw_offscreen(400.0, 4, |ui| list.hit_list(ui, &grouped, true));
+        grindwatch::imageops::save_png_rgba(&path.with_extension("nach-item-schmal.png"), &img).unwrap();
         // The piece of a recorded item window (1015-1203086-w0_panel.png): a Nordfeld Soldier's
         // Armor with "MHP +313", "DEF +17" in the middle box and "MSP +25", its slots empty.
         const SOLDIER: &str = "Nordfeld Soldier's Armor";
@@ -3384,6 +3452,14 @@ mod tests {
         // The same price: the newest first.
         assert_eq!(names(OfferSort::PriceUp), ["Cheap", "New", "Old", "Dear"]);
         assert_eq!(names(OfferSort::PriceDown), ["Dear", "New", "Old", "Cheap"]);
+    }
+
+    #[test]
+    fn the_views_of_the_list_are_asked_apart() {
+        // An answer of "Alle Varianten" never stands in "Nach Item", nor the other way round.
+        assert_ne!(market::search_key("arc", None, false), market::search_key("arc", None, true));
+        assert_ne!(market::search_key("", Some(StoreKind::Buying), false), market::search_key("", Some(StoreKind::Buying), true));
+        assert_eq!(market::search_key("arc", None, false), "arc", "as before");
     }
 
     #[test]
@@ -3775,6 +3851,15 @@ mod tests {
         shot("telegram", &img);
         let img = draw_offscreen(900.0, 4, |ui| app.plan_panel(ui));
         shot("plan", &img);
+        // The market page's search for "nordfeld" in the view "Nach Item".
+        let now = chrono::Utc::now().timestamp();
+        let hit = |item: &str, variants: u64, count: u64, price: u64, last: u64, ago: i64| market::ItemHit { item: item.into(), count, last_seen: now - ago, price: Some(price), last_price: Some(last), variant_count: Some(variants), ..Default::default() };
+        let mut st = MarketState::default();
+        st.search.result = Some(Ok(vec![hit("Nordfeld Soldier's Armor", 23, 40, 120_000, 35_000_000, 300), hit("+7 Nordfeld Soldier's Armor", 4, 4, 6_500_000, 6_500_000, 3_600)]));
+        app.market.query = "nordfeld".into();
+        app.market.grouped = true;
+        let img = draw_offscreen(900.0, 4, |ui| app.market_search(ui, &st));
+        shot("markt", &img);
     }
 
     /// The explanations of a character's values as their tooltips show them (500 px wide), for a

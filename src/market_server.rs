@@ -17,7 +17,9 @@
 //!   7 days and the price of the last sighting), all matches, the best first; without `q` every
 //!   item, the one seen last first;
 //!   with `variants=1` a piece of gear once per combination of cards and per set of options
-//!   (`variant`, `cards`, `affixes`), its price only over the pieces alike.
+//!   (`variant`, `cards`, `affixes`), its price only over the pieces alike; with `group=1` (the
+//!   market page's view "Nach Item") one entry per item, a piece of gear with `variant_count`, how
+//!   many entries it has with `variants=1`.
 //! - `GET /api/v1/offers?item=Elunium&days=7`: the stores it was seen in lately (merchant, title
 //!   of the store, kind, price, amount, map and where on it the store was read, last seen,
 //!   options of the piece), newest first.
@@ -2524,6 +2526,19 @@ impl Db {
         Ok(out)
     }
 
+    /// For the list of one entry per item (`/api/v1/items?group=1`): how many entries of pieces
+    /// alike ([`Variant`]) `item` has in the split list, its sets of cards and options seen in the
+    /// last `VARIANT_DAYS` days; of one kind of store, those of that kind's stores in the last 7
+    /// days (the split list of one kind keeps only the entries with a price of those).
+    pub fn variant_count(&self, item: &str, kind: Option<StoreKind>, now: i64) -> Result<u64, String> {
+        // -1: any kind.
+        let (code, since) = kind.map_or((-1, now - VARIANT_DAYS * 86_400), |k| (kind_code(k), now - 7 * 86_400));
+        let mut st = self.conn.prepare("SELECT cards, affixes FROM obs WHERE item_key = ?1 AND seen_at >= ?2 AND (?3 < 0 OR kind = ?3)").map_err(|e| e.to_string())?;
+        let rows = st.query_map(params![item.to_lowercase(), since, code], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let alike: std::collections::BTreeSet<Variant> = rows.filter_map(Result::ok).map(|(cards, affixes)| Variant::of(&cards, &affixes)).collect();
+        Ok(alike.len() as u64)
+    }
+
     /// A copy of the database (`VACUUM INTO`: consistent while the server runs).
     pub fn backup(&self, to: &std::path::Path) -> Result<(), String> {
         let _ = std::fs::remove_file(to);
@@ -3306,6 +3321,12 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 if req.param("variants") == Some("1") {
                     hits = db.variants(hits, unix, VARIANTS_PER_ITEM)?;
                     hits.truncate(VARIANTS_LIMIT);
+                } else if req.param("group") == Some("1") {
+                    // The market page's view "Nach Item": one entry per item, and how many of the
+                    // split list's entries each piece of gear stands for.
+                    for h in hits.iter_mut().filter(|h| crate::gear::is_gear(&h.item)) {
+                        h.variant_count = Some(db.variant_count(&h.item, kind, unix)?).filter(|n| *n > 0);
+                    }
                 }
                 // What each goes for, so the list shows prices without opening every item.
                 for h in hits.iter_mut() {
@@ -5486,6 +5507,21 @@ mod tests {
         // Without `variant=1` all pieces, as for older trackers.
         let all: PriceInfo = serde_json::from_str(&get(&url, &format!("/api/v1/prices?item={}", market_net::enc(ARMOR))).body).unwrap();
         assert_eq!(all.vending.week.map(|s| s.count), Some(4));
+        // The view "Nach Item": one entry per item as before, the armor saying it stands for the
+        // three entries of the split list; a material has none.
+        let grouped = items("/api/v1/items?q=subjugation&group=1");
+        assert_eq!(grouped.iter().map(|h| (h.item.as_str(), h.variant, h.price, h.variant_count)).collect::<Vec<_>>(), [(ARMOR, false, Some(9_000_000), Some(3))]);
+        assert_eq!(items("/api/v1/items?q=elunium&group=1").iter().map(|h| h.variant_count).collect::<Vec<_>>(), [None]);
+        assert_eq!(items("/api/v1/items?q=subjugation").iter().map(|h| h.variant_count).collect::<Vec<_>>(), [None], "not asked for: not counted");
+        // Of one kind of store: only the pieces such stores had in the 7 days.
+        let r = upload(&url, None, INSTALL, vec![Observation { kind: StoreKind::Buying, ..piece("Buyer_1", &[], &["MDEF +2"], 5_000_000, 60) }]);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(items("/api/v1/items?q=subjugation&group=1").iter().map(|h| h.variant_count).collect::<Vec<_>>(), [Some(4)]);
+        assert_eq!(items("/api/v1/items?q=subjugation&group=1&kind=buying").iter().map(|h| h.variant_count).collect::<Vec<_>>(), [Some(1)]);
+        assert_eq!(items("/api/v1/items?q=subjugation&group=1&kind=vending").iter().map(|h| h.variant_count).collect::<Vec<_>>(), [Some(3)]);
+        // As many as the split list of that kind has.
+        assert_eq!(items("/api/v1/items?q=subjugation&variants=1&kind=buying").len(), 1);
+        assert_eq!(items("/api/v1/items?q=subjugation&variants=1&kind=vending").len(), 3);
         // The cards in any order are the same entry.
         assert_eq!(Variant::of("Pupa Card | Hydra Card", ""), Variant::of("Hydra Card | Pupa Card", ""));
         srv.stop();

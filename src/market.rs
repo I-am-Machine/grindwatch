@@ -838,6 +838,13 @@ pub struct ItemHit {
     /// Which of `affixes` are enchantments (see `Observation::enchants`), if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enchants: Option<Vec<String>>,
+    /// In the list of one entry per item (`group=1`, the view "Nach Item"): how many entries of
+    /// pieces alike the item of gear has, the rows the list with `variants=1` would show for it
+    /// (its sets of cards and options of the last 30 days; of one kind of store, those of that
+    /// kind's stores in the last 7 days). `None` for materials and cards, gear not seen in that
+    /// time, and from older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_count: Option<u64>,
 }
 
 /// A piece's random options and its enchantments, apart, as the tracker read them
@@ -1448,8 +1455,9 @@ pub enum Cmd {
     /// Pieces of equipment that went nowhere for want of their item window.
     Unchecked(Vec<crate::market_ocr::Unchecked>),
     Config(MarketConfig),
-    /// Items whose name fits, of stores of that kind only when given.
-    Search(String, Option<StoreKind>),
+    /// Items whose name fits, of stores of that kind only when given; one entry per item
+    /// (`.2`) or the pieces of gear split by cards and options.
+    Search(String, Option<StoreKind>, bool),
     /// Pieces whose options contain the words (`.1`), of items whose name contains `.0`, of
     /// stores of that kind only when given.
     AffixSearch(String, String, Option<StoreKind>),
@@ -1841,7 +1849,7 @@ impl Worker {
                     st.ver += 1;
                 }
             }
-            Cmd::Search(q, kind) => self.query_search(q, kind),
+            Cmd::Search(q, kind, grouped) => self.query_search(q, kind, grouped),
             Cmd::AffixSearch(item, words, kind) => self.query_affixes(item, words, kind),
             Cmd::Detail(pick) => self.query_detail(pick),
             Cmd::Batch(items) => self.query_batch(items),
@@ -2147,11 +2155,14 @@ impl Worker {
     }
 
     /// Items whose name fits `q`; with a kind, only those of such stores in the last 7 days, with
-    /// their price, count and time of that kind (servers before 1.3.71 ignore it).
-    fn query_search(&self, q: String, kind: Option<StoreKind>) {
+    /// their price, count and time of that kind (servers before 1.3.71 ignore it). `grouped`: one
+    /// entry per item with the number of its pieces alike, else every set of cards and options of
+    /// a piece of gear an entry of its own.
+    fn query_search(&self, q: String, kind: Option<StoreKind>, grouped: bool) {
         let text = q.trim().to_string();
-        self.ask(search_key(&q, kind), |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&variants=1{}", url, enc(&text), kind_param(kind)))?;
+        let view = if grouped { "group=1" } else { "variants=1" };
+        self.ask(search_key(&q, kind, grouped), |s| &mut s.search, move |url| {
+            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&{}{}", url, enc(&text), view, kind_param(kind)))?;
             Ok(v.items)
         });
     }
@@ -2514,17 +2525,22 @@ pub fn affix_key(item: &str, words: &str, kind: Option<StoreKind>) -> String {
     format!("{}\u{1}{}\u{1}{}", item.trim(), words.trim(), kind.map_or("", StoreKind::word))
 }
 
-/// The search by name, of stores of that kind only when given.
-pub fn search(q: &str, kind: Option<StoreKind>) {
-    send(Cmd::Search(q.to_string(), kind));
+/// The search by name, of stores of that kind only when given; `grouped`: one entry per item
+/// (the view "Nach Item"), else the pieces of gear split by cards and options.
+pub fn search(q: &str, kind: Option<StoreKind>, grouped: bool) {
+    send(Cmd::Search(q.to_string(), kind, grouped));
 }
 
 /// What an answer of `search` is kept under (`MarketState::search.key`).
-pub fn search_key(q: &str, kind: Option<StoreKind>) -> String {
-    match kind {
+pub fn search_key(q: &str, kind: Option<StoreKind>, grouped: bool) -> String {
+    let mut key = match kind {
         None => q.to_string(),
         Some(k) => format!("{}\u{1}{}", q, k.word()),
+    };
+    if grouped {
+        key.push_str("\u{1}item");
     }
+    key
 }
 
 /// "&kind=buying" for a query of one kind of store, nothing for all.

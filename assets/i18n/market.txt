@@ -1678,3 +1678,43 @@ de: {} ab {}
 en: {} at least {}
 fr: {} au moins {}
 es: {} al menos {}
+
+de: Alle Varianten
+en: All configurations
+fr: Toutes les configurations
+es: Todas las configuraciones
+
+de: Jedes Ausrüstungsteil einmal je Kombination aus Karten, Affixen und Enchants, jede mit ihrem eigenen Preis. Materialien und Karten stehen einmal da.
+en: Each piece of gear once per combination of cards, affixes and enchants, each with its own price. Materials and cards are listed once.
+fr: Chaque équipement une fois par combinaison de cartes, d'affixes et d'enchantements, chacune avec son propre prix. Les matériaux et les cartes n'apparaissent qu'une fois.
+es: Cada equipo una vez por combinación de cartas, afijos y encantamientos, cada una con su propio precio. Los materiales y las cartas aparecen una sola vez.
+
+de: Nach Item
+en: Group by item
+fr: Par objet
+es: Por objeto
+
+de: Eine Zeile pro Item: alle Stücke zusammen, egal mit welchen Karten, Affixen und Enchants, mit dem Preis des ganzen Items. Klick zeigt alle Angebote, jedes mit seinen Affixen. Verfeinerte Stücke (+7, +9 …) haben eine eigene Zeile: Sie kosten meist ein Vielfaches.
+en: One row per item: all pieces together, whatever their cards, affixes and enchants, with the price of the whole item. A click shows all offers, each with its affixes. Refined pieces (+7, +9 …) have a row of their own: they usually cost many times more.
+fr: Une ligne par objet : tous les exemplaires ensemble, quelles que soient leurs cartes, affixes et enchantements, avec le prix de l'objet entier. Un clic affiche toutes les offres, chacune avec ses affixes. Les exemplaires raffinés (+7, +9 …) ont leur propre ligne : ils coûtent en général bien plus cher.
+es: Una fila por objeto: todos los ejemplares juntos, sean cuales sean sus cartas, afijos y encantamientos, con el precio del objeto entero. Un clic muestra todas las ofertas, cada una con sus afijos. Los ejemplares refinados (+7, +9 …) tienen su propia fila: suelen costar mucho más.
+
+de: {} Variante
+en: {} configuration
+fr: {} configuration
+es: {} configuración
+
+de: {} Varianten
+en: {} configurations
+fr: {} configurations
+es: {} configuraciones
+
+de: Alle Stücke dieses Items zusammen: {} verschiedene Kombinationen aus Karten, Affixen und Enchants in den letzten 30 Tagen, unter „Alle Varianten“ jede eine eigene Zeile. Klick zeigt alle Angebote, jedes mit seinen Affixen.
+en: All pieces of this item together: {} different combinations of cards, affixes and enchants in the last 30 days, each a row of its own under “All configurations”. A click shows all offers, each with its affixes.
+fr: Tous les exemplaires de cet objet ensemble : {} combinaisons différentes de cartes, d'affixes et d'enchantements ces 30 derniers jours, chacune sur sa propre ligne sous « Toutes les configurations ». Un clic affiche toutes les offres, chacune avec ses affixes.
+es: Todos los ejemplares de este objeto juntos: {} combinaciones distintas de cartas, afijos y encantamientos en los últimos 30 días, cada una en su propia fila en «Todas las configuraciones». Un clic muestra todas las ofertas, cada una con sus afijos.
+
+de: Alle Stücke dieses Items zusammen: {} verschiedene Kombinationen aus Karten, Affixen und Enchants {} in den letzten 7 Tagen, unter „Alle Varianten“ jede eine eigene Zeile. Klick zeigt alle Angebote, jedes mit seinen Affixen.
+en: All pieces of this item together: {} different combinations of cards, affixes and enchants {} in the last 7 days, each a row of its own under “All configurations”. A click shows all offers, each with its affixes.
+fr: Tous les exemplaires de cet objet ensemble : {} combinaisons différentes de cartes, d'affixes et d'enchantements {} ces 7 derniers jours, chacune sur sa propre ligne sous « Toutes les configurations ». Un clic affiche toutes les offres, chacune avec ses affixes.
+es: Todos los ejemplares de este objeto juntos: {} combinaciones distintas de cartas, afijos y encantamientos {} en los últimos 7 días, cada una en su propia fila en «Todas las configuraciones». Un clic muestra todas las ofertas, cada una con sus afijos.
