@@ -345,6 +345,24 @@ pub fn running_instance() -> Option<(PathBuf, std::time::SystemTime)> {
 }
 
 pub fn focus_existing() {
+    // It may be hidden behind its icon in the notification area: it shows itself then (winit
+    // has to know its window is shown), and this start, which has the foreground, puts it in
+    // front once it is there.
+    if super::tray::show_running() {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < std::time::Duration::from_secs(3) {
+            if let Some(h) = tracker_window() {
+                if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() } {
+                    unsafe {
+                        let _ = SetForegroundWindow(h);
+                    }
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        return;
+    }
     unsafe {
         if let Some(h) = tracker_window() {
             let _ = ShowWindowAsync(h, SW_RESTORE);
@@ -375,6 +393,18 @@ pub fn restore(w: Window) {
         let h = HWND(w.0 as *mut _);
         let _ = ShowWindowAsync(h, SW_RESTORE);
         let _ = SetForegroundWindow(h);
+    }
+}
+
+/// Not shown at all (hidden, not just minimized or covered).
+pub fn hidden(w: Window) -> bool {
+    unsafe { !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(HWND(w.0 as *mut _)).as_bool() }
+}
+
+/// Into the foreground, as it is (its size and whether it is shown stay winit's business).
+pub fn to_front(w: Window) {
+    unsafe {
+        let _ = SetForegroundWindow(HWND(w.0 as *mut _));
     }
 }
 
@@ -416,7 +446,8 @@ pub fn close_running_instance(timeout: std::time::Duration) -> bool {
 
 /// Closes the winit window with this title the way its close button does, and waits until its
 /// process has ended (it saves its files on the way out), at most `timeout` in all. Returns
-/// whether there was such a window.
+/// whether there was such a window. The tracker is told first that this close ends it: its
+/// "×" alone only hides the window (`tray`).
 pub fn close_window_titled(title: &str, timeout: std::time::Duration) -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
@@ -424,6 +455,7 @@ pub fn close_window_titled(title: &str, timeout: std::time::Duration) -> bool {
     let t0 = std::time::Instant::now();
     let mut found = false;
     let mut processes: Vec<HANDLE> = Vec::new();
+    let mut quit_events: Vec<HANDLE> = Vec::new();
     unsafe {
         while t0.elapsed() < timeout {
             match window_titled(title) {
@@ -435,6 +467,7 @@ pub fn close_window_titled(title: &str, timeout: std::time::Duration) -> bool {
                         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
                             processes.push(p);
                         }
+                        quit_events.extend(super::tray::ask_to_quit(pid));
                     }
                     let _ = PostMessageW(Some(h), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
                     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -446,6 +479,9 @@ pub fn close_window_titled(title: &str, timeout: std::time::Duration) -> bool {
             let left = timeout.saturating_sub(t0.elapsed()).max(std::time::Duration::from_millis(500));
             let _ = WaitForSingleObject(p, left.as_millis() as u32);
             let _ = CloseHandle(p);
+        }
+        for e in quit_events {
+            let _ = CloseHandle(e);
         }
     }
     if found {

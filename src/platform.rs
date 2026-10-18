@@ -292,6 +292,90 @@ pub fn alert(_flash: bool, _sound: bool) {
     }
 }
 
+/// The icon in the notification area (`grindwatch::win::tray`); `wake` asks the window for a frame.
+pub fn tray_start(_wake: impl Fn() + Send + Sync + 'static) {
+    #[cfg(windows)]
+    grindwatch::win::tray::start(_wake);
+}
+
+/// The icon is there, so a hidden window can be brought back by the player.
+pub fn tray_shown() -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::tray::shown()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The icon (or a second start) asks for the window.
+pub fn tray_take_show() -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::tray::take_show()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// "Beenden" at the icon.
+pub fn tray_take_quit() -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::tray::take_quit()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn tray_balloon(_title: &str, _text: &str) {
+    #[cfg(windows)]
+    grindwatch::win::tray::balloon(_title, _text);
+}
+
+pub fn tray_remove() {
+    #[cfg(windows)]
+    grindwatch::win::tray::remove();
+}
+
+/// An update or the uninstall closes the window: the tracker ends instead of hiding.
+pub fn quit_asked() -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::tray::quit_asked()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The tracker's window is hidden (closed with its "×", only the icon is left).
+pub fn window_hidden() -> bool {
+    #[cfg(windows)]
+    {
+        grindwatch::win::shell::own_window().is_some_and(grindwatch::win::shell::hidden)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Brings the tracker's window to the front (after it was shown again from the icon).
+pub fn bring_to_front() {
+    #[cfg(windows)]
+    if let Some(w) = grindwatch::win::shell::own_window() {
+        grindwatch::win::shell::to_front(w);
+    }
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("grindwatch"))

@@ -364,6 +364,8 @@ fn main() {
             }),
         )
     }));
+    // The icon in the notification area goes with the window.
+    platform::tray_remove();
     stop.store(true, Ordering::Relaxed);
     // The engine hands on the map values it closes on the way out; then the market thread saves
     // them with the prices still waiting for the next start.

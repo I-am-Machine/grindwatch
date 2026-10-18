@@ -42,6 +42,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: "Windows",
         items: &[
+            "Das × oben rechts beendet den Tracker nicht: Das Fenster verschwindet, Messung, Markt und Benachrichtigungen laufen weiter. Das Grindwatch-Symbol unten rechts neben der Uhr (vielleicht unter dem kleinen Pfeil ^) holt es zurück: ein Klick öffnet das Fenster, Rechtsklick und „Beenden“ beendet den Tracker ganz. Noch einmal starten (Startmenü) öffnet das Fenster ebenfalls. Warnungen, bei denen sonst die Taskleiste blinkt, zeigt das Symbol dann als Windows-Benachrichtigung.",
             "UI-Skalierung im Spiel (Spieleinstellungen, etwa 117 % oder 130 %): Das Spiel zeichnet dann kleiner und zieht das Bild weich auf das Fenster auf. Der Tracker erkennt das bei jedem Wert von selbst und rechnet jedes Bild vor dem Lesen genau zurück, alles wird gelesen wie bei 100 %. Die Anzeigeskalierung von Windows spielt für das Spiel keine Rolle.",
             "Windows 10 zeichnet um jedes Spielfenster, das der Tracker liest, einen gelben Rahmen. Das ist ein Hinweis von Windows und harmlos; unter Windows 11 schaltet der Tracker ihn ab.",
             "Die Texterkennung braucht eine Windows-Sprache mit lateinischer Schrift (Deutsch, Englisch, Französisch, Polnisch …). Fehlt sie, erscheint oben ein Hinweis mit den Schritten.",

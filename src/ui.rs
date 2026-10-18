@@ -1133,6 +1133,9 @@ mod update_ui;
 // The "Markt" page: prices of the player stores, sharing and the market server.
 #[path = "market_ui.rs"]
 mod market_ui;
+// The "×" hides the window behind its icon in the notification area; the tracker goes on.
+#[path = "background_ui.rs"]
+mod background_ui;
 
 /// A notifications page: Telegram (paper plane at the top) or WhatsApp (green bubble next to it).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1190,6 +1193,7 @@ pub struct App {
     name_remove_ask: Option<(String, Instant)>,
     /// Updates: the check in the background and their place in the window.
     update: update_ui::UpdateUi,
+    background: background_ui::Background,
 }
 
 /// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
@@ -1311,6 +1315,7 @@ impl App {
             char_reset_ask: None,
             name_remove_ask: None,
             update: update_ui::UpdateUi::new(&cc.egui_ctx),
+            background: Default::default(),
             show_market: false,
             market: Default::default(),
         }
@@ -3848,6 +3853,7 @@ impl eframe::App for App {
         // has run this way for a minute (`market_server::window_alive`).
         grindwatch::market_server::window_alive();
         self.update_logic(ctx);
+        self.background_logic(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -3866,6 +3872,7 @@ impl eframe::App for App {
         if !alerts.is_empty() {
             let flash = self.notifier.state().cfg.flash_taskbar;
             platform::alert(flash, false);
+            self.background_alert(flash, &alerts);
             self.banner = Some((alerts.join("   "), Instant::now()));
         }
         if self.selected.map_or(false, |id| !views.iter().any(|v| v.id == id)) {

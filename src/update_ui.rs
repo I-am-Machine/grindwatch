@@ -71,6 +71,13 @@ fn mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",")
 }
 
+impl UpdateUi {
+    /// The window was asked to close for the new version: that close ends the tracker.
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
+}
+
 impl App {
     /// From `App::logic`, so also while the window is minimized or covered: leftovers of an
     /// update, and closing once the new version runs.
