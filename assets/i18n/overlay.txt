@@ -829,6 +829,13 @@ en: Level up in
 fr: Niv. dans
 es: Nivel en
 
+# EXP/h of the last 5 minutes beside the 15 minutes of EXP/h (figure on the panels, switch under "Zeigen").
+
+de: EXP/h 5 Min
+en: EXP/h 5 min
+fr: EXP/h 5 min
+es: EXP/h 5 min
+
 # The calculator's side panel (calc_bridge.js, through calc.rs bridge_pairs).
 
 de: Gespeicherte Sets und Ausrüstung aus dem Tracker wiederhergestellt.

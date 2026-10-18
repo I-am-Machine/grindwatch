@@ -110,6 +110,9 @@ const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
 /// Length of the sliding window for EXP/h, so every client is measured over the same real time.
 const RATE_WINDOW: f64 = 900.0;
+/// The short window beside it: EXP/h of the last 5 minutes, which shows a change of the pace (a
+/// new spot, a pause, a buff) long before the 15 minutes do.
+const RATE_SHORT: f64 = 300.0;
 /// Active seconds of hunting behind "Level-Up in": a forecast over hours needs a steadier rate
 /// than the 15 minutes of EXP/h (see `Stats::hour_rate`).
 const FORECAST_WINDOW: f64 = 3600.0;
@@ -483,6 +486,11 @@ pub struct CharView {
     pub hp: Option<Vital>,
     pub sp: Option<Vital>,
     pub base_per_h: Option<f64>,
+    /// The same EXP of the lines over the last 5 minutes (`RATE_SHORT`) only, and whether most of
+    /// it was estimated. Only from the battle log: the bar's pixel steps are far too coarse for 5
+    /// minutes.
+    pub base_per_h_short: Option<f64>,
+    pub short_estimated: bool,
     /// The rate comes from the battle log (exact) rather than the bar.
     pub rate_from_chat: bool,
     /// The battle log misses lines, by the bar (see `grindwatch::expratio`): the rate shows only
@@ -1088,9 +1096,20 @@ impl Stats {
         self.chat_window(now).map(|(sum, span)| sum as f64 / span * 3600.0)
     }
 
+    /// The same over the last `RATE_SHORT` seconds only (or since reading the battle log started).
+    fn short_rate(&self, now: f64) -> Option<f64> {
+        self.chat_window_of(now, RATE_SHORT).map(|(sum, span)| sum as f64 / span * 3600.0)
+    }
+
     /// What `chat_rate` rests on: the EXP of the lines in its window and the window's seconds.
     fn chat_window(&self, now: f64) -> Option<(u64, f64)> {
-        let span = (now - self.chat_since?).min(RATE_WINDOW);
+        self.chat_window_of(now, RATE_WINDOW)
+    }
+
+    /// The EXP of the lines in the last `window` seconds and the seconds it covers: since reading
+    /// the battle log started, while that is shorter.
+    fn chat_window_of(&self, now: f64, window: f64) -> Option<(u64, f64)> {
+        let span = (now - self.chat_since?).min(window);
         if span < 90.0 || self.rt.session.lines == 0 {
             return None;
         }
@@ -7877,6 +7896,8 @@ impl Engine {
             hp: c.hp.filter(|_| lobby.is_none()),
             sp: c.sp.filter(|_| lobby.is_none()),
             base_per_h,
+            base_per_h_short: if lines_live { st.short_rate(now) } else { None },
+            short_estimated: s.estimated_share(RATE_SHORT).is_some_and(|x| x > 0.5),
             rate_from_chat: lines_live,
             lines_short: lines_live && st.line_share.is_some_and(|sh| sh.missing(self.cfg.tolerance_pct)),
             rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
@@ -9665,6 +9686,32 @@ mod tests {
         // A new measurement starts over.
         st.restart();
         assert_eq!(st.hour_rate(), None);
+    }
+
+    #[test]
+    fn five_minute_rate_follows_the_pace_sooner() {
+        let want = 120_000.0;
+        let mut st = Stats::new(66);
+        st.chat_since = Some(0.0);
+        st.rt.session.start(0.0);
+        let mut t = 0.0;
+        // Before 90 seconds of battle log nothing, then the time since the start (like EXP/h).
+        hunt(&mut st, &mut t, 60.0, true, false);
+        assert_eq!(st.short_rate(t), None);
+        hunt(&mut st, &mut t, 240.0, true, false);
+        assert_eq!(st.short_rate(t), st.chat_rate(t));
+        // Half an hour of hunting: both about the same (11 lines of 1000 in the last 300 s).
+        hunt(&mut st, &mut t, 1800.0, true, false);
+        assert_eq!(st.short_rate(t), Some(11_000.0 / 300.0 * 3600.0));
+        // Standing still for 4 minutes: the 5 minutes keep a fifth, the 15 still three quarters.
+        hunt(&mut st, &mut t, 2040.0, false, false);
+        let (short, long) = (st.short_rate(t).unwrap(), st.chat_rate(t).unwrap());
+        assert!(short < 0.35 * want && long > 0.7 * want, "{short} {long}");
+        // Five minutes of hunting again: the 5 minutes are back at the pace, the 15 still low.
+        hunt(&mut st, &mut t, 2340.0, true, false);
+        let (short, long) = (st.short_rate(t).unwrap(), st.chat_rate(t).unwrap());
+        assert!((short - want).abs() < 1.0, "{short}");
+        assert!(long < 0.8 * want, "{long}");
     }
 
     #[test]

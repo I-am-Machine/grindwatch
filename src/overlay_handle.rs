@@ -19,12 +19,13 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The strip's width in points; its height holds the eye above the cross, with the circular arrow
-/// between them on a panel's strip (the overview's has none).
-pub(super) const WIDTH: f32 = 22.0;
+/// The strip's height in points; it holds its buttons side by side, the eye left of the cross,
+/// with the circular arrow between them on a panel's strip (the overview's has none). A row
+/// beside the single line ("kompakt") is no higher than the line itself.
+pub(super) const HEIGHT: f32 = 22.0;
 pub(super) fn size(with_reset: bool) -> Vec2 {
     let buttons = if with_reset { 3.0 } else { 2.0 };
-    Vec2::new(WIDTH, buttons * (BTN + INSET) + INSET)
+    Vec2::new(buttons * (BTN + INSET) + INSET, HEIGHT)
 }
 /// Gap between the strip and the window it belongs to, in points.
 pub(super) const GAP: f32 = 3.0;
@@ -149,11 +150,12 @@ impl Handle {
     }
 }
 
-/// Where the strip goes beside a window at `rect` (points): to its right, near the top, or to its
-/// left where the right side would leave `right_limit`.
+/// Where the overview's strip goes beside its window at `rect` (points): to its right, near the
+/// top, or to its left where the right side would leave `right_limit`.
 pub(super) fn beside(rect: Rect, right_limit: f32) -> Pos2 {
+    let w = size(false).x;
     let right = rect.right() + GAP;
-    let x = if right + WIDTH <= right_limit { right } else { rect.left() - GAP - WIDTH };
+    let x = if right + w <= right_limit { right } else { rect.left() - GAP - w };
     Pos2::new(x, rect.top() + 2.0)
 }
 
@@ -165,10 +167,10 @@ fn paint(ui: &mut egui::Ui, shared: &Shared, look: Look) {
     let rect = ui.max_rect().shrink(0.5);
     let p = ui.painter().clone();
     p.rect(rect, CornerRadius::same(7), Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), 236), Stroke::new(1.0, LINE), StrokeKind::Inside);
-    let eye = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + INSET + BTN / 2.0), Vec2::splat(BTN));
-    let cross = Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - INSET - BTN / 2.0), Vec2::splat(BTN));
+    let eye = Rect::from_center_size(Pos2::new(rect.left() + INSET + BTN / 2.0, rect.center().y), Vec2::splat(BTN));
+    let cross = Rect::from_center_size(Pos2::new(rect.right() - INSET - BTN / 2.0, rect.center().y), Vec2::splat(BTN));
     // The circular arrow between them, on a panel's strip.
-    let reset = look.reset.map(|armed| (Rect::from_center_size(Pos2::new(rect.center().x, eye.center().y + BTN + INSET), Vec2::splat(BTN)), armed));
+    let reset = look.reset.map(|armed| (Rect::from_center_size(Pos2::new(eye.center().x + BTN + INSET, rect.center().y), Vec2::splat(BTN)), armed));
     let t = ui.interact(eye, ui.id().with("overlay_eye"), Sense::click());
     let m = ui.interact(cross, ui.id().with("overlay_move"), Sense::click_and_drag());
     let moving = shared.moving.load(Ordering::Relaxed);
@@ -279,13 +281,15 @@ mod tests {
         let r = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 47.0));
         assert_eq!(beside(r, 1920.0), Pos2::new(400.0 + GAP, 52.0));
         // No room on the right: on the left.
-        assert_eq!(beside(r, 410.0), Pos2::new(100.0 - GAP - WIDTH, 52.0));
+        assert_eq!(beside(r, 430.0), Pos2::new(100.0 - GAP - 42.0, 52.0));
     }
 
     #[test]
-    fn a_panel_strip_has_room_for_the_arrow() {
-        assert_eq!(size(false), Vec2::new(22.0, 42.0));
-        assert_eq!(size(true), Vec2::new(22.0, 62.0));
+    fn buttons_side_by_side() {
+        // A row as high as one button with its inset, as wide as the buttons: the panel's strip
+        // has room for the arrow.
+        assert_eq!(size(false), Vec2::new(42.0, 22.0));
+        assert_eq!(size(true), Vec2::new(62.0, 22.0));
     }
 
     #[test]
