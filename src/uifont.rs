@@ -929,6 +929,13 @@ pub fn read_bold(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4
     read_in(bold_table(), img, pen, top, x_end, ink, None)
 }
 
+/// [`read_bold`] where some of the ink may as well be the picture's behind the text
+/// (`unsure(x, y)`), as [`read_unsure`] reads the window font: the glyphs may take that ink or
+/// leave it, and two texts that differ only there read as nothing.
+pub fn read_bold_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Option<String> {
+    read_in(bold_table(), img, pen, top, x_end, ink, Some(Doubt::Ink(unsure)))
+}
+
 
 /// [`read`] where some of the ink may as well be another drawing's under the text or over it:
 /// `unsure(x, y)` for those pixels (a store's stack count, whose last digit the client draws

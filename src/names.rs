@@ -102,7 +102,41 @@ pub fn read_header_exact(header: &Rgba) -> Option<(u32, String)> {
     let comps: Vec<Glyph> = components(&px).into_iter().filter_map(Glyph::new).collect();
     let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| line_capital(g).is_some()).collect();
     anchors.sort_by_key(|g| (g.top, g.x0));
-    anchors.into_iter().find_map(|g| read_line_at(&ink, g))
+    anchors.into_iter().find_map(|g| read_line_at(header, &ink, g))
+}
+
+/// The white of the picture behind the line that reaches into it: every white area (4-connected)
+/// of `img` with a pixel above the bold cell at `top` or below it, or with none above the line's
+/// last row `base` (the foot of its "L"). A glyph's white stays inside its outline and its cell,
+/// and every glyph has white above the foot of the line; a light picture behind the line runs
+/// through it or lies under it (Zantetzu's "Zanstealzu" on 17.10.2026: a white stroke down
+/// between the legs of the "n" and on below the line, a speck under the "s").
+fn white_behind(img: &Rgba, top: i32, base: i32) -> std::collections::HashSet<(i32, i32)> {
+    let white = |x: i32, y: i32| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && img.px(x as u32, y as u32)[..3].iter().all(|&c| c >= WHITE);
+    let inside = |y: i32| (top..top + BOLD_CELL).contains(&y);
+    let mut seen = std::collections::HashSet::new();
+    let mut behind = std::collections::HashSet::new();
+    for y in top.max(0)..(top + BOLD_CELL).min(img.h as i32) {
+        for x in 0..img.w as i32 {
+            if !white(x, y) || seen.contains(&(x, y)) {
+                continue;
+            }
+            let (mut area, mut todo) = (vec![(x, y)], vec![(x, y)]);
+            seen.insert((x, y));
+            while let Some((cx, cy)) = todo.pop() {
+                for (nx, ny) in [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)] {
+                    if white(nx, ny) && seen.insert((nx, ny)) {
+                        area.push((nx, ny));
+                        todo.push((nx, ny));
+                    }
+                }
+            }
+            if area.iter().any(|&(_, ay)| !inside(ay)) || area.iter().all(|&(_, ay)| ay > base) {
+                behind.extend(area);
+            }
+        }
+    }
+    behind
 }
 
 /// How the line over the HP bar starts in each language of the client (`MSI_BASIC_INFO_LV_NAME`
@@ -123,17 +157,57 @@ fn line_capital(g: &Glyph) -> Option<char> {
 }
 
 /// `(level, name)` of the line whose first capital is `g`, read glyph by glyph from the black on
-/// white `ink` (`text_only`).
-fn read_line_at(ink: &Rgba, g: &Glyph) -> Option<(u32, String)> {
+/// white `ink` (`text_only`). Other white text of the game a gap after the name (another
+/// player's name in the world behind the HUD: "Portakal" after Zantetzu's "Lv.65 Zanstealzu" on
+/// 17.10.2026, 20 minutes without a name) is not the line's: when the whole width does not read,
+/// the line up to the first gap no name has ([`line_end`]). A line that still does not read is
+/// read once more with the white of the picture behind it (`white_behind` in `img`) taken as
+/// either ink or ground: whatever two names could be read from it gives none.
+fn read_line_at(img: &Rgba, ink: &Rgba, g: &Glyph) -> Option<(u32, String)> {
     let cap = crate::uifont::bold_glyph(line_capital(g)?)?;
     let row = cap.cols.first()?.trailing_zeros() as i32;
-    let text = crate::uifont::read_bold(ink, g.x0 as i32 - cap.x0, g.top as i32 - row, ink.w as i32, &crate::uifont::is_black)?;
+    let (pen, top) = (g.x0 as i32 - cap.x0, g.top as i32 - row);
+    let is_black = &crate::uifont::is_black;
+    let read = |x_end: i32| crate::uifont::read_bold(ink, pen, top, x_end, is_black);
+    let end = line_end(ink, pen, top);
+    let base = top + cap.cols.iter().filter(|c| **c != 0).map(|c| c.ilog2() as i32).max()?;
+    let doubting = || {
+        let behind = white_behind(img, top, base);
+        let unsure = |x: i32, y: i32| behind.contains(&(x, y));
+        let read = |x_end: i32| crate::uifont::read_bold_unsure(ink, pen, top, x_end, is_black, &unsure);
+        read(ink.w as i32).or_else(|| end.and_then(read))
+    };
+    let text = read(ink.w as i32).or_else(|| end.and_then(read)).or_else(doubting)?;
     let rest = LEVEL_PREFIXES.iter().find_map(|p| text.strip_prefix(p))?;
     let rest = rest.strip_prefix(' ').unwrap_or(rest);
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     let level: u32 = rest[..digits].parse().ok().filter(|l| *l > 0 && (1..=3).contains(&digits))?;
     let name = rest[digits..].strip_prefix(' ')?;
     plausible_exact(name).then(|| (level, name.to_string()))
+}
+
+/// Rows of the bold font's cell (Tahoma Bold at -13).
+const BOLD_CELL: i32 = 16;
+
+/// Where the header line read from `pen` at cell top `top` ends: the first run of columns without
+/// ink wider than two spaces of the bold font, after ink began (a name holds single spaces at
+/// most). `None` when the line has no such gap before the picture's edge.
+fn line_end(ink: &Rgba, pen: i32, top: i32) -> Option<i32> {
+    let gap = 2 * crate::uifont::width_bold(" ")? + 1;
+    let inked = |x: i32| (top.max(0)..(top + BOLD_CELL).min(ink.h as i32)).any(|y| ink.px(x as u32, y as u32)[0] == 0);
+    let (mut seen, mut empty) = (false, 0);
+    for x in pen.max(0)..ink.w as i32 {
+        if inked(x) {
+            seen = true;
+            empty = 0;
+        } else if seen {
+            empty += 1;
+            if empty >= gap {
+                return Some(x + 1 - empty);
+            }
+        }
+    }
+    None
 }
 
 /// Longest character name the game allows.
@@ -516,7 +590,7 @@ pub fn level_anchors(img: &Rgba) -> Vec<(u32, u32)> {
             let at = |g: &&Glyph| (g.x0, g.top) == (8, 8);
             if l && comps.iter().filter(at).any(|g| is_capital_l(g) && layout_at(g, &comps, false).is_some()) {
                 out.push((x, y));
-            } else if n && comps.iter().filter(at).any(|g| is_capital_n(g) && read_line_at(&black_on_white(&crop, &px), g).is_some()) {
+            } else if n && comps.iter().filter(at).any(|g| is_capital_n(g) && read_line_at(&crop, &black_on_white(&crop, &px), g).is_some()) {
                 out.push(((x as i32 + n_shift).max(0) as u32, y));
             }
         }
@@ -1207,6 +1281,40 @@ mod tests {
         for (i, lines, want) in cases {
             let got = read(*i, lines).map(|r| r.1);
             assert_eq!(got, Some(crate::testdata::real(want)), "win{i} {:?}", lines[0].text);
+        }
+    }
+
+    /// Another player's name in the world behind the line, a gap after the character's: Zantetzu's
+    /// "Lv.65 Zanstealzu" with "Portakal" 15 columns on (name report of 17.10.2026 12:09; the
+    /// character went without a name from 10:49 to 12:09). The line up to the gap reads; white
+    /// ink right after the name (a single space or less) still gives no name, as anything a name
+    /// could be.
+    #[test]
+    fn text_of_the_world_a_gap_after_the_name_is_not_the_name() {
+        crate::skip_without_fixtures!();
+        let real = load_png_rgba(&crate::testdata::path().join("header_name_dahinter.png")).unwrap();
+        assert_eq!(read_header_exact(&real), Some((65, crate::testdata::real("Zackenstahl"))));
+        // Drawn: a word in the window font, outlined, 15 columns and 3 columns after "Hödr".
+        let line = "Lv.50 Hödr";
+        let end = 48 + crate::uifont::width_bold(line).unwrap();
+        for (gap, want) in [(15, Some((50, "Hödr".to_string()))), (3, None)] {
+            let mut img = drawn_header(line);
+            let mut word = Rgba::new(img.w, img.h);
+            word.data.fill(255);
+            crate::uifont::paint(&mut word, end + gap, 4, "Portakal", [0, 0, 0, 255]).unwrap();
+            let inked: Vec<(u32, u32)> = (0..img.h).flat_map(|y| (0..img.w).map(move |x| (x, y))).filter(|&(x, y)| word.px(x, y)[0] == 0).collect();
+            for &(x, y) in &inked {
+                for (dx, dy) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
+                    let (nx, ny) = (x.saturating_add_signed(dx), y.saturating_add_signed(dy));
+                    let i = ((ny * img.w + nx) * 4) as usize;
+                    img.data[i..i + 3].fill(0);
+                }
+            }
+            for &(x, y) in &inked {
+                let i = ((y * img.w + x) * 4) as usize;
+                img.data[i..i + 3].fill(255);
+            }
+            assert_eq!(read_header_exact(&img), want, "gap {gap}");
         }
     }
 
