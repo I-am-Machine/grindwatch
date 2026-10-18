@@ -8162,7 +8162,7 @@ impl Engine {
                     Incident::LeftGame { kind: Lobby::Login } => "Aus dem Spiel geworfen (Login)",
                     Incident::LeftGame { kind: Lobby::CharSelect } => "Ausgeloggt (Char-Auswahl)",
                     Incident::LeftGame { kind: Lobby::Unknown } => "Nicht mehr im Spiel",
-                    Incident::NoProgress { .. } => "Keine EXP/Zeny seit 5 Minuten",
+                    Incident::NoProgress { .. } => "Keine EXP/Zeny mehr",
                 };
                 let start = match i {
                     Incident::AutohuntOff { since } | Incident::NoProgress { since } => *since,

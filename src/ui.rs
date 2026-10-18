@@ -2388,7 +2388,7 @@ impl App {
                     "Tod oder Autohunt gestoppt",
                     "Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0 (auch wenn er gleich an Ort und Stelle wiederbelebt wird), mit der Ursache. Autohunt gestoppt: über eine Minute aus, ohne dass du ihn selbst im Spielfenster ausgeklickt hast. Verbindung getrennt (die Box steht im Bild), Client hängt (Windows meldet 20 Sekunden keine Rückmeldung), aus dem Spiel geworfen (der Client steht beim Login oder in der Char-Auswahl, ohne dass du selbst umgeloggt hast), Client geschlossen. Das alles nur bei laufendem Autohunt; im Leech darf das Bild stillstehen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.",
                 ),
-                (&mut cfg.no_progress, "5 Minuten keine EXP und kein Zeny", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt."),
+                (&mut cfg.no_progress, "Keine EXP und kein Zeny mehr", "Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause."),
                 (&mut cfg.card, "Karte gefunden", "Sobald die Kampfmeldung eine Karte zeigt."),
                 (
                     &mut cfg.pots_msg,

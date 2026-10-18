@@ -38,8 +38,12 @@ pub const MOB_LOOKBACK: f64 = 15.0;
 pub const REMIND_FIRST: f64 = 610.0;
 pub const REMIND_SECOND: f64 = 1200.0;
 pub const REMIND_LATER: f64 = 3600.0;
-/// No EXP and no loot this long after at least `STEADY_SECS` of steady progress: a message.
+/// No EXP and no loot this long after at least `STEADY_SECS` of steady progress: a message. For
+/// a character whose signs of progress come rarely, `NO_PROGRESS_GAPS` times the median gap
+/// between its last `PROGRESS_SIGNS` signs, if that is longer (see `CharWatch::quiet_limit`).
 pub const NO_PROGRESS_SECS: f64 = 300.0;
+const NO_PROGRESS_GAPS: f64 = 6.0;
+const PROGRESS_SIGNS: usize = 30;
 /// An incident shorter than this ends without an "all green" message.
 const RESOLVED_MIN: f64 = 60.0;
 pub const STEADY_SECS: f64 = 900.0;
@@ -525,7 +529,7 @@ impl Event {
                 Incident::AutohuntOff { .. } => Some(format!("{}: Autohunt läuft nicht mehr", c)),
                 Incident::Closed => Some(format!("{}: Client geschlossen oder abgestürzt", c)),
                 Incident::LeftGame { kind } => Some(format!("{}: {}", c, left_words(*kind))),
-                Incident::NoProgress { .. } => Some(format!("{}: seit 5 Minuten keine EXP und kein Zeny mehr", c)),
+                Incident::NoProgress { .. } => Some(format!("{}: keine EXP und kein Zeny mehr", c)),
                 Incident::Disconnected | Incident::Frozen => None,
             },
         }
@@ -596,8 +600,9 @@ pub struct CharWatch {
     /// How the last death came about, shown with "Tot" in the tracker.
     cause: Option<String>,
     /// The current run of EXP or loot: (first, last) moment with progress, gaps under
-    /// `NO_PROGRESS_SECS`.
+    /// `quiet_limit`, and the last moments with progress.
     streak: Option<(f64, f64)>,
+    signs: VecDeque<f64>,
     progress_seen: Option<f64>,
     /// The open incident: when it started, reminders sent, and the last message about it.
     incident_at: f64,
@@ -639,6 +644,7 @@ impl CharWatch {
             mobs: VecDeque::new(),
             cause: None,
             streak: None,
+            signs: VecDeque::new(),
             progress_seen: None,
             incident_at: 0.0,
             reminders: 0,
@@ -815,25 +821,30 @@ impl CharWatch {
 
     /// Called every tick: whether the character got EXP or picked up loot, and whether its
     /// window can be read at all (not minimized). After at least `STEADY_SECS` of steady progress,
-    /// `NO_PROGRESS_SECS` without any is reported once (a disconnect, a death, a stuck autohunt).
+    /// `quiet_limit` without any is reported once (a disconnect, a death, a stuck autohunt).
     pub fn progress(&mut self, now: f64, progressed: bool, readable: bool) -> Option<Event> {
         // Not watched for a while (minimized, tracker busy): nothing is known about that time.
         let watched = self.progress_seen.replace(now).is_some_and(|t| now - t <= 30.0);
         if !readable || !watched {
             self.streak = None;
         }
+        let quiet = self.quiet_limit();
         if progressed {
             self.streak = match self.streak {
-                Some((start, last)) if now - last < NO_PROGRESS_SECS => Some((start, now)),
+                Some((start, last)) if now - last < quiet => Some((start, now)),
                 _ => Some((now, now)),
             };
+            self.signs.push_back(now);
+            while self.signs.len() > PROGRESS_SIGNS {
+                self.signs.pop_front();
+            }
             if matches!(self.incident, Some(Incident::NoProgress { .. })) {
                 return self.resolve(now);
             }
             return None;
         }
         let (start, last) = self.streak?;
-        if now - last < NO_PROGRESS_SECS {
+        if now - last < quiet {
             return None;
         }
         self.streak = None;
@@ -841,6 +852,22 @@ impl CharWatch {
             return None;
         }
         self.start(now, Incident::NoProgress { since: last })
+    }
+
+    /// How long without EXP or loot counts as a stop: `NO_PROGRESS_SECS`, or `NO_PROGRESS_GAPS`
+    /// times the median gap between the last signs of progress where those come rarely. -Sandra-
+    /// (18.10.2026), her battle log under her chat window, had EXP only from her bar (a pixel in
+    /// about 24 minutes at level 69) and her pickups, 96 s apart in the median and 16 times in
+    /// nine hours 5 minutes or more apart: five messages "keine EXP und kein Zeny mehr" while her
+    /// party hunted on beside her, each time her next pickup two to three minutes later. A
+    /// character whose battle log is read gets EXP every few seconds and keeps the 5 minutes.
+    fn quiet_limit(&self) -> f64 {
+        if self.signs.len() < 4 {
+            return NO_PROGRESS_SECS;
+        }
+        let mut gaps: Vec<f64> = self.signs.iter().zip(self.signs.iter().skip(1)).map(|(a, b)| b - a).collect();
+        gaps.sort_by(f64::total_cmp);
+        (gaps[gaps.len() / 2] * NO_PROGRESS_GAPS).max(NO_PROGRESS_SECS)
     }
 
     /// The character logged out (another one took its client) at `now`: nothing of it stays
@@ -855,6 +882,7 @@ impl CharWatch {
         self.alive_again = false;
         self.moved = None;
         self.streak = None;
+        self.signs.clear();
         self.off_since = None;
         self.off_reads = 0;
         self.off_by_player = false;
@@ -1528,6 +1556,33 @@ mod tests {
         assert!(w.remind(1910.0).is_some(), "30 minutes");
         assert_eq!(w.remind(4000.0), None);
         assert!(w.remind(5510.0).is_some(), "then hourly");
+    }
+
+    /// -Sandra- on 18.10.2026: her battle log under her chat window, EXP only from a bar pixel
+    /// every 24 minutes, her pickups about 96 s apart. A pause of six minutes between two
+    /// pickups is her hunt going on, not a stop; a stop shows after six of her usual gaps.
+    #[test]
+    fn no_progress_waits_longer_for_a_character_whose_signs_come_rarely() {
+        let mut w = hunting("-Bianca-", "Nordfeld Cave 2F");
+        let pickups = [0.0, 80.0, 190.0, 260.0, 380.0, 470.0, 560.0, 700.0, 790.0, 880.0, 1000.0, 1090.0, 1200.0];
+        let mut t = 0.0;
+        while t <= 1200.0 {
+            assert_eq!(w.progress(t, pickups.contains(&t), true), None);
+            t += 10.0;
+        }
+        assert_eq!(w.quiet_limit(), 6.0 * 90.0, "the median gap 90 s");
+        while t < 1560.0 {
+            assert_eq!(w.progress(t, false, true), None, "six minutes without a pickup at {t}");
+            t += 10.0;
+        }
+        assert_eq!(w.progress(1560.0, true, true), None);
+        let mut t = 1570.0;
+        while t < 1560.0 + w.quiet_limit() {
+            assert_eq!(w.progress(t, false, true), None);
+            t += 10.0;
+        }
+        let ev = w.progress(t, false, true).expect("six of her gaps without anything");
+        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1560.0 }));
     }
 
     #[test]
