@@ -30,6 +30,7 @@
 use crate::cdp::{self, Session};
 use crate::config::data_dir;
 use crate::equip::{self, DbItem, EquipItem, StatusRead, STATS};
+use crate::{tr, trf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -222,7 +223,7 @@ fn special_json(items: &[EquipItem], costume: bool, db: &[DbItem]) -> Option<Val
     Some(json!({
         "slot": id,
         "idx": idx,
-        "label": if costume { "Kostüme" } else { "Schatten" },
+        "label": if costume { tr!("Kostüme") } else { tr!("Schatten") },
         "shown": shown,
         "refine": Value::Null,
         "uuid": equip::best_match(&all, db).map(|m| m.uuid.clone()),
@@ -260,10 +261,64 @@ pub fn payload(name: &str, d: &CharData, db: &[DbItem], seq: u64, now: i64) -> V
     })
 }
 
-/// The bridge script with the copy of the calculator's storage, for a new page.
+/// The bridge panel's texts: German (as `L('…')` in `calc_bridge.js` has them) and in the
+/// player's language.
+fn bridge_pairs() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Gespeicherte Sets und Ausrüstung aus dem Tracker wiederhergestellt.", tr!("Gespeicherte Sets und Ausrüstung aus dem Tracker wiederhergestellt.")),
+        ("Werte", tr!("Werte")),
+        ("Skill", tr!("Skill")),
+        ("Ausrüstung", tr!("Ausrüstung")),
+        ("Ergebnis", tr!("Ergebnis")),
+        ("{0} zeigen", tr!("{0} zeigen")),
+        ("gerade eben", tr!("gerade eben")),
+        ("vor {0} Min.", tr!("vor {0} Min.")),
+        ("vor {0} Std.", tr!("vor {0} Std.")),
+        ("vor {0} Tagen", tr!("vor {0} Tagen")),
+        ("Ein Teil ließ sich nicht übernehmen: {0}", tr!("Ein Teil ließ sich nicht übernehmen: {0}")),
+        ("Übernehmen unvollständig: {0}", tr!("Übernehmen unvollständig: {0}")),
+        ("Ein- und ausklappen", tr!("Ein- und ausklappen")),
+        ("Im Rechner anders als im Spiel: {0} (Job-Bonus, Teile ohne Werte, Buffs)", tr!("Im Rechner anders als im Spiel: {0} (Job-Bonus, Teile ohne Werte, Buffs)")),
+        ("Stat-Summen wie im Spiel.", tr!("Stat-Summen wie im Spiel.")),
+        ("Im Tracker bei einem Charakter auf „Im Rechner öffnen“ klicken.", tr!("Im Tracker bei einem Charakter auf „Im Rechner öffnen“ klicken.")),
+        ("Klasse oben links im Rechner wählen, der Tracker merkt sie sich für {0}.", tr!("Klasse oben links im Rechner wählen, der Tracker merkt sie sich für {0}.")),
+        ("Diese Klasse für {0} merken", tr!("Diese Klasse für {0} merken")),
+        ("Statusfenster (Alt+A)", tr!("Statusfenster (Alt+A)")),
+        ("Ausrüstungsfenster (Alt+Q)", tr!("Ausrüstungsfenster (Alt+Q)")),
+        ("{0} und {1}", tr!("{0} und {1}")),
+        ("Im Spiel bei {0} einmal öffnen:", tr!("Im Spiel bei {0} einmal öffnen:")),
+        ("Sobald beides gelesen ist, übernimmt der Rechner den Char von selbst.", tr!("Sobald beides gelesen ist, übernimmt der Rechner den Char von selbst.")),
+        ("Sobald es gelesen ist, übernimmt der Rechner den Char von selbst.", tr!("Sobald es gelesen ist, übernimmt der Rechner den Char von selbst.")),
+        ("Stats aus dem Spiel, {0}", tr!("Stats aus dem Spiel, {0}")),
+        ("mit Werten", tr!("mit Werten")),
+        ("ohne Werte", tr!("ohne Werte")),
+        ("„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.", tr!("„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.")),
+        ("Kostüme und Schatten", tr!("Kostüme und Schatten")),
+        ("Kostüme und Schattenausrüstung: im Ausrüstungsfenster einmal den Reiter „Special Eq…“ öffnen.", tr!("Kostüme und Schattenausrüstung: im Ausrüstungsfenster einmal den Reiter „Special Eq…“ öffnen.")),
+        ("Charakter übernehmen", tr!("Charakter übernehmen")),
+        ("Wunschsets", tr!("Wunschsets")),
+        ("Set speichern", tr!("Set speichern")),
+        ("In den Slot {0} legen", tr!("In den Slot {0} legen")),
+        ("Das Teil ließ sich nicht übernehmen.", tr!("Das Teil ließ sich nicht übernehmen.")),
+        ("Im Spiel gesehene Teile (für Wunschsets)", tr!("Im Spiel gesehene Teile (für Wunschsets)")),
+        ("Quelltext", tr!("Quelltext")),
+        ("Lizenz", tr!("Lizenz")),
+        ("Den Rechner so zeigen, wie er auf seiner Website aussieht", tr!("Den Rechner so zeigen, wie er auf seiner Website aussieht")),
+        ("Die kompakte dunkle Ansicht des Trackers", tr!("Die kompakte dunkle Ansicht des Trackers")),
+        ("Originalansicht", tr!("Originalansicht")),
+        ("Kompaktansicht", tr!("Kompaktansicht")),
+    ]
+}
+
+/// The bridge script with the player's language, its texts and the copy of the calculator's
+/// storage, for a new page.
 fn bridge_source(backup: Option<&str>) -> String {
     let b = backup.filter(|b| serde_json::from_str::<Value>(b).is_ok_and(|v| v.is_object())).unwrap_or("null");
-    BRIDGE.replacen("/*BACKUP*/null", b, 1)
+    let texts: Map<String, Value> = bridge_pairs().into_iter().filter(|(de, t)| de != t).map(|(de, t)| (de.to_string(), Value::String(t.to_string()))).collect();
+    BRIDGE
+        .replacen("/*LANG*/'de'", &format!("'{}'", crate::i18n::lang().code()), 1)
+        .replacen("/*TEXTS*/{}", &Value::Object(texts).to_string(), 1)
+        .replacen("/*BACKUP*/null", b, 1)
 }
 
 /// The calculator's own storage (its equipment list and saved sets), copied from the page.
@@ -409,8 +464,10 @@ fn loading_url() -> String {
     let html = format!(
         "<!--rotracker--><title>{}</title><meta http-equiv=\"refresh\" content=\"20;url={}\">\
          <body style=\"background:#1a1c30;color:#969aba;font:14px Segoe UI,Arial,sans-serif;padding:32px\">\
-         Landgris RO Calculator wird geladen…</body>",
-        WINDOW_TITLE, CALC_URL
+         {}</body>",
+        WINDOW_TITLE,
+        CALC_URL,
+        tr!("Landgris RO Calculator wird geladen…")
     );
     let mut url = String::from("data:text/html;charset=utf-8,");
     for b in html.bytes() {
@@ -585,7 +642,7 @@ impl Worker {
     fn launch(&mut self) {
         let Some((exe, name)) = find_browser() else {
             open_url(CALC_URL);
-            self.set("Weder Edge noch Chrome gefunden: der Rechner ist im Standardbrowser offen, ohne die Daten aus dem Spiel.", false, true);
+            self.set(tr!("Weder Edge noch Chrome gefunden: der Rechner ist im Standardbrowser offen, ohne die Daten aus dem Spiel."), false, true);
             return;
         };
         let profile = profile_dir();
@@ -606,11 +663,11 @@ impl Worker {
             Ok(_) => {
                 self.browser = Some(name);
                 self.launched = Some(Instant::now());
-                self.set(format!("{} wird mit dem Rechner geöffnet…", name), false, false);
+                self.set(trf!("{} wird mit dem Rechner geöffnet…", name), false, false);
             }
             Err(e) => {
                 open_url(CALC_URL);
-                self.set(format!("{} ließ sich nicht starten ({}): der Rechner ist im Standardbrowser offen, ohne die Daten aus dem Spiel.", name, e), false, true);
+                self.set(trf!("{} ließ sich nicht starten ({}): der Rechner ist im Standardbrowser offen, ohne die Daten aus dem Spiel.", name, e), false, true);
             }
         }
     }
@@ -640,7 +697,7 @@ impl Worker {
         self.pushed = None;
         self.dirty = None;
         self.topmost = None;
-        self.set("Rechner wird geladen…", true, false);
+        self.set(tr!("Rechner wird geladen…"), true, false);
         Ok(())
     }
 
@@ -649,8 +706,8 @@ impl Worker {
             if let Some(t) = self.launched {
                 if self.try_connect().is_err() && t.elapsed() > LAUNCH_WAIT {
                     self.launched = None;
-                    let b = self.browser.unwrap_or("Der Browser");
-                    self.set(format!("{} hat sich nicht gemeldet. Ist der Rechner trotzdem offen, fehlen ihm die Daten aus dem Spiel; „Im Rechner öffnen“ versucht es noch einmal.", b), false, true);
+                    let b = self.browser.unwrap_or(tr!("Der Browser"));
+                    self.set(trf!("{} hat sich nicht gemeldet. Ist der Rechner trotzdem offen, fehlen ihm die Daten aus dem Spiel; „Im Rechner öffnen“ versucht es noch einmal.", b), false, true);
                 }
             } else if self.dropped.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) && self.try_connect().is_ok() {
                 self.dropped = None;
@@ -663,7 +720,7 @@ impl Worker {
             self.pushed = None;
             self.topmost = None;
             self.dropped = Some(Instant::now());
-            self.set("Rechner geschlossen.", false, false);
+            self.set(tr!("Rechner geschlossen."), false, false);
         }
     }
 
@@ -735,16 +792,16 @@ impl Worker {
                 }
             }
             if st.ready {
-                format!("Rechner offen mit {}.", name)
+                trf!("Rechner offen mit {}.", name)
             } else {
-                "Rechner wird geladen…".to_string()
+                tr!("Rechner wird geladen…").to_string()
             }
         } else if self.want.is_some() {
             // The character goes in once the calculator's equipment list can be read, so that its
             // items are found in it ("mit Werten") from the first apply on.
-            "Rechner wird geladen…".to_string()
+            tr!("Rechner wird geladen…").to_string()
         } else {
-            "Rechner offen.".to_string()
+            tr!("Rechner offen.").to_string()
         };
         if self.front {
             let _ = s.call("Page.bringToFront", json!({}), Duration::from_secs(3));
@@ -1028,6 +1085,31 @@ mod tests {
         assert_eq!(serde_json::from_str::<CharData>(&text).unwrap(), d);
         // Older or partial files load.
         assert_eq!(serde_json::from_str::<CharData>("{\"base_level\":5}").unwrap().base_level, Some(5));
+    }
+
+    /// Every `L('…')` of the bridge has its German text in `bridge_pairs` (and through it a
+    /// translation), and the script gets the language and the texts.
+    #[test]
+    fn bridge_texts_are_translated() {
+        let known: Vec<&str> = bridge_pairs().iter().map(|(de, _)| *de).collect();
+        let mut missing = Vec::new();
+        for part in BRIDGE.split("L('").skip(1) {
+            let mut text = String::new();
+            let mut chars = part.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => text.extend(chars.next()),
+                    '\'' => break,
+                    c => text.push(c),
+                }
+            }
+            if !known.contains(&text.as_str()) {
+                missing.push(text);
+            }
+        }
+        assert!(missing.is_empty(), "in bridge_pairs fehlen: {missing:#?}");
+        let src = bridge_source(None);
+        assert!(src.contains("var LANG = 'de';") && src.contains("var TEXTS = {};"), "German needs no texts");
     }
 
     #[test]

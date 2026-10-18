@@ -100,6 +100,9 @@ pub struct AppConfig {
     /// had that on by default and wrote it so into every file it saved, so a `true` there was no
     /// choice of the player's; it is left unread.
     pub auto_install: bool,
+    /// Language of the tracker's texts: "de", "en", "fr", "es", or "auto" for the language of
+    /// Windows (see `i18n::resolve`).
+    pub ui_language: String,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -416,11 +419,14 @@ pub enum OverlayAnchor {
 impl OverlayAnchor {
     pub const ALL: [OverlayAnchor; 3] = [OverlayAnchor::TopCenter, OverlayAnchor::BottomCenter, OverlayAnchor::TopRight];
 
+    /// The place as shown in the window, in the player's language (saved is the word of
+    /// `From<OverlayAnchor> for String`).
     pub fn label(self) -> &'static str {
+        use crate::tr;
         match self {
-            OverlayAnchor::TopCenter => "oben Mitte",
-            OverlayAnchor::BottomCenter => "unten Mitte",
-            OverlayAnchor::TopRight => "oben rechts unter der Minimap",
+            OverlayAnchor::TopCenter => tr!("oben Mitte"),
+            OverlayAnchor::BottomCenter => tr!("unten Mitte"),
+            OverlayAnchor::TopRight => tr!("oben rechts unter der Minimap"),
         }
     }
 }
@@ -800,6 +806,7 @@ impl Default for AppConfig {
             telegram: TelegramConfig::default(),
             market: MarketConfig::default(),
             auto_install: false,
+            ui_language: "auto".into(),
         }
     }
 }
@@ -880,6 +887,14 @@ pub fn save_auto_install(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.auto_install = on;
+    cfg.save(path)
+}
+
+/// Writes the language of the texts into `config.json` and leaves everything else in it as it is.
+pub fn save_ui_language(path: &Path, code: &str) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.ui_language = code.to_string();
     cfg.save(path)
 }
 

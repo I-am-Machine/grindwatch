@@ -11,6 +11,7 @@ mod ui;
 
 use eframe::egui;
 use grindwatch::config::{config_path, data_dir, AppConfig};
+use grindwatch::trf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -161,7 +162,7 @@ fn window_failed(reason: &str) {
     let path = log_error(&format!("Fenster konnte nicht geöffnet werden: {}", reason));
     platform::message_box(
         "Grindwatch",
-        &format!(
+        &trf!(
             "Grindwatch konnte sein Fenster nicht öffnen.\n\nGrund: {}\n\n\
              Das Fenster braucht OpenGL 2.0 vom Grafiktreiber. Das fehlt meist, wenn\n\
              - kein passender Grafiktreiber installiert ist: aktuellen Treiber von NVIDIA, AMD oder Intel bzw. über Windows Update installieren,\n\
@@ -207,6 +208,8 @@ fn main() {
     }
     let cfg_path = config_path();
     let mut cfg = AppConfig::load(&cfg_path);
+    // The language of every text from here on; the test run compares German texts.
+    grindwatch::i18n::set_lang(if has("--testlauf") { grindwatch::i18n::Lang::De } else { grindwatch::i18n::resolve(&cfg.ui_language) });
     platform::reading_process_priority();
 
     if has("--selftest") {
@@ -232,12 +235,13 @@ fn main() {
         if cfg_path.exists() {
             let _ = c.save(&cfg_path);
         }
-        let mut msg = format!(
+        let mut msg = trf!(
             "Grindwatch wurde entfernt (Programm, Autostart, Startmenü-Eintrag).\n\nDeine Einstellungen und Protokolle liegen weiter in\n{}\nDiesen Ordner kannst du selbst löschen, wenn du sie nicht mehr brauchst.",
             data_dir().display()
         );
         if !problems.is_empty() {
-            msg.push_str(&format!("\n\nNicht alles ging: {}", problems.join("; ")));
+            msg.push_str("\n\n");
+            msg.push_str(&trf!("Nicht alles ging: {}", problems.join("; ")));
         }
         println!("{}", msg);
         if !console {
@@ -377,7 +381,7 @@ fn main() {
             let path = data_dir().join("fehler.txt");
             platform::message_box(
                 "Grindwatch",
-                &format!(
+                &trf!(
                     "Grindwatch ist auf einen Programmfehler gestoßen und wurde beendet.\n\nDie Einzelheiten stehen in:\n{}\nBitte schick diese Datei an den, von dem du den Tracker hast.",
                     path.display()
                 ),

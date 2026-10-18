@@ -9,6 +9,7 @@ use crate::hud;
 use crate::imageops::Rgba;
 use crate::rozero::{read_bars, STRIP_H};
 use crate::vitals;
+use crate::trf;
 
 /// Which screen outside the game a client shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub enum Lobby {
 }
 
 impl Lobby {
-    /// Short German label for the tracker.
+    /// Short German label for the tracker (stays German: the diagnostic reports and logs).
     pub fn label(self) -> &'static str {
         match self {
             Lobby::Login => "Login",
@@ -34,9 +35,9 @@ impl Lobby {
     /// "In der Char-Auswahl seit 22:41" for the overview.
     pub fn since_text(self, clock: &str) -> String {
         match self {
-            Lobby::Login => format!("Beim Login seit {}", clock),
-            Lobby::CharSelect => format!("In der Char-Auswahl seit {}", clock),
-            Lobby::Unknown => format!("Nicht im Spiel seit {}", clock),
+            Lobby::Login => trf!("Beim Login seit {}", clock),
+            Lobby::CharSelect => trf!("In der Char-Auswahl seit {}", clock),
+            Lobby::Unknown => trf!("Nicht im Spiel seit {}", clock),
         }
     }
 }

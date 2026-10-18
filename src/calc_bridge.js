@@ -25,6 +25,16 @@
     var STATS = ['STR', 'AGI', 'VIT', 'INT', 'DEX', 'LUK'];
     var T = window.__roTracker = { v: 1, payload: null, applied: 0, dirty: 0, lastName: null, keepClass: null, note: '' };
 
+    // The panel's texts in the tracker's language: the tracker puts in its language ("de", "en",
+    // "fr", "es") and the translations by German text (see `bridge_texts` in calc.rs). L() gives
+    // a text with {0}, {1} filled in; German where a translation is missing.
+    var LANG = /*LANG*/'de';
+    var TEXTS = /*TEXTS*/{};
+    function L(de) {
+        var t = Object.prototype.hasOwnProperty.call(TEXTS, de) ? TEXTS[de] : de, args = arguments;
+        return t.replace(/\{(\d)\}/g, function (m, i) { return args[+i + 1] == null ? '' : String(args[+i + 1]); });
+    }
+
     var store = window.localStorage;
     var setItem = Storage.prototype.setItem;
     var removeItem = Storage.prototype.removeItem;
@@ -50,7 +60,7 @@
             Object.keys(BACKUP).forEach(function (k) {
                 if (KEYS.test(k) && typeof BACKUP[k] === 'string') setItem.call(store, k, BACKUP[k]);
             });
-            T.note = 'Gespeicherte Sets und Ausrüstung aus dem Tracker wiederhergestellt.';
+            T.note = L('Gespeicherte Sets und Ausrüstung aus dem Tracker wiederhergestellt.');
             // The page read its storage already: once more, now with the copy.
             if (window.evue) location.reload();
         }
@@ -638,7 +648,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
     // ---------------------------------------------------------------------------------------
     // Column tabs in the header, for windows too narrow for all four columns
 
-    var COLS = ['Werte', 'Skill', 'Ausrüstung', 'Ergebnis'];
+    var COLS = [L('Werte'), L('Skill'), L('Ausrüstung'), L('Ergebnis')];
     function mainRow() { return document.querySelector('.main-content-row'); }
     function columns() {
         var r = mainRow();
@@ -667,7 +677,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
         if (!tabs) {
             tabs = el('div', { id: 'rot-tabs' });
             COLS.forEach(function (name, i) {
-                tabs.appendChild(el('button', { type: 'button', title: name + ' zeigen', onclick: function () { showColumn(i); } }, [name]));
+                tabs.appendChild(el('button', { type: 'button', title: L('{0} zeigen', name), onclick: function () { showColumn(i); } }, [name]));
             });
         }
         if (tabs.parentNode !== host) host.appendChild(tabs);
@@ -682,18 +692,23 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
 
     // ---------------------------------------------------------------------------------------
 
-    // The calculator speaks German too (skill names stay English, as in the game); its default is
-    // Chinese. When the bridge comes late (the page was there first), the running page switches.
+    // The calculator speaks German and English (skill names stay English, as in the game); its
+    // default is Chinese. It follows the tracker's language (English for French and Spanish), and
+    // a language the player picks in it stays until the tracker's changes. When the bridge comes
+    // late (the page was there first), the running page switches.
     var localeDone = false;
     function locale(v) {
         if (localeDone) return;
         localeDone = true;
         try {
-            if (store.getItem('uiLocale')) return;
-            setItem.call(store, 'uiLocale', 'de');
-            if (v && v.uiLocale !== 'de') {
-                v.uiLocale = 'de';
-                if (v.onChangeUILocale) v.onChangeUILocale('de');
+            var want = LANG === 'de' ? 'de' : 'en';
+            var before = store.getItem('roTrackerLocale') || (store.getItem('uiLocale') ? 'de' : null);
+            if (before === want) return;
+            setItem.call(store, 'roTrackerLocale', want);
+            setItem.call(store, 'uiLocale', want);
+            if (v && v.uiLocale !== want) {
+                v.uiLocale = want;
+                if (v.onChangeUILocale) v.onChangeUILocale(want);
             }
         } catch (e) { }
     }
@@ -735,10 +750,10 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
 
     function ago(s) {
         if (s == null) return '';
-        if (s < 90) return 'gerade eben';
-        if (s < 5400) return 'vor ' + Math.round(s / 60) + ' Min.';
-        if (s < 129600) return 'vor ' + Math.round(s / 3600) + ' Std.';
-        return 'vor ' + Math.round(s / 86400) + ' Tagen';
+        if (s < 90) return L('gerade eben');
+        if (s < 5400) return L('vor {0} Min.', Math.round(s / 60));
+        if (s < 129600) return L('vor {0} Std.', Math.round(s / 3600));
+        return L('vor {0} Tagen', Math.round(s / 86400));
     }
 
     function inDb(v, uuid) {
@@ -791,7 +806,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                 if (id !== 'other' && id !== 'other2') v.onClearEquipPart(j);
             }
             p.equip.forEach(function (it) {
-                try { place(v, it); } catch (e) { T.note = 'Ein Teil ließ sich nicht übernehmen: ' + it.shown; }
+                try { place(v, it); } catch (e) { T.note = L('Ein Teil ließ sich nicht übernehmen: {0}', it.shown); }
             });
             v.CombineEquipsAttribute();
         }
@@ -800,7 +815,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
             // into its shadow place (one each).
             ['shadow', 'costume'].forEach(function (id) { v.onClearEquipPart(partIndex(v, { slot: id, idx: -1 })); });
             p.special.forEach(function (it) {
-                try { place(v, it); } catch (e) { T.note = 'Ein Teil ließ sich nicht übernehmen: ' + it.shown; }
+                try { place(v, it); } catch (e) { T.note = L('Ein Teil ließ sich nicht übernehmen: {0}', it.shown); }
             });
             v.CombineEquipsAttribute();
         }
@@ -830,7 +845,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
             waitSince = waitSince || Date.now();
             if (skillsLoaded(v) || Date.now() - waitSince > 15000) {
                 // Once per request, also when the calculator stumbles over something.
-                try { apply(p); } catch (e) { T.note = 'Übernehmen unvollständig: ' + e.message; render(); }
+                try { apply(p); } catch (e) { T.note = L('Übernehmen unvollständig: {0}', e.message); render(); }
                 T.applied = p.seq;
                 waitSince = 0;
             }
@@ -843,7 +858,7 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
     function build() {
         box = el('div', { id: 'ro-tracker' });
         var head = el('div', {
-            class: 'rt-head', title: 'Ein- und ausklappen',
+            class: 'rt-head', title: L('Ein- und ausklappen'),
             onclick: function () {
                 open = !open;
                 try { setItem.call(store, 'roTrackerPanel', open ? 'auf' : 'zu'); } catch (e) { }
@@ -874,8 +889,8 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
             return s && v.status_total && Number(v.status_total[k]) !== s[0] + s[1];
         });
         totalsEl.textContent = diff.length
-            ? 'Im Rechner anders als im Spiel: ' + diff.map(function (k) { return k + ' ' + v.status_total[k]; }).join(', ') + ' (Job-Bonus, Teile ohne Werte, Buffs)'
-            : 'Stat-Summen wie im Spiel.';
+            ? L('Im Rechner anders als im Spiel: {0} (Job-Bonus, Teile ohne Werte, Buffs)', diff.map(function (k) { return k + ' ' + v.status_total[k]; }).join(', '))
+            : L('Stat-Summen wie im Spiel.');
         totalsEl.className = 'rt-small ' + (diff.length ? 'warn' : 'good');
     }
 
@@ -892,28 +907,28 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
         totalsEl = null;
         if (T.note) body.appendChild(small(T.note, 'good'));
         if (!p) {
-            body.appendChild(small('Im Tracker bei einem Charakter auf „Im Rechner öffnen“ klicken.'));
+            body.appendChild(small(L('Im Tracker bei einem Charakter auf „Im Rechner öffnen“ klicken.')));
         } else {
             body.appendChild(el('div', { class: 'rt-name' }, [p.name, el('span', {}, [(p.base ? ' Lv ' + p.base : '') + (p.job ? ' / Job ' + p.job : '')])]));
             var cls = v && v.classlist.filter(function (c) { return c.id === p.classid; })[0];
             if (cls) {
                 body.appendChild(small(v.classLabel ? v.classLabel(cls) : cls.label));
             } else {
-                body.appendChild(small('Klasse oben links im Rechner wählen, der Tracker merkt sie sich für ' + p.name + '.', 'warn'));
+                body.appendChild(small(L('Klasse oben links im Rechner wählen, der Tracker merkt sie sich für {0}.', p.name), 'warn'));
             }
             if (v && T.lastName === p.name && v.status.classid && v.status.classid !== p.classid && p.classid) {
-                body.appendChild(el('div', { class: 'rt-btns' }, [button('Diese Klasse für ' + p.name + ' merken', function () { T.keepClass = v.status.classid; render(); })]));
+                body.appendChild(el('div', { class: 'rt-btns' }, [button(L('Diese Klasse für {0} merken', p.name), function () { T.keepClass = v.status.classid; render(); })]));
             }
             // What the tracker has not read yet: the player opens it once in the game, the
             // character then goes in by itself.
             var need = [];
-            if (!p.stats) need.push('Statusfenster (Alt+A)');
-            if (!p.equip) need.push('Ausrüstungsfenster (Alt+Q)');
+            if (!p.stats) need.push(L('Statusfenster (Alt+A)'));
+            if (!p.equip) need.push(L('Ausrüstungsfenster (Alt+Q)'));
             if (need.length) {
                 body.appendChild(el('div', { class: 'rt-need' }, [
-                    el('b', {}, ['Im Spiel bei ' + p.name + ' einmal öffnen:']),
-                    el('div', {}, [need.join(' und ')]),
-                    small('Sobald ' + (need.length > 1 ? 'beides' : 'es') + ' gelesen ist, übernimmt der Rechner den Char von selbst.')
+                    el('b', {}, [L('Im Spiel bei {0} einmal öffnen:', p.name)]),
+                    el('div', {}, [need.length > 1 ? L('{0} und {1}', need[0], need[1]) : need[0]]),
+                    small(need.length > 1 ? L('Sobald beides gelesen ist, übernimmt der Rechner den Char von selbst.') : L('Sobald es gelesen ist, übernimmt der Rechner den Char von selbst.'))
                 ]));
             }
             if (p.stats) {
@@ -921,12 +936,12 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                     var s = p.stats[k];
                     return el('div', { class: 'rt-stat' }, [el('b', {}, [k]), el('span', {}, [s ? String(s[0]) : '?', s && s[1] ? el('i', {}, ['+' + s[1]]) : null])]);
                 })));
-                body.appendChild(small('Stats aus dem Spiel, ' + ago(p.statsAge)));
+                body.appendChild(small(L('Stats aus dem Spiel, {0}', ago(p.statsAge))));
                 totalsEl = el('div', { class: 'rt-small' });
                 body.appendChild(totalsEl);
             }
             if (p.equip) {
-                body.appendChild(el('div', { class: 'rt-sec' }, ['Ausrüstung', el('span', {}, [ago(p.equipAge)])]));
+                body.appendChild(el('div', { class: 'rt-sec' }, [L('Ausrüstung'), el('span', {}, [ago(p.equipAge)])]));
                 var missing = 0;
                 p.equip.forEach(function (it) {
                     var known = v && inDb(v, it.uuid);
@@ -934,43 +949,43 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                     body.appendChild(el('div', { class: 'rt-eq' }, [
                         el('span', {}, [it.label]),
                         el('span', { title: it.shown }, [it.shown]),
-                        el('span', { class: known ? 'ok' : 'no' }, [known ? 'mit Werten' : 'ohne Werte'])
+                        el('span', { class: known ? 'ok' : 'no' }, [known ? L('mit Werten') : L('ohne Werte')])
                     ]));
                 });
-                if (missing) body.appendChild(el('div', { class: 'rt-small', style: 'margin-top:3px' }, ['„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.']));
+                if (missing) body.appendChild(el('div', { class: 'rt-small', style: 'margin-top:3px' }, [L('„Ohne Werte“: im Rechner beim Teil die Effekte eintragen und speichern, dann erkennt der Tracker es beim nächsten Mal. Karten sieht der Tracker nicht.')]));
             }
             if (p.special && p.special.length) {
-                body.appendChild(el('div', { class: 'rt-sec' }, ['Kostüme und Schatten', el('span', {}, [ago(p.specialAge)])]));
+                body.appendChild(el('div', { class: 'rt-sec' }, [L('Kostüme und Schatten'), el('span', {}, [ago(p.specialAge)])]));
                 p.special.forEach(function (it) {
                     var known = v && inDb(v, it.uuid);
                     body.appendChild(el('div', { class: 'rt-eq' }, [
                         el('span', {}, [it.label]),
                         el('span', { title: it.shown }, [it.shown]),
-                        el('span', { class: known ? 'ok' : 'no' }, [known ? 'mit Werten' : 'ohne Werte'])
+                        el('span', { class: known ? 'ok' : 'no' }, [known ? L('mit Werten') : L('ohne Werte')])
                     ]));
                 });
             } else if (p.equip) {
-                body.appendChild(small('Kostüme und Schattenausrüstung: im Ausrüstungsfenster einmal den Reiter „Special Eq…“ öffnen.'));
+                body.appendChild(small(L('Kostüme und Schattenausrüstung: im Ausrüstungsfenster einmal den Reiter „Special Eq…“ öffnen.')));
             }
         }
         var btns = el('div', { class: 'rt-btns' });
-        if (p) btns.appendChild(button('Charakter übernehmen', function () {
-            try { apply(T.payload); } catch (e) { T.note = 'Übernehmen unvollständig: ' + e.message; render(); }
+        if (p) btns.appendChild(button(L('Charakter übernehmen'), function () {
+            try { apply(T.payload); } catch (e) { T.note = L('Übernehmen unvollständig: {0}', e.message); render(); }
         }, true));
         if (v) {
-            btns.appendChild(button('Wunschsets', function () { v.onOpenAllSet(); }));
-            btns.appendChild(button('Set speichern', function () { v.onOpenAllSetSave(); }));
+            btns.appendChild(button(L('Wunschsets'), function () { v.onOpenAllSet(); }));
+            btns.appendChild(button(L('Set speichern'), function () { v.onOpenAllSetSave(); }));
         }
         if (btns.children.length) body.appendChild(btns);
         if (p && p.seen && p.seen.length) {
             var list = el('div', { class: 'rt-seen', style: 'display:none;margin-top:3px' });
             p.seen.forEach(function (it) {
                 list.appendChild(el('div', {
-                    title: 'In den Slot ' + it.label + ' legen',
+                    title: L('In den Slot {0} legen', it.label),
                     onclick: function () {
                         var w = vm();
                         if (!w) return;
-                        try { place(w, it); w.CombineEquipsAttribute(); if (w.status.classid) w.ComputConsumAndOption(); } catch (e) { T.note = 'Das Teil ließ sich nicht übernehmen.'; render(); }
+                        try { place(w, it); w.CombineEquipsAttribute(); if (w.status.classid) w.ComputConsumAndOption(); } catch (e) { T.note = L('Das Teil ließ sich nicht übernehmen.'); render(); }
                     }
                 }, [el('span', { style: 'color:var(--rt-muted)' }, [it.label + ': ']), it.shown]));
             });
@@ -979,26 +994,26 @@ html .el-table--enable-row-hover .el-table__body tr:hover > td, .el-table__body 
                 onclick: function () {
                     var shut = list.style.display === 'none';
                     list.style.display = shut ? '' : 'none';
-                    more.textContent = 'Im Spiel gesehene Teile (für Wunschsets) ' + (shut ? '▾' : '▸');
+                    more.textContent = L('Im Spiel gesehene Teile (für Wunschsets)') + ' ' + (shut ? '▾' : '▸');
                 }
-            }, ['Im Spiel gesehene Teile (für Wunschsets) ▸']);
+            }, [L('Im Spiel gesehene Teile (für Wunschsets)') + ' ▸']);
             body.appendChild(more);
             body.appendChild(list);
         }
         // The credit to the calculator's author; the page's own footer is hidden by the skin.
         body.appendChild(el('div', { class: 'rt-foot' }, [
             el('span', {}, ['Landgris RO Calculator © Landgris, GPL-3.0']),
-            el('a', { href: SOURCE_URL, target: '_blank', rel: 'noopener' }, ['Quelltext']),
-            el('a', { href: LICENSE_URL, target: '_blank', rel: 'noopener' }, ['Lizenz']),
+            el('a', { href: SOURCE_URL, target: '_blank', rel: 'noopener' }, [L('Quelltext')]),
+            el('a', { href: LICENSE_URL, target: '_blank', rel: 'noopener' }, [L('Lizenz')]),
             el('u', {
-                class: 'rt-skin', title: skinOn ? 'Den Rechner so zeigen, wie er auf seiner Website aussieht' : 'Die kompakte dunkle Ansicht des Trackers',
+                class: 'rt-skin', title: skinOn ? L('Den Rechner so zeigen, wie er auf seiner Website aussieht') : L('Die kompakte dunkle Ansicht des Trackers'),
                 onclick: function () {
                     skinOn = !skinOn;
                     try { setItem.call(store, 'roTrackerSkin', skinOn ? 'an' : 'aus'); } catch (e) { }
                     applySkin();
                     render();
                 }
-            }, [skinOn ? 'Originalansicht' : 'Kompaktansicht'])
+            }, [skinOn ? L('Originalansicht') : L('Kompaktansicht')])
         ]));
         refreshTotals();
     }

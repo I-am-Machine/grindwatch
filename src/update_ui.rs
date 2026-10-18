@@ -8,6 +8,7 @@ use super::{reg, semi, App, BAD, GOOD, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Pos2, RichText, Sense, Vec2};
 use grindwatch::update::{notes_plain, Install, Options, Updater, AFTER_UPDATE};
+use grindwatch::{tr, trf};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -66,9 +67,31 @@ impl UpdateUi {
     }
 }
 
-/// Bytes as megabytes with a German decimal comma.
+#[cfg(test)]
+impl UpdateUi {
+    /// For pictures of the window: no checks, no notes.
+    pub(super) fn offline() -> Self {
+        let mut opts = Options::for_this_exe();
+        opts.url = None;
+        let exe = opts.exe.clone();
+        UpdateUi {
+            updater: Updater::spawn(opts),
+            exe,
+            panel: false,
+            updated: None,
+            cleaning: false,
+            closing: false,
+            asked: None,
+            auto: false,
+            server_here: false,
+            log: PathBuf::new(),
+        }
+    }
+}
+
+/// Bytes as megabytes with the decimal mark of the language.
 fn mb(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",")
+    grindwatch::i18n::decimal(&format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0)))
 }
 
 impl UpdateUi {
@@ -118,12 +141,12 @@ impl App {
     /// market server it stays off: there the release script installs.
     fn auto_toggle(&mut self, ui: &mut egui::Ui) {
         let tip = if self.update.server_here {
-            "Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker."
+            tr!("Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker.")
         } else {
-            "Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist."
+            tr!("Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist.")
         };
         let mut on = self.update.auto && !self.update.server_here;
-        let toggle = egui::Checkbox::new(&mut on, RichText::new("Auto-Update").font(reg(11.5)).color(MUTED));
+        let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Auto-Update")).font(reg(11.5)).color(MUTED));
         if ui.add_enabled(!self.update.server_here, toggle).on_hover_text(tip).on_disabled_hover_text(tip).changed() {
             self.update.auto = on;
             let _ = grindwatch::config::save_auto_install(&grindwatch::config::config_path(), on);
@@ -142,9 +165,9 @@ impl App {
         };
         let busy = self.shared.lock().unwrap().market_busy;
         let text = match () {
-            _ if busy => "Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.",
-            _ if tested => "Kommt gleich von selbst.",
-            _ => "Kommt von selbst, sobald sie auf dem Server-PC 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, oder gleich mit dem Knopf.",
+            _ if busy => tr!("Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist."),
+            _ if tested => tr!("Kommt gleich von selbst."),
+            _ => tr!("Kommt von selbst, sobald sie auf dem Server-PC 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, oder gleich mit dem Knopf."),
         };
         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
         ui.ctx().request_repaint_after(Duration::from_secs(5));
@@ -172,7 +195,7 @@ impl App {
         p.line_segment([Pos2::new(c.x - 6.5, c.y + 8.0), Pos2::new(c.x + 6.5, c.y + 8.0)], egui::Stroke::new(1.5, GOOD.gamma_multiply(0.7)));
         p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, GOOD);
         p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, egui::Stroke::new(1.5, super::BG));
-        let tip = format!("Version {} ist da. Klicken für die Neuerungen.", version);
+        let tip = trf!("Version {} ist da. Klicken für die Neuerungen.", version);
         if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.update.panel = !self.update.panel;
         }
@@ -206,53 +229,53 @@ impl App {
         egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Version {} ist da", rel.version)).font(semi(15.0)).color(TEXT));
+                ui.label(RichText::new(trf!("Version {} ist da", rel.version)).font(semi(15.0)).color(TEXT));
                 if !matches!(install, Install::Download { .. } | Install::Start) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Später").font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tr!("Später")).font(reg(12.5)).color(MUTED)).frame(false)).clicked() {
                             self.update_later();
                         }
                     });
                 }
             });
-            ui.add(egui::Label::new(RichText::new(format!("Du hast {}. Einstellungen, Preise und Protokolle bleiben erhalten.", current)).font(reg(12.5)).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(trf!("Du hast {}. Einstellungen, Preise und Protokolle bleiben erhalten.", current)).font(reg(12.5)).color(MUTED)).wrap());
             release_notes(ui, &rel.body);
             ui.add_space(8.0);
             match &install {
                 Install::Idle => {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button(RichText::new("Jetzt aktualisieren").font(semi(13.0)).color(GOOD)).clicked() {
+                        if ui.button(RichText::new(tr!("Jetzt aktualisieren")).font(semi(13.0)).color(GOOD)).clicked() {
                             self.update.updater.install();
                         }
-                        ui.label(RichText::new("Der Tracker startet danach neu.").font(reg(12.0)).color(MUTED));
+                        ui.label(RichText::new(tr!("Der Tracker startet danach neu.")).font(reg(12.0)).color(MUTED));
                     });
                     self.auto_when(ui, &install);
                 }
                 Install::Download { done, total } => {
                     let part = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
                     ui.add(egui::ProgressBar::new(part).desired_height(6.0).fill(GOOD).corner_radius(3));
-                    let text = if *total > 0 && done >= total { "Prüfe die Datei …".to_string() } else if *total > 0 { format!("Lade herunter: {} von {}", mb(*done), mb(*total)) } else { "Lade herunter …".to_string() };
+                    let text = if *total > 0 && done >= total { tr!("Prüfe die Datei …").to_string() } else if *total > 0 { trf!("Lade herunter: {} von {}", mb(*done), mb(*total)) } else { tr!("Lade herunter …").to_string() };
                     ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
                 }
                 Install::Start => {
-                    ui.label(RichText::new("Starte die neue Version …").font(reg(12.5)).color(TEXT));
+                    ui.label(RichText::new(tr!("Starte die neue Version …")).font(reg(12.5)).color(TEXT));
                 }
                 Install::Failed(e) => {
-                    Self::notice(ui, "Das Update hat nicht geklappt", &e.german(), BAD);
+                    Self::notice(ui, tr!("Das Update hat nicht geklappt"), &e.german(), BAD);
                     if let Some(at) = retry_at {
                         let left = at.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
-                        let text = if left <= 1 { "Neuer Versuch gleich …".to_string() } else { format!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
+                        let text = if left <= 1 { tr!("Neuer Versuch gleich …").to_string() } else { trf!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
                         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
                     } else if gave_up && self.update.auto && !self.update.server_here {
-                        ui.label(RichText::new("Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.").font(reg(12.0)).color(MUTED));
+                        ui.label(RichText::new(tr!("Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.")).font(reg(12.0)).color(MUTED));
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button(RichText::new("Noch mal versuchen").font(reg(12.5))).clicked() {
+                        if ui.button(RichText::new(tr!("Noch mal versuchen")).font(reg(12.5))).clicked() {
                             self.update.updater.install();
                         }
-                        if ui.button(RichText::new("Von Hand herunterladen").font(reg(12.5))).on_hover_text(rel.page.as_str()).clicked() {
+                        if ui.button(RichText::new(tr!("Von Hand herunterladen")).font(reg(12.5))).on_hover_text(rel.page.as_str()).clicked() {
                             platform::open(&rel.page);
                         }
                     });
@@ -271,7 +294,7 @@ impl App {
         ui.add_space(8.0);
         let shown = egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(108, 212, 154, 38)).corner_radius(8).inner_margin(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Aktualisiert auf {}", env!("CARGO_PKG_VERSION"))).font(semi(13.0)).color(GOOD));
+            ui.label(RichText::new(trf!("Aktualisiert auf {}", env!("CARGO_PKG_VERSION"))).font(semi(13.0)).color(GOOD));
         });
         if shown.response.interact(Sense::click()).clicked() {
             self.update.updated = None;
@@ -289,16 +312,16 @@ impl App {
         };
         let asked_lately = self.update.asked.is_some_and(|t| t.elapsed() < FOOTER_NOTE_FOR);
         let (text, color) = match (checking, available, &checked) {
-            (true, _, _) => ("sucht …".to_string(), MUTED),
-            (_, false, Some((_, Ok(())))) if asked_lately => ("aktuell".to_string(), GOOD),
-            (_, false, Some((_, Err(_)))) if asked_lately => ("Update-Server nicht erreichbar".to_string(), WARN),
+            (true, _, _) => (tr!("sucht …").to_string(), MUTED),
+            (_, false, Some((_, Ok(())))) if asked_lately => (tr!("aktuell").to_string(), GOOD),
+            (_, false, Some((_, Err(_)))) if asked_lately => (tr!("Update-Server nicht erreichbar").to_string(), WARN),
             _ => (String::new(), MUTED),
         };
         let version = ui.add(egui::Label::new(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(reg(11.5)).color(MUTED)).sense(egui::Sense::click()));
         let tip = match &checked {
-            Some((at, Ok(()))) => format!("Klicken: nach Updates suchen (zuletzt {} Uhr)", at.format("%H:%M")),
-            Some((_, Err(e))) => format!("Klicken: nach Updates suchen\n{}", e.german()),
-            None => "Klicken: nach Updates suchen".to_string(),
+            Some((at, Ok(()))) => trf!("Klicken: nach Updates suchen (zuletzt {} Uhr)", at.format("%H:%M")),
+            Some((_, Err(e))) => trf!("Klicken: nach Updates suchen\n{}", e.german()),
+            None => tr!("Klicken: nach Updates suchen").to_string(),
         };
         if version.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !checking {
             self.update.updater.check_now();

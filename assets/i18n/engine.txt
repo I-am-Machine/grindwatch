@@ -1,0 +1,839 @@
+# Übersetzungen der Texte (siehe src/i18n.rs): de: wie im Code, dann en:, fr:, es:, eine Leerzeile zwischen den Blöcken.
+
+# --- Storage Plan (Nachrichten der Engine) ---
+
+de: 🗓️ Storage Plan: in den nächsten 24 Stunden musst du kein Inventar entleeren.
+en: 🗓️ Storage Plan: you don't need to empty any inventory in the next 24 hours.
+fr: 🗓️ Storage Plan : tu n'as aucun inventaire à vider dans les prochaines 24 heures.
+es: 🗓️ Storage Plan: en las próximas 24 horas no tienes que vaciar ningún inventario.
+
+de: 🗓️ Storage Plan, nächste 24 Stunden: {}× Inventare entleeren
+en: 🗓️ Storage Plan, next 24 hours: empty inventories {}×
+fr: 🗓️ Storage Plan, prochaines 24 heures : vider les inventaires {}×
+es: 🗓️ Storage Plan, próximas 24 horas: vaciar inventarios {}×
+
+de: {} bis {}
+en: {} to {}
+fr: de {} à {}
+es: de {} a {}
+
+de: Noch 15 Minuten: bis {} {} entleeren{}: {}
+en: 15 minutes left: empty {1} by {0}{2}: {3}
+fr: Plus que 15 minutes : vide {1} avant {0}{2} : {3}
+es: Quedan 15 minutos: vacía {1} antes de las {0}{2}: {3}
+
+de: Jetzt {} entleeren{}: {}
+en: Empty {} now{}: {}
+fr: Vide {} maintenant{} : {}
+es: Vacía {} ahora{}: {}
+
+de: {} entleeren bis {}{}: {}
+en: Empty {} by {}{}: {}
+fr: Vide {} avant {}{} : {}
+es: Vacía {} antes de las {}{}: {}
+
+de: Trotzdem vorher voll: {}
+en: Full before then anyway: {}
+fr: Pleins avant malgré tout : {}
+es: Aun así se llenan antes: {}
+
+de: Danach erst wieder gegen {}
+en: After that, not again until around {}
+fr: Ensuite, pas avant {} environ
+es: Después, no hasta eso de las {}
+
+de: Außerdem: {}
+en: Also: {}
+fr: Aussi : {}
+es: Además: {}
+
+de: Nächstes Entleeren {}: {}
+en: Next emptying ({}): {}
+fr: Prochain vidage ({}) : {}
+es: Próximo vaciado ({}): {}
+
+de: Storage Plan (Inventare entleeren, so selten wie möglich an den PC):
+en: Storage Plan (emptying inventories, coming to the PC as rarely as possible):
+fr: Storage Plan (vider les inventaires, venir au PC le moins souvent possible) :
+es: Storage Plan (vaciar inventarios, ir al PC lo menos posible):
+
+de: Inventar
+en: the inventory
+fr: l'inventaire
+es: el inventario
+
+de: Inventare
+en: the inventories
+fr: les inventaires
+es: los inventarios
+
+# --- Statuszeile unten, Hinweise oben ---
+
+de: Starte…
+en: Starting…
+fr: Démarrage…
+es: Iniciando…
+
+de: Kein Ragnarok-Client geöffnet
+en: No Ragnarok client open
+fr: Aucun client Ragnarok ouvert
+es: Ningún cliente de Ragnarok abierto
+
+de: Texterkennung nicht verfügbar
+en: Text recognition not available
+fr: Reconnaissance de texte indisponible
+es: Reconocimiento de texto no disponible
+
+de: {} Clients, {} erkannt
+en: {} clients, {} recognized
+fr: {} clients, {} reconnus
+es: {} clientes, {} reconocidos
+
+de: 1 Client erkannt
+en: 1 client recognized
+fr: 1 client reconnu
+es: 1 cliente reconocido
+
+de: {} Clients erkannt
+en: {} clients recognized
+fr: {} clients reconnus
+es: {} clientes reconocidos
+
+de: Spracheinstellungen öffnen
+en: Open language settings
+fr: Ouvrir les paramètres de langue
+es: Abrir la configuración de idioma
+
+de: Spielfenster nur lesbar, solange sie sichtbar sind
+en: Game windows only readable while visible
+fr: Fenêtres de jeu lisibles seulement si elles sont visibles
+es: Las ventanas del juego solo se leen mientras están visibles
+
+de: Windows liefert die Spielfenster nicht im Hintergrund ({}). Der Tracker liest sie deshalb vom Bildschirm: nur Spielfenster, die nicht minimiert und nicht von anderen Fenstern verdeckt sind. Abhilfe: Windows über Windows Update aktualisieren (Windows 10 ab Version 1903 oder Windows 11) und den Grafiktreiber aktuell halten.
+en: Windows doesn't deliver the game windows in the background ({}). So the tracker reads them from the screen: only game windows that aren't minimized and aren't covered by other windows. Fix: update Windows through Windows Update (Windows 10 version 1903 or later, or Windows 11) and keep the graphics driver up to date.
+fr: Windows ne fournit pas les fenêtres de jeu en arrière-plan ({}). Le tracker les lit donc à l'écran : seulement les fenêtres de jeu qui ne sont ni réduites ni cachées par d'autres fenêtres. Solution : mets Windows à jour avec Windows Update (Windows 10 à partir de la version 1903 ou Windows 11) et garde le pilote graphique à jour.
+es: Windows no entrega las ventanas del juego en segundo plano ({}). Por eso el tracker las lee de la pantalla: solo las ventanas del juego que no están minimizadas ni tapadas por otras ventanas. Solución: actualiza Windows con Windows Update (Windows 10 desde la versión 1903 o Windows 11) y mantén al día el controlador gráfico.
+
+de: Einstellungen werden nicht gespeichert
+en: Settings are not being saved
+fr: Les paramètres ne sont pas enregistrés
+es: La configuración no se guarda
+
+de: Der Ordner {} lässt sich nicht beschreiben ({}). Der Tracker misst trotzdem, vergisst aber beim Beenden eigene Preise, Kill- und Loot-Summen. Bitte im Explorer prüfen, ob der Ordner schreibgeschützt ist (Rechtsklick, Eigenschaften).
+en: The folder {} can't be written to ({}). The tracker keeps measuring, but forgets your own prices and the kill and loot totals when it closes. Please check in Explorer whether the folder is read-only (right-click, Properties).
+fr: Impossible d'écrire dans le dossier {} ({}). Le tracker mesure quand même, mais oublie à la fermeture tes propres prix et les totaux de kills et de butin. Vérifie dans l'Explorateur si le dossier est en lecture seule (clic droit, Propriétés).
+es: No se puede escribir en la carpeta {} ({}). El tracker sigue midiendo, pero al cerrarse olvida tus propios precios y los totales de kills y botín. Comprueba en el Explorador si la carpeta es de solo lectura (clic derecho, Propiedades).
+
+# --- Kampflog-Hinweise ---
+
+de: Kampflog nicht erkannt
+en: Battle log not detected
+fr: Journal de combat non détecté
+es: Registro de combate no detectado
+
+de: Kampflog nicht erkannt: keine EXP-Meldungen
+en: Battle log not detected: no EXP messages
+fr: Journal de combat non détecté : aucun message d'EXP
+es: Registro de combate no detectado: sin mensajes de EXP
+
+de: Kein Chatfenster zeigt EXP-Meldungen. Im Spiel den Kampflog offen lassen (Tab „Kampfmeldung“, vorn im Chatfenster oder als eigenes Fenster) und dort in den Einstellungen die EXP-Meldungen anhaken. Bis dahin misst der Tracker nur über den EXP-Balken.
+en: No chat window shows EXP messages. In the game, keep the battle log open (the first chat tab, German client: „Kampfmeldung“, in front in the chat window or as a window of its own) and tick the EXP messages in its settings. Until then the tracker measures only by the EXP bar.
+fr: Aucune fenêtre de chat n'affiche de messages d'EXP. Dans le jeu, laisse le journal de combat ouvert (le premier onglet du chat, client allemand : « Kampfmeldung », au premier plan dans la fenêtre de chat ou dans sa propre fenêtre) et coche les messages d'EXP dans ses paramètres. D'ici là, le tracker mesure uniquement avec la barre d'EXP.
+es: Ninguna ventana de chat muestra mensajes de EXP. En el juego, deja abierto el registro de combate (la primera pestaña del chat, en el cliente alemán «Kampfmeldung», delante en la ventana de chat o como ventana propia) y marca los mensajes de EXP en sus ajustes. Hasta entonces, el tracker solo mide con la barra de EXP.
+
+de: Kampflog nicht erkannt: anderer Chat-Tab offen
+en: Battle log not detected: another chat tab is open
+fr: Journal de combat non détecté : un autre onglet du chat est ouvert
+es: Registro de combate no detectado: hay otra pestaña de chat abierta
+
+de: Im Spiel im Chatfenster den ersten Tab links anklicken (deutscher Client: „Kampfmeldung“). Gerade ist ein anderer Tab offen, deshalb sieht der Tracker die Kampfmeldungen nicht.
+en: In the game, click the first tab on the left in the chat window (German client: „Kampfmeldung“). Another tab is open right now, so the tracker doesn't see the battle log.
+fr: Dans le jeu, clique sur le premier onglet à gauche dans la fenêtre de chat (client allemand : « Kampfmeldung »). Un autre onglet est ouvert en ce moment, donc le tracker ne voit pas le journal de combat.
+es: En el juego, haz clic en la primera pestaña de la izquierda en la ventana de chat (cliente alemán: «Kampfmeldung»). Ahora mismo hay otra pestaña abierta, por eso el tracker no ve el registro de combate.
+
+de: Kampflog nicht erkannt: ersten Chat-Tab öffnen
+en: Battle log not detected: open the first chat tab
+fr: Journal de combat non détecté : ouvre le premier onglet du chat
+es: Registro de combate no detectado: abre la primera pestaña del chat
+
+de: Item-Meldungen fehlen, keine Zeny/h
+en: Item messages missing, no Zeny/h
+fr: Messages d'objets absents, pas de Zeny/h
+es: Faltan los mensajes de objetos, sin Zeny/h
+
+de: Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) anhaken. Dann rechnet der Tracker die Zeny pro Stunde nach NPC-Preis.
+en: In the game, open the settings of the first tab on the left in the chat window (German client: „Kampfmeldung“) and tick the item messages (“You got …”, German client: „… x 1 erhalten“). Then the tracker works out the Zeny per hour at NPC prices.
+fr: Dans le jeu, ouvre les paramètres du premier onglet à gauche dans la fenêtre de chat (client allemand : « Kampfmeldung ») et coche les messages d'objets (« You got … », client allemand : « … x 1 erhalten »). Le tracker calcule alors les Zeny par heure au prix NPC.
+es: En el juego, abre los ajustes de la primera pestaña de la izquierda en la ventana de chat (cliente alemán: «Kampfmeldung») y marca los mensajes de objetos («You got …», cliente alemán: «… x 1 erhalten»). Así el tracker calcula los Zeny por hora a precio de NPC.
+
+de: Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken.
+en: The tracker can't find the battle log: the chat window is closed, covered by another game window or pushed out of the picture. In the game, keep the chat window open and uncovered, with the first tab (German client: „Kampfmeldung“) in front; one line of height is enough. Until then the tracker measures only by the EXP bar.
+fr: Le tracker ne trouve pas le journal de combat : la fenêtre de chat est fermée, cachée par une autre fenêtre de jeu ou poussée hors de l'image. Dans le jeu, laisse la fenêtre de chat ouverte et dégagée, avec le premier onglet (client allemand : « Kampfmeldung ») au premier plan ; une ligne de hauteur suffit. D'ici là, le tracker mesure uniquement avec la barre d'EXP.
+es: El tracker no encuentra el registro de combate: la ventana de chat está cerrada, tapada por otra ventana del juego o fuera de la imagen. En el juego, deja la ventana de chat abierta y despejada, con la primera pestaña (cliente alemán: «Kampfmeldung») delante; basta con una línea de alto. Hasta entonces, el tracker solo mide con la barra de EXP.
+
+de: Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)
+en: Battle log: turn on item messages (Zeny/h)
+fr: Journal de combat : active les messages d'objets (Zeny/h)
+es: Registro de combate: activa los mensajes de objetos (Zeny/h)
+
+# --- Hinweise zu Name und Map ---
+
+de: Name nicht lesbar: Charakterfenster offen lassen (Alt+V)
+en: Name not readable: keep the character window open (Alt+V)
+fr: Nom illisible : laisse la fenêtre du personnage ouverte (Alt+V)
+es: Nombre ilegible: deja abierta la ventana del personaje (Alt+V)
+
+de: Name und Level nicht lesbar
+en: Name and level not readable
+fr: Nom et niveau illisibles
+es: Nombre y nivel ilegibles
+
+de: Der Tracker erkennt den Char am Namen in seinem Charakterfenster: entweder die kleine Zeile mit Lv, Name, HP und SP oder das große Fenster „Basic Information“ (Alt+V schaltet um). Beide dürfen irgendwo im Spielfenster stehen, sie müssen nur offen und nicht von anderen Fenstern verdeckt sein. Ohne den Namen misst der Tracker bei diesem Client nichts.
+en: The tracker recognizes the char by the name in its character window: either the small line with Lv, name, HP and SP or the big “Basic Information” window (Alt+V switches). Both may be anywhere in the game window; they only have to be open and not covered by other windows. Without the name the tracker measures nothing for this client.
+fr: Le tracker reconnaît le perso à son nom dans sa fenêtre de personnage : soit la petite ligne avec Lv, nom, HP et SP, soit la grande fenêtre « Basic Information » (Alt+V bascule). Les deux peuvent être n'importe où dans la fenêtre de jeu, elles doivent juste être ouvertes et non cachées par d'autres fenêtres. Sans le nom, le tracker ne mesure rien pour ce client.
+es: El tracker reconoce al pj por el nombre en su ventana del personaje: o la línea pequeña con Lv, nombre, HP y SP, o la ventana grande «Basic Information» (Alt+V cambia entre ellas). Ambas pueden estar en cualquier parte de la ventana del juego; solo tienen que estar abiertas y no tapadas por otras ventanas. Sin el nombre, el tracker no mide nada en este cliente.
+
+de: Kartenname nicht lesbar: Minimap oben rechts zeigen
+en: Map name not readable: show the minimap top right
+fr: Nom de la map illisible : affiche la minimap en haut à droite
+es: Nombre del mapa ilegible: muestra el minimapa arriba a la derecha
+
+de: Kartenname nicht lesbar
+en: Map name not readable
+fr: Nom de la map illisible
+es: Nombre del mapa ilegible
+
+de: Den Namen der Map liest der Tracker unter der Minimap oben rechts im Spielfenster. Bitte die Minimap eingeblendet lassen. Ohne Kartennamen fehlen die Werte pro Map (Zeny/h-Schätzung, Loot-Statistik) und die Kills zählen nur über die HP-Leisten.
+en: The tracker reads the map's name under the minimap at the top right of the game window. Please keep the minimap shown. Without the map name the values per map are missing (Zeny/h estimate, loot statistics) and kills are only counted by the HP bars.
+fr: Le tracker lit le nom de la map sous la minimap, en haut à droite de la fenêtre de jeu. Laisse la minimap affichée, s'il te plaît. Sans le nom de la map, les valeurs par map manquent (estimation des Zeny/h, statistiques de butin) et les kills ne sont comptés que par les barres de HP.
+es: El tracker lee el nombre del mapa debajo del minimapa, arriba a la derecha de la ventana del juego. Deja el minimapa visible, por favor. Sin el nombre del mapa faltan los valores por mapa (estimación de Zeny/h, estadísticas de botín) y los kills solo se cuentan por las barras de HP.
+
+de: Map nach dem Teleport nicht gelesen: Minimap oben rechts zeigen
+en: Map not read after the teleport: show the minimap top right
+fr: Map non lue après le téléport : affiche la minimap en haut à droite
+es: Mapa no leído tras el teletransporte: muestra el minimapa arriba a la derecha
+
+de: Map nach dem Teleport nicht gelesen
+en: Map not read after the teleport
+fr: Map non lue après le téléport
+es: Mapa no leído tras el teletransporte
+
+de: Seit dem letzten Ladebildschirm konnte der Tracker den Namen der Map unter der Minimap nicht lesen. Loot, Kills und EXP zählen beim Char weiter, aber für keine Map: lieber keine Map als die, die er verlassen hat. Sobald der Name wieder lesbar ist, zählt alles wieder für die Map. Bitte die Minimap eingeblendet und unverdeckt lassen.
+en: Since the last loading screen the tracker couldn't read the map's name under the minimap. Loot, kills and EXP keep counting for the char, but for no map: better no map than the one it left. As soon as the name is readable again, everything counts for the map again. Please keep the minimap shown and uncovered.
+fr: Depuis le dernier écran de chargement, le tracker n'a pas pu lire le nom de la map sous la minimap. Le butin, les kills et l'EXP continuent de compter pour le perso, mais pour aucune map : mieux vaut aucune map que celle qu'il a quittée. Dès que le nom est de nouveau lisible, tout compte à nouveau pour la map. Laisse la minimap affichée et dégagée, s'il te plaît.
+es: Desde la última pantalla de carga, el tracker no ha podido leer el nombre del mapa debajo del minimapa. El botín, los kills y la EXP siguen contando para el pj, pero para ningún mapa: mejor ningún mapa que el que ha dejado. En cuanto el nombre vuelva a ser legible, todo vuelve a contar para el mapa. Deja el minimapa visible y sin tapar, por favor.
+
+de: Name nach dem Login nicht lesbar
+en: Name not readable after login
+fr: Nom illisible après la connexion
+es: Nombre ilegible tras iniciar sesión
+
+de: Nach der Char-Auswahl misst der Tracker erst weiter, wenn er den Namen im Charakterfenster gelesen hat: es könnte ein anderer Char eingeloggt sein. Bitte das Charakterfenster (kleine Zeile oder großes Fenster, Alt+V schaltet um) offen lassen.
+en: After the char select the tracker only goes on measuring once it has read the name in the character window: another char could be logged in. Please keep the character window open (small line or big window, Alt+V switches).
+fr: Après le choix du perso, le tracker ne reprend la mesure qu'une fois le nom lu dans la fenêtre du personnage : un autre perso pourrait être connecté. Laisse la fenêtre du personnage ouverte (petite ligne ou grande fenêtre, Alt+V bascule), s'il te plaît.
+es: Tras la selección de pj, el tracker solo sigue midiendo cuando ha leído el nombre en la ventana del personaje: podría haber otro pj conectado. Deja abierta la ventana del personaje (línea pequeña o ventana grande, Alt+V cambia entre ellas), por favor.
+
+# --- Zeile "Kontrolle" ---
+
+de: Fenster minimiert, wird nicht gelesen
+en: Window minimized, not being read
+fr: Fenêtre réduite, pas lue
+es: Ventana minimizada, no se lee
+
+de: Misst weiter, sobald der Char im Spiel ist und sein Name gelesen wurde
+en: Measures again as soon as the char is in the game and its name has been read
+fr: Reprend la mesure dès que le perso est en jeu et que son nom a été lu
+es: Vuelve a medir en cuanto el pj esté en el juego y se haya leído su nombre
+
+de: Wieder im Spiel, wartet auf den Namen im Charakterfenster
+en: Back in the game, waiting for the name in the character window
+fr: De retour en jeu, attend le nom dans la fenêtre du personnage
+es: De vuelta en el juego, esperando el nombre en la ventana del personaje
+
+de: Texterkennung von Windows fehlt, siehe Hinweis oben
+en: Windows text recognition missing, see the notice above
+fr: Reconnaissance de texte de Windows absente, voir l'avis ci-dessus
+es: Falta el reconocimiento de texto de Windows, mira el aviso de arriba
+
+de: Wartet auf Name und Level im Charakterfenster (Alt+V)
+en: Waiting for name and level in the character window (Alt+V)
+fr: En attente du nom et du niveau dans la fenêtre du personnage (Alt+V)
+es: Esperando nombre y nivel en la ventana del personaje (Alt+V)
+
+de: EXP-Balken nicht lesbar
+en: EXP bar not readable
+fr: Barre d'EXP illisible
+es: Barra de EXP ilegible
+
+de: Kampfmeldung weicht {} % ab, passt zu Lv {}
+en: Battle log off by {} %, matches Lv {}
+fr: Journal de combat décalé de {} %, correspond au Lv {}
+es: El registro de combate se desvía un {} %, encaja con Lv {}
+
+de: Kampfmeldung weicht {} % vom Balken ab
+en: Battle log off by {} % from the bar
+fr: Journal de combat décalé de {} % par rapport à la barre
+es: El registro de combate se desvía un {} % de la barra
+
+de: Kampfmeldung verpasst Zeilen (Balken +{:.0} %): Fenster größer ziehen
+en: Battle log misses lines (bar +{:.0} %): make the window bigger
+fr: Le journal de combat rate des lignes (barre +{:.0} %) : agrandis la fenêtre
+es: El registro de combate pierde líneas (barra +{:.0} %): agranda la ventana
+
+de: Kampfmeldung und Balken stimmen überein ({} %)
+en: Battle log and bar agree ({} %)
+fr: Journal de combat et barre concordent ({} %)
+es: Registro de combate y barra coinciden ({} %)
+
+de: Kampfmeldung wird gelesen, Abgleich mit dem Balken läuft
+en: Reading the battle log, comparing it with the bar
+fr: Journal de combat en lecture, comparaison avec la barre en cours
+es: Leyendo el registro de combate, comparándolo con la barra
+
+de: Keine EXP-Tabelle für Lv {}
+en: No EXP table for Lv {}
+fr: Pas de table d'EXP pour le Lv {}
+es: No hay tabla de EXP para Lv {}
+
+de: Kampfmeldung wird gelesen, Balken verdeckt
+en: Reading the battle log, bar covered
+fr: Journal de combat en lecture, barre cachée
+es: Leyendo el registro de combate, barra tapada
+
+de: Balken doppelt gelesen, beide Werte gleich
+en: Bar read twice, both values match
+fr: Barre lue deux fois, les deux valeurs concordent
+es: Barra leída dos veces, ambos valores coinciden
+
+de: Balken teilweise verdeckt
+en: Bar partly covered
+fr: Barre en partie cachée
+es: Barra parcialmente tapada
+
+de: Gleiche EXP wie die {} anderen Chars auf der Map
+en: Same EXP as the {} other chars on the map
+fr: Même EXP que les {} autres persos sur la map
+es: Misma EXP que los otros {} pj en el mapa
+
+de: {} % mehr EXP als die anderen Chars auf der Map (EXP-Bonus)
+en: {} % more EXP than the other chars on the map (EXP bonus)
+fr: {} % d'EXP en plus que les autres persos sur la map (bonus d'EXP)
+es: {} % más EXP que los otros pj en el mapa (bonus de EXP)
+
+de: {} % weniger EXP als die anderen Chars auf der Map
+en: {} % less EXP than the other chars on the map
+fr: {} % d'EXP en moins que les autres persos sur la map
+es: {} % menos EXP que los otros pj en el mapa
+
+# --- Statuszeile eines Chars ---
+
+de: Fenster minimiert
+en: Window minimized
+fr: Fenêtre réduite
+es: Ventana minimizada
+
+de: Verbindung getrennt seit {}
+en: Disconnected since {}
+fr: Déconnecté depuis {}
+es: Desconectado desde las {}
+
+de: Lädt oder nicht im Spiel
+en: Loading or not in the game
+fr: Chargement ou hors du jeu
+es: Cargando o fuera del juego
+
+de: Client hängt seit {}
+en: Client not responding since {}
+fr: Client figé depuis {}
+es: Cliente colgado desde las {}
+
+de: Lädt (Teleport)
+en: Loading (teleport)
+fr: Chargement (téléport)
+es: Cargando (teletransporte)
+
+de: Wieder im Spiel, liest den Namen
+en: Back in the game, reading the name
+fr: De retour en jeu, lecture du nom
+es: De vuelta en el juego, leyendo el nombre
+
+de: unter 1 min
+en: under 1 min
+fr: moins d'1 min
+es: menos de 1 min
+
+de: Autohunt hängt seit {}: steht still ohne EXP (Monster schon weg?)
+en: Autohunt stuck since {}: standing still without EXP (monster already gone?)
+fr: Autohunt bloqué depuis {} : immobile sans EXP (monstre déjà parti ?)
+es: Autohunt atascado desde las {}: quieto sin EXP (¿el monstruo ya no está?)
+
+de: Autohunt aus, bekommt aber EXP
+en: Autohunt off, but still getting EXP
+fr: Autohunt désactivé, mais reçoit encore de l'EXP
+es: Autohunt desactivado, pero sigue recibiendo EXP
+
+de: Autohunt aus, letzte EXP vor {}
+en: Autohunt off, last EXP {} ago
+fr: Autohunt désactivé, dernière EXP il y a {}
+es: Autohunt desactivado, última EXP hace {}
+
+de: Überwachung aus
+en: Monitoring off
+fr: Surveillance désactivée
+es: Vigilancia desactivada
+
+de: Wartet auf die erste EXP
+en: Waiting for the first EXP
+fr: En attente de la première EXP
+es: Esperando la primera EXP
+
+de: Läuft
+en: Running
+fr: En cours
+es: En marcha
+
+de: Läuft, letzte EXP vor {}
+en: Running, last EXP {} ago
+fr: En cours, dernière EXP il y a {}
+es: En marcha, última EXP hace {}
+
+de: Läuft, sammelt ohne EXP
+en: Running, looting without EXP
+fr: En cours, ramasse sans EXP
+es: En marcha, recoge botín sin EXP
+
+de: Läuft, sammelt ohne EXP (letzte EXP vor {})
+en: Running, looting without EXP (last EXP {} ago)
+fr: En cours, ramasse sans EXP (dernière EXP il y a {})
+es: En marcha, recoge botín sin EXP (última EXP hace {})
+
+de: EXP/h eingebrochen seit {} ({})
+en: EXP/h dropped since {} ({})
+fr: EXP/h en chute depuis {} ({})
+es: EXP/h desplomada desde las {} ({})
+
+de: Keine EXP seit {} ({})
+en: No EXP since {} ({})
+fr: Pas d'EXP depuis {} ({})
+es: Sin EXP desde las {} ({})
+
+de: Balken nicht lesbar seit {} ({})
+en: Bar not readable since {} ({})
+fr: Barre illisible depuis {} ({})
+es: Barra ilegible desde las {} ({})
+
+de: Keine EXP und keine Beute seit {} ({})
+en: No EXP and no loot since {} ({})
+fr: Ni EXP ni butin depuis {} ({})
+es: Sin EXP ni botín desde las {} ({})
+
+de: Karte gefunden: {}
+en: Card found: {}
+fr: Carte trouvée : {}
+es: Carta encontrada: {}
+
+# --- Hinweisbanner ---
+
+de: Ein Client
+en: A client
+fr: Un client
+es: Un cliente
+
+de: {}: Gewicht {:.0} %, ab 90 % kann der Char nicht mehr casten
+en: {}: weight {:.0} %, from 90 % the char can't cast any more
+fr: {} : poids {:.0} %, à partir de 90 % le perso ne peut plus lancer de sorts
+es: {}: peso {:.0} %, a partir del 90 % el pj ya no puede lanzar hechizos
+
+de: {}: Inventar voll ({:.0} % Gewicht ohne Pots)
+en: {}: inventory full ({:.0} % weight without pots)
+fr: {} : inventaire plein ({:.0} % de poids sans les potions)
+es: {}: inventario lleno ({:.0} % de peso sin pociones)
+
+de: {}: Inventar voll ({:.0} % Gewicht)
+en: {}: inventory full ({:.0} % weight)
+fr: {} : inventaire plein ({:.0} % de poids)
+es: {}: inventario lleno ({:.0} % de peso)
+
+de: {}: Autohunt hängt, steht still ohne EXP
+en: {}: Autohunt stuck, standing still without EXP
+fr: {} : Autohunt bloqué, immobile sans EXP
+es: {}: Autohunt atascado, quieto sin EXP
+
+de: {}: Verbindung zum Server getrennt
+en: {}: disconnected from the server
+fr: {} : déconnecté du serveur
+es: {}: desconectado del servidor
+
+de: {}: Client hängt, Windows meldet keine Rückmeldung
+en: {}: client not responding, Windows reports no response
+fr: {} : client figé, Windows indique qu'il ne répond pas
+es: {}: cliente colgado, Windows indica que no responde
+
+de: Keine EXP mehr
+en: No more EXP
+fr: Plus d'EXP
+es: Ya no llega EXP
+
+de: Tod erkannt
+en: Death detected
+fr: Mort détectée
+es: Muerte detectada
+
+de: EXP/h eingebrochen
+en: EXP/h dropped
+fr: EXP/h en chute
+es: EXP/h desplomada
+
+de: Spiel nicht sichtbar
+en: Game not visible
+fr: Jeu non visible
+es: Juego no visible
+
+de: Keine Beute mehr (jagt ohne EXP)
+en: No more loot (hunting without EXP)
+fr: Plus de butin (chasse sans EXP)
+es: Ya no hay botín (caza sin EXP)
+
+# --- Außerhalb des Spiels (lobby.rs) ---
+
+de: Beim Login seit {}
+en: At the login since {}
+fr: À la connexion depuis {}
+es: En el inicio de sesión desde las {}
+
+de: In der Char-Auswahl seit {}
+en: In char select since {}
+fr: Au choix du perso depuis {}
+es: En la selección de pj desde las {}
+
+de: Nicht im Spiel seit {}
+en: Not in the game since {}
+fr: Hors du jeu depuis {}
+es: Fuera del juego desde las {}
+
+# --- Anzeige-Probleme (display.rs) ---
+
+de: Vollbild kann nicht gelesen werden
+en: Fullscreen can't be read
+fr: Le plein écran ne peut pas être lu
+es: La pantalla completa no se puede leer
+
+de: Windows vergrößert das Spiel auf {} %, Bild nicht lesbar
+en: Windows enlarges the game to {} %, picture not readable
+fr: Windows agrandit le jeu à {} %, image illisible
+es: Windows amplía el juego al {} %, imagen ilegible
+
+de: Bitte im Spiel bzw. in den Spieleinstellungen (Setup) den Fenstermodus wählen. Im Vollbild liefert Windows kein Bild des Spiels an andere Programme.
+en: Please choose window mode in the game or in the game settings (Setup). In fullscreen, Windows gives no picture of the game to other programs.
+fr: Choisis le mode fenêtré dans le jeu ou dans les paramètres du jeu (Setup). En plein écran, Windows ne fournit aucune image du jeu aux autres programmes.
+es: Elige el modo ventana en el juego o en los ajustes del juego (Setup). En pantalla completa, Windows no da ninguna imagen del juego a otros programas.
+
+de: Die Windows-Anzeigeskalierung ({} %) streckt das Spielfenster und macht Schrift und Balken unscharf. Abhilfe: Rechtsklick auf Ragexe.exe, Eigenschaften, Kompatibilität, "Einstellungen für hohe DPI-Werte ändern", "Verhalten bei hoher DPI-Skalierung überschreiben" mit "Anwendung" wählen und das Spiel neu starten. Die Spieloberfläche wird dadurch kleiner, aber scharf; bei Bedarf im Spiel eine kleinere Auflösung wählen. Alternativ die Skalierung in Windows auf 100 % stellen.
+en: Windows display scaling ({} %) stretches the game window and makes text and bars blurry. Fix: right-click Ragexe.exe, Properties, Compatibility, "Change high DPI settings", tick "Override high DPI scaling behavior" with "Application" and restart the game. The game's interface gets smaller but sharp; if needed, choose a smaller resolution in the game. Alternatively, set the scaling in Windows to 100 %.
+fr: La mise à l'échelle de l'affichage de Windows ({} %) étire la fenêtre de jeu et rend le texte et les barres flous. Solution : fais un clic droit sur Ragexe.exe, Propriétés, Compatibilité, « Modifier les paramètres de PPP élevés », coche « Remplacer le comportement de mise à l'échelle PPP élevée » avec « Application » et redémarre le jeu. L'interface du jeu devient plus petite, mais nette ; si besoin, choisis une résolution plus petite dans le jeu. Sinon, règle la mise à l'échelle de Windows sur 100 %.
+es: El escalado de pantalla de Windows ({} %) estira la ventana del juego y vuelve borrosos el texto y las barras. Solución: clic derecho en Ragexe.exe, Propiedades, Compatibilidad, "Cambiar configuración de PPP alto", marca "Invalidar el comportamiento de escalado de PPP alto" con "Aplicación" y reinicia el juego. La interfaz del juego se vuelve más pequeña, pero nítida; si hace falta, elige una resolución menor en el juego. Otra opción: pon el escalado de Windows al 100 %.
+
+# --- Texterkennung (ocrlang.rs) ---
+
+de: Texterkennung von Windows fehlt
+en: Windows text recognition is missing
+fr: La reconnaissance de texte de Windows est absente
+es: Falta el reconocimiento de texto de Windows
+
+de: Windows hat auf diesem PC keine Texterkennung (OCR) installiert.
+en: Windows has no text recognition (OCR) installed on this PC.
+fr: Windows n'a aucune reconnaissance de texte (OCR) installée sur ce PC.
+es: Windows no tiene instalado ningún reconocimiento de texto (OCR) en este PC.
+
+de: Die installierte Windows-Texterkennung ({}) liest keine lateinische Schrift, das Spiel ist aber englisch.
+en: The installed Windows text recognition ({}) doesn't read Latin script, but the game is in English.
+fr: La reconnaissance de texte de Windows installée ({}) ne lit pas l'alphabet latin, or le jeu est en anglais.
+es: El reconocimiento de texto de Windows instalado ({}) no lee el alfabeto latino, pero el juego está en inglés.
+
+de: Ohne die Texterkennung kann der Tracker keine Namen und keine Kampfmeldung lesen. So fügst du Englisch hinzu, Windows bleibt dabei in deiner Sprache:\n1. Start > Einstellungen > Zeit und Sprache > Sprache und Region öffnen (im Tracker auch über den Knopf unter diesem Hinweis).\n2. Bei „Bevorzugte Sprachen“ auf „Sprache hinzufügen“ klicken.\n3. „Englisch (Vereinigte Staaten)“ wählen und „Weiter“ klicken.\n4. „Als meine Windows-Anzeigesprache festlegen“ nicht auswählen, dann „Installieren“.\n5. Warten, bis Windows fertig ist. Der Tracker bemerkt es von selbst, sonst den Tracker einmal neu starten.\nUnter Windows 10 heißt der Weg: Einstellungen > Zeit und Sprache > Sprache > „Bevorzugte Sprache hinzufügen“.
+en: Without text recognition the tracker can't read any names or the battle log. Here's how to add English; Windows stays in your language:\n1. Open Start > Settings > Time & language > Language & region (in the tracker also with the button under this notice).\n2. Under “Preferred languages”, click “Add a language”.\n3. Choose “English (United States)” and click “Next”.\n4. Don't select “Set as my Windows display language”, then click “Install”.\n5. Wait until Windows is done. The tracker notices it by itself; otherwise restart the tracker once.\nOn Windows 10 the way is: Settings > Time & Language > Language > “Add a preferred language”.
+fr: Sans la reconnaissance de texte, le tracker ne peut lire ni les noms ni le journal de combat. Voici comment ajouter l'anglais, Windows reste dans ta langue :\n1. Ouvre Démarrer > Paramètres > Heure et langue > Langue et région (dans le tracker aussi avec le bouton sous cet avis).\n2. Sous « Langues préférées », clique sur « Ajouter une langue ».\n3. Choisis « Anglais (États-Unis) » et clique sur « Suivant ».\n4. Ne coche pas « Définir comme langue d'affichage de Windows », puis clique sur « Installer ».\n5. Attends que Windows ait terminé. Le tracker s'en aperçoit tout seul, sinon redémarre le tracker une fois.\nSous Windows 10, le chemin est : Paramètres > Heure et langue > Langue > « Ajouter une langue ».
+es: Sin el reconocimiento de texto, el tracker no puede leer nombres ni el registro de combate. Así añades el inglés; Windows sigue en tu idioma:\n1. Abre Inicio > Configuración > Hora e idioma > Idioma y región (en el tracker también con el botón debajo de este aviso).\n2. En «Idiomas preferidos», haz clic en «Agregar un idioma».\n3. Elige «Inglés (Estados Unidos)» y haz clic en «Siguiente».\n4. No marques «Establecer como mi idioma para mostrar de Windows» y luego haz clic en «Instalar».\n5. Espera a que Windows termine. El tracker lo nota por sí solo; si no, reinicia el tracker una vez.\nEn Windows 10 el camino es: Configuración > Hora e idioma > Idioma > «Agregar un idioma preferido».
+
+# --- Tooltip "Level-Up in" (levelrun.rs, needbook.rs) ---
+
+de: ganz beobachtet
+en: fully watched
+fr: entièrement observé
+es: observado por completo
+
+de: {} h davon nicht beobachtet
+en: {} h of it not watched
+fr: dont {} h non observées
+es: {} h sin observar
+
+de: Lv. {} bis {} in {} h ({}): gezählt {} % der EXP-Tabelle, Kampflog allein {} %.
+en: Lv. {} to {} in {} h ({}): counted {} % of the EXP table, battle log alone {} %.
+fr: Lv. {} à {} en {} h ({}) : compté {} % de la table d'EXP, journal de combat seul {} %.
+es: Lv. {} a {} en {} h ({}): contado {} % de la tabla de EXP, registro de combate solo {} %.
+
+de: EXP-Tabelle Lv. {}: vom Kampflog bestätigt ({} %, {}, {} Level beobachtet).
+en: EXP table Lv. {}: confirmed by the battle log ({} %, {}, {} levels watched).
+fr: Table d'EXP Lv. {} : confirmée par le journal de combat ({} %, {}, {} niveaux observés).
+es: Tabla de EXP Lv. {}: confirmada por el registro de combate ({} %, {}, {} niveles observados).
+
+de: EXP-Tabelle Lv. {} passt nicht zum Kampflog: {}s Zeilen zeigen {} pro Level, {} % mehr als die Tabelle ({} Level beobachtet).
+en: EXP table Lv. {} doesn't match the battle log: {}'s lines show {} per level, {} % more than the table ({} levels watched).
+fr: La table d'EXP Lv. {} ne correspond pas au journal de combat : les lignes de {} montrent {} par niveau, {} % de plus que la table ({} niveaux observés).
+es: La tabla de EXP Lv. {} no encaja con el registro de combate: las líneas de {} muestran {} por nivel, un {} % más que la tabla ({} niveles observados).
+
+de: EXP-Tabelle Lv. {} nicht bestätigt: der vollständigste Kampflog ({}) zeigt {} % weniger; ihm fehlen Zeilen, oder die Tabelle ist zu groß ({} Level beobachtet).
+en: EXP table Lv. {} not confirmed: the most complete battle log ({}) shows {} % less; it's missing lines, or the table is too big ({} levels watched).
+fr: Table d'EXP Lv. {} non confirmée : le journal de combat le plus complet ({}) montre {} % de moins ; il lui manque des lignes, ou la table est trop grande ({} niveaux observés).
+es: Tabla de EXP Lv. {} no confirmada: el registro de combate más completo ({}) muestra un {} % menos; le faltan líneas o la tabla es demasiado grande ({} niveles observados).
+
+de: Lv. {} steht nicht in der EXP-Tabelle: {} pro Level, gelernt aus dem Kampflog von {} ({} Level beobachtet).
+en: Lv. {} isn't in the EXP table: {} per level, learned from {}'s battle log ({} levels watched).
+fr: Le Lv. {} n'est pas dans la table d'EXP : {} par niveau, appris du journal de combat de {} ({} niveaux observés).
+es: Lv. {} no está en la tabla de EXP: {} por nivel, aprendido del registro de combate de {} ({} niveles observados).
+
+# --- Ausrüstungsplätze (equip.rs, im Rechner gezeigt) ---
+
+de: Kopf oben
+en: Upper headgear
+fr: Tête haut
+es: Cabeza arriba
+
+de: Kopf Mitte
+en: Middle headgear
+fr: Tête milieu
+es: Cabeza centro
+
+de: Kopf unten
+en: Lower headgear
+fr: Tête bas
+es: Cabeza abajo
+
+de: Rüstung
+en: Armor
+fr: Armure
+es: Armadura
+
+de: Waffe
+en: Weapon
+fr: Arme
+es: Arma
+
+de: Schild
+en: Shield
+fr: Bouclier
+es: Escudo
+
+de: Umhang
+en: Garment
+fr: Cape
+es: Capa
+
+de: Schuhe
+en: Shoes
+fr: Chaussures
+es: Zapatos
+
+de: Accessoire 1
+en: Accessory 1
+fr: Accessoire 1
+es: Accesorio 1
+
+de: Accessoire 2
+en: Accessory 2
+fr: Accessoire 2
+es: Accesorio 2
+
+de: Kostüm oben
+en: Costume upper
+fr: Costume haut
+es: Disfraz arriba
+
+de: Kostüm Mitte
+en: Costume middle
+fr: Costume milieu
+es: Disfraz centro
+
+de: Kostüm unten
+en: Costume lower
+fr: Costume bas
+es: Disfraz abajo
+
+de: Kostüm Umhang
+en: Costume garment
+fr: Costume cape
+es: Disfraz capa
+
+de: Schatten Waffe
+en: Shadow weapon
+fr: Arme d'ombre
+es: Arma sombra
+
+de: Schatten Schild
+en: Shadow shield
+fr: Bouclier d'ombre
+es: Escudo sombra
+
+de: Schatten Rüstung
+en: Shadow armor
+fr: Armure d'ombre
+es: Armadura sombra
+
+de: Schatten Schuhe
+en: Shadow shoes
+fr: Chaussures d'ombre
+es: Zapatos sombra
+
+de: Schatten Accessoire
+en: Shadow accessory
+fr: Accessoire d'ombre
+es: Accesorio sombra
+
+# --- Selbsttest (platform.rs) und Fensteraufnahme (grabber.rs) ---
+
+de: Bildschirm lesen
+en: Reading the screen
+fr: Lecture de l'écran
+es: Lectura de la pantalla
+
+de: Desktop {}×{} lesbar (nur Pixel lesen)
+en: Desktop {}×{} readable (reading pixels only)
+fr: Bureau {}×{} lisible (lecture des pixels uniquement)
+es: Escritorio {}×{} legible (solo lectura de píxeles)
+
+de: EXP-Parser
+en: EXP parser
+fr: Analyseur d'EXP
+es: Analizador de EXP
+
+de: Beispielzeile korrekt zerlegt
+en: Sample line parsed correctly
+fr: Ligne d'exemple correctement analysée
+es: Línea de ejemplo analizada correctamente
+
+de: Windows bietet hier keine Fensteraufnahme an
+en: Windows offers no window capture here
+fr: Windows ne propose pas de capture de fenêtre ici
+es: Windows no ofrece captura de ventanas aquí
+
+de: Windows meldet, dass es hier keine Fensteraufnahme anbietet
+en: Windows reports that it offers no window capture here
+fr: Windows indique qu'il ne propose pas de capture de fenêtre ici
+es: Windows indica que aquí no ofrece captura de ventanas
+
+de: Fensteraufnahme
+en: Window capture
+fr: Capture de fenêtre
+es: Captura de ventana
+
+de: im Hintergrund, ohne gelben Rahmen
+en: in the background, without a yellow border
+fr: en arrière-plan, sans cadre jaune
+es: en segundo plano, sin marco amarillo
+
+de: im Hintergrund; Windows zeigt um gelesene Spielfenster einen gelben Rahmen
+en: in the background; Windows shows a yellow border around game windows being read
+fr: en arrière-plan ; Windows affiche un cadre jaune autour des fenêtres de jeu lues
+es: en segundo plano; Windows muestra un marco amarillo alrededor de las ventanas del juego que se leen
+
+de: {}: Spielfenster nur lesbar, solange sie sichtbar sind
+en: {}: game windows only readable while visible
+fr: {} : fenêtres de jeu lisibles seulement si elles sont visibles
+es: {}: las ventanas del juego solo se leen mientras están visibles
+
+de: OCR-Engine
+en: OCR engine
+fr: Moteur OCR
+es: Motor OCR
+
+de: OCR-Erkennung
+en: OCR recognition
+fr: Reconnaissance OCR
+es: Reconocimiento OCR
+
+de: Einstellungen speichern
+en: Saving settings
+fr: Enregistrement des paramètres
+es: Guardar la configuración
+
+de: Autostart
+en: Autostart
+fr: Démarrage automatique
+es: Inicio automático
+
+de: aus
+en: off
+fr: désactivé
+es: desactivado
+
+de: Startmenü
+en: Start menu
+fr: Menu Démarrer
+es: Menú Inicio
+
+de: Eintrag vorhanden
+en: entry present
+fr: entrée présente
+es: entrada presente
+
+de: kein Eintrag
+en: no entry
+fr: aucune entrée
+es: sin entrada
+
+# --- Grundlage von "Level-Up in" (Tooltip; ui.rs erkennt die Füllungen an ")" und " px" am Ende, die frühere Jagd an "<Zahl> h ") ---
+
+de: Füllung {} (Charakterfenster)
+en: Fill {} (character window)
+fr: Remplissage {} (fenêtre du personnage)
+es: Llenado {} (ventana del personaje)
+
+de: Füllung {}/{} px
+en: Fill {}/{} px
+fr: Remplissage {}/{} px
+es: Llenado {}/{} px
+
+de: Füllung verdeckt: zuletzt {} gesehen, seitdem {} EXP gezählt
+en: Fill covered: last seen at {}, {} EXP counted since
+fr: Remplissage caché : vu en dernier à {}, {} EXP comptée depuis
+es: Llenado tapado: visto por última vez en {}, {} EXP contada desde entonces
+
+de: Kampfmeldung nach dem Balken +{:.0} %
+en: battle log scaled by the bar +{:.0} %
+fr: journal de combat corrigé par la barre +{:.0} %
+es: registro de combate ajustado por la barra +{:.0} %
+
+de: {:.0} min Jagdzeit dieser Sitzung ({}{})
+en: {:.0} min of hunting this session ({}{})
+fr: {:.0} min de chasse de cette session ({}{})
+es: {:.0} min de caza de esta sesión ({}{})
+
+de: EXP/h der letzten Viertelstunde ({}{})
+en: EXP/h of the last quarter hour ({}{})
+fr: EXP/h du dernier quart d'heure ({}{})
+es: EXP/h del último cuarto de hora ({}{})
+
+de: Balkenschritte ({})
+en: bar steps ({})
+fr: pas de la barre ({})
+es: pasos de la barra ({})
+
+de: alle Level
+en: all levels
+fr: tous niveaux
+es: todos los niveles
+
+de: {} h frühere Jagd auf dieser Map ({}{})
+en: {} h of earlier hunting on this map ({}{})
+fr: {} h de chasse antérieure sur cette map ({}{})
+es: {} h de caza anterior en este mapa ({}{})
+
+de: {} EXP/h aus {} und {}, diese zu {:.0} %
+en: {} EXP/h from {} and {}, the latter at {:.0} %
+fr: {} EXP/h à partir de {} et de {}, cette dernière à {:.0} %
+es: {} EXP/h a partir de {} y {}, esta última al {:.0} %
+
+de: {} EXP/h aus {}
+en: {} EXP/h from {}
+fr: {} EXP/h à partir de {}
+es: {} EXP/h a partir de {}

@@ -1,0 +1,1680 @@
+# Übersetzungen der Texte (siehe src/i18n.rs): de: wie im Code, dann en:, fr:, es:, eine Leerzeile zwischen den Blöcken.
+
+# Markt-Seite (src/market_ui.rs): Erklärungen
+
+de: Gesendet werden Item, Preis, Menge, Art des Shops (Verkauf oder Ankauf), Map, wo dein Char beim Öffnen des Shops stand (die Koordinaten unter der Minimap), Zeit, der Name des Händlers und die Affixe, wenn du ein Item im Shop öffnest, dazu der Name deines Chars, der den Shop geöffnet hat: den sieht nur der Betreiber des Marktservers, zur Fehlersuche, andere Spieler nie. Dein eigener Verkaufs- oder Kauf-Shop (auch über Part Timer) geht mit dem Namen deines Chars als Händler mit, sobald das Spiel ihn eröffnet hat; Bilder davon nie.
+en: What gets sent: item, price, amount, kind of shop (selling or buying), map, where your char stood when it opened the shop (the coordinates under the minimap), time, the merchant's name and the affixes when you open an item in the shop, plus the name of your char that opened the shop: only the operator of the market server sees it, for troubleshooting, other players never do. Your own vending or buying shop (also via Part Timer) is sent with your char's name as the merchant once the game has opened it; never any pictures of it.
+fr: Ce qui est envoyé : objet, prix, quantité, type de boutique (vente ou achat), map, où se trouvait ton perso à l'ouverture de la boutique (les coordonnées sous la minimap), heure, le nom du marchand et les affixes quand tu ouvres un objet dans la boutique, ainsi que le nom de ton perso qui a ouvert la boutique : seul l'opérateur du serveur du marché le voit, pour le dépannage, jamais les autres joueurs. Ta propre boutique de vente ou d'achat (aussi via Part Timer) est envoyée avec le nom de ton perso comme marchand dès que le jeu l'a ouverte ; jamais d'images.
+es: Se envía: objeto, precio, cantidad, tipo de tienda (venta o compra), mapa, dónde estaba tu pj al abrir la tienda (las coordenadas bajo el minimapa), hora, el nombre del mercader y los afijos cuando abres un objeto en la tienda, además del nombre de tu pj que abrió la tienda: solo lo ve el operador del servidor del mercado, para buscar errores, nunca otros jugadores. Tu propia tienda de venta o de compra (también con Part Timer) se envía con el nombre de tu pj como mercader en cuanto el juego la abre; nunca imágenes de ella.
+
+de: Jede Bedingung muss passen, jede auf einem Affix des Stücks (ein Stück hat bis zu 4). Eine Zahl gehört zum Affix daneben und heißt „mindestens“: ATK 30 findet ATK +30 und mehr, aber nicht MATK +30. Bei Minus-Affixen zählt der Betrag (Demon 10 findet -10 %), mit % nur Prozentwerte. Ein Wort allein (MATK, Demon, Hydra) sucht ein Affix oder eine Karte mit diesem Wort.
+en: Every condition must match, each on an affix of the piece (a piece has up to 4). A number belongs to the affix next to it and means “at least”: ATK 30 finds ATK +30 and more, but not MATK +30. For minus affixes the amount counts (Demon 10 finds -10 %), with % only percentages. A word alone (MATK, Demon, Hydra) looks for an affix or a card with that word.
+fr: Chaque condition doit correspondre, chacune sur un affixe de l'exemplaire (un exemplaire en a jusqu'à 4). Un nombre va avec l'affixe à côté et signifie « au moins » : ATK 30 trouve ATK +30 et plus, mais pas MATK +30. Pour les affixes négatifs, c'est la valeur absolue qui compte (Demon 10 trouve -10 %), avec % seulement les pourcentages. Un mot seul (MATK, Demon, Hydra) cherche un affixe ou une carte contenant ce mot.
+es: Cada condición debe cumplirse, cada una en un afijo del ejemplar (un ejemplar tiene hasta 4). Un número va con el afijo de al lado y significa «al menos»: ATK 30 encuentra ATK +30 y más, pero no MATK +30. En afijos negativos cuenta el valor absoluto (Demon 10 encuentra -10 %), con % solo porcentajes. Una palabra sola (MATK, Demon, Hydra) busca un afijo o una carta con esa palabra.
+
+de: Der Händler: sein Name steht in der Titelleiste des Verkaufsfensters. Den Ladennamen (das Schild über dem Händler) zeigt das Fenster nicht, ihn kennt nur die Shop-Suche. Klick zeigt das Stück.
+en: The merchant: their name is in the title bar of the vending window. The window doesn't show the shop name (the sign above the merchant), only the Shop Search knows it. Click shows the piece.
+fr: Le marchand : son nom figure dans la barre de titre de la fenêtre de vente. La fenêtre n'affiche pas le nom de la boutique (l'enseigne au-dessus du marchand), seule la Shop Search le connaît. Un clic affiche l'exemplaire.
+es: El mercader: su nombre aparece en la barra de título de la ventana de venta. La ventana no muestra el nombre de la tienda (el letrero sobre el mercader), solo lo conoce la Shop Search. Un clic muestra el ejemplar.
+
+de: Der Laden, wie die Shop-Suche ihn nennt (das Schild über dem Händler). Den Händler zeigt die Shop-Suche nicht; öffnest du den Laden selbst, steht er dabei. Klick zeigt das Stück.
+en: The shop as the Shop Search names it (the sign above the merchant). The Shop Search doesn't show the merchant; if you open the shop yourself, it is shown too. Click shows the piece.
+fr: La boutique telle que la Shop Search la nomme (l'enseigne au-dessus du marchand). La Shop Search n'affiche pas le marchand ; si tu ouvres la boutique toi-même, il est indiqué aussi. Un clic affiche l'exemplaire.
+es: La tienda tal como la llama la Shop Search (el letrero sobre el mercader). La Shop Search no muestra el mercader; si abres la tienda tú mismo, aparece también. Un clic muestra el ejemplar.
+
+de: Weder Händler noch Laden gelesen. Klick zeigt das Stück.
+en: Neither merchant nor shop read. Click shows the piece.
+fr: Ni marchand ni boutique lus. Un clic affiche l'exemplaire.
+es: No se leyó ni el mercader ni la tienda. Un clic muestra el ejemplar.
+
+de: „bei x, y“: dort stand der Char, der den Laden geöffnet hat (die Koordinaten unter seiner Minimap). Der Händler steht in Sichtweite davon: ein Laden öffnet sich nur, wenn man im Spiel auf den Händler klickt.
+en: “at x, y”: where the char that opened the shop stood (the coordinates under its minimap). The merchant stands within sight of it: a shop only opens when you click the merchant in the game.
+fr: « à x, y » : là où se trouvait le perso qui a ouvert la boutique (les coordonnées sous sa minimap). Le marchand se trouve à portée de vue : une boutique ne s'ouvre que quand on clique sur le marchand dans le jeu.
+es: «en x, y»: donde estaba el pj que abrió la tienda (las coordenadas bajo su minimapa). El mercader está a la vista de ese punto: una tienda solo se abre al hacer clic en el mercader en el juego.
+
+de: Klick kopiert den Befehl. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg zu der Stelle, an der der Char stand, der den Laden geöffnet hat. Der Händler steht in Sichtweite davon.
+en: Click copies the command. Paste it into the chat line in the game (Ctrl+V) and press Enter: the game's navigation shows you the way to the spot where the char that opened the shop stood. The merchant stands within sight of it.
+fr: Un clic copie la commande. Colle-la dans la ligne de chat du jeu (Ctrl+V) et appuie sur Entrée : la navigation du jeu te montre le chemin jusqu'à l'endroit où se trouvait le perso qui a ouvert la boutique. Le marchand se trouve à portée de vue.
+es: Un clic copia el comando. Pégalo en la línea de chat del juego (Ctrl+V) y pulsa Intro: la navegación del juego te muestra el camino hasta el lugar donde estaba el pj que abrió la tienda. El mercader está a la vista de ese punto.
+
+de: Das Item-Fenster dieses Stücks zeigte keine Affixe, oder es wurde nicht gelesen. Grindwatch liest die Affixe aus dem Item-Fenster im Spiel: im Shop die Zeile anklicken und das Item-Fenster öffnen; Enchants kommen dazu, wenn ihr Fenster aus dem Slot geöffnet wird.
+en: This piece's item window showed no affixes, or it was not read. Grindwatch reads the affixes from the item window in the game: click the row in the shop and open the item window; enchants are added when their window is opened from the slot.
+fr: La fenêtre d'objet de cet exemplaire n'affichait aucun affixe, ou elle n'a pas été lue. Grindwatch lit les affixes dans la fenêtre d'objet du jeu : clique sur la ligne dans la boutique et ouvre la fenêtre d'objet ; les enchantements s'ajoutent quand leur fenêtre est ouverte depuis le slot.
+es: La ventana del objeto de este ejemplar no mostraba afijos, o no se leyó. Grindwatch lee los afijos de la ventana del objeto en el juego: haz clic en la fila de la tienda y abre la ventana del objeto; los encantamientos se añaden cuando su ventana se abre desde la ranura.
+
+de: Median = der mittlere Preis: alle Preise der Größe nach sortiert, der in der Mitte (bei gerader Anzahl der Schnitt der beiden mittleren). Die Hälfte der Angebote ist billiger, die Hälfte teurer; ein einzelner Wucher- oder Tippfehlerpreis verschiebt ihn kaum, anders als einen Durchschnitt.
+en: Median = the middle price: all prices sorted by size, the one in the middle (with an even count, the average of the two middle ones). Half the offers are cheaper, half dearer; a single rip-off or typo price barely moves it, unlike an average.
+fr: Médiane = le prix du milieu : tous les prix triés par ordre de grandeur, celui du milieu (avec un nombre pair, la moyenne des deux du milieu). La moitié des offres est moins chère, l'autre moitié plus chère ; un seul prix abusif ou erroné la déplace à peine, contrairement à une moyenne.
+es: Mediana = el precio central: todos los precios ordenados de menor a mayor, el del medio (con un número par, el promedio de los dos centrales). La mitad de las ofertas es más barata y la otra mitad más cara; un solo precio abusivo o con errata apenas la mueve, a diferencia de un promedio.
+
+de: Niedrigster und höchster Preis lassen Ausreißer weg: Preise unter einem Zehntel oder über dem Zehnfachen des Medians (Tippfehler eines Händlers, falsch gelesene Ziffer).
+en: Lowest and highest price leave out outliers: prices below a tenth or above ten times the median (a merchant's typo, a misread digit).
+fr: Les prix le plus bas et le plus haut ignorent les valeurs aberrantes : les prix sous un dixième ou au-dessus de dix fois la médiane (faute de frappe d'un marchand, chiffre mal lu).
+es: El precio más bajo y el más alto descartan valores atípicos: precios por debajo de una décima parte o por encima de diez veces la mediana (errata de un mercader, cifra mal leída).
+
+de: Rechnung: was deine Chars dort zusammen bekommen haben ÷ ihre Zeit dort zusammen.
+en: Calculation: what your chars got there in total ÷ their total time there.
+fr: Calcul : ce que tes persos y ont obtenu au total ÷ leur temps total sur place.
+es: Cálculo: lo que tus pjs obtuvieron allí en total ÷ su tiempo total allí.
+
+de: Rechnung: jeder Char für sich, sein Wert dort ÷ seine Zeit dort (ab 10 Minuten), davon der Median über die Chars: der mittlere Wert, die Hälfte der Chars liegt darüber, die Hälfte darunter. Ein einzelner Ausreißer-Char verschiebt ihn kaum.
+en: Calculation: each char on its own, its value there ÷ its time there (from 10 minutes), then the median over the chars: the middle value, half the chars are above it, half below. A single outlier char barely moves it.
+fr: Calcul : chaque perso séparément, sa valeur sur place ÷ son temps sur place (à partir de 10 minutes), puis la médiane sur les persos : la valeur du milieu, la moitié des persos est au-dessus, l'autre moitié en dessous. Un seul perso aberrant la déplace à peine.
+es: Cálculo: cada pj por separado, su valor allí ÷ su tiempo allí (desde 10 minutos), luego la mediana de los pjs: el valor central, la mitad de los pjs está por encima y la otra mitad por debajo. Un solo pj atípico apenas la mueve.
+
+de: Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.
+en: Sent per char and map: the map, what was picked up (items and amount), weight, Base EXP and kills with the time measured for each, the base level, the class (from the character window), whether it was in a party, and the time of day. No char name: a char is only a random ID that can't be matched to any name without your PC.
+fr: Envoyé par perso et par map : la map, ce qui a été ramassé (objets et quantité), le poids, l'EXP Base et les kills avec le temps mesuré pour chacun, le niveau de base, la classe (depuis la fenêtre du personnage), s'il était en groupe, et l'heure. Aucun nom de perso : un perso n'est qu'un identifiant aléatoire qu'on ne peut relier à aucun nom sans ton PC.
+es: Se envía por pj y mapa: el mapa, lo que se recogió (objetos y cantidad), peso, EXP Base y kills con el tiempo medido para cada uno, el nivel base, la clase (de la ventana del personaje), si estaba en grupo y la hora. Sin nombre de pj: un pj es solo un identificador aleatorio que sin tu PC no se puede asociar a ningún nombre.
+
+de: Ob Option oder Enchant, hat der Tracker bei diesem Eintrag nicht aufgezeichnet (vor 1.3.52). Grindwatch rät es nicht aus dem Namen: "DEF +17" kann eine Option im mittleren Kästchen sein, DEF auch ein Enchant im Slot.
+en: For this entry the tracker didn't record whether it is an option or an enchant (before 1.3.52). Grindwatch doesn't guess it from the name: "DEF +17" can be an option in the middle box, DEF also an enchant in the slot.
+fr: Pour cette entrée, le tracker n'a pas enregistré s'il s'agit d'une option ou d'un enchantement (avant 1.3.52). Grindwatch ne le devine pas d'après le nom : "DEF +17" peut être une option dans la case du milieu, DEF aussi un enchantement dans le slot.
+es: En esta entrada el tracker no registró si es una opción o un encantamiento (antes de 1.3.52). Grindwatch no lo adivina por el nombre: "DEF +17" puede ser una opción en la casilla central, y DEF también un encantamiento en la ranura.
+
+de: Jedes Item, von dem jemand mit Grindwatch einen Preis gesehen hat, das zuletzt gesehene oben oder nach Preis, wie unter „Sortiert nach“ gewählt (mit „Verkaufsstände“ oder „Kauf-Shops“ die dieser Läden aus den letzten 7 Tagen). Ausrüstung steht je Kombination aus Karten und Optionen in einer eigenen Zeile, darum sind es mehr Zeilen als Items. Rechts groß der Preis, zu dem es zuletzt gesehen wurde, darunter der niedrigste Verkaufspreis der letzten 7 Tage.
+en: Every item someone with Grindwatch has seen a price for, the last seen on top or by price, as picked under “Sort by” (with “Vending shops” or “Buying shops”, those of these shops from the last 7 days). Gear has its own row for each combination of cards and options, so there are more rows than items. On the right, big, the price it was last seen at; below it the lowest selling price of the last 7 days.
+fr: Chaque objet dont quelqu'un avec Grindwatch a vu un prix, le dernier vu en haut ou par prix, selon le choix sous « Trier par » (avec « Boutiques de vente » ou « Boutiques d'achat », ceux de ces boutiques des 7 derniers jours). L'équipement a sa propre ligne pour chaque combinaison de cartes et d'options, d'où plus de lignes que d'objets. À droite en grand, le prix auquel il a été vu en dernier ; en dessous, le prix de vente le plus bas des 7 derniers jours.
+es: Cada objeto del que alguien con Grindwatch ha visto un precio, el último visto arriba o por precio, según lo elegido en «Ordenar por» (con «Tiendas de venta» o «Tiendas de compra», los de esas tiendas de los últimos 7 días). El equipo tiene una fila propia por cada combinación de cartas y opciones, por eso hay más filas que objetos. A la derecha, en grande, el precio al que se vio por última vez; debajo, el precio de venta más bajo de los últimos 7 días.
+
+# Preise der Maps (wie auf der Zeny-Seite eingestellt)
+
+de: dein eigener Preis
+en: your own price
+fr: ton propre prix
+es: tu propio precio
+
+de: Marktpreis (wo bekannt)
+en: market price (where known)
+fr: prix du marché (si connu)
+es: precio de mercado (si se conoce)
+
+de: NPC-Preis
+en: NPC price
+fr: prix PNJ
+es: precio NPC
+
+de: sonst
+en: otherwise
+fr: sinon
+es: si no
+
+de: „Marktpreise verwenden“ ist dort aus
+en: “Use market prices” is off there
+fr: « Utiliser les prix du marché » y est désactivé
+es: «Usar precios de mercado» está desactivado allí
+
+de: am Markt noch nicht gesehen
+en: not seen on the market yet
+fr: pas encore vu sur le marché
+es: aún no visto en el mercado
+
+de: NPC-Preis mit Overcharge (+{} %)
+en: NPC price with Overcharge (+{} %)
+fr: prix PNJ avec Overcharge (+{} %)
+es: precio NPC con Overcharge (+{} %)
+
+de: wie auf deiner Zeny-Seite eingestellt: {}
+en: as set on your Zeny page: {}
+fr: comme réglé sur ta page Zeny : {}
+es: según lo configurado en tu página Zeny: {}
+
+de: Dein eigener Preis (NPC: {}, Markt: {})
+en: Your own price (NPC: {}, market: {})
+fr: Ton propre prix (PNJ : {}, marché : {})
+es: Tu propio precio (NPC: {}, mercado: {})
+
+de: Dein eigener Preis (NPC: {})
+en: Your own price (NPC: {})
+fr: Ton propre prix (PNJ : {})
+es: Tu propio precio (NPC: {})
+
+de: Marktpreis (NPC: {})
+en: Market price (NPC: {})
+fr: Prix du marché (PNJ : {})
+es: Precio de mercado (NPC: {})
+
+de: NPC-Preis mit Overcharge (+{} %), ohne: {}
+en: NPC price with Overcharge (+{} %), without: {}
+fr: prix PNJ avec Overcharge (+{} %), sans : {}
+es: precio NPC con Overcharge (+{} %), sin: {}
+
+de: Marktpreis {} zählt nicht: „Marktpreise verwenden“ ist auf der Zeny-Seite aus
+en: Market price {} doesn't count: “Use market prices” is off on the Zeny page
+fr: Le prix du marché {} ne compte pas : « Utiliser les prix du marché » est désactivé sur la page Zeny
+es: El precio de mercado {} no cuenta: «Usar precios de mercado» está desactivado en la página Zeny
+
+# Auswahl, Sortierung, Filter
+
+de: Alle Level
+en: All levels
+fr: Tous niveaux
+es: Todos los niveles
+
+de: Level 1–49
+en: Level 1–49
+fr: Niveau 1–49
+es: Nivel 1–49
+
+de: Level 50–69
+en: Level 50–69
+fr: Niveau 50–69
+es: Nivel 50–69
+
+de: Level 70–89
+en: Level 70–89
+fr: Niveau 70–89
+es: Nivel 70–89
+
+de: Level 90+
+en: Level 90+
+fr: Niveau 90+
+es: Nivel 90+
+
+de: {} Tage
+en: {} days
+fr: {} jours
+es: {} días
+
+de: Neueste zuerst
+en: Newest first
+fr: Plus récents d'abord
+es: Más recientes primero
+
+de: Zuletzt gesehen oben
+en: Last seen on top
+fr: Vus en dernier en haut
+es: Vistos por última vez arriba
+
+de: Preis aufsteigend
+en: Price ascending
+fr: Prix croissant
+es: Precio ascendente
+
+de: Günstigster Preis oben, bei gleichem Preis das neueste
+en: Cheapest price on top, newest first at the same price
+fr: Prix le plus bas en haut, à prix égal le plus récent
+es: Precio más barato arriba; a igual precio, el más reciente
+
+de: Preis absteigend
+en: Price descending
+fr: Prix décroissant
+es: Precio descendente
+
+de: Höchster Preis oben, bei gleichem Preis das neueste
+en: Highest price on top, newest first at the same price
+fr: Prix le plus haut en haut, à prix égal le plus récent
+es: Precio más alto arriba; a igual precio, el más reciente
+
+de: Günstigster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.
+en: Cheapest price on top: the big price at the right of the row, the one the item was last seen at. Items without a price are at the bottom.
+fr: Prix le plus bas en haut : le grand prix à droite de la ligne, celui auquel l'objet a été vu en dernier. Les objets sans prix sont en bas.
+es: Precio más barato arriba: el precio grande a la derecha de la fila, al que se vio el objeto por última vez. Los objetos sin precio quedan abajo.
+
+de: Höchster Preis oben: der große Preis rechts in der Zeile, zu dem das Item zuletzt gesehen wurde. Items ohne Preis stehen unten.
+en: Highest price on top: the big price at the right of the row, the one the item was last seen at. Items without a price are at the bottom.
+fr: Prix le plus haut en haut : le grand prix à droite de la ligne, celui auquel l'objet a été vu en dernier. Les objets sans prix sont en bas.
+es: Precio más alto arriba: el precio grande a la derecha de la fila, al que se vio el objeto por última vez. Los objetos sin precio quedan abajo.
+
+de: Beste Treffer
+en: Best matches
+fr: Meilleurs résultats
+es: Mejores resultados
+
+de: Was am besten zum Suchtext passt oben
+en: What matches the search text best on top
+fr: Ce qui correspond le mieux à la recherche en haut
+es: Lo que mejor coincide con la búsqueda arriba
+
+de: Sortiert nach
+en: Sort by
+fr: Trier par
+es: Ordenar por
+
+de: Zeigen
+en: Show
+fr: Afficher
+es: Mostrar
+
+de: Alle Läden
+en: All shops
+fr: Toutes les boutiques
+es: Todas las tiendas
+
+de: Verkaufsstände und Kauf-Shops
+en: Vending shops and buying shops
+fr: Boutiques de vente et boutiques d'achat
+es: Tiendas de venta y tiendas de compra
+
+de: Verkaufsstände
+en: Vending shops
+fr: Boutiques de vente
+es: Tiendas de venta
+
+de: Nur wer das Item verkauft („bietet an“): dort kaufst du es
+en: Only who sells the item (“sells”): that's where you buy it
+fr: Seulement ceux qui vendent l'objet (« vend ») : c'est là que tu l'achètes
+es: Solo quien vende el objeto («vende»): ahí lo compras
+
+de: Kauf-Shops
+en: Buying shops
+fr: Boutiques d'achat
+es: Tiendas de compra
+
+de: Nur wer das Item ankauft („kauft an“): dort verkaufst du es
+en: Only who buys the item (“buys”): that's where you sell it
+fr: Seulement ceux qui achètent l'objet (« achète ») : c'est là que tu le vends
+es: Solo quien compra el objeto («compra»): ahí lo vendes
+
+de: in Verkaufsständen
+en: in vending shops
+fr: dans les boutiques de vente
+es: en tiendas de venta
+
+de: in Kauf-Shops
+en: in buying shops
+fr: dans les boutiques d'achat
+es: en tiendas de compra
+
+de: bietet an
+en: sells
+fr: vend
+es: vende
+
+de: kauft an
+en: buys
+fr: achète
+es: compra
+
+# Zeiten und Orte
+
+de: gerade eben
+en: just now
+fr: à l'instant
+es: ahora mismo
+
+de: vor {} Min.
+en: {} min ago
+fr: il y a {} min
+es: hace {} min
+
+de: vor {} Std.
+en: {} h ago
+fr: il y a {} h
+es: hace {} h
+
+de: vor {} Tagen
+en: {} days ago
+fr: il y a {} jours
+es: hace {} días
+
+de: Shop-Suche
+en: Shop Search
+fr: Shop Search
+es: Shop Search
+
+de: {} bei {}, {}
+en: {} at {}, {}
+fr: {} à {}, {}
+es: {} en {}, {}
+
+# Wer ein Angebot gesendet hat (nur auf dem PC des Marktservers)
+
+de: deinem Tracker
+en: your tracker
+fr: ton tracker
+es: tu tracker
+
+de: Gesendet von deinem Tracker ({}).
+en: Sent by your tracker ({}).
+fr: Envoyé par ton tracker ({}).
+es: Enviado por tu tracker ({}).
+
+de: Gesendet von dem Tracker {}.
+en: Sent by tracker {}.
+fr: Envoyé par le tracker {}.
+es: Enviado por el tracker {}.
+
+de: Den Char kennt der Server nicht: ältere Tracker schicken ihn nicht mit, und ohne gelesenen Namen gibt es keinen.
+en: The server doesn't know the char: older trackers don't send it, and without a name read there is none.
+fr: Le serveur ne connaît pas le perso : les anciens trackers ne l'envoient pas, et sans nom lu il n'y en a pas.
+es: El servidor no conoce el pj: los trackers antiguos no lo envían y sin un nombre leído no hay ninguno.
+
+de: Gelesen im Spielfenster von {}.
+en: Read in the game window of {}.
+fr: Lu dans la fenêtre de jeu de {}.
+es: Leído en la ventana de juego de {}.
+
+de: Das siehst nur du, als Betreiber des Marktservers.
+en: Only you see this, as the operator of the market server.
+fr: Toi seul vois ceci, en tant qu'opérateur du serveur du marché.
+es: Solo tú ves esto, como operador del servidor del mercado.
+
+de: gesendet von
+en: sent by
+fr: envoyé par
+es: enviado por
+
+de: gesendet von {}
+en: sent by {}
+fr: envoyé par {}
+es: enviado por {}
+
+# /navi
+
+de: kopiert
+en: copied
+fr: copié
+es: copiado
+
+de: kopieren
+en: copy
+fr: copier
+es: copiar
+
+# Preise rechts in der Liste
+
+de: zuletzt Ankauf
+en: last buy
+fr: dernier achat
+es: última compra
+
+de: zuletzt
+en: last
+fr: dernier
+es: último
+
+de: Zuletzt gesehen am {} ({}): in einem Kauf-Shop für {} z angekauft. Das ist der Preis, der dort stand, nichts gemittelt.
+en: Last seen on {} ({}): bought for {} z in a buying shop. That's the price that stood there, nothing averaged.
+fr: Vu en dernier le {} ({}) : acheté pour {} z dans une boutique d'achat. C'est le prix affiché là-bas, sans moyenne.
+es: Visto por última vez el {} ({}): comprado por {} z en una tienda de compra. Es el precio que figuraba allí, sin promediar.
+
+de: Zuletzt gesehen am {} ({}): in einem Verkaufsstand für {} z angeboten. Das ist der Preis, der dort stand, nichts gemittelt.
+en: Last seen on {} ({}): offered for {} z in a vending shop. That's the price that stood there, nothing averaged.
+fr: Vu en dernier le {} ({}) : proposé pour {} z dans une boutique de vente. C'est le prix affiché là-bas, sans moyenne.
+es: Visto por última vez el {} ({}): ofrecido por {} z en una tienda de venta. Es el precio que figuraba allí, sin promediar.
+
+de: Ankauf 7-Tage-Hoch
+en: Buy 7-day high
+fr: Achat max. 7 j
+es: Compra máx. 7 días
+
+de: Darunter der höchste Ankaufspreis der letzten 7 Tage (verkauft hat es in den 7 Tagen niemand): {} z.
+en: Below it the highest buying price of the last 7 days (nobody sold it in the 7 days): {} z.
+fr: En dessous, le prix d'achat le plus haut des 7 derniers jours (personne ne l'a vendu en 7 jours) : {} z.
+es: Debajo, el precio de compra más alto de los últimos 7 días (nadie lo vendió en esos 7 días): {} z.
+
+de: Darunter der höchste Ankaufspreis der letzten 7 Tage: {} z.
+en: Below it the highest buying price of the last 7 days: {} z.
+fr: En dessous, le prix d'achat le plus haut des 7 derniers jours : {} z.
+es: Debajo, el precio de compra más alto de los últimos 7 días: {} z.
+
+de: 7-Tage-Tief
+en: 7-day low
+fr: Min. 7 j
+es: Mín. 7 días
+
+de: Darunter der niedrigste Verkaufspreis der letzten 7 Tage: {} z.
+en: Below it the lowest selling price of the last 7 days: {} z.
+fr: En dessous, le prix de vente le plus bas des 7 derniers jours : {} z.
+es: Debajo, el precio de venta más bajo de los últimos 7 días: {} z.
+
+de: in 7 Tagen nicht gesehen
+en: not seen in 7 days
+fr: pas vu en 7 jours
+es: no visto en 7 días
+
+de: In den letzten 7 Tagen hat es niemand mit Grindwatch in einem Laden gesehen.
+en: Nobody with Grindwatch has seen it in a shop in the last 7 days.
+fr: Personne avec Grindwatch ne l'a vu dans une boutique ces 7 derniers jours.
+es: Nadie con Grindwatch lo ha visto en una tienda en los últimos 7 días.
+
+de: Nur Stücke ohne Karten und Affixe: Preis und Angebote dieser Stücke allein.
+en: Only pieces without cards and affixes: price and offers of these pieces alone.
+fr: Seulement les exemplaires sans cartes ni affixes : prix et offres de ces exemplaires uniquement.
+es: Solo ejemplares sin cartas ni afijos: precio y ofertas de estos ejemplares solamente.
+
+de: Nur Stücke mit genau diesen Karten und Affixen: Preis und Angebote dieser Stücke allein.
+en: Only pieces with exactly these cards and affixes: price and offers of these pieces alone.
+fr: Seulement les exemplaires avec exactement ces cartes et affixes : prix et offres de ces exemplaires uniquement.
+es: Solo ejemplares con exactamente estas cartas y afijos: precio y ofertas de estos ejemplares solamente.
+
+# Status oben rechts und Marktserver auf diesem PC
+
+de: Von dir heute: {} Preise gelesen, {} beim Server angekommen, {} vom Server abgelehnt, {} warten.
+en: From you today: {} prices read, {} arrived at the server, {} rejected by the server, {} waiting.
+fr: De ta part aujourd'hui : {} prix lus, {} arrivés au serveur, {} refusés par le serveur, {} en attente.
+es: Tuyos hoy: {} precios leídos, {} llegados al servidor, {} rechazados por el servidor, {} en espera.
+
+de: Von dir heute: {} Preise gelesen, {} beim Server angekommen, {} warten.
+en: From you today: {} prices read, {} arrived at the server, {} waiting.
+fr: De ta part aujourd'hui : {} prix lus, {} arrivés au serveur, {} en attente.
+es: Tuyos hoy: {} precios leídos, {} llegados al servidor, {} en espera.
+
+de: Für alle unter {}: {}. Siehe unten.
+en: For everyone at {}: {}. See below.
+fr: Pour tous à {} : {}. Voir ci-dessous.
+es: Para todos en {}: {}. Ver abajo.
+
+de: Für alle unter {}: {}.
+en: For everyone at {}: {}.
+fr: Pour tous à {} : {}.
+es: Para todos en {}: {}.
+
+de: Für alle erreichbar unter {}.
+en: Reachable for everyone at {}.
+fr: Accessible à tous à {}.
+es: Accesible para todos en {}.
+
+de: Wird gerade für alle erreichbar gemacht.
+en: Being made reachable for everyone.
+fr: Mise à disposition pour tous en cours.
+es: Se está haciendo accesible para todos.
+
+de: Noch nicht für alle erreichbar, siehe unten.
+en: Not reachable for everyone yet, see below.
+fr: Pas encore accessible à tous, voir ci-dessous.
+es: Aún no accesible para todos, ver abajo.
+
+de: Server
+en: Server
+fr: Serveur
+es: Servidor
+
+de: Dieser PC ist der Marktserver für alle: {} Preise gespeichert. {}
+en: This PC is the market server for everyone: {} prices stored. {}
+fr: Ce PC est le serveur du marché pour tous : {} prix enregistrés. {}
+es: Este PC es el servidor del mercado para todos: {} precios guardados. {}
+
+de: Server aus
+en: Server off
+fr: Serveur arrêté
+es: Servidor apagado
+
+de: Der Marktserver auf diesem PC startet nicht: {}
+en: The market server on this PC doesn't start: {}
+fr: Le serveur du marché sur ce PC ne démarre pas : {}
+es: El servidor del mercado en este PC no arranca: {}
+
+de: Verbinde
+en: Connecting
+fr: Connexion
+es: Conectando
+
+de: Grindwatch sucht den Marktserver.
+en: Grindwatch is looking for the market server.
+fr: Grindwatch cherche le serveur du marché.
+es: Grindwatch está buscando el servidor del mercado.
+
+de: Offline
+en: Offline
+fr: Hors ligne
+es: Sin conexión
+
+de: Der Markt ist gerade nicht erreichbar ({}). Gelesene Preise warten auf diesem PC und gehen später raus. {}
+en: The market can't be reached right now ({}). Prices read wait on this PC and go out later. {}
+fr: Le marché est injoignable pour le moment ({}). Les prix lus attendent sur ce PC et partiront plus tard. {}
+es: El mercado no está accesible ahora mismo ({}). Los precios leídos esperan en este PC y se enviarán más tarde. {}
+
+de: Live
+en: Live
+fr: En ligne
+es: En línea
+
+de: Verbunden mit dem Markt aller Grindwatch-Nutzer. {}
+en: Connected to the market of all Grindwatch users. {}
+fr: Connecté au marché de tous les utilisateurs de Grindwatch. {}
+es: Conectado al mercado de todos los usuarios de Grindwatch. {}
+
+de: Grindwatch hat Tailscale Funnel um {} neu eingerichtet und versucht es höchstens alle {} Minuten wieder
+en: Grindwatch set up Tailscale Funnel again at {} and retries at most every {} minutes
+fr: Grindwatch a reconfiguré Tailscale Funnel à {} et réessaie au plus toutes les {} minutes
+es: Grindwatch volvió a configurar Tailscale Funnel a las {} y lo reintenta como mucho cada {} minutos
+
+de: Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt
+en: Grindwatch sets up Tailscale Funnel again by itself if it stays that way
+fr: Grindwatch reconfigure Tailscale Funnel tout seul si cela persiste
+es: Grindwatch vuelve a configurar Tailscale Funnel por sí solo si sigue así
+
+de: Grindwatch richtet Tailscale Funnel von selbst neu ein, wenn es so bleibt.
+en: Grindwatch sets up Tailscale Funnel again by itself if it stays that way.
+fr: Grindwatch reconfigure Tailscale Funnel tout seul si cela persiste.
+es: Grindwatch vuelve a configurar Tailscale Funnel por sí solo si sigue así.
+
+de: Öffentlich gestört seit {}
+en: Public access down since {}
+fr: Accès public perturbé depuis {}
+es: Acceso público caído desde las {}
+
+de: Spieler erreichen den Marktserver über {} gerade nicht: keine Updates, keine Preise. {}. Zuletzt von außen: {}. Was passiert ist, steht in {} im Datenordner.
+en: Players can't reach the market server via {} right now: no updates, no prices. {}. Last check from outside: {}. What happened is in {} in the data folder.
+fr: Les joueurs ne peuvent pas joindre le serveur du marché via {} pour le moment : pas de mises à jour, pas de prix. {}. Dernier contrôle de l'extérieur : {}. Ce qui s'est passé figure dans {} dans le dossier de données.
+es: Los jugadores no pueden acceder al servidor del mercado a través de {} ahora mismo: sin actualizaciones, sin precios. {}. Última comprobación desde fuera: {}. Lo ocurrido está en {} en la carpeta de datos.
+
+de: Download und Updates: aus. Der Marktserver auf diesem PC läuft nicht, also bekommen Spieler weder die Downloadseite noch Updates noch Preise.
+en: Download and updates: off. The market server on this PC isn't running, so players get neither the download page nor updates nor prices.
+fr: Téléchargement et mises à jour : arrêtés. Le serveur du marché sur ce PC ne tourne pas, les joueurs n'obtiennent donc ni la page de téléchargement, ni les mises à jour, ni les prix.
+es: Descarga y actualizaciones: apagadas. El servidor del mercado en este PC no está funcionando, así que los jugadores no reciben ni la página de descarga, ni actualizaciones, ni precios.
+
+de: Download und Updates: von außen erreichbar. Um {} von außen geprüft, so wie Spieler {} aufrufen: alle {} Ingress-Adressen von Tailscale antworten.
+en: Download and updates: reachable from outside. Checked from outside at {}, the way players open {}: all {} Tailscale ingress addresses answer.
+fr: Téléchargement et mises à jour : accessibles de l'extérieur. Vérifié de l'extérieur à {}, comme les joueurs ouvrent {} : les {} adresses ingress de Tailscale répondent toutes.
+es: Descarga y actualizaciones: accesibles desde fuera. Comprobado desde fuera a las {}, igual que los jugadores abren {}: responden las {} direcciones ingress de Tailscale.
+
+de: Download und Updates: nur teilweise erreichbar. Um {} antworteten {} von {} Ingress-Adressen von Tailscale; wer gerade eine der anderen bekommt, kommt nicht durch.
+en: Download and updates: only partly reachable. At {}, {} of {} Tailscale ingress addresses answered; whoever gets one of the others right now doesn't get through.
+fr: Téléchargement et mises à jour : accessibles en partie seulement. À {}, {} adresses ingress de Tailscale sur {} ont répondu ; qui tombe sur une des autres ne passe pas.
+es: Descarga y actualizaciones: solo accesibles en parte. A las {} respondieron {} de {} direcciones ingress de Tailscale; quien reciba ahora una de las otras no consigue pasar.
+
+de: Download und Updates: von außen nicht erreichbar seit {}. Spieler bekommen {} nicht: keine Downloads, keine Updates, keine Preise. Zuletzt: {}. {} Verlauf in {} im Datenordner.
+en: Download and updates: not reachable from outside since {}. Players don't get {}: no downloads, no updates, no prices. Last: {}. {} History in {} in the data folder.
+fr: Téléchargement et mises à jour : inaccessibles de l'extérieur depuis {}. Les joueurs n'obtiennent pas {} : pas de téléchargements, pas de mises à jour, pas de prix. Dernier contrôle : {}. {} Historique dans {} dans le dossier de données.
+es: Descarga y actualizaciones: no accesibles desde fuera desde las {}. Los jugadores no reciben {}: sin descargas, sin actualizaciones, sin precios. Último: {}. {} Historial en {} en la carpeta de datos.
+
+de: Tailscale Funnel um {} neu eingerichtet.
+en: Tailscale Funnel set up again at {}.
+fr: Tailscale Funnel reconfiguré à {}.
+es: Tailscale Funnel reconfigurado a las {}.
+
+de: Download und Updates: um {} von außen nicht prüfbar ({}). Das sagt nichts über Funnel.
+en: Download and updates: couldn't be checked from outside at {} ({}). That says nothing about Funnel.
+fr: Téléchargement et mises à jour : impossible à vérifier de l'extérieur à {} ({}). Cela ne dit rien sur Funnel.
+es: Descarga y actualizaciones: no se pudo comprobar desde fuera a las {} ({}). Eso no dice nada sobre Funnel.
+
+de: Download und Updates: unter {} noch nicht von außen geprüft (das erste Mal 2 Minuten nach dem Start).
+en: Download and updates: {} not checked from outside yet (the first time 2 minutes after start).
+fr: Téléchargement et mises à jour : {} pas encore vérifié de l'extérieur (la première fois 2 minutes après le démarrage).
+es: Descarga y actualizaciones: {} aún no comprobado desde fuera (la primera vez 2 minutos después del inicio).
+
+de: Download und Updates: Tailscale Funnel wird gerade eingerichtet.
+en: Download and updates: Tailscale Funnel is being set up.
+fr: Téléchargement et mises à jour : Tailscale Funnel est en cours de configuration.
+es: Descarga y actualizaciones: se está configurando Tailscale Funnel.
+
+de: Download und Updates: von außen nicht erreichbar. {}.
+en: Download and updates: not reachable from outside. {}.
+fr: Téléchargement et mises à jour : inaccessibles de l'extérieur. {}.
+es: Descarga y actualizaciones: no accesibles desde fuera. {}.
+
+de: noch keiner
+en: none yet
+fr: aucun pour l'instant
+es: ninguno aún
+
+de: der letzte {}
+en: the latest {}
+fr: le dernier {}
+es: el último {}
+
+de: Marktserver: läuft auf diesem PC, {} Preise gespeichert. Tracker anderer Spieler, die sich in den letzten 15 Minuten gemeldet haben: {} ({}).
+en: Market server: running on this PC, {} prices stored. Other players' trackers that checked in during the last 15 minutes: {} ({}).
+fr: Serveur du marché : tourne sur ce PC, {} prix enregistrés. Trackers d'autres joueurs qui se sont manifestés ces 15 dernières minutes : {} ({}).
+es: Servidor del mercado: funcionando en este PC, {} precios guardados. Trackers de otros jugadores que se han comunicado en los últimos 15 minutos: {} ({}).
+
+de: Marktserver: startet nicht ({}). Spieler bekommen keine Downloads, keine Updates und keine Preise.
+en: Market server: doesn't start ({}). Players get no downloads, no updates and no prices.
+fr: Serveur du marché : ne démarre pas ({}). Les joueurs n'obtiennent ni téléchargements, ni mises à jour, ni prix.
+es: Servidor del mercado: no arranca ({}). Los jugadores no reciben descargas, ni actualizaciones, ni precios.
+
+de: Marktserver: startet gerade.
+en: Market server: starting.
+fr: Serveur du marché : démarrage en cours.
+es: Servidor del mercado: iniciándose.
+
+de: Jetzt neu einrichten
+en: Set up again now
+fr: Reconfigurer maintenant
+es: Volver a configurar ahora
+
+de: Marktserver startet nicht
+en: Market server doesn't start
+fr: Le serveur du marché ne démarre pas
+es: El servidor del mercado no arranca
+
+de: Marktserver nur auf diesem PC
+en: Market server on this PC only
+fr: Serveur du marché seulement sur ce PC
+es: Servidor del mercado solo en este PC
+
+de: Für alle erreichbar wird er mit Tailscale (kostenlos, tailscale.com). Danach Grindwatch neu starten.
+en: Tailscale makes it reachable for everyone (free, tailscale.com). Then restart Grindwatch.
+fr: Tailscale le rend accessible à tous (gratuit, tailscale.com). Ensuite, redémarre Grindwatch.
+es: Tailscale lo hace accesible para todos (gratis, tailscale.com). Después reinicia Grindwatch.
+
+de: Tailscale ist nicht angemeldet oder nicht verbunden. Sobald es verbunden ist, auf „Erneut versuchen“ klicken.
+en: Tailscale is not signed in or not connected. As soon as it is connected, click “Try again”.
+fr: Tailscale n'est pas identifié ou pas connecté. Dès qu'il est connecté, clique sur « Réessayer ».
+es: Tailscale no ha iniciado sesión o no está conectado. En cuanto esté conectado, haz clic en «Reintentar».
+
+de: Ein Klick fehlt noch
+en: One click missing
+fr: Il manque un clic
+es: Falta un clic
+
+de: Funnel einmal in deinem Tailscale-Konto erlauben. Danach ist der Server von selbst für alle erreichbar.
+en: Allow Funnel once in your Tailscale account. After that the server is reachable for everyone by itself.
+fr: Autorise Funnel une fois dans ton compte Tailscale. Ensuite, le serveur est accessible à tous automatiquement.
+es: Permite Funnel una vez en tu cuenta de Tailscale. Después el servidor será accesible para todos automáticamente.
+
+de: Funnel erlauben
+en: Allow Funnel
+fr: Autoriser Funnel
+es: Permitir Funnel
+
+de: Erneut versuchen
+en: Try again
+fr: Réessayer
+es: Reintentar
+
+de: Tracker der Spieler ({})
+en: Players' trackers ({})
+fr: Trackers des joueurs ({})
+es: Trackers de los jugadores ({})
+
+de: Jede Installation, von der dieser Server in den letzten 7 Tagen gehört hat. Version und Auto-Update sagt der Tracker selbst (ab 1.3.109), die Zahlen zählen, was in den letzten 24 Stunden ankam.
+en: Every installation this server has heard from in the last 7 days. Version and auto-update are reported by the tracker itself (from 1.3.109); the numbers count what arrived in the last 24 hours.
+fr: Chaque installation dont ce serveur a eu des nouvelles ces 7 derniers jours. La version et la mise à jour auto sont indiquées par le tracker lui-même (depuis 1.3.109) ; les chiffres comptent ce qui est arrivé ces dernières 24 heures.
+es: Cada instalación de la que este servidor ha sabido en los últimos 7 días. La versión y la actualización automática las indica el propio tracker (desde 1.3.109); las cifras cuentan lo que llegó en las últimas 24 horas.
+
+de: Dieser PC
+en: This PC
+fr: Ce PC
+es: Este PC
+
+de: Installation {}
+en: Installation {}
+fr: Installation {}
+es: Instalación {}
+
+de: Auto-Update an
+en: Auto-update on
+fr: Mise à jour auto activée
+es: Actualización auto activada
+
+de: Der Tracker installiert neue Versionen selbst.
+en: The tracker installs new versions by itself.
+fr: Le tracker installe lui-même les nouvelles versions.
+es: El tracker instala las versiones nuevas por sí solo.
+
+de: Auto-Update aus
+en: Auto-update off
+fr: Mise à jour auto désactivée
+es: Actualización auto desactivada
+
+de: Neue Versionen nur mit Klick des Spielers.
+en: New versions only with the player's click.
+fr: Nouvelles versions seulement sur clic du joueur.
+es: Versiones nuevas solo con un clic del jugador.
+
+de: Auto-Update ?
+en: Auto-update ?
+fr: Mise à jour auto ?
+es: Actualización auto ?
+
+de: Dieser Tracker sagt es nicht (vor 1.3.109).
+en: This tracker doesn't say (before 1.3.109).
+fr: Ce tracker ne l'indique pas (avant 1.3.109).
+es: Este tracker no lo indica (antes de 1.3.109).
+
+de: Dieser Tracker hat seine Version nie genannt.
+en: This tracker has never named its version.
+fr: Ce tracker n'a jamais indiqué sa version.
+es: Este tracker nunca ha indicado su versión.
+
+de: v{} gesperrt
+en: v{} blocked
+fr: v{} bloquée
+es: v{} bloqueada
+
+de: Diese Version hängt beim Start und ist gesperrt. Der Tracker braucht v{}: von selbst mit Auto-Update, sonst mit Klick des Spielers.
+en: This version hangs at start and is blocked. The tracker needs v{}: by itself with auto-update, otherwise with the player's click.
+fr: Cette version se bloque au démarrage et est interdite. Le tracker a besoin de v{} : automatiquement avec la mise à jour auto, sinon sur clic du joueur.
+es: Esta versión se cuelga al iniciar y está bloqueada. El tracker necesita v{}: por sí solo con la actualización automática; si no, con un clic del jugador.
+
+de: Die neueste Version.
+en: The newest version.
+fr: La version la plus récente.
+es: La versión más reciente.
+
+de: Nicht die neueste (v{}).
+en: Not the newest (v{}).
+fr: Pas la plus récente (v{}).
+es: No es la más reciente (v{}).
+
+de: zuletzt {} · Läden {} · Shop-Suche {} · Map-Stücke {}
+en: last heard {} · shops {} · Shop Search {} · map entries {}
+fr: dernier contact {} · boutiques {} · Shop Search {} · entrées de map {}
+es: último contacto {} · tiendas {} · Shop Search {} · entradas de mapa {}
+
+de: Zuerst gehört: {}, zuletzt: {}
+en: First heard: {}, last: {}
+fr: Premier contact : {}, dernier : {}
+es: Primer contacto: {}, último: {}
+
+# Kopf der Markt-Seite, Suche
+
+de: ‹  Zurück
+en: ‹  Back
+fr: ‹  Retour
+es: ‹  Volver
+
+de: Markt
+en: Market
+fr: Marché
+es: Mercado
+
+de: Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.
+en: Prices from vending shops and buying shops, collected by all Grindwatch users.
+fr: Prix des boutiques de vente et des boutiques d'achat, collectés par tous les utilisateurs de Grindwatch.
+es: Precios de tiendas de venta y tiendas de compra, recopilados por todos los usuarios de Grindwatch.
+
+de: Shops, die du im Spiel öffnest, teilt Grindwatch automatisch.
+en: Grindwatch shares the shops you open in the game automatically.
+fr: Grindwatch partage automatiquement les boutiques que tu ouvres dans le jeu.
+es: Grindwatch comparte automáticamente las tiendas que abres en el juego.
+
+de: Leeren
+en: Clear
+fr: Effacer
+es: Borrar
+
+de: Item, z. B. Arc Wand oder nur arc
+en: Item, e.g. Arc Wand or just arc
+fr: Objet, p. ex. Arc Wand ou juste arc
+es: Objeto, p. ej. Arc Wand o solo arc
+
+de: Affix-Suche
+en: Affix search
+fr: Par affixes
+es: Buscar afijos
+
+de: Affix-Suche aus: nur nach dem Itemnamen suchen
+en: Affix search off: search by item name only
+fr: Recherche par affixes désactivée : chercher seulement par nom d'objet
+es: Búsqueda de afijos desactivada: buscar solo por nombre de objeto
+
+de: Affix-Suche an: zusätzlich nach Affixen der Stücke suchen, zusammen mit dem Itemnamen
+en: Affix search on: also search by the pieces' affixes, together with the item name
+fr: Recherche par affixes activée : chercher aussi selon les affixes des exemplaires, avec le nom d'objet
+es: Búsqueda de afijos activada: buscar también por los afijos de los ejemplares, junto con el nombre del objeto
+
+de: Affixe, z. B. ATK 30 CRIT 5 oder MATK
+en: Affixes, e.g. ATK 30 CRIT 5 or MATK
+fr: Affixes, p. ex. ATK 30 CRIT 5 ou MATK
+es: Afijos, p. ej. ATK 30 CRIT 5 o MATK
+
+de: Gesucht: {}
+en: Looking for: {}
+fr: Recherché : {}
+es: Buscando: {}
+
+de: Suche…
+en: Searching…
+fr: Recherche…
+es: Buscando…
+
+de: Verbinde mit dem Markt…
+en: Connecting to the market…
+fr: Connexion au marché…
+es: Conectando con el mercado…
+
+de: Der Markt ist gerade nicht erreichbar. Grindwatch versucht es weiter.
+en: The market can't be reached right now. Grindwatch keeps trying.
+fr: Le marché est injoignable pour le moment. Grindwatch continue d'essayer.
+es: El mercado no está accesible ahora mismo. Grindwatch sigue intentándolo.
+
+de: Noch keine Preise gesammelt. Sobald jemand mit Grindwatch im Spiel einen Shop öffnet, stehen sie hier.
+en: No prices collected yet. As soon as someone with Grindwatch opens a shop in the game, they show up here.
+fr: Aucun prix collecté pour l'instant. Dès que quelqu'un avec Grindwatch ouvre une boutique dans le jeu, ils apparaissent ici.
+es: Aún no se han recopilado precios. En cuanto alguien con Grindwatch abra una tienda en el juego, aparecerán aquí.
+
+de: In den letzten 7 Tagen hat niemand mit Grindwatch einen Verkaufsstand geöffnet.
+en: Nobody with Grindwatch has opened a vending shop in the last 7 days.
+fr: Personne avec Grindwatch n'a ouvert de boutique de vente ces 7 derniers jours.
+es: Nadie con Grindwatch ha abierto una tienda de venta en los últimos 7 días.
+
+de: In den letzten 7 Tagen hat niemand mit Grindwatch einen Kauf-Shop geöffnet. Sobald jemand im Spiel einen öffnet, steht hier, was dort angekauft wird.
+en: Nobody with Grindwatch has opened a buying shop in the last 7 days. As soon as someone opens one in the game, what it buys shows up here.
+fr: Personne avec Grindwatch n'a ouvert de boutique d'achat ces 7 derniers jours. Dès que quelqu'un en ouvre une dans le jeu, ce qu'elle achète apparaît ici.
+es: Nadie con Grindwatch ha abierto una tienda de compra en los últimos 7 días. En cuanto alguien abra una en el juego, aquí aparecerá lo que compra.
+
+de: Kein Item mit Preisen gefunden.
+en: No item with prices found.
+fr: Aucun objet avec des prix trouvé.
+es: No se encontró ningún objeto con precios.
+
+de: Kein passendes Item {} der letzten 7 Tage.
+en: No matching item {} in the last 7 days.
+fr: Aucun objet correspondant {} ces 7 derniers jours.
+es: Ningún objeto que coincida {} en los últimos 7 días.
+
+# Affix-Suche: gefundene Stücke
+
+de: Kein Stück mit diesen Affixen oder Karten{} gesehen. Karten stehen im Namen des Items, Affixe nimmt Grindwatch auf, wenn jemand im Spiel in einem Shop ein Item öffnet.
+en: No piece with these affixes or cards seen{}. Cards are in the item's name; Grindwatch records affixes when someone opens an item in a shop in the game.
+fr: Aucun exemplaire avec ces affixes ou cartes vu{}. Les cartes figurent dans le nom de l'objet ; Grindwatch enregistre les affixes quand quelqu'un ouvre un objet dans une boutique du jeu.
+es: No se ha visto ningún ejemplar con estos afijos o cartas{}. Las cartas están en el nombre del objeto; Grindwatch registra los afijos cuando alguien abre un objeto en una tienda del juego.
+
+de: Kein {} mit diesen Affixen oder Karten{} gesehen.
+en: No {} with these affixes or cards seen{}.
+fr: Aucun {} avec ces affixes ou cartes vu{}.
+es: No se ha visto ningún {} con estos afijos o cartas{}.
+
+de: {} Stück mit diesen Affixen oder Karten{}
+en: {} piece with these affixes or cards{}
+fr: {} exemplaire avec ces affixes ou cartes{}
+es: {} ejemplar con estos afijos o cartas{}
+
+de: {} Stücke mit diesen Affixen oder Karten{}
+en: {} pieces with these affixes or cards{}
+fr: {} exemplaires avec ces affixes ou cartes{}
+es: {} ejemplares con estos afijos o cartas{}
+
+de: Klick zeigt das Stück mit allen Beschreibungen.
+en: Click shows the piece with all descriptions.
+fr: Un clic affiche l'exemplaire avec toutes les descriptions.
+es: Un clic muestra el ejemplar con todas las descripciones.
+
+# Liste der Items
+
+de: {} Item
+en: {} item
+fr: {} objet
+es: {} objeto
+
+de: {} Items
+en: {} items
+fr: {} objets
+es: {} objetos
+
+de: Zuletzt{} gesehen · {}
+en: Last seen{} · {}
+fr: Vus récemment{} · {}
+es: Vistos por última vez{} · {}
+
+de: {} Preis
+en: {} price
+fr: {} prix
+es: {} precio
+
+de: {} Preise
+en: {} prices
+fr: {} prix
+es: {} precios
+
+de: {} Verkaufspreis in 7 Tagen
+en: {} selling price in 7 days
+fr: {} prix de vente en 7 jours
+es: {} precio de venta en 7 días
+
+de: {} Verkaufspreise in 7 Tagen
+en: {} selling prices in 7 days
+fr: {} prix de vente en 7 jours
+es: {} precios de venta en 7 días
+
+de: {} Ankaufpreis in 7 Tagen
+en: {} buying price in 7 days
+fr: {} prix d'achat en 7 jours
+es: {} precio de compra en 7 días
+
+de: {} Ankaufpreise in 7 Tagen
+en: {} buying prices in 7 days
+fr: {} prix d'achat en 7 jours
+es: {} precios de compra en 7 días
+
+de: {} · zuletzt {} ({})
+en: {} · last seen {} ({})
+fr: {} · vu le {} ({})
+es: {} · visto el {} ({})
+
+de: Ankauf
+en: Buying
+fr: Achat
+es: Compra
+
+de: Verkauf
+en: Selling
+fr: Vente
+es: Venta
+
+# Ein Item: Kopf, Beschreibung, Angebote
+
+de: Schließen
+en: Close
+fr: Fermer
+es: Cerrar
+
+de: Beschreibung
+en: Description
+fr: Description
+es: Descripción
+
+de: Beschreibung ausblenden
+en: Hide description
+fr: Masquer la description
+es: Ocultar descripción
+
+de: Die Beschreibung des Items, wie das Item-Fenster im Spiel sie zeigt
+en: The item's description, as the item window in the game shows it
+fr: La description de l'objet, telle que la fenêtre d'objet du jeu l'affiche
+es: La descripción del objeto, tal como la muestra la ventana del objeto en el juego
+
+de: Nur Stücke ohne Karten und Affixe
+en: Only pieces without cards and affixes
+fr: Seulement les exemplaires sans cartes ni affixes
+es: Solo ejemplares sin cartas ni afijos
+
+de: Nur Stücke mit diesen Karten, ohne Affixe
+en: Only pieces with these cards, without affixes
+fr: Seulement les exemplaires avec ces cartes, sans affixes
+es: Solo ejemplares con estas cartas, sin afijos
+
+de: NPC-Preis {} z
+en: NPC price {} z
+fr: Prix PNJ {} z
+es: Precio NPC {} z
+
+de: Lade Preise…
+en: Loading prices…
+fr: Chargement des prix…
+es: Cargando precios…
+
+de: Marktpreise kommen vom Marktserver. Sobald seine Adresse unter Einstellungen steht, siehst du hier die Preise aus Verkaufsständen und Kauf-Shops.
+en: Market prices come from the market server. As soon as its address is in the settings, you see the prices from vending shops and buying shops here.
+fr: Les prix du marché viennent du serveur du marché. Dès que son adresse figure dans les paramètres, tu vois ici les prix des boutiques de vente et des boutiques d'achat.
+es: Los precios de mercado vienen del servidor del mercado. En cuanto su dirección esté en los ajustes, verás aquí los precios de tiendas de venta y tiendas de compra.
+
+de: Angebote
+en: Offers
+fr: Offres
+es: Ofertas
+
+de: letzte 7 Tage
+en: last 7 days
+fr: 7 derniers jours
+es: últimos 7 días
+
+de: letzte 7 Tage, nur Verkaufsstände
+en: last 7 days, vending shops only
+fr: 7 derniers jours, boutiques de vente seulement
+es: últimos 7 días, solo tiendas de venta
+
+de: letzte 7 Tage, nur Kauf-Shops
+en: last 7 days, buying shops only
+fr: 7 derniers jours, boutiques d'achat seulement
+es: últimos 7 días, solo tiendas de compra
+
+de: Noch keinen Shop mit diesem Item gesehen.
+en: No shop with this item seen yet.
+fr: Aucune boutique avec cet objet vue pour l'instant.
+es: Aún no se ha visto ninguna tienda con este objeto.
+
+de: Kein Kauf-Shop mit diesem Item in den letzten 7 Tagen, nur Verkaufsstände. „Alle Läden“ oben zeigt sie.
+en: No buying shop with this item in the last 7 days, only vending shops. “All shops” above shows them.
+fr: Aucune boutique d'achat avec cet objet ces 7 derniers jours, seulement des boutiques de vente. « Toutes les boutiques » en haut les affiche.
+es: Ninguna tienda de compra con este objeto en los últimos 7 días, solo tiendas de venta. «Todas las tiendas» arriba las muestra.
+
+de: Kein Verkaufsstand mit diesem Item in den letzten 7 Tagen, nur Kauf-Shops. „Alle Läden“ oben zeigt sie.
+en: No vending shop with this item in the last 7 days, only buying shops. “All shops” above shows them.
+fr: Aucune boutique de vente avec cet objet ces 7 derniers jours, seulement des boutiques d'achat. « Toutes les boutiques » en haut les affiche.
+es: Ninguna tienda de venta con este objeto en los últimos 7 días, solo tiendas de compra. «Todas las tiendas» arriba las muestra.
+
+de: Preis
+en: Price
+fr: Prix
+es: Precio
+
+de: Händler oder Laden · Ort
+en: Merchant or shop · Place
+fr: Marchand ou boutique · Lieu
+es: Mercader o tienda · Lugar
+
+de: Gesehen
+en: Seen
+fr: Vu
+es: Visto
+
+de: {} Stk.
+en: {} pcs
+fr: {} pcs
+es: {} uds.
+
+de: Händler unbekannt
+en: Merchant unknown
+fr: Marchand inconnu
+es: Mercader desconocido
+
+de: „{}“
+en: “{}”
+fr: « {} »
+es: «{}»
+
+de: Laden, Händler unbekannt
+en: Shop, merchant unknown
+fr: Boutique, marchand inconnu
+es: Tienda, mercader desconocido
+
+de: Händler
+en: Merchant
+fr: Marchand
+es: Mercader
+
+de: Händler, Laden „{}“
+en: Merchant, shop “{}”
+fr: Marchand, boutique « {} »
+es: Mercader, tienda «{}»
+
+de: Details schließen
+en: Close details
+fr: Fermer les détails
+es: Cerrar detalles
+
+de: Details ›
+en: Details ›
+fr: Détails ›
+es: Detalles ›
+
+de: Weniger anzeigen
+en: Show less
+fr: Afficher moins
+es: Mostrar menos
+
+de: Alle {} anzeigen
+en: Show all {}
+fr: Afficher les {}
+es: Mostrar los {}
+
+de: oder
+en: or
+fr: ou
+es: o
+
+de: Eine dieser Karten: der Name des Items passt zu mehreren, das Item-Fenster im Spiel zeigt welche.
+en: One of these cards: the item's name fits several, the item window in the game shows which.
+fr: Une de ces cartes : le nom de l'objet correspond à plusieurs, la fenêtre d'objet du jeu montre laquelle.
+es: Una de estas cartas: el nombre del objeto encaja con varias, la ventana del objeto en el juego muestra cuál.
+
+# Ein Stück, wie das Item-Fenster des Spiels
+
+de: Angebot
+en: Offer
+fr: Offre
+es: Oferta
+
+de: Laden „{}“
+en: Shop “{}”
+fr: Boutique « {} »
+es: Tienda «{}»
+
+de: Händler {}
+en: Merchant {}
+fr: Marchand {}
+es: Mercader {}
+
+de: Händler {}, Laden „{}“
+en: Merchant {}, shop “{}”
+fr: Marchand {}, boutique « {} »
+es: Mercader {}, tienda «{}»
+
+de: Affixe, nicht aufgezeichnet ob Option oder Enchant:
+en: Affixes, not recorded whether option or enchant:
+fr: Affixes, sans savoir s'il s'agit d'une option ou d'un enchantement :
+es: Afijos, sin registrar si son opción o encantamiento:
+
+de: Keine Affixe
+en: No affixes
+fr: Aucun affixe
+es: Sin afijos
+
+de: leer
+en: empty
+fr: vide
+es: vacía
+
+de: Freier Slot: keine Karte und kein Enchant
+en: Free slot: no card and no enchant
+fr: Slot libre : ni carte ni enchantement
+es: Ranura libre: sin carta ni encantamiento
+
+de: Karte
+en: Card
+fr: Carte
+es: Carta
+
+de: Im Slot steckt ein Bild, das kein Enchant ist; welche Karte, sagt der Name des Items nicht.
+en: The slot holds a picture that is no enchant; the item's name doesn't say which card.
+fr: Le slot contient une image qui n'est pas un enchantement ; le nom de l'objet ne dit pas quelle carte.
+es: En la ranura hay una imagen que no es un encantamiento; el nombre del objeto no dice qué carta.
+
+de: Freier Slot: keine Karte und kein Enchant gelesen
+en: Free slot: no card and no enchant read
+fr: Slot libre : ni carte ni enchantement lus
+es: Ranura libre: no se leyó carta ni encantamiento
+
+de: Lade Beschreibung…
+en: Loading description…
+fr: Chargement de la description…
+es: Cargando descripción…
+
+de: Keine Beschreibung: Grindwatch liest sie aus dem Spielclient, der auf diesem PC nicht gefunden wurde.
+en: No description: Grindwatch reads it from the game client, which wasn't found on this PC.
+fr: Pas de description : Grindwatch la lit dans le client du jeu, introuvable sur ce PC.
+es: Sin descripción: Grindwatch la lee del cliente del juego, que no se encontró en este PC.
+
+de: Keine Beschreibung im Spiel.
+en: No description in the game.
+fr: Pas de description dans le jeu.
+es: Sin descripción en el juego.
+
+de: Variante {} von {} ›
+en: Variant {} of {} ›
+fr: Variante {} sur {} ›
+es: Variante {} de {} ›
+
+de: Das Spiel hat für diesen Namen mehrere Beschreibungen, etwa für verschiedene Slots. Welche das Stück hat, zeigt das Item-Fenster im Spiel.
+en: The game has several descriptions for this name, for example for different slots. The item window in the game shows which one the piece has.
+fr: Le jeu a plusieurs descriptions pour ce nom, par exemple selon le nombre de slots. La fenêtre d'objet du jeu montre laquelle correspond à l'exemplaire.
+es: El juego tiene varias descripciones para este nombre, por ejemplo para distintas ranuras. La ventana del objeto en el juego muestra cuál tiene el ejemplar.
+
+# Preise eines Items: Kästen und Verlauf
+
+de: Preise
+en: Prices
+fr: Prix
+es: Precios
+
+de: Spieler bieten an
+en: Players sell
+fr: Les joueurs vendent
+es: Los jugadores venden
+
+de: Spieler kaufen an
+en: Players buy
+fr: Les joueurs achètent
+es: Los jugadores compran
+
+de: Tagesmedian, 30 Tage
+en: Daily median, 30 days
+fr: Médiane journalière, 30 jours
+es: Mediana diaria, 30 días
+
+de: keine Preise in den letzten 7 Tagen
+en: no prices in the last 7 days
+fr: aucun prix ces 7 derniers jours
+es: sin precios en los últimos 7 días
+
+de: zuletzt gesehen {}
+en: last seen {}
+fr: vu {}
+es: visto {}
+
+de: Höchster Ankaufspreis der letzten 7 Tage: {} z. Median {} z.
+en: Highest buying price of the last 7 days: {} z. Median {} z.
+fr: Prix d'achat le plus haut des 7 derniers jours : {} z. Médiane {} z.
+es: Precio de compra más alto de los últimos 7 días: {} z. Mediana {} z.
+
+de: Niedrigster Preis der letzten 7 Tage: {} z. Median {} z.
+en: Lowest price of the last 7 days: {} z. Median {} z.
+fr: Prix le plus bas des 7 derniers jours : {} z. Médiane {} z.
+es: Precio más bajo de los últimos 7 días: {} z. Mediana {} z.
+
+de: Höchster, 7 Tage
+en: Highest, 7 days
+fr: Le plus haut, 7 jours
+es: Más alto, 7 días
+
+de: Niedrigster, 7 Tage
+en: Lowest, 7 days
+fr: Le plus bas, 7 jours
+es: Más bajo, 7 días
+
+de: Höchster Ankaufspreis der letzten 24 Stunden; Median {} z, {} bis {} z.
+en: Highest buying price of the last 24 hours; median {} z, {} to {} z.
+fr: Prix d'achat le plus haut des dernières 24 heures ; médiane {} z, de {} à {} z.
+es: Precio de compra más alto de las últimas 24 horas; mediana {} z, de {} a {} z.
+
+de: Niedrigster Preis der letzten 24 Stunden; Median {} z, {} bis {} z.
+en: Lowest price of the last 24 hours; median {} z, {} to {} z.
+fr: Prix le plus bas des dernières 24 heures ; médiane {} z, de {} à {} z.
+es: Precio más bajo de las últimas 24 horas; mediana {} z, de {} a {} z.
+
+de: 24 Std.
+en: 24 h
+fr: 24 h
+es: 24 h
+
+de: keine Preise
+en: no prices
+fr: aucun prix
+es: sin precios
+
+de: 7 Tage
+en: 7 days
+fr: 7 jours
+es: 7 días
+
+de: So oft wurde das Item in den letzten 7 Tagen mit Preis gesehen, von allen Grindwatch-Nutzern zusammen. Gezählt werden alle, auch Ausreißer.
+en: How often the item was seen with a price in the last 7 days, by all Grindwatch users together. All are counted, outliers too.
+fr: Nombre de fois où l'objet a été vu avec un prix ces 7 derniers jours, par tous les utilisateurs de Grindwatch réunis. Tous sont comptés, valeurs aberrantes comprises.
+es: Cuántas veces se vio el objeto con precio en los últimos 7 días, entre todos los usuarios de Grindwatch. Se cuentan todos, también los atípicos.
+
+de: Median
+en: Median
+fr: Médiane
+es: Mediana
+
+de: Median der letzten 7 Tage aus {}.
+en: Median of the last 7 days from {}.
+fr: Médiane des 7 derniers jours sur {}.
+es: Mediana de los últimos 7 días a partir de {}.
+
+de: Spanne
+en: Range
+fr: Fourchette
+es: Rango
+
+de: Niedrigster und höchster Preis der letzten 7 Tage.
+en: Lowest and highest price of the last 7 days.
+fr: Prix le plus bas et le plus haut des 7 derniers jours.
+es: Precio más bajo y más alto de los últimos 7 días.
+
+de: Zuletzt
+en: Last seen
+fr: Dernière fois
+es: Última vez
+
+de: Noch kein Verlauf
+en: No history yet
+fr: Pas encore d'historique
+es: Aún sin historial
+
+de: {}: keine Preise
+en: {}: no prices
+fr: {} : aucun prix
+es: {}: sin precios
+
+# Maps aller Spieler (Zeny-Seite)
+
+de: Privat
+en: Private
+fr: Privé
+es: Privado
+
+de: Nur deine Chars, aus den Daten auf diesem PC
+en: Only your chars, from the data on this PC
+fr: Seulement tes persos, d'après les données de ce PC
+es: Solo tus pjs, de los datos de este PC
+
+de: Alle Spieler
+en: All players
+fr: Tous les joueurs
+es: Todos los jugadores
+
+de: Alle Grindwatch-Nutzer, die Map-Werte teilen, jeweils der Median über die Chars
+en: All Grindwatch users who share map values, each the median over the chars
+fr: Tous les utilisateurs de Grindwatch qui partagent leurs valeurs de map, à chaque fois la médiane sur les persos
+es: Todos los usuarios de Grindwatch que comparten valores de mapa, en cada caso la mediana de los pjs
+
+de: Nur ohne Party
+en: Only without party
+fr: Seulement sans groupe
+es: Solo sin grupo
+
+de: Nur Chars, die ihre EXP mit niemandem geteilt haben. In einer Party teilen sich die Chars EXP und Kills.
+en: Only chars that shared their EXP with nobody. In a party the chars share EXP and kills.
+fr: Seulement les persos qui n'ont partagé leur EXP avec personne. En groupe, les persos se partagent l'EXP et les kills.
+es: Solo pjs que no compartieron su EXP con nadie. En un grupo, los pjs comparten EXP y kills.
+
+de: Lade Maps…
+en: Loading maps…
+fr: Chargement des maps…
+es: Cargando mapas…
+
+de: {}. Grindwatch versucht es weiter.
+en: {}. Grindwatch keeps trying.
+fr: {}. Grindwatch continue d'essayer.
+es: {}. Grindwatch sigue intentándolo.
+
+de: Noch keine Map-Werte. Sobald Grindwatch-Nutzer mit „Map-Werte teilen“ im Autohunt farmen, stehen die Maps hier.
+en: No map values yet. As soon as Grindwatch users farm in Autohunt with “Share map values”, the maps show up here.
+fr: Pas encore de valeurs de map. Dès que des utilisateurs de Grindwatch farment en Autohunt avec « Partager les valeurs de map », les maps apparaissent ici.
+es: Aún no hay valores de mapa. En cuanto usuarios de Grindwatch farmeen en Autohunt con «Compartir valores de mapa», los mapas aparecerán aquí.
+
+de: Keine Map mit Werten für diese Auswahl.
+en: No map with values for this selection.
+fr: Aucune map avec des valeurs pour cette sélection.
+es: Ningún mapa con valores para esta selección.
+
+de: Wert der Beute pro Stunde und Char, gezählt {}
+en: Loot value per hour and char, counted {}
+fr: Valeur du butin par heure et par perso, comptée {}
+es: Valor del botín por hora y pj, contado {}
+
+de: Gewicht/h
+en: Weight/h
+fr: Poids/h
+es: Peso/h
+
+de: Wie schnell das Inventar pro Stunde voll wird (hängt auch davon ab, was der Autohunt aufhebt)
+en: How fast the inventory fills up per hour (also depends on what Autohunt picks up)
+fr: À quelle vitesse l'inventaire se remplit par heure (dépend aussi de ce que l'Autohunt ramasse)
+es: Lo rápido que se llena el inventario por hora (depende también de lo que recoge el Autohunt)
+
+de: Base-EXP pro Stunde und Char, gezählt aus der Kampfmeldung
+en: Base EXP per hour and char, counted from the battle log
+fr: EXP Base par heure et par perso, comptée depuis le journal de combat
+es: EXP Base por hora y pj, contada desde el registro de combate
+
+de: Kills pro Stunde und Char
+en: Kills per hour and char
+fr: Kills par heure et par perso
+es: Kills por hora y pj
+
+de: Daten
+en: Data
+fr: Données
+es: Datos
+
+de: Wo am längsten gemessen wurde
+en: Where it was measured longest
+fr: Là où la mesure a duré le plus longtemps
+es: Donde se midió durante más tiempo
+
+de: Gewicht {}
+en: Weight {}
+fr: Poids {}
+es: Peso {}
+
+de: {} Char, {}
+en: {} char, {}
+fr: {} perso, {}
+es: {} pj, {}
+
+de: {} Chars, {}
+en: {} chars, {}
+fr: {} persos, {}
+es: {} pjs, {}
+
+de: {} Char, zusammen {} gefarmt
+en: {} char, farmed {} in total
+fr: {} perso, {} de farm au total
+es: {} pj, {} de farmeo en total
+
+de: {} Chars, zusammen {} gefarmt
+en: {} chars, farmed {} in total
+fr: {} persos, {} de farm au total
+es: {} pjs, {} de farmeo en total
+
+de: {} Spieler, zusammen {} gemessen, zuletzt {}
+en: Players: {}, measured {} in total, latest data {}
+fr: Joueurs : {}, {} de mesure au total, dernières données {}
+es: Jugadores: {}, {} medidos en total, últimos datos {}
+
+de: Typisches Level: {}
+en: Typical level: {}
+fr: Niveau typique : {}
+es: Nivel típico: {}
+
+de: Zeny/h {} gezählt {}
+en: Zeny/h {} counted {}
+fr: Zeny/h {} comptés {}
+es: Zeny/h {} contados {}
+
+de: nur zum NPC-Preis mit Overcharge {}
+en: at NPC price with Overcharge only {}
+fr: au prix PNJ avec Overcharge seulement {}
+es: solo a precio NPC con Overcharge {}
+
+de: nur zum NPC-Preis {}
+en: at NPC price only {}
+fr: au prix PNJ seulement {}
+es: solo a precio NPC {}
+
+de: Klick zeigt, was dort droppt.
+en: Click shows what drops there.
+fr: Un clic affiche ce qui y drop.
+es: Un clic muestra lo que cae allí.
+
+de: Klick zeigt alle Chars, die Klassen im Vergleich und was dort droppt.
+en: Click shows all chars, the classes compared and what drops there.
+fr: Un clic affiche tous les persos, la comparaison des classes et ce qui y drop.
+es: Un clic muestra todos los pjs, la comparación de clases y lo que cae allí.
+
+de: Je Char, die meisten Zeny/h zuerst. „–“: noch keine 10 Minuten gemessen. Klasse unbekannt: Charakterfenster nie offen gesehen oder Tracker vor 1.3.125.
+en: Per char, most Zeny/h first. “–”: not measured for 10 minutes yet. Class unknown: character window never seen open, or tracker before 1.3.125.
+fr: Par perso, le plus de Zeny/h d'abord. « – » : pas encore 10 minutes de mesure. Classe inconnue : fenêtre du personnage jamais vue ouverte ou tracker antérieur à 1.3.125.
+es: Por pj, primero los de más Zeny/h. «–»: aún no medido 10 minutos. Clase desconocida: ventana del personaje nunca vista abierta o tracker anterior a 1.3.125.
+
+de: Level
+en: Level
+fr: Niveau
+es: Nivel
+
+de: Klasse
+en: Class
+fr: Classe
+es: Clase
+
+de: Gemessen
+en: Measured
+fr: Mesuré
+es: Medido
+
+de: unbekannt
+en: unknown
+fr: inconnue
+es: desconocida
+
+de: {} (Party)
+en: {} (party)
+fr: {} (groupe)
+es: {} (grupo)
+
+de: und {} weitere
+en: and {} more
+fr: et {} de plus
+es: y {} más
+
+de: Je Klasse der Mittelwert (Median) ihrer Chars; „–“: kein Char der Klasse 10 Minuten gemessen.
+en: Per class the middle value (median) of its chars; “–”: no char of the class measured for 10 minutes.
+fr: Par classe, la valeur médiane de ses persos ; « – » : aucun perso de la classe mesuré 10 minutes.
+es: Por clase, el valor central (mediana) de sus pjs; «–»: ningún pj de la clase medido 10 minutos.
+
+de: Chars
+en: Chars
+fr: Persos
+es: Pjs
+
+de: Lade…
+en: Loading…
+fr: Chargement…
+es: Cargando…
+
+de: NPC-Wert/h (Overcharge)
+en: NPC value/h (Overcharge)
+fr: Valeur PNJ/h (Overcharge)
+es: Valor NPC/h (Overcharge)
+
+de: NPC-Wert/h
+en: NPC value/h
+fr: Valeur PNJ/h
+es: Valor NPC/h
+
+de: {} Char von {} Spieler, {} gemessen
+en: {} char from {} player, {} measured
+fr: {} perso de {} joueur, {} de mesure
+es: {} pj de {} jugador, {} medidos
+
+de: {} Char von {} Spielern, {} gemessen
+en: {} char from {} players, {} measured
+fr: {} perso de {} joueurs, {} de mesure
+es: {} pj de {} jugadores, {} medidos
+
+de: {} Chars von {} Spieler, {} gemessen
+en: {} chars from {} player, {} measured
+fr: {} persos de {} joueur, {} de mesure
+es: {} pjs de {} jugador, {} medidos
+
+de: {} Chars von {} Spielern, {} gemessen
+en: {} chars from {} players, {} measured
+fr: {} persos de {} joueurs, {} de mesure
+es: {} pjs de {} jugadores, {} medidos
+
+de: typisch Level {}
+en: typically level {}
+fr: niveau typique {}
+es: nivel típico {}
+
+de: Zeny gezählt {}.
+en: Zeny counted {}.
+fr: Zeny comptés {}.
+es: Zeny contados {}.
+
+de: Nach Klasse
+en: By class
+fr: Par classe
+es: Por clase
+
+de: Beute pro Stunde
+en: Loot per hour
+fr: Butin par heure
+es: Botín por hora
+
+de: Item
+en: Item
+fr: Objet
+es: Objeto
+
+de: Stück/h
+en: Qty/h
+fr: Qté/h
+es: Cant./h
+
+de: Wert/h
+en: Value/h
+fr: Valeur/h
+es: Valor/h
+
+de: Map-Werte meiner Chars teilen
+en: Share my chars' map values
+fr: Partager les valeurs de map de mes persos
+es: Compartir valores de mapa de mis pjs
+
+de: Aus: deine Chars fließen nicht in die Liste ein, ansehen kannst du sie trotzdem.
+en: Off: your chars don't go into the list, but you can still look at it.
+fr: Désactivé : tes persos ne comptent pas dans la liste, mais tu peux quand même la consulter.
+es: Desactivado: tus pjs no entran en la lista, pero puedes verla igualmente.
+
+de: {}. {} warten auf dem PC.
+en: {}. {} waiting on the PC.
+fr: {}. {} en attente sur le PC.
+es: {}. {} en espera en el PC.
+
+de: Zuletzt gesendet {}, seit dem Start {} Stücke, {} warten.
+en: Last sent {}, {} entries since start, {} waiting.
+fr: Dernier envoi {}, {} entrées depuis le démarrage, {} en attente.
+es: Último envío {}, {} entradas desde el inicio, {} en espera.
+
+de: Geht alle Viertelstunde raus. {} warten.
+en: Goes out every quarter hour. {} waiting.
+fr: Envoi tous les quarts d'heure. {} en attente.
+es: Se envía cada cuarto de hora. {} en espera.
+
+# Fehler vom Marktserver (src/market.rs, src/market_net.rs), auf der Markt-Seite gezeigt
+
+de: Marktserver: zu viele Map-Werte auf einmal, später weiter
+en: Market server: too many map values at once, continuing later
+fr: Serveur du marché : trop de valeurs de map à la fois, reprise plus tard
+es: Servidor del mercado: demasiados valores de mapa a la vez, se continúa más tarde
+
+de: Marktserver: Schlüssel fehlt oder ist falsch
+en: Market server: key missing or wrong
+fr: Serveur du marché : clé manquante ou incorrecte
+es: Servidor del mercado: falta la clave o es incorrecta
+
+de: Der Marktserver kennt Map-Werte noch nicht
+en: The market server doesn't know map values yet
+fr: Le serveur du marché ne connaît pas encore les valeurs de map
+es: El servidor del mercado aún no conoce los valores de mapa
+
+de: Marktserver hat {} Map-Werte abgelehnt
+en: Market server rejected {} map values
+fr: Le serveur du marché a refusé {} valeurs de map
+es: El servidor del mercado rechazó {} valores de mapa
+
+de: Marktserver: Fehler {}
+en: Market server: error {}
+fr: Serveur du marché : erreur {}
+es: Servidor del mercado: error {}
+
+de: Noch keine Werte für diese Map
+en: No values for this map yet
+fr: Pas encore de valeurs pour cette map
+es: Aún no hay valores para este mapa
+
+de: Marktserver: Antwort nicht lesbar, die Preise warten
+en: Market server: answer unreadable, the prices are waiting
+fr: Serveur du marché : réponse illisible, les prix attendent
+es: Servidor del mercado: respuesta ilegible, los precios esperan
+
+de: Marktserver: zu viele Preise auf einmal, später weiter
+en: Market server: too many prices at once, continuing later
+fr: Serveur du marché : trop de prix à la fois, reprise plus tard
+es: Servidor del mercado: demasiados precios a la vez, se continúa más tarde
+
+de: Marktserver hat {} Preise abgelehnt
+en: Market server rejected {} prices
+fr: Le serveur du marché a refusé {} prix
+es: El servidor del mercado rechazó {} precios
+
+de: Kein Marktserver eingestellt
+en: No market server set
+fr: Aucun serveur du marché configuré
+es: Ningún servidor del mercado configurado
+
+de: Noch keine Preise für dieses Item
+en: No prices for this item yet
+fr: Pas encore de prix pour cet objet
+es: Aún no hay precios para este objeto
+
+de: Unerwartete Antwort vom Marktserver
+en: Unexpected answer from the market server
+fr: Réponse inattendue du serveur du marché
+es: Respuesta inesperada del servidor del mercado
+
+de: Marktserver: zu viele Anfragen, gleich noch einmal versuchen
+en: Market server: too many requests, try again in a moment
+fr: Serveur du marché : trop de requêtes, réessaie dans un instant
+es: Servidor del mercado: demasiadas solicitudes, vuelve a intentarlo en un momento
+
+de: Die Adresse des Marktservers ist keine gültige http- oder https-Adresse
+en: The market server's address is not a valid http or https address
+fr: L'adresse du serveur du marché n'est pas une adresse http ou https valide
+es: La dirección del servidor del mercado no es una dirección http o https válida
+
+de: Marktserver nicht erreichbar
+en: Market server unreachable
+fr: Serveur du marché injoignable
+es: Servidor del mercado inaccesible
+
+de: Marktserver antwortet nicht
+en: Market server doesn't answer
+fr: Le serveur du marché ne répond pas
+es: El servidor del mercado no responde
+
+de: Sichere Verbindung zum Marktserver fehlgeschlagen
+en: Secure connection to the market server failed
+fr: La connexion sécurisée au serveur du marché a échoué
+es: Falló la conexión segura con el servidor del mercado
+
+# Wie die Affix-Suche verstanden wurde (src/affixquery.rs): „ATK ab 30 · CRIT ab 5“
+
+de: irgendein Affix ab {}
+en: any affix at least {}
+fr: n'importe quel affixe d'au moins {}
+es: cualquier afijo de al menos {}
+
+de: {} ab {}
+en: {} at least {}
+fr: {} au moins {}
+es: {} al menos {}

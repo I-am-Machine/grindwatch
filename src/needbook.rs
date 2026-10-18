@@ -18,6 +18,7 @@
 //! (`expratio`): that one takes the table as given and sizes the lines by it.
 
 use crate::exptable::{need, ExpTable};
+use crate::trf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,8 +65,9 @@ pub enum Check {
     Learned { char: String, need: f64, frac: f64 },
 }
 
+/// A number for the tooltip, with the decimal mark of the player's language.
 fn de(v: f64, digits: usize) -> String {
-    format!("{:.*}", digits, v).replace('.', ",")
+    crate::i18n::decimal(&format!("{:.*}", digits, v))
 }
 
 fn mio(v: f64) -> String {
@@ -76,25 +78,33 @@ impl Check {
     /// One line for the "Level-Up in" tooltip.
     pub fn text(&self, level: u32) -> String {
         match self {
-            Check::Confirmed { char, dev, frac } => format!(
-                "EXP-Tabelle Lv. {level}: vom Kampflog bestätigt ({} %, {char}, {} Level beobachtet).",
+            Check::Confirmed { char, dev, frac } => trf!(
+                "EXP-Tabelle Lv. {}: vom Kampflog bestätigt ({} %, {}, {} Level beobachtet).",
+                level,
                 de(dev * 100.0, 1).replacen('-', "−", 1),
+                char,
                 de(*frac, 2)
             ),
-            Check::Contradicted { char, measured, dev, frac } => format!(
-                "EXP-Tabelle Lv. {level} passt nicht zum Kampflog: {char}s Zeilen zeigen {} pro Level, {} % mehr als die Tabelle ({} Level beobachtet).",
+            Check::Contradicted { char, measured, dev, frac } => trf!(
+                "EXP-Tabelle Lv. {} passt nicht zum Kampflog: {}s Zeilen zeigen {} pro Level, {} % mehr als die Tabelle ({} Level beobachtet).",
+                level,
+                char,
                 mio(*measured),
                 de(dev * 100.0, 1),
                 de(*frac, 2)
             ),
-            Check::Unconfirmed { char, dev, frac } => format!(
-                "EXP-Tabelle Lv. {level} nicht bestätigt: der vollständigste Kampflog ({char}) zeigt {} % weniger; ihm fehlen Zeilen, oder die Tabelle ist zu groß ({} Level beobachtet).",
+            Check::Unconfirmed { char, dev, frac } => trf!(
+                "EXP-Tabelle Lv. {} nicht bestätigt: der vollständigste Kampflog ({}) zeigt {} % weniger; ihm fehlen Zeilen, oder die Tabelle ist zu groß ({} Level beobachtet).",
+                level,
+                char,
                 de(-dev * 100.0, 1),
                 de(*frac, 2)
             ),
-            Check::Learned { char, need, frac } => format!(
-                "Lv. {level} steht nicht in der EXP-Tabelle: {} pro Level, gelernt aus dem Kampflog von {char} ({} Level beobachtet).",
+            Check::Learned { char, need, frac } => trf!(
+                "Lv. {} steht nicht in der EXP-Tabelle: {} pro Level, gelernt aus dem Kampflog von {} ({} Level beobachtet).",
+                level,
                 mio(*need),
+                char,
                 de(*frac, 2)
             ),
         }

@@ -306,36 +306,38 @@ impl UpdError {
         self.retryable() && !matches!(self, UpdError::RateLimited(_))
     }
 
-    /// Plain German for the window.
+    /// Plain words for the window, in the player's language (German in the tests).
     pub fn german(&self) -> String {
+        use crate::{tr, trf};
         match self {
-            UpdError::Offline => "Keine Verbindung zum Update-Server. Internet prüfen und später noch mal versuchen.".into(),
-            UpdError::Timeout => "Der Update-Server antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.".into(),
-            UpdError::Tls => "Sichere Verbindung zum Update-Server fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
+            UpdError::Offline => tr!("Keine Verbindung zum Update-Server. Internet prüfen und später noch mal versuchen.").into(),
+            UpdError::Timeout => tr!("Der Update-Server antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.").into(),
+            UpdError::Tls => tr!("Sichere Verbindung zum Update-Server fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.").into(),
             UpdError::RateLimited(until) => match until.and_then(local_hhmm) {
-                Some(t) => format!("Der Update-Server bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.", t),
-                None => "Der Update-Server bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.".into(),
+                Some(t) => trf!("Der Update-Server bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.", t),
+                None => tr!("Der Update-Server bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.").into(),
             },
-            UpdError::NoRelease => "Auf dem Update-Server ist gerade keine Version bereitgestellt.".into(),
-            UpdError::Server(code) => format!("Der Update-Server hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
-            UpdError::Http(code) => format!("Der Update-Server meldet Fehler {}. Später noch mal versuchen.", code),
-            UpdError::BadAnswer => "Unerwartete Antwort vom Update-Server. Später noch mal versuchen.".into(),
-            UpdError::NoAsset => "Zu dieser Version gibt es noch keine Programmdatei. Später noch mal versuchen.".into(),
-            UpdError::NoChecksum => "Zu dieser Version fehlt die Prüfsumme. Ungeprüft wird nichts installiert.".into(),
-            UpdError::BadSource => "Die Programmdatei liegt nicht auf dem Update-Server. Ungeprüft wird nichts installiert.".into(),
-            UpdError::TooLarge => "Die Programmdatei ist viel zu groß. Es wurde nichts geändert.".into(),
-            UpdError::Incomplete => "Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.".into(),
-            UpdError::Mismatch => "Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.".into(),
-            UpdError::NotAnExe => "Die heruntergeladene Datei ist kein Windows-Programm. Es wurde nichts geändert.".into(),
-            UpdError::Vanished => "Die heruntergeladene Datei war vor dem Einsetzen weg oder verändert (oft ein Virenscanner). Es wurde nichts geändert, der Tracker lädt sie gleich noch einmal.".into(),
-            UpdError::Write(e) => format!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
-            UpdError::Replace(e) => format!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
-            UpdError::Start => "Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.".into(),
-            UpdError::RollbackFailed(e) => format!(
+            UpdError::NoRelease => tr!("Auf dem Update-Server ist gerade keine Version bereitgestellt.").into(),
+            UpdError::Server(code) => trf!("Der Update-Server hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            UpdError::Http(code) => trf!("Der Update-Server meldet Fehler {}. Später noch mal versuchen.", code),
+            UpdError::BadAnswer => tr!("Unerwartete Antwort vom Update-Server. Später noch mal versuchen.").into(),
+            UpdError::NoAsset => tr!("Zu dieser Version gibt es noch keine Programmdatei. Später noch mal versuchen.").into(),
+            UpdError::NoChecksum => tr!("Zu dieser Version fehlt die Prüfsumme. Ungeprüft wird nichts installiert.").into(),
+            UpdError::BadSource => tr!("Die Programmdatei liegt nicht auf dem Update-Server. Ungeprüft wird nichts installiert.").into(),
+            UpdError::TooLarge => tr!("Die Programmdatei ist viel zu groß. Es wurde nichts geändert.").into(),
+            UpdError::Incomplete => tr!("Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.").into(),
+            UpdError::Mismatch => tr!("Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.").into(),
+            UpdError::NotAnExe => tr!("Die heruntergeladene Datei ist kein Windows-Programm. Es wurde nichts geändert.").into(),
+            UpdError::Vanished => tr!("Die heruntergeladene Datei war vor dem Einsetzen weg oder verändert (oft ein Virenscanner). Es wurde nichts geändert, der Tracker lädt sie gleich noch einmal.").into(),
+            UpdError::Write(e) => trf!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
+            UpdError::Replace(e) => trf!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
+            UpdError::Start => tr!("Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.").into(),
+            UpdError::RollbackFailed(e) => trf!(
                 "Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}",
-                e, RELEASES_PAGE
+                e,
+                RELEASES_PAGE
             ),
-            UpdError::Unsupported => "Updates gibt es nur für die Windows-Version.".into(),
+            UpdError::Unsupported => tr!("Updates gibt es nur für die Windows-Version.").into(),
         }
     }
 }

@@ -1,0 +1,2361 @@
+# Übersetzungen der Texte (siehe src/i18n.rs): de: wie im Code, dann en:, fr:, es:, eine Leerzeile zwischen den Blöcken.
+
+de: Alle Charaktere
+en: All characters
+fr: Tous les personnages
+es: Todos los personajes
+
+de: Der Tracker holt sich das Bild selbst aus dem Spiel, sobald der Char beim Farmen einmal frei von vorne zu sehen ist. Sofort und am schärfsten geht es mit dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.
+en: The tracker takes the picture from the game by itself as soon as the char can be seen clearly from the front once while farming. It's quickest and sharpest with the equipment window (Alt+Q): leave it open for about 10 seconds.
+fr: Le tracker prend l'image lui-même dans le jeu dès que le perso est visible de face et sans obstacle une fois pendant le farm. Le plus rapide et le plus net, c'est avec la fenêtre d'équipement (Alt+Q) : laisse-la ouverte environ 10 secondes.
+es: El tracker toma la imagen del juego por sí mismo en cuanto el pj se ve de frente y sin nada delante una vez mientras farmea. Lo más rápido y nítido es con la ventana de equipo (Alt+Q): déjala abierta unos 10 segundos.
+
+de: Name wird erkannt…
+en: Reading name…
+fr: Lecture du nom…
+es: Leyendo el nombre…
+
+de: Heal-Pots
+en: heal pots
+fr: potions de soin
+es: pociones de curación
+
+de: SP-Pots
+en: SP pots
+fr: potions de SP
+es: pociones de SP
+
+de: alle?
+en: out?
+fr: 0 ?
+es: ¿0?
+
+de: SP leer
+en: SP empty
+fr: SP vides
+es: SP vacíos
+
+de: Die SP sind leer und es kommt keine EXP mehr, obwohl Autohunt an ist: die SP-Pots sind vermutlich alle. Gezählt werden konnten sie nicht, weil das Inventar zu war.
+en: The SP are empty and no more EXP is coming in although autohunt is on: the SP pots have probably run out. They couldn't be counted because the inventory was closed.
+fr: Les SP sont vides et plus aucune EXP n'arrive alors que l'Autohunt est actif : les potions SP sont sans doute épuisées. Elles n'ont pas pu être comptées, car l'inventaire était fermé.
+es: Los SP están vacíos y ya no llega EXP aunque el Autohunt está activo: probablemente se han acabado las pociones SP. No se pudieron contar porque el inventario estaba cerrado.
+
+de: Item
+en: Item
+fr: Objet
+es: Objeto
+
+de: Verbrauch pro Stunde: die Stück, die der Autopot beim Farmen genommen hat (bis 3 Stunden zurück), ÷ die Zeit seit dem ersten davon (mindestens 15 Minuten), verrechnet mit dem früheren Verbrauch dieses Chars, der wie {:.0} Minuten Messung zählt.
+en: Use per hour: the pieces the autopot took while farming (up to 3 hours back) ÷ the time since the first of them (at least 15 minutes), blended with this char's earlier use, which counts like {:.0} minutes of measurement.
+fr: Consommation par heure : les unités prises par l'Autopot pendant le farm (jusqu'à 3 heures en arrière) ÷ le temps écoulé depuis la première (au moins 15 minutes), combinée avec la consommation antérieure de ce perso, qui compte comme {:.0} minutes de mesure.
+es: Consumo por hora: las unidades que el Autopot tomó al farmear (hasta 3 horas atrás) ÷ el tiempo desde la primera (al menos 15 minutos), combinado con el consumo anterior de este pj, que cuenta como {:.0} minutos de medición.
+
+de: Der Autopot nimmt {} dieses Chars, sie waren aber noch nicht im offenen Inventar zu sehen.
+en: The autopot takes this char's {}, but they haven't been seen in the open inventory yet.
+fr: L'Autopot prend les {} de ce perso, mais elles n'ont pas encore été vues dans l'inventaire ouvert.
+es: El Autopot toma las {} de este pj, pero aún no se han visto en el inventario abierto.
+
+de: Ein Converter hält {:.0} Minuten (Item-Text des Spiels), beim Farmen nimmt der Autohunt also {:.0} pro Stunde. Dazu kommt der Rest des gerade laufenden.
+en: A converter lasts {:.0} minutes (the game's item text), so while farming the autohunt uses {:.0} per hour. Plus what is left of the one running now.
+fr: Un Converter dure {:.0} minutes (texte de l'objet dans le jeu), donc pendant le farm l'Autohunt en utilise {:.0} par heure. S'y ajoute le reste de celui en cours.
+es: Un Converter dura {:.0} minutos (texto del objeto en el juego), así que al farmear el Autohunt usa {:.0} por hora. Más lo que queda del que está activo.
+
+de: Converter
+en: Converters
+fr: Converters
+es: Converters
+
+de: Der Autohunt nimmt Converter, sie waren aber noch nicht im offenen Inventar zu sehen.
+en: The autohunt uses converters, but they haven't been seen in the open inventory yet.
+fr: L'Autohunt utilise des Converters, mais ils n'ont pas encore été vus dans l'inventaire ouvert.
+es: El Autohunt usa Converters, pero aún no se han visto en el inventario abierto.
+
+de: Noch keine Pfeile auf der Skillleiste gesehen.
+en: No arrows seen on the skill bar yet.
+fr: Aucune flèche vue sur la barre de compétences pour l'instant.
+es: Aún no se han visto flechas en la barra de habilidades.
+
+de: Leiste verdeckt
+en: Bar covered
+fr: Barre masquée
+es: Barra tapada
+
+de: alle
+en: none left
+fr: épuisé
+es: agotado
+
+de: reicht ~{}
+en: lasts ~{}
+fr: dure ~{}
+es: dura ~{}
+
+de: Pfeile
+en: Arrows
+fr: Flèches
+es: Flechas
+
+de: {} Pfeile auf der Skillleiste
+en: {} arrows on the skill bar
+fr: {} flèches sur la barre de compétences
+es: {} flechas en la barra de habilidades
+
+de: \nRechnung: {} Pfeile ÷ {} pro Stunde = reicht {}.\nVerbrauch pro Stunde: die verschossenen Pfeile der letzten Stunde ÷ die Zeit seit dem ersten davon (mindestens 10 Minuten).
+en: \nCalculation: {} arrows ÷ {} per hour = lasts {}.\nUse per hour: the arrows shot in the last hour ÷ the time since the first of them (at least 10 minutes).
+fr: \nCalcul : {} flèches ÷ {} par heure = dure {}.\nConsommation par heure : les flèches tirées pendant la dernière heure ÷ le temps écoulé depuis la première (au moins 10 minutes).
+es: \nCálculo: {} flechas ÷ {} por hora = dura {}.\nConsumo por hora: las flechas disparadas en la última hora ÷ el tiempo desde la primera (al menos 10 minutos).
+
+de: \nVerbrauch beim Farmen: {}/h
+en: \nUse while farming: {}/h
+fr: \nConsommation pendant le farm : {}/h
+es: \nConsumo al farmear: {}/h
+
+de: \nDer Verbrauch zeigt sich nach ein paar Minuten Farmen. Dann: Pfeile ÷ Verbrauch pro Stunde = wie lange sie reichen.
+en: \nThe use shows after a few minutes of farming. Then: arrows ÷ use per hour = how long they last.
+fr: \nLa consommation apparaît après quelques minutes de farm. Ensuite : flèches ÷ consommation par heure = combien de temps elles durent.
+es: \nEl consumo aparece tras unos minutos de farmeo. Entonces: flechas ÷ consumo por hora = cuánto duran.
+
+de: \nZuletzt vor {} gesehen: die Skillleiste muss zu sehen sein (nicht von Fenstern verdeckt).
+en: \nLast seen {} ago: the skill bar has to be visible (not covered by windows).
+fr: \nVue pour la dernière fois il y a {} : la barre de compétences doit être visible (pas masquée par des fenêtres).
+es: \nVista por última vez hace {}: la barra de habilidades tiene que estar visible (sin ventanas encima).
+
+de: Inventar zu
+en: Inventory closed
+fr: Inventaire fermé
+es: Inventario cerrado
+
+de: {} {} im Inventar
+en: {} {} in the inventory
+fr: {} {} dans l'inventaire
+es: {} {} en el inventario
+
+de: , verbraucht etwa {:.0} pro Stunde beim Farmen
+en: , uses about {:.0} per hour while farming
+fr: , environ {:.0} consommées par heure pendant le farm
+es: , consume unas {:.0} por hora al farmear
+
+de: . Zuletzt gesehen vor {}. Gezählt und gewarnt wird nur, solange das Inventar im Tab mit den Tränken offen ist.
+en: . Last seen {} ago. Counting and warnings only happen while the inventory is open on the tab with the potions.
+fr: . Vu pour la dernière fois il y a {}. Le comptage et les alertes ne fonctionnent que tant que l'inventaire est ouvert sur l'onglet des potions.
+es: . Visto por última vez hace {}. Solo se cuenta y se avisa mientras el inventario está abierto en la pestaña de las pociones.
+
+de: \nRechnung: {} Stück ÷ {} pro Stunde = reicht {}.
+en: \nCalculation: {} pieces ÷ {} per hour = lasts {}.
+fr: \nCalcul : {} unités ÷ {} par heure = dure {}.
+es: \nCálculo: {} unidades ÷ {} por hora = dura {}.
+
+de: \nWie lange sie reichen, zeigt sich, sobald ein paar beim Farmen genommen wurden: Anzahl ÷ Verbrauch pro Stunde.
+en: \nHow long they last shows once a few have been taken while farming: count ÷ use per hour.
+fr: \nLa durée apparaît dès que quelques-unes ont été prises pendant le farm : nombre ÷ consommation par heure.
+es: \nCuánto duran se verá en cuanto se hayan tomado algunas al farmear: cantidad ÷ consumo por hora.
+
+de: noch nicht gesehen
+en: not seen yet
+fr: pas encore vu
+es: aún no visto
+
+de: Gewicht nicht lesbar: das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster).
+en: Weight not readable: the Basic Information window is small. Please make it big (round button at the top right of the window).
+fr: Poids illisible : la fenêtre Basic Information est petite. Agrandis-la (bouton rond en haut à droite de la fenêtre).
+es: Peso no legible: la ventana Basic Information está pequeña. Hazla grande (botón redondo arriba a la derecha de la ventana).
+
+de: Gewicht verdeckt: die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben, so dass die Zeile mit dem Gewicht frei ist.
+en: Weight covered: the skill bar lies over the Basic Information window. Please move the bar or the window aside so that the weight line is clear.
+fr: Poids masqué : la barre de compétences recouvre la fenêtre Basic Information. Déplace la barre ou la fenêtre pour que la ligne du poids soit dégagée.
+es: Peso tapado: la barra de habilidades está encima de la ventana Basic Information. Aparta la barra o la ventana para que la línea del peso quede libre.
+
+de: Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen.
+en: Weight covered: the Basic Information window is open, but something lies over the weight line (another window, a chat window). Please keep the line clear.
+fr: Poids masqué : la fenêtre Basic Information est ouverte, mais quelque chose recouvre la ligne du poids (une autre fenêtre, une fenêtre de chat). Laisse cette ligne dégagée.
+es: Peso tapado: la ventana Basic Information está abierta, pero algo tapa la línea del peso (otra ventana, una ventana de chat). Deja esa línea libre.
+
+de: Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V).
+en: Weight not readable: please keep the Basic Information window open and big (Alt+V).
+fr: Poids illisible : laisse la fenêtre Basic Information ouverte en grand (Alt+V).
+es: Peso no legible: deja la ventana Basic Information abierta y en grande (Alt+V).
+
+de: Inventar zu: die Pots werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen.
+en: Inventory closed: the pots aren't counted. Please keep it open on the tab with the potions.
+fr: Inventaire fermé : les potions ne sont pas comptées. Laisse-le ouvert sur l'onglet des potions.
+es: Inventario cerrado: las pociones no se cuentan. Déjalo abierto en la pestaña de las pociones.
+
+de: Inventar zu: die Converter werden nicht gezählt. Bitte im Tab mit den Tränken offen lassen.
+en: Inventory closed: the converters aren't counted. Please keep it open on the tab with the potions.
+fr: Inventaire fermé : les Converters ne sont pas comptés. Laisse-le ouvert sur l'onglet des potions.
+es: Inventario cerrado: los Converters no se cuentan. Déjalo abierto en la pestaña de las pociones.
+
+de: Inventar zu: Pots und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen.
+en: Inventory closed: pots and weight aren't read. Please keep it open on the tab with the potions.
+fr: Inventaire fermé : les potions et le poids ne sont pas lus. Laisse-le ouvert sur l'onglet des potions.
+es: Inventario cerrado: no se leen las pociones ni el peso. Déjalo abierto en la pestaña de las pociones.
+
+de: Inventar zu: Converter und Gewicht werden nicht gelesen. Bitte im Tab mit den Tränken offen lassen.
+en: Inventory closed: converters and weight aren't read. Please keep it open on the tab with the potions.
+fr: Inventaire fermé : les Converters et le poids ne sont pas lus. Laisse-le ouvert sur l'onglet des potions.
+es: Inventario cerrado: no se leen los Converters ni el peso. Déjalo abierto en la pestaña de las pociones.
+
+de: Inventar zu: das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen (Alt+E).
+en: Inventory closed: the weight isn't read. Please keep the inventory open (Alt+E).
+fr: Inventaire fermé : le poids n'est pas lu. Laisse l'inventaire ouvert (Alt+E).
+es: Inventario cerrado: el peso no se lee. Deja el inventario abierto (Alt+E).
+
+de: Inventar steht nicht im Tab mit den Tränken: die Pots werden nicht gezählt.
+en: The inventory isn't on the tab with the potions: the pots aren't counted.
+fr: L'inventaire n'est pas sur l'onglet des potions : les potions ne sont pas comptées.
+es: El inventario no está en la pestaña de las pociones: las pociones no se cuentan.
+
+de: Inventar steht nicht im Tab mit den Tränken: die Converter werden nicht gezählt.
+en: The inventory isn't on the tab with the potions: the converters aren't counted.
+fr: L'inventaire n'est pas sur l'onglet des potions : les Converters ne sont pas comptés.
+es: El inventario no está en la pestaña de las pociones: los Converters no se cuentan.
+
+de: Pots-Modus: Tränke-Tab öffnen
+en: Pots mode: open potions tab
+fr: Mode potions : ouvre l'onglet potions
+es: Modo pociones: abre la pestaña
+
+de: Pots-Modus: Inventar im Tab mit den Tränken öffnen. Dann erkennt der Tracker beim Farmen, welche Pots der Autopot nimmt.
+en: Pots mode: open the inventory on the tab with the potions. Then the tracker sees while farming which pots the autopot takes.
+fr: Mode potions : ouvre l'inventaire sur l'onglet des potions. Le tracker verra alors pendant le farm quelles potions l'Autopot prend.
+es: Modo pociones: abre el inventario en la pestaña de las pociones. Así el tracker ve al farmear qué pociones toma el Autopot.
+
+de: sucht die Pots des Autopots…
+en: looking for the autopot's pots…
+fr: recherche des potions de l'Autopot…
+es: buscando las pociones del Autopot…
+
+de: Das Inventar steht im Tab mit den Tränken. Ein Item zählt als Pot, sobald der Autopot es beim Farmen nimmt und die SP- oder HP-Leiste dabei immer wieder deutlich steigt.
+en: The inventory is on the tab with the potions. An item counts as a pot once the autopot takes it while farming and the SP or HP bar clearly rises each time.
+fr: L'inventaire est sur l'onglet des potions. Un objet compte comme potion dès que l'Autopot le prend pendant le farm et que la barre de SP ou de HP remonte nettement à chaque fois.
+es: El inventario está en la pestaña de las pociones. Un objeto cuenta como poción en cuanto el Autopot lo toma al farmear y la barra de SP o HP sube claramente cada vez.
+
+de: Ohne Pots: {:.0} % ({} / {})
+en: Without pots: {:.0} % ({} / {})
+fr: Sans potions : {:.0} % ({} / {})
+es: Sin pociones: {:.0} % ({} / {})
+
+de: Pots noch nicht gezählt (Inventar im Tab mit den Tränken öffnen): bis dahin zählt das ganze Gewicht.
+en: Pots not counted yet (open the inventory on the tab with the potions): until then the whole weight counts.
+fr: Potions pas encore comptées (ouvre l'inventaire sur l'onglet des potions) : d'ici là, tout le poids compte.
+es: Pociones aún no contadas (abre el inventario en la pestaña de las pociones): hasta entonces cuenta todo el peso.
+
+de: Ein Pot ist kein Item mit bekanntem Gewicht, sein Stückgewicht wird gemessen: bis dahin zählt das ganze Gewicht.
+en: A pot isn't an item with a known weight; its weight per piece is being measured: until then the whole weight counts.
+fr: Une potion n'est pas un objet au poids connu, son poids unitaire est en cours de mesure : d'ici là, tout le poids compte.
+es: Una poción no es un objeto de peso conocido; se está midiendo su peso por unidad: hasta entonces cuenta todo el peso.
+
+de: Gewicht, wenn der Autopot alle Pots getrunken hat.\nRechnung: {} jetzt − {} für die Pots = {}, das sind {} ÷ {} = {:.0} %.\nDie Pots wiegen Anzahl × Stückgewicht (Item-Daten des Spiels, bei unbekannten Pots gemessen). Voll ist das Inventar erst, wenn dieses Gewicht {:.0} % erreicht.
+en: Weight once the autopot has drunk all its pots.\nCalculation: {} now − {} for the pots = {}, that is {} ÷ {} = {:.0} %.\nThe pots weigh count × weight per piece (the game's item data, measured for unknown pots). The inventory is only full when this weight reaches {:.0} %.
+fr: Poids une fois que l'Autopot aura bu toutes les potions.\nCalcul : {} maintenant − {} pour les potions = {}, soit {} ÷ {} = {:.0} %.\nLes potions pèsent nombre × poids unitaire (données des objets du jeu, mesuré pour les potions inconnues). L'inventaire n'est plein que lorsque ce poids atteint {:.0} %.
+es: Peso cuando el Autopot se haya bebido todas las pociones.\nCálculo: {} ahora − {} de las pociones = {}, es decir {} ÷ {} = {:.0} %.\nLas pociones pesan cantidad × peso por unidad (datos de objetos del juego, medido en pociones desconocidas). El inventario solo está lleno cuando este peso llega al {:.0} %.
+
+de: ungezählt
+en: uncounted
+fr: non compté
+es: sin contar
+
+de: misst…
+en: wait…
+fr: mesure
+es: mide…
+
+de: Die Pots sind noch nicht gezählt: Sobald das Inventar im Tab mit den Tränken offen ist, steht ihr Gewicht fest (Anzahl mal Stückgewicht aus den Item-Daten des Spiels).
+en: The pots aren't counted yet: as soon as the inventory is open on the tab with the potions, their weight is known (count times weight per piece from the game's item data).
+fr: Les potions ne sont pas encore comptées : dès que l'inventaire est ouvert sur l'onglet des potions, leur poids est connu (nombre fois poids unitaire d'après les données des objets du jeu).
+es: Las pociones aún no están contadas: en cuanto el inventario esté abierto en la pestaña de las pociones, su peso se conoce (cantidad por peso por unidad según los datos de objetos del juego).
+
+de: Ein Pot ist kein Item, dessen Gewicht der Tracker kennt: Sein Stückgewicht steht fest, sobald der Autopot einen nimmt und sich das Gewicht im Inventar genau darum ändert. Bekannte Pots (Blue Herb, Blue Potion, Cheese, Red Potion und die anderen Heil- und SP-Items des Spiels) wiegen sofort Anzahl mal Stückgewicht.
+en: A pot isn't an item whose weight the tracker knows: its weight per piece is known once the autopot takes one and the inventory weight changes by exactly that. Known pots (Blue Herb, Blue Potion, Cheese, Red Potion and the game's other heal and SP items) weigh count times weight per piece right away.
+fr: Une potion n'est pas un objet dont le tracker connaît le poids : son poids unitaire est connu dès que l'Autopot en prend une et que le poids de l'inventaire change exactement d'autant. Les potions connues (Blue Herb, Blue Potion, Cheese, Red Potion et les autres objets de soin et de SP du jeu) pèsent tout de suite nombre fois poids unitaire.
+es: Una poción no es un objeto cuyo peso conozca el tracker: su peso por unidad se conoce en cuanto el Autopot toma una y el peso del inventario cambia justo eso. Las pociones conocidas (Blue Herb, Blue Potion, Cheese, Red Potion y los demás objetos de curación y SP del juego) pesan enseguida cantidad por peso por unidad.
+
+de: Skill-Leiste über Gewicht
+en: Skill bar over weight
+fr: Barre sur le poids
+es: Barra sobre el peso
+
+de: Gewicht verdeckt
+en: Weight covered
+fr: Poids masqué
+es: Peso tapado
+
+de: Gewicht nicht lesbar
+en: Weight not readable
+fr: Poids illisible
+es: Peso no legible
+
+de: Falscher Inventar-Tab
+en: Wrong inventory tab
+fr: Mauvais onglet
+es: Pestaña incorrecta
+
+de: Zeny pro Stunde aller eingeloggten Chars zusammen ({} Char).
+en: Zeny per hour of all logged-in chars together ({} char).
+fr: Zeny par heure de tous les persos connectés ensemble ({} perso).
+es: Zeny por hora de todos los pj conectados juntos ({} pj).
+
+de: Zeny pro Stunde aller eingeloggten Chars zusammen ({} Chars).
+en: Zeny per hour of all logged-in chars together ({} chars).
+fr: Zeny par heure de tous les persos connectés ensemble ({} persos).
+es: Zeny por hora de todos los pj conectados juntos ({} pj).
+
+de: \nRechnung: {} = {}.
+en: \nCalculation: {} = {}.
+fr: \nCalcul : {} = {}.
+es: \nCálculo: {} = {}.
+
+de: \nJeder Wert ist das Zeny/h dieses Chars: Wert seines Loots der letzten 15 Minuten × 4.
+en: \nEach value is that char's Zeny/h: value of its loot of the last 15 minutes × 4.
+fr: \nChaque valeur est le Zeny/h de ce perso : valeur de son butin des 15 dernières minutes × 4.
+es: \nCada valor es el Zeny/h de ese pj: valor de su botín de los últimos 15 minutos × 4.
+
+de: \nOhne Wert, zählt mit 0: {} (noch kein Loot gemessen).
+en: \nNo value, counts as 0: {} (no loot measured yet).
+fr: \nSans valeur, compte pour 0 : {} (aucun butin mesuré pour l'instant).
+es: \nSin valor, cuenta como 0: {} (aún no se ha medido botín).
+
+de: \n≈: Bei Chars, die erst kurz auf ihrer Map sind, zählt der dort früher gemessene Wert.
+en: \n≈: for chars that have only been on their map for a short while, the value measured there before counts.
+fr: \n≈ : pour les persos arrivés depuis peu sur leur map, c'est la valeur mesurée auparavant sur cette map qui compte.
+es: \n≈: para los pj que llevan poco en su mapa cuenta el valor medido antes en ese mapa.
+
+de: {} in den letzten 15 Minuten × 4 = {} pro Stunde
+en: {} in the last 15 minutes × 4 = {} per hour
+fr: {} sur les 15 dernières minutes × 4 = {} par heure
+es: {} en los últimos 15 minutos × 4 = {} por hora
+
+de: {} in 15 Minuten × 4 = {} pro Stunde
+en: {} in 15 minutes × 4 = {} per hour
+fr: {} en 15 minutes × 4 = {} par heure
+es: {} en 15 minutos × 4 = {} por hora
+
+de: {0} in den letzten {1} Minuten ÷ {1} × 60 = {2} pro Stunde
+en: {0} in the last {1} minutes ÷ {1} × 60 = {2} per hour
+fr: {0} sur les {1} dernières minutes ÷ {1} × 60 = {2} par heure
+es: {0} en los últimos {1} minutos ÷ {1} × 60 = {2} por hora
+
+de: {0} in {1} Minuten ÷ {1} × 60 = {2} pro Stunde
+en: {0} in {1} minutes ÷ {1} × 60 = {2} per hour
+fr: {0} en {1} minutes ÷ {1} × 60 = {2} par heure
+es: {0} en {1} minutos ÷ {1} × 60 = {2} por hora
+
+de: {} in den letzten 1 Stunde = {} pro Stunde
+en: {} in the last hour = {} per hour
+fr: {} sur la dernière heure = {} par heure
+es: {} en la última hora = {} por hora
+
+de: {} in 1 Stunde = {} pro Stunde
+en: {} in 1 hour = {} per hour
+fr: {} en 1 heure = {} par heure
+es: {} en 1 hora = {} por hora
+
+de: {0} in den letzten {1} Stunden ÷ {1} = {2} pro Stunde
+en: {0} in the last {1} hours ÷ {1} = {2} per hour
+fr: {0} sur les {1} dernières heures ÷ {1} = {2} par heure
+es: {0} en las últimas {1} horas ÷ {1} = {2} por hora
+
+de: {0} in {1} Stunden ÷ {1} = {2} pro Stunde
+en: {0} in {1} hours ÷ {1} = {2} per hour
+fr: {0} en {1} heures ÷ {1} = {2} par heure
+es: {0} en {1} horas ÷ {1} = {2} por hora
+
+de: HP und SP so, wie das Spiel sie zeigt: aktuell / maximal, gelesen aus den HP- und SP-Leisten oben links im Spiel (oder dem großen Basic-Information-Fenster). Nichts gerechnet. Die HP stehen rot, wenn sie unter 25 % sind.
+en: HP and SP as the game shows them: current / maximum, read from the HP and SP bars at the top left of the game (or the big Basic Information window). Nothing calculated. HP turn red below 25 %.
+fr: HP et SP tels que le jeu les affiche : actuel / maximum, lus sur les barres de HP et de SP en haut à gauche du jeu (ou dans la grande fenêtre Basic Information). Rien n'est calculé. Les HP passent en rouge sous 25 %.
+es: HP y SP tal como los muestra el juego: actual / máximo, leídos de las barras de HP y SP arriba a la izquierda del juego (o de la ventana grande Basic Information). Nada calculado. Los HP se ponen en rojo por debajo del 25 %.
+
+de: Wert des Loots aller Chars zusammen.\nRechnung: jedes aufgehobene Item × sein Preis, über alle Chars und alle Maps zusammengezählt. Preis je Item: dein eigener, sonst der Marktpreis, wenn „Marktpreise verwenden“ an ist, sonst der NPC-Preis.\nGelesen aus den Item-Meldungen („You got …“) der Kampfmeldung, gespeichert über Neustarts. „Alle Daten löschen“ auf der Zeny-Seite fängt neu an.
+en: Value of the loot of all chars together.\nCalculation: every item picked up × its price, added up over all chars and all maps. Price per item: your own, otherwise the market price if “Use market prices” is on, otherwise the NPC price.\nRead from the item messages (“You got …”) in the battle log, kept across restarts. “Delete all data” on the Zeny page starts over.
+fr: Valeur du butin de tous les persos ensemble.\nCalcul : chaque objet ramassé × son prix, additionné sur tous les persos et toutes les maps. Prix par objet : le tien, sinon le prix du marché si « Utiliser les prix du marché » est actif, sinon le prix PNJ.\nLu dans les messages d'objets (« You got … ») du journal de combat, conservé entre les redémarrages. « Supprimer toutes les données » sur la page Zeny repart de zéro.
+es: Valor del botín de todos los pj juntos.\nCálculo: cada objeto recogido × su precio, sumado en todos los pj y todos los mapas. Precio por objeto: el tuyo; si no, el precio de mercado si «Usar precios de mercado» está activo; si no, el precio del NPC.\nLeído de los mensajes de objetos («You got …») del registro de combate, guardado entre reinicios. «Borrar todos los datos» en la página Zeny empieza de cero.
+
+de: Seit {}: {}
+en: Since {}: {}
+fr: Depuis {} : {}
+es: Desde {}: {}
+
+de: Preis je Item: dein eigener (Zeny-Seite), sonst der Marktpreis, wenn „Marktpreise verwenden“ an ist, sonst der NPC-Preis (mit Overcharge +24 %, wenn an).
+en: Price per item: your own (Zeny page), otherwise the market price if “Use market prices” is on, otherwise the NPC price (with Overcharge +24 % if on).
+fr: Prix par objet : le tien (page Zeny), sinon le prix du marché si « Utiliser les prix du marché » est actif, sinon le prix PNJ (avec Overcharge +24 % si actif).
+es: Precio por objeto: el tuyo (página Zeny); si no, el precio de mercado si «Usar precios de mercado» está activo; si no, el precio del NPC (con Overcharge +24 % si está activo).
+
+de: Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.
+en: Base EXP per hour, counted from the battle log.\nCalculation: {}.\nEvery “You gained … Base EXP” line of the battle log is read and added up, nothing is extrapolated from the bar. If the char shares EXP with another char here, that char's lines which its own window missed are added.\nAlways the last 15 minutes, the same for all chars: this way the number shows the current pace, and a break or a map change shows within a few minutes. In the first 15 minutes, the time since the start of the measurement counts. “Level up in” calculates more calmly, with the last hour of hunting.
+fr: EXP de base par heure, comptée dans le journal de combat.\nCalcul : {}.\nChaque ligne « You gained … Base EXP » du journal de combat est lue et additionnée, rien n'est extrapolé depuis la barre. Si le perso partage l'EXP avec un autre perso ici, les lignes de celui-ci que sa propre fenêtre a manquées sont ajoutées.\nToujours les 15 dernières minutes, pareil pour tous les persos : ainsi le nombre montre le rythme actuel, une pause ou un changement de map se voit en quelques minutes. Pendant les 15 premières minutes, c'est le temps depuis le début de la mesure qui compte. « Niveau dans » calcule plus calmement, avec la dernière heure de chasse.
+es: EXP de base por hora, contada en el registro de combate.\nCálculo: {}.\nCada línea «You gained … Base EXP» del registro de combate se lee y se suma, nada se extrapola de la barra. Si el pj comparte EXP con otro pj de aquí, se suman las líneas de ese pj que su propia ventana se perdió.\nSiempre los últimos 15 minutos, igual para todos los pj: así el número muestra el ritmo actual, y una pausa o un cambio de mapa se nota en pocos minutos. En los primeros 15 minutos cuenta el tiempo desde el inicio de la medición. «Nivel en» calcula de forma más estable, con la última hora de caza.
+
+de: Base EXP pro Stunde, grob geschätzt: die Kampfmeldung dieses Chars zeigt keine EXP, darum misst der Tracker am EXP-Balken.\nRechnung: Der Base-Balken ist um {} Pixel gewachsen. Ein Pixel sind {} EXP (die EXP, die das ganze Level braucht, geteilt durch die Länge des Balkens in Pixeln), zusammen {} × {} = {} EXP. {}.\nDie Zeit läuft vom ersten bis zum letzten gesehenen Schritt; steht der Balken länger als üblich still, zählt die Wartezeit mit und der Wert sinkt. Ungenau, weil ein Pixel viel EXP ist: mit jedem weiteren Schritt wird es genauer. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.
+en: Base EXP per hour, roughly estimated: this char's battle log shows no EXP, so the tracker measures the EXP bar.\nCalculation: the Base bar has grown by {} pixels. One pixel is {} EXP (the EXP the whole level needs divided by the length of the bar in pixels), together {} × {} = {} EXP. {}.\nThe time runs from the first to the last step seen; if the bar stands still longer than usual, the waiting time counts too and the value drops. Imprecise because one pixel is a lot of EXP: it gets more accurate with every further step. It becomes exact as soon as the EXP messages are on in the battle log.
+fr: EXP de base par heure, estimation grossière : le journal de combat de ce perso n'affiche pas d'EXP, donc le tracker mesure la barre d'EXP.\nCalcul : la barre Base a grandi de {} pixels. Un pixel vaut {} EXP (l'EXP nécessaire pour tout le niveau divisée par la longueur de la barre en pixels), soit {} × {} = {} EXP. {}.\nLe temps court du premier au dernier pas vu ; si la barre reste immobile plus longtemps que d'habitude, l'attente compte aussi et la valeur baisse. Imprécis, car un pixel représente beaucoup d'EXP : chaque nouveau pas rend la valeur plus précise. Elle devient exacte dès que les messages d'EXP sont activés dans le journal de combat.
+es: EXP de base por hora, estimada a grandes rasgos: el registro de combate de este pj no muestra EXP, por eso el tracker mide la barra de EXP.\nCálculo: la barra Base ha crecido {} píxeles. Un píxel son {} EXP (la EXP que necesita todo el nivel dividida por la longitud de la barra en píxeles), en total {} × {} = {} EXP. {}.\nEl tiempo va del primer al último paso visto; si la barra se queda quieta más de lo habitual, la espera también cuenta y el valor baja. Impreciso porque un píxel es mucha EXP: con cada paso nuevo es más exacto. Será exacto en cuanto los mensajes de EXP estén activados en el registro de combate.
+
+de: Base EXP pro Stunde: {}.
+en: Base EXP per hour: {}.
+fr: EXP de base par heure : {}.
+es: EXP de base por hora: {}.
+
+de: Misst noch: die Kampfmeldung dieses Chars zeigt keine EXP, darum schätzt der Tracker über den EXP-Balken. Bisher {} von {} nötigen Pixel-Schritten des Base-Balkens gesehen.\nDann: gewachsene Pixel × EXP pro Pixel ÷ Zeit. Exakt wird es, sobald die EXP-Meldungen in der Kampfmeldung an sind.
+en: Still measuring: this char's battle log shows no EXP, so the tracker estimates from the EXP bar. So far {} of the {} needed pixel steps of the Base bar seen.\nThen: pixels grown × EXP per pixel ÷ time. It becomes exact as soon as the EXP messages are on in the battle log.
+fr: Mesure en cours : le journal de combat de ce perso n'affiche pas d'EXP, donc le tracker estime via la barre d'EXP. Jusqu'ici {} des {} pas de pixel nécessaires de la barre Base ont été vus.\nEnsuite : pixels gagnés × EXP par pixel ÷ temps. La valeur devient exacte dès que les messages d'EXP sont activés dans le journal de combat.
+es: Midiendo todavía: el registro de combate de este pj no muestra EXP, por eso el tracker estima con la barra de EXP. Hasta ahora se han visto {} de los {} pasos de píxel necesarios de la barra Base.\nDespués: píxeles crecidos × EXP por píxel ÷ tiempo. Será exacto en cuanto los mensajes de EXP estén activados en el registro de combate.
+
+de: Misst noch: die erste Zahl kommt nach etwa 2 Minuten Hunten.\nDann: die EXP aller Zeilen der Kampfmeldung zusammengezählt ÷ Minuten × 60, ab 15 Minuten immer die EXP der letzten 15 Minuten × 4.
+en: Still measuring: the first number comes after about 2 minutes of hunting.\nThen: the EXP of all battle log lines added up ÷ minutes × 60, from 15 minutes on always the EXP of the last 15 minutes × 4.
+fr: Mesure en cours : le premier nombre arrive après environ 2 minutes de chasse.\nEnsuite : l'EXP de toutes les lignes du journal de combat additionnée ÷ minutes × 60, à partir de 15 minutes toujours l'EXP des 15 dernières minutes × 4.
+es: Midiendo todavía: el primer número llega tras unos 2 minutos de caza.\nDespués: la EXP de todas las líneas del registro de combate sumada ÷ minutos × 60; a partir de 15 minutos, siempre la EXP de los últimos 15 minutos × 4.
+
+de: \n≈: Über die Hälfte dieser EXP sind Wiederholungen. Tötet der Char dasselbe Monster kurz hintereinander, zeigt die Kampfmeldung nur eine Zeile; der Tracker zählt die übrigen dazu, so weit der EXP-Balken Platz dafür hat.
+en: \n≈: more than half of this EXP are repeats. If the char kills the same monster several times in quick succession, the battle log shows only one line; the tracker adds the others as far as the EXP bar leaves room for them.
+fr: \n≈ : plus de la moitié de cette EXP sont des répétitions. Si le perso tue le même monstre plusieurs fois de suite, le journal de combat n'affiche qu'une ligne ; le tracker ajoute les autres, dans la mesure où la barre d'EXP leur laisse de la place.
+es: \n≈: más de la mitad de esta EXP son repeticiones. Si el pj mata el mismo monstruo varias veces seguidas, el registro de combate muestra solo una línea; el tracker suma las demás en la medida en que la barra de EXP deja sitio para ellas.
+
+de: \nDie Kampfmeldung verpasst Zeilen (der Balken ist weiter gerückt, als die gelesenen Zeilen ergeben): die Zahl zeigt nur, was gelesen wurde, und ist eher zu niedrig.
+en: \nThe battle log misses lines (the bar moved further than the lines read add up to): the number only shows what was read and is rather too low.
+fr: \nLe journal de combat manque des lignes (la barre a avancé plus que ne le donnent les lignes lues) : le nombre ne montre que ce qui a été lu et est plutôt trop bas.
+es: \nEl registro de combate se salta líneas (la barra avanzó más de lo que suman las líneas leídas): el número muestra solo lo leído y más bien se queda corto.
+
+de: Base-Level {}.
+en: Base level {}.
+fr: Niveau de base {}.
+es: Nivel base {}.
+
+de: aus dem Charakterfenster gelesen, auf 0,1 % genau
+en: read from the character window, accurate to 0.1 %
+fr: lu dans la fenêtre du personnage, précis à 0,1 %
+es: leído de la ventana del personaje, con precisión de 0,1 %
+
+de: {} gefüllte Pixel ÷ {} Pixel Länge des Balkens = {}
+en: {} filled pixels ÷ {} pixels length of the bar = {}
+fr: {} pixels remplis ÷ {} pixels de longueur de barre = {}
+es: {} píxeles llenos ÷ {} píxeles de longitud de la barra = {}
+
+de: gefüllte Pixel des Base-Balkens ÷ seine Länge in Pixeln
+en: filled pixels of the Base bar ÷ its length in pixels
+fr: pixels remplis de la barre Base ÷ sa longueur en pixels
+es: píxeles llenos de la barra Base ÷ su longitud en píxeles
+
+de: {}Der Base-Balken ist zu {} gefüllt.\nRechnung: {}.
+en: {}The Base bar is {} full.\nCalculation: {}.
+fr: {}La barre Base est remplie à {}.\nCalcul : {}.
+es: {}La barra Base está llena al {}.\nCálculo: {}.
+
+de: {}Der Base-Balken ist zu etwa {} gefüllt. Sein Ende ist im Spiel verdeckt (Chat-Eingabezeile).\nRechnung: zuletzt gesehener Stand + seitdem gezählte EXP ÷ EXP des ganzen Levels.{}
+en: {}The Base bar is about {} full. Its end is covered in the game (chat input line).\nCalculation: last level seen + EXP counted since ÷ EXP of the whole level.{}
+fr: {}La barre Base est remplie à environ {}. Sa fin est masquée dans le jeu (ligne de saisie du chat).\nCalcul : dernier état vu + EXP comptée depuis ÷ EXP du niveau entier.{}
+es: {}La barra Base está llena aproximadamente al {}. Su final está tapado en el juego (línea de escritura del chat).\nCálculo: último estado visto + EXP contada desde entonces ÷ EXP del nivel entero.{}
+
+de: {}Das Ende des Base-Balkens ist verdeckt: zu sehen ist nur, dass er über {:.0} % gefüllt ist.
+en: {}The end of the Base bar is covered: all that can be seen is that it is more than {:.0} % full.
+fr: {}La fin de la barre Base est masquée : on voit seulement qu'elle est remplie à plus de {:.0} %.
+es: {}El final de la barra Base está tapado: solo se ve que está llena a más del {:.0} %.
+
+de: {}Der Base-Balken ist noch nicht gelesen.
+en: {}The Base bar hasn't been read yet.
+fr: {}La barre Base n'a pas encore été lue.
+es: {}La barra Base aún no se ha leído.
+
+de: Fortschritt des Job-Levels pro Stunde, in Prozent eines Job-Levels.\nRechnung: {}.\nGemessen am Job-Balken. Gezählt wird nur Jagdzeit: Pausen ohne Kampf lässt die Messung aus.
+en: Progress of the Job level per hour, in percent of one Job level.\nCalculation: {}.\nMeasured on the Job bar. Only hunting time counts: the measurement skips breaks without fighting.
+fr: Progression du niveau Job par heure, en pourcentage d'un niveau Job.\nCalcul : {}.\nMesurée sur la barre Job. Seul le temps de chasse compte : la mesure ignore les pauses sans combat.
+es: Progreso del nivel Job por hora, en porcentaje de un nivel Job.\nCálculo: {}.\nMedido en la barra Job. Solo cuenta el tiempo de caza: la medición omite las pausas sin combate.
+
+de: Job-Balken +{}
+en: Job bar +{}
+fr: Barre Job +{}
+es: Barra Job +{}
+
+de: Fortschritt des Job-Levels pro Stunde, in Prozent eines Job-Levels: +{}.\nRechnung: gewachsene Pixel des Job-Balkens ÷ seine Länge in Pixeln ÷ Zeit, wie die Schätzung der Base EXP ohne Kampfmeldung.
+en: Progress of the Job level per hour, in percent of one Job level: +{}.\nCalculation: grown pixels of the Job bar ÷ its length in pixels ÷ time, like the estimate of Base EXP without a battle log.
+fr: Progression du niveau Job par heure, en pourcentage d'un niveau Job : +{}.\nCalcul : pixels gagnés de la barre Job ÷ sa longueur en pixels ÷ temps, comme l'estimation de l'EXP de base sans journal de combat.
+es: Progreso del nivel Job por hora, en porcentaje de un nivel Job: +{}.\nCálculo: píxeles crecidos de la barra Job ÷ su longitud en píxeles ÷ tiempo, como la estimación de la EXP base sin registro de combate.
+
+de: Misst noch: kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.\nDann: Zunahme des Job-Balkens in Prozent ÷ Jagdzeit × 60 Minuten.
+en: Still measuring: comes after 90 seconds of hunting, once the Job bar has grown a few pixels.\nThen: growth of the Job bar in percent ÷ hunting time × 60 minutes.
+fr: Mesure en cours : arrive après 90 secondes de chasse, dès que la barre Job a grandi de quelques pixels.\nEnsuite : progression de la barre Job en pourcentage ÷ temps de chasse × 60 minutes.
+es: Midiendo todavía: llega tras 90 segundos de caza, en cuanto la barra Job haya crecido unos píxeles.\nDespués: aumento de la barra Job en porcentaje ÷ tiempo de caza × 60 minutos.
+
+de: Gewicht aus dem Inventar (Alt+E) oder dem großen Basic-Information-Fenster: noch nicht gelesen.
+en: Weight from the inventory (Alt+E) or the big Basic Information window: not read yet.
+fr: Poids de l'inventaire (Alt+E) ou de la grande fenêtre Basic Information : pas encore lu.
+es: Peso del inventario (Alt+E) o de la ventana grande Basic Information: aún no leído.
+
+de: Gewicht {}, aktuell und maximal.\nRechnung: {} ÷ {} = {:.0} %.\nGelb ab {:.0} %, rot ab {:.0} % (Vollwarnung), voll für den Autohunt bei {:.0} %.
+en: Weight {}, current and maximum.\nCalculation: {} ÷ {} = {:.0} %.\nYellow from {:.0} %, red from {:.0} % (full warning), full for the autohunt at {:.0} %.
+fr: Poids {}, actuel et maximum.\nCalcul : {} ÷ {} = {:.0} %.\nJaune à partir de {:.0} %, rouge à partir de {:.0} % (alerte inventaire plein), plein pour l'Autohunt à {:.0} %.
+es: Peso {}, actual y máximo.\nCálculo: {} ÷ {} = {:.0} %.\nAmarillo desde el {:.0} %, rojo desde el {:.0} % (aviso de lleno), lleno para el Autohunt al {:.0} %.
+
+de: aus dem Basic-Information-Fenster
+en: from the Basic Information window
+fr: de la fenêtre Basic Information
+es: de la ventana Basic Information
+
+de: aus dem Inventar
+en: from the inventory
+fr: de l'inventaire
+es: del inventario
+
+de: \n{}. Im Pots-Modus richtet sich die Farbe nach dem Gewicht ohne Pots: was der Autopot trinkt, füllt das Inventar nicht.
+en: \n{}. In pots mode the colour follows the weight without pots: what the autopot drinks doesn't fill the inventory.
+fr: \n{}. En mode potions, la couleur suit le poids sans potions : ce que l'Autopot boit ne remplit pas l'inventaire.
+es: \n{}. En modo pociones el color sigue el peso sin pociones: lo que bebe el Autopot no llena el inventario.
+
+de: über {:.0} %
+en: over {:.0} %
+fr: plus de {:.0} %
+es: más del {:.0} %
+
+de: Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.
+en: Picks up nothing while farming: the weight doesn't rise. So the inventory doesn't fill up.
+fr: Ne ramasse rien pendant le farm : le poids n'augmente pas. L'inventaire ne se remplit donc pas.
+es: No recoge nada al farmear: el peso no sube. Por eso el inventario no se llena.
+
+de: Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.
+en: Loot is switched off for this char (“Loot” switch in the overview): it picks up nothing, the inventory doesn't fill up.
+fr: Le loot est désactivé pour ce perso (interrupteur « Loot » dans la vue d'ensemble) : il ne ramasse rien, l'inventaire ne se remplit pas.
+es: El loot está desactivado para este pj (interruptor «Loot» en la vista general): no recoge nada, el inventario no se llena.
+
+de: Loot an: der Char hebt beim Farmen Items auf.\nAusschalten für Chars, die nichts looten (z. B. Leecher): dann keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.
+en: Loot on: the char picks up items while farming.\nSwitch it off for chars that loot nothing (e.g. leechers): then no hints about item messages, a closed inventory or an unreadable weight, no “inventory full” forecast and no emptying. Pots and converters are still counted.
+fr: Loot actif : le perso ramasse des objets pendant le farm.\nÀ désactiver pour les persos qui ne lootent rien (p. ex. les leechers) : alors pas d'indications sur les messages d'objets, l'inventaire fermé ou le poids illisible, pas de prévision « inventaire plein » ni de vidage. Les potions et les Converters restent comptés.
+es: Loot activado: el pj recoge objetos al farmear.\nDesactívalo para pj que no lootean nada (p. ej. leechers): entonces no hay avisos sobre mensajes de objetos, inventario cerrado o peso ilegible, ni previsión de «inventario lleno» ni vaciado. Las pociones y los Converters se siguen contando.
+
+de: Loot aus: der Char hebt nichts auf. Keine Hinweise zu Item-Meldungen, geschlossenem Inventar oder unlesbarem Gewicht, keine Vorhersage „Inventar voll“ und kein Entleeren. Pots und Converter zählen weiter.\nEinschalten, sobald er wieder lootet.
+en: Loot off: the char picks up nothing. No hints about item messages, a closed inventory or an unreadable weight, no “inventory full” forecast and no emptying. Pots and converters are still counted.\nSwitch it on as soon as it loots again.
+fr: Loot désactivé : le perso ne ramasse rien. Pas d'indications sur les messages d'objets, l'inventaire fermé ou le poids illisible, pas de prévision « inventaire plein » ni de vidage. Les potions et les Converters restent comptés.\nÀ réactiver dès qu'il loote à nouveau.
+es: Loot desactivado: el pj no recoge nada. No hay avisos sobre mensajes de objetos, inventario cerrado o peso ilegible, ni previsión de «inventario lleno» ni vaciado. Las pociones y los Converters se siguen contando.\nActívalo en cuanto vuelva a lootear.
+
+de: Messung neu starten: Kills, Kills/h und Zeny/h dieses Chars zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.
+en: Restart measurement: this char's Kills, Kills/h and Zeny/h count from now on, as after a map change. The totals keep running.\nClick once, then again within 10 seconds.
+fr: Relancer la mesure : les Kills, Kills/h et Zeny/h de ce perso comptent à partir de maintenant, comme après un changement de map. Les totaux continuent.\nClique une fois, puis une seconde fois dans les 10 secondes.
+es: Reiniciar medición: los Kills, Kills/h y Zeny/h de este pj cuentan desde ahora, como tras un cambio de mapa. Los totales siguen corriendo.\nHaz clic una vez y otra vez en menos de 10 segundos.
+
+de: Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.
+en: Autohunt is off: the char picks up nothing, the inventory doesn't fill up.
+fr: L'Autohunt est désactivé : le perso ne ramasse rien, l'inventaire ne se remplit pas.
+es: El Autohunt está desactivado: el pj no recoge nada, el inventario no se llena.
+
+de: Beim üblichen Tempo des Autopots ist es in etwa {} wieder darunter, dann hebt er wieder auf.
+en: At the autopot's usual pace it will be below again in about {}, then it picks up again.
+fr: Au rythme habituel de l'Autopot, il repassera en dessous dans environ {}, puis il ramassera à nouveau.
+es: Al ritmo habitual del Autopot volverá a estar por debajo en unos {}, y entonces volverá a recoger.
+
+de: Wie schnell der Autopot die Pots trinkt, ist noch nicht gemessen.
+en: How fast the autopot drinks the pots hasn't been measured yet.
+fr: La vitesse à laquelle l'Autopot boit les potions n'est pas encore mesurée.
+es: Aún no se ha medido lo rápido que el Autopot se bebe las pociones.
+
+de: Voll durch die Pots: mit ihnen wiegt das Inventar {} von {} ({:.0} %), über der Grenze von {:.0} %. Darüber hebt der Autohunt nichts auf. Die Pots wiegen {}, ohne sie wären es {} ({:.0} %).\n{}\nDamit er sofort wieder aufhebt: {} weniger tragen, etwa Pots ins Lager bringen.
+en: Full because of the pots: with them the inventory weighs {} of {} ({:.0} %), over the limit of {:.0} %. Above it the autohunt picks up nothing. The pots weigh {}, without them it would be {} ({:.0} %).\n{}\nTo make it pick up again right away: carry {} less, e.g. take pots to storage.
+fr: Plein à cause des potions : avec elles, l'inventaire pèse {} sur {} ({:.0} %), au-dessus de la limite de {:.0} %. Au-delà, l'Autohunt ne ramasse rien. Les potions pèsent {}, sans elles ce serait {} ({:.0} %).\n{}\nPour qu'il ramasse de nouveau tout de suite : porter {} de moins, par exemple mettre des potions à l'entrepôt.
+es: Lleno por las pociones: con ellas el inventario pesa {} de {} ({:.0} %), por encima del límite del {:.0} %. Por encima el Autohunt no recoge nada. Las pociones pesan {}, sin ellas serían {} ({:.0} %).\n{}\nPara que vuelva a recoger enseguida: llevar {} menos, por ejemplo dejar pociones en el almacén.
+
+de: Zunahme in dieser Sitzung: {} pro Stunde (für diese Map gibt es noch keine Daten von früher).
+en: Gain in this session: {} per hour (there's no earlier data for this map yet).
+fr: Hausse pendant cette session : {} par heure (pas encore de données antérieures pour cette map).
+es: Aumento en esta sesión: {} por hora (aún no hay datos anteriores de este mapa).
+
+de: Zunahme {} pro Stunde: {} {} auf dieser Map, verrechnet mit den letzten {:.0} Minuten. Die früheren Daten zählen wie {} Stunden Messung, die aktuellen mit ihrer Dauer, jetzt also zu {:.0} %: Loot kommt in Schüben, eine kurze Messung allein schwankt zu stark. Je länger auf einer Map gefarmt wurde, desto genauer wird der Wert.
+en: Gain {} per hour: {} of {} on this map, blended with the last {:.0} minutes. The earlier data counts like {} hours of measurement, the current data with its duration, so right now at {:.0} %: loot comes in bursts, and a short measurement alone varies too much. The longer a map has been farmed, the more accurate the value.
+fr: Hausse de {} par heure : {} de {} sur cette map, combinées avec les {:.0} dernières minutes. Les données antérieures comptent comme {} heures de mesure, les actuelles selon leur durée, donc actuellement à {:.0} % : le butin arrive par vagues, une mesure courte seule varie trop. Plus une map a été farmée longtemps, plus la valeur est précise.
+es: Aumento de {} por hora: {} de {} en este mapa, combinados con los últimos {:.0} minutos. Los datos anteriores cuentan como {} horas de medición, los actuales según su duración, así que ahora al {:.0} %: el botín llega a rachas y una medición corta sola varía demasiado. Cuanto más tiempo se haya farmeado un mapa, más exacto es el valor.
+
+de: Daten von {}
+en: data from {}
+fr: données de {}
+es: datos de {}
+
+de: Daten aller Chars
+en: data from all chars
+fr: données de tous les persos
+es: datos de todos los pj
+
+de: Geschätzt aus {} Daten von {} auf dieser Map: {} pro Stunde. Ab 2 Minuten fließt die aktuelle Zunahme mit ein.
+en: Estimated from {} of data from {} on this map: {} per hour. From 2 minutes on, the current gain is included.
+fr: Estimé à partir de {} de données de {} sur cette map : {} par heure. À partir de 2 minutes, la hausse actuelle est prise en compte.
+es: Estimado a partir de {} de datos de {} en este mapa: {} por hora. A partir de 2 minutos se incluye el aumento actual.
+
+de: Geschätzt aus {} Daten aller Chars auf dieser Map: {} pro Stunde. Ab 2 Minuten fließt die aktuelle Zunahme mit ein.
+en: Estimated from {} of data from all chars on this map: {} per hour. From 2 minutes on, the current gain is included.
+fr: Estimé à partir de {} de données de tous les persos sur cette map : {} par heure. À partir de 2 minutes, la hausse actuelle est prise en compte.
+es: Estimado a partir de {} de datos de todos los pj en este mapa: {} por hora. A partir de 2 minutos se incluye el aumento actual.
+
+de: Noch keine Daten: auf bekannten Maps sofort, sonst nach 10 Minuten Autohunt.
+en: No data yet: on known maps right away, otherwise after 10 minutes of autohunt.
+fr: Pas encore de données : immédiatement sur les maps connues, sinon après 10 minutes d'Autohunt.
+es: Aún no hay datos: en mapas conocidos enseguida; si no, tras 10 minutos de Autohunt.
+
+de: \nPots-Modus: voll erst, wenn das Gewicht ohne die Pots die Grenze erreicht. Ohne Pots {} ({:.0} %), bis zur Grenze noch {} frei. Die Pots wiegen {:.0}; was der Autopot trinkt, füllt das Inventar nicht. Die Zunahme oben ist nur, was er aufhebt: Pots, die er dazubekommt (etwa aus dem Lager), zählen nicht.
+en: \nPots mode: only full when the weight without the pots reaches the limit. Without pots {} ({:.0} %), {} left until the limit. The pots weigh {:.0}; what the autopot drinks doesn't fill the inventory. The gain above is only what it picks up: pots it gets on top (e.g. from storage) don't count.
+fr: \nMode potions : plein seulement quand le poids sans les potions atteint la limite. Sans potions {} ({:.0} %), encore {} de libre jusqu'à la limite. Les potions pèsent {:.0} ; ce que l'Autopot boit ne remplit pas l'inventaire. La hausse ci-dessus ne concerne que ce qu'il ramasse : les potions qu'il reçoit en plus (p. ex. de l'entrepôt) ne comptent pas.
+es: \nModo pociones: lleno solo cuando el peso sin las pociones llega al límite. Sin pociones {} ({:.0} %), quedan {} libres hasta el límite. Las pociones pesan {:.0}; lo que bebe el Autopot no llena el inventario. El aumento de arriba es solo lo que recoge: las pociones que recibe además (p. ej. del almacén) no cuentan.
+
+de: \nMit eingerechnet: die Pots des Autopots wiegen {:.0} und werden mit etwa {:.0} pro Stunde verbraucht. Das macht Gewicht frei, bis sie alle sind.
+en: \nIncluded: the autopot's pots weigh {:.0} and are used at about {:.0} per hour. That frees weight until they're gone.
+fr: \nPris en compte : les potions de l'Autopot pèsent {:.0} et sont consommées à environ {:.0} par heure. Cela libère du poids jusqu'à ce qu'elles soient épuisées.
+es: \nIncluido: las pociones del Autopot pesan {:.0} y se consumen a unas {:.0} por hora. Eso libera peso hasta que se acaban.
+
+de: Zeit bis {:.0} % Gewicht, ab da gilt das Inventar für den Autohunt als voll. Die Vollwarnung kommt schon bei {:.0} %, ab 90 % kann der Char nicht mehr casten.\n{}{}{}
+en: Time until {:.0} % weight; from there on the inventory counts as full for the autohunt. The full warning already comes at {:.0} %, from 90 % on the char can't cast any more.\n{}{}{}
+fr: Temps jusqu'à {:.0} % de poids ; à partir de là, l'inventaire est considéré comme plein pour l'Autohunt. L'alerte inventaire plein arrive dès {:.0} %, à partir de 90 % le perso ne peut plus lancer de sorts.\n{}{}{}
+es: Tiempo hasta el {:.0} % de peso; a partir de ahí el inventario cuenta como lleno para el Autohunt. El aviso de lleno llega ya al {:.0} %; desde el 90 % el pj ya no puede lanzar habilidades.\n{}{}{}
+
+de: Gewicht ohne Pots
+en: weight without pots
+fr: poids sans potions
+es: peso sin pociones
+
+de: Gewicht jetzt
+en: weight now
+fr: poids actuel
+es: peso actual
+
+de: Rechnung: Grenze {} ({:.0} % von {}) − {} {} = {} frei.
+en: Calculation: limit {} ({:.0} % of {}) − {} {} = {} free.
+fr: Calcul : limite {} ({:.0} % de {}) − {} {} = {} de libre.
+es: Cálculo: límite {} ({:.0} % de {}) − {} {} = {} libre.
+
+de: Das Gewicht steigt hier nicht, also kein Ende in Sicht.
+en: The weight doesn't rise here, so no end in sight.
+fr: Le poids n'augmente pas ici, donc pas de fin en vue.
+es: El peso no sube aquí, así que no hay final a la vista.
+
+de: {} ÷ {} Zunahme pro Stunde = {}.
+en: {} ÷ {} gain per hour = {}.
+fr: {} ÷ {} de hausse par heure = {}.
+es: {} ÷ {} de aumento por hora = {}.
+
+de: die Pots, die der Autopot noch trinkt, machen Gewicht frei, bis sie alle sind
+en: the pots the autopot is still drinking free weight until they're gone
+fr: les potions que l'Autopot boit encore libèrent du poids jusqu'à ce qu'elles soient épuisées
+es: las pociones que el Autopot aún bebe liberan peso hasta que se acaban
+
+de: die Zeit wird nach früheren Prognosen korrigiert (siehe unten)
+en: the time is corrected by earlier forecasts (see below)
+fr: le temps est corrigé d'après les prévisions précédentes (voir plus bas)
+es: el tiempo se corrige según previsiones anteriores (ver abajo)
+
+de: {}, und {}
+en: {}, and {}
+fr: {}, et {}
+es: {}, y {}
+
+de: Angezeigt {}: {}.
+en: Shown: {}, because {}.
+fr: Affiché : {}, car {}.
+es: Se muestra {}, porque {}.
+
+de: Fenster im Spiel (Inventar, Ausrüstung o. ä.) liegen über dem Char und verdecken {:.0} % des Bereichs, in dem die HP-Leisten seiner Monster erscheinen. Die Fenster dürfen offen bleiben, nur nicht direkt unter dem Char: zur Seite schieben, dann zählt der Tracker wieder die eigenen Kills.
+en: Game windows (inventory, equipment or similar) lie over the char and cover {:.0} % of the area where the HP bars of its monsters appear. The windows may stay open, just not right under the char: move them aside, then the tracker counts its own kills again.
+fr: Des fenêtres du jeu (inventaire, équipement, etc.) recouvrent le perso et masquent {:.0} % de la zone où apparaissent les barres de HP de ses monstres. Les fenêtres peuvent rester ouvertes, mais pas juste sous le perso : déplace-les, et le tracker comptera de nouveau ses propres kills.
+es: Hay ventanas del juego (inventario, equipo o similares) encima del pj que tapan el {:.0} % de la zona donde aparecen las barras de HP de sus monstruos. Las ventanas pueden seguir abiertas, pero no justo debajo del pj: apártalas y el tracker volverá a contar sus propios kills.
+
+de: aus den eigenen EXP-Meldungen: der Char teilt EXP mit keinem anderen Char hier (allein auf der Map oder außer Reichweite der anderen), jede Meldung ist also ein Monster, das er getötet hat, auch mit einem Schlag
+en: from its own EXP messages: the char shares EXP with no other char here (alone on the map or out of range of the others), so every message is a monster it killed, even with one hit
+fr: à partir de ses propres messages d'EXP : le perso ne partage l'EXP avec aucun autre perso ici (seul sur la map ou hors de portée des autres), chaque message est donc un monstre qu'il a tué, même en un coup
+es: a partir de sus propios mensajes de EXP: el pj no comparte EXP con ningún otro pj de aquí (solo en el mapa o fuera del alcance de los demás), así que cada mensaje es un monstruo que ha matado, incluso de un golpe
+
+de: als Party-Kills aus den EXP-Meldungen: der Char teilt EXP mit {}, jede Meldung ist ein Monster, das einer von ihnen getötet hat. Seine eigenen Kills über die HP-Leisten sind hier nicht verlässlich, {} (Leisten von {} Monstern gesehen)
+en: as party kills from the EXP messages: the char shares EXP with {}, every message is a monster one of them killed. Its own kills via the HP bars aren't reliable here, {} (bars of {} monsters seen)
+fr: comme kills de groupe à partir des messages d'EXP : le perso partage l'EXP avec {}, chaque message est un monstre tué par l'un d'eux. Ses propres kills via les barres de HP ne sont pas fiables ici, {} (barres de {} monstres vues)
+es: como kills de grupo a partir de los mensajes de EXP: el pj comparte EXP con {}, cada mensaje es un monstruo que mató uno de ellos. Sus propios kills por las barras de HP no son fiables aquí, {} (barras de {} monstruos vistas)
+
+de: anderen Chars
+en: other chars
+fr: d'autres persos
+es: otros pj
+
+de: Fenster verdecken seine Kämpfe
+en: windows cover its fights
+fr: des fenêtres masquent ses combats
+es: hay ventanas que tapan sus combates
+
+de: er trifft selbst kaum Monster (etwa als Support)
+en: it hardly hits monsters itself (e.g. as support)
+fr: il ne frappe lui-même presque aucun monstre (p. ex. en support)
+es: apenas golpea monstruos él mismo (p. ej. como apoyo)
+
+de: über die HP-Leisten der Monster: das Spiel zeigt sie nur dem Char, der das Monster getroffen hat, jedes zählt einmal. Nur eigene Kills, keine der Party. Monster, die vom ersten Treffer sterben, bekommen keine Leiste und fehlen
+en: via the monsters' HP bars: the game shows them only to the char that hit the monster, each counts once. Only its own kills, none of the party. Monsters that die from the first hit get no bar and are missing
+fr: via les barres de HP des monstres : le jeu ne les montre qu'au perso qui a frappé le monstre, chacun compte une fois. Seulement ses propres kills, aucun du groupe. Les monstres qui meurent au premier coup n'ont pas de barre et manquent
+es: por las barras de HP de los monstruos: el juego solo se las muestra al pj que golpeó al monstruo, cada uno cuenta una vez. Solo sus propios kills, ninguno del grupo. Los monstruos que mueren al primer golpe no tienen barra y faltan
+
+de: (er teilt EXP mit {}, deshalb zählen seine EXP-Meldungen nicht als seine Kills)
+en: (it shares EXP with {}, so its EXP messages don't count as its kills)
+fr: (il partage l'EXP avec {}, donc ses messages d'EXP ne comptent pas comme ses kills)
+es: (comparte EXP con {}, por eso sus mensajes de EXP no cuentan como sus kills)
+
+de: (seit {}, {})
+en: (since {}, {})
+fr: (depuis {}, {})
+es: (desde {}, {})
+
+de: seit {}
+en: since {}
+fr: depuis {}
+es: desde {}
+
+de: Party-Kills
+en: Party kills
+fr: Kills de groupe
+es: Kills de grupo
+
+de: Rechnung pro Stunde: {}.
+en: Calculation per hour: {}.
+fr: Calcul par heure : {}.
+es: Cálculo por hora: {}.
+
+de: {} pro Stunde.
+en: {} per hour.
+fr: {} par heure.
+es: {} por hora.
+
+de: Kills pro Stunde kommen nach 90 Sekunden: dann die Kills seit Beginn ÷ Minuten × 60, ab 15 Minuten immer die Kills der letzten 15 Minuten × 4.
+en: Kills per hour come after 90 seconds: then the kills since the start ÷ minutes × 60, from 15 minutes on always the kills of the last 15 minutes × 4.
+fr: Les kills par heure arrivent après 90 secondes : ensuite les kills depuis le début ÷ minutes × 60, à partir de 15 minutes toujours les kills des 15 dernières minutes × 4.
+es: Los kills por hora llegan tras 90 segundos: entonces los kills desde el inicio ÷ minutos × 60; a partir de 15 minutos, siempre los kills de los últimos 15 minutos × 4.
+
+de: , im Schnitt {} pro Stunde
+en: , on average {} per hour
+fr: , en moyenne {} par heure
+es: , de media {} por hora
+
+de: \nAchtung: {}
+en: \nWarning: {}
+fr: \nAttention : {}
+es: \nAtención: {}
+
+de: Party
+en: Party
+fr: Groupe
+es: Grupo
+
+de: {} {} in dieser Messung{}.\n{}\nGesamt seit Beginn der Aufzeichnung: {} in {} Zählzeit{}.\nGezählt {}.{}
+en: {} {} in this measurement{}.\n{}\nTotal since the recording began: {} in {} of counting time{}.\nCounted {}.{}
+fr: {} {} dans cette mesure{}.\n{}\nTotal depuis le début de l'enregistrement : {} en {} de comptage{}.\nComptés {}.{}
+es: {} {} en esta medición{}.\n{}\nTotal desde el inicio del registro: {} en {} de tiempo contado{}.\nContados {}.{}
+
+de: Kills werden gezählt, sobald der Client sichtbar ist (nicht minimiert).
+en: Kills are counted as soon as the client is visible (not minimized).
+fr: Les kills sont comptés dès que le client est visible (pas réduit).
+es: Los kills se cuentan en cuanto el cliente esté visible (no minimizado).
+
+de: Messung läuft seit {}{}: Kills, Kills pro Stunde und Zeny/h zählen ab hier.\nEine neue Messung beginnt bei jedem Mapwechsel und mit „Messung neu starten“ (Kreispfeil rechts in der Zeile des Chars oder oben in seiner Ansicht). Die Gesamtwerte laufen weiter, „Map gesamt“ bis zu einem längeren Mapwechsel.
+en: Measurement running since {}{}: Kills, kills per hour and Zeny/h count from here.\nA new measurement starts with every map change and with “Restart measurement” (circular arrow on the right of the char's row or at the top of its view). The totals keep running, “Map total” until a longer map change.
+fr: Mesure en cours depuis {}{} : les Kills, les kills par heure et le Zeny/h comptent à partir d'ici.\nUne nouvelle mesure commence à chaque changement de map et avec « Relancer la mesure » (flèche circulaire à droite dans la ligne du perso ou en haut de sa vue). Les totaux continuent, « Total map » jusqu'à un changement de map plus long.
+es: Medición en curso desde {}{}: los Kills, los kills por hora y el Zeny/h cuentan desde aquí.\nUna nueva medición empieza con cada cambio de mapa y con «Reiniciar medición» (flecha circular a la derecha en la fila del pj o arriba en su vista). Los totales siguen corriendo; «Total del mapa» hasta un cambio de mapa más largo.
+
+de: \nZeny/h misst seit {}.
+en: \nZeny/h has been measuring for {}.
+fr: \nLe Zeny/h mesure depuis {}.
+es: \nEl Zeny/h mide desde hace {}.
+
+de: Map gesamt
+en: Map total
+fr: Total map
+es: Total del mapa
+
+de: auf {}
+en: on {}
+fr: sur {}
+es: en {}
+
+de: {} in {} Zählzeit (pro Stunde ab 5 Minuten)
+en: {} in {} of counting time (per hour from 5 minutes)
+fr: {} en {} de comptage (par heure à partir de 5 minutes)
+es: {} en {} de tiempo contado (por hora a partir de 5 minutos)
+
+de: {} in {} Farmzeit (pro Stunde ab 5 Minuten)
+en: {} in {} of farming time (per hour from 5 minutes)
+fr: {} en {} de farm (par heure à partir de 5 minutes)
+es: {} en {} de farmeo (por hora a partir de 5 minutos)
+
+de: Auf {} seit {} Uhr: was der Char dort bekommen hat, daneben der Durchschnitt pro Stunde (Summe ÷ gezählte Zeit).\nKills: {}. Nur die eigenen des Chars, gezählt wird die Zeit, in der Kills gezählt werden konnten.\nZeny: {}. Farmzeit = Autohunt an und Item-Meldungen gelesen. {}\nEin kurzer Abstecher auf eine andere Map (Lager, Tod, Pots kaufen) setzt nichts zurück und zählt nicht mit. Erst wenn der Char {} Minuten am Stück nicht auf {} ist, beginnt die Summe neu, auf der Map, auf der er dann ist, mit dem, was er dort seit seiner Ankunft bekommen hat.
+en: On {} since {}: what the char got there, beside it the average per hour (sum ÷ counted time).\nKills: {}. Only the char's own; the time counted is the time in which kills could be counted.\nZeny: {}. Farming time = autohunt on and item messages read. {}\nA short trip to another map (storage, death, buying pots) resets nothing and isn't counted. Only when the char spends {} minutes in a row off {} does the sum start over, on the map it is on then, with what it got there since it arrived.
+fr: Sur {} depuis {} : ce que le perso y a obtenu, à côté la moyenne par heure (somme ÷ temps compté).\nKills : {}. Seulement ceux du perso ; le temps compté est celui pendant lequel les kills ont pu être comptés.\nZeny : {}. Temps de farm = Autohunt actif et messages d'objets lus. {}\nUn bref détour par une autre map (entrepôt, mort, achat de potions) ne remet rien à zéro et n'est pas compté. Ce n'est que lorsque le perso passe {} minutes d'affilée hors de {} que la somme recommence, sur la map où il se trouve alors, avec ce qu'il y a obtenu depuis son arrivée.
+es: En {} desde las {}: lo que el pj ha conseguido allí y, al lado, la media por hora (suma ÷ tiempo contado).\nKills: {}. Solo los del propio pj; se cuenta el tiempo en el que se pudieron contar kills.\nZeny: {}. Tiempo de farmeo = Autohunt activo y mensajes de objetos leídos. {}\nUna escapada corta a otro mapa (almacén, muerte, comprar pociones) no reinicia nada y no cuenta. Solo cuando el pj lleva {} minutos seguidos fuera de {} empieza la suma de nuevo, en el mapa en el que esté entonces, con lo que ha conseguido allí desde su llegada.
+
+de: auf einer anderen Map
+en: on another map
+fr: sur une autre map
+es: en otro mapa
+
+de: \nGerade {} (seit {} weg): kommt er nicht zurück, beginnt die Summe in {} neu.
+en: \nCurrently {} (away for {}): if it doesn't come back, the sum starts over in {}.
+fr: \nActuellement {} (absent depuis {}) : s'il ne revient pas, la somme recommence dans {}.
+es: \nAhora mismo {} (fuera desde hace {}): si no vuelve, la suma empieza de nuevo en {}.
+
+de: \nAlles seit Beginn der Aufzeichnung, über alle Maps: in der Ansicht des Chars (Klick auf die Zeile).
+en: \nEverything since the recording began, over all maps: in the char's view (click the row).
+fr: \nTout depuis le début de l'enregistrement, sur toutes les maps : dans la vue du perso (clic sur la ligne).
+es: \nTodo desde el inicio del registro, en todos los mapas: en la vista del pj (clic en la fila).
+
+de: {} Uhr
+en: {}
+fr: {}
+es: {}
+
+de: \nGesamt seit Beginn der Aufzeichnung ({}): {} in {} Farmzeit (Autohunt an, Item-Meldungen gelesen)
+en: \nTotal since the recording began ({}): {} in {} of farming time (autohunt on, item messages read)
+fr: \nTotal depuis le début de l'enregistrement ({}) : {} en {} de farm (Autohunt actif, messages d'objets lus)
+es: \nTotal desde el inicio del registro ({}): {} en {} de farmeo (Autohunt activo, mensajes de objetos leídos)
+
+de: Zeny pro Stunde, geschätzt: auf dieser Map läuft die Messung noch keine 90 Sekunden.\nRechnung: früherer Loot von {} auf dieser Map, {}.\nNach 90 Sekunden auf der Map zählt der aktuelle Loot. {}
+en: Zeny per hour, estimated: the measurement on this map hasn't been running for 90 seconds yet.\nCalculation: earlier loot of {} on this map, {}.\nAfter 90 seconds on the map the current loot counts. {}
+fr: Zeny par heure, estimé : la mesure sur cette map tourne depuis moins de 90 secondes.\nCalcul : butin antérieur de {} sur cette map, {}.\nAprès 90 secondes sur la map, c'est le butin actuel qui compte. {}
+es: Zeny por hora, estimado: la medición en este mapa aún no lleva 90 segundos.\nCálculo: botín anterior de {} en este mapa, {}.\nTras 90 segundos en el mapa cuenta el botín actual. {}
+
+de: Zeny pro Stunde, geschätzt: auf dieser Map läuft die Messung noch keine 90 Sekunden.\nRechnung: früherer Loot aller Chars auf dieser Map, {}.\nNach 90 Sekunden auf der Map zählt der aktuelle Loot. {}
+en: Zeny per hour, estimated: the measurement on this map hasn't been running for 90 seconds yet.\nCalculation: earlier loot of all chars on this map, {}.\nAfter 90 seconds on the map the current loot counts. {}
+fr: Zeny par heure, estimé : la mesure sur cette map tourne depuis moins de 90 secondes.\nCalcul : butin antérieur de tous les persos sur cette map, {}.\nAprès 90 secondes sur la map, c'est le butin actuel qui compte. {}
+es: Zeny por hora, estimado: la medición en este mapa aún no lleva 90 segundos.\nCálculo: botín anterior de todos los pj en este mapa, {}.\nTras 90 segundos en el mapa cuenta el botín actual. {}
+
+de: Wert der aufgehobenen Items pro Stunde. Dafür im Spiel beim ersten Chat-Tab (deutscher Client: „Kampfmeldung“) die Item-Meldungen („You got …“, deutsch „… x 1 erhalten“) einschalten.\nDann: Wert des Loots der letzten 15 Minuten × 4.
+en: Value of the items picked up per hour. For this, switch on the item messages (“You got …”, German client: „… x 1 erhalten“) in the game's first chat tab (German client: „Kampfmeldung“).\nThen: value of the loot of the last 15 minutes × 4.
+fr: Valeur des objets ramassés par heure. Pour cela, active dans le jeu les messages d'objets (« You got … », client allemand : „… x 1 erhalten“) dans le premier onglet du chat (client allemand : „Kampfmeldung“).\nEnsuite : valeur du butin des 15 dernières minutes × 4.
+es: Valor de los objetos recogidos por hora. Para ello, activa en el juego los mensajes de objetos («You got …», cliente alemán: „… x 1 erhalten“) en la primera pestaña del chat (cliente alemán: „Kampfmeldung“).\nDespués: valor del botín de los últimos 15 minutos × 4.
+
+de: Rechnung: {}.
+en: Calculation: {}.
+fr: Calcul : {}.
+es: Cálculo: {}.
+
+de: {} Loot
+en: {} loot
+fr: {} de butin
+es: {} de botín
+
+de: Misst noch: Zeny/h kommt nach 90 Sekunden auf der Map. Dann: Wert des Loots seit Betreten der Map ÷ Minuten × 60, ab 15 Minuten immer der Loot der letzten 15 Minuten × 4.
+en: Still measuring: Zeny/h comes after 90 seconds on the map. Then: value of the loot since entering the map ÷ minutes × 60, from 15 minutes on always the loot of the last 15 minutes × 4.
+fr: Mesure en cours : le Zeny/h arrive après 90 secondes sur la map. Ensuite : valeur du butin depuis l'arrivée sur la map ÷ minutes × 60, à partir de 15 minutes toujours le butin des 15 dernières minutes × 4.
+es: Midiendo todavía: el Zeny/h llega tras 90 segundos en el mapa. Después: valor del botín desde que entró en el mapa ÷ minutos × 60; a partir de 15 minutos, siempre el botín de los últimos 15 minutos × 4.
+
+de: Wert der aufgehobenen Items pro Stunde.\n{}\nGelesen aus den Item-Meldungen („You got …“) der Kampfmeldung. {}\nSeit Betreten der Map{}: {}
+en: Value of the items picked up per hour.\n{}\nRead from the item messages (“You got …”) in the battle log. {}\nSince entering the map{}: {}
+fr: Valeur des objets ramassés par heure.\n{}\nLue dans les messages d'objets (« You got … ») du journal de combat. {}\nDepuis l'arrivée sur la map{} : {}
+es: Valor de los objetos recogidos por hora.\n{}\nLeído de los mensajes de objetos («You got …») del registro de combate. {}\nDesde que entró en el mapa{}: {}
+
+de: ({} gemessen)
+en: ({} measured)
+fr: ({} mesurés)
+es: ({} medidos)
+
+de: \nOhne bekannten NPC-Preis: {}
+en: \nNo known NPC price: {}
+fr: \nSans prix PNJ connu : {}
+es: \nSin precio de NPC conocido: {}
+
+de: Gelernt aus dem, was eintrat: {} Prognose dieser Art bisher, im Mittel {:.0} % daneben.
+en: Learnt from what happened: {} forecast of this kind so far, off by {:.0} % on average.
+fr: Appris de ce qui s'est produit : {} prévision de ce type jusqu'ici, en moyenne {:.0} % d'écart.
+es: Aprendido de lo ocurrido: {} previsión de este tipo hasta ahora, con un {:.0} % de desvío medio.
+
+de: Gelernt aus dem, was eintrat: {} Prognosen dieser Art bisher, im Mittel {:.0} % daneben.
+en: Learnt from what happened: {} forecasts of this kind so far, off by {:.0} % on average.
+fr: Appris de ce qui s'est produit : {} prévisions de ce type jusqu'ici, en moyenne {:.0} % d'écart.
+es: Aprendido de lo ocurrido: {} previsiones de este tipo hasta ahora, con un {:.0} % de desvío medio.
+
+de: Die Zeit wird darum mit Faktor {:.2} korrigiert.
+en: So the time is corrected by a factor of {:.2}.
+fr: Le temps est donc corrigé d'un facteur {:.2}.
+es: Por eso el tiempo se corrige con un factor de {:.2}.
+
+de: Die Zeit stimmt im Mittel, nichts zu korrigieren.
+en: The time is right on average, nothing to correct.
+fr: Le temps est juste en moyenne, rien à corriger.
+es: El tiempo es correcto de media, nada que corregir.
+
+de: Ab {} eingetretenen korrigiert der Tracker die Zeit damit.
+en: From {} that came true on, the tracker corrects the time with this.
+fr: À partir de {} prévisions vérifiées, le tracker corrige le temps avec cela.
+es: A partir de {} previsiones cumplidas, el tracker corrige el tiempo con esto.
+
+de: Zeit bis zum nächsten Base-Level.
+en: Time until the next Base level.
+fr: Temps jusqu'au prochain niveau de base.
+es: Tiempo hasta el próximo nivel base.
+
+de: Rechnung: {} fehlende EXP ÷ {} EXP pro Stunde = {}.
+en: Calculation: {} EXP missing ÷ {} EXP per hour = {}.
+fr: Calcul : {} EXP manquantes ÷ {} EXP par heure = {}.
+es: Cálculo: {} EXP que faltan ÷ {} EXP por hora = {}.
+
+de: Das mal {} (gelernt aus früheren Level-Up-Prognosen, siehe unten) = {}.
+en: That times {} (learnt from earlier level-up forecasts, see below) = {}.
+fr: Multiplié par {} (appris des prévisions de level up précédentes, voir plus bas) = {}.
+es: Eso por {} (aprendido de previsiones de subida anteriores, ver abajo) = {}.
+
+de: Fehlende EXP: das Level braucht {} EXP, davon fehlen noch {} ({}).
+en: Missing EXP: the level needs {} EXP, {} of it still missing ({}).
+fr: EXP manquante : le niveau demande {} EXP, il en manque encore {} ({}).
+es: EXP que falta: el nivel necesita {} EXP, de la que aún falta el {} ({}).
+
+de: Füllung des Base-Balkens
+en: fill of the Base bar
+fr: remplissage de la barre Base
+es: llenado de la barra Base
+
+de: Rechnung: fehlende EXP bis zum Level ÷ EXP pro Stunde. Dafür braucht der Tracker das Level, die Füllung des Base-Balkens und ein Tempo.
+en: Calculation: EXP missing until the level ÷ EXP per hour. For this the tracker needs the level, the fill of the Base bar and a pace.
+fr: Calcul : EXP manquante jusqu'au niveau ÷ EXP par heure. Pour cela, le tracker a besoin du niveau, du remplissage de la barre Base et d'un rythme.
+es: Cálculo: EXP que falta hasta el nivel ÷ EXP por hora. Para ello el tracker necesita el nivel, el llenado de la barra Base y un ritmo.
+
+de: Tempo: {}.
+en: Pace: {}.
+fr: Rythme : {}.
+es: Ritmo: {}.
+
+de: Gemischt nach Zeit: die eigene Jagd dieser Sitzung zählt mit ihrer Dauer, die frühere Jagd auf dieser Map höchstens wie 1 Stunde. Am Anfang zählt also fast nur die frühere, nach 1 Stunde beide halb, nach 3 Stunden die frühere noch ein Viertel.
+en: Mixed by time: this session's own hunting counts with its duration, the earlier hunting on this map at most like 1 hour. So at the start almost only the earlier one counts, after 1 hour both half, after 3 hours the earlier one still a quarter.
+fr: Mélangé selon le temps : la chasse de cette session compte selon sa durée, la chasse antérieure sur cette map au plus comme 1 heure. Au début, c'est donc presque seulement l'antérieure qui compte, après 1 heure les deux à moitié, après 3 heures l'antérieure encore pour un quart.
+es: Mezclado según el tiempo: la caza propia de esta sesión cuenta con su duración, la caza anterior en este mapa como mucho como 1 hora. Al principio cuenta casi solo la anterior, tras 1 hora ambas a medias, tras 3 horas la anterior aún una cuarta parte.
+
+de: Nicht EXP/h der Übersicht: deren 15 Minuten schwanken zu stark für eine Prognose über Stunden (eine Pause, ein Teleport), darum die letzte Stunde Jagdzeit.
+en: Not the EXP/h of the overview: its 15 minutes vary too much for a forecast over hours (a break, a teleport), hence the last hour of hunting time.
+fr: Pas l'EXP/h de la vue d'ensemble : ses 15 minutes varient trop pour une prévision sur plusieurs heures (une pause, une téléportation), d'où la dernière heure de chasse.
+es: No el EXP/h de la vista general: sus 15 minutos varían demasiado para una previsión de horas (una pausa, un teleport), por eso la última hora de caza.
+
+de: was vom Level noch fehlt, ist nur auf einen Pixel des Balkens genau zu sehen
+en: what is still missing of the level can only be seen to one pixel of the bar
+fr: ce qui manque encore du niveau ne se voit qu'à un pixel de barre près
+es: lo que falta del nivel solo se ve con la precisión de un píxel de la barra
+
+de: , und solange sein Ende verdeckt ist, nur so genau wie die seitdem gezählte EXP
+en: , and while its end is covered only as precisely as the EXP counted since
+fr: , et tant que sa fin est masquée, seulement aussi précisément que l'EXP comptée depuis
+es: , y mientras su final está tapado, solo con la precisión de la EXP contada desde entonces
+
+de: ; das Tempo schwankt, wie es die Viertelstunden früherer Jagd auf dieser Map taten
+en: ; the pace varies as the quarter hours of earlier hunting on this map did
+fr: ; le rythme varie comme l'ont fait les quarts d'heure de chasse antérieure sur cette map
+es: ; el ritmo varía como lo hicieron los cuartos de hora de caza anterior en este mapa
+
+de: Irgendwann zwischen {} und {}: {}.
+en: Some time between {} and {}: {}.
+fr: Quelque part entre {} et {} : {}.
+es: En algún momento entre {} y {}: {}.
+
+de: Alle Chars zusammen: {} Level-Up-Prognosen bewertet, im Median {:.0} % daneben.
+en: All chars together: {} level-up forecasts judged, off by {:.0} % in the median.
+fr: Tous les persos ensemble : {} prévisions de level up évaluées, écart médian de {:.0} %.
+es: Todos los pj juntos: {} previsiones de subida evaluadas, con un desvío mediano del {:.0} %.
+
+de: Echtdaten, Level ganz gesehen:
+en: Real data, levels seen in full:
+fr: Données réelles, niveaux vus en entier :
+es: Datos reales, niveles vistos enteros:
+
+de: lootet nicht
+en: no loot
+fr: ne loote pas
+es: no lootea
+
+de: voll
+en: full
+fr: plein
+es: lleno
+
+de: Fenster groß
+en: Enlarge window
+fr: Agrandir fenêtre
+es: Ampliar ventana
+
+de: steigt nicht
+en: not rising
+fr: stable
+es: no sube
+
+de: , vor {}
+en: , {} ago
+fr: , il y a {}
+es: , hace {}
+
+de: Der Verlauf erscheint nach den ersten 10 Minuten
+en: The history appears after the first 10 minutes
+fr: L'historique apparaît après les 10 premières minutes
+es: El historial aparece tras los primeros 10 minutos
+
+de: {} EXP pro Stunde in den 5 Minuten Jagdzeit bis vor {} min.\nRechnung: {} EXP in diesen 5 Minuten × 12 = {} pro Stunde. Jagdzeit: Pausen ohne Kampf zählen nicht.
+en: {} EXP per hour in the 5 minutes of hunting time up to {} min ago.\nCalculation: {} EXP in these 5 minutes × 12 = {} per hour. Hunting time: breaks without fighting don't count.
+fr: {} EXP par heure pendant les 5 minutes de chasse jusqu'à il y a {} min.\nCalcul : {} EXP pendant ces 5 minutes × 12 = {} par heure. Temps de chasse : les pauses sans combat ne comptent pas.
+es: {} EXP por hora en los 5 minutos de caza hasta hace {} min.\nCálculo: {} EXP en esos 5 minutos × 12 = {} por hora. Tiempo de caza: las pausas sin combate no cuentan.
+
+de: Nochmal klicken: Messung neu starten
+en: Click again: restart measurement
+fr: Clique encore : relancer la mesure
+es: Haz clic otra vez: reiniciar medición
+
+de: Messung neu starten
+en: Restart measurement
+fr: Relancer la mesure
+es: Reiniciar medición
+
+de: vor der WoE
+en: before WoE
+fr: avant la WoE
+es: antes de la WoE
+
+de: bevor du weg bist
+en: before you're away
+fr: avant ton absence
+es: antes de que te vayas
+
+de: vor dem Schlafen
+en: before sleeping
+fr: avant de dormir
+es: antes de dormir
+
+de: einmal alle
+en: all at once
+fr: tous en une fois
+es: todos a la vez
+
+de: jetzt
+en: now
+fr: maintenant
+es: ahora
+
+de: bis {}
+en: until {}
+fr: jusqu'à {}
+es: hasta las {}
+
+de: zwischen {} und {}
+en: between {} and {}
+fr: entre {} et {}
+es: entre las {} y las {}
+
+de: Wann bist du nicht am PC?
+en: When are you away from the PC?
+fr: Quand n'es-tu pas devant le PC ?
+es: ¿Cuándo no estás en el PC?
+
+de: Hier trägst du ein, wann du nicht spielen kannst. In diesen Zeiten schickt dich Grindwatch nie zum Lager. Würde ein Inventar in so einer Zeit voll, sagt Grindwatch dir vorher Bescheid, damit du es noch ins Lager bringst, solange du am PC bist.
+en: Enter here when you can't play. During these times Grindwatch never sends you to storage. If an inventory would fill up during such a time, Grindwatch tells you beforehand so you can still take it to storage while you're at the PC.
+fr: Indique ici quand tu ne peux pas jouer. Pendant ces périodes, Grindwatch ne t'envoie jamais à l'entrepôt. Si un inventaire devait se remplir pendant une telle période, Grindwatch te prévient avant, pour que tu puisses encore le vider à l'entrepôt tant que tu es devant le PC.
+es: Indica aquí cuándo no puedes jugar. En esos momentos Grindwatch nunca te manda al almacén. Si un inventario se fuera a llenar en esos momentos, Grindwatch te avisa antes para que aún lo lleves al almacén mientras estás en el PC.
+
+de: Nachtruhe
+en: Night rest
+fr: Nuit
+es: Descanso nocturno
+
+de: für
+en: for
+fr: pendant
+es: durante
+
+de: Nicht am PC
+en: Away from PC
+fr: Absent du PC
+es: Fuera del PC
+
+de: Zum Beispiel die Arbeitszeit
+en: For example your working hours
+fr: Par exemple tes heures de travail
+es: Por ejemplo, tu horario de trabajo
+
+de: Mo
+en: Mo
+fr: Lu
+es: Lu
+
+de: Di
+en: Tu
+fr: Ma
+es: Ma
+
+de: Mi
+en: We
+fr: Me
+es: Mi
+
+de: Do
+en: Th
+fr: Je
+es: Ju
+
+de: Fr
+en: Fr
+fr: Ve
+es: Vi
+
+de: Sa
+en: Sa
+fr: Sa
+es: Sá
+
+de: So
+en: Su
+fr: Di
+es: Do
+
+de: Während der WoE schickt dich Grindwatch nie zum Lager (offizielle Zeiten von Ragnarok Zero Global). Muss vorher noch etwas ins Lager, sagt Grindwatch dir das in der Stunde vor der WoE.
+en: During WoE Grindwatch never sends you to storage (official times of Ragnarok Zero Global). If something still has to go to storage before, Grindwatch tells you in the hour before WoE.
+fr: Pendant la WoE, Grindwatch ne t'envoie jamais à l'entrepôt (horaires officiels de Ragnarok Zero Global). S'il faut encore vider quelque chose à l'entrepôt avant, Grindwatch te le dit dans l'heure qui précède la WoE.
+es: Durante la WoE Grindwatch nunca te manda al almacén (horarios oficiales de Ragnarok Zero Global). Si antes hay que llevar algo al almacén, Grindwatch te lo dice en la hora previa a la WoE.
+
+de: Mi + So {}–{}
+en: We + Su {}–{}
+fr: Me + Di {}–{}
+es: Mi + Do {}–{}
+
+de: In der Übersicht anzeigen
+en: Show in the overview
+fr: Afficher dans la vue d'ensemble
+es: Mostrar en la vista general
+
+de: Symbol in der Taskleiste blinkt bei einer Warnung
+en: Taskbar icon flashes on a warning
+fr: L'icône de la barre des tâches clignote en cas d'alerte
+es: El icono de la barra de tareas parpadea con un aviso
+
+de: Das Grindwatch-Symbol in der Taskleiste blinkt bei einer Warnung, bis das Fenster geöffnet wird.
+en: The Grindwatch icon in the taskbar flashes on a warning until the window is opened.
+fr: L'icône Grindwatch de la barre des tâches clignote en cas d'alerte jusqu'à ce que la fenêtre soit ouverte.
+es: El icono de Grindwatch en la barra de tareas parpadea con un aviso hasta que se abre la ventana.
+
+de: In Telegram nach *@BotFather* suchen (das offizielle Konto mit blauem Haken) und den Chat öffnen.
+en: In Telegram, search for *@BotFather* (the official account with the blue check mark) and open the chat.
+fr: Dans Telegram, cherche *@BotFather* (le compte officiel avec la coche bleue) et ouvre le chat.
+es: En Telegram, busca *@BotFather* (la cuenta oficial con la marca azul) y abre el chat.
+
+de: */newbot* schicken und einen Namen für den Bot wählen, z. B. *RO Tracker*.
+en: Send */newbot* and choose a name for the bot, e.g. *RO Tracker*.
+fr: Envoie */newbot* et choisis un nom pour le bot, p. ex. *RO Tracker*.
+es: Envía */newbot* y elige un nombre para el bot, p. ej. *RO Tracker*.
+
+de: Einen Benutzernamen wählen: 5 bis 32 Zeichen, nur Buchstaben, Zahlen und _, am Ende *bot*, z. B. *mein_ro_bot*. Er lässt sich später nicht mehr ändern.
+en: Choose a username: 5 to 32 characters, only letters, digits and _, ending in *bot*, e.g. *my_ro_bot*. It can't be changed later.
+fr: Choisis un nom d'utilisateur : 5 à 32 caractères, uniquement des lettres, des chiffres et _, finissant par *bot*, p. ex. *mon_ro_bot*. Il ne pourra plus être modifié.
+es: Elige un nombre de usuario: de 5 a 32 caracteres, solo letras, números y _, terminado en *bot*, p. ej. *mi_ro_bot*. No se puede cambiar después.
+
+de: BotFather antwortet mit dem Token, er sieht so aus: *123456789:ABC…xyz*. Kopieren und unten bei Bot-Token einfügen.
+en: BotFather replies with the token; it looks like this: *123456789:ABC…xyz*. Copy it and paste it below under Bot token.
+fr: BotFather répond avec le jeton, il ressemble à ceci : *123456789:ABC…xyz*. Copie-le et colle-le ci-dessous dans Jeton du bot.
+es: BotFather responde con el token, que tiene este aspecto: *123456789:ABC…xyz*. Cópialo y pégalo abajo en Token del bot.
+
+de: Den Chat mit deinem Bot öffnen (Link *t.me/…* in der Antwort von BotFather), auf *Starten* tippen oder irgendeine Nachricht schicken, z. B. */start*.
+en: Open the chat with your bot (link *t.me/…* in BotFather's reply), tap *Start* or send any message, e.g. */start*.
+fr: Ouvre le chat avec ton bot (lien *t.me/…* dans la réponse de BotFather), appuie sur *Démarrer* ou envoie n'importe quel message, p. ex. */start*.
+es: Abre el chat con tu bot (enlace *t.me/…* en la respuesta de BotFather), toca *Iniciar* o envía cualquier mensaje, p. ej. */start*.
+
+de: Hier auf *Verbinden* klicken, spätestens 24 Stunden nach deiner Nachricht. Der Tracker prüft den Token und merkt sich den Chat, aus dem die letzte Nachricht an den Bot kam.
+en: Click *Connect* here, at the latest 24 hours after your message. The tracker checks the token and remembers the chat the last message to the bot came from.
+fr: Clique ici sur *Connecter*, au plus tard 24 heures après ton message. Le tracker vérifie le jeton et retient le chat d'où est venu le dernier message au bot.
+es: Haz clic aquí en *Conectar*, como muy tarde 24 horas después de tu mensaje. El tracker comprueba el token y recuerda el chat del que llegó el último mensaje al bot.
+
+de: *Testnachricht senden*: Kommt sie in Telegram an, ist alles fertig.
+en: *Send test message*: if it arrives in Telegram, everything is ready.
+fr: *Envoyer un message test* : s'il arrive dans Telegram, tout est prêt.
+es: *Enviar mensaje de prueba*: si llega a Telegram, todo está listo.
+
+de: Der Token ist wie ein Passwort
+en: The token is like a password
+fr: Le jeton est comme un mot de passe
+es: El token es como una contraseña
+
+de: Wer ihn hat, kann über deinen Bot Nachrichten schicken. Er bleibt nur auf diesem PC in {} und geht nur an api.telegram.org. Gerät er doch in fremde Hände: bei BotFather mit /token einen neuen erzeugen und hier neu verbinden.
+en: Whoever has it can send messages through your bot. It stays only on this PC in {} and only goes to api.telegram.org. If it does fall into other hands: create a new one with /token at BotFather and connect again here.
+fr: Quiconque le possède peut envoyer des messages via ton bot. Il reste uniquement sur ce PC dans {} et n'est envoyé qu'à api.telegram.org. S'il tombe quand même entre d'autres mains : crée-en un nouveau chez BotFather avec /token et reconnecte-toi ici.
+es: Quien lo tenga puede enviar mensajes a través de tu bot. Solo se queda en este PC en {} y solo va a api.telegram.org. Si aun así cae en otras manos: crea uno nuevo en BotFather con /token y vuelve a conectar aquí.
+
+de: Die Nummer *{}* im Handy als Kontakt speichern, Name egal, z. B. *CallMeBot*.
+en: Save the number *{}* as a contact on your phone, any name, e.g. *CallMeBot*.
+fr: Enregistre le numéro *{}* comme contact sur ton téléphone, peu importe le nom, p. ex. *CallMeBot*.
+es: Guarda el número *{}* como contacto en el móvil, con cualquier nombre, p. ej. *CallMeBot*.
+
+de: In WhatsApp diesem Kontakt genau das schicken: *{}*
+en: In WhatsApp, send exactly this to that contact: *{}*
+fr: Dans WhatsApp, envoie exactement ceci à ce contact : *{}*
+es: En WhatsApp, envía exactamente esto a ese contacto: *{}*
+
+de: Nach ein paar Sekunden kommt die Antwort mit deinem Key: *Your APIKEY is 123456*. Kommt nach 2 Minuten nichts, erst nach 24 Stunden noch mal versuchen.
+en: After a few seconds the reply with your key arrives: *Your APIKEY is 123456*. If nothing comes after 2 minutes, only try again after 24 hours.
+fr: Après quelques secondes, la réponse arrive avec ta clé : *Your APIKEY is 123456*. Si rien n'arrive au bout de 2 minutes, ne réessaie qu'après 24 heures.
+es: Tras unos segundos llega la respuesta con tu clave: *Your APIKEY is 123456*. Si no llega nada en 2 minutos, no lo vuelvas a intentar hasta pasadas 24 horas.
+
+de: Unten deine eigene Handynummer mit Ländervorwahl eintragen, z. B. *{}*, und den Key einfügen.
+en: Enter your own mobile number with country code below, e.g. *{}*, and paste the key.
+fr: Saisis ci-dessous ton propre numéro de portable avec l'indicatif du pays, p. ex. *{}*, et colle la clé.
+es: Escribe abajo tu propio número de móvil con el prefijo del país, p. ej. *{}*, y pega la clave.
+
+de: +49 151 12345678
+en: +44 7700 900123
+fr: +33 6 12 34 56 78
+es: +34 612 34 56 78
+
+de: Auf *Verbinden* klicken: Der Tracker schickt eine Testnachricht. Kommt sie in WhatsApp an, ist alles fertig.
+en: Click *Connect*: the tracker sends a test message. If it arrives in WhatsApp, everything is ready.
+fr: Clique sur *Connecter* : le tracker envoie un message test. S'il arrive dans WhatsApp, tout est prêt.
+es: Haz clic en *Conectar*: el tracker envía un mensaje de prueba. Si llega a WhatsApp, todo está listo.
+
+de: CallMeBot ist ein fremder Dienst
+en: CallMeBot is a third-party service
+fr: CallMeBot est un service tiers
+es: CallMeBot es un servicio de terceros
+
+de: Die Nachrichten gehen über api.callmebot.com an deine eigene Nummer, kostenlos für den privaten Gebrauch. Nur Text, das Bild der Übersicht kommt per WhatsApp nicht mit. Nummer und Key bleiben nur auf diesem PC in {}.
+en: The messages go through api.callmebot.com to your own number, free for private use. Text only: the picture of the overview doesn't come along via WhatsApp. Number and key stay only on this PC in {}.
+fr: Les messages passent par api.callmebot.com vers ton propre numéro, gratuitement pour un usage privé. Texte seulement : l'image de la vue d'ensemble n'est pas envoyée par WhatsApp. Le numéro et la clé restent uniquement sur ce PC dans {}.
+es: Los mensajes van por api.callmebot.com a tu propio número, gratis para uso privado. Solo texto: la imagen de la vista general no se envía por WhatsApp. El número y la clave solo se quedan en este PC en {}.
+
+de: ‹  Zurück
+en: ‹  Back
+fr: ‹  Retour
+es: ‹  Volver
+
+de: Verbunden
+en: Connected
+fr: Connecté
+es: Conectado
+
+de: Nicht verbunden
+en: Not connected
+fr: Non connecté
+es: No conectado
+
+de: Über deinen eigenen Telegram-Bot schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. WhatsApp geht daneben auch, über die grüne Sprechblase oben.
+en: Through your own Telegram bot the tracker sends a message to your phone when something happens to a char. WhatsApp works as well, via the green speech bubble at the top.
+fr: Via ton propre bot Telegram, le tracker t'envoie un message sur ton téléphone quand il se passe quelque chose avec un perso. WhatsApp fonctionne aussi, via la bulle verte en haut.
+es: A través de tu propio bot de Telegram, el tracker te manda un mensaje al móvil cuando le pasa algo a un pj. WhatsApp también funciona, con el bocadillo verde de arriba.
+
+de: Per WhatsApp schickt der Tracker dir eine Nachricht aufs Handy, wenn bei einem Char etwas passiert. Nur Text, das Bild der Übersicht kommt nur per Telegram. Telegram geht daneben auch, über den Papierflieger oben.
+en: Via WhatsApp the tracker sends a message to your phone when something happens to a char. Text only: the picture of the overview only comes via Telegram. Telegram works as well, via the paper plane at the top.
+fr: Par WhatsApp, le tracker t'envoie un message sur ton téléphone quand il se passe quelque chose avec un perso. Texte seulement : l'image de la vue d'ensemble n'arrive que par Telegram. Telegram fonctionne aussi, via l'avion en papier en haut.
+es: Por WhatsApp, el tracker te manda un mensaje al móvil cuando le pasa algo a un pj. Solo texto: la imagen de la vista general solo llega por Telegram. Telegram también funciona, con el avión de papel de arriba.
+
+de: So richtest du Telegram ein
+en: How to set up Telegram
+fr: Configurer Telegram
+es: Cómo configurar Telegram
+
+de: „{}“
+en: “{}”
+fr: « {} »
+es: «{}»
+
+de: „{}“ (@{})
+en: “{}” (@{})
+fr: « {} » (@{})
+es: «{}» (@{})
+
+de: , Nachrichten gehen an {}
+en: , messages go to {}
+fr: , les messages vont à {}
+es: , los mensajes van a {}
+
+de: Verbunden mit {}{}
+en: Connected to {}{}
+fr: Connecté à {}{}
+es: Conectado a {}{}
+
+de: Bot-Token
+en: Bot token
+fr: Jeton du bot
+es: Token del bot
+
+de: Verbergen
+en: Hide
+fr: Masquer
+es: Ocultar
+
+de: Zeigen
+en: Show
+fr: Afficher
+es: Mostrar
+
+de: Verbinden
+en: Connect
+fr: Connecter
+es: Conectar
+
+de: verbinde…
+en: connecting…
+fr: connexion…
+es: conectando…
+
+de: Testnachricht senden
+en: Send test message
+fr: Envoyer un message test
+es: Enviar mensaje de prueba
+
+de: sende…
+en: sending…
+fr: envoi…
+es: enviando…
+
+de: Trennen
+en: Disconnect
+fr: Déconnecter
+es: Desconectar
+
+de: Entfernt Token und Chat von diesem PC. Die Einstellungen unten bleiben.
+en: Removes token and chat from this PC. The settings below stay.
+fr: Supprime le jeton et le chat de ce PC. Les réglages ci-dessous sont conservés.
+es: Elimina el token y el chat de este PC. Los ajustes de abajo se conservan.
+
+de: trenne…
+en: disconnecting…
+fr: déconnexion…
+es: desconectando…
+
+de: Anleitung
+en: Guide
+fr: Guide
+es: Guía
+
+de: So richtest du WhatsApp ein
+en: How to set up WhatsApp
+fr: Configurer WhatsApp
+es: Cómo configurar WhatsApp
+
+de: Verbunden, Nachrichten gehen an {}
+en: Connected, messages go to {}
+fr: Connecté, les messages vont à {}
+es: Conectado, los mensajes van a {}
+
+de: Deine Handynummer
+en: Your mobile number
+fr: Ton numéro de portable
+es: Tu número de móvil
+
+de: CallMeBot-Key
+en: CallMeBot key
+fr: Clé CallMeBot
+es: Clave de CallMeBot
+
+de: verbinde und schicke eine Testnachricht…
+en: connecting and sending a test message…
+fr: connexion et envoi d'un message test…
+es: conectando y enviando un mensaje de prueba…
+
+de: Entfernt Nummer und Key von diesem PC. Die Einstellungen unten bleiben.
+en: Removes number and key from this PC. The settings below stay.
+fr: Supprime le numéro et la clé de ce PC. Les réglages ci-dessous sont conservés.
+es: Elimina el número y la clave de este PC. Los ajustes de abajo se conservan.
+
+de: Gilt für Telegram und WhatsApp gleich.
+en: Applies to Telegram and WhatsApp alike.
+fr: S'applique de la même façon à Telegram et WhatsApp.
+es: Se aplica igual a Telegram y WhatsApp.
+
+de: Gilt für Telegram und WhatsApp gleich, sobald eins von beiden verbunden ist.
+en: Applies to Telegram and WhatsApp alike as soon as one of them is connected.
+fr: S'applique de la même façon à Telegram et WhatsApp dès que l'un des deux est connecté.
+es: Se aplica igual a Telegram y WhatsApp en cuanto uno de los dos esté conectado.
+
+de: Nachricht bei
+en: Message on
+fr: Message en cas de
+es: Mensaje cuando
+
+de: Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.
+en: Once, when a char reaches this share, with the time until the inventory is full for the autohunt at 68 %. In pots mode the weight without the autopot's pots counts.
+fr: Une fois, quand un perso atteint cette part, avec le temps restant jusqu'à ce que l'inventaire soit plein pour l'Autohunt à 68 %. En mode potions, c'est le poids sans les potions de l'Autopot qui compte.
+es: Una vez, cuando un pj alcanza esta proporción, con el tiempo hasta que el inventario esté lleno para el Autohunt al 68 %. En modo pociones cuenta el peso sin las pociones del Autopot.
+
+de: Gewicht erreicht
+en: Weight reached
+fr: Poids atteint
+es: Peso alcanzado
+
+de: Wenn das nächste Entleeren der Inventare ansteht und kurz vor seinem Ende noch einmal, mit den Chars, die dran sind. Einmal am Tag nach dem Aufstehen kommt der Plan für die nächsten 24 Stunden mit einem Bild der Übersicht. Die Zeiten, in denen nichts geplant wird, stellst du an der Glocke oben ein.
+en: When the next emptying of the inventories is due and once more shortly before it ends, with the chars whose turn it is. Once a day after you get up, the plan for the next 24 hours comes with a picture of the overview. You set the times when nothing is planned at the bell at the top.
+fr: Quand le prochain vidage des inventaires approche, puis une fois encore peu avant la fin, avec les persos concernés. Une fois par jour, après ton lever, le plan des 24 prochaines heures arrive avec une image de la vue d'ensemble. Les périodes sans rien de prévu se règlent avec la cloche en haut.
+es: Cuando toca el próximo vaciado de los inventarios y otra vez poco antes de que termine, con los pj a los que les toca. Una vez al día, al levantarte, llega el plan de las próximas 24 horas con una imagen de la vista general. Los momentos sin nada planificado se ajustan en la campana de arriba.
+
+de: Tod oder Autohunt gestoppt
+en: Death or autohunt stopped
+fr: Mort ou Autohunt arrêté
+es: Muerte o Autohunt detenido
+
+de: Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0 (auch wenn er gleich an Ort und Stelle wiederbelebt wird), mit der Ursache. Autohunt gestoppt: über eine Minute aus, ohne dass du ihn selbst im Spielfenster ausgeklickt hast. Verbindung getrennt (die Box steht im Bild), Client hängt (Windows meldet 20 Sekunden keine Rückmeldung), aus dem Spiel geworfen (der Client steht beim Login oder in der Char-Auswahl, ohne dass du selbst umgeloggt hast), Client geschlossen. Das alles nur bei laufendem Autohunt; im Leech darf das Bild stillstehen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist.
+en: Death: change from the farming map to a town, a map change with autohunt off afterwards, or HP 0 (even if it is revived right on the spot), with the cause. Autohunt stopped: off for over a minute without you clicking it off yourself in the game window. Connection lost (the box is on screen), client hangs (Windows reports no response for 20 seconds), kicked out of the game (the client is at the login or the char selection without you logging out yourself), client closed. All this only while autohunt is running; when leeching, the picture may stand still. If the char runs again afterwards, a message says that everything is green again.
+fr: Mort : passage de la map de farm à une ville, changement de map avec l'Autohunt désactivé ensuite, ou HP à 0 (même s'il est ressuscité sur place juste après), avec la cause. Autohunt arrêté : désactivé plus d'une minute sans que tu l'aies désactivé toi-même dans la fenêtre du jeu. Connexion perdue (la boîte est à l'écran), client figé (Windows signale 20 secondes sans réponse), éjecté du jeu (le client est à la connexion ou au choix du perso sans que tu te sois déconnecté toi-même), client fermé. Tout cela uniquement avec l'Autohunt en marche ; en leech, l'image peut rester figée. Si le perso repart ensuite, un message indique que tout est de nouveau au vert.
+es: Muerte: cambio del mapa de farmeo a una ciudad, cambio de mapa con el Autohunt desactivado después, o HP 0 (aunque se reviva enseguida en el sitio), con la causa. Autohunt detenido: desactivado más de un minuto sin que lo hayas desactivado tú en la ventana del juego. Conexión perdida (el cuadro está en pantalla), el cliente se cuelga (Windows indica 20 segundos sin respuesta), expulsado del juego (el cliente está en el login o en la selección de pj sin que hayas cambiado tú de sesión), cliente cerrado. Todo esto solo con el Autohunt en marcha; en leech la imagen puede quedarse quieta. Si el pj vuelve a funcionar después, llega un mensaje de que todo está en verde otra vez.
+
+de: Keine EXP und kein Zeny mehr
+en: No more EXP and Zeny
+fr: Plus d'EXP ni de Zeny
+es: Sin EXP ni Zeny
+
+de: Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause.
+en: After at least 15 minutes of farming, nothing for 5 minutes: disconnect, death or a stuck autohunt. If EXP and loot only come rarely for a char (battle log unreadable, loot only now and then), the message waits six times its usual pause.
+fr: Après au moins 15 minutes de farm, plus rien pendant 5 minutes : déconnexion, mort ou Autohunt bloqué. Si l'EXP et le butin n'arrivent que rarement pour un perso (journal de combat illisible, butin seulement de temps en temps), le message attend six fois sa pause habituelle.
+es: Tras al menos 15 minutos de farmeo, 5 minutos sin nada: desconexión, muerte o Autohunt atascado. Si a un pj la EXP y el botín le llegan solo de vez en cuando (registro de combate ilegible, botín solo a ratos), el mensaje espera seis veces su pausa habitual.
+
+de: Karte gefunden
+en: Card found
+fr: Carte trouvée
+es: Carta encontrada
+
+de: Sobald die Kampfmeldung eine Karte zeigt.
+en: As soon as the battle log shows a card.
+fr: Dès que le journal de combat affiche une carte.
+es: En cuanto el registro de combate muestra una carta.
+
+de: Pots, Converter oder Pfeile gehen aus
+en: Pots, converters or arrows running out
+fr: Potions, Converters ou flèches épuisés
+es: Pociones, Converters o flechas se acaban
+
+de: Wenn die SP- oder Heal-Pots eines Chars im Pots-Modus, seine Converter oder seine Pfeile auf der Skillleiste nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind.
+en: When a char's SP or heal pots in pots mode, its converters or its arrows on the skill bar only last about an hour more, and when they're gone. Also for chars that are otherwise switched off below.
+fr: Quand les potions SP ou de soin d'un perso en mode potions, ses Converters ou ses flèches sur la barre de compétences ne durent plus qu'environ une heure, et quand ils sont épuisés. Aussi pour les persos désactivés plus bas.
+es: Cuando a las pociones SP o de curación de un pj en modo pociones, a sus Converters o a sus flechas de la barra de habilidades solo les queda una hora más o menos, y cuando se acaban. También para los pj que abajo están desactivados.
+
+de: Wenn das Inventar eines farmenden Chars 10 Minuten zu ist: dann kann das Gewicht nicht gelesen werden. Im Pots-Modus oder mit Convertern auch, wenn es nicht im Tab mit den Tränken steht: dann werden sie nicht gezählt.
+en: When the inventory of a farming char has been closed for 10 minutes: then the weight can't be read. In pots mode or with converters also when it isn't on the tab with the potions: then they aren't counted.
+fr: Quand l'inventaire d'un perso qui farme est fermé depuis 10 minutes : le poids ne peut alors pas être lu. En mode potions ou avec des Converters, aussi quand il n'est pas sur l'onglet des potions : ils ne sont alors pas comptés.
+es: Cuando el inventario de un pj que farmea lleva 10 minutos cerrado: entonces no se puede leer el peso. En modo pociones o con Converters, también cuando no está en la pestaña de las pociones: entonces no se cuentan.
+
+de: Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.
+en: If a problem persists, a reminder comes after 10 and 30 minutes and then every hour.
+fr: Si un problème persiste, un rappel arrive après 10 et 30 minutes, puis toutes les heures.
+es: Si un problema continúa, llega un recordatorio a los 10 y 30 minutos y después cada hora.
+
+de: Taskleiste
+en: Taskbar
+fr: Barre des tâches
+es: Barra de tareas
+
+de: Symbol blinkt bei einer Warnung
+en: Icon flashes on a warning
+fr: L'icône clignote en cas d'alerte
+es: El icono parpadea con un aviso
+
+de: Charaktere
+en: Characters
+fr: Personnages
+es: Personajes
+
+de: Nachrichten für diesen Char:
+en: Messages for this char:
+fr: Messages pour ce perso :
+es: Mensajes para este pj:
+
+de: Noch keine Chars bekannt. Sobald der Tracker einen Char erkennt, steht er hier.
+en: No chars known yet. As soon as the tracker recognises a char, it appears here.
+fr: Aucun perso connu pour l'instant. Dès que le tracker reconnaît un perso, il apparaît ici.
+es: Aún no hay pj conocidos. En cuanto el tracker reconozca un pj, aparecerá aquí.
+
+de: im Spiel
+en: in game
+fr: en jeu
+es: en juego
+
+de: Entfernen
+en: Remove
+fr: Retirer
+es: Quitar
+
+de: Für einen falsch erkannten Namen: er verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an.
+en: For a wrongly read name: it disappears from all lists, and the tracker won't accept it again.
+fr: Pour un nom mal reconnu : il disparaît de toutes les listes et le tracker ne l'acceptera plus.
+es: Para un nombre mal reconocido: desaparece de todas las listas y el tracker no lo vuelve a aceptar.
+
+de: „{}“ entfernen? Der Name verschwindet aus allen Listen, und der Tracker nimmt ihn nicht wieder an, bis du ihn zurückholst. Die gemessenen Daten bleiben.
+en: Remove “{}”? The name disappears from all lists, and the tracker won't accept it again until you bring it back. The measured data stays.
+fr: Retirer « {} » ? Le nom disparaît de toutes les listes et le tracker ne l'acceptera plus tant que tu ne l'auras pas rétabli. Les données mesurées sont conservées.
+es: ¿Quitar «{}»? El nombre desaparece de todas las listas y el tracker no lo vuelve a aceptar hasta que lo recuperes. Los datos medidos se conservan.
+
+de: Ja, entfernen
+en: Yes, remove
+fr: Oui, retirer
+es: Sí, quitar
+
+de: Abbrechen
+en: Cancel
+fr: Annuler
+es: Cancelar
+
+de: Entfernte Namen
+en: Removed names
+fr: Noms retirés
+es: Nombres quitados
+
+de: Zurückholen
+en: Bring back
+fr: Rétablir
+es: Recuperar
+
+de: Verlauf
+en: History
+fr: Historique
+es: Historial
+
+de: Noch keine Nachrichten. Sobald etwas passiert, steht hier, was gesendet wurde.
+en: No messages yet. As soon as something happens, what was sent shows here.
+fr: Aucun message pour l'instant. Dès qu'il se passe quelque chose, ce qui a été envoyé s'affiche ici.
+es: Aún no hay mensajes. En cuanto pase algo, aquí aparecerá lo que se envió.
+
+de: gesendet
+en: sent
+fr: envoyé
+es: enviado
+
+de: Fehler: {}
+en: Error: {}
+fr: Erreur : {}
+es: Error: {}
+
+de: nicht gesendet: {}
+en: not sent: {}
+fr: non envoyé : {}
+es: no enviado: {}
+
+de: Übersicht aller Chars
+en: Overview of all chars
+fr: Vue d'ensemble de tous les persos
+es: Vista general de todos los pj
+
+de: Zeny pro Stunde, alle Accounts
+en: Zeny per hour, all accounts
+fr: Zeny par heure, tous les comptes
+es: Zeny por hora, todas las cuentas
+
+de: Gesamt, alle Accounts
+en: Total, all accounts
+fr: Total, tous les comptes
+es: Total, todas las cuentas
+
+de: {} seit {}
+en: {} since {}
+fr: {} depuis {}
+es: {} desde {}
+
+de: ⚠  Alle Daten löschen
+en: ⚠  Delete all data
+fr: ⚠  Supprimer toutes les données
+es: ⚠  Borrar todos los datos
+
+de: Löscht alles, was dieser PC aufgezeichnet hat: Gesamt-Zeny, Kills, Kills/h und Gesamt-Kills aller Chars, die Werte aller Maps und die gefundenen Items. Deine eigenen Preise, die Einstellungen und die Marktdaten bleiben.
+en: Deletes everything this PC has recorded: total Zeny, Kills, Kills/h and total kills of all chars, the values of all maps and the items found. Your own prices, the settings and the market data stay.
+fr: Supprime tout ce que ce PC a enregistré : Zeny total, Kills, Kills/h et kills totaux de tous les persos, les valeurs de toutes les maps et les objets trouvés. Tes propres prix, les réglages et les données du marché sont conservés.
+es: Borra todo lo que este PC ha registrado: Zeny total, Kills, Kills/h y kills totales de todos los pj, los valores de todos los mapas y los objetos encontrados. Tus propios precios, los ajustes y los datos del mercado se conservan.
+
+de: ⚠ Wirklich alle deine Daten auf diesem PC löschen? Auch Kills, Kills/h und Gesamt-Kills aller Chars fangen bei 0 an.
+en: ⚠ Really delete all your data on this PC? Kills, Kills/h and total kills of all chars start at 0 too.
+fr: ⚠ Vraiment supprimer toutes tes données sur ce PC ? Les Kills, Kills/h et kills totaux de tous les persos repartent aussi de 0.
+es: ⚠ ¿Seguro que quieres borrar todos tus datos de este PC? Los Kills, Kills/h y kills totales de todos los pj también empiezan de 0.
+
+de: Ja, alles löschen
+en: Yes, delete everything
+fr: Oui, tout supprimer
+es: Sí, borrar todo
+
+de: Maps
+en: Maps
+fr: Maps
+es: Mapas
+
+de: Noch keine Map-Werte. Sobald deine Chars im Autohunt farmen, stehen ihre Maps hier.
+en: No map values yet. As soon as your chars farm with autohunt, their maps appear here.
+fr: Pas encore de valeurs de map. Dès que tes persos farment avec l'Autohunt, leurs maps apparaissent ici.
+es: Aún no hay valores de mapas. En cuanto tus pj farmeen con el Autohunt, sus mapas aparecerán aquí.
+
+de: Pro Stunde und Char auf jeder Map: Zeny aus allem, was dort gefarmt wurde, und wie schnell das Gewicht steigt (ab 10 Minuten Daten). Wird mit jeder Stunde Farmen genauer.
+en: Per hour and char on each map: Zeny from everything farmed there, and how fast the weight rises (from 10 minutes of data). Gets more accurate with every hour of farming.
+fr: Par heure et par perso sur chaque map : le Zeny de tout ce qui y a été farmé, et la vitesse à laquelle le poids augmente (à partir de 10 minutes de données). Plus précis à chaque heure de farm.
+es: Por hora y pj en cada mapa: el Zeny de todo lo farmeado allí y lo rápido que sube el peso (a partir de 10 minutos de datos). Se vuelve más exacto con cada hora de farmeo.
+
+de: Map
+en: Map
+fr: Map
+es: Mapa
+
+de: Zeny pro Stunde und Char. Rechnung: Gesamt ÷ Farmzeit (beide über alle Chars zusammengezählt).
+en: Zeny per hour and char. Calculation: total ÷ farming time (both added up over all chars).
+fr: Zeny par heure et par perso. Calcul : total ÷ temps de farm (les deux additionnés sur tous les persos).
+es: Zeny por hora y pj. Cálculo: total ÷ tiempo de farmeo (ambos sumados en todos los pj).
+
+de: Gewicht / h
+en: Weight / h
+fr: Poids / h
+es: Peso / h
+
+de: Gewichtszunahme pro Stunde und Char im Autohunt: wie schnell das Inventar dort voll wird. Rechnung: Zunahme aller Chars dort ÷ ihre Farmzeit zusammen.
+en: Weight gain per hour and char with autohunt: how fast the inventory fills up there. Calculation: gain of all chars there ÷ their farming time together.
+fr: Hausse de poids par heure et par perso avec l'Autohunt : la vitesse à laquelle l'inventaire s'y remplit. Calcul : hausse de tous les persos sur place ÷ leur temps de farm cumulé.
+es: Aumento de peso por hora y pj con el Autohunt: lo rápido que se llena allí el inventario. Cálculo: aumento de todos los pj allí ÷ su tiempo de farmeo juntos.
+
+de: Farmzeit
+en: Farm time
+fr: Temps de farm
+es: Tiempo de farmeo
+
+de: Gemessene Farmzeit aller Chars zusammen (Autohunt an, Item-Meldungen lesbar)
+en: Measured farming time of all chars together (autohunt on, item messages readable)
+fr: Temps de farm mesuré de tous les persos ensemble (Autohunt actif, messages d'objets lisibles)
+es: Tiempo de farmeo medido de todos los pj juntos (Autohunt activo, mensajes de objetos legibles)
+
+de: Gesamt
+en: Total
+fr: Total
+es: Total
+
+de: Wert von allem, was dort gefarmt wurde: jedes Item × sein Preis, alle Chars zusammen
+en: Value of everything farmed there: every item × its price, all chars together
+fr: Valeur de tout ce qui y a été farmé : chaque objet × son prix, tous les persos ensemble
+es: Valor de todo lo farmeado allí: cada objeto × su precio, todos los pj juntos
+
+de: Zeny pro Stunde und Char auf {}.\nRechnung: {}. Die Farmzeit aller Chars ist zusammengezählt, darum ist es pro Char.\n{}
+en: Zeny per hour and char on {}.\nCalculation: {}. The farming time of all chars is added up, so it is per char.\n{}
+fr: Zeny par heure et par perso sur {}.\nCalcul : {}. Le temps de farm de tous les persos est additionné, c'est donc par perso.\n{}
+es: Zeny por hora y pj en {}.\nCálculo: {}. El tiempo de farmeo de todos los pj está sumado, por eso es por pj.\n{}
+
+de: Gesamt {}
+en: Total {}
+fr: Total {}
+es: Total {}
+
+de: Misst noch: ab 10 Minuten Farmzeit auf dieser Map. Dann: Gesamt ÷ Farmzeit aller Chars × 60 Minuten.
+en: Still measuring: from 10 minutes of farming time on this map. Then: total ÷ farming time of all chars × 60 minutes.
+fr: Mesure en cours : à partir de 10 minutes de farm sur cette map. Ensuite : total ÷ temps de farm de tous les persos × 60 minutes.
+es: Midiendo todavía: a partir de 10 minutos de farmeo en este mapa. Después: total ÷ tiempo de farmeo de todos los pj × 60 minutos.
+
+de: Gewichtszunahme pro Stunde und Char im Autohunt auf {}: {}.\nRechnung: Zunahme des Gewichts im Inventar beim Farmen (aufgehobenes minus verbrauchtes) aller Chars zusammen ÷ ihre Farmzeit zusammen. Daraus rechnet „Inventar voll in“, wenn ein Char neu auf diese Map kommt.
+en: Weight gain per hour and char with autohunt on {}: {}.\nCalculation: gain of the inventory weight while farming (picked up minus used up) of all chars together ÷ their farming time together. “Inventory full in” calculates from this when a char newly comes to this map.
+fr: Hausse de poids par heure et par perso avec l'Autohunt sur {} : {}.\nCalcul : hausse du poids de l'inventaire pendant le farm (ramassé moins consommé) de tous les persos ensemble ÷ leur temps de farm cumulé. « Inventaire plein dans » s'en sert quand un perso arrive sur cette map.
+es: Aumento de peso por hora y pj con el Autohunt en {}: {}.\nCálculo: aumento del peso del inventario al farmear (lo recogido menos lo consumido) de todos los pj juntos ÷ su tiempo de farmeo juntos. «Inventario lleno en» calcula a partir de esto cuando un pj llega nuevo a este mapa.
+
+de: Noch keine 10 Minuten Gewicht auf dieser Map gemessen.
+en: Less than 10 minutes of weight measured on this map yet.
+fr: Moins de 10 minutes de poids mesurées sur cette map pour l'instant.
+es: Aún no se han medido 10 minutos de peso en este mapa.
+
+de: Farmzeit aller Chars auf dieser Map zusammengezählt: Zeit mit Autohunt an und lesbaren Item-Meldungen.
+en: Farming time of all chars on this map added up: time with autohunt on and readable item messages.
+fr: Temps de farm de tous les persos sur cette map additionné : temps avec l'Autohunt actif et des messages d'objets lisibles.
+es: Tiempo de farmeo de todos los pj en este mapa sumado: tiempo con el Autohunt activo y mensajes de objetos legibles.
+
+de: Wert von allem, was dort gefarmt wurde: jedes aufgehobene Item × sein Preis, alle Chars zusammen.\n{}
+en: Value of everything farmed there: every item picked up × its price, all chars together.\n{}
+fr: Valeur de tout ce qui y a été farmé : chaque objet ramassé × son prix, tous les persos ensemble.\n{}
+es: Valor de todo lo farmeado allí: cada objeto recogido × su precio, todos los pj juntos.\n{}
+
+de: Daten dieser Map zurücksetzen: Zeny/h, Gewicht/h, Farmzeit und Gesamt fangen für alle Chars neu an. Die Gesamt-Zeny oben und die anderen Maps bleiben.
+en: Reset this map's data: Zeny/h, weight/h, farming time and total start over for all chars. The total Zeny at the top and the other maps stay.
+fr: Réinitialiser les données de cette map : Zeny/h, poids/h, temps de farm et total repartent de zéro pour tous les persos. Le Zeny total en haut et les autres maps sont conservés.
+es: Reiniciar los datos de este mapa: Zeny/h, peso/h, tiempo de farmeo y total empiezan de nuevo para todos los pj. El Zeny total de arriba y los demás mapas se conservan.
+
+de: „{}“ zurücksetzen? Zeny/h, Gewicht/h, Farmzeit und Gesamt dieser Map fangen für alle Chars neu an. Die Gesamt-Zeny oben bleibt.
+en: Reset “{}”? Zeny/h, weight/h, farming time and total of this map start over for all chars. The total Zeny at the top stays.
+fr: Réinitialiser « {} » ? Zeny/h, poids/h, temps de farm et total de cette map repartent de zéro pour tous les persos. Le Zeny total en haut est conservé.
+es: ¿Reiniciar «{}»? Zeny/h, peso/h, tiempo de farmeo y total de este mapa empiezan de nuevo para todos los pj. El Zeny total de arriba se conserva.
+
+de: Ja, zurücksetzen
+en: Yes, reset
+fr: Oui, réinitialiser
+es: Sí, reiniciar
+
+de: Item-Preise
+en: Item prices
+fr: Prix des objets
+es: Precios de objetos
+
+de: Verkaufst du ein Item an Spieler teurer als beim NPC, trag hier deinen Preis ein. Er zählt dann in Zeny/h und Σ statt des NPC-Preises. Leer lassen = NPC-Preis. Eingabe z. B. 1500, 12k oder 1,5m.
+en: If you sell an item to players for more than at the NPC, enter your price here. It then counts in Zeny/h and Σ instead of the NPC price. Leave empty = NPC price. Input e.g. 1500, 12k or 1.5m.
+fr: Si tu vends un objet à des joueurs plus cher qu'au PNJ, saisis ton prix ici. Il compte alors dans le Zeny/h et Σ à la place du prix PNJ. Laisser vide = prix PNJ. Saisie p. ex. 1500, 12k ou 1,5m.
+es: Si vendes un objeto a jugadores más caro que al NPC, escribe aquí tu precio. Entonces cuenta en el Zeny/h y Σ en lugar del precio del NPC. Vacío = precio del NPC. Ejemplos: 1500, 12k o 1,5m.
+
+de: Overcharge-Preise (Merchant, +{} % beim NPC)
+en: Overcharge prices (Merchant, +{} % at the NPC)
+fr: Prix avec Overcharge (Merchant, +{} % chez le PNJ)
+es: Precios con Overcharge (Merchant, +{} % en el NPC)
+
+de: An: Der Loot wird von einem Merchant mit Overcharge Lv 10 an den NPC verkauft. Gilt nur für Items ohne eigenen Preis und ohne Marktpreis: deren NPC-Preis zählt dann 24 % mehr, in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char). Eigene Preise und Marktpreise bleiben, wie sie sind.
+en: On: the loot is sold to the NPC by a Merchant with Overcharge Lv 10. Only applies to items without your own price and without a market price: their NPC price then counts 24 % more, in Zeny/h, the totals and the maps (Private and All players, also per char). Own prices and market prices stay as they are.
+fr: Actif : le butin est vendu au PNJ par un Merchant avec Overcharge Lv 10. Ne s'applique qu'aux objets sans prix personnel ni prix du marché : leur prix PNJ compte alors 24 % de plus, dans le Zeny/h, les totaux et les maps (Privé et Tous les joueurs, aussi par perso). Les prix personnels et les prix du marché restent tels quels.
+es: Activado: el botín lo vende al NPC un Merchant con Overcharge Lv 10. Solo se aplica a objetos sin precio propio y sin precio de mercado: su precio del NPC cuenta entonces un 24 % más, en el Zeny/h, los totales y los mapas (Privado y Todos los jugadores, también por pj). Los precios propios y los de mercado se quedan como están.
+
+de: Marktpreise verwenden
+en: Use market prices
+fr: Utiliser les prix du marché
+es: Usar precios de mercado
+
+de: An: Items ohne eigenen Preis zählen in Zeny/h, den Gesamtwerten und bei den Maps (Privat und Alle Spieler, auch je Char) mit ihrem Marktpreis (Median der Verkaufsstände der letzten 7 Tage), wo einer bekannt ist. Sonst bleibt der NPC-Preis.\nAus: überall nur NPC-Preise (mit Overcharge, wenn an) und deine eigenen.
+en: On: items without your own price count in Zeny/h, the totals and the maps (Private and All players, also per char) with their market price (median of the vending shops of the last 7 days) where one is known. Otherwise the NPC price stays.\nOff: only NPC prices everywhere (with Overcharge if on) and your own.
+fr: Actif : les objets sans prix personnel comptent dans le Zeny/h, les totaux et les maps (Privé et Tous les joueurs, aussi par perso) avec leur prix du marché (médiane des boutiques de vente des 7 derniers jours), quand il est connu. Sinon le prix PNJ reste.\nInactif : partout seulement les prix PNJ (avec Overcharge si actif) et les tiens.
+es: Activado: los objetos sin precio propio cuentan en el Zeny/h, los totales y los mapas (Privado y Todos los jugadores, también por pj) con su precio de mercado (mediana de las tiendas de venta de los últimos 7 días) cuando se conoce. Si no, se queda el precio del NPC.\nDesactivado: en todas partes solo precios del NPC (con Overcharge si está activo) y los tuyos.
+
+de: Noch keine Items gefunden. Sobald die Kampfmeldung Item-Meldungen zeigt, erscheinen sie hier.
+en: No items found yet. As soon as the battle log shows item messages, they appear here.
+fr: Aucun objet trouvé pour l'instant. Dès que le journal de combat affiche des messages d'objets, ils apparaissent ici.
+es: Aún no se han encontrado objetos. En cuanto el registro de combate muestre mensajes de objetos, aparecerán aquí.
+
+de: Gefunden
+en: Found
+fr: Trouvés
+es: Encontrados
+
+de: NPC
+en: NPC
+fr: PNJ
+es: NPC
+
+de: Marktpreis: Median der Verkaufsstände der letzten 7 Tage (sonst der Kauf-Shops), vom Marktserver
+en: Market price: median of the vending shops of the last 7 days (otherwise of the buying shops), from the market server
+fr: Prix du marché : médiane des boutiques de vente des 7 derniers jours (sinon des boutiques d'achat), depuis le serveur du marché
+es: Precio de mercado: mediana de las tiendas de venta de los últimos 7 días (si no, de las tiendas de compra), del servidor del mercado
+
+de: Dein Preis
+en: Your price
+fr: Ton prix
+es: Tu precio
+
+de: Marktpreis {} z (Median der letzten 7 Tage). Im Markt nachsehen: Klick auf den Stand oben.
+en: Market price {} z (median of the last 7 days). To look it up in the market: click the stall at the top.
+fr: Prix du marché {} z (médiane des 7 derniers jours). Pour vérifier dans le marché : clic sur l'étal en haut.
+es: Precio de mercado {} z (mediana de los últimos 7 días). Para verlo en el mercado: clic en el puesto de arriba.
+
+de: Zurück auf den NPC-Preis
+en: Back to the NPC price
+fr: Revenir au prix PNJ
+es: Volver al precio del NPC
+
+de: Autohunt an
+en: Autohunt on
+fr: Autohunt activé
+es: Autohunt activado
+
+de: ‹  Alle Charaktere
+en: ‹  All characters
+fr: ‹  Tous les personnages
+es: ‹  Todos los personajes
+
+de: , gemessen seit {}
+en: , measured for {}
+fr: , mesuré depuis {}
+es: , medido desde hace {}
+
+de: {}. Die Werte unten sind von vorher.
+en: {}. The values below are from before.
+fr: {}. Les valeurs ci-dessous datent d'avant.
+es: {}. Los valores de abajo son de antes.
+
+de: Der Tracker misst weiter, sobald der Char wieder im Spiel ist und sein Name im Charakterfenster gelesen wurde.
+en: The tracker goes on measuring as soon as the char is back in the game and its name has been read in the character window.
+fr: Le tracker reprend la mesure dès que le perso est de retour en jeu et que son nom a été lu dans la fenêtre du personnage.
+es: El tracker sigue midiendo en cuanto el pj vuelve al juego y se ha leído su nombre en la ventana del personaje.
+
+de: {}\nRechnung Prozent: {} ÷ {} = {:.0} %.
+en: {}\nPercent calculation: {} ÷ {} = {:.0} %.
+fr: {}\nCalcul du pourcentage : {} ÷ {} = {:.0} %.
+es: {}\nCálculo del porcentaje: {} ÷ {} = {:.0} %.
+
+de: Messung läuft
+en: Measuring
+fr: Mesure en cours
+es: Midiendo
+
+de: Base EXP pro Stunde
+en: Base EXP per hour
+fr: EXP de base par heure
+es: EXP base por hora
+
+de: erste Zahl nach etwa 2 Minuten Hunten
+en: first number after about 2 minutes of hunting
+fr: premier nombre après environ 2 minutes de chasse
+es: primer número tras unos 2 minutos de caza
+
+de: Der Job-Balken ist zu {} gefüllt.\nRechnung: gefüllte Pixel des Job-Balkens ÷ seine Länge in Pixeln.
+en: The Job bar is {} full.\nCalculation: filled pixels of the Job bar ÷ its length in pixels.
+fr: La barre Job est remplie à {}.\nCalcul : pixels remplis de la barre Job ÷ sa longueur en pixels.
+es: La barra Job está llena al {}.\nCálculo: píxeles llenos de la barra Job ÷ su longitud en píxeles.
+
+de: Der Job-Balken ist noch nicht gelesen.
+en: The Job bar hasn't been read yet.
+fr: La barre Job n'a pas encore été lue.
+es: La barra Job aún no se ha leído.
+
+de: Inventar voll in
+en: Inventory full in
+fr: Inventaire plein dans
+es: Inventario lleno en
+
+de: – (Autohunt aus)
+en: – (autohunt off)
+fr: – (Autohunt désactivé)
+es: – (Autohunt desactivado)
+
+de: voll (durch Pots)
+en: full (because of pots)
+fr: plein (à cause des potions)
+es: lleno (por las pociones)
+
+de: steigt nicht · {} frei
+en: not rising · {} free
+fr: stable · {} de libre
+es: no sube · {} libre
+
+de: Job pro Stunde
+en: Job per hour
+fr: Job par heure
+es: Job por hora
+
+de: Status
+en: Status
+fr: Statut
+es: Estado
+
+de: , Zeny/h seit {}
+en: , Zeny/h for {}
+fr: , Zeny/h depuis {}
+es: , Zeny/h desde hace {}
+
+de: Messung
+en: Measured
+fr: Mesure
+es: Medición
+
+de: seit {} ({}){}
+en: since {} ({}){}
+fr: depuis {} ({}){}
+es: desde {} ({}){}
+
+de: zuletzt {}, jetzt nicht lesbar: {}
+en: last {}, not readable now: {}
+fr: dernier {}, illisible maintenant : {}
+es: último {}, ahora no legible: {}
+
+de: Basic Information groß machen (runder Knopf oben rechts)
+en: make Basic Information big (round button at the top right)
+fr: agrandis la fenêtre Basic Information (bouton rond en haut à droite)
+es: haz grande Basic Information (botón redondo arriba a la derecha)
+
+de: die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben
+en: the skill bar lies over the Basic Information window, please move it aside
+fr: la barre de compétences recouvre la fenêtre Basic Information, déplace-la
+es: la barra de habilidades está encima de la ventana Basic Information, apártala
+
+de: über der Gewichtszeile im Basic-Information-Fenster liegt etwas
+en: something lies over the weight line in the Basic Information window
+fr: quelque chose recouvre la ligne du poids dans la fenêtre Basic Information
+es: algo tapa la línea del peso en la ventana Basic Information
+
+de: Basic Information groß offen lassen (Alt+V)
+en: keep Basic Information open and big (Alt+V)
+fr: laisse Basic Information ouverte en grand (Alt+V)
+es: deja Basic Information abierta y en grande (Alt+V)
+
+de: , ohne Pots {:.0} %
+en: , without pots {:.0} %
+fr: , sans potions {:.0} %
+es: , sin pociones {:.0} %
+
+de: Das kleine Basic-Information-Fenster zeigt kein Gewicht: dort oben rechts auf den runden Knopf klicken (groß), dann steht hier das Gewicht
+en: The small Basic Information window shows no weight: click the round button at its top right (big), then the weight shows here
+fr: La petite fenêtre Basic Information n'affiche pas le poids : clique sur le bouton rond en haut à droite (agrandir), et le poids s'affichera ici
+es: La ventana pequeña Basic Information no muestra el peso: haz clic en el botón redondo de arriba a la derecha (grande) y el peso aparecerá aquí
+
+de: Inventar im Spiel offen lassen (Alt+E), dann steht hier das Gewicht
+en: Keep the inventory open in the game (Alt+E), then the weight shows here
+fr: Laisse l'inventaire ouvert dans le jeu (Alt+E), et le poids s'affichera ici
+es: Deja el inventario abierto en el juego (Alt+E) y el peso aparecerá aquí
+
+de: Gewicht
+en: Weight
+fr: Poids
+es: Peso
+
+de: dieser Messung
+en: this measurement
+fr: cette mesure
+es: esta medición
+
+de: {} Party-Kills in {}, {} pro Stunde, gesamt {}
+en: {} party kills in {}, {} per hour, total {}
+fr: {} kills de groupe en {}, {} par heure, total {}
+es: {} kills de grupo en {}, {} por hora, total {}
+
+de: {} in {}, {} pro Stunde, gesamt {}
+en: {} in {}, {} per hour, total {}
+fr: {} en {}, {} par heure, total {}
+es: {} en {}, {} por hora, total {}
+
+de: {} Party-Kills in {}, gesamt {}
+en: {} party kills in {}, total {}
+fr: {} kills de groupe en {}, total {}
+es: {} kills de grupo en {}, total {}
+
+de: {} in {}, gesamt {}
+en: {} in {}, total {}
+fr: {} en {}, total {}
+es: {} en {}, total {}
+
+de: Client nicht sichtbar
+en: Client not visible
+fr: Client non visible
+es: Cliente no visible
+
+de: Fenster verdecken die Kämpfe
+en: Windows cover the fights
+fr: Des fenêtres masquent les combats
+es: Hay ventanas que tapan los combates
+
+de: Wert des Loots dieses Chars seit {}, über alle Maps.\nRechnung: jedes aufgehobene Item × sein Preis, zusammengezählt. {}
+en: Value of this char's loot since {}, over all maps.\nCalculation: every item picked up × its price, added up. {}
+fr: Valeur du butin de ce perso depuis {}, sur toutes les maps.\nCalcul : chaque objet ramassé × son prix, additionné. {}
+es: Valor del botín de este pj desde {}, en todos los mapas.\nCálculo: cada objeto recogido × su precio, sumado. {}
+
+de: \nIm Schnitt: {}.
+en: \nOn average: {}.
+fr: \nEn moyenne : {}.
+es: \nDe media: {}.
+
+de: \nFarmzeit = Autohunt an und Item-Meldungen gelesen.
+en: \nFarming time = autohunt on and item messages read.
+fr: \nTemps de farm = Autohunt actif et messages d'objets lus.
+es: \nTiempo de farmeo = Autohunt activo y mensajes de objetos leídos.
+
+de: Zeny gesamt
+en: Zeny total
+fr: Zeny total
+es: Zeny total
+
+de: {} in {} Farmzeit seit {}, alle Maps
+en: {} in {} of farming time since {}, all maps
+fr: {} en {} de farm depuis {}, toutes les maps
+es: {} en {} de farmeo desde {}, todos los mapas
+
+de: Kontrolle
+en: Control
+fr: Contrôle
+es: Control
+
+de: Karten
+en: Cards
+fr: Cartes
+es: Cartas
+
+de: Loot, NPC-Wert
+en: Loot, NPC value
+fr: Butin, valeur PNJ
+es: Botín, valor de NPC
+
+de: {} / h, auf dieser Map {}
+en: {} / h, on this map {}
+fr: {} / h, sur cette map {}
+es: {} / h, en este mapa {}
+
+de: auf dieser Map {}
+en: on this map {}
+fr: sur cette map {}
+es: en este mapa {}
+
+de: Rechnung: {}.\n{}
+en: Calculation: {}.\n{}
+fr: Calcul : {}.\n{}
+es: Cálculo: {}.\n{}
+
+de: Ohne bekannten NPC-Preis: {}
+en: No known NPC price: {}
+fr: Sans prix PNJ connu : {}
+es: Sin precio de NPC conocido: {}
+
+de: Charakterbild fehlt noch
+en: Character picture still missing
+fr: Image du personnage encore manquante
+es: Aún falta la imagen del personaje
+
+de: Charakterbild aus dem Spiel
+en: Character picture from the game
+fr: Image du personnage tirée du jeu
+es: Imagen del personaje sacada del juego
+
+de: Automatisch aus der Spielwelt geschnitten. Ein schärferes Bild kommt aus dem Ausrüstungsfenster (Alt+Q), etwa 10 Sekunden offen lassen.
+en: Cut out of the game world automatically. A sharper picture comes from the equipment window (Alt+Q): leave it open for about 10 seconds.
+fr: Découpée automatiquement dans le monde du jeu. Une image plus nette vient de la fenêtre d'équipement (Alt+Q) : laisse-la ouverte environ 10 secondes.
+es: Recortada automáticamente del mundo del juego. Una imagen más nítida sale de la ventana de equipo (Alt+Q): déjala abierta unos 10 segundos.
+
+de: Pots und Converter
+en: Pots and converters
+fr: Potions et Converters
+es: Pociones y Converters
+
+de: Zählt die Pots, die der Autopot nimmt, und die Converter, die der Autohunt nimmt, im offenen Inventar (Tab mit den Tränken) und zeigt, wie lange sie beim Farmen noch reichen. Nimmt er mehrere Items für SP oder HP, zählen sie zusammen.
+en: Counts the pots the autopot takes and the converters the autohunt uses in the open inventory (tab with the potions) and shows how long they last while farming. If it takes several items for SP or HP, they count together.
+fr: Compte les potions que prend l'Autopot et les Converters qu'utilise l'Autohunt dans l'inventaire ouvert (onglet des potions) et montre combien de temps ils durent encore pendant le farm. S'il prend plusieurs objets pour les SP ou les HP, ils comptent ensemble.
+es: Cuenta las pociones que toma el Autopot y los Converters que usa el Autohunt en el inventario abierto (pestaña de las pociones) y muestra cuánto duran al farmear. Si toma varios objetos para SP o HP, cuentan juntos.
+
+de: Automatisch (an)
+en: Automatic (on)
+fr: Automatique (actif)
+es: Automático (activo)
+
+de: Automatisch (aus)
+en: Automatic (off)
+fr: Automatique (inactif)
+es: Automático (inactivo)
+
+de: Aus
+en: Off
+fr: Inactif
+es: Inactivo
+
+de: Pots-Modus aus: keine Pots, keine Nachrichten über Pots, das Gewicht zählt ganz.
+en: Pots mode off: no pots, no messages about pots, the whole weight counts.
+fr: Mode potions inactif : pas de potions, pas de messages sur les potions, tout le poids compte.
+es: Modo pociones desactivado: sin pociones, sin mensajes sobre pociones, cuenta todo el peso.
+
+de: An
+en: On
+fr: Actif
+es: Activo
+
+de: Pots-Modus an, auch solange noch keine Pots erkannt sind: der Tracker sagt, was er dafür braucht.
+en: Pots mode on, even while no pots have been recognised yet: the tracker says what it needs for that.
+fr: Mode potions actif, même tant qu'aucune potion n'est reconnue : le tracker indique ce dont il a besoin pour cela.
+es: Modo pociones activado, aunque aún no se haya reconocido ninguna poción: el tracker dice lo que necesita para ello.
+
+de: Der Pots-Modus geht von selbst an, sobald der Tracker die Pots des Autopots erkannt hat (Inventar beim Farmen im Tab mit den Tränken offen).
+en: Pots mode switches on by itself as soon as the tracker has recognised the autopot's pots (inventory open on the tab with the potions while farming).
+fr: Le mode potions s'active tout seul dès que le tracker a reconnu les potions de l'Autopot (inventaire ouvert sur l'onglet des potions pendant le farm).
+es: El modo pociones se activa solo en cuanto el tracker ha reconocido las pociones del Autopot (inventario abierto en la pestaña de las pociones al farmear).
+
+de: Pots-Modus aus: keine Pots, keine Nachrichten über Pots. Das Gewicht zählt ganz.
+en: Pots mode off: no pots, no messages about pots. The whole weight counts.
+fr: Mode potions inactif : pas de potions, pas de messages sur les potions. Tout le poids compte.
+es: Modo pociones desactivado: sin pociones, sin mensajes sobre pociones. Cuenta todo el peso.
+
+de: Pots-Modus: geht von selbst an, sobald der Tracker sieht, dass der Autopot ein Item nimmt und die SP- oder HP-Leiste dabei steigt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen.
+en: Pots mode: switches on by itself as soon as the tracker sees that the autopot takes an item and the SP or HP bar rises with it. For this, keep the inventory open on the tab with the potions while farming.
+fr: Mode potions : s'active tout seul dès que le tracker voit que l'Autopot prend un objet et que la barre de SP ou de HP remonte. Pour cela, laisse l'inventaire ouvert sur l'onglet des potions pendant le farm.
+es: Modo pociones: se activa solo en cuanto el tracker ve que el Autopot toma un objeto y la barra de SP o HP sube con él. Para ello, deja el inventario abierto en la pestaña de las pociones al farmear.
+
+de: SP leer und keine EXP mehr: die SP-Pots sind vermutlich alle. Das Inventar war zu, darum konnten sie nicht gezählt werden.
+en: SP empty and no more EXP: the SP pots have probably run out. The inventory was closed, so they couldn't be counted.
+fr: SP vides et plus d'EXP : les potions SP sont sans doute épuisées. L'inventaire était fermé, elles n'ont donc pas pu être comptées.
+es: SP vacíos y sin EXP: probablemente se han acabado las pociones SP. El inventario estaba cerrado, por eso no se pudieron contar.
+
+de: Ist ein SP-Pot: dorthin verschieben
+en: It's an SP pot: move it there
+fr: C'est une potion SP : la déplacer
+es: Es una poción SP: moverla ahí
+
+de: Ist ein Heal-Pot: dorthin verschieben
+en: It's a heal pot: move it there
+fr: C'est une potion de soin : la déplacer
+es: Es una poción de curación: moverla ahí
+
+de: zu SP
+en: to SP
+fr: vers SP
+es: a SP
+
+de: zu Heal
+en: to heal
+fr: vers soin
+es: a curación
+
+de: Nicht mehr als Heal-Pot zählen
+en: Stop counting as a heal pot
+fr: Ne plus compter comme potion de soin
+es: Dejar de contar como poción de curación
+
+de: Nicht mehr als SP-Pot zählen
+en: Stop counting as an SP pot
+fr: Ne plus compter comme potion SP
+es: Dejar de contar como poción SP
+
+de: {} Stück, {} beim Farmen verbraucht
+en: {} pieces, {} used while farming
+fr: {} unités, {} consommées pendant le farm
+es: {} unidades, {} consumidas al farmear
+
+de: {} Stück
+en: {} pieces
+fr: {} unités
+es: {} unidades
+
+de: War seit dem Start noch nicht im offenen Inventar zu sehen
+en: Not seen in the open inventory since the start
+fr: Pas encore vu dans l'inventaire ouvert depuis le démarrage
+es: Aún no se ha visto en el inventario abierto desde el inicio
+
+de: Nicht mehr zählen
+en: Stop counting
+fr: Ne plus compter
+es: Dejar de contar
+
+de: {}: {} Stück, {} beim Farmen verbraucht
+en: {}: {} pieces, {} used while farming
+fr: {} : {} unités, {} consommées pendant le farm
+es: {}: {} unidades, {} consumidas al farmear
+
+de: {}: {} Stück
+en: {}: {} pieces
+fr: {} : {} unités
+es: {}: {} unidades
+
+de: {}: war seit dem Start noch nicht im offenen Inventar zu sehen
+en: {}: not seen in the open inventory since the start
+fr: {} : pas encore vu dans l'inventaire ouvert depuis le démarrage
+es: {}: aún no se ha visto en el inventario abierto desde el inicio
+
+de: {}  nicht gezählt
+en: {}  not counted
+fr: {}  non compté
+es: {}  sin contar
+
+de: {}: von dir herausgenommen, wird aber beim Farmen verbraucht
+en: {}: taken out by you, but used while farming
+fr: {} : retiré par toi, mais consommé pendant le farm
+es: {}: lo quitaste tú, pero se consume al farmear
+
+de: Wieder als Converter zählen
+en: Count as a converter again
+fr: Compter de nouveau comme Converter
+es: Volver a contar como Converter
+
+de: nicht gezählt
+en: not counted
+fr: non compté
+es: sin contar
+
+de: wird noch geprüft
+en: still being checked
+fr: en cours de vérification
+es: aún en comprobación
+
+de: Von dir herausgenommen
+en: Taken out by you
+fr: Retiré par toi
+es: Lo quitaste tú
+
+de: Wird beim Farmen verbraucht, und die Leisten stiegen dabei bisher. Zum Pot wird es, wenn das bei den meisten Malen so bleibt.
+en: Used while farming, and the bars rose with it so far. It becomes a pot if that stays so most of the time.
+fr: Consommé pendant le farm, et les barres sont remontées jusqu'ici. Il devient une potion si cela reste le cas la plupart du temps.
+es: Se consume al farmear, y hasta ahora las barras subieron con ello. Pasa a ser poción si eso se mantiene la mayoría de las veces.
+
+de: Heal-Pot
+en: Heal pot
+fr: Potion de soin
+es: Poción de curación
+
+de: Als Heal-Pot zählen
+en: Count as a heal pot
+fr: Compter comme potion de soin
+es: Contar como poción de curación
+
+de: SP-Pot
+en: SP pot
+fr: Potion SP
+es: Poción SP
+
+de: Als SP-Pot zählen
+en: Count as an SP pot
+fr: Compter comme potion SP
+es: Contar como poción SP
+
+de: Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt und welche Converter der Autohunt nimmt. Dafür das Inventar beim Farmen im Tab mit den Tränken offen lassen.
+en: Recognises automatically which pots the autopot takes for SP and HP and which converters the autohunt uses. For this, keep the inventory open on the tab with the potions while farming.
+fr: Reconnaît automatiquement quelles potions l'Autopot prend pour les SP et les HP et quels Converters l'Autohunt utilise. Pour cela, laisse l'inventaire ouvert sur l'onglet des potions pendant le farm.
+es: Reconoce automáticamente qué pociones toma el Autopot para SP y HP y qué Converters usa el Autohunt. Para ello, deja el inventario abierto en la pestaña de las pociones al farmear.
+
+de: Erkennt automatisch, welche Pots der Autopot für SP und HP nimmt und welche Converter der Autohunt nimmt. Voll ist das Inventar erst, wenn das Gewicht ohne diese Pots die Grenze erreicht.
+en: Recognises automatically which pots the autopot takes for SP and HP and which converters the autohunt uses. The inventory is only full when the weight without these pots reaches the limit.
+fr: Reconnaît automatiquement quelles potions l'Autopot prend pour les SP et les HP et quels Converters l'Autohunt utilise. L'inventaire n'est plein que lorsque le poids sans ces potions atteint la limite.
+es: Reconoce automáticamente qué pociones toma el Autopot para SP y HP y qué Converters usa el Autohunt. El inventario solo está lleno cuando el peso sin estas pociones llega al límite.
+
+de: Tipp: Gym Pass
+en: Tip: Gym Pass
+fr: Astuce : Gym Pass
+es: Consejo: Gym Pass
+
+de: Gewichtslimit {}: vermutlich noch ohne Gym Pass. Mit Gym Pass (+2000) hält der Char etwa {} statt {}, bis das Inventar voll ist.
+en: Weight limit {}: probably no Gym Pass yet. With Gym Pass (+2000) the char lasts about {} instead of {} until the inventory is full.
+fr: Limite de poids {} : sans doute pas encore de Gym Pass. Avec le Gym Pass (+2000), le perso tient environ {} au lieu de {} avant que l'inventaire soit plein.
+es: Límite de peso {}: probablemente aún sin Gym Pass. Con el Gym Pass (+2000) el pj aguanta unos {} en lugar de {} hasta que el inventario se llena.
+
+de: Hat schon Gym Pass
+en: Already has Gym Pass
+fr: A déjà le Gym Pass
+es: Ya tiene Gym Pass
+
+de: Heute 1× Inventar entleeren
+en: Empty 1 inventory once today
+fr: Vider 1 inventaire une fois aujourd'hui
+es: Vaciar 1 inventario una vez hoy
+
+de: Heute 1× Inventare entleeren
+en: Empty inventories once today
+fr: Vider les inventaires une fois aujourd'hui
+es: Vaciar inventarios una vez hoy
+
+de: Heute {}× Inventare entleeren
+en: Empty inventories {}× today
+fr: Vider les inventaires {}× aujourd'hui
+es: Vaciar inventarios {}× hoy
+
+de: Die beste Zeit:
+en: The best time:
+fr: Le meilleur moment :
+es: El mejor momento:
+
+de: Die besten Zeiten:
+en: The best times:
+fr: Les meilleurs moments :
+es: Los mejores momentos:
+
+de: und {} weitere im Storage Plan
+en: and {} more in the Storage Plan
+fr: et {} de plus dans le Storage Plan
+es: y {} más en el Storage Plan
+
+de: Damit du so selten wie möglich an den PC musst, entleerst du gleich auch die Inventare, die sonst vor dem nächsten Mal voll wären. Wann genau du im Zeitfenster entleerst, ändert den Plan nicht.\nRechnung: für jeden Char „Inventar voll in“ (Platz bis zur Grenze ÷ Zunahme pro Stunde) und wie lange ein leeres Inventar wieder braucht. Spätestens wenn das erste Inventar voll ist, musst du ran. Der Tracker probiert für die nächsten 24 Stunden durch, wen du jedes Mal mit entleerst, und nimmt den Plan mit den wenigsten Malen, dann den mit den wenigsten Inventaren. Nachts plant er nichts: was nachts voll würde, kommt vor dem Schlafengehen dran.
+en: So that you have to go to the PC as rarely as possible, you also empty the inventories that would otherwise be full before the next time. When exactly within the time window you empty them doesn't change the plan.\nCalculation: for every char “Inventory full in” (room to the limit ÷ gain per hour) and how long an empty inventory takes to fill again. At the latest when the first inventory is full, you have to step in. The tracker tries out for the next 24 hours whom you empty along each time and takes the plan with the fewest runs, then the one with the fewest inventories. It plans nothing at night: what would fill up at night comes before you go to bed.
+fr: Pour que tu doives aller au PC le moins souvent possible, tu vides aussi les inventaires qui seraient sinon pleins avant la prochaine fois. Le moment exact où tu vides dans la plage horaire ne change pas le plan.\nCalcul : pour chaque perso « Inventaire plein dans » (place jusqu'à la limite ÷ hausse par heure) et le temps qu'un inventaire vide met à se remplir. Au plus tard quand le premier inventaire est plein, tu dois intervenir. Le tracker essaie pour les 24 prochaines heures qui vider en même temps à chaque fois et prend le plan avec le moins de passages, puis celui avec le moins d'inventaires. La nuit, il ne planifie rien : ce qui serait plein la nuit passe avant le coucher.
+es: Para que tengas que ir al PC lo menos posible, vacías también los inventarios que si no estarían llenos antes de la próxima vez. El momento exacto dentro de la franja en que vacíes no cambia el plan.\nCálculo: para cada pj «Inventario lleno en» (espacio hasta el límite ÷ aumento por hora) y cuánto tarda un inventario vacío en volver a llenarse. Como muy tarde cuando se llena el primer inventario tienes que actuar. El tracker prueba para las próximas 24 horas a quién vacías a la vez cada vez y elige el plan con menos veces y luego el de menos inventarios. De noche no planifica nada: lo que se llenaría de noche toca antes de acostarte.
+
+de: \nEinmal alle: danach sind alle Chars im selben Rhythmus.
+en: \nAll at once: afterwards all chars are in the same rhythm.
+fr: \nTous en une fois : ensuite tous les persos sont au même rythme.
+es: \nTodos a la vez: después todos los pj van al mismo ritmo.
+
+de: \nKlicken für den ganzen Plan und die Zeiten.
+en: \nClick for the whole plan and the times.
+fr: \nClique pour le plan complet et les horaires.
+es: \nHaz clic para ver el plan completo y los horarios.
+
+de: Zeny / h alle Accounts
+en: Zeny / h all accounts
+fr: Zeny / h tous les comptes
+es: Zeny / h todas las cuentas
+
+de: · gesamt
+en: · total
+fr: · total
+es: · total
+
+de: nochmal klicken
+en: click again
+fr: cliquer encore
+es: clic otra vez
+
+de: misst… {}/{}
+en: measuring… {}/{}
+fr: mesure… {}/{}
+es: midiendo… {}/{}
+
+de: durch Pots
+en: because of pots
+fr: à cause des potions
+es: por pociones
+
+de: {} frei
+en: {} free
+fr: {} de libre
+es: {} libre
+
+de: nach Pots
+en: after pots
+fr: après potions
+es: tras pociones
+
+de: Storage Plan: jetzt Inventar entleeren. Klicken für den Plan und die Zeiten.
+en: Storage Plan: empty inventory now. Click for the plan and the times.
+fr: Storage Plan : vider l'inventaire maintenant. Clique pour le plan et les horaires.
+es: Storage Plan: vaciar el inventario ahora. Haz clic para ver el plan y los horarios.
+
+de: Storage Plan: jetzt Inventare entleeren. Klicken für den Plan und die Zeiten.
+en: Storage Plan: empty inventories now. Click for the plan and the times.
+fr: Storage Plan : vider les inventaires maintenant. Clique pour le plan et les horaires.
+es: Storage Plan: vaciar los inventarios ahora. Haz clic para ver el plan y los horarios.
+
+de: Storage Plan: Inventar entleeren bis {}. Klicken für den Plan und die Zeiten.
+en: Storage Plan: empty inventory by {}. Click for the plan and the times.
+fr: Storage Plan : vider l'inventaire avant {}. Clique pour le plan et les horaires.
+es: Storage Plan: vaciar el inventario antes de las {}. Haz clic para ver el plan y los horarios.
+
+de: Storage Plan: Inventare entleeren bis {}. Klicken für den Plan und die Zeiten.
+en: Storage Plan: empty inventories by {}. Click for the plan and the times.
+fr: Storage Plan : vider les inventaires avant {}. Clique pour le plan et les horaires.
+es: Storage Plan: vaciar los inventarios antes de las {}. Haz clic para ver el plan y los horarios.
+
+de: Storage Plan: in den nächsten 24 Stunden kein Entleeren nötig. Klicken für die Zeiten.
+en: Storage Plan: no emptying needed in the next 24 hours. Click for the times.
+fr: Storage Plan : aucun vidage nécessaire dans les 24 prochaines heures. Clique pour les horaires.
+es: Storage Plan: no hace falta vaciar en las próximas 24 horas. Haz clic para ver los horarios.
+
+de: Item-Preise festlegen: eigene Verkaufspreise statt NPC-Preis
+en: Set item prices: your own selling prices instead of the NPC price
+fr: Définir les prix des objets : tes propres prix de vente au lieu du prix PNJ
+es: Fijar precios de objetos: tus propios precios de venta en lugar del precio del NPC
+
+de: Markt: Preise aus Verkaufsständen und Kauf-Shops
+en: Market: prices from vending and buying shops
+fr: Marché : prix des boutiques de vente et d'achat
+es: Mercado: precios de tiendas de venta y de compra
+
+de: Telegram: die letzte Nachricht kam nicht an, Details hier
+en: Telegram: the last message didn't arrive, details here
+fr: Telegram : le dernier message n'est pas arrivé, détails ici
+es: Telegram: el último mensaje no llegó, detalles aquí
+
+de: Telegram-Benachrichtigungen (verbunden)
+en: Telegram notifications (connected)
+fr: Notifications Telegram (connecté)
+es: Notificaciones de Telegram (conectado)
+
+de: Telegram-Benachrichtigungen einrichten
+en: Set up Telegram notifications
+fr: Configurer les notifications Telegram
+es: Configurar notificaciones de Telegram
+
+de: WhatsApp: die letzte Nachricht kam nicht an, Details hier
+en: WhatsApp: the last message didn't arrive, details here
+fr: WhatsApp : le dernier message n'est pas arrivé, détails ici
+es: WhatsApp: el último mensaje no llegó, detalles aquí
+
+de: WhatsApp-Benachrichtigungen (verbunden)
+en: WhatsApp notifications (connected)
+fr: Notifications WhatsApp (connecté)
+es: Notificaciones de WhatsApp (conectado)
+
+de: WhatsApp-Benachrichtigungen einrichten
+en: Set up WhatsApp notifications
+fr: Configurer les notifications WhatsApp
+es: Configurar notificaciones de WhatsApp
+
+de: Sobald ein Client läuft, erscheint er hier automatisch.
+en: As soon as a client is running, it appears here automatically.
+fr: Dès qu'un client tourne, il apparaît ici automatiquement.
+es: En cuanto un cliente esté en marcha, aparecerá aquí automáticamente.
+
+de: Alle Chars
+en: All chars
+fr: Tous les persos
+es: Todos los pj
+
+de: Markt
+en: Market
+fr: Marché
+es: Mercado
+
+de: Autohunt aus
+en: Autohunt off
+fr: Autohunt désactivé
+es: Autohunt desactivado
+
+de: Level-Up in
+en: Level up in
+fr: Niveau dans
+es: Nivel en
+
+de: Pots
+en: Pots
+fr: Potions
+es: Pociones
+
+de: Kein Ragnarok-Client gefunden
+en: No Ragnarok client found
+fr: Aucun client Ragnarok trouvé
+es: No se encontró ningún cliente de Ragnarok
+
+de: noch {}
+en: {} left
+fr: encore {}
+es: quedan {}

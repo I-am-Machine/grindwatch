@@ -1,0 +1,6 @@
+# Übersetzungen der Texte (siehe src/i18n.rs): de: wie im Code, dann en:, fr:, es:, eine Leerzeile zwischen den Blöcken.
+
+de: Automatisch
+en: Automatic
+fr: Automatique
+es: Automático

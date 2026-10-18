@@ -8,6 +8,7 @@ use crate::config::TelegramConfig;
 use crate::hud::AutoHunt;
 use crate::lobby::Lobby;
 use crate::vitals::Vital;
+use crate::{tr, trf};
 use std::collections::{HashMap, VecDeque};
 
 /// Weight shares (in %) that send a message when crossed from below, unless set otherwise.
@@ -59,6 +60,15 @@ pub fn duration_words(secs: f64) -> String {
         format!("{} h {} min", m / 60, m % 60)
     } else {
         format!("{} min", m.max(1))
+    }
+}
+
+/// A weight share as "61 %" (English: "61%") for the overview.
+fn pct0(share: f64) -> String {
+    if crate::i18n::lang() == crate::i18n::Lang::En {
+        format!("{:.0}%", share * 100.0)
+    } else {
+        format!("{:.0} %", share * 100.0)
     }
 }
 
@@ -242,9 +252,9 @@ pub enum Incident {
 /// Where a character thrown out of the game stands now.
 fn left_words(kind: Lobby) -> &'static str {
     match kind {
-        Lobby::Login => "aus dem Spiel geworfen, der Client steht beim Login",
-        Lobby::CharSelect => "ausgeloggt, steht in der Char-Auswahl",
-        Lobby::Unknown => "nicht mehr im Spiel",
+        Lobby::Login => tr!("aus dem Spiel geworfen, der Client steht beim Login"),
+        Lobby::CharSelect => tr!("ausgeloggt, steht in der Char-Auswahl"),
+        Lobby::Unknown => tr!("nicht mehr im Spiel"),
     }
 }
 
@@ -309,28 +319,12 @@ pub struct Note {
 /// What is fine again after an incident.
 fn resolved_label(was: &Incident) -> &'static str {
     match was {
-        Incident::HpZero | Incident::Town { full: None, .. } | Incident::Respawn { .. } => "Nach dem Tod läuft der Autohunt wieder",
-        Incident::Town { full: Some(_), .. } | Incident::AutohuntOff { .. } => "Der Autohunt läuft wieder",
-        Incident::Disconnected | Incident::Frozen => "Wieder verbunden, der Autohunt läuft",
-        Incident::Closed => "Der Client läuft wieder, Autohunt an",
-        Incident::NoProgress { .. } => "Es kommt wieder EXP",
-        Incident::LeftGame { .. } => "Wieder im Spiel, der Autohunt läuft",
-    }
-}
-
-fn pot_icon(hp: bool) -> &'static str {
-    if hp {
-        "❤️"
-    } else {
-        "🧪"
-    }
-}
-
-fn pot_name(hp: bool) -> &'static str {
-    if hp {
-        "Heal-Pots"
-    } else {
-        "SP-Pots"
+        Incident::HpZero | Incident::Town { full: None, .. } | Incident::Respawn { .. } => tr!("Nach dem Tod läuft der Autohunt wieder"),
+        Incident::Town { full: Some(_), .. } | Incident::AutohuntOff { .. } => tr!("Der Autohunt läuft wieder"),
+        Incident::Disconnected | Incident::Frozen => tr!("Wieder verbunden, der Autohunt läuft"),
+        Incident::Closed => tr!("Der Client läuft wieder, Autohunt an"),
+        Incident::NoProgress { .. } => tr!("Es kommt wieder EXP"),
+        Incident::LeftGame { .. } => tr!("Wieder im Spiel, der Autohunt läuft"),
     }
 }
 
@@ -376,11 +370,11 @@ impl Event {
     /// The Telegram text; `clock` turns engine time into the time of day ("14:32").
     pub fn telegram_text(&self, clock: &dyn Fn(f64) -> String) -> String {
         let text = match &self.cause {
-            Some(cause) => format!("{}\nWie: {}", self.base_text(clock), cause),
+            Some(cause) => trf!("{}\nWie: {}", self.base_text(clock), cause),
             None => self.base_text(clock),
         };
         match self.since {
-            Some(t) => format!("🔁 Noch immer, seit {}: {}", clock(t), text),
+            Some(t) => trf!("🔁 Noch immer, seit {}: {}", clock(t), text),
             None => text,
         }
     }
@@ -392,13 +386,13 @@ impl Event {
         match &self.what {
             What::Weight { pct, cur, max, full_in, no_loot, pots, .. } => {
                 let full = match full_in {
-                    _ if *no_loot => " · lootet nicht".to_string(),
-                    Some(s) if *s > 0.0 => format!(" · Inventar voll in etwa {} (gegen {})", duration_words(*s), clock(self.at + s)),
+                    _ if *no_loot => format!(" · {}", tr!("lootet nicht")),
+                    Some(s) if *s > 0.0 => format!(" · {}", trf!("Inventar voll in etwa {} (gegen {})", duration_words(*s), clock(self.at + s))),
                     _ => String::new(),
                 };
                 match pots {
                     // Pots mode: the potions still to be drunk do not fill the inventory.
-                    Some(p) => format!(
+                    Some(p) => trf!(
                         "⚖️ {}: Gewicht ohne Pots {} % ({}/{}), mit Pots {:.0} %{}{} · {}",
                         c,
                         pct,
@@ -409,14 +403,15 @@ impl Event {
                         on_map,
                         at
                     ),
-                    None => format!("⚖️ {}: Gewicht {} % ({}/{}){}{} · {}", c, pct, cur, max, full, on_map, at),
+                    None => trf!("⚖️ {}: Gewicht {} % ({}/{}){}{} · {}", c, pct, cur, max, full, on_map, at),
                 }
             }
-            What::Card(item) => format!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
+            What::Card(item) => trf!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
             What::Plan(text) => format!("🧺 {}", text),
-            What::Pots { hp, count: 0, .. } => format!("{} {}: {} sind alle{} · {}", pot_icon(*hp), c, pot_name(*hp), on_map, at),
+            What::Pots { hp: true, count: 0, .. } => trf!("❤️ {}: Heal-Pots sind alle{} · {}", c, on_map, at),
+            What::Pots { hp: false, count: 0, .. } => trf!("🧪 {}: SP-Pots sind alle{} · {}", c, on_map, at),
             // The last one was just taken: it lasts its 20 minutes, then the element is gone.
-            What::Converter { count: 0, .. } => format!(
+            What::Converter { count: 0, .. } => trf!(
                 "📜 {}: Converter sind alle. Der zuletzt genommene wirkt noch etwa {} (bis gegen {}), dann verliert die Waffe ihr Element{} · {}",
                 c,
                 duration_words(crate::pots::CONVERTER_SECS),
@@ -425,15 +420,15 @@ impl Event {
                 at
             ),
             What::Converter { count, left } => match left {
-                Some(s) => format!("📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
-                None => format!("📜 {}: noch {} Converter{} · {}", c, count, on_map, at),
+                Some(s) => trf!("📜 {}: noch {} Converter, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => trf!("📜 {}: noch {} Converter{} · {}", c, count, on_map, at),
             },
-            What::Arrows { count: 0, .. } => format!("🏹 {}: Pfeile sind alle{} · {}", c, on_map, at),
+            What::Arrows { count: 0, .. } => trf!("🏹 {}: Pfeile sind alle{} · {}", c, on_map, at),
             What::Arrows { count, left } => match left {
-                Some(s) => format!("🏹 {}: noch {} Pfeile, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
-                None => format!("🏹 {}: noch {} Pfeile{} · {}", c, count, on_map, at),
+                Some(s) => trf!("🏹 {}: noch {} Pfeile, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => trf!("🏹 {}: noch {} Pfeile{} · {}", c, count, on_map, at),
             },
-            What::Resolved { was, since } => format!(
+            What::Resolved { was, since } => trf!(
                 "✅ {}: wieder alles grün. {} (Problem seit {}, {}){} · {}",
                 c,
                 resolved_label(was),
@@ -442,43 +437,47 @@ impl Event {
                 on_map,
                 at
             ),
-            What::Inventory { tab: false, pots: true, weight: true } => format!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: false, pots: true, weight: false } => format!("🎒 {}: Inventar ist zu, die Pots werden nicht gezählt. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: false, pots: false, .. } => format!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
-            What::Inventory { tab: true, .. } => format!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}", c, on_map, at),
-            What::WeightHidden { short: true, .. } => format!(
+            What::Inventory { tab: false, pots: true, weight: true } => trf!("🎒 {}: Inventar ist zu, Pots und Gewicht werden nicht gelesen. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: true, weight: false } => trf!("🎒 {}: Inventar ist zu, die Pots werden nicht gezählt. Bitte das Inventar im Tab mit den Tränken offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: false, pots: false, .. } => trf!("🎒 {}: Inventar ist zu, das Gewicht wird nicht gelesen. Bitte das Inventar offen lassen{} · {}", c, on_map, at),
+            What::Inventory { tab: true, .. } => trf!("🎒 {}: Inventar steht nicht im Tab mit den Tränken, Pots und Converter werden nicht gezählt{} · {}", c, on_map, at),
+            What::WeightHidden { short: true, .. } => trf!(
                 "🎒 {}: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster){} · {}",
                 c, on_map, at
             ),
-            What::WeightHidden { short: false, bar: true } => format!(
+            What::WeightHidden { short: false, bar: true } => trf!(
                 "🎒 {}: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben{} · {}",
                 c, on_map, at
             ),
-            What::WeightHidden { short: false, bar: false } => format!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
-            What::SpDry { since } => format!(
+            What::WeightHidden { short: false, bar: false } => trf!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
+            What::SpDry { since } => trf!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
                 clock(*since),
                 on_map,
                 at
             ),
-            What::Pots { hp, count, left } => match left {
-                Some(s) => format!("{} {}: noch {} {}, reichen etwa {} (bis gegen {}){} · {}", pot_icon(*hp), c, count, pot_name(*hp), duration_words(*s), clock(self.at + s), on_map, at),
-                None => format!("{} {}: noch {} {}{} · {}", pot_icon(*hp), c, count, pot_name(*hp), on_map, at),
+            What::Pots { hp: true, count, left } => match left {
+                Some(s) => trf!("❤️ {}: noch {} Heal-Pots, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => trf!("❤️ {}: noch {} Heal-Pots{} · {}", c, count, on_map, at),
+            },
+            What::Pots { hp: false, count, left } => match left {
+                Some(s) => trf!("🧪 {}: noch {} SP-Pots, reichen etwa {} (bis gegen {}){} · {}", c, count, duration_words(*s), clock(self.at + s), on_map, at),
+                None => trf!("🧪 {}: noch {} SP-Pots{} · {}", c, count, on_map, at),
             },
             What::Incident(i) => match i {
-                Incident::Town { town, from, full: None } => format!("☠️ {} ist vermutlich gestorben: jetzt in {} (vorher {}) · {}", c, town, from, at),
+                Incident::Town { town, from, full: None } => trf!("☠️ {} ist vermutlich gestorben: jetzt in {} (vorher {}) · {}", c, town, from, at),
                 Incident::Town { town, from, full: Some(s) } => {
-                    format!("🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}", c, town, from, s * 100.0, at)
+                    trf!("🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}", c, town, from, s * 100.0, at)
                 }
-                Incident::Respawn { map, from } => format!("☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}", c, map, from, at),
-                Incident::HpZero => format!("☠️ {} ist tot{} · {}", c, on_map, at),
-                Incident::AutohuntOff { since } => format!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
-                Incident::Disconnected => format!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
-                Incident::Frozen => format!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
-                Incident::Closed => format!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
-                Incident::LeftGame { kind } => format!("🔌 {}: {}{} · {}", c, left_words(*kind), on_map, at),
-                Incident::NoProgress { since } => format!(
+                Incident::Respawn { map, from } => trf!("☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}", c, map, from, at),
+                Incident::HpZero => trf!("☠️ {} ist tot{} · {}", c, on_map, at),
+                Incident::AutohuntOff { since } => trf!("⏸️ {}: Autohunt läuft nicht mehr (seit {}){}", c, clock(*since), on_map),
+                Incident::Disconnected => trf!("🔌 {}: Verbindung getrennt{} · {}", c, on_map, at),
+                Incident::Frozen => trf!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
+                Incident::Closed => trf!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
+                Incident::LeftGame { kind } => trf!("🔌 {}: {}{} · {}", c, left_words(*kind), on_map, at),
+                Incident::NoProgress { since } => trf!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
                     c,
                     clock(*since),
@@ -505,31 +504,33 @@ impl Event {
     fn base_alert(&self) -> Option<String> {
         let c = &self.char;
         match &self.what {
-            What::Card(item) => Some(format!("{} hat eine Karte gefunden: {}", c, item)),
+            What::Card(item) => Some(trf!("{} hat eine Karte gefunden: {}", c, item)),
             What::Plan(text) => Some(text.clone()),
-            What::Pots { hp, count: 0, .. } => Some(format!("{}: {} sind alle", c, pot_name(*hp))),
-            What::SpDry { .. } => Some(format!("{}: SP leer, SP-Pots vermutlich alle", c)),
-            What::Pots { hp, count, .. } => Some(format!("{}: nur noch {} {}", c, count, pot_name(*hp))),
-            What::Converter { count: 0, .. } => Some(format!("{}: Converter sind alle", c)),
-            What::Converter { count, .. } => Some(format!("{}: nur noch {} Converter", c, count)),
-            What::Arrows { count: 0, .. } => Some(format!("{}: Pfeile sind alle", c)),
-            What::Arrows { count, .. } => Some(format!("{}: nur noch {} Pfeile", c, count)),
-            What::Inventory { tab: false, pots: true, .. } => Some(format!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
-            What::Inventory { tab: false, pots: false, .. } => Some(format!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
-            What::Resolved { .. } => Some(format!("{}: wieder alles grün", c)),
-            What::Inventory { tab: true, .. } => Some(format!("{}: Inventar nicht im Tab mit den Tränken", c)),
-            What::WeightHidden { bar: true, .. } => Some(format!("{}: Gewicht verdeckt (Skill-Leiste)", c)),
-            What::WeightHidden { .. } => Some(format!("{}: Gewicht wird nicht gelesen", c)),
+            What::Pots { hp: true, count: 0, .. } => Some(trf!("{}: Heal-Pots sind alle", c)),
+            What::Pots { hp: false, count: 0, .. } => Some(trf!("{}: SP-Pots sind alle", c)),
+            What::SpDry { .. } => Some(trf!("{}: SP leer, SP-Pots vermutlich alle", c)),
+            What::Pots { hp: true, count, .. } => Some(trf!("{}: nur noch {} Heal-Pots", c, count)),
+            What::Pots { hp: false, count, .. } => Some(trf!("{}: nur noch {} SP-Pots", c, count)),
+            What::Converter { count: 0, .. } => Some(trf!("{}: Converter sind alle", c)),
+            What::Converter { count, .. } => Some(trf!("{}: nur noch {} Converter", c, count)),
+            What::Arrows { count: 0, .. } => Some(trf!("{}: Pfeile sind alle", c)),
+            What::Arrows { count, .. } => Some(trf!("{}: nur noch {} Pfeile", c, count)),
+            What::Inventory { tab: false, pots: true, .. } => Some(trf!("{}: Inventar ist zu, Pots werden nicht gezählt", c)),
+            What::Inventory { tab: false, pots: false, .. } => Some(trf!("{}: Inventar ist zu, Gewicht wird nicht gelesen", c)),
+            What::Resolved { .. } => Some(trf!("{}: wieder alles grün", c)),
+            What::Inventory { tab: true, .. } => Some(trf!("{}: Inventar nicht im Tab mit den Tränken", c)),
+            What::WeightHidden { bar: true, .. } => Some(trf!("{}: Gewicht verdeckt (Skill-Leiste)", c)),
+            What::WeightHidden { .. } => Some(trf!("{}: Gewicht wird nicht gelesen", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
-                Incident::Town { town, from, full: None } => Some(format!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
-                Incident::Town { town, full: Some(_), .. } => Some(format!("{} ist in die Stadt gewechselt ({}), das Inventar war voll", c, town)),
-                Incident::Respawn { map, from } => Some(format!("{} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus", c, map, from)),
-                Incident::HpZero => Some(format!("{} ist tot", c)),
-                Incident::AutohuntOff { .. } => Some(format!("{}: Autohunt läuft nicht mehr", c)),
-                Incident::Closed => Some(format!("{}: Client geschlossen oder abgestürzt", c)),
-                Incident::LeftGame { kind } => Some(format!("{}: {}", c, left_words(*kind))),
-                Incident::NoProgress { .. } => Some(format!("{}: keine EXP und kein Zeny mehr", c)),
+                Incident::Town { town, from, full: None } => Some(trf!("{} ist vermutlich gestorben: jetzt in {} (vorher {})", c, town, from)),
+                Incident::Town { town, full: Some(_), .. } => Some(trf!("{} ist in die Stadt gewechselt ({}), das Inventar war voll", c, town)),
+                Incident::Respawn { map, from } => Some(trf!("{} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus", c, map, from)),
+                Incident::HpZero => Some(trf!("{} ist tot", c)),
+                Incident::AutohuntOff { .. } => Some(trf!("{}: Autohunt läuft nicht mehr", c)),
+                Incident::Closed => Some(trf!("{}: Client geschlossen oder abgestürzt", c)),
+                Incident::LeftGame { kind } => Some(trf!("{}: {}", c, left_words(*kind))),
+                Incident::NoProgress { .. } => Some(trf!("{}: keine EXP und kein Zeny mehr", c)),
                 Incident::Disconnected | Incident::Frozen => None,
             },
         }
@@ -700,10 +701,10 @@ impl CharWatch {
         if inc == Incident::HpZero {
             let mut seen = Vec::new();
             if let Some(v) = self.dead_hp.filter(|_| self.hp_dead) {
-                seen.push(format!("HP {}/{} gelesen", v.cur, v.max));
+                seen.push(trf!("HP {}/{} gelesen", v.cur, v.max));
             }
             if self.exp_dropped {
-                seen.push("EXP-Balken gefallen".to_string());
+                seen.push(tr!("EXP-Balken gefallen").to_string());
             }
             if !seen.is_empty() {
                 let seen = seen.join(", ");
@@ -792,29 +793,29 @@ impl CharWatch {
         if let Some((t, Some(h), _)) = healthy.or(best).map(|v| **v) {
             if h > 0.0 {
                 let secs = (died - t).max(0.0);
-                let speed = if secs <= 3.0 {
-                    "fast auf einen Schlag"
+                let (from, shown) = (h * 100.0, secs.round());
+                parts.push(if secs <= 3.0 {
+                    trf!("HP fast auf einen Schlag von {:.0} % auf 0 ({} s)", from, shown)
                 } else if secs <= 15.0 {
-                    "schnell"
+                    trf!("HP schnell von {:.0} % auf 0 ({} s)", from, shown)
                 } else {
-                    "langsam"
-                };
-                parts.push(format!("HP {} von {:.0} % auf 0 ({} s)", speed, h * 100.0, secs.round()));
+                    trf!("HP langsam von {:.0} % auf 0 ({} s)", from, shown)
+                });
             }
         }
         if let Some(sp) = before.iter().rev().find_map(|v| v.2) {
             if sp < 0.1 {
-                parts.push(format!("SP fast leer ({:.0} %)", sp * 100.0));
+                parts.push(trf!("SP fast leer ({:.0} %)", sp * 100.0));
             }
         }
         let mobs = self.mobs.iter().filter(|m| seen && m.0 >= died - MOB_LOOKBACK && m.0 <= died + 1.0).map(|m| m.1).max().unwrap_or(0);
         if mobs >= 2 {
-            parts.push(format!("{} Monster gleichzeitig im Kampf", mobs));
+            parts.push(trf!("{} Monster gleichzeitig im Kampf", mobs));
         } else if mobs == 1 {
-            parts.push("gegen ein Monster".to_string());
+            parts.push(tr!("gegen ein Monster").to_string());
         }
         if self.weight_share.is_some_and(|w| w >= 0.9) {
-            parts.push("Gewicht über 90 %: keine Skills mehr".to_string());
+            parts.push(tr!("Gewicht über 90 %: keine Skills mehr").to_string());
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -1194,18 +1195,18 @@ impl CharWatch {
         match self.incident.as_ref()? {
             Incident::HpZero | Incident::Town { full: None, .. } => {
                 if self.hp_dead {
-                    Some("Tot".into())
+                    Some(tr!("Tot").into())
                 } else if let Some(t) = town {
-                    Some(format!("Tot · jetzt in {}", t))
+                    Some(trf!("Tot · jetzt in {}", t))
                 } else {
                     // Alive again, the picture has not told where yet.
-                    Some("Nach dem Tod wieder am Leben".into())
+                    Some(tr!("Nach dem Tod wieder am Leben").into())
                 }
             }
-            Incident::Town { full: Some(_), .. } => town.map(|t| format!("In der Stadt · {} (Inventar war voll)", t)),
-            Incident::Respawn { map, .. } => (self.map.as_deref() == Some(map.as_str())).then(|| format!("Vermutlich tot · jetzt auf {}", map)),
-            Incident::AutohuntOff { since } => (self.hunt_last == Some(AutoHunt::Off)).then(|| format!("Autohunt gestoppt seit {}", clock(*since))),
-            Incident::NoProgress { since } => Some(format!("Keine EXP/Zeny seit {}", clock(*since))),
+            Incident::Town { full: Some(_), .. } => town.map(|t| trf!("In der Stadt · {} (Inventar war voll)", t)),
+            Incident::Respawn { map, .. } => (self.map.as_deref() == Some(map.as_str())).then(|| trf!("Vermutlich tot · jetzt auf {}", map)),
+            Incident::AutohuntOff { since } => (self.hunt_last == Some(AutoHunt::Off)).then(|| trf!("Autohunt gestoppt seit {}", clock(*since))),
+            Incident::NoProgress { since } => Some(trf!("Keine EXP/Zeny seit {}", clock(*since))),
             Incident::Disconnected | Incident::Frozen | Incident::Closed | Incident::LeftGame { .. } => None,
         }
     }
@@ -1232,12 +1233,14 @@ pub const SOON_FULL_SECS: f64 = 7200.0;
 /// The overview added to every message: who is dead or stopped, who is soon full and when, and
 /// every character's weight. `at` turns seconds from now into a time of day ("19:20").
 pub fn overview(chars: &[CharLine], low_pct: u8, now_text: &str, at: &dyn Fn(f64) -> String) -> String {
-    let mut out = format!("Übersicht {}:", now_text);
+    let mut out = trf!("Übersicht {}:", now_text);
     let problems: Vec<&CharLine> = chars.iter().filter(|c| c.problem.is_some()).collect();
     if !problems.is_empty() {
-        out.push_str("\nProbleme:");
+        out.push('\n');
+        out.push_str(tr!("Probleme:"));
         for c in &problems {
-            out.push_str(&format!("\n• {}: {}", c.name, c.problem.as_deref().unwrap_or_default()));
+            out.push('\n');
+            out.push_str(&trf!("• {}: {}", c.name, c.problem.as_deref().unwrap_or_default()));
         }
     }
     let mut soon: Vec<&CharLine> = chars
@@ -1247,36 +1250,41 @@ pub fn overview(chars: &[CharLine], low_pct: u8, now_text: &str, at: &dyn Fn(f64
     soon.sort_by(|a, b| a.full_in.unwrap_or(f64::MAX).total_cmp(&b.full_in.unwrap_or(f64::MAX)));
     if soon.is_empty() {
         let next = chars.iter().filter(|c| c.autohunt == Some(true)).filter_map(|c| c.full_in.map(|s| (s, c))).min_by(|a, b| a.0.total_cmp(&b.0));
+        out.push('\n');
         match next {
-            Some((s, c)) => out.push_str(&format!("\nBald voll: keiner. Als Nächstes {} in {} (gegen {})", c.name, duration_words(s), at(s))),
-            None => out.push_str("\nBald voll: keiner"),
+            Some((s, c)) => out.push_str(&trf!("Bald voll: keiner. Als Nächstes {} in {} (gegen {})", c.name, duration_words(s), at(s))),
+            None => out.push_str(tr!("Bald voll: keiner")),
         }
     } else {
-        out.push_str("\nBald voll:");
+        out.push('\n');
+        out.push_str(tr!("Bald voll:"));
         for c in &soon {
-            let share = c.share.map_or(String::new(), |w| format!("{:.0} %, ", w * 100.0));
+            let share = c.share.map_or(String::new(), |w| format!("{}, ", pct0(w)));
+            out.push('\n');
             match c.full_in {
-                Some(s) if s <= 0.0 => out.push_str(&format!("\n• {}: {}voll", c.name, share)),
-                Some(s) => out.push_str(&format!("\n• {}: {}voll in {} (gegen {})", c.name, share, duration_words(s), at(s))),
-                None => out.push_str(&format!("\n• {}: {}Zeit noch unbekannt", c.name, share)),
+                Some(s) if s <= 0.0 => out.push_str(&trf!("• {}: {}voll", c.name, share)),
+                Some(s) => out.push_str(&trf!("• {}: {}voll in {} (gegen {})", c.name, share, duration_words(s), at(s))),
+                None => out.push_str(&trf!("• {}: {}Zeit noch unbekannt", c.name, share)),
             }
         }
     }
-    out.push_str("\nAlle Chars:");
+    out.push('\n');
+    out.push_str(tr!("Alle Chars:"));
     for c in chars {
-        let mut parts = vec![c.share.map_or("Gewicht ?".to_string(), |w| format!("{:.0} %", w * 100.0))];
+        let mut parts = vec![c.share.map_or(tr!("Gewicht ?").to_string(), pct0)];
         match (c.autohunt, c.full_in) {
-            (Some(false), _) => parts.push("Autohunt aus".into()),
-            _ if c.no_loot => parts.push("lootet nicht".into()),
-            (_, Some(s)) if s <= 0.0 => parts.push("voll".into()),
-            (_, Some(s)) => parts.push(format!("voll in {}", duration_words(s))),
+            (Some(false), _) => parts.push(tr!("Autohunt aus").into()),
+            _ if c.no_loot => parts.push(tr!("lootet nicht").into()),
+            (_, Some(s)) if s <= 0.0 => parts.push(tr!("voll").into()),
+            (_, Some(s)) => parts.push(trf!("voll in {}", duration_words(s))),
             _ => {}
         }
         if let Some(m) = &c.map {
             parts.push(m.clone());
         }
         let mark = if c.problem.is_some() { " ⚠️" } else { "" };
-        out.push_str(&format!("\n• {}{}: {}", c.name, mark, parts.join(" · ")));
+        out.push('\n');
+        out.push_str(&trf!("• {}{}: {}", c.name, mark, parts.join(" · ")));
     }
     out
 }

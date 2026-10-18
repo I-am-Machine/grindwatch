@@ -47,12 +47,13 @@ pub struct Run {
 }
 
 impl Run {
-    /// "Inventar" for one character, "Inventare" for more, for the texts about the run.
+    /// "Inventar" for one character, "Inventare" for more, for the texts about the run (in the
+    /// player's language, with the article where the language needs one: "the inventory").
     pub fn inventories(&self) -> &'static str {
         if self.chars.len() == 1 {
-            "Inventar"
+            crate::tr!("Inventar")
         } else {
-            "Inventare"
+            crate::tr!("Inventare")
         }
     }
 }

@@ -5,13 +5,19 @@
 //! ever goes into an error message, a log or the UI. Pictures cannot be sent this way.
 
 use crate::telegram::{self, TgError};
+use crate::{tr, trf};
 use std::time::Duration;
 
 pub const API: &str = "https://api.callmebot.com";
-/// The CallMeBot number the activation message goes to, and the message.
+/// The CallMeBot number the activation message goes to, and the message (CallMeBot's own words,
+/// the same in every language).
 pub const BOT_NUMBER: &str = "+34 644 26 33 77";
 pub const ACTIVATE_TEXT: &str = "I allow callmebot to send me messages";
-pub const TEST_TEXT: &str = "✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.";
+
+/// The test message in the player's language.
+pub fn test_text() -> &'static str {
+    tr!("✅ Grindwatch: Testnachricht. Die Benachrichtigungen kommen hier an.")
+}
 /// Longest wait for one request (CallMeBot can be slow).
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 const RETRY_PAUSE: Duration = Duration::from_secs(3);
@@ -41,20 +47,22 @@ impl WaError {
         matches!(self, WaError::Offline | WaError::Timeout | WaError::Server(_))
     }
 
+    /// Plain words for the settings page, in the player's language (German in the code).
     pub fn german(&self) -> String {
         match self {
-            WaError::PhoneFormat => "Die Handynummer bitte mit Ländervorwahl eingeben, z. B. +49 151 12345678 (Deutschland) oder +43 … (Österreich).".into(),
-            WaError::KeyFormat => "Das sieht nicht wie ein CallMeBot-Key aus. Er besteht nur aus Ziffern (manchmal auch Buchstaben) und steht in der Antwort von CallMeBot nach „APIKEY is“.".into(),
-            WaError::BadKey => format!(
+            WaError::PhoneFormat => tr!("Die Handynummer bitte mit Ländervorwahl eingeben, z. B. +49 151 12345678 (Deutschland) oder +43 … (Österreich).").into(),
+            WaError::KeyFormat => tr!("Das sieht nicht wie ein CallMeBot-Key aus. Er besteht nur aus Ziffern (manchmal auch Buchstaben) und steht in der Antwort von CallMeBot nach „APIKEY is“.").into(),
+            WaError::BadKey => trf!(
                 "CallMeBot kennt diesen Key für diese Nummer nicht. Nummer und Key prüfen, oder in WhatsApp an {} noch einmal „{}“ schicken und den neuen Key einfügen.",
-                BOT_NUMBER, ACTIVATE_TEXT
+                BOT_NUMBER,
+                ACTIVATE_TEXT
             ),
-            WaError::Busy => "CallMeBot bremst gerade (zu viele Nachrichten). In ein paar Minuten noch mal versuchen.".into(),
-            WaError::Offline => "Keine Verbindung zu CallMeBot: kein Internet, oder api.callmebot.com ist nicht erreichbar.".into(),
-            WaError::Timeout => "CallMeBot antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.".into(),
-            WaError::Tls => "Sichere Verbindung zu CallMeBot fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.".into(),
-            WaError::Server(code) => format!("CallMeBot hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
-            WaError::Answer(code, words) => format!("CallMeBot meldet ({}): {}", code, words),
+            WaError::Busy => tr!("CallMeBot bremst gerade (zu viele Nachrichten). In ein paar Minuten noch mal versuchen.").into(),
+            WaError::Offline => tr!("Keine Verbindung zu CallMeBot: kein Internet, oder api.callmebot.com ist nicht erreichbar.").into(),
+            WaError::Timeout => tr!("CallMeBot antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.").into(),
+            WaError::Tls => tr!("Sichere Verbindung zu CallMeBot fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.").into(),
+            WaError::Server(code) => trf!("CallMeBot hat gerade Probleme (Fehler {}). Später noch mal versuchen.", code),
+            WaError::Answer(code, words) => trf!("CallMeBot meldet ({}): {}", code, words),
         }
     }
 }
@@ -144,7 +152,7 @@ pub fn parse_send(status: u16, body: &str, text: &str, key: &str) -> Result<(), 
         return Ok(());
     }
     let words: String = plain.chars().take(200).collect();
-    Err(WaError::Answer(status, if words.is_empty() { "leere Antwort".into() } else { words }))
+    Err(WaError::Answer(status, if words.is_empty() { tr!("leere Antwort").into() } else { words }))
 }
 
 /// One text message to `phone` (cleaned, "+49…") with `key`, one retry after a transient error.

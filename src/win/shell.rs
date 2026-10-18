@@ -1,3 +1,4 @@
+use crate::{tr, trf};
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
@@ -213,7 +214,7 @@ pub fn set_autostart(enable: bool, exe: &Path) -> Result<(), String> {
             if r.is_ok() || get_autostart().is_none() {
                 Ok(())
             } else {
-                Err(format!("Autostart entfernen: {:?}", r))
+                Err(trf!("Autostart entfernen: {}", format!("{:?}", r)))
             }
         }
     }
@@ -259,7 +260,7 @@ pub fn create_shortcut(exe: &Path, lnk: &Path, args: &str) -> Result<(), String>
         }
         link.SetArguments(&HSTRING::from(args.as_str())).map_err(e)?;
         link.SetIconLocation(&exe_h, 0).map_err(e)?;
-        link.SetDescription(&HSTRING::from("EXP pro Stunde für Ragnarok Zero Global")).map_err(e)?;
+        link.SetDescription(&HSTRING::from(tr!("EXP pro Stunde für Ragnarok Zero Global"))).map_err(e)?;
         let pf: IPersistFile = link.cast().map_err(e)?;
         pf.Save(&HSTRING::from(lnk.as_os_str()), true).map_err(e)?;
         Ok(())

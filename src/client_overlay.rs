@@ -36,6 +36,7 @@ use grindwatch::config::{OverlayAnchor, OverlayConfig, OverlayFields};
 use grindwatch::killshare::KillSource;
 use grindwatch::storageplan::Run;
 use grindwatch::util::{fmt_compact, fmt_int};
+use grindwatch::{tr, trf};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -104,18 +105,40 @@ const COMPACT_MAX: f32 = 520.0;
 const BUTTON_W: f32 = 84.0;
 const BUTTON_H: f32 = 22.0;
 const BUTTON_GAP: i32 = 4;
+/// (German, for the tests; shown through `tr!` as `button_label` and `tip_text`.)
+#[cfg(test)]
 const BUTTON_LABEL: &str = "Rechner";
+#[cfg(test)]
 const TIP_TEXT: &str = "Diesen Char im Landgris-Rechner öffnen";
+
+fn button_label() -> &'static str {
+    tr!("Rechner")
+}
+
+fn tip_text() -> &'static str {
+    tr!("Diesen Char im Landgris-Rechner öffnen")
+}
+
 /// The tips of the circular arrow beside a panel: before the first click, and while it waits for
 /// the second.
-const RESET_TIP: &str = "Messung dieses Chars neu starten (zweimal klicken)";
-const RESET_TIP_ARMED: &str = "Nochmal klicken, dann beginnt die Messung neu";
+fn reset_tip(armed: bool) -> &'static str {
+    if armed {
+        tr!("Nochmal klicken, dann beginnt die Messung neu")
+    } else {
+        tr!("Messung dieses Chars neu starten (zweimal klicken)")
+    }
+}
 const F_TIP: f32 = 12.0;
 const TIP_PAD: f32 = 8.0;
 const TIP_H: f32 = 22.0;
 const TIP_GAP: i32 = 4;
-/// Shown before the first rate.
+/// Shown before the first rate (German, for the tests; shown as `measuring`).
+#[cfg(test)]
 const MEASURING: &str = "misst…";
+
+fn measuring() -> &'static str {
+    tr!("misst…")
+}
 /// Rates, counts and times change all the time while hunting; a panel repaints for them at most
 /// this often. Warnings and changes of its size show at once.
 const VALUES_EVERY: Duration = Duration::from_millis(2000);
@@ -226,28 +249,28 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     let exp = match c.base_per_h {
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
         Some(v) => (fmt_compact(v), BASE),
-        None => (MEASURING.to_string(), MUTED),
+        None => (measuring().to_string(), MUTED),
     };
     let level_up = match (level_up_text(c, true), c.base_per_h) {
         (Some(t), _) => (t, TEXT),
-        (None, None) => (MEASURING.to_string(), MUTED),
+        (None, None) => (measuring().to_string(), MUTED),
         (None, Some(_)) => ("–".to_string(), MUTED),
     };
     let zeny = match c.zeny_per_h {
         Some(z) if c.zeny_hist.is_some() => (format!("≈ {}", zeny_tiny(z)), TEXT),
         Some(z) => (zeny_tiny(z), TEXT),
-        None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => (MEASURING.to_string(), MUTED),
+        None if !c.loot.is_empty() || !c.loot_unknown.is_empty() => (measuring().to_string(), MUTED),
         None => ("–".to_string(), MUTED),
     };
     let party = c.kills_source == KillSource::Party;
     let (kills_label, kills) = match (c.kills_per_h, c.kills) {
-        (Some(r), _) => (if party { "Party-Kills/h" } else { "Kills/h" }, (fmt_int(r.round() as u64), TEXT)),
-        (None, Some(n)) => (if party { "Party-Kills" } else { "Kills" }, (fmt_int(n), TEXT)),
+        (Some(r), _) => (if party { tr!("Party-Kills/h") } else { "Kills/h" }, (fmt_int(r.round() as u64), TEXT)),
+        (None, Some(n)) => (if party { tr!("Party-Kills") } else { "Kills" }, (fmt_int(n), TEXT)),
         (None, None) => ("Kills/h", ("–".to_string(), MUTED)),
     };
     let stale = c.lobby.is_some();
     let stat = |k: usize, label: &'static str, (value, color): (String, Color32)| Stat { label, value, color: if stale { MUTED } else { color }, width: STAT_W[k], big: k == 0 };
-    let all = [(f.exp, stat(0, "EXP/h", exp)), (f.level_up, stat(1, "Level-Up in", level_up)), (f.zeny, stat(2, "Zeny/h", zeny)), (f.kills, stat(3, kills_label, kills))];
+    let all = [(f.exp, stat(0, "EXP/h", exp)), (f.level_up, stat(1, tr!("Level-Up in", "Overlay"), level_up)), (f.zeny, stat(2, "Zeny/h", zeny)), (f.kills, stat(3, kills_label, kills))];
     all.into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect()
 }
 
@@ -260,7 +283,7 @@ fn run_row(plan: &[Run], elapsed: f64, name: &str, clock: impl Fn(f64) -> String
     let (when, fg, bg) = run_when_at(from, until, k == 0, true, clock);
     let mut side: Vec<String> = Vec::new();
     if k == 0 && until > 60.0 && from <= 60.0 {
-        side.push(format!("noch {}", duration_short(until)));
+        side.push(trf!("noch {}", duration_short(until)));
     }
     let reason = App::run_reason(r);
     if !reason.is_empty() {
@@ -292,12 +315,12 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
         let s = match c.inv_view {
             // The classic look: the inventory is not what hides the weight.
             _ if c.weight_hidden => inv_short(c),
-            InvView::Closed if no_weight && c.pots_active => "Inventar zu: Pots unbekannt",
-            InvView::Closed if no_weight && c.conv_on => "Inventar zu: Converter unbekannt",
-            InvView::Closed if c.pots_active => "Inventar zu: Pots und Gewicht unbekannt",
-            InvView::Closed if c.conv_on => "Inventar zu: Converter und Gewicht unbekannt",
-            InvView::Closed => "Inventar zu: Gewicht unbekannt",
-            _ => "Inventar nicht im Tab mit den Tränken",
+            InvView::Closed if no_weight && c.pots_active => tr!("Inventar zu: Pots unbekannt"),
+            InvView::Closed if no_weight && c.conv_on => tr!("Inventar zu: Converter unbekannt"),
+            InvView::Closed if c.pots_active => tr!("Inventar zu: Pots und Gewicht unbekannt"),
+            InvView::Closed if c.conv_on => tr!("Inventar zu: Converter und Gewicht unbekannt"),
+            InvView::Closed => tr!("Inventar zu: Gewicht unbekannt"),
+            _ => tr!("Inventar nicht im Tab mit den Tränken"),
         };
         found.push((s.to_string(), WARN));
     }
@@ -315,8 +338,8 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
     match (full, c.weight) {
         (Some(s), _) => found.push(s),
         (None, Some(w)) if c.autohunt != Some(false) && !c.no_loot => match weight_share(w, c).1 {
-            BAD => found.push(("Inventar fast voll".to_string(), BAD)),
-            WARN => found.push(("Inventar bald voll".to_string(), WARN)),
+            BAD => found.push((tr!("Inventar fast voll").to_string(), BAD)),
+            WARN => found.push((tr!("Inventar bald voll").to_string(), WARN)),
             _ => {}
         },
         _ => {}
@@ -327,9 +350,8 @@ fn warnings(c: &CharView) -> Vec<(String, Color32)> {
 
 /// Potions that run out within three hours or are gone, coloured like the overview's cells.
 fn pots_warning(c: &CharView, hp: bool) -> Option<(String, Color32)> {
-    let what = if hp { "Heal-Pots" } else { "SP-Pots" };
     if c.pots_dry && !hp {
-        return Some(("SP leer: SP-Pots vermutlich alle".to_string(), BAD));
+        return Some((tr!("SP leer: SP-Pots vermutlich alle").to_string(), BAD));
     }
     let (_, _, color, _) = pots_cell(c, hp);
     if color != BAD && color != WARN {
@@ -337,10 +359,11 @@ fn pots_warning(c: &CharView, hp: bool) -> Option<(String, Color32)> {
     }
     let (count, rate, _) = if hp { c.heal } else { c.pots }?;
     if count == 0 {
-        return Some((format!("{} alle", what), BAD));
+        return Some((if hp { tr!("Heal-Pots alle") } else { tr!("SP-Pots alle") }.to_string(), BAD));
     }
     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
-    Some((format!("{} reichen noch ~{}", what, duration_short(left)), color))
+    let left = duration_short(left);
+    Some((if hp { trf!("Heal-Pots reichen noch ~{}", left) } else { trf!("SP-Pots reichen noch ~{}", left) }, color))
 }
 
 /// Converters that run out within three hours or are gone, like `pots_warning`.
@@ -351,10 +374,10 @@ fn conv_warning(c: &CharView) -> Option<(String, Color32)> {
     }
     let (count, rate, _) = c.conv?;
     if count == 0 {
-        return Some(("Converter alle".to_string(), BAD));
+        return Some((tr!("Converter alle").to_string(), BAD));
     }
     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
-    Some((format!("Converter reichen noch ~{}", duration_short(left)), color))
+    Some((trf!("Converter reichen noch ~{}", duration_short(left)), color))
 }
 
 /// Arrows on the shortcut bar that run out within three hours or are gone, like `pots_warning`.
@@ -368,10 +391,10 @@ fn arrows_warning(c: &CharView) -> Option<(String, Color32)> {
     }
     let (count, rate, _) = c.arrows?;
     if count == 0 {
-        return Some(("Pfeile alle".to_string(), BAD));
+        return Some((tr!("Pfeile alle").to_string(), BAD));
     }
     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0)?;
-    Some((format!("Pfeile reichen noch ~{}", duration_short(left)), color))
+    Some((trf!("Pfeile reichen noch ~{}", duration_short(left)), color))
 }
 
 /// A piece of the single line ("kompakt").
@@ -396,7 +419,7 @@ fn compact_pieces(p: &Panel) -> Vec<Piece<'_>> {
         }
         if s.big {
             v.push(Piece::Text(&s.value, semi(13.5), s.color));
-            if s.value != MEASURING {
+            if s.value != measuring() {
                 v.push(Piece::Gap(2.5));
                 v.push(Piece::Text("/h", reg(10.0), MUTED));
             }
@@ -512,7 +535,7 @@ fn paint_full(ui: &egui::Ui, p: &egui::Painter, rect: Rect, panel: &Panel) {
         y += if first { 0.0 } else { ROW_GAP };
         first = false;
         let mid = y + ROW_H / 2.0;
-        row_label(p, left, mid, "Entleeren");
+        row_label(p, left, mid, tr!("Entleeren"));
         let at = left + COL_VALUE;
         let t = tag(p, Pos2::new(at, mid), &r.when, r.fg, r.bg, right - at);
         if !r.side.is_empty() && right - t.right() > 24.0 {
@@ -647,7 +670,7 @@ fn calc_button(ui: &mut egui::Ui, id: isize, opacity: f32, events: &ButtonEvents
         }
     }
     let tx = body.right() + 6.0;
-    text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, BUTTON_LABEL, semi(12.0), TEXT, rect.right() - 8.0 - tx);
+    text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, button_label(), semi(12.0), TEXT, rect.right() - 8.0 - tx);
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -971,7 +994,7 @@ impl ClientOverlays {
             shown: HashMap::new(),
             events: Arc::new(ButtonEvents::default()),
             tip: OwnWindow::default(),
-            tip_text: TIP_TEXT,
+            tip_text: tip_text(),
             tip_painted: None,
             #[cfg(windows)]
             searched: None,
@@ -1060,7 +1083,7 @@ impl App {
             known.sort_by_key(|p| std::cmp::Reverse(p.count.unwrap_or(0)));
             let icons = known.iter().take(MAX_ICONS).filter_map(|p| Some(self.pot_icon(ctx, &p.sig, p.icon.as_ref()?).id())).collect();
             pots.push(PotRow {
-                label: if hp { "Heal-Pots" } else { "SP-Pots" },
+                label: if hp { tr!("Heal-Pots", "Overlay") } else { tr!("SP-Pots", "Overlay") },
                 icons,
                 dot: if hp { HP } else { SP },
                 count,
@@ -1074,7 +1097,7 @@ impl App {
             let mut known: Vec<_> = c.conv_items.iter().filter_map(|p| Some((p.count.unwrap_or(0), p.element, p.icon.as_ref()?))).collect();
             known.sort_by_key(|p| std::cmp::Reverse(p.0));
             let icons = known.iter().take(MAX_ICONS).map(|(_, e, img)| self.pot_icon(ctx, &format!("conv-{}", e.key()), img).id()).collect();
-            pots.push(PotRow { label: "Converter", icons, dot: CONV, count, color: if stale { MUTED } else { color }, sub });
+            pots.push(PotRow { label: tr!("Converter", "Overlay"), icons, dot: CONV, count, color: if stale { MUTED } else { color }, sub });
         }
         // The arrows on the shortcut bar, the slot with most of them first.
         if c.arrows_on {
@@ -1082,7 +1105,7 @@ impl App {
             let mut known: Vec<&PotItem> = c.arrow_items.iter().filter(|p| p.icon.is_some()).collect();
             known.sort_by_key(|p| std::cmp::Reverse(p.count.unwrap_or(0)));
             let icons = known.iter().take(MAX_ICONS).filter_map(|p| Some(self.pot_icon(ctx, &format!("arrow-{}", p.sig), p.icon.as_ref()?).id())).collect();
-            pots.push(PotRow { label: "Pfeile", icons, dot: ARROWS, count, color: if stale { MUTED } else { color }, sub });
+            pots.push(PotRow { label: tr!("Pfeile"), icons, dot: ARROWS, count, color: if stale { MUTED } else { color }, sub });
         }
         let f = &o.fields;
         let keep = if !f.warnings { 0 } else if o.compact { 1 } else { MAX_WARNINGS };
@@ -1144,7 +1167,10 @@ impl App {
         let ppp = |vid: egui::ViewportId| ctx.input(|i| i.raw.viewports.get(&vid).and_then(|v| v.native_pixels_per_point)).map_or(main_ppp, |p| p * ctx.zoom_factor());
         let px = |v: f32, k: f32| (v * k).ceil() as u32;
         let tip_size = |tip: &str| Vec2::new((ctx.fonts_mut(|f| f.layout_no_wrap(tip.to_string(), reg(F_TIP), TEXT).size().x) + 2.0 * TIP_PAD).ceil(), TIP_H);
-        let calc_tip = tip_size(TIP_TEXT);
+        let calc_tip = tip_size(tip_text());
+        // The calculator button: wide enough for its label in the player's language (as
+        // `calc_button` lays it out), never narrower than `BUTTON_W`.
+        let button_w = (10.0 + 10.0 + 6.0 + ctx.fonts_mut(|f| f.layout_no_wrap(button_label().to_string(), semi(12.0), TEXT).size().x) + 8.0).ceil().max(BUTTON_W);
         let tk = ppp(tip_viewport_id());
         // An armed circular arrow stands down once its second click stays away too long.
         if self.overlay.reset_ask.is_some_and(|(_, t)| t.elapsed() > RESET_CONFIRM) {
@@ -1172,7 +1198,7 @@ impl App {
                         // Level with the panel's top: the figures sit there.
                         dy: 0,
                     }),
-                    button: equip.map(|win| ButtonAsk { size: (px(BUTTON_W, bk), px(BUTTON_H, bk)), tip: (px(calc_tip.x, tk), px(calc_tip.y, tk)), win }),
+                    button: equip.map(|win| ButtonAsk { size: (px(button_w, bk), px(BUTTON_H, bk)), tip: (px(calc_tip.x, tk), px(calc_tip.y, tk)), win }),
                 }
             })
             .collect();
@@ -1213,7 +1239,7 @@ impl App {
                     // away from the panel.
                     if st.handle.visible && st.handle.reset_hovered() {
                         if let Some(s) = asks.iter().find(|a| a.id == id).and_then(|a| a.sizes) {
-                            let tip = if armed { RESET_TIP_ARMED } else { RESET_TIP };
+                            let tip = reset_tip(armed);
                             let size = tip_size(tip);
                             let a = spot.area;
                             let panel_win = (spot.pos.0 - a.x, spot.pos.1 - a.y, s.panel.0 as i32, s.panel.1 as i32);
@@ -1245,7 +1271,7 @@ impl App {
                     let visible = spot.button_show && spot.button.is_some() && equip.is_some();
                     let bvid = button_viewport_id(id);
                     let events = clients.events.clone();
-                    let builder = own_window(button_title(id), bpos, Vec2::new(BUTTON_W, BUTTON_H), visible, false);
+                    let builder = own_window(button_title(id), bpos, Vec2::new(button_w, BUTTON_H), visible, false);
                     ctx.show_viewport_deferred(bvid, builder, move |ui, _| calc_button(ui, id, opacity, &events));
                     if visible && (!st.button.visible || st.button_painted != Some(opacity)) {
                         ctx.request_repaint_of(bvid);
@@ -1266,7 +1292,7 @@ impl App {
         // for all of them; its text changes with what it is under).
         let hovered = *clients.events.hover.lock().unwrap();
         let calc_at = hovered.and_then(|id| clients.shown.get(&id).filter(|s| s.button.visible)?.tip);
-        let tip = calc_at.map(|p| (p, TIP_TEXT)).or(strip_tip);
+        let tip = calc_at.map(|p| (p, tip_text())).or(strip_tip);
         if let Some((pos, text)) = tip {
             clients.tip.pos = Some(pos);
             clients.tip_text = text;
@@ -1652,6 +1678,66 @@ mod tests {
             // The calculator button and its tip.
             fits(BUTTON_LABEL, 10.0 + 10.0 + 6.0 + w(BUTTON_LABEL, semi(12.0)) + 8.0, BUTTON_W);
             fits(TIP_TEXT, w(TIP_TEXT, reg(F_TIP)), 260.0);
+
+            // The same in every language.
+            use grindwatch::i18n::{fill, tr_ctx_in, tr_in, Lang};
+            let mut wide: Vec<String> = Vec::new();
+            for l in Lang::ALL {
+                let code = l.code();
+                let t = |de: &'static str| tr_in(l, de).to_string();
+                let f = |de: &'static str, v: &str| fill(tr_in(l, de), &[&v]);
+                let mut fits = |what: String, font: FontId, room: f32| {
+                    let width = w(&what, font);
+                    if width > room {
+                        bad.push(format!("{code} {what}: {width:.1} > {room:.1}"));
+                    }
+                };
+                fits(tr_ctx_in(l, "Overlay", "Level-Up in").to_string(), reg(F_STAT_LABEL), STAT_W[1] - STAT_GAP);
+                fits(t("Party-Kills/h"), reg(F_STAT_LABEL), STAT_W[3] - STAT_GAP);
+                for k in 1..4 {
+                    fits(t("misst…"), semi(F_STAT), STAT_W[k] - STAT_GAP);
+                }
+                fits(t("misst…"), semi(F_EXP), STAT_W[0] - STAT_GAP);
+                for l2 in [t("Entleeren"), tr_ctx_in(l, "Overlay", "Heal-Pots").to_string(), tr_ctx_in(l, "Overlay", "SP-Pots").to_string(), tr_ctx_in(l, "Overlay", "Converter").to_string(), t("Pfeile")] {
+                    fits(l2, reg(F_LABEL), COL_VALUE - 5.0);
+                }
+                fits(t("alle?"), semi(F_VALUE), COL_EXTRA - COL_VALUE - 4.0);
+                fits(f("reicht ~{}", "9:59 h"), reg(F_SMALL), inner - COL_TAIL);
+                fits(t("Inventar zu"), reg(F_SMALL), inner - COL_TAIL);
+                let near = 12.0 + w(&f("bis {}", "22:25"), semi(F_TAG)) + 6.0 + w(&f("noch {}", "25 min"), reg(F_SMALL));
+                if near > inner - COL_VALUE {
+                    wide.push(format!("{code} bis … noch …: {near:.1} > {:.1}", inner - COL_VALUE));
+                }
+                let later = fill(tr_in(l, "zwischen {} und {}"), &[&"25:00", &"26:00"]);
+                fits(later, semi(F_TAG), inner - COL_VALUE - 12.0);
+                let room = warn_band(0.0, 0.0, inner).width() - WARN_TEXT - 5.0;
+                for s in [
+                    t("Inventar zu: Pots und Gewicht unbekannt"),
+                    t("Inventar zu: Converter und Gewicht unbekannt"),
+                    t("Inventar zu: Pots unbekannt"),
+                    t("Inventar zu: Converter unbekannt"),
+                    t("Inventar zu: Gewicht unbekannt"),
+                    t("Inventar nicht im Tab mit den Tränken"),
+                    t("SP leer: SP-Pots vermutlich alle"),
+                    f("Heal-Pots reichen noch ~{}", "2:59 h"),
+                    f("SP-Pots reichen noch ~{}", "2:59 h"),
+                    f("Converter reichen noch ~{}", "2:59 h"),
+                    f("Pfeile reichen noch ~{}", "2:59 h"),
+                    t("Heal-Pots alle"),
+                    t("SP-Pots alle"),
+                    t("Converter alle"),
+                    t("Pfeile alle"),
+                    t("Inventar fast voll"),
+                    t("Inventar bald voll"),
+                    f("In der Char-Auswahl seit {}", "22:41"),
+                    f("Autohunt aus, letzte EXP vor {}", "59 min"),
+                    f("Inventar voll in {}", "25 min"),
+                ] {
+                    fits(s, reg(F_WARN), room);
+                }
+                fits(t("Diesen Char im Landgris-Rechner öffnen"), reg(F_TIP), 260.0);
+            }
+            bad.extend(wide);
         })
         // No window takes the textures (the fonts' atlas): dropped on purpose.
         .textures_delta
