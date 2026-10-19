@@ -2005,6 +2005,22 @@ impl Client {
         self.lobby.is_some() || self.away
     }
 
+    /// Its autohunt is on but does not hunt: it stands still without EXP (`stuck_since`), the
+    /// server cut the connection, or its window hangs. It gets no EXP, kills nothing and loots
+    /// nothing, and that time is no hunting time of its map for the map values
+    /// (`grindwatch::mapshare`): on 19.10.2026 nico and Peta hung in Nordfeld Cave 2F from 01:50
+    /// to 07:05, and 42 pieces of 15 minutes with 0 EXP went to the market server as hunting
+    /// there (the bar standing still kept the battle log "delivering", see `exp_delivering`).
+    fn hunt_halted(&self) -> bool {
+        self.stuck_since.is_some() || self.disconnected == Some(true) || self.hangs
+    }
+
+    /// Whether its EXP and kills count for its map's values now: autohunt on, in the game, its
+    /// own name in the header, and not halted (`hunt_halted`).
+    fn hunts_for_map(&self) -> bool {
+        self.autohunt == Some(AutoHunt::On) && self.switch.is_none() && !self.out_of_game() && !self.hunt_halted()
+    }
+
     /// Takes what a full scan (or, for `Seen::Hud`, the HP/SP lines) showed. The first lobby
     /// picture already holds back everything counted for the character until its name is read
     /// again; the state shows after `lobby::START_SECS`, and ends as soon as the HUD is back.
@@ -7498,9 +7514,10 @@ impl Engine {
         if let (Some(map), None, None) = (&c.map, &c.switch, &c.doubt) {
             self.stays.visit(&name, map, now, chrono::Utc::now().timestamp(), same_map);
         }
+        let halted = c.hunt_halted();
         let st = &mut c.stats;
         // Hunting time on the map for the per-map loot log: battle log with item messages read,
-        // autohunt on.
+        // autohunt on. Not for the map values while the autohunt is halted (`hunt_halted`).
         let hunting = c.chats.found() && st.loot_ever && c.autohunt == Some(AutoHunt::On);
         match (&c.map, hunting, st.loot_clock) {
             // The map in doubt: the time waits for it.
@@ -7515,7 +7532,9 @@ impl Engine {
                 if c.switch.is_none() {
                     self.stays.add_time(&name, now - t);
                 }
-                self.map_values.loot_time(&name, map, now - t, chrono::Utc::now().timestamp());
+                if !halted {
+                    self.map_values.loot_time(&name, map, now - t, chrono::Utc::now().timestamp());
+                }
                 st.loot_clock = Some(now);
             }
             (Some(_), true, None) => st.loot_clock = Some(now),
@@ -7607,9 +7626,10 @@ impl Engine {
         }
         // The map values (see `grindwatch::mapshare`): what grew while it hunted on its map. Not
         // while the map is in doubt: the counters' last mark stays, and once the map is confirmed
-        // what grew since goes to it (`MapLogs::book`).
+        // what grew since goes to it (`MapLogs::book`). Nor while the autohunt is halted
+        // (`hunts_for_map`): its marks move on, so that time stays out.
         if let (Some(name), Some(map), None) = (&c.name, &c.map, &c.doubt) {
-            let hunting = c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && !c.out_of_game();
+            let hunting = c.hunts_for_map();
             let st = &c.stats;
             let exact = st.rt.session.lines > st.rt.session.est_lines
                 && st.rt.session.estimated_share(600.0).map_or(true, |x| x < 0.5)
@@ -10324,6 +10344,47 @@ mod tests {
         assert!(values.take().is_empty(), "the EXP of the minute without a map goes nowhere");
         assert!(loot.maps.is_empty());
         assert_eq!(c.map_shown(180.0).map(String::as_str), Some("Nordfeld Cave 2F"));
+    }
+
+    /// 19.10.2026: nico and Peta hung in Nordfeld Cave 2F from 01:50 to 07:05 ("Autohunt hing
+    /// (steht still ohne EXP)"), and every quarter hour went to the market server as 900 s of
+    /// hunting with 0 EXP. The time its autohunt is halted is no hunting time of the map: 10
+    /// minutes hunting, 15 standing still, 5 hunting again give 15 minutes of EXP and kills.
+    #[test]
+    fn a_halted_autohunt_adds_no_time_to_the_map_values() {
+        let mut c = hunting("nico");
+        let mut values = grindwatch::mapshare::Collector::default();
+        let unix = 1_760_000_000;
+        let (mut base, mut kills, mut kill_secs) = (1_000_000.0, 120, 50.0);
+        for t in 0..=1800 {
+            let now = 100.0 + t as f64;
+            // Set once it stood still without EXP, cleared by the next EXP (the engine's tick).
+            let stuck = (600..1500).contains(&t);
+            c.stuck_since = stuck.then_some(700.0);
+            if !stuck && t % 6 == 0 {
+                base += 15_000.0;
+                kills += 1;
+            }
+            // The kill clock runs on while it stands still.
+            kill_secs += 1.0;
+            values.progress("nico", 1, "Nordfeld Cave 2F", now, unix + t, c.hunts_for_map(), Some(base), kills, kill_secs, Some(68), true);
+            values.close(unix + t, false);
+        }
+        values.close(unix + 1801, true);
+        let pieces = values.take();
+        let sum = |f: fn(&grindwatch::mapshare::Piece) -> f64| pieces.iter().map(|(_, p)| f(p)).sum::<f64>();
+        assert_eq!(sum(|p| p.exp_secs), 900.0, "{pieces:?}");
+        assert_eq!(sum(|p| p.kill_secs), 900.0);
+        assert_eq!(sum(|p| p.base_exp), 150.0 * 15_000.0);
+        assert_eq!(sum(|p| p.kills as f64), 150.0);
+        // Cut off from the server or the window hanging: halted as well.
+        c.stuck_since = None;
+        assert!(c.hunts_for_map());
+        c.disconnected = Some(true);
+        assert!(!c.hunts_for_map());
+        c.disconnected = Some(false);
+        c.hangs = true;
+        assert!(!c.hunts_for_map());
     }
 
     /// A teleport on the map it farms: one read of that map after the loading screen gives it
