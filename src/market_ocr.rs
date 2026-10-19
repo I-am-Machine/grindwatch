@@ -1691,9 +1691,15 @@ fn visual_rows(lines: &[TextLine]) -> Vec<Vec<usize>> {
     rows
 }
 
-/// The name part of a row: stray marks of icons and separators off its ends.
+/// The name part of a row: stray marks of icons and separators off its ends. A closing bracket
+/// starts no name: in front of one it is what is left of the icon's count the OCR read as "1)"
+/// (the "1" goes as the count, see [`name_span`]), and it hid the refine behind it: ") +9
+/// Subjugation Team's Armor" was no "+9" (SerkMVP's +9 armors at 14,000,000 and 19,000,000 z went
+/// in as plain Subjugation Team's Armor, 19.10.2026 22:20:40; StrawberryFarmer2's at 28,000,000
+/// z, 17.10. 17:34:40).
 fn clean_name(s: &str) -> String {
     let t = s.trim_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '+' | '[' | ']' | '\'' | ')' | '(')));
+    let t = t.trim_start_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '+' | '[' | '\'' | '(')));
     let t = t.trim_end_matches(['(', '+']).trim();
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -3301,9 +3307,10 @@ fn with_pixel_names(crop: &Rgba, lines: &mut Vec<TextLine>, prices: &[PriceCell]
         let Some(n) = pixel_name_lines(crop, c) else {
             // The game's tooltip of the row under the mouse over the name: what the OCR read there
             // is the tooltip's text, not the row's, and not always all of it (MesoMaker's
-            // "+9 Silver Guard [1]" went in as "Silver Guard", 17.10.2026 15:28:30). The row has
-            // no name in this read; one without the tooltip gives it.
-            if name_under_tooltip(crop, c) {
+            // "+9 Silver Guard [1]" went in as "Silver Guard", 17.10.2026 15:28:30). So the
+            // cursor over the name's start: the OCR reads the rest of it. The row has no name in
+            // this read; one without the tooltip or the cursor gives it.
+            if name_under_tooltip(crop, c) || name_start_covered(crop, c) {
                 lines.retain(|l| !on(l));
             }
             continue;
@@ -3344,6 +3351,42 @@ fn name_under_tooltip(crop: &Rgba, c: &PriceCell) -> bool {
         }
     }
     n >= TIP_PIXELS
+}
+
+/// Where the first sign of a row's name stands (the "+" of a refine, a digit, a letter) by the
+/// price's cell: the columns from just before the pen ([`NAME_DX`] left of the price's end) on,
+/// and the rows of the first line, of a name of one line or of two ([`NAME_TOP`], [`NAME_TOPS`]).
+/// Only those of its rows count in which the rest of the name, from [`NAME_REST`] on, has ink: a
+/// name of one line leaves the upper ones empty, where the cursor's tip on the row above may
+/// reach (the Saber at 5,555,555 z under the cursor on the picked row, 179187_panel.png).
+const NAME_START: (std::ops::Range<i32>, std::ops::Range<i32>) = (-1..10, -3..12);
+/// Where the rest of a name begins, right of its first signs.
+const NAME_REST: i32 = 12;
+/// Pixels at a name's start that are neither the row's ground nor ink, which tell that something
+/// lies over it: the cursor left 15 and 16 there (1019-2220326-w0_panel.png, KarrenKaiser's
+/// 1019-2110092-w0_panel.png), a row shown clean none.
+const COVER_PIXELS: u32 = 3;
+/// How far right of a name's start the rest of its rows shows only ground and ink where only its
+/// start is covered: right of the cursor (the arrow 12 columns wide, the hand with the arrows
+/// 24 at most over the name).
+const COVER_REST: i32 = 30;
+
+/// Whether something lies over the start of the name of the row whose price is `c` while the rest
+/// of its rows shows clean: the mouse cursor over the "+9 " of "+9 Subjugation Team's Armor". What
+/// the OCR reads there is the rest ("Subjugation T", "9 SubjugationT", "ubjugationT"), the name of
+/// another item: SerkMVP's +9 armors at 19,000,000 z went in as plain Subjugation Team's Armor,
+/// which needs no item window (19.10.2026 22:20:32; KarrenKaiser's at 14,000,000 z at 21:10:09,
+/// Kasuu's of UnholySmith 18.10. 08:32:28). Not a window drawn see-through, whose ground is no
+/// ground anywhere in the row.
+fn name_start_covered(crop: &Rgba, c: &PriceCell) -> bool {
+    let (nx, py, end) = ((c.rect.x + c.rect.w) as i32 - NAME_DX, c.rect.y as i32, c.rect.x as i32 - 4);
+    let at = |x: i32, y: i32| crop.px(x as u32, y as u32);
+    let xs = |from: i32, to: i32| from.max(0)..to.min(crop.w as i32);
+    let rows: Vec<i32> = ((py + NAME_START.1.start).max(0)..(py + NAME_START.1.end).min(crop.h as i32)).collect();
+    let foreign = |y: i32, from: i32, to: i32| xs(from, to).filter(|&x| !(is_light(at(x, y)) || is_picked(at(x, y)) || name_ink(at(x, y)))).count() as u32;
+    let written = |y: i32| xs(nx + NAME_REST, end).any(|x| name_ink(at(x, y)));
+    let start: u32 = rows.iter().filter(|&&y| written(y)).map(|&y| foreign(y, nx + NAME_START.0.start, nx + NAME_START.0.end)).sum();
+    start >= COVER_PIXELS && rows.iter().all(|&y| foreign(y, nx + COVER_REST, end) == 0)
 }
 
 /// Rows of the darkened ground a row of the tooltip's box has at least.
@@ -11337,6 +11380,59 @@ pub(crate) mod tests {
         let s = parse_store(&r.lines, &mut db);
         let armors = s.rows.iter().filter(|r| r.item == "Subjugation Team's Armor" && r.price == 200_000).count();
         assert_eq!((armors, s.rows.len()), (6, 11));
+    }
+
+    /// +9 Subjugation Team's Armors whose "+9" was lost went in as plain Subjugation Team's Armor,
+    /// which needs no item window: at 19,000,000 z the cursor over the "+" (SerkMVP 19.10.2026
+    /// 22:20:32, 1019-2220326-w0) and at 14,000,000 z over the whole "+9 " (KarrenKaiser's read
+    /// at 21:10:09, 1019-2110092-w0): the OCR read the rest of the name alone; at 14,000,000 and
+    /// 19,000,000 z (22:20:40, 1019-2220401-w0) and at 28,000,000 z (StrawberryFarmer2 17.10.
+    /// 17:34:40, 1017-1734400-w0) the icon's count read as "1)" in front of the name the pixels
+    /// read whole. A row whose name's start is covered has no name in that read now, the others
+    /// keep their refine.
+    #[test]
+    fn a_refine_covered_or_after_the_count_is_never_lost() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let rows = |stem: &str, db: &mut Prices| {
+            let (img, lines) = capture(stem);
+            let first = std::cell::Cell::new(true);
+            let mut ocr = |_: &Rgba| Some(if first.replace(false) { lines.clone() } else { Vec::new() });
+            let r = read_window(&img, db, &mut ocr).expect("a read");
+            parse_store(&r.lines, db).rows.into_iter().map(|r| (r.item, r.price)).collect::<Vec<_>>()
+        };
+        let (armor, ring, belt) = ("+9 Subjugation Team's Armor", "Subjugation Team's Ring", "+9 Subjugation Team's Shoulder Belt");
+        let serk = |hidden: &[usize]| {
+            let all = [
+                ("Nordfeld Soldier's Armor", 12_000_000),
+                ("Sage's Diary", 25_000_000),
+                ("[Costume] Nordfeld Platinum Helm", 1_200_000),
+                (armor, 14_000_000),
+                (ring, 1_800_000),
+                (belt, 15_000_000),
+                (armor, 14_000_000),
+                (armor, 19_000_000),
+                (ring, 775_000),
+                ("Clip", 850_000),
+                (armor, 19_000_000),
+            ];
+            all.iter().enumerate().filter(|(i, _)| !hidden.contains(i)).map(|(_, &(n, p))| (n.to_string(), p)).collect::<Vec<_>>()
+        };
+        // The cursor over the "+" of the last row (the tooltip of the row under it over Clip's
+        // name); over the "+9" of "+9 Hard Subjugat..." and the tooltip over the belt's name.
+        assert_eq!(rows("1019-2220326-w0", &mut db), serk(&[9, 10]));
+        assert_eq!(rows("1019-2220401-w0", &mut db), serk(&[5, 7]));
+        // A twelfth row then, a Clip over the 14,000,000 z armor, the tooltip over its name; the
+        // cursor over the "+9 " of the armor. The ring at 775,000 z makes no row in this read: a
+        // shop's sign beside the window ("Buy Karvodailnirol") stands in its row.
+        assert_eq!(rows("1019-2110092-w0", &mut db), serk(&[6, 8]));
+        let strawberry = rows("1017-1734400-w0", &mut db);
+        assert!(strawberry.contains(&(armor.to_string(), 28_000_000)), "{strawberry:?}");
+        assert!(!strawberry.iter().any(|(n, _)| n == "Subjugation Team's Armor"), "{strawberry:?}");
+        // The cursor's tip on the row above, over the empty rows above a name of one line, leaves
+        // the name its row (179187_panel.png: the Saber at 5,555,555 z).
+        let merchi = rows("179187", &mut db);
+        assert!(merchi.contains(&("Saber".to_string(), 5_555_555)), "{merchi:?}");
     }
 
     #[test]
