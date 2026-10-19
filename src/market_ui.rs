@@ -3802,7 +3802,7 @@ mod tests {
             market: Default::default(),
             map_reset_ask: None,
             char_reset_ask: None,
-            session_reset_ask: None,
+            session_reset_ask: false,
             name_remove_ask: None,
             update: super::super::update_ui::UpdateUi::offline(),
             background: Default::default(),
@@ -3864,6 +3864,22 @@ mod tests {
             app.overview(ui, &views);
         });
         shot("fenster", &img);
+        // The circular arrow among the header buttons with its question open.
+        app.session_reset_ask = true;
+        let img = draw_offscreen(900.0, 4, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    app.language_choice(ui);
+                    ui.add_space(4.0);
+                    app.session_reset_button(ui);
+                    App::zeny_bag(ui, false);
+                    App::market_button(ui, false);
+                });
+            });
+            app.session_reset_panel(ui);
+        });
+        assert!(app.session_reset_ask);
+        shot("sitzung", &img);
         let img = draw_offscreen(900.0, 4, |ui| app.detail(ui, &farmer));
         shot("char", &img);
         let img = draw_offscreen(900.0, 4, |ui| app.notify_view(ui, &views, super::super::Channel::Telegram));

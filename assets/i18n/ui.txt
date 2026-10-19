@@ -530,10 +530,20 @@ en: Restart measurement: this char's Kills, Kills/h and Zeny/h count from now on
 fr: Relancer la mesure : les Kills, Kills/h et Zeny/h de ce perso comptent à partir de maintenant, comme après un changement de map. Les totaux continuent.\nClique une fois, puis une seconde fois dans les 10 secondes.
 es: Reiniciar medición: los Kills, Kills/h y Zeny/h de este pj cuentan desde ahora, como tras un cambio de mapa. Los totales siguen corriendo.\nHaz clic una vez y otra vez en menos de 10 segundos.
 
-de: Sitzung neu starten: EXP/h, Kills, Kills/h und Zeny/h aller Chars zählen ab jetzt. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.
-en: Restart session: EXP/h, Kills, Kills/h and Zeny/h of all chars count from now on. Total Zeny, total Kills and the map values keep running.\nClick once, then again within 10 seconds.
-fr: Relancer la session : les EXP/h, Kills, Kills/h et Zeny/h de tous les persos comptent à partir de maintenant. Les Zeny totaux, les Kills totaux et les valeurs des maps continuent.\nClique une fois, puis une seconde fois dans les 10 secondes.
-es: Reiniciar sesión: los EXP/h, Kills, Kills/h y Zeny/h de todos los pj cuentan desde ahora. Los Zeny totales, los Kills totales y los valores de los mapas siguen corriendo.\nHaz clic una vez y otra vez en menos de 10 segundos.
+de: Sitzung neu starten: EXP/h, Kills, Kills/h und Zeny/h aller Chars zählen ab jetzt. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps laufen weiter.
+en: Restart session: EXP/h, Kills, Kills/h and Zeny/h of all chars count from now on. Total Zeny, total Kills and the map values keep running.
+fr: Relancer la session : les EXP/h, Kills, Kills/h et Zeny/h de tous les persos comptent à partir de maintenant. Les Zeny totaux, les Kills totaux et les valeurs des maps continuent.
+es: Reiniciar sesión: los EXP/h, Kills, Kills/h y Zeny/h de todos los pj cuentan desde ahora. Los Zeny totales, los Kills totales y los valores de los mapas siguen corriendo.
+
+de: Alle Daten der Sitzung für EXP und Zeny zurücksetzen?
+en: Reset all session data for EXP and Zeny?
+fr: Réinitialiser toutes les données de la session pour l'EXP et les Zeny ?
+es: ¿Reiniciar todos los datos de la sesión de EXP y Zeny?
+
+de: EXP/h, Kills, Kills/h und Zeny/h aller Chars fangen neu an. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps bleiben.
+en: EXP/h, Kills, Kills/h and Zeny/h of all chars start over. Total Zeny, total Kills and the map values stay.
+fr: Les EXP/h, Kills, Kills/h et Zeny/h de tous les persos repartent de zéro. Les Zeny totaux, les Kills totaux et les valeurs des maps restent.
+es: Los EXP/h, Kills, Kills/h y Zeny/h de todos los pj empiezan de nuevo. Los Zeny totales, los Kills totales y los valores de los mapas se quedan.
 
 de: Autohunt ist aus: der Char hebt nichts auf, das Inventar wird nicht voll.
 en: Autohunt is off: the char picks up nothing, the inventory doesn't fill up.

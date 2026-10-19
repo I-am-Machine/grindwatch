@@ -69,7 +69,7 @@ fn shown_name(name: &str) -> &str {
 }
 
 /// Width the buttons and the character list on the right of the header take, with some space.
-const HEADER_RIGHT: f32 = 512.0;
+const HEADER_RIGHT: f32 = 544.0;
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
@@ -674,9 +674,10 @@ fn restart_tip() -> &'static str {
     tr!("Messung neu starten: Kills, Kills/h und Zeny/h dieses Chars zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
 }
 
-/// What the circular arrow above the overview does: the same as `restart_tip` for every character.
+/// What the circular arrow among the header buttons does: the same as `restart_tip` for every
+/// character, after a question.
 fn session_restart_tip() -> &'static str {
-    tr!("Sitzung neu starten: EXP/h, Kills, Kills/h und Zeny/h aller Chars zählen ab jetzt. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
+    tr!("Sitzung neu starten: EXP/h, Kills, Kills/h und Zeny/h aller Chars zählen ab jetzt. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps laufen weiter.")
 }
 
 fn full_tip(c: &CharView) -> String {
@@ -1298,8 +1299,9 @@ pub struct App {
     map_reset_ask: Option<(String, Instant)>,
     /// "Messung neu starten" of this client was clicked once and waits for the second click.
     char_reset_ask: Option<(isize, Instant)>,
-    /// "Sitzung neu starten" above the overview was clicked once and waits for the second click.
-    session_reset_ask: Option<Instant>,
+    /// The circular arrow among the header buttons ("Sitzung neu starten") was clicked: its
+    /// question shows under the header until it is answered.
+    session_reset_ask: bool,
     /// "Entfernen" was clicked at this character name and waits for the confirmation.
     name_remove_ask: Option<(String, Instant)>,
     /// Updates: the check in the background and their place in the window.
@@ -1426,7 +1428,7 @@ impl App {
             zeny_reset_ask: None,
             map_reset_ask: None,
             char_reset_ask: None,
-            session_reset_ask: None,
+            session_reset_ask: false,
             name_remove_ask: None,
             update: update_ui::UpdateUi::new(&cc.egui_ctx),
             background: Default::default(),
@@ -1651,6 +1653,50 @@ impl App {
         resp
     }
 
+    /// The circular arrow among the header buttons: starts the session of every character over,
+    /// once the question under the header was answered with yes (`session_reset_panel`).
+    fn session_reset_button(&mut self, ui: &mut egui::Ui) {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let active = self.session_reset_ask;
+        let p = ui.painter();
+        if resp.hovered() || active {
+            p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
+        }
+        reset_arrow_sized(p, r.center(), 1.5, if active || resp.hovered() { TEXT } else { MUTED });
+        if resp.on_hover_text(session_restart_tip()).clicked() {
+            self.session_reset_ask = !active;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.session_reset_ask = false;
+        }
+    }
+
+    /// The question of the circular arrow among the header buttons, under the header.
+    fn session_reset_panel(&mut self, ui: &mut egui::Ui) {
+        if !self.session_reset_ask {
+            return;
+        }
+        ui.add_space(6.0);
+        egui::Frame::NONE.fill(SURFACE).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(tr!("Alle Daten der Sitzung für EXP und Zeny zurücksetzen?")).font(semi(13.0)).color(TEXT));
+            ui.add(
+                egui::Label::new(RichText::new(tr!("EXP/h, Kills, Kills/h und Zeny/h aller Chars fangen neu an. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps bleiben.")).font(reg(12.0)).color(MUTED))
+                    .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new(tr!("Ja, zurücksetzen")).font(reg(12.0)).color(WARN))).clicked() {
+                    self.session_reset_ask = false;
+                    self.reset_all_chars();
+                }
+                if ui.add(egui::Button::new(RichText::new(tr!("Abbrechen")).font(reg(12.0)).color(MUTED))).clicked() {
+                    self.session_reset_ask = false;
+                }
+            });
+        });
+    }
+
     /// The button under a character's name that starts its measurement over: the circular
     /// arrow and the label in a framed button. `armed` after the first click: in warning colour,
     /// asking for the second one (like the arrow beside the overlay).
@@ -1817,17 +1863,22 @@ fn run_when_at(from: f64, until: f64, next: bool, words: bool, clock: impl Fn(f6
 /// A circular arrow ("start over") around `c`, about 12 points across: an open circle from the
 /// top right round to the top left, the arrow head at its start.
 fn reset_arrow(p: &egui::Painter, c: Pos2, col: Color32) {
-    let rad = 5.0;
+    reset_arrow_sized(p, c, 1.0, col);
+}
+
+/// `reset_arrow` scaled by `k` (1.5 for the header buttons, like their other pictures).
+fn reset_arrow_sized(p: &egui::Painter, c: Pos2, k: f32, col: Color32) {
+    let rad = 5.0 * k;
     let pts: Vec<Pos2> = (0..=24)
         .map(|i| {
             let a = (-55.0 + i as f32 * 12.5_f32).to_radians();
             Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin())
         })
         .collect();
-    p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+    p.add(egui::Shape::line(pts, Stroke::new(1.4 * k.sqrt(), col)));
     let a = (-55.0_f32).to_radians();
     let start = Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin());
-    let dir = Vec2::new(a.sin(), -a.cos());
+    let dir = Vec2::new(a.sin(), -a.cos()) * k;
     let perp = Vec2::new(-dir.y, dir.x);
     p.add(egui::Shape::convex_polygon(vec![start + dir * 3.0, start - dir * 1.2 + perp * 2.6, start - dir * 1.2 - perp * 2.6], col, Stroke::NONE));
 }
@@ -3645,25 +3696,6 @@ impl App {
                     ui.label(RichText::new(tr!("· gesamt")).font(reg(12.0)).color(MUTED)).on_hover_text(&tip);
                     ui.label(RichText::new(zeny_short(*total as f64)).font(semi(13.0)).color(TEXT)).on_hover_text(&tip);
                 }
-                // At the right end: starts this session over for every character (two clicks,
-                // like the circular arrow in each row).
-                if self.session_reset_ask.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
-                    self.session_reset_ask = None;
-                }
-                let armed = self.session_reset_ask.is_some();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Self::reset_icon(ui, armed).on_hover_text(session_restart_tip()).clicked() {
-                        if armed {
-                            self.session_reset_ask = None;
-                            self.reset_all_chars();
-                        } else {
-                            self.session_reset_ask = Some(Instant::now());
-                        }
-                    }
-                    if armed {
-                        ui.label(RichText::new(tr!("nochmal klicken")).font(reg(10.5)).color(WARN));
-                    }
-                });
             });
         }
         // The next storage run: when, and whom to empty so that runs are as rare as possible.
@@ -4071,6 +4103,12 @@ impl eframe::App for App {
                     }
                     self.selected = sel;
                     ui.add_space(4.0);
+                    // Beside "Alle Chars": the session of all characters starts over.
+                    if views.is_empty() {
+                        self.session_reset_ask = false;
+                    } else {
+                        self.session_reset_button(ui);
+                    }
                     if Self::zeny_bag(ui, self.show_prices).on_hover_text(tr!("Item-Preise festlegen: eigene Verkaufspreise statt NPC-Preis")).clicked() {
                         self.show_prices = !self.show_prices;
                         self.notify = None;
@@ -4118,6 +4156,7 @@ impl eframe::App for App {
                     self.server_lights(ui);
                 });
             });
+            self.session_reset_panel(ui);
             self.update_panel(ui);
             self.update_note(ui);
             if self.show_plan {
