@@ -67,6 +67,7 @@
 //! price (to remove a spammer's prices if it ever comes to that), never an IP address. Addresses
 //! live only in memory for the rate limits.
 
+use crate::i18n::Lang;
 use crate::loot::Prices;
 use crate::mapshare::{self, CharTotals, MapDetail, MapItem, MapRank, MapUpload, Piece, RankingReply};
 use crate::market::{self, canonical_item, daily_medians, day_date, day_of, stats, HistoryDay, ItemHit, KindStats, Observation, PriceInfo, StoreKind, Upload, UploadReply};
@@ -2998,37 +2999,147 @@ fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Va
     })
 }
 
-/// The download page for new players: the newest version, its checksum, its source code and
-/// what is new.
-fn download_page(r: Option<&ReleaseFiles>) -> String {
+/// The texts of the download page in one language. The page is for players who have no tracker
+/// yet, so it cannot follow the tracker's language setting (`i18n::lang`, one for the whole
+/// program, here the server PC's): each request gets its own (`page_lang`). The release notes
+/// stay as written, German with the English, French and Spanish summary after " · ".
+struct PageTexts {
+    about: &'static str,
+    version: &'static str,
+    button: &'static str,
+    /// Megabytes.
+    mb: &'static str,
+    system: &'static str,
+    source: &'static str,
+    new: &'static str,
+    none: &'static str,
+}
+
+fn page_texts(l: Lang) -> PageTexts {
+    match l {
+        Lang::De => PageTexts {
+            about: "Farm-Monitor für Ragnarok Zero Global. Liest nur Bildschirmpixel, kein Eingriff ins Spiel.",
+            version: "Version",
+            button: "Grindwatch.exe herunterladen",
+            mb: "MB",
+            system: "Windows 10 und 11 · Doppelklick startet und installiert, Updates kommen danach über den Knopf im Programm.",
+            source: "Quellcode dieser Version:",
+            new: "Neu",
+            none: "Gerade ist keine Version bereitgestellt. Bitte später noch mal versuchen.",
+        },
+        Lang::En => PageTexts {
+            about: "Farm tracker for Ragnarok Zero Global. Reads only screen pixels, never touches the game.",
+            version: "Version",
+            button: "Download Grindwatch.exe",
+            mb: "MB",
+            system: "Windows 10 and 11 · A double-click starts and installs it, after that updates come through the button in the program.",
+            source: "Source code of this version:",
+            new: "What's new",
+            none: "No version is on offer right now. Please try again later.",
+        },
+        Lang::Fr => PageTexts {
+            about: "Suivi de farm pour Ragnarok Zero Global. Lit uniquement les pixels de l'écran, sans toucher au jeu.",
+            version: "Version",
+            button: "Télécharger Grindwatch.exe",
+            mb: "Mo",
+            system: "Windows 10 et 11 · Un double-clic le lance et l'installe, ensuite les mises à jour arrivent par le bouton dans le programme.",
+            source: "Code source de cette version\u{a0}:",
+            new: "Nouveautés",
+            none: "Aucune version n'est proposée pour le moment. Réessayez plus tard.",
+        },
+        Lang::Es => PageTexts {
+            about: "Monitor de farmeo para Ragnarok Zero Global. Solo lee píxeles de la pantalla, sin tocar el juego.",
+            version: "Versión",
+            button: "Descargar Grindwatch.exe",
+            mb: "MB",
+            system: "Windows 10 y 11 · Un doble clic lo inicia y lo instala; después, las actualizaciones llegan con el botón del programa.",
+            source: "Código fuente de esta versión:",
+            new: "Novedades",
+            none: "Ahora mismo no hay ninguna versión disponible. Vuelve a intentarlo más tarde.",
+        },
+    }
+}
+
+/// The language of the download page: the one its links name (`?lang=fr`), else the first of
+/// the four the browser asks for (`Accept-Language: fr-CH, fr;q=0.9, en;q=0.8`, by weight, the
+/// browser's order among equal ones), English for every other language and without the header.
+fn page_lang(req: &Request) -> Lang {
+    if let Some(l) = req.param("lang").and_then(Lang::from_code) {
+        return l;
+    }
+    let mut asked: Vec<(f32, Lang)> = req
+        .header("accept-language")
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|part| {
+            let mut it = part.split(';');
+            let l = Lang::from_code(it.next()?)?;
+            let q = match it.find_map(|p| p.trim().strip_prefix("q=")) {
+                Some(q) => q.trim().parse::<f32>().ok()?,
+                None => 1.0,
+            };
+            (q > 0.0).then_some((q, l))
+        })
+        .collect();
+    asked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    asked.first().map_or(Lang::En, |(_, l)| *l)
+}
+
+/// The download page for new players in their language (`page_lang`): the newest version, its
+/// checksum, its source code and what is new, and links to the other languages.
+fn download_page(r: Option<&ReleaseFiles>, l: Lang) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let t = page_texts(l);
+    // "12.3" in English, "12,3" in the others, as the tracker writes numbers (`i18n::decimal`).
+    let mb = |bytes: u64| {
+        let s = format!("{:.1}", bytes as f64 / 1_048_576.0);
+        if l == Lang::En {
+            s
+        } else {
+            s.replace('.', ",")
+        }
+    };
     let body = match r {
         Some(r) => format!(
-            "<p class=v>Version {v}</p>\
-             <a class=btn href=\"/download/{exe}\">Grindwatch.exe herunterladen</a>\
-             <p class=m>{mb:.1} MB · Windows 10 und 11 · Doppelklick startet und installiert, Updates kommen danach über den Knopf im Programm.</p>\
+            "<p class=v>{version} {v}</p>\
+             <a class=btn href=\"/download/{exe}\">{button}</a>\
+             <p class=m>{size} {unit} · {system}</p>\
              <p class=m>SHA-256: <code>{sha}</code></p>{source}\
-             <h2>Neu</h2><pre>{notes}</pre>",
+             <h2>{new}</h2><pre>{notes}</pre>",
+            version = t.version,
             v = esc(&r.version),
             exe = crate::update::EXE_ASSET,
-            mb = r.size as f64 / 1_048_576.0,
+            button = t.button,
+            size = mb(r.size),
+            unit = t.mb,
+            system = t.system,
             sha = r.sha256,
             source = r.source.as_ref().map_or(String::new(), |(zip, len)| format!(
-                "<p class=m>Quellcode dieser Version: <a href=\"/download/{name}\">{name}</a> ({mb:.1} MB)</p>",
+                "<p class=m>{label} <a href=\"/download/{name}\">{name}</a> ({size} {unit})</p>",
+                label = t.source,
                 name = esc(&zip.file_name().unwrap_or_default().to_string_lossy()),
-                mb = *len as f64 / 1_048_576.0,
+                size = mb(*len),
+                unit = t.mb,
             )),
+            new = t.new,
             notes = esc(&crate::update::notes_plain(&r.notes)),
         ),
-        None => "<p class=m>Gerade ist keine Version bereitgestellt. Bitte später noch mal versuchen.</p>".to_string(),
+        None => format!("<p class=m>{}</p>", t.none),
     };
+    let langs = Lang::ALL
+        .iter()
+        .map(|o| if *o == l { format!("<b>{}</b>", o.name()) } else { format!("<a href=\"?lang={}\">{}</a>", o.code(), o.name()) })
+        .collect::<Vec<_>>()
+        .join(" · ");
     format!(
-        "<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Grindwatch</title>\
+        "<!doctype html><html lang={code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Grindwatch</title>\
          <style>body{{background:#141625;color:#e8e9f3;font:15px/1.5 system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px}}\
          h1{{font-size:28px;margin:0 0 4px}}h2{{font-size:16px;margin-top:28px}}.v{{color:#9ea3c0;margin:0 0 20px}}\
          .btn{{display:inline-block;background:#6cd49a;color:#0d1a12;font-weight:600;padding:12px 20px;border-radius:10px;text-decoration:none}}\
-         .m{{color:#9ea3c0;font-size:13px}}.m a{{color:#8fb8ff}}code{{font-size:12px;word-break:break-all}}pre{{white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#c9cbe0}}</style></head>\
-         <body><h1>Grindwatch</h1><p class=m>Farm-Monitor für Ragnarok Zero Global. Liest nur Bildschirmpixel, kein Eingriff ins Spiel.</p>{body}</body></html>"
+         .m{{color:#9ea3c0;font-size:13px}}.m a{{color:#8fb8ff}}.m b{{color:#e8e9f3;font-weight:600}}code{{font-size:12px;word-break:break-all}}pre{{white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#c9cbe0}}</style></head>\
+         <body><p class=m>{langs}</p><h1>Grindwatch</h1><p class=m>{about}</p>{body}</body></html>",
+        code = l.code(),
+        about = t.about,
     )
 }
 
@@ -3560,7 +3671,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
         },
-        ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref()).into_bytes(), "text/html; charset=utf-8"),
+        ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
         ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => {
             match shared.release_dir.as_deref().and_then(release_files).and_then(|r| std::fs::read(&r.exe).ok()) {
                 Some(bytes) => Response::file(bytes, EXE_TYPE),
@@ -3622,6 +3733,11 @@ mod tests {
 
     fn get(url: &str, path: &str) -> market_net::Reply {
         market_net::get(&format!("{}{}", url, path), &[], Duration::from_secs(5)).unwrap()
+    }
+
+    /// The download page as a browser asking for `accept` (`Accept-Language`) gets it.
+    fn page_in(url: &str, path: &str, accept: &str) -> String {
+        market_net::get(&format!("{}{}", url, path), &[("Accept-Language", accept)], Duration::from_secs(5)).unwrap().body
     }
 
     /// What an upload stored reaches the market page of the server's PC as it is stored: how many
@@ -3742,7 +3858,7 @@ mod tests {
         std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
         std::fs::write(rel.join("version.txt"), "1.3.110\n").unwrap();
         assert_eq!(get(&url, "/api/v1/update").status, 404);
-        assert!(get(&url, "/download").body.contains("keine Version"));
+        assert!(page_in(&url, "/download", "de-DE,de;q=0.9").contains("keine Version"));
         // The next one is offered again.
         std::fs::write(rel.join("version.txt"), "1.3.111\n").unwrap();
         std::thread::sleep(OFFER_FRESH);
@@ -4502,7 +4618,7 @@ mod tests {
         let srv = Server::start(o).unwrap();
         let url = format!("http://{}", srv.addr());
         assert_eq!(get(&url, "/api/v1/update").status, 404, "nothing on offer yet");
-        assert!(get(&url, "/download").body.contains("keine Version"));
+        assert!(page_in(&url, "/download", "de-DE,de;q=0.9").contains("keine Version"));
         std::fs::create_dir_all(&rel).unwrap();
         let exe = b"MZ Grindwatch 9.9.9".to_vec();
         let mut h = update::sha256::Sha256::new();
@@ -4520,7 +4636,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let got = update::download(&r, &dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
         assert_eq!(std::fs::read(&got).unwrap(), exe);
-        let page = get(&url, "/download").body;
+        let page = page_in(&url, "/download", "de-DE,de;q=0.9");
         assert!(page.contains("Version 9.9.9") && page.contains(&sha) && page.contains("Markt als Tabelle"), "{}", page);
         assert!(get(&url, "/download/Grindwatch.exe.sha256").body.starts_with(&sha));
 
@@ -4529,10 +4645,10 @@ mod tests {
         assert!(!page.contains("Quellcode"), "{}", page);
         assert_eq!(get(&url, "/download/grindwatch-9.9.9-source.zip").status, 404);
         std::fs::write(rel.join("grindwatch-9.9.8-source.zip"), "PK 9.9.8").unwrap();
-        assert!(!get(&url, "/download").body.contains("Quellcode"));
+        assert!(!page_in(&url, "/download", "de-DE,de;q=0.9").contains("Quellcode"));
         assert_eq!(get(&url, "/download/grindwatch-9.9.8-source.zip").status, 404);
         std::fs::write(rel.join("grindwatch-9.9.9-source.zip"), "PK 9.9.9").unwrap();
-        let page = get(&url, "/download").body;
+        let page = page_in(&url, "/download", "de-DE,de;q=0.9");
         assert!(page.contains("Quellcode dieser Version: <a href=\"/download/grindwatch-9.9.9-source.zip\">grindwatch-9.9.9-source.zip</a>"), "{}", page);
         let zip = get(&url, "/download/grindwatch-9.9.9-source.zip");
         assert_eq!((zip.status, zip.body.as_str()), (200, "PK 9.9.9"));
@@ -4573,6 +4689,91 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The download page speaks the language the browser asks for (`Accept-Language`, by
+    /// weight) when it is one of the tracker's four, English for every other and without the
+    /// header; a language its links name (`?lang=`) comes first. The release notes stay as
+    /// written.
+    #[test]
+    fn download_page_speaks_the_browsers_language() {
+        use crate::update;
+        let o = opts("release-sprache", "", Limits::default());
+        let rel = o.db.parent().unwrap().join("release");
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        assert!(page_in(&url, "/download", "en-US,en;q=0.9").contains("No version is on offer right now."));
+        assert!(page_in(&url, "/download", "de-DE,de;q=0.9").contains("Gerade ist keine Version bereitgestellt."));
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = vec![b'M'; 1_572_864];
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        std::fs::write(rel.join("notizen.md"), "## Neu in 9.9.9\n\n- Markt als Tabelle · Market as a table\n").unwrap();
+        std::fs::write(rel.join("grindwatch-9.9.9-source.zip"), "PK 9.9.9").unwrap();
+
+        let en = page_in(&url, "/download", "en-US,en;q=0.9");
+        for t in [
+            "<html lang=en>",
+            "Farm tracker for Ragnarok Zero Global. Reads only screen pixels",
+            "Version 9.9.9",
+            ">Download Grindwatch.exe</a>",
+            "1.5 MB · Windows 10 and 11 · A double-click",
+            "Source code of this version: <a href=\"/download/grindwatch-9.9.9-source.zip\">grindwatch-9.9.9-source.zip</a> (0.0 MB)",
+            "<h2>What's new</h2>",
+            "• Markt als Tabelle · Market as a table",
+            "<b>English</b>",
+            "<a href=\"?lang=de\">Deutsch</a>",
+        ] {
+            assert!(en.contains(t), "{t}\n{en}");
+        }
+        for t in ["herunterladen", "Quellcode", "<h2>Neu</h2>", "Bildschirmpixel", "Doppelklick"] {
+            assert!(!en.contains(t), "{t}\n{en}");
+        }
+        let de = page_in(&url, "/download", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
+        for t in [
+            "<html lang=de>",
+            "Farm-Monitor für Ragnarok Zero Global. Liest nur Bildschirmpixel",
+            "Version 9.9.9",
+            ">Grindwatch.exe herunterladen</a>",
+            "1,5 MB · Windows 10 und 11 · Doppelklick",
+            "Quellcode dieser Version: <a href=\"/download/grindwatch-9.9.9-source.zip\">",
+            "<h2>Neu</h2>",
+            "• Markt als Tabelle · Market as a table",
+            "<b>Deutsch</b>",
+            "<a href=\"?lang=en\">English</a>",
+        ] {
+            assert!(de.contains(t), "{t}\n{de}");
+        }
+        for t in ["Download Grindwatch.exe", "Source code", "What's new", "screen pixels"] {
+            assert!(!de.contains(t), "{t}\n{de}");
+        }
+        let fr = page_in(&url, "/download", "fr-CH, fr;q=0.9, en;q=0.8, de;q=0.7, *;q=0.5");
+        assert!(fr.contains(">Télécharger Grindwatch.exe</a>") && fr.contains("1,5 Mo · Windows 10 et 11") && fr.contains("Code source de cette version\u{a0}:"), "{fr}");
+        let es = page_in(&url, "/download", "es-MX");
+        assert!(es.contains("Versión 9.9.9") && es.contains(">Descargar Grindwatch.exe</a>") && es.contains("<h2>Novedades</h2>"), "{es}");
+
+        // Which language a browser gets.
+        let lang_of = |page: &str| page.split("<html lang=").nth(1).and_then(|r| r.split('>').next()).unwrap_or("").to_string();
+        assert_eq!(lang_of(&get(&url, "/download").body), "en", "no header");
+        for (accept, want) in [
+            ("", "en"),
+            ("pt-BR,pt;q=0.9", "en"),
+            ("zh-CN,zh;q=0.9,ko;q=0.8", "en"),
+            ("pt-BR,pt;q=0.9,es;q=0.8,en;q=0.7", "es"),
+            ("en;q=0.5,de;q=0.8", "de"),
+            ("de;q=0,en", "en"),
+            ("de;q=0.0, fr;q=0.1", "fr"),
+            ("FR-fr", "fr"),
+            ("*", "en"),
+            ("de;q=kaputt, es", "es"),
+        ] {
+            assert_eq!(lang_of(&page_in(&url, "/download", accept)), want, "{accept:?}");
+        }
+        assert_eq!(lang_of(&page_in(&url, "/download?lang=fr", "de-DE,de;q=0.9")), "fr");
+        assert_eq!(lang_of(&page_in(&url, "/download/?lang=es", "en-US")), "es");
+        assert_eq!(lang_of(&page_in(&url, "/download?lang=xx", "de-DE")), "de");
+        srv.stop();
     }
 
     /// The release notes reach the tracker with every umlaut, through the server and the
