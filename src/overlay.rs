@@ -107,6 +107,8 @@ pub(super) struct OverlayUi {
     /// The character (game window id) whose measurement was last started over, and when (see
     /// `RESET_FRESH`).
     reset_sent: Option<(isize, Instant)>,
+    /// When the measurement of every character was last started over (see `RESET_FRESH`).
+    reset_all_sent: Option<Instant>,
     #[cfg(windows)]
     searched_buttons: Option<Instant>,
 }
@@ -938,6 +940,14 @@ impl App {
     pub(super) fn reset_char(&mut self, id: isize) {
         self.shared.lock().unwrap().reset = Some(id);
         self.overlay.reset_sent = Some((id, Instant::now()));
+        self.overlay.reset_ask = None;
+    }
+
+    /// Starts the measurement of every character over at once ("Sitzung neu starten" above the
+    /// overview); the panels show the fresh figures as soon as they come.
+    pub(super) fn reset_all_chars(&mut self) {
+        self.shared.lock().unwrap().reset_all = true;
+        self.overlay.reset_all_sent = Some(Instant::now());
         self.overlay.reset_ask = None;
     }
 

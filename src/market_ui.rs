@@ -3802,6 +3802,7 @@ mod tests {
             market: Default::default(),
             map_reset_ask: None,
             char_reset_ask: None,
+            session_reset_ask: None,
             name_remove_ask: None,
             update: super::super::update_ui::UpdateUi::offline(),
             background: Default::default(),

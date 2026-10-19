@@ -631,6 +631,9 @@ pub struct Shared {
     pub alerts: Vec<String>,
     /// Client id whose measurement the UI asked to restart.
     pub reset: Option<isize>,
+    /// The UI asked to restart the measurement of every character at once ("Sitzung neu
+    /// starten" above the overview); the totals and the maps' values stay.
+    pub reset_all: bool,
     /// The UI asked to delete everything recorded on this PC ("Alle Daten löschen"): the Zeny
     /// total, every map's values, the items found and the kill totals of every character.
     pub reset_zeny_total: bool,
@@ -698,6 +701,7 @@ impl Shared {
             status: tr!("Starte…").into(),
             alerts: Vec::new(),
             reset: None,
+            reset_all: false,
             reset_zeny_total: false,
             reset_map: None,
             started_wall: chrono::Local::now(),
@@ -4557,6 +4561,14 @@ impl Engine {
             }
             if let Some(id) = self.shared.lock().unwrap().reset.take() {
                 if let Some(c) = self.clients.get_mut(&id) {
+                    c.stats.restart();
+                    c.restart_kills();
+                }
+            }
+            // The same for every character: this session's EXP/h, Kills, Kills/h and Zeny/h start
+            // over, the totals and the per-map values keep running.
+            if std::mem::take(&mut self.shared.lock().unwrap().reset_all) {
+                for c in self.clients.values_mut() {
                     c.stats.restart();
                     c.restart_kills();
                 }

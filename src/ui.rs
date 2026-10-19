@@ -674,6 +674,11 @@ fn restart_tip() -> &'static str {
     tr!("Messung neu starten: Kills, Kills/h und Zeny/h dieses Chars zählen ab jetzt, wie nach einem Mapwechsel. Die Gesamtwerte laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
 }
 
+/// What the circular arrow above the overview does: the same as `restart_tip` for every character.
+fn session_restart_tip() -> &'static str {
+    tr!("Sitzung neu starten: EXP/h, Kills, Kills/h und Zeny/h aller Chars zählen ab jetzt. Gesamt-Zeny, Gesamt-Kills und die Werte der Maps laufen weiter.\nEinmal klicken, dann innerhalb von 10 Sekunden noch einmal.")
+}
+
 fn full_tip(c: &CharView) -> String {
     let mut tip = full_tip_plain(c);
     if let Some(l) = learnt_line(c, grindwatch::prognose::Kind::Full) {
@@ -1293,6 +1298,8 @@ pub struct App {
     map_reset_ask: Option<(String, Instant)>,
     /// "Messung neu starten" of this client was clicked once and waits for the second click.
     char_reset_ask: Option<(isize, Instant)>,
+    /// "Sitzung neu starten" above the overview was clicked once and waits for the second click.
+    session_reset_ask: Option<Instant>,
     /// "Entfernen" was clicked at this character name and waits for the confirmation.
     name_remove_ask: Option<(String, Instant)>,
     /// Updates: the check in the background and their place in the window.
@@ -1419,6 +1426,7 @@ impl App {
             zeny_reset_ask: None,
             map_reset_ask: None,
             char_reset_ask: None,
+            session_reset_ask: None,
             name_remove_ask: None,
             update: update_ui::UpdateUi::new(&cc.egui_ctx),
             background: Default::default(),
@@ -3637,6 +3645,25 @@ impl App {
                     ui.label(RichText::new(tr!("· gesamt")).font(reg(12.0)).color(MUTED)).on_hover_text(&tip);
                     ui.label(RichText::new(zeny_short(*total as f64)).font(semi(13.0)).color(TEXT)).on_hover_text(&tip);
                 }
+                // At the right end: starts this session over for every character (two clicks,
+                // like the circular arrow in each row).
+                if self.session_reset_ask.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
+                    self.session_reset_ask = None;
+                }
+                let armed = self.session_reset_ask.is_some();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Self::reset_icon(ui, armed).on_hover_text(session_restart_tip()).clicked() {
+                        if armed {
+                            self.session_reset_ask = None;
+                            self.reset_all_chars();
+                        } else {
+                            self.session_reset_ask = Some(Instant::now());
+                        }
+                    }
+                    if armed {
+                        ui.label(RichText::new(tr!("nochmal klicken")).font(reg(10.5)).color(WARN));
+                    }
+                });
             });
         }
         // The next storage run: when, and whom to empty so that runs are as rare as possible.

@@ -1272,7 +1272,8 @@ impl App {
                     }
                     // Just started over: its fresh figures show at once, not with the next
                     // `VALUES_EVERY`.
-                    let fresh = self.overlay.reset_sent.is_some_and(|(r, t)| r == id && t.elapsed() <= RESET_FRESH);
+                    let fresh = self.overlay.reset_sent.is_some_and(|(r, t)| r == id && t.elapsed() <= RESET_FRESH)
+                        || self.overlay.reset_all_sent.is_some_and(|t| t.elapsed() <= RESET_FRESH);
                     Self::show_panel(ctx, st, id, panel, &spot, o.only_warnings, o.hidden, ppp(viewport_id(id)), fresh);
                 }
                 None => {
