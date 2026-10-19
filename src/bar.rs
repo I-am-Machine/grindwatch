@@ -600,12 +600,12 @@ mod tests {
     fn tracker_reports_missing_table() {
         let t = default_base_table();
         let mut bt = BarTracker::default();
-        let mut lvl = 40u32;
+        let mut lvl = 110u32;
         bt.update(0.3, 200, true, &t, &mut lvl);
         bt.update(0.3, 200, true, &t, &mut lvl);
         bt.update(0.4, 200, true, &t, &mut lvl);
-        assert_eq!(bt.update(0.4, 200, true, &t, &mut lvl), BarEvent::NoTable(40));
-        assert_eq!(bt.missing_level, Some(40));
+        assert_eq!(bt.update(0.4, 200, true, &t, &mut lvl), BarEvent::NoTable(110));
+        assert_eq!(bt.missing_level, Some(110));
     }
 
     #[test]

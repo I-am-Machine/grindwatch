@@ -10876,9 +10876,11 @@ mod tests {
         st: Stats,
         cw: ChatWins,
         parser: ExpParser,
-        /// The game's table, and the tracker's: the configured one with the levels it lacks as
-        /// learnt from the battle log (`needs`), renewed every minute like the engine's.
+        /// The game's table, the configured one (`base`), and the tracker's: the configured one
+        /// with the levels it lacks as learnt from the battle log (`needs`), renewed every minute
+        /// like the engine's.
         game: ExpTable,
+        base: ExpTable,
         table: ExpTable,
         needs: grindwatch::needbook::NeedBook,
         /// The character's earlier hunts on the map (see `grindwatch::pace`).
@@ -10922,6 +10924,7 @@ mod tests {
                 cw: ChatWins::default(),
                 parser: ExpParser::new(&grindwatch::parser::ParserConfig::default()).unwrap(),
                 game,
+                base: table.clone(),
                 table,
                 needs: Default::default(),
                 prior: None,
@@ -11034,7 +11037,7 @@ mod tests {
                 self.needs.add(lv, "Khabib", lines, frac, T0 + now as i64);
             }
             if (now / 60.0).floor() != ((now - 0.75) / 60.0).floor() {
-                self.table = self.needs.complete(&grindwatch::exptable::default_base_table());
+                self.table = self.needs.complete(&self.base);
             }
         }
 
@@ -11222,27 +11225,28 @@ mod tests {
     }
 
     #[test]
-    fn a_level_below_the_table_is_learnt_on_the_way() {
-        // OnlySage at level 48, which the table lacks (assumed here 12.36 M, a fifth below each
-        // of 49 and 50 as the table goes on): alone, a kill every 5 s at 3,600 base EXP, every
-        // line read. Before the battle log covered a fifth of the level there is no "Level-Up
-        // in"; after it, the level's EXP is learnt and the forecast meets the truth.
-        let mut game = grindwatch::exptable::default_base_table();
-        game.insert(48, 12_360_000);
+    fn a_level_the_table_lacks_is_learnt_on_the_way() {
+        // OnlySage at level 48, here taken out of the configured table (until 1.3.217 the table
+        // began at 50; the game needs 12,362,400): alone, a kill every 5 s at 3,600 base EXP,
+        // every line read. Before the battle log covered a fifth of the level there is no
+        // "Level-Up in"; after it, the level's EXP is learnt and the forecast meets the truth.
+        let game = grindwatch::exptable::default_base_table();
         let mobs = [3600, 3590, 3610, 3605, 3620, 3580, 3595, 3615];
         let mean = mobs.iter().sum::<u64>() as f64 / mobs.len() as f64;
         let mut r = Replay::with_game(game, 0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
+        r.base.remove(&48);
+        r.table = r.base.clone();
         let early = r.run(1800.0);
         assert!(early.iter().all(|l| l.eta.is_none()), "Lv 48 noch nicht gelernt");
         let looks = r.run(2.5 * 3600.0);
         let learnt = *r.table.get(&48).expect("Lv 48 gelernt") as f64;
-        eprintln!("Lv 48 gelernt: {learnt:.0} ({:+.2} %)", (learnt / 12_360_000.0 - 1.0) * 100.0);
-        assert!((learnt / 12_360_000.0 - 1.0).abs() < 0.01, "{learnt}");
+        eprintln!("Lv 48 gelernt: {learnt:.0} ({:+.2} %)", (learnt / 12_362_400.0 - 1.0) * 100.0);
+        assert!((learnt / 12_362_400.0 - 1.0).abs() < 0.01, "{learnt}");
         let l = looks.last().unwrap();
         let e = l.eta.clone().expect("Level-Up in");
         let real = l.left / (0.2 * mean);
         assert!((e.secs / real - 1.0).abs() < 0.1, "{} {real}", e.secs);
-        assert!(matches!(r.needs.check(48, &grindwatch::exptable::default_base_table()), Some(grindwatch::needbook::Check::Learned { .. })));
+        assert!(matches!(r.needs.check(48, &r.base), Some(grindwatch::needbook::Check::Learned { .. })));
     }
 
     #[test]

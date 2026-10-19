@@ -841,8 +841,10 @@ impl AppConfig {
 
     pub fn load(path: &Path) -> AppConfig {
         let mut cfg: AppConfig = load_json_or_keep(path);
-        if cfg.base_exp_table.is_empty() {
-            cfg.base_exp_table = default_base_table();
+        // The game's table, also where a file saved before 1.3.217 holds it from level 50 on
+        // only: the levels it lacks come in (NinaAckermann at 47 had no check against her bar).
+        for (level, exp) in default_base_table() {
+            cfg.base_exp_table.entry(level).or_insert(exp);
         }
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
         // 1.3.98 to 1.3.100 turned the player's 68 into 70 by themselves (there is no switch
@@ -1052,7 +1054,24 @@ mod tests {
         assert_eq!(partial.poll_ms, 150);
         assert_eq!(partial.characters[0].name, "X");
         assert_eq!(partial.characters[0].level, 50);
-        assert_eq!(partial.base_exp_table.len(), 60);
+        assert_eq!(partial.base_exp_table.len(), 109);
+    }
+
+    /// A config.json saved before 1.3.217 holds the table from level 50 on: the levels below
+    /// come in when it loads, the saved ones stay.
+    #[test]
+    fn an_old_table_gets_the_levels_below_50() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_table_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        let old: ExpTable = default_base_table().into_iter().filter(|(l, _)| *l >= 50).collect();
+        assert_eq!(old.len(), 60);
+        std::fs::write(&p, serde_json::json!({ "base_exp_table": old }).to_string()).unwrap();
+        let cfg = AppConfig::load(&p);
+        assert_eq!(cfg.base_exp_table, default_base_table());
+        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(10_302_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

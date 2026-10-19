@@ -1,6 +1,6 @@
 //! The tracker's own logs to the market server: the end of the market log
 //! (`debug/markt-protokoll.txt`) and of the logs that tell what the tracker made of each client
-//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates). They go
+//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates, level-ups). They go
 //! whenever the market log changed since they last went, at most once an hour and first two
 //! minutes after the start.
 //!
@@ -32,6 +32,10 @@ pub const FILES: &[(&str, usize)] = &[
     ("debug/lobby-protokoll.txt", 64 * 1024),
     ("autohunt-protokoll.csv", 32 * 1024),
     ("update-verlauf.txt", 32 * 1024),
+    // One line per level-up: the EXP counted for the level against the game's table, the battle
+    // log's lines and estimates apart (NinaAckermann, 19.10.2026: whether her repeating battle
+    // log lost kills was only on her PC).
+    ("levelup-protokoll.csv", 32 * 1024),
 ];
 /// The market log's time of change when the logs last went (Unix seconds), in the data folder.
 pub const MARKER: &str = "debug/protokolle-gesendet.txt";

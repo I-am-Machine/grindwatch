@@ -11,7 +11,7 @@
 //! - more than `TOL` above the table: the table contradicts what the game gave;
 //! - within `TOL`: the table is confirmed;
 //! - below: not confirmed (lines missing, or the table too large);
-//! - a level the table lacks (below 50) gets the amount measured, once one character's lines
+//! - a level the table lacks (above 109 since 1.3.217, below 50 before) gets the amount measured, once one character's lines
 //!   covered `LEARN_FRAC` of it.
 //!
 //! Kept in `exp-tabelle-gelernt.json`. Not to be confused with the bar's factor for EXP/h
@@ -298,10 +298,11 @@ mod tests {
     }
 
     #[test]
-    fn a_level_below_the_table_is_learnt() {
-        // Level 48, not in the table; its real EXP here 11.4 M. OnlySage at 3,600 EXP a kill
-        // every 5 s with every line read.
-        let table = default_base_table();
+    fn a_level_the_table_lacks_is_learnt() {
+        // Level 48, taken out of the table here (until 1.3.217 the table began at 50); its real
+        // EXP here 11.4 M. OnlySage at 3,600 EXP a kill every 5 s with every line read.
+        let mut table = default_base_table();
+        table.remove(&48);
         let real = 11_400_000.0;
         let mut book = NeedBook::default();
         let mut p = Probe::default();

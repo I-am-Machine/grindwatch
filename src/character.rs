@@ -747,7 +747,7 @@ mod tests {
         let mut c = CharRuntime::default();
         c.bar.settled = Some(0.3);
         c.bar.width = 200;
-        assert_eq!(c.verdict(&table, 30, 3.0), Verdict::NoTable(30));
+        assert_eq!(c.verdict(&table, 110, 3.0), Verdict::NoTable(110));
         match c.verdict(&table, 60, 3.0) {
             Verdict::Collecting { progress } => assert_eq!(progress, 0.0),
             v => panic!("{:?}", v),
