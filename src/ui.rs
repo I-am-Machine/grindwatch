@@ -2447,7 +2447,7 @@ impl App {
         let mut changed = false;
         Self::tg_card(ui, tr!("Nachricht bei"), Some(sub), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
-            let weight_tip = tr!("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.");
+            let weight_tip = tr!("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots; solange sie nicht gezählt sind, kommt keine.");
             changed |= Self::tg_setting(ui, tr!("Gewicht erreicht"), weight_tip, &mut cfg.weight_55, Some(&mut cfg.weight_low_pct));
             Self::tg_rule(ui);
             changed |= Self::tg_setting(ui, tr!("Gewicht erreicht"), weight_tip, &mut cfg.weight_66, Some(&mut cfg.weight_high_pct));

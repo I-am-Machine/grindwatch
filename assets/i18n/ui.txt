@@ -1350,10 +1350,10 @@ en: Message on
 fr: Message en cas de
 es: Mensaje cuando
 
-de: Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots.
-en: Once, when a char reaches this share, with the time until the inventory is full for the autohunt at 68 %. In pots mode the weight without the autopot's pots counts.
-fr: Une fois, quand un perso atteint cette part, avec le temps restant jusqu'à ce que l'inventaire soit plein pour l'Autohunt à 68 %. En mode potions, c'est le poids sans les potions de l'Autopot qui compte.
-es: Una vez, cuando un pj alcanza esta proporción, con el tiempo hasta que el inventario esté lleno para el Autohunt al 68 %. En modo pociones cuenta el peso sin las pociones del Autopot.
+de: Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots; solange sie nicht gezählt sind, kommt keine.
+en: Once, when a char reaches this share, with the time until the inventory is full for the autohunt at 68 %. In pots mode the weight without the autopot's pots counts; while they aren't counted, none comes.
+fr: Une fois, quand un perso atteint cette part, avec le temps restant jusqu'à ce que l'inventaire soit plein pour l'Autohunt à 68 %. En mode potions, c'est le poids sans les potions de l'Autopot qui compte ; tant qu'elles ne sont pas comptées, il n'y en a pas.
+es: Una vez, cuando un pj alcanza esta proporción, con el tiempo hasta que el inventario esté lleno para el Autohunt al 68 %. En modo pociones cuenta el peso sin las pociones del Autopot; mientras no estén contadas, no llega ninguno.
 
 de: Gewicht erreicht
 en: Weight reached

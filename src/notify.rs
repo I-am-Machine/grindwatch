@@ -986,6 +986,18 @@ impl CharWatch {
         out
     }
 
+    /// A weight read in pots mode while the weight of the autopot's potions in it is not known
+    /// (not counted since the start, the weight of one piece still being measured). The steps go
+    /// by the weight without them, so this read says nothing about them: no message, and the
+    /// steps stay as they were. A char on 19.10.2026 at 16:45, right after about 2900 weight of
+    /// potions out of storage: "Gewicht 65 % (4804/5500)", of which 1900 were loot.
+    /// The whole weight still counts where the potions weigh too (over 90 % no skills).
+    pub fn weight_pots_unknown(&mut self, cur: u32, max: u32) {
+        if max > 0 {
+            self.weight_share = Some(cur as f64 / max as f64);
+        }
+    }
+
     /// The confirmed map, first read or unchanged.
     pub fn set_map(&mut self, map: &str) {
         self.map = Some(map.to_string());
@@ -1497,6 +1509,33 @@ mod tests {
         assert_eq!(steps, vec![50, 65], "{sent:#?}");
         let t = sent[1].telegram_text(&clock);
         assert!(t.starts_with("⚖️ JustSage: Gewicht ohne Pots 65 % (2290/3500), mit Pots "), "{t}");
+    }
+
+    #[test]
+    fn pots_mode_without_the_potions_weight_sends_no_weight_message() {
+        // A char on 19.10.2026: 1900 of 5500 loot, then about 2900 weight of potions out of
+        // storage, their count not read yet: 87 % with them, 35 % without.
+        let (mut w, mut whole) = (hunting("Potter", "Nordfeld Cave 2F"), hunting("Potter", "Nordfeld Cave 2F"));
+        let steps = [50, 65];
+        for (t, cur) in [(0.0, 2000), (5.0, 2003)] {
+            assert!(w.weight_with_pots(t, cur, 5500, steps, Some(100)).is_empty());
+            assert!(whole.weight(t, cur, 5500, steps).is_empty());
+        }
+        let mut by_whole = Vec::new();
+        for (t, cur) in [(10.0, 4804), (15.0, 4804), (20.0, 4806)] {
+            w.weight_pots_unknown(cur, 5500);
+            by_whole.extend(whole.weight(t, cur, 5500, steps));
+        }
+        // By the whole weight that was the message of 16:45 ...
+        assert_eq!(kinds(&by_whole), vec![What::Weight { step: 1, pct: 65, cur: 4804, max: 5500, full_in: None, no_loot: false, pots: None }]);
+        // ... while the whole weight is still known here (over 90 % no skills).
+        assert_eq!(w.weight_share, Some(4806.0 / 5500.0));
+        // Counted at last: 1906 without them, nothing to say.
+        assert!(w.weight_with_pots(25.0, 4806, 5500, steps, Some(2900)).is_empty());
+        // The steps were left alone: the loot reaching 50 % is reported, once.
+        assert!(w.weight_with_pots(30.0, 4260, 5500, steps, Some(1500)).is_empty(), "first read at 50 %");
+        let e = w.weight_with_pots(35.0, 4262, 5500, steps, Some(1500));
+        assert_eq!(kinds(&e), vec![What::Weight { step: 0, pct: 50, cur: 4262, max: 5500, full_in: None, no_loot: false, pots: Some(1500) }]);
     }
 
     #[test]

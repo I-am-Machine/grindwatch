@@ -5828,11 +5828,14 @@ impl Engine {
             };
             let loaded = |w: u32| (w as f64 - load.unwrap_or(0.0)).max(0.0) / max.max(1) as f64;
             let (full_was, full_now) = (c.weight.map_or(0.0, |w| loaded(w.0)), loaded(cur));
+            // Their weight not known yet: the whole weight holds what the autopot will drink,
+            // and no message may call it full (`CharWatch::weight_pots_unknown`).
+            let pots_unknown = potter && load.is_none();
             // During a character change the weight may be the new one's: it goes to nobody.
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 if share >= WEIGHT_NO_CAST && was < WEIGHT_NO_CAST {
                     self.alerts.push(trf!("{}: Gewicht {:.0} %, ab 90 % kann der Char nicht mehr casten", n, share * 100.0));
-                } else if full_now >= warn && full_was < warn {
+                } else if full_now >= warn && full_was < warn && !pots_unknown {
                     match load {
                         Some(_) => self.alerts.push(trf!("{}: Inventar voll ({:.0} % Gewicht ohne Pots)", n, full_now * 100.0)),
                         None => self.alerts.push(trf!("{}: Inventar voll ({:.0} % Gewicht)", n, share * 100.0)),
@@ -5844,7 +5847,11 @@ impl Engine {
             if let Some(n) = c.name.as_ref().filter(|_| c.switch.is_none()) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 let steps = self.notifier.as_ref().map_or(grindwatch::notify::WEIGHT_STEPS, |n| n.state().cfg.weight_steps());
-                self.events.extend(w.weight_with_pots(now, cur, max, steps, load.map(|l| (l.round() as u32).min(cur))));
+                if pots_unknown {
+                    w.weight_pots_unknown(cur, max);
+                } else {
+                    self.events.extend(w.weight_with_pots(now, cur, max, steps, load.map(|l| (l.round() as u32).min(cur))));
+                }
             }
             let (learnt, based) = c.track_weight(now, cur, max, before, potter, load, &mut self.weight_log);
             self.weight_log_dirty |= based || learnt.is_some();
