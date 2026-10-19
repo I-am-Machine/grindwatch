@@ -1069,8 +1069,11 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
         Some(n) => (n, true),
         None => (text(&cols[1], Some(hx + SEARCH_TEXT_X[1]))?, false),
     };
-    // The amount: digits only.
-    let amount: u32 = mend_digits(&text(&cols[2], None)?).trim().parse().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?;
+    // The amount: digits only, from the pixels where they give it, else as the OCR read it. The
+    // OCR loses a lone "1" now and then: WAR SET's "+10 Triple Bloody Hora [3]" (19.10.2026
+    // 19:09–19:16, the only row of its page) had its title, name and price read in every one of
+    // 79 reads and never its amount, so the row was "unlesbar" and its item window went to none.
+    let amount: u32 = cell(2).or_else(|| text(&cols[2], None).map(|t| mend_digits(&t)))?.trim().parse().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?;
     // The price: one, with its z or in groups of three, nothing else beside it. Where the OCR
     // read no digit in the column (the green "2,499,999 Z" of 10001's row 3 came out as "z", in
     // 3012 not at all), the one price the pixels show at the row's height in it
@@ -1441,7 +1444,10 @@ pub fn search_row_sure(crop: &Rgba, lines: &[TextLine], scan: &SearchScan, row: 
         .collect();
     let (y0, y1) = ((top + 3.0).max(0.0) as u32, ((top + SEARCH_ROW_H - 3.0).max(0.0) as u32).min(crop.h));
     let (x0, x1) = ((b[0] + 3.0).max(0.0) as u32, ((b[3] - 3.0).max(0.0) as u32).min(crop.w));
-    let pixels = |fx: f32| (row.titled && fx < b[1]) || (row.named && fx > b[1] && fx < b[2]);
+    // The amount the pixels read as the row has it explains its cell's ink as a title or a name
+    // read from them does (the OCR may have no line there, see `search_row`).
+    let counted = row.row.amount.is_some() && search_cell(crop, scan.head, row.index, 2).and_then(|t| t.trim().parse::<u32>().ok()) == row.row.amount;
+    let pixels = |fx: f32| (row.titled && fx < b[1]) || (row.named && fx > b[1] && fx < b[2]) || (counted && fx > b[2] && fx < b[3]);
     let mut stray = 0;
     for y in y0..y1 {
         for x in x0..x1 {
@@ -15297,6 +15303,41 @@ mod search_tests {
         let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
         assert_eq!(search_icon_item(&crop, scan.head, 0, &[ring, armor]), None);
         assert!(scan.rows.iter().all(|r| !r.pictured && r.index != 3 && r.index != 6), "{:?}", scan.rows.iter().map(|r| (r.index, &r.row.item)).collect::<Vec<_>>());
+    }
+
+    /// The OCR loses a lone "1" in the amount's column now and then; the pixels give it
+    /// ([`search_cell`]'s column 2), and the row is read and sure all the same. WAR SET's "+10
+    /// Triple Bloody Hora [3]" for 2,999,999 z (1019-1909254-w0, the page's only row) had its
+    /// title, name and price read and never its amount in 79 reads on 19.10.2026: "unlesbar"
+    /// every time, and its item window went to no row. A page of Subjugation Team's Rings
+    /// (1018-0048478-w0) lost all ten rows so; nine are read now, the tenth (Pix Shop's, the
+    /// cursor and its tooltip over the title) stays out.
+    #[test]
+    fn an_amount_the_ocr_lost_is_read_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let dir = crate::testdata::path().join("market");
+        let capture = |stem: &str| (crate::imageops::load_png_rgba(&dir.join(format!("{stem}_panel.png"))).unwrap(), saved_lines(&dir.join(format!("{stem}_panel.txt"))));
+        let (crop, lines) = capture("1019-1909254-w0");
+        // Without the picture the row is lost as before: no line in the amount's column.
+        let lined = parse_search(&lines, &mut db).unwrap();
+        assert_eq!((lined.rows.len(), lined.skipped), (0, 1));
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        assert_eq!(scan.skipped, 0);
+        let [r] = scan.rows.as_slice() else { panic!("{:?}", scan.rows) };
+        assert_eq!((r.shop.as_str(), r.row.item.as_str(), r.row.price, r.row.amount), ("WAR SET", "+10 Hora", 2_999_999, Some(1)));
+        assert_eq!(r.row.cards, ["Hydra Card"; 3]);
+        let prices = price_cells(&panel_for_ocr(&crop, picked_band(&crop)));
+        assert!(search_shop_sure(&crop, &scan, r) && search_row_sure(&crop, &lines, &scan, r, &prices));
+        let (crop, lines) = capture("1018-0048478-w0");
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        let got: Vec<(usize, &str, u64, Option<u32>)> = scan.rows.iter().map(|r| (r.index, r.shop.as_str(), r.row.price, r.row.amount)).collect();
+        let (stuff, good, nice, pix) = ("Stuff", "good price", "Nice price", "Pix Shop");
+        assert_eq!(got, [(0, stuff, 500_000, Some(1)), (1, stuff, 500_000, Some(1)), (2, stuff, 500_000, Some(1)), (3, stuff, 500_000, Some(1)), (4, good, 550_000, Some(1)), (5, nice, 550_000, Some(1)), (6, nice, 550_000, Some(1)), (8, pix, 580_000, Some(1)), (9, pix, 580_000, Some(1))]);
+        assert_eq!(scan.skipped, 1);
+        assert!(scan.rows.iter().all(|r| r.row.item == "Subjugation Team's Ring" && r.row.cards.is_empty()));
+        let prices = price_cells(&panel_for_ocr(&crop, picked_band(&crop)));
+        assert!(scan.rows.iter().all(|r| search_shop_sure(&crop, &scan, r) && search_row_sure(&crop, &lines, &scan, r, &prices)));
     }
 
     #[test]
