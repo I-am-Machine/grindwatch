@@ -3,9 +3,9 @@
 Seit 14.10.2026 (GitHub-Konto gesperrt) kommen Versionen vom PC, der den Marktserver betreibt. Der Server bietet an:
 
 - `GET /api/v1/update`: die angebotene Version in der Form eines GitHub-Releases (`tag_name`, `assets` mit `Grindwatch.exe` und `.sha256`). Der Tracker fragt beim Start und jede Stunde (bis 1.3.29 alle 6 Stunden) `https://simulatedworlds.tail54f3fd.ts.net/api/v1/update` (Tailscale Funnel), seit 1.3.31 außerdem sofort, wenn der Header `X-Grindwatch-Version` in einer Antwort des Marktservers eine neuere Version nennt (siehe unten).
-- `GET /download`: die Downloadseite für neue Spieler, dazu `/download/Grindwatch.exe` und `/download/Grindwatch.exe.sha256`.
+- `GET /download`: die Downloadseite für neue Spieler, dazu `/download/Grindwatch.exe`, `/download/Grindwatch.exe.sha256` und seit 1.3.213 der Quellcode genau dieser Version, `/download/grindwatch-<Version>-source.zip` (`git archive` ihres Tags).
 
-Die Dateien liegen in `%APPDATA%\Grindwatch\release` (`Grindwatch.exe`, `Grindwatch.exe.sha256`, `notizen.md`, `version.txt`).
+Die Dateien liegen in `%APPDATA%\Grindwatch\release` (`Grindwatch.exe`, `Grindwatch.exe.sha256`, `notizen.md`, `version.txt`, `grindwatch-<Version>-source.zip`).
 
 ## Release auf diesem PC (der normale Weg)
 

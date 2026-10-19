@@ -2800,8 +2800,16 @@ impl Response {
 
 const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
 
+/// The source code of a version, as `git archive` of its tag, which `tools/release-local.ps1`
+/// puts next to the exe. Named with its version: a zip left from an older release is never
+/// offered as the code of the current one.
+fn source_asset(version: &str) -> String {
+    format!("grindwatch-{version}-source.zip")
+}
+
 /// The version on offer: `release/` next to the database holds `Grindwatch.exe`,
-/// `version.txt` ("1.3.3") and `notizen.md` (what is new), put there by
+/// `version.txt` ("1.3.3"), `notizen.md` (what is new) and the source code
+/// (`source_asset`), put there by
 /// `tools/release-local.ps1`. The text files are read as their bytes say (`textfile::read`: a
 /// byte order mark, UTF-16 or ANSI from PowerShell would otherwise make the version unreadable or
 /// the notes empty), and notes that went through a console's code page get their umlauts back
@@ -2812,18 +2820,22 @@ struct ReleaseFiles {
     size: u64,
     sha256: String,
     notes: String,
+    /// The zip of the source code and its size; releases up to 1.3.212 have none.
+    source: Option<(PathBuf, u64)>,
 }
 
 fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     use crate::textfile;
     let version = textfile::read(&dir.join("version.txt")).ok()?.trim().to_string();
     // A version taken back is offered neither as update nor as download.
-    crate::update::Version::parse(&version).filter(|v| !v.banned())?;
+    let parsed = crate::update::Version::parse(&version).filter(|v| !v.banned())?;
     let exe = dir.join(crate::update::EXE_ASSET);
     let size = std::fs::metadata(&exe).ok()?.len();
     let sha256 = crate::update::find_sha256(&textfile::read(&dir.join(crate::update::SHA_ASSET)).ok()?)?;
     let notes = textfile::unmangle(&textfile::read(&dir.join("notizen.md")).unwrap_or_default());
-    Some(ReleaseFiles { version, exe, size, sha256, notes })
+    let source = dir.join(source_asset(&parsed.to_string()));
+    let source = std::fs::metadata(&source).ok().filter(|m| m.is_file()).map(|m| (source, m.len()));
+    Some(ReleaseFiles { version, exe, size, sha256, notes, source })
 }
 
 /// How long the version on offer is kept for the header before `release_files` reads it again;
@@ -2986,7 +2998,8 @@ fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Va
     })
 }
 
-/// The download page for new players: the newest version, its checksum and what is new.
+/// The download page for new players: the newest version, its checksum, its source code and
+/// what is new.
 fn download_page(r: Option<&ReleaseFiles>) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let body = match r {
@@ -2994,12 +3007,17 @@ fn download_page(r: Option<&ReleaseFiles>) -> String {
             "<p class=v>Version {v}</p>\
              <a class=btn href=\"/download/{exe}\">Grindwatch.exe herunterladen</a>\
              <p class=m>{mb:.1} MB · Windows 10 und 11 · Doppelklick startet und installiert, Updates kommen danach über den Knopf im Programm.</p>\
-             <p class=m>SHA-256: <code>{sha}</code></p>\
+             <p class=m>SHA-256: <code>{sha}</code></p>{source}\
              <h2>Neu</h2><pre>{notes}</pre>",
             v = esc(&r.version),
             exe = crate::update::EXE_ASSET,
             mb = r.size as f64 / 1_048_576.0,
             sha = r.sha256,
+            source = r.source.as_ref().map_or(String::new(), |(zip, len)| format!(
+                "<p class=m>Quellcode dieser Version: <a href=\"/download/{name}\">{name}</a> ({mb:.1} MB)</p>",
+                name = esc(&zip.file_name().unwrap_or_default().to_string_lossy()),
+                mb = *len as f64 / 1_048_576.0,
+            )),
             notes = esc(&crate::update::notes_plain(&r.notes)),
         ),
         None => "<p class=m>Gerade ist keine Version bereitgestellt. Bitte später noch mal versuchen.</p>".to_string(),
@@ -3009,7 +3027,7 @@ fn download_page(r: Option<&ReleaseFiles>) -> String {
          <style>body{{background:#141625;color:#e8e9f3;font:15px/1.5 system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px}}\
          h1{{font-size:28px;margin:0 0 4px}}h2{{font-size:16px;margin-top:28px}}.v{{color:#9ea3c0;margin:0 0 20px}}\
          .btn{{display:inline-block;background:#6cd49a;color:#0d1a12;font-weight:600;padding:12px 20px;border-radius:10px;text-decoration:none}}\
-         .m{{color:#9ea3c0;font-size:13px}}code{{font-size:12px;word-break:break-all}}pre{{white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#c9cbe0}}</style></head>\
+         .m{{color:#9ea3c0;font-size:13px}}.m a{{color:#8fb8ff}}code{{font-size:12px;word-break:break-all}}pre{{white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#c9cbe0}}</style></head>\
          <body><h1>Grindwatch</h1><p class=m>Farm-Monitor für Ragnarok Zero Global. Liest nur Bildschirmpixel, kein Eingriff ins Spiel.</p>{body}</body></html>"
     )
 }
@@ -3553,6 +3571,14 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             Some(r) => Response::file(format!("{}  {}\n", r.sha256, crate::update::EXE_ASSET).into_bytes(), "text/plain; charset=utf-8"),
             None => Response::error(404, "no release"),
         },
+        // Only the zip of the version on offer, by its exact name.
+        ("GET", p) if p.starts_with("/download/") && p.ends_with("-source.zip") => {
+            let zip = shared.release_dir.as_deref().and_then(release_files).and_then(|r| r.source).map(|(zip, _)| zip);
+            match zip.filter(|z| z.file_name().is_some_and(|n| p["/download/".len()..] == *n.to_string_lossy())).and_then(|z| std::fs::read(z).ok()) {
+                Some(bytes) => Response::file(bytes, "application/zip"),
+                None => Response::error(404, "no source"),
+            }
+        }
         ("GET", "/api/v1/health") | ("GET", "") => {
             let (stored, hunts, c) = shared.db.lock().map_or((0, 0, Counts::default()), |d| (d.count(), d.hunt_count(), d.counts));
             Response::json(
@@ -4497,6 +4523,21 @@ mod tests {
         let page = get(&url, "/download").body;
         assert!(page.contains("Version 9.9.9") && page.contains(&sha) && page.contains("Markt als Tabelle"), "{}", page);
         assert!(get(&url, "/download/Grindwatch.exe.sha256").body.starts_with(&sha));
+
+        // The source code goes with the version it is of: without its zip neither link nor file,
+        // and the zip of another version is never offered as this one's.
+        assert!(!page.contains("Quellcode"), "{}", page);
+        assert_eq!(get(&url, "/download/grindwatch-9.9.9-source.zip").status, 404);
+        std::fs::write(rel.join("grindwatch-9.9.8-source.zip"), "PK 9.9.8").unwrap();
+        assert!(!get(&url, "/download").body.contains("Quellcode"));
+        assert_eq!(get(&url, "/download/grindwatch-9.9.8-source.zip").status, 404);
+        std::fs::write(rel.join("grindwatch-9.9.9-source.zip"), "PK 9.9.9").unwrap();
+        let page = get(&url, "/download").body;
+        assert!(page.contains("Quellcode dieser Version: <a href=\"/download/grindwatch-9.9.9-source.zip\">grindwatch-9.9.9-source.zip</a>"), "{}", page);
+        let zip = get(&url, "/download/grindwatch-9.9.9-source.zip");
+        assert_eq!((zip.status, zip.body.as_str()), (200, "PK 9.9.9"));
+        assert_eq!(get(&url, "/download/grindwatch-9.9.8-source.zip").status, 404);
+        assert_eq!(get(&url, "/download/..%2Fversion.txt-source.zip").status, 404);
 
         // A tracker up to 1.3.27 installs the release its last check found. It gets no size, so
         // a release landing between its check and the click still installs (checked against the
