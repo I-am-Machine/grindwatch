@@ -1,20 +1,23 @@
-//! The compact overview as a picture for Telegram: the player sends the bot "Status" (or
-//! /status) and gets back the overview of all characters as the overview window of the overlay
-//! shows it, whether that window is on or not. `telegram::listen` notices the message; the
-//! window draws the overview into a window of its own outside every screen, takes the picture of
-//! it and hands it to the Telegram thread.
+//! The overview as a picture for Telegram: the player sends the bot "Status" (or /status) and gets
+//! back the overview of all characters exactly as the tracker's window shows it under "Alle
+//! Chars", with every value (EXP/h, level-up, kills, Zeny/h, inventory full, weight, potions,
+//! arrows, map totals, HP and SP, what is wrong), the Zeny of all accounts and the storage plan
+//! on top. `telegram::listen` notices the message; the window draws the overview, takes the
+//! picture of it and hands it to the Telegram thread.
 //!
-//! A window of its own, because the main window draws nothing while it is minimized or hidden
-//! behind its icon, which is how the tracker mostly runs while its player is away. The picture
-//! is taken in that window's own frames and sent from there, so a main window that draws
-//! slowly does not hold it up. While the answers are on, the hidden window of the panels
-//! (`client::keeper`) keeps the main window's frames running when it is minimized: without one
-//! the "Status" would wait until the window is opened again.
+//! The main window's own drawing (`App::overview`) runs once in the main window's frame, on a
+//! layer of its own far outside the window, so nothing of it shows there and no mouse reaches it;
+//! its shapes go to a window of its own outside every screen, which paints them and takes the
+//! picture. A window of its own, because the main window draws nothing while it is minimized or
+//! hidden behind its icon, which is how the tracker mostly runs while its player is away, and
+//! eframe takes no picture of the overlay's immediate windows. While the answers are on, the
+//! hidden window of the panels (`client::keeper`) keeps the main window's frames running when it
+//! is minimized: without one the "Status" would wait until the window is opened again.
 
-use super::{columns, height, paint_overview, plan_block, row, Avatars, PlanBlock, Row, HEAD_H, PAD};
-use super::{reg, App, BG, MUTED, TEXT};
+use super::{row, Row};
+use super::{reg, semi, App, BG, MUTED, TEXT};
 use crate::engine::CharView;
-use eframe::egui::{self, Pos2, Vec2};
+use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Vec2};
 use grindwatch::telegram::{Cmd, Notifier};
 use grindwatch::{tr, trf};
 use std::sync::{Arc, Mutex};
@@ -25,6 +28,12 @@ use std::time::{Duration, Instant};
 const TITLE: &str = "Grindwatch Statusbild";
 /// Far away from every screen (left of and above them).
 const OUTSIDE: Pos2 = Pos2::new(-20000.0, -20000.0);
+/// Where the overview is drawn in the main window's frame: far outside it, where no pointer gets.
+const DRAWN_AT: Pos2 = Pos2::new(-40000.0, -40000.0);
+/// As wide as the tracker's window opens, with its margins: the overview as the player knows it,
+/// readable on a phone.
+const WIDTH: f32 = 520.0;
+const MARGIN: f32 = 14.0;
 /// Without a picture by then, the overview goes as text.
 const GIVE_UP: Duration = Duration::from_secs(20);
 /// Frames of the picture's window before the picture is taken (portraits uploaded, size
@@ -36,6 +45,11 @@ fn shot_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("grindwatch_status_shot")
 }
 
+/// The layer the overview is drawn on in the main window's frame; emptied in the same frame.
+fn layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Background, egui::Id::new("grindwatch_status_shot_layer"))
+}
+
 /// A picture of the overview being made.
 pub(super) struct Shot {
     job: Arc<Mutex<Job>>,
@@ -45,13 +59,8 @@ pub(super) struct Shot {
 
 /// What the picture's window draws, and how far it got.
 struct Job {
-    rows: Vec<Row>,
-    total: usize,
-    with_pots: (bool, bool, bool, bool),
-    plan: Option<PlanBlock>,
-    tex: Avatars,
-    /// The head without a storage plan: the name of the program and the time of the picture.
-    title: String,
+    /// The overview as the main window drew it, moved to the top left of the picture.
+    shapes: egui::layers::PaintList,
     /// Under the picture: "Status um 14:32".
     caption: String,
     /// The same as text, for when no picture comes.
@@ -87,6 +96,19 @@ fn png(image: &egui::ColorImage) -> Result<Vec<u8>, String> {
     grindwatch::imageops::png_bytes_rgba(image.size[0] as u32, image.size[1] as u32, &rgba)
 }
 
+/// `shapes` painted on the layer `at`, moved by `by`: each with its own clip rectangle, as the
+/// main window would paint them.
+pub(in crate::ui) fn replay(ctx: &egui::Context, at: egui::LayerId, shapes: &egui::layers::PaintList, by: Vec2) {
+    ctx.graphics_mut(|g| {
+        let list = g.entry(at);
+        for s in shapes.all_entries() {
+            let mut shape = s.shape.clone();
+            shape.translate(by);
+            list.add(s.clip_rect.translate(by), shape);
+        }
+    });
+}
+
 /// One frame of the picture's window: the overview on the tracker's background; the picture once
 /// the window has settled, and when it came, off to Telegram.
 fn paint(ui: &mut egui::Ui, job: &Mutex<Job>, notifier: &Notifier) {
@@ -95,11 +117,8 @@ fn paint(ui: &mut egui::Ui, job: &Mutex<Job>, notifier: &Notifier) {
         return;
     }
     let ctx = ui.ctx().clone();
-    let rect = ui.max_rect();
-    let p = ui.painter().clone();
-    p.rect_filled(rect, 0, BG);
-    let inner = rect.shrink(PAD);
-    paint_overview(ui, &p, inner, &j.rows, j.total, j.with_pots, j.plan.as_ref(), inner.width(), &j.title, &j.tex);
+    ui.painter().rect_filled(ui.max_rect(), 0, BG);
+    replay(&ctx, ui.layer_id(), &j.shapes, Vec2::ZERO);
     let image = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
     if let Some(image) = image {
         j.done = true;
@@ -130,7 +149,7 @@ impl App {
     /// Every frame of the main window: starts the picture when the player asked for the status
     /// in Telegram, shows its window until it was taken, and keeps the frames running while the
     /// answers are on.
-    pub(super) fn status_shot(&mut self, ctx: &egui::Context, views: &[CharView], plan_show: bool) {
+    pub(super) fn status_shot(&mut self, ctx: &egui::Context, views: &[CharView]) {
         let listening = {
             let s = self.notifier.state();
             s.cfg.connected() && s.cfg.status_cmd
@@ -140,7 +159,7 @@ impl App {
         }
         // A second "Status" while a picture is being made gets that one.
         if self.notifier.take_status_ask() && self.overlay.shot.is_none() {
-            self.overlay.shot = Some(self.shot_start(ctx, views, plan_show));
+            self.overlay.shot = Some(self.shot_start(ctx, views));
         }
         let Some(shot) = &self.overlay.shot else { return };
         {
@@ -169,43 +188,218 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(200));
     }
 
-    /// The overview of all characters as it is now (also those without a warning), laid out for
-    /// the picture.
-    fn shot_start(&mut self, ctx: &egui::Context, views: &[CharView], plan_show: bool) -> Shot {
-        let (with_pots, width) = columns(views);
-        let rows: Vec<Row> = views.iter().map(row).collect();
-        let plan = {
-            let (runs, elapsed) = {
-                let s = self.shared.lock().unwrap();
-                (if plan_show { s.plan.clone() } else { Vec::new() }, s.plan_at.map_or(0.0, |t| t.elapsed().as_secs_f64()))
-            };
-            let clock = |secs: f64| (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string();
-            let measure = |s: &str| ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), reg(12.0), TEXT).size().x);
-            plan_block(&runs, elapsed, views, width - 2.0 * PAD, clock, measure)
-        };
-        let size = Vec2::new(width, height(&rows, plan.as_ref().map_or(HEAD_H, |b| b.height)));
-        let tex = self.avatars(ctx, &rows, plan.as_ref());
+    /// The overview of all characters as it is now, drawn for the picture.
+    fn shot_start(&mut self, ctx: &egui::Context, views: &[CharView]) -> Shot {
         let now = chrono::Local::now().format("%H:%M").to_string();
         let caption = trf!("Status um {}", now);
-        let job = Job {
-            text: as_text(&caption, &rows),
-            total: rows.len(),
-            rows,
-            with_pots,
-            plan,
-            tex,
-            title: format!("Grindwatch · {}", now),
-            caption,
-            frames: 0,
-            done: false,
-        };
+        let (shapes, size) = self.overview_shapes(ctx, views, &caption);
+        let rows: Vec<Row> = views.iter().map(row).collect();
+        let job = Job { text: as_text(&caption, &rows), shapes, caption, frames: 0, done: false };
         Shot { job: Arc::new(Mutex::new(job)), size, since: Instant::now() }
+    }
+
+    /// The main window's overview ("Alle Chars") under the head of the window and `when`, drawn
+    /// in this frame on a layer of its own and taken off it again: its shapes moved to the top
+    /// left, and the size of the picture they make.
+    pub(in crate::ui) fn overview_shapes(&mut self, ctx: &egui::Context, views: &[CharView], when: &str) -> (egui::layers::PaintList, Vec2) {
+        let inner = Rect::from_min_size(DRAWN_AT + Vec2::splat(MARGIN), Vec2::new(WIDTH - 2.0 * MARGIN, 30_000.0));
+        let builder = egui::UiBuilder::new().layer_id(layer()).max_rect(inner);
+        let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("grindwatch_status_shot_ui"), builder);
+        // The head as in the window: icon and name, the time of the picture on the right.
+        ui.horizontal(|ui| {
+            if let Some(i) = &self.icon {
+                ui.add(egui::Image::new((i.id(), Vec2::splat(22.0))));
+            }
+            ui.label(RichText::new("Grindwatch").font(semi(15.0)).color(TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(when).font(reg(12.5)).color(MUTED));
+            });
+        });
+        ui.add_space(6.0);
+        if views.is_empty() {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(tr!("Kein Ragnarok-Client gefunden")).font(semi(16.0)).color(TEXT));
+            });
+            ui.add_space(20.0);
+        } else {
+            self.overview(&mut ui, views);
+        }
+        let height = (ui.min_rect().bottom() - DRAWN_AT.y + MARGIN).ceil();
+        let mut shapes = ctx.graphics_mut(|g| std::mem::take(g.entry(layer())));
+        shapes.transform(egui::emath::TSTransform::from_translation(-DRAWN_AT.to_vec2()));
+        (shapes, Vec2::new(WIDTH, height))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{ClientState, PotItem, Shared, StayView, Tone, WeightSource};
+
+    /// The window's state without a window: nothing selected, no textures yet, Telegram offline.
+    fn app() -> App {
+        let notifier = Notifier::spawn_with(Default::default(), "http://127.0.0.1:9", "http://127.0.0.1:9", Box::new(|_| Ok(())));
+        App {
+            shared: Arc::new(Mutex::new(Shared::new())),
+            selected: None,
+            tex: Default::default(),
+            pot_tex: Default::default(),
+            icon: None,
+            banner: None,
+            first: false,
+            start_minimized: false,
+            show_prices: false,
+            price_edit: Default::default(),
+            notifier,
+            notify: None,
+            tg_token: String::new(),
+            tg_token_seen: String::new(),
+            tg_show: false,
+            wa_phone: String::new(),
+            wa_key: String::new(),
+            wa_seen: Default::default(),
+            wa_show: false,
+            capture: None,
+            overlay: Default::default(),
+            show_plan: false,
+            zeny_reset_ask: None,
+            show_market: false,
+            market: Default::default(),
+            map_reset_ask: None,
+            char_reset_ask: None,
+            session_reset_ask: false,
+            name_remove_ask: None,
+            update: super::super::super::update_ui::UpdateUi::offline(),
+            background: Default::default(),
+            lang: super::super::super::lang_ui::LangUi::new(),
+        }
+    }
+
+    /// A character hunting in pots mode with every value of the window's row known, and one whose
+    /// autohunt is off.
+    fn views() -> Vec<CharView> {
+        let farmer = CharView {
+            id: 1,
+            name: "I-Farm-Everything".into(),
+            state: ClientState::Live,
+            level: Some(66),
+            map: Some("Payon Cave 1F".into()),
+            autohunt: Some(true),
+            hunt: (Tone::Good, "läuft".into()),
+            rate_from_chat: true,
+            base_per_h: Some(1_649_200.0),
+            exp_window: Some((412_300, 900.0)),
+            base_frac: Some(266.0 / 421.0),
+            eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
+            eta_secs: Some(44.16 * 60.0),
+            active_secs: 2700.0,
+            kills: Some(310),
+            kills_per_h: Some(492.0),
+            kill_window: Some((123, 900.0)),
+            kills_secs: Some(2700.0),
+            zeny_per_h: Some(181_200.0),
+            zeny_window: Some((45_300, 900.0)),
+            zeny_secs: Some(2700.0),
+            weight: Some((2_100, 5_500, 0.0)),
+            weight_full: 0.68,
+            weight_warn: 0.6,
+            weight_soon: 0.5,
+            weight_per_h: Some((410.0, WeightSource::Live)),
+            weight_full_secs: Some((3_740.0 - 2_100.0) / 410.0 * 3600.0),
+            pots_on: true,
+            pots_active: true,
+            pots: Some((649, Some(192.0), 0.0)),
+            pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
+            heal_on: true,
+            heal: Some((88, Some(40.0), 0.0)),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            ..Default::default()
+        };
+        let off = CharView { id: 2, name: "Bandito".into(), state: ClientState::Live, level: Some(80), autohunt: Some(false), hunt: (Tone::Bad, "Autohunt aus".into()), ..Default::default() };
+        vec![farmer, off]
+    }
+
+    /// Every text among the shapes.
+    fn texts(shapes: &egui::layers::PaintList) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.all_entries().for_each(|s| walk(&s.shape, &mut out));
+        out
+    }
+
+    /// The overview of the picture drawn in a frame of a window 800 x 600 big.
+    fn drawn(app: &mut App, views: &[CharView]) -> (egui::layers::PaintList, Vec2, egui::FullOutput) {
+        let ctx = egui::Context::default();
+        super::super::super::set_app_look(&ctx);
+        let mut got = None;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| got = Some(app.overview_shapes(ui.ctx(), views, "Status um 14:32")));
+        // No painter takes the fonts' textures here.
+        out.textures_delta.clear();
+        let (shapes, size) = got.unwrap();
+        (shapes, size, out)
+    }
+
+    /// The picture is the window's overview "Alle Chars" with every value, not the overlay's
+    /// short list (name, EXP/h, potions): the Zeny of all accounts, per character level and map,
+    /// EXP/h, level-up, kills, Zeny/h, inventory full, weight, potions, map totals, HP and SP and
+    /// what is wrong. It lies within the picture, and none of it shows in the main window.
+    #[test]
+    fn the_picture_is_the_windows_overview_with_every_value() {
+        let mut app = app();
+        let (shapes, size, out) = drawn(&mut app, &views());
+        assert_eq!(size.x, WIDTH);
+        assert!(size.y > 200.0 && size.y < 1000.0, "{size:?}");
+        let t = texts(&shapes).join("\n");
+        for want in [
+            "Grindwatch",
+            "Status um 14:32",
+            "Zeny / h alle Accounts",
+            "I-Farm-Everything",
+            "Payon Cave 1F",
+            "Lv 66",
+            "EXP/h",
+            "Level-Up in",
+            "Kills",
+            "492/h",
+            "Zeny/h",
+            "Inventar voll in",
+            "Gewicht",
+            "2.100/5.500",
+            "SP-Pots",
+            "Heal-Pots",
+            "Map gesamt",
+            "Bandito",
+            "Autohunt aus",
+        ] {
+            assert!(t.contains(want), "„{want}“ fehlt im Bild:\n{t}");
+        }
+        for s in shapes.all_entries() {
+            let r = s.shape.visual_bounding_rect();
+            if r.is_positive() {
+                assert!(r.min.x >= -1.0 && r.min.y >= -1.0 && r.max.x <= size.x + 1.0 && r.max.y <= size.y + 1.0, "{r:?} outside {size:?}");
+            }
+        }
+        // The main window gets nothing of it.
+        assert!(out.shapes.iter().all(|s| s.shape.visual_bounding_rect().max.x > DRAWN_AT.x + 1000.0 || !s.shape.visual_bounding_rect().is_positive()));
+    }
+
+    /// Without a game client the picture says so, under the head.
+    #[test]
+    fn the_picture_without_clients() {
+        let mut app = app();
+        let (shapes, size, _) = drawn(&mut app, &[]);
+        let t = texts(&shapes).join("\n");
+        assert!(t.contains("Kein Ragnarok-Client gefunden") && t.contains("Status um 14:32"), "{t}");
+        assert!(size.y < 200.0, "{size:?}");
+    }
 
     fn line(name: &str, exp: (&str, egui::Color32), status: Option<&str>) -> Row {
         let mut r = row(&CharView { name: name.into(), ..Default::default() });

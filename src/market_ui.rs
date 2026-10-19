@@ -3864,6 +3864,14 @@ mod tests {
             app.overview(ui, &views);
         });
         shot("fenster", &img);
+        // The picture the bot sends on "Status": the same overview, drawn on its own layer.
+        let img = draw_offscreen(520.0 + 24.0, 4, |ui| {
+            let (shapes, size) = app.overview_shapes(ui.ctx(), &views, "Status um 14:32");
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.painter().rect_filled(rect, 0, BG);
+            super::super::overlay::shot::replay(ui.ctx(), ui.layer_id(), &shapes, rect.min.to_vec2());
+        });
+        shot("statusbild", &img);
         // The circular arrow among the header buttons with its question open.
         app.session_reset_ask = true;
         let img = draw_offscreen(900.0, 4, |ui| {

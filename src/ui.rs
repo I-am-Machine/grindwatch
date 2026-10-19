@@ -2385,7 +2385,7 @@ impl App {
                 ui.add_space(10.0);
                 Self::tg_rule(ui);
                 let mut on = cfg.status_cmd;
-                let tip = tr!("Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten Übersicht aller Chars zurück, wie im Fenster „Übersicht“ des Overlays. Das geht auch, wenn das Fenster des Trackers minimiert ist. Nur Nachrichten aus deinem Chat mit dem Bot zählen.");
+                let tip = tr!("Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten Übersicht aller Chars mit allen Werten zurück, so wie das Fenster des Trackers sie unter „Alle Chars“ zeigt. Das geht auch, wenn das Fenster des Trackers minimiert ist. Nur Nachrichten aus deinem Chat mit dem Bot zählen.");
                 if Self::tg_setting(ui, tr!("Auf „Status“ mit der Übersicht antworten"), tip, &mut on, None) {
                     self.notifier.state().cfg.status_cmd = on;
                     self.notifier.send(Cmd::Save);

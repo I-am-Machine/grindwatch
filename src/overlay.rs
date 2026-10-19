@@ -32,7 +32,7 @@ mod client;
 mod handle;
 // The overview as a picture for Telegram ("Status" to the bot).
 #[path = "overlay_shot.rs"]
-mod shot;
+pub(super) mod shot;
 
 use handle::{Event, Handle, Look};
 
@@ -453,8 +453,7 @@ type Avatars = HashMap<isize, egui::TextureHandle>;
 /// The overview's contents in `inner`: at the top the next storage runs, else `title` (`head_w`
 /// wide), under a line one row per character with portrait, name, EXP/h, the potion columns of
 /// `with_pots` and the line under the name; without rows one line why (`total` characters in
-/// all). The overview window and its picture for Telegram (`shot`) both draw it so. Returns where
-/// each name went.
+/// all). Returns where each name went.
 #[allow(clippy::too_many_arguments)]
 fn paint_overview(ui: &egui::Ui, p: &egui::Painter, inner: Rect, rows: &[Row], total: usize, with_pots: (bool, bool, bool, bool), plan: Option<&PlanBlock>, head_w: f32, title: &str, tex: &Avatars) -> Vec<(isize, Rect)> {
     match plan {
@@ -822,7 +821,7 @@ impl App {
         let mut events = self.client_overlays(ctx, views, &o, plan_show);
         events.extend(self.overview_window(ctx, views, &o, plan_show));
         self.overlay_events(ctx, events);
-        self.status_shot(ctx, views, plan_show);
+        self.status_shot(ctx, views);
     }
 
     /// The overview and its small buttons; returns what happened on the buttons.
