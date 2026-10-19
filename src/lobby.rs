@@ -207,8 +207,19 @@ const LOGIN_WORDS: &[&str] = &[
     "anmeldung",
 ];
 /// "Select Service" is the title of the server list of Ragnarok Zero Global (read on OnlySage's
-/// client, 16.10.2026 07:54, with "Smooth Skadi" and "Confirm Cancel" beneath it).
-const LOGIN_PHRASES: &[&str] = &["terms of service", "please wait", "bitte warten", "e mail", "select service"];
+/// client, 16.10.2026 07:54, with "Smooth Skadi" and "Confirm Cancel" beneath it). "Please wait"
+/// also as the OCR misreads it ("Please walt...") and as the Spanish and French clients write it
+/// (a Spanish client's "Espera un momento.", 19.10.2026).
+const LOGIN_PHRASES: &[&str] = &[
+    "terms of service",
+    "please wait",
+    "please walt",
+    "bitte warten",
+    "espera un momento",
+    "veuillez patienter",
+    "e mail",
+    "select service",
+];
 /// Words the server list and the login form show; the character select may show a server or
 /// account name too, so they decide only when nothing else does.
 const WEAK_LOGIN_WORDS: &[&str] = &["login", "logon", "server", "account"];
@@ -262,6 +273,33 @@ pub fn classify(text: &str) -> Lobby {
     } else {
         Lobby::Unknown
     }
+}
+
+/// Phrases only the character select shows: its button, a character waiting to be deleted.
+const CHAR_SELECT_PHRASES: &[&str] = &["start game", "scheduled for deletion"];
+
+/// Whether an OCR text of a picture's middle (`ocr_area`) tells a real screen out of the game:
+/// words only the login side shows ("Please wait..." while the client changes map servers, the
+/// login form, the terms), the character select's panel ("Map", "Job" and "Exp" of the
+/// character chosen, its button) or the copyright under the artwork of the title and the loading
+/// screens ("Lee Myoungjin", "Gravity ... All Rights Reserved"). Not what a window of the game
+/// shows too, which `classify` takes when nothing else tells: the stats ("Str", "Agi": the status
+/// window), "Account" (the account buffs a shop sells), "Server". Of the 99 pictures of
+/// 18./19.10.2026 the detection still takes for a lobby screen (`examples/diagprobe --ocr`) it
+/// tells 62, every one a title, character select or "Please wait" screen; not the 30 pictures of
+/// the game among the others (`classify` took 6 of them for one), nor 4 titles whose words the
+/// OCR does not read.
+pub fn lobby_words(text: &str) -> bool {
+    let w = words(text);
+    let line = padded(&w);
+    let has = |k: &str| w.iter().any(|x| x == k);
+    let phrase = |p: &&str| line.contains(&format!(" {p} "));
+    LOGIN_WORDS.iter().any(|k| has(k))
+        || LOGIN_PHRASES.iter().any(phrase)
+        || CHAR_SELECT_PHRASES.iter().any(phrase)
+        || ["map", "job", "exp"].iter().all(|k| has(k))
+        || has("myoungjin")
+        || (has("gravity") && has("rights"))
 }
 
 /// Whether an OCR text may hold login data: any login or server word, or something like an
@@ -383,8 +421,45 @@ mod tests {
             // then "nicht im Spiel".
             "O Select Service.\nSmooth Skadi\nConfirm Cancel\nReplay",
             "Z EJRYo : G L o\nSelect Service.\nSmooth Skadi\nReplay\nConfirm Cancel\nGRÄVITY",
+            // The title while the client changes map servers, as the OCR read it in the
+            // diagnostic pictures of 18./19.10.2026: misread, and a Spanish client's.
+            "Message Please walt...",
+            "Espera un momento.",
         ] {
             assert_eq!(classify(text), Login, "{text:?}");
+        }
+    }
+
+    /// The words of a picture taken for a lobby screen for a moment, as the OCR read the middle
+    /// of the diagnostic pictures of 18./19.10.2026 (`examples/diagprobe --ocr`): the title with
+    /// "Please wait..." (also misread, also in Spanish), the copyright under the artwork, the
+    /// character select's panel are real screens out of the game, and their picture stays home.
+    /// The windows of the game that showed in the middle of misread pictures are not: the status
+    /// window's stats, the party list's levels, a shop's account buffs, a lone "Message".
+    #[test]
+    fn the_words_of_a_real_lobby_screen() {
+        for text in [
+            "Message Please wait... Rag aFåSero 0 002 Gravity cor Myoungjin. All Rights Reser_yed.",
+            "R.o : G L OiBzATLV Message Please wait...",
+            "Message Please walt...",
+            "Espera un momento. Rag aFåSero 0 002 Gravity cor Myoungjin. All Rights Reser_yed",
+            "@ Grävity Co..Ltd & Lee MyoungJin(studi0 DTDS). All R C 0.. Ltd & Lee acüin:",
+            "Map Payon Forest JOB Acolyte 46 Exp 6702916 483 Hunter01 Hunter02 Str 20 Agi 65",
+            "Map JOB Exp Daemon Str Agi Vit Int Dex Luk 'Scheduled for Oeletion' Start Game Charslot",
+            "E-Mail\nPassword\nLogin  Exit",
+        ] {
+            assert!(lobby_words(text), "{text:?}");
+        }
+        for text in [
+            "319510 Fire Bolt ' Status > 3 Atk—39+12 Str 20+4 Matk84 12 Agi 56+4 7 Hit—24 Vit Int 40+7 5 Critical— riends OParty Status Point Dex I +7 2 Guild Luk 1 +2",
+            "Ly.68 Hunter(Nordfe... Lv.69 Ly.67 Priest(Norther... Lv.68 Status Str 30+39 > 4 AtkÄ2+17• Agi 87+20 10 Matk_",
+            "+9 Hard Nordfeld Armor for Soldiers Account Death Penalty Buff Account Drop Rate Buff Account EXP Buff Agi Up Potion",
+            "Tough L Reset 836 Mjolnir: 836 10 crea Miss Cream Arrow Vulcan Staine",
+            "Message",
+            "togo",
+            "",
+        ] {
+            assert!(!lobby_words(text), "{text:?}");
         }
     }
 

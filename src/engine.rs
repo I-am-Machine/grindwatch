@@ -816,6 +816,43 @@ pub fn chat_hint(c: ChatState) -> Option<ChatHint> {
     }
 }
 
+/// Pixels of the EXP bar per base EXP at the character's level (`None`: no table entry or no bar).
+fn bar_px_per_exp(table: &ExpTable, st: &Stats) -> Option<f64> {
+    match (need(table, st.level), st.bars) {
+        (Some(n), Some(b)) if n > 0 => Some(b.len as f64 / n as f64),
+        _ => None,
+    }
+}
+
+/// What client `c`'s chat windows look like now (`px_per_exp`: see `bar_px_per_exp`).
+fn chat_state(c: &Client, px_per_exp: Option<f64>, now: f64) -> ChatState {
+    let st = &c.stats;
+    let exp_seen = c.chats.exp_seen();
+    let px_since_chat = match (st.chat_gain0, px_per_exp) {
+        (Some(g0), Some(k)) => Some((st.rt.bar.gained - g0).max(0.0) * k),
+        _ => None,
+    };
+    ChatState {
+        exp_box: exp_delivering(exp_seen, st.bar_moved_at, now),
+        box_found: c.chats.found(),
+        first_tab_open: c.chats.first_tab(),
+        scans_failed: c.chats.scans_failed,
+        silent_secs: st.chat_since.map_or(0.0, |t| now - exp_seen.map_or(t, |e| e.max(t))),
+        expects_exp: c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0),
+    }
+}
+
+/// The hint about its battle log the overview shows for client `c` now (`chat_hint`): only while
+/// it plays (not minimized, out of the game or on a loading screen).
+fn battle_log_hint(c: &Client, px_per_exp: Option<f64>, now: f64) -> Option<ChatHint> {
+    let live = !c.minimized && c.lobby.is_none() && !c.loading;
+    if live {
+        chat_hint(chat_state(c, px_per_exp, now))
+    } else {
+        None
+    }
+}
+
 /// "Level-Up in": the EXP left of the level over the pace of the last hour hunted.
 ///
 /// The EXP left is only known to one step of the drawn fill: one pixel of the strip is 0.24 % of
@@ -3256,12 +3293,15 @@ const EXP_QUIET_HITS: u64 = 10;
 /// weight rose, the kill thread saw monsters hit or its EXP bar moved; once per client and run.
 /// NinaAckermann (18.10.2026) got no EXP from 18:22 to 18:47 while her weight rose, and her
 /// character nico none from 22:08 on for hours while the kill thread saw 44 monsters hit every
-/// quarter hour; neither sent anything that told why.
-fn exp_report_due(c: &Client, now: f64) -> bool {
+/// quarter hour; neither sent anything that told why. Not while the overview tells the player
+/// that no chat window shows EXP lines (`hint`, `ChatHint::NoExp`): the picture would only show
+/// that again. Of the 65 pictures sent by 1.3.211 to 1.3.218 (18./19.10.2026) 62 were such by
+/// their sheets: a chat window found, its tab with only item lines or none for ten minutes.
+fn exp_report_due(c: &Client, now: f64, hint: Option<ChatHint>) -> bool {
     let q = &c.exp_quiet;
     let Some(since) = q.since else { return false };
     let hunts = q.weight_ups >= EXP_QUIET_WEIGHT_UPS || q.hit_since(c.bar_seen) >= EXP_QUIET_HITS || c.stats.bar_moved_at.is_some_and(|t| t > since);
-    !q.sent && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts
+    !q.sent && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts && hint != Some(ChatHint::NoExp)
 }
 
 /// The sheet of the picture of farming without EXP (`diagreport::REASON_EXP`, window `slot` of
@@ -4309,6 +4349,8 @@ struct Engine {
     /// sent this run (`DIAG_BLIPS`, `DIAG_OUTS`).
     diag_blips: usize,
     diag_outs: usize,
+    /// Pictures of such moments whose words were read this run (`DIAG_BLIP_CHECKS`).
+    diag_blip_checks: usize,
     /// Diagnostic pictures of farming without EXP sent this run (`DIAG_EXPS`).
     diag_exps: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
@@ -4348,6 +4390,10 @@ const WHOLE_FRAMES: usize = 300;
 /// for a lobby screen, and of minutes out of the game with words of no lobby screen.
 const DIAG_BLIPS: usize = 4;
 const DIAG_OUTS: usize = 2;
+/// Moments taken for a lobby screen per run whose words are read before their picture goes
+/// (`Engine::real_lobby_screen`, one or two OCR reads of the middle, 120 to 530 ms): a client
+/// changing map servers shows the real title with "Please wait..." every few minutes.
+const DIAG_BLIP_CHECKS: usize = 12;
 /// Diagnostic pictures per run of a character farming without EXP (`exp_report_due`).
 const DIAG_EXPS: usize = 3;
 /// A lobby picture counts as such a moment when the HUD was seen this shortly before, and goes
@@ -4463,6 +4509,7 @@ impl Engine {
             loot_reports: 0,
             diag_blips: 0,
             diag_outs: 0,
+            diag_blip_checks: 0,
             diag_exps: 0,
             display_reports: 0,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
@@ -4911,18 +4958,25 @@ impl Engine {
     /// while the character is known is kept; when the HUD is back within `DIAG_BACK_SECS` and the
     /// out-of-game state never began, it goes (`REASON_BLIP`): what hid every part of the HUD
     /// there. Out of the game for `DIAG_OUT_SECS` with the screen's words telling no lobby screen
-    /// and nothing a login shows: one picture of it (`REASON_OUT`).
+    /// and nothing a login shows: one picture of it (`REASON_OUT`). A moment whose picture is a
+    /// real screen out of the game by its words (`real_lobby_screen`: the title with "Please
+    /// wait..." while the client changes map servers, the character select) is no misreading and
+    /// goes nowhere: of the 73 "lobby-kurz" pictures of 18./19.10.2026 that still count as a
+    /// lobby screen, 62 were such and are known by their words; the other 11 go: 9 pictures of
+    /// the game, 2 titles the OCR reads nothing of.
     fn diagnose_lobby(&mut self, id: isize, frame: &Rgba, lobby_look: bool, step: LobbyStep, lobby_text: Option<&str>, now: f64) {
         let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
         let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
+        let checks_left = self.diag_blip_checks < DIAG_BLIP_CHECKS;
         let Some(c) = self.clients.get_mut(&id) else { return };
         if step == LobbyStep::Entered {
             // Out of the game for good: perhaps a real lobby screen, never sent this way.
             c.diag_blip = None;
         }
         let mut send = None;
+        let mut blip = None;
         if lobby_look {
-            if c.name.is_some() && c.lobby.is_none() && c.diag_blip.is_none() && now - c.diag_game_at <= DIAG_HUD_SECS && self.diag_blips < DIAG_BLIPS {
+            if c.name.is_some() && c.lobby.is_none() && c.diag_blip.is_none() && now - c.diag_game_at <= DIAG_HUD_SECS && self.diag_blips < DIAG_BLIPS && checks_left {
                 c.diag_blip = Some((now, frame.clone(), diag_state(c, slot, clients, screen_read, now)));
             }
             let words = match (lobby_text, c.lobby) {
@@ -4940,17 +4994,44 @@ impl Engine {
         } else if !c.loading {
             c.diag_game_at = now;
             c.diag_out_sent = false;
-            if let Some((t, picture, mut lines)) = c.diag_blip.take() {
-                if now - t <= DIAG_BACK_SECS && self.diag_blips < DIAG_BLIPS {
-                    self.diag_blips += 1;
-                    lines.push(format!("Wieder im Spiel nach {:.0} s", now - t));
-                    send = Some((grindwatch::diagreport::REASON_BLIP, picture, lines));
-                }
+            blip = c.diag_blip.take().filter(|(t, _, _)| now - t <= DIAG_BACK_SECS);
+        }
+        if let Some((t, picture, mut lines)) = blip {
+            if self.diag_blips < DIAG_BLIPS && !self.real_lobby_screen(&picture) {
+                self.diag_blips += 1;
+                lines.push(format!("Wieder im Spiel nach {:.0} s", now - t));
+                send = Some((grindwatch::diagreport::REASON_BLIP, picture, lines));
             }
         }
         if let Some((reason, picture, lines)) = send {
             diag_queue(slot, screen_read, reason, picture, lines);
         }
+    }
+
+    /// Whether `picture`, taken for a lobby screen for a moment, is a real screen out of the game
+    /// by the words in its middle (`lobby::ocr_area`, `lobby::lobby_words`): dark text first (the
+    /// dialogs, "Please wait..."), then light. Counts against `DIAG_BLIP_CHECKS`. Without OCR it
+    /// is not known: no.
+    fn real_lobby_screen(&mut self, picture: &Rgba) -> bool {
+        self.diag_blip_checks += 1;
+        let (x, y, w, h) = lobby::ocr_area(picture.w, picture.h);
+        let crop = picture.crop(x, y, w, h);
+        let t = Instant::now();
+        let mut text = String::new();
+        let mut real = false;
+        for dark in [true, false] {
+            let Some(lines) = self.ocr_lines(&crop, lobby::OCR_SCALE, Some(dark)) else { break };
+            for l in &lines {
+                text.push_str(&l.text);
+                text.push('\n');
+            }
+            real = lobby::lobby_words(&text);
+            if real {
+                break;
+            }
+        }
+        perf::add(Stage::OcrMap, t.elapsed());
+        real
     }
 
     /// Once a day per character and look a picture of it playing (`REASON_DAY`): the player's
@@ -5884,7 +5965,8 @@ impl Engine {
         }
         // Farming without any EXP coming in: once, the whole picture with what the battle log and
         // the kill thread made of it (`exp_report`).
-        if self.diag_exps < DIAG_EXPS && exp_report_due(c, now) {
+        let hint = battle_log_hint(c, bar_px_per_exp(&self.table, &c.stats), now);
+        if self.diag_exps < DIAG_EXPS && exp_report_due(c, now, hint) {
             c.exp_quiet.sent = true;
             self.diag_exps += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
@@ -7785,10 +7867,7 @@ impl Engine {
         let st = &c.stats;
         let s = &st.rt.session;
         let need_lv = need(table, st.level);
-        let px_per_exp = match (need_lv, st.bars) {
-            (Some(n), Some(b)) if n > 0 => Some(b.len as f64 / n as f64),
-            _ => None,
-        };
+        let px_per_exp = bar_px_per_exp(table, st);
         let moved_px = px_per_exp.map_or(0.0, |k| st.rt.bar.gained * k);
         let enough = s.active_secs >= 90.0 && (moved_px >= 6.0 || s.lines >= 6 || s.active_secs >= 600.0);
         // A chat window delivers EXP lines: one came lately, or the bar has not moved since the
@@ -7895,10 +7974,6 @@ impl Engine {
                 }
             }
         }
-        let px_since_chat = match (st.chat_gain0, px_per_exp) {
-            (Some(g0), Some(k)) => Some((st.rt.bar.gained - g0).max(0.0) * k),
-            _ => None,
-        };
         let state = if c.minimized {
             ClientState::Minimized
         } else if c.lobby.is_some() {
@@ -7908,15 +7983,7 @@ impl Engine {
         } else {
             ClientState::Live
         };
-        let chat = ChatState {
-            exp_box,
-            box_found: c.chats.found(),
-            first_tab_open: c.chats.first_tab(),
-            scans_failed: c.chats.scans_failed,
-            silent_secs: st.chat_since.map_or(0.0, |t| now - exp_seen.map_or(t, |e| e.max(t))),
-            expects_exp: c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0),
-        };
-        let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
+        let hint = battle_log_hint(c, px_per_exp, now);
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
         let picked_up = st.weight_at_chat.zip(c.weight).map_or(false, |(w0, (w, _, _))| w > w0);
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
@@ -10612,20 +10679,20 @@ mod tests {
             c.exp_quiet.track(t as f64, true, 5000, Some(40), t % 60 == 0);
         }
         assert_eq!(c.exp_quiet.weight_ups, 11);
-        assert!(!exp_report_due(&c, 599.0));
-        assert!(exp_report_due(&c, 700.0));
+        assert!(!exp_report_due(&c, 599.0, None));
+        assert!(exp_report_due(&c, 700.0, None));
         // Nothing that shows it hunts: a character standing in the field sends nothing.
         let mut idle = c.exp_quiet;
         idle.weight_ups = 0;
         let mut still = hunting("NinaAckermann");
         still.exp_quiet = idle;
-        assert!(!exp_report_due(&still, 700.0));
+        assert!(!exp_report_due(&still, 700.0, None));
         // The kill thread saw monsters hit: that shows it too (nico, 18.10.2026 from 22:08).
         still.bar_seen = Some(55);
-        assert!(exp_report_due(&still, 700.0));
+        assert!(exp_report_due(&still, 700.0, None));
         // EXP came in: it starts over.
         c.exp_quiet.track(701.0, true, 6817, Some(40), false);
-        assert!(!exp_report_due(&c, 1200.0));
+        assert!(!exp_report_due(&c, 1200.0, None));
         // Autohunt off: nothing farms.
         c.exp_quiet.track(1300.0, false, 6817, Some(40), true);
         assert_eq!(c.exp_quiet.since, None);
@@ -10645,7 +10712,36 @@ mod tests {
         let r = grindwatch::diagreport::DiagReport { install: "f19f7ab0a2b2465a8aea86bf43fbaa03".into(), ..grindwatch::diagreport::DiagReport::new(grindwatch::diagreport::REASON_EXP, 1, (1280, 960), &lines) };
         assert!(r.check().is_ok(), "the server takes it");
         still.exp_quiet.sent = true;
-        assert!(!exp_report_due(&still, 700.0), "once per run");
+        assert!(!exp_report_due(&still, 700.0, None), "once per run");
+    }
+
+    /// While the overview tells the player that no chat window shows EXP lines
+    /// (`ChatHint::NoExp`), farming without EXP sends no picture: it would only show that tab
+    /// again. The other hints about the battle log (the first tab not in front, no chat window
+    /// found) do not stop it, and none is given for a client that does not play live.
+    #[test]
+    fn no_exp_picture_while_the_overview_says_no_exp_lines() {
+        let mut c = hunting("NinaAckermann");
+        c.exp_quiet.track(0.0, true, 5000, Some(40), false);
+        for t in 1..=700 {
+            c.exp_quiet.track(t as f64, true, 5000, Some(40), t % 60 == 0);
+        }
+        assert!(exp_report_due(&c, 700.0, None));
+        assert!(!exp_report_due(&c, 700.0, Some(ChatHint::NoExp)));
+        for other in [ChatHint::WrongTab, ChatHint::NoTab] {
+            assert!(exp_report_due(&c, 700.0, Some(other)), "{other:?}");
+        }
+        // No chat window looked at yet: no hint, the picture may go.
+        assert_eq!(battle_log_hint(&c, None, 700.0), None);
+        for (what, set) in [("minimiert", 0), ("Lobby", 1), ("Ladebild", 2)] {
+            let mut off = hunting("NinaAckermann");
+            match set {
+                0 => off.minimized = true,
+                1 => off.lobby = Some((Lobby::Unknown, 0.0)),
+                _ => off.loading = true,
+            }
+            assert_eq!(battle_log_hint(&off, None, 700.0), None, "{what}");
+        }
     }
 
     /// -Sandra- at 130 % (18.10.2026): two looks in a row that told her dark cave "100 %" took
