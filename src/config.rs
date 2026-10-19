@@ -195,6 +195,10 @@ pub struct TelegramConfig {
     pub bot_name: String,
     pub bot_username: String,
     pub chat_name: String,
+    /// "Status" (or /status) to the bot from that chat brings a picture of the compact overview
+    /// of all characters back. On by default (files of earlier versions lack the key and get it
+    /// on); the tracker then asks Telegram for new messages to the bot all the time.
+    pub status_cmd: bool,
     /// WhatsApp through CallMeBot: the player's own number ("+49…") and the key CallMeBot sent.
     /// The key is like a password (never in logs). Both set: messages go there too.
     pub wa_phone: String,
@@ -288,6 +292,7 @@ impl Default for TelegramConfig {
             bot_name: String::new(),
             bot_username: String::new(),
             chat_name: String::new(),
+            status_cmd: true,
             wa_phone: String::new(),
             wa_key: String::new(),
             overlay: OverlayConfig::default(),

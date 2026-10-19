@@ -728,3 +728,30 @@ de: leere Antwort
 en: empty answer
 fr: réponse vide
 es: respuesta vacía
+
+# Telegram: "Status" an den Bot (src/telegram.rs, src/overlay_shot.rs, Telegram-Seite)
+
+de: Bild der kompakten Übersicht aller Chars
+en: Picture of the compact overview of all chars
+fr: Image de la vue d'ensemble compacte de tous les persos
+es: Imagen de la vista general compacta de todos los pj
+
+de: {}\n(mit Bild der kompakten Übersicht)
+en: {}\n(with a picture of the compact overview)
+fr: {}\n(avec une image de la vue d'ensemble compacte)
+es: {}\n(con una imagen de la vista general compacta)
+
+de: Status um {}
+en: Status at {}
+fr: Statut à {}
+es: Estado a las {}
+
+de: Auf „Status“ mit der Übersicht antworten
+en: Answer “Status” with the overview
+fr: Répondre à « Status » avec la vue d'ensemble
+es: Responder a «Status» con la vista general
+
+de: Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten Übersicht aller Chars zurück, wie im Fenster „Übersicht“ des Overlays. Das geht auch, wenn das Fenster des Trackers minimiert ist. Nur Nachrichten aus deinem Chat mit dem Bot zählen.
+en: Send the bot “Status” or /status and you get back a picture of the compact overview of all chars, as in the overlay's “Overview” window. This also works while the tracker's window is minimized. Only messages from your own chat with the bot count.
+fr: Envoie « Status » ou /status au bot et tu reçois une image de la vue d'ensemble compacte de tous les persos, comme dans la fenêtre « Vue d'ensemble » de l'overlay. Ça marche aussi quand la fenêtre du tracker est réduite. Seuls les messages de ton propre chat avec le bot comptent.
+es: Envía «Status» o /status al bot y recibirás una imagen de la vista general compacta de todos los pj, como en la ventana «Vista general» del overlay. También funciona con la ventana del tracker minimizada. Solo cuentan los mensajes de tu propio chat con el bot.

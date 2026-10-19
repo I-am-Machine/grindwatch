@@ -159,6 +159,7 @@ struct Message {
     chat: Chat,
     #[serde(default)]
     date: i64,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -218,6 +219,54 @@ pub fn parse_updates(status: u16, body: &str) -> Result<Option<ChatInfo>, TgErro
 
 pub fn parse_send(status: u16, body: &str) -> Result<(), TgError> {
     reply::<serde_json::Value>(status, body).map(|_| ())
+}
+
+/// A message to the bot from a person, as getUpdates gives it: the chat it came from, when it
+/// was sent (Unix seconds, Telegram's clock) and its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Incoming {
+    pub chat_id: i64,
+    pub date: i64,
+    pub text: String,
+}
+
+/// What getUpdates brought: the offset that confirms all of it (one past the newest update), and
+/// the messages from persons among it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Updates {
+    pub next: Option<i64>,
+    pub messages: Vec<Incoming>,
+}
+
+pub fn parse_incoming(status: u16, body: &str) -> Result<Updates, TgError> {
+    let updates: Vec<Update> = reply(status, body)?;
+    let next = updates.iter().map(|u| u.update_id + 1).max();
+    let messages = updates
+        .into_iter()
+        .filter_map(|u| u.message)
+        .filter(|m| m.from.as_ref().map_or(true, |f| !f.is_bot))
+        .map(|m| Incoming { chat_id: m.chat.id, date: m.date, text: m.text.unwrap_or_default() })
+        .collect();
+    Ok(Updates { next, messages })
+}
+
+/// A request for the status this much older than now (seconds) is not answered when the tracker
+/// was not asking all along: it was sent while the tracker did not run.
+pub const ASK_MAX_AGE: i64 = 600;
+
+/// Whether a text asks for the status: "Status" or the command "/status" ("/status@bot" from the
+/// menu), in any case, also with "?" or "!" after it.
+pub fn asks_status(text: &str) -> bool {
+    let t = text.trim().trim_end_matches(['?', '!', '.']).trim_end().to_lowercase();
+    let word = t.strip_prefix('/').unwrap_or(&t);
+    word.split('@').next() == Some("status")
+}
+
+/// Whether these new messages ask for the status: one from the player's own chat `chat_id` that
+/// says so, and either `live` (the tracker asked Telegram a moment before, so nothing in between
+/// is old) or sent at most `ASK_MAX_AGE` before `now` (Unix seconds).
+pub fn status_asked(messages: &[Incoming], chat_id: i64, now: i64, live: bool) -> bool {
+    messages.iter().any(|m| m.chat_id == chat_id && asks_status(&m.text) && (live || now - m.date <= ASK_MAX_AGE))
 }
 
 /// Where a request goes: scheme, host, port and path (with the token or key, so never shown).
@@ -458,6 +507,23 @@ impl Bot {
         self.request("getUpdates", body, parse_updates)?.ok_or_else(|| TgError::NoMessage(bot.username.clone()))
     }
 
+    /// The messages after `offset` (the next update not confirmed yet). Telegram holds the answer
+    /// up to `wait` seconds until one comes (long polling), so the request may take that long.
+    pub fn updates(&self, offset: Option<i64>, wait: u64) -> Result<Updates, TgError> {
+        let mut body = serde_json::json!({ "limit": 100, "timeout": wait, "allowed_updates": ["message"] });
+        if let Some(o) = offset {
+            body["offset"] = o.into();
+        }
+        let long = Bot { base: self.base.clone(), token: self.token.clone(), timeout: self.timeout + Duration::from_secs(wait), pause: self.pause };
+        long.request("getUpdates", &body.to_string(), parse_incoming)
+    }
+
+    /// The bot's menu in Telegram: "/status" with what it brings.
+    pub fn set_commands(&self) -> Result<(), TgError> {
+        let body = serde_json::json!({ "commands": [{ "command": "status", "description": tr!("Bild der kompakten Übersicht aller Chars") }] });
+        self.request("setMyCommands", &body.to_string(), parse_send)
+    }
+
     /// A picture (PNG) with a short caption (Telegram allows 1024 characters).
     pub fn send_photo(&self, chat_id: i64, png: &[u8], caption: &str) -> Result<(), TgError> {
         let boundary = "----grindwatch7d1f3a9c";
@@ -492,6 +558,9 @@ pub enum Cmd {
     Save,
     /// The day's storage plan with the overview, and a picture of the tracker if there is one.
     Status { text: String, png: Option<Vec<u8>> },
+    /// The answer to "Status" in Telegram: the picture of the compact overview with `text` under
+    /// it, or without a picture `text` alone.
+    Overview { text: String, png: Option<Vec<u8>> },
     /// WhatsApp: check number and key with a test message, keep both when it went out.
     WaConnect { phone: String, key: String },
     WaTest,
@@ -518,6 +587,9 @@ pub struct TgState {
     pub history: std::collections::VecDeque<Sent>,
     /// `telegram-verlauf.csv`, where every message is also written.
     pub log: Option<std::path::PathBuf>,
+    /// The player sent the bot "Status" and waits for the picture (see `listen`); the window
+    /// takes it with `Notifier::take_status_ask`.
+    pub status_asked: bool,
 }
 
 /// What became of a message.
@@ -614,15 +686,25 @@ impl Notifier {
     /// The same with the WhatsApp API at `wa_base` (CallMeBot, or a local test server).
     pub fn spawn_with(cfg: TelegramConfig, base: &str, wa_base: &str, save: SaveFn) -> Notifier {
         let (tx, rx) = sync_channel(QUEUE);
-        let state = Arc::new(Mutex::new(TgState { cfg, status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: None }));
+        let state = Arc::new(Mutex::new(TgState { cfg, status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: None, status_asked: false }));
         let st = state.clone();
         let base = base.to_string();
         let wa_base = wa_base.to_string();
+        let (ears, at) = (Arc::downgrade(&state), base.clone());
         std::thread::Builder::new()
             .name("grindwatch-telegram".into())
             .spawn(move || worker(rx, st, base, wa_base, save))
             .expect("Telegram-Thread");
+        std::thread::Builder::new()
+            .name("grindwatch-telegram-abruf".into())
+            .spawn(move || listen(ears, at))
+            .expect("Telegram-Abruf");
         Notifier { tx, state }
+    }
+
+    /// Whether the player asked for the status in Telegram since the last call.
+    pub fn take_status_ask(&self) -> bool {
+        std::mem::take(&mut self.state().status_asked)
     }
 
     /// Keeps the history in `path` from now on and shows what is in it already.
@@ -659,6 +741,79 @@ impl Notifier {
         set(Status::Busy(busy.to_string()));
         if !self.send(cmd) {
             set(Status::Failed(tr!("Gerade beschäftigt, bitte gleich noch mal versuchen.").into()));
+        }
+    }
+}
+
+/// How long one request for new messages waits at Telegram for one to come (seconds).
+pub const POLL_WAIT: u64 = 30;
+/// Shortest time from one request for new messages to the next.
+const POLL_GAP: Duration = Duration::from_secs(1);
+/// The pause after a request for new messages failed, and after Telegram reported a conflict
+/// (another PC or program asks this bot for its messages) or no longer knows the token.
+const POLL_RETRY: Duration = Duration::from_secs(15);
+const POLL_REFUSED: Duration = Duration::from_secs(60);
+/// How often a tracker without a connected bot (or with the answers switched off) looks again.
+const POLL_IDLE: Duration = Duration::from_secs(2);
+
+/// The thread that asks Telegram for new messages to the bot while it is connected and answers
+/// to "Status" are on: when the player's own chat asks for the status, `status_asked` is set for
+/// the window, which sends the picture. Every message is confirmed (`offset`), so none comes
+/// twice; nothing but "Status" from the player's chat leads to anything. Ends with the notifier.
+fn listen(state: std::sync::Weak<Mutex<TgState>>, base: String) {
+    let mut offset: Option<i64> = None;
+    let mut token = String::new();
+    let mut menu = false;
+    // When the last request went through: the messages of the next one are new, whatever the
+    // PC's clock says about their date.
+    let mut last_ok: Option<Instant> = None;
+    loop {
+        let Some(st) = state.upgrade() else { return };
+        let cfg = st.lock().unwrap_or_else(|e| e.into_inner()).cfg.clone();
+        drop(st);
+        let (Some(chat), true) = (cfg.chat_id.filter(|_| cfg.connected()), cfg.status_cmd) else {
+            last_ok = None;
+            std::thread::sleep(POLL_IDLE);
+            continue;
+        };
+        if cfg.token != token {
+            token = cfg.token.clone();
+            (offset, menu, last_ok) = (None, false, None);
+        }
+        let Ok(bot) = Bot::with_base(&base, &token) else {
+            std::thread::sleep(POLL_RETRY);
+            continue;
+        };
+        if !std::mem::replace(&mut menu, true) {
+            // Only for the menu in Telegram: without it "Status" works all the same.
+            let _ = bot.set_commands();
+        }
+        let started = Instant::now();
+        let live = last_ok.is_some_and(|t| t.elapsed() < Duration::from_secs(POLL_WAIT + 60));
+        match bot.updates(offset, POLL_WAIT) {
+            Ok(u) => {
+                last_ok = Some(Instant::now());
+                offset = u.next.or(offset);
+                if status_asked(&u.messages, chat, chrono::Utc::now().timestamp(), live) {
+                    let Some(st) = state.upgrade() else { return };
+                    let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
+                    // Still the same bot and chat (not disconnected meanwhile).
+                    if s.cfg.token == token && s.cfg.chat_id == Some(chat) {
+                        s.status_asked = true;
+                    }
+                }
+            }
+            Err(TgError::Conflict | TgError::Unauthorized) => {
+                last_ok = None;
+                std::thread::sleep(POLL_REFUSED);
+            }
+            Err(_) => {
+                last_ok = None;
+                std::thread::sleep(POLL_RETRY);
+            }
+        }
+        if let Some(rest) = POLL_GAP.checked_sub(started.elapsed()) {
+            std::thread::sleep(rest);
         }
     }
 }
@@ -747,9 +902,17 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                 record(&state, &note.char, &note.text, outcome(&fails, cfg.connected() && cfg.wa_connected()));
             }
             Cmd::Connect(token) => {
+                let cur = lock().cfg.clone();
                 let r = Bot::with_base(&base, &token).and_then(|bot| {
                     let me = bot.get_me()?;
-                    let chat = bot.find_chat(&me)?;
+                    let chat = match bot.find_chat(&me) {
+                        // Connected to this bot already: the answers to "Status" (`listen`) took
+                        // its messages from Telegram, the chat stays as it was.
+                        Err(TgError::NoMessage(_)) if cur.connected() && cur.token == bot.token() => {
+                            Ok(ChatInfo { chat_id: cur.chat_id.unwrap_or_default(), first_name: cur.chat_name.clone() })
+                        }
+                        r => r,
+                    }?;
                     Ok((bot.token().to_string(), me, chat))
                 });
                 match r {
@@ -835,6 +998,19 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                 }
                 record(&state, tr!("Alle Chars"), &shown, outcome(&fails, cfg.connected() && cfg.wa_connected()));
             }
+            Cmd::Overview { text, png } => {
+                let cfg = lock().cfg.clone();
+                let (true, Ok(bot), Some(chat)) = (cfg.connected(), Bot::with_base(&base, &cfg.token), cfg.chat_id) else { continue };
+                let r = match &png {
+                    Some(png) => bot.send_photo(chat, png, &text),
+                    None => bot.send(chat, &text),
+                };
+                let shown = if png.is_some() { trf!("{}\n(mit Bild der kompakten Übersicht)", text) } else { text };
+                if let Err(e) = &r {
+                    lock().status = Status::Failed(trf!("Nachricht nicht gesendet: {}", e.german()));
+                }
+                record(&state, tr!("Alle Chars"), &shown, r.map_or_else(|e| SendResult::Failed(e.german()), |_| SendResult::Sent));
+            }
             Cmd::WaConnect { phone, key } => {
                 let r = match (crate::whatsapp::clean_phone(&phone), crate::whatsapp::clean_key(&key)) {
                     (None, _) => Err(crate::whatsapp::WaError::PhoneFormat),
@@ -914,7 +1090,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("telegram-verlauf.csv");
-        let state = Mutex::new(TgState { cfg: TelegramConfig::default(), status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: Some(path.clone()) });
+        let state = Mutex::new(TgState { cfg: TelegramConfig::default(), status: Status::Idle, wa_status: Status::Idle, history: Default::default(), log: Some(path.clone()), status_asked: false });
         record(&state, "Lisel_Hexe", "☠️ Lisel_Hexe ist tot (HP 0)\nWie: HP schnell; 6 Monster", SendResult::Sent);
         record(&state, "Bandito", "⚖️ Gewicht", SendResult::Skipped("für diesen Char ausgeschaltet".into()));
         record(&state, "Test", TEST_TEXT, SendResult::Failed("Keine Verbindung".into()));
@@ -1245,5 +1421,139 @@ mod tests {
         assert!(!n.state().cfg.any_channel());
         let shown = format!("{:?}", n.state());
         assert!(!shown.contains("123123") && !shown.contains("4915112345678"), "{}", shown);
+    }
+
+    #[test]
+    fn what_asks_for_the_status() {
+        for t in ["Status", "status", " /status ", "/status@mein_ro_bot", "Status?", "STATUS!", "status ?"] {
+            assert!(asks_status(t), "{t:?}");
+        }
+        for t in ["Statusbericht", "wie ist der Status", "/start", "", "/", "Stat us"] {
+            assert!(!asks_status(t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_own_chat_and_no_old_message_asks() {
+        let now = 1_760_000_000;
+        let m = |chat_id: i64, age: i64, text: &str| Incoming { chat_id, date: now - age, text: text.into() };
+        // Another chat that knows the bot gets nothing; the own chat with another text neither.
+        assert!(!status_asked(&[m(99, 0, "Status"), m(77, 0, "hallo")], 77, now, true));
+        assert!(status_asked(&[m(99, 0, "Status"), m(77, 0, "/status")], 77, now, false));
+        // Sent while the tracker did not run: not answered after a start, but while it asked
+        // Telegram all along the date does not count (the PC's clock may be off).
+        assert!(!status_asked(&[m(77, ASK_MAX_AGE + 1, "Status")], 77, now, false));
+        assert!(status_asked(&[m(77, ASK_MAX_AGE, "Status")], 77, now, false));
+        assert!(status_asked(&[m(77, 7200, "Status")], 77, now, true));
+    }
+
+    #[test]
+    fn new_messages_and_the_next_offset() {
+        let body = r#"{"ok":true,"result":[
+            {"update_id":5,"message":{"message_id":1,"from":{"id":77,"is_bot":false,"first_name":"Robert"},"chat":{"id":77,"type":"private"},"date":1760000000,"text":"Status"}},
+            {"update_id":6,"message":{"message_id":2,"from":{"id":8,"is_bot":true,"first_name":"Bot"},"chat":{"id":77,"type":"private"},"date":1760000001,"text":"Status"}},
+            {"update_id":7,"message":{"message_id":3,"from":{"id":77,"is_bot":false},"chat":{"id":77,"type":"private"},"date":1760000002,"sticker":{}}}
+        ]}"#;
+        let u = parse_incoming(200, body).unwrap();
+        assert_eq!(u.next, Some(8));
+        assert_eq!(u.messages, vec![
+            Incoming { chat_id: 77, date: 1760000000, text: "Status".into() },
+            Incoming { chat_id: 77, date: 1760000002, text: String::new() },
+        ]);
+        assert_eq!(parse_incoming(200, r#"{"ok":true,"result":[]}"#).unwrap(), Updates { next: None, messages: vec![] });
+        assert_eq!(parse_incoming(409, r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}"#), Err(TgError::Conflict));
+    }
+
+    #[test]
+    fn answers_status_from_the_own_chat() {
+        let calls = Arc::new(Mutex::new(0u32));
+        let c = calls.clone();
+        let (base, log) = mock(move |p, b| {
+            if !p.ends_with("/getUpdates") {
+                return if p.ends_with("/setMyCommands") { (200, r#"{"ok":true,"result":true}"#.into()) } else { telegram_like(p, b) };
+            }
+            let mut n = c.lock().unwrap();
+            *n += 1;
+            let now = chrono::Utc::now().timestamp();
+            let msg = |id: i64, chat: i64, text: &str| format!(r#"{{"update_id":{id},"message":{{"message_id":{id},"from":{{"id":{chat},"is_bot":false,"first_name":"X"}},"chat":{{"id":{chat},"type":"private"}},"date":{now},"text":"{text}"}}}}"#);
+            let result = match *n {
+                1 => format!("{},{}", msg(5, 99, "Status"), msg(6, 77, "hallo")),
+                2 => msg(7, 77, "/status"),
+                _ => String::new(),
+            };
+            (200, format!(r#"{{"ok":true,"result":[{result}]}}"#))
+        });
+        let cfg = TelegramConfig { token: TOKEN.into(), chat_id: Some(77), ..Default::default() };
+        assert!(cfg.status_cmd, "on by default");
+        let n = Notifier::spawn(cfg, &base, Box::new(|_| Ok(())));
+        let t = Instant::now();
+        while !n.take_status_ask() {
+            assert!(t.elapsed() < Duration::from_secs(15), "no ask after {:?}", log.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(*calls.lock().unwrap() >= 2);
+        // One ask for one message, and none from the other chat.
+        while *calls.lock().unwrap() < 4 {
+            assert!(t.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!n.take_status_ask());
+        {
+            let log = log.lock().unwrap();
+            let menu = log.iter().find(|(p, _)| p.ends_with("/setMyCommands")).map(|(_, b)| b.clone()).unwrap_or_default();
+            assert!(menu.contains(r#""command":"status""#), "{menu}");
+            let polls: Vec<serde_json::Value> = log.iter().filter(|(p, _)| p.ends_with("/getUpdates")).map(|(_, b)| serde_json::from_str(b).unwrap()).collect();
+            assert_eq!(polls[0]["timeout"], POLL_WAIT);
+            assert_eq!(polls[0]["allowed_updates"], serde_json::json!(["message"]));
+            assert!(polls[0].get("offset").is_none());
+            assert_eq!((polls[1]["offset"].as_i64(), polls[2]["offset"].as_i64()), (Some(7), Some(8)));
+        }
+        // The answer: the picture with its line, else the overview as text.
+        let png = crate::imageops::png_bytes_rgba(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        n.send(Cmd::Overview { text: "Status um 14:32".into(), png: Some(png) });
+        n.send(Cmd::Overview { text: "Status um 14:33\nLisel_Hexe: 1,62 Mio /h".into(), png: None });
+        wait(&n, |s| s.history.len() == 2);
+        let log = log.lock().unwrap();
+        let photo = log.iter().find(|(p, _)| p.ends_with("/sendPhoto")).map(|(_, b)| b.clone()).unwrap();
+        assert!(photo.contains("name=\"chat_id\"\r\n\r\n77\r\n") && photo.contains("name=\"caption\"\r\n\r\nStatus um 14:32\r\n"), "{photo}");
+        let text = log.iter().find(|(p, _)| p.ends_with("/sendMessage")).map(|(_, b)| serde_json::from_str::<serde_json::Value>(b).unwrap()).unwrap();
+        assert_eq!(text["text"], "Status um 14:33\nLisel_Hexe: 1,62 Mio /h");
+        let s = n.state();
+        assert_eq!(s.history[0].text, "Status um 14:32\n(mit Bild der kompakten Übersicht)");
+        assert!(s.history.iter().all(|h| h.result == SendResult::Sent && h.char == "Alle Chars"));
+    }
+
+    #[test]
+    fn connecting_the_same_bot_again_keeps_the_chat() {
+        // The answers to "Status" confirm every message, so getUpdates has none left.
+        let (base, _) = mock(|p, b| if p.ends_with("/getUpdates") { (200, r#"{"ok":true,"result":[]}"#.into()) } else { telegram_like(p, b) });
+        let cfg = TelegramConfig { token: TOKEN.into(), chat_id: Some(77), chat_name: "Robert".into(), ..Default::default() };
+        let n = Notifier::spawn(cfg, &base, Box::new(|_| Ok(())));
+        n.act(Cmd::Connect(TOKEN.into()), "verbinde…");
+        wait(&n, |s| !matches!(s.status, Status::Busy(_)));
+        {
+            let s = n.state();
+            assert!(matches!(s.status, Status::Done(_)), "{:?}", s.status);
+            assert_eq!((s.cfg.chat_id, s.cfg.chat_name.as_str()), (Some(77), "Robert"));
+        }
+        // Another bot still needs a message to it.
+        n.act(Cmd::Connect("12345:Anderer_Token_ohne_Bedeutung".into()), "verbinde…");
+        wait(&n, |s| !matches!(s.status, Status::Busy(_)));
+        assert!(matches!(n.state().status, Status::Failed(_)));
+    }
+
+    #[test]
+    fn no_asking_while_switched_off() {
+        let (base, log) = mock(|p, b| if p.ends_with("/getUpdates") { (200, r#"{"ok":true,"result":[]}"#.into()) } else { telegram_like(p, b) });
+        let cfg = TelegramConfig { token: TOKEN.into(), chat_id: Some(77), status_cmd: false, ..Default::default() };
+        let n = Notifier::spawn(cfg, &base, Box::new(|_| Ok(())));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(log.lock().unwrap().is_empty(), "nothing goes to Telegram");
+        n.state().cfg.status_cmd = true;
+        let t = Instant::now();
+        while !log.lock().unwrap().iter().any(|(p, _)| p.ends_with("/getUpdates")) {
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

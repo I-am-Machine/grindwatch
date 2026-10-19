@@ -1442,11 +1442,11 @@ impl App {
     }
 }
 
-/// A hidden window of ours for as long as the panels or the calculator buttons are on. eframe
-/// runs the main window's frames while it is minimized only if it has another window that may be
-/// seen, so without one a tracker started minimized (with Windows) would never open the first
-/// panel. It is never shown and never painted.
-fn keeper(ctx: &egui::Context) {
+/// A hidden window of ours for as long as the panels or the calculator buttons are on, or the
+/// answers to "Status" in Telegram (`shot`). eframe runs the main window's frames while it is
+/// minimized only if it has another window that may be seen, so without one a tracker started
+/// minimized (with Windows) would never open the first panel. It is never shown and never painted.
+pub(super) fn keeper(ctx: &egui::Context) {
     let builder = egui::ViewportBuilder::default()
         .with_title(KEEPER_TITLE)
         .with_decorations(false)

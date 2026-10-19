@@ -2325,6 +2325,17 @@ impl App {
             if connected {
                 ui.add_space(10.0);
                 Self::tg_rule(ui);
+                let mut on = cfg.status_cmd;
+                let tip = tr!("Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten Übersicht aller Chars zurück, wie im Fenster „Übersicht“ des Overlays. Das geht auch, wenn das Fenster des Trackers minimiert ist. Nur Nachrichten aus deinem Chat mit dem Bot zählen.");
+                if Self::tg_setting(ui, tr!("Auf „Status“ mit der Übersicht antworten"), tip, &mut on, None) {
+                    self.notifier.state().cfg.status_cmd = on;
+                    self.notifier.send(Cmd::Save);
+                }
+                ui.add(egui::Label::new(RichText::new(tip).font(reg(12.0)).color(MUTED)).wrap());
+            }
+            if connected {
+                ui.add_space(10.0);
+                Self::tg_rule(ui);
                 ui.add_space(4.0);
                 egui::CollapsingHeader::new(RichText::new(tr!("Anleitung")).font(semi(13.0)).color(TEXT)).id_salt("tg_guide").default_open(false).show(ui, |ui| {
                     ui.add_space(4.0);

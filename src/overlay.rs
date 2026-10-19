@@ -19,6 +19,7 @@ use grindwatch::storageplan::Run;
 use grindwatch::telegram::Cmd;
 use grindwatch::util::fmt_compact;
 use grindwatch::{tr, trf};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +30,9 @@ mod client;
 // The two small buttons beside the panels and the overview.
 #[path = "overlay_handle.rs"]
 mod handle;
+// The overview as a picture for Telegram ("Status" to the bot).
+#[path = "overlay_shot.rs"]
+mod shot;
 
 use handle::{Event, Handle, Look};
 
@@ -88,6 +92,8 @@ pub(super) struct OverlayUi {
     layered_tries: u32,
     /// The panels on the game windows while they are on.
     clients: Option<client::ClientOverlays>,
+    /// The overview's picture for Telegram while it is made.
+    shot: Option<shot::Shot>,
     /// The overview's small buttons, and where the overview stands (points), also while it is
     /// folded away (its buttons stay there).
     handle: Handle,
@@ -406,6 +412,14 @@ fn first_place(ctx: &egui::Context, width: f32) -> Pos2 {
     }
 }
 
+/// The overview's columns: one per kind of potion that some character drinks, one for converters
+/// and one for arrows; and the width they make.
+fn columns(views: &[CharView]) -> ((bool, bool, bool, bool), f32) {
+    let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on), views.iter().any(|c| c.conv_on), views.iter().any(|c| c.arrows_on));
+    let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8 + with_pots.2 as u8 + with_pots.3 as u8) as f32;
+    (with_pots, width)
+}
+
 /// Height of the overlay window for these rows (none: one line of text instead) under a head of
 /// `head` points.
 fn height(rows: &[Row], head: f32) -> f32 {
@@ -429,6 +443,131 @@ fn text(p: &egui::Painter, pos: Pos2, anchor: Align2, s: &str, font: FontId, col
 
 fn text_width(p: &egui::Painter, s: &str, font: FontId) -> f32 {
     p.layout_no_wrap(s.to_owned(), font, TEXT).size().x
+}
+
+/// The portraits for the overview, by game window id (see `App::avatars`).
+type Avatars = HashMap<isize, egui::TextureHandle>;
+
+/// The overview's contents in `inner`: at the top the next storage runs, else `title` (`head_w`
+/// wide), under a line one row per character with portrait, name, EXP/h, the potion columns of
+/// `with_pots` and the line under the name; without rows one line why (`total` characters in
+/// all). The overview window and its picture for Telegram (`shot`) both draw it so. Returns where
+/// each name went.
+#[allow(clippy::too_many_arguments)]
+fn paint_overview(ui: &egui::Ui, p: &egui::Painter, inner: Rect, rows: &[Row], total: usize, with_pots: (bool, bool, bool, bool), plan: Option<&PlanBlock>, head_w: f32, title: &str, tex: &Avatars) -> Vec<(isize, Rect)> {
+    match plan {
+        Some(b) => plan_head(ui, p, inner, b, head_w, tex),
+        None => {
+            text(p, Pos2::new(inner.left(), inner.top() + HEAD_H / 2.0), Align2::LEFT_CENTER, title, reg(11.0), MUTED, head_w);
+        }
+    }
+    let mut y = inner.top() + plan.map_or(HEAD_H, |b| b.height) + HEAD_GAP;
+    p.line_segment([Pos2::new(inner.left(), y - HEAD_GAP / 2.0), Pos2::new(inner.right(), y - HEAD_GAP / 2.0)], Stroke::new(1.0, LINE));
+    let mut names = Vec::with_capacity(rows.len());
+    if rows.is_empty() {
+        let (msg, color) = if total == 0 { (tr!("Kein Ragnarok-Client gefunden"), MUTED) } else { (tr!("Alle Chars ohne Warnung"), GOOD) };
+        let c = Pos2::new(inner.left() + 4.0, y + ROW_H / 2.0);
+        if total > 0 {
+            p.circle_filled(c, 3.5, GOOD);
+        }
+        text(p, Pos2::new(inner.left() + if total > 0 { 13.0 } else { 0.0 }, c.y), Align2::LEFT_CENTER, msg, reg(12.5), color, inner.width());
+        return names;
+    }
+    for (k, r) in rows.iter().enumerate() {
+        if k > 0 {
+            p.line_segment([Pos2::new(inner.left() + AVATAR + 7.0, y - ROW_GAP / 2.0), Pos2::new(inner.right(), y - ROW_GAP / 2.0)], Stroke::new(1.0, Color32::from_rgb(40, 43, 74)));
+        }
+        let mid = y + ROW_H / 2.0;
+        // Portrait: the overview's texture, else the initial on a tile.
+        let av = Rect::from_min_size(Pos2::new(inner.left(), mid - AVATAR / 2.0), Vec2::splat(AVATAR));
+        let rr = CornerRadius::same(5);
+        p.rect_filled(av, rr, SURFACE);
+        if let Some(t) = tex.get(&r.id) {
+            egui::Image::new((t.id(), Vec2::splat(AVATAR))).corner_radius(rr).paint_at(ui, av);
+        } else {
+            let initial = r.name.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+            p.text(av.center(), Align2::CENTER_CENTER, initial, semi(10.5), MUTED);
+        }
+        if r.minimized {
+            p.rect_filled(av, rr, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
+        }
+        // From the right: arrows, converters, heal and SP potions, EXP/h; the name takes the
+        // rest (the weight only counts for the warning, the game shows it itself).
+        let mut right = inner.right();
+        for (on, cell, dot) in [(with_pots.3, &r.arrows, ARROWS), (with_pots.2, &r.conv, CONV), (with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
+            if !on {
+                continue;
+            }
+            if let Some((value, color)) = cell {
+                let t = text(p, Pos2::new(right, mid), Align2::RIGHT_CENTER, value, semi(12.0), *color, POTS_W - 10.0);
+                p.circle_filled(Pos2::new(t.left() - 6.0, mid), 3.0, dot);
+            }
+            right -= POTS_W;
+        }
+        let per_h = r.exp.1 != MUTED || r.exp.0.starts_with('≈');
+        if per_h {
+            let unit = text(p, Pos2::new(right, mid + 1.0), Align2::RIGHT_CENTER, "/h", reg(10.0), MUTED, 20.0);
+            right = unit.left() - 1.0;
+        }
+        let exp_w = text_width(p, &r.exp.0, semi(12.0));
+        let font = if per_h { semi(12.0) } else { reg(11.5) };
+        let e = text(p, Pos2::new(right, mid), Align2::RIGHT_CENTER, &r.exp.0, font, r.exp.1, exp_w + 2.0);
+        let name_x = av.right() + 7.0;
+        let name_color = if r.minimized { MUTED } else { TEXT };
+        names.push((r.id, text(p, Pos2::new(name_x, mid), Align2::LEFT_CENTER, &r.name, semi(12.5), name_color, e.left() - 8.0 - name_x)));
+        y += ROW_H;
+        if let Some((s, color)) = &r.status {
+            let sy = y + STATUS_H / 2.0 - 2.0;
+            p.circle_filled(Pos2::new(name_x + 3.0, sy), 3.0, *color);
+            text(p, Pos2::new(name_x + 10.0, sy), Align2::LEFT_CENTER, s, reg(11.0), *color, inner.right() - name_x - 10.0);
+            y += STATUS_H;
+        }
+        y += ROW_GAP;
+    }
+    names
+}
+
+/// The storage plan at the top of the overview: the bell with the title, then per run the time
+/// tag (the next one coloured by how urgent it is) with the time left and why; the first run's
+/// characters as chips below it, the second run's behind its tag.
+fn plan_head(ui: &egui::Ui, p: &egui::Painter, inner: Rect, b: &PlanBlock, title_w: f32, tex: &Avatars) {
+    let tile = Rect::from_min_size(inner.left_top(), Vec2::splat(PLAN_TITLE_H));
+    let accent = if b.runs.first().is_some_and(|r| r.bg == BAD) { BAD } else { BASE };
+    p.rect_filled(tile, CornerRadius::same(6), accent.gamma_multiply(0.16));
+    App::paint_bell(p, tile.center() + Vec2::new(0.0, 0.5), accent);
+    let x0 = inner.left() + PLAN_INDENT;
+    text(p, Pos2::new(x0, tile.center().y), Align2::LEFT_CENTER, &b.title, semi(13.5), TEXT, title_w - PLAN_INDENT);
+    let mut y = tile.bottom();
+    for (k, r) in b.runs.iter().enumerate() {
+        y += if k == 0 { PLAN_GAP } else { PLAN_GAP + 2.0 };
+        let mid = y + PLAN_LINE_H / 2.0;
+        let tag = pill(p, Pos2::new(x0, mid), &r.when, r.fg, r.bg);
+        let after = if k == 0 { r.side.clone() } else { r.chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ") };
+        if !after.is_empty() {
+            text(p, Pos2::new(tag.right() + 7.0, mid), Align2::LEFT_CENTER, &after, reg(12.0), MUTED, inner.right() - tag.right() - 7.0);
+        }
+        y += PLAN_LINE_H;
+        if k > 0 {
+            continue;
+        }
+        for row in &b.rows {
+            y += CHIP_GAP;
+            let mut x = x0;
+            for chip in &r.chips[row.clone()] {
+                let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(chip.w, PLAN_LINE_H));
+                p.rect_filled(rect, CornerRadius::same(6), SURFACE);
+                let mut tx = rect.left() + 7.0;
+                if let Some(t) = chip.avatar.as_ref().and(tex.get(&chip.id)) {
+                    let at = Rect::from_min_size(Pos2::new(rect.left() + 2.0, rect.center().y - CHIP_PIC / 2.0), Vec2::splat(CHIP_PIC));
+                    egui::Image::new((t.id(), Vec2::splat(CHIP_PIC))).corner_radius(4).paint_at(ui, at);
+                    tx = at.right() + 5.0;
+                }
+                text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, &chip.name, reg(12.0), TEXT, inner.right() - tx);
+                x += chip.w + CHIP_GAP;
+            }
+            y += PLAN_LINE_H;
+        }
+    }
 }
 
 impl App {
@@ -681,6 +820,7 @@ impl App {
         let mut events = self.client_overlays(ctx, views, &o, plan_show);
         events.extend(self.overview_window(ctx, views, &o, plan_show));
         self.overlay_events(ctx, events);
+        self.status_shot(ctx, views, plan_show);
     }
 
     /// The overview and its small buttons; returns what happened on the buttons.
@@ -691,10 +831,7 @@ impl App {
             self.overlay.handle = Handle::default();
             return Vec::new();
         }
-        // One column per kind of potion that some character drinks, one for converters and one
-        // for arrows.
-        let with_pots = (views.iter().any(|c| c.pots_on || c.pots_dry), views.iter().any(|c| c.heal_on), views.iter().any(|c| c.conv_on), views.iter().any(|c| c.arrows_on));
-        let width = WIDTH + (WIDTH_POTS - WIDTH) * (with_pots.0 as u8 + with_pots.1 as u8 + with_pots.2 as u8 + with_pots.3 as u8) as f32;
+        let (with_pots, width) = columns(views);
         let all: Vec<Row> = views.iter().map(row).collect();
         let total = all.len();
         let rows: Vec<Row> = all.into_iter().filter(|r| !o.only_warnings || r.warn).collect();
@@ -933,128 +1070,34 @@ impl App {
             self.overlay_remember_position(&ctx, o, spawn, opened);
         }
         let p = ui.painter().clone();
+        let tex = self.avatars(&ctx, rows, plan);
         // At the top: the next storage runs, else the name of the program.
         let head_w = inner.width() - if o.click_through { 0.0 } else { 22.0 };
-        match plan {
-            Some(b) => self.plan_head(ui, &p, inner, b, head_w),
-            None => {
-                let t = if o.click_through { "Grindwatch" } else { tr!("Grindwatch · zum Verschieben ziehen") };
-                text(&p, Pos2::new(inner.left(), inner.top() + HEAD_H / 2.0), Align2::LEFT_CENTER, t, reg(11.0), MUTED, head_w);
-            }
-        }
-        let mut y = inner.top() + plan.map_or(HEAD_H, |b| b.height) + HEAD_GAP;
-        p.line_segment([Pos2::new(inner.left(), y - HEAD_GAP / 2.0), Pos2::new(inner.right(), y - HEAD_GAP / 2.0)], Stroke::new(1.0, LINE));
-        if rows.is_empty() {
-            let (msg, color) = if total == 0 { (tr!("Kein Ragnarok-Client gefunden"), MUTED) } else { (tr!("Alle Chars ohne Warnung"), GOOD) };
-            let c = Pos2::new(inner.left() + 4.0, y + ROW_H / 2.0);
-            if total > 0 {
-                p.circle_filled(c, 3.5, GOOD);
-            }
-            text(&p, Pos2::new(inner.left() + if total > 0 { 13.0 } else { 0.0 }, c.y), Align2::LEFT_CENTER, msg, reg(12.5), color, inner.width());
-            return;
-        }
-        for (k, r) in rows.iter().enumerate() {
-            if k > 0 {
-                p.line_segment([Pos2::new(inner.left() + AVATAR + 7.0, y - ROW_GAP / 2.0), Pos2::new(inner.right(), y - ROW_GAP / 2.0)], Stroke::new(1.0, Color32::from_rgb(40, 43, 74)));
-            }
-            let mid = y + ROW_H / 2.0;
-            // Portrait: the overview's texture, else the initial on a tile.
-            let av = Rect::from_min_size(Pos2::new(inner.left(), mid - AVATAR / 2.0), Vec2::splat(AVATAR));
-            let rr = CornerRadius::same(5);
-            p.rect_filled(av, rr, SURFACE);
-            if let Some(t) = self.avatar_tex(&ctx, r.id, &r.avatar) {
-                egui::Image::new((t.id(), Vec2::splat(AVATAR))).corner_radius(rr).paint_at(ui, av);
-            } else {
-                let initial = r.name.chars().find(|ch| ch.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
-                p.text(av.center(), Align2::CENTER_CENTER, initial, semi(10.5), MUTED);
-            }
-            if r.minimized {
-                p.rect_filled(av, rr, Color32::from_rgba_unmultiplied(26, 28, 48, 150));
-            }
-            // From the right: arrows, converters, heal and SP potions, EXP/h; the name takes the
-            // rest (the weight only counts for the warning, the game shows it itself).
-            let mut right = inner.right();
-            for (on, cell, dot) in [(with_pots.3, &r.arrows, ARROWS), (with_pots.2, &r.conv, CONV), (with_pots.1, &r.heal, HP), (with_pots.0, &r.pots, SP)] {
-                if !on {
-                    continue;
-                }
-                if let Some((value, color)) = cell {
-                    let t = text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, value, semi(12.0), *color, POTS_W - 10.0);
-                    p.circle_filled(Pos2::new(t.left() - 6.0, mid), 3.0, dot);
-                }
-                right -= POTS_W;
-            }
-            let per_h = r.exp.1 != MUTED || r.exp.0.starts_with('≈');
-            if per_h {
-                let unit = text(&p, Pos2::new(right, mid + 1.0), Align2::RIGHT_CENTER, "/h", reg(10.0), MUTED, 20.0);
-                right = unit.left() - 1.0;
-            }
-            let exp_w = text_width(&p, &r.exp.0, semi(12.0));
-            let font = if per_h { semi(12.0) } else { reg(11.5) };
-            let e = text(&p, Pos2::new(right, mid), Align2::RIGHT_CENTER, &r.exp.0, font, r.exp.1, exp_w + 2.0);
-            let name_x = av.right() + 7.0;
-            let name_color = if r.minimized { MUTED } else { TEXT };
-            let name_rect = text(&p, Pos2::new(name_x, mid), Align2::LEFT_CENTER, &r.name, semi(12.5), name_color, e.left() - 8.0 - name_x);
-            // Not click-through: a click on the name opens the character in the Landgris calculator.
-            if !o.click_through {
-                let hit = ui.interact(name_rect.expand(2.0), ui.id().with(("overlay_calc", r.id)), Sense::click());
+        let title = if o.click_through { "Grindwatch" } else { tr!("Grindwatch · zum Verschieben ziehen") };
+        let names = paint_overview(ui, &p, inner, rows, total, with_pots, plan, head_w, title, &tex);
+        // Not click-through: a click on the name opens the character in the Landgris calculator.
+        if !o.click_through {
+            for (id, name_rect) in names {
+                let hit = ui.interact(name_rect.expand(2.0), ui.id().with(("overlay_calc", id)), Sense::click());
                 if hit.on_hover_text(tr!("Im Landgris Rechner öffnen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.open_calculator(r.id);
+                    self.open_calculator(id);
                 }
             }
-            y += ROW_H;
-            if let Some((s, color)) = &r.status {
-                let sy = y + STATUS_H / 2.0 - 2.0;
-                p.circle_filled(Pos2::new(name_x + 3.0, sy), 3.0, *color);
-                text(&p, Pos2::new(name_x + 10.0, sy), Align2::LEFT_CENTER, s, reg(11.0), *color, inner.right() - name_x - 10.0);
-                y += STATUS_H;
-            }
-            y += ROW_GAP;
         }
     }
 
-    /// The storage plan at the top of the overview: the bell with the title, then per run the
-    /// time tag (the next one coloured by how urgent it is) with the time left and why; the first
-    /// run's characters as chips below it, the second run's behind its tag.
-    fn plan_head(&mut self, ui: &egui::Ui, p: &egui::Painter, inner: Rect, b: &PlanBlock, title_w: f32) {
-        let ctx = ui.ctx().clone();
-        let tile = Rect::from_min_size(inner.left_top(), Vec2::splat(PLAN_TITLE_H));
-        let accent = if b.runs.first().is_some_and(|r| r.bg == BAD) { BAD } else { BASE };
-        p.rect_filled(tile, CornerRadius::same(6), accent.gamma_multiply(0.16));
-        App::paint_bell(p, tile.center() + Vec2::new(0.0, 0.5), accent);
-        let x0 = inner.left() + PLAN_INDENT;
-        text(p, Pos2::new(x0, tile.center().y), Align2::LEFT_CENTER, &b.title, semi(13.5), TEXT, title_w - PLAN_INDENT);
-        let mut y = tile.bottom();
-        for (k, r) in b.runs.iter().enumerate() {
-            y += if k == 0 { PLAN_GAP } else { PLAN_GAP + 2.0 };
-            let mid = y + PLAN_LINE_H / 2.0;
-            let tag = pill(p, Pos2::new(x0, mid), &r.when, r.fg, r.bg);
-            let after = if k == 0 { r.side.clone() } else { r.chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ") };
-            if !after.is_empty() {
-                text(p, Pos2::new(tag.right() + 7.0, mid), Align2::LEFT_CENTER, &after, reg(12.0), MUTED, inner.right() - tag.right() - 7.0);
-            }
-            y += PLAN_LINE_H;
-            if k > 0 {
-                continue;
-            }
-            for row in &b.rows {
-                y += CHIP_GAP;
-                let mut x = x0;
-                for chip in &r.chips[row.clone()] {
-                    let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(chip.w, PLAN_LINE_H));
-                    p.rect_filled(rect, CornerRadius::same(6), SURFACE);
-                    let mut tx = rect.left() + 7.0;
-                    if let Some(t) = self.avatar_tex(&ctx, chip.id, &chip.avatar) {
-                        let at = Rect::from_min_size(Pos2::new(rect.left() + 2.0, rect.center().y - CHIP_PIC / 2.0), Vec2::splat(CHIP_PIC));
-                        egui::Image::new((t.id(), Vec2::splat(CHIP_PIC))).corner_radius(4).paint_at(ui, at);
-                        tx = at.right() + 5.0;
-                    }
-                    text(p, Pos2::new(tx, rect.center().y), Align2::LEFT_CENTER, &chip.name, reg(12.0), TEXT, inner.right() - tx);
-                    x += chip.w + CHIP_GAP;
+    /// The portraits of the overview's characters and of the storage plan's chips, by game window id.
+    fn avatars(&mut self, ctx: &egui::Context, rows: &[Row], plan: Option<&PlanBlock>) -> Avatars {
+        let chips = plan.into_iter().flat_map(|b| b.runs.iter().flat_map(|r| r.chips.iter().map(|c| (c.id, &c.avatar))));
+        let mut tex = Avatars::new();
+        for (id, avatar) in rows.iter().map(|r| (r.id, &r.avatar)).chain(chips) {
+            if !tex.contains_key(&id) {
+                if let Some(t) = self.avatar_tex(ctx, id, avatar) {
+                    tex.insert(id, t);
                 }
-                y += PLAN_LINE_H;
             }
         }
+        tex
     }
 
     /// The overview's "×": hides the overview and keeps the panels on the game windows, or
