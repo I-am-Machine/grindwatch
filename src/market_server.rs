@@ -139,19 +139,7 @@ pub struct Limits {
     pub max_batch: usize,
     pub max_body: usize,
     pub max_conns: usize,
-    /// Bytes per second all downloads of the program and its source code get together (`Pacer`;
-    /// 0: as fast as the line takes them).
-    pub download_rate: u64,
 }
-
-/// The server PC's line sends 45 Mbit/s. A release went out to every tracker at once at line
-/// speed: on 19.10.2026 one player's 27 MB download filled the upload, and the ping of everything
-/// on that line went from 19 ms to 161 ms on average (489 ms at most) while it ran, the market's
-/// answers and the game on this PC included; up to nine trackers download each release together.
-/// 2.5 MB/s are 20 Mbit/s, with Tailscale's packaging some 22 Mbit/s on the line: about half of it,
-/// so the queue in the router stays empty and the rest is left for everything else. A release
-/// then takes 11 seconds for one tracker, about a minute and a half for nine at once.
-pub const DOWNLOAD_RATE: u64 = 2_500_000;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -164,7 +152,6 @@ impl Default for Limits {
             max_batch: 500,
             max_body: 512 * 1024,
             max_conns: 32,
-            download_rate: DOWNLOAD_RATE,
         }
     }
 }
@@ -2606,10 +2593,6 @@ struct Shared {
     conns: AtomicUsize,
     /// Update lines held (`Line`).
     lines: AtomicUsize,
-    /// Downloads of the program running (`Download`), their pace and the bytes they send.
-    downloads: AtomicUsize,
-    pace: Pacer,
-    files: FileCache,
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
@@ -2658,9 +2641,6 @@ impl Server {
             rate: Mutex::new(RateLimiter::default()),
             conns: AtomicUsize::new(0),
             lines: AtomicUsize::new(0),
-            downloads: AtomicUsize::new(0),
-            pace: Pacer::new(opts.limits.download_rate),
-            files: FileCache::default(),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
@@ -2735,7 +2715,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let Ok(mut stream) = stream else { continue };
         if shared.conns.load(Ordering::SeqCst) >= shared.limits.max_conns {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref(), shared.tested().as_deref(), None);
+            let _ = write_response(&mut stream, &Response::error(503, "busy"), shared.offered().as_deref(), shared.tested().as_deref());
             continue;
         }
         shared.conns.fetch_add(1, Ordering::SeqCst);
@@ -2796,29 +2776,18 @@ impl Request {
 
 struct Response {
     status: u16,
-    /// Shared: the downloads of one release send the same bytes (`FileCache`).
-    body: Arc<[u8]>,
+    body: Vec<u8>,
     content_type: &'static str,
     retry_after: Option<u64>,
-    /// A download of the program or its source code, sent at the pace of all downloads (`Pacer`).
-    paced: bool,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()).into(), content_type: "application/json; charset=utf-8", retry_after: None, paced: false }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None }
     }
 
     fn file(body: Vec<u8>, content_type: &'static str) -> Self {
-        Self { status: 200, body: body.into(), content_type, retry_after: None, paced: false }
-    }
-
-    fn download(body: Arc<[u8]>, content_type: &'static str) -> Self {
-        Self { status: 200, body, content_type, retry_after: None, paced: true }
-    }
-
-    fn empty(status: u16) -> Self {
-        Self { status, body: Arc::from([]), content_type: "text/plain; charset=utf-8", retry_after: None, paced: false }
+        Self { status: 200, body, content_type, retry_after: None }
     }
 
     fn error(status: u16, msg: &str) -> Self {
@@ -2941,88 +2910,6 @@ impl Drop for Line<'_> {
     }
 }
 
-/// Downloads of the program at a time. Paced, the downloads of a release run together for a
-/// minute or more, so like update lines they are not counted in `Limits::max_conns`: uploads and
-/// questions keep their places meanwhile.
-const MAX_DOWNLOADS: usize = 200;
-
-/// A download running: while it is sent, its connection counts here instead of in `conns`.
-struct Download<'a>(&'a Shared);
-
-impl<'a> Download<'a> {
-    fn open(shared: &'a Shared) -> Option<Download<'a>> {
-        if shared.downloads.fetch_add(1, Ordering::SeqCst) >= MAX_DOWNLOADS {
-            shared.downloads.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
-        shared.conns.fetch_sub(1, Ordering::SeqCst);
-        Some(Download(shared))
-    }
-}
-
-impl Drop for Download<'_> {
-    fn drop(&mut self) {
-        self.0.conns.fetch_add(1, Ordering::SeqCst);
-        self.0.downloads.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// A download goes out in pieces of this size, each when the pace allows it.
-const PACE_CHUNK: usize = 16 * 1024;
-/// How far the downloads may run ahead of the pace: a sleep comes back late by up to a timer
-/// tick (15.6 ms on Windows), and the time lost so is made up. At 2.5 MB/s 125 KB, which the
-/// line sends in 22 ms.
-const PACE_AHEAD: Duration = Duration::from_millis(50);
-
-/// The pace of all downloads together (`Limits::download_rate`). Each piece of every download
-/// takes its turn after those before it, so a download running alone gets the whole rate and
-/// nine at once get a ninth each. A piece waits no longer than the pieces of the other downloads
-/// before it, at 2.5 MB/s 6.5 ms each, never near the 30 seconds after which a tracker gives up
-/// on a read (`update::download`).
-struct Pacer {
-    rate: u64,
-    /// When the line is through with the pieces handed out so far, sent at `rate`.
-    free_at: Mutex<Option<Instant>>,
-}
-
-impl Pacer {
-    fn new(rate: u64) -> Self {
-        Self { rate, free_at: Mutex::new(None) }
-    }
-
-    /// How long `n` more bytes wait at `now` before they go out.
-    fn wait(&self, n: usize, now: Instant) -> Duration {
-        if self.rate == 0 {
-            return Duration::ZERO;
-        }
-        let mut free = self.free_at.lock().unwrap_or_else(|e| e.into_inner());
-        let done = free.map_or(now, |f| f.max(now)) + Duration::from_secs_f64(n as f64 / self.rate as f64);
-        *free = Some(done);
-        done.saturating_duration_since(now + PACE_AHEAD)
-    }
-}
-
-/// The bytes of the files on offer, shared by every download that sends the same (each download
-/// used to keep its own 27 MB copy until it was through; paced, many of them run at once).
-#[derive(Default)]
-struct FileCache(Mutex<Vec<(PathBuf, Arc<[u8]>)>>);
-
-impl FileCache {
-    /// The file as it is now, read at every download as before: the copy kept is only handed
-    /// out for the same bytes, whatever its size and time say.
-    fn read(&self, path: &std::path::Path) -> Option<Arc<[u8]>> {
-        let now = std::fs::read(path).ok()?;
-        let mut files = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, kept)) = files.iter().find(|(p, kept)| p == path && **kept == *now) {
-            return Some(kept.clone());
-        }
-        let bytes: Arc<[u8]> = now.into();
-        files.retain(|(p, _)| p != path);
-        files.push((path.to_path_buf(), bytes.clone()));
-        Some(bytes)
-    }
-}
-
 /// `GET /api/v1/update/wait?have=1.3.85`, a tracker's update line (`update::listen`): answered
 /// as soon as the version on offer is another than `have`, else after `update::LINE_HOLD`, both
 /// times "204" with the version in the header like every answer. Without a release on offer it
@@ -3046,7 +2933,7 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         }
     }
     if line_locks_window(req.param("mine")) {
-        return Response::empty(204);
+        return Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None };
     }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
@@ -3059,7 +2946,7 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Response::empty(204)
+    Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
 }
 
 /// The versions taken back (`update::BANNED`, 1.3.109 and 1.3.110) hold a lock of their window
@@ -3275,9 +3162,8 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// `offered`: the version on offer (`Shared::offered`), named in every answer; `tested`: the
-/// same once it is tested here (`Shared::tested`). With `pace` the body goes out in pieces at
-/// its pace.
-fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>, pace: Option<&Pacer>) -> std::io::Result<()> {
+/// same once it is tested here (`Shared::tested`).
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -3299,18 +3185,7 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    match pace {
-        Some(pace) => {
-            for piece in r.body.chunks(PACE_CHUNK) {
-                let wait = pace.wait(piece.len(), Instant::now());
-                if !wait.is_zero() {
-                    std::thread::sleep(wait);
-                }
-                stream.write_all(piece)?;
-            }
-        }
-        None => stream.write_all(&r.body)?,
-    }
+    stream.write_all(&r.body)?;
     stream.flush()
 }
 
@@ -3431,7 +3306,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(peer) = stream.peer_addr() else { return };
     let mut seen = None;
-    let mut resp = match read_request(&mut stream, shared.limits.max_body) {
+    let resp = match read_request(&mut stream, shared.limits.max_body) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
             seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
@@ -3439,13 +3314,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
         }
         Err(r) => r,
     };
-    let download = if resp.paced { Download::open(shared) } else { None };
-    if resp.paced && download.is_none() {
-        resp = Response { retry_after: Some(30), ..Response::error(503, "busy") };
-    }
-    let pace = download.as_ref().map(|_| &shared.pace);
-    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref(), pace).is_ok();
-    drop(download);
+    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref()).is_ok();
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
@@ -3804,8 +3673,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         },
         ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
         ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => {
-            match shared.release_dir.as_deref().and_then(release_files).and_then(|r| shared.files.read(&r.exe)) {
-                Some(bytes) => Response::download(bytes, EXE_TYPE),
+            match shared.release_dir.as_deref().and_then(release_files).and_then(|r| std::fs::read(&r.exe).ok()) {
+                Some(bytes) => Response::file(bytes, EXE_TYPE),
                 None => Response::error(404, "no release"),
             }
         }
@@ -3816,8 +3685,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         // Only the zip of the version on offer, by its exact name.
         ("GET", p) if p.starts_with("/download/") && p.ends_with("-source.zip") => {
             let zip = shared.release_dir.as_deref().and_then(release_files).and_then(|r| r.source).map(|(zip, _)| zip);
-            match zip.filter(|z| z.file_name().is_some_and(|n| p["/download/".len()..] == *n.to_string_lossy())).and_then(|z| shared.files.read(&z)) {
-                Some(bytes) => Response::download(bytes, "application/zip"),
+            match zip.filter(|z| z.file_name().is_some_and(|n| p["/download/".len()..] == *n.to_string_lossy())).and_then(|z| std::fs::read(z).ok()) {
+                Some(bytes) => Response::file(bytes, "application/zip"),
                 None => Response::error(404, "no source"),
             }
         }
@@ -4820,93 +4689,6 @@ mod tests {
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The program's downloads go out at one pace all together (`Limits::download_rate`): on
-    /// 19.10.2026 a release every tracker fetched at once filled the server PC's upload, and the
-    /// ping on its line went from 19 to 161 ms. Two trackers downloading at once take as long as
-    /// both files at that pace, not as one; each file still arrives whole, checked by the
-    /// tracker's own download against the checksum. Meanwhile the downloads take no places of
-    /// the uploads (`Limits::max_conns`), and an upload and the update question are answered
-    /// while both still run.
-    #[test]
-    fn downloads_share_one_pace_and_arrive_whole() {
-        use crate::update;
-        const RATE: u64 = 400_000;
-        let with = opts("paced", "", Limits { download_rate: RATE, ..Limits::default() });
-        let rel = with.db.parent().unwrap().join("release");
-        std::fs::create_dir_all(&rel).unwrap();
-        let mut exe = b"MZ".to_vec();
-        let mut x = 0x2545_f491u32;
-        exe.extend((0..600_000).map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        }));
-        let sha_of = |bytes: &[u8]| {
-            let mut h = update::sha256::Sha256::new();
-            h.update(bytes);
-            update::sha256::hex(&h.finish())
-        };
-        let sha = sha_of(&exe);
-        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
-        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", sha)).unwrap();
-        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
-        let srv = Server::start(with).unwrap();
-        let url = format!("http://{}", srv.addr());
-        let api = format!("{}/api/v1/update", url);
-        let found = update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap();
-        let update::Found::Newer(r) = found else { panic!("{:?}", found) };
-        let dir = std::env::temp_dir().join(format!("grindwatch_paced_dl_{}", std::process::id()));
-        let t0 = Instant::now();
-        let trackers: Vec<_> = (0..2)
-            .map(|i| {
-                let (r, api, exe) = (r.clone(), api.clone(), dir.join(i.to_string()).join(update::EXE_ASSET));
-                std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-                std::thread::spawn(move || update::download(&r, &exe, &api, &mut |_, _| {}).map(|got| (got, t0.elapsed())))
-            })
-            .collect();
-        while srv.shared.downloads.load(Ordering::SeqCst) < 2 {
-            assert!(t0.elapsed() < Duration::from_secs(10), "two downloads running");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(srv.shared.conns.load(Ordering::SeqCst), 0, "downloads hold no places of uploads");
-        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 95_000, StoreKind::Vending, 30)]).status, 200);
-        assert_eq!(get(&url, "/api/v1/update").status, 200);
-        assert!(trackers.iter().all(|t| !t.is_finished()), "upload and question answered while the downloads run");
-        let done: Vec<_> = trackers.into_iter().map(|t| t.join().unwrap().unwrap()).collect();
-        for (got, _) in &done {
-            assert_eq!(sha_of(&std::fs::read(got).unwrap()), sha);
-        }
-        // Both files at the one pace, less what the downloads may run ahead of it.
-        let paced = Duration::from_secs_f64(2.0 * exe.len() as f64 / RATE as f64) - PACE_AHEAD;
-        let took = done.iter().map(|(_, t)| *t).max().unwrap();
-        assert!(took >= paced && took < paced * 3, "{took:?} for both, paced {paced:?}");
-        assert_eq!(srv.shared.downloads.load(Ordering::SeqCst), 0);
-        srv.stop();
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(rel.parent().unwrap());
-    }
-
-    /// The pace over a whole release: alone a download gets the full rate after a short start
-    /// (`PACE_AHEAD`), and with the most downloads at once no piece waits anywhere near the 30
-    /// seconds after which a tracker gives up on a read.
-    #[test]
-    fn the_pace_holds_the_rate_and_never_stalls_a_download() {
-        let t0 = Instant::now();
-        let pace = Pacer::new(DOWNLOAD_RATE);
-        let (mut now, mut sent) = (t0, 0);
-        while sent < 27_000_000 {
-            now += pace.wait(PACE_CHUNK, now);
-            sent += PACE_CHUNK;
-        }
-        let expected = sent as f64 / DOWNLOAD_RATE as f64 - PACE_AHEAD.as_secs_f64();
-        assert!(((now - t0).as_secs_f64() - expected).abs() < 0.05, "{:?} for {sent} bytes, {expected} s expected", now - t0);
-        let pace = Pacer::new(DOWNLOAD_RATE);
-        let longest = (0..MAX_DOWNLOADS).map(|_| pace.wait(PACE_CHUNK, t0)).max().unwrap();
-        assert!(longest < Duration::from_secs(5), "{longest:?}");
-        assert_eq!(Pacer::new(0).wait(27_000_000, t0), Duration::ZERO, "0: not paced");
     }
 
     /// The download page speaks the language the browser asks for (`Accept-Language`, by
