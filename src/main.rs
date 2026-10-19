@@ -60,6 +60,11 @@ fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
     let secs: f64 = args.iter().position(|a| a == "--testlauf").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(60.0);
     grabber::use_pictures();
     grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
+    // Whether the market server asks for the debug data, as the update line hears it in a real
+    // run (`grindwatch::debugreq`).
+    if let (Some(url), Some(install)) = (grindwatch::market::server_url(&cfg.market, None), grindwatch::market::install_id()) {
+        let _ = std::thread::Builder::new().name("fehlersuche".into()).spawn(move || grindwatch::debugreq::listen(url.trim_end_matches('/'), &install));
+    }
     let shared = Arc::new(Mutex::new(engine::Shared::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let (done_tx, done) = std::sync::mpsc::channel();

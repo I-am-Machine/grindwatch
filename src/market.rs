@@ -1526,6 +1526,12 @@ pub struct Worker {
     /// sending runs (on a thread of its own: pictures of megabytes on a slow line).
     next_diag_report: Instant,
     diag_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the market server asks for the debug data now (`debugreq::requested`; tests ask
+    /// their own), whether it did at the last tick, and whether the logs go at once as they are
+    /// (the search just began: what happened before it is what the operator wants to see).
+    asked: fn() -> bool,
+    was_asked: bool,
+    logs_now: bool,
 }
 
 /// The server the records of the market reading go to, its key and the installation (the
@@ -1535,7 +1541,8 @@ struct RecTarget {
     url: Option<String>,
     key: String,
     install: String,
-    /// The player sends diagnostic reports (`MarketConfig::diagnostics`); off, the records go.
+    /// The debug data go now (the player's `MarketConfig::diagnostics` and the server asks, see
+    /// `debugreq`); else the records waiting go.
     diagnostics: bool,
 }
 
@@ -1612,9 +1619,24 @@ impl Worker {
             log_report_done: Arc::new(Mutex::new(None)),
             next_diag_report: now + Duration::from_secs(20),
             diag_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            asked: crate::debugreq::requested,
+            was_asked: false,
+            logs_now: false,
         };
         w.apply_server();
         w
+    }
+
+    /// The market server's wish for the debug data as the tests set it (one static for the whole
+    /// process would let them disturb each other).
+    #[cfg(test)]
+    pub(crate) fn set_asked(&mut self, asked: fn() -> bool) {
+        self.asked = asked;
+    }
+
+    /// Whether the debug data go now: the player lets them be made and the server asks.
+    fn debug_sending(&self) -> bool {
+        self.cfg.diagnostics && (self.asked)()
     }
 
     pub fn state(&self) -> Arc<Mutex<MarketState>> {
@@ -1905,32 +1927,42 @@ impl Worker {
                 self.upload_maps(&url);
             }
         }
-        if now >= self.next_name_report && !self.name_reports.is_empty() {
+        // The debug data wait at home until the market server asks for them (`debugreq`); then
+        // what waits goes at once, the logs as they are.
+        let asked = self.debug_sending();
+        if asked && !self.was_asked {
+            (self.next_name_report, self.next_market_report, self.next_diag_report, self.next_log_report) = (now, now, now, now);
+            self.logs_now = true;
+        }
+        self.was_asked = asked;
+        if asked && now >= self.next_name_report && !self.name_reports.is_empty() {
             if let Some(url) = self.url() {
                 self.send_name_report(&url);
             }
         }
-        if now >= self.next_market_report && !self.market_reports.is_empty() {
+        if asked && now >= self.next_market_report && !self.market_reports.is_empty() {
             if let Some(url) = self.url() {
                 self.send_market_report(&url);
             }
         }
-        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone(), diagnostics: self.cfg.diagnostics };
+        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone(), diagnostics: asked };
         if self.log_report_done.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
             self.next_log_report = self.next_log_report.min(now + Duration::from_secs(300));
+            self.logs_now = true;
         }
-        if now >= self.next_log_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() {
+        if asked && now >= self.next_log_report && !self.cfg.install_id.is_empty() {
             if let Some(url) = self.url() {
                 // A body of up to a megabyte on a slow line: never in the way of the prices.
                 self.next_log_report = now + crate::logreport::EVERY;
+                let all = std::mem::take(&mut self.logs_now);
                 let (data, install, key, done) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.log_report_done.clone());
                 let _ = std::thread::Builder::new().name("protokolle".into()).spawn(move || {
-                    let ok = crate::logreport::send(&data, &url, &install, &key);
+                    let ok = crate::logreport::send(&data, &url, &install, &key, all);
                     *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
                 });
             }
         }
-        if now >= self.next_diag_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
+        if asked && now >= self.next_diag_report && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
             self.next_diag_report = now + Duration::from_secs(15);
             if let (Some(url), false) = (self.url(), crate::diagreport::queued(&self.data_dir).is_empty()) {
                 let (data, install, key, busy) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.diag_busy.clone());
@@ -2349,10 +2381,18 @@ static HANDLE: OnceLock<Handle> = OnceLock::new();
 /// setting.
 static DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether the player sends diagnostic reports (on unless switched off): pictures of the game,
-/// the logs, the reports of names, maps, loot and stores, the records of the market reading.
+/// Whether the player lets the tracker make diagnostic reports (on unless switched off): pictures
+/// of the game, the logs, the reports of names, maps, loot and stores, the records of the market
+/// reading. They wait at home and go only while the market server asks for them
+/// ([`debug_sending`]).
 pub fn diagnostics() -> bool {
     DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the diagnostic reports go to the market server now: the player lets them be made and
+/// the server's operator looks for a fault with this tracker (`debugreq::requested`).
+pub fn debug_sending() -> bool {
+    diagnostics() && crate::debugreq::requested()
 }
 
 /// Starts the market thread (once per process).
@@ -2466,9 +2506,10 @@ pub fn market_report(r: crate::marketreport::MarketReport) {
 /// A record of the market reading (`marketrec::of_market`) goes to the server: what the
 /// client's market reading looked at and made of it, to check on the server PC that every row of
 /// every store came through (`examples/marktbilanz.rs`). The engine never waits: a full channel
-/// leaves the record home. Only while the player sends diagnostic reports.
+/// leaves the record home. Only while the server asks for the debug data ([`debug_sending`]);
+/// nothing of them is kept for later.
 pub fn recording(rec: crate::marketrec::ScanRecord) {
-    if !diagnostics() {
+    if !debug_sending() {
         return;
     }
     if let Some(h) = HANDLE.get() {

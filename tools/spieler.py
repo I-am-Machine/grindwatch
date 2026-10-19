@@ -12,10 +12,23 @@ is opened read-only while the server runs.
 
 When the user names a player with a problem, this is the first look: what the player's own
 tracker saw, before any theory.
+
+Since 1.3.226 the trackers send their debug data (logs, diagnostic pictures, reports, records of
+the market reading) only while the operator asks for them (src/debugreq.rs): ask first, the
+tracker hears it on its update line within seconds, sends what waits (its logs, its newest
+pictures and reports) and keeps sending until the end:
+
+    python tools/spieler.py Zantetzu --anfordern        (2 hours)
+    python tools/spieler.py Zantetzu --anfordern 6
+    python tools/spieler.py Zantetzu --beenden
+    python tools/spieler.py alle --anfordern 1          (every tracker, sparingly)
+
+The wishes live in fehlersuche.json next to the database (installation -> end, local time).
 """
 
 import argparse
 import datetime
+import json
 import os
 import re
 import sqlite3
@@ -23,6 +36,39 @@ import sys
 
 ROOT = os.path.join(os.environ.get("APPDATA", ""), "Grindwatch")
 REPORT_DIRS = ["namen-meldungen", "markt-meldungen", "map-meldungen", "loot-meldungen"]
+WISHES = os.path.join(ROOT, "fehlersuche.json")
+TIME = "%Y-%m-%d %H:%M"
+
+
+def load_wishes():
+    """fehlersuche.json without the searches that are over."""
+    try:
+        with open(WISHES, encoding="utf-8-sig") as f:
+            wishes = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    now = datetime.datetime.now()
+    out = {}
+    for k, v in wishes.items():
+        try:
+            if datetime.datetime.strptime(v[:16], TIME) > now:
+                out[k] = v
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def save_wishes(wishes):
+    tmp = WISHES + ".neu"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(wishes, f, indent=2)
+    os.replace(tmp, WISHES)
+
+
+def wish_of(wishes, install):
+    """The end of the search the operator asked of `install` (also by "alle" or its start)."""
+    ends = [v for k, v in wishes.items() if k == "alle" or install.lower().startswith(k.lower())]
+    return max(ends) if ends else None
 
 
 def read(path, limit=None):
@@ -74,8 +120,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name", help="Charaktername (oder ein Teil davon)")
     ap.add_argument("--tage", type=int, default=2, help="wie viele Tage zurück (Standard 2)")
+    ap.add_argument("--anfordern", type=float, nargs="?", const=2.0, metavar="STUNDEN",
+                    help="Diagnose-Daten dieser Installationen anfordern (Standard 2 Stunden)")
+    ap.add_argument("--beenden", action="store_true", help="die Fehlersuche bei ihnen beenden")
     a = ap.parse_args()
     want = a.name.lower()
+    if want == "alle" and (a.anfordern or a.beenden):
+        wishes = load_wishes()
+        if a.beenden:
+            wishes.pop("alle", None)
+            print("Fehlersuche bei allen Trackern beendet (einzeln angefragte laufen weiter).")
+        else:
+            wishes["alle"] = (datetime.datetime.now() + datetime.timedelta(hours=a.anfordern)).strftime(TIME)
+            print(f"Alle Tracker senden ihre Diagnose-Daten bis {wishes['alle']}.")
+        save_wishes(wishes)
+        return
 
     installs = {}  # install -> set of names
 
@@ -121,10 +180,31 @@ def main():
 
     if not installs:
         print(f"Kein Tracker hat in den letzten {a.tage} Tagen einen Char „{a.name}“ genannt.")
+        if a.anfordern:
+            print("Nichts angefordert. Ohne Marktzeilen und alte Meldungen ist die Installation unbekannt:"
+                  " kurz alle anfragen (python tools/spieler.py alle --anfordern 1) und dann erneut suchen.")
         return
+    wishes = load_wishes()
+    if a.anfordern or a.beenden:
+        end = (datetime.datetime.now() + datetime.timedelta(hours=a.anfordern or 0)).strftime(TIME)
+        for install in installs:
+            if a.beenden:
+                wishes.pop(install, None)
+            else:
+                wishes[install] = end
+        save_wishes(wishes)
+        if a.beenden:
+            print(f"Fehlersuche beendet bei {len(installs)} Installation(en); sie senden nichts mehr.")
+        else:
+            print(f"Angefordert bis {end} bei {len(installs)} Installation(en). Der Tracker hört es auf seiner"
+                  " Update-Leitung binnen Sekunden und schickt dann Protokolle, die letzten Bilder und Meldungen;"
+                  " danach dieses Skript erneut aufrufen.")
     for install, names in sorted(installs.items()):
         print("=" * 100)
         print(f"Installation {install}: {', '.join(sorted(names))}")
+        until = wish_of(wishes, install)
+        print(f"  Fehlersuche: angefordert bis {until}" if until else
+              "  Fehlersuche: nicht angefordert, der Tracker sendet keine Diagnose-Daten (--anfordern)")
         if db:
             row = db.execute("SELECT version, auto, last_seen FROM installs WHERE install = ?", (install,)).fetchone()
             if row:

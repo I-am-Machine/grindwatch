@@ -43,6 +43,10 @@
 //!   with the key like prices; kept in `markt-aufnahmen/<install>/<day>/` next to the database as
 //!   the test mode keeps a recording, so the replay and the balance of `examples/marktbilanz.rs`
 //!   run on it. Bodies up to [`RECORDING_BODY`]; the oldest days go beyond [`RECORDINGS_CAP`].
+//! - The debug data (name and market reports, records of the market reading, logs, diagnostic
+//!   pictures) are taken only from installations the operator asks them of in
+//!   `fehlersuche.json` next to the database (see [`crate::debugreq`]); the update line tells the
+//!   tracker in `X-Grindwatch-Debug`. Unasked, they are refused the way older trackers drop them.
 //! - `GET /api/v1/health`.
 //! - Not asked for but sent: every offer stored, changed or removed goes to the sites listed in
 //!   `markt-weitergabe.json` next to the database (see [`crate::partnerfeed`], `docs/weitergabe.md`).
@@ -2616,6 +2620,8 @@ struct Shared {
     logs_dir: Option<PathBuf>,
     /// Where the diagnostic pictures of the trackers go (`diagreport`).
     diag_dir: Option<PathBuf>,
+    /// Whom the operator asks for debug data (`debugreq::FILE` next to the database).
+    debug: crate::debugreq::Book,
     on_stored: Option<OnStored>,
 }
 
@@ -2653,6 +2659,7 @@ impl Server {
             recordings_bytes: Mutex::new(None),
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
             diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
+            debug: crate::debugreq::Book::new(opts.db.parent()),
             on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
@@ -2779,15 +2786,22 @@ struct Response {
     body: Vec<u8>,
     content_type: &'static str,
     retry_after: Option<u64>,
+    /// Seconds the asking tracker sends its debug data (`debugreq::HEADER`, update line only).
+    debug: Option<u64>,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None }
     }
 
     fn file(body: Vec<u8>, content_type: &'static str) -> Self {
-        Self { status: 200, body, content_type, retry_after: None }
+        Self { status: 200, body, content_type, retry_after: None, debug: None }
+    }
+
+    /// The answer of an update line: nothing but the headers.
+    fn line(debug: Option<u64>) -> Self {
+        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug }
     }
 
     fn error(status: u16, msg: &str) -> Self {
@@ -2916,10 +2930,14 @@ impl Drop for Line<'_> {
 /// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
 /// the new one. A tracker that says which version it knows as tested here (`tested`, empty for
 /// none; from 1.3.127) is answered as soon as that changes too, with the tested one in
-/// `update::READY_HEADER`.
+/// `update::READY_HEADER`. Every answer names the seconds the tracker sends its debug data in
+/// `debugreq::HEADER` while the operator asks for them; a tracker that says whether it sends them
+/// (`debug`, from 1.3.226) is answered as soon as that should change.
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
     let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
+    let debug = || req.param("install").and_then(|i| shared.debug.left(i));
+    let sends = req.param("debug").map(|d| d == "1");
     // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
     // list of trackers on this PC's market page.
     if let Some(install) = req.param("install") {
@@ -2933,7 +2951,7 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         }
     }
     if line_locks_window(req.param("mine")) {
-        return Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None };
+        return Response::line(None);
     }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
@@ -2944,9 +2962,21 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         if knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
             break;
         }
+        if sends.is_some_and(|s| s != debug().is_some()) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
+    Response::line(debug())
+}
+
+/// Debug data from an installation the operator does not ask them of (`debugreq`): refused with
+/// `status`, chosen by how the trackers up to 1.3.225 take it, which send them unasked. 400 drops
+/// a name or market report, the logs and a diagnostic picture without another try (anything else
+/// would send the same picture again every 15 seconds); 404 clears the records of the market
+/// reading waiting there and holds the next ones back for an hour.
+fn unasked(shared: &Shared, install: &str, status: u16) -> Option<Response> {
+    shared.debug.left(install).is_none().then(|| Response::error(status, "nicht angefordert"))
 }
 
 /// The versions taken back (`update::BANNED`, 1.3.109 and 1.3.110) hold a lock of their window
@@ -3179,6 +3209,9 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     }
     if let Some(v) = tested {
         head.push_str(&format!("{}: {}\r\n", crate::update::READY_HEADER, v));
+    }
+    if let Some(s) = r.debug {
+        head.push_str(&format!("{}: {}\r\n", crate::debugreq::HEADER, s));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -3544,6 +3577,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("namereport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3565,6 +3601,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("marketreport:{}:{}", r.reason, r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3598,6 +3637,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(c) => c,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &up.install, 404) {
+                return no;
+            }
             if let Err(w) = take(format!("recording:{}", up.install), 1.0, RECORDINGS_PER_MIN, RECORDINGS_PER_MIN / 60.0) {
                 return Response::limited(w);
             }
@@ -3633,6 +3675,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(why) = r.check() {
                 return Response::error(400, why);
             }
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("logreport:{}", r.install), 1.0, 6.0, 6.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3654,6 +3699,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("diagreport:{}", r.install), 1.0, 30.0, 30.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3721,6 +3769,14 @@ mod tests {
         Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME, on_stored: None, on_feed: None }
     }
 
+    /// The operator asks `who` (an installation, its start or "alle") for its debug data, until
+    /// far ahead (`debugreq::FILE` next to the database `db`).
+    fn ask(db: &std::path::Path, who: &str) {
+        let dir = db.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(crate::debugreq::FILE), format!("{{\"{who}\": \"2099-01-01 00:00\"}}")).unwrap();
+    }
+
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
         Observation { item: item.into(), price, amount: Some(2), kind, map: Some("prontera".into()), server: None, shop: None, merchant: Some("Annex".into()), affixes: Vec::new(), cards: Vec::new(), source: String::new(), checked: true, enchants: None, slots: None, pos: None, seen_at: chrono::Utc::now().timestamp() - ago, reader: None }
     }
@@ -3767,6 +3823,7 @@ mod tests {
     fn name_reports_are_kept_next_to_the_database() {
         let o = opts("namereport", "geheim", Limits::default());
         let dir = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let img = crate::imageops::Rgba { w: 250, h: 150, data: vec![255; 250 * 150 * 4] };
@@ -3779,6 +3836,9 @@ mod tests {
         };
         assert_eq!(post(&r, "falsch"), 401);
         assert_eq!(post(&crate::namereport::NameReport { what: "bild".into(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for it");
+        assert!(!dir.exists());
+        ask(&db, "test-install-1");
         assert_eq!(post(&r, "geheim"), 200);
         let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert_eq!(files.len(), 2, "{files:?}");
@@ -3792,6 +3852,86 @@ mod tests {
         assert_eq!(post(&r, "geheim"), 429);
         assert_eq!(get(&url, "/api/v1/name-report").status, 405);
         s.stop();
+    }
+
+    /// The update line names the seconds a tracker sends its debug data while the operator asks
+    /// for them (`debugreq`), and answers at once when the tracker believes otherwise: a search
+    /// begun or ended reaches it within a moment, not after the line's 55 seconds.
+    #[test]
+    fn the_update_line_tells_whom_the_operator_asks() {
+        let o = opts("debugline", "", Limits::default());
+        let db = o.db.clone();
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let mine = env!("CARGO_PKG_VERSION");
+        let line = |install: &str, sends: bool| {
+            let t = Instant::now();
+            let r = get(&url, &format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install={install}&auto=1&debug={}", if sends { 1 } else { 0 }));
+            assert_eq!(r.status, 204);
+            (r.debug, t.elapsed())
+        };
+        ask(&db, "b382af66");
+        let (debug, took) = line("b382af6668ba9c4b", false);
+        assert!(took < Duration::from_secs(5), "answered at once: {took:?}");
+        assert_eq!(debug, Some(crate::debugreq::MAX_SECS as u64), "asked, a week at most");
+        let (debug, took) = line(INSTALL, true);
+        assert!(took < Duration::from_secs(5) && debug.is_none(), "another one is not asked: told at once ({took:?})");
+        // A tracker that knows it is asked waits; the search ends: answered within a moment.
+        let srv_db = db.clone();
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            std::fs::write(srv_db.parent().unwrap().join(crate::debugreq::FILE), "{}").unwrap();
+        });
+        let (debug, took) = line("b382af6668ba9c4b", true);
+        end.join().unwrap();
+        assert!(debug.is_none() && took >= Duration::from_secs(2) && took < Duration::from_secs(10), "{debug:?} after {took:?}");
+        s.stop();
+    }
+
+    /// Unasked, the tracker keeps its debug data at home: the name report and the diagnostic
+    /// picture wait, no log goes. Once the server asks, what waits goes at once, the logs as
+    /// they are.
+    #[test]
+    fn the_tracker_sends_its_debug_data_only_when_asked() {
+        let o = opts("worker_asked", "k", Limits::default());
+        let base = o.db.parent().unwrap().to_path_buf();
+        ask(&o.db, "alle");
+        let srv = Server::start(o).unwrap();
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_asked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("debug")).unwrap();
+        std::fs::write(dir.join("gewicht-protokoll.csv"), "20.10.2026;01:12:00;Kasuu;Nordfeld Cave 2F;an;100;5800;1,7\r\n").unwrap();
+        crate::logreport::skip(&dir);
+        let r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_DAY, 1, (640, 480), &["Char: Tester".to_string()]);
+        crate::diagreport::queue(&dir, r, None, chrono::Local::now()).unwrap();
+        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| false);
+        let png = crate::imageops::png_bytes_rgba(64, 8, &[30; 64 * 8 * 4]).unwrap();
+        w.command(market::Cmd::NameReport(crate::namereport::NameReport::new((1024, 768), "zeile", &["Zeile über der HP-Leiste: keine Zeile".to_string()], &png)));
+        let count = |d: &str| walk(&base.join(d));
+        for _ in 0..3 {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!((count(crate::namereport::DIR), count(crate::diagreport::DIR), count(crate::logreport::DIR)), (0, 0, 0), "unasked: nothing goes");
+        assert_eq!(crate::diagreport::queued(&dir).len(), 1, "the picture waits at home");
+        w.set_asked(|| true);
+        let t = Instant::now();
+        while (count(crate::namereport::DIR) == 0 || count(crate::diagreport::DIR) == 0 || count(crate::logreport::DIR) == 0) && t.elapsed() < Duration::from_secs(20) {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(count(crate::namereport::DIR) > 0 && count(crate::diagreport::DIR) > 0, "asked: what waited goes at once");
+        assert!(count(crate::logreport::DIR) > 0, "and the logs as they are, though nothing changed since they last counted as sent");
+        assert!(crate::diagreport::queued(&dir).is_empty());
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files under `dir`, in all its folders.
+    fn walk(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| if e.path().is_dir() { walk(&e.path()) } else { 1 }).sum()
     }
 
     /// The list of trackers: the update line names version and switch, uploads name the
@@ -3872,6 +4012,7 @@ mod tests {
     fn tracker_logs_are_kept_next_to_the_database() {
         let o = opts("logreport", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::logreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let market: String = (0..6000).map(|i| format!("17.10. 11:11:{:02}  Kasuu (Prontera Market Street)  Verkaufsstand: Händler Nr{i} (Pixel), 3 Zeilen, 1 neu\r\n", i % 60)).collect();
@@ -3886,6 +4027,9 @@ mod tests {
         let mut bad = r.clone();
         bad.files.push(file("config.json", "{}"));
         assert_eq!(post(&bad, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for them");
+        assert!(!root.exists());
+        ask(&db, "alle");
         assert_eq!(post(&r, "geheim"), 200);
         let day = root.join("test-install-3").join(chrono::Local::now().format("%Y-%m-%d").to_string());
         let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
@@ -3903,6 +4047,7 @@ mod tests {
     fn diagnostic_pictures_are_kept_next_to_the_database() {
         let o = opts("diagreport", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::diagreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         // Noise compresses badly: a picture of 1920 x 400 is several megabytes as PNG.
@@ -3928,6 +4073,12 @@ mod tests {
         let mut bad = r.clone();
         bad.reason = "sonstwas".into();
         assert_eq!(post(&bad, "geheim"), 400);
+        // Unasked: refused so that a tracker up to 1.3.225 drops the picture, never sends it again.
+        assert_eq!(post(&r, "geheim"), 400);
+        ask(&db, "0123456789");
+        assert_eq!(post(&r, "geheim"), 400, "another installation asked");
+        assert!(!root.exists());
+        ask(&db, "cbedea42");
         assert_eq!(post(&r, "geheim"), 200);
         let day = root.join("cbedea42f6efa6f2").join(chrono::Local::now().format("%Y-%m-%d").to_string());
         let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
@@ -3947,6 +4098,7 @@ mod tests {
         let o = opts("marketreport", "geheim", Limits::default());
         let o_dir = o.db.parent().unwrap().to_path_buf();
         let dir = o_dir.join(crate::marketreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let state = ["Map: keine frisch gelesen".to_string()];
@@ -3959,6 +4111,9 @@ mod tests {
         };
         assert_eq!(post(&r, "falsch"), 401);
         assert_eq!(post(&crate::marketreport::MarketReport { log: Vec::new(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for it");
+        assert!(!dir.exists());
+        ask(&db, "alle");
         assert_eq!(post(&r, "geheim"), 200);
         let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert_eq!(files.len(), 1, "text only, no picture: {files:?}");
@@ -4018,6 +4173,7 @@ mod tests {
         let o = opts("recording", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::marketrec::UPLOAD_DIR);
         let _ = std::fs::remove_dir_all(&root);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         // A picture larger than the 512 KB of other requests.
@@ -4052,6 +4208,10 @@ mod tests {
         bad.files[1].name = "../markt.sqlite".into();
         assert_eq!(post(vec![bad], "geheim"), 400);
         assert_eq!(post(Vec::new(), "geheim"), 413);
+        // Unasked: refused so that a tracker up to 1.3.225 drops what waits and pauses an hour.
+        assert_eq!(post(vec![rec.clone()], "geheim"), 404);
+        assert!(!root.exists());
+        ask(&db, INSTALL);
         assert_eq!(post(vec![rec.clone()], "geheim"), 200);
         let day = root.join(INSTALL).join(chrono::Local::now().format("%Y-%m-%d").to_string());
         assert_eq!(std::fs::read(day.join(format!("{stem}_panel.png"))).unwrap(), png);
@@ -6153,12 +6313,14 @@ mod tests {
     fn the_tracker_sends_a_name_report() {
         let o = opts("worker_namereport", "k", Limits::default());
         let reports = o.db.parent().unwrap().join(crate::namereport::DIR);
+        ask(&o.db, "alle");
         let srv = Server::start(o).unwrap();
         let url = format!("http://{}", srv.addr());
         let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_namereport_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = crate::config::MarketConfig { server_url: url, upload_key: "k".into(), ..Default::default() };
         let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| true);
         let install = w.state().lock().unwrap().cfg.install_id.clone();
         let img = crate::imageops::Rgba { w: 640, h: 48, data: vec![30; 640 * 48 * 4] };
         let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
@@ -6182,6 +6344,8 @@ mod tests {
         assert!(old.diagnostics, "on unless switched off");
         let o = opts("worker_diag_off", "k", Limits::default());
         let names = o.db.parent().unwrap().join(crate::namereport::DIR);
+        // Asked by the server: only the player's switch holds them back.
+        ask(&o.db, "alle");
         let srv = Server::start(o).unwrap();
         let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_diag_off_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6192,6 +6356,7 @@ mod tests {
         picture();
         let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
         let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| true);
         assert_eq!(crate::diagreport::queued(&dir).len(), 1, "on: the picture waits for the server");
         let off = crate::config::MarketConfig { diagnostics: false, ..w.state().lock().unwrap().cfg.clone() };
         w.command(market::Cmd::Config(off.clone()));

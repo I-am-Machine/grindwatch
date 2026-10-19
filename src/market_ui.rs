@@ -146,9 +146,9 @@ fn npc_differs(zeny: f64, npc: f64) -> bool {
     (zeny - npc).abs() > 0.005 * npc.max(1.0)
 }
 
-/// What the diagnostic reports send, on hover of their switch.
+/// What the diagnostic reports send, and when, on hover of their switch.
 fn diagnostics_note() -> &'static str {
-    tr!("Hilft, Fehler des Trackers zu finden. Gesendet werden an den Marktserver: Bilder des Spielfensters, wenn der Tracker es falsch zu lesen scheint, und einmal am Tag eins pro Char; die Protokolle des Trackers; Meldungen zu Namen, Maps, Beute und Shops, die er nicht lesen kann, mit Ausschnitten des Spielbilds; die Aufnahmen des Markt-Lesens. Darauf ist zu sehen, was das Spiel zeigt, auch Namen anderer Spieler und der Chat. Das sieht nur der Betreiber des Marktservers, andere Spieler nie, und kein Bild, solange ein anderes Fenster vor dem Spiel liegt. Aus: nichts davon wird gemacht oder gesendet. Die Preise aus Shops gehen weiter, die Map-Werte, solange sie geteilt werden.")
+    tr!("Hilft, Fehler des Trackers zu finden. Normalerweise bleibt das alles auf deinem PC (nur die letzten Bilder und Meldungen werden aufgehoben). Erst wenn der Betreiber des Marktservers mit dir einen Fehler sucht und dafür deinen Tracker anfragt, gehen bis zum Ende der Suche an den Marktserver: Bilder des Spielfensters, wenn der Tracker es falsch zu lesen scheint, und eins pro Char am Tag; die Protokolle des Trackers; Meldungen zu Namen, Maps, Beute und Shops, die er nicht lesen kann, mit Ausschnitten des Spielbilds; die Aufnahmen des Markt-Lesens. Darauf ist zu sehen, was das Spiel zeigt, auch Namen anderer Spieler und der Chat. Das sieht nur der Betreiber des Marktservers, andere Spieler nie, und kein Bild, solange ein anderes Fenster vor dem Spiel liegt. Aus: nichts davon wird gemacht oder gesendet, auch nicht auf Anfrage. Die Preise aus Shops gehen immer, die Map-Werte, solange sie geteilt werden.")
 }
 
 fn maps_note() -> &'static str {
@@ -1454,7 +1454,8 @@ impl App {
     }
 
     /// The switch for the diagnostic reports, in the footer beside "Auto-Update": on unless the
-    /// player turns it off (`MarketConfig::diagnostics`).
+    /// player turns it off (`MarketConfig::diagnostics`); beside it, while the market server asks
+    /// this tracker for them (`debugreq`), that a search for a fault runs.
     pub(super) fn diagnostics_toggle(&mut self, ui: &mut egui::Ui) {
         let mut on = market::diagnostics();
         let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Diagnose")).font(reg(11.5)).color(MUTED));
@@ -1463,6 +1464,10 @@ impl App {
                 cfg.diagnostics = on;
                 market::set_config(cfg);
             }
+        }
+        if market::debug_sending() {
+            ui.label(RichText::new(tr!("Fehlersuche läuft")).font(reg(11.5)).color(WARN))
+                .on_hover_text(tr!("Der Betreiber des Marktservers sucht gerade mit dir einen Fehler: Bis zum Ende der Suche gehen die Diagnose-Daten an den Marktserver."));
         }
     }
 

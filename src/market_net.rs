@@ -46,6 +46,9 @@ pub struct Reply {
     /// The same once it is tested on the server's PC (`update::READY_HEADER`), for automatic
     /// updates.
     pub tested: Option<String>,
+    /// Seconds this tracker sends its debug data, as the update line's answer names them
+    /// (`debugreq::HEADER`).
+    pub debug: Option<u64>,
 }
 
 /// The parts of an http(s) URL WinHTTP wants separately.
@@ -239,6 +242,7 @@ mod transport {
             let retry_after = text_header(req.0, "Retry-After").and_then(|v| v.parse().ok());
             let version = text_header(req.0, crate::update::VERSION_HEADER);
             let tested = text_header(req.0, crate::update::READY_HEADER);
+            let debug = crate::debugreq::parse_header(text_header(req.0, crate::debugreq::HEADER).as_deref());
             let mut out = Vec::new();
             let mut buf = [0u8; 8192];
             loop {
@@ -249,7 +253,7 @@ mod transport {
                 }
                 out.extend_from_slice(&buf[..n as usize]);
             }
-            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested })
+            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested, debug })
         }
     }
 }
@@ -302,8 +306,9 @@ mod transport {
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse().ok());
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let (version, tested) = (header(crate::update::VERSION_HEADER), header(crate::update::READY_HEADER));
+        let debug = crate::debugreq::parse_header(header(crate::debugreq::HEADER).as_deref());
         let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
-        Ok(Reply { status, body, retry_after, version, tested })
+        Ok(Reply { status, body, retry_after, version, tested, debug })
     }
 }
 

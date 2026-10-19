@@ -598,11 +598,13 @@ fn toggles_moved_in_the_zero_look_tell_autohunt() {
 /// toggles hidden for three seconds, again and again: a busy PC looks at a window only every few
 /// seconds; never long enough for a lobby state): the tracker sends that very picture, with what each reader saw
 /// in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as Zantetzu's should
-/// have on 17.10.2026 instead of a screenshot by hand.
+/// have on 17.10.2026 instead of a screenshot by hand. Only while the server's operator asks for
+/// the debug data (`debugreq`): here every tracker, as `fehlersuche.json` beside the database says.
 #[test]
 fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("diagnose");
+    std::fs::write(p.db.parent().unwrap().join(grindwatch::debugreq::FILE), r#"{"alle": "2099-01-01 00:00"}"#).unwrap();
     let game = classic_cave_toggles_moved();
     let mut hidden = game.clone();
     let cover = Rgba { w: 140, h: 60, data: [58u8, 40, 30, 255].repeat(140 * 60) };

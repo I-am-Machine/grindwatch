@@ -6353,20 +6353,23 @@ impl Engine {
         watch.position = coords.map(|(_, xy)| xy);
         let position = watch.position;
         let capture = self.shop_saves.0 < SHOP_SAVES && now - self.shop_saves.1 >= 60.0;
-        // Every scan is recorded (`grindwatch::marketrec`): the records of the market go to the
-        // server on every tracker (`marketrec::of_market`; the players are beta testers), to
-        // check there that every row of every store came through. In the test mode for the market
-        // reading (`debug/markt-test.flag`, looked for every few seconds only) all records go to
-        // `debug/markt-test/` as a walk to replay (`examples/walkreplay.rs`) as well. A client's
-        // recording begins with its first scan, its test mode's with its first scan in it
-        // (resumed when its market reading ran before).
+        // The scans are recorded (`grindwatch::marketrec`) while the market server asks this
+        // tracker for its debug data (`grindwatch::debugreq`): the records of the market go to
+        // the server (`marketrec::of_market`), to check there that every row of every store came
+        // through. In the test mode for the market reading (`debug/markt-test.flag`, looked for
+        // every few seconds only) all records go to `debug/markt-test/` as a walk to replay
+        // (`examples/walkreplay.rs`). A client's recording begins with its first scan recorded,
+        // its test mode's with its first scan in it (resumed when its market reading ran before).
         if self.market_test.1.is_none_or(|t: f64| now - t >= 5.0) {
             self.market_test = (data_dir().join("debug").join("markt-test.flag").exists(), Some(now));
             if !self.market_test.0 {
                 self.market_testing.clear();
             }
         }
-        let begins = if !watch.dev {
+        let record = self.market_test.0 || grindwatch::market::debug_sending();
+        let begins = if !record {
+            None
+        } else if !watch.dev {
             Some(false)
         } else if self.market_test.0 && !self.market_testing.contains(&id) {
             Some(known)
@@ -6376,7 +6379,7 @@ impl Engine {
         if self.market_test.0 {
             self.market_testing.insert(id);
         }
-        watch.dev = true;
+        watch.dev = record;
         // A store or the Shop Search being looked at before the scan: its records go to the
         // server, unless the store is the player's own.
         let (at_store, own) = (watch.at_store(), watch.at_own_store());

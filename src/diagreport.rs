@@ -1,8 +1,10 @@
-//! Diagnostic pictures from every tracker to the market server: the whole picture of a game
+//! Diagnostic pictures from the trackers to the market server: the whole picture of a game
 //! window at a moment the tracker's reading of it looks wrong, with a sheet of what each reader
-//! saw in that very picture and what the tracker knew of the client. Players are beta testers:
-//! they go without asking, as the logs do (`logreport`). Only pictures of the game itself: none of
-//! a window read from the screen (another program may lie in front), none of a login screen.
+//! saw in that very picture and what the tracker knew of the client. Every tracker makes them and
+//! keeps the newest [`QUEUE_MAX`]; they go only while the market server asks it for its debug
+//! data (`debugreq`), as the logs do (`logreport`): until 1.3.225 they went without asking, over a
+//! gigabyte a day. Only pictures of the game itself: none of a window read from the screen
+//! (another program may lie in front), none of a login screen.
 //!
 //! Why: on 17.10.2026 Zantetzu's hunting character showed "Nicht im Spiel" in a dark cave. His
 //! logs told when, never why; the one picture that told it was a screenshot he sent by hand, and
@@ -16,7 +18,7 @@
 //! it playing (`REASON_DAY`), so every player's layout is known before something goes wrong.
 //!
 //! The engine puts a report into a queue in the data folder ([`queue`], the picture is made off
-//! its thread); the market worker sends what waits ([`send`]). The server keeps them in
+//! its thread); the market worker sends what waits ([`send`]) while asked. The server keeps them in
 //! `diagnose-meldungen/<installation>/<day>/<time>_<window>_<reason>.png/.txt` next to its
 //! database, at most [`CAP`] bytes and [`DAYS`] days; nothing of it goes to other players.
 
@@ -40,7 +42,7 @@ pub const DIR: &str = "diagnose-meldungen";
 pub const CAP: u64 = 6 << 30;
 pub const DAYS: i64 = 30;
 /// The queue in the tracker's data folder, and how many reports wait there at most (the oldest
-/// go first: a tracker without a server keeps a few, not a disk full).
+/// go first: a tracker nobody asks keeps the newest few, not a disk full).
 pub const QUEUE: &str = "debug/diagnose";
 pub const QUEUE_MAX: usize = 12;
 /// How long one sending may take.

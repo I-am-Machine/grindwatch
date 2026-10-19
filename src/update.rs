@@ -1165,13 +1165,15 @@ fn line_url(url: &str) -> Option<String> {
 /// One request of the update line: the version last heard of (`have`) and the one last heard of
 /// as tested (`tested`, empty for none: the server answers when either changes), and for the
 /// market server's list of trackers this one's version (`mine`), its installation and whether
-/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.127 `tested`).
-fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>) -> String {
+/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.127 `tested`), and
+/// whether it sends its debug data now (`debug`, see `debugreq`: the server answers at once when
+/// that should change; before 1.3.226 it ignores it).
+fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool) -> String {
     let enc = crate::market_net::enc;
     let tested = tested.map_or(String::new(), |t| t.to_string());
     let mut q = format!("{}?have={}&tested={}&mine={}", url, enc(&have.to_string()), enc(&tested), enc(&mine.to_string()));
     if let Some((install, auto)) = report {
-        q.push_str(&format!("&install={}&auto={}", enc(&install), if auto { 1 } else { 0 }));
+        q.push_str(&format!("&install={}&auto={}&debug={}", enc(&install), if auto { 1 } else { 0 }, if debug { 1 } else { 0 }));
     }
     q
 }
@@ -1199,10 +1201,12 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
             let s = updater.state();
             (s.report.clone(), s.tested.clone())
         };
-        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report), &[], LINE_HOLD + TIMEOUT);
+        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested()), &[], LINE_HOLD + TIMEOUT);
         // The version tested on the server's PC, as this answer names it: news too.
         let news = match &reply {
             Ok(r) if r.status == 200 || r.status == 204 => {
+                // Whether the server asks for the debug data (`debugreq`), in every answer.
+                crate::debugreq::heard(r.debug);
                 let now_tested = r.tested.as_deref().and_then(Version::parse);
                 let changed = now_tested != tested;
                 // The server answers: an install that gave up while it was out of reach may go
@@ -1482,17 +1486,18 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
 mod tests {
     use super::*;
 
-    /// The update line names the tracker's own version, and once known its installation and
-    /// the switch; the version last heard of stays apart.
+    /// The update line names the tracker's own version, and once known its installation, the
+    /// switch and whether it sends its debug data now; the version last heard of stays apart.
     #[test]
     fn the_update_line_says_who_asks() {
         let v = |s: &str| Version::parse(s).unwrap();
         let url = "https://x.example/api/v1/update/wait";
-        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108");
+        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108");
         assert_eq!(
-            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true))),
-            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1"
+            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false),
+            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1&debug=0"
         );
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true).ends_with("&auto=0&debug=1"));
     }
 
     /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.
