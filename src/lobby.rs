@@ -58,7 +58,36 @@ const DARK_MEAN: f64 = 24.0;
 
 /// Whether the frame shows any part of the in-game HUD.
 pub fn hud_visible(frame: &Rgba) -> bool {
-    vitals_or_strip(frame) || hud::map_label_box(frame).is_some() || hud::find_autohunt_icon(frame).is_some()
+    vitals_or_strip(frame) || hud::map_label_box(frame).is_some() || hud::find_autohunt_icon(frame).is_some() || classic_hud(frame)
+}
+
+/// The classic look's own parts of the HUD: the minimap (its magnifier, or the coordinates under
+/// its usual place) or the Basic Information window. The classic look has neither the Zero look's
+/// HP lines nor its map box, and with the autohunt toggles hidden or covered (the inventory over
+/// them, an NPC's dialog, a player who keeps them closed) nothing else told the game: 31 pictures
+/// from eight PCs (18./19.10.2026, 1.3.204 to 1.3.217) counted as a lobby screen with one of them
+/// in plain sight, one character "Nicht im Spiel" for 90 s while it stood in Orc Village with its
+/// inventory open. None of 62 real title, waiting and character select screens shows either. The
+/// minimap first: it is cheap and found in most pictures of the game.
+pub fn classic_hud(frame: &Rgba) -> bool {
+    classic_hud_at(frame, None)
+}
+
+/// [`classic_hud`], the place the Basic Information window had (`basic_at`, its origin) looked at
+/// before the whole picture: the search of every classic window takes 3 ms (1600 x 900) to 46 ms
+/// (2560 x 1353) on the diagnostic pictures, the one place 0.5 ms.
+pub fn classic_hud_at(frame: &Rgba, basic_at: Option<(i32, i32)>) -> bool {
+    let (bw, bh) = crate::basicinfo::SIZE;
+    crate::minimap::locate(frame).is_some()
+        || basic_at.is_some_and(|(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some())
+        || basic_information(frame).is_some()
+}
+
+/// Where the classic Basic Information window is (its origin, `basicinfo::FROM_BUTTON`): a window
+/// of the classic style whose title is the character window's in one of the client's languages.
+pub fn basic_information(frame: &Rgba) -> Option<(i32, i32)> {
+    let (bw, bh) = crate::basicinfo::SIZE;
+    crate::basicinfo::windows(frame).into_iter().find(|&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some())
 }
 
 /// The cheap HUD checks: readable HP/SP lines or the EXP strip, which most frames of a running
@@ -87,14 +116,15 @@ pub fn mean_brightness(frame: &Rgba) -> f64 {
 }
 
 /// The picture of a client that is out of the game: no HUD at all, not the dark fade of a map
-/// change nor a picture on its way there (`hud::dimmed`), and not a loading screen. One such
-/// frame proves little (a single odd frame); the engine waits [`START_SECS`] before it counts.
+/// change nor a picture on its way there (`hud::dimmed`), not a loading screen, and not the world
+/// map over the game (`hud::world_map`). One such frame proves little (a single odd frame); the
+/// engine waits [`START_SECS`] before it counts.
 pub fn out_of_game(frame: &Rgba) -> bool {
     // Cheapest first: fades and loading screens come with every teleport.
     if frame.w < 400 || frame.h < 300 || vitals_or_strip(frame) || mean_brightness(frame) < DARK_MEAN || hud::dimmed(frame) || hud::loading_bar(frame).is_some() {
         return false;
     }
-    hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none()
+    hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none() && !hud::world_map(frame) && !classic_hud(frame)
 }
 
 /// What each check of the game's HUD sees in `frame`, one line each in German, for the
@@ -112,9 +142,14 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
     let toggles = |t: Option<hud::AutoHuntIcon>| {
         t.map_or("nicht gefunden".to_string(), |t| format!("bei x {} y {}, {}", t.x, t.y, if t.state == hud::AutoHunt::On { "an" } else { "aus" }))
     };
-    let (bw, bh) = crate::basicinfo::SIZE;
     let windows = crate::basicinfo::windows(frame);
-    let basic = windows.iter().find(|&&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some());
+    let basic = basic_information(frame);
+    let (left, right, top, bottom) = hud::white_edges(frame);
+    let edges = if (left, right, top, bottom) == (0, 0, 0, 0) {
+        "keiner".to_string()
+    } else {
+        format!("links {left}, rechts {right}, oben {top}, unten {bottom} px")
+    };
     vec![
         format!("Bild {} x {}, Helligkeit {:.0} (unter {DARK_MEAN:.0}: Abblende eines Mapwechsels)", frame.w, frame.h, mean_brightness(frame)),
         format!(
@@ -123,6 +158,8 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
             yes(hud::dimmed(frame)),
             hud::loading_bar(frame).map_or("nein".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))
         ),
+        format!("Weißer Rand des Fensters (bleibt in der Blende weiß, zählt nicht): {edges}"),
+        format!("Weltkarte offen: {}", yes(hud::world_map(frame))),
         format!("Zero-Kopfzeile (Lv. und Name aus den Pixeln): {}", header.map_or("nicht lesbar".to_string(), |(l, n)| format!("Lv.{l} „{n}“"))),
         format!("Zero-HP/SP-Zeilen oben links: HP {}, SP {}", vital(hp), vital(sp)),
         format!("Zero-EXP-Leiste unten: {}", yes(strip)),
@@ -135,7 +172,11 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
             crate::minimap::locate(frame).map_or("nicht gefunden".to_string(), |(x, y)| format!("bei x {x} y {y}")),
             crate::minimap::coordinates(frame).map_or("nicht gelesen".to_string(), |(_, (x, y))| format!("{x}, {y}"))
         ),
-        format!("Ohne gemerkte Stellen: Ladebild {}, außerhalb des Spiels {}", yes(hud::is_loading_screen(frame)), yes(out_of_game(frame))),
+        format!(
+            "Ohne gemerkte Stellen: Ladebild {}, außerhalb des Spiels {}",
+            yes(hud::is_loading_screen(frame) && !hud::world_map(frame) && !classic_hud(frame)),
+            yes(out_of_game(frame))
+        ),
     ]
 }
 

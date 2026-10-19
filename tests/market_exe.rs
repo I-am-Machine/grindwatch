@@ -594,19 +594,20 @@ fn toggles_moved_in_the_zero_look_tell_autohunt() {
     assert_eq!(c["map"], serde_json::json!("Geffen Field (gef_fild06)"), "{c}");
 }
 
-/// A playing character's window taken for a lobby screen for a moment (the dark cave above, its
-/// toggles hidden for three seconds, again and again: a busy PC looks at a window only every few
-/// seconds; never long enough for a lobby state): the tracker sends that very picture, with what each reader saw
-/// in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as Zantetzu's should
-/// have on 17.10.2026 instead of a screenshot by hand.
+/// A playing character's window taken for a lobby screen for a moment (the dark cave above, then
+/// for three seconds the title with "Please wait..." the client shows while it changes to another
+/// map server, a real picture of 19.10.2026, again and again: a busy PC looks at a window only
+/// every few seconds; never long enough for a lobby state): the tracker sends that very picture,
+/// with what each reader saw in it, to the server's `diagnose-meldungen` by itself (`diagreport`),
+/// as Zantetzu's should have on 17.10.2026 instead of a screenshot by hand. (Up to 1.3.217 the
+/// moment was the cave with its toggles covered; its Basic Information window and minimap tell
+/// the game since, see `lobby::classic_hud`.)
 #[test]
 fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("diagnose");
     let game = classic_cave_toggles_moved();
-    let mut hidden = game.clone();
-    let cover = Rgba { w: 140, h: 60, data: [58u8, 40, 30, 255].repeat(140 * 60) };
-    paste(&mut hidden, &cover, 540, 30);
+    let hidden = fixture("diag_lobby_bitte_warten.png");
     let mut frames = vec![game.clone(); 20];
     for _ in 0..8 {
         frames.extend(std::iter::repeat(hidden.clone()).take(3));
@@ -630,7 +631,13 @@ fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
 Markt-Protokoll:
 {}", p.log());
     let sheet = std::fs::read_to_string(&found[0]).unwrap();
-    for want in [format!("Char: {}", real("Bandito")), "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(), "Klassisches Basic-Information-Fenster: bei x ".to_string(), "Wieder im Spiel nach".to_string()] {
+    for want in [
+        format!("Char: {}", real("Bandito")),
+        "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(),
+        "Klassisches Basic-Information-Fenster: nicht gefunden".to_string(),
+        "Ohne gemerkte Stellen: Ladebild ja, außerhalb des Spiels ja".to_string(),
+        "Wieder im Spiel nach".to_string(),
+    ] {
         assert!(sheet.contains(&want), "{want}
 {sheet}");
     }

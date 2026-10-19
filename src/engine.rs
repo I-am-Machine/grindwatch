@@ -5414,7 +5414,22 @@ impl Engine {
             None => self.toggles_elsewhere(id, &frame, no_hud, now),
             corner => corner,
         };
-        let loading = no_hud && toggles.is_none();
+        // Nor the toggles (hidden, or covered by the inventory or an NPC's dialog): the classic
+        // look's minimap or Basic Information window tell the game (`lobby::classic_hud`); on
+        // 19.10.2026 a character in Orc Village counted "Nicht im Spiel" for 90 s with both shown.
+        let basic_at = self.clients.get(&id).and_then(|c| c.basic_at);
+        let loading = no_hud && toggles.is_none() && !lobby::classic_hud_at(&frame, basic_at);
+        // The world map over the whole client (the navigation, opened while the character walks):
+        // in the game, with nothing of it to read. Neither a lobby nor a loading screen; the
+        // client stays as it was until the map is closed (13 pictures from six PCs counted as a
+        // lobby screen on 18.10.2026).
+        if loading && hud::world_map(&frame) {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.last_scan = now;
+                c.dim_since = None;
+            }
+            return;
+        }
         // A picture the fade around a teleport dimmed (autohunt teleports all the time): the HUD
         // is in it, too dark for every check. It tells nothing, neither a lobby nor a loading
         // screen; the client is looked at again at the next tick, after the fade. Zantetzu's

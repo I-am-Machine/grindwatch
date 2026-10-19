@@ -89,11 +89,7 @@ pub fn find_game_windows() -> Vec<GameWindow> {
             return BOOL(1);
         }
         let title = String::from_utf16_lossy(&buf[..n as usize]);
-        let t = title.to_lowercase();
-        let browserish = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude"]
-            .iter()
-            .any(|b| t.contains(b));
-        if !t.starts_with("ragnarok") || browserish {
+        if !is_game_title(&title) {
             return BOOL(1);
         }
         // An Explorer window of a folder "Ragnarok…", a text file in Notepad or a browser tab
@@ -339,11 +335,26 @@ fn other_at(hwnd: isize, (px, py): (i32, i32), own_counts: bool) -> bool {
     }
 }
 
+/// Whether a window titled `title` may be the game: "Ragnarok…", and none of the programs that
+/// show such a title for something else: browsers, Explorer, Discord, editors, and video players
+/// with a recording of the game. A recording keeps the game window's name ("Ragnarok _ Zero
+/// Global 2026-10-18 21-29-41.mp4"); on 18./19.10.2026 one PC's tracker took VLC playing one for a
+/// client, read nothing in it and sent it as "nicht im Spiel" three times.
+pub fn is_game_title(title: &str) -> bool {
+    const OTHERS: [&str; 14] = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude", "vlc", "media player", "mpv", "potplayer"];
+    const VIDEOS: [&str; 8] = [".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".flv", ".ts"];
+    let t = title.to_lowercase();
+    let other = OTHERS.iter().any(|o| t.contains(o));
+    let video = t.split_whitespace().any(|w| VIDEOS.iter().any(|e| w.ends_with(e)));
+    t.starts_with("ragnarok") && !other && !video
+}
+
 /// Window classes of programs that show a "Ragnarok…" title without being the game: Explorer,
 /// Notepad, Chromium and Electron apps (Chrome, Edge, Discord, VS Code), Firefox, Store apps,
-/// consoles and terminals, and the stand-in Windows puts in front of a client that stopped
-/// responding ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window
-/// itself stays shown behind it).
+/// consoles and terminals, Qt programs (VLC: "Qt5QWindowIcon", by Qt version "Qt5152QWindowIcon"
+/// or "Qt6…"), and the stand-in Windows puts in front of a client that stopped responding
+/// ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window itself stays
+/// shown behind it).
 pub fn is_game_class(class: &str) -> bool {
     const OTHERS: [&str; 10] = [
         "Ghost",
@@ -357,7 +368,8 @@ pub fn is_game_class(class: &str) -> bool {
         "CASCADIA_HOSTING_WINDOW_CLASS",
         "Window Class",
     ];
-    !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
+    let qt = class.starts_with("Qt") && class.ends_with("QWindowIcon");
+    !qt && !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
 }
 
 /// How Windows presents the game window `hwnd`: whether it bitmap-stretches it (display scaling
@@ -403,5 +415,27 @@ mod tests {
         assert!(!is_game_class("Ghost"));
         assert!(!is_game_class("Chrome_WidgetWin_1"));
         assert!(is_game_class("Ragnarok"));
+    }
+
+    /// VLC playing a recording of the game: the recording keeps the game window's name, the
+    /// player's title starts with it. Neither title nor class is the game's; the game's own
+    /// titles stay.
+    #[test]
+    fn a_video_player_with_a_recording_is_no_game_window() {
+        for title in [
+            "Ragnarok _ Zero Global 2026-10-18 21-29-41.mp4 - VLC media player",
+            "Ragnarok _ Zero Global 2026-10-18 21-29-41.mp4",
+            "Ragnarok Zero Global.mkv - mpv",
+            "Ragnarok : Zero Global - Media Player",
+        ] {
+            assert!(!is_game_title(title), "{title}");
+        }
+        for title in ["Ragnarok : Zero Global", "Ragnarok", "Ragnarok : Zero Global (Keine Rückmeldung)"] {
+            assert!(is_game_title(title), "{title}");
+        }
+        assert!(!is_game_title("Chrome - Ragnarok Zero Wiki"));
+        for class in ["Qt5QWindowIcon", "Qt5152QWindowIcon", "Qt6QWindowIcon"] {
+            assert!(!is_game_class(class), "{class}");
+        }
     }
 }
