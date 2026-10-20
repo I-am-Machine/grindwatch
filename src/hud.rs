@@ -508,10 +508,69 @@ const NEAR_WHITE_MIN: usize = 400;
 /// Lobby-Bild noch nicht bestätigt"), in the Zero look as in the classic one (Zantetzu,
 /// 17.10.2026). Every picture of the game or of a lobby screen has something near white (the
 /// HUD's numbers, window bodies, texts: 58,000 pixels and more in every capture); a dimmed one has
-/// nothing above the factor times white.
+/// nothing above the factor times white. The white edges of a window larger than the game's
+/// picture (`white_edges`) stay white through the fade and are left out: with them, 22 pictures
+/// of the fade from four PCs (18./19.10.2026, 1.3.198 to 1.3.214) counted as a lobby screen.
 pub fn dimmed(frame: &Rgba) -> bool {
-    let samples = (0..frame.h).step_by(2).flat_map(|y| (0..frame.w).step_by(2).map(move |x| frame.px(x, y)));
+    let (left, right, top, bottom) = white_edges(frame);
+    let (x1, y1) = (frame.w - right, frame.h - bottom);
+    let samples = (top..y1).step_by(2).flat_map(|y| (left..x1).step_by(2).map(move |x| frame.px(x, y)));
     samples.filter(|&p| min_max(p).1 >= NEAR_WHITE).take(NEAR_WHITE_MIN).count() < NEAR_WHITE_MIN
+}
+
+/// Share of near-white pixels from which a column or row at the picture's edge is window area
+/// the game does not draw (the rest: Windows 11's rounded corner, a few dark pixels in it).
+const WHITE_EDGE_SHARE: f64 = 0.9;
+
+/// Columns at the left and right and rows at the top and bottom of `frame` that are near white
+/// from end to end, at most a quarter of the picture each: the client area of a window larger
+/// than the picture the game draws into it, which Windows fills with white. Seen on players' PCs
+/// on 18./19.10.2026: 5 or 8 columns at the right (2560 x 1353, 1920 x 993, 1920 x 1080), 35 rows
+/// at the bottom (1920 x 1113), coming and going with the window's size.
+pub fn white_edges(frame: &Rgba) -> (u32, u32, u32, u32) {
+    let white = |p: [u8; 4]| min_max(p).1 >= NEAR_WHITE;
+    let share = |hits: usize, of: usize| of > 0 && hits as f64 >= WHITE_EDGE_SHARE * of as f64;
+    let col = |x: u32| share((0..frame.h).step_by(4).filter(|&y| white(frame.px(x, y))).count(), frame.h.div_ceil(4) as usize);
+    let row = |y: u32| share((0..frame.w).step_by(4).filter(|&x| white(frame.px(x, y))).count(), frame.w.div_ceil(4) as usize);
+    let left = (0..frame.w / 4).take_while(|&x| col(x)).count() as u32;
+    let right = (0..frame.w / 4).take_while(|&i| col(frame.w - 1 - i)).count() as u32;
+    let top = (0..frame.h / 4).take_while(|&y| row(y)).count() as u32;
+    let bottom = (0..frame.h / 4).take_while(|&i| row(frame.h - 1 - i)).count() as u32;
+    (left, right, top, bottom)
+}
+
+/// The world map's title bar: its rows, how many of them in a row must show its light blue on
+/// most of the picture's width, and how far down it may begin (a picture with rows above the
+/// game's).
+const WORLD_MAP_ROWS: u32 = 16;
+const WORLD_MAP_SHARE: f64 = 0.6;
+const WORLD_MAP_TOP: u32 = 48;
+
+/// The light blue of the classic windows' title bars (16-bit colour included: 132,148,206 at its
+/// top edge to 222,247,255).
+fn is_title_blue(p: [u8; 4]) -> bool {
+    let [r, g, b, _] = p;
+    b >= 190 && b.saturating_sub(r) >= 20 && g >= r && r >= 100
+}
+
+/// The world map (navigation, "Orbis of Midgard") over the whole client: it hides every part of
+/// the HUD, and the picture counted as a loading or lobby screen while the character stood in the
+/// game. 13 pictures from six PCs (18.10.2026, 1.3.198 to 1.3.210, the map of Midgard or of
+/// Nordfeld, 1280 x 960 to 1920 x 1080) were such. Its title bar runs across the whole picture at the top, 18 rows of the
+/// windows' light blue (70 to 94 % of each row, the rest its search fields and the "Monster"
+/// box); no other of 484 pictures of the game, the loading screens and the lobby had more than
+/// 32 % of a row in that blue.
+pub fn world_map(frame: &Rgba) -> bool {
+    let samples = frame.w.div_ceil(2) as usize;
+    let mut run = 0;
+    for y in 0..frame.h.min(WORLD_MAP_TOP + WORLD_MAP_ROWS) {
+        let blue = (0..frame.w).step_by(2).filter(|&x| is_title_blue(frame.px(x, y))).count();
+        run = if samples > 0 && blue as f64 >= WORLD_MAP_SHARE * samples as f64 { run + 1 } else { 0 };
+        if run >= WORLD_MAP_ROWS {
+            return true;
+        }
+    }
+    false
 }
 
 /// Shortest top edge of the loading bar's outline (240 px in the captures) and the height range

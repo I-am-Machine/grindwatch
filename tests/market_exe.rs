@@ -594,23 +594,32 @@ fn toggles_moved_in_the_zero_look_tell_autohunt() {
     assert_eq!(c["map"], serde_json::json!("Geffen Field (gef_fild06)"), "{c}");
 }
 
-/// A playing character's window taken for a lobby screen for a moment (the dark cave above, its
-/// toggles hidden for three seconds, again and again: a busy PC looks at a window only every few
-/// seconds; never long enough for a lobby state): the tracker sends that very picture, with what each reader saw
-/// in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as Zantetzu's should
-/// have on 17.10.2026 instead of a screenshot by hand.
+/// A playing character's window taken for a lobby screen for a moment (the dark cave above, then
+/// for three seconds a picture with nothing of the HUD and no words of a screen out of the game:
+/// the cave with only a plain light box, again and again: a busy PC looks at a window only every
+/// few seconds; never long enough for a lobby state): the tracker sends that very picture, with
+/// what each reader saw in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as
+/// Zantetzu's should have on 17.10.2026 instead of a screenshot by hand. Before it, the real title
+/// with "Please wait..." the client shows while it changes map servers (a picture of 19.10.2026),
+/// as often: that one is read right, its words tell it (`lobby::lobby_words`), and no picture of
+/// it goes. (Up to 1.3.218 the title went too, 62 of 73 such pictures of 18./19.10.2026; and the
+/// moment was the cave with its toggles covered, which its Basic Information window and minimap
+/// tell as the game since, see `lobby::classic_hud`.)
 #[test]
 fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("diagnose");
     let game = classic_cave_toggles_moved();
-    let mut hidden = game.clone();
-    let cover = Rgba { w: 140, h: 60, data: [58u8, 40, 30, 255].repeat(140 * 60) };
-    paste(&mut hidden, &cover, 540, 30);
+    let title = fixture("diag_lobby_bitte_warten.png");
+    let mut unknown = Rgba { w: game.w, h: game.h, data: [58u8, 40, 30, 255].repeat((game.w * game.h) as usize) };
+    let light = Rgba { w: 600, h: 300, data: [245u8, 245, 245, 255].repeat(600 * 300) };
+    paste(&mut unknown, &light, 660, 570);
     let mut frames = vec![game.clone(); 20];
-    for _ in 0..8 {
-        frames.extend(std::iter::repeat(hidden.clone()).take(3));
-        frames.extend(std::iter::repeat(game.clone()).take(6));
+    for hidden in [&title, &unknown] {
+        for _ in 0..4 {
+            frames.extend(std::iter::repeat(hidden.clone()).take(3));
+            frames.extend(std::iter::repeat(game.clone()).take(6));
+        }
     }
     let root = p.window(&frames, 1.0);
     let dir = p.home.join("server").join(grindwatch::diagreport::DIR);
@@ -623,19 +632,26 @@ fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
         }
         out
     };
-    let code = p.run(&root, 90, |_| !sheets(&dir).is_empty());
+    let code = p.run(&root, 150, |_| !sheets(&dir).is_empty());
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let found = sheets(&dir);
     assert_eq!(found.len(), 1, "eine Meldung: {found:?}
 Markt-Protokoll:
 {}", p.log());
     let sheet = std::fs::read_to_string(&found[0]).unwrap();
-    for want in [format!("Char: {}", real("Bandito")), "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(), "Klassisches Basic-Information-Fenster: bei x ".to_string(), "Wieder im Spiel nach".to_string()] {
+    for want in [
+        format!("Char: {}", real("Bandito")),
+        "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(),
+        "Klassisches Basic-Information-Fenster: nicht gefunden".to_string(),
+        "Ohne gemerkte Stellen: Ladebild ja, außerhalb des Spiels ja".to_string(),
+        "Wieder im Spiel nach".to_string(),
+    ] {
         assert!(sheet.contains(&want), "{want}
 {sheet}");
     }
     let picture = load_png_rgba(&found[0].with_extension("png")).expect("das ganze Spielfenster");
     assert_eq!((picture.w, picture.h), (1920, 1440));
+    assert_eq!(picture.px(960, 720), [245, 245, 245, 255], "the picture with the light box, not the title");
 }
 
 /// A piece of gear with its item window (the picked Arc Wand, the store picture above): it goes
