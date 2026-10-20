@@ -2629,6 +2629,8 @@ struct Shared {
     debug: crate::debugreq::Book,
     debug_lines: Mutex<HashMap<String, Instant>>,
     debug_bodies: AtomicUsize,
+    /// The program on offer packed for the clients that take it (`PackedExe`).
+    packed_exe: PackedExe,
     on_stored: Option<OnStored>,
 }
 
@@ -2669,6 +2671,7 @@ impl Server {
             debug: crate::debugreq::Book::new(opts.db.parent()),
             debug_lines: Mutex::new(HashMap::new()),
             debug_bodies: AtomicUsize::new(0),
+            packed_exe: PackedExe::default(),
             on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
@@ -2798,20 +2801,31 @@ struct Response {
     /// Seconds the asking tracker sends its debug data and the bytes a second it sends them at
     /// (`debugreq::HEADER`, `debugreq::PACE_HEADER`; update line only).
     debug: Option<(u64, u64)>,
+    /// The body is packed with gzip (`Content-Encoding`, see `takes_gzip`).
+    packed: bool,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None, packed: false }
     }
 
     fn file(body: Vec<u8>, content_type: &'static str) -> Self {
-        Self { status: 200, body, content_type, retry_after: None, debug: None }
+        Self { status: 200, body, content_type, retry_after: None, debug: None, packed: false }
     }
 
     /// The answer of an update line: nothing but the headers.
     fn line(debug: Option<(u64, u64)>) -> Self {
-        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug }
+        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug, packed: false }
+    }
+
+    /// Packed with gzip for a client that takes it (`takes_gzip`): an answer of text (the
+    /// market page's lists, the release's notes, the download page) of `PACK_MIN` bytes or more.
+    fn pack_for(&mut self, req: &Request) {
+        if !self.packed && takes_gzip(req) && self.body.len() >= PACK_MIN && (self.content_type.starts_with("application/json") || self.content_type.starts_with("text/")) {
+            self.body = crate::market_net::gzip(&self.body);
+            self.packed = true;
+        }
     }
 
     fn error(status: u16, msg: &str) -> Self {
@@ -3036,6 +3050,41 @@ fn gunzip(packed: &[u8], max: usize) -> Result<Vec<u8>, Response> {
         return Err(Response::error(413, "body too large"));
     }
     Ok(out)
+}
+
+/// Answers from this size on go packed to a client that takes it: below, gzip's frame costs
+/// more than it saves.
+const PACK_MIN: usize = 1024;
+
+/// Whether the client takes answers packed with gzip (`Accept-Encoding`): the trackers from
+/// 1.3.228 (WinHTTP unpacks them), browsers, and Tailscale's proxy, which unpacks for a client
+/// behind it that does not. Packed, the program goes in 10.8 MB instead of 27.1 MB and the market
+/// page's list of all items in 17 KB instead of 119 KB (20.10.2026).
+fn takes_gzip(req: &Request) -> bool {
+    req.header("accept-encoding").is_some_and(|v| {
+        v.split(',').any(|e| {
+            let mut parts = e.split(';');
+            parts.next().is_some_and(|name| name.trim().eq_ignore_ascii_case("gzip")) && !parts.any(|q| q.trim().strip_prefix("q=").and_then(|x| x.trim().parse::<f32>().ok()) == Some(0.0))
+        })
+    })
+}
+
+/// The program on offer packed with gzip, made once per release (about a second for 27 MB): the
+/// file as read at a download, and its packed bytes. Kept for the very bytes read, whatever the
+/// file's size and time say.
+#[derive(Default)]
+struct PackedExe(Mutex<Option<(Vec<u8>, Vec<u8>)>>);
+
+impl PackedExe {
+    fn get(&self, plain: &[u8]) -> Vec<u8> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, packed)) = kept.as_ref().filter(|(p, _)| p.as_slice() == plain) {
+            return packed.clone();
+        }
+        let packed = crate::market_net::gzip(plain);
+        *kept = Some((plain.to_vec(), packed.clone()));
+        packed
+    }
 }
 
 /// Debug data from an installation the operator does not ask them of (`debugreq`): refused with
@@ -3285,6 +3334,9 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
     }
+    if r.packed {
+        head.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+    }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&r.body)?;
@@ -3421,7 +3473,9 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
             seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
-            route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp())
+            let mut resp = route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp());
+            resp.pack_for(&req);
+            resp
         }
         Err(r) => r,
     };
@@ -3429,7 +3483,8 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
-            // A download broken off counts as status 499, not as a download.
+            // A download broken off counts as status 499, not as a download; the bytes as sent
+            // (packed from 1.3.228 for the trackers that unpack).
             log.record(ip, &method, &path, if sent { resp.status } else { 499 }, resp.body.len(), ua.as_deref());
         }
     }
@@ -3800,6 +3855,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
         ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => {
             match shared.release_dir.as_deref().and_then(release_files).and_then(|r| std::fs::read(&r.exe).ok()) {
+                Some(bytes) if takes_gzip(req) && bytes.len() >= PACK_MIN => Response { packed: true, ..Response::file(shared.packed_exe.get(&bytes), EXE_TYPE) },
                 Some(bytes) => Response::file(bytes, EXE_TYPE),
                 None => Response::error(404, "no release"),
             }
@@ -5008,6 +5064,79 @@ mod tests {
         std::fs::write(rel.join("version.txt"), "1.0.0").unwrap();
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Big answers go packed with gzip to a client that takes it (`Accept-Encoding`) and to no
+    /// other: the download page, and the program itself, which the tracker's own download
+    /// (WinHTTP) asks for packed, unpacks and checks against its checksum as always; it crosses
+    /// the line in a fraction of its size, as the access log counts it. Small answers and a client
+    /// that refuses gzip (`q=0`) get them as they are.
+    #[test]
+    fn big_answers_go_packed_to_who_unpacks_them() {
+        use crate::update;
+        let o = opts("packed", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        let rel = dir.join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let mut exe = b"MZ".to_vec();
+        for i in 0..20_000u32 {
+            exe.extend_from_slice(format!("Grindwatch {i} liest Shops, Maps und EXP. ").as_bytes());
+        }
+        let mut h = update::sha256::Sha256::new();
+        h.update(&exe);
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::hex(&h.finish()))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        std::fs::write(rel.join("notizen.md"), "## Neu in 9.9.9\n\n- Antworten gepackt\n").unwrap();
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let raw = |path: &str, accept: Option<&str>| -> (String, Vec<u8>) {
+            let mut s = TcpStream::connect(srv.addr()).unwrap();
+            let ae = accept.map(|a| format!("Accept-Encoding: {a}\r\n")).unwrap_or_default();
+            s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {}\r\n{ae}Connection: close\r\n\r\n", srv.addr()).as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            s.read_to_end(&mut answer).unwrap();
+            let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&answer[..at]).to_lowercase(), answer[at + 4..].to_vec())
+        };
+        let unpack = |b: &[u8]| {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(b).read_to_end(&mut out).unwrap();
+            out
+        };
+        let (head, page) = raw("/download", None);
+        assert!(!head.contains("content-encoding") && page.len() >= PACK_MIN, "{head}");
+        let (head, packed) = raw("/download", Some("gzip, deflate, br"));
+        assert!(head.contains("content-encoding: gzip\r\n") && packed.len() < page.len(), "{head}");
+        assert_eq!(unpack(&packed), page);
+        assert!(!raw("/download", Some("gzip;q=0")).0.contains("content-encoding"), "gzip refused");
+        assert!(!raw("/download/Grindwatch.exe.sha256", Some("gzip")).0.contains("content-encoding"), "small: as it is");
+        assert_eq!(market_net::get(&format!("{url}/download"), &[], Duration::from_secs(5)).unwrap().body.as_bytes(), &page[..], "the tracker unpacks");
+        let (head, packed) = raw("/download/Grindwatch.exe", Some("gzip"));
+        assert!(head.contains("content-encoding: gzip\r\n") && head.contains("content-disposition: attachment"), "{head}");
+        assert_eq!(unpack(&packed), exe, "a browser saves the program as it is");
+
+        let api = format!("{url}/api/v1/update");
+        let found = update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap();
+        let update::Found::Newer(r) = found else { panic!("{:?}", found) };
+        let got_dir = std::env::temp_dir().join(format!("grindwatch_packed_dl_{}", std::process::id()));
+        std::fs::create_dir_all(&got_dir).unwrap();
+        let got = update::download(&r, &got_dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), exe);
+        let log = dir.join("zugriffe").join(format!("{}.csv", chrono::Local::now().format("%Y-%m")));
+        let t = Instant::now();
+        let sent = loop {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().filter(|l| l.contains("/download/Grindwatch.exe;")).collect();
+            if lines.len() >= 2 || t.elapsed() > Duration::from_secs(5) {
+                break lines.last().map(|l| l.split(';').nth(5).unwrap().parse::<usize>().unwrap());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(sent.is_some_and(|b| b * 4 < exe.len()), "the tracker's download crossed the line packed: {sent:?} of {} bytes", exe.len());
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&got_dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

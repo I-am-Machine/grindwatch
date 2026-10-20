@@ -253,6 +253,9 @@ mod transport {
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            // Answers packed with gzip (the market server's lists from 1.3.228): WinHTTP asks for
+            // them and unpacks by itself (Windows 8.1 and newer; older ones get them unpacked).
+            let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_DECOMPRESSION, Some(&(WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE).to_ne_bytes()));
             if !redirects {
                 // The 3xx itself is the answer.
                 WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())).map_err(map)?;
@@ -497,6 +500,34 @@ mod tests {
         let (head, got, _) = &seen[1];
         assert!(!head.contains("content-encoding"), "{head}");
         assert_eq!(got, &body);
+    }
+
+    /// The tracker asks for answers packed with gzip and unpacks them itself (WinHTTP): the market
+    /// server's big lists cross the line in a fraction of their size.
+    #[cfg(windows)]
+    #[test]
+    fn answers_come_packed_and_are_unpacked() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let list = br#"{"items":["Elunium","Oridecon","Red Potion"]}"#.repeat(40);
+        let packed = gzip(&list);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+            }
+            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", packed.len()).as_bytes()).unwrap();
+            s.write_all(&packed).unwrap();
+            String::from_utf8_lossy(&req).to_lowercase()
+        });
+        let r = get(&format!("http://127.0.0.1:{port}/api/v1/items?q="), &[], Duration::from_secs(5)).unwrap();
+        let head = server.join().unwrap();
+        assert!(head.lines().any(|l| l.starts_with("accept-encoding:") && l.contains("gzip")), "{head}");
+        assert_eq!(r.body.as_bytes(), &list[..]);
     }
 
     #[test]

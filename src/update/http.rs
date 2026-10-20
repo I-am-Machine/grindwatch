@@ -142,6 +142,10 @@ mod transport {
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            // The market server packs the program with gzip from 1.3.228 (10.8 MB instead of
+            // 27.1): WinHTTP asks for it and unpacks by itself, so the checksum and the sizes hold
+            // for the program as it is (Windows 8.1 and newer; older ones get it unpacked).
+            let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_DECOMPRESSION, Some(&(WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE).to_ne_bytes()));
             // Redirects: WinHTTP follows them by itself, except from HTTPS down to HTTP.
             let extra: String = headers.iter().map(|(k, v)| format!("{}: {}\r\n", k, v)).collect();
             let extra: Vec<u16> = extra.encode_utf16().collect();
