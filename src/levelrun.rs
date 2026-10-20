@@ -200,6 +200,12 @@ pub struct LevelRuns {
     /// The last `RECENT` complete levels of each character, oldest first.
     #[serde(default)]
     pub recent: BTreeMap<String, Vec<Done>>,
+    /// The game's highest base level as last seen: a character window without a bar on it (the
+    /// same for every character of the server: -Sandra-'s window showed it while
+    /// Khabib_Normagomedov's level row lay under his hotkey bar, 2026-10-20). Forgotten once a
+    /// window shows a bar on that level.
+    #[serde(default)]
+    pub top_level: Option<u32>,
     /// (engine time, level) of the last look at each character in this run of the tracker.
     #[serde(skip)]
     seen: HashMap<String, (f64, u32)>,
@@ -301,6 +307,21 @@ mod tests {
     fn tick(secs: f64) -> Delta {
         let exp = 3_000_000.0 / 3600.0 * secs;
         Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None }
+    }
+
+    /// The game's highest level survives saving and loading (a restart); a file written before it
+    /// was noted loads all its runs, with no highest level.
+    #[test]
+    fn the_highest_level_is_kept_over_a_restart() {
+        let dir = std::env::temp_dir().join(format!("grindwatch-levelrun-top-{}", std::process::id()));
+        let path = dir.join("level-laeufe.json");
+        let runs = LevelRuns { top_level: Some(70), ..Default::default() };
+        runs.save(&path).unwrap();
+        assert_eq!(LevelRuns::load(&path).top_level, Some(70));
+        std::fs::write(&path, r#"{"runs":{"Khabib_Normagomedov":{"level":70,"since":1,"last":2,"from_start":true,"read":0.0,"estimated":0.0,"counted":0.0,"bar":0.0,"active":0.0,"watched":1.0,"covered":0.0}}}"#).unwrap();
+        let old = LevelRuns::load(&path);
+        assert_eq!((old.runs["Khabib_Normagomedov"].level, old.top_level), (70, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

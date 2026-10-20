@@ -787,6 +787,32 @@ fn the_highest_level_is_told_from_the_character_window() {
     assert_eq!((c["level"].as_u64(), c["max_level"].as_bool(), c["exp_lines"].as_u64()), (Some(70), Some(true), Some(0)), "{c}");
 }
 
+/// The highest level of the game is the same for every character: -Sandra-'s window shows level
+/// 70 without bars (20.10.2026 18:16, her client at 117 %, the picture with the scaling undone),
+/// Khabib_Normagomedov's hotkey bar lies over the level row of his (after the restart into
+/// 1.3.229), his level 70 known from his run of it. Both count as at the highest level; before,
+/// Khabib went on with "bar not readable".
+#[test]
+fn the_highest_level_holds_for_a_window_with_its_level_row_hidden() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("hoechststufe_verdeckt");
+    let khabib = real("Gregor_Kurzweilmann");
+    let runs = serde_json::json!({"runs": {khabib.clone(): {"level": 70, "since": 1792481426, "last": 1792509032, "from_start": true, "read": 0.0, "estimated": 0.0, "counted": 0.0, "bar": 0.0, "active": 0.0, "watched": 25799.0, "covered": 0.0}}});
+    std::fs::write(p.home.join("level-laeufe.json"), runs.to_string()).unwrap();
+    let root = p.windows(&[&[fixture("jagd_hoechststufe_sandra.png")], &[fixture("jagd_hoechststufe_skillleiste.png")]], 1.0);
+    let both = |p: &Place| {
+        let now: Option<Vec<serde_json::Value>> = std::fs::read_to_string(p.home.join("testlauf-ergebnis.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        now.is_some_and(|v| v.len() == 2 && v.iter().all(|c| c["max_level"].as_bool() == Some(true)))
+    };
+    let code = p.run(&root, 60, both);
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    let by_name = |n: &str| result.iter().find(|c| c["name"] == serde_json::json!(n)).cloned().unwrap_or_default();
+    let (sandra, khabib) = (by_name(&real("-Bianca-")), by_name(&khabib));
+    assert_eq!((sandra["level"].as_u64(), sandra["max_level"].as_bool()), (Some(70), Some(true)), "{result:?}");
+    assert_eq!(khabib["max_level"].as_bool(), Some(true), "{result:?}");
+}
+
 /// OnlyAutoHunt's battle log ("Kampfmeldung", nine EXP lines) with his inventory 5 px over its
 /// top right corner (20.10.2026 17:12, Nordfeld Cave 2F): its text whole, the corner of its frame
 /// hidden. The program finds it beside the general chat. Before, it found the general chat only,

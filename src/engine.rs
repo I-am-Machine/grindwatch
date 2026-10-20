@@ -6801,11 +6801,20 @@ impl Engine {
         let level_bars = if b.short { Vec::new() } else { grindwatch::basicinfo::level_bars(&img) };
         if !level_bars.is_empty() {
             c.max_level = false;
+            // A bar on the level taken for the highest: it is not (the game raised it).
+            if b.level.is_some() && self.level_runs.top_level == b.level {
+                self.level_runs.top_level = None;
+                self.level_runs.dirty = true;
+            }
         } else if !b.short && grindwatch::basicinfo::base_bar_left_out(&px) {
             if !c.max_level {
                 text.push_str(", Höchststufe: kein EXP-Balken im Fenster");
             }
             c.max_level = true;
+            if b.level.is_some() && self.level_runs.top_level != b.level {
+                self.level_runs.top_level = b.level;
+                self.level_runs.dirty = true;
+            }
         }
         c.basic_bars = match b.exp {
             _ if c.max_level => None,
@@ -7367,6 +7376,12 @@ impl Engine {
             death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
         }
         let header_level = c.level.filter(|_| c.level_confirmed());
+        // On the game's highest level (`LevelRuns::top_level`, seen in any character window)
+        // also while its own window's level row is hidden (the level then from its run).
+        let level_now = header_level.unwrap_or(c.stats.level);
+        if level_now > 0 && Some(level_now) == self.level_runs.top_level {
+            c.max_level = true;
+        }
         let max_level = c.max_level;
         let st = &mut c.stats;
         // The header's level, once readings agree, is what the EXP table uses.
