@@ -237,6 +237,8 @@ fn full_status(hunt: &(Tone, String), c: &CharView) -> Option<(String, Color32)>
 
 fn row(c: &CharView) -> Row {
     let exp = match c.base_per_h {
+        // At the highest level no EXP comes: nothing is being measured.
+        _ if c.max_level => ("–".to_string(), MUTED),
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED),
         Some(v) => (fmt_compact(v), BASE),
         None => (tr!("misst…").to_string(), MUTED),

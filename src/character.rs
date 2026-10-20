@@ -86,6 +86,9 @@ pub struct CharRuntime {
     pub last_estimated: Vec<(f64, u64)>,
     pub hunt: HuntMonitor,
     pub bar_epoch: (f64, f64),
+    /// The character window shows the highest base level (no bar, no EXP any more): the game is
+    /// read all the same, and no EXP is missed (see `basicinfo::base_bar_left_out`).
+    pub max_level: bool,
 }
 
 impl CharRuntime {
@@ -198,7 +201,7 @@ impl CharRuntime {
                 self.last_bar_event = Some(ev);
             }
         }
-        let readable = inp.ocr_lines.map_or(false, |l| !l.is_empty()) || inp.bar.is_some();
+        let readable = inp.ocr_lines.map_or(false, |l| !l.is_empty()) || inp.bar.is_some() || self.max_level;
         let hi = HuntInput {
             now: inp.now,
             gained: fresh_exp || bar_gain || self.session.lines > lines_before,
@@ -208,6 +211,7 @@ impl CharRuntime {
             rate_recent: self.session.window_per_hour(600.0).map(|r| r.0),
             rate_avg: self.session.per_hour(self.session.base as f64),
             active_secs: self.session.active_secs,
+            max_level: self.max_level,
         };
         self.hunt.update(hi, hunt_cfg);
     }

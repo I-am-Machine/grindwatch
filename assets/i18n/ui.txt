@@ -2389,3 +2389,18 @@ de: Steht auf „Automatisch“: geht von selbst an, sobald der Tracker die Pots
 en: Set to “Automatic”: switches on by itself as soon as the tracker has recognised the autopot's pots. A click sets it to on or off for good; “Automatic” is back under “Pots” in the char's view.
 fr: Réglé sur « Automatique » : s'active tout seul dès que le tracker a reconnu les potions de l'Autopot. Un clic le règle durablement sur activé ou désactivé ; « Automatique » se retrouve sous « Potions » dans la vue du perso.
 es: En «Automático»: se activa solo en cuanto el tracker reconoce las pociones del Autopot. Un clic lo fija en activado o desactivado; «Automático» vuelve a estar en «Pociones» en la vista del pj.
+
+de: Höchststufe
+en: Max level
+fr: Niveau max
+es: Nivel máx.
+
+de: keine Base-EXP mehr: das Spiel gibt auf der höchsten Stufe keine
+en: no more base EXP: the game gives none at the highest level
+fr: plus d'EXP de base : le jeu n'en donne plus au niveau maximum
+es: ya no hay EXP base: el juego no da ninguna en el nivel máximo
+
+de: Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.
+en: Highest level reached: the game no longer draws a base bar in the character window and gives no more base EXP (the battle log shows no EXP lines). So there is no EXP per hour and no “Level-up in” here; kills, loot and Zeny per hour keep counting.
+fr: Niveau maximum atteint : le jeu ne dessine plus de barre de base dans la fenêtre du personnage et ne donne plus d'EXP de base (le journal de combat n'affiche plus de lignes d'EXP). Il n'y a donc ni EXP par heure ni « Level-up dans » ici ; les kills, le butin et les Zeny par heure continuent d'être comptés.
+es: Nivel máximo alcanzado: el juego ya no dibuja la barra base en la ventana del personaje y ya no da EXP base (el registro de combate no muestra líneas de EXP). Por eso aquí no hay EXP por hora ni «Level-up en»; las muertes, el botín y los Zeny por hora se siguen contando.

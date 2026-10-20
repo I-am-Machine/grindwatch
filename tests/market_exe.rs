@@ -768,6 +768,49 @@ fn exp_of_the_battle_log_is_added_up_line_by_line() {
     assert_eq!((c["base_exp"].as_u64(), c["job_exp"].as_u64(), c["kills"].as_u64()), (Some(93_790), Some(18_760), Some(15)), "{c}");
 }
 
+/// A character at the highest base level (Khabib_Normagomedov, "Base Lv. 70 / Job Lv. 70", in
+/// Nordfeld Cave 2F on 20.10.2026 17:12): his Basic Information window draws no bars, his battle
+/// log only "You got …". The program takes it for the highest level. Before, it kept his last bar
+/// of level 69, told "bar not readable" for hours and booked that bar as EXP of level 70.
+#[test]
+fn the_highest_level_is_told_from_the_character_window() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("hoechststufe");
+    let root = p.window(&[fixture("jagd_hoechststufe_70.png")], 1.0);
+    let want = [("name", serde_json::json!(real("Gregor_Kurzweilmann"))), ("level", serde_json::json!(70)), ("max_level", serde_json::json!(true))];
+    let code = p.run(&root, 60, |p| p.reads(&want));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["name"], serde_json::json!(real("Gregor_Kurzweilmann")), "{c}");
+    assert_eq!((c["level"].as_u64(), c["max_level"].as_bool(), c["exp_lines"].as_u64()), (Some(70), Some(true), Some(0)), "{c}");
+}
+
+/// OnlyAutoHunt's battle log ("Kampfmeldung", nine EXP lines) with his inventory 5 px over its
+/// top right corner (20.10.2026 17:12, Nordfeld Cave 2F): its text whole, the corner of its frame
+/// hidden. The program finds it beside the general chat. Before, it found the general chat only,
+/// and his EXP went uncounted from 10:57 on.
+#[test]
+fn a_battle_log_with_its_corner_under_the_inventory_is_found() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("kampflog_ecke");
+    let root = p.window(&[fixture("jagd_kampflog_ecke_verdeckt.png")], 1.0);
+    let battle_log = serde_json::json!([23, 872, 330, 152]);
+    let found = |p: &Place| {
+        let now: Option<Vec<serde_json::Value>> = std::fs::read_to_string(p.home.join("testlauf-ergebnis.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        now.is_some_and(|v| v.iter().any(|c| c["chat_windows"].as_array().is_some_and(|w| w.contains(&battle_log))))
+    };
+    let code = p.run(&root, 60, found);
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    let wins = c["chat_windows"].as_array().cloned().unwrap_or_default();
+    assert!(wins.len() == 2 && wins.contains(&serde_json::json!([32, 1108, 580, 251])) && wins.contains(&battle_log), "{c}");
+    assert_eq!(c["max_level"].as_bool(), Some(false), "{c}");
+}
+
 // The game's UI scaling on (Game Settings, "UI-Skalierung"): the same pictures as above, shown
 // as a client with the scaling on shows them (`scaled`). Every one of them must give what it
 // gives at 100 %: the program tells the scaling from the pixels and reads the undone pictures.

@@ -564,6 +564,8 @@ pub struct CharView {
     /// for the forecast protocol.
     pub eta_pace: String,
     pub eta_fill: String,
+    /// At the highest base level: no EXP/h, no "Level-Up in" any more.
+    pub max_level: bool,
     /// Where the fill comes from (see `LevelEta`): the character window, or the bar's pixels
     /// (filled, length); and whether the pace holds earlier hunting on the map.
     pub eta_fill_window: bool,
@@ -1645,6 +1647,9 @@ struct Client {
     basic_max: (Option<u32>, Option<u32>),
     /// EXP bars as the big window shows them (in the look without the EXP strip at the bottom).
     basic_bars: Option<Bars>,
+    /// The big window shows the highest base level: no bar on its level row, no EXP any more
+    /// (`basicinfo::base_bar_left_out`). Until it shows a bar again or another character comes.
+    max_level: bool,
     basic_short: bool,
     /// In the classic look: since when the weight has not been readable, and whether the player
     /// was told.
@@ -1937,6 +1942,7 @@ impl Client {
             basic_misses: 0,
             basic_max: (None, None),
             basic_bars: None,
+            max_level: false,
             basic_short: false,
             weight_hidden_since: None,
             weight_hidden_sent: false,
@@ -2549,6 +2555,9 @@ impl Client {
         // Without a level the EXP table waits for one (`Engine::read_basic` gives it the one the
         // character's level run holds).
         self.stats = Stats::new(level.unwrap_or(0));
+        // The bars and the highest level were the character's before.
+        self.max_level = false;
+        self.basic_bars = None;
         self.restart_kills();
         self.reset_kill_totals();
         self.exp_log.clear();
@@ -3263,7 +3272,9 @@ fn exp_report_due(c: &Client, now: f64) -> bool {
     let q = &c.exp_quiet;
     let Some(since) = q.since else { return false };
     let hunts = q.weight_ups >= EXP_QUIET_WEIGHT_UPS || q.hit_since(c.bar_seen) >= EXP_QUIET_HITS || c.stats.bar_moved_at.is_some_and(|t| t > since);
-    !q.sent && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts
+    // At the highest level no EXP comes: nothing to explain (Khabib_Normagomedov and -Sandra- at
+    // level 70 on 2026-10-20 sent such pictures).
+    !q.sent && !c.max_level && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts
 }
 
 /// The sheet of the picture of farming without EXP (`diagreport::REASON_EXP`, window `slot` of
@@ -4702,8 +4713,8 @@ impl Engine {
     /// tests of the program (`tests/market_exe.rs`), in `testlauf-ergebnis.json` in the data
     /// folder: the character, its level, map and autohunt, whether it counts as out of the game and
     /// how many pictures it took for a lobby screen, the EXP lines and kills counted, the pickups,
-    /// HP, SP and weight, as the window would show them. Every second while it runs, and at its
-    /// end.
+    /// HP, SP and weight, as the window would show them, the chat windows found and whether it is
+    /// at the highest level. Every second while it runs, and at its end.
     fn testlauf_report(&self) {
         let clients: Vec<serde_json::Value> = self
             .order
@@ -4728,6 +4739,8 @@ impl Engine {
                     "hp": c.hp.map(|v| [v.cur, v.max]),
                     "sp": c.sp.map(|v| [v.cur, v.max]),
                     "weight": c.weight.map(|(cur, max, _)| [cur, max]),
+                    "chat_windows": c.chats.wins.iter().map(|w| serde_json::json!([w.rect.0, w.rect.1, w.rect.2, w.rect.3])).collect::<Vec<_>>(),
+                    "max_level": c.max_level,
                 })
             })
             .collect();
@@ -6782,10 +6795,23 @@ impl Engine {
         c.basic_bar_over = values_px.is_some_and(|v| v.bar_over);
         c.basic_short = b.short;
         // The EXP bars: the short window prints the base share, the full one draws both bars.
+        // The full one without a bar where its level row has one (`base_bar_left_out`): the
+        // highest level. Then no bar of before goes on: -Sandra-'s last fill of level 69 (99.8 %)
+        // counted as 681 million EXP of level 70 on 2026-10-20.
+        let level_bars = if b.short { Vec::new() } else { grindwatch::basicinfo::level_bars(&img) };
+        if !level_bars.is_empty() {
+            c.max_level = false;
+        } else if !b.short && grindwatch::basicinfo::base_bar_left_out(&px) {
+            if !c.max_level {
+                text.push_str(", Höchststufe: kein EXP-Balken im Fenster");
+            }
+            c.max_level = true;
+        }
         c.basic_bars = match b.exp {
+            _ if c.max_level => None,
             Some(f) => Some(Bars { base: Some(f), job: None, len: 1000, consistent: true, base_px: ((f * 1000.0).round() as u32, 1000), job_px: (0, 0) }),
             None => {
-                let bars = grindwatch::basicinfo::level_bars(&img);
+                let bars = level_bars;
                 bars.first().map(|&(b0, len)| {
                     let job = bars.get(1).copied();
                     Bars {
@@ -6799,7 +6825,7 @@ impl Engine {
                 })
             }
         }
-        .or(c.basic_bars);
+        .or(if c.max_level { None } else { c.basic_bars });
         let (hp_max, sp_max) = (b.hp.map(|v| v.max), b.sp.map(|v| v.max));
         let held = |v: Option<Vital>, before: Option<u32>| v.filter(|v| before == Some(v.max));
         let b = grindwatch::basicinfo::Basic { hp: held(b.hp, c.basic_max.0), sp: held(b.sp, c.basic_max.1), ..b };
@@ -7341,10 +7367,16 @@ impl Engine {
             death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
         }
         let header_level = c.level.filter(|_| c.level_confirmed());
+        let max_level = c.max_level;
         let st = &mut c.stats;
         // The header's level, once readings agree, is what the EXP table uses.
         if let Some(l) = header_level {
             st.level = l;
+        }
+        // At the highest level there is no bar any more, and none of before goes on.
+        st.rt.max_level = max_level;
+        if max_level {
+            st.bars = None;
         }
         if c.chats.found() && st.chat_gain0.is_none() {
             st.chat_gain0 = Some(st.rt.bar.gained);
@@ -7361,7 +7393,7 @@ impl Engine {
         let (exp_raw, exp_out) = exp_read.map_or((None, None), |(r, o)| (Some(r), Some(o)));
         let exp_tick = exp_raw.is_some();
         let setup = ExpSetup { parser: &self.parser, table, ptable: &self.ptable, hunt_cfg: &self.hunt_cfg, idle_secs: self.cfg.idle_pause_secs as f64, tolerance_pct: self.cfg.tolerance_pct };
-        let counted = st.tick_exp(now, bars, exp_raw.as_deref().zip(exp_out), c.chats.exp_window().map(|w| w.slots()), &setup);
+        let counted = st.tick_exp(now, bars.filter(|_| !max_level), exp_raw.as_deref().zip(exp_out), c.chats.exp_window().map(|w| w.slots()), &setup);
         // The EXP bar fell: with dead HP around it, the death penalty (see `CharWatch::exp_drop`).
         if let Some(at) = st.rt.bar_drop.take() {
             if let Some(w) = self.watches.get_mut(&name) {
@@ -7608,7 +7640,10 @@ impl Engine {
         if let (Some(name), Some(map), None) = (&c.name, &c.map, &c.doubt) {
             let hunting = c.hunts_for_map();
             let st = &c.stats;
-            let exact = st.rt.session.lines > st.rt.session.est_lines
+            // At the highest level its 0 EXP say nothing about the map's EXP (Khabib_Normagomedov's
+            // quarters at level 70 on 2026-10-20 went out as hunting there without EXP).
+            let exact = !c.max_level
+                && st.rt.session.lines > st.rt.session.est_lines
                 && st.rt.session.estimated_share(600.0).map_or(true, |x| x < 0.5)
                 && exp_delivering(c.chats.exp_seen(), st.bar_moved_at, now);
             let party = c.partners.as_ref().is_some_and(|p| !p.is_empty());
@@ -7876,7 +7911,8 @@ impl Engine {
             first_tab_open: c.chats.first_tab(),
             scans_failed: c.chats.scans_failed,
             silent_secs: st.chat_since.map_or(0.0, |t| now - exp_seen.map_or(t, |e| e.max(t))),
-            expects_exp: c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0),
+            // At the highest level no EXP line is to be expected.
+            expects_exp: !c.max_level && (c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0)),
         };
         let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
@@ -7945,6 +7981,8 @@ impl Engine {
             (Tone::Bad, tr!("Texterkennung von Windows fehlt, siehe Hinweis oben").to_string())
         } else if c.name.is_none() {
             (Tone::Quiet, tr!("Wartet auf Name und Level im Charakterfenster (Alt+V)").to_string())
+        } else if c.max_level {
+            (Tone::Quiet, tr!("Höchststufe erreicht: keine Base-EXP mehr").to_string())
         } else if st.bars.is_none() {
             (Tone::Bad, tr!("EXP-Balken nicht lesbar").to_string())
         } else if let Some(h) = hint {
@@ -8104,6 +8142,7 @@ impl Engine {
             eta_fill_px: level_eta.as_ref().and_then(|e| e.fill_px),
             eta_earlier: level_eta.as_ref().is_some_and(|e| e.earlier),
             eta_fill: level_eta.map(|e| e.fill_shown).unwrap_or_default(),
+            max_level: c.max_level,
             level_check: c.name.as_ref().and_then(|n| self.level_runs.recent.get(n)).map_or(Vec::new(), |v| v.iter().filter_map(|d| d.summary()).collect()),
             table_check: self.needs.check(st.level, &self.cfg.base_exp_table).map(|k| k.text(st.level)),
             level_quality_all: self.forecasts.quality_all(grindwatch::prognose::Kind::Level),
@@ -8895,7 +8934,7 @@ impl Engine {
                     (st.line_share, st.rt.bar.levelups, st.rt.bar.false_levelups),
                     st.bars,
                     format!(
-                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0}",
+                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0} hoechststufe={}",
                         if c.avatar_world.is_some() { "world" } else if c.avatar.is_some() { "front" } else { "-" },
                         c.weight,
                         c.hp,
@@ -8917,7 +8956,8 @@ impl Engine {
                         c.exp_session,
                         c.partners,
                         c.cover,
-                        c.kills_since.map_or(0.0, |t| self.now() - t)
+                        c.kills_since.map_or(0.0, |t| self.now() - t),
+                        c.max_level
                     ),
                 ));
             }

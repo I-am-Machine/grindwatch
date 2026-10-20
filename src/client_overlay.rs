@@ -248,19 +248,23 @@ impl Panel {
 /// level-up, Zeny/h and kills per hour (the count while there is no rate yet). Out of the game
 /// (character select) the values are from before: muted.
 fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
+    // At the highest level no EXP comes: nothing is being measured.
     let exp = match c.base_per_h {
+        _ if c.max_level => ("–".to_string(), MUTED),
         Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
         Some(v) => (fmt_compact(v), BASE),
         None => (measuring().to_string(), MUTED),
     };
     // Only from the battle log; a rate guessed from the bar's steps has no 5 minutes: "–".
     let short = match c.base_per_h_short {
+        _ if c.max_level => ("–".to_string(), MUTED),
         Some(v) if c.short_estimated => (format!("≈ {}", fmt_compact(v)), BASE),
         Some(v) => (fmt_compact(v), BASE),
         None if c.base_per_h.is_none() => (measuring().to_string(), MUTED),
         None => ("–".to_string(), MUTED),
     };
     let level_up = match (level_up_text(c, true), c.base_per_h) {
+        _ if c.max_level => ("–".to_string(), MUTED),
         (Some(t), _) => (t, TEXT),
         (None, None) => (measuring().to_string(), MUTED),
         (None, Some(_)) => ("–".to_string(), MUTED),

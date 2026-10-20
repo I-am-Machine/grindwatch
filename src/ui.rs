@@ -525,6 +525,7 @@ fn price_rule() -> &'static str {
 /// What EXP/h means and how it is calculated, with the character's own numbers.
 fn exp_tip(c: &CharView) -> String {
     let mut t = match (c.base_per_h, c.exp_window, c.bar_window) {
+        _ if c.max_level => tr!("Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.").to_string(),
         (Some(r), Some((sum, span)), _) => trf!(
             "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
             per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(r.round() as u64))
@@ -1188,6 +1189,9 @@ fn level_up_sub(c: &CharView) -> String {
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
 fn level_up_cell(c: &CharView) -> (String, Color32) {
+    if c.max_level {
+        return (tr!("Höchststufe").to_string(), MUTED);
+    }
     match (level_up_text(c, true), c.base_per_h) {
         (Some(t), _) => (t, TEXT),
         (None, None) => (tr!("misst…").to_string(), MUTED),
@@ -3134,6 +3138,7 @@ impl App {
         let exp_tip = exp_tip(c);
         ui.horizontal(|ui| {
             match c.base_per_h {
+                _ if c.max_level => ui.label(RichText::new(tr!("Höchststufe")).font(semi(30.0)).color(MUTED)),
                 Some(v) if c.rate_estimated => ui.label(RichText::new(format!("≈ {}", fmt_compact(v))).font(semi(46.0)).color(MUTED)),
                 Some(v) => ui.label(RichText::new(fmt_compact(v)).font(semi(46.0)).color(TEXT)),
                 None => ui.label(RichText::new(tr!("Messung läuft")).font(semi(30.0)).color(MUTED)),
@@ -3143,6 +3148,7 @@ impl App {
                 ui.add_space(16.0);
                 ui.label(RichText::new(tr!("Base EXP pro Stunde")).font(reg(14.0)).color(MUTED)).on_hover_text(&exp_tip);
                 match c.base_per_h {
+                    _ if c.max_level => ui.label(RichText::new(tr!("keine Base-EXP mehr: das Spiel gibt auf der höchsten Stufe keine")).font(reg(12.0)).color(MUTED)),
                     Some(v) => ui.label(RichText::new(fmt_int(v.round() as u64)).font(reg(12.0)).color(MUTED)),
                     None => ui.label(RichText::new(tr!("erste Zahl nach etwa 2 Minuten Hunten")).font(reg(12.0)).color(MUTED)),
                 }
@@ -3784,6 +3790,7 @@ impl App {
                 // Two rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
                 // inventory (Zeny/h, inventory full, weight) below.
                 let exp = match c.base_per_h {
+                    _ if c.max_level => (tr!("Höchststufe").to_string(), MUTED, exp_tip(c)),
                     Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, exp_tip(c)),
                     Some(v) => (fmt_compact(v), TEXT, exp_tip(c)),
                     None if !c.rate_from_chat && c.bar_steps.0 > 0 => (trf!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, exp_tip(c)),

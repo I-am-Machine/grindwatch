@@ -837,3 +837,8 @@ de: {} EXP/h aus {}
 en: {} EXP/h from {}
 fr: {} EXP/h à partir de {}
 es: {} EXP/h a partir de {}
+
+de: Höchststufe erreicht: keine Base-EXP mehr
+en: Highest level reached: no more base EXP
+fr: Niveau maximum atteint : plus d'EXP de base
+es: Nivel máximo alcanzado: ya no hay EXP base

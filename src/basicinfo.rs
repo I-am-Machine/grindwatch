@@ -371,6 +371,23 @@ pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
     std::iter::once(base).chain(job).map(|b| (b.filled, b.len)).collect()
 }
 
+/// Columns and rows of a level bar's box with its frame (`BarBox`: 110 px inside, 6 rows).
+const BOX_SIZE: (i32, i32) = (112, 6);
+
+/// Whether the full window leaves the base bar out: at the highest base level the game draws no
+/// box on the level row, and no EXP comes any more. Khabib_Normagomedov and -Sandra- at "Base
+/// Lv. 70 / Job Lv. 70" on 2026-10-20: both rows plain window colour where the boxes stand,
+/// their battle logs only "You got …" for hours of hunting. Only where the label is to be seen
+/// and the whole place of the box (a few pixels around it too) shows one light colour; the
+/// cursor, the hotkey bar or a box there is no such answer.
+pub fn base_bar_left_out(img: &Rgba) -> bool {
+    let Some((_, (pen, top))) = base_label(img) else { return false };
+    let (x0, y0) = (pen + BAR_FROM_LABEL.0, top + BAR_FROM_LABEL.1);
+    let at = |x: i32, y: i32| (x >= 0 && y >= 0 && x < img.w as i32 && y < img.h as i32).then(|| img.px(x as u32, y as u32));
+    let Some(plain) = at(x0, y0).filter(|p| p[..3].iter().all(|&c| c >= 200)) else { return false };
+    (y0 - 2..y0 + BOX_SIZE.1 + 2).all(|y| (x0 - 4..x0 + BOX_SIZE.0 + 4).all(|x| at(x, y) == Some(plain)))
+}
+
 /// The base label of the full window's level row (`BASE_LABELS`) where the pixels show it: the
 /// label and its pen and cell top.
 fn base_label(img: &Rgba) -> Option<(&'static str, (i32, i32))> {
@@ -1205,6 +1222,28 @@ mod tests {
             no_label.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
         }
         assert_eq!(level_bars(&no_label), vec![], "label covered");
+    }
+
+    /// At the highest base level the window draws no bars: Khabib_Normagomedov at 09:30:25 and
+    /// -Sandra- at 17:06:48 on 2026-10-20 (her client at 117 %, the picture with the scaling
+    /// undone), both "Base Lv. 70 / Job Lv. 70". Every window with its bars, the hotkey bar over
+    /// the rows and the cursor in the empty place are no such window.
+    #[test]
+    fn the_highest_level_draws_no_bars() {
+        crate::skip_without_fixtures!();
+        for n in ["basicinfo_full_maxlevel.png", "basicinfo_full_maxlevel_scaled.png"] {
+            let img = load(n);
+            assert!(base_bar_left_out(&img), "{n}");
+            assert_eq!(level_bars(&img), vec![], "{n}");
+            assert_eq!(pixel_level(&img), Some(Some(70)), "{n}");
+        }
+        for n in ["basicinfo_full_exact.png", "basicinfo_full_jaypee.png", "basicinfo_full_german.png", "basicinfo_full_level64.png", "basicinfo_full_hotbar.png"] {
+            assert!(!base_bar_left_out(&load(n)), "{n}");
+        }
+        let mut cursor = load("basicinfo_full_maxlevel.png");
+        let i = ((93 * cursor.w + 140) * 4) as usize;
+        cursor.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+        assert!(!base_bar_left_out(&cursor), "cursor over the place of the box");
     }
 
     /// HP, SP and weight of the full window from its pixels on every client seen: the user's in

@@ -97,10 +97,14 @@ pub struct HuntInput {
     pub rate_recent: Option<f64>,
     pub rate_avg: Option<f64>,
     pub active_secs: f64,
+    /// At the highest base level: no EXP comes any more, the loot shows the hunt.
+    pub max_level: bool,
 }
 
 #[derive(Default)]
 pub struct HuntMonitor {
+    /// At the highest base level (see `HuntInput::max_level`).
+    max_level: bool,
     gains: VecDeque<f64>,
     pub last_gain: Option<f64>,
     /// Loot picked up while autohunt runs (see `loot`).
@@ -136,10 +140,11 @@ impl HuntMonitor {
 
     /// Hunts without EXP: loot was picked up when the EXP was already overdue (after the last
     /// EXP, or the first pickup, by more than the usual EXP pause). A character whose autohunt
-    /// stalls picks up the last drops seconds after its last kill, never that late.
+    /// stalls picks up the last drops seconds after its last kill, never that late. At the
+    /// highest level from the first pickup on.
     pub fn looting(&self, cfg: &HuntConfig) -> bool {
         match (self.loot_since, self.last_loot) {
-            (Some(first), Some(last)) => last - self.last_gain.unwrap_or(first) > self.threshold(cfg),
+            (Some(first), Some(last)) => self.max_level || last - self.last_gain.unwrap_or(first) > self.threshold(cfg),
             _ => false,
         }
     }
@@ -203,6 +208,13 @@ impl HuntMonitor {
 
     pub fn update(&mut self, inp: HuntInput, cfg: &HuntConfig) {
         self.new_problem = None;
+        self.max_level = inp.max_level;
+        if inp.max_level {
+            // No EXP to miss: "no EXP" and its rate say nothing (Khabib_Normagomedov and -Sandra-
+            // at level 70 on 2026-10-20, told every few minutes for hours).
+            self.close(IncidentKind::NoExp, inp.now);
+            self.close(IncidentKind::RateDrop, inp.now);
+        }
         if !cfg.enabled || !inp.active {
             self.close_all(inp.now);
             self.unreadable_since = None;
@@ -244,7 +256,7 @@ impl HuntMonitor {
             if let Some(ll) = self.last_loot.filter(|ll| inp.readable && inp.now - ll > self.loot_threshold(cfg)) {
                 self.start(IncidentKind::NoLoot, ll);
             }
-        } else if let Some(lg) = self.last_gain {
+        } else if let Some(lg) = self.last_gain.filter(|_| !inp.max_level) {
             // Loot well after the last EXP: the hunt goes on, its EXP only not to be seen (a
             // battle log that shows one kill again and again), and the pause counts from there.
             let from = self.last_loot.filter(|l| *l - lg >= LOOT_AFTER_EXP).unwrap_or(lg);
@@ -254,7 +266,7 @@ impl HuntMonitor {
         }
         match (inp.rate_recent, inp.rate_avg) {
             // Without EXP on purpose, the EXP rate tells nothing.
-            _ if looting => self.close(IncidentKind::RateDrop, inp.now),
+            _ if looting || inp.max_level => self.close(IncidentKind::RateDrop, inp.now),
             (Some(r), Some(a)) if a > 0.0 && inp.active_secs >= 1200.0 => {
                 if r < cfg.rate_drop_ratio * a {
                     self.start(IncidentKind::RateDrop, inp.now);
@@ -325,6 +337,30 @@ mod tests {
 
     fn inp(now: f64, gained: bool) -> HuntInput {
         HuntInput { now, gained, readable: true, active: true, ..Default::default() }
+    }
+
+    /// At the highest level no EXP comes (Khabib_Normagomedov and -Sandra- at 70 on 2026-10-20):
+    /// no "no EXP", the loot shows the hunt, and a stop of the loot is told.
+    #[test]
+    fn at_the_highest_level_the_loot_is_the_hunt() {
+        let cfg = HuntConfig::default();
+        let mut m = HuntMonitor::default();
+        for t in 0..100 {
+            m.update(inp(t as f64, t % 10 == 0), &cfg);
+        }
+        let top = |now: f64| HuntInput { max_level: true, ..inp(now, false) };
+        for t in 100..2000 {
+            if t % 60 == 0 {
+                m.loot(t as f64, &cfg);
+            }
+            m.update(top(t as f64), &cfg);
+        }
+        assert_eq!(m.status(&cfg), HuntStatus::Looting);
+        assert!(m.incidents.iter().all(|i| i.kind != IncidentKind::NoExp), "{:?}", m.incidents);
+        for t in 2000..3000 {
+            m.update(top(t as f64), &cfg);
+        }
+        assert!(matches!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoLoot, _)), "{:?}", m.status(&cfg));
     }
 
     #[test]
