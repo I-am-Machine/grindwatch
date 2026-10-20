@@ -16,7 +16,9 @@ tracker saw, before any theory.
 Since 1.3.226 the trackers send their debug data (logs, diagnostic pictures, reports, records of
 the market reading) only while the operator asks for them (src/debugreq.rs): ask first, the
 tracker hears it on its update line within seconds, sends what waits (its logs, its newest
-pictures and reports) and keeps sending until the end:
+pictures and reports) and keeps sending until the end. Since 1.3.227 slowly: all asked trackers
+together get 40 KB/s (debugreq::BUDGET), packed with gzip, so a tracker's twelve waiting
+pictures take about a quarter of an hour, several trackers asked at once longer:
 
     python tools/spieler.py Zantetzu --anfordern        (2 hours)
     python tools/spieler.py Zantetzu --anfordern 6
@@ -197,8 +199,9 @@ def main():
             print(f"Fehlersuche beendet bei {len(installs)} Installation(en); sie senden nichts mehr.")
         else:
             print(f"Angefordert bis {end} bei {len(installs)} Installation(en). Der Tracker hört es auf seiner"
-                  " Update-Leitung binnen Sekunden und schickt dann Protokolle, die letzten Bilder und Meldungen;"
-                  " danach dieses Skript erneut aufrufen.")
+                  " Update-Leitung binnen Sekunden und schickt dann Protokolle, die letzten Bilder und Meldungen,"
+                  " langsam (alle angefragten Tracker zusammen 40 KB/s, die Bilder eines Trackers etwa eine"
+                  " Viertelstunde); danach dieses Skript erneut aufrufen.")
     for install, names in sorted(installs.items()):
         print("=" * 100)
         print(f"Installation {install}: {', '.join(sorted(names))}")

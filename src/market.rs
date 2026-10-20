@@ -2101,7 +2101,8 @@ impl Worker {
         if !key.is_empty() {
             headers.push((KEY_HEADER, key.as_str()));
         }
-        let reply = market_net::post_json(url, &headers, body, TIMEOUT);
+        // Small (a picture of at most 256 KB): at once, never holding up the prices on this thread.
+        let reply = market_net::post_debug(url, &headers, body, TIMEOUT, false);
         heard(&reply);
         matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413)
     }
@@ -2554,7 +2555,7 @@ fn recordings_loop(rx: Receiver<crate::marketrec::ScanRecord>, target: Arc<Mutex
         if !t.key.is_empty() {
             headers.push((KEY_HEADER, t.key.as_str()));
         }
-        let reply = market_net::post_json(&format!("{url}{}", crate::market_server::RECORDING_PATH), &headers, &body, RECORDING_TIMEOUT);
+        let reply = market_net::post_debug(&format!("{url}{}", crate::market_server::RECORDING_PATH), &headers, &body, RECORDING_TIMEOUT, true);
         heard(&reply);
         let now = Instant::now();
         next = match reply {

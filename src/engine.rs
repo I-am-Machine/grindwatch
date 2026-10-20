@@ -1739,8 +1739,6 @@ struct Client {
     diag_game_at: f64,
     /// A diagnostic picture went for the present time out of the game.
     diag_out_sent: bool,
-    /// The character and look whose day picture was settled this run (`Engine::diagnose_day`).
-    diag_day: Option<String>,
 }
 
 /// What a full scan saw of the HUD, for the out-of-game state.
@@ -1985,7 +1983,6 @@ impl Client {
             diag_blip: None,
             diag_game_at: f64::NEG_INFINITY,
             diag_out_sent: false,
-            diag_day: None,
         }
     }
 
@@ -2879,7 +2876,8 @@ fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba,
         lines.push(String::new());
         lines.push("Was die Leser in diesem Bild sehen:".to_string());
         lines.extend(lobby::explain(&frame));
-        let png = if screen_read { None } else { grindwatch::imageops::png_bytes_rgba(frame.w, frame.h, &frame.data).ok() };
+        // Without the alpha channel, which a game picture never uses: 15 % smaller, same pixels.
+        let png = if screen_read { None } else { grindwatch::imageops::png_bytes_opaque(frame.w, frame.h, &frame.data).ok() };
         let r = grindwatch::diagreport::DiagReport::new(reason, slot as u32, (frame.w, frame.h), &lines);
         let _ = grindwatch::diagreport::queue(&dir, r, png.as_deref(), chrono::Local::now());
     });
@@ -4360,10 +4358,6 @@ const DIAG_EXPS: usize = 3;
 const DIAG_HUD_SECS: f64 = 10.0;
 const DIAG_BACK_SECS: f64 = 60.0;
 const DIAG_OUT_SECS: f64 = 60.0;
-/// The day picture of a character: not before the tracker ran this long (its reading settled),
-/// and the file of the days and characters sent (only today's kept).
-const DIAG_DAY_AFTER: f64 = 120.0;
-const DIAG_DAYS_FILE: &str = "debug/diagnose-tagesbilder.txt";
 /// The last line of a report to the market server that goes without its picture, because the
 /// game window was read from the visible screen (`Grabber::screen_read`).
 const SCREEN_NO_PICTURE: &str = "Kein Bild: dieses Spielfenster wird vom Bildschirm gelesen (keine Fensteraufnahme), ein Bild davon könnte andere Programme zeigen";
@@ -4963,44 +4957,6 @@ impl Engine {
         if let Some((reason, picture, lines)) = send {
             diag_queue(slot, screen_read, reason, picture, lines);
         }
-    }
-
-    /// Once a day per character and look a picture of it playing (`REASON_DAY`): the player's
-    /// look and layout, known before something goes wrong. A player who switches to the other
-    /// look gets one of that too (Zantetzu tried the classic look on 17.10.2026 and went back to
-    /// the Zero one each time it failed: his day pictures of 18.10. showed only the Zero look).
-    /// Only a live picture of a confirmed character, `DIAG_DAY_AFTER` into the run; the days sent
-    /// are kept in `DIAG_DAYS_FILE`.
-    fn diagnose_day(&mut self, id: isize, frame: &Rgba, frozen: bool, now: f64) {
-        if !grindwatch::market::diagnostics() {
-            return;
-        }
-        let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
-        let (clients, screen_read) = (self.clients.len(), self.grabber.screen_read(id));
-        let Some(c) = self.clients.get_mut(&id) else { return };
-        let Some(name) = c.name.clone() else { return };
-        // The Zero look by its map box, else the classic one: a box covered for a moment costs
-        // one picture more at most.
-        let look = if hud::map_label_box(frame).is_some() { "Zero" } else { "klassisch" };
-        let name = format!("{name}\t{look}");
-        if frozen || c.confirm || c.switch.is_some() || c.lobby.is_some() || c.loading || now < DIAG_DAY_AFTER || c.diag_day.as_deref() == Some(name.as_str()) {
-            return;
-        }
-        c.diag_day = Some(name.clone());
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let path = data_dir().join(DIAG_DAYS_FILE);
-        let done = std::fs::read_to_string(&path).unwrap_or_default();
-        if done.lines().any(|l| l.split_once('\t') == Some((today.as_str(), name.as_str()))) {
-            return;
-        }
-        let mut kept: String = done.lines().filter(|l| l.starts_with(today.as_str())).map(|l| format!("{l}\n")).collect();
-        kept.push_str(&format!("{today}\t{name}\n"));
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&path, kept);
-        let lines = diag_state(c, slot, clients, screen_read, now);
-        diag_queue(slot, screen_read, grindwatch::diagreport::REASON_DAY, frame.clone(), lines);
     }
 
     /// Whether the last picture of window `id` was read from the visible screen with another
@@ -5662,10 +5618,9 @@ impl Engine {
             self.save_lobby(id, &frame, &text);
             return;
         }
+        // Pictures only when something looks wrong: the day picture of every character (up to
+        // 1.3.226, 441 MB from all trackers on 19.10.2026) is no more.
         self.diagnose_lobby(id, &frame, lobby_look, step, lobby_text.as_deref(), now);
-        if !lobby_look && !loading {
-            self.diagnose_day(id, &frame, frozen, now);
-        }
         // A portrait is cut only from a picture of the game alone.
         let foreign_look = self.shows_other(id);
         let n_clients = self.clients.len();

@@ -17,15 +17,33 @@
 //! tracker sends until then ([`requested`]), also when the line breaks off meanwhile. A server
 //! that does not know it (before 1.3.226) names nothing: nothing goes. The player's switch
 //! "Diagnose" still decides whether any of it is made at all (`market::diagnostics`).
+//!
+//! Slowly and packed: even asked, the data must not choke the server PC's line. The server names
+//! each asked tracker its share of [`BUDGET`] in [`PACE_HEADER`]; the tracker packs its debug
+//! uploads with gzip and sends the big ones piece by piece at that pace, one at a time
+//! (`market_net::post_debug`). A server that names no pace (1.3.226) gets them as before.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// The header of the update line's answer: seconds the tracker sends its debug data; missing
 /// while none is asked for.
 pub const HEADER: &str = "X-Grindwatch-Debug";
+/// Beside [`HEADER`]: the bytes a second this tracker sends its debug data at.
+pub const PACE_HEADER: &str = "X-Grindwatch-Debug-Pace";
+/// Bytes a second of debug data from all asked trackers together. Measured on 20.10.2026 with the
+/// server PC on its cable: while about 45 KB/s came in through Tailscale the FRITZ!Box answered in
+/// 5 ms, at about 350 KB/s (the pictures after a restart) in 433 ms. 40 KB/s are 144 MB an hour,
+/// a tracker's twelve pictures waiting in a quarter of an hour.
+pub const BUDGET: u64 = 40_000;
+/// The least pace a tracker is given, however many are asked: its pieces still come well within
+/// the server's 10 seconds of waiting for the next bytes.
+pub const MIN_PACE: u64 = 2_000;
+/// How far a tracker's uploads may run ahead of their pace: a sleep comes back late by up to a
+/// timer tick, and the time lost so is made up.
+pub(crate) const AHEAD: Duration = Duration::from_millis(250);
 /// The operator's list next to the database: `{"<installation or its start>": "2026-10-20 04:30"}`,
 /// local time.
 pub const FILE: &str = "fehlersuche.json";
@@ -134,9 +152,59 @@ pub fn requested_at(now: i64) -> bool {
     now < UNTIL.load(Ordering::SeqCst)
 }
 
-/// The value of [`HEADER`] as the tracker reads it.
+/// The value of [`HEADER`] as the tracker reads it; [`PACE_HEADER`]'s the same way.
 pub fn parse_header(value: Option<&str>) -> Option<u64> {
     value.and_then(|v| v.trim().parse::<u64>().ok()).filter(|s| *s > 0)
+}
+
+/// The pace the server's last answer on the update line named (bytes a second; 0: none).
+static PACE: AtomicU64 = AtomicU64::new(0);
+
+/// What the update line's answer named in [`PACE_HEADER`].
+pub fn heard_pace(pace: Option<u64>) {
+    PACE.store(pace.map_or(0, |p| p.max(MIN_PACE)), Ordering::SeqCst);
+}
+
+/// The bytes a second this tracker sends its debug data at; `None` for a server that names none
+/// (before 1.3.227), which takes them whole and unpacked.
+pub fn pace() -> Option<u64> {
+    Some(PACE.load(Ordering::SeqCst)).filter(|p| *p > 0)
+}
+
+/// The piece a paced upload sends at a time: about a quarter of a second's worth.
+pub fn piece(rate: u64) -> usize {
+    (rate / 4).clamp(1024, 16 * 1024) as usize
+}
+
+/// The pace of a tracker's debug uploads together: one paced upload at a time (pictures, logs
+/// and the market's records each have their thread), every byte counted.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    /// When the uploads are through with the bytes handed out so far, at their pace.
+    free_at: Mutex<Option<Instant>>,
+    turn: Mutex<()>,
+}
+
+/// This tracker's (`market_net::post_debug`).
+pub static PACER: Pacer = Pacer::new();
+
+impl Pacer {
+    pub const fn new() -> Pacer {
+        Pacer { free_at: Mutex::new(None), turn: Mutex::new(()) }
+    }
+
+    /// How long `n` more bytes wait at `now` before they go at `rate`; they are counted as sent.
+    pub fn wait(&self, n: usize, rate: u64, now: Instant) -> Duration {
+        let mut free = self.free_at.lock().unwrap_or_else(|e| e.into_inner());
+        let done = free.map_or(now, |f| f.max(now)) + Duration::from_secs_f64(n as f64 / rate.max(1) as f64);
+        *free = Some(done);
+        done.saturating_duration_since(now + AHEAD)
+    }
+
+    /// The turn of a paced upload: held while it is sent.
+    pub fn turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The update line cut down to the question for the debug data, for a run without updates
@@ -152,6 +220,7 @@ pub fn listen(base: &str, install: &str) {
         let heard_now = match crate::market_net::get(&q, &[], crate::update::LINE_HOLD + std::time::Duration::from_secs(30)) {
             Ok(r) if r.status == 200 || r.status == 204 => {
                 heard(r.debug);
+                heard_pace(r.pace);
                 true
             }
             _ => false,
@@ -202,6 +271,27 @@ mod tests {
         assert_eq!(book.left_at("b382af6668ba9c4b", now), None, "taken back");
         assert_eq!(Book::new(None).left_at("b382af6668ba9c4b", now), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One tracker's uploads at their pace: a burst of a quarter second's worth goes at once, then
+    /// each piece in turn, whichever upload's it is; however many trackers are asked, a tracker's
+    /// piece never waits near the 10 seconds after which the server gives up on a body.
+    #[test]
+    fn the_uploads_hold_their_pace_together() {
+        let t0 = Instant::now();
+        let pacer = Pacer::new();
+        assert_eq!(pacer.wait(piece(BUDGET), BUDGET, t0), Duration::ZERO, "the first piece at once");
+        let (mut now, mut sent) = (t0, piece(BUDGET));
+        while sent < 3_000_000 {
+            now += pacer.wait(piece(BUDGET), BUDGET, now);
+            sent += piece(BUDGET);
+        }
+        let expected = sent as f64 / BUDGET as f64 - AHEAD.as_secs_f64();
+        assert!(((now - t0).as_secs_f64() - expected).abs() < 0.05, "{:?} for {sent} bytes, {expected} s expected", now - t0);
+        let slow = Pacer::new();
+        let longest = (0..3).map(|_| slow.wait(piece(MIN_PACE), MIN_PACE, t0)).max().unwrap();
+        assert!(longest < Duration::from_secs(2), "{longest:?}");
+        assert_eq!((piece(MIN_PACE), piece(BUDGET), piece(10_000_000)), (1024, 10_000, 16 * 1024));
     }
 
     /// The only test that sets the tracker's own state (one static for the whole process).

@@ -1205,8 +1205,10 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
         // The version tested on the server's PC, as this answer names it: news too.
         let news = match &reply {
             Ok(r) if r.status == 200 || r.status == 204 => {
-                // Whether the server asks for the debug data (`debugreq`), in every answer.
+                // Whether the server asks for the debug data (`debugreq`) and at what pace, in
+                // every answer.
                 crate::debugreq::heard(r.debug);
+                crate::debugreq::heard_pace(r.pace);
                 let now_tested = r.tested.as_deref().and_then(Version::parse);
                 let changed = now_tested != tested;
                 // The server answers: an install that gave up while it was out of reach may go

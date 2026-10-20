@@ -135,7 +135,7 @@ pub fn send(data: &Path, url: &str, install: &str, key: &str, all: bool) -> bool
     if !key.is_empty() {
         headers.push((crate::market::KEY_HEADER, key));
     }
-    let reply = crate::market_net::post_json(&format!("{url}{PATH}"), &headers, &body, TIMEOUT);
+    let reply = crate::market_net::post_debug(&format!("{url}{PATH}"), &headers, &body, TIMEOUT, true);
     // Taken, or refused as wrong (sending it again would not make it right).
     let done = matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 413);
     if done {

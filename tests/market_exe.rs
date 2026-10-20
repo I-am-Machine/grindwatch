@@ -157,7 +157,11 @@ impl Place {
         std::fs::create_dir_all(&home).unwrap();
         let db = home.join("server").join("markt.sqlite");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-        let server = Server::start(Options::new("127.0.0.1:0", db.clone(), KEY)).unwrap();
+        let mut opts = Options::new("127.0.0.1:0", db.clone(), KEY);
+        // The debug data packed and in pieces as live, at a pace that keeps the cases short (live:
+        // `debugreq::BUDGET`).
+        opts.limits.debug_budget = 20_000_000;
+        let server = Server::start(opts).unwrap();
         let mut cfg = AppConfig::default();
         cfg.market.server_url = format!("http://{}", server.addr());
         cfg.market.upload_key = KEY.into();

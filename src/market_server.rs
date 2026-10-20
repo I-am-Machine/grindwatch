@@ -143,6 +143,8 @@ pub struct Limits {
     pub max_batch: usize,
     pub max_body: usize,
     pub max_conns: usize,
+    /// Bytes a second of debug data from all asked trackers together (`debugreq::BUDGET`).
+    pub debug_budget: u64,
 }
 
 impl Default for Limits {
@@ -156,6 +158,7 @@ impl Default for Limits {
             max_batch: 500,
             max_body: 512 * 1024,
             max_conns: 32,
+            debug_budget: crate::debugreq::BUDGET,
         }
     }
 }
@@ -2620,8 +2623,12 @@ struct Shared {
     logs_dir: Option<PathBuf>,
     /// Where the diagnostic pictures of the trackers go (`diagreport`).
     diag_dir: Option<PathBuf>,
-    /// Whom the operator asks for debug data (`debugreq::FILE` next to the database).
+    /// Whom the operator asks for debug data (`debugreq::FILE` next to the database), the asked
+    /// trackers whose update line came lately (for their share of `debugreq::BUDGET`), and the
+    /// bodies of debug uploads being read (`DebugBody`).
     debug: crate::debugreq::Book,
+    debug_lines: Mutex<HashMap<String, Instant>>,
+    debug_bodies: AtomicUsize,
     on_stored: Option<OnStored>,
 }
 
@@ -2660,6 +2667,8 @@ impl Server {
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
             diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
             debug: crate::debugreq::Book::new(opts.db.parent()),
+            debug_lines: Mutex::new(HashMap::new()),
+            debug_bodies: AtomicUsize::new(0),
             on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
@@ -2786,8 +2795,9 @@ struct Response {
     body: Vec<u8>,
     content_type: &'static str,
     retry_after: Option<u64>,
-    /// Seconds the asking tracker sends its debug data (`debugreq::HEADER`, update line only).
-    debug: Option<u64>,
+    /// Seconds the asking tracker sends its debug data and the bytes a second it sends them at
+    /// (`debugreq::HEADER`, `debugreq::PACE_HEADER`; update line only).
+    debug: Option<(u64, u64)>,
 }
 
 impl Response {
@@ -2800,7 +2810,7 @@ impl Response {
     }
 
     /// The answer of an update line: nothing but the headers.
-    fn line(debug: Option<u64>) -> Self {
+    fn line(debug: Option<(u64, u64)>) -> Self {
         Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug }
     }
 
@@ -2878,6 +2888,19 @@ impl OfferCache {
 }
 
 impl Shared {
+    /// What the update line of `install` names while the operator asks it for its debug data: the
+    /// seconds left and its share of `debugreq::BUDGET`, split among the asked trackers whose line
+    /// came within `DEBUG_LINE_FRESH` (each line counts itself here).
+    fn debug_for(&self, install: &str) -> Option<(u64, u64)> {
+        let left = self.debug.left(install)?;
+        let now = Instant::now();
+        let mut lines = self.debug_lines.lock().unwrap_or_else(|e| e.into_inner());
+        lines.insert(install.trim().to_ascii_lowercase(), now);
+        lines.retain(|k, at| now.duration_since(*at) < DEBUG_LINE_FRESH && self.debug.left(k).is_some());
+        let asked = lines.len().max(1) as u64;
+        Some((left, (self.limits.debug_budget / asked).max(crate::debugreq::MIN_PACE)))
+    }
+
     fn offered(&self) -> Option<String> {
         self.offer.get(self.release_dir.as_deref(), Instant::now())
     }
@@ -2938,6 +2961,9 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
     let debug = || req.param("install").and_then(|i| shared.debug.left(i));
     let sends = req.param("debug").map(|d| d == "1");
+    // An asked tracker counts for the budget's split while its line is held.
+    let share = || req.param("install").and_then(|i| shared.debug_for(i));
+    share();
     // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
     // list of trackers on this PC's market page.
     if let Some(install) = req.param("install") {
@@ -2967,7 +2993,49 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Response::line(debug())
+    Response::line(share())
+}
+
+/// How long an asked tracker counts for the split of `debugreq::BUDGET` after its update line
+/// came: two lines' time (`update::LINE_HOLD`) and some.
+const DEBUG_LINE_FRESH: Duration = Duration::from_secs(120);
+
+/// Debug uploads whose bodies are read at a time outside `Limits::max_conns`.
+const MAX_DEBUG_BODIES: usize = 64;
+
+/// The body of a debug upload being read: it comes at the tracker's pace (`debugreq`), a minute
+/// or more for a picture, and meanwhile its connection counts here instead of in `conns`, so
+/// slow uploads of many asked trackers never take the places of prices and questions.
+struct DebugBody<'a>(&'a Shared);
+
+impl<'a> DebugBody<'a> {
+    fn open(shared: &'a Shared) -> Option<DebugBody<'a>> {
+        if shared.debug_bodies.fetch_add(1, Ordering::SeqCst) >= MAX_DEBUG_BODIES {
+            shared.debug_bodies.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        shared.conns.fetch_sub(1, Ordering::SeqCst);
+        Some(DebugBody(shared))
+    }
+}
+
+impl Drop for DebugBody<'_> {
+    fn drop(&mut self) {
+        self.0.conns.fetch_add(1, Ordering::SeqCst);
+        self.0.debug_bodies.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A body packed with gzip (`Content-Encoding`, the trackers' debug uploads from 1.3.227),
+/// unpacked to at most `max` bytes: beyond is refused like a body too large, whatever its packed
+/// size.
+fn gunzip(packed: &[u8], max: usize) -> Result<Vec<u8>, Response> {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(packed).take(max as u64 + 1).read_to_end(&mut out).map_err(|_| Response::error(400, "bad gzip"))?;
+    if out.len() > max {
+        return Err(Response::error(413, "body too large"));
+    }
+    Ok(out)
 }
 
 /// Debug data from an installation the operator does not ask them of (`debugreq`): refused with
@@ -3184,6 +3252,7 @@ fn reason(status: u16) -> &'static str {
         408 => "Request Timeout",
         411 => "Length Required",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
@@ -3210,8 +3279,8 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     if let Some(v) = tested {
         head.push_str(&format!("{}: {}\r\n", crate::update::READY_HEADER, v));
     }
-    if let Some(s) = r.debug {
-        head.push_str(&format!("{}: {}\r\n", crate::debugreq::HEADER, s));
+    if let Some((secs, pace)) = r.debug {
+        head.push_str(&format!("{}: {}\r\n{}: {}\r\n", crate::debugreq::HEADER, secs, crate::debugreq::PACE_HEADER, pace));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -3246,7 +3315,8 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Response> {
+fn read_request(stream: &mut TcpStream, shared: &Shared) -> Result<Request, Response> {
+    let max_body = shared.limits.max_body;
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -3297,6 +3367,8 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
         }
         return Err(Response::error(413, "body too large"));
     }
+    let slow = method == "POST" && matches!(target.split('?').next(), Some(RECORDING_PATH | crate::logreport::PATH | crate::diagreport::PATH | "/api/v1/name-report" | "/api/v1/market-report"));
+    let body_slot = if slow { DebugBody::open(shared) } else { None };
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < len {
         match stream.read(&mut chunk) {
@@ -3305,7 +3377,13 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
             Err(_) => return Err(Response::error(408, "timeout")),
         }
     }
+    drop(body_slot);
     body.truncate(len);
+    let body = match headers.iter().find(|(k, _)| k == "content-encoding").map(|(_, v)| v.to_ascii_lowercase()) {
+        Some(e) if e == "gzip" => gunzip(&body, max_body)?,
+        Some(e) if !e.is_empty() && e != "identity" => return Err(Response::error(415, "unknown content-encoding")),
+        _ => body,
+    };
     let (path, qs) = target.split_once('?').unwrap_or((target, ""));
     let query = qs
         .split('&')
@@ -3339,7 +3417,7 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(peer) = stream.peer_addr() else { return };
     let mut seen = None;
-    let resp = match read_request(&mut stream, shared.limits.max_body) {
+    let resp = match read_request(&mut stream, shared) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
             seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
@@ -3902,7 +3980,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("debug")).unwrap();
         std::fs::write(dir.join("gewicht-protokoll.csv"), "20.10.2026;01:12:00;Kasuu;Nordfeld Cave 2F;an;100;5800;1,7\r\n").unwrap();
         crate::logreport::skip(&dir);
-        let r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_DAY, 1, (640, 480), &["Char: Tester".to_string()]);
+        let r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_EXP, 1, (640, 480), &["Char: Tester".to_string()]);
         crate::diagreport::queue(&dir, r, None, chrono::Local::now()).unwrap();
         let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
         let mut w = market::Worker::new(cfg, None, dir.clone());
@@ -3926,6 +4004,88 @@ mod tests {
         assert!(count(crate::logreport::DIR) > 0, "and the logs as they are, though nothing changed since they last counted as sent");
         assert!(crate::diagreport::queued(&dir).is_empty());
         srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Asked, the debug data still must not choke the server PC's line (`debugreq::BUDGET`): the
+    /// update line names each asked tracker its share of the budget, two asked trackers half each,
+    /// an unasked one nothing. A tracker sends packed with gzip and piece by piece at its pace: the
+    /// picture arrives whole (the very PNG), takes the time its pace asks, and while its body comes
+    /// it takes no place of prices and questions (`Limits::max_conns`). Unpacked beyond the
+    /// largest body a report is refused like one too large, packed in a way the server does not
+    /// know as such.
+    #[test]
+    fn debug_data_come_packed_and_slowly_within_one_budget() {
+        use crate::debugreq::BUDGET;
+        let o = opts("debugpace", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::debugreq::FILE), r#"{"b382af66": "2099-01-01 00:00", "cbedea42": "2099-01-01 00:00"}"#).unwrap();
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let mine = env!("CARGO_PKG_VERSION");
+        // Told at once: the asked ones say they send nothing, the unasked one that it sends.
+        let line = |install: &str, sends: bool| {
+            let r = get(&url, &format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install={install}&auto=1&debug={}", u8::from(sends)));
+            (r.debug.is_some(), r.pace)
+        };
+        assert_eq!(line("b382af6668ba9c4b", false), (true, Some(BUDGET)), "the only one asked: the whole budget");
+        assert_eq!(line("cbedea42f6efa6f2", false), (true, Some(BUDGET / 2)));
+        assert_eq!(line("b382af6668ba9c4b", false), (true, Some(BUDGET / 2)), "two asked: half each");
+        assert_eq!(line(INSTALL, true), (false, None), "an unasked one is told nothing");
+
+        // A picture as a game picture nearly is: hardly to be packed.
+        let mut x = 0x9e37_79b9u32;
+        let rgba: Vec<u8> = (0..200 * 200 * 4)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                if i % 4 == 3 {
+                    255
+                } else {
+                    x as u8
+                }
+            })
+            .collect();
+        let picture = crate::imageops::png_bytes_opaque(200, 200, &rgba).unwrap();
+        let mut r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_EXP, 1, (200, 200), &["Char: Tester".to_string()]);
+        r.install = "b382af6668ba9c4b".into();
+        r.png = crate::namereport::base64_encode(&picture);
+        let body = serde_json::to_vec(&r).unwrap();
+        let packed = market_net::gzip(&body).len();
+        assert!(packed * 10 < body.len() * 8, "the base64 of the picture packs back: {packed} of {}", body.len());
+        const RATE: u64 = 40_000;
+        let to = format!("{url}{}", crate::diagreport::PATH);
+        let t = Instant::now();
+        let sending = std::thread::spawn(move || {
+            let pacer = crate::debugreq::Pacer::new();
+            let reply = market_net::post_packed(&to, &[], &body, Duration::from_secs(60), Some(RATE), &pacer, true).unwrap();
+            (reply.status, t.elapsed())
+        });
+        while s.shared.debug_bodies.load(Ordering::SeqCst) == 0 {
+            assert!(t.elapsed() < Duration::from_secs(10) && !sending.is_finished(), "the body comes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(s.shared.conns.load(Ordering::SeqCst), 0, "a debug body coming holds no place of the prices");
+        let (status, took) = sending.join().unwrap();
+        assert_eq!(status, 200);
+        let paced = Duration::from_secs_f64(packed as f64 / RATE as f64) - crate::debugreq::AHEAD;
+        assert!(took >= paced && took < paced * 4, "{took:?} for {packed} bytes at {RATE}/s");
+        let day = dir.join(crate::diagreport::DIR).join("b382af6668ba9c4b").join(chrono::Local::now().format("%Y-%m-%d").to_string());
+        let pngs: Vec<_> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png")).collect();
+        assert_eq!(pngs.len(), 1);
+        assert_eq!(std::fs::read(&pngs[0]).unwrap(), picture, "unpacked to the very PNG");
+
+        // 17 MB of nothing packed into a few KB: refused like a body too large.
+        let bomb = market_net::gzip(&vec![b' '; 17 << 20]);
+        assert!(bomb.len() < 100_000);
+        let post = |body: &[u8], enc: &str| market_net::post_json(&format!("{url}{}", crate::diagreport::PATH), &[("Content-Encoding", enc)], body, Duration::from_secs(10)).unwrap().status;
+        assert_eq!(post(&bomb, "gzip"), 413);
+        assert_eq!(post(b"kein gzip", "gzip"), 400);
+        assert_eq!(post(b"{}", "br"), 415);
+        assert_eq!(s.shared.debug_bodies.load(Ordering::SeqCst), 0);
+        s.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
