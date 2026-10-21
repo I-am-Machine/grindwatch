@@ -2607,6 +2607,8 @@ struct Shared {
     offer: OfferCache,
     /// One line per download of the program in `zugriffe` next to the database, without addresses.
     access: Option<crate::accesslog::AccessLog>,
+    /// Requests and their bytes per kind and ten minutes, beside it (`crate::traffic`).
+    traffic: Option<crate::traffic::Tally>,
     /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
     reports_dir: Option<PathBuf>,
     /// Where the reports of market reading without a store row go (`markt-meldungen`); those of
@@ -2663,6 +2665,7 @@ impl Server {
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
+            traffic: opts.db.parent().map(|d| crate::traffic::Tally::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
             market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
             version: crate::update::Version::parse(&opts.version).map(|v| v.to_string()),
@@ -2727,6 +2730,9 @@ impl Server {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+        if let Some(t) = &self.shared.traffic {
+            t.flush();
+        }
     }
 }
 
@@ -2785,6 +2791,8 @@ struct Request {
     /// Names in lower case.
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// Bytes read for it: head and body as they came (packed).
+    size: usize,
 }
 
 impl Request {
@@ -3330,7 +3338,7 @@ fn reason(status: u16) -> &'static str {
 
 /// `offered`: the version on offer (`Shared::offered`), named in every answer; `tested`: the
 /// same once it is tested here (`Shared::tested`).
-fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<()> {
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<usize> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -3359,7 +3367,8 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&r.body)?;
-    stream.flush()
+    stream.flush()?;
+    Ok(head.len() + r.body.len())
 }
 
 /// "%C3%84" and "+" decoded.
@@ -3464,7 +3473,7 @@ fn read_request(stream: &mut TcpStream, shared: &Shared) -> Result<Request, Resp
             (url_decode(k), url_decode(v))
         })
         .collect();
-    Ok(Request { method: method.to_string(), path: url_decode(path), query, headers, body })
+    Ok(Request { method: method.to_string(), path: url_decode(path), query, headers, body, size: head_end + 4 + len })
 }
 
 /// The address a request comes from. Behind a tunnel or proxy on this PC every connection comes
@@ -3488,17 +3497,25 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(peer) = stream.peer_addr() else { return };
     let mut seen = None;
+    let mut counted = None;
     let resp = match read_request(&mut stream, shared) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
             seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
+            // From outside: Tailscale names the player's address (its Funnel), the trackers and
+            // pages on this PC come straight.
+            counted = Some((crate::traffic::kind(&req.method, &req.path), peer.ip().is_loopback() && req.header("x-forwarded-for").is_some(), req.size));
             let mut resp = route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp());
             resp.pack_for(&req);
             resp
         }
         Err(r) => r,
     };
-    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref()).is_ok();
+    let written = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref());
+    let sent = written.is_ok();
+    if let (Some(t), Some((kind, outside, size))) = (&shared.traffic, counted) {
+        t.count(chrono::Utc::now().timestamp(), &kind, outside, size, written.unwrap_or(0));
+    }
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
@@ -4961,6 +4978,38 @@ mod tests {
         srv.stop();
     }
 
+    /// Every request is counted with its bytes in `zugriffe/verkehr-…csv` (`crate::traffic`): by
+    /// kind, from outside (Tailscale names the player's address) apart from this PC, the answer's
+    /// bytes as sent; the counted ten minutes are written at the latest when the server stops.
+    #[test]
+    fn requests_are_counted_by_kind_and_origin() {
+        let o = opts("verkehr", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        let srv = Server::start(o).unwrap();
+        let ask = |extra: &str| {
+            let mut s = TcpStream::connect(srv.addr()).unwrap();
+            let head = format!("GET /api/v1/health HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+            s.write_all(head.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            s.read_to_end(&mut answer).unwrap();
+            (head.len(), answer.len())
+        };
+        let (here_in, here_out) = ask("");
+        let (out_in, out_out) = ask("X-Forwarded-For: 203.0.113.7\r\n");
+        let mut s = TcpStream::connect(srv.addr()).unwrap();
+        s.write_all(b"GET /wp-login.php HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let _ = s.read_to_end(&mut Vec::new());
+        srv.stop();
+        let file = std::fs::read_dir(dir.join("zugriffe")).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("verkehr-")).expect("the file");
+        let text = std::fs::read_to_string(file).unwrap();
+        let sums = crate::traffic::summary(&text, "");
+        let sum = |origin: &str| sums[&("GET /api/v1/health".to_string(), origin.to_string())];
+        assert_eq!(sum("lokal"), crate::traffic::Sum { requests: 1, bytes_in: here_in as u64, bytes_out: here_out as u64 }, "{text}");
+        assert_eq!(sum("Funnel"), crate::traffic::Sum { requests: 1, bytes_in: out_in as u64, bytes_out: out_out as u64 }, "{text}");
+        assert_eq!(sums[&("andere".to_string(), "lokal".to_string())].requests, 1, "no made-up path in the file: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rate_limits() {
         let lim = Limits { uploads_per_min: 2, requests_per_min: 6, obs_per_hour_install: 5, ..Limits::default() };
@@ -4989,7 +5038,7 @@ mod tests {
 
     #[test]
     fn header_from_tunnel_counts_only_from_loopback() {
-        let req = Request { method: "GET".into(), path: "/".into(), query: vec![], headers: vec![("cf-connecting-ip".into(), "203.0.113.7".into())], body: vec![] };
+        let req = Request { method: "GET".into(), path: "/".into(), query: vec![], headers: vec![("cf-connecting-ip".into(), "203.0.113.7".into())], body: vec![], size: 0 };
         assert_eq!(client_ip("127.0.0.1".parse().unwrap(), &req), "203.0.113.7".parse::<IpAddr>().unwrap());
         assert_eq!(client_ip("198.51.100.2".parse().unwrap(), &req), "198.51.100.2".parse::<IpAddr>().unwrap());
         assert_eq!(url_decode("%2B7+Blade%"), "+7 Blade%");

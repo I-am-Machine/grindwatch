@@ -71,6 +71,7 @@ pub mod session;
 pub mod storageplan;
 pub mod telegram;
 pub mod textfile;
+pub mod traffic;
 #[doc(hidden)]
 pub mod testdata;
 pub mod setup;
