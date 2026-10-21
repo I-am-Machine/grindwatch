@@ -286,8 +286,10 @@ pub enum What {
     Inventory { tab: bool, pots: bool, weight: bool },
     /// In the game's classic look the weight shows only in the full Basic Information window: it
     /// has not been readable for a while. `short`: the window is there, but made small; `bar`: the
-    /// game's hotkey bar lies over it.
-    WeightHidden { short: bool, bar: bool },
+    /// game's hotkey bar lies over it; `open`: the full window is there, but something lies over the
+    /// weight's numbers, mostly the game's mouse cursor (the game leaves it where the mouse last
+    /// was in its window).
+    WeightHidden { short: bool, bar: bool, open: bool },
     /// The SP potions are probably used up, seen without the inventory: the SP ran dry and no
     /// EXP came since `since` although autohunt is on.
     SpDry { since: f64 },
@@ -445,11 +447,15 @@ impl Event {
                 "🎒 {}: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein. Bitte groß machen (runder Knopf oben rechts im Fenster){} · {}",
                 c, on_map, at
             ),
-            What::WeightHidden { short: false, bar: true } => trf!(
+            What::WeightHidden { short: false, bar: true, .. } => trf!(
                 "🎒 {}: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben{} · {}",
                 c, on_map, at
             ),
-            What::WeightHidden { short: false, bar: false } => trf!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
+            What::WeightHidden { short: false, bar: false, open: true } => trf!(
+                "🎒 {}: Gewicht wird nicht gelesen, über der Gewichtszahl im Basic-Information-Fenster liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen{} · {}",
+                c, on_map, at
+            ),
+            What::WeightHidden { short: false, bar: false, open: false } => trf!("🎒 {}: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V), die Gewichtszeile frei{} · {}", c, on_map, at),
             What::SpDry { since } => trf!(
                 "🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}",
                 c,
@@ -520,6 +526,7 @@ impl Event {
             What::Resolved { .. } => Some(trf!("{}: wieder alles grün", c)),
             What::Inventory { tab: true, .. } => Some(trf!("{}: Inventar nicht im Tab mit den Tränken", c)),
             What::WeightHidden { bar: true, .. } => Some(trf!("{}: Gewicht verdeckt (Skill-Leiste)", c)),
+            What::WeightHidden { short: false, open: true, .. } => Some(trf!("{}: Gewicht verdeckt (meist der Mauszeiger)", c)),
             What::WeightHidden { .. } => Some(trf!("{}: Gewicht wird nicht gelesen", c)),
             What::Weight { .. } => None,
             What::Incident(i) => match i {
@@ -2194,9 +2201,15 @@ mod tests {
         let classic = ev(What::Inventory { tab: false, pots: true, weight: false }, 80.0).telegram_text(&clock);
         assert!(classic.starts_with("🎒 JustSage: Inventar ist zu, die Pots werden nicht gezählt") && !classic.contains("Gewicht"), "{classic}");
         // The classic look: the weight is not to be seen.
-        let bar = ev(What::WeightHidden { short: false, bar: true }, 80.0).telegram_text(&clock);
+        let bar = ev(What::WeightHidden { short: false, bar: true, open: true }, 80.0).telegram_text(&clock);
         assert!(bar.starts_with("🎒 JustSage: Gewicht wird nicht gelesen, die Skill-Leiste liegt über dem Basic-Information-Fenster"), "{bar}");
-        let hidden = ev(What::WeightHidden { short: true, bar: false }, 80.0);
+        // The full window open, its weight's numbers covered: mostly the game's mouse cursor, left
+        // where the mouse last was (Holycashcow 2026-10-21 10:14 to 11:04).
+        let cursor = ev(What::WeightHidden { short: false, bar: false, open: true }, 80.0).telegram_text(&clock);
+        assert!(cursor.starts_with("🎒 JustSage: Gewicht wird nicht gelesen, über der Gewichtszahl") && cursor.contains("Mauszeiger") && !cursor.contains("Alt+V"), "{cursor}");
+        let closed = ev(What::WeightHidden { short: false, bar: false, open: false }, 80.0).telegram_text(&clock);
+        assert!(closed.starts_with("🎒 JustSage: Gewicht wird nicht gelesen. Bitte das Basic-Information-Fenster groß offen lassen (Alt+V)"), "{closed}");
+        let hidden = ev(What::WeightHidden { short: true, bar: false, open: false }, 80.0);
         assert!(hidden.telegram_text(&clock).starts_with("🎒 JustSage: Gewicht wird nicht gelesen, das Basic-Information-Fenster ist klein"), "{}", hidden.telegram_text(&clock));
         assert_eq!(hidden.category(), Category::Inventory);
         assert_ne!(hidden.note(&clock).key, inv.note(&clock).key);

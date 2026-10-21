@@ -162,6 +162,11 @@ en: 🎒 {}: weight is not read. Please keep the Basic Information window open a
 fr: 🎒 {} : le poids n'est pas lu. Laisse la fenêtre Basic Information ouverte en grand (Alt+V), la ligne du poids bien visible{} · {}
 es: 🎒 {}: no se lee el peso. Deja la ventana Basic Information abierta y ampliada (Alt+V), con la línea del peso a la vista{} · {}
 
+de: 🎒 {}: Gewicht wird nicht gelesen, über der Gewichtszahl im Basic-Information-Fenster liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen{} · {}
+en: 🎒 {}: weight is not read, something lies over the weight's numbers in the Basic Information window, mostly the game's mouse cursor (it stays where the mouse last was in the game window). Please move the mouse aside in the game window for a moment{} · {}
+fr: 🎒 {} : le poids n'est pas lu, quelque chose recouvre les chiffres du poids dans la fenêtre Basic Information, le plus souvent le curseur de la souris du jeu (il reste là où la souris était en dernier dans la fenêtre du jeu). Déplace un instant la souris sur le côté dans la fenêtre du jeu{} · {}
+es: 🎒 {}: no se lee el peso, algo tapa las cifras del peso en la ventana Basic Information, casi siempre el cursor del ratón del juego (se queda donde estuvo el ratón por última vez en la ventana del juego). Mueve un momento el ratón a un lado en la ventana del juego{} · {}
+
 de: 🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}
 en: 🧪 {}: SP empty and no EXP since {}, although Autohunt is on. The SP pots are probably used up (the inventory was closed, so they were not counted){} · {}
 fr: 🧪 {} : SP à zéro et plus d'EXP depuis {}, alors que l'Autohunt est actif. Les potions SP sont sans doute épuisées (l'inventaire était fermé, donc elles n'ont pas été comptées){} · {}
@@ -316,6 +321,11 @@ de: {}: Gewicht wird nicht gelesen
 en: {}: weight is not read
 fr: {} : le poids n'est pas lu
 es: {}: no se lee el peso
+
+de: {}: Gewicht verdeckt (meist der Mauszeiger)
+en: {}: weight covered (mostly the mouse cursor)
+fr: {} : poids masqué (le plus souvent le curseur)
+es: {}: peso tapado (casi siempre el cursor)
 
 de: {} ist vermutlich gestorben: jetzt in {} (vorher {})
 en: {} probably died: now in {} (before: {})

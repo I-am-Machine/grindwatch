@@ -5954,7 +5954,7 @@ impl Engine {
                 c.weight_hidden_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
-                    what: What::WeightHidden { short: c.basic_short, bar: c.basic_bar_over },
+                    what: What::WeightHidden { short: c.basic_short, bar: c.basic_bar_over, open: c.basic_at.is_some() && !c.basic_short },
                     map: c.map_shown(now).cloned(),
                     at: now,
                     cause: None,

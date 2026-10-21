@@ -681,16 +681,26 @@ fn bar_vital(numbers: &str, percent: Option<&str>) -> Option<Vital> {
     }
 }
 
+/// The least maximum weight the game gives: 2,000 for the classes with the least (Novice, Mage),
+/// plus 30 for each point of STR. The players' logs up to 2026-10-21 hold maxima from 2,030 to
+/// 17,030.
+const LEAST_MAX_WEIGHT: u32 = 2000;
+
 /// "Weight: 894 / 5000 Zeny: 346,211" as the pixels give it (a word not read as [`UNREAD`]): the
-/// numbers right before and after the slash, whatever the label (the client's language), and a
-/// word read after them, so that the second number is not one cut short by something over it.
+/// numbers right before and after the slash, whatever the label (the client's language). The
+/// second one must not be cut short by something over its last digits: a maximum from 2,000 to
+/// 19,999 is whole whatever stands after it (cut short, any maximum under 20,000 is under 2,000),
+/// a smaller or larger one only with a word read after it. So the mouse cursor or a button's
+/// tooltip over the "Zeny" no longer hides a weight that is free to see: Khabib_Normagomedov's
+/// "Zeny:" lost the tail of its "y" to the tooltip "Inventory (I)" under the row on 2026-10-19
+/// 01:51, Fiese_Hexe's Zeny lay under the cursor on 2026-10-18 03:04.
 fn weight_row(text: &str) -> Option<(u32, u32)> {
     let (before, after) = text.split_once('/')?;
     let cur: u32 = before.split_whitespace().last()?.parse().ok()?;
     let mut after = after.split_whitespace();
     let max: u32 = after.next()?.parse().ok()?;
-    after.next().filter(|w| !w.contains(UNREAD))?;
-    (max > 0 && cur <= 2 * max).then_some((cur, max))
+    let whole = (LEAST_MAX_WEIGHT..10 * LEAST_MAX_WEIGHT).contains(&max) || after.next().is_some_and(|w| !w.contains(UNREAD));
+    (whole && max > 0 && cur <= 2 * max).then_some((cur, max))
 }
 
 /// Whether the game's hotkey bar (`hotbar`, the skill and item slots) lies over the full window:
@@ -1293,9 +1303,9 @@ mod tests {
         let plain = load("basicinfo_full_exact.png");
         assert!(matches!(undim(&plain), std::borrow::Cow::Borrowed(_)), "no fade, nothing changed");
         // Fiese_Hexe, 01:43: a hotkey bar seen through over the column of the percentages and the
-        // Zeny. The numbers in the bars are free and count; the weight's maximum is not followed
-        // by a word that reads, so it might be cut short: none.
-        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), None));
+        // Zeny. The numbers in the bars are free and count; so does the weight: its maximum 5120
+        // is not followed by a word that reads, but cut short it would be under 2,000.
+        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), Some((1646, 5120))));
     }
 
     /// The hotkey bar over the lower half of the window (the user's -Sandra- on 2026-10-16 23:24
@@ -1352,12 +1362,32 @@ mod tests {
         assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [255, 0, 0, 255]), Some((4932, 5500)), "too heavy: red");
         assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [0, 0, 255, 255]), None, "no colour the client paints it in");
         assert_eq!(weight("Poids : 12011 / 12500 Zeny : 1,234"), Some((12011, 12500)), "another label");
-        assert_eq!(weight("Weight: 594 / 2900"), None, "nothing after the maximum: it may be cut short");
+        // Nothing after the maximum (a window over the rest of the row): one from 2,000 to 19,999
+        // is whole, cut short it would be under 2,000; any other may be cut short.
+        assert_eq!(weight("Weight: 594 / 2900"), Some((594, 2900)), "2900 cut short would be 290 at most");
+        assert_eq!(weight("Weight: 194 / 290"), None, "290 may be 2900 cut short");
+        assert_eq!(weight("Weight: 194 / 290 Zeny: 0"), Some((194, 290)), "a word read after it");
+        assert_eq!(weight("Weight: 594 / 29000"), None, "29000 may be 290000 cut short");
+        assert_eq!(weight("Weight: 594 / 29000 Zeny: 0"), Some((594, 29000)), "a word read after it");
         assert_eq!(weight("Weight: 594 2900 Zeny: 29,855"), None, "no slash");
         let mut stray = img.clone();
         let (x, y) = (pen + 80, top + BAR_CELLS[0] + 6);
         let i = ((y as u32 * stray.w + x as u32) * 4) as usize;
         stray.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
         assert_eq!(pixel_values(&stray).unwrap().hp, None, "a stray pixel at the digits");
+    }
+
+    /// What lies over the weight row but not over its two numbers takes nothing from them: a
+    /// button's tooltip under the row ("Inventory (I)" took the tail of the "y" of "Zeny:" on
+    /// Khabib_Normagomedov's window, 2026-10-19 01:51), the mouse cursor over the Zeny (Fiese_Hexe,
+    /// 2026-10-18 03:04). The cursor over the digits leaves the weight unread: Holycashcow's arrow
+    /// over "3368" on 2026-10-21 10:23, no weight from 10:14 to 11:04.
+    #[test]
+    fn a_cover_beside_the_weights_numbers_takes_nothing_from_them() {
+        crate::skip_without_fixtures!();
+        let weight = |name: &str| pixel_values(&load(name)).unwrap_or_else(|| panic!("{name}: no title")).weight;
+        assert_eq!(weight("basicinfo_values_tooltip_under.png"), Some((3407, 5800)));
+        assert_eq!(weight("basicinfo_values_cursor_zeny.png"), Some((1227, 5120)));
+        assert_eq!(weight("basicinfo_values_cursor_digits.png"), None);
     }
 }

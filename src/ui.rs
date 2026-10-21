@@ -243,7 +243,7 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
         } else if c.basic_bar_over {
             tr!("Gewicht verdeckt: die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben, so dass die Zeile mit dem Gewicht frei ist.")
         } else if c.basic_open {
-            tr!("Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen.")
+            tr!("Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über den Zahlen des Gewichts liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen.")
         } else {
             tr!("Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V).")
         });
@@ -3207,23 +3207,20 @@ impl App {
             Self::status_row(ui, tr!("Messung"), &(Tone::Good, trf!("seit {} ({}){}", since, duration_text(secs), zeny))).on_hover_text(session_tip(c));
         }
         ui.add_space(2.0);
+        // Why the weight of the classic look is not to be seen.
+        let hidden = if c.basic_short {
+            tr!("Basic Information groß machen (runder Knopf oben rechts)")
+        } else if c.basic_bar_over {
+            tr!("die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben")
+        } else if c.basic_open {
+            tr!("über der Gewichtszahl liegt etwas, meist der Mauszeiger des Spiels: Maus im Spielfenster kurz zur Seite bewegen")
+        } else {
+            tr!("Basic Information groß offen lassen (Alt+V)")
+        };
         let weight = match c.weight {
-            Some(w) if c.weight_hidden => (
-                Tone::Warn,
-                trf!(
-                    "zuletzt {}, jetzt nicht lesbar: {}",
-                    weight_text(w),
-                    if c.basic_short {
-                        tr!("Basic Information groß machen (runder Knopf oben rechts)")
-                    } else if c.basic_bar_over {
-                        tr!("die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben")
-                    } else if c.basic_open {
-                        tr!("über der Gewichtszeile im Basic-Information-Fenster liegt etwas")
-                    } else {
-                        tr!("Basic Information groß offen lassen (Alt+V)")
-                    }
-                ),
-            ),
+            Some(w) if c.weight_hidden => (Tone::Warn, trf!("zuletzt {}, jetzt nicht lesbar: {}", weight_text(w), hidden)),
+            // Not read since the start: the reason, not the inventory of the other look.
+            None if c.weight_hidden && !c.basic_short => (Tone::Warn, trf!("nicht lesbar: {}", hidden)),
             Some(w) => {
                 let tone = match weight_share(w, c).1 {
                     BAD => Tone::Bad,

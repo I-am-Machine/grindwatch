@@ -165,10 +165,10 @@ en: Weight covered: the skill bar lies over the Basic Information window. Please
 fr: Poids masqué : la barre de compétences recouvre la fenêtre Basic Information. Déplace la barre ou la fenêtre pour que la ligne du poids soit dégagée.
 es: Peso tapado: la barra de habilidades está encima de la ventana Basic Information. Aparta la barra o la ventana para que la línea del peso quede libre.
 
-de: Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen.
-en: Weight covered: the Basic Information window is open, but something lies over the weight line (another window, a chat window). Please keep the line clear.
-fr: Poids masqué : la fenêtre Basic Information est ouverte, mais quelque chose recouvre la ligne du poids (une autre fenêtre, une fenêtre de chat). Laisse cette ligne dégagée.
-es: Peso tapado: la ventana Basic Information está abierta, pero algo tapa la línea del peso (otra ventana, una ventana de chat). Deja esa línea libre.
+de: Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über den Zahlen des Gewichts liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen.
+en: Weight covered: the Basic Information window is open, but something lies over the weight's numbers, mostly the game's mouse cursor (it stays where the mouse last was in the game window). Please move the mouse aside in the game window for a moment.
+fr: Poids masqué : la fenêtre Basic Information est ouverte, mais quelque chose recouvre les chiffres du poids, le plus souvent le curseur de la souris du jeu (il reste là où la souris était en dernier dans la fenêtre du jeu). Déplace un instant la souris sur le côté dans la fenêtre du jeu.
+es: Peso tapado: la ventana Basic Information está abierta, pero algo tapa las cifras del peso, casi siempre el cursor del ratón del juego (se queda donde estuvo el ratón por última vez en la ventana del juego). Mueve un momento el ratón a un lado en la ventana del juego.
 
 de: Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V).
 en: Weight not readable: please keep the Basic Information window open and big (Alt+V).
@@ -1835,6 +1835,11 @@ en: last {}, not readable now: {}
 fr: dernier {}, illisible maintenant : {}
 es: último {}, ahora no legible: {}
 
+de: nicht lesbar: {}
+en: not readable: {}
+fr: illisible : {}
+es: no legible: {}
+
 de: Basic Information groß machen (runder Knopf oben rechts)
 en: make Basic Information big (round button at the top right)
 fr: agrandis la fenêtre Basic Information (bouton rond en haut à droite)
@@ -1845,10 +1850,10 @@ en: the skill bar lies over the Basic Information window, please move it aside
 fr: la barre de compétences recouvre la fenêtre Basic Information, déplace-la
 es: la barra de habilidades está encima de la ventana Basic Information, apártala
 
-de: über der Gewichtszeile im Basic-Information-Fenster liegt etwas
-en: something lies over the weight line in the Basic Information window
-fr: quelque chose recouvre la ligne du poids dans la fenêtre Basic Information
-es: algo tapa la línea del peso en la ventana Basic Information
+de: über der Gewichtszahl liegt etwas, meist der Mauszeiger des Spiels: Maus im Spielfenster kurz zur Seite bewegen
+en: something lies over the weight's numbers, mostly the game's mouse cursor: move the mouse aside in the game window for a moment
+fr: quelque chose recouvre les chiffres du poids, le plus souvent le curseur de la souris du jeu : déplace un instant la souris sur le côté dans la fenêtre du jeu
+es: algo tapa las cifras del peso, casi siempre el cursor del ratón del juego: mueve un momento el ratón a un lado en la ventana del juego
 
 de: Basic Information groß offen lassen (Alt+V)
 en: keep Basic Information open and big (Alt+V)
