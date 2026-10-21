@@ -407,6 +407,113 @@ fn an_automatic_install_starts_again_once_the_server_answers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The update as the difference to the running version (`grindwatch::delta`), against the real
+/// market server: it keeps the version it offers, makes the difference to the next one at the
+/// first ask, and the tracker builds the new exe from its own and checks it like a download.
+/// Its download is a fraction of the program and counts in the server's download log. A tracker
+/// on a version never offered there, or a damaged difference, gets the whole program as before.
+#[test]
+fn an_update_comes_as_the_difference_to_the_running_version() {
+    use grindwatch::market_server::{Options as ServerOptions, Server};
+    let dir = temp_dir("delta");
+    let mut opts = ServerOptions::new("127.0.0.1:0", dir.join("markt.sqlite"), "");
+    opts.backup_dir = None;
+    let srv = Server::start(opts).unwrap();
+    let url = format!("http://{}/api/v1/update", srv.addr());
+    let release = dir.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let offer = |version: &str, exe: &[u8]| {
+        std::fs::write(release.join("Grindwatch.exe"), exe).unwrap();
+        std::fs::write(release.join("Grindwatch.exe.sha256"), format!("{}  Grindwatch.exe\n", sha256::digest_hex(exe))).unwrap();
+        std::fs::write(release.join("notizen.md"), "## Neu").unwrap();
+        std::fs::write(release.join("version.txt"), version).unwrap();
+    };
+    // Stand-ins that do not pack: a difference has to be small by itself.
+    let mut x = 0x9e37_79b9u32;
+    let mut old = b"MZ Version 9.1.0 ".to_vec();
+    old.extend((0..400_000).map(|_| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as u8
+    }));
+    let mut new = old.clone();
+    new.splice(9..14, b"9.2.0 und mehr".iter().copied());
+    for i in (20_000..380_000).step_by(4093) {
+        new[i] ^= 0x5a;
+    }
+
+    // The server keeps the version it offers, as soon as it reads it.
+    offer("9.1.0", &old);
+    assert!(matches!(Checker::new(&url, v("1.1.0")).check(), Ok(Found::Newer(_))));
+    let kept = release.join(grindwatch::delta::ARCHIVE).join(format!("9.1.0_{}.exe", sha256::digest_hex(&old)));
+    let t = Instant::now();
+    while !kept.is_file() {
+        assert!(t.elapsed() < Duration::from_secs(10), "9.1.0 not kept");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    offer("9.2.0", &new);
+    let Ok(Found::Newer(rel)) = Checker::new(&url, v("9.1.0")).check() else { panic!("9.2.0 not on offer") };
+    assert!(rel.patch.as_ref().is_some_and(|p| p.url.ends_with("/download/Grindwatch.exe.patch")), "{:?}", rel.patch);
+
+    let tracker = |name: &str, bytes: &[u8]| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = d.join("Grindwatch.exe");
+        std::fs::write(&exe, bytes).unwrap();
+        exe
+    };
+    let get = |exe: &PathBuf| {
+        let mut notes = Vec::new();
+        let mut seen = Vec::new();
+        let path = update::download_noting(&rel, exe, &url, &mut |done, total| seen.push((done, total)), &mut |t| notes.push(t)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), new);
+        let _ = std::fs::remove_file(&path);
+        (notes.join("\n"), seen)
+    };
+
+    // On 9.1.0: the difference only, the same for a second tracker (kept on the server).
+    let (notes, seen) = get(&tracker("eins", &old));
+    assert!(notes.contains("als Unterschied zur laufenden Version geladen"), "{notes}");
+    assert_eq!(seen.last(), Some(&(new.len() as u64, new.len() as u64)));
+    let (notes, _) = get(&tracker("zwei", &old));
+    assert!(notes.contains("als Unterschied"), "{notes}");
+    // The server notes a download once it has sent it, a moment after the tracker has it.
+    let access_log = |lines: &str, n: usize| {
+        let t = Instant::now();
+        loop {
+            let file = std::fs::read_dir(dir.join("zugriffe")).ok().and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "csv")));
+            let log = file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+            if log.matches(lines).count() >= n || t.elapsed() > Duration::from_secs(10) {
+                return log;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let log = access_log(";/download/Grindwatch.exe.patch;download;200;", 2);
+    let patches: Vec<u64> = log.lines().filter(|l| l.contains(";/download/Grindwatch.exe.patch;download;200;")).map(|l| l.split(';').nth(5).unwrap().parse().unwrap()).collect();
+    assert_eq!(patches.len(), 2, "{log}");
+    assert!(patches.iter().all(|&b| b < new.len() as u64 / 10), "{patches:?} for {} bytes", new.len());
+    assert!(!log.contains(";/download/Grindwatch.exe;"), "{log}");
+
+    // A version never offered here: the whole program.
+    let (notes, _) = get(&tracker("fremd", &fake_exe("selbst gebaut")));
+    assert!(notes.contains("nicht genutzt (der Server hat keinen)"), "{notes}");
+
+    // A damaged difference on the server: refused on the tracker, the whole program.
+    let made = std::fs::read_dir(release.join(grindwatch::delta::PATCHES)).unwrap().flatten().next().unwrap().path();
+    let mut bytes = std::fs::read(&made).unwrap();
+    let k = bytes.len() - 100;
+    bytes[k] ^= 0xff;
+    std::fs::write(&made, bytes).unwrap();
+    let (notes, _) = get(&tracker("drei", &old));
+    assert!(notes.contains("nicht genutzt"), "{notes}");
+    let log = access_log(";/download/Grindwatch.exe;download;200;", 2);
+    assert_eq!(log.matches(";/download/Grindwatch.exe;download;200;").count(), 2, "{log}");
+    srv.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Stand-in for a program: a Windows build insists on "MZ" at the start.
 fn fake_exe(text: &str) -> Vec<u8> {
     let mut v = b"MZ".to_vec();

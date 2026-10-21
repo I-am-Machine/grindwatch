@@ -18,8 +18,9 @@
 //! * Install: the version on offer is checked again first, since it may have moved on since the
 //!   button appeared and the same address always serves the newest file (a download checked
 //!   against the size of an older release would come out "incomplete" every time). Then the
-//!   program is downloaded next to the running exe, checked against its SHA-256, then swapped
-//!   in. Windows cannot overwrite a running exe but can rename it, so the running one becomes
+//!   program is downloaded next to the running exe (from 1.3.231 as the difference to the running
+//!   one where the server makes it, about a megabyte instead of 10.7, see `crate::delta`), checked
+//!   against its SHA-256, then swapped in. Windows cannot overwrite a running exe but can rename it, so the running one becomes
 //!   `Grindwatch.alt.exe` and the new one takes its name (same path, so the Start-menu entry and
 //!   the autostart stay valid). The new exe is started with `--nach-update`; it closes the old
 //!   window the way any newer start does (see `main.rs`) and removes the `.alt.exe` once it
@@ -63,6 +64,9 @@ pub const RELEASES_PAGE: &str = "https://simulatedworlds.tail54f3fd.ts.net/downl
 const DOWNLOAD_ORIGIN: &str = "https://simulatedworlds.tail54f3fd.ts.net/download/";
 pub const EXE_ASSET: &str = "Grindwatch.exe";
 pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
+/// The difference from the running version to the one on offer (`crate::delta`), asked with the
+/// checksums of both (`?von=…&zu=…`); market servers from 1.3.231 list it with the release.
+pub const PATCH_ASSET: &str = "Grindwatch.exe.patch";
 /// The argument the new exe is started with after an update.
 pub const AFTER_UPDATE: &str = "--nach-update";
 /// Environment variable with another URL for the release JSON (a local test server).
@@ -372,6 +376,9 @@ pub struct Release {
     pub page: String,
     pub exe: Option<Asset>,
     pub sha_file: Option<Asset>,
+    /// Where the difference to the running version comes from (`PATCH_ASSET`), if the server
+    /// makes them.
+    pub patch: Option<Asset>,
 }
 
 #[derive(Deserialize)]
@@ -426,6 +433,7 @@ pub fn parse_release(json: &str) -> Result<Release, UpdError> {
         page: r.html_url.clone().filter(|u| u.starts_with("https://")).unwrap_or_else(|| RELEASES_PAGE.to_string()),
         exe: asset(EXE_ASSET),
         sha_file: asset(SHA_ASSET),
+        patch: asset(PATCH_ASSET),
     })
 }
 
@@ -686,6 +694,17 @@ fn file_sha256(path: &Path) -> std::io::Result<(u64, String)> {
 /// holds for the file on disk too, not only for the bytes that came in: a file deleted or
 /// written to under the running download is `Vanished`.
 pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, UpdError> {
+    download_noting(rel, exe, api_url, progress, &mut |_| {})
+}
+
+/// The largest difference taken (`crate::delta`): far above two releases' 1 to 2 MB.
+const MAX_PATCH: u64 = 64 << 20;
+
+/// `download`, first as the difference from `exe` to the version on offer where the server makes
+/// them (`Release::patch`, `crate::delta`): about a megabyte instead of the whole program. The
+/// result is checked like a downloaded program; whatever fails on that way leaves the whole
+/// download as before. `note` hears which way it came.
+pub fn download_noting(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64), note: &mut dyn FnMut(String)) -> Result<PathBuf, UpdError> {
     use std::io::Write;
     let asset = rel.exe.as_ref().ok_or(UpdError::NoAsset)?;
     if !download_allowed(&asset.url, api_url) {
@@ -694,6 +713,18 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
     let want = expected_sha256(rel, api_url)?;
     let path = download_path(exe);
     let _busy = Busy::new(exe);
+    if let Some(p) = rel.patch.as_ref().filter(|p| download_allowed(&p.url, api_url)) {
+        match by_patch(&p.url, asset.size, exe, &want, &path, progress) {
+            Ok(bytes) => {
+                note(format!("als Unterschied zur laufenden Version geladen: {} Bytes statt {} Bytes", bytes, asset.size));
+                return Ok(path);
+            }
+            Err(why) => {
+                let _ = std::fs::remove_file(&path);
+                note(format!("Unterschied zur laufenden Version nicht genutzt ({}), lade das ganze Programm", why));
+            }
+        }
+    }
     let result = (|| {
         let mut file = std::fs::File::create(&path).map_err(|e| UpdError::Write(e.to_string()))?;
         let mut hash = sha256::Sha256::new();
@@ -739,6 +770,48 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
             Err(e)
         }
     }
+}
+
+/// The new version made from `exe` and the difference at `url` (`crate::delta`), written to
+/// `path` and checked like a downloaded program: its size (`size`, 0 for unknown), its checksum
+/// `want`, the start of a program, the file on disk. The bytes of the difference, or why not.
+fn by_patch(url: &str, size: u64, exe: &Path, want: &str, path: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<u64, String> {
+    use std::io::Write;
+    let old = std::fs::read(exe).map_err(|e| format!("das laufende Programm ist nicht lesbar: {}", e))?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let ask = format!("{}{}von={}&zu={}", url, sep, sha256::digest_hex(&old), want);
+    let mut patch = Vec::new();
+    progress(0, 0);
+    let reply = http::get(&ask, &[], TIMEOUT, MAX_PATCH, &mut |b| {
+        patch.extend_from_slice(b);
+        progress(patch.len() as u64, 0);
+        Ok(())
+    })
+    .map_err(|e| format!("{:?}", e))?;
+    match reply.status {
+        200 => {}
+        404 => return Err("der Server hat keinen".into()),
+        s => return Err(format!("HTTP {}", s)),
+    }
+    let new = crate::delta::apply(&old, &patch, want, MAX_EXE).map_err(|e| format!("{:?}", e))?;
+    if size > 0 && new.len() as u64 != size {
+        return Err(format!("{} Bytes statt {}", new.len(), size));
+    }
+    if sha256::digest_hex(&new) != want {
+        return Err("Prüfsumme stimmt nicht".into());
+    }
+    if !looks_like_exe(&new) {
+        return Err("kein Programm".into());
+    }
+    let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    file.write_all(&new).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+    drop(file);
+    match file_sha256(path) {
+        Ok((len, sha)) if len == new.len() as u64 && sha == want => {}
+        _ => return Err("die Datei ist nach dem Schreiben anders".into()),
+    }
+    progress(new.len() as u64, new.len() as u64);
+    Ok(patch.len() as u64)
 }
 
 /// A rename, tried again for up to 10 seconds: right after the download a virus scanner may
@@ -1459,7 +1532,7 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
 /// it does not start or ends at once.
 fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
     let _busy = Busy::new(&opts.exe);
-    let new = download(rel, &opts.exe, url, progress)?;
+    let new = download_noting(rel, &opts.exe, url, progress, &mut |text| log(text))?;
     log(format!("Version {} heruntergeladen und geprüft: {} Bytes", rel.version, std::fs::metadata(&new).map_or(0, |m| m.len())));
     let swapped = swap_in(&opts.exe, &new)?;
     log(format!("getauscht: bisherige Version liegt als {}", swapped.alt.display()));

@@ -45,6 +45,7 @@ pub mod marketcheck;
 pub mod marketrec;
 pub mod logreport;
 pub mod debugreq;
+pub mod delta;
 pub mod diagreport;
 pub mod marketreport;
 pub mod market_server;

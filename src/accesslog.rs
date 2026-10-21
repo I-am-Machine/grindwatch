@@ -27,7 +27,8 @@ pub struct AccessLog {
 /// What a request was, for the day's sums.
 pub fn what(method: &str, path: &str) -> &'static str {
     match (method, path) {
-        ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => "download",
+        // The difference to the running version (`crate::delta`) is an update download too.
+        ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) || p == format!("/download/{}", crate::update::PATCH_ASSET) => "download",
         ("GET", "/download" | "/download/") => "seite",
         ("GET", "/api/v1/update") => "update",
         ("POST", "/api/v1/observations") => "preise-gesendet",

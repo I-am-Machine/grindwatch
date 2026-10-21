@@ -487,16 +487,20 @@ mod tests {
         const RATE: u64 = 30_000;
         let url = format!("http://127.0.0.1:{port}/api/v1/diag-report");
         let pacer = crate::debugreq::Pacer::new();
+        // Timed on the sending side: the server may wake late for pieces already waiting (under the
+        // load of a release's tests it measured 3 % short, 21.10.2026).
+        let t = std::time::Instant::now();
         assert_eq!(post_packed(&url, &[], &body, Duration::from_secs(30), Some(RATE), &pacer, true).unwrap().status, 200);
+        let took = t.elapsed();
         assert_eq!(post_packed(&url, &[], &body, Duration::from_secs(30), None, &pacer, true).unwrap().status, 200);
         let seen = server.join().unwrap();
-        let (head, got, came) = &seen[0];
+        let (head, got, _) = &seen[0];
         assert!(head.contains("content-encoding: gzip\r\n"), "{head}");
         let mut unpacked = Vec::new();
         flate2::read::GzDecoder::new(&got[..]).read_to_end(&mut unpacked).unwrap();
         assert_eq!(unpacked, body);
         let paced = Duration::from_secs_f64(got.len() as f64 / RATE as f64) - crate::debugreq::AHEAD - Duration::from_millis(100);
-        assert!(*came >= paced, "the body came in {came:?}, at the pace {paced:?}");
+        assert!(took >= paced, "the body went in {took:?}, at the pace {paced:?}");
         let (head, got, _) = &seen[1];
         assert!(!head.contains("content-encoding"), "{head}");
         assert_eq!(got, &body);

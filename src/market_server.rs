@@ -2631,6 +2631,9 @@ struct Shared {
     debug_bodies: AtomicUsize,
     /// The program on offer packed for the clients that take it (`PackedExe`).
     packed_exe: PackedExe,
+    /// The versions offered before and the differences from them (`crate::delta`), next to the
+    /// release.
+    delta: Option<crate::delta::Store>,
     on_stored: Option<OnStored>,
 }
 
@@ -2672,6 +2675,7 @@ impl Server {
             debug_lines: Mutex::new(HashMap::new()),
             debug_bodies: AtomicUsize::new(0),
             packed_exe: PackedExe::default(),
+            delta: opts.db.parent().map(|d| crate::delta::Store::new(&d.join("release"))),
             on_stored: opts.on_stored.clone(),
         });
         let sh = shared.clone();
@@ -2838,6 +2842,11 @@ impl Response {
 }
 
 const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
+/// The difference from a version offered before to the one on offer (`crate::delta`), and how
+/// long a tracker asking for it waits while another one is being made (a few seconds each; its
+/// own wait for an answer is half a minute). Without it in time it downloads the whole program.
+const PATCH_TYPE: &str = "application/x-grindwatch-patch";
+const PATCH_WAIT: Duration = Duration::from_secs(20);
 
 /// The source code of a version, as `git archive` of its tag, which `tools/release-local.ps1`
 /// puts next to the exe. Named with its version: a zip left from an older release is never
@@ -2884,18 +2893,23 @@ const OFFER_FRESH: Duration = Duration::from_secs(2);
 /// The version on offer, for the `X-Grindwatch-Version` header of every answer: trackers read
 /// it off their update line (`wait_for_release`) and their market traffic and check for the
 /// update at once (`update::hint`) instead of up to an hour later. `release_files` reads several
-/// files, so its answer is kept for `OFFER_FRESH`.
+/// files, so its answer is kept for `OFFER_FRESH`. Each reading goes to `seen` (the archive of
+/// versions for the differences, `crate::delta::Store::seen`).
 #[derive(Default)]
 struct OfferCache(Mutex<Option<(Instant, Option<String>)>>);
 
 impl OfferCache {
-    fn get(&self, dir: Option<&std::path::Path>, now: Instant) -> Option<String> {
+    fn get(&self, dir: Option<&std::path::Path>, now: Instant, seen: &dyn Fn(&ReleaseFiles)) -> Option<String> {
         let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, v)) = c.as_ref().filter(|(at, _)| now.saturating_duration_since(*at) < OFFER_FRESH) {
             return v.clone();
         }
+        let r = dir.and_then(release_files);
+        if let Some(r) = &r {
+            seen(r);
+        }
         // Written as `Version` writes it: digits, dots and letters only, whatever the file holds.
-        let v = dir.and_then(release_files).and_then(|r| crate::update::Version::parse(&r.version)).map(|v| v.to_string());
+        let v = r.and_then(|r| crate::update::Version::parse(&r.version)).map(|v| v.to_string());
         *c = Some((now, v.clone()));
         v
     }
@@ -2916,7 +2930,11 @@ impl Shared {
     }
 
     fn offered(&self) -> Option<String> {
-        self.offer.get(self.release_dir.as_deref(), Instant::now())
+        self.offer.get(self.release_dir.as_deref(), Instant::now(), &|r| {
+            if let Some(d) = &self.delta {
+                d.seen(&r.exe, &r.version, &r.sha256);
+            }
+        })
     }
 
     /// The version on offer once it is tested here: it is the one this tracker runs, the
@@ -3132,7 +3150,7 @@ fn installs_stale_release(user_agent: Option<&str>) -> bool {
 /// herunter …" without megabytes. From 1.3.28 on the tracker checks again before installing
 /// and gets the size for its progress bar.
 fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Value {
-    use crate::update::{EXE_ASSET, SHA_ASSET};
+    use crate::update::{EXE_ASSET, PATCH_ASSET, SHA_ASSET};
     serde_json::json!({
         "tag_name": format!("v{}", r.version),
         "name": format!("Grindwatch {}", r.version),
@@ -3142,6 +3160,7 @@ fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Va
         "assets": [
             { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": if stale_safe { 0 } else { r.size }, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
             { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}", base, SHA_ASSET), "size": 82, "state": "uploaded" },
+            { "name": PATCH_ASSET, "browser_download_url": format!("{}/download/{}", base, PATCH_ASSET), "size": 0, "state": "uploaded" },
         ],
     })
 }
@@ -3858,6 +3877,16 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Some(bytes) if takes_gzip(req) && bytes.len() >= PACK_MIN => Response { packed: true, ..Response::file(shared.packed_exe.get(&bytes), EXE_TYPE) },
                 Some(bytes) => Response::file(bytes, EXE_TYPE),
                 None => Response::error(404, "no release"),
+            }
+        }
+        ("GET", p) if p == format!("/download/{}", crate::update::PATCH_ASSET) => {
+            let (Some(from), Some(to)) = (req.param("von"), req.param("zu")) else { return Response::error(400, "von and zu required") };
+            match (&shared.delta, shared.release_dir.as_deref().and_then(release_files)) {
+                (Some(d), Some(r)) if r.sha256.eq_ignore_ascii_case(to) => match d.patch(from, &r.exe, &r.sha256, PATCH_WAIT) {
+                    Some(bytes) => Response::file(bytes, PATCH_TYPE),
+                    None => Response::error(404, "no difference from this version"),
+                },
+                _ => Response::error(404, "not the version on offer"),
             }
         }
         ("GET", p) if p == format!("/download/{}", crate::update::SHA_ASSET) => match shared.release_dir.as_deref().and_then(release_files) {
@@ -5298,15 +5327,15 @@ mod tests {
         // Read again at most every `OFFER_FRESH`; gone with the release.
         let cache = OfferCache::default();
         let t0 = Instant::now();
-        assert_eq!(cache.get(Some(&rel), t0).as_deref(), Some("9.9.9"));
+        assert_eq!(cache.get(Some(&rel), t0, &|_| {}).as_deref(), Some("9.9.9"));
         release("9.9.10");
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH - Duration::from_secs(1)).as_deref(), Some("9.9.9"));
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH).as_deref(), Some("9.9.10"));
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH - Duration::from_secs(1), &|_| {}).as_deref(), Some("9.9.9"));
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH, &|_| {}).as_deref(), Some("9.9.10"));
         std::fs::remove_file(rel.join(update::EXE_ASSET)).unwrap();
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 2), None, "no program, no offer");
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 2, &|_| {}), None, "no program, no offer");
         release("kaputt");
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3), None, "no version");
-        assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4), None);
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3, &|_| {}), None, "no version");
+        assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4, &|_| {}), None);
         let _ = std::fs::remove_dir_all(rel.parent().unwrap());
     }
 
