@@ -2218,10 +2218,7 @@ impl Worker {
     fn query_search(&self, q: String, kind: Option<StoreKind>, grouped: bool) {
         let text = q.trim().to_string();
         let view = if grouped { "group=1" } else { "variants=1" };
-        self.ask(search_key(&q, kind, grouped), |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&{}{}", url, enc(&text), view, kind_param(kind)))?;
-            Ok(v.items)
-        });
+        self.ask(search_key(&q, kind, grouped), |s| &mut s.search, move |url| fetch_list(&format!("{}/api/v1/items?q={}&{}{}", url, enc(&text), view, kind_param(kind))));
     }
 
     /// Pieces whose options meet the conditions ("MATK", "Demon", "ATK 30 CRIT 5"; see
@@ -2322,11 +2319,6 @@ impl Worker {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ItemsReply {
-    pub items: Vec<ItemHit>,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct BatchReply {
     pub prices: Vec<PriceInfo>,
 }
@@ -2346,6 +2338,15 @@ fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 /// `get_json` with `missing` as the error when the server has nothing there (404). The errors
 /// are the player's language: they are shown, never compared.
 fn get_json_or<T: serde::de::DeserializeOwned>(url: &str, missing: fn() -> &'static str) -> Result<T, String> {
+    serde_json::from_str(&get_body(url, missing)?).map_err(|_| unexpected())
+}
+
+fn unexpected() -> String {
+    tr!("Unerwartete Antwort vom Marktserver").to_string()
+}
+
+/// The body of a successful answer (200), else the error as `get_json_or` names it.
+fn get_body(url: &str, missing: fn() -> &'static str) -> Result<String, String> {
     // A question to a server on this PC, the own one: with this tracker's owner key, so the
     // operator's market page shows who sent each price (see `market_server::owner_key`).
     let own = market_net::parse_url(url).is_some_and(|u| matches!(u.host.as_str(), "127.0.0.1" | "localhost" | "[::1]"));
@@ -2354,11 +2355,98 @@ fn get_json_or<T: serde::de::DeserializeOwned>(url: &str, missing: fn() -> &'sta
     heard(&r);
     let r = r.map_err(|e: NetError| e.text())?;
     match r.status {
-        200 => serde_json::from_str(&r.body).map_err(|_| tr!("Unerwartete Antwort vom Marktserver").to_string()),
+        200 => Ok(r.body),
         404 => Err(missing().to_string()),
         429 => Err(tr!("Marktserver: zu viele Anfragen, gleich noch einmal versuchen").to_string()),
         s => Err(trf!("Marktserver: Fehler {}", s)),
     }
+}
+
+/// The mark of a list of items (`/api/v1/items`): the first 16 hex digits of the SHA-256 of its
+/// entries as the server sent them, joined by commas. The server names it with every list
+/// (`stand`, from 1.3.233), and a list built from a difference must come out with it.
+pub fn list_mark(rows: &[String]) -> String {
+    let mut h = crate::update::sha256::Sha256::new();
+    for (k, r) in rows.iter().enumerate() {
+        if k > 0 {
+            h.update(b",");
+        }
+        h.update(r.as_bytes());
+    }
+    crate::update::sha256::hex(&h.finish())[..16].to_string()
+}
+
+#[derive(Deserialize)]
+struct ListReply<'a> {
+    #[serde(borrow, default)]
+    items: Option<Vec<&'a serde_json::value::RawValue>>,
+    #[serde(borrow, default)]
+    aus: Option<Vec<&'a serde_json::value::RawValue>>,
+    #[serde(default)]
+    stand: Option<String>,
+}
+
+/// The entries of a list answer, each as the server sent it, and the list's mark: a whole list
+/// (`items`), or the difference to `old` (`aus`: `[a, b]` for the entries a to b of `old`, else
+/// an entry of its own; see `market_server::list_diff`). `None` for a difference without an
+/// old list, one that does not fit it, and a list that does not come out with its mark.
+pub fn list_rows(body: &str, old: Option<&[String]>) -> Option<(Vec<String>, Option<String>)> {
+    let reply: ListReply = serde_json::from_str(body).ok()?;
+    let rows: Vec<String> = match (reply.items, reply.aus) {
+        (Some(items), _) => items.iter().map(|r| r.get().to_string()).collect(),
+        (None, Some(aus)) => {
+            let old = old?;
+            let mut rows = Vec::new();
+            for part in aus {
+                let text = part.get();
+                if text.starts_with('[') {
+                    let [a, b]: [usize; 2] = serde_json::from_str(text).ok()?;
+                    rows.extend_from_slice(old.get(a..=b)?);
+                } else {
+                    rows.push(text.to_string());
+                }
+            }
+            rows
+        }
+        (None, None) => return None,
+    };
+    if reply.stand.as_ref().is_some_and(|m| *m != list_mark(&rows)) {
+        return None;
+    }
+    Some((rows, reply.stand))
+}
+
+/// The lists of items last got, by their question: their mark and entries as the server sent
+/// them. Asked again (every 30 seconds while the market page is open, and after each upload of
+/// this tracker), a list comes as the difference to the one here: on 20.10.2026 the list of all
+/// items was 17 KB packed every time, mostly the same as before. Servers before 1.3.233 send it
+/// whole and no mark; then nothing is kept.
+static LISTS: Mutex<Vec<(String, String, Arc<Vec<String>>)>> = Mutex::new(Vec::new());
+/// Questions kept: the list of all items in its views, and a search or two.
+const LISTS_KEPT: usize = 4;
+
+/// The items of the list `query` (`/api/v1/items?…`), as the difference to the one got before
+/// where there is one. A difference that does not fit asks for the whole list at once.
+pub(crate) fn fetch_list(query: &str) -> Result<Vec<ItemHit>, String> {
+    let lists = || LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let base = lists().iter().find(|(q, _, _)| q == query).map(|(_, mark, rows)| (mark.clone(), rows.clone()));
+    let missing = || tr!("Noch keine Preise für dieses Item");
+    let got = match &base {
+        Some((mark, old)) => list_rows(&get_body(&format!("{query}&stand={mark}"), missing)?, Some(old)),
+        None => None,
+    };
+    let (rows, mark) = match got {
+        Some(got) => got,
+        None => list_rows(&get_body(query, missing)?, None).ok_or_else(unexpected)?,
+    };
+    let items = rows.iter().map(|r| serde_json::from_str::<ItemHit>(r)).collect::<Result<Vec<_>, _>>().map_err(|_| unexpected())?;
+    let mut kept = lists();
+    kept.retain(|(q, _, _)| q != query);
+    if let Some(mark) = mark {
+        kept.insert(0, (query.to_string(), mark, Arc::new(rows)));
+        kept.truncate(LISTS_KEPT);
+    }
+    Ok(items)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2742,6 +2830,31 @@ pub fn state_ver() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list answer whole or as the difference to the old list: ranges and entries of its own
+    /// in order; a difference without the old list, with a range beyond it, or that does not come
+    /// out with its mark is refused (the tracker then asks for the whole list).
+    #[test]
+    fn a_list_is_built_from_its_difference() {
+        let rows = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let old = rows(&[r#"{"item":"A","count":1}"#, r#"{"item":"B","count":2}"#, r#"{"item":"C","count":3}"#]);
+        let mark = list_mark(&old);
+        let whole = format!(r#"{{"items":[{}],"stand":"{mark}"}}"#, old.join(","));
+        assert_eq!(list_rows(&whole, None), Some((old.clone(), Some(mark.clone()))));
+        // From a server before 1.3.233: whole and without a mark.
+        assert_eq!(list_rows(&format!(r#"{{"items":[{}]}}"#, old.join(",")), None), Some((old.clone(), None)));
+
+        let new = rows(&[r#"{"item":"B","count":3}"#, r#"{"item":"A","count":1}"#, r#"{"item":"C","count":3}"#, r#"{"item":"D","count":1}"#]);
+        let m2 = list_mark(&new);
+        let diff = format!(r#"{{"aus":[{},[0,0],[2,2],{}],"stand":"{m2}"}}"#, new[0], new[3]);
+        assert_eq!(list_rows(&diff, Some(&old)), Some((new.clone(), Some(m2.clone()))));
+        assert_eq!(list_rows(&diff, None), None, "no old list");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[0,3]],"stand":"{m2}"}}"#), Some(&old)), None, "beyond the old list");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[2,0]],"stand":"{m2}"}}"#), Some(&old)), None, "backwards");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[0,2]],"stand":"{m2}"}}"#), Some(&old)), None, "not the marked list");
+        assert_eq!(list_rows("<html>", Some(&old)), None);
+        assert_ne!(list_mark(&old), list_mark(&new));
+    }
 
     #[test]
     fn only_a_running_server_counts_as_the_server_pc() {

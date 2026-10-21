@@ -2633,6 +2633,8 @@ struct Shared {
     debug_bodies: AtomicUsize,
     /// The program on offer packed for the clients that take it (`PackedExe`).
     packed_exe: PackedExe,
+    /// The lists of items sent lately, for the differences to them (`list_answer`).
+    lists: SentLists,
     /// The versions offered before and the differences from them (`crate::delta`), next to the
     /// release.
     delta: Option<crate::delta::Store>,
@@ -2678,6 +2680,7 @@ impl Server {
             debug_lines: Mutex::new(HashMap::new()),
             debug_bodies: AtomicUsize::new(0),
             packed_exe: PackedExe::default(),
+            lists: SentLists::default(),
             delta: opts.db.parent().map(|d| crate::delta::Store::new(&d.join("release"))),
             on_stored: opts.on_stored.clone(),
         });
@@ -3111,6 +3114,94 @@ impl PackedExe {
         *kept = Some((plain.to_vec(), packed.clone()));
         packed
     }
+}
+
+/// The lists of items (`/api/v1/items`) sent lately, by their mark (`market::list_mark`). A
+/// market page asks for its list every 30 seconds while it is open (and after each upload of its
+/// tracker); the list of all items is 119 KB, 17 KB packed, and mostly the same as half a minute
+/// before. A tracker that names the mark of the list it has (`stand`, from 1.3.233) gets the new
+/// one as the difference to it (`list_diff`): a few bytes on a quiet market, the changed rows on
+/// a busy one. Kept in memory; after a restart every tracker gets its list whole once.
+#[derive(Default)]
+struct SentLists(Mutex<std::collections::VecDeque<(String, Arc<Vec<String>>)>>);
+
+/// Lists kept: the market pages ask few different ones (all items in two views, of one kind of
+/// store); typed searches push the oldest out. About 120 KB each at most.
+const SENT_LISTS: usize = 32;
+
+impl SentLists {
+    fn get(&self, mark: &str) -> Option<Arc<Vec<String>>> {
+        let lists = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lists.iter().find(|(m, _)| m == mark).map(|(_, rows)| rows.clone())
+    }
+
+    /// Keeps `rows` as the newest; the oldest beyond `SENT_LISTS` go.
+    fn keep(&self, mark: &str, rows: Arc<Vec<String>>) {
+        let mut lists = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lists.retain(|(m, _)| m != mark);
+        lists.push_front((mark.to_string(), rows));
+        lists.truncate(SENT_LISTS);
+    }
+}
+
+/// The list `rows` (each an entry as JSON) as the difference to `old`, a JSON array whose
+/// entries are either `[a, b]` (the entries a to b of `old`, in their order) or an entry of its
+/// own. The tracker builds the list from its old one (`market::list_rows`) and checks it against
+/// the list's mark.
+fn list_diff(old: &[String], rows: &[String]) -> String {
+    let mut at: HashMap<&str, usize> = HashMap::with_capacity(old.len());
+    for (k, r) in old.iter().enumerate().rev() {
+        at.insert(r.as_str(), k);
+    }
+    let mut out = String::from("[");
+    let mut run: Option<(usize, usize)> = None;
+    let mut first = true;
+    let mut put = |out: &mut String, part: &str| {
+        if !std::mem::take(&mut first) {
+            out.push(',');
+        }
+        out.push_str(part);
+    };
+    for r in rows {
+        // The entry after the run's end when it is the same, else where it stands first.
+        let next = run.map(|(_, b)| b + 1).filter(|&k| old.get(k) == Some(r));
+        match next.or_else(|| at.get(r.as_str()).copied()) {
+            Some(k) if next.is_some() => run = run.map(|(a, _)| (a, k)),
+            Some(k) => {
+                if let Some((a, b)) = run.replace((k, k)) {
+                    put(&mut out, &format!("[{a},{b}]"));
+                }
+            }
+            None => {
+                if let Some((a, b)) = run.take() {
+                    put(&mut out, &format!("[{a},{b}]"));
+                }
+                put(&mut out, r);
+            }
+        }
+    }
+    if let Some((a, b)) = run {
+        put(&mut out, &format!("[{a},{b}]"));
+    }
+    out.push(']');
+    out
+}
+
+/// The answer of `/api/v1/items`: the list whole with its mark (`stand`), or, to a tracker that
+/// names the mark of a list sent lately, as the difference to it (`aus`) when that is shorter.
+/// Trackers before 1.3.233 read `items` and pass the mark by.
+fn list_answer(items: &[ItemHit], stand: Option<&str>, sent: &SentLists) -> Response {
+    let rows: Vec<String> = items.iter().map(|h| serde_json::to_string(h).unwrap_or_else(|_| "{}".into())).collect();
+    let mark = market::list_mark(&rows);
+    let rows = Arc::new(rows);
+    let old = stand.and_then(|s| sent.get(s));
+    sent.keep(&mark, rows.clone());
+    let whole = format!("{{\"items\":[{}],\"stand\":\"{}\"}}", rows.join(","), mark);
+    let body = match old.map(|old| format!("{{\"aus\":{},\"stand\":\"{}\"}}", list_diff(&old, &rows), mark)) {
+        Some(diff) if diff.len() < whole.len() => diff,
+        _ => whole,
+    };
+    Response::file(body.into_bytes(), "application/json; charset=utf-8")
 }
 
 /// Debug data from an installation the operator does not ask them of (`debugreq`): refused with
@@ -3691,7 +3782,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(hits)
             });
             match found {
-                Ok(items) => Response::json(200, &serde_json::json!({ "items": items })),
+                Ok(items) => list_answer(&items, req.param("stand"), &shared.lists),
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
@@ -4975,6 +5066,66 @@ mod tests {
         let mut answer = String::new();
         s.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 400"), "{}", answer);
+        srv.stop();
+    }
+
+    /// A market page asks for its list again and again. A tracker that names the list it has
+    /// (`stand`) gets the difference: on a quiet market a few bytes, after new prices the changed
+    /// entries and the rest as ranges of its own list. Built from it, the list is the very one a
+    /// whole answer brings. A mark the server does not know (after a restart) and a tracker
+    /// before 1.3.233 (none) get the whole list as before.
+    #[test]
+    fn a_list_asked_again_comes_as_the_difference() {
+        let srv = Server::start(opts("listendiff", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let cards = [
+            "Alligator Card", "Andre Card", "Archer Skeleton Card", "Baby Shark Card", "Baphomet Jr. Card", "Bigfoot Card", "Bongun Card", "Boulder Dwarf Captain Card",
+            "Boulder Dwarf Siege Trooper Card", "Boulder Dwarf Squad Leader Card", "Cannon Boulder Dwarf Card", "Caramel Card", "Coco Card", "Creamy Card", "Dokebi Card",
+            "Drainliar Card", "Driller Card", "Dryad Card", "Earth Petite Card", "Fabre Card", "Familiar Card", "Goblin Card", "Greatest General Card", "Horong Card",
+            "Hunter Fly Card", "Hydra Card", "Isis Card", "Lunatic Card", "Mandragora Card", "Marc Card",
+        ];
+        let mut obs: Vec<Observation> = cards.iter().enumerate().map(|(i, c)| o(c, 10_000 + i as u64, StoreKind::Vending, 600 + i as i64)).collect();
+        obs.extend((1..=30).map(|n| Observation { affixes: vec![format!("ATK +{n}")], ..o("Hill Patrol Boots", 100_000 + n, StoreKind::Vending, 60 + n as i64) }));
+        let r = upload(&url, None, INSTALL, obs);
+        assert_eq!(serde_json::from_str::<UploadReply>(&r.body).unwrap().accepted, 60, "{}", r.body);
+        let path = "/api/v1/items?q=&variants=1";
+        let whole = get(&url, path).body;
+        let v: serde_json::Value = serde_json::from_str(&whole).unwrap();
+        assert_eq!(v["items"].as_array().unwrap().len(), 60);
+        let mark = v["stand"].as_str().unwrap().to_string();
+        let (old, _) = market::list_rows(&whole, None).unwrap();
+
+        // Nothing new: the whole list as one range of the old one.
+        let again = get(&url, &format!("{path}&stand={mark}")).body;
+        assert_eq!(again, format!("{{\"aus\":[[0,59]],\"stand\":\"{mark}\"}}"));
+        assert_eq!(market::list_rows(&again, Some(&old)).unwrap().0, old);
+
+        // A new price: that entry anew, the rest as ranges of the old list.
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Coco Card", 900, StoreKind::Vending, 1)]).status, 200);
+        let diff = get(&url, &format!("{path}&stand={mark}")).body;
+        assert!(diff.starts_with("{\"aus\":[") && diff.contains("Coco Card") && diff.len() < whole.len() / 5, "{diff}");
+        let (rows, mark2) = market::list_rows(&diff, Some(&old)).unwrap();
+        let fresh = get(&url, path).body;
+        assert_eq!(market::list_rows(&fresh, None).unwrap(), (rows.clone(), mark2.clone()), "built from the difference = asked whole");
+        assert_ne!(mark2.as_deref(), Some(mark.as_str()));
+        // Built on another list than the one named, the mark does not fit.
+        let mut other = old.clone();
+        other.swap(0, 1);
+        assert_eq!(market::list_rows(&diff, Some(&other)), None);
+
+        // Unknown marks and trackers without one: whole.
+        assert!(get(&url, &format!("{path}&stand=0123456789abcdef")).body.starts_with("{\"items\":["));
+        let plain: serde_json::Value = serde_json::from_str(&get(&url, path).body).unwrap();
+        assert_eq!(plain["items"].as_array().unwrap().len(), 60);
+
+        // The tracker's own way: the first time whole, then as the difference, the same items.
+        let query = format!("{url}{path}");
+        let first = market::fetch_list(&query).unwrap();
+        assert_eq!(upload(&url, None, INSTALL, vec![Observation { affixes: vec!["ATK +3".into()], ..o("Hill Patrol Boots", 800, StoreKind::Vending, 1) }]).status, 200);
+        let second = market::fetch_list(&query).unwrap();
+        assert_eq!(second, market::list_rows(&get(&url, path).body, None).unwrap().0.iter().map(|r| serde_json::from_str::<ItemHit>(r).unwrap()).collect::<Vec<_>>());
+        assert_eq!(first.len(), 60);
+        assert!(second.iter().any(|h| h.affixes == ["ATK +3"] && h.last_price == Some(800)), "{second:?}");
         srv.stop();
     }
 

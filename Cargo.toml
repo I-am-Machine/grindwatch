@@ -16,7 +16,8 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# raw_value: the market list's entries kept as the server sent them (`market::list_rows`).
+serde_json = { version = "1", features = ["raw_value"] }
 regex = "1"
 strsim = "0.11"
 png = "0.18"
