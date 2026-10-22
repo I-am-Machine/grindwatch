@@ -347,6 +347,11 @@ en: Client not responding since {}
 fr: Client figé depuis {}
 es: Cliente colgado desde las {}
 
+de: Client ruckelt seit {}
+en: Client stuttering since {}
+fr: Client saccadé depuis {}
+es: Cliente con tirones desde las {}
+
 de: Lädt (Teleport)
 en: Loading (teleport)
 fr: Chargement (téléport)

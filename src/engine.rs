@@ -138,6 +138,14 @@ const FROZEN_AFTER: f64 = 20.0;
 /// client counts as hanging. Windows says so after 5 s without the window taking messages; a
 /// live client takes them with every picture it draws.
 const HUNG_AFTER: f64 = 20.0;
+/// Seconds a hang has to last before it is reported (Telegram, the banner, "Client hängt" in the
+/// status line); a shorter one is a stutter, shown as "Client ruckelt" and told nowhere. When
+/// the PC is busy all its clients stop answering together and come back by themselves: on the
+/// user's PC from 19. to 22.10.2026 76 hangs were reported (52 Telegram messages, mostly all
+/// hunting clients within seconds), every one over on its own, 67 within 80 s, the longest
+/// after 4 min 50 s. The user took them for disconnects ("das ist too much"). A real hang lasts
+/// hours (see `hunt_halted`).
+const HANG_TOLD_AFTER: f64 = 300.0;
 /// Reads in a row that miss a "connection lost" box found before, until it counts as gone (a
 /// single read can fail).
 const BOX_MISSES: u8 = 2;
@@ -4136,6 +4144,12 @@ fn hangs(hung_since: Option<Instant>, autohunt: Option<AutoHunt>, out_of_game: b
     autohunt == Some(AutoHunt::On) && !out_of_game && hung_since.is_some_and(|t| now.saturating_duration_since(t).as_secs_f64() >= HUNG_AFTER)
 }
 
+/// Whether a hang (`hangs`, see there) has lasted long enough to be reported
+/// (`HANG_TOLD_AFTER`). Its time counts from the moment Windows first said "not responding".
+fn hang_told(hangs: bool, hung_since: Option<Instant>, now: Instant) -> bool {
+    hangs && hung_since.is_some_and(|t| now.saturating_duration_since(t).as_secs_f64() >= HANG_TOLD_AFTER)
+}
+
 /// What a client's standstill is reported as: Some(true) the connection is lost (the box was
 /// found on a hunting character's still picture, `boxed`), Some(false) the client hangs (see
 /// `hangs`), None nothing.
@@ -8051,7 +8065,9 @@ impl Engine {
             // A lobby screen may stand still: that is no hanging client.
             (ClientState::Lobby, _) => (Tone::Quiet, lobby.as_ref().map(|l| l.line.clone()).unwrap_or_default()),
             (_, Some(_)) if c.out_of_game() => (Tone::Quiet, tr!("Lädt oder nicht im Spiel").to_string()),
-            (_, _) if c.hangs => (Tone::Bad, trf!("Client hängt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
+            (_, _) if hang_told(c.hangs, c.hung_since, Instant::now()) => (Tone::Bad, trf!("Client hängt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
+            // Not answering for less than `HANG_TOLD_AFTER`: mostly the whole PC stutters.
+            (_, _) if c.hangs => (Tone::Warn, trf!("Client ruckelt seit {}", at(c.hung_since.unwrap_or_else(Instant::now)))),
             (_, _) if incident.is_some() => (Tone::Bad, incident.unwrap_or_default()),
             (ClientState::Loading, _) => (Tone::Quiet, tr!("Lädt (Teleport)").to_string()),
             (ClientState::Live, _) if confirming => (Tone::Quiet, tr!("Wieder im Spiel, liest den Namen").to_string()),
@@ -8327,7 +8343,9 @@ impl Engine {
             let frozen = still_hunting(kills.get(&id), c.autohunt, Instant::now()).is_some();
             c.hung_since = hung_since(c.hung_since, platform::not_responding(id), Instant::now());
             c.hangs = hangs(c.hung_since, c.autohunt, c.out_of_game(), Instant::now());
-            if let Some(disconnected) = standstill_alert(frozen, c.disconnected, c.hangs, &mut c.frozen_alerted) {
+            // A stutter is no report (see `HANG_TOLD_AFTER`); the box of a lost connection is.
+            let told = hang_told(c.hangs, c.hung_since, Instant::now());
+            if let Some(disconnected) = standstill_alert(frozen, c.disconnected, told, &mut c.frozen_alerted) {
                 if let Some(n) = &c.name {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                     self.events.extend(w.lost(now, disconnected));
@@ -9081,16 +9099,17 @@ mod tests {
     fn a_hang_behind_a_window_is_reported_a_covered_window_is_not() {
         // An hour, a tick a second, both clients hunting and read from the visible screen, where
         // another window lies over them: their looks never stand still (`killwatch::still_after`),
-        // so `frozen` stays false. A hangs from 600 s to 900 s behind a window that keeps
-        // changing (Windows says so from 605 s on); B answers all along under a still window.
+        // so `frozen` stays false. A hangs from 600 s to 1500 s behind a window that keeps
+        // changing (Windows says so from 605 s on, told after `HANG_TOLD_AFTER`); B answers all
+        // along under a still window.
         let t0 = Instant::now();
-        for (name, hang, want) in [("A", true, vec![(625, false)]), ("B", false, vec![])] {
+        for (name, hang, want) in [("A", true, vec![(905, false)]), ("B", false, vec![])] {
             let (mut since, mut alerted, mut alerts) = (None, false, Vec::new());
             for s in 0..3600u64 {
                 let now = t0 + Duration::from_secs(s);
-                since = hung_since(since, hang && (605..900).contains(&s), now);
-                let hung = hangs(since, Some(AutoHunt::On), false, now);
-                if let Some(disconnected) = standstill_alert(false, None, hung, &mut alerted) {
+                since = hung_since(since, hang && (605..1500).contains(&s), now);
+                let told = hang_told(hangs(since, Some(AutoHunt::On), false, now), since, now);
+                if let Some(disconnected) = standstill_alert(false, None, told, &mut alerted) {
                     alerts.push((s, disconnected));
                 }
             }
@@ -9104,6 +9123,39 @@ mod tests {
         assert_eq!(standstill_alert(true, None, false, &mut alerted), None);
         assert_eq!(standstill_alert(false, None, false, &mut alerted), None);
         assert_eq!(standstill_alert(true, None, true, &mut alerted), Some(false));
+    }
+
+    #[test]
+    fn a_stutter_of_the_whole_pc_is_no_hang_report() {
+        // How long Windows said "not responding" on the user's PC (autohunt-protokoll.csv: 20 s
+        // until the report plus its length): Knechtus_Maximus 22.10.2026 09:05:53 (44 s),
+        // Holycashcow 10:19:45 (87 s), I-Farm-Everything 20.10. 17:12:32 (191 s), Holycashcow
+        // 19.10. 15:12:41 (290 s, the longest), all over by themselves, all reported. And a
+        // client that hangs for good (nico and Peta, 19.10., five hours).
+        let t0 = Instant::now();
+        for (secs, want) in [(44u64, vec![]), (87, vec![]), (191, vec![]), (290, vec![]), (5 * 3600, vec![(400u64, false)])] {
+            let (mut since, mut alerted, mut alerts) = (None, false, Vec::new());
+            let mut lines = Vec::new();
+            for s in 0..6 * 3600u64 {
+                let now = t0 + Duration::from_secs(s);
+                // The picture stands still while the client does not draw.
+                let not_responding = (100..100 + secs).contains(&s);
+                since = hung_since(since, not_responding, now);
+                let hung = hangs(since, Some(AutoHunt::On), false, now);
+                let told = hang_told(hung, since, now);
+                if let Some(disconnected) = standstill_alert(not_responding, None, told, &mut alerted) {
+                    alerts.push((s, disconnected));
+                }
+                // What the status line says (see `CharView::hunt`): "hängt" only once told.
+                let line = if told { "hängt" } else if hung { "ruckelt" } else { "" };
+                if lines.last() != Some(&line) {
+                    lines.push(line);
+                }
+            }
+            assert_eq!(alerts, want, "{} s", secs);
+            let shown: &[&str] = if want.is_empty() { &["", "ruckelt", ""] } else { &["", "ruckelt", "hängt", ""] };
+            assert_eq!(lines, shown, "{} s", secs);
+        }
     }
 
     #[test]
