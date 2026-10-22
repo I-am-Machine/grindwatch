@@ -245,8 +245,11 @@ fn a_hint_from_the_market_server_checks_at_once() {
 
     // A release lands, the next uploads name it: one check, the button.
     *offer.lock().unwrap() = Offer { tag: "v9.10.0".into(), exe: fake_exe("neu 9.10.0"), broken: 0, hits: 0 };
-    let hinted = Instant::now();
     assert_eq!((0..10).filter(|_| u.nudge(&v("9.10.0"))).count(), 1);
+    // Taken after the hint, never before: the updater counts the gap from its own clock, and under
+    // the load of the release gate (all test programs at once) a clock taken before the call ran
+    // ahead of it, and the sleep below ended just within the gap (1.3.235's first gate).
+    let hinted = Instant::now();
     wait_for(&u, Duration::from_secs(20), |s| settled(s) && s.available.is_some());
     assert_eq!(u.state().available.as_ref().map(|r| r.version.clone()), Some(v("9.10.0")));
     assert_eq!(checks(), 2);
@@ -258,8 +261,8 @@ fn a_hint_from_the_market_server_checks_at_once() {
         assert!(!u.nudge(&v("9.11.0")), "within the gap");
     }
     std::thread::sleep(gap.saturating_sub(hinted.elapsed()));
-    let hinted = Instant::now();
     assert!(u.nudge(&v("9.11.0")));
+    let hinted = Instant::now();
     wait_for(&u, Duration::from_secs(20), settled);
     assert_eq!(checks(), 3);
     assert_eq!(u.state().available.as_ref().map(|r| r.version.clone()), Some(v("9.10.0")), "the check, not the hint, decides");

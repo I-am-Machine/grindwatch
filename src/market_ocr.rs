@@ -11823,7 +11823,7 @@ pub(crate) mod tests {
         // ones); the plain helm and cap are other items.
         assert_eq!(item("[Costume] Nordfeld Platinum", 157.0), None);
         assert_eq!(item("[Costume] Monochrome Cap", 156.0), None);
-        assert_eq!(item("[Costume] Monochrome Cap", 120.0).as_deref(), Some("Costume Monochrome Cap"), "as the price table spells it");
+        assert_eq!(item("[Costume] Monochrome Cap", 120.0).as_deref(), Some("[Costume] Monochrome Cap"), "as the client spells it");
         // 14248_panel.png: "+7 Muffer".
         assert_eq!(item("+7 Muffer", 56.0).as_deref(), Some("+7 Muffler"));
         assert_eq!(item("Nordfeld Soldier's Armor", 131.0).as_deref(), Some("Nordfeld Soldier's Armor"));
@@ -11906,7 +11906,7 @@ pub(crate) mod tests {
             return;
         }
         let mut db = Prices::embedded();
-        for (stem, item) in [("1017-1554594-w0", "[Costume] Giant Scythe of Baphomet"), ("1017-1215157-w0", "Costume Short Haired Cat Ears")] {
+        for (stem, item) in [("1017-1554594-w0", "[Costume] Giant Scythe of Baphomet"), ("1017-1215157-w0", "[Costume] Short Haired Cat Ears")] {
             let (img, lines) = capture(stem);
             assert_eq!(parse_item_info_pictured(&lines, &img, &mut db).map(|i| i.item).as_deref(), Some(item), "{stem}");
         }
@@ -11937,7 +11937,7 @@ pub(crate) mod tests {
         let (_, lines) = capture("28995");
         assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("[Costume] Nordfeld Platinum Helm"));
         let (_, lines) = capture("4541");
-        assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("Costume Monochrome Cap"), "as the price table spells it");
+        assert_eq!(parse_item_info(&lines, &mut db).map(|i| i.item).as_deref(), Some("[Costume] Monochrome Cap"), "as the client spells it");
         // Mafioso's costume of 17.10.2026 15:54:59 (tracker 1.3.156): the window cut its title
         // after "Ba", the OCR read "[Costume] Giant Scythe of Bat..", which no item starts with,
         // and the costume never went out. Up to its last whole word the title fits, the text
@@ -12722,7 +12722,7 @@ pub(crate) mod tests {
 
     /// A costume as the store's row names it without its brackets ("Costume 3D Glasses" of
     /// "[Costume] 3D Glasses", 16.10.2026) is gear as the server takes it: it waits for its
-    /// item window instead of going out to be refused.
+    /// item window instead of going out to be refused, under the client's name for it.
     #[test]
     fn a_costume_without_its_brackets_is_gear() {
         let mut db = Prices::embedded();
@@ -12730,7 +12730,7 @@ pub(crate) mod tests {
         let mut w = watch();
         let a = look_at(&mut w, &mut db, &[(STORE, store)], None, 10.0);
         assert_eq!(got(&a), [("Elunium".to_string(), 80_000, Vec::new())], "{:?}", a.notes);
-        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: Costume 3D Glasses (6.999.999 z)".to_string()), "{:?}", a.notes);
+        assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: [Costume] 3D Glasses (6.999.999 z)".to_string()), "{:?}", a.notes);
     }
 
     /// Subjugation Team's Armor below +9 carries no options and no essence (`gear::bare`): it goes

@@ -1316,6 +1316,70 @@ fn crafted_names(conn: &Connection, path: &std::path::Path) -> Result<(), String
     conn.execute_batch("PRAGMA user_version = 7;").map_err(|e| e.to_string())
 }
 
+/// Copy of the database before the items got the game's spelling, and the list of what changed.
+const SPELLING_BACKUP: &str = "markt-vor-schreibweise.sqlite";
+pub const SPELLING_REPORT: &str = "markt-schreibweise.txt";
+
+/// Version 8: items kept up to 1.3.234 as the NPC price table spells them go under the game's
+/// spelling (`market::game_spelling`: "VIT Exchange Stone(Lower)" is "VIT Exchange Stone
+/// (Lower)", "Costume Pig Nose" "[Costume] Pig Nose"), as rows sent from now on are; on
+/// 22.10.2026 122 offers of 26 items. A row whose offer stands under the game's name already goes.
+/// Once, with a copy of the database before (`markt-vor-schreibweise.sqlite`);
+/// `markt-schreibweise.txt` lists what changed.
+fn game_spellings(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 8 {
+        return Ok(());
+    }
+    let items: Vec<String> = conn
+        .prepare("SELECT DISTINCT item FROM obs ORDER BY item")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let renamed: Vec<(String, String)> = items.into_iter().filter_map(|old| market::game_spelling(&old).map(|new| (old, new))).collect();
+    if !renamed.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(SPELLING_BACKUP);
+        if !backup.exists() && path.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut report = String::new();
+        let (mut moved, mut gone) = (0usize, 0usize);
+        for (old, new) in &renamed {
+            // The offers under the new name already go first, then the rest is renamed. Not with
+            // `UPDATE OR IGNORE`: a conflict clause of the outer statement takes the place of the
+            // feed trigger's `OR REPLACE`, and the sites would never hear of the new name.
+            let g = tx
+                .execute(
+                    "DELETE FROM obs WHERE item = ?1 AND EXISTS (SELECT 1 FROM obs o WHERE o.id != obs.id AND o.item_key = ?2 AND o.kind = obs.kind AND o.price = obs.price
+                         AND o.map = obs.map AND o.server = obs.server AND o.shop = obs.shop AND o.merchant = obs.merchant AND o.hour = obs.hour AND o.piece = obs.piece)",
+                    params![old, new.to_lowercase()],
+                )
+                .map_err(|e| e.to_string())?;
+            let m = tx.execute("UPDATE obs SET item = ?1, item_key = ?2 WHERE item = ?3", params![new, new.to_lowercase(), old]).map_err(|e| e.to_string())?;
+            // The list's name too where only the case changed ("+7 Sting hat"): the key stays.
+            tx.execute("UPDATE items SET item = ?1 WHERE item_key = ?2", params![new, new.to_lowercase()]).map_err(|e| e.to_string())?;
+            report.push_str(&format!("{old};{new};{m};{g}\r\n"));
+            (moved, gone) = (moved + m, gone + g);
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, 0, 0 FROM obs GROUP BY item_key;
+             DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let head = format!(
+            "Items in der Schreibweise des Spiels am {} ({} Items, {moved} Einträge umbenannt, {gone} schon unter dem neuen Namen da und herausgenommen, vorher gesichert in {SPELLING_BACKUP}):\r\nItem vorher;Item jetzt;Einträge umbenannt;herausgenommen\r\n",
+            chrono::Local::now().format("%d.%m.%Y %H:%M"),
+            renamed.len()
+        );
+        let _ = std::fs::write(dir.join(SPELLING_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 8;").map_err(|e| e.to_string())
+}
+
 /// A list kept as one text (`AFFIX_SEP` between), as a list.
 fn split_list(text: &str) -> Vec<String> {
     text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
@@ -1487,6 +1551,7 @@ impl Db {
         mend_merchant_names(&conn, path)?;
         settle_titles(&conn, path, chrono::Utc::now().timestamp())?;
         crafted_names(&conn, path)?;
+        game_spellings(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -2185,12 +2250,20 @@ impl Db {
         Ok(rep)
     }
 
-    /// The name the server keeps for an item asked for (any case).
+    /// The name the server keeps for an item asked for (any case), also in the NPC price table's
+    /// spelling, which trackers up to 1.3.234 ask with for some items ("VIT Exchange
+    /// Stone(Lower)", see `market::game_spelling`).
     fn item_name(&self, item: &str) -> Result<Option<String>, String> {
-        self.conn
-            .query_row("SELECT item FROM items WHERE item_key = ?1", params![item.trim().to_lowercase()], |r| r.get(0))
-            .optional()
-            .map_err(|e| e.to_string())
+        let kept = |name: &str| {
+            self.conn
+                .query_row("SELECT item FROM items WHERE item_key = ?1", params![name.trim().to_lowercase()], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(|e| e.to_string())
+        };
+        match kept(item)? {
+            Some(name) => Ok(Some(name)),
+            None => market::game_spelling(item.trim()).map_or(Ok(None), |game| kept(&game)),
+        }
     }
 
     /// Current prices of an item; `None` when nobody has seen it in a store yet.
@@ -4857,8 +4930,8 @@ mod tests {
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
-        // 5 for the names, then 6 for the stores' titles (`settle_titles`).
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names.
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -5915,7 +5988,66 @@ mod tests {
         let report = std::fs::read_to_string(path.with_file_name(CRAFTED_REPORT)).unwrap();
         assert!(report.contains("(3 umbenannt, 2 herausgenommen,"), "{report}");
         assert!(report.contains("Embryo;Hergestellt von Nameless;herausgenommen (Hersteller vom Spiel noch nicht geladen);"), "{report}");
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Items kept up to 1.3.234 as the NPC price table spells them get the game's spelling once,
+    /// with a copy of the database before, and the sites the market goes to hear of it; an offer
+    /// that stands under the game's name already goes. A tracker of then, which asks with the
+    /// table's spelling, still finds them.
+    #[test]
+    fn items_kept_in_the_tables_spelling_get_the_games() {
+        let path = temp_db("spelling-before");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let db = Db::open(&path).unwrap();
+        let rows = [
+            ("VIT Exchange Stone(Lower)", 9_000_000, "Patoz"),
+            ("VIT Exchange Stone(Lower)", 11_000_000, "Patoz"),
+            ("Costume Pig Nose", 1_399_000, "Electron"),
+            ("[Costume] Pig Nose", 1_399_000, "Electron"),
+            ("+7 Sting hat", 500_000, "Hayz"),
+            ("Elunium", 80_000, "Hayz"),
+        ];
+        for (item, price, merchant) in rows {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, checked)
+                     VALUES (?1, ?2, 0, ?3, 'prontera market street', ?4, ?5, ?4, ?6, ?7, 1)",
+                    params![item, item.to_lowercase(), price, now - 100, (now - 100) / 3600, INSTALL, merchant],
+                )
+                .unwrap();
+            db.conn.execute("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)", params![item.to_lowercase(), item, now - 100]).unwrap();
+        }
+        let fed: i64 = db.conn.query_row("SELECT max(seq) FROM feed", [], |r| r.get(0)).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 7;").unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let kept: Vec<(String, String, i64)> = db.conn.prepare("SELECT item, item_key, price FROM obs ORDER BY price").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
+        let row = |item: &str, price: i64| (item.to_string(), item.to_lowercase(), price);
+        assert_eq!(kept, [row("Elunium", 80_000), row("+7 Sting Hat", 500_000), row("[Costume] Pig Nose", 1_399_000), row("VIT Exchange Stone (Lower)", 9_000_000), row("VIT Exchange Stone (Lower)", 11_000_000)]);
+        let listed: Vec<(String, i64)> = db.conn.prepare("SELECT item, count FROM items ORDER BY item").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let entry = |item: &str, n: i64| (item.to_string(), n);
+        assert_eq!(listed, [entry("+7 Sting Hat", 1), entry("Elunium", 1), entry("VIT Exchange Stone (Lower)", 2), entry("[Costume] Pig Nose", 1)]);
+        // Three renamed, one gone: the sites get four changes.
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM feed WHERE seq > ?1", params![fed], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        for asked in ["VIT Exchange Stone(Lower)", "vit exchange stone(lower)", "vit exchange stone (lower)"] {
+            assert_eq!(db.item_name(asked).unwrap().as_deref(), Some("VIT Exchange Stone (Lower)"), "{asked}");
+            assert_eq!(db.offers(asked, 7, "", now, 60).unwrap().map(|o| o.len()), Some(2), "{asked}");
+        }
+        assert_eq!(db.item_name("Costume Pig Nose").unwrap().as_deref(), Some("[Costume] Pig Nose"));
+        assert_eq!(db.item_name("Royal Jelly").unwrap(), None);
+        assert!(path.with_file_name(SPELLING_BACKUP).exists());
+        let report = std::fs::read_to_string(path.with_file_name(SPELLING_REPORT)).unwrap();
+        assert!(report.contains("(3 Items, 3 Einträge umbenannt, 1 schon unter dem neuen Namen da und herausgenommen,"), "{report}");
+        assert!(report.contains("VIT Exchange Stone(Lower);VIT Exchange Stone (Lower);2;0\r\n"), "{report}");
+        assert!(report.contains("Costume Pig Nose;[Costume] Pig Nose;0;1\r\n"), "{report}");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        drop(db);
+        // Once: a database at version 8 stays as it is.
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.count(), 5);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -6246,7 +6378,7 @@ mod tests {
         assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
         assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

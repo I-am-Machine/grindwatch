@@ -139,9 +139,9 @@ impl Prices {
         hit
     }
 
-    /// An item of Ragnarok Zero an OCR'd name refers to: the NPC price table first, else the item
-    /// names of the game client (`assets/roz_items.txt`), which also hold the game's own gear
-    /// ("Hill Patrol Boots") the table lacks. Only the name; no price comes with it.
+    /// An item of Ragnarok Zero an OCR'd name refers to: the item names of the game client
+    /// (`assets/roz_items.txt`), else the NPC price table, spelled as the client spells them
+    /// ([`as_in_game`]). Only the name; no price comes with it.
     ///
     /// The name exactly (signs aside) in either list comes first. Else the closest name of both
     /// (see [`fuzzy`]), and only where no other item is as close: names of the game that differ in
@@ -153,7 +153,7 @@ impl Prices {
             return None;
         }
         if let Some((n, _)) = self.by_key.get(&k) {
-            return Some(n.clone());
+            return Some(as_in_game(n));
         }
         if let Some(n) = game_names().get(&k) {
             return Some(n.to_string());
@@ -162,7 +162,7 @@ impl Prices {
             return hit.clone();
         }
         let names = || self.by_key.iter().map(|(o, (n, _))| (o.as_str(), n.as_str())).chain(game_names().iter().map(|(o, n)| (o.as_str(), *n)));
-        let hit = fuzzy(&k, names).map(str::to_string);
+        let hit = fuzzy(&k, names).map(as_in_game);
         self.game_cache.insert(k, hit.clone());
         hit
     }
@@ -175,7 +175,7 @@ impl Prices {
             return None;
         }
         let mut hits: Vec<String> = with_a_thin_letter(&k)
-            .filter_map(|t| self.by_key.get(&t).map(|(n, _)| n.clone()).or_else(|| game_names().get(&t).map(|n| n.to_string())))
+            .filter_map(|t| self.by_key.get(&t).map(|(n, _)| as_in_game(n)).or_else(|| game_names().get(&t).map(|n| n.to_string())))
             .collect();
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
@@ -278,9 +278,10 @@ impl Prices {
         game_names().keys().any(|o| close(o)) || self.by_key.keys().any(|o| close(o))
     }
 
-    /// `exact` for any item of the game: the table, else the client's item names.
+    /// `exact` for any item of the game: the table, else the client's item names, spelled as the
+    /// client spells them ([`as_in_game`]).
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
-        self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
+        self.exact(name).map(|(n, _)| as_in_game(&n)).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
     }
 
     /// The English name of an item named in another language of the client, spelled `name`
@@ -331,6 +332,20 @@ fn one_item(named: Option<&'static str>, en: &'static str) -> Option<&'static st
 /// of a tag and the "+" of a refine.
 fn signed(name: &str) -> bool {
     name.starts_with(|c: char| !c.is_alphanumeric() && c != '[' && c != '+')
+}
+
+/// An item's name as the game client spells it: the client's name with the same letters and
+/// digits, else `name` as it is. The NPC price table comes from rAthena and spells 408 items of
+/// the client otherwise: "VIT Exchange Stone(Lower)" for the client's "VIT Exchange Stone
+/// (Lower)", "Costume Pig Nose" for "[Costume] Pig Nose", "Tri Joint Card" for "Tri-Joint Card".
+/// Up to 1.3.234 the market kept the table's spelling for these (122 offers of 26 items on
+/// 22.10.2026), the user: "auf die Schreibweise des Spiels umstellen". Never a star weapon's
+/// name for a plain one (see [`game_names`]).
+pub fn as_in_game(name: &str) -> String {
+    match game_names().get(&key(name)) {
+        Some(n) if signed(n) == signed(name) => n.to_string(),
+        _ => name.to_string(),
+    }
 }
 
 /// The item names of the game client, by `key`. A star weapon ("★ Short Spear") has the key of
@@ -695,8 +710,9 @@ mod tests {
     fn names_with_slips_of_the_ocr() {
         let mut p = Prices::embedded();
         // "rn" read for "m" (17916_panel.png).
-        // The NPC table spells this costume without brackets; the same item (the same key).
-        assert_eq!(p.game_item("[Costurne] Ternari Candy Hair").as_deref(), Some("Costume Temari Candy Hair"));
+        // The NPC table spells this costume without brackets; the same item (the same key), as
+        // the client spells it.
+        assert_eq!(p.game_item("[Costurne] Ternari Candy Hair").as_deref(), Some("[Costume] Temari Candy Hair"));
         // A thin letter lost: only the one item it gives, only for names of five letters and more.
         assert_eq!(p.game_item("Muffer"), None, "too far for the fuzzy match");
         assert_eq!(p.game_item_thin("Muffer").as_deref(), Some("Muffler"));
@@ -824,6 +840,39 @@ mod tests {
         // The other languages of the client: the plain weapon, not none of the two.
         for (n, en) in [("Kurzer Speer", "Short Spear"), ("Lance courte", "Short Spear"), ("Kısa Mızrak", "Short Spear"), ("Stilett", "Stiletto"), ("Estilete", "Stiletto")] {
             assert_eq!(p.foreign_item(n).as_deref(), Some(en), "{n}");
+        }
+    }
+
+    /// The market names an item as the game's windows show it, not as the NPC price table from
+    /// rAthena spells it: up to 1.3.234 the Exchange Stones of the Costume Enchant Master went in
+    /// as "VIT Exchange Stone(Lower)" (97 offers on 22.10.2026), costumes as "Costume Pig Nose".
+    /// The loot keeps the table's names, which its values go by.
+    #[test]
+    fn market_names_as_the_client_spells_them() {
+        let mut p = Prices::embedded();
+        for (read, game) in [
+            ("VIT Exchange Stone(Lower)", "VIT Exchange Stone (Lower)"),
+            ("VIT Exchange Stone (Lower)", "VIT Exchange Stone (Lower)"),
+            ("DEX Exchange Stone(Middle)", "DEX Exchange Stone (Middle)"),
+            ("Costume Pig Nose", "[Costume] Pig Nose"),
+            ("[Costume] Pig Nose", "[Costume] Pig Nose"),
+            ("Tri Joint Card", "Tri-Joint Card"),
+            ("Def Stone(Middle)", "DEF Stone (Middle)"),
+        ] {
+            assert_eq!(p.game_item(read).as_deref(), Some(game), "{read}");
+            assert_eq!(p.exact_game_item(read).as_deref(), Some(game), "{read}");
+        }
+        // An OCR slip in it, a thin letter lost.
+        assert_eq!(p.game_item("VIT Exchange Stone(Lowor)").as_deref(), Some("VIT Exchange Stone (Lower)"));
+        assert_eq!(p.game_item_thin("Tr-Joint Card").as_deref(), Some("Tri-Joint Card"));
+        assert_eq!(p.lookup("Tri-Joint Card").map(|x| x.0).as_deref(), Some("Tri Joint Card"), "the loot's name");
+        // Every name of the table is the client's where the client has one with its letters.
+        for name in TABLE.lines().filter_map(|l| l.split_once('\t')).map(|(n, _)| n) {
+            let g = as_in_game(name);
+            assert_eq!(key(&g), key(name), "{name}");
+            if game_names().contains_key(&key(name)) && !signed(game_names()[&key(name)]) {
+                assert!(GAME_ITEMS.lines().any(|l| l.trim() == g), "{name} -> {g}");
+            }
         }
     }
 

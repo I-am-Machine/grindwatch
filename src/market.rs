@@ -740,6 +740,15 @@ pub fn canonical_item(name: &str, db: &Prices) -> Option<String> {
     Some(with_refine(refine, &base))
 }
 
+/// A name the market kept up to 1.3.234 in the NPC price table's spelling ("VIT Exchange
+/// Stone(Lower)", "+7 Sting hat") as the game spells it ("VIT Exchange Stone (Lower)", "+7 Sting
+/// Hat", see `loot::as_in_game`); `None` for a name spelled so already or no item's.
+pub fn game_spelling(name: &str) -> Option<String> {
+    let (_, rest) = split_refine(name);
+    let game = crate::loot::as_in_game(rest);
+    (game != rest).then(|| format!("{}{game}", &name[..name.trim_end().len() - rest.len()]))
+}
+
 // ---------------------------------------------------------------------------------------
 // Statistics, shared by the server (computing) and the tracker (showing)
 
@@ -3045,12 +3054,27 @@ mod tests {
         assert_eq!(market_item("[Costume] Nordfeld Platinum Helm", &mut db), Some("[Costume] Nordfeld Platinum Helm".into()));
         assert_eq!(market_item("Nordfeld Platinum Helm [1]", &mut db), Some("Nordfeld Platinum Helm".into()));
         // As Windows OCR read them (17916_panel.png): "rn" for "m", the second line joined.
-        assert_eq!(market_item("[Costurne] Ternari Candy Hair", &mut db), Some("Costume Temari Candy Hair".into()), "the NPC table's spelling of it");
+        assert_eq!(market_item("[Costurne] Ternari Candy Hair", &mut db), Some("[Costume] Temari Candy Hair".into()), "as the client spells it");
         assert_eq!(market_item("[Costurne] Fluffi Bunny Cape", &mut db), Some("[Costume] Fluffy Bunny Cape".into()));
         // Slots stay out of the name, wherever they are.
         assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
         assert_eq!(market_item("[4] Blade", &mut db), Some("Blade".into()));
         assert_eq!(canonical_item("[Costume] Kumamon Doll", &db), Some("[Costume] Kumamon Doll".into()));
+    }
+
+    /// A name the NPC price table spells otherwise than the game goes in as the game spells it,
+    /// also from a tracker of 1.3.234 or older, which sent the table's spelling (see
+    /// `loot::as_in_game`).
+    #[test]
+    fn names_as_the_game_spells_them() {
+        let mut db = Prices::embedded();
+        assert_eq!(market_item("VIT Exchange Stone (Lower)", &mut db), Some("VIT Exchange Stone (Lower)".into()));
+        assert_eq!(market_item("+7 Sting hat", &mut db), Some("+7 Sting Hat".into()));
+        for (sent, kept) in [("VIT Exchange Stone(Lower)", "VIT Exchange Stone (Lower)"), ("AGI Exchange Stone(Middle)", "AGI Exchange Stone (Middle)"), ("Costume Pig Nose", "[Costume] Pig Nose"), ("Tri Joint Card", "Tri-Joint Card"), ("+7 Sting hat", "+7 Sting Hat"), ("+7 Blade", "+7 Blade")] {
+            assert_eq!(canonical_item(sent, &db).as_deref(), Some(kept), "{sent}");
+            assert_eq!(game_spelling(sent).as_deref(), (sent != kept).then_some(kept), "{sent}");
+        }
+        assert_eq!(game_spelling("+8 Selling`Man's Gladius"), None, "a forged piece's name");
     }
 
     /// A cut name several items start with: what it may be, for the Shop Search to tell by the
