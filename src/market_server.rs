@@ -1593,6 +1593,27 @@ impl Db {
         if !has_class {
             conn.execute_batch("ALTER TABLE hunts ADD COLUMN class TEXT;").map_err(|e| e.to_string())?;
         }
+        // The spans of the EXP bar (see `needbook`, `mapshare::Stretch`): what each level of the
+        // game needs, added up per character and level (`tools/exptabelle.py`).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS exp_stretches (
+                id INTEGER PRIMARY KEY,
+                install TEXT NOT NULL,
+                client TEXT NOT NULL DEFAULT '',
+                char_key TEXT NOT NULL,
+                level INTEGER NOT NULL,
+                len INTEGER NOT NULL,
+                from_px INTEGER NOT NULL,
+                to_px INTEGER NOT NULL,
+                lines REAL NOT NULL,
+                from_at INTEGER NOT NULL,
+                to_at INTEGER NOT NULL,
+                received_at INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS exp_stretches_once ON exp_stretches(install, char_key, level, from_at, from_px);
+            CREATE INDEX IF NOT EXISTS exp_stretches_level ON exp_stretches(level, to_at);",
+        )
+        .map_err(|e| e.to_string())?;
         // Every tracker heard of: its version and the switch for automatic updates (see
         // `Db::seen`).
         conn.execute_batch(
@@ -1769,6 +1790,24 @@ impl Db {
         self.counts.duplicates += rep.duplicates as u64;
         self.counts.rejected += rep.rejected as u64;
         Ok(rep)
+    }
+
+    /// Spans of the EXP bar from one upload: those `Stretch::valid` takes, each once (a
+    /// tracker that sends again after a lost answer). Returns how many were new.
+    pub fn insert_stretches(&mut self, install: &str, client: &str, stretches: &[mapshare::Stretch], now: i64) -> Result<u32, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut new = 0;
+        for s in stretches.iter().filter(|s| s.valid(now)) {
+            new += tx
+                .execute(
+                    "INSERT OR IGNORE INTO exp_stretches (install, client, char_key, level, len, from_px, to_px, lines, from_at, to_at, received_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![install, client, s.char_key, s.level, s.len, s.from_px, s.to_px, s.lines, s.from, s.to, now],
+                )
+                .map_err(|e| e.to_string())? as u32;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(new)
     }
 
     /// Pieces stored.
@@ -3864,7 +3903,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 return Response::error(401, "key missing or wrong");
             }
             let Ok(up) = serde_json::from_slice::<MapUpload>(&req.body) else { return Response::error(400, "bad json") };
-            if up.pieces.len() > mapshare::MAX_PIECES {
+            if up.pieces.len() > mapshare::MAX_PIECES || up.stretches.len() > mapshare::MAX_STRETCHES {
                 return Response::error(413, "too many pieces");
             }
             if !valid_install(&up.install) {
@@ -3879,7 +3918,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
             match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| {
                 let _ = db.seen(&up.install, &up.client, None, unix);
-                db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)
+                let mut rep = db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)?;
+                rep.stretches = db.insert_stretches(&up.install, &up.client, &up.stretches, unix)?;
+                Ok(rep)
             }) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
@@ -6806,7 +6847,7 @@ mod tests {
     }
 
     fn upload_maps(url: &str, key: Option<&str>, install: &str, pieces: Vec<Piece>) -> market_net::Reply {
-        let body = serde_json::to_vec(&MapUpload { install: install.into(), client: "test".into(), server: None, pieces }).unwrap();
+        let body = serde_json::to_vec(&MapUpload { install: install.into(), client: "test".into(), server: None, pieces, stretches: Vec::new() }).unwrap();
         let headers: Vec<(&str, &str)> = key.map(|k| vec![("X-Market-Key", k)]).unwrap_or_default();
         market_net::post_json(&format!("{}/api/v1/maps", url), &headers, &body, Duration::from_secs(5)).unwrap()
     }
@@ -6953,6 +6994,60 @@ mod tests {
         assert_eq!(keys, want);
         let dump: String = c.prepare("SELECT * FROM hunts").unwrap().query_map([], |r| Ok(format!("{:?}", (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).unwrap().map(|r| r.unwrap()).collect();
         assert!(!dump.contains("Khabib") && !dump.contains("OnlySage"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Spans of the EXP bar go with the map values: only while they are shared, under the
+    /// character's key, each stored once; what cannot be a span of a bar stays out.
+    #[test]
+    fn the_tracker_sends_spans_of_the_exp_bar_with_the_map_values() {
+        let o = opts("worker_stretches", "k", Limits::default());
+        let db_path = o.db.clone();
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_stretches_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: url.clone(), upload_key: "k".into(), share_maps: false, ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        let now = chrono::Utc::now().timestamp();
+        // Holycashcow at 69 from pixel 200 to 210 of 421 with 13.5 M EXP of lines; one with the
+        // pixels backwards; Fiese_Hexe at 67.
+        let span = |level, from_px, to_px, lines: f64| crate::needbook::Span { level, len: 421, from_px, to_px, lines, from_t: 1000.0, to_t: 1600.0 };
+        let stretches = || {
+            vec![
+                ("Holycashcow".to_string(), mapshare::Stretch::of(&span(69, 200, 210, 13_500_000.0), 1700.0, now)),
+                ("Holycashcow".to_string(), mapshare::Stretch::of(&span(69, 210, 205, 1_000.0), 1700.0, now)),
+                ("Fiese_Hexe".to_string(), mapshare::Stretch::of(&span(67, 40, 52, 11_300_000.0), 1700.0, now)),
+            ]
+        };
+        w.command(market::Cmd::ExpStretches(stretches()));
+        assert_eq!(w.stretches_pending(), 0, "nicht geteilt: verworfen");
+        let shared = crate::config::MarketConfig { share_maps: true, map_secret: String::new(), ..w.state().lock().unwrap().cfg.clone() };
+        w.command(market::Cmd::Config(shared));
+        let secret = w.state().lock().unwrap().cfg.map_secret.clone();
+        w.command(market::Cmd::ExpStretches(stretches()));
+        assert_eq!((w.stretches_pending(), w.maps_pending()), (3, 0));
+        w.upload_maps(&url);
+        assert_eq!(w.stretches_pending(), 0, "gesendet, auch ohne Map-Stücke");
+        // The same again (the answer got lost): nothing twice.
+        w.command(market::Cmd::ExpStretches(stretches()));
+        w.upload_maps(&url);
+        let c = Connection::open(&db_path).unwrap();
+        let rows: Vec<(String, u32, u32, u32, u32, f64, i64, i64)> = c
+            .prepare("SELECT char_key, level, len, from_px, to_px, lines, from_at, to_at FROM exp_stretches ORDER BY level")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (mapshare::char_key(&secret, "Fiese_Hexe"), 67, 421, 40, 52, 11_300_000.0, now - 700, now - 100),
+                (mapshare::char_key(&secret, "Holycashcow"), 69, 421, 200, 210, 13_500_000.0, now - 700, now - 100),
+            ]
+        );
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

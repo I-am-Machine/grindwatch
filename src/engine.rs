@@ -1375,6 +1375,7 @@ impl Stats {
         let s = &self.rt.session;
         let fill = bars.and_then(|b| b.base.map(|_| (b.base_px.0, b.len)));
         let stretch = self.need_probe.look(now, self.level, fill, (s.base - s.est_base) as f64, s.est_base as f64);
+        let span = self.need_probe.span.take();
         if self.rt.session.active_secs - self.last_sample >= 15.0 {
             self.last_sample = self.rt.session.active_secs;
             let total = self.base_total();
@@ -1392,6 +1393,7 @@ impl Stats {
             active: s.active_secs - before.4,
             covered: self.bars.is_some_and(|b| b.base.is_none()),
             stretch,
+            span,
         }
     }
 }
@@ -7426,6 +7428,11 @@ impl Engine {
         // The battle log against the table, per bar pixel (see `grindwatch::needbook`).
         if let Some((lv, lines, frac)) = counted.stretch {
             self.needs.add(lv, &name, lines, frac, unix);
+        }
+        // Its spans to the market server, which adds them up over all trackers (dropped unless
+        // the player shares map values).
+        if let Some(s) = counted.span {
+            grindwatch::market::exp_stretches(vec![(name.clone(), grindwatch::mapshare::Stretch::of(&s, now, unix))]);
         }
         // The character's earlier hunts, once: the market database's pieces of this
         // installation where it runs, else its totals per map.

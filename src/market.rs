@@ -947,6 +947,9 @@ pub struct UploadReply {
     pub accepted: u32,
     pub duplicates: u32,
     pub rejected: u32,
+    /// Spans of the EXP bar stored new (map uploads since 22.10.2026).
+    #[serde(default)]
+    pub stretches: u32,
     /// On the server: the items (lower case) whose offers the upload stored or completed, for the
     /// market page of its PC (`market_server::OnStored`). Not sent.
     #[serde(skip)]
@@ -1479,6 +1482,8 @@ pub enum Cmd {
     RetryFunnel,
     /// Closed pieces of map values with the character's name (see `mapshare`).
     MapPieces(Vec<(String, Piece)>),
+    /// Spans of the EXP bar with the character's name (see `needbook`), sent with the map values.
+    ExpStretches(Vec<(String, mapshare::Stretch)>),
     /// A character's name stayed unreadable: its name log and picture for the server.
     NameReport(crate::namereport::NameReport),
     /// A client saw stores but not one store row went out: its market log for the server.
@@ -1846,6 +1851,14 @@ impl Worker {
                 st.ver += 1;
             }
             Cmd::MapPieces(_) => {}
+            Cmd::ExpStretches(stretches) if self.cfg.share_maps => {
+                for (name, mut s) in stretches {
+                    s.char_key = mapshare::char_key(&self.cfg.map_secret, &name);
+                    self.maps.add_stretch(s);
+                }
+                self.maps_dirty = true;
+            }
+            Cmd::ExpStretches(_) => {}
             Cmd::NameReport(mut r) if self.cfg.diagnostics => {
                 r.install = self.cfg.install_id.clone();
                 if self.name_reports.len() < NAME_REPORTS_KEPT {
@@ -1873,8 +1886,8 @@ impl Worker {
                 }
                 cfg.share = true;
                 if cfg != self.cfg {
-                    if !cfg.share_maps && !self.maps.pending.is_empty() {
-                        self.maps.pending.clear();
+                    if !cfg.share_maps && !self.maps.is_empty() {
+                        self.maps.clear();
                         self.maps_dirty = true;
                     }
                     if cfg.diagnostics != self.cfg.diagnostics {
@@ -1931,7 +1944,7 @@ impl Worker {
         if self.maps_dirty && now >= self.next_save {
             self.save_queue();
         }
-        if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.pending.is_empty() {
+        if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.is_empty() {
             if let Some(url) = self.url() {
                 self.upload_maps(&url);
             }
@@ -2012,15 +2025,17 @@ impl Worker {
         }
     }
 
-    /// Sends the oldest waiting map values, like `upload` does with prices. A server that does
-    /// not know them yet (before 1.3.0) keeps them waiting.
+    /// Sends the oldest waiting map values and spans of the EXP bar, like `upload` does with
+    /// prices. A server that does not know them yet (before 1.3.0) keeps them waiting.
     pub fn upload_maps(&mut self, url: &str) {
         let batch = self.maps.batch().to_vec();
-        if batch.is_empty() {
+        let stretches = self.maps.stretch_batch().to_vec();
+        if batch.is_empty() && stretches.is_empty() {
             return;
         }
         let region = self.cfg.region.trim();
-        let body = MapUpload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), server: (!region.is_empty()).then(|| region.to_string()), pieces: batch.clone() };
+        let sizes = (batch.len(), stretches.len());
+        let body = MapUpload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), server: (!region.is_empty()).then(|| region.to_string()), pieces: batch, stretches };
         let body = serde_json::to_vec(&body).unwrap_or_default();
         let key = self.key();
         let mut headers = Vec::new();
@@ -2034,19 +2049,19 @@ impl Worker {
         let (result, wait) = match reply {
             Ok(r) if r.status == 200 => {
                 let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
-                self.maps.sent(batch.len());
+                self.maps.sent(sizes.0, sizes.1);
                 self.maps_dirty = true;
                 self.maps_backoff = Duration::from_secs(60);
                 self.st().maps_sent += rep.accepted as u64;
-                (Ok(rep.accepted), if self.maps.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
+                (Ok(rep.accepted), if self.maps.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
             }
             Ok(r) if r.status == 429 => (Err(tr!("Marktserver: zu viele Map-Werte auf einmal, später weiter").to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
             Ok(r) if r.status == 401 || r.status == 403 => (Err(tr!("Marktserver: Schlüssel fehlt oder ist falsch").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 404 || r.status == 405 => (Err(tr!("Der Marktserver kennt Map-Werte noch nicht").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
-                self.maps.sent(batch.len());
+                self.maps.sent(sizes.0, sizes.1);
                 self.maps_dirty = true;
-                (Err(trf!("Marktserver hat {} Map-Werte abgelehnt", batch.len())), UPLOAD_EVERY)
+                (Err(trf!("Marktserver hat {} Map-Werte abgelehnt", sizes.0)), UPLOAD_EVERY)
             }
             Ok(r) => (Err(trf!("Marktserver: Fehler {}", r.status)), backoff),
             Err(e) => (Err(e.text()), backoff),
@@ -2300,7 +2315,7 @@ impl Worker {
         // Map values the engine closed while it stopped, and prices of its last scans: into the
         // file with the rest (up to 1.3.140 prices behind the stop were dropped).
         while let Ok(cmd) = rx.try_recv() {
-            if matches!(cmd, Cmd::MapPieces(_) | Cmd::Observe(_)) {
+            if matches!(cmd, Cmd::MapPieces(_) | Cmd::ExpStretches(_) | Cmd::Observe(_)) {
                 self.handle(cmd);
             }
         }
@@ -2324,6 +2339,10 @@ impl Worker {
 
     pub fn maps_pending(&self) -> usize {
         self.maps.pending.len()
+    }
+
+    pub fn stretches_pending(&self) -> usize {
+        self.maps.stretches.len()
     }
 }
 
@@ -2559,6 +2578,14 @@ pub fn region() -> Option<String> {
 pub fn map_pieces(pieces: Vec<(String, Piece)>) {
     if !pieces.is_empty() {
         send(Cmd::MapPieces(pieces));
+    }
+}
+
+/// Spans of the EXP bar the engine finished; they go with the map values, so only while the
+/// player shares those.
+pub fn exp_stretches(stretches: Vec<(String, mapshare::Stretch)>) {
+    if !stretches.is_empty() {
+        send(Cmd::ExpStretches(stretches));
     }
 }
 

@@ -57,6 +57,8 @@ pub struct Delta {
     /// A stretch of the bar finished in this tick, for the EXP table (`needbook::Probe`): level,
     /// line EXP, share of the level.
     pub stretch: Option<(u32, f64, f64)>,
+    /// A span of the bar finished in this tick, for the market server (`needbook::Span`).
+    pub span: Option<crate::needbook::Span>,
 }
 
 /// One level of a character, as far as the tracker saw it.
@@ -306,7 +308,7 @@ mod tests {
     /// scaled by the bar to the whole.
     fn tick(secs: f64) -> Delta {
         let exp = 3_000_000.0 / 3600.0 * secs;
-        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None }
+        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None, span: None }
     }
 
     /// The game's highest level survives saving and loading (a restart); a file written before it

@@ -152,7 +152,7 @@ fn diagnostics_note() -> &'static str {
 }
 
 fn maps_note() -> &'static str {
-    tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
+    tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Dazu für die EXP-Tabelle Strecken des EXP-Balkens: das Level, von welchem bis zu welchem Pixel der Balken lief und wie viel Base-EXP der Kampflog dazwischen zeigte. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
 }
 
 #[derive(Default)]
