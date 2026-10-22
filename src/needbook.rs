@@ -6,7 +6,9 @@
 //! shows more. So per level and character the tracker adds up stretches of at least
 //! `STRETCH_PX` pixels, each from one moment the bar steps to its next pixel to another (then
 //! the share is exact), read without a break and without estimated lines in them (those are
-//! bounded by the table itself). The most any character's lines show per level is the level's
+//! bounded by the table itself). The battle log counts on while the bar's end is covered, so a
+//! cover is no break as long as the bar shows the same pixel after it (since 22.10.2026; before,
+//! any cover longer than `GAP` was one). The most any character's lines show per level is the level's
 //! EXP as the battle log knows it:
 //! - more than `TOL` above the table: the table contradicts what the game gave;
 //! - within `TOL`: the table is confirmed;
@@ -17,13 +19,17 @@
 //! Kept in `exp-tabelle-gelernt.json`. Not to be confused with the bar's factor for EXP/h
 //! (`expratio`): that one takes the table as given and sizes the lines by it.
 //!
-//! Besides, every `SHARE_PX` pixels of such a reading go to the market server as a `Span`
-//! (`mapshare::Stretch`, with the map values): level, pixels from and to, the lines' base EXP in
-//! between. Each begins and ends where the bar stepped, as the stretches do, so spans read one
-//! after another add up to the stretch they make, and where one begins after a break, it is off by
-//! at most one kill at either end, as likely too much as too little. The server adds them up per
-//! character and level over all trackers: what each level of the game needs (since 22.10.2026,
-//! when the game's EXP table changed, `tools/exptabelle.py`).
+//! Besides, such a reading goes to the market server in spans (`Span`, `mapshare::Stretch`, with
+//! the map values): level, pixels from and to, the lines' base EXP in between. Each begins and
+//! ends where the bar stepped, as the stretches do, so spans read one after another add up to the
+//! stretch they make, and where one begins after a break, it is off by at most one kill at either
+//! end, as likely too much as too little. A span ends at the first step `SHARE_SECS` after it
+//! began, however few pixels that is: the Basic Information window draws a level in 110 pixels,
+//! and at level 67 one of them is some 3.6 M EXP, about 36 minutes of hunting at 6 M EXP/h
+//! (OnlyAutoHunt, 22.10.2026), yet a single one is some 1,200 kills, so off by 0.2 % at most.
+//! In 1.3.236 a span needed 10 pixels, six hours of such a bar without a break, and none came.
+//! The server adds them up per character and level over all trackers: what each level of the
+//! game needs (since 22.10.2026, when the game's EXP table changed, `tools/exptabelle.py`).
 
 use crate::exptable::{need, ExpTable};
 use crate::trf;
@@ -33,7 +39,8 @@ use std::path::Path;
 
 /// Pixels of the bar a stretch spans at least (the strip has 421 per level).
 pub const STRETCH_PX: u32 = 40;
-/// Longest time between two looks at the bar within a stretch.
+/// Longest time between two looks at the character within a stretch, and between two looks at
+/// its bar across which the bar may step.
 pub const GAP: f64 = 30.0;
 /// Share of a level a character's lines must cover to count for it, and to teach a level the
 /// table lacks.
@@ -41,8 +48,8 @@ pub const MIN_FRAC: f64 = 0.1;
 pub const LEARN_FRAC: f64 = 0.2;
 /// How far the measured amount may lie from the table and still confirm it.
 pub const TOL: f64 = 0.03;
-/// Pixels of the bar a span for the market server spans.
-pub const SHARE_PX: u32 = 10;
+/// Seconds a span for the market server lasts at least (it ends at the next step of the bar).
+pub const SHARE_SECS: f64 = 300.0;
 
 /// The lines' base EXP and the share of the level the bar gained meanwhile, over the stretches
 /// of one character at one level.
@@ -225,6 +232,8 @@ pub struct Probe {
     last: Option<Mark>,
     /// Where the span for the market server begins.
     share: Option<Mark>,
+    /// The time of the last look, with the bar seen or not.
+    looked: Option<f64>,
     /// The span the last look finished, until taken.
     pub span: Option<Span>,
 }
@@ -236,13 +245,15 @@ impl Probe {
     /// finished span waits in `span`.
     pub fn look(&mut self, t: f64, level: u32, fill: Option<(u32, u32)>, lines: f64, est: f64) -> Option<(u32, f64, f64)> {
         self.span = None;
+        let looked = self.looked.replace(t);
         let (px, len) = fill?;
         let m = Mark { t, level, px, len, lines, est };
         let same = |a: &Mark| a.level == level && a.len == len && px >= a.px && lines >= a.lines && est >= a.est;
         let prev = self.last.replace(m);
-        // Not read without a break since the last look (covered, another level, a restart of
-        // the count): start over at the next step.
-        let Some(prev) = prev.filter(|p| same(p) && t - p.t <= GAP) else {
+        // Not followed without a break since the last look at the bar (no look for a while,
+        // another level, a restart of the count, a step while the bar was covered, so it is not
+        // known when): start over at the next step.
+        let Some(prev) = prev.filter(|p| same(p) && looked.is_some_and(|l| t - l <= GAP) && (t - p.t <= GAP || p.px == px)) else {
             self.start = None;
             self.share = None;
             return None;
@@ -253,7 +264,7 @@ impl Probe {
         // The bar just stepped to `px`. A span with an estimated line in it begins anew here.
         match self.share.filter(same) {
             Some(s) if est != s.est => self.share = Some(m),
-            Some(s) if px - s.px >= SHARE_PX => {
+            Some(s) if t - s.t >= SHARE_SECS => {
                 self.share = Some(m);
                 if lines > s.lines {
                     self.span = Some(Span { level, len, from_px: s.px, to_px: px, lines: lines - s.lines, from_t: s.t, to_t: t });
@@ -421,7 +432,7 @@ mod tests {
                 let px = (if ceil { f.ceil() } else { f.floor() } as u32).min(421);
                 p.look(t, 55, (!covered).then_some((px, 421)), lines, 0.0);
                 if let Some(s) = p.span {
-                    assert!(s.level == 55 && s.len == 421 && s.to_px - s.from_px >= SHARE_PX && s.to_t > s.from_t, "{s:?}");
+                    assert!(s.level == 55 && s.len == 421 && s.to_px > s.from_px && s.to_t - s.from_t >= SHARE_SECS, "{s:?}");
                     if last_end == Some((s.from_px, s.from_t)) {
                         joined += 1;
                     }
@@ -435,22 +446,59 @@ mod tests {
         }
     }
 
+    /// The Basic Information window's bar: 110 pixels a level. OnlyAutoHunt at 67 (here 394.9 M EXP
+    /// a level) with 2,900 EXP a kill every 1.7 s, about 6.1 M EXP an hour: a pixel every 36
+    /// minutes. Over five hours with the window covered for a minute every 50 minutes, every step
+    /// after the first gives a span (a cover without a step in it is no break; until it was, two
+    /// of the seven came), and they come to the level's EXP within 0.5 %.
+    #[test]
+    fn the_small_bar_of_the_basic_window_gives_spans_too() {
+        let need: f64 = 394_946_100.0;
+        let mut p = Probe::default();
+        let (mut t, mut exp, mut lines, mut next) = (0.0, 0.4 * need, 0.0, 1.7);
+        let (mut sum_lines, mut sum_px, mut spans) = (0.0, 0, 0);
+        while t < 5.0 * 3600.0 {
+            t += 0.75;
+            while t >= next {
+                next += 1.7;
+                exp += 2900.0;
+                lines += 2900.0;
+            }
+            let covered = t % 3000.0 > 2900.0 && t % 3000.0 < 2960.0;
+            let px = (exp / need * 110.0).floor() as u32;
+            p.look(t, 67, (!covered).then_some((px, 110)), lines, 0.0);
+            if let Some(s) = p.span {
+                assert!(s.len == 110 && s.to_t - s.from_t >= SHARE_SECS, "{s:?}");
+                (sum_lines, sum_px, spans) = (sum_lines + s.lines, sum_px + s.to_px - s.from_px, spans + 1);
+            }
+        }
+        let measured = sum_lines / (sum_px as f64 / 110.0);
+        assert!(spans >= 7, "{spans}");
+        assert!((measured / need - 1.0).abs() < 0.005, "{measured} aus {spans} Strecken");
+    }
+
     #[test]
     fn a_span_with_an_estimated_line_begins_anew() {
-        let mut p = Probe::default();
-        p.look(0.0, 60, Some((99, 421)), 0.0, 0.0);
-        p.look(1.0, 60, Some((100, 421)), 1000.0, 0.0);
+        // Looks every 10 s up to `until`, the bar at `px`: the spans they finished.
+        fn hold(p: &mut Probe, t: &mut f64, until: f64, level: u32, px: u32, lines: f64, est: f64) -> Vec<Span> {
+            let mut got = Vec::new();
+            while *t < until {
+                *t += 10.0;
+                p.look(*t, level, Some((px, 421)), lines, est);
+                got.extend(p.span);
+            }
+            got
+        }
+        let (mut p, mut t) = (Probe::default(), 0.0);
+        hold(&mut p, &mut t, 10.0, 60, 99, 0.0, 0.0);
+        hold(&mut p, &mut t, 120.0, 60, 100, 1000.0, 0.0);
         // An estimated line on the way to 105: the span begins there.
-        p.look(11.0, 60, Some((105, 421)), 3500.0, 500.0);
-        p.look(21.0, 60, Some((114, 421)), 8000.0, 500.0);
-        assert_eq!(p.span, None, "erst 9 Pixel seit dem Neubeginn");
-        p.look(31.0, 60, Some((115, 421)), 8500.0, 500.0);
-        assert_eq!(p.span, Some(Span { level: 60, len: 421, from_px: 105, to_px: 115, lines: 5000.0, from_t: 11.0, to_t: 31.0 }));
-        p.look(32.0, 60, Some((115, 421)), 8600.0, 500.0);
-        assert_eq!(p.span, None, "nur einmal");
+        assert_eq!(hold(&mut p, &mut t, 400.0, 60, 105, 3500.0, 500.0), vec![]);
+        assert_eq!(hold(&mut p, &mut t, 430.0, 60, 114, 8000.0, 500.0), vec![], "erst 280 s seit dem Neubeginn");
+        assert_eq!(hold(&mut p, &mut t, 440.0, 60, 115, 8500.0, 500.0), vec![Span { level: 60, len: 421, from_px: 105, to_px: 115, lines: 5000.0, from_t: 130.0, to_t: 440.0 }]);
+        assert_eq!(hold(&mut p, &mut t, 800.0, 60, 115, 8600.0, 500.0), vec![], "ohne Schritt keine");
         // Another level: nothing across it.
-        p.look(33.0, 61, Some((2, 421)), 9000.0, 500.0);
-        p.look(43.0, 61, Some((11, 421)), 19_000.0, 500.0);
-        assert_eq!(p.span, None);
+        hold(&mut p, &mut t, 900.0, 61, 2, 9000.0, 500.0);
+        assert_eq!(hold(&mut p, &mut t, 1300.0, 61, 11, 19_000.0, 500.0), vec![]);
     }
 }
