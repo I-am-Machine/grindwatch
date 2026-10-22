@@ -1346,9 +1346,7 @@ fn game_spellings(conn: &Connection, path: &std::path::Path) -> Result<(), Strin
         let mut report = String::new();
         let (mut moved, mut gone) = (0usize, 0usize);
         for (old, new) in &renamed {
-            // The offers under the new name already go first, then the rest is renamed. Not with
-            // `UPDATE OR IGNORE`: a conflict clause of the outer statement takes the place of the
-            // feed trigger's `OR REPLACE`, and the sites would never hear of the new name.
+            // The offers under the new name already go first, then the rest is renamed.
             let g = tx
                 .execute(
                     "DELETE FROM obs WHERE item = ?1 AND EXISTS (SELECT 1 FROM obs o WHERE o.id != obs.id AND o.item_key = ?2 AND o.kind = obs.kind AND o.price = obs.price
@@ -1439,9 +1437,19 @@ fn affix_text(affixes: &[String]) -> String {
 /// (`reader`, `checked`, `piece`) and an update that changes nothing are no change.
 /// The first time (a database of 1.3.203 or older) every offer there is goes in, in the order it
 /// was stored: a site seen for the first time gets the whole market.
+///
+/// The triggers write without a conflict clause of their own: in SQLite the clause of the
+/// statement that fires a trigger takes the place of those in its body. Up to 1.3.236 they wrote
+/// `INSERT OR REPLACE`, and every `UPDATE OR IGNORE obs` (the Shop Search's hits tied to their
+/// store, a store's title spread to its rows, see `link_search_and_store`) made that an
+/// `INSERT OR IGNORE`, which kept the offer's old number: the sites never heard of the change.
+/// So did an `INSERT OR IGNORE INTO obs` of an upload that got the id of an offer removed just
+/// before (the highest id is given again). Each trigger is made anew at every start.
 fn feed_log(conn: &Connection) -> Result<(), String> {
     let fresh = !conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
     let next = "(SELECT ifnull(max(seq), 0) + 1 FROM feed)";
+    // The offer's row gets the next number, or comes in with it: no statement that can conflict.
+    let log = |id: &str| format!("UPDATE feed SET seq = {next} WHERE obs = {id}; INSERT INTO feed (obs, seq) SELECT {id}, {next} WHERE NOT EXISTS (SELECT 1 FROM feed WHERE obs = {id});");
     let changed = ["item", "kind", "price", "amount", "map", "server", "seen_at", "shop", "merchant", "affixes", "cards", "source", "pos_x", "pos_y", "enchants", "slots"];
     let when = changed.iter().map(|c| format!("NEW.{c} IS NOT OLD.{c}")).collect::<Vec<_>>().join(" OR ");
     conn.execute_batch(&format!(
@@ -1449,19 +1457,38 @@ fn feed_log(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS feed_seq ON feed(seq);
          CREATE TABLE IF NOT EXISTS partners (url TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, last_ok INTEGER);
          {seed}
-         CREATE TRIGGER IF NOT EXISTS feed_insert AFTER INSERT ON obs BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         DROP TRIGGER IF EXISTS feed_insert;
+         DROP TRIGGER IF EXISTS feed_update;
+         DROP TRIGGER IF EXISTS feed_delete;
+         CREATE TRIGGER feed_insert AFTER INSERT ON obs BEGIN
+             {new}
          END;
-         CREATE TRIGGER IF NOT EXISTS feed_update AFTER UPDATE OF {cols} ON obs WHEN {when} BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         CREATE TRIGGER feed_update AFTER UPDATE OF {cols} ON obs WHEN {when} BEGIN
+             {new}
          END;
-         CREATE TRIGGER IF NOT EXISTS feed_delete AFTER DELETE ON obs BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (OLD.id, {next});
+         CREATE TRIGGER feed_delete AFTER DELETE ON obs BEGIN
+             {old}
          END;",
         seed = if fresh { "INSERT OR IGNORE INTO feed (obs, seq) SELECT id, id FROM obs;" } else { "" },
         cols = changed.join(", "),
+        new = log("NEW.id"),
+        old = log("OLD.id"),
     ))
     .map_err(|e| e.to_string())
+}
+
+/// Version 9: every offer there is goes to the sites once more with a new number, the oldest
+/// first. Which of them changed unheard up to 1.3.236 (see `feed_log`) no log tells: the sites
+/// keep the state with the highest number per offer, so the whole market again is safe and
+/// leaves none out. Removed offers were heard of (a `DELETE` kept its trigger's clause).
+fn feed_resend(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 9 {
+        return Ok(());
+    }
+    let last: i64 = conn.query_row("SELECT ifnull(max(seq), 0) FROM feed", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO feed (obs, seq) SELECT id, ?1 + id FROM obs", params![last]).map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA user_version = 9;").map_err(|e| e.to_string())
 }
 
 impl Db {
@@ -1552,6 +1579,7 @@ impl Db {
         settle_titles(&conn, path, chrono::Utc::now().timestamp())?;
         crafted_names(&conn, path)?;
         game_spellings(&conn, path)?;
+        feed_resend(&conn)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -4971,8 +4999,8 @@ mod tests {
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
-        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names.
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names, 9 for the sites.
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -6029,7 +6057,7 @@ mod tests {
         let report = std::fs::read_to_string(path.with_file_name(CRAFTED_REPORT)).unwrap();
         assert!(report.contains("(3 umbenannt, 2 herausgenommen,"), "{report}");
         assert!(report.contains("Embryo;Hergestellt von Nameless;herausgenommen (Hersteller vom Spiel noch nicht geladen);"), "{report}");
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -6063,8 +6091,7 @@ mod tests {
         }
         let fed: i64 = db.conn.query_row("SELECT max(seq) FROM feed", [], |r| r.get(0)).unwrap();
         db.conn.execute_batch("PRAGMA user_version = 7;").unwrap();
-        drop(db);
-        let db = Db::open(&path).unwrap();
+        game_spellings(&db.conn, &path).unwrap();
         let kept: Vec<(String, String, i64)> = db.conn.prepare("SELECT item, item_key, price FROM obs ORDER BY price").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
         let row = |item: &str, price: i64| (item.to_string(), item.to_lowercase(), price);
         assert_eq!(kept, [row("Elunium", 80_000), row("+7 Sting Hat", 500_000), row("[Costume] Pig Nose", 1_399_000), row("VIT Exchange Stone (Lower)", 9_000_000), row("VIT Exchange Stone (Lower)", 11_000_000)]);
@@ -6089,6 +6116,7 @@ mod tests {
         // Once: a database at version 8 stays as it is.
         let db = Db::open(&path).unwrap();
         assert_eq!(db.count(), 5);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -6419,7 +6447,7 @@ mod tests {
         assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
         assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -7485,6 +7513,71 @@ mod tests {
         db.partner_sent("https://x.de/i", 3, 2, now).unwrap();
         db.partner_sent("https://x.de/i", 1, 0, now).unwrap();
         assert_eq!(db.partner_place("https://x.de/i").unwrap(), (3, 2, Some(now)), "never back");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A change made under a conflict clause reaches the sites too. Up to 1.3.236 an
+    /// `UPDATE OR IGNORE obs` (a Shop Search hit tied to its store) turned the triggers'
+    /// `INSERT OR REPLACE` into `INSERT OR IGNORE`, the offer kept its old number and the sites
+    /// never heard of it; so did an upload that got the id of an offer removed just before. The
+    /// triggers of a database of then are made anew at the start.
+    #[test]
+    fn feed_hears_of_changes_under_a_conflict_clause() {
+        let path = temp_db("feedclause");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let old = |id: &str| format!("INSERT OR REPLACE INTO feed (obs, seq) VALUES ({id}, (SELECT ifnull(max(seq), 0) + 1 FROM feed));");
+        db.conn
+            .execute_batch(&format!(
+                "DROP TRIGGER feed_insert; DROP TRIGGER feed_update; DROP TRIGGER feed_delete;
+                 CREATE TRIGGER feed_insert AFTER INSERT ON obs BEGIN {} END;
+                 CREATE TRIGGER feed_update AFTER UPDATE OF shop, item ON obs BEGIN {} END;
+                 CREATE TRIGGER feed_delete AFTER DELETE ON obs BEGIN {} END;",
+                old("NEW.id"),
+                old("NEW.id"),
+                old("OLD.id")
+            ))
+            .unwrap();
+        db.insert(INSTALL, &[o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Vending, 30)], now).unwrap();
+        db.conn.execute("UPDATE OR IGNORE obs SET shop = 'Billig' WHERE id = 1", []).unwrap();
+        assert_eq!(db.feed_waiting(2).unwrap(), 0, "the triggers of 1.3.236: not heard of");
+        drop(db);
+        let mut db = Db::open(&path).unwrap();
+        db.conn.execute("UPDATE OR IGNORE obs SET shop = 'Teuer' WHERE id = 1", []).unwrap();
+        let after = db.feed_after(2, 10).unwrap();
+        assert_eq!(after.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.shop.clone()))).collect::<Vec<_>>(), [(3, 1, Some("Teuer".to_string()))]);
+        // The highest id is given again once its offer is removed: the new offer is a change.
+        db.conn.execute("DELETE FROM obs WHERE id = 2", []).unwrap();
+        db.insert(INSTALL, &[o("Phracon", 200, StoreKind::Vending, 20)], now).unwrap();
+        let after = db.feed_after(3, 10).unwrap();
+        assert_eq!(after.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.item.clone()))).collect::<Vec<_>>(), [(5, 2, Some("Phracon".to_string()))], "the removal (4) came first");
+        assert_eq!(db.feed_after(0, 10).unwrap().len(), 2, "one row per offer");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Once after 1.3.236 every offer goes to the sites again with a new number, the oldest first:
+    /// which of them changed unheard before (see `feed_hears_of_changes_under_a_conflict_clause`)
+    /// no log tells. A removed one was heard of and does not come again; nor does any at the next
+    /// start.
+    #[test]
+    fn feed_sends_every_offer_once_more_after_the_clause_fix() {
+        let path = temp_db("feedresend");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        db.insert(INSTALL, &[o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Vending, 30), o("Phracon", 200, StoreKind::Vending, 30)], now).unwrap();
+        db.conn.execute("DELETE FROM obs WHERE id = 2", []).unwrap();
+        db.partner_sent("https://x.de/i", 4, 3, now).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 8;").unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let again = db.feed_after(4, 10).unwrap();
+        assert_eq!(again.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.item.clone()))).collect::<Vec<_>>(), [(5, 1, Some("Elunium".to_string())), (7, 3, Some("Phracon".to_string()))]);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.feed_waiting(7).unwrap(), 0, "once");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
