@@ -4303,7 +4303,9 @@ mod tests {
         assert_eq!(crate::diagreport::queued(&dir).len(), 1, "the picture waits at home");
         w.set_asked(|| true);
         let t = Instant::now();
-        while (count(crate::namereport::DIR) == 0 || count(crate::diagreport::DIR) == 0 || count(crate::logreport::DIR) == 0) && t.elapsed() < Duration::from_secs(20) {
+        // The picture's thread takes it out of the queue only after the server stored it.
+        let waiting = || count(crate::namereport::DIR) == 0 || count(crate::diagreport::DIR) == 0 || count(crate::logreport::DIR) == 0 || !crate::diagreport::queued(&dir).is_empty();
+        while waiting() && t.elapsed() < Duration::from_secs(20) {
             w.tick();
             std::thread::sleep(Duration::from_millis(100));
         }
