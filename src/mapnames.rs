@@ -17,7 +17,7 @@
 //! minimap tells them apart (`maptex::Bank::field`), and Grindwatch then names the field with
 //! its code: "Prontera Field (prt_fild08)" (`with_field`), a name `canonical` keeps as it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../assets/roz_maps.tsv");
@@ -300,6 +300,17 @@ pub fn is_town(name: &str) -> bool {
     kind(name) == "village"
 }
 
+/// Whether nobody hunts on the map `name` (a confirmed read, slips and all: "Pronteva Market
+/// S"): a town (`is_town`), or a map of the client without a kind (the insides of the towns,
+/// job change rooms, the prison; no monster of `roz_monsters.tsv` spawns on any of them), but
+/// no instance: the client counts the Nordfeld Defense Battle (1@nraid), fought in, among its
+/// towns.
+pub fn no_hunting(name: &str) -> bool {
+    static INSTANCED: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let instanced = INSTANCED.get_or_init(|| codes().filter(|(c, _)| c.contains('@')).map(|(_, n)| n).collect());
+    canonical(name).is_some_and(|full| matches!(kind(&full), "village" | "") && !instanced.contains(base(&full)))
+}
+
 /// The maps the client's navigation knows (`assets/roz_navi_maps.tsv`, written by
 /// `tools/navi_maps.py`: the maps in both of its lists in data.grf): code, width and height in
 /// cells.
@@ -537,6 +548,17 @@ mod tests {
         assert_eq!(kind("Sograt Desert"), "field");
         assert_eq!(kind("Nordfeld Cave 2F"), "dungeon");
         assert_eq!(kind("Nirgendwo"), "");
+    }
+
+    /// Where nobody hunts: towns, read with slips or in another language, never an instance.
+    #[test]
+    fn maps_without_hunting() {
+        for m in ["Prontera", "Prontera Market Street", "Prontera Market S", "Pronteva Market S", "Morroc, the Desert City", "Nordfeld", "Inside Prontera", "Inside Prontera Castle", "Prontera-Marktstraße"] {
+            assert!(no_hunting(m), "{m}");
+        }
+        for m in ["Nordfeld Defense Battle", "Nordfeld Cave 2F", "Geffen Dungeon B3F", "Prontera Field (prt_fild08)", "Sograt Desert", "Northern Cave Luanda", "", "Nirgendwo"] {
+            assert!(!no_hunting(m), "{m}");
+        }
     }
 
     /// /navi takes the map's code, the one of its name the client's navigation knows.

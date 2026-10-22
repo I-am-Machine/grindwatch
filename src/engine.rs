@@ -163,6 +163,9 @@ const STUCK_NO_EXP: f64 = 90.0;
 const PLAYER_INPUT_FRESH: f64 = 1.0;
 /// SP potions that last less than this get a message (and again when they are used up).
 const POTS_LOW: f64 = 3600.0;
+/// EXP this recent counts as hunting (by hand, autohunt off) for the messages about running out
+/// of potions, converters and arrows (`Client::uses_supplies`).
+const SUPPLY_HUNT_SECS: f64 = 300.0;
 
 /// What is due about converters: 2 all used up, 1 last less than `POTS_LOW`, else 0.
 fn conv_stage(count: u32, left: Option<f64>) -> u8 {
@@ -2036,6 +2039,22 @@ impl Client {
     /// own name in the header, and not halted (`hunt_halted`).
     fn hunts_for_map(&self) -> bool {
         self.autohunt == Some(AutoHunt::On) && self.switch.is_none() && !self.out_of_game() && !self.hunt_halted()
+    }
+
+    /// It stands where nobody hunts (a town, the inside of one: `mapnames::no_hunting`), by the
+    /// last map confirmed. Nothing about hunting goes out from there.
+    fn in_town(&self) -> bool {
+        self.map.as_deref().is_some_and(grindwatch::mapnames::no_hunting)
+    }
+
+    /// Whether running out of potions, converters or arrows is worth a message: it hunts
+    /// (autohunt on, or EXP within `SUPPLY_HUNT_SECS`: by hand), and not in a town. Mafioso, a
+    /// merchant standing in Prontera Market Street with autohunt off, got 27 messages like "noch
+    /// 126 SP-Pots, reichen etwa 59 min" from 19. to 22.10.2026, up to 11 a day (its map often
+    /// unread), by the pace learnt where it once hunted.
+    fn uses_supplies(&self, now: f64) -> bool {
+        let by_hand = self.stats.rt.hunt.last_gain.is_some_and(|t| now - t <= SUPPLY_HUNT_SECS);
+        !self.in_town() && (self.autohunt == Some(AutoHunt::On) || by_hand)
     }
 
     /// Takes what a full scan (or, for `Seen::Hud`, the HP/SP lines) showed. The first lobby
@@ -5124,7 +5143,7 @@ impl Engine {
         let Some((count, rate, _)) = c.arrows.stock(now) else { return };
         let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
         let stage = conv_stage(count, left);
-        if stage > c.arrow_stage {
+        if stage > c.arrow_stage && c.uses_supplies(now) {
             c.arrow_stage = stage;
             self.events.push(NotifyEvent { char: name, what: What::Arrows { count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
         } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
@@ -5955,7 +5974,9 @@ impl Engine {
                 c.inv_sent = false;
             }
             let hunting = c.autohunt == Some(AutoHunt::On);
-            if missing && hunting && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
+            // Where nobody hunts the inventory and the weight are the player's business.
+            let told = hunting && !c.in_town();
+            if missing && told && !c.inv_sent && now - c.inv_view.1 >= INV_CLOSED_MSG && now - c.back_at >= INV_CLOSED_MSG {
                 c.inv_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
@@ -5966,7 +5987,7 @@ impl Engine {
                     since: None,
                 });
             }
-            if hunting && !c.weight_hidden_sent && c.weight_hidden_since.is_some_and(|t| now - t >= INV_CLOSED_MSG) && now - c.back_at >= INV_CLOSED_MSG {
+            if told && !c.weight_hidden_sent && c.weight_hidden_since.is_some_and(|t| now - t >= INV_CLOSED_MSG) && now - c.back_at >= INV_CLOSED_MSG {
                 c.weight_hidden_sent = true;
                 self.events.push(NotifyEvent {
                     char: name.clone(),
@@ -6067,6 +6088,8 @@ impl Engine {
                 // since the last one, and the pieces that went in them.
                 let (watched, fresh) = c.pots.take_watched();
                 let used_of = |is: &dyn Fn(&grindwatch::pots::Sig) -> bool| fresh.iter().filter(|(s, _)| is(s)).map(|f| f.1).sum::<u32>();
+                // Told only while it hunts, not in a town: a step not told waits for then.
+                let warn = c.uses_supplies(now);
                 for hp in [false, true].into_iter().filter(|_| active) {
                     let sigs = self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.pot_sigs(&name, hp));
                     let Some(mut stock) = c.pots.stock(&sigs, now) else { continue };
@@ -6086,7 +6109,7 @@ impl Engine {
                         0
                     };
                     let current = if hp { &mut c.heal_stage } else { &mut c.pot_stage };
-                    if stage > *current {
+                    if stage > *current && warn {
                         *current = stage;
                         self.events.push(NotifyEvent { char: name.clone(), what: What::Pots { hp, count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
                         if !hp {
@@ -6111,7 +6134,7 @@ impl Engine {
                     let grindwatch::pots::Stock { count, rate, .. } = stock;
                     let left = rate.filter(|r| *r > 0.0).map(|r| count as f64 / r * 3600.0);
                     let stage = conv_stage(count, left);
-                    if stage > c.conv_stage {
+                    if stage > c.conv_stage && warn {
                         c.conv_stage = stage;
                         self.events.push(NotifyEvent { char: name.clone(), what: What::Converter { count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
                     } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
@@ -7521,6 +7544,7 @@ impl Engine {
             && c.pot_stage < 2
             && !pots_seen
             && c.autohunt == Some(AutoHunt::On)
+            && !c.in_town()
             && now - quiet_since >= SP_DRY_NO_EXP
             && c.sp_dry_at >= quiet_since - 60.0
         {
@@ -10097,6 +10121,33 @@ mod tests {
         c.stats.loot_clock = Some(10.0);
         c.stats.rt.hunt.last_gain = Some(10.0);
         c
+    }
+
+    /// Running out of potions, converters or arrows is told only while it hunts (autohunt on, or
+    /// EXP of late: by hand), never in a town. Mafioso, a merchant standing in Prontera Market
+    /// Street, got "noch 126 SP-Pots" up to 11 times a day (19. to 22.10.2026).
+    #[test]
+    fn supplies_are_told_only_while_hunting_outside_towns() {
+        let mut c = hunting("Mafioso");
+        assert!(c.uses_supplies(100.0));
+        for town in ["Prontera Market Street", "Pronteva Market S", "Inside Prontera", "Prontera"] {
+            c.map = Some(town.into());
+            assert!(c.in_town() && !c.uses_supplies(100.0), "{town}");
+        }
+        // Autohunt off on a farm map: only with EXP of the last minutes (hunting by hand).
+        c.map = Some("Nordfeld Cave 2F".into());
+        c.autohunt = Some(AutoHunt::Off);
+        c.stats.rt.hunt.last_gain = Some(100.0 - SUPPLY_HUNT_SECS - 1.0);
+        assert!(!c.in_town() && !c.uses_supplies(100.0));
+        c.stats.rt.hunt.last_gain = Some(90.0);
+        assert!(c.uses_supplies(100.0));
+        assert!(!c.uses_supplies(90.0 + SUPPLY_HUNT_SECS + 1.0));
+        // Its map not read: by the autohunt alone.
+        c.map = None;
+        c.stats.rt.hunt.last_gain = None;
+        assert!(!c.uses_supplies(100.0));
+        c.autohunt = Some(AutoHunt::On);
+        assert!(c.uses_supplies(100.0));
     }
 
     #[test]

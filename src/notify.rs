@@ -833,6 +833,18 @@ impl CharWatch {
     pub fn progress(&mut self, now: f64, progressed: bool, readable: bool) -> Option<Event> {
         // Not watched for a while (minimized, tracker busy): nothing is known about that time.
         let watched = self.progress_seen.replace(now).is_some_and(|t| now - t <= 30.0);
+        // In a town nobody hunts: no EXP there is no stop. A stop told before (no EXP, autohunt
+        // off) is the player's trip to town to sell, buy or store: it ends without a message and
+        // without reminders while the character walks around there. I-Farm-Everything on
+        // 22.10.2026 21:31 in Prontera Market Street: "keine EXP und kein Zeny mehr", again at
+        // 21:41 and 22:01.
+        if self.in_town() {
+            self.streak = None;
+            if matches!(self.incident, Some(Incident::NoProgress { .. } | Incident::AutohuntOff { .. })) {
+                self.end(now);
+            }
+            return None;
+        }
         if !readable || !watched {
             self.streak = None;
         }
@@ -987,7 +999,9 @@ impl CharWatch {
                 *arm = Arm::Armed;
             }
         }
-        if let Some((step, pct)) = fired {
+        // In a town the weight changes by hand (bought, sold, stored): the step counts as
+        // crossed, without a message.
+        if let Some((step, pct)) = fired.filter(|_| !self.in_town()) {
             out.push(self.event(now, What::Weight { step, pct, cur, max, full_in: None, no_loot: false, pots }));
         }
         out
@@ -1003,6 +1017,12 @@ impl CharWatch {
         if max > 0 {
             self.weight_share = Some(cur as f64 / max as f64);
         }
+    }
+
+    /// It stands where nobody hunts (a town, the inside of one: `mapnames::no_hunting`), by the
+    /// last map confirmed. Nothing about hunting goes out from there.
+    pub fn in_town(&self) -> bool {
+        self.map.as_deref().is_some_and(crate::mapnames::no_hunting)
     }
 
     /// The confirmed map, first read or unchanged.
@@ -1141,6 +1161,12 @@ impl CharWatch {
                     if let Some(ev) = self.start(now, Incident::Respawn { map: to, from }) {
                         return Some(ev);
                     }
+                }
+                // In a town autohunt off is no stop: nobody hunts there. A stop counts from the
+                // first read outside it.
+                if self.in_town() {
+                    (self.off_since, self.off_reads) = (None, 0);
+                    return None;
                 }
                 if self.off_since.is_none() {
                     let last_on = self.last_on.unwrap_or(now);
@@ -1596,6 +1622,85 @@ mod tests {
         assert!(calm.contains("Bald voll: keiner. Als Nächstes -Bianca- in 22 h 13 min"), "{calm}");
     }
 
+    /// Where nobody hunts (a town, the inside of one) nothing about hunting goes out: no "no EXP",
+    /// no stopped autohunt, no weight step; a stop told before ends there without a message.
+    #[test]
+    fn walking_around_in_town_sends_nothing() {
+        let steady = |w: &mut CharWatch, until: f64| {
+            let mut t = 0.0;
+            while t <= until {
+                w.progress(t, true, true);
+                t += 10.0;
+            }
+        };
+        // Then nothing for 5 minutes, read every 10 s: what it tells.
+        let quiet = |w: &mut CharWatch, from: f64| {
+            let mut told = None;
+            let mut t = from;
+            while t <= from + 300.0 {
+                told = told.or(w.progress(t, false, true));
+                t += 10.0;
+            }
+            told
+        };
+        // I-Farm-Everything on 22.10.2026: a long run with autohunt off (by hand), then into
+        // Prontera Market Street.
+        let mut w = hunting("I-Farm-Everything", "Nordfeld Cave 2F");
+        w.player_input(8.0);
+        assert_eq!(w.autohunt(10.0, AutoHunt::Off), None);
+        steady(&mut w, 1200.0);
+        assert!(left(&mut w, 1205.0, "Nordfeld Cave 2F", "Prontera Market Street", FULL).is_none());
+        for k in 0..400 {
+            let now = 1210.0 + k as f64 * 10.0;
+            assert_eq!(w.progress(now, false, true), None, "{now}");
+            assert_eq!(w.autohunt(now, AutoHunt::Off), None, "{now}");
+            assert_eq!(w.remind(now), None, "{now}");
+        }
+        assert_eq!(w.incident(), None);
+        // Back out on the farm map: the quiet time in town is no stop either.
+        assert!(left(&mut w, 5300.0, "Prontera Market Street", "Nordfeld Cave 2F", FULL).is_none());
+        assert_eq!(w.progress(5310.0, false, true), None);
+        assert_eq!(w.progress(5700.0, false, true), None);
+
+        // "No EXP" told on the farm map, then to town to sort it out: ends without a message, no
+        // reminders, and no "all green" when it hunts again.
+        let mut w = hunting("Khabib_Normagomedov", "Nordfeld Cave 2F");
+        steady(&mut w, 1200.0);
+        quiet(&mut w, 1210.0).expect("no progress");
+        w.autohunt(1510.0, AutoHunt::Off);
+        assert!(left(&mut w, 1520.0, "Nordfeld Cave 2F", "Inside Prontera", FULL).is_none());
+        assert_eq!(w.progress(1530.0, false, true), None);
+        assert_eq!(w.incident(), None);
+        assert_eq!(w.take_ended(), vec![(1500.0, 1530.0)], "its line in the protocol gets the end");
+        assert_eq!(w.remind(2200.0), None);
+        assert!(left(&mut w, 2300.0, "Inside Prontera", "Nordfeld Cave 2F", FULL).is_none());
+        w.autohunt(2310.0, AutoHunt::On);
+        assert_eq!(w.autohunt(2315.0, AutoHunt::On), None);
+
+        // Autohunt on in town, then off: no stop. Outside it counts again.
+        let mut w = hunting("Mafioso", "Prontera Market Street");
+        w.autohunt(10.0, AutoHunt::Off);
+        assert_eq!(w.autohunt(200.0, AutoHunt::Off), None);
+        assert!(left(&mut w, 210.0, "Prontera Market Street", "Prontera Field (prt_fild08)", FULL).is_none());
+        w.autohunt(220.0, AutoHunt::On);
+        w.autohunt(230.0, AutoHunt::Off);
+        assert!(w.autohunt(300.0, AutoHunt::Off).is_some());
+
+        // Buying in town lifts the weight over a step: crossed, without a message, and no message
+        // for it on the farm map after.
+        let mut w = hunting("OnlySage", "Prontera");
+        for (t, cur) in [(10.0, 1800), (15.0, 1810), (20.0, 1930), (25.0, 1935)] {
+            assert!(w.weight(t, cur, 3500, [55, 66]).is_empty());
+        }
+        assert!(left(&mut w, 30.0, "Prontera", "Nordfeld Cave 2F", FULL).is_none());
+        assert!(w.weight(35.0, 1940, 3500, [55, 66]).is_empty());
+        assert!(w.weight(40.0, 1945, 3500, [55, 66]).is_empty());
+        // The Nordfeld Defense Battle is fought in, though the client counts it among its towns.
+        let mut w = hunting("Fiese_Hexe", "Nordfeld Defense Battle");
+        steady(&mut w, 1200.0);
+        assert!(quiet(&mut w, 1210.0).is_some());
+    }
+
     #[test]
     fn open_incidents_are_reported_again() {
         let mut w = hunting("ThatIsNuts!", "Undersea Cave 1F");
@@ -2047,6 +2152,7 @@ mod tests {
         // A town is no death either while autohunt was not seen on since.
         assert!(left(&mut w, 2100.0, "Nordfeld Cave 2F", "Prontera", 0.68).is_none());
         // Hunting again: a stop counts as before.
+        assert!(left(&mut w, 2150.0, "Prontera", "Nordfeld Cave 2F", 0.68).is_none());
         w.autohunt(2200.0, AutoHunt::On);
         w.autohunt(2210.0, AutoHunt::Off);
         assert!(w.autohunt(2300.0, AutoHunt::Off).is_some());
