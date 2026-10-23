@@ -5713,6 +5713,13 @@ impl Engine {
                 c.position = Some((sig, now));
             }
         }
+        // Dead and in a town: where it stands, read exactly, tells whether it walks there
+        // (`CharWatch::stands_at`).
+        if let (Some(w), true) = (c.name.as_ref().and_then(|n| self.watches.get_mut(n)), picture_live(frozen, c.disconnected)) {
+            if let Some(xy) = minimap.filter(|_| w.wants_spot()).and_then(|at| grindwatch::minimap::position(&frame, at)) {
+                w.stands_at(xy);
+            }
+        }
         if let Some(m) = map {
             let was = c.map.clone();
             // Another map than the one shown: a warp whose loading screen fell between two scans

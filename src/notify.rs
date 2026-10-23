@@ -39,6 +39,9 @@ pub const MOB_LOOKBACK: f64 = 15.0;
 pub const REMIND_FIRST: f64 = 610.0;
 pub const REMIND_SECOND: f64 = 1200.0;
 pub const REMIND_LATER: f64 = 3600.0;
+/// Dead and then in a town, this many map cells or more from where it was first seen there: it
+/// walks, someone looks after it (`CharWatch::stands_at`).
+pub const WALKED_CELLS: u16 = 3;
 /// No EXP and no loot this long after at least `STEADY_SECS` of steady progress: a message. For
 /// a character whose signs of progress come rarely, `NO_PROGRESS_GAPS` times the median gap
 /// between its last `PROGRESS_SIGNS` signs, if that is longer (see `CharWatch::quiet_limit`).
@@ -619,6 +622,10 @@ pub struct CharWatch {
     /// Incidents ended since the engine last asked, as (`incident_at`, end): their line in the
     /// autohunt protocol gets the end.
     ended: Vec<(f64, f64)>,
+    /// While a death is open: where it was first seen in a town since (map cells), and whether
+    /// it walked away from there since (see `stands_at`).
+    death_spot: Option<(u16, u16)>,
+    death_walked: bool,
 }
 
 impl CharWatch {
@@ -658,6 +665,8 @@ impl CharWatch {
             reminders: 0,
             last_note: 0.0,
             ended: Vec::new(),
+            death_spot: None,
+            death_walked: false,
         }
     }
 
@@ -725,6 +734,7 @@ impl CharWatch {
         self.incident_at = now;
         self.reminders = 0;
         self.last_note = now;
+        (self.death_spot, self.death_walked) = (None, false);
         // Hunting again has to be seen afresh before the next incident can start.
         self.on_reads = 0;
         let mut ev = self.event(now, What::Incident(inc));
@@ -734,10 +744,12 @@ impl CharWatch {
 
     /// Called every tick: while an incident stays open (still dead, still disconnected, autohunt
     /// still off), it is reported again after 10 and 30 minutes, then every hour. A client
-    /// closed on purpose and a trip to town with a full inventory are told once.
+    /// closed on purpose and a trip to town with a full inventory are told once, and so is a
+    /// death after which it walked in a town (`stands_at`): someone looks after it. Standing on
+    /// the spot it respawned on, nobody does: that is reminded of.
     pub fn remind(&mut self, now: f64) -> Option<Event> {
         let inc = self.incident.clone()?;
-        if matches!(inc, Incident::Closed | Incident::Town { full: Some(_), .. }) {
+        if matches!(inc, Incident::Closed | Incident::Town { full: Some(_), .. }) || (self.death_walked && self.death_open()) {
             return None;
         }
         let wait = match self.reminders {
@@ -1025,6 +1037,31 @@ impl CharWatch {
         self.map.as_deref().is_some_and(crate::mapnames::no_hunting)
     }
 
+    /// The open incident is a death (HP 0 read, or a respawn seen by the map).
+    fn death_open(&self) -> bool {
+        matches!(self.incident, Some(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }))
+    }
+
+    /// Whether `stands_at` wants where it stands: dead, in a town, and not seen walking yet.
+    pub fn wants_spot(&self) -> bool {
+        self.death_open() && !self.death_walked && self.in_town()
+    }
+
+    /// Where it stands (map cells, read exactly under the minimap) while dead and in a town. Once
+    /// `WALKED_CELLS` or more from where it was first seen there, it walks: the player looks
+    /// after it, the death is reminded of no more (also when it leaves the town). The user on
+    /// 23.10.2026: when it died and stands in town but never moved from the spawn it is
+    /// different, but when it moves in town the reminders are senseless.
+    pub fn stands_at(&mut self, xy: (u16, u16)) {
+        if !self.wants_spot() {
+            return;
+        }
+        match self.death_spot {
+            None => self.death_spot = Some(xy),
+            Some((x, y)) => self.death_walked = x.abs_diff(xy.0).max(y.abs_diff(xy.1)) >= WALKED_CELLS,
+        }
+    }
+
     /// The confirmed map, first read or unchanged.
     pub fn set_map(&mut self, map: &str) {
         self.map = Some(map.to_string());
@@ -1111,8 +1148,7 @@ impl CharWatch {
             return None;
         }
         // Dead again after it was alive since the last death: that one is over, this is new.
-        let death_open = matches!(self.incident, Some(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }));
-        if death_open && self.alive_again {
+        if self.death_open() && self.alive_again {
             self.end(now);
         }
         self.alive_again = false;
@@ -1699,6 +1735,43 @@ mod tests {
         let mut w = hunting("Fiese_Hexe", "Nordfeld Defense Battle");
         steady(&mut w, 1200.0);
         assert!(quiet(&mut w, 1210.0).is_some());
+    }
+
+    /// Dead and respawned in a town: reminded of while it stands on the spot it respawned on
+    /// (nobody looks after it), no more once it walks there (the user on 23.10.2026).
+    #[test]
+    fn a_death_in_town_is_reminded_of_until_the_char_walks() {
+        let dead = |w: &mut CharWatch, t: f64| w.hp(t, Some(Vital { cur: 0, max: 3033 }), true).expect("dead");
+        // Knechtus_Maximus on 21.10.2026: dead in Nordfeld Cave 2F at 02:45, respawned in Morroc,
+        // reminded of hourly until 08:15 while it stood there.
+        let mut w = hunting("Knechtus_Maximus", "Nordfeld Cave 2F");
+        dead(&mut w, 100.0);
+        assert!(!w.wants_spot(), "not in a town yet");
+        assert!(left(&mut w, 110.0, "Nordfeld Cave 2F", "Morroc, the Desert City", FULL).is_none());
+        assert!(w.wants_spot());
+        w.stands_at((156, 46));
+        // A cell or two is no walking.
+        w.stands_at((157, 46));
+        w.stands_at((156, 48));
+        for t in [711.0, 1911.0, 5511.0, 9111.0] {
+            assert!(w.remind(t).is_some(), "{t}");
+        }
+        // It walks: no more reminders, also after it left the town.
+        w.stands_at((150, 60));
+        assert!(!w.wants_spot());
+        assert_eq!(w.remind(12711.0), None);
+        assert!(left(&mut w, 12800.0, "Morroc, the Desert City", "Sograt Desert", FULL).is_none());
+        assert_eq!(w.remind(16400.0), None);
+        assert!(w.incident().is_some(), "the death stays open until it hunts again");
+        // Alive, dead again, respawned in town: this death is reminded of again.
+        w.hp(17000.0, Some(Vital { cur: 2500, max: 3033 }), true);
+        dead(&mut w, 17100.0);
+        assert!(left(&mut w, 17110.0, "Sograt Desert", "Morroc, the Desert City", FULL).is_none());
+        w.stands_at((156, 46));
+        assert!(w.remind(17711.0).is_some());
+        // Walked in town after a death read on the farm map: the same.
+        w.stands_at((170, 46));
+        assert_eq!(w.remind(18911.0), None);
     }
 
     #[test]
