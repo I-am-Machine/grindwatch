@@ -278,7 +278,7 @@ prt_in	300	200
 prt_maze01	200	200
 prt_maze02	200	200
 prt_maze03	200	200
-prt_mk	320	320
+prt_mk_g1	320	320
 prt_monk	400	300
 prt_pri00	200	200
 prt_sewb1	320	320

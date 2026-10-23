@@ -408,11 +408,11 @@ fn navi() -> &'static Navi {
     })
 }
 
-/// The code the game's /navi takes for the map `name` ("Prontera Market Street" → "prt_mk"):
+/// The code the game's /navi takes for the map `name` ("Prontera Market Street" → "prt_mk_g1"):
 /// the field's own code where the name tells it ("Prontera Field (prt_fild08)"), else the one
-/// code of that name the client's navigation knows ("prt_mk", not its copies "prt_mk_g1" and
-/// "prt_mk_g2"). `None` where it knows none of them, or several: a bare "Prontera Field" is any
-/// of twelve fields.
+/// code of that name the client's navigation knows and the server runs ("prt_mk_g1", not
+/// "prt_mk" and "prt_mk_g2", see tools/navi_maps.py). `None` where it knows none of them, or
+/// several: a bare "Prontera Field" is any of twelve fields.
 pub fn navi_code(name: &str) -> Option<&'static str> {
     let full = full_name(name)?;
     let n = navi();
@@ -426,7 +426,7 @@ pub fn navi_code(name: &str) -> Option<&'static str> {
 }
 
 /// The game's command that guides a character to the cell (`x`, `y`) of the map `name`:
-/// "/navi prt_mk 152/87" (the client's help: "/navi prontera 100/100 -> Map name, 100/100").
+/// "/navi prt_mk_g1 152/87" (the client's help: "/navi prontera 100/100 -> Map name, 100/100").
 /// `None` where /navi knows no code for the map (`navi_code`) or the cell lies outside it.
 pub fn navi_command(name: &str, x: u16, y: u16) -> Option<String> {
     let code = navi_code(name)?;
@@ -656,10 +656,10 @@ mod tests {
     /// /navi takes the map's code, the one of its name the client's navigation knows.
     #[test]
     fn navi_commands() {
-        // The market keeps its maps in lower case.
-        assert_eq!(navi_code("prontera market street"), Some("prt_mk"));
-        // Its copies prt_mk_g1 and prt_mk_g2 are in only one of the client's two lists (see
-        // tools/navi_maps.py), and so is pay_mk.
+        // The market keeps its maps in lower case. The server's market is the copy prt_mk_g1:
+        // "/navi prt_mk ..." leads nowhere there (the user, 23.10.2026).
+        assert_eq!(navi_code("prontera market street"), Some("prt_mk_g1"));
+        // pay_mk is in only one of the client's two lists (see tools/navi_maps.py).
         assert_eq!(navi_code("Payon Market Street"), None);
         assert_eq!(navi_code("Prontera"), Some("prontera"));
         assert_eq!(navi_code("Payon, the Mountain Village"), Some("payon"));
@@ -669,10 +669,10 @@ mod tests {
         assert_eq!(navi_code("Prontera Field"), None);
         assert_eq!(navi_code("Nirgendwo"), None);
         assert_eq!(navi_code(""), None);
-        assert_eq!(navi_command("prontera market street", 152, 87).as_deref(), Some("/navi prt_mk 152/87"));
+        assert_eq!(navi_command("prontera market street", 152, 87).as_deref(), Some("/navi prt_mk_g1 152/87"));
         assert_eq!(navi_command("Prontera Field (prt_fild08)", 170, 375).as_deref(), Some("/navi prt_fild08 170/375"));
         // Prontera Market Street is 320 x 320 cells.
-        assert_eq!(navi_command("prontera market street", 319, 0).as_deref(), Some("/navi prt_mk 319/0"));
+        assert_eq!(navi_command("prontera market street", 319, 0).as_deref(), Some("/navi prt_mk_g1 319/0"));
         assert_eq!(navi_command("prontera market street", 320, 87), None);
         assert_eq!(navi_command("prontera market street", 152, 999), None);
         assert_eq!(navi_command("Prontera Field", 152, 87), None);

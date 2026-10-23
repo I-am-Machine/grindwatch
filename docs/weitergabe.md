@@ -80,9 +80,9 @@ One offer is **one sighting of one piece in one store within one clock hour**: a
 | `merchant` | string or null | Character running the store. `null` for a Shop Search hit not matched to an opened store. |
 | `shop` | string or null | Title on the store's sign, if known (from the Shop Search). |
 | `map` | string or null | Full English map name, `"Prontera Market Street"`. `null` for Shop Search hits. |
-| `map_code` | string or null | Map code for `/navi`, `"prt_mk"`, if there is exactly one. |
+| `map_code` | string or null | Map code for `/navi`, `"prt_mk_g1"`, if there is exactly one. |
 | `x`, `y` | int or null | Cell where the **reading character** stood when the store was read. That is near the stall, not exactly on it, and several stores can share it. |
-| `navi` | string or null | Ready-made `"/navi prt_mk 152/87"`. |
+| `navi` | string or null | Ready-made `"/navi prt_mk_g1 152/87"`. |
 | `server` | string | Game server label, `""` for the default. |
 | `source` | string | `"store"` (read in the opened store), `"search"` (Shop Search hit: shop title and price, no merchant, map or place), `"search+store"` (a search hit matched to the opened store). |
 | `seen_at` | int | When the store was read, Unix seconds (UTC). |
@@ -104,13 +104,13 @@ An offer can change after it was first sent. Typical cases: the piece's item win
   "offers": [
     {"id": 4821, "seq": 1704, "item": "Elunium", "base_item": "Elunium", "item_id": 985, "item_ids": [985],
      "refine": 0, "crafted": null, "kind": "vending", "price": 31000, "amount": 12,
-     "merchant": "Petrov", "shop": "Cheap Ores", "map": "Prontera Market Street", "map_code": "prt_mk",
-     "x": 152, "y": 87, "navi": "/navi prt_mk 152/87", "server": "", "source": "search+store",
+     "merchant": "Petrov", "shop": "Cheap Ores", "map": "Prontera Market Street", "map_code": "prt_mk_g1",
+     "x": 152, "y": 87, "navi": "/navi prt_mk_g1 152/87", "server": "", "source": "search+store",
      "seen_at": 1760781201, "cards": [], "affixes": [], "enchants": null, "slots": null},
     {"id": 4822, "seq": 1705, "item": "+7 Blade", "base_item": "Blade", "item_id": null, "item_ids": [1107, 500085, 500099],
      "refine": 7, "crafted": null, "kind": "vending", "price": 2500000, "amount": 1,
-     "merchant": "Petrov", "shop": null, "map": "Prontera Market Street", "map_code": "prt_mk",
-     "x": 152, "y": 87, "navi": "/navi prt_mk 152/87", "server": "", "source": "store",
+     "merchant": "Petrov", "shop": null, "map": "Prontera Market Street", "map_code": "prt_mk_g1",
+     "x": 152, "y": 87, "navi": "/navi prt_mk_g1 152/87", "server": "", "source": "store",
      "seen_at": 1760781203, "cards": ["Andre Card"], "affixes": ["ATK +10", "Fighting Spirit Lv.3"],
      "enchants": ["Fighting Spirit Lv.3"], "slots": ["-", "-", "-", "Fighting Spirit Lv.3"]}
   ],

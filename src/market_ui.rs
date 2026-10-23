@@ -521,7 +521,7 @@ fn shows_pos(o: &Offer) -> bool {
 }
 
 /// The game's command that guides a character to where an offer's store was opened ("/navi
-/// prt_mk 152/87"), where [`offer_place`] names that place and the game's navigation knows the
+/// prt_mk_g1 152/87"), where [`offer_place`] names that place and the game's navigation knows the
 /// map (`mapnames::navi_command`).
 fn offer_navi(o: &Offer) -> Option<String> {
     let (x, y) = o.pos.filter(|_| shows_pos(o))?;
@@ -3279,7 +3279,7 @@ mod tests {
         let path = std::path::PathBuf::from(path);
         grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
         // The /navi command of the open piece just copied: "kopiert" in its row and its card.
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now()));
         m.icons.clear();
         let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         grindwatch::imageops::save_png_rgba(&path.with_extension("navi.png"), &img).unwrap();
@@ -3622,7 +3622,7 @@ mod tests {
         let o = Offer { map: "prontera market street".into(), ..offer("Seller_1", 850_000, &[], 10) };
         assert_eq!(offer_navi(&o), None);
         let at = Offer { pos: Some((152, 87)), ..o.clone() };
-        assert_eq!(offer_navi(&at).as_deref(), Some("/navi prt_mk 152/87"));
+        assert_eq!(offer_navi(&at).as_deref(), Some("/navi prt_mk_g1 152/87"));
         // A hit of the Shop Search: its store stands elsewhere.
         assert_eq!(offer_navi(&Offer { source: market::SEARCH.into(), ..at.clone() }), None);
         assert_eq!(offer_navi(&Offer { map: String::new(), ..at.clone() }), None);
@@ -3631,11 +3631,11 @@ mod tests {
         assert_eq!(offer_navi(&Offer { map: "Prontera Field (prt_fild08)".into(), ..at.clone() }).as_deref(), Some("/navi prt_fild08 152/87"));
         // "kopiert" for the command copied, a while.
         let mut m = MarketUi::default();
-        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
-        assert!(m.navi_just_copied("/navi prt_mk 152/87") && !m.navi_just_copied("/navi prt_mk 150/90"));
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now() - NAVI_COPIED_FOR));
-        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
+        assert!(!m.navi_just_copied("/navi prt_mk_g1 152/87"));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now()));
+        assert!(m.navi_just_copied("/navi prt_mk_g1 152/87") && !m.navi_just_copied("/navi prt_mk_g1 150/90"));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now() - NAVI_COPIED_FOR));
+        assert!(!m.navi_just_copied("/navi prt_mk_g1 152/87"));
     }
 
     /// The item's data lines of a description ("Type : Accessory") go into the table, with the
