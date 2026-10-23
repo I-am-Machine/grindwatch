@@ -28,6 +28,14 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version wie 1.3.3 angeben" }
 if ($Name -notmatch '^[A-Za-z0-9-]*$') { throw "Name nur aus Buchstaben, Ziffern und -" }
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+# The whole run below normal priority: cargo, rustc, the linker and the test programs inherit it
+# from this process (Windows passes BELOW_NORMAL on to every child started without a class of its
+# own). At normal priority the tests and the build took all 16 threads for about 6 minutes and
+# squeezed the 8 game clients on this PC (23.10.2026: 98 to 100 % CPU during 1.3.243 and 1.3.244).
+# Now the clients (normal) and the tracker (above normal, platform::reading_process_priority) go
+# first, and the release takes what they leave over. The tracker installed in step 4 raises
+# itself again.
+(Get-Process -Id $PID).PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
 # The folder with the checkout, the test data and the build folders: the main checkout's parent,
 # also when this runs in a worktree (whose common git folder is the main checkout's).
 $common = [IO.Path]::GetFullPath((git rev-parse --path-format=absolute --git-common-dir).Trim())
@@ -199,11 +207,28 @@ if (-not $programs.Count) { $testsOk = $false }
 $runDir = Join-Path $folder "tests-release$suffix"
 Remove-Item -Recurse -Force $runDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $runDir | Out-Null
+# A program linked a moment ago can refuse to start for a few seconds: the 76 MB update_e2e
+# program, written just before, failed with "Zugriff verweigert" (1.3.246, 23.10.2026) and started
+# fine a few minutes later, at either priority. Tried again for about 20 seconds; a program that
+# does not start counts as failed.
+function Start-Tests($p, [string]$out) {
+    $why = ''
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            return Start-Process -FilePath $p.Exe -WorkingDirectory $clean -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -PassThru -ErrorAction Stop
+        } catch {
+            $why = $_.Exception.Message
+            Start-Sleep -Seconds 2
+        }
+    }
+    Write-Host "$($p.Name) startet nicht: $why"
+    return $null
+}
 $running = @(foreach ($p in $programs) {
     $out = Join-Path $runDir (($p.Name -replace '[^A-Za-z0-9]+', '_') + '.txt')
-    $proc = Start-Process -FilePath $p.Exe -WorkingDirectory $clean -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -PassThru
+    $proc = Start-Tests $p $out
     # PowerShell 5.1 knows the exit code only of a process whose handle was taken while it ran.
-    $null = $proc.Handle
+    if ($proc) { $null = $proc.Handle }
     [pscustomobject]@{ Name = $p.Name; Exe = $p.Exe; Proc = $proc; Out = $out }
 })
 # An output file is read while others still hold it: right after a program ended, PowerShell
@@ -222,7 +247,10 @@ $deadline = (Get-Date).AddMinutes(15)
 foreach ($r in $running) {
     $left = [Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds)
     $note = ''
-    if (-not $r.Proc.WaitForExit($left)) {
+    if (-not $r.Proc) {
+        $testsOk = $false
+        $note = "`ntest $($r.Name) ... FAILED`n(startete nicht)`n"
+    } elseif (-not $r.Proc.WaitForExit($left)) {
         cmd /c "taskkill /T /F /PID $($r.Proc.Id) >nul 2>&1"
         $testsOk = $false
         $note = "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n"
