@@ -2629,24 +2629,32 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     with_pixel_counts(&mut lines, &counts);
     with_unread_tails(&pic, &mut lines, &prices);
     with_pixel_names(crop, &mut lines, &prices, db);
-    // Above the first price (and the name a wrapped row draws a little higher).
+    // Above the first price (and the name a wrapped row draws a little higher). The prices the
+    // pixels found are the store's; a figure the OCR alone read as one may be another window's
+    // in the same read: the Basic Info window's "Zeny: 38,183,314" over I-Farm-Everything's store
+    // the Shop Search opened (23.10.2026 00:07:37) put the title's bottom over the picture, no
+    // read of the store showed its title, and its rows waited for a merchant and went nowhere.
+    // Then the title above the first price the pixels found.
     let priced = |l: &&TextLine| numbers(&mend_digits(&l.text)).iter().any(|n| is_price(n) && n.value > 0);
-    let top = prices.iter().map(|c| c.rect.y as f32).chain(lines.iter().filter(priced).map(|l| l.y)).fold(f32::MAX, f32::min) - TITLE_GAP;
+    let pixel_top = prices.iter().map(|c| c.rect.y as f32).fold(f32::MAX, f32::min) - TITLE_GAP;
+    let top = lines.iter().filter(priced).map(|l| l.y - TITLE_GAP).fold(pixel_top, f32::min);
+    let fits = |top: f32| top > 14.0 && top < crop.h as f32;
     let mut title = None;
-    if top > 14.0 && top < crop.h as f32 && others_store(&lines, db) {
-        let pixels = pixel_title(crop, top as i32).map(|t| (t, false)).or_else(|| pixel_title_alone(crop, top as i32).map(|t| (t, true)));
-        title = Some(match pixels {
-            Some((t, alone)) => {
+    if (fits(top) || fits(pixel_top)) && others_store(&lines, db) {
+        let drawn = |top: f32| fits(top).then(|| pixel_title(crop, top as i32).map(|t| (t, false)).or_else(|| pixel_title_alone(crop, top as i32).map(|t| (t, true)))).flatten().map(|t| (t, top));
+        title = match drawn(top).or_else(|| drawn(pixel_top).filter(|_| pixel_top > top)) {
+            Some(((t, alone), top)) => {
                 with_title(&mut lines, std::slice::from_ref(&t));
-                TitleRead { pic: crop.crop(0, 0, crop.w, top as u32), lines: vec![t], pixels: true, alone }
+                Some(TitleRead { pic: crop.crop(0, 0, crop.w, top as u32), lines: vec![t], pixels: true, alone })
             }
-            None => {
+            None if fits(top) => {
                 let pic = title_for_ocr(crop, top as u32);
                 let read = ocr(&pic).unwrap_or_default();
                 with_title(&mut lines, &read);
-                TitleRead { pic, lines: read, pixels: false, alone: false }
+                Some(TitleRead { pic, lines: read, pixels: false, alone: false })
             }
-        });
+            None => None,
+        };
     }
     Some(WindowRead { lines, band, prices, title })
 }
@@ -12734,7 +12742,8 @@ pub(crate) mod tests {
     }
 
     /// Subjugation Team's Armor below +9 carries no options and no essence (`gear::bare`): it goes
-    /// out at once, the +9 one waits for its item window.
+    /// out at once, the +9 one waits for its item window. So does the set's Shoulder Belt: up to
+    /// 1.3.242 every one waited for its window and was dropped without (Cyberknight, GiveMeZeny).
     #[test]
     fn bare_gear_goes_without_its_item_window() {
         let mut db = Prices::embedded();
@@ -12742,11 +12751,17 @@ pub(crate) mod tests {
             &[("Merchant Shop - Spiritsell", 20.0)],
             &[("Subjugation Team's Armor", 20.0), ("200,000 z", 200.0)],
             &[("+9 Subjugation Team's Armor", 20.0), ("14,000,000 z", 200.0)],
+            &[("Subjugation Team's Shoulder Belt", 20.0), ("215,000 z", 200.0)],
             &[("Buying Items", 250.0)],
         ]);
         let mut w = watch();
         let a = look_at(&mut w, &mut db, &[(STORE, store)], None, 10.0);
-        assert_eq!(got(&a), [("Subjugation Team's Armor".to_string(), 200_000, Vec::new())], "{:?}", a.notes);
+        assert_eq!(
+            got(&a),
+            [("Subjugation Team's Armor".to_string(), 200_000, Vec::new()), ("Subjugation Team's Shoulder Belt".to_string(), 215_000, Vec::new())],
+            "{:?}",
+            a.notes
+        );
         assert!(a.notes.contains(&"zurückgehalten: Ausrüstung ohne Itemfenster: +9 Subjugation Team's Armor (14.000.000 z)".to_string()), "{:?}", a.notes);
     }
 
@@ -14372,6 +14387,22 @@ pub(crate) mod tests {
         let rings: Vec<(String, u64, Vec<String>)> = got.iter().flat_map(|o| &o.search).filter(|o| o.row.item == "Subjugation Team's Ring").map(|o| (o.shop.clone(), o.row.price, o.row.affixes.clone())).collect();
         let notes: Vec<String> = got.iter().flat_map(|o| o.notes.clone()).collect();
         assert_eq!(rings, [("Stuff".to_string(), 450_000, strings(&["DEF +15"]))], "{notes:#?}");
+    }
+
+    /// I-Farm-Everything opened the store of "Sub Rings & Nor..." from the Shop Search (23.10.2026
+    /// 00:07:37), its window right under the Basic Info window, whose "Zeny: 38,183,314" the same
+    /// read gave as "Leny: 63,314": a price for the OCR, over the store's title. The title alone
+    /// is read above the first price the pixels found all the same (no read had it, and the
+    /// store's Subjugation Team's Shoulder Belt waited for a merchant and went nowhere).
+    #[test]
+    fn a_figure_read_over_a_store_hides_not_its_title() {
+        crate::skip_without_fixtures!();
+        let (img, lines) = capture("1023-0007379-w0");
+        assert!(lines.iter().any(|l| l.y < 10.0 && l.text.ends_with("63,314")), "{lines:?}");
+        let mut db = Prices::embedded();
+        let r = read_window(&img, &mut db, &mut |_| Some(lines.clone())).unwrap();
+        let t = r.title.expect("the title");
+        assert!(t.pixels && t.alone && t.lines.len() == 1 && t.lines[0].text == "Merchant Shop - ", "{t:?}");
     }
 
     /// A store the Shop Search opened from afar shows the client's title alone, "Merchant Shop"

@@ -66,11 +66,14 @@ const NO_OPTIONS: [&str; 4] = ["Accessory", "Headgear", "Helmet", "Shield"];
 /// without options (`NO_OPTIONS`) that nothing enchants: not in the client's enchant list (Taming
 /// Ring, Poring Village Carrot and Leek), not the Subjugation Team's Ring (it takes "AGI +1",
 /// "Crit Lv.1" and the like at any refine). And Subjugation Team's Armor below +9: it never has
-/// random options and takes an essence only from refine +9 on (the user, on 16.10.2026).
+/// random options and takes an essence only from refine +9 on (the user, on 16.10.2026). The
+/// Shoulder Belt and the Boots of the same set (a reward, no drop) neither: 1,291 belt and 258
+/// boots windows of every tracker up to 20.10.2026 showed no option, the market's rows of them
+/// no enchant; their +9 waits for its window like the armor's.
 pub fn bare(item: &str) -> bool {
     let (refine, rest) = crate::market::split_refine(item);
     let k = key(rest);
-    if k == "subjugationteamsarmor" {
+    if matches!(k.as_str(), "subjugationteamsarmor" | "subjugationteamsshoulderbelt" | "subjugationteamboots" | "subjugationteamsboots") {
         return refine.unwrap_or(0) < 9;
     }
     kind(item).is_some_and(|kind| NO_OPTIONS.contains(&kind)) && !k.starts_with("costume") && k != "subjugationteamsring" && !enchantable().contains(&k)
@@ -100,6 +103,12 @@ mod tests {
         assert!(!bare("+9 Subjugation Team's Armor") && !bare("+10 Subjugation Team's Armor"));
         assert!(!bare("Subjugation Team's Ring") && !bare("Nordfeld Soldier's Armor"));
         assert!(is_gear("Subjugation Team's Armor"));
+        // The belt and the boots of the set alike (the client spells "Subjugation Team Boots").
+        for piece in ["Subjugation Team's Shoulder Belt", "Subjugation Team Boots", "Subjugation Team's Boots"] {
+            assert!(bare(piece) && bare(&format!("+8 {piece}")), "{piece}");
+            assert!(!bare(&format!("+9 {piece}")) && !bare(&format!("+10 {piece}")), "{piece}");
+        }
+        assert!(is_gear("Subjugation Team's Shoulder Belt") && is_gear("Subjugation Team Boots"));
     }
 
     /// The window only for an item that could have affixes or enchants (the user's rule): the
@@ -118,7 +127,7 @@ mod tests {
         for window in [
             "Jacket", "Hood", "Wand", "Club", "Book", "Sage's Diary", "Hill Patrol Boots", "Nordfeld Platinum Helm", "+7 Nordfeld Onyx Helm",
             "Taming Ring", "Poring Village Leek", "Poring Village Carrot", "Subjugation Team's Ring", "[Costume] Panda Rabbit", "[Costume] Pagdaya",
-            "[Costume] Nordfeld Platinum Helm", "Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
+            "[Costume] Nordfeld Platinum Helm", "+9 Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
         ] {
             assert!(is_gear(window) && !bare(window), "{window}");
         }
