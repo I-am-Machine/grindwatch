@@ -93,7 +93,7 @@ pub fn find_game_windows() -> Vec<GameWindow> {
         let browserish = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude"]
             .iter()
             .any(|b| t.contains(b));
-        if !t.starts_with("ragnarok") || browserish {
+        if !t.starts_with("ragnarok") || browserish || is_other_ragnarok_game(&title) {
             return BOOL(1);
         }
         // An Explorer window of a folder "Ragnarok…", a text file in Notepad or a browser tab
@@ -339,13 +339,24 @@ fn other_at(hwnd: isize, (px, py): (i32, i32), own_counts: bool) -> bool {
     }
 }
 
+/// Whether a window titled `title` is another Ragnarok game, no Zero client: its title starts with
+/// "Ragnarok" too. "Ragnarok: The New World" got the overlay (23.10.2026); Origin, X: Next
+/// Generation, M: Eternal Love and Idle Adventure would get it the same way. Compared without
+/// spaces and punctuation ("RagnarokTheNewWorld").
+pub fn is_other_ragnarok_game(title: &str) -> bool {
+    const OTHER_GAMES: [&str; 5] = ["newworld", "origin", "nextgeneration", "eternallove", "idleadventure"];
+    let compact: String = title.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    OTHER_GAMES.iter().any(|g| compact.contains(g))
+}
+
 /// Window classes of programs that show a "Ragnarok…" title without being the game: Explorer,
 /// Notepad, Chromium and Electron apps (Chrome, Edge, Discord, VS Code), Firefox, Store apps,
-/// consoles and terminals, and the stand-in Windows puts in front of a client that stopped
+/// consoles and terminals, the stand-in Windows puts in front of a client that stopped
 /// responding ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window
-/// itself stays shown behind it).
+/// itself stays shown behind it), and games built on Unity or Unreal (the newer Ragnarok games;
+/// the Zero client's class is "Ragnarok : Zero Global", like its title).
 pub fn is_game_class(class: &str) -> bool {
-    const OTHERS: [&str; 10] = [
+    const OTHERS: [&str; 12] = [
         "Ghost",
         "CabinetWClass",
         "ExploreWClass",
@@ -356,6 +367,8 @@ pub fn is_game_class(class: &str) -> bool {
         "ConsoleWindowClass",
         "CASCADIA_HOSTING_WINDOW_CLASS",
         "Window Class",
+        "UnityWndClass",
+        "UnrealWindow",
     ];
     !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
 }
@@ -403,5 +416,30 @@ mod tests {
         assert!(!is_game_class("Ghost"));
         assert!(!is_game_class("Chrome_WidgetWin_1"));
         assert!(is_game_class("Ragnarok"));
+    }
+
+    /// Other Ragnarok games are no Zero client and get no overlay; the Zero client's title and
+    /// class (both "Ragnarok : Zero Global", read 23.10.2026) stay a game window.
+    #[test]
+    fn other_ragnarok_games_are_no_game_window() {
+        for title in [
+            "Ragnarok: The New World",
+            "Ragnarok The New World",
+            "RagnarokTheNewWorld",
+            "Ragnarok: New World",
+            "Ragnarok Origin",
+            "Ragnarok X: Next Generation",
+            "Ragnarok M: Eternal Love",
+            "Ragnarok Idle Adventure",
+        ] {
+            assert!(is_other_ragnarok_game(title), "{title}");
+        }
+        for title in ["Ragnarok : Zero Global", "Ragnarok", "Ragnarok : Zero Global (Keine Rückmeldung)"] {
+            assert!(!is_other_ragnarok_game(title), "{title}");
+        }
+        for class in ["UnityWndClass", "UnrealWindow"] {
+            assert!(!is_game_class(class), "{class}");
+        }
+        assert!(is_game_class("Ragnarok : Zero Global"));
     }
 }
