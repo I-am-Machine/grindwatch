@@ -1638,6 +1638,10 @@ struct Client {
     /// Pixels of the last header and map label that went through OCR: unchanged pixels need no
     /// new OCR (the chat windows keep theirs).
     header_fp: Option<u64>,
+    /// The level the header read of `header_fp` showed for the client's own character (`None`:
+    /// its level row hidden, or another name): unchanged pixels are one more reading of it
+    /// (`header_unchanged`).
+    fp_level: Option<u32>,
     /// Where the character window is: the small HUD line ("Lv.53 Name" over the HP and SP bars,
     /// offset from its usual place at the top left), or the big "Basic Information" window (Alt+V
     /// switches between them; both may be dragged anywhere). `win_at` is the small one's offset.
@@ -1944,6 +1948,7 @@ impl Client {
             cover: 0.0,
             probe_lines: 0,
             header_fp: None,
+            fp_level: None,
             win_at: (0, 0),
             basic_at: None,
             casts: Default::default(),
@@ -2353,6 +2358,7 @@ impl Client {
     /// row). An exact read of a confirmed name marks it in the book: a look-alike read exactly
     /// is another character from then on.
     fn header_read(&mut self, level: Option<u32>, raw: &str, exact: bool, book: &mut NameBook, now: f64) -> NameStep {
+        self.fp_level = None;
         let (name, known) = match book.classify_as(raw, exact) {
             namebook::Read::Known(n) => {
                 if exact && n == raw {
@@ -2381,6 +2387,7 @@ impl Client {
         if self.name.as_deref() == Some(name.as_str()) {
             self.switch = None;
             self.confirm = false;
+            self.fp_level = level;
             if let Some(level) = level {
                 self.observe_level(level);
             }
@@ -2446,6 +2453,25 @@ impl Client {
         if let Some(b) = best.filter(|b| counts[b] >= LEVEL_AGREE) {
             self.level = Some(b);
         }
+    }
+
+    /// Whether the header shows the same pixels as at its last good read (`header_fp`) of the
+    /// client's own character: then it needs no new read, and it counts as one more reading of
+    /// the level that read showed. The level shown changes only once readings agree
+    /// (`observe_level`), and after a level-up the line of a character at full HP and SP changes
+    /// once and then stands still: without this the old level held until something else moved
+    /// there, and it overruled the bar's own level-up (one install's characters on 22./23.10.2026
+    /// 30 and 55 minutes and 2 h 20 one level too low: "Level-Up in", the bar's EXP and the EXP
+    /// table measurement all went by the level below).
+    fn header_unchanged(&mut self, fp: u64, now: f64) -> bool {
+        if self.name.is_none() || self.switch.is_some() || self.confirm || self.header_fp != Some(fp) {
+            return false;
+        }
+        self.name_seen = now;
+        if let Some(l) = self.fp_level {
+            self.observe_level(l);
+        }
+        true
     }
 
     /// A new measurement ("Messung neu starten" or another map): the kill score and its clock
@@ -2560,6 +2586,7 @@ impl Client {
         self.confirm = false;
         self.name = Some(name);
         self.level = level;
+        self.fp_level = level;
         self.level_reads.clear();
         self.level_reads.extend(level);
         self.switch = None;
@@ -6622,9 +6649,8 @@ impl Engine {
         // another name waits for its next read (a character standing still would never get it).
         let fp = img.fingerprint();
         if let Some(c) = self.clients.get_mut(&id) {
-            if c.name.is_some() && c.switch.is_none() && !c.confirm && c.header_fp == Some(fp) {
+            if c.header_unchanged(fp, now) {
                 c.next_header = now + HEADER_EVERY.0;
-                c.name_seen = now;
                 return;
             }
         }
@@ -6706,9 +6732,8 @@ impl Engine {
         let Some(img) = self.grab(id, at.0, at.1, bw, bh) else { return };
         let fp = img.fingerprint();
         if let Some(c) = self.clients.get_mut(&id) {
-            if c.name.is_some() && c.switch.is_none() && !c.confirm && c.header_fp == Some(fp) {
+            if c.header_unchanged(fp, now) {
                 c.next_header = now + BASIC_EVERY;
-                c.name_seen = now;
                 return;
             }
         }
@@ -9768,6 +9793,46 @@ mod tests {
             seen(&mut d, 66, "Goldpiggies");
         }
         assert_eq!(d.level, Some(66));
+    }
+
+    /// After a level-up the line of a character at full HP and SP changes once and then stands
+    /// still (one install's characters on 22./23.10.2026: up to 2 h 20 one level too low, since
+    /// unchanged pixels were no reading). Now they are one more reading of the level they showed,
+    /// and the new level shows after a few; pixels read for another name count for nothing.
+    #[test]
+    fn an_unchanged_line_is_one_more_reading_of_its_level() {
+        let mut book = book();
+        let mut c = Client::new(1);
+        let mut t = 0.0;
+        for _ in 0..7 {
+            t += 6.0;
+            read(&mut c, &mut book, 56, "Lisel_Hexe", t);
+        }
+        c.header_fp = Some(1);
+        assert_eq!(c.level, Some(56));
+        // The level-up: "Lv.57" read once, then the same pixels on every look.
+        t += 6.0;
+        read(&mut c, &mut book, 57, "Lisel_Hexe", t);
+        c.header_fp = Some(2);
+        assert_eq!(c.level, Some(56));
+        let mut looks = 0;
+        while c.level != Some(57) {
+            t += 6.0;
+            assert!(c.header_unchanged(2, t));
+            looks += 1;
+            assert!(looks <= 3, "Lv 57 nach {looks} unveränderten Bildern noch nicht");
+        }
+        assert!(!c.header_unchanged(3, t), "andere Pixel: neu lesen");
+        // A line without its level row is no reading of any level.
+        read(&mut c, &mut book, 57, "Lisel_Hexe", t);
+        c.header_read(None, "Lisel_Hexe", false, &mut book, t);
+        let before = c.level_reads.clone();
+        assert!(c.header_unchanged(2, t + 6.0));
+        assert_eq!(c.level_reads, before);
+        // Another name on the line: read until it held, its pixels never stand for this one.
+        read(&mut c, &mut book, 66, "Goldpiggies", t + 12.0);
+        assert!(!c.header_unchanged(2, t + 18.0));
+        assert_eq!(c.level, Some(57));
     }
 
     #[test]

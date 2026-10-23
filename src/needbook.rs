@@ -28,8 +28,12 @@
 //! and at level 67 one of them is some 3.6 M EXP, about 36 minutes of hunting at 6 M EXP/h
 //! (OnlyAutoHunt, 22.10.2026), yet a single one is some 1,200 kills, so off by 0.2 % at most.
 //! In 1.3.236 a span needed 10 pixels, six hours of such a bar without a break, and none came.
-//! The server adds them up per character and level over all trackers: what each level of the
-//! game needs (since 22.10.2026, when the game's EXP table changed, `tools/exptabelle.py`).
+//! The server adds them up per character and level over all trackers (`tools/exptabelle.py`).
+//! They were meant to measure a new EXP table (22.10.2026), but the game's table had not changed:
+//! held against it, they show how well the trackers read bar, level and battle log. A battle log
+//! missing lines shows less; more than the table only a level shown wrong (checked 23.10.2026:
+//! one install's characters measured three levels 1.2 times too large, each after a level-up
+//! shown late, the rest of 24 level-ups and 1,654 spans as expected).
 
 use crate::exptable::{need, ExpTable};
 use crate::trf;
@@ -234,6 +238,8 @@ pub struct Probe {
     share: Option<Mark>,
     /// The time of the last look, with the bar seen or not.
     looked: Option<f64>,
+    /// The bar started over (`look`): the level shown before and the fill it had then.
+    wrap: Option<(u32, u32)>,
     /// The span the last look finished, until taken.
     pub span: Option<Span>,
 }
@@ -250,6 +256,20 @@ impl Probe {
         let m = Mark { t, level, px, len, lines, est };
         let same = |a: &Mark| a.level == level && a.len == len && px >= a.px && lines >= a.lines && est >= a.est;
         let prev = self.last.replace(m);
+        // The bar started over (more than half of it gone at once is a level-up; a death takes
+        // some tenth): nothing counts while the level shown is not above the one before, else the
+        // new level's lines go to the one below, 1.2 times its EXP. The level shown follows a
+        // level-up late at times, and for a tick the bar's own level-up shows before it does
+        // (22./23.10.2026: one install's characters up to 2 h 20 one level too low). Back at
+        // its old fill, the start over was a misread.
+        if let Some(p) = prev.filter(|p| p.len == len && px + len / 2 < p.px) {
+            self.wrap = Some((p.level, p.px));
+        }
+        if self.wrap.is_some_and(|(before, top)| level <= before && px < top) {
+            self.start = None;
+            self.share = None;
+            return None;
+        }
         // Not followed without a break since the last look at the bar (no look for a while,
         // another level, a restart of the count, a step while the bar was covered, so it is not
         // known when): start over at the next step.
@@ -500,5 +520,85 @@ mod tests {
         // Another level: nothing across it.
         hold(&mut p, &mut t, 900.0, 61, 2, 9000.0, 500.0);
         assert_eq!(hold(&mut p, &mut t, 1300.0, 61, 11, 19_000.0, 500.0), vec![]);
+    }
+
+    /// A level-up shown late (one install's characters on 22./23.10.2026: up to 2 h 20 at the
+    /// level before, and for one tick the bar's own level-up before that): the bar starts over at
+    /// the old level, and nothing counts until the level shown is the new one. A death's tenth
+    /// of the bar is no start over, and a fill misread as nearly empty for a moment ends nothing.
+    #[test]
+    fn a_level_up_shown_late_measures_nothing_for_the_level_before() {
+        struct Game {
+            p: Probe,
+            t: f64,
+            lines: f64,
+            level: u32,
+            exp: f64,
+            up_at: f64,
+            spans: Vec<Span>,
+        }
+        impl Game {
+            fn need(&self, level: u32) -> f64 {
+                need(&default_base_table(), level).unwrap() as f64
+            }
+
+            /// Ten seconds and a kill of 20,000 base EXP, its line read, and a look: the level
+            /// shown the one before for 50 minutes after a level-up but at the look of it; the
+            /// fill as drawn, or `read`.
+            fn look(&mut self, read: Option<u32>) {
+                self.t += 10.0;
+                self.lines += 20_000.0;
+                self.exp += 20_000.0;
+                if self.exp >= self.need(self.level) {
+                    self.exp -= self.need(self.level);
+                    self.level += 1;
+                    self.up_at = self.t;
+                }
+                let shown = if self.t > self.up_at && self.t - self.up_at < 3000.0 { self.level - 1 } else { self.level };
+                let px = read.unwrap_or((self.exp / self.need(self.level) * 421.0) as u32);
+                self.p.look(self.t, shown, Some((px, 421)), self.lines, 0.0);
+                self.spans.extend(self.p.span);
+            }
+
+            /// The level's EXP as its spans show it.
+            fn measured(&self, level: u32) -> f64 {
+                let s = self.spans.iter().filter(|s| s.level == level);
+                let (lines, px) = s.fold((0.0, 0), |(l, px), s| (l + s.lines, px + s.to_px - s.from_px));
+                lines / (px as f64 / 421.0)
+            }
+        }
+        let mut g = Game { p: Probe::default(), t: 0.0, lines: 0.0, level: 56, exp: 0.0, up_at: f64::NEG_INFINITY, spans: Vec::new() };
+        g.exp = 0.7 * g.need(56);
+        for _ in 0..100 {
+            g.look(None);
+        }
+        // The fill misread as 1 px for a look: spans go on after it.
+        g.look(Some(1));
+        let n = g.spans.len();
+        for _ in 0..200 {
+            g.look(None);
+        }
+        assert!(g.spans.len() > n, "nach der Fehllesung weiter");
+        while g.level == 56 {
+            g.look(None);
+        }
+        // Two hours at 57, the first 50 minutes shown as 56.
+        let up = g.up_at;
+        while g.t < up + 7200.0 {
+            g.look(None);
+        }
+        assert!(g.spans.iter().all(|s| s.level == 57 || s.to_t < up), "{:?}", g.spans.iter().find(|s| s.level == 56 && s.to_t >= up));
+        for l in [56, 57] {
+            let m = g.measured(l) / g.need(l) - 1.0;
+            assert!(m.abs() < 0.01, "Lv {l}: {m:+.4}");
+        }
+        assert!(g.spans.iter().filter(|s| s.level == 57).count() >= 10);
+        // A death (a tenth of the bar): spans go on after it.
+        g.exp -= 0.1 * g.need(57);
+        let n = g.spans.len();
+        for _ in 0..200 {
+            g.look(None);
+        }
+        assert!(g.spans.len() > n, "nach dem Tod weiter");
     }
 }
