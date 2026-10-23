@@ -44,8 +44,9 @@ const MIN_PICTURE: u32 = 64;
 /// The biggest picture read (the usual one is 512 x 512).
 const MAX_PICTURE: u32 = 1024;
 pub const CACHE_FILE: &str = "minimap-bilder.json";
-/// Goes up when the cells or the file change: an older file is then read again from the GRF.
-const CACHE_VERSION: u32 = 1;
+/// Goes up when the cells, the names or the file change: an older file is then read again from
+/// the GRF. 2: one map under two English names named (`mapnames::place`).
+const CACHE_VERSION: u32 = 2;
 /// Pictures this alike are one picture: the copies of a map under other codes (prt_mk and
 /// prt_mk_g1, sp_d04_a to sp_d04_z). The fields of one name are at most 0.73 alike (Sograt
 /// Desert's moc_fild17 and moc_fild18; the Prontera fields 0.54).
@@ -269,7 +270,11 @@ impl Bank {
             file.extend_from_slice(code.as_bytes());
             file.extend_from_slice(b".bmp");
             let Some(icon) = grf.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)) else { continue };
-            let map = names.get(code).filter(|s| s.len() == 1).and_then(|s| s.iter().next().cloned());
+            // One map under two English names is one map (`mapnames::place`): beach_dun3 is East
+            // Cave Mao, its channel copies bea_d03_a to _z Eastern Cave Mao. Counted as two, the
+            // classic look (no name box) never named Comodo's caves.
+            let places: BTreeSet<&str> = names.get(code).into_iter().flatten().map(|n| crate::mapnames::place(n).unwrap_or(n.as_str())).collect();
+            let map = places.first().filter(|_| places.len() == 1).map(|n| n.to_string());
             if let Some(p) = picture(code, map, &icon) {
                 pictures.push(p);
             }
@@ -535,10 +540,15 @@ mod tests {
             ("minimap_zero_sograt", "Sograt Desert", "moc_fild13"),
             ("minimap_zero_nordfeld_a", "Nordfeld Cave 2F", "nrd_dun02"),
             ("minimap_zero_nordfeld_b", "Nordfeld Cave 2F", "nrd_dun02"),
+            // Map reports of two players in the classic look (19.10. a03cd7cf, 17.10. d1aa89c6):
+            // from Comodo into its west cave, no map read. One map under two English names
+            // (`mapnames::place`), named only since 23.10.2026.
+            ("minimap_classic_karu_a", "Western Cave Karu", "beach_dun"),
+            ("minimap_classic_karu_b", "Western Cave Karu", "beach_dun"),
         ];
         for (file, map, code) in cases {
             let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(format!("{file}.png"))).unwrap();
-            let at = crate::minimap::find(&f).unwrap_or_else(|| panic!("{file}"));
+            let at = crate::minimap::locate(&f).unwrap_or_else(|| panic!("{file}"));
             let live = cells(&f, at).unwrap();
             let ranked = bank.ranked(&live);
             let top: Vec<(String, f32)> = ranked.iter().take(3).map(|(s, i)| (bank.pictures[*i].code.clone(), *s)).collect();
@@ -634,6 +644,36 @@ mod tests {
         let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
         let live = cells(&drawn(&icon), (0, 0)).unwrap();
         assert_eq!(bank.name(&live), Some("Prontera Market Street"), "{shared:#?}");
+    }
+
+    /// With the game installed: the pictures of Comodo's caves and Prontera's sewer carry their
+    /// map's name, and the caves, as the classic look draws their minimaps (no name box there),
+    /// are named. Each picture is drawn for the original code and its channel copies, which the
+    /// English client names otherwise (beach_dun3 East Cave Mao, bea_d03_a to _z Eastern Cave
+    /// Mao); counted as two maps they named nothing, and Helly's chars hunted Comodo's east cave
+    /// without a map (23.10.2026).
+    #[test]
+    fn one_map_under_two_english_names_is_named() {
+        let Some(path) = crate::testdata::game_grf() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        for (code, map) in [("beach_dun3", "East Cave Mao"), ("beach_dun", "Western Cave Karu"), ("prt_sewb1", "Sewer Tunnel 1F"), ("prt_sewb4", "Sewer Tunnel 4F")] {
+            let p = bank.pictures.iter().find(|p| p.code == code).unwrap_or_else(|| panic!("{code}"));
+            assert_eq!(p.map.as_deref(), Some(map), "{code}");
+        }
+        // The caves drawn as their minimap. (Not the sewer: drawn by `drawn` its picture matches
+        // no picture, not even its own; and no capture of it exists.)
+        for (code, map) in [("beach_dun3", "East Cave Mao"), ("beach_dun", "Western Cave Karu"), ("beach_dun2", "Northern Cave Luanda")] {
+            let mut file = MAP_DIR.to_vec();
+            file.extend_from_slice(format!("{code}.bmp").as_bytes());
+            let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
+            let live = cells(&drawn(&icon), (0, 0)).unwrap();
+            let top: Vec<String> = bank.ranked(&live).iter().take(3).map(|(s, j)| format!("{}={s:.3}", bank.pictures[*j].code)).collect();
+            assert_eq!(bank.name(&live), Some(map), "{code}: {top:?}");
+        }
+        // Maps of other names on one picture stay unnamed: the guild dungeon's 2F on its 1F's.
+        let p = bank.pictures.iter().find(|p| p.code == "gld_dun01").expect("gld_dun01");
+        assert_eq!(p.map, None);
     }
 
     /// With the game installed: the market as the classic look shows it (Mafioso, 17.10.2026),
