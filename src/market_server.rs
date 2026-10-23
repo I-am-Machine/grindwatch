@@ -7343,7 +7343,7 @@ mod tests {
             assert_eq!((elu["item_id"].as_u64(), elu["price"].as_u64(), elu["amount"].as_u64(), elu["kind"].as_str(), elu["merchant"].as_str()), (Some(985), Some(9_000), Some(2), Some("vending"), Some("Annex")));
             assert_eq!((elu["map"].as_str(), elu["map_code"].as_str(), elu["source"].as_str()), (Some("Prontera"), Some("prontera"), Some("store")));
             let b = offers.iter().find(|o| o["item"] == "+7 Blade").unwrap();
-            assert_eq!((b["base_item"].as_str(), b["refine"].as_u64(), b["item_id"].is_null(), b["map_code"].as_str()), (Some("Blade"), Some(7), true, Some("prt_mk")));
+            assert_eq!((b["base_item"].as_str(), b["refine"].as_u64(), b["item_id"].is_null(), b["map_code"].as_str()), (Some("Blade"), Some(7), true, Some("prt_mk_g1")));
             let text = String::from_utf8_lossy(&r.body);
             assert!(!text.contains("Lesechar") && !text.contains(INSTALL) && !text.contains("reader") && !text.contains("install"), "{text}");
         }
