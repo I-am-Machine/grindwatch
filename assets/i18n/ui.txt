@@ -1425,10 +1425,10 @@ en: When the inventory of a farming char has been closed for 10 minutes: then th
 fr: Quand l'inventaire d'un perso qui farme est fermé depuis 10 minutes : le poids ne peut alors pas être lu. En mode potions ou avec des Converters, aussi quand il n'est pas sur l'onglet des potions : ils ne sont alors pas comptés.
 es: Cuando el inventario de un pj que farmea lleva 10 minutos cerrado: entonces no se puede leer el peso. En modo pociones o con Converters, también cuando no está en la pestaña de las pociones: entonces no se cuentan.
 
-de: Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.
-en: If a problem persists, a reminder comes after 10 and 30 minutes and then every hour.
-fr: Si un problème persiste, un rappel arrive après 10 et 30 minutes, puis toutes les heures.
-es: Si un problema continúa, llega un recordatorio a los 10 y 30 minutos y después cada hora.
+de: Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung. An einen Tod nicht mehr, sobald der Char wiederbelebt ist.
+en: If a problem persists, a reminder comes after 10 and 30 minutes and then every hour. For a death no more once the char has been resurrected.
+fr: Si un problème persiste, un rappel arrive après 10 et 30 minutes, puis toutes les heures. Pour une mort, plus aucun dès que le perso a été ressuscité.
+es: Si un problema continúa, llega un recordatorio a los 10 y 30 minutos y después cada hora. Por una muerte ya no, en cuanto el pj ha sido resucitado.
 
 de: Taskleiste
 en: Taskbar

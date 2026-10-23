@@ -582,6 +582,9 @@ pub struct CharWatch {
     /// The map it died on (HP 0), and whether HP above 0 was read since that death.
     died_on: Option<String>,
     alive_again: bool,
+    /// The open "autohunt off" is what a death left behind: brought back to life where it fell
+    /// (see `alive_on_death_map`).
+    after_death: bool,
     /// Autohunt: any read at all, the last read, the last time it was seen on, on-reads in a
     /// row, and since when (and how many reads) it is off after running.
     hunt_read: bool,
@@ -642,6 +645,7 @@ impl CharWatch {
             dead_hp: None,
             died_on: None,
             alive_again: false,
+            after_death: false,
             hunt_read: false,
             hunt_last: None,
             last_on: None,
@@ -734,6 +738,7 @@ impl CharWatch {
         self.incident_at = now;
         self.reminders = 0;
         self.last_note = now;
+        self.after_death = false;
         (self.death_spot, self.death_walked) = (None, false);
         // Hunting again has to be seen afresh before the next incident can start.
         self.on_reads = 0;
@@ -746,10 +751,11 @@ impl CharWatch {
     /// still off), it is reported again after 10 and 30 minutes, then every hour. A client
     /// closed on purpose and a trip to town with a full inventory are told once, and so is a
     /// death after which it walked in a town (`stands_at`): someone looks after it. Standing on
-    /// the spot it respawned on, nobody does: that is reminded of.
+    /// the spot it respawned on, nobody does: that is reminded of. Brought back to life where it
+    /// fell (`revived`), the death was told and nothing of it is told again but that it hunts.
     pub fn remind(&mut self, now: f64) -> Option<Event> {
         let inc = self.incident.clone()?;
-        if matches!(inc, Incident::Closed | Incident::Town { full: Some(_), .. }) || (self.death_walked && self.death_open()) {
+        if matches!(inc, Incident::Closed | Incident::Town { full: Some(_), .. }) || (self.death_walked && self.death_open()) || self.revived() {
             return None;
         }
         let wait = match self.reminders {
@@ -1042,6 +1048,23 @@ impl CharWatch {
         matches!(self.incident, Some(Incident::HpZero | Incident::Respawn { .. } | Incident::Town { full: None, .. }))
     }
 
+    /// The open incident is a death it was brought back from where it fell (a priest, a leaf):
+    /// HP above 0 read since and not in a town (there it respawned, see `stands_at`), or the
+    /// autohunt it left off (`alive_on_death_map`). The user on 23.10.2026: players complain
+    /// about messages after their character was resurrected, the death they still want told.
+    /// Holycashcow on 19.10.2026 lived again in the second it died, at 19:16, and got "noch
+    /// immer tot" at 19:26 and 19:46; OnlySage, resurrected 8 s after its death on 18.10. at
+    /// 03:46, four of them until 06:16; I-Farm-Everything, alive 6 s after its death on 21.10.
+    /// at 06:49, "noch immer tot" at 06:59 and 07:19, then "Autohunt läuft nicht mehr" at 08:19
+    /// and 09:19.
+    fn revived(&self) -> bool {
+        match &self.incident {
+            Some(Incident::HpZero) => self.alive_again && !self.hp_dead && !self.in_town(),
+            Some(Incident::AutohuntOff { .. }) => self.after_death,
+            _ => false,
+        }
+    }
+
     /// Whether `stands_at` wants where it stands: dead, in a town, and not seen walking yet.
     pub fn wants_spot(&self) -> bool {
         self.death_open() && !self.death_walked && self.in_town()
@@ -1162,11 +1185,12 @@ impl CharWatch {
 
     /// A picture shows the map it died on, after HP above 0 was read: resurrected there (a
     /// priest, a leaf), not respawned elsewhere. What stays open is that autohunt is off, until
-    /// it hunts again.
+    /// it hunts again: shown in the tracker, never reminded of (see `revived`).
     pub fn alive_on_death_map(&mut self) {
         if self.incident == Some(Incident::HpZero) && self.alive_again && !self.hp_dead {
             self.incident = Some(Incident::AutohuntOff { since: self.incident_at });
             self.cause = None;
+            self.after_death = true;
         }
     }
 
@@ -2027,8 +2051,7 @@ mod tests {
         w.alive_on_death_map();
         assert_eq!(w.incident(), Some(&Incident::AutohuntOff { since: 100.0 }));
         assert_eq!(w.status(&clock).as_deref(), Some("Autohunt gestoppt seit 14:31"));
-        let again = w.remind(720.0).expect("reminded after 10 minutes");
-        assert!(again.telegram_text(&clock).contains("Autohunt läuft nicht mehr"), "{}", again.telegram_text(&clock));
+        assert_eq!(w.remind(720.0), None, "the death was told, the autohunt it left off is not reminded of");
         // It dies again: a new death message.
         let e = w.hp(800.0, v(0), true).expect("again dead");
         assert_eq!(e.what, What::Incident(Incident::HpZero));
@@ -2047,6 +2070,59 @@ mod tests {
         assert!(left(&mut t, 136.0, "Nordfeld Cave 2F", "Nordfeld", FULL).is_none());
         assert_eq!(t.died_on(), None, "the engine no longer looks for the death map");
         assert_eq!(t.status(&clock).as_deref(), Some("Tot · jetzt in Nordfeld"));
+    }
+
+    /// Brought back to life where it fell: the death is told, then nothing of it until it hunts
+    /// again (the user on 23.10.2026: players complain about messages after a resurrection, the
+    /// death they still want told). Lying dead, it is reminded of as before.
+    #[test]
+    fn a_resurrected_character_is_not_reminded_of_its_death() {
+        let v = |cur| Some(Vital { cur, max: 2593 });
+        // OnlySage on 18.10.2026: dead in Northern Cave Luanda at 03:46:06, 13 HP at 03:46:14,
+        // autohunt off; "noch immer tot" at 03:56, 04:16, 05:16 and 06:16.
+        let mut w = hunting("OnlySage", "Northern Cave Luanda");
+        let e = w.hp(100.0, v(0), true).expect("dead");
+        assert!(e.telegram_text(&clock).starts_with("☠️ OnlySage ist tot"), "{}", e.telegram_text(&clock));
+        assert!(w.hp(108.0, v(13), true).is_none());
+        for k in 0..30 {
+            assert!(w.autohunt(110.0 + k as f64 * 4.0, AutoHunt::Off).is_none());
+        }
+        // No picture of the map since (the box unchanged, covered): alive where it fell all the same.
+        assert_eq!(w.status(&clock).as_deref(), Some("Nach dem Tod wieder am Leben"));
+        for t in [711.0, 1911.0, 5511.0, 9111.0] {
+            assert_eq!(w.remind(t), None, "{t}");
+        }
+        w.alive_on_death_map();
+        assert_eq!(w.incident(), Some(&Incident::AutohuntOff { since: 100.0 }));
+        for t in [12711.0, 16311.0] {
+            assert_eq!(w.remind(t), None, "{t}");
+        }
+        // Hunting again: all green, that one still goes out.
+        assert!(w.autohunt(17000.0, AutoHunt::On).is_none());
+        let ok = w.autohunt(17004.0, AutoHunt::On).expect("green");
+        assert!(ok.telegram_text(&clock).contains("wieder alles grün"), "{}", ok.telegram_text(&clock));
+        // A later stop of its own is reminded of again.
+        w.autohunt(18000.0, AutoHunt::Off);
+        w.autohunt(18070.0, AutoHunt::Off).expect("stopped");
+        assert!(w.remind(18690.0).is_some(), "a stop is no death it was brought back from");
+        // Dead and lying there: reminded of, until it lives again.
+        let mut d = hunting("Holycashcow", "Nordfeld Cave 2F");
+        d.hp(100.0, v(0), true).expect("dead");
+        for t in [711.0, 1911.0] {
+            let again = d.remind(t).expect("still dead");
+            assert!(again.telegram_text(&clock).contains("ist tot"), "{}", again.telegram_text(&clock));
+        }
+        d.hp(2000.0, v(17), true);
+        assert_eq!(d.remind(5511.0), None);
+        // Dead again after it was brought back: a new death, reminded of while it lies there.
+        let e = d.hp(6000.0, v(0), true).expect("dead again");
+        assert_eq!(e.what, What::Incident(Incident::HpZero));
+        assert!(d.remind(6611.0).is_some());
+        // Respawned in a town instead: reminded of while it stands on the spot (see
+        // `a_death_in_town_is_reminded_of_until_the_char_walks`).
+        d.hp(6700.0, v(2593), true);
+        assert!(left(&mut d, 6710.0, "Nordfeld Cave 2F", "Prontera", FULL).is_none());
+        assert!(d.remind(7811.0).is_some());
     }
 
     #[test]

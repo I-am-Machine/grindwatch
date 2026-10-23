@@ -5701,6 +5701,13 @@ impl Engine {
             if let (Some(state), true) = (hunt_state, c.map.as_ref().is_some_and(|cur| same_map(cur, m))) {
                 c.hunt_on_map = Some(state);
             }
+        }
+        // The map this picture shows: read now, or the confirmed one while the box holds the very
+        // pixels it was last read from (then it is not read again). A character resurrected where
+        // it fell stands still and leaves the box as it was: OnlySage on 18.10.2026, alive 8 s
+        // after its death at 03:46, was still reminded of as dead at 06:16, the fourth time.
+        let shown = map.clone().or_else(|| c.map.clone().filter(|cur| box_unchanged && c.map_reads.back().is_some_and(|r| same_map(r, cur))));
+        if let (Some(m), true) = (&shown, picture_live(frozen, c.disconnected)) {
             // Alive again (HP read since the death) on the map it died on: resurrected there.
             if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
                 if w.died_on().is_some_and(|d| same_map(d, m)) {

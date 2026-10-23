@@ -2545,7 +2545,7 @@ impl App {
                 changed |= Self::tg_setting(ui, label, tip, value, None);
             }
             ui.add_space(8.0);
-            ui.add(egui::Label::new(RichText::new(tr!("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.")).font(reg(11.5)).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(tr!("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung. An einen Tod nicht mehr, sobald der Char wiederbelebt ist.")).font(reg(11.5)).color(MUTED)).wrap());
         });
         ui.add_space(12.0);
 
