@@ -382,6 +382,9 @@ pub struct OverlayFields {
     /// EXP/h of the last 5 minutes, beside the 15 minutes of `exp`.
     pub exp_short: bool,
     pub level_up: bool,
+    /// The time to the next job level. Off at first: it widens the card, and files of earlier
+    /// versions keep their panels as they were.
+    pub job_up: bool,
     pub zeny: bool,
     pub kills: bool,
     /// The character's next storage run.
@@ -393,7 +396,7 @@ pub struct OverlayFields {
 
 impl Default for OverlayFields {
     fn default() -> Self {
-        Self { exp: true, exp_short: true, level_up: true, zeny: true, kills: true, run: true, pots: true, warnings: true }
+        Self { exp: true, exp_short: true, level_up: true, job_up: false, zeny: true, kills: true, run: true, pots: true, warnings: true }
     }
 }
 

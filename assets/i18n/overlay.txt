@@ -1032,3 +1032,14 @@ de: Kompaktansicht
 en: Compact view
 fr: Vue compacte
 es: Vista compacta
+
+de: Job-Level-Up in
+ctx: Overlay
+en: Job level up in
+fr: Niv. Job dans
+es: Nivel Job en
+
+de: Job-Level-Up
+en: Job level up
+fr: Niveau Job
+es: Nivel Job

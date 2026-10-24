@@ -2409,3 +2409,48 @@ de: Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Ba
 en: Highest level reached: the game no longer draws a base bar in the character window and gives no more base EXP (the battle log shows no EXP lines). So there is no EXP per hour and no “Level-up in” here; kills, loot and Zeny per hour keep counting.
 fr: Niveau maximum atteint : le jeu ne dessine plus de barre de base dans la fenêtre du personnage et ne donne plus d'EXP de base (le journal de combat n'affiche plus de lignes d'EXP). Il n'y a donc ni EXP par heure ni « Level-up dans » ici ; les kills, le butin et les Zeny par heure continuent d'être comptés.
 es: Nivel máximo alcanzado: el juego ya no dibuja la barra base en la ventana del personaje y ya no da EXP base (el registro de combate no muestra líneas de EXP). Por eso aquí no hay EXP por hora ni «Level-up en»; las muertes, el botín y los Zeny por hora se siguen contando.
+
+de: Job-Level-Up in
+en: Job level up in
+fr: Niveau Job dans
+es: Nivel Job en
+
+de: Zeit bis zum nächsten Job-Level.
+en: Time until the next Job level.
+fr: Temps jusqu'au prochain niveau Job.
+es: Tiempo hasta el próximo nivel Job.
+
+de: Rechnung: {} fehlen am Job-Balken ÷ {} Job pro Stunde = {}.
+en: Calculation: {} missing on the Job bar ÷ {} Job per hour = {}.
+fr: Calcul : {} manquants sur la barre Job ÷ {} de Job par heure = {}.
+es: Cálculo: faltan {} en la barra Job ÷ {} de Job por hora = {}.
+
+de: Gefüllt sind {} von {} Pixeln des Job-Balkens. Das Spiel zeigt ihn nur auf einen Pixel genau, darum irgendwann zwischen {} und {}.
+en: {} of the Job bar's {} pixels are filled. The game shows it only to one pixel, so some time between {} and {}.
+fr: {} des {} pixels de la barre Job sont remplis. Le jeu ne l'affiche qu'au pixel près, donc quelque part entre {} et {}.
+es: Están llenos {} de los {} píxeles de la barra Job. El juego solo la muestra con la precisión de un píxel, por eso en algún momento entre {} y {}.
+
+de: Das Tempo ist „Job pro Stunde“ dieser Messung. Ein höheres Job-Level braucht mehr Job-EXP: Liegt in der Messung schon ein Job-Level-Up, zählt das schnellere alte Level mit, und die Zeit kann etwas zu kurz sein.
+en: The pace is "Job per hour" of this measurement. A higher Job level needs more Job EXP: if the measurement already holds a Job level up, the faster old level counts too, and the time may come out a little short.
+fr: Le rythme est le « Job par heure » de cette mesure. Un niveau Job plus élevé demande plus d'EXP Job : si la mesure contient déjà un level-up Job, l'ancien niveau, plus rapide, compte aussi, et le temps peut être un peu trop court.
+es: El ritmo es el «Job por hora» de esta medición. Un nivel Job más alto necesita más EXP Job: si la medición ya incluye una subida de nivel Job, el nivel anterior, más rápido, también cuenta, y el tiempo puede quedar algo corto.
+
+de: Der Job-Balken ist voll: das höchste Job-Level, das Spiel gibt dort keine Job-EXP mehr.
+en: The Job bar is full: the highest Job level, the game gives no more Job EXP there.
+fr: La barre Job est pleine : c'est le niveau Job maximum, le jeu n'y donne plus d'EXP Job.
+es: La barra Job está llena: es el nivel Job máximo, el juego ya no da EXP Job ahí.
+
+de: Der Job-Balken wächst gerade nicht, darum keine Zeit.
+en: The Job bar is not growing right now, so no time.
+fr: La barre Job ne progresse pas en ce moment, donc pas de temps.
+es: La barra Job no está creciendo ahora, por eso no hay tiempo.
+
+de: Die Füllung des Job-Balkens ist nicht zu sehen (Fenster darüber oder Ende verdeckt), darum keine Zeit.
+en: The Job bar's fill can't be seen (a window over it or its end covered), so no time.
+fr: Le remplissage de la barre Job n'est pas visible (une fenêtre dessus ou sa fin cachée), donc pas de temps.
+es: No se ve el llenado de la barra Job (una ventana encima o su final tapado), por eso no hay tiempo.
+
+de: Rechnung: was am Job-Balken noch fehlt ÷ Job pro Stunde. Kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.
+en: Calculation: what is still missing on the Job bar ÷ Job per hour. Comes after 90 seconds of hunting, once the Job bar has grown a few pixels.
+fr: Calcul : ce qui manque encore sur la barre Job ÷ Job par heure. Arrive après 90 secondes de chasse, dès que la barre Job a grandi de quelques pixels.
+es: Cálculo: lo que aún falta en la barra Job ÷ Job por hora. Llega tras 90 segundos de caza, en cuanto la barra Job haya crecido unos píxeles.
