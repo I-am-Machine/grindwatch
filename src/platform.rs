@@ -705,7 +705,7 @@ pub fn selftest(ocr_lang: &str, data_dir: &std::path::Path) -> Vec<CheckResult> 
 ///
 /// Started below normal from anywhere but the programs folder it stays there with the processors
 /// it got: that is a test run of a build or of the release gate, which run below the game clients
-/// on 3 of the 8 cores (`tools/lowprio.rs`). The three test runs of a release gate raised
+/// on 2 of the 8 cores (`tools/lowprio.rs`). The three test runs of a release gate raised
 /// themselves above normal and took the CPU from the game clients, which run at idle in the
 /// background (24.10.2026). The installed copy always goes up, whoever started it.
 pub fn reading_process_priority() {

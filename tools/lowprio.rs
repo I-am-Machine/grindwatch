@@ -1,4 +1,4 @@
-//! Starts a program on the top three eighths of the processors, rustc at idle priority and
+//! Starts a program on the top quarter of the processors, rustc at idle priority and
 //! anything else (test programs, `cargo run`) below normal, and waits for it.
 //!
 //! On the server PC every cargo run goes through it (rustc-wrapper and test runner in
@@ -10,10 +10,15 @@
 //! time while two or three sessions built and tested; game pictures stuck for more than 0.8 s
 //! 20 to 51 times a minute instead of about 3). Without builds the clients, the tracker and
 //! Windows keep about 6 of the 16 threads busy; on the lower half (4 cores) that left no room and
-//! they spilled onto the build half, where idle builds stand level with them. So the builds get
-//! 3 of the 8 cores (threads 10 to 15) and the other 5 stay free. On those 3 the tests go before
-//! the compilers: the market tests run the tracker against pictures on the clock and missed an
-//! item window at idle priority beside two builds (1.3.249 attempt, 12:03).
+//! they spilled onto the build half, where idle builds stand level with them. With 3 of the 8
+//! cores for the builds (1.3.250) it was still not enough: from 11:30 on, while the sessions built
+//! and tested, the PC ran at 70 to 76 % instead of 37 to 43 % before, and all clients stuck
+//! together 43 to 63 times per half hour instead of 0 to 5. Nights the clients, the tracker and
+//! Windows keep 6 cores busy on their own, and two threads of one core slow each other, so 5
+//! cores were too few. Now the builds get 2 of the 8 cores (threads 12 to 15) and the other 6
+//! stay free. On those 2 the tests go before the compilers: the market tests run the tracker
+//! against pictures on the clock and missed an item window at idle priority beside two builds
+//! (1.3.249 attempt, 12:03).
 //!
 //! Built once with `rustc -O -o C:\Users\benit\Desktop\Grindwatch\.cargo\lowprio.exe tools/lowprio.rs`.
 
@@ -36,14 +41,14 @@ fn class_for(program: &std::path::Path) -> u32 {
     if rustc { IDLE_PRIORITY_CLASS } else { BELOW_NORMAL_PRIORITY_CLASS }
 }
 
-/// The top three eighths of the processors in `system`, an even number so both threads of a core
-/// go together (all of them below four).
+/// The top quarter of the processors in `system`, an even number so both threads of a core go
+/// together (all of them below four).
 fn build_share(system: usize) -> usize {
     let bits: Vec<usize> = (0..usize::BITS as usize).filter(|b| system >> b & 1 == 1).collect();
     if bits.len() < 4 {
         return system;
     }
-    let take = (bits.len() * 3 / 8 & !1).max(2);
+    let take = (bits.len() / 4 & !1).max(2);
     bits[bits.len() - take..].iter().fold(0, |m, b| m | 1 << b)
 }
 
@@ -83,10 +88,10 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_top_three_eighths() {
-        assert_eq!(build_share(0xFFFF), 0xFC00);
+    fn takes_the_top_quarter() {
+        assert_eq!(build_share(0xFFFF), 0xF000);
         assert_eq!(build_share(0xFF), 0xC0);
-        assert_eq!(build_share(0xFFF), 0xF00);
+        assert_eq!(build_share(0xFFF), 0xC00);
         assert_eq!(build_share(0b111), 0b111);
     }
 }
