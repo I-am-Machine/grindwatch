@@ -28,14 +28,25 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version wie 1.3.3 angeben" }
 if ($Name -notmatch '^[A-Za-z0-9-]*$') { throw "Name nur aus Buchstaben, Ziffern und -" }
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-# The whole run below normal priority: cargo, rustc, the linker and the test programs inherit it
-# from this process (Windows passes BELOW_NORMAL on to every child started without a class of its
-# own). At normal priority the tests and the build took all 16 threads for about 6 minutes and
-# squeezed the 8 game clients on this PC (23.10.2026: 98 to 100 % CPU during 1.3.243 and 1.3.244).
-# Now the clients (normal) and the tracker (above normal, platform::reading_process_priority) go
-# first, and the release takes what they leave over. The tracker installed in step 4 raises
-# itself again.
+# The whole run below normal on the top three eighths of the processors (threads 10 to 15 of 16,
+# as tools/lowprio.rs gives every cargo run on this PC): cargo, the test programs and their test
+# runs of the tracker inherit both from this process (Windows passes BELOW_NORMAL and the
+# processors on to every child started without its own); rustc goes down to idle through
+# tools/lowprio.rs. At normal priority the tests and the build took all 16 threads for about
+# 6 minutes (23.10.2026: 98 to 100 % CPU during 1.3.243 and 1.3.244). Below normal on all
+# processors was not enough: the game clients in the background run at idle by themselves (only
+# the one in front at normal), so the release still went before them, and the three test runs of
+# the tracker raised themselves above normal (24.10.2026, 1.3.249: up to 100 % CPU, every client
+# lagged). Now 5 of the 8 cores stay free for the clients, the tracker and Windows, and the test
+# runs stay below normal (platform::reading_process_priority). The tracker installed in step 4
+# raises itself and takes all processors again.
+$all = (Get-Process -Id $PID).ProcessorAffinity
+$share = [int64]0
+$bits = @(0..63 | Where-Object { ([int64]$all -shr $_) -band 1 })
+$take = [math]::Max(2, [math]::Floor($bits.Count * 3 / 8) - ([math]::Floor($bits.Count * 3 / 8) % 2))
+if ($bits.Count -ge 4) { $bits[($bits.Count - $take)..($bits.Count - 1)] | ForEach-Object { $share = $share -bor ([int64]1 -shl $_) } } else { $share = [int64]$all }
 (Get-Process -Id $PID).PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
+(Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$share
 # The folder with the checkout, the test data and the build folders: the main checkout's parent,
 # also when this runs in a worktree (whose common git folder is the main checkout's).
 $common = [IO.Path]::GetFullPath((git rev-parse --path-format=absolute --git-common-dir).Trim())
@@ -357,6 +368,9 @@ if (-not $NoInstall) {
     if (Test-Path $alt) { Remove-Item $alt -Force -ErrorAction SilentlyContinue }
     if (Test-Path $exe) { Rename-Item $exe 'Grindwatch.alt.exe' }
     Copy-Item $built $exe
+    # Not below normal on 3 cores like this run, also for a tracker that would keep both.
+    (Get-Process -Id $PID).PriorityClass = [Diagnostics.ProcessPriorityClass]::Normal
+    (Get-Process -Id $PID).ProcessorAffinity = $all
     Start-Process $exe
     Write-Host "Installiert und gestartet: $exe"
 }
