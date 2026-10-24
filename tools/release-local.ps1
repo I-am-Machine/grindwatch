@@ -28,8 +28,8 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version wie 1.3.3 angeben" }
 if ($Name -notmatch '^[A-Za-z0-9-]*$') { throw "Name nur aus Buchstaben, Ziffern und -" }
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-# The whole run below normal on the top three eighths of the processors (threads 10 to 15 of 16,
-# as tools/lowprio.rs gives every cargo run on this PC): cargo, the test programs and their test
+# The whole run below normal on the top quarter of the processors (threads 12 to 15 of 16, as
+# tools/lowprio.rs gives every cargo run on this PC): cargo, the test programs and their test
 # runs of the tracker inherit both from this process (Windows passes BELOW_NORMAL and the
 # processors on to every child started without its own); rustc goes down to idle through
 # tools/lowprio.rs. At normal priority the tests and the build took all 16 threads for about
@@ -37,13 +37,14 @@ Set-Location $repo
 # processors was not enough: the game clients in the background run at idle by themselves (only
 # the one in front at normal), so the release still went before them, and the three test runs of
 # the tracker raised themselves above normal (24.10.2026, 1.3.249: up to 100 % CPU, every client
-# lagged). Now 5 of the 8 cores stay free for the clients, the tracker and Windows, and the test
-# runs stay below normal (platform::reading_process_priority). The tracker installed in step 4
-# raises itself and takes all processors again.
+# lagged). With 5 of the 8 cores free it still stuttered (1.3.250); now 6 stay free for the
+# clients, the tracker and Windows, and the test runs stay below normal
+# (platform::reading_process_priority). The tracker installed in step 4 raises itself and takes
+# all processors again.
 $all = (Get-Process -Id $PID).ProcessorAffinity
 $share = [int64]0
 $bits = @(0..63 | Where-Object { ([int64]$all -shr $_) -band 1 })
-$take = [math]::Max(2, [math]::Floor($bits.Count * 3 / 8) - ([math]::Floor($bits.Count * 3 / 8) % 2))
+$take = [math]::Max(2, [math]::Floor($bits.Count / 4) - ([math]::Floor($bits.Count / 4) % 2))
 if ($bits.Count -ge 4) { $bits[($bits.Count - $take)..($bits.Count - 1)] | ForEach-Object { $share = $share -bor ([int64]1 -shl $_) } } else { $share = [int64]$all }
 (Get-Process -Id $PID).PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
 (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$share
@@ -212,9 +213,14 @@ $testsOk = $LASTEXITCODE -eq 0
 Pop-Location
 $programs = @([IO.File]::ReadAllLines($testLog, $utf8) | ForEach-Object { if ($_ -match '^\s*Executable (.+?) \((.+)\)\s*$') { [pscustomobject]@{ Name = $Matches[1]; Exe = $Matches[2] } } })
 if (-not $programs.Count) { $testsOk = $false }
-# Every test program at once, each with its tests on all cores, as cargo would start them one
-# after another (from the crate's folder); a program that has not ended after 15 minutes hangs
-# and counts as failed. The outputs go into one log, in cargo's form.
+# Every test program at once, each with its tests on all cores this run has, as cargo would start
+# them one after another (from the crate's folder); a program that has not ended after 15 minutes
+# hangs and counts as failed. The outputs go into one log, in cargo's form. Only the tests of the
+# tracker against pictures (tests/market_exe.rs) are not among them: they run the tracker on the
+# clock, and on 3 cores beside the 1,000 tests of the library it read the item window of a store
+# only after 16 to 28 seconds, the store had been gone for more than 8 seconds by then
+# (market_ocr::RELEASE_GAP_SECS) and the row was dropped (four gates red after 1.3.250,
+# 24.10.2026). They run once, on the exe as it goes out (step 2b).
 $runDir = Join-Path $folder "tests-release$suffix"
 Remove-Item -Recurse -Force $runDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $runDir | Out-Null
@@ -235,13 +241,15 @@ function Start-Tests($p, [string]$out) {
     Write-Host "$($p.Name) startet nicht: $why"
     return $null
 }
-$running = @(foreach ($p in $programs) {
-    $out = Join-Path $runDir (($p.Name -replace '[^A-Za-z0-9]+', '_') + '.txt')
-    $proc = Start-Tests $p $out
-    # PowerShell 5.1 knows the exit code only of a process whose handle was taken while it ran.
-    if ($proc) { $null = $proc.Handle }
-    [pscustomobject]@{ Name = $p.Name; Exe = $p.Exe; Proc = $proc; Out = $out }
-})
+function Start-All($list) {
+    @(foreach ($p in $list) {
+        $out = Join-Path $runDir (($p.Name -replace '[^A-Za-z0-9]+', '_') + '.txt')
+        $proc = Start-Tests $p $out
+        # PowerShell 5.1 knows the exit code only of a process whose handle was taken while it ran.
+        if ($proc) { $null = $proc.Handle }
+        [pscustomobject]@{ Name = $p.Name; Exe = $p.Exe; Proc = $proc; Out = $out }
+    })
+}
 # An output file is read while others still hold it: right after a program ended, PowerShell
 # keeps its file open for a moment, and a plain read failed ("von einem anderen Prozess
 # verwendet"); the library's 905 tests went missing from the log of 1.3.176 (they had passed).
@@ -254,29 +262,35 @@ function Read-Shared([string]$path) {
     }
     return $null
 }
-$deadline = (Get-Date).AddMinutes(15)
-foreach ($r in $running) {
-    $left = [Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds)
-    $note = ''
-    if (-not $r.Proc) {
-        $testsOk = $false
-        $note = "`ntest $($r.Name) ... FAILED`n(startete nicht)`n"
-    } elseif (-not $r.Proc.WaitForExit($left)) {
-        cmd /c "taskkill /T /F /PID $($r.Proc.Id) >nul 2>&1"
-        $testsOk = $false
-        $note = "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n"
-    } elseif ($r.Proc.ExitCode -ne 0) {
-        $testsOk = $false
+function Wait-All($running) {
+    $deadline = (Get-Date).AddMinutes(15)
+    $ok = $true
+    foreach ($r in $running) {
+        $left = [Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds)
+        $note = ''
+        if (-not $r.Proc) {
+            $ok = $false
+            $note = "`ntest $($r.Name) ... FAILED`n(startete nicht)`n"
+        } elseif (-not $r.Proc.WaitForExit($left)) {
+            cmd /c "taskkill /T /F /PID $($r.Proc.Id) >nul 2>&1"
+            $ok = $false
+            $note = "`ntest $($r.Name) ... FAILED`n(nach 15 Minuten nicht beendet)`n"
+        } elseif ($r.Proc.ExitCode -ne 0) {
+            $ok = $false
+        }
+        $out = Read-Shared $r.Out
+        $err = Read-Shared "$($r.Out).err"
+        # A program whose result line is not in its output counts as failed: its outcome is unknown.
+        if ($null -eq $out -or $out -notmatch '(?m)^test result: ') {
+            $ok = $false
+            $note += "`ntest $($r.Name) ... FAILED`n(keine Ergebniszeile in seiner Ausgabe $($r.Out))`n"
+        }
+        [IO.File]::AppendAllText($testLog, "     Running $($r.Name) ($($r.Exe))`n" + $out + $err + $note, $utf8)
     }
-    $out = Read-Shared $r.Out
-    $err = Read-Shared "$($r.Out).err"
-    # A program whose result line is not in its output counts as failed: its outcome is unknown.
-    if ($null -eq $out -or $out -notmatch '(?m)^test result: ') {
-        $testsOk = $false
-        $note += "`ntest $($r.Name) ... FAILED`n(keine Ergebniszeile in seiner Ausgabe $($r.Out))`n"
-    }
-    [IO.File]::AppendAllText($testLog, "     Running $($r.Name) ($($r.Exe))`n" + $out + $err + $note, $utf8)
+    $ok
 }
+$exeTest = $programs | Where-Object { $_.Name -match 'market_exe\.rs$' } | ForEach-Object { $_.Exe } | Select-Object -First 1
+if (-not (Wait-All (Start-All @($programs | Where-Object { $_.Name -notmatch 'market_exe\.rs$' })))) { $testsOk = $false }
 Remove-Item Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES, Env:CARGO_MANIFEST_DIR -ErrorAction SilentlyContinue
 $lines = if (Test-Path $testLog) { [IO.File]::ReadAllLines($testLog, $utf8) } else { @() }
 $failed = @($lines | ForEach-Object { if ($_ -match '^test (.+) \.\.\. FAILED$') { $Matches[1] } } | Sort-Object -Unique)
@@ -322,8 +336,9 @@ if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { Undo-Version "$built ist kein Win
 # 2b. The program as it goes out, in the market: the tests of tests/market_exe.rs (built in step
 #     1b) start this exe with market pictures instead of game windows and a market server of
 #     their own; the rows of the store must arrive, also after a start in front of the store and
-#     over a restart. Red: version and tag are taken back, nothing is offered.
-$exeTest = $lines | ForEach-Object { if ($_ -match '^\s*Running tests[\\/]market_exe\.rs \((.+)\)\s*$') { $Matches[1] } } | Select-Object -First 1
+#     over a restart. Red: version and tag are taken back, nothing is offered. One test after
+#     another: each starts the tracker on the clock, and four of them at once on the 2 cores of
+#     this run took 540 instead of 150 seconds and four came out red (24.10.2026).
 if (-not $exeTest -or -not (Test-Path $exeTest)) { Undo-Version "Test der exe (market_exe) nicht gefunden in ${testLog}: nichts angeboten" }
 $exeLog = Join-Path $folder "tests-release-exe$suffix.txt"
 Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
@@ -332,8 +347,8 @@ $env:GRINDWATCH_TEST_EXE = $built
 $env:GRINDWATCH_FIXTURES = $fixtures
 $env:GRINDWATCH_REQUIRE_FIXTURES = '1'
 $env:GRINDWATCH_HOME = $testHome
-Write-Host "Die gebaute exe im Markt (etwa 20 Sekunden), Ausgabe in $exeLog"
-cmd /c "`"$exeTest`" > `"$exeLog`" 2>&1"
+Write-Host "Die gebaute exe im Markt (einige Minuten), Ausgabe in $exeLog"
+cmd /c "`"$exeTest`" --test-threads=1 > `"$exeLog`" 2>&1"
 $exeOk = $LASTEXITCODE -eq 0
 Remove-Item Env:GRINDWATCH_TEST_EXE, Env:GRINDWATCH_HOME, Env:GRINDWATCH_REQUIRE_FIXTURES, Env:GRINDWATCH_FIXTURES -ErrorAction SilentlyContinue
 $exeLines = if (Test-Path $exeLog) { [IO.File]::ReadAllLines($exeLog, $utf8) } else { @() }
