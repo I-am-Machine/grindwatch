@@ -1199,6 +1199,54 @@ fn level_up_cell(c: &CharView) -> (String, Color32) {
     }
 }
 
+/// "Job-Level-Up in" as text, like `level_up_text`: in the character's view the range how early
+/// and late the job level may come, one time in the overview and the game overlay ("short"),
+/// only the upper end where it may come any moment ("< 7 min").
+fn job_up_text(c: &CharView, short: bool) -> Option<String> {
+    let (e, lo, hi) = c.job_eta?;
+    let d = |s: f64| if short { duration_short(s) } else { duration_text(s) };
+    Some(match range_text(lo, hi) {
+        _ if lo < 60.0 => format!("< {}", d((hi / 60.0).ceil() * 60.0)),
+        Some(r) if !short => r,
+        _ => d(e),
+    })
+}
+
+/// Time to the next job level, for the overview and the game overlay: "misst…" while there is no
+/// Job progress per hour yet, "–" while the bar does not move or its fill is not read.
+fn job_up_cell(c: &CharView) -> (String, Color32) {
+    match (job_up_text(c, true), c.job_pct_per_h) {
+        _ if c.max_level => ("–".to_string(), MUTED),
+        (Some(t), _) => (t, TEXT),
+        (None, None) => (tr!("misst…").to_string(), MUTED),
+        (None, Some(_)) => ("–".to_string(), MUTED),
+    }
+}
+
+/// What "Job-Level-Up in" means and how it is calculated.
+fn job_up_tip(c: &CharView) -> String {
+    let mut lines: Vec<String> = vec![tr!("Zeit bis zum nächsten Job-Level.").to_string()];
+    match (c.job_eta, c.job_fill_px, c.job_pct_per_h) {
+        (Some((e, lo, hi)), Some((filled, len)), Some(r)) => {
+            let left = 1.0 - filled as f64 / len.max(1) as f64;
+            lines.push(trf!("Rechnung: {} fehlen am Job-Balken ÷ {} Job pro Stunde = {}.", pct(left), format!("+{}", pct(r / 100.0)), duration_text(e)));
+            lines.push(trf!(
+                "Gefüllt sind {} von {} Pixeln des Job-Balkens. Das Spiel zeigt ihn nur auf einen Pixel genau, darum irgendwann zwischen {} und {}.",
+                filled,
+                len,
+                duration_text(lo),
+                duration_text(hi)
+            ));
+            lines.push(tr!("Das Tempo ist „Job pro Stunde“ dieser Messung. Ein höheres Job-Level braucht mehr Job-EXP: Liegt in der Messung schon ein Job-Level-Up, zählt das schnellere alte Level mit, und die Zeit kann etwas zu kurz sein.").to_string());
+        }
+        _ if c.job_frac.is_some_and(|f| f >= 1.0) => lines.push(tr!("Der Job-Balken ist voll: das höchste Job-Level, das Spiel gibt dort keine Job-EXP mehr.").to_string()),
+        (_, Some(_), Some(_)) => lines.push(tr!("Der Job-Balken wächst gerade nicht, darum keine Zeit.").to_string()),
+        (_, None, Some(_)) => lines.push(tr!("Die Füllung des Job-Balkens ist nicht zu sehen (Fenster darüber oder Ende verdeckt), darum keine Zeit.").to_string()),
+        _ => lines.push(tr!("Rechnung: was am Job-Balken noch fehlt ÷ Job pro Stunde. Kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.").to_string()),
+    }
+    lines.join("\n")
+}
+
 /// Time until the inventory is full for the autohunt, coloured by how soon.
 fn full_cell(c: &CharView) -> (String, Color32) {
     match (c.weight_full_secs, c.weight, c.weight_steady) {
@@ -3196,6 +3244,17 @@ impl App {
             cols[2].label(RichText::new(tr!("Job pro Stunde")).font(reg(12.5)).color(MUTED)).on_hover_text(&job_tip);
             cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT)).on_hover_text(&job_tip);
         });
+        // The job level under the Job progress, in the column of the Job bar.
+        ui.add_space(8.0);
+        let job_up_tip = job_up_tip(c);
+        ui.columns(3, |cols| {
+            cols[2].label(RichText::new(tr!("Job-Level-Up in")).font(reg(12.5)).color(MUTED)).on_hover_text(&job_up_tip);
+            let (value, color) = match job_up_text(c, false) {
+                Some(t) => (t, TEXT),
+                None => job_up_cell(c),
+            };
+            cols[2].label(RichText::new(value).font(semi(17.0)).color(color)).on_hover_text(&job_up_tip);
+        });
         ui.add_space(18.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
         ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, LINE));
@@ -3775,7 +3834,18 @@ impl App {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 15.0), Layout::right_to_left(Align::Center), |ui| {
                     let lv = c.level.map_or(String::new(), |l| format!("Lv {}", l));
                     let p = base_pct(c).map_or(String::new(), |t| format!(" · {}", t));
-                    ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED)).on_hover_text(base_tip(c));
+                    // After the base level's fill the time to the next job level, once there is one;
+                    // a space's width apart, like the parts of the level.
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        if let Some(t) = job_up_text(c, true) {
+                            let tip = job_up_tip(c);
+                            ui.label(RichText::new(t).font(semi(10.5)).color(TEXT)).on_hover_text(&tip);
+                            let dot = if lv.is_empty() && p.is_empty() { "" } else { "· " };
+                            ui.label(RichText::new(format!("{dot}{}", tr!("Job-Level-Up in"))).font(reg(10.5)).color(MUTED)).on_hover_text(&tip);
+                        }
+                        ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED)).on_hover_text(base_tip(c));
+                    });
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         Self::autohunt_tag(ui, c.autohunt);
                         if let Some(m) = &c.map {
@@ -4304,6 +4374,36 @@ mod tests {
         assert_eq!((count.as_str(), sub.as_str()), ("49", "reicht ~16 h"));
         assert!(tip.contains("20 Minuten") && !tip.contains("Gelernt"), "{tip}");
         assert!(tip.contains("Rechnung: 49 Stück ÷ 3 pro Stunde = reicht 16 h 20 min."), "{tip}");
+    }
+
+    /// "Job-Level-Up in": the Job bar left over Job per hour, as the character's view, the
+    /// overview and the overlay show it, and its explanation with the numbers.
+    #[test]
+    fn job_level_up_from_the_job_bar() {
+        let mut c = farmer();
+        assert_eq!(job_up_text(&c, false), None);
+        assert_eq!(job_up_cell(&c), ("misst…".to_string(), MUTED));
+        assert!(job_up_tip(&c).contains("Kommt nach 90 Sekunden Jagd"));
+        // 180 of 421 px at +12,4 % per hour: 57,2 % left, 4:37 h, a pixel (69 s) either way.
+        c.job_frac = Some(180.0 / 421.0);
+        c.job_pct_per_h = Some(12.4);
+        c.job_fill_px = Some((180, 421));
+        c.job_eta = Some((16_618.0, 16_549.0, 16_687.0));
+        assert_eq!(job_up_text(&c, false).as_deref(), Some("4:36–4:38 h"));
+        assert_eq!(job_up_cell(&c), ("4:37 h".to_string(), TEXT));
+        let tip = job_up_tip(&c);
+        assert!(tip.contains("Rechnung: 57,2 % fehlen am Job-Balken ÷ +12,4 % Job pro Stunde = 4 h 37 min.") && tip.contains("Gefüllt sind 180 von 421 Pixeln"), "{tip}");
+        // On the last pixel the job level may come any moment.
+        c.job_eta = Some((60.0, 0.0, 130.0));
+        assert_eq!(job_up_text(&c, false).as_deref(), Some("< 3 min"));
+        assert_eq!(job_up_cell(&c).0, "< 3 min");
+        // A full bar: the highest job level, no Job EXP any more.
+        c.job_eta = None;
+        c.job_frac = Some(1.0);
+        c.job_fill_px = Some((421, 421));
+        c.job_pct_per_h = Some(0.0);
+        assert_eq!(job_up_cell(&c), ("–".to_string(), MUTED));
+        assert!(job_up_tip(&c).contains("das höchste Job-Level"), "{}", job_up_tip(&c));
     }
 
     /// Every value explains its calculation with the character's own numbers.
