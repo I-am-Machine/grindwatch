@@ -1,6 +1,7 @@
 //! The panels on the game windows: one window of the tracker's own per game client, placed
 //! inside that client's window and moving with it. A panel shows what the game itself does not:
-//! EXP/h (also over the last 5 minutes), the time to the next level, Zeny/h and kills per hour, the character's next storage
+//! EXP/h (also over the last 5 minutes), the time to the next level (and to the next job level),
+//! Zeny/h and kills per hour, the character's next storage
 //! run, the potions the autopot drinks with how long they last, and warnings while something is
 //! wrong; each of them can be switched off (`OverlayFields`). HP, SP and the weight are left out,
 //! the game shows them itself. "Kompakt" puts the same in a single line.
@@ -26,7 +27,7 @@
 //! view. A second click within `RESET_CONFIRM` confirms it; until then the arrow is lit, and a
 //! tip of ours under it (the calculator button's tip window) says what the click does.
 
-use super::super::{level_up_text, run_when_at, zeny_tiny};
+use super::super::{job_up_cell, level_up_text, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
 use super::{arrows_cell, conv_cell, duration_short, full_status, inv_hint, inv_short, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
@@ -58,9 +59,10 @@ const FULL_W: f32 = 304.0;
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
 /// The figures at the top, label over value: EXP/h (the most important, wider and larger), time to
-/// the level-up, Zeny/h, kills per hour, and EXP/h of the last 5 minutes. The first four together
-/// are as wide as the card inside its padding; the fifth widens the card (see `card_width`).
-const STAT_W: [f32; 5] = [88.0, 64.0, 60.0, 72.0, 78.0];
+/// the level-up, Zeny/h, kills per hour, EXP/h of the last 5 minutes, and the time to the job
+/// level-up. The first four together are as wide as the card inside its padding; the others widen
+/// the card (see `card_width`).
+const STAT_W: [f32; 6] = [88.0, 64.0, 60.0, 72.0, 78.0, 86.0];
 const STAT_GAP: f32 = 4.0;
 const STATS_H: f32 = 31.0;
 /// Space around the line under the figures.
@@ -245,8 +247,8 @@ impl Panel {
 }
 
 /// The figures: EXP/h (the last 15 minutes) and beside it the last 5 minutes, time to the
-/// level-up, Zeny/h and kills per hour (the count while there is no rate yet). Out of the game
-/// (character select) the values are from before: muted.
+/// level-up and to the job level-up, Zeny/h and kills per hour (the count while there is no rate
+/// yet). Out of the game (character select) the values are from before: muted.
 fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     // At the highest level no EXP comes: nothing is being measured.
     let exp = match c.base_per_h {
@@ -287,14 +289,15 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
         (f.exp, stat(0, "EXP/h", exp)),
         (f.exp_short, stat(4, tr!("EXP/h 5 Min"), short)),
         (f.level_up, stat(1, tr!("Level-Up in", "Overlay"), level_up)),
+        (f.job_up, stat(5, tr!("Job-Level-Up in", "Overlay"), job_up_cell(c))),
         (f.zeny, stat(2, "Zeny/h", zeny)),
         (f.kills, stat(3, kills_label, kills)),
     ];
     all.into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect()
 }
 
-/// Width of the card: the figures switched on share the room inside its padding, all five need
-/// more than the usual width.
+/// Width of the card: the figures switched on share the room inside its padding, five or six
+/// need more than the usual width.
 fn card_width(stats: &[Stat]) -> f32 {
     (stats.iter().map(|s| s.width).sum::<f32>() + 2.0 * PAD_X).max(FULL_W)
 }
@@ -1685,15 +1688,16 @@ mod tests {
                 }
             };
             // The figures, label over value.
-            let stat_values: [&[&str]; 5] = [
+            let stat_values: [&[&str]; 6] = [
                 &["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING],
                 &["9:59 h", "123 h", "< 16 min", "≈ 9:59 h", MEASURING],
                 &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING],
                 &["12.345", "1.412"],
                 &["≈ 88,8 Mio", "≈ 8,88 Mio", "888k", MEASURING],
+                &["9:59 h", "123 h", "< 16 min", MEASURING],
             ];
-            let stat_labels: [&[&str]; 5] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"], &["EXP/h 5 Min"]];
-            for k in 0..5 {
+            let stat_labels: [&[&str]; 6] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"], &["EXP/h 5 Min"], &["Job-Level-Up in"]];
+            for k in 0..6 {
                 let room = STAT_W[k] - STAT_GAP;
                 for l in stat_labels[k] {
                     fits(l, w(l, reg(F_STAT_LABEL)), room);
@@ -1749,7 +1753,8 @@ mod tests {
                 fits(tr_ctx_in(l, "Overlay", "Level-Up in").to_string(), reg(F_STAT_LABEL), STAT_W[1] - STAT_GAP);
                 fits(t("Party-Kills/h"), reg(F_STAT_LABEL), STAT_W[3] - STAT_GAP);
                 fits(t("EXP/h 5 Min"), reg(F_STAT_LABEL), STAT_W[4] - STAT_GAP);
-                for k in 1..5 {
+                fits(tr_ctx_in(l, "Overlay", "Job-Level-Up in").to_string(), reg(F_STAT_LABEL), STAT_W[5] - STAT_GAP);
+                for k in 1..6 {
                     fits(t("misst…"), semi(F_STAT), STAT_W[k] - STAT_GAP);
                 }
                 fits(t("misst…"), semi(F_EXP), STAT_W[0] - STAT_GAP);
@@ -1852,6 +1857,33 @@ mod tests {
         let no_short = OverlayFields { exp_short: false, ..some };
         assert_eq!(stats(&c, &no_short).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "Kills/h"]);
         assert_eq!(warnings(&c), vec![("In der Char-Auswahl seit 22:41".to_string(), WARN)]);
+    }
+
+    #[test]
+    fn job_level_up_is_a_figure_of_its_own() {
+        let mut c = char_view();
+        // Off at first: a panel of an earlier version stays as it was.
+        let all = OverlayFields::default();
+        assert!(!all.job_up && stats(&c, &all).iter().all(|s| s.label != "Job-Level-Up in"));
+        let job = OverlayFields { job_up: true, ..all };
+        let at = |c: &CharView| stats(c, &job).into_iter().find(|s| s.label == "Job-Level-Up in").expect("Job-Level-Up in");
+        // Right after the time to the base level, in its own column.
+        let labels: Vec<&str> = stats(&c, &job).iter().map(|s| s.label).collect();
+        assert_eq!(labels[..4], ["EXP/h", "EXP/h 5 Min", "Level-Up in", "Job-Level-Up in"]);
+        assert_eq!((at(&c).value.as_str(), at(&c).color, at(&c).width), (MEASURING, MUTED, STAT_W[5]));
+        // 266 of 421 px at +12,4 % per hour: 2:58 h; one time, the range is in the character's view.
+        c.job_pct_per_h = Some(12.4);
+        c.job_fill_px = Some((266, 421));
+        c.job_eta = Some((10_690.0, 10_276.0, 11_104.0));
+        assert_eq!((at(&c).value.as_str(), at(&c).color), ("2:58 h", TEXT));
+        // On the last pixel: it may come any moment.
+        c.job_eta = Some((60.0, 0.0, 130.0));
+        assert_eq!(at(&c).value, "< 3 min");
+        // A bar that does not move (the highest job level): "–".
+        c.job_eta = None;
+        assert_eq!((at(&c).value.as_str(), at(&c).color), ("–", MUTED));
+        // Six figures widen the card by the job's column.
+        assert_eq!(card_width(&stats(&c, &job)), FULL_W + STAT_W[4] + STAT_W[5]);
     }
 
     fn run(from: f64, until: f64, chars: &[&str]) -> Run {

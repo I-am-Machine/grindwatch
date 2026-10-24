@@ -563,6 +563,11 @@ pub struct CharView {
     pub base_hidden: bool,
     pub job_frac: Option<f64>,
     pub job_pct_per_h: Option<f64>,
+    /// The Job bar's (filled, length) pixels while its fill is read.
+    pub job_fill_px: Option<(u32, u32)>,
+    /// "Job-Level-Up in" (see `job_eta`): seconds, and how early and how late the job level may
+    /// come.
+    pub job_eta: Option<(f64, f64, f64)>,
     pub eta_secs: Option<f64>,
     /// How early and how late the level may come (see `LevelEta`), corrected like `eta_secs`.
     pub eta_range: Option<(f64, f64)>,
@@ -2668,6 +2673,21 @@ fn job_rate(st: &Stats, ptable: &ExpTable, lines_live: bool, enough: bool, now: 
     } else {
         st.job_steps.rate(need(ptable, st.job_level)? as f64, now)
     }
+}
+
+/// "Job-Level-Up in": the part of the Job bar still empty over the Job progress per hour
+/// (`pct_per_h`, per cent of a job level, as "Job pro Stunde" shows it), in seconds. The bar
+/// shows its fill to a whole pixel (`filled` of `len`), and whether the game rounds the part of a
+/// pixel up or down is not known (as for the Base bar, see `Stats::level_eta`), so the level may
+/// come one pixel's time earlier or later: (time, earliest, latest). Nothing while the bar does
+/// not move, and nothing for a full bar: the highest job level, where the game gives no Job EXP.
+fn job_eta(filled: u32, len: u32, pct_per_h: f64) -> Option<(f64, f64, f64)> {
+    if !(pct_per_h > 0.0 && pct_per_h.is_finite()) || filled >= len {
+        return None;
+    }
+    let secs = |px: u32| px as f64 / len as f64 * 100.0 / pct_per_h * 3600.0;
+    let left = len - filled;
+    Some((secs(left), secs(left - 1), secs(left + 1)))
 }
 
 /// Readings a bar length needs to count as a frame column seen, not a one-off.
@@ -7900,6 +7920,8 @@ impl Engine {
             need_lv.and_then(|n| st.steps.rate(n as f64, now))
         };
         let job_pct_per_h = job_rate(st, &self.ptable, lines_live, enough, now);
+        let job_fill_px = st.bars.and_then(|b| b.job.map(|f| ((f * b.len as f64).round() as u32, b.len)));
+        let job_eta = job_fill_px.zip(job_pct_per_h).filter(|_| !c.max_level).and_then(|((filled, len), r)| job_eta(filled, len, r));
         let base_frac = st.bars.and_then(|b| b.base);
         // While the end of the fill is covered, the last visible fill carried forward with the
         // EXP counted since.
@@ -8232,6 +8254,8 @@ impl Engine {
             base_hidden: st.bars.map_or(false, |b| b.base.is_none()),
             job_frac: st.bars.and_then(|b| b.job),
             job_pct_per_h,
+            job_fill_px,
+            job_eta,
             eta_secs: eta,
             eta_range: level_eta.as_ref().map(|e| (e.lo * level_factor, e.hi * level_factor)),
             eta_exp_wide: level_eta.as_ref().is_some_and(|e| e.wide()),
@@ -9977,6 +10001,22 @@ mod tests {
         assert!(over_active > 2.0 * want, "{over_active} zu {want}");
         // With EXP lines the session's pauses are real, and the rate is the total over its time.
         assert_eq!(job_rate(&st, &ptable, true, true, t), Some(over_active));
+    }
+
+    #[test]
+    fn job_level_up_is_the_bar_left_over_job_per_hour() {
+        // 266 of 421 px at +12,4 % per hour: 155 px left, 36,8 % of the level, 2,97 hours.
+        let (t, lo, hi) = job_eta(266, 421, 12.4).expect("Zeit");
+        assert!((t - 155.0 / 421.0 / 0.124 * 3600.0).abs() < 1e-6, "{t}");
+        // The fill is known to a pixel: one pixel of 421 is 69 seconds at this pace, either way.
+        let px = 1.0 / 421.0 / 0.124 * 3600.0;
+        assert!((t - lo - px).abs() < 1e-6 && (hi - t - px).abs() < 1e-6, "{lo} {t} {hi}");
+        // On the last pixel the level may come any moment.
+        assert_eq!(job_eta(420, 421, 12.4).map(|e| e.1), Some(0.0));
+        // A bar that does not move, or a full one (the highest job level, no Job EXP): no time.
+        assert_eq!(job_eta(266, 421, 0.0), None);
+        assert_eq!(job_eta(266, 421, f64::INFINITY), None);
+        assert_eq!(job_eta(421, 421, 12.4), None);
     }
 
     /// A battle log that delivers a line of 1000 base EXP every 30 seconds (120 000 per hour),

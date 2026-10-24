@@ -725,6 +725,7 @@ impl App {
                         (&mut f.exp, "EXP/h"),
                         (&mut f.exp_short, tr!("EXP/h 5 Min")),
                         (&mut f.level_up, tr!("Level-Up")),
+                        (&mut f.job_up, tr!("Job-Level-Up")),
                         (&mut f.zeny, "Zeny/h"),
                         (&mut f.kills, "Kills"),
                         (&mut f.run, tr!("Entleeren")),
