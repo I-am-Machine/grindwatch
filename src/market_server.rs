@@ -4400,11 +4400,16 @@ mod tests {
             let reply = market_net::post_packed(&to, &[], &body, Duration::from_secs(60), Some(RATE), &pacer, true).unwrap();
             (reply.status, t.elapsed())
         });
-        while s.shared.debug_bodies.load(Ordering::SeqCst) == 0 {
-            assert!(t.elapsed() < Duration::from_secs(10) && !sending.is_finished(), "the body comes");
-            std::thread::sleep(Duration::from_millis(5));
+        // Piece by piece only through WinHTTP: the Linux transport (`ureq`, the tests on the build
+        // VM) waits the whole pace and then sends at once, so the body is seen coming on Windows only.
+        #[cfg(windows)]
+        {
+            while s.shared.debug_bodies.load(Ordering::SeqCst) == 0 {
+                assert!(t.elapsed() < Duration::from_secs(10) && !sending.is_finished(), "the body comes");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(s.shared.conns.load(Ordering::SeqCst), 0, "a debug body coming holds no place of the prices");
         }
-        assert_eq!(s.shared.conns.load(Ordering::SeqCst), 0, "a debug body coming holds no place of the prices");
         let (status, took) = sending.join().unwrap();
         assert_eq!(status, 200);
         let paced = Duration::from_secs_f64(packed as f64 / RATE as f64) - crate::debugreq::AHEAD;
@@ -5497,17 +5502,22 @@ mod tests {
         std::fs::create_dir_all(&got_dir).unwrap();
         let got = update::download(&r, &got_dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
         assert_eq!(std::fs::read(&got).unwrap(), exe);
-        let log = dir.join("zugriffe").join(format!("{}.csv", chrono::Local::now().format("%Y-%m")));
-        let t = Instant::now();
-        let sent = loop {
-            let text = std::fs::read_to_string(&log).unwrap_or_default();
-            let lines: Vec<&str> = text.lines().filter(|l| l.contains("/download/Grindwatch.exe;")).collect();
-            if lines.len() >= 2 || t.elapsed() > Duration::from_secs(5) {
-                break lines.last().map(|l| l.split(';').nth(5).unwrap().parse::<usize>().unwrap());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        assert!(sent.is_some_and(|b| b * 4 < exe.len()), "the tracker's download crossed the line packed: {sent:?} of {} bytes", exe.len());
+        // The tracker's own download goes packed through WinHTTP; the Linux transport (`ureq`, the
+        // tests on the build VM) asks for nothing packed, so this holds on Windows only.
+        #[cfg(windows)]
+        {
+            let log = dir.join("zugriffe").join(format!("{}.csv", chrono::Local::now().format("%Y-%m")));
+            let t = Instant::now();
+            let sent = loop {
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().filter(|l| l.contains("/download/Grindwatch.exe;")).collect();
+                if lines.len() >= 2 || t.elapsed() > Duration::from_secs(5) {
+                    break lines.last().map(|l| l.split(';').nth(5).unwrap().parse::<usize>().unwrap());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(sent.is_some_and(|b| b * 4 < exe.len()), "the tracker's download crossed the line packed: {sent:?} of {} bytes", exe.len());
+        }
         srv.stop();
         let _ = std::fs::remove_dir_all(&got_dir);
         let _ = std::fs::remove_dir_all(&dir);

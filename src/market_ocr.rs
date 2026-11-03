@@ -16319,8 +16319,6 @@ mod search_tests {
         assert_eq!(search_kind(&crop, scan.head), Some(StoreKind::Vending));
     }
 
-    /// Windows OCR as the tracker runs it on the market's pictures (`engine::market_scan`).
-    #[cfg(windows)]
     /// The OCR glued the price, garbled past its digits, to the name of the row (Petrov,
     /// 16.10.2026 1014444: "Nordfeld Soldier's Arm agg,ggg Z" for 399,999 z): the name stays, the
     /// price comes from the pixels. Three of the store's nine rows went missing before.
@@ -16341,6 +16339,8 @@ mod search_tests {
         }
     }
 
+    /// Windows OCR as the tracker runs it on the market's pictures (`engine::market_scan`).
+    #[cfg(windows)]
     fn windows_ocr() -> Option<impl FnMut(&Rgba) -> Option<Vec<TextLine>>> {
         use crate::Ocr;
         crate::win::ocr::init_thread();
