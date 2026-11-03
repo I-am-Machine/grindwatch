@@ -422,6 +422,51 @@ en: weight over 90%: no more skills
 fr: poids au-dessus de 90 % : plus de compétences
 es: peso por encima del 90 %: sin habilidades
 
+de: {} HP verloren, {} pro Sekunde
+en: {} HP lost, {} per second
+fr: {} HP perdus, {} par seconde
+es: {} HP perdidos, {} por segundo
+
+de: größter Einbruch {} HP in {} s
+en: biggest drop {} HP in {} s
+fr: plus forte chute {} HP en {} s
+es: mayor caída {} HP en {} s
+
+de: {} bis zum Tod ({} s lang gesehen)
+en: {} until death (seen for {} s)
+fr: {} jusqu'à la mort (vu pendant {} s)
+es: {} hasta la muerte (visto durante {} s)
+
+de: {} bis {} s vor dem Tod ({} s lang gesehen)
+en: {} until {} s before death (seen for {} s)
+fr: {} jusqu'à {} s avant la mort (vu pendant {} s)
+es: {} hasta {} s antes de la muerte (visto durante {} s)
+
+de: kein Stun, Frozen oder Sleep gesehen
+en: no Stun, Frozen or Sleep seen
+fr: ni Stun, ni Frozen, ni Sleep vu
+es: sin Stun, Frozen ni Sleep a la vista
+
+de: Kampflog der letzten {} s: {} Treffer, {} Schaden: {}
+en: battle log of the last {} s: {} hits, {} damage: {}
+fr: journal de combat des {} dernières s : {} coups, {} dégâts : {}
+es: registro de combate de los últimos {} s: {} golpes, {} de daño: {}
+
+de: {} {}× zusammen {} (größter {})
+en: {} {}× together {} (biggest {})
+fr: {} {}× au total {} (le plus fort {})
+es: {} {}× en total {} (el mayor {})
+
+de: {} 1× {}
+en: {} 1× {}
+fr: {} 1× {}
+es: {} 1× {}
+
+de: {} weitere Monster
+en: {} more monsters
+fr: {} autres monstres
+es: {} monstruos más
+
 de: Tot
 en: Dead
 fr: Mort

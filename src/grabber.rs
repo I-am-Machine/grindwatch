@@ -461,14 +461,15 @@ impl Grabber {
     ) -> Option<R> {
         // A stretched window: the part undone first, like every other picture of it, but with
         // no shift measured (`Stretch::grab_unmeasured`): the kill counter looks for the monster
-        // bars over the world several times a second.
+        // bars over the world several times a second. Undone, the bar colours are looked for
+        // with a little slack (`Pixels::tolerant`).
         let held = {
             let map = self.stretch.lock().unwrap();
             map.get(&id).map(|s| (s.stretch, s.shifts.clone()))
         };
         if let Some((s, known)) = held {
             let img = s.grab_unmeasured(x, y, w, h, Some(&known), |ox, oy, ow, oh| self.grab_raw(id, ox as i32, oy as i32, ow, oh))?;
-            return Some(f(Pixels::packed(&img.data, img.w, img.h, false)));
+            return Some(f(Pixels::packed(&img.data, img.w, img.h, false).tolerant()));
         }
         #[cfg(windows)]
         {

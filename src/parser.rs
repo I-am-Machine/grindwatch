@@ -119,7 +119,7 @@ fn opt_regex(s: &str, what: &str) -> Result<Option<Regex>, String> {
 
 /// A lowercase letter without its accent ("é" "e", "ı" "i"), as the messages in `RO_LINES` are
 /// written; OCR reads the accents now and then and leaves them out at other times.
-fn plain(c: char) -> char {
+pub(crate) fn plain(c: char) -> char {
     match c {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
         'ç' => 'c',

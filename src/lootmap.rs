@@ -79,6 +79,26 @@ fn book() -> &'static Book {
     B.get_or_init(|| Book::new(TABLE))
 }
 
+/// The names of the monsters of the table, each once, champions ("C2 HIGH ORC", the table's own
+/// name for a stronger copy, not what the game prints) left out.
+pub fn monster_names() -> &'static [&'static str] {
+    static N: OnceLock<Vec<&'static str>> = OnceLock::new();
+    N.get_or_init(|| {
+        let mut names: Vec<&'static str> = TABLE
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split('\t').nth(1))
+            .filter(|n| {
+                let b = n.as_bytes();
+                !(b.len() > 3 && b[0] == b'C' && (b'1'..=b'5').contains(&b[1]) && b[2] == b' ')
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    })
+}
+
 /// Lower case ASCII letters and digits, single spaces: how item names are compared.
 pub fn key(s: &str) -> String {
     s.chars()
