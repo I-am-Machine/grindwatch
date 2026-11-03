@@ -37,6 +37,18 @@ Umlaute in den Notizen: Bis 1.3.57 kamen die Notizen bei den Spielern als „H�
 
 Zwei Läufe gleichzeitig: Am 17.10.2026 starteten drei Sessions innerhalb von 18 Sekunden 1.3.158. Alle Läufe teilten sich die Temp-Datei für den eigenen Git-Index (`%TEMP%\grindwatch-release-index`); das Ende des einen löschte sie mitten im anderen, der committete einen leeren Stand als „Version 1.3.158“, und `git tag -f` setzte das Tag darauf (ausgeliefert wurde nichts, die Builds scheiterten). Seit 1.3.163 hat jeder Lauf eigene Temp-Dateien (`grindwatch-release-<PID>-…`), der Versions-Commit darf nur `Cargo.toml` und `Cargo.lock` ändern (sonst Abbruch vor dem Commit), und das Tag wird angelegt, bevor sich Zweig oder Ordner ändern, nie über ein vorhandenes: Gibt es `v<Version>` schon, bricht der zweite Lauf mit „gibt es schon“ ab, ohne etwas zu ändern. Bricht ein Lauf nach dem Tag ab (Build fehlgeschlagen), bleibt das Tag stehen: die nächste Nummer nehmen, oder das Tag löschen, solange `version.txt` die Nummer noch nicht nennt.
 
+## Release auf der VM (seit 3.11.2026)
+
+Seit der Marktserver auf der Linux-VM läuft (docs/marktserver.md, „Auf der Linux-VM“), wird dort auch gebaut und getestet, nichts mehr auf dem Spiele-PC (Builds neben den Clients ließen sie abstürzen):
+
+```
+ssh grindwatch-vm 'cd /root/grindwatch && tools/vm/release.sh 1.3.255'
+```
+
+Das Skript tut, was `release-local.ps1` am PC tut: Versions-Commit (nur `Cargo.toml`/`Cargo.lock`) und Tag (die Sperre, nie über ein vorhandenes), dann das Test-Gate `tools/vm/vm-gate.sh` (alle Testprogramme mit Bildern und `data.grf`, etwa 5 Minuten warm), dann der Windows-Build (`--target x86_64-pc-windows-gnu`, rund 7 Minuten), dann die Dateien nach `/srv/grindwatch/release` (Quell-Zip, exe, Prüfsumme, Notizen, zuletzt `version.txt`); der Server dort bietet die Version binnen 2 Sekunden an. Rot nimmt Version und Tag zurück. Vorher den Stand per Bundle zur VM bringen (`git bundle create …`, `scp`, dort `git fetch`/`merge --ff-only`; die VM hat kein GitHub).
+
+Was dort nicht läuft: `tests/market_exe.rs` (echte Windows-OCR auf der gebauten exe). An seine Stelle tritt der Tracker des Betreibers auf dem PC: Er installiert die Version zuerst (Download von der VM, gedrosselt, dann wie `release-local.ps1` Schritt 4: alte exe nach `Grindwatch.alt.exe`, neue an ihre Stelle, starten), und läuft sein Fenster sie eine Minute ohne Programmfehler, meldet seine Update-Leitung das der VM (`window=`, `betreiber.json`), und erst dann geht sie an die Spieler mit automatischem Update (`X-Grindwatch-Tested`). Für die erste Version von der VM, die noch kein Tracker so meldet, `release/getestet.txt` von Hand.
+
 ## Früher: GitHub (gesperrt)
 
 `version` in `Cargo.toml` (und `Cargo.lock`) erhöhen, committen, auf `main` pushen. Der Workflow `.github/workflows/release.yml` sieht, dass es zu dieser Version noch kein Release gibt, baut die exe, legt das Release `v<version>` mit `Grindwatch.exe` und `.sha256` an (Notizen: Commit-Titel seit dem letzten Tag) und legt dieselben zwei Dateien auf `gh-pages` für die Downloadseite. Ab dann zeigt jeder laufende Tracker den Update-Knopf (spätestens nach 6 Stunden oder sofort mit „Nach Updates suchen“ bzw. Neustart). Pushes ohne neue Version bauen nichts.
