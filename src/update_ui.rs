@@ -345,7 +345,7 @@ impl App {
         self.auto_toggle(ui);
         ui.add_space(6.0);
         self.diagnostics_toggle(ui);
-        self.update.donate_footer(ui);
+        self.donate_footer(ui);
     }
 
     /// In the footer, after the switches: "Spenden". A click opens a small window with the bank
