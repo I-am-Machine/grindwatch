@@ -5978,7 +5978,7 @@ mod tests {
         srv.shared.operator_line("b382af6668ba9c4b", "9.9.9", Duration::from_secs(60));
         assert_eq!(srv.shared.tested_by_operator(now).as_deref(), Some("9.9.9"));
         assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
-        assert_eq!(srv.shared.tested_by_operator(now + OPERATOR_FRESH), None, "the tracker closed since");
+        assert_eq!(srv.shared.tested_by_operator(Instant::now() + OPERATOR_FRESH), None, "the tracker closed since");
         // Over the line itself, as the tracker sends it: the answer names the version as tested.
         let url = format!("http://{}/api/v1/update/wait?have=9.9.9&tested=&mine=9.9.9&install=b382af6668ba9c4b&auto=1&debug=0&window=61", srv.addr());
         let r = market_net::get(&url, &[], Duration::from_secs(70)).unwrap();
