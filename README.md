@@ -20,6 +20,8 @@ Im Spiel: Fenstermodus, das Charakterfenster offen (kleine Zeile oder großes �
 
 In Telegram bei **@BotFather** mit `/newbot` einen eigenen Bot anlegen und den Token, den BotFather schickt, im Tracker beim Papierflieger oben einfügen. Dann deinem Bot `/start` schicken und im Tracker auf **Verbinden** klicken; der Tracker führt dich Schritt für Schritt durch.
 
+Auch Verkaufsstände (seit 1.3.258): Hat ein Char seinen Verkaufsstand eröffnet (der Tracker liest das Setup-Fenster und die Eröffnung), zeigt die Übersicht „Verkaufsstand offen seit …“, und bricht die Verbindung ab oder fliegt der Client aus dem Spiel, kommt die Meldung dazu, wie bei einem jagenden Char.
+
 ## Benachrichtigungen per WhatsApp
 
 Geht über den kostenlosen Dienst CallMeBot (nur für den privaten Gebrauch, nur Text): die Nummer **+34 644 26 33 77** im Handy speichern und ihr in WhatsApp `I allow callmebot to send me messages` schicken. Die Antwort enthält deinen Key. Im Tracker bei der grünen WhatsApp-Sprechblase oben (neben dem Papierflieger) deine eigene Nummer mit Ländervorwahl (`+49 …`) und den Key eintragen und auf **Verbinden** klicken; es kommt eine Testnachricht. Telegram und WhatsApp gehen auch gleichzeitig.
