@@ -4,11 +4,17 @@
     python tools/spieler.py zan --tage 3
 
 Finds the installations whose trackers named that character (case ignored, part of a name is
-enough) in what they sent to this PC's market server, and lists per installation: its version
-and auto-update (database), the characters it named, and its newest debug data: the logs
+enough) in what they sent to the market server, and lists per installation: its version and
+auto-update (database), the characters it named, and its newest debug data: the logs
 (protokoll-meldungen), the diagnostic pictures with their sheets (diagnose-meldungen), the name,
-market, map and loot reports, and the store rows its characters read. Reads only; the database
-is opened read-only while the server runs.
+market, map and loot reports, and the store rows its characters read. Reads only.
+
+Since 3.11.2026 the market server runs on the Linux VM (`ssh grindwatch-vm`, data in
+/srv/grindwatch, docs/marktserver.md "Auf der Linux-VM"), so the data lives there: this script
+first fetches what the last `--tage` days brought into a cache on this PC
+(%APPDATA%\\Grindwatch\\vm-cache: only files missing or changed, through one `tar` over ssh; a
+fresh copy of the database every run, 20 MB) and then reads the cache like the folders before.
+`--lokal` reads this PC's own folders instead (what the server here collected up to 29.10.2026).
 
 When the user names a player with a problem, this is the first look: what the player's own
 tracker saw, before any theory.
@@ -25,28 +31,98 @@ pictures take about a quarter of an hour, several trackers asked at once longer:
     python tools/spieler.py Zantetzu --beenden
     python tools/spieler.py alle --anfordern 1          (every tracker, sparingly)
 
-The wishes live in fehlersuche.json next to the database (installation -> end, local time).
+The wishes live in fehlersuche.json next to the database (installation -> end, local time): on
+the VM, written there over ssh (the server reads the file again as soon as it changes).
 """
 
 import argparse
 import datetime
+import io
 import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
+import tarfile
 
-ROOT = os.path.join(os.environ.get("APPDATA", ""), "Grindwatch")
+PC_ROOT = os.path.join(os.environ.get("APPDATA", ""), "Grindwatch")
+CACHE = os.path.join(PC_ROOT, "vm-cache")
+VM = "grindwatch-vm"
+VM_HOME = "/srv/grindwatch"
 REPORT_DIRS = ["namen-meldungen", "markt-meldungen", "map-meldungen", "loot-meldungen"]
-WISHES = os.path.join(ROOT, "fehlersuche.json")
+DAY_DIRS = ["protokoll-meldungen", "diagnose-meldungen"]
 TIME = "%Y-%m-%d %H:%M"
+
+# Set by main: the folder read (the cache, or this PC's own folder with --lokal), and whether
+# the wishes live on the VM.
+ROOT = CACHE
+ON_VM = True
+
+
+def ssh(command, stdin=None, timeout=600):
+    """Runs `command` on the VM; stdout as bytes. Raises on a failure with the VM's words."""
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", VM, command],
+                       input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"ssh {VM}: {r.stderr.decode('utf-8', 'replace').strip() or 'Fehler ' + str(r.returncode)}")
+    return r.stdout
+
+
+def sync_from_vm(days):
+    """Fetches the last `days` days of the server's folders from the VM into the cache (files
+    missing here or changed there), and a fresh copy of the database."""
+    cut = (datetime.date.today() - datetime.timedelta(days=days - 1)).isoformat()
+    dirs = " ".join(DAY_DIRS + REPORT_DIRS)
+    listing = ssh(f"cd {VM_HOME} && find {dirs} -type f -newermt '{cut} 00:00' -printf '%p\\t%s\\t%T@\\n' 2>/dev/null; true")
+    need = []
+    seen = 0
+    for line in listing.decode("utf-8", "replace").splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3 or ".." in parts[0].split("/"):
+            continue
+        path, size, mtime = parts[0], int(parts[1]), float(parts[2])
+        seen += 1
+        local = os.path.join(ROOT, *path.split("/"))
+        try:
+            st = os.stat(local)
+            if st.st_size == size and abs(st.st_mtime - mtime) < 2:
+                continue
+        except OSError:
+            pass
+        need.append(path)
+    got = 0
+    if need:
+        data = ssh(f"cd {VM_HOME} && tar cf - --null -T -", stdin=b"\0".join(p.encode("utf-8") for p in need) + b"\0", timeout=3600)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            members = [m for m in tar.getmembers() if m.isfile() and not m.name.startswith(("/", "..")) and ".." not in m.name.split("/")]
+            os.makedirs(ROOT, exist_ok=True)
+            tar.extractall(ROOT, members=members, filter="data")
+            got = sum(m.size for m in members)
+    # The database as it is now, through a consistent copy made on the VM.
+    db = ssh("python3 -c \"import sqlite3; s=sqlite3.connect('file:" + VM_HOME + "/markt.sqlite?mode=ro', uri=True); "
+             "d=sqlite3.connect('/tmp/markt-spieler.sqlite'); s.backup(d); d.close(); s.close()\" && cat /tmp/markt-spieler.sqlite && rm -f /tmp/markt-spieler.sqlite")
+    os.makedirs(ROOT, exist_ok=True)
+    tmp = os.path.join(ROOT, "markt.sqlite.neu")
+    with open(tmp, "wb") as f:
+        f.write(db)
+    os.replace(tmp, os.path.join(ROOT, "markt.sqlite"))
+    print(f"Von der VM: {len(need)} von {seen} Dateien der letzten {days} Tage geholt ({got / 1e6:.1f} MB), Datenbank {len(db) / 1e6:.1f} MB, Cache {ROOT}")
+
+
+def wishes_path():
+    return os.path.join(ROOT, "fehlersuche.json")
 
 
 def load_wishes():
     """fehlersuche.json without the searches that are over."""
     try:
-        with open(WISHES, encoding="utf-8-sig") as f:
-            wishes = json.load(f)
+        if ON_VM:
+            text = ssh(f"cat {VM_HOME}/fehlersuche.json 2>/dev/null; true").decode("utf-8-sig", "replace")
+        else:
+            with open(wishes_path(), encoding="utf-8-sig") as f:
+                text = f.read()
+        wishes = json.loads(text) if text.strip() else {}
     except (OSError, ValueError):
         return {}
     now = datetime.datetime.now()
@@ -61,10 +137,18 @@ def load_wishes():
 
 
 def save_wishes(wishes):
-    tmp = WISHES + ".neu"
+    text = json.dumps(wishes, indent=2) + "\n"
+    if ON_VM:
+        # Written whole and then put in place, so the server never reads half a file; the file
+        # stays the server user's.
+        ssh("python3 -c \"import os,sys; p='" + VM_HOME + "/fehlersuche.json'; t=p+'.neu'; d=sys.stdin.buffer.read(); "
+            "open(t,'wb').write(d); os.replace(t,p)\" && chown grindwatch:grindwatch " + VM_HOME + "/fehlersuche.json && chmod 644 " + VM_HOME + "/fehlersuche.json",
+            stdin=text.encode("utf-8"))
+        return
+    tmp = wishes_path() + ".neu"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(wishes, f, indent=2)
-    os.replace(tmp, WISHES)
+        f.write(text)
+    os.replace(tmp, wishes_path())
 
 
 def wish_of(wishes, install):
@@ -117,6 +201,7 @@ def names_in_logs(day_dir):
 
 
 def main():
+    global ROOT, ON_VM
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
@@ -125,7 +210,10 @@ def main():
     ap.add_argument("--anfordern", type=float, nargs="?", const=2.0, metavar="STUNDEN",
                     help="Diagnose-Daten dieser Installationen anfordern (Standard 2 Stunden)")
     ap.add_argument("--beenden", action="store_true", help="die Fehlersuche bei ihnen beenden")
+    ap.add_argument("--lokal", action="store_true", help="die Ordner dieses PCs lesen (Server bis 29.10.2026), nicht die VM")
     a = ap.parse_args()
+    if a.lokal:
+        ROOT, ON_VM = PC_ROOT, False
     want = a.name.lower()
     if want == "alle" and (a.anfordern or a.beenden):
         wishes = load_wishes()
@@ -137,6 +225,12 @@ def main():
             print(f"Alle Tracker senden ihre Diagnose-Daten bis {wishes['alle']}.")
         save_wishes(wishes)
         return
+    if ON_VM:
+        try:
+            sync_from_vm(a.tage)
+        except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+            print(f"Die VM ist nicht erreichbar ({e}); mit --lokal liest das Skript die Ordner dieses PCs.")
+            sys.exit(1)
 
     installs = {}  # install -> set of names
 
