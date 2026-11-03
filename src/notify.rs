@@ -245,8 +245,9 @@ pub enum Incident {
     Frozen,
     /// The client window closed while the character hunted (crash or closed).
     Closed,
-    /// No EXP and no loot since `since`, after a long steady run before.
-    NoProgress { since: f64 },
+    /// No EXP and no loot since `since`, after a long steady run before. `max_level`: on the
+    /// game's highest level, where no EXP comes: no loot and no walking seen.
+    NoProgress { since: f64, max_level: bool },
     /// Out of the game while autohunt ran, not by the player's hand: the client shows a lobby
     /// screen (`kind`: login or server list, character select, or not told by its words).
     LeftGame { kind: Lobby },
@@ -325,7 +326,7 @@ pub struct Note {
 fn resolved_label(was: &Incident) -> &'static str {
     match was {
         Incident::HpZero | Incident::Town { full: None, .. } | Incident::Respawn { .. } => tr!("Nach dem Tod läuft der Autohunt wieder"),
-        Incident::Town { full: Some(_), .. } | Incident::AutohuntOff { .. } => tr!("Der Autohunt läuft wieder"),
+        Incident::Town { full: Some(_), .. } | Incident::AutohuntOff { .. } | Incident::NoProgress { max_level: true, .. } => tr!("Der Autohunt läuft wieder"),
         Incident::Disconnected | Incident::Frozen => tr!("Wieder verbunden, der Autohunt läuft"),
         Incident::Closed => tr!("Der Client läuft wieder, Autohunt an"),
         Incident::NoProgress { .. } => tr!("Es kommt wieder EXP"),
@@ -486,7 +487,13 @@ impl Event {
                 Incident::Frozen => trf!("🔌 {}: Client hängt (Windows meldet keine Rückmeldung){} · {}", c, on_map, at),
                 Incident::Closed => trf!("🔌 {}: Client geschlossen oder abgestürzt{} · {}", c, on_map, at),
                 Incident::LeftGame { kind } => trf!("🔌 {}: {}{} · {}", c, left_words(*kind), on_map, at),
-                Incident::NoProgress { since } => trf!(
+                Incident::NoProgress { since, max_level: true } => trf!(
+                    "⏳ {}: seit {} keine Beute und keine Bewegung mehr gesehen{} (Höchststufe ohne EXP, vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
+                    c,
+                    clock(*since),
+                    on_map
+                ),
+                Incident::NoProgress { since, max_level: false } => trf!(
                     "⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?",
                     c,
                     clock(*since),
@@ -540,6 +547,7 @@ impl Event {
                 Incident::AutohuntOff { .. } => Some(trf!("{}: Autohunt läuft nicht mehr", c)),
                 Incident::Closed => Some(trf!("{}: Client geschlossen oder abgestürzt", c)),
                 Incident::LeftGame { kind } => Some(trf!("{}: {}", c, left_words(*kind))),
+                Incident::NoProgress { max_level: true, .. } => Some(trf!("{}: keine Beute und keine Bewegung mehr", c)),
                 Incident::NoProgress { .. } => Some(trf!("{}: keine EXP und kein Zeny mehr", c)),
                 Incident::Disconnected | Incident::Frozen => None,
             },
@@ -618,6 +626,8 @@ pub struct CharWatch {
     streak: Option<(f64, f64)>,
     signs: VecDeque<f64>,
     progress_seen: Option<f64>,
+    /// On the game's highest level: no EXP comes any more, a stop is told without it.
+    max_level: bool,
     /// The open incident: when it started, reminders sent, and the last message about it.
     incident_at: f64,
     reminders: u32,
@@ -665,6 +675,7 @@ impl CharWatch {
             streak: None,
             signs: VecDeque::new(),
             progress_seen: None,
+            max_level: false,
             incident_at: 0.0,
             reminders: 0,
             last_note: 0.0,
@@ -889,7 +900,13 @@ impl CharWatch {
         if last - start < STEADY_SECS {
             return None;
         }
-        self.start(now, Incident::NoProgress { since: last })
+        self.start(now, Incident::NoProgress { since: last, max_level: self.max_level })
+    }
+
+    /// Whether the character is on the game's highest level, where no EXP comes: its signs of
+    /// progress are then its loot and its walking (see the engine), and a stop is told so.
+    pub fn set_max_level(&mut self, on: bool) {
+        self.max_level = on;
     }
 
     /// How long without EXP or loot counts as a stop: `NO_PROGRESS_SECS`, or `NO_PROGRESS_GAPS`
@@ -1324,7 +1341,8 @@ impl CharWatch {
             Incident::Town { full: Some(_), .. } => town.map(|t| trf!("In der Stadt · {} (Inventar war voll)", t)),
             Incident::Respawn { map, .. } => (self.map.as_deref() == Some(map.as_str())).then(|| trf!("Vermutlich tot · jetzt auf {}", map)),
             Incident::AutohuntOff { since } => (self.hunt_last == Some(AutoHunt::Off)).then(|| trf!("Autohunt gestoppt seit {}", clock(*since))),
-            Incident::NoProgress { since } => Some(trf!("Keine EXP/Zeny seit {}", clock(*since))),
+            Incident::NoProgress { since, max_level: true } => Some(trf!("Keine Beute/Bewegung seit {}", clock(*since))),
+            Incident::NoProgress { since, max_level: false } => Some(trf!("Keine EXP/Zeny seit {}", clock(*since))),
             Incident::Disconnected | Incident::Frozen | Incident::Closed | Incident::LeftGame { .. } => None,
         }
     }
@@ -1851,7 +1869,7 @@ mod tests {
             t += 10.0;
         }
         let ev = w.progress(t, false, true).expect("six of her gaps without anything");
-        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1560.0 }));
+        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1560.0, max_level: false }));
     }
 
     #[test]
@@ -1869,7 +1887,7 @@ mod tests {
             t += 10.0;
         }
         let ev = w.progress(1500.0, false, true).expect("5 minutes without EXP or Zeny");
-        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1200.0 }));
+        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1200.0, max_level: false }));
         assert_eq!(ev.category(), Category::NoProgress);
         assert_eq!(w.progress(1510.0, false, true), None, "once");
         // Progress again clears it.
@@ -1895,6 +1913,38 @@ mod tests {
             assert_eq!(w.progress(t, false, true), None);
             t += 10.0;
         }
+    }
+
+    /// Holycashcow on 3.11.2026, level 70 on Clock Tower B2F with six more characters: no EXP on
+    /// the highest level, and from 19:43:39 to 19:48:56 no pickup either while she walked on
+    /// hunting; "keine EXP und kein Zeny mehr" went out at 19:48:40. Her walking is her sign of
+    /// progress (the engine passes it); standing still without loot is told without EXP.
+    #[test]
+    fn no_progress_on_the_highest_level_is_told_without_exp() {
+        let mut w = hunting("Holycashcow", "Clock Tower B2F");
+        w.set_max_level(true);
+        let mut t = 0.0;
+        while t <= 1200.0 {
+            assert_eq!(w.progress(t, (t as u64) % 60 == 0, true), None);
+            t += 10.0;
+        }
+        // Five and a half minutes without a pickup, walking every scan.
+        while t <= 1530.0 {
+            assert_eq!(w.progress(t, true, true), None, "walking at {t}");
+            t += 10.0;
+        }
+        while t < 1830.0 {
+            assert_eq!(w.progress(t, false, true), None, "under 5 minutes at {t}");
+            t += 10.0;
+        }
+        let ev = w.progress(1830.0, false, true).expect("5 minutes without loot and standing still");
+        assert_eq!(ev.what, What::Incident(Incident::NoProgress { since: 1530.0, max_level: true }));
+        let text = ev.telegram_text(&clock);
+        assert!(!text.contains("EXP und"), "{text}");
+        assert!(text.contains("keine Beute und keine Bewegung mehr gesehen"), "{text}");
+        assert_eq!(ev.alert_text().as_deref(), Some("Holycashcow: keine Beute und keine Bewegung mehr"));
+        assert_eq!(w.status(&clock).as_deref(), Some("Keine Beute/Bewegung seit 14:55"));
+        assert_eq!(w.progress(1900.0, true, true).map(|e| e.what), Some(What::Resolved { was: Incident::NoProgress { since: 1530.0, max_level: true }, since: 1830.0 }));
     }
 
     #[test]

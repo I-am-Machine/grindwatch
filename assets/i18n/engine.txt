@@ -372,6 +372,11 @@ en: Autohunt stuck since {}: standing still without EXP (monster already gone?)
 fr: Autohunt bloqué depuis {} : immobile sans EXP (monstre déjà parti ?)
 es: Autohunt atascado desde las {}: quieto sin EXP (¿el monstruo ya no está?)
 
+de: Autohunt hängt seit {}: steht still ohne Beute (Monster schon weg?)
+en: Autohunt stuck since {}: standing still without loot (monster already gone?)
+fr: Autohunt bloqué depuis {} : immobile sans butin (monstre déjà parti ?)
+es: Autohunt atascado desde las {}: quieto sin botín (¿el monstruo ya no está?)
+
 de: Autohunt aus, bekommt aber EXP
 en: Autohunt off, but still getting EXP
 fr: Autohunt désactivé, mais reçoit encore de l'EXP
