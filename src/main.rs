@@ -104,7 +104,7 @@ fn server_only(cfg: AppConfig) -> i32 {
     }
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: the handler only stores an atomic, which is safe inside a signal handler.
-        unsafe { libc::signal(sig, on_signal as libc::sighandler_t) };
+        unsafe { libc::signal(sig, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     }
     grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
     // The market thread opens the server as it starts; a moment later its state says so, or why not.
