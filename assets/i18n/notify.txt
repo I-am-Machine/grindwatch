@@ -242,6 +242,11 @@ en: ⏳ {}: no EXP and no Zeny since {}{} (steady for a long time before). Disco
 fr: ⏳ {} : plus d'EXP ni de Zeny depuis {}{} (régulier pendant longtemps avant). Déconnexion, mort ou Autohunt bloqué ?
 es: ⏳ {}: sin EXP ni Zeny desde las {}{} (antes, mucho tiempo constante). ¿Desconexión, muerte o el Autohunt se ha atascado?
 
+de: ⏳ {}: seit {} keine Beute und keine Bewegung mehr gesehen{} (Höchststufe ohne EXP, vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?
+en: ⏳ {}: no loot and no movement seen since {}{} (max level, no EXP; steady for a long time before). Disconnected, dead, or is Autohunt stuck?
+fr: ⏳ {} : plus de butin ni de mouvement depuis {}{} (niveau maximum sans EXP, régulier pendant longtemps avant). Déconnexion, mort ou Autohunt bloqué ?
+es: ⏳ {}: sin botín ni movimiento desde las {}{} (nivel máximo sin EXP; antes, mucho tiempo constante). ¿Desconexión, muerte o el Autohunt se ha atascado?
+
 de: {} hat eine Karte gefunden: {}
 en: {} found a card: {}
 fr: {} a trouvé une carte : {}
@@ -362,6 +367,11 @@ en: {}: no more EXP and no Zeny
 fr: {} : plus d'EXP ni de Zeny
 es: {}: ya no entra EXP ni Zeny
 
+de: {}: keine Beute und keine Bewegung mehr
+en: {}: no more loot and no movement
+fr: {} : plus de butin ni de mouvement
+es: {}: ya no hay botín ni movimiento
+
 de: {}: {}
 en: {}: {}
 fr: {} : {}
@@ -446,6 +456,11 @@ de: Keine EXP/Zeny seit {}
 en: No EXP/Zeny since {}
 fr: Pas d'EXP/Zeny depuis {}
 es: Sin EXP/Zeny desde las {}
+
+de: Keine Beute/Bewegung seit {}
+en: No loot/movement since {}
+fr: Pas de butin/mouvement depuis {}
+es: Sin botín/movimiento desde las {}
 
 de: Übersicht {}:
 en: Overview at {}:

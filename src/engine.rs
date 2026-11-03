@@ -1595,6 +1595,9 @@ struct Client {
     sp: Option<Vital>,
     /// Signature of the map coordinates and since when it is unchanged.
     position: Option<(u64, f64)>,
+    /// The coordinates changed since the last tick: it walked (a sign of progress on the
+    /// highest level, see `update_client`).
+    walked: bool,
     stuck_since: Option<f64>,
     /// How often each EXP bar half length was measured (see `typical_bar_len`).
     bar_lens: HashMap<u32, u32>,
@@ -1932,6 +1935,7 @@ impl Client {
             hp: None,
             sp: None,
             position: None,
+            walked: false,
             stuck_since: None,
             bar_lens: HashMap::new(),
             map_scan: 0,
@@ -2132,6 +2136,7 @@ impl Client {
         self.hp = None;
         self.sp = None;
         self.position = None;
+        self.walked = false;
         self.sp_dry_at = f64::NEG_INFINITY;
         // Kill bars, weight and hunting time continue from fresh reads after the return.
         self.bar_seen = None;
@@ -2295,6 +2300,7 @@ impl Client {
         self.autohunt = None;
         self.hunt_on_map = None;
         self.position = None;
+        self.walked = false;
         self.hp = None;
         self.sp = None;
         self.weight_hist.clear();
@@ -4018,6 +4024,7 @@ fn hunt_line(
     st: &HuntStatus,
     autohunt: Option<AutoHunt>,
     stuck_since: Option<f64>,
+    max_level: bool,
     now: f64,
     wall: chrono::DateTime<chrono::Local>,
     last_gain: Option<f64>,
@@ -4033,8 +4040,11 @@ fn hunt_line(
             format!("{} h {} min", m / 60, m % 60)
         }
     };
-    if let Some(since) = stuck_since {
-        return (Tone::Bad, trf!("Autohunt hängt seit {}: steht still ohne EXP (Monster schon weg?)", at(since)));
+    // On the highest level no EXP comes anyway: there it stands still without loot.
+    match stuck_since {
+        Some(since) if max_level => return (Tone::Bad, trf!("Autohunt hängt seit {}: steht still ohne Beute (Monster schon weg?)", at(since))),
+        Some(since) => return (Tone::Bad, trf!("Autohunt hängt seit {}: steht still ohne EXP (Monster schon weg?)", at(since))),
+        None => {}
     }
     if autohunt == Some(AutoHunt::Off) {
         return match last_gain {
@@ -5794,6 +5804,7 @@ impl Engine {
         }
         if let Some(sig) = hud::position_signature(&frame).or_else(|| minimap.and_then(|at| grindwatch::minimap::position_signature(&frame, at))) {
             if c.position.map_or(true, |p| p.0 != sig) {
+                c.walked |= c.position.is_some();
                 c.position = Some((sig, now));
             }
         }
@@ -7765,11 +7776,18 @@ impl Engine {
         if looted {
             st.rt.hunt.loot(now, &self.hunt_cfg);
         }
-        // EXP or loot this tick: a long steady run that stops for 5 minutes is reported.
+        // EXP or loot this tick: a long steady run that stops for 5 minutes is reported. On the
+        // highest level no EXP comes, and loot alone comes far apart: on 3.11.2026, seven
+        // characters on Clock Tower B2F, Holycashcow and -Sandra- (level 70) went five minutes
+        // without a pickup while they walked on hunting, and were told "keine EXP und kein Zeny
+        // mehr". There its walking counts too: a hanging autohunt stands still (Khabib at 20:12,
+        // ten minutes on one spot).
         let gained = st.rt.hunt.last_gain.is_some() && st.rt.hunt.last_gain != gain_before;
+        let walked = std::mem::take(&mut c.walked) && c.max_level;
         if c.name.is_some() && c.switch.is_none() {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
-            self.events.extend(w.progress(now, gained || looted, !c.minimized));
+            w.set_max_level(c.max_level);
+            self.events.extend(w.progress(now, gained || looted || walked, !c.minimized));
         }
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
@@ -8196,7 +8214,7 @@ impl Engine {
             (ClientState::Live, _) if confirming => (Tone::Quiet, tr!("Wieder im Spiel, liest den Namen").to_string()),
             // The character's own vending shop stands: no hunting to judge, the shop is the job.
             (ClientState::Live, _) if c.vending.is_some() && c.autohunt != Some(AutoHunt::On) => (Tone::Good, trf!("Verkaufsstand offen seit {}", self.clock(c.vending.unwrap_or(now)))),
-            (ClientState::Live, _) => hunt_line(&st.rt.hunt.status(&self.hunt_cfg), c.autohunt, c.stuck_since, now, self.wall0, st.rt.hunt.last_gain),
+            (ClientState::Live, _) => hunt_line(&st.rt.hunt.status(&self.hunt_cfg), c.autohunt, c.stuck_since, c.max_level, now, self.wall0, st.rt.hunt.last_gain),
         };
         CharView {
             id: c.id,
@@ -8610,10 +8628,11 @@ impl Engine {
                     Incident::LeftGame { kind: Lobby::Login } => "Aus dem Spiel geworfen (Login)",
                     Incident::LeftGame { kind: Lobby::CharSelect } => "Ausgeloggt (Char-Auswahl)",
                     Incident::LeftGame { kind: Lobby::Unknown } => "Nicht mehr im Spiel",
+                    Incident::NoProgress { max_level: true, .. } => "Keine Beute/Bewegung mehr (Höchststufe)",
                     Incident::NoProgress { .. } => "Keine EXP/Zeny mehr",
                 };
                 let start = match i {
-                    Incident::AutohuntOff { since } | Incident::NoProgress { since } => *since,
+                    Incident::AutohuntOff { since } | Incident::NoProgress { since, .. } => *since,
                     _ => e.at,
                 };
                 // With the end empty: it is filled in when the incident ends.

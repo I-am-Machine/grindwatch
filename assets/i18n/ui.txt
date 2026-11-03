@@ -1395,10 +1395,10 @@ en: No more EXP and Zeny
 fr: Plus d'EXP ni de Zeny
 es: Sin EXP ni Zeny
 
-de: Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause.
-en: After at least 15 minutes of farming, nothing for 5 minutes: disconnect, death or a stuck autohunt. If EXP and loot only come rarely for a char (battle log unreadable, loot only now and then), the message waits six times its usual pause.
-fr: Après au moins 15 minutes de farm, plus rien pendant 5 minutes : déconnexion, mort ou Autohunt bloqué. Si l'EXP et le butin n'arrivent que rarement pour un perso (journal de combat illisible, butin seulement de temps en temps), le message attend six fois sa pause habituelle.
-es: Tras al menos 15 minutos de farmeo, 5 minutos sin nada: desconexión, muerte o Autohunt atascado. Si a un pj la EXP y el botín le llegan solo de vez en cuando (registro de combate ilegible, botín solo a ratos), el mensaje espera seis veces su pausa habitual.
+de: Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause. Auf der Höchststufe (dort gibt es keine EXP) zählen Beute und Bewegung: die Meldung kommt erst, wenn er 5 Minuten nichts aufhebt und still steht.
+en: After at least 15 minutes of farming, nothing for 5 minutes: disconnect, death or a stuck autohunt. If EXP and loot only come rarely for a char (battle log unreadable, loot only now and then), the message waits six times its usual pause. On the max level (no EXP there) loot and movement count: the message only comes when it picks nothing up for 5 minutes and stands still.
+fr: Après au moins 15 minutes de farm, plus rien pendant 5 minutes : déconnexion, mort ou Autohunt bloqué. Si l'EXP et le butin n'arrivent que rarement pour un perso (journal de combat illisible, butin seulement de temps en temps), le message attend six fois sa pause habituelle. Au niveau maximum (sans EXP), le butin et le mouvement comptent : le message ne vient que s'il ne ramasse rien pendant 5 minutes et reste immobile.
+es: Tras al menos 15 minutos de farmeo, 5 minutos sin nada: desconexión, muerte o Autohunt atascado. Si a un pj la EXP y el botín le llegan solo de vez en cuando (registro de combate ilegible, botín solo a ratos), el mensaje espera seis veces su pausa habitual. En el nivel máximo (allí no hay EXP) cuentan el botín y el movimiento: el mensaje solo llega si no recoge nada durante 5 minutos y está quieto.
 
 de: Karte gefunden
 en: Card found
