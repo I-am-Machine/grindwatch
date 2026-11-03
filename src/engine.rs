@@ -3320,6 +3320,7 @@ fn chat_window_lines(c: &Client, now: f64) -> Vec<String> {
         let (exp, items) = w.counts(now);
         let shows = match w.kind(now) {
             Kind::Exp => "EXP-Zeilen",
+            Kind::Hits => "Zeilen mit erhaltenem Schaden, keine EXP-Zeilen",
             Kind::Items => "nur Item-Zeilen",
             Kind::Learning => "noch unbekannt (neu)",
             Kind::Quiet => "weder EXP- noch Item-Zeilen",
@@ -4050,6 +4051,18 @@ fn death_note(name: &str, text: &str) {
     let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tod-protokoll.txt")) {
         let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// A death in `debug/tod-protokoll.txt`: how it came about as told, and the lines of the
+/// client's chat windows as last read, so which damage lines a client prints (and what the
+/// battle log showed then) can be checked afterwards.
+fn death_evidence(name: &str, cause: Option<&str>, chats: &ChatWins) {
+    if let Some(cause) = cause {
+        death_note(name, &format!("Wie: {cause}"));
+    }
+    for (i, cw) in chats.wins.iter().enumerate() {
+        death_note(name, &format!("Chatfenster {} {:?}: {:?}", i + 1, cw.rect, cw.last_lines()));
     }
 }
 
@@ -7551,7 +7564,8 @@ impl Engine {
             let died = c.casts.kills(now, seen.map(|k| k.0), seen.map(|k| k.1), seen.map_or(0, |k| k.2), alone);
             c.chats.mob_kills(now, died);
         }
-        let chat = self.read_chats(id, now);
+        let mut chat = self.read_chats(id, now);
+        let hits = std::mem::take(&mut chat.hits);
         // Alone on its map (among the clients here), a character shares EXP with nobody.
         let solo = self.clients.get(&id).and_then(|c| c.map.clone()).map_or(false, |m| {
             !self.clients.iter().any(|(o, oc)| *o != id && !oc.out_of_game() && oc.map.as_ref().map_or(false, |om| same_map(om, &m)))
@@ -7594,6 +7608,14 @@ impl Engine {
         if let (Some((cast_sp, cast_weight, cast_bars)), Some(c)) = (cast_read, self.clients.get_mut(&id)) {
             c.casts.read(now, cast_sp, cast_weight, cast_bars);
         }
+        // The status icons under the minimap: control states (Stun and the like) on the
+        // character, for how a death came about. Not in a town, nor while the icons of the game
+        // are still being read.
+        let town = self.clients.get(&id).and_then(|c| c.name.as_ref()).and_then(|n| self.watches.get(n)).is_some_and(|w| w.in_town());
+        let cc = match grindwatch::statusicons::icons().zip(grindwatch::statusicons::area(w.w, w.h)) {
+            Some((icons, (x, y, aw, ah))) if !town && !frozen => self.grab(id, x, y, aw, ah).map(|img| icons.read(&img)),
+            _ => None,
+        };
         let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
         if let Some(b) = &bars {
@@ -7615,6 +7637,10 @@ impl Engine {
         let watch = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
         if !frozen && !c.loading {
             watch.observe(now, hp, sp, mobs);
+            watch.hits(now, &hits);
+            if let Some(cc) = cc {
+                watch.states(now, cc);
+            }
         }
         let was_dead = watch.dead();
         // Also from a picture that stands still: a dead character lies where nothing may move.
@@ -7622,6 +7648,9 @@ impl Engine {
         if watch.dead() != was_dead {
             let what = if was_dead { "lebt wieder" } else { "HP 0/1 gelesen" };
             death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
+            if !was_dead {
+                death_evidence(&name, watch.cause(), &c.chats);
+            }
         }
         let header_level = c.level.filter(|_| c.level_confirmed());
         // On the game's highest level (`LevelRuns::top_level`, seen in any character window)
@@ -7662,6 +7691,9 @@ impl Engine {
             if let Some(w) = self.watches.get_mut(&name) {
                 let ev = w.exp_drop(at);
                 death_note(&name, &format!("EXP-Balken gefallen ({}, Map {})", if w.dead() { "HP 0/1 gelesen" } else { "HP nicht tot" }, c.map.as_deref().unwrap_or("?")));
+                if ev.is_some() {
+                    death_evidence(&name, w.cause(), &c.chats);
+                }
                 self.events.extend(ev);
             }
         }
