@@ -993,6 +993,46 @@ mod tests {
         assert_ne!(bars(&outer.crop(x, y, w, h)), want, "read as it came");
     }
 
+    /// Helly's real captures at 130 % (18.10.2026) show six monster bars once undone, and the
+    /// bar colours' exact buckets found one of them: the undoing leaves the frame at red 13 to 15
+    /// for 16. Looked for with slack (`Pixels::tolerant`, as the kill counter does on stretched
+    /// windows) all six are found, in the whole picture and in the kill counter's part undone
+    /// without measuring. Thargod (Knight 70, 3840 x 2048 at 145 %, 03.11.2026) counted 3 kills
+    /// a quarter hour while he fought.
+    #[test]
+    fn monster_bars_of_real_stretched_captures_are_found() {
+        crate::skip_without_fixtures!();
+        use crate::mobbars::{find_bars, Pixels};
+        let bars = |img: &Rgba, tolerant: bool| -> Vec<(u32, u32)> {
+            let p = Pixels::packed(&img.data, img.w, img.h, false);
+            find_bars(&if tolerant { p.tolerant() } else { p }).iter().map(|b| (b.x, b.y)).collect()
+        };
+        let (mut exact, mut slack) = (0, 0);
+        for (name, want) in [
+            ("uiskalierung_130_helly_assassin.png", vec![(675, 422)]),
+            ("uiskalierung_130_helly_assassin_2.png", vec![(662, 411)]),
+            ("uiskalierung_130_helly_rogue.png", vec![(494, 442), (428, 481), (489, 514)]),
+            ("uiskalierung_130_helly_rogue_2.png", vec![(675, 394)]),
+        ] {
+            let frame = fixture(name);
+            let Verdict::Stretched { stretch: s, .. } = detect(&frame) else { panic!("{name}: {:?}", detect(&frame)) };
+            let cap = |x: u32, y: u32, w: u32, h: u32| Some(frame.crop(x as i32, y as i32, w, h));
+            let (whole, shifts) = s.grab(0, 0, s.inner.0, s.inner.1, None, cap).unwrap();
+            let mut got = bars(&whole, true);
+            got.sort_by_key(|b| b.1);
+            assert_eq!(got, want, "{name}");
+            let (w, h) = (1280.min(s.inner.0), 960.min(s.inner.1));
+            let (x, y) = ((s.inner.0 - w) / 2, (s.inner.1 - h) / 2);
+            let part = s.grab_unmeasured(x as i32, y as i32, w, h, Some(&shifts), cap).unwrap();
+            let mut in_part: Vec<(u32, u32)> = bars(&part, true).iter().map(|b| (b.0 + x, b.1 + y)).collect();
+            in_part.sort_by_key(|b| b.1);
+            assert_eq!(in_part, want, "{name}: the kill counter's part");
+            exact += bars(&whole, false).len();
+            slack += got.len();
+        }
+        assert_eq!((exact, slack), (1, 6), "the exact buckets found one of the six");
+    }
+
     /// The lobby screens are stretched too, with less fine detail: the user's client set to
     /// 130 % at the server choice (inner 1476 wide, nobody had said which client it was), and
     /// OnlyAutoHunt's at 117 % at the character choice.

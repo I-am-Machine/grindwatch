@@ -39,11 +39,46 @@ pub struct Pixels<'a> {
     pub h: u32,
     pub stride: usize,
     pub bgra: bool,
+    /// Undone from the game's UI scaling (`uiscale`): the bar colours may miss their buckets by
+    /// `SLACK` steps.
+    pub tolerant: bool,
 }
 
 impl<'a> Pixels<'a> {
     pub fn packed(data: &'a [u8], w: u32, h: u32, bgra: bool) -> Self {
-        Self { data, w, h, stride: w as usize * 4, bgra }
+        Self { data, w, h, stride: w as usize * 4, bgra, tolerant: false }
+    }
+
+    /// The same pixels, undone from a stretched picture (`tolerant`).
+    pub fn tolerant(self) -> Self {
+        Self { tolerant: true, ..self }
+    }
+}
+
+/// Steps of colour a pixel of a picture undone from the game's UI scaling may lie outside its
+/// bar colour's 16-bit bucket. The undoing leaves a step or a few on many pixels, and the frame's
+/// colour sits at the lower edge of its buckets (16, 24): Helly's real captures at 130 %
+/// (18.10.2026) showed seven monster bars once undone, their frames at red 13 to 15 for 16, and
+/// the exact buckets found one of them; stretched installations counted 3 to 25 times fewer kills
+/// than others on the same map (Thargod, Knight 70 at 145 %, 3 kills a quarter hour).
+const SLACK: i16 = 5;
+
+/// The bar colour (1 frame, 2 background, 3 fill) within `SLACK` of its bucket, else 0.
+fn near_kind(c: [u8; 3]) -> u8 {
+    let near = |want: [u8; 3]| {
+        (0..3).all(|i| {
+            let lo = ((want[i] >> 3) << 3) as i16;
+            (lo - SLACK..=lo + 7 + SLACK).contains(&(c[i] as i16))
+        })
+    };
+    if near(FRAME) {
+        1
+    } else if near(BG) {
+        2
+    } else if near(FILL) {
+        3
+    } else {
+        0
     }
 }
 
@@ -66,6 +101,7 @@ impl Pixels<'_> {
             FRAME_16 => 1,
             BG_16 => 2,
             FILL_16 => 3,
+            _ if self.tolerant => near_kind([r, g, b]),
             _ => 0,
         }
     }
@@ -431,6 +467,30 @@ mod tests {
         }
     }
 
+    /// A bar as it comes out of the undoing of a stretched picture: every colour a few steps off
+    /// (the frame's red 13 for 16). Its exact buckets miss it; with the slack of `tolerant` it is
+    /// found where and as full as drawn, and colours further off stay no bar.
+    #[test]
+    fn a_bar_undone_from_a_stretched_picture_is_found_with_slack() {
+        let off = |d: i16| {
+            let mut img = Rgba::new(160, 40);
+            draw(&mut img, 50, 17, 30);
+            for p in img.data.chunks_exact_mut(4) {
+                for c in &mut p[..3] {
+                    *c = (*c as i16 + if *c > 128 { -d } else { d }).clamp(0, 255) as u8;
+                }
+            }
+            img
+        };
+        let img = off(-3);
+        assert_eq!(find_bars(&px(&img)), vec![], "the exact buckets");
+        let bars = find_bars(&px(&img).tolerant());
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        assert_eq!((bars[0].x, bars[0].y), (50, 17));
+        assert!((bars[0].fill - 30.0 / 58.0).abs() < 0.02, "{}", bars[0].fill);
+        assert_eq!(find_bars(&px(&off(-8)).tolerant()), vec![], "too far off");
+    }
+
     #[test]
     fn finds_bars_in_real_frames() {
         crate::skip_without_fixtures!();
@@ -479,7 +539,7 @@ mod tests {
         for y in 0..120 {
             padded[y * pitch..y * pitch + 1200].copy_from_slice(&bgra.data[y * 1200..(y + 1) * 1200]);
         }
-        assert_eq!(find_bars(&Pixels { data: &padded, w: 300, h: 120, stride: pitch, bgra: true }).len(), 3);
+        assert_eq!(find_bars(&Pixels { data: &padded, w: 300, h: 120, stride: pitch, bgra: true, tolerant: false }).len(), 3);
         // Covering the end of the fill leaves a range.
         let mut img = Rgba::new(100, 20);
         draw(&mut img, 5, 5, 30);
