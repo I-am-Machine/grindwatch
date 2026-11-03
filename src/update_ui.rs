@@ -345,7 +345,7 @@ impl App {
         self.auto_toggle(ui);
         ui.add_space(6.0);
         self.diagnostics_toggle(ui);
-        self.donate_footer(ui);
+        self.update.donate_footer(ui);
     }
 
     /// In the footer, after the switches: "Spenden". A click opens a small window with the bank
@@ -358,9 +358,9 @@ impl App {
         ui.add_space(6.0);
         let link = ui.add(egui::Label::new(RichText::new(tr!("Spenden")).font(reg(11.5)).color(MUTED)).sense(Sense::click()));
         if link.on_hover_text(tr!("Grindwatch unterstützen: Kontoverbindung anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.donate = !self.donate;
+            self.update.donate = !self.update.donate;
         }
-        if !self.donate {
+        if !self.update.donate {
             return;
         }
         let copied_id = egui::Id::new("spende-kopiert");
@@ -396,7 +396,7 @@ impl App {
                 }
             });
         if !open {
-            self.donate = false;
+            self.update.donate = false;
         }
     }
 }
