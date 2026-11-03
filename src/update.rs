@@ -1240,13 +1240,19 @@ fn line_url(url: &str) -> Option<String> {
 /// market server's list of trackers this one's version (`mine`), its installation and whether
 /// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.127 `tested`), and
 /// whether it sends its debug data now (`debug`, see `debugreq`: the server answers at once when
-/// that should change; before 1.3.226 it ignores it).
-fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool) -> String {
+/// that should change; before 1.3.226 it ignores it), and how many seconds its window has run
+/// this version without a pause (`window`, from 1.3.255; none in a run with a program error):
+/// from the operator's installation that is what tests the version on offer for a server without
+/// a window of its own (`market_server::wait_for_release`, the Linux VM).
+fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool, window: Option<u64>) -> String {
     let enc = crate::market_net::enc;
     let tested = tested.map_or(String::new(), |t| t.to_string());
     let mut q = format!("{}?have={}&tested={}&mine={}", url, enc(&have.to_string()), enc(&tested), enc(&mine.to_string()));
     if let Some((install, auto)) = report {
         q.push_str(&format!("&install={}&auto={}&debug={}", enc(&install), if auto { 1 } else { 0 }, if debug { 1 } else { 0 }));
+        if let Some(w) = window {
+            q.push_str(&format!("&window={}", w));
+        }
     }
     q
 }
@@ -1274,7 +1280,10 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
             let s = updater.state();
             (s.report.clone(), s.tested.clone())
         };
-        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested()), &[], LINE_HOLD + TIMEOUT);
+        // How long the window has run this version, for the operator's word on a release; a run
+        // with a program error says nothing (`note_panic`).
+        let window = if panicked() { None } else { crate::market_server::window_running_secs() };
+        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested(), window), &[], LINE_HOLD + TIMEOUT);
         // The version tested on the server's PC, as this answer names it: news too.
         let news = match &reply {
             Ok(r) if r.status == 200 || r.status == 204 => {
@@ -1567,12 +1576,13 @@ mod tests {
     fn the_update_line_says_who_asks() {
         let v = |s: &str| Version::parse(s).unwrap();
         let url = "https://x.example/api/v1/update/wait";
-        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108");
+        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true, Some(61)), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108", "no window without the installation");
         assert_eq!(
-            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false),
+            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false, None),
             "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1&debug=0"
         );
-        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true).ends_with("&auto=0&debug=1"));
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true, None).ends_with("&auto=0&debug=1"));
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), true)), false, Some(61)).ends_with("&auto=1&debug=0&window=61"));
     }
 
     /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.

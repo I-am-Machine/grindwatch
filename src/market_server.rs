@@ -240,6 +240,25 @@ fn window_running() -> Option<Duration> {
     (first > 0 && now.saturating_sub(last) <= WINDOW_GAP.as_millis() as u64).then(|| Duration::from_millis(now.saturating_sub(first)))
 }
 
+/// `window_running` in whole seconds, for the update line of the operator's tracker (`window=`,
+/// see `wait_for_release`): the market server on the Linux VM has no window of its own.
+pub fn window_running_secs() -> Option<u64> {
+    window_running().map(|d| d.as_secs())
+}
+
+/// How long the operator's word on its update line holds: its lines come every
+/// `update::LINE_HOLD`, so three missed ones mean its tracker is closed, and the version counts
+/// as tested no more, as a window here that stopped (`tested_by_operator`).
+const OPERATOR_FRESH: Duration = Duration::from_secs(crate::update::LINE_HOLD.as_secs() * 3 + 15);
+
+/// The operator's installation (`betreiber.json` next to the database, `{"install": "…"}`): the
+/// one tracker whose update line may test the version on offer.
+fn operator_install(dir: &std::path::Path) -> Option<String> {
+    let text = crate::textfile::read(&dir.join("betreiber.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("install")?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
 // ---------------------------------------------------------------------------------------
 // Storage
 
@@ -2779,6 +2798,13 @@ struct Shared {
     /// release.
     delta: Option<crate::delta::Store>,
     on_stored: Option<OnStored>,
+    /// The operator's tracker (`betreiber.json` next to the database), whose update line says how
+    /// long its window has run its version (`window=`), and the version it named lately with a
+    /// minute's run and when: tested like a run here (`tested_by_operator`).
+    operator: Option<String>,
+    operator_tested: Mutex<Option<(String, Instant)>>,
+    /// `release/getestet.txt`, a version checked by hand, read at most every `OFFER_FRESH`.
+    tested_file: Mutex<Option<(Instant, Option<String>)>>,
 }
 
 pub struct Server {
@@ -2823,6 +2849,9 @@ impl Server {
             lists: SentLists::default(),
             delta: opts.db.parent().map(|d| crate::delta::Store::new(&d.join("release"))),
             on_stored: opts.on_stored.clone(),
+            operator: opts.db.parent().and_then(operator_install),
+            operator_tested: Mutex::new(None),
+            tested_file: Mutex::new(None),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -3094,7 +3123,46 @@ impl Shared {
     /// `READY_HEADER`; trackers with automatic updates then install it at once
     /// (`update::auto_due`).
     fn tested(&self) -> Option<String> {
-        self.tested_as_of(window_running(), crate::update::panicked())
+        self.tested_as_of(window_running(), crate::update::panicked()).or_else(|| self.tested_by_operator(Instant::now())).or_else(|| self.tested_by_file(Instant::now()))
+    }
+
+    /// The update line of `install` said its window has run version `mine` for `window`: from
+    /// the operator's installation (`betreiber.json`), a minute (`test_time`) makes `mine` the
+    /// version tested lately. The server on the Linux VM has no window of its own, so this is how
+    /// the tracker on the operator's PC tests a release for it (its line comes every
+    /// `update::LINE_HOLD`; a run with a program error sends no `window`).
+    fn operator_line(&self, install: &str, mine: &str, window: Duration) {
+        if self.operator.as_deref() != Some(install) || window < self.test_time {
+            return;
+        }
+        if let Some(v) = crate::update::Version::parse(mine).map(|v| v.to_string()) {
+            *self.operator_tested.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, Instant::now()));
+        }
+    }
+
+    /// The version on offer once the operator's tracker ran it a minute, as its update line said
+    /// within `OPERATOR_FRESH` of `now`; a tracker closed since counts no more.
+    fn tested_by_operator(&self, now: Instant) -> Option<String> {
+        let offered = self.offered()?;
+        let op = self.operator_tested.lock().unwrap_or_else(|e| e.into_inner());
+        let (v, at) = op.as_ref()?;
+        (*v == offered && now.saturating_duration_since(*at) < OPERATOR_FRESH).then_some(offered)
+    }
+
+    /// The version on offer when `release/getestet.txt` names it: checked by hand where no tracker
+    /// reports (the first release from the VM, whose operator tracker sends no `window` yet).
+    fn tested_by_file(&self, now: Instant) -> Option<String> {
+        let offered = self.offered()?;
+        let mut c = self.tested_file.lock().unwrap_or_else(|e| e.into_inner());
+        let named = match c.as_ref().filter(|(at, _)| now.saturating_duration_since(*at) < OFFER_FRESH) {
+            Some((_, v)) => v.clone(),
+            None => {
+                let v = self.release_dir.as_deref().and_then(|d| crate::textfile::read(&d.join("getestet.txt")).ok()).and_then(|t| crate::update::Version::parse(t.trim())).map(|v| v.to_string());
+                *c = Some((now, v.clone()));
+                v
+            }
+        };
+        (named.as_deref() == Some(offered.as_str())).then_some(offered)
     }
 
     /// `tested` with how long the window runs (`window_running`) and whether this run had a
@@ -3157,6 +3225,11 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         };
         if let Ok(db) = shared.db.lock() {
             let _ = db.seen(install, req.param("mine").unwrap_or(""), auto, chrono::Utc::now().timestamp());
+        }
+        // The operator's tracker says how long its window has run its version (`window`, from
+        // 1.3.255): a minute makes that version tested here, as a window in this process would.
+        if let (Some(mine), Some(window)) = (req.param("mine"), req.param("window").and_then(|w| w.parse::<u64>().ok())) {
+            shared.operator_line(install, mine, Duration::from_secs(window));
         }
     }
     if line_locks_window(req.param("mine")) {
@@ -5864,6 +5937,73 @@ mod tests {
         assert_eq!(srv.shared.tested_as_of(ran(60), false).as_deref(), Some("9.9.9"));
         assert_eq!(srv.shared.tested_as_of(None, false), None, "the window does not run");
         assert_eq!(srv.shared.tested_as_of(ran(3600), true), None, "a program error in this run");
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A release on offer with the files of `version`, next to the database of `with`.
+    fn offer_release(with: &Options, version: &str) -> PathBuf {
+        use crate::update;
+        let rel = with.db.parent().unwrap().join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = format!("MZ Grindwatch {version}").into_bytes();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), format!("{version}\n")).unwrap();
+        rel
+    }
+
+    /// On the Linux VM no window runs the version on offer: the tracker on the operator's PC says
+    /// on its update line (`window=`, from 1.3.255) how long its window has run its version
+    /// (`mine`). From the installation named in `betreiber.json` a minute makes the version on
+    /// offer tested, for `OPERATOR_FRESH` after its last such line (three lines missed: the
+    /// tracker is closed); any other installation, a shorter run or another version says nothing.
+    #[test]
+    fn the_operators_tracker_tests_a_version_over_its_update_line() {
+        let mut with = opts("operator", "", Limits::default());
+        with.version = "0.0.0".into();
+        let dir = with.db.parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("betreiber.json"), "{\"install\": \"b382af6668ba9c4b\"}\n").unwrap();
+        offer_release(&with, "9.9.9");
+        let srv = Server::start(with).unwrap();
+        let now = Instant::now();
+        assert_eq!(srv.shared.operator.as_deref(), Some("b382af6668ba9c4b"));
+        assert_eq!(srv.shared.tested(), None, "no window runs it, nobody said so");
+        srv.shared.operator_line("someone-else", "9.9.9", Duration::from_secs(600));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "not the operator");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.9", Duration::from_secs(59));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "not a minute yet");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.8", Duration::from_secs(600));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "another version than the one on offer");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.9", Duration::from_secs(60));
+        assert_eq!(srv.shared.tested_by_operator(now).as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested_by_operator(now + OPERATOR_FRESH), None, "the tracker closed since");
+        // Over the line itself, as the tracker sends it: the answer names the version as tested.
+        let url = format!("http://{}/api/v1/update/wait?have=9.9.9&tested=&mine=9.9.9&install=b382af6668ba9c4b&auto=1&debug=0&window=61", srv.addr());
+        let r = market_net::get(&url, &[], Duration::from_secs(70)).unwrap();
+        assert_eq!(r.tested.as_deref(), Some("9.9.9"), "{:?}", r.status);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `release/getestet.txt` names a version checked by hand (the first release from the VM, whose
+    /// operator tracker sends no `window` yet): on offer, it counts as tested; another version in
+    /// the file, or none, does not.
+    #[test]
+    fn a_version_checked_by_hand_is_named_in_getestet_txt() {
+        let mut with = opts("getestet", "", Limits::default());
+        with.version = "0.0.0".into();
+        let dir = with.db.parent().unwrap().to_path_buf();
+        let rel = offer_release(&with, "9.9.9");
+        let srv = Server::start(with).unwrap();
+        let now = Instant::now();
+        assert_eq!(srv.shared.tested_by_file(now), None, "no file");
+        std::fs::write(rel.join("getestet.txt"), "9.9.8\n").unwrap();
+        assert_eq!(srv.shared.tested_by_file(now + OFFER_FRESH), None, "another version named");
+        std::fs::write(rel.join("getestet.txt"), "9.9.9\n").unwrap();
+        assert_eq!(srv.shared.tested_by_file(now + OFFER_FRESH * 2).as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
