@@ -9,7 +9,7 @@ use crate::platform;
 use grindwatch::bar::{BarEvent, BarTracker};
 use grindwatch::barsteps::{self, BarSteps};
 use grindwatch::character::{CharRuntime, Verdict};
-use grindwatch::chatbox::{find_chat_boxes, first_tab_open, mask_fingerprint, prepare_mask, read_part_n, slot_lines, text_mask};
+use grindwatch::chatbox::{find_chat_boxes, find_covered_logs, first_tab_open, mask_fingerprint, prepare_mask, read_part_n, slot_lines, text_mask};
 use grindwatch::chatwins::{ChatTick, ChatWins};
 use grindwatch::expratio::{LineShare, Share};
 use grindwatch::config::{data_dir, AppConfig};
@@ -765,6 +765,8 @@ pub enum ChatHint {
     /// Chat windows are there, but none shows EXP lines (the battle log closed, or its EXP
     /// messages switched off).
     NoExp,
+    /// The battle log is there, but another game window lies over it (`ChatWins::covered`).
+    Covered,
 }
 
 impl ChatHint {
@@ -786,6 +788,10 @@ impl ChatHint {
                 tr!("Kampflog nicht erkannt"),
                 tr!("Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken."),
             ),
+            ChatHint::Covered => (
+                tr!("Kampflog verdeckt: ein anderes Fenster liegt darüber"),
+                tr!("Im Spiel liegt ein anderes Fenster (etwa Skill Tree oder Inventar) über dem Kampflog. Der Tracker sieht nur dessen Rand und den Anfang der EXP-Zeilen und kann sie nicht lesen. Das Fenster schließen oder zur Seite schieben, bis der Kampflog ganz frei ist. Bis dahin misst der Tracker nur über den EXP-Balken."),
+            ),
         };
         (title.into(), body.into())
     }
@@ -797,6 +803,7 @@ impl ChatHint {
             ChatHint::WrongTab => tr!("Kampflog nicht erkannt: ersten Chat-Tab öffnen"),
             ChatHint::NoTab => tr!("Kampflog nicht erkannt"),
             ChatHint::NoItems => tr!("Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)"),
+            ChatHint::Covered => tr!("Kampflog verdeckt: Fenster darüber wegschieben"),
         }
     }
 }
@@ -814,6 +821,8 @@ pub struct ChatState {
     pub silent_secs: f64,
     /// The character is expected to receive EXP (autohunt on or bar moving).
     pub expects_exp: bool,
+    /// A battle log with EXP lines lies under another game window (`ChatWins::covered`).
+    pub covered: bool,
 }
 
 /// Whether the chat windows deliver EXP lines: the last one (`exp_seen`) came lately, or the bar
@@ -827,6 +836,9 @@ fn exp_delivering(exp_seen: Option<f64>, bar_moved_at: Option<f64>, now: f64) ->
 pub fn chat_hint(c: ChatState) -> Option<ChatHint> {
     if c.exp_box {
         None
+    } else if c.covered && c.expects_exp && (c.silent_secs >= NO_EXP_HINT_AFTER || (!c.box_found && c.scans_failed >= 3)) {
+        // Before any other: the battle log is there, a window over it is what keeps it unread.
+        Some(ChatHint::Covered)
     } else if !c.box_found {
         (c.scans_failed >= 3).then_some(ChatHint::NoTab)
     } else if c.first_tab_open == Some(false) {
@@ -3465,6 +3477,9 @@ fn exp_report(c: &Client, slot: usize, clients: usize, screen_read: bool, kills:
         c.partners.as_ref().map_or("noch nicht geprüft".to_string(), |p| if p.is_empty() { "keine".to_string() } else { p.join(", ") })
     ));
     lines.push(format!("Chatfenster: {}", c.chats.describe(now)));
+    if let Some((x, y, w, h)) = c.chats.covered {
+        lines.push(format!("Verdeckter Kampflog mit EXP-Zeilen: x {x} y {y} ({w} x {h}), ein anderes Fenster liegt über seiner rechten Seite"));
+    }
     lines.extend(chat_window_lines(c, now));
     lines
 }
@@ -6006,6 +6021,11 @@ impl Engine {
         // sets where its count starts.
         let boxes = find_chat_boxes(&frame);
         c.chats.scan(now, &boxes, |b| first_tab_open(&frame, b));
+        // A battle log under another game window cannot be read; the rest of its frame tells the
+        // hint so (OnlyAutoHunt's Skill Tree over it, 3.11.2026). Only while no window delivers EXP
+        // lines: it takes one more pass over the picture.
+        let quiet = c.chats.exp_seen().map_or(true, |t| now - t >= NO_EXP_HINT_AFTER);
+        c.chats.covered = if quiet && !c.max_level { find_covered_logs(&frame, &boxes).into_iter().next() } else { None };
         // A read close to the last accepted one counts at once; a big change (storage, a misread
         // digit of a partly covered inventory) only when the next read confirms it.
         // The big character window shows the weight too.
@@ -8191,6 +8211,7 @@ impl Engine {
             silent_secs: st.chat_since.map_or(0.0, |t| now - exp_seen.map_or(t, |e| e.max(t))),
             // At the highest level no EXP line is to be expected.
             expects_exp: !c.max_level && (c.autohunt == Some(AutoHunt::On) || px_since_chat.map_or(false, |p| p >= 1.0)),
+            covered: c.chats.covered.is_some(),
         };
         let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
@@ -9703,6 +9724,16 @@ mod tests {
         assert_eq!(chat_hint(ChatState { silent_secs: 61.0, exp_box: false, ..base }), Some(ChatHint::NoExp));
         assert!(ChatHint::NoExp.short().starts_with("Kampflog nicht erkannt"));
         assert!(ChatHint::NoTab.short().starts_with("Kampflog nicht erkannt"));
+        // OnlyAutoHunt on 3.11.2026: his Skill Tree over his battle log, the general chat showing
+        // buffs only, and its first tab open: the window over it is told, not the tab or the
+        // messages switched off.
+        let covered = ChatState { covered: true, ..base };
+        assert_eq!(chat_hint(covered), None, "erst nach einer Minute ohne EXP");
+        assert_eq!(chat_hint(ChatState { silent_secs: 61.0, ..covered }), Some(ChatHint::Covered));
+        assert_eq!(chat_hint(ChatState { silent_secs: 61.0, first_tab_open: Some(false), ..covered }), Some(ChatHint::Covered));
+        assert_eq!(chat_hint(ChatState { box_found: false, scans_failed: 3, ..covered }), Some(ChatHint::Covered), "kein anderes Chatfenster");
+        assert_eq!(chat_hint(ChatState { silent_secs: 61.0, expects_exp: false, ..covered }), None, "kein Hunt, keine Aussage");
+        assert_eq!(chat_hint(ChatState { silent_secs: 600.0, exp_box: true, ..covered }), None, "ein Fenster liefert EXP");
     }
 
     #[test]

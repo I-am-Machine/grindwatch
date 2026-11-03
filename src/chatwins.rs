@@ -297,6 +297,9 @@ pub struct ChatWins {
     next_id: u64,
     /// Full scans in a row that found no chat window at all.
     pub scans_failed: u32,
+    /// A battle log with EXP lines whose right end another game window covers, as the last full
+    /// scan saw it (`chatbox::find_covered_logs`): it cannot be read.
+    pub covered: Option<Rect>,
     exp_src: Option<Source>,
     item_src: Option<Source>,
     /// The kill thread's count of monsters seen dying on the client's window, as last given.

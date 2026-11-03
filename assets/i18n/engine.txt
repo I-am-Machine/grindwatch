@@ -156,6 +156,21 @@ en: Battle log not detected: open the first chat tab
 fr: Journal de combat non détecté : ouvre le premier onglet du chat
 es: Registro de combate no detectado: abre la primera pestaña del chat
 
+de: Kampflog verdeckt: ein anderes Fenster liegt darüber
+en: Battle log covered: another window lies over it
+fr: Journal de combat masqué : une autre fenêtre est par-dessus
+es: Registro de combate tapado: otra ventana está encima
+
+de: Im Spiel liegt ein anderes Fenster (etwa Skill Tree oder Inventar) über dem Kampflog. Der Tracker sieht nur dessen Rand und den Anfang der EXP-Zeilen und kann sie nicht lesen. Das Fenster schließen oder zur Seite schieben, bis der Kampflog ganz frei ist. Bis dahin misst der Tracker nur über den EXP-Balken.
+en: In the game another window (such as the Skill Tree or the inventory) lies over the battle log. The tracker sees only its edge and the start of the EXP lines and cannot read them. Close that window or move it aside until the battle log is fully free. Until then the tracker measures only by the EXP bar.
+fr: Dans le jeu, une autre fenêtre (par exemple l'arbre de compétences ou l'inventaire) recouvre le journal de combat. Le tracker n'en voit que le bord et le début des lignes d'EXP et ne peut pas les lire. Ferme cette fenêtre ou déplace-la jusqu'à ce que le journal de combat soit entièrement libre. D'ici là, le tracker ne mesure qu'avec la barre d'EXP.
+es: En el juego hay otra ventana (por ejemplo el Skill Tree o el inventario) encima del registro de combate. El tracker solo ve su borde y el comienzo de las líneas de EXP y no puede leerlas. Cierra esa ventana o muévela a un lado hasta que el registro de combate quede totalmente libre. Hasta entonces el tracker solo mide con la barra de EXP.
+
+de: Kampflog verdeckt: Fenster darüber wegschieben
+en: Battle log covered: move the window off it
+fr: Journal masqué : déplace la fenêtre de dessus
+es: Registro tapado: aparta la ventana de encima
+
 de: Item-Meldungen fehlen, keine Zeny/h
 en: Item messages missing, no Zeny/h
 fr: Messages d'objets absents, pas de Zeny/h

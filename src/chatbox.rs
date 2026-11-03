@@ -209,6 +209,77 @@ pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
     all.into_iter().map(|a| a.0).collect()
 }
 
+/// Columns right of a covered window's left line where its EXP lines must show yellow (see
+/// `find_covered_logs`): the start of each line ("2184 Base EXP …"), to be seen when the rest of
+/// it is covered.
+const COVERED_LOOK: u32 = 40;
+
+/// Horizontal runs `(y, x, len)` of the gray frame colour that are at least `MIN_W` long.
+fn gray_rows(img: &Rgba) -> Vec<(u32, u32, u32)> {
+    let mut out = Vec::new();
+    for y in 0..img.h {
+        let mut run = 0u32;
+        for x in 0..=img.w {
+            if x < img.w && near(img.px(x, y), GRAY) {
+                run += 1;
+            } else {
+                if run >= MIN_W {
+                    out.push((y, x - run, run));
+                }
+                run = 0;
+            }
+        }
+    }
+    out
+}
+
+/// Number of consecutive pixels of colour `c` starting at (x, y) going up.
+fn run_up(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
+    (0..=y).rev().take_while(|&yy| near(img.px(x, yy), c)).count() as u32
+}
+
+/// Battle logs whose right end lies under another game window, which `find_chat_boxes` cannot
+/// take (it starts from the right line): seen by the bottom left of their frame (the white left
+/// line, its rounded corner, the gray bottom line), with the yellow of EXP lines right beside the
+/// left line, and the right line not to be seen as long as the left one. `(x, y, w, h)` from the
+/// left line to where the bottom line ends, the areas `find_chat_boxes` found (`found`) left out.
+/// OnlyAutoHunt on 3.11.2026 from about 16:27: his Skill Tree window lay over all of his
+/// "Kampfmeldung" window but its first 58 px and its bottom rows; for hours no EXP was counted,
+/// and the tracker told only that no chat window showed EXP lines.
+pub fn find_covered_logs(frame: &Rgba, found: &[(i32, i32, u32, u32)]) -> Vec<(i32, i32, u32, u32)> {
+    let mut out: Vec<(i32, i32, u32, u32)> = Vec::new();
+    for (y, x0, len) in gray_rows(frame) {
+        // The rounded corner: the left line two columns left of the bottom line ends two rows
+        // above it, one gray pixel between.
+        let (Some(l), true) = (x0.checked_sub(2), y >= MIN_H + 2) else { continue };
+        let (li, yi) = (l as i64, y as i64);
+        if !is_at(frame, li + 1, yi - 1, GRAY) || is_at(frame, li, yi - 1, WHITE) || !is_at(frame, li, yi - 2, WHITE) {
+            continue;
+        }
+        let left_len = run_up(frame, l, y - 2, WHITE);
+        if left_len < MIN_H {
+            continue;
+        }
+        let top = y - 1 - left_len;
+        // The right line rises from the other rounded corner as far as the left one; else the bottom
+        // line ends at another window, or something lies over the right line.
+        let end = x0 + len;
+        let right_len = if is_at(frame, end as i64, yi - 1, GRAY) && end + 1 < frame.w { run_up(frame, end + 1, y - 2, GRAY) } else { 0 };
+        if right_len + 2 >= left_len {
+            continue;
+        }
+        let area = (l as i32 + 1, top as i32, end - l - 1, y - top);
+        let taken = |b: &(i32, i32, u32, u32)| area.0 < b.0 + b.2 as i32 && b.0 < area.0 + area.2 as i32 && area.1 < b.1 + b.3 as i32 && b.1 < area.1 + area.3 as i32;
+        if found.iter().any(taken) || out.iter().any(taken) {
+            continue;
+        }
+        if has_exp_lines(&frame.crop(area.0, area.1, COVERED_LOOK.min(area.2), area.3)) {
+            out.push(area);
+        }
+    }
+    out
+}
+
 /// Cheap check whether the message area shows any of the yellow (255,255,0) EXP lines.
 pub fn has_exp_lines(area: &Rgba) -> bool {
     let yellow = |p: &&[u8]| p[0] >= TEXT_MIN && p[1] >= TEXT_MIN && p[2] <= 255 - TEXT_MIN;
@@ -489,6 +560,29 @@ mod tests {
         // A battle log beside the grey stones of the market (16.10.2026 16:08:03, a crop of the
         // frame from y 990), its corner to be seen: its own right line, not a stone beside it.
         assert_eq!(find_chat_boxes(&fixture("chat_beside_grey_stones.png")), vec![(25, 53, 286, 77)]);
+    }
+
+    /// OnlyAutoHunt on 3.11.2026 at 22:01 and 21:33 (crops of the 1920x1440 frames from y 980):
+    /// his Skill Tree over all of his "Kampfmeldung" window but its first 58 px and its bottom
+    /// rows, the general chat below it with buffs only. The battle log cannot be read, but is to
+    /// be told as covered; a window that `find_chat_boxes` takes is not, also when something lies
+    /// over its corner.
+    #[test]
+    fn a_battle_log_under_another_window_is_seen_as_covered() {
+        crate::skip_without_fixtures!();
+        for name in ["chat_log_under_skilltree.png", "chat_log_under_skilltree_items.png"] {
+            let img = fixture(name);
+            let found = find_chat_boxes(&img);
+            assert_eq!(found, vec![(4, 255, 580, 181)], "{name}: nur der allgemeine Chat");
+            assert_eq!(find_covered_logs(&img, &found), vec![(50, 45, 297, 92)], "{name}");
+        }
+        for name in ["chat_corner_covered.png", "chat_beside_grey_stones.png", "chat_not_inventory.png", "chat_exp_map.png", "chat_typing.png", "chat_input_buttons_de.png"] {
+            let img = fixture(name);
+            assert_eq!(find_covered_logs(&img, &find_chat_boxes(&img)), vec![], "{name}");
+        }
+        for frame in [noise(1920, 1440), fill(800, 600, WHITE), fill(800, 600, GRAY), fill(800, 600, [0, 0, 0])] {
+            assert_eq!(find_covered_logs(&frame, &[]), vec![]);
+        }
     }
 
     #[test]
