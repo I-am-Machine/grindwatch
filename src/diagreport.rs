@@ -14,8 +14,9 @@
 //!
 //! Reasons ([`REASONS`]): a window taken for a lobby or loading screen for a moment while its
 //! character played (`REASON_BLIP`), a window counted out of the game for a minute although its
-//! screen's words tell no lobby screen (`REASON_OUT`), and a character farming without EXP
-//! (`REASON_EXP`): only when something looks wrong. Up to 1.3.226 also once a day per character a
+//! screen's words tell no lobby screen (`REASON_OUT`), a character farming without EXP
+//! (`REASON_EXP`), and one on the highest level farming without a kill seen (`REASON_KILLS`):
+//! only when something looks wrong. Up to 1.3.226 also once a day per character a
 //! picture of it playing (`REASON_DAY`, 441 MB from all trackers on 19.10.2026); none is made any
 //! more, and one still waiting is dropped instead of sent.
 //!
@@ -62,12 +63,17 @@ pub const REASON_DAY: &str = "tagesbild";
 /// A character farming for 10 minutes without one EXP line read or estimated, while its weight
 /// rose, monsters were hit or its EXP bar moved: the battle log and what the kill thread sees.
 pub const REASON_EXP: &str = "exp-fehlt";
+/// A character on the highest level (the game gives no EXP lines there, its kills come from the
+/// monster bars alone) farming for 10 minutes while the kill thread saw no monster hit: the
+/// window and how often and how fast the kill thread looked at it.
+pub const REASON_KILLS: &str = "kills-fehlen";
 /// Every reason with what it means, for the server's sheet.
 pub const REASONS: &[(&str, &str)] = &[
     (REASON_BLIP, "für einen Moment als Lobby- oder Ladebild gezählt, kurz danach wieder im Spiel"),
     (REASON_OUT, "seit einer Minute als „nicht im Spiel“ gezählt, die Texte des Bildes sagen aber keinen Login und keine Char-Auswahl"),
     (REASON_DAY, "Tagesbild: der Char beim Spielen, einmal am Tag"),
     (REASON_EXP, "jagt seit 10 Minuten mit Autohunt, aber keine EXP kam an (weder gelesen noch geschätzt), obwohl das Gewicht stieg, Monster getroffen wurden oder der EXP-Balken wuchs"),
+    (REASON_KILLS, "Höchststufe (keine EXP-Zeilen, Kills nur aus den Monster-Balken), seit 10 Minuten Autohunt an, aber der Kill-Thread sah kein getroffenes Monster"),
 ];
 
 /// One report (`POST` [`PATH`]).

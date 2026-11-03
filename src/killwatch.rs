@@ -33,7 +33,7 @@ const DYING: f32 = 0.02;
 const DEATHS_KEPT: usize = 64;
 
 /// What the kill thread sees on one client window.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WinKills {
     /// Monsters hit so far (each counted once).
     pub total: u64,
@@ -46,6 +46,12 @@ pub struct WinKills {
     /// Since when the picture has not changed at all: a frozen client hangs or shows "connection
     /// lost", a live one may stand still where nothing moves.
     pub still_since: Option<Instant>,
+    /// Looks at the window so far, since when, and how long one took of late (milliseconds, the
+    /// grab and the bar search): a bar shows for 0.3 s at least, so a window looked at more
+    /// rarely loses kills (the diagnostic sheet tells it).
+    pub looks: u64,
+    pub first_look: Option<Instant>,
+    pub look_ms: f32,
 }
 
 /// Debug recording, started with `debug/killprobe.flag`.
@@ -256,7 +262,11 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let cover_now = sorted[sorted.len() / 2];
             {
                 let mut s = shared.lock().unwrap();
-                let wk = s.wins.entry(w.id).or_insert_with(|| WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: None });
+                let wk = s.wins.entry(w.id).or_default();
+                let ms = (g1 - g0).as_secs_f32() * 1000.0;
+                wk.look_ms = if wk.looks == 0 { ms } else { wk.look_ms * 0.9 + ms * 0.1 };
+                wk.looks += 1;
+                wk.first_look.get_or_insert(g0);
                 // A foreign look is no picture of the game to compare the next one with.
                 let last = if foreign { looks.remove(&w.id) } else { looks.insert(w.id, look) };
                 wk.still_since = still_after(wk.still_since, last, look, foreign, g0);

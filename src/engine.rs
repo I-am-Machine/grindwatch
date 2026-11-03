@@ -3407,6 +3407,18 @@ fn exp_report_due(c: &Client, now: f64) -> bool {
     !q.sent && !c.max_level && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && hunts
 }
 
+/// Whether client `c` on the highest level sends its picture of farming without a kill seen
+/// (`diagreport::REASON_KILLS`, the sheet of `exp_report`): `EXP_QUIET_SECS` of autohunt in the
+/// game (no EXP comes there, so the quiet never ends by itself) while the kill thread saw no
+/// monster hit; once per client and run, like the picture of farming without EXP, which the
+/// highest level never sends. Thargod (Knight, level 70, 03.11.2026, 3840 x 2048 at 145 %):
+/// 0 or 1 kill a quarter hour for hours, and no picture of his window ever came.
+fn kills_report_due(c: &Client, now: f64) -> bool {
+    let q = &c.exp_quiet;
+    let Some(since) = q.since else { return false };
+    !q.sent && c.max_level && c.name.is_some() && c.switch.is_none() && now - since >= EXP_QUIET_SECS && q.hit_since(c.bar_seen) == 0
+}
+
 /// The sheet of the picture of farming without EXP (`diagreport::REASON_EXP`, window `slot` of
 /// `clients`): the client as for every picture (`diag_state`), what showed it hunts since its last
 /// EXP, what the kill thread sees (`kills`), what the battle log brought so far and where EXP
@@ -3417,7 +3429,11 @@ fn exp_report(c: &Client, slot: usize, clients: usize, screen_read: bool, kills:
     let q = &c.exp_quiet;
     let since = q.since.unwrap_or(now);
     let mut lines = diag_state(c, slot, clients, screen_read, now);
-    lines.push(format!("Seit {:.0} min keine EXP gezählt (weder aus Kampflog-Zeilen noch geschätzt), Autohunt die ganze Zeit an", (now - since) / 60.0));
+    lines.push(if c.max_level {
+        format!("Höchststufe: das Spiel gibt keine EXP-Zeilen, Kills kommen nur aus den Monster-Balken; seit {:.0} min Autohunt an", (now - since) / 60.0)
+    } else {
+        format!("Seit {:.0} min keine EXP gezählt (weder aus Kampflog-Zeilen noch geschätzt), Autohunt die ganze Zeit an", (now - since) / 60.0)
+    });
     lines.push(format!(
         "Seitdem: Gewicht {}-mal gestiegen (jetzt {}), Monster getroffen (Kill-Thread) {}, EXP-Balken bewegt: {}",
         q.weight_ups,
@@ -3426,7 +3442,17 @@ fn exp_report(c: &Client, slot: usize, clients: usize, screen_read: bool, kills:
         if st.bar_moved_at.is_some_and(|t| t > since) { "ja" } else { "nein" }
     ));
     lines.push(match kills {
-        Some(k) => format!("Kill-Thread: Monster getroffen {}, davon sterbend gesehen {}, gerade {} Balken zu sehen, Kampfplatz zu {:.0} % unter Fenstern", k.total, k.died, k.visible, k.cover * 100.0),
+        Some(k) => format!(
+            "Kill-Thread: Monster getroffen {}, davon sterbend gesehen {}, gerade {} Balken zu sehen, Kampfplatz zu {:.0} % unter Fenstern; {}",
+            k.total,
+            k.died,
+            k.visible,
+            k.cover * 100.0,
+            match k.first_look.map(|t| t.elapsed().as_secs_f64()).filter(|s| *s > 0.0) {
+                Some(secs) => format!("{} Blicke in {:.0} s ({:.1} je Sekunde, ein Balken steht mindestens 0,3 s), je Blick zuletzt {:.0} ms", k.looks, secs, k.looks as f64 / secs, k.look_ms),
+                None => "noch kein Blick".to_string(),
+            }
+        ),
         None => "Kill-Thread: sieht dieses Fenster nicht".to_string(),
     });
     lines.push(format!(
@@ -6058,15 +6084,23 @@ impl Engine {
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
             grindwatch::market::market_report(loot_report(c, slot, n_clients, &frame, self.grabber.screen_read(id) || foreign_look, now));
         }
-        // Farming without any EXP coming in: once, the whole picture with what the battle log and
-        // the kill thread made of it (`exp_report`).
-        if self.diag_exps < DIAG_EXPS && exp_report_due(c, now) {
+        // Farming without any EXP coming in, or on the highest level without a kill seen: once,
+        // the whole picture with what the battle log and the kill thread made of it
+        // (`exp_report`).
+        let reason = if exp_report_due(c, now) {
+            Some(grindwatch::diagreport::REASON_EXP)
+        } else if kills_report_due(c, now) {
+            Some(grindwatch::diagreport::REASON_KILLS)
+        } else {
+            None
+        };
+        if let (true, Some(reason)) = (self.diag_exps < DIAG_EXPS, reason) {
             c.exp_quiet.sent = true;
             self.diag_exps += 1;
             let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
             let kills = self.kills.lock().unwrap().wins.get(&id).cloned();
             let lines = exp_report(c, slot, n_clients, self.grabber.screen_read(id), kills.as_ref(), now);
-            diag_queue(slot, self.grabber.screen_read(id) || foreign_look, grindwatch::diagreport::REASON_EXP, frame.clone(), lines);
+            diag_queue(slot, self.grabber.screen_read(id) || foreign_look, reason, frame.clone(), lines);
         }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
@@ -9260,7 +9294,7 @@ mod tests {
     fn a_still_picture_counts_only_while_autohunt_runs() {
         let now = Instant::now();
         let Some(since) = now.checked_sub(Duration::from_secs(30)) else { return };
-        let wk = WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: Some(since) };
+        let wk = WinKills { still_since: Some(since), ..WinKills::default() };
         assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::On), now), Some(since));
         // Leeching, played by hand, autohunt off or never read: standing still is fine.
         assert_eq!(still_hunting(Some(&wk), Some(AutoHunt::Off), now), None);
@@ -11005,7 +11039,7 @@ mod tests {
         // Autohunt off: nothing farms.
         c.exp_quiet.track(1300.0, false, 6817, Some(40), true);
         assert_eq!(c.exp_quiet.since, None);
-        let kills = killwatch::WinKills { total: 312, died: 4, visible: 1, cover: 0.31, still_since: None };
+        let kills = killwatch::WinKills { total: 312, died: 4, visible: 1, cover: 0.31, ..Default::default() };
         let lines = exp_report(&still, 1, 3, false, Some(&kills), 700.0);
         let sheet = lines.join("\n");
         for want in [
@@ -11022,6 +11056,38 @@ mod tests {
         assert!(r.check().is_ok(), "the server takes it");
         still.exp_quiet.sent = true;
         assert!(!exp_report_due(&still, 700.0), "once per run");
+    }
+
+    /// Thargod (Knight, level 70, 03.11.2026): 0 or 1 kill a quarter hour for hours, and the
+    /// picture of farming without EXP never comes on the highest level. There ten minutes of
+    /// autohunt without one monster hit by the kill thread's count send the picture, with how
+    /// often and how fast the kill thread looked at the window; a monster hit meanwhile, or a
+    /// character below the highest level, sends none of it.
+    #[test]
+    fn the_highest_level_without_a_kill_sends_one_picture() {
+        let mut c = hunting("Thargod");
+        c.max_level = true;
+        for t in 0..=700 {
+            c.exp_quiet.track(t as f64, true, 0, Some(40), false);
+        }
+        assert!(!exp_report_due(&c, 700.0), "no EXP comes there: nothing to explain");
+        assert!(!kills_report_due(&c, 599.0));
+        assert!(kills_report_due(&c, 700.0));
+        let mut hit = hunting("Thargod");
+        (hit.max_level, hit.exp_quiet, hit.bar_seen) = (true, c.exp_quiet, Some(41));
+        assert!(!kills_report_due(&hit, 700.0), "the kill thread saw one hit");
+        let mut low = hunting("Thargod");
+        low.exp_quiet = c.exp_quiet;
+        assert!(!kills_report_due(&low, 700.0), "below the highest level: the EXP picture's rules");
+        let kills = killwatch::WinKills { first_look: Instant::now().checked_sub(Duration::from_secs(600)), looks: 900, look_ms: 480.0, ..Default::default() };
+        let sheet = exp_report(&c, 2, 3, false, Some(&kills), 700.0).join("\n");
+        for want in ["Char: Thargod", "Höchststufe: das Spiel gibt keine EXP-Zeilen", "Kill-Thread: Monster getroffen 0", "900 Blicke in 600 s (1.5 je Sekunde", "je Blick zuletzt 480 ms"] {
+            assert!(sheet.contains(want), "{want}\n{sheet}");
+        }
+        let r = grindwatch::diagreport::DiagReport { install: "e4767c1762e464d69cbf7d564fa1f7f1".into(), ..grindwatch::diagreport::DiagReport::new(grindwatch::diagreport::REASON_KILLS, 2, (2648, 1412), &sheet.lines().map(String::from).collect::<Vec<_>>()) };
+        assert!(r.check().is_ok(), "the server takes it");
+        c.exp_quiet.sent = true;
+        assert!(!kills_report_due(&c, 700.0), "once per run");
     }
 
     /// -Sandra- at 130 % (18.10.2026): two looks in a row that told her dark cave "100 %" took
