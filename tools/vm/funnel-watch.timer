@@ -1,0 +1,10 @@
+[Unit]
+Description=Grindwatch: Funnel alle 10 Minuten von außen prüfen
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

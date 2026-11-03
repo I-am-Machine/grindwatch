@@ -1,0 +1,13 @@
+{
+  "market": {
+    "share": false,
+    "server_on": true,
+    "server_bind": "127.0.0.1:8787",
+    "server_key": "",
+    "share_maps": false,
+    "diagnostics": false
+  },
+  "autostart": false,
+  "start_menu": false,
+  "ui_language": "de"
+}

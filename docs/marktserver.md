@@ -37,6 +37,16 @@ Von diesem PC aus sieht ein Ausfall des Funnel nach nichts aus: MagicDNS löst d
 
 Von Hand dasselbe ansehen, ohne etwas zu ändern: `cargo run --example funnelprobe` (Adressen aus dem öffentlichen DNS, jede einzeln) oder `cargo run --example funnelprobe -- https://simulatedworlds.tail54f3fd.ts.net 185.40.234.37` für eine bestimmte Adresse.
 
+## Auf der Linux-VM (seit 3.11.2026)
+
+Seit dem 3.11.2026 läuft der Server nicht mehr im Tracker auf dem Spiele-PC, sondern auf einer Linux-VM (Contabo, Ubuntu 24.04, `ssh grindwatch-vm`), ohne Fenster: `grindwatch --server` (nur Linux) startet allein den Markt-Thread mit dem Server aus den Einstellungen seines Datenordners und läuft bis SIGTERM. Die Spieler merken davon nichts: Die VM trägt den Tailscale-Namen `simulatedworlds`, die Adresse bleibt `https://simulatedworlds.tail54f3fd.ts.net`.
+
+- Datenordner `/srv/grindwatch` (`GRINDWATCH_HOME`), Benutzer `grindwatch`: `config.json` mit `market.server_on: true` und `server_bind 127.0.0.1:8787`, daneben wie am PC `markt.sqlite`, `release/`, `markt-weitergabe.json`, `fehlersuche.json`, `zugriffe/`, die Meldungs-Ordner, `markt-sicherung/`.
+- Dienst `grindwatch-server.service` (`tools/vm/grindwatch-server.service`), Programm `/usr/local/bin/grindwatch` = `cargo build --release` auf der VM selbst (natives Linux-Ziel; das Windows-Release baut dieselbe VM mit `--target x86_64-pc-windows-gnu`). Neu starten: `systemctl restart grindwatch-server`; Ausgabe: `journalctl -u grindwatch-server`.
+- Funnel wird einmal von Hand eingerichtet (`tailscale funnel --bg --https=443 http://127.0.0.1:8787`, Tailscale behält das über Neustarts); die Wache von oben ersetzt `tools/vm/funnel-watch.sh` mit `funnel-watch.timer` (alle 10 Minuten, dieselbe Prüfung über die Ingress-Adressen aus dem öffentlichen DNS, bei Störung `funnel reset` und neu einrichten, Verlauf in `/srv/grindwatch/funnel-verlauf.txt`).
+- Was auf der VM nicht geht: Eine Version gilt dort nie als getestet (`X-Grindwatch-Tested` braucht das Fenster des Trackers, der sie läuft); der Tracker des Betreibers auf dem PC muss sie deshalb zuerst laufen und das dem Server melden (offen). Und die Markt-Seite des Trackers zeigt „Tracker der Spieler“ nur mit dem Server im selben Programm.
+- Dateien zur VM nur gedrosselt schicken (der Upstream des PCs ist ~1 MB/s, ein voller Upload lässt die Clients laggen): `tools/vm/send_rest.py <datei> <ab Byte> 200000 | ssh grindwatch-vm 'cat >> /pfad'`.
+
 ## Tracker der Freunde
 
 Im Tracker: Markt > **Einstellungen** > **Marktserver** `https://markt.<domain>` eintragen, bei gesetztem Schlüssel diesen unter **Schlüssel**. Alternativ in `config.json` unter `market.server_url` (und `market.upload_key`) oder per Umgebungsvariable `GRINDWATCH_MARKET_URL`.

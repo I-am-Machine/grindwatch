@@ -1,0 +1,23 @@
+[Unit]
+Description=Grindwatch Marktserver (grindwatch --server)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=grindwatch
+Group=grindwatch
+Environment=GRINDWATCH_HOME=/srv/grindwatch
+WorkingDirectory=/srv/grindwatch
+ExecStart=/usr/local/bin/grindwatch --server
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# The server listens on 127.0.0.1:8787 only; Tailscale Funnel on this machine proxies to it.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/srv/grindwatch
+
+[Install]
+WantedBy=multi-user.target
