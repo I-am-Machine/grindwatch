@@ -80,6 +80,8 @@ windows = { version = "0.62", features = [
 # Telegram on Linux (development builds); Windows uses WinHTTP from the system.
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The stop signal of the market server without a window (`--server`, the Linux machine).
+libc = "0.2"
 
 [build-dependencies]
 winresource = "0.1"

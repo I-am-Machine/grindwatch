@@ -83,6 +83,48 @@ fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
     }
 }
 
+/// The market server alone (`--server`), without a window or engine: for the Linux machine that
+/// collects the prices for everyone. The settings in its data folder (`GRINDWATCH_HOME`) must
+/// have the server on (`market.server_on`, `server_bind`, `server_key`); everything the server
+/// keeps lies next to them as it did on the tracker's PC (`markt.sqlite`, `release`,
+/// `markt-weitergabe.json`, `fehlersuche.json`, the reports). Runs until SIGTERM or SIGINT (the
+/// stop of its systemd service), then ends the market thread as a close does. No Funnel of its
+/// own (Tailscale is set up on the machine, see `docs/marktserver.md`), and no version counts as
+/// tested here: that takes the window of the tracker on the operator's PC. Ends with 0, 2 when
+/// the settings have no server, 1 when it could not open its address.
+#[cfg(not(windows))]
+fn server_only(cfg: AppConfig) -> i32 {
+    static STOP: AtomicBool = AtomicBool::new(false);
+    extern "C" fn on_signal(_: libc::c_int) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    if !cfg.market.server_on {
+        eprintln!("--server: in {} ist market.server_on nicht an", config_path().display());
+        return 2;
+    }
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: the handler only stores an atomic, which is safe inside a signal handler.
+        unsafe { libc::signal(sig, on_signal as libc::sighandler_t) };
+    }
+    grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
+    // The market thread opens the server as it starts; a moment later its state says so, or why not.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    match grindwatch::market::state().map(|s| s.server) {
+        Some(grindwatch::market::ServerStatus::Running { addr, stored }) => println!("Marktserver läuft auf {} mit {} Preisen, Daten in {}", addr, stored, data_dir().display()),
+        other => {
+            eprintln!("--server: kein Marktserver auf {}: {:?}", cfg.market.server_bind.trim(), other);
+            grindwatch::market::stop();
+            return 1;
+        }
+    }
+    while !STOP.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    println!("Marktserver wird beendet");
+    grindwatch::market::stop();
+    0
+}
+
 #[cfg(windows)]
 fn capture_ro(dir: &std::path::Path, count: u32) -> i32 {
     use grindwatch::win::capture::{capture, find_game_windows};
@@ -206,7 +248,7 @@ fn main() {
     let console = true;
     log_panics();
     // Before anything reads the data folder: a PC that ran the tracker under its former name.
-    if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") {
+    if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") && !has("--server") {
         if let Some(problem) = platform::take_over_legacy() {
             log_error(&problem);
         }
@@ -222,6 +264,10 @@ fn main() {
     }
     if has("--testlauf") {
         std::process::exit(testlauf(&args, cfg));
+    }
+    #[cfg(not(windows))]
+    if has("--server") {
+        std::process::exit(server_only(cfg));
     }
     #[cfg(windows)]
     if has("--capture-ro") {
