@@ -847,3 +847,13 @@ de: Höchststufe erreicht: keine Base-EXP mehr
 en: Highest level reached: no more base EXP
 fr: Niveau maximum atteint : plus d'EXP de base
 es: Nivel máximo alcanzado: ya no hay EXP base
+
+de: Verkaufsstand offen seit {}
+en: Vending shop open since {}
+fr: Boutique ouverte depuis {}
+es: Tienda abierta desde {}
+
+de: {}: Verkaufsstand weg, Verbindung zum Server getrennt
+en: {}: vending shop gone, connection to the server lost
+fr: {} : boutique perdue, connexion au serveur interrompue
+es: {}: tienda perdida, conexión con el servidor interrumpida

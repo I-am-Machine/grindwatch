@@ -765,3 +765,8 @@ de: Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten 
 en: Send the bot “Status” or /status and you get back a picture of the compact overview of all chars with every value, as the tracker's window shows it under “All chars”. This also works while the tracker's window is minimized. Only messages from your own chat with the bot count.
 fr: Envoie « Status » ou /status au bot et tu reçois une image de la vue d'ensemble compacte de tous les persos avec toutes les valeurs, comme la fenêtre du tracker la montre sous « Tous les persos ». Ça marche aussi quand la fenêtre du tracker est réduite. Seuls les messages de ton propre chat avec le bot comptent.
 es: Envía «Status» o /status al bot y recibirás una imagen de la vista general compacta de todos los pj con todos los valores, tal como la muestra la ventana del tracker en «Todos los pj». También funciona con la ventana del tracker minimizada. Solo cuentan los mensajes de tu propio chat con el bot.
+
+de: der Verkaufsstand war offen
+en: the vending shop was open
+fr: la boutique était ouverte
+es: la tienda estaba abierta

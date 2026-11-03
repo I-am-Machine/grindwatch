@@ -941,8 +941,11 @@ impl CharWatch {
     /// theirs), it was thrown out: the message follows once the screen is told (see `lobby`). A
     /// lost connection found before stays open as it is (the box was clicked away). Everything
     /// else of it ends: no "no EXP since", no autohunt stop counted through the lobby time.
-    pub fn left_game(&mut self, now: f64) {
-        let thrown = self.hunt_last == Some(AutoHunt::On) && self.last_on.is_some_and(|on| !self.player_at.is_some_and(|t| t >= on - PLAYER_OFF_MARGIN));
+    /// A vending shop's client (`vending`: since when the shop stood) is thrown out the same
+    /// way: the player gave its window nothing since the shop opened.
+    pub fn left_game(&mut self, now: f64, vending: Option<f64>) {
+        let untouched_since = |since: f64| !self.player_at.is_some_and(|t| t >= since - PLAYER_OFF_MARGIN);
+        let thrown = (self.hunt_last == Some(AutoHunt::On) && self.last_on.is_some_and(untouched_since)) || vending.is_some_and(untouched_since);
         // Out before `clear`, which ends any other incident.
         let lost = self.incident.take_if(|i| *i == Incident::Disconnected);
         self.clear(now);
@@ -1247,6 +1250,16 @@ impl CharWatch {
     /// responding).
     pub fn lost(&mut self, now: f64, disconnected: bool) -> Option<Event> {
         self.start(now, if disconnected { Incident::Disconnected } else { Incident::Frozen })
+    }
+
+    /// The client of the character's own vending shop lost its connection: the shop is gone with
+    /// it, which the message says ("Wie: der Verkaufsstand war offen").
+    pub fn lost_shop(&mut self, now: f64) -> Option<Event> {
+        let mut e = self.start(now, Incident::Disconnected)?;
+        let cause = tr!("der Verkaufsstand war offen").to_string();
+        e.cause = Some(cause.clone());
+        self.cause = Some(cause);
+        Some(e)
     }
 
     /// The character's client window vanished.
@@ -2262,11 +2275,11 @@ mod tests {
         let ev = w.lost(400.0, false).expect("frozen");
         w.clear(450.0);
         let ev2 = hunting_again(&mut w, 500.0).lost(600.0, false).expect("frozen again");
-        w.left_game(700.0);
+        w.left_game(700.0, None);
         assert_eq!(w.take_ended(), vec![(ev.at, 450.0), (ev2.at, 700.0)]);
         // Nothing open: nothing ends.
         w.clear(800.0);
-        w.left_game(900.0);
+        w.left_game(900.0, None);
         assert!(w.take_ended().is_empty());
         // Dead, up again (resurrected), dead again: the first death ends where the second starts.
         let first = w.hp(1000.0, Some(Vital { cur: 0, max: 100 }), true).expect("dead");
@@ -2291,7 +2304,7 @@ mod tests {
         }
         // Autohunt switched off, then off to the character select.
         assert!(w.autohunt(1210.0, AutoHunt::Off).is_none());
-        w.left_game(1215.0);
+        w.left_game(1215.0, None);
         // Back after 10 minutes, autohunt still off: no stop, no "no EXP since".
         for k in 0..20 {
             let now = 1810.0 + k as f64 * 10.0;
@@ -2333,7 +2346,7 @@ mod tests {
         // Hunting, nobody at its window: out to the character select. Told once the screen's
         // words say where, once, and open until it hunts again.
         let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
-        w.left_game(15.0);
+        w.left_game(15.0, None);
         assert!(w.lobby(20.0, Lobby::Unknown, false).is_none(), "the screen is not told yet");
         let e = w.lobby(25.0, Lobby::CharSelect, false).unwrap();
         assert_eq!(e.telegram_text(&clock), "🔌 Lisel_Hexe: ausgeloggt, steht in der Char-Auswahl · Nordfeld Cave 2F · 14:30");
@@ -2343,16 +2356,16 @@ mod tests {
         assert!(matches!(w.autohunt(305.0, AutoHunt::On).map(|e| e.what), Some(What::Resolved { was: Incident::LeftGame { kind: Lobby::CharSelect }, .. })));
         // The login screen, and one whose words never tell it (two reads said nothing).
         let mut l = hunting("L", "Nordfeld Cave 2F");
-        l.left_game(15.0);
+        l.left_game(15.0, None);
         assert!(l.lobby(20.0, Lobby::Login, false).unwrap().telegram_text(&clock).starts_with("🔌 L: aus dem Spiel geworfen, der Client steht beim Login"));
         let mut u = hunting("U", "Nordfeld Cave 2F");
-        u.left_game(15.0);
+        u.left_game(15.0, None);
         assert!(u.lobby(20.0, Lobby::Unknown, false).is_none());
         assert_eq!(kinds(&u.lobby(25.0, Lobby::Unknown, true).into_iter().collect::<Vec<_>>()), vec![What::Incident(Incident::LeftGame { kind: Lobby::Unknown })]);
         // A relog by hand: a key or click on its window since autohunt was last seen on (5 s).
         let mut r = hunting("R", "Nordfeld Cave 2F");
         r.player_input(6.0);
-        r.left_game(15.0);
+        r.left_game(15.0, None);
         assert!(r.lobby(20.0, Lobby::CharSelect, false).is_none());
         // Input long before autohunt ran on is not the relog.
         let mut o = CharWatch::new("O");
@@ -2360,17 +2373,17 @@ mod tests {
         o.player_input(1.0);
         o.autohunt(10.0, AutoHunt::On);
         o.autohunt(15.0, AutoHunt::On);
-        o.left_game(20.0);
+        o.left_game(20.0, None);
         assert!(o.lobby(30.0, Lobby::CharSelect, false).is_some());
         // Autohunt off (leeching, played by hand): no message.
         let mut f = hunting("F", "Nordfeld Cave 2F");
         f.autohunt(10.0, AutoHunt::Off);
-        f.left_game(15.0);
+        f.left_game(15.0, None);
         assert!(f.lobby(20.0, Lobby::CharSelect, false).is_none());
         // A lost connection found before stays the one incident when its box is clicked away.
         let mut d = hunting("D", "Nordfeld Cave 2F");
         assert!(d.lost(10.0, true).is_some());
-        d.left_game(15.0);
+        d.left_game(15.0, None);
         assert!(d.lobby(20.0, Lobby::Login, false).is_none());
         assert_eq!(d.incident(), Some(&Incident::Disconnected));
         assert!(d.take_ended().is_empty(), "its line in the protocol stays open too");
@@ -2581,5 +2594,32 @@ mod tests {
         // Not connected: nothing goes out.
         let off = TelegramConfig::default();
         assert!(!gate.pass(&note("Neu2", What::Card("Poring Card".into())), &off, 900.0));
+    }
+
+    /// A vending shop's client (`left_game` with the shop's start): thrown out of the game like
+    /// a hunter when the player gave the window nothing since the shop opened; with their input
+    /// after it, the lobby is theirs. And a lost connection with the shop open says so.
+    #[test]
+    fn a_vending_shop_is_watched_for_the_way_out() {
+        let clock = |t: f64| format!("{:02}:{:02}", (t / 3600.0) as u32, ((t % 3600.0) / 60.0) as u32);
+        let mut s = CharWatch::new("S");
+        s.left_game(100.0, Some(50.0));
+        let e = s.lobby(105.0, Lobby::Login, false).expect("thrown out with the shop");
+        assert_eq!(e.what, What::Incident(Incident::LeftGame { kind: Lobby::Login }));
+        // The player logged out themselves after opening the shop: nothing.
+        let mut p = CharWatch::new("P");
+        p.player_input(80.0);
+        p.left_game(100.0, Some(50.0));
+        assert!(p.lobby(105.0, Lobby::CharSelect, false).is_none());
+        // No shop, no hunting: nothing either.
+        let mut n = CharWatch::new("N");
+        n.left_game(100.0, None);
+        assert!(n.lobby(105.0, Lobby::Login, true).is_none());
+        // The connection lost with the shop open: the message says what was lost.
+        let mut d = CharWatch::new("D");
+        let e = d.lost_shop(200.0).expect("one incident");
+        assert_eq!(e.what, What::Incident(Incident::Disconnected));
+        assert!(e.telegram_text(&clock).contains("Wie: der Verkaufsstand war offen"), "{}", e.telegram_text(&clock));
+        assert!(d.lost_shop(210.0).is_none(), "one message per incident");
     }
 }

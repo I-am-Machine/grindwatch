@@ -1458,6 +1458,12 @@ struct Client {
     /// those looks found a store or the Shop Search open (see `MARKET_TOUR_SECS`).
     market_front_at: f64,
     market_store_at: f64,
+    /// The character's own vending shop is open: since when (engine seconds), from the moment
+    /// the game opened it (its setup window read, then the opening: `Outcome::own` of a vending
+    /// store). Ends with the game (a lobby screen, the window gone) or with hunting again. A
+    /// shop's client is watched for the "connection lost" box like a hunting one (`watched_still`),
+    /// and told as thrown out of the game like one (the shop is gone then).
+    vending: Option<f64>,
     /// Store rows read while the map was not known: they go out with it (see `market::Held`).
     market_held: grindwatch::market::Held,
     /// Rows of `market_held` dropped since the last market scan and why, for the market log.
@@ -1862,6 +1868,7 @@ impl Client {
             last_scan: -1e9,
             market_front_at: -1e9,
             market_store_at: -1e9,
+            vending: None,
             market_held: Default::default(),
             market_drops: Vec::new(),
             restored_char: None,
@@ -4194,6 +4201,19 @@ fn still_hunting(wk: Option<&WinKills>, autohunt: Option<AutoHunt>, now: Instant
     frozen_since(wk, now).filter(|_| autohunt == Some(AutoHunt::On))
 }
 
+/// Whether a client's still picture is worth watching for the "connection lost" box: it hunts
+/// (`still_hunting`), or its character's own vending shop is open (`Client::vending`): a shop's
+/// client stands still by nature, and a lost connection takes the shop with it (the user,
+/// 3.11.2026: "shops von grindwatch erkannt werden und da auch eine meldung bei DCs").
+fn watched_still(autohunt: Option<AutoHunt>, vending: Option<f64>) -> bool {
+    autohunt == Some(AutoHunt::On) || vending.is_some()
+}
+
+/// Since when the picture of a watched client (`watched_still`) stands still.
+fn still_watched(wk: Option<&WinKills>, autohunt: Option<AutoHunt>, vending: Option<f64>, now: Instant) -> Option<Instant> {
+    frozen_since(wk, now).filter(|_| watched_still(autohunt, vending))
+}
+
 /// Since when Windows counts a client's window as not responding, after this tick's answer
 /// (`not_responding`): one answer in between starts it over.
 fn hung_since(since: Option<Instant>, not_responding: bool, now: Instant) -> Option<Instant> {
@@ -5595,7 +5615,7 @@ impl Engine {
         let (bx, by) = ((frame.w - cw) as i32 / 2, (frame.h - ch) as i32 / 2);
         // Only while autohunt runs (see `still_hunting`), and until a box found is gone. Read
         // from the screen with another window in front, the middle shows that window's words.
-        let check = self.clients.get(&id).is_some_and(|c| box_check(frozen, c.autohunt == Some(AutoHunt::On), c.disconnected, c.box_misses, lobby_look))
+        let check = self.clients.get(&id).is_some_and(|c| box_check(frozen, watched_still(c.autohunt, c.vending), c.disconnected, c.box_misses, lobby_look))
             && !self.grabber.foreign(id, bx, by, cw, ch);
         let lost = if check {
             let crop = frame.crop(bx, by, cw, ch);
@@ -5674,9 +5694,15 @@ impl Engine {
             // Nothing of the character stays open while it is out: no "no EXP since", no
             // autohunt stop counted through the lobby time. Thrown out while hunting, it is told
             // below.
-            if let Some(w) = c.name.as_ref().and_then(|n| self.watches.get_mut(n)) {
-                w.left_game(now);
+            // A vending shop's client too: the shop is gone with the game, told like a hunter
+            // thrown out (its watch may be new, nothing else happened to it).
+            if let Some(n) = c.name.as_ref() {
+                if c.vending.is_some() || self.watches.contains_key(n) {
+                    let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
+                    w.left_game(now, c.vending);
+                }
             }
+            c.vending = None;
         }
         // Market test mode: every way out of the game and back in goes to
         // `debug/lobby-protokoll.txt`, to check the character select is seen.
@@ -5740,6 +5766,10 @@ impl Engine {
             if let (true, Some(n)) = (picture_live(frozen, c.disconnected), &c.name) {
                 let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
                 self.events.extend(w.autohunt(now, state));
+            }
+            // Hunting again: the shop is closed (a character cannot do both).
+            if state == AutoHunt::On {
+                c.vending = None;
             }
         }
         if let (Some(m), true) = (&map, picture_live(frozen, c.disconnected)) {
@@ -6552,6 +6582,14 @@ impl Engine {
         let mut obs = store_observations(&mut out, &map, &reader, &mut notes);
         if let Some(c) = self.clients.get_mut(&id) {
             c.market_read += obs.len();
+            // The game opened the character's own vending shop: from now on its client is watched
+            // like a hunting one (the shop goes with a lost connection or a lobby screen).
+            if out.own && out.kind == Some(grindwatch::market::StoreKind::Vending) {
+                if c.vending.is_none() {
+                    notes.push("Verkaufsstand eröffnet: der Client wird auf Verbindungsabbruch und Rauswurf beobachtet".to_string());
+                }
+                c.vending = Some(now);
+            }
             notes.splice(0..0, c.market_drops.drain(..));
             if let Some((at, _)) = coords {
                 c.minimap_at = Some((size, at));
@@ -8156,6 +8194,8 @@ impl Engine {
             (_, _) if incident.is_some() => (Tone::Bad, incident.unwrap_or_default()),
             (ClientState::Loading, _) => (Tone::Quiet, tr!("Lädt (Teleport)").to_string()),
             (ClientState::Live, _) if confirming => (Tone::Quiet, tr!("Wieder im Spiel, liest den Namen").to_string()),
+            // The character's own vending shop stands: no hunting to judge, the shop is the job.
+            (ClientState::Live, _) if c.vending.is_some() && c.autohunt != Some(AutoHunt::On) => (Tone::Good, trf!("Verkaufsstand offen seit {}", self.clock(c.vending.unwrap_or(now)))),
             (ClientState::Live, _) => hunt_line(&st.rt.hunt.status(&self.hunt_cfg), c.autohunt, c.stuck_since, now, self.wall0, st.rt.hunt.last_gain),
         };
         CharView {
@@ -8427,18 +8467,22 @@ impl Engine {
         let kills = self.kills.lock().unwrap().wins.clone();
         for id in self.order.clone() {
             let Some(c) = self.clients.get_mut(&id) else { continue };
-            let frozen = still_hunting(kills.get(&id), c.autohunt, Instant::now()).is_some();
+            // A hunting client's still picture, or a vending shop's (`watched_still`).
+            let frozen = still_watched(kills.get(&id), c.autohunt, c.vending, Instant::now()).is_some();
             c.hung_since = hung_since(c.hung_since, platform::not_responding(id), Instant::now());
             c.hangs = hangs(c.hung_since, c.autohunt, c.out_of_game(), Instant::now());
             // A stutter is no report (see `HANG_TOLD_AFTER`); the box of a lost connection is.
             let told = hang_told(c.hangs, c.hung_since, Instant::now());
             if let Some(disconnected) = standstill_alert(frozen, c.disconnected, told, &mut c.frozen_alerted) {
+                let shop = disconnected && c.vending.is_some();
                 if let Some(n) = &c.name {
                     let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
-                    self.events.extend(w.lost(now, disconnected));
+                    self.events.extend(if shop { w.lost_shop(now) } else { w.lost(now, disconnected) });
                 }
                 let name = c.name.clone().unwrap_or_else(|| tr!("Ein Client").into());
-                self.alerts.push(if disconnected {
+                self.alerts.push(if shop {
+                    trf!("{}: Verkaufsstand weg, Verbindung zum Server getrennt", name)
+                } else if disconnected {
                     trf!("{}: Verbindung zum Server getrennt", name)
                 } else {
                     trf!("{}: Client hängt, Windows meldet keine Rückmeldung", name)
