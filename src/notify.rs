@@ -5,8 +5,11 @@
 //! in [`crate::telegram`].
 
 use crate::config::TelegramConfig;
+use crate::hits::Hit;
 use crate::hud::AutoHunt;
 use crate::lobby::Lobby;
+use crate::statusicons::Cc;
+use crate::util::fmt_int;
 use crate::vitals::Vital;
 use crate::{tr, trf};
 use std::collections::{HashMap, VecDeque};
@@ -35,6 +38,15 @@ pub const GONE_SECS: f64 = 15.0;
 pub const CAUSE_WINDOW: f64 = 120.0;
 pub const CAUSE_LOOKBACK: f64 = 90.0;
 pub const MOB_LOOKBACK: f64 = 15.0;
+/// A death looks back this far for the hits the battle log named and for control states (Stun
+/// and the like) seen on the character: what killed it, not what it fought a minute before.
+pub const HIT_LOOKBACK: f64 = 10.0;
+pub const CC_LOOKBACK: f64 = 20.0;
+/// A control state seen this close before the death lasted until it (the next look found the
+/// character dead).
+const CC_UNTIL_DEATH: f64 = 1.6;
+/// Monsters named one by one in a death's hits; the others are counted.
+const HIT_NAMES: usize = 4;
 /// An open incident is reported again after these waits (10 min, then 20 more, then hourly).
 pub const REMIND_FIRST: f64 = 610.0;
 pub const REMIND_SECOND: f64 = 1200.0;
@@ -619,6 +631,13 @@ pub struct CharWatch {
     /// HP bars on its screen), to tell how it died.
     vitals: VecDeque<(f64, Option<f64>, Option<f64>)>,
     mobs: VecDeque<(f64, usize)>,
+    /// The character's max HP as last read alive, to tell the HP it lost in numbers.
+    hp_max: Option<u32>,
+    /// The last two minutes of hits the battle log named (when the player shows those lines),
+    /// and of looks at the status icons with the control states they showed (none: an empty
+    /// list).
+    hits: VecDeque<(f64, Hit)>,
+    states: VecDeque<(f64, Vec<Cc>)>,
     /// How the last death came about, shown with "Tot" in the tracker.
     cause: Option<String>,
     /// The current run of EXP or loot: (first, last) moment with progress, gaps under
@@ -671,6 +690,9 @@ impl CharWatch {
             moved: None,
             vitals: VecDeque::new(),
             mobs: VecDeque::new(),
+            hp_max: None,
+            hits: VecDeque::new(),
+            states: VecDeque::new(),
             cause: None,
             streak: None,
             signs: VecDeque::new(),
@@ -794,13 +816,41 @@ impl CharWatch {
         if hp.is_some() || sp.is_some() {
             self.vitals.push_back((now, hp_share, share(sp)));
         }
+        if let Some(v) = hp.filter(|v| v.max > HP_DEAD_MAX && v.cur > HP_DEAD_MAX) {
+            self.hp_max = Some(v.max);
+        }
         self.mobs.push_back((now, mobs));
+        self.forget(now);
+    }
+
+    /// Drops what is older than `CAUSE_WINDOW`.
+    fn forget(&mut self, now: f64) {
         while self.vitals.front().is_some_and(|v| v.0 < now - CAUSE_WINDOW) {
             self.vitals.pop_front();
         }
         while self.mobs.front().is_some_and(|m| m.0 < now - CAUSE_WINDOW) {
             self.mobs.pop_front();
         }
+        while self.hits.front().is_some_and(|h| h.0 < now - CAUSE_WINDOW) {
+            self.hits.pop_front();
+        }
+        while self.states.front().is_some_and(|s| s.0 < now - CAUSE_WINDOW) {
+            self.states.pop_front();
+        }
+    }
+
+    /// Hits the battle log named this tick (new lines of damage received, see `hits`): kept for
+    /// two minutes to tell how a death came about.
+    pub fn hits(&mut self, now: f64, hits: &[Hit]) {
+        self.hits.extend(hits.iter().map(|h| (now, h.clone())));
+        self.forget(now);
+    }
+
+    /// A look at the character's status icons and the control states they showed (none: an
+    /// empty list), see `statusicons`.
+    pub fn states(&mut self, now: f64, seen: Vec<Cc>) {
+        self.states.push_back((now, seen));
+        self.forget(now);
     }
 
     /// What the last two minutes show about a death: how fast the HP fell, the SP left, how
@@ -837,7 +887,68 @@ impl CharWatch {
                 } else {
                     trf!("HP langsam von {:.0} % auf 0 ({} s)", from, shown)
                 });
+                // In numbers, from the max HP read alive: what it lost (less what potions healed
+                // meanwhile), per second, and the biggest fall between two looks at the HP.
+                if let Some(max) = self.hp_max {
+                    let hp = |share: f64| (share * max as f64).round() as u64;
+                    parts.push(trf!("{} HP verloren, {} pro Sekunde", fmt_int(hp(h)), fmt_int(hp(h / secs.max(1.0)))));
+                    let steps: Vec<(f64, f64)> = before.iter().filter(|v| v.0 >= t).filter_map(|v| v.1.map(|s| (v.0, s))).chain([(died, 0.0)]).collect();
+                    let (drop, gap) = steps.windows(2).map(|w| (w[0].1 - w[1].1, w[1].0 - w[0].0)).fold((0.0, 0.0), |b, x| if x.0 > b.0 { x } else { b });
+                    if steps.len() >= 3 && drop > 0.0 && drop < h {
+                        parts.push(trf!("größter Einbruch {} HP in {} s", fmt_int(hp(drop)), crate::i18n::decimal(&format!("{:.1}", gap))));
+                    }
+                }
             }
+        }
+        // Control states seen on it (its status icons), most serious first: how long, and until
+        // when. Several looks without one rule them out.
+        let looks: Vec<&(f64, Vec<Cc>)> = self.states.iter().filter(|s| seen && s.0 >= died - CC_LOOKBACK && s.0 <= died).collect();
+        let mut ccs: Vec<(Cc, f64, f64)> = Vec::new();
+        for (t, list) in &looks {
+            for cc in list {
+                match ccs.iter_mut().find(|c| c.0 == *cc) {
+                    Some(c) => c.2 = *t,
+                    None => ccs.push((*cc, *t, *t)),
+                }
+            }
+        }
+        ccs.sort_by_key(|c| c.0);
+        for &(cc, first, last) in &ccs {
+            let long = (last - first).round().max(1.0);
+            parts.push(if died - last <= CC_UNTIL_DEATH {
+                trf!("{} bis zum Tod ({} s lang gesehen)", cc.name(), long)
+            } else {
+                trf!("{} bis {} s vor dem Tod ({} s lang gesehen)", cc.name(), (died - last).round(), long)
+            });
+        }
+        if ccs.is_empty() && looks.len() >= 3 {
+            parts.push(tr!("kein Stun, Frozen oder Sleep gesehen").to_string());
+        }
+        // The hits the battle log named, by monster: who did the damage.
+        let hits: Vec<&Hit> = self.hits.iter().filter(|h| seen && h.0 >= died - HIT_LOOKBACK && h.0 <= died).map(|h| &h.1).collect();
+        if !hits.is_empty() {
+            let total: u64 = hits.iter().map(|h| h.dmg as u64).sum();
+            let mut by: Vec<(&str, u32, u64, u32)> = Vec::new();
+            for h in &hits {
+                match by.iter_mut().find(|b| b.0 == h.from) {
+                    Some(b) => {
+                        b.1 += 1;
+                        b.2 += h.dmg as u64;
+                        b.3 = b.3.max(h.dmg);
+                    }
+                    None => by.push((h.from.as_str(), 1, h.dmg as u64, h.dmg)),
+                }
+            }
+            by.sort_by(|a, b| b.2.cmp(&a.2));
+            let mut names: Vec<String> = by
+                .iter()
+                .take(HIT_NAMES)
+                .map(|&(n, k, sum, max)| if k > 1 { trf!("{} {}× zusammen {} (größter {})", n, k, fmt_int(sum), fmt_int(max as u64)) } else { trf!("{} 1× {}", n, fmt_int(sum)) })
+                .collect();
+            if by.len() > HIT_NAMES {
+                names.push(trf!("{} weitere Monster", by.len() - HIT_NAMES));
+            }
+            parts.push(trf!("Kampflog der letzten {} s: {} Treffer, {} Schaden: {}", HIT_LOOKBACK, hits.len(), fmt_int(total), names.join(", ")));
         }
         if let Some(sp) = before.iter().rev().find_map(|v| v.2) {
             if sp < 0.1 {
@@ -853,7 +964,7 @@ impl CharWatch {
         if self.weight_share.is_some_and(|w| w >= 0.9) {
             parts.push(tr!("Gewicht über 90 %: keine Skills mehr").to_string());
         }
-        (!parts.is_empty()).then(|| parts.join(", "))
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 
     /// Called every tick: whether the character got EXP or picked up loot, and whether its
@@ -1972,6 +2083,55 @@ mod tests {
         w.observe(50.0, v(0), v(500), 1);
         w.observe(51.0, v(0), v(500), 1);
         assert!(w.death_cause(51.0).unwrap().starts_with("HP langsam von 50 % auf 0 (20 s)"), "{:?}", w.death_cause(51.0));
+    }
+
+    /// Clock Tower B2F as on 3.11.2026 17:18 (OnlyAutoHunt, 94 % to 0 in 4 s), with what the
+    /// tracker can tell now: the HP in numbers, a Stun on its status icons, and the hits the
+    /// battle log named (General Orc beside High Orcs that look like it).
+    #[test]
+    fn death_names_the_hp_in_numbers_the_control_states_and_the_hits() {
+        let (hp, sp) = (|cur: u32| Some(Vital { cur, max: 4535 }), Some(Vital { cur: 300, max: 400 }));
+        let mut w = hunting("OnlyAutoHunt", "Clock Tower B2F");
+        for k in 0..11 {
+            w.observe(100.0 + k as f64, hp(4300), sp, 1);
+            w.states(100.0 + k as f64, vec![]);
+        }
+        w.hits(110.5, &[Hit { from: "General Orc".into(), dmg: 1200 }]);
+        w.observe(111.0, hp(2900), sp, 1);
+        w.states(111.0, vec![Cc::Stun]);
+        w.hits(111.5, &[Hit { from: "Solid High Orc".into(), dmg: 410 }, Hit { from: "General Orc".into(), dmg: 1750 }]);
+        w.observe(112.0, hp(900), sp, 2);
+        w.states(112.0, vec![Cc::Stun]);
+        w.hits(113.0, &[Hit { from: "General Orc".into(), dmg: 600 }, Hit { from: "Solid High Orc".into(), dmg: 300 }]);
+        w.observe(113.0, hp(0), sp, 2);
+        w.states(113.0, vec![]);
+        let ev = w.hp(113.0, hp(0), true).expect("tot");
+        assert_eq!(
+            ev.cause.as_deref(),
+            Some(
+                "HP fast auf einen Schlag von 64 % auf 0 (2 s); 2.900 HP verloren, 1.450 pro Sekunde; größter Einbruch 2.000 HP in 1,0 s; \
+                 Stun bis zum Tod (1 s lang gesehen); \
+                 Kampflog der letzten 10 s: 5 Treffer, 4.260 Schaden: General Orc 3× zusammen 3.550 (größter 1.750), Solid High Orc 2× zusammen 710 (größter 410); \
+                 2 Monster gleichzeitig im Kampf; HP 0/4535 gelesen"
+            )
+        );
+        // A Sleep that ended before, and looks without any control state.
+        let mut w = hunting("OnlySage", "Clock Tower B2F");
+        for k in 0..30 {
+            w.observe(100.0 + k as f64, hp(4000 - 100 * k), sp, 1);
+            w.states(100.0 + k as f64, if (10..=14).contains(&k) { vec![Cc::Sleep] } else { vec![] });
+        }
+        w.observe(130.0, hp(0), sp, 1);
+        let cause = w.hp(130.0, hp(0), true).and_then(|e| e.cause).expect("Wie");
+        assert!(cause.contains("Sleep bis 16 s vor dem Tod (4 s lang gesehen)"), "{cause}");
+        let mut w = hunting("Bandito", "Clock Tower B2F");
+        for k in 0..5 {
+            w.observe(100.0 + k as f64, hp(4000 - 900 * k), sp, 1);
+            w.states(100.0 + k as f64, vec![]);
+        }
+        w.observe(105.0, hp(0), sp, 1);
+        let cause = w.hp(105.0, hp(0), true).and_then(|e| e.cause).expect("Wie");
+        assert!(cause.contains("kein Stun, Frozen oder Sleep gesehen") && !cause.contains("Kampflog"), "{cause}");
     }
 
     #[test]
