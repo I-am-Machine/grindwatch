@@ -279,6 +279,12 @@ impl Stretch {
     /// pixels, counted from the picture's top left) with the shift each tile shows: taken from
     /// `known` where it has the tile, measured on the part where not.
     pub fn undo(&self, part: &Rgba, ox: u32, oy: u32, known: Option<&Shifts>) -> Option<(Rgba, u32, u32, Shifts)> {
+        self.undo_with(part, ox, oy, known, true)
+    }
+
+    /// [`Stretch::undo`]; without `measure` none is measured: a tile `known` has no shift for
+    /// takes the one most of the others have (0 without any).
+    fn undo_with(&self, part: &Rgba, ox: u32, oy: u32, known: Option<&Shifts>, measure: bool) -> Option<(Rgba, u32, u32, Shifts)> {
         let (mut tx, mut ty) = (Taps::new(self.inner.0, self.outer.0, self.steps.0), Taps::new(self.inner.1, self.outer.1, self.steps.1));
         let (ox1, oy1) = (ox + part.w, oy + part.h);
         let whole_x = Axis::new(tx.get(0.0), ox, ox1)?;
@@ -316,6 +322,9 @@ impl Stretch {
                         found.measured.insert(at);
                         continue;
                     }
+                }
+                if !measure {
+                    continue;
                 }
                 let Some((rx0, rx1)) = tx.outer_for(0.0, xs[i], xs[i + 1], ox, ox1) else {
                     continue;
@@ -540,6 +549,25 @@ impl Stretch {
         let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
         let (x1, y1) = (((x + w as i32).max(0) as u32).min(self.inner.0), ((y + h as i32).max(0) as u32).min(self.inner.1));
         (x1 > x0 && y1 > y0).then(|| (inner.crop(x0 as i32 - ix as i32, y0 as i32 - iy as i32, x1 - x0, y1 - y0), shifts))
+    }
+
+    /// [`Stretch::grab`] measuring no shift: the shifts `known` has, of any age (the engine
+    /// measures the whole picture again and again), and where it has none the one most of its
+    /// tiles in the part have. For the kill counter, which looks for monster bars several times a
+    /// second: measuring costs three to seven times the undoing. Thargod's clients (03.11.2026,
+    /// 3840 x 2048 at 145 %): the kill counter's 1280 x 960 around the character took 400 to
+    /// 575 ms measured and 70 to 75 ms not (on the 4 cores of the server VM), while a monster's
+    /// bar may show for 0.3 s only; with three such clients each was looked at about every
+    /// 1.5 s, and the bars of Thargod's kills (Knight, level 70: no EXP lines, the bars are all
+    /// there is) were missed. The world has a shift of its own too (Helly's rogue at 130 %: his
+    /// monster's bar is lost undone at 0), so the known ones count.
+    pub fn grab_unmeasured(&self, x: i32, y: i32, w: u32, h: u32, known: Option<&Shifts>, capture: impl FnOnce(u32, u32, u32, u32) -> Option<Rgba>) -> Option<Rgba> {
+        let (ox, oy, ow, oh) = self.outer_part(x, y, w, h)?;
+        let part = capture(ox, oy, ow, oh)?;
+        let (inner, ix, iy, _) = self.undo_with(&part, ox, oy, known, false)?;
+        let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
+        let (x1, y1) = (((x + w as i32).max(0) as u32).min(self.inner.0), ((y + h as i32).max(0) as u32).min(self.inner.1));
+        (x1 > x0 && y1 > y0).then(|| inner.crop(x0 as i32 - ix as i32, y0 as i32 - iy as i32, x1 - x0, y1 - y0))
     }
 
     /// An inner position in outer pixels (for questions to Windows about the screen there).
@@ -923,6 +951,46 @@ mod tests {
                 assert!(matches!(detect_held(&fixture(name), Some(h)), Verdict::Plain { .. }), "{name}: {h:?}");
             }
         }
+    }
+
+    /// Thargod's clients at 145 % (03.11.2026): the kill counter's part undone without measuring a
+    /// shift (`grab_unmeasured`), with the shifts the engine measured on the whole picture, shows
+    /// the monster bars as the measured undoing does: Helly's rogue at 130 % (18.10.2026) and the
+    /// bar of the monster he fights, in the 1280 x 960 around him. Undone with no shift known it
+    /// is lost (his world has a shift of its own); stretched from a picture at 100 % (two bars),
+    /// it comes back where and as full as it was.
+    #[test]
+    fn monster_bars_come_back_without_measuring_a_shift() {
+        crate::skip_without_fixtures!();
+        use crate::mobbars::{find_bars, Pixels};
+        let bars = |img: &Rgba| -> Vec<(u32, u32, u32)> {
+            find_bars(&Pixels::packed(&img.data, img.w, img.h, false)).iter().map(|b| (b.x as u32, b.y as u32, (b.fill * 100.0).round() as u32)).collect()
+        };
+        let frame = fixture("uiskalierung_130_helly_rogue.png");
+        let Verdict::Stretched { stretch: s, .. } = detect(&frame) else { panic!("{:?}", detect(&frame)) };
+        let cap = |x: u32, y: u32, w: u32, h: u32| Some(frame.crop(x as i32, y as i32, w, h));
+        let (_, whole) = s.grab(0, 0, s.inner.0, s.inner.1, None, cap).unwrap();
+        // As the kill counter takes it.
+        let (w, h) = (1280.min(s.inner.0), 960.min(s.inner.1));
+        let (x, y) = (((s.inner.0 - w) / 2) as i32, ((s.inner.1 - h) / 2) as i32);
+        let (measured, _) = s.grab(x, y, w, h, None, cap).unwrap();
+        let want = bars(&measured);
+        assert_eq!(want.len(), 1, "{want:?}");
+        let got = s.grab_unmeasured(x, y, w, h, Some(&whole), cap).unwrap();
+        assert_eq!((got.w, got.h), (w, h));
+        assert_eq!(bars(&got), want);
+        assert_eq!(bars(&s.grab_unmeasured(x, y, w, h, None, cap).unwrap()), vec![], "no shift known");
+
+        let frame = fixture("mobbars_brutalus.png");
+        let (x, y, w, h) = (100, 150, 640, 400);
+        let want = bars(&frame.crop(x, y, w, h));
+        assert_eq!(want.len(), 2, "{want:?}");
+        let (ow, oh) = ((frame.w * 145 + 50) / 100, (frame.h * 145 + 50) / 100);
+        let outer = as_the_game(&frame, ow, oh, 0..0, 0.0);
+        let s = Stretch { inner: (frame.w, frame.h), outer: (ow, oh), steps: (32, 32) };
+        let got = s.grab_unmeasured(x, y, w, h, None, |ox, oy, ow, oh| Some(outer.crop(ox as i32, oy as i32, ow, oh))).unwrap();
+        assert_eq!(bars(&got), want);
+        assert_ne!(bars(&outer.crop(x, y, w, h)), want, "read as it came");
     }
 
     /// The lobby screens are stretched too, with less fine detail: the user's client set to
