@@ -35,7 +35,15 @@ pub(super) struct UpdateUi {
     /// This PC runs the market server: its release script installs here, never the tracker.
     server_here: bool,
     log: PathBuf,
+    /// The small window with the bank account for donations is open (`donate_footer`).
+    donate: bool,
 }
+
+/// The bank account for donations, shown by "Spenden" in the footer (`donate_footer`): the
+/// operator's business account as the user gave it. Without an IBAN there is no button.
+const DONATE_HOLDER: &str = "";
+const DONATE_IBAN: &str = "";
+const DONATE_PURPOSE: &str = "Grindwatch";
 
 impl UpdateUi {
     pub(super) fn new(ctx: &egui::Context) -> Self {
@@ -63,6 +71,7 @@ impl UpdateUi {
             auto: cfg.auto_install,
             server_here: cfg.market.server_on,
             log,
+            donate: false,
         }
     }
 }
@@ -85,6 +94,7 @@ impl UpdateUi {
             auto: false,
             server_here: false,
             log: PathBuf::new(),
+            donate: false,
         }
     }
 }
@@ -335,6 +345,59 @@ impl App {
         self.auto_toggle(ui);
         ui.add_space(6.0);
         self.diagnostics_toggle(ui);
+        self.donate_footer(ui);
+    }
+
+    /// In the footer, after the switches: "Spenden". A click opens a small window with the bank
+    /// account for donations (holder, IBAN, reference) and a button that copies the IBAN (without
+    /// its spaces, as banking sites want it). Nothing without an IBAN (`DONATE_IBAN`).
+    fn donate_footer(&mut self, ui: &mut egui::Ui) {
+        if DONATE_IBAN.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        let link = ui.add(egui::Label::new(RichText::new(tr!("Spenden")).font(reg(11.5)).color(MUTED)).sense(Sense::click()));
+        if link.on_hover_text(tr!("Grindwatch unterstützen: Kontoverbindung anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.donate = !self.donate;
+        }
+        if !self.donate {
+            return;
+        }
+        let copied_id = egui::Id::new("spende-kopiert");
+        let mut open = true;
+        egui::Window::new(RichText::new(tr!("Grindwatch unterstützen")).font(semi(14.0)))
+            .id(egui::Id::new("spende"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ui.ctx(), |ui| {
+                ui.set_width(330.0);
+                ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:")).font(reg(12.5)).color(TEXT));
+                ui.add_space(8.0);
+                egui::Grid::new("spende-konto").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label(RichText::new(tr!("Kontoinhaber")).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(DONATE_HOLDER).font(semi(12.5)).color(TEXT));
+                    ui.end_row();
+                    ui.label(RichText::new(tr!("IBAN")).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(DONATE_IBAN).font(semi(12.5)).color(TEXT));
+                    ui.end_row();
+                    ui.label(RichText::new(tr!("Verwendungszweck")).font(reg(12.0)).color(MUTED));
+                    ui.label(RichText::new(DONATE_PURPOSE).font(semi(12.5)).color(TEXT));
+                    ui.end_row();
+                });
+                ui.add_space(8.0);
+                let copied = ui.data(|d| d.get_temp::<Instant>(copied_id)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                let label = if copied { tr!("Kopiert") } else { tr!("IBAN kopieren") };
+                if ui.button(RichText::new(label).font(reg(12.5))).clicked() {
+                    ui.ctx().copy_text(DONATE_IBAN.replace(' ', ""));
+                    ui.data_mut(|d| d.insert_temp(copied_id, Instant::now()));
+                    ui.ctx().request_repaint_after(Duration::from_secs(3));
+                }
+            });
+        if !open {
+            self.donate = false;
+        }
     }
 }
 

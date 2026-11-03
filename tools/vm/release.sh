@@ -80,3 +80,9 @@ printf '%s\n' "$V" > "$REL/version.txt"
 find "$REL" -maxdepth 1 -name 'grindwatch-*-source.zip' ! -name "$src" -delete
 chown -R grindwatch:grindwatch "$REL"
 echo "Angeboten: Grindwatch $V (SHA-256 $hash), Quellcode $src, $(stat -c %s "$REL/Grindwatch.exe") Bytes, $(date +%T)"
+
+# 5. The server on this machine runs the same version: the Linux build and the service restart
+#    (tools/vm/install.sh; the update lines of the trackers come back by themselves).
+echo "SERVER $(date +%T)"
+cargo build --release > /root/build-server.log 2>&1 || { echo "Linux-Build des Servers rot (siehe /root/build-server.log); die Version ist angeboten, der Server läuft weiter mit der alten"; exit 1; }
+bash "$REPO/tools/vm/install.sh" | tail -2

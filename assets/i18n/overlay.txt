@@ -1043,3 +1043,48 @@ de: Job-Level-Up
 en: Job level up
 fr: Niveau Job
 es: Nivel Job
+
+de: Spenden
+en: Donate
+fr: Faire un don
+es: Donar
+
+de: Grindwatch unterstützen: Kontoverbindung anzeigen
+en: Support Grindwatch: show the bank details
+fr: Soutenir Grindwatch : afficher les coordonnées bancaires
+es: Apoyar Grindwatch: mostrar los datos bancarios
+
+de: Grindwatch unterstützen
+en: Support Grindwatch
+fr: Soutenir Grindwatch
+es: Apoyar Grindwatch
+
+de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:
+en: Grindwatch is free. If you want to help carry the market server, you can donate by bank transfer:
+fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par virement :
+es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar por transferencia:
+
+de: Kontoinhaber
+en: Account holder
+fr: Titulaire du compte
+es: Titular de la cuenta
+
+de: IBAN
+en: IBAN
+fr: IBAN
+es: IBAN
+
+de: Verwendungszweck
+en: Reference
+fr: Motif
+es: Concepto
+
+de: IBAN kopieren
+en: Copy IBAN
+fr: Copier l'IBAN
+es: Copiar IBAN
+
+de: Kopiert
+en: Copied
+fr: Copié
+es: Copiado
