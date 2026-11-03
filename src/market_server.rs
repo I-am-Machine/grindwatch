@@ -5963,8 +5963,8 @@ mod tests {
         let mut with = opts("operator", "", Limits::default());
         with.version = "0.0.0".into();
         let dir = with.db.parent().unwrap().to_path_buf();
-        std::fs::write(dir.join("betreiber.json"), "{\"install\": \"b382af6668ba9c4b\"}\n").unwrap();
         offer_release(&with, "9.9.9");
+        std::fs::write(dir.join("betreiber.json"), "{\"install\": \"b382af6668ba9c4b\"}\n").unwrap();
         let srv = Server::start(with).unwrap();
         let now = Instant::now();
         assert_eq!(srv.shared.operator.as_deref(), Some("b382af6668ba9c4b"));
