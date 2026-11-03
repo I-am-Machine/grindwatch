@@ -1278,13 +1278,15 @@ pub fn server_url(cfg: &MarketConfig, own: Option<std::net::SocketAddr>) -> Opti
 
 /// Where the common market server is, as the download page says (`markt.json`): set without a
 /// new version when the server moves.
-pub const DEFAULT_SERVER_FILE: &str = "https://i-am-machine.github.io/grindwatch/markt.json";
+pub const DEFAULT_SERVER_FILE: &str = "https://vmd211150.contaboserver.net/markt.json";
 const DEFAULT_REFRESH: Duration = Duration::from_secs(6 * 3600);
 static DEFAULT_SERVER: Mutex<Option<String>> = Mutex::new(None);
 
-/// The common market server built in: the PC that collects for everyone, through Tailscale
-/// Funnel. `markt.json` on the download page overrides it, so it can move without a new version.
-pub const BUILTIN_SERVER: &str = "https://simulatedworlds.tail54f3fd.ts.net";
+/// The common market server built in: since 3.11.2026 the Linux VM that collects for everyone
+/// (`docs/marktserver.md`, "Auf der Linux-VM"; before, the operator's PC through Tailscale Funnel
+/// as `https://simulatedworlds.tail54f3fd.ts.net`). `markt.json` on the server
+/// (`DEFAULT_SERVER_FILE`) overrides it, so it can move without a new version.
+pub const BUILTIN_SERVER: &str = "https://vmd211150.contaboserver.net";
 
 /// The common market server: from the download page once read, else the built-in one.
 pub fn default_server() -> Option<String> {

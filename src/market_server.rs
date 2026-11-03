@@ -4190,6 +4190,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
+        // Where the common market server is (`market::DEFAULT_SERVER_FILE`): `markt.json` next
+        // to the database, `{"server_url": "https://…"}`, so the trackers follow a move without a
+        // new version; nothing there means the built-in address.
+        ("GET", "/markt.json") => match shared.release_dir.as_deref().and_then(|r| r.parent()).and_then(|d| std::fs::read(d.join("markt.json")).ok()) {
+            Some(bytes) => Response::file(bytes, "application/json"),
+            None => Response::error(404, "no markt.json"),
+        },
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
@@ -6004,6 +6011,24 @@ mod tests {
         std::fs::write(rel.join("getestet.txt"), "9.9.9\n").unwrap();
         assert_eq!(srv.shared.tested_by_file(now + OFFER_FRESH * 2).as_deref(), Some("9.9.9"));
         assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `GET /markt.json`: the file next to the database as it is (`market::DEFAULT_SERVER_FILE`,
+    /// the trackers follow a move of the server by it), 404 without one.
+    #[test]
+    fn markt_json_next_to_the_database_is_served() {
+        let with = opts("marktjson", "", Limits::default());
+        let dir = with.db.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}/markt.json", srv.addr());
+        assert_eq!(market_net::get(&url, &[], Duration::from_secs(5)).unwrap().status, 404);
+        std::fs::write(dir.join("markt.json"), "{\"server_url\": \"https://markt.example.de\"}\n").unwrap();
+        let r = market_net::get(&url, &[], Duration::from_secs(5)).unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(crate::market::parse_default_server(&r.body), Some(Some("https://markt.example.de".to_string())));
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

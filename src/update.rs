@@ -57,11 +57,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The version on offer at the common market server (`market::BUILTIN_SERVER`).
-pub const DEFAULT_URL: &str = "https://simulatedworlds.tail54f3fd.ts.net/api/v1/update";
+pub const DEFAULT_URL: &str = "https://vmd211150.contaboserver.net/api/v1/update";
 /// Where players find the newest version, for a manual download.
-pub const RELEASES_PAGE: &str = "https://simulatedworlds.tail54f3fd.ts.net/download";
+pub const RELEASES_PAGE: &str = "https://vmd211150.contaboserver.net/download";
 /// Release files from the official server come from here and nowhere else.
-const DOWNLOAD_ORIGIN: &str = "https://simulatedworlds.tail54f3fd.ts.net/download/";
+const DOWNLOAD_ORIGIN: &str = "https://vmd211150.contaboserver.net/download/";
 pub const EXE_ASSET: &str = "Grindwatch.exe";
 pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
 /// The difference from the running version to the one on offer (`crate::delta`), asked with the
@@ -1761,9 +1761,10 @@ mod tests {
 
     #[test]
     fn download_sources() {
-        assert!(download_allowed("https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
-        assert!(!download_allowed("http://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
-        assert!(!download_allowed("https://simulatedworlds.tail54f3fd.ts.net.evil.example/download/x.exe", DEFAULT_URL));
+        assert!(download_allowed("https://vmd211150.contaboserver.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("http://vmd211150.contaboserver.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://vmd211150.contaboserver.net.evil.example/download/x.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL), "the old address of the PC");
         assert!(!download_allowed("https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe", DEFAULT_URL));
         assert!(!download_allowed("https://evil.example/Grindwatch.exe", DEFAULT_URL));
         // A test server serves its own files.
