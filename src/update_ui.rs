@@ -40,9 +40,10 @@ pub(super) struct UpdateUi {
 }
 
 /// The bank account for donations, shown by "Spenden" in the footer (`donate_footer`): the
-/// operator's business account as the user gave it. Without an IBAN there is no button.
-const DONATE_HOLDER: &str = "";
-const DONATE_IBAN: &str = "";
+/// operator's account as the user gave it on 3.11.2026 (check digits verified). Without an IBAN
+/// there is no button.
+const DONATE_HOLDER: &str = "Benito Exner";
+const DONATE_IBAN: &str = "DE87 1001 1001 2914 0618 69";
 const DONATE_PURPOSE: &str = "Grindwatch";
 
 impl UpdateUi {
