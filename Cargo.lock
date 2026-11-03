@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "grindwatch"
-version = "1.3.257"
+version = "1.3.258"
 dependencies = [
  "bsdiff",
  "chrono",
