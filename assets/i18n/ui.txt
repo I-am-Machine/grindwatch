@@ -510,6 +510,11 @@ en: Picks up nothing while farming: the weight doesn't rise. So the inventory do
 fr: Ne ramasse rien pendant le farm : le poids n'augmente pas. L'inventaire ne se remplit donc pas.
 es: No recoge nada al farmear: el peso no sube. Por eso el inventario no se llena.
 
+de: Hebt beim Farmen nur selten etwas auf, zuletzt vor {}: etwa ein Autohunt, der nur Karten aufhebt. Das Gewicht steigt kaum, darum wird das Inventar so bald nicht voll.
+en: Picks something up only now and then while farming, last {} ago: an autohunt that picks up cards only, for example. The weight barely rises, so the inventory won't fill up any time soon.
+fr: Ne ramasse que rarement quelque chose pendant le farm, la dernière fois il y a {} : par exemple un autohunt qui ne ramasse que les cartes. Le poids augmente à peine, l'inventaire ne sera donc pas plein de sitôt.
+es: Solo recoge algo de vez en cuando al farmear, la última vez hace {}: por ejemplo un autohunt que solo recoge cartas. El peso apenas sube, así que el inventario no se llenará pronto.
+
 de: Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.
 en: Loot is switched off for this char (“Loot” switch in the overview): it picks up nothing, the inventory doesn't fill up.
 fr: Le loot est désactivé pour ce perso (interrupteur « Loot » dans la vue d'ensemble) : il ne ramasse rien, l'inventaire ne se remplit pas.
@@ -964,6 +969,11 @@ de: lootet nicht
 en: no loot
 fr: ne loote pas
 es: no lootea
+
+de: lootet selten
+en: rare loot
+fr: loote rarement
+es: lootea poco
 
 de: voll
 en: full

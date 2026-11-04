@@ -62,6 +62,11 @@ en: no loot
 fr: ne loote pas
 es: no lootea
 
+de: lootet selten
+en: rare loot
+fr: loote rarement
+es: lootea poco
+
 de: Inventar voll in etwa {} (gegen {})
 en: inventory full in about {} (around {})
 fr: inventaire plein dans environ {} (vers {})

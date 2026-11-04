@@ -642,6 +642,24 @@ fn no_loot_tip() -> &'static str {
     tr!("Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.")
 }
 
+/// "lootet selten" (it picked something up while hunting, within the last day) or "lootet
+/// nicht", for a character whose inventory does not fill (`no_loot`).
+fn no_loot_word(c: &CharView) -> &'static str {
+    if c.looted_ago.is_some() {
+        tr!("lootet selten")
+    } else {
+        tr!("lootet nicht")
+    }
+}
+
+/// What "lootet selten" means: when it last picked something up.
+fn rare_loot_tip(ago: f64) -> String {
+    trf!(
+        "Hebt beim Farmen nur selten etwas auf, zuletzt vor {}: etwa ein Autohunt, der nur Karten aufhebt. Das Gewicht steigt kaum, darum wird das Inventar so bald nicht voll.",
+        duration_text(ago.max(60.0))
+    )
+}
+
 fn loot_off_full_tip() -> &'static str {
     tr!("Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.")
 }
@@ -698,7 +716,7 @@ fn full_tip_plain(c: &CharView) -> String {
         return loot_off_full_tip().into();
     }
     if c.no_loot {
-        return no_loot_tip().into();
+        return c.looted_ago.map_or_else(|| no_loot_tip().into(), rare_loot_tip);
     }
     if let (Some(free_in), Some((cur, max, _))) = (c.pots_over, c.weight) {
         let max_f = max.max(1) as f64;
@@ -1251,7 +1269,7 @@ fn job_up_tip(c: &CharView) -> String {
 fn full_cell(c: &CharView) -> (String, Color32) {
     match (c.weight_full_secs, c.weight, c.weight_steady) {
         _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
-        _ if c.no_loot => (tr!("lootet nicht").to_string(), MUTED),
+        _ if c.no_loot => (no_loot_word(c).to_string(), MUTED),
         // Full by its potions: nothing picked up now, but the autopot frees it by itself.
         _ if c.pots_over.is_some() => (tr!("voll").to_string(), WARN),
         (Some(s), _, _) if s <= 0.0 => (tr!("voll").to_string(), BAD),
@@ -3229,7 +3247,7 @@ impl App {
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
                 _ if c.autohunt == Some(false) => tr!("– (Autohunt aus)").into(),
-                _ if c.no_loot => tr!("lootet nicht").into(),
+                _ if c.no_loot => no_loot_word(c).into(),
                 _ if c.pots_over.is_some() => tr!("voll (durch Pots)").into(),
                 (Some(s), _) if s <= 0.0 => tr!("voll").into(),
                 (Some(s), _) => estimated(c, duration_text(s)),

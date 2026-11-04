@@ -130,6 +130,14 @@ const MAX_DROP_STACK: u32 = 2;
 /// messages on, a single line read in all that time is enough to keep it away.
 const NO_ITEMS_SECS: f64 = 600.0;
 const NO_ITEMS_RISE: u32 = 100;
+/// For a character whose item messages were never read: the weight that has to come in while
+/// the battle log is read before it counts as looting without item messages. A card weighs 1:
+/// one or two cards whose lines the OCR missed are no reason for the hint, ten of the lightest
+/// items are.
+const NO_ITEMS_PICKED: u32 = 10;
+/// How long a pickup seen while hunting tells that a character loots, if only now and then
+/// (`CharView::looted_ago`): an autohunt that picks up cards only goes hours without one.
+const LOOTED_MEMORY: f64 = 24.0 * 3600.0;
 /// Seconds without a single changed pixel before a client's picture counts as standing still: a
 /// lost connection freezes it behind its message box, a hanging client stops drawing. Only
 /// watched while autohunt runs (a live client may stand still too, see `still_hunting`).
@@ -621,6 +629,10 @@ pub struct CharView {
     /// The player marked it as not looting (switch in the overview): no hints about missing item
     /// messages, a closed inventory or a weight that cannot be read.
     pub loot_off: bool,
+    /// Seconds since it last picked something up while hunting (an item message, or its weight
+    /// rose), within `LOOTED_MEMORY`; not for one marked as not looting. With `no_loot` it loots
+    /// only now and then ("lootet selten"): an autohunt that picks up cards only, say.
+    pub looted_ago: Option<f64>,
     /// Weight gain per hour behind the forecast and where it comes from.
     pub weight_per_h: Option<(f64, WeightSource)>,
     pub spark: Vec<f32>,
@@ -1039,17 +1051,21 @@ impl Stats {
 
     /// Whether the hint "Item-Meldungen fehlen" shows for a character in the game (`live`) the
     /// player did not mark as not looting (`loot_off`): its battle log delivers EXP lines but
-    /// showed not one item message for `NO_ITEMS_SECS`, while the weight rose since
-    /// (`picked_up`) or many kills passed. A character whose item messages were read before
-    /// (`items_known`) has them switched on: a quiet spell (it picks up little, one line was
-    /// misread) is no reason for the hint, unless far more came in (`items_unseen`).
-    fn no_items(&self, live: bool, loot_off: bool, picked_up: bool, items_known: bool, now: f64) -> bool {
+    /// showed not one item message for `NO_ITEMS_SECS`, while the weight rose since by more than
+    /// a few cards (`picked_up`; `None` while the weight is not read: then many kills stand for
+    /// pickups). A weight read that barely rose means there was hardly anything to show: an
+    /// autohunt that picks up cards only (ThisIsNuts!, 3.11.2026, item messages on). A character
+    /// whose item messages were read before (`items_known`) has them switched on: a quiet spell
+    /// (it picks up little, one line was misread) is no reason for the hint, unless far more came
+    /// in (`items_unseen`).
+    fn no_items(&self, live: bool, loot_off: bool, picked_up: Option<bool>, items_known: bool, now: f64) -> bool {
         let s = &self.rt.session;
+        let looted = picked_up.unwrap_or(s.lines - s.est_lines >= 160);
         live && !loot_off
             && s.lines > 0
             && !self.loot_ever
             && self.chat_since.is_some_and(|t| now - t >= NO_ITEMS_SECS)
-            && ((!items_known && (picked_up || s.lines - s.est_lines >= 160)) || self.items_unseen(now))
+            && ((!items_known && looted) || self.items_unseen(now))
     }
 
     /// Starts the loot tally over, on entering another map.
@@ -2661,7 +2677,8 @@ impl Client {
         self.pot_guess = false;
         self.portrait_cand = None;
         self.weight = None;
-        self.loot_watch.reset();
+        // Another character: what the last one picked up says nothing about it.
+        self.loot_watch = Default::default();
         self.no_loot = false;
         self.stuck_since = None;
         // Without a level the EXP table waits for one (`Engine::read_basic` gives it the one the
@@ -8215,6 +8232,15 @@ impl Engine {
         // character over it only because of its potions would else be told "lootet nicht".
         let below_full = c.weight.is_some_and(|(cur, max, _)| (cur as f64) < max as f64 * full);
         let no_loot = loot_off || (c.autohunt == Some(AutoHunt::On) && c.switch.is_none() && below_full && c.loot_watch.not_looting(now, pots_per_h));
+        // Whether it loots at all, if only now and then: its last pickup while hunting, seen
+        // now or noted before a restart (an update), within `LOOTED_MEMORY`.
+        let looted_ago = if loot_off {
+            None
+        } else {
+            let unix = chrono::Utc::now().timestamp();
+            let noted = c.name.as_deref().and_then(|n| self.weight_log.looted(n)).map(|t| (unix - t).max(0) as f64);
+            c.loot_watch.looted().map(|t| now - t).into_iter().chain(noted).reduce(f64::min).filter(|s| *s <= LOOTED_MEMORY)
+        };
         // The weight without the potions gains what is picked up.
         let loot_rate = loot_weight.and(weight_rate).filter(|_| c.weight_pots);
         let weight_full_secs = match (c.autohunt, c.weight, weight_rate) {
@@ -8274,9 +8300,10 @@ impl Engine {
         };
         let hint = if state == ClientState::Live { chat_hint(chat) } else { None };
         // Items were picked up (the weight rose, or many kills passed) but no "You got" line.
-        let picked_up = st.weight_at_chat.zip(c.weight).map_or(false, |(w0, (w, _, _))| w > w0);
+        let picked_up = st.weight_at_chat.zip(c.weight).map(|(w0, (w, _, _))| w >= w0.saturating_add(NO_ITEMS_PICKED));
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
-        let no_items = st.no_items(state == ClientState::Live, loot_off, picked_up, items_known, now);
+        // Its weight shows it picks up nothing, or only now and then: no item message to miss.
+        let no_items = !no_loot && st.no_items(state == ClientState::Live, loot_off, picked_up, items_known, now);
         let hints: Vec<ChatHint> = hint.into_iter().chain(no_items.then_some(ChatHint::NoItems)).collect();
         let mut setting_hints: Vec<(String, String, String)> = hints.iter().map(|h| (h.short().to_string(), h.texts().0, h.texts().1)).collect();
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
@@ -8520,6 +8547,7 @@ impl Engine {
             weight_steady: loot_rate.or(weight_rate).is_some_and(|r| r <= 0.0),
             no_loot,
             loot_off,
+            looted_ago,
             weight_per_h,
             spark,
             active_secs: s.active_secs,
@@ -8694,6 +8722,7 @@ impl Engine {
         for v in &views {
             self.learn_forecasts(v, now);
         }
+        let unix = chrono::Utc::now().timestamp();
         for v in &views {
             if let Some(c) = self.clients.get_mut(&v.id) {
                 // Looting again: the flat weight of the time without says nothing about the pace.
@@ -8701,6 +8730,10 @@ impl Engine {
                     c.weight_hist.clear();
                 }
                 c.no_loot = v.no_loot;
+                // Its last pickup while hunting, kept over a restart (`CharView::looted_ago`).
+                if let (Some(name), Some(t)) = (&c.name, c.loot_watch.looted()) {
+                    self.weight_log_dirty |= self.weight_log.note_looted(name, unix - (now - t).round() as i64);
+                }
             }
         }
         sort_by_weight(&mut views);
@@ -8787,11 +8820,12 @@ impl Engine {
         self.held = keep;
         for mut e in ready {
             // A weight warning says when the inventory will be full (the forecast shown in the row).
-            if let What::Weight { full_in, no_loot, .. } = &mut e.what {
+            if let What::Weight { full_in, no_loot, rare_loot, .. } = &mut e.what {
                 let s = self.shared.lock().unwrap();
                 let v = s.views.iter().find(|v| v.name == e.char);
                 *full_in = v.and_then(|v| v.weight_full_secs);
                 *no_loot = v.is_some_and(|v| v.no_loot);
+                *rare_loot = v.is_some_and(|v| v.looted_ago.is_some());
             }
             if let Some(a) = e.alert_text() {
                 self.alerts.push(a);
@@ -9018,6 +9052,7 @@ impl Engine {
                 share: v.weight.map(|(cur, max, _)| cur as f64 / max.max(1) as f64),
                 full_in: v.weight_full_secs,
                 no_loot: v.no_loot,
+                rare_loot: v.looted_ago.is_some(),
                 autohunt: v.autohunt,
                 problem: (v.hunt.0 == Tone::Bad).then(|| v.hunt.1.clone()),
             })
@@ -10643,6 +10678,18 @@ mod tests {
         hunt(&mut d, 20.0, 81);
         d.forget_scene();
         assert!(!d.loot_watch.not_looting(660.0, 0.0));
+        // What it picked up stays over the lobby and a map change (the same autohunt), not with
+        // another character.
+        let mut e = hunting("ThisIsNuts!");
+        hunt(&mut e, 20.0, 81);
+        e.loot_watch.pickup(668.0);
+        assert!(e.loot_watch.rare());
+        e.lobby_step(700.0, Seen::Lobby);
+        assert_eq!(e.lobby_step(708.0, Seen::Lobby), LobbyStep::Entered);
+        e.forget_scene();
+        assert!(e.loot_watch.rare() && e.loot_watch.looted() == Some(668.0));
+        e.take(Some(60), "ThisIsAFK!".into());
+        assert!(!e.loot_watch.rare() && e.loot_watch.looted().is_none());
     }
 
     #[test]
@@ -11027,18 +11074,24 @@ mod tests {
             weight = Some((w, 2630, t));
         }
         assert_eq!(st.weight_rise, 226);
-        let picked_up = false; // below the weight when the battle log was first read
+        let picked_up = Some(false); // below the weight when the battle log was first read
         assert!(!st.no_items(true, false, picked_up, true, NO_ITEMS_SECS - 1.0), "read too short");
         assert!(st.no_items(true, false, picked_up, true, NO_ITEMS_SECS), "a card read the day before keeps it away no more");
         assert!(!st.no_items(true, true, picked_up, true, NO_ITEMS_SECS), "marked as not looting");
         assert!(!st.no_items(false, false, picked_up, true, NO_ITEMS_SECS), "not in the game");
         // A quiet spell of a character with its item messages on: a line or two missed.
         st.weight_rise = NO_ITEMS_RISE - 1;
-        assert!(!st.no_items(true, false, true, true, 3600.0));
-        assert!(st.no_items(true, false, true, false, 3600.0), "nothing read ever: the rise is enough, as before");
+        assert!(!st.no_items(true, false, Some(true), true, 3600.0));
+        assert!(st.no_items(true, false, Some(true), false, 3600.0), "nothing read ever: the rise is enough, as before");
+        // ThisIsNuts! (3.11.2026): its autohunt picks up cards only, +1 in an hour and a half.
+        // The weight read barely rose: no item message to miss, also after 100 kills.
+        assert!(!st.no_items(true, false, Some(false), false, 3600.0), "eine Karte ist kein Beweis");
+        st.rt.session.lines = 200;
+        assert!(!st.no_items(true, false, Some(false), false, 3600.0), "Gewicht gelesen und kaum gestiegen");
+        assert!(st.no_items(true, false, None, false, 3600.0), "Gewicht nicht lesbar: 100 Kills ohne Item-Zeile, wie bisher");
         st.weight_rise = 300;
         st.loot_ever = true;
-        assert!(!st.items_unseen(3600.0) && !st.no_items(true, false, true, false, 3600.0), "one item line read: the messages are on");
+        assert!(!st.items_unseen(3600.0) && !st.no_items(true, false, Some(true), false, 3600.0), "one item line read: the messages are on");
         st.restart();
         assert_eq!(st.weight_rise, 0);
     }

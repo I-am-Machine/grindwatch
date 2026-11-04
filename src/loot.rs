@@ -488,6 +488,11 @@ const POT_SLACK: f64 = 3.0;
 /// off), so the evidence is a quiet span: it starts with a weight read while hunting and lasts
 /// as long as no read is higher than the one before and no item message ("You got …") comes.
 /// A rise, a pickup or a gap in the reads starts it over; anything but hunting ends it.
+///
+/// Others pick up only a few items: an autohunt set to pick up cards only (ThisIsNuts!, 3./4.11.
+/// 2026: +1 weight at 22:07 and at 23:46, nothing else in 812 kills). Such a character loots,
+/// but its inventory does not fill either: it is `rare`, which keeps it from the forecast like
+/// one that picks nothing up, and keeps its pickups apart from those of a non-looter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LootWatch {
     /// The quiet span: when it began and the weight then.
@@ -497,17 +502,32 @@ pub struct LootWatch {
     /// Monsters killed around the character within the span, and when the last one died.
     kills: u64,
     last_kill: Option<f64>,
+    /// When it last picked something up while hunting (an item message, or the weight rose),
+    /// and when the pickups up to it began (each within `NO_LOOT_SECS` of the one before).
+    /// Kept while the autohunt pauses: what its autohunt picks up stays the same.
+    looted: Option<f64>,
+    burst: Option<f64>,
+    /// It picks up only now and then: a pickup came after a quiet span long enough to count as
+    /// not looting, and no pickups at a steady pace since.
+    rare: bool,
 }
 
+/// An item message and the weight read that shows the item, or the items of one kill, come
+/// within this many seconds of each other: one pickup.
+pub const ONE_PICKUP: f64 = 60.0;
+
 impl LootWatch {
-    /// Not hunting (autohunt off, another character, out of the game): nothing is claimed, and
-    /// the evidence starts over.
+    /// Not hunting (autohunt off, out of the game, another map): nothing is claimed, and the
+    /// evidence starts over. What it picked up so far stays (another character: a new watch).
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { looted: self.looted, burst: self.burst, rare: self.rare, ..Self::default() };
     }
 
     /// A weight read while hunting.
     pub fn weight(&mut self, now: f64, cur: u32) {
+        if self.last.is_some_and(|(t, w)| cur > w && now - t <= NO_LOOT_GAP) {
+            self.picked(now);
+        }
         let quiet = self.since.is_some() && self.last.is_some_and(|(t, w)| cur <= w && now - t <= NO_LOOT_GAP);
         if !quiet {
             self.since = Some((now, cur));
@@ -518,8 +538,37 @@ impl LootWatch {
 
     /// An item picked up while farming (a "You got …" line).
     pub fn pickup(&mut self, now: f64) {
+        self.picked(now);
         self.since = self.last.map(|(_, w)| (now, w));
         self.kills = 0;
+    }
+
+    /// A pickup, before the quiet span starts over: after a span long enough to count as not
+    /// looting it picks up only now and then (`rare`), until pickups come at a steady pace again
+    /// (one more within `NO_LOOT_SECS`, apart from the same pickup).
+    fn picked(&mut self, now: f64) {
+        if !self.looted.is_some_and(|t| now - t < NO_LOOT_SECS) {
+            self.rare |= self.quiet_long();
+            self.burst = Some(now);
+        } else if self.burst.is_some_and(|b| now - b > ONE_PICKUP) {
+            self.rare = false;
+        }
+        self.looted = Some(now);
+    }
+
+    /// The quiet span covers `NO_LOOT_SECS` of weight reads and `NO_LOOT_KILLS` kills.
+    fn quiet_long(&self) -> bool {
+        matches!((self.since, self.last), (Some((t0, _)), Some((t1, _))) if t1 - t0 >= NO_LOOT_SECS) && self.kills >= NO_LOOT_KILLS
+    }
+
+    /// When it last picked something up while hunting.
+    pub fn looted(&self) -> Option<f64> {
+        self.looted
+    }
+
+    /// Whether it picks up only now and then (see `rare`).
+    pub fn rare(&self) -> bool {
+        self.rare
     }
 
     /// Monsters killed around it (its own, or its party's EXP messages).
@@ -530,14 +579,22 @@ impl LootWatch {
         }
     }
 
-    /// Whether it picks nothing up: the quiet span covers `NO_LOOT_SECS` of weight reads and
-    /// `NO_LOOT_KILLS` kills, it still hunts, and the weight fell at least about as much as the
-    /// potions it drank explain (`pots_per_h`: the weight they take off per hour, 0 when not
-    /// known). Potions drunk while the weight stays put mean loot made up for them.
+    /// Whether its inventory does not fill while it hunts: it picks nothing up, or only now and
+    /// then (`rare`; `looted` tells the two apart). Nothing up: the quiet span covers
+    /// `NO_LOOT_SECS` of weight reads and `NO_LOOT_KILLS` kills, it still hunts, and the weight
+    /// fell at least about as much as the potions it drank explain (`pots_per_h`: the weight
+    /// they take off per hour, 0 when not known). Potions drunk while the weight stays put mean
+    /// loot made up for them.
     pub fn not_looting(&self, now: f64, pots_per_h: f64) -> bool {
         let (Some((t0, w0)), Some((t1, w1))) = (self.since, self.last) else { return false };
         let hunting = self.last_kill.is_some_and(|t| now - t <= NO_LOOT_IDLE);
-        if !hunting || now - t1 > NO_LOOT_GAP || t1 - t0 < NO_LOOT_SECS || self.kills < NO_LOOT_KILLS {
+        if !hunting || now - t1 > NO_LOOT_GAP {
+            return false;
+        }
+        if self.rare {
+            return true;
+        }
+        if t1 - t0 < NO_LOOT_SECS || self.kills < NO_LOOT_KILLS {
             return false;
         }
         let fell = w0 as f64 - w1 as f64;
@@ -621,6 +678,38 @@ mod tests {
     }
 
     #[test]
+    fn a_character_that_picks_up_cards_only_loots_now_and_then() {
+        // ThisIsNuts! on 3.11.2026: its autohunt picks up cards only. 770 weight, a kill every
+        // 30 s, +1 (a card) after 1 h 47 min and after 3 h 26 min, nothing else.
+        let cards = |t: f64| 770 + (t >= 6420.0) as u32 + (t >= 12360.0) as u32;
+        let mut w = LootWatch::default();
+        hunt(&mut w, 0.0, 3000.0, 30.0, cards, &[]);
+        assert!(w.not_looting(3000.0, 0.0) && w.looted().is_none(), "nichts aufgehoben gesehen: hebt nichts auf");
+        hunt(&mut w, 3008.0, 3480.0, 30.0, cards, &[]);
+        assert_eq!(w.looted(), Some(6424.0));
+        assert!(w.rare() && w.not_looting(6488.0, 0.0), "die Karte nach langer Ruhe: hebt nur selten auf, das Inventar wird nicht voll");
+        // The item message of the same card a few seconds later changes nothing.
+        w.pickup(6430.0);
+        assert!(w.rare() && w.not_looting(6488.0, 0.0));
+        // Autohunt off for two minutes, then on again: the same autohunt, still rare.
+        w.reset();
+        hunt(&mut w, 6620.0, 5800.0, 30.0, cards, &[]);
+        assert!(w.rare() && w.looted() == Some(12364.0) && w.not_looting(12420.0, 0.0));
+        // Never before a kill: not hunting, nothing claimed.
+        let mut v = LootWatch::default();
+        hunt(&mut v, 0.0, 3000.0, 30.0, cards, &[]);
+        v.reset();
+        v.weight(3100.0, 770);
+        assert!(!v.not_looting(3100.0, 0.0));
+        // Two cards five minutes apart are pickups at a steady pace: it loots, measured again.
+        let mut s = LootWatch::default();
+        hunt(&mut s, 0.0, 3000.0, 30.0, |_| 770, &[3000.0]);
+        assert!(s.rare());
+        hunt(&mut s, 3008.0, 400.0, 30.0, |_| 770, &[3300.0]);
+        assert!(!s.rare() && !s.not_looting(3408.0, 0.0));
+    }
+
+    #[test]
     fn unknown_weight_keeps_quiet_and_looting_again_clears_at_once() {
         // The inventory closed for 5 minutes in between: the reads before say nothing.
         let mut w = LootWatch::default();
@@ -633,17 +722,22 @@ mod tests {
         assert!(v.not_looting(900.0, 0.0));
         v.kills(1000.0, 1);
         assert!(!v.not_looting(1030.0, 0.0), "letztes Gewicht vor über 2 Minuten");
-        // Looting switched on: the first rise ends it.
+        // Looting switched on: the first rise makes it one that loots now and then, pickups
+        // going on for more than a minute a looter again.
         let mut l = LootWatch::default();
         hunt(&mut l, 0.0, 900.0, 5.0, |_| 1500, &[]);
-        assert!(l.not_looting(900.0, 0.0));
+        assert!(l.not_looting(900.0, 0.0) && l.looted().is_none());
         l.weight(908.0, 1501);
-        assert!(!l.not_looting(908.0, 0.0));
-        // So does an item message, and autohunt going off.
+        assert!(l.not_looting(908.0, 0.0) && l.rare() && l.looted() == Some(908.0));
+        hunt(&mut l, 916.0, 64.0, 5.0, |t| 1501 + ((t - 908.0) / 16.0) as u32, &[]);
+        assert!(!l.not_looting(980.0, 0.0) && !l.rare());
+        // So does an item message; autohunt going off ends the claim.
         let mut m = LootWatch::default();
         hunt(&mut m, 0.0, 900.0, 5.0, |_| 1500, &[]);
         m.pickup(905.0);
-        assert!(!m.not_looting(905.0, 0.0));
+        assert!(m.rare() && m.looted() == Some(905.0));
+        hunt(&mut m, 908.0, 90.0, 5.0, |_| 1500, &(0..9).map(|k| 910.0 + k as f64 * 10.0).collect::<Vec<_>>());
+        assert!(!m.not_looting(998.0, 0.0) && !m.rare());
         let mut o = LootWatch::default();
         hunt(&mut o, 0.0, 900.0, 5.0, |_| 1500, &[]);
         o.reset();
