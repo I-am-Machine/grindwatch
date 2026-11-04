@@ -1749,6 +1749,10 @@ struct Client {
     /// pixels have not told it; and from when another may be taken over again.
     stretch_borrowed: bool,
     stretch_borrow_at: f64,
+    /// Last time a read of the window's name line or Basic Information window gave a name (or
+    /// showed the very pixels of the last one that did): the readers work at the size the window
+    /// is read at. Unlike `hud_at`, which a picture as it came from a stretched game passes too.
+    read_at: f64,
     /// When the window was found, for hints about what never showed up in it.
     first_seen: f64,
     /// Out of the game (title, login, server list, character select): since when the full scans
@@ -2023,6 +2027,7 @@ impl Client {
             stretch_check_at: f64::NEG_INFINITY,
             stretch_borrowed: false,
             stretch_borrow_at: f64::NEG_INFINITY,
+            read_at: f64::NEG_INFINITY,
             lobby_seen: None,
             lobby: None,
             lobby_kind: Lobby::Unknown,
@@ -2504,6 +2509,7 @@ impl Client {
             return false;
         }
         self.name_seen = now;
+        self.read_at = now;
         if let Some(l) = self.fp_level {
             self.observe_level(l);
         }
@@ -3219,26 +3225,28 @@ const STRETCH_BORROW_AGAIN: f64 = 120.0;
 /// The UI scaling window `c` (its picture `outer` pixels as captured) takes over from another
 /// window of this PC, with that window's id, while its own pixels do not tell one. The setting is
 /// the game's, one for all its clients (`RenderScalingPercent` in the shared
-/// `savedata\OptionInfo.lua`): another client of the same size whose HUD the readers found with
-/// its stretch shows it. Only for a window without a stretch whose HUD has not been seen for
-/// `STRETCH_UNREAD` seconds since it was found, and not within `STRETCH_BORROW_AGAIN` of one
-/// taken over that did not help (a client started before the setting changed draws 1:1).
-/// Thargod (install e4767c17, 3840 x 2048 at 145 %, the classic look, 03.11.2026): his
-/// picture told the setting only after 100 s in the game, until then the corner checks saw no
-/// HUD in the picture as it came and he counted as "Lobby-Bild", while his other two clients
-/// had been read at 145 % for minutes.
+/// `savedata\OptionInfo.lua`): another client of the same size, told by its own pixels, whose
+/// name the readers read with its stretch shows it. Only for a window without a stretch whose
+/// name has not been read for `STRETCH_UNREAD` seconds since it was found, and not within
+/// `STRETCH_BORROW_AGAIN` of one taken over that did not help (a client started before the
+/// setting changed draws 1:1). Thargod (install e4767c17, 3840 x 2048 at 145 %, the classic
+/// look, 03.11.2026): his picture told the setting only after 100 s in the game, until then the
+/// corner checks saw no HUD in the picture as it came and he counted as "Lobby-Bild", while his
+/// other two clients had been read at 145 % for minutes. Not the HUD but the name decides: after
+/// the start at 22:29 the corner checks took his picture as it came for the game, and for four
+/// minutes it took nothing over, the name unread all along.
 fn borrowed_stretch<'a>(c: &Client, outer: (u32, u32), others: impl IntoIterator<Item = (&'a isize, &'a Client)>, now: f64) -> Option<(grindwatch::uiscale::Stretch, isize)> {
-    if c.stretch.is_some() || now < c.stretch_borrow_at || now - c.hud_at < STRETCH_UNREAD || now - c.first_seen < STRETCH_UNREAD {
+    if c.stretch.is_some() || now < c.stretch_borrow_at || now - c.read_at < STRETCH_UNREAD || now - c.first_seen < STRETCH_UNREAD {
         return None;
     }
-    others.into_iter().find_map(|(id, o)| o.stretch.filter(|s| s.outer == outer && !o.stretch_borrowed && o.hud_at > o.stretch_since).map(|s| (s, *id)))
+    others.into_iter().find_map(|(id, o)| o.stretch.filter(|s| s.outer == outer && !o.stretch_borrowed && o.read_at > o.stretch_since).map(|s| (s, *id)))
 }
 
 /// Whether a stretch taken over from another window (`borrowed_stretch`) stays although the
-/// pixels of client `c` tell none: the readers found its HUD with it, the last time less than
-/// `STRETCH_UNREAD` seconds ago. Read 1:1 they found none.
+/// pixels of client `c` tell none: the readers read its name with it, the last time less than
+/// `STRETCH_UNREAD` seconds ago. Read 1:1 they read none.
 fn borrowed_holds(c: &Client, now: f64) -> bool {
-    c.stretch.is_some() && c.stretch_borrowed && c.hud_at > c.stretch_since && now - c.hud_at < STRETCH_UNREAD
+    c.stretch.is_some() && c.stretch_borrowed && c.read_at > c.stretch_since && now - c.read_at < STRETCH_UNREAD
 }
 
 /// Whether the look at the UI scaling of client `c` due now waits: its last scan showed a
@@ -5081,7 +5089,7 @@ impl Engine {
             c.stretch_check_at = now + stretch_holds_for(c);
             return;
         }
-        // Taken over, and the readers find the HUD with it: the pixels alone do not count.
+        // Taken over, and the readers read the name with it: the pixels alone do not count.
         if seen.is_none() && borrowed_holds(c, now) {
             c.stretch_seen = None;
             c.stretch_check_at = now + stretch_holds_for(c);
@@ -7475,6 +7483,9 @@ impl Engine {
         // A name still to be confirmed after a lobby screen is read as often as an unknown one.
         c.next_header = now + if c.name.is_some() && !c.confirm { every } else { HEADER_EVERY.1 };
         c.header_fp = (step != NameStep::Junk).then_some(fp);
+        if step != NameStep::Junk {
+            c.read_at = now;
+        }
         if step == NameStep::Junk || c.name.is_none() {
             return;
         }
@@ -11179,24 +11190,29 @@ mod tests {
     /// Thargod (03.11.2026, 3840 x 2048 at 145 %, the classic look): his picture told the
     /// setting only after 100 s in the game, counted "Lobby-Bild" until then, while his other two
     /// clients had been read at 145 % for minutes. A window whose pixels tell no stretch and whose
-    /// HUD is not seen takes over the stretch of another window of the same size that the readers
-    /// found its HUD with; never one of another size, one nothing was read with yet, one taken
-    /// over itself, nor while its own HUD is read 1:1 or right after it was found; and not again
-    /// for a while after one taken over let the readers find nothing. Taken over, it stays while
-    /// the readers find the HUD with it, whatever the pixels alone say.
+    /// name is not read takes over the stretch of another window of the same size that the
+    /// readers read a name with; never one of another size, one nothing was read with yet, one
+    /// taken over itself, nor while its own name is read 1:1 or right after it was found; and not
+    /// again for a while after one taken over let the readers read nothing. A HUD seen in the
+    /// picture as it came does not hold it back (after the start at 22:29 his corner checks took
+    /// it for the game, and for four minutes nothing was taken over). Taken over, it stays while
+    /// the readers read the name with it, whatever the pixels alone say.
     #[test]
     fn a_window_takes_over_the_ui_scaling_of_the_others() {
         use grindwatch::uiscale::Stretch;
         let s = Stretch { inner: (2648, 1412), outer: (3840, 2048), steps: (32, 32) };
         let (big, id) = ((3840, 2048), 2isize);
-        let read_with = |hud_at: f64, stretch_borrowed: bool| Client { stretch: Some(s), stretch_since: 10.0, hud_at, stretch_borrowed, ..Client::new(id) };
+        let read_with = |read_at: f64, stretch_borrowed: bool| Client { stretch: Some(s), stretch_since: 10.0, read_at, stretch_borrowed, ..Client::new(id) };
         let other = read_with(12.0, false);
         let at = |c: &Client, o: &Client, outer: (u32, u32), now: f64| borrowed_stretch(c, outer, [(&id, o)], now);
         let c = Client::new(1);
         assert_eq!(at(&c, &other, big, 20.0), Some((s, id)));
         assert_eq!(at(&Client { first_seen: 10.0, ..Client::new(1) }, &other, big, 20.0), None, "just found: its own pixels first");
         assert_eq!(at(&c, &other, (1920, 1080), 20.0), None, "another size");
-        assert_eq!(at(&Client { hud_at: 18.0, ..Client::new(1) }, &other, big, 20.0), None, "its HUD read 1:1");
+        assert_eq!(at(&Client { read_at: 18.0, ..Client::new(1) }, &other, big, 20.0), None, "its name read 1:1");
+        assert_eq!(at(&Client { hud_at: 19.0, ..Client::new(1) }, &other, big, 20.0), Some((s, id)), "a HUD in the picture as it came, the name unread");
+        let hud_only = Client { stretch: Some(s), stretch_since: 10.0, hud_at: 12.0, ..Client::new(id) };
+        assert_eq!(at(&c, &hud_only, big, 20.0), None, "the other's HUD seen, its name not read");
         assert_eq!(at(&Client { stretch: Some(s), ..Client::new(1) }, &other, big, 20.0), None, "a stretch of its own");
         assert_eq!(at(&Client { stretch_borrow_at: 140.0, ..Client::new(1) }, &other, big, 20.0), None, "one taken over did not help");
         assert_eq!(at(&Client { stretch_borrow_at: 140.0, ..Client::new(1) }, &other, big, 140.0), Some((s, id)));
@@ -11204,11 +11220,12 @@ mod tests {
         assert_eq!(at(&c, &read_with(12.0, true), big, 20.0), None, "taken over itself");
         assert_eq!(at(&c, &Client::new(id), big, 20.0), None, "the other at 100 %");
 
-        let taken = |hud_at: f64, stretch_borrowed: bool| Client { stretch: Some(s), stretch_borrowed, stretch_since: 20.0, hud_at, ..Client::new(1) };
+        let taken = |read_at: f64, stretch_borrowed: bool| Client { stretch: Some(s), stretch_borrowed, stretch_since: 20.0, read_at, ..Client::new(1) };
         assert!(!borrowed_holds(&taken(0.0, true), 30.0), "nothing read with it yet");
         assert!(borrowed_holds(&taken(25.0, true), 30.0));
-        assert!(!borrowed_holds(&taken(25.0, true), 25.0 + STRETCH_UNREAD), "the HUD not seen for a while");
+        assert!(!borrowed_holds(&taken(25.0, true), 25.0 + STRETCH_UNREAD), "the name not read for a while");
         assert!(!borrowed_holds(&taken(25.0, false), 30.0), "told by its own pixels: they decide");
+        assert!(!borrowed_holds(&Client { hud_at: 29.0, ..taken(0.0, true) }, 30.0), "a HUD seen, the name never read with it");
     }
 
     /// Helly, 17.10.2026: his game's UI scaling at 130 %, not one name was read and no picture
