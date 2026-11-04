@@ -81,6 +81,11 @@ pub struct CharRuntime {
     pub last_finalized: Vec<(Vec<String>, Option<ExpGain>)>,
     /// Of these, the base EXP messages: when each was first read, and its base EXP.
     pub last_exp: Vec<(f64, u64)>,
+    /// Of these, on the highest base level (`max_level`), the job EXP messages that come alone:
+    /// when each was first read, and its job EXP. The game prints no base EXP there, so each is a
+    /// monster killed (until the job level is full too). Below it, every kill's job line follows
+    /// its base line and is not one more.
+    pub last_job: Vec<(f64, u64)>,
     /// Base EXP lines estimated in the last read (kills the window could only show as a repeat,
     /// see `chatwins`): when the monster's HP bar was counted, and the base EXP.
     pub last_estimated: Vec<(f64, u64)>,
@@ -136,11 +141,15 @@ impl CharRuntime {
             }
             self.last_finalized.clear();
             self.last_exp.clear();
+            self.last_job.clear();
             for f in out.finalized {
                 let v = vote(parser, &f.readings).filter(|g| !self.implausible(g));
                 self.last_finalized.push((f.readings.clone(), v));
                 if let Some(g) = v.filter(|g| g.base > 0) {
                     self.last_exp.push((f.first_seen, g.base));
+                }
+                if let Some(g) = v.filter(|g| self.max_level && g.base == 0 && g.job > 0) {
+                    self.last_job.push((f.first_seen, g.job));
                 }
                 if let Some(g) = v {
                     if self.session.add(inp.now, g) {
@@ -679,6 +688,29 @@ mod tests {
             assert_eq!((c.session.base, c.session.job), (hunt.base, hunt.job), "seed {seed}");
             assert_eq!(c.session.lines, 800, "seed {seed}");
         }
+    }
+
+    /// SchwengelSchwinger (Priest, base level 70, 03.11.2026): his battle log showed a
+    /// "'2162' Job EXP received" line for every kill and no base EXP, and the tracker counted no
+    /// kill for 45 minutes of looting. On the highest base level each job EXP line that comes alone
+    /// is a kill's message; below it a kill's job line follows its base line and is no more.
+    #[test]
+    fn job_lines_alone_are_the_kills_on_the_highest_level() {
+        let table = default_base_table();
+        let parser = ExpParser::new(&ParserConfig::default()).unwrap();
+        let finalized = |now: f64, ls: &[&str]| UpdateOut { finalized: ls.iter().map(|l| crate::lines::Finalized { id: 0, readings: vec![l.to_string()], first_seen: now }).collect(), ..UpdateOut::default() };
+        let shown = lines(&["'2162' Job EXP received", "You got White Herb (1)", "'1626' Job EXP received"]);
+        let mut top = CharRuntime { max_level: true, ..CharRuntime::default() };
+        let mut level = 70u32;
+        top.tick_chat(10.0, Some((&shown[..], finalized(9.0, &["'2162' Job EXP received", "You got White Herb (1)", "'1626' Job EXP received"]))), None, &parser, &table, 0.0, &mut level, &HuntConfig::default());
+        assert_eq!(top.last_job, vec![(9.0, 2162), (9.0, 1626)]);
+        assert!(top.last_exp.is_empty(), "no base EXP on the highest level");
+        let mut below = CharRuntime::default();
+        let mut level = 60u32;
+        let pair = lines(&["1056' EXP received", "'211' Job EXP received"]);
+        below.tick_chat(10.0, Some((&pair[..], finalized(9.0, &["1056' EXP received", "'211' Job EXP received"]))), None, &parser, &table, 0.0, &mut level, &HuntConfig::default());
+        assert_eq!(below.last_exp, vec![(9.0, 1056)], "one kill");
+        assert!(below.last_job.is_empty(), "its job line is no second kill");
     }
 
     #[test]

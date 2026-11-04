@@ -1829,6 +1829,9 @@ struct KillInput<'a> {
     exp_works: bool,
     /// Base EXP messages finalized in this tick: (first read, base EXP).
     exp: &'a [(f64, u64)],
+    /// On the highest base level, the job EXP messages that came alone in this tick
+    /// (`CharRuntime::last_job`): each is a kill's message there.
+    job: u64,
     /// The kill thread's count of monster bars on its window, and how much of the fight zone
     /// windows cover.
     bar_total: Option<u64>,
@@ -2569,7 +2572,10 @@ impl Client {
         if k.bar_total.is_some() {
             self.bar_seen = k.bar_total;
         }
-        let exp_new = k.exp.len() as u64;
+        // Its EXP messages: the base EXP lines, and on the highest base level the job EXP lines
+        // alone (the game prints no base EXP there). Only the base lines tell who shares EXP
+        // (`exp_log`): a character there that may share counts from the bars.
+        let exp_new = k.exp.len() as u64 + k.job;
         self.cover = k.cover;
         self.exp_log.extend(k.exp.iter().copied());
         while self.exp_log.front().map_or(false, |m| m.0 < now - killshare::KEEP_SECS) {
@@ -2588,7 +2594,15 @@ impl Client {
         let recent = |times: &VecDeque<f64>| times.iter().filter(|t| **t >= now - killshare::WINDOW).count() as u64;
         let situation = KillSituation {
             exp_works: k.exp_works,
-            sharing: if k.solo { Some(0) } else { self.partners.as_ref().map(Vec::len) },
+            // On the highest base level its log holds no base EXP to compare: with others on its
+            // map, whether it shares stays unknown (the bars count).
+            sharing: if k.solo {
+                Some(0)
+            } else if self.max_level {
+                None
+            } else {
+                self.partners.as_ref().map(Vec::len)
+            },
             covered: k.cover >= COVERED,
             bars_recent: recent(&self.bar_times),
             exp_recent: recent(&self.exp_times),
@@ -7754,6 +7768,8 @@ impl Engine {
         // Base EXP messages finalized in this tick: one per monster killed (with the time each
         // was first read, and its base EXP).
         let exp_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_exp.clone() } else { Vec::new() };
+        // On the highest base level, its job EXP lines alone: one per monster killed there.
+        let job_kills = if exp_tick { st.rt.last_job.len() as u64 } else { 0 };
         let exp_works = st.rt.session.lines > st.rt.session.est_lines;
         let est_kills = if exp_tick { st.rt.last_estimated.len() as u64 } else { 0 };
         let est_vals: Vec<(f64, u64)> = if exp_tick { st.rt.last_estimated.clone() } else { Vec::new() };
@@ -7954,7 +7970,7 @@ impl Engine {
             self.events.extend(w.progress(now, gained || looted || walked, !c.minimized));
         }
         let before = (c.kill_total, c.kill_total_secs);
-        c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, est: est_kills, bar_total, cover });
+        c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, job: job_kills, est: est_kills, bar_total, cover });
         c.note_extra(now, &est_vals);
         let base = c.stats.rt.session.base;
         let hunting = farming && !c.out_of_game() && !c.loading && !c.confirm;
@@ -9720,7 +9736,7 @@ mod tests {
                 bars += 1;
             }
             let exp: Vec<(f64, u64)> = if s % exp_every == 0 { vec![(now - 1.0, 2370)] } else { Vec::new() };
-            c.count_kills(now, KillInput { solo, exp_works: s >= exp_every, exp: &exp, est: 0, bar_total: Some(bars), cover });
+            c.count_kills(now, KillInput { solo, exp_works: s >= exp_every, exp: &exp, job: 0, est: 0, bar_total: Some(bars), cover });
         }
         c
     }
@@ -10610,7 +10626,7 @@ mod tests {
             for k in 0..reads {
                 let now = from + k as f64 * 8.0;
                 c.loot_watch.weight(now, 1500);
-                c.count_kills(now, KillInput { solo: true, exp_works: true, exp: &[(now - 3.0, 900), (now - 1.0, 900)], est: 0, bar_total: None, cover: 0.0 });
+                c.count_kills(now, KillInput { solo: true, exp_works: true, exp: &[(now - 3.0, 900), (now - 1.0, 900)], job: 0, est: 0, bar_total: None, cover: 0.0 });
             }
         };
         let mut c = hunting("JustAutoHunt");
@@ -11130,6 +11146,33 @@ mod tests {
         assert!(r.check().is_ok(), "the server takes it");
         still.exp_quiet.sent = true;
         assert!(!exp_report_due(&still, 700.0), "once per run");
+    }
+
+    /// SchwengelSchwinger (Priest, base level 70, 04.11.2026): alone in Clock Tower B2F his battle
+    /// log's job EXP lines made the tracker count from the EXP messages, and on the highest level
+    /// none of them was ever a base line: 0 kills in 45 minutes of looting. Each job line alone
+    /// counts there now; with another character on its map whether it shares stays unknown, and
+    /// the bars count as before.
+    #[test]
+    fn the_highest_level_counts_its_kills_from_job_lines() {
+        let mut alone = hunting("SchwengelSchwinger");
+        alone.max_level = true;
+        let before = alone.kill_session;
+        for t in 0..10 {
+            alone.count_kills(100.0 + t as f64 * 5.0, KillInput { solo: true, exp_works: true, exp: &[], job: 1, est: 0, bar_total: Some(40), cover: 0.0 });
+        }
+        assert_eq!((alone.kill_source, alone.kill_session - before), (KillSource::OwnExp, 10));
+        let mut below = hunting("SchwengelSchwinger");
+        let before = below.kill_session;
+        below.count_kills(100.0, KillInput { solo: true, exp_works: true, exp: &[(99.0, 1056)], job: 0, est: 0, bar_total: Some(40), cover: 0.0 });
+        assert_eq!(below.kill_session - before, 1, "below it the base line is the kill");
+        let mut with_others = hunting("SchwengelSchwinger");
+        (with_others.max_level, with_others.partners) = (true, Some(Vec::new()));
+        let before = with_others.kill_session;
+        for t in 0..10 {
+            with_others.count_kills(100.0 + t as f64 * 5.0, KillInput { solo: false, exp_works: true, exp: &[], job: 1, est: 0, bar_total: Some(40 + t), cover: 0.0 });
+        }
+        assert_eq!((with_others.kill_source, with_others.kill_session - before), (KillSource::Bars, 9), "the bars, one more each look but the first");
     }
 
     /// Thargod (Knight, level 70, 03.11.2026): 0 or 1 kill a quarter hour for hours, and the
