@@ -15,11 +15,13 @@
 //! window with neither is looked at every `QUIET_EVERY` seconds. An unchanged picture needs no
 //! new OCR (see `want_ocr`).
 //!
-//! A window that shows the damage the own character takes ("[Orc Archer] inflicted '345'
-//! damage.", see `hits`) is read as often as one with EXP lines; the hits of its new lines go to
-//! the character's death watch at first sight (`ChatTick::hits`), from one window only, the one
-//! with the most such lines lately. A line seen once may be misread; a death's message cannot
-//! wait for the votes of later reads.
+//! A window that shows the damage between the own character and monsters ("[Orc Archer]
+//! inflicted '345' damage.", "[Orc Archer] received '5940' damage.", see `hits`) is read every
+//! tick, however big it is: such lines come several a second, and a read every two seconds of a
+//! big window's newest lines would let them run past. The hits of its new lines go to the
+//! character's death watch at first sight (`ChatTick::hits`), from one window only, the one with
+//! the most such lines lately. A line seen once may be misread; a death's message cannot wait for
+//! the votes of later reads.
 //!
 //! RO Zero's EXP lines name no monster and no time: killing the same monster again and again
 //! without anything else in between fills the window with one kill's lines, and from then on
@@ -250,7 +252,7 @@ impl ChatWin {
     }
 
     fn fast(&self, now: f64) -> bool {
-        matches!(self.kind(now), Kind::Exp | Kind::Hits) && self.slots() <= FAST_SLOTS
+        (matches!(self.kind(now), Kind::Exp | Kind::Hits) && self.slots() <= FAST_SLOTS) || self.hits_seen.is_some_and(|t| now - t < LATELY)
     }
 
     /// Seconds between reads.
@@ -856,9 +858,9 @@ mod tests {
         assert_eq!(cw.exp_window().map(|w| w.rect), Some(LOG));
     }
 
-    /// The battle log shows the damage the character takes beside its EXP, and so does the chat:
-    /// each hit goes out once, at first sight, from one window; the character's own hits never;
-    /// the EXP counts as before; the log is read every tick.
+    /// The battle log shows the damage the character takes and deals beside its EXP, and so does
+    /// the chat: each hit goes out once, at first sight, from one window; the EXP counts as
+    /// before; both windows are read every tick, the big chat too.
     #[test]
     fn hits_go_out_once_from_one_window() {
         let p = parser();
@@ -888,9 +890,11 @@ mod tests {
             s.push(r, "[High Orc] received '800' damage.");
         }
         ticks(&mut cw, &s, &mut now, &mut total, &mut hits);
-        assert_eq!(hits, vec![Hit { from: "High Orc".into(), dmg: 512 }, Hit { from: "General Orc".into(), dmg: 1750 }]);
+        let hit = |monster: &str, dmg: u32, taken: bool| Hit { monster: monster.into(), dmg, taken };
+        assert_eq!(hits, vec![hit("High Orc", 512, true), hit("General Orc", 1750, true), hit("High Orc", 800, false)]);
         assert_eq!(total, 2099);
-        assert_eq!(cw.wins[0].every(now), FAST_EVERY);
+        assert_eq!((cw.wins[0].every(now), cw.wins[1].every(now)), (FAST_EVERY, FAST_EVERY));
+        assert!(cw.wins[1].slots() > FAST_SLOTS);
     }
 
     /// Ticks of 0.75 s for `secs`, adding the base EXP counted to `total`.

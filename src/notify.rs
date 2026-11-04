@@ -880,7 +880,10 @@ impl CharWatch {
         if let Some((t, Some(h), _)) = healthy.or(best).map(|v| **v) {
             if h > 0.0 {
                 let secs = (died - t).max(0.0);
-                let (from, shown) = (h * 100.0, secs.round());
+                // Under ten seconds to a tenth ("1,5 s"): the HP per second below are of these.
+                let secs_shown = if secs < 10.0 { (secs * 10.0).round() / 10.0 } else { secs.round() };
+                let shown = if secs_shown.fract() == 0.0 { format!("{secs_shown:.0}") } else { crate::i18n::decimal(&format!("{secs_shown:.1}")) };
+                let from = h * 100.0;
                 parts.push(if secs <= 3.0 {
                     trf!("HP fast auf einen Schlag von {:.0} % auf 0 ({} s)", from, shown)
                 } else if secs <= 15.0 {
@@ -892,7 +895,7 @@ impl CharWatch {
                 // meanwhile), per second, and the biggest fall between two looks at the HP.
                 if let Some(max) = self.hp_max {
                     let hp = |share: f64| (share * max as f64).round() as u64;
-                    parts.push(trf!("{} HP verloren, {} pro Sekunde", fmt_int(hp(h)), fmt_int(hp(h / secs.max(1.0)))));
+                    parts.push(trf!("{} HP verloren, {} pro Sekunde", fmt_int(hp(h)), fmt_int(hp(h / secs_shown.max(0.5)))));
                     let steps: Vec<(f64, f64)> = before.iter().filter(|v| v.0 >= t).filter_map(|v| v.1.map(|s| (v.0, s))).chain([(died, 0.0)]).collect();
                     let (drop, gap) = steps.windows(2).map(|w| (w[0].1 - w[1].1, w[1].0 - w[0].0)).fold((0.0, 0.0), |b, x| if x.0 > b.0 { x } else { b });
                     if steps.len() >= 3 && drop > 0.0 && drop < h {
@@ -925,31 +928,46 @@ impl CharWatch {
         if ccs.is_empty() && looks.len() >= 3 {
             parts.push(tr!("kein Stun, Frozen oder Sleep gesehen").to_string());
         }
-        // The hits the battle log named, by monster: who did the damage.
+        // The hits the battle log named, by monster: who did the damage, and whom the character
+        // fought itself (a monster it hit is one it stood against, also when its own hits on the
+        // character went unread).
         let hits: Vec<&Hit> = self.hits.iter().filter(|h| seen && h.0 >= died - HIT_LOOKBACK && h.0 <= died).map(|h| &h.1).collect();
-        if !hits.is_empty() {
-            let total: u64 = hits.iter().map(|h| h.dmg as u64).sum();
+        let by_monster = |taken: bool| {
             let mut by: Vec<(&str, u32, u64, u32)> = Vec::new();
-            for h in &hits {
-                match by.iter_mut().find(|b| b.0 == h.from) {
+            for h in hits.iter().filter(|h| h.taken == taken) {
+                match by.iter_mut().find(|b| b.0 == h.monster) {
                     Some(b) => {
                         b.1 += 1;
                         b.2 += h.dmg as u64;
                         b.3 = b.3.max(h.dmg);
                     }
-                    None => by.push((h.from.as_str(), 1, h.dmg as u64, h.dmg)),
+                    None => by.push((h.monster.as_str(), 1, h.dmg as u64, h.dmg)),
                 }
             }
-            by.sort_by(|a, b| b.2.cmp(&a.2));
-            let mut names: Vec<String> = by
+            by
+        };
+        let mut taken = by_monster(true);
+        if !taken.is_empty() {
+            let (count, total) = taken.iter().fold((0, 0), |(c, t), b| (c + b.1, t + b.2));
+            taken.sort_by(|a, b| b.2.cmp(&a.2));
+            let mut names: Vec<String> = taken
                 .iter()
                 .take(HIT_NAMES)
                 .map(|&(n, k, sum, max)| if k > 1 { trf!("{} {}× zusammen {} (größter {})", n, k, fmt_int(sum), fmt_int(max as u64)) } else { trf!("{} 1× {}", n, fmt_int(sum)) })
                 .collect();
-            if by.len() > HIT_NAMES {
-                names.push(trf!("{} weitere Monster", by.len() - HIT_NAMES));
+            if taken.len() > HIT_NAMES {
+                names.push(trf!("{} weitere Monster", taken.len() - HIT_NAMES));
             }
-            parts.push(trf!("Kampflog der letzten {} s: {} Treffer, {} Schaden: {}", HIT_LOOKBACK, hits.len(), fmt_int(total), names.join(", ")));
+            parts.push(trf!("Kampflog der letzten {} s: {} Treffer erhalten, {} Schaden: {}", HIT_LOOKBACK, count, fmt_int(total), names.join(", ")));
+        }
+        let mut dealt = by_monster(false);
+        if !dealt.is_empty() {
+            dealt.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+            let mut names: Vec<String> = dealt.iter().take(HIT_NAMES).map(|&(n, k, _, _)| format!("{n} {k}×")).collect();
+            if dealt.len() > HIT_NAMES {
+                names.push(trf!("{} weitere Monster", dealt.len() - HIT_NAMES));
+            }
+            parts.push(trf!("selbst angegriffen: {}", names.join(", ")));
         }
         if let Some(sp) = before.iter().rev().find_map(|v| v.2) {
             if sp < 0.1 {
@@ -2094,22 +2112,23 @@ mod tests {
 
     /// Clock Tower B2F as on 3.11.2026 17:18 (OnlyAutoHunt, 94 % to 0 in 4 s), with what the
     /// tracker can tell now: the HP in numbers, a Stun on its status icons, and the hits the
-    /// battle log named (General Orc beside High Orcs that look like it).
+    /// battle log named (General Orc beside High Orcs that look like it), taken and dealt.
     #[test]
     fn death_names_the_hp_in_numbers_the_control_states_and_the_hits() {
         let (hp, sp) = (|cur: u32| Some(Vital { cur, max: 4535 }), Some(Vital { cur: 300, max: 400 }));
+        let hit = |monster: &str, dmg: u32, taken: bool| Hit { monster: monster.into(), dmg, taken };
         let mut w = hunting("OnlyAutoHunt", "Clock Tower B2F");
         for k in 0..11 {
             w.observe(100.0 + k as f64, hp(4300), sp, 1);
             w.states(100.0 + k as f64, vec![]);
         }
-        w.hits(110.5, &[Hit { from: "General Orc".into(), dmg: 1200 }]);
+        w.hits(110.5, &[hit("General Orc", 1200, true), hit("General Orc", 5940, false), hit("High Orc", 800, false)]);
         w.observe(111.0, hp(2900), sp, 1);
         w.states(111.0, vec![Cc::Stun]);
-        w.hits(111.5, &[Hit { from: "Solid High Orc".into(), dmg: 410 }, Hit { from: "General Orc".into(), dmg: 1750 }]);
+        w.hits(111.5, &[hit("Solid High Orc", 410, true), hit("General Orc", 1750, true)]);
         w.observe(112.0, hp(900), sp, 2);
         w.states(112.0, vec![Cc::Stun]);
-        w.hits(113.0, &[Hit { from: "General Orc".into(), dmg: 600 }, Hit { from: "Solid High Orc".into(), dmg: 300 }]);
+        w.hits(113.0, &[hit("General Orc", 600, true), hit("Solid High Orc", 300, true), hit("General Orc", 414, false)]);
         w.observe(113.0, hp(0), sp, 2);
         w.states(113.0, vec![]);
         let ev = w.hp(113.0, hp(0), true).expect("tot");
@@ -2118,10 +2137,21 @@ mod tests {
             Some(
                 "HP fast auf einen Schlag von 64 % auf 0 (2 s); 2.900 HP verloren, 1.450 pro Sekunde; größter Einbruch 2.000 HP in 1,0 s; \
                  Stun bis zum Tod (1 s lang gesehen); \
-                 Kampflog der letzten 10 s: 5 Treffer, 4.260 Schaden: General Orc 3× zusammen 3.550 (größter 1.750), Solid High Orc 2× zusammen 710 (größter 410); \
+                 Kampflog der letzten 10 s: 5 Treffer erhalten, 4.260 Schaden: General Orc 3× zusammen 3.550 (größter 1.750), Solid High Orc 2× zusammen 710 (größter 410); \
+                 selbst angegriffen: General Orc 2×, High Orc 1×; \
                  2 Monster gleichzeitig im Kampf; HP 0/4535 gelesen"
             )
         );
+        // As OnlyAutoHunt on 4.11. 09:54: 94 % to 0 between two looks 1.5 s apart. The seconds
+        // are told as measured, and the HP per second are of them (it said "(2 s)" with 2,841
+        // per second then).
+        let mut w = hunting("OnlyAutoHunt", "Clock Tower B2F");
+        for k in 0..4 {
+            w.observe(200.0 + k as f64 * 0.75, hp(4263), sp, 1);
+        }
+        w.observe(203.75, hp(0), sp, 1);
+        let ev = w.hp(203.75, hp(0), true).expect("tot");
+        assert_eq!(ev.cause.as_deref(), Some("HP fast auf einen Schlag von 94 % auf 0 (1,5 s); 4.263 HP verloren, 2.842 pro Sekunde; gegen ein Monster; HP 0/4535 gelesen"));
         // A Sleep that ended before, and looks without any control state.
         let mut w = hunting("OnlySage", "Clock Tower B2F");
         for k in 0..30 {

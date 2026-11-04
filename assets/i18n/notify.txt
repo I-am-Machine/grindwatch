@@ -452,10 +452,15 @@ en: no Stun, Frozen or Sleep seen
 fr: ni Stun, ni Frozen, ni Sleep vu
 es: sin Stun, Frozen ni Sleep a la vista
 
-de: Kampflog der letzten {} s: {} Treffer, {} Schaden: {}
-en: battle log of the last {} s: {} hits, {} damage: {}
-fr: journal de combat des {} dernières s : {} coups, {} dégâts : {}
-es: registro de combate de los últimos {} s: {} golpes, {} de daño: {}
+de: Kampflog der letzten {} s: {} Treffer erhalten, {} Schaden: {}
+en: battle log of the last {} s: {} hits taken, {} damage: {}
+fr: journal de combat des {} dernières s : {} coups reçus, {} dégâts : {}
+es: registro de combate de los últimos {} s: {} golpes recibidos, {} de daño: {}
+
+de: selbst angegriffen: {}
+en: attacked itself: {}
+fr: a attaqué lui-même : {}
+es: atacó él mismo: {}
 
 de: {} {}× zusammen {} (größter {})
 en: {} {}× together {} (biggest {})
