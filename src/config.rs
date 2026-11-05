@@ -100,6 +100,10 @@ pub struct AppConfig {
     /// had that on by default and wrote it so into every file it saved, so a `true` there was no
     /// choice of the player's; it is left unread.
     pub auto_install: bool,
+    /// Every Ragnarok client at high priority, through a helper with administrator rights (switch
+    /// „Spiel-Prio“, see `win::gameprio`). Off until the player turns it on: Windows asks for
+    /// administrator rights then.
+    pub game_priority: bool,
     /// Language of the tracker's texts: "de", "en", "fr", "es", or "auto" for the language of
     /// Windows (see `i18n::resolve`).
     pub ui_language: String,
@@ -824,6 +828,7 @@ impl Default for AppConfig {
             telegram: TelegramConfig::default(),
             market: MarketConfig::default(),
             auto_install: false,
+            game_priority: false,
             ui_language: "auto".into(),
         }
     }
@@ -907,6 +912,14 @@ pub fn save_auto_install(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.auto_install = on;
+    cfg.save(path)
+}
+
+/// Writes the switch „Spiel-Prio“ into `config.json` and leaves everything else in it as it is.
+pub fn save_game_priority(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.game_priority = on;
     cfg.save(path)
 }
 

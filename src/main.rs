@@ -247,6 +247,18 @@ fn main() {
     #[cfg(not(windows))]
     let console = true;
     log_panics();
+    // The helper that keeps the game clients at high priority, and its setup (both with
+    // administrator rights, see `win::gameprio`): nothing of the tracker.
+    #[cfg(windows)]
+    {
+        use grindwatch::win::gameprio;
+        if has(gameprio::RUN) {
+            std::process::exit(gameprio::run_helper());
+        }
+        if has(gameprio::SETUP) {
+            std::process::exit(gameprio::setup());
+        }
+    }
     // Before anything reads the data folder: a PC that ran the tracker under its former name.
     if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") && !has("--server") {
         if let Some(problem) = platform::take_over_legacy() {
@@ -354,6 +366,10 @@ fn main() {
         c.autostart = true;
         c.start_menu = true;
         let _ = register(&c);
+    }
+    // „Spiel-Prio“ on: its helper runs (started again if it ended; never asks Windows here).
+    if cfg.game_priority {
+        platform::game_priority_on(false);
     }
 
     // Data that earlier versions kept under misread character names joins the real names (or

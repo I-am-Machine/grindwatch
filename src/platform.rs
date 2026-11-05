@@ -515,6 +515,7 @@ pub fn uninstall() -> Vec<String> {
         }
         shell::remove_start_menu();
         shell::remove_uninstall_entry();
+        grindwatch::win::gameprio::remove_task();
         if let Some(target) = install_target() {
             let running_from_it = grindwatch::setup::same_path(&exe_path(), &target);
             if let Err(e) = shell::remove_installed(&target, running_from_it) {
@@ -534,6 +535,30 @@ pub fn uninstall_entry_set() -> Result<(), String> {
     #[cfg(not(windows))]
     {
         Err("Nur unter Windows".into())
+    }
+}
+
+/// „Spiel-Prio“ on: the helper with administrator rights set up and running (see
+/// `grindwatch::win::gameprio`). `ask`: Windows may ask for the rights (the player just turned
+/// it on). Off needs no call: the helper reads the switch and ends.
+pub fn game_priority_on(ask: bool) {
+    #[cfg(windows)]
+    grindwatch::win::gameprio::switch_on(ask);
+    #[cfg(not(windows))]
+    let _ = ask;
+}
+
+/// What went wrong with „Spiel-Prio“ last; whether its setup is under way; and true once when a
+/// refused or failed setup turned the switch off again.
+pub fn game_priority_state() -> (Option<String>, bool, bool) {
+    #[cfg(windows)]
+    {
+        use grindwatch::win::gameprio;
+        (gameprio::problem(), gameprio::busy(), gameprio::take_turned_off())
+    }
+    #[cfg(not(windows))]
+    {
+        (None, false, false)
     }
 }
 

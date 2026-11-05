@@ -37,6 +37,8 @@ pub(super) struct UpdateUi {
     log: PathBuf,
     /// The small window with the bank account for donations is open (`donate_footer`).
     donate: bool,
+    /// „Spiel-Prio“ (`AppConfig::game_priority`).
+    game_prio: bool,
 }
 
 /// The bank account for donations, shown by "Spenden" in the footer (`donate_footer`): the
@@ -73,6 +75,7 @@ impl UpdateUi {
             server_here: cfg.market.server_on,
             log,
             donate: false,
+            game_prio: cfg.game_priority,
         }
     }
 }
@@ -96,6 +99,7 @@ impl UpdateUi {
             server_here: false,
             log: PathBuf::new(),
             donate: false,
+            game_prio: false,
         }
     }
 }
@@ -162,6 +166,32 @@ impl App {
             self.update.auto = on;
             let _ = grindwatch::config::save_auto_install(&grindwatch::config::config_path(), on);
             grindwatch::update::note(Some(&self.update.log), if on { "automatische Updates an" } else { "automatische Updates aus" });
+        }
+    }
+
+    /// „Spiel-Prio“ in the footer: every Ragnarok client at high priority (see
+    /// `grindwatch::win::gameprio`). Turning it on sets up the helper with administrator rights
+    /// the first time (Windows asks); refused or failed, the switch goes off again and what went
+    /// wrong shows beside it.
+    fn game_prio_toggle(&mut self, ui: &mut egui::Ui) {
+        let (problem, busy, turned_off) = platform::game_priority_state();
+        if turned_off {
+            self.update.game_prio = false;
+        }
+        let tip = tr!("Alle Ragnarok-Clients laufen mit hoher Priorität, auch die im Hintergrund, die sich sonst selbst auf Leerlauf stellen. Ragnarok läuft als Administrator, darum ändert das ein kleiner Helfer mit Administratorrechten: Beim ersten Einschalten fragt Windows einmal, danach startet er bei jeder Anmeldung von selbst.");
+        let mut on = self.update.game_prio;
+        let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Spiel-Prio")).font(reg(11.5)).color(MUTED));
+        if ui.add_enabled(!busy, toggle).on_hover_text(tip).on_disabled_hover_text(tip).changed() {
+            self.update.game_prio = on;
+            let _ = grindwatch::config::save_game_priority(&grindwatch::config::config_path(), on);
+            if on {
+                platform::game_priority_on(true);
+            }
+        }
+        if busy {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        } else if let Some(problem) = problem {
+            ui.label(RichText::new(tr!("Spiel-Prio fehlt")).font(reg(11.5)).color(WARN)).on_hover_text(problem);
         }
     }
 
@@ -344,6 +374,8 @@ impl App {
         }
         ui.add_space(6.0);
         self.auto_toggle(ui);
+        ui.add_space(6.0);
+        self.game_prio_toggle(ui);
         ui.add_space(6.0);
         self.diagnostics_toggle(ui);
         self.donate_footer(ui);
