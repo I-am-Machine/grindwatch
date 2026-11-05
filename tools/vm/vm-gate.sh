@@ -11,6 +11,28 @@ export GRINDWATCH_HOME=/root/grindwatch-testhome
 export GRINDWATCH_GRF=/root/data.grf
 rm -rf "$GRINDWATCH_HOME" /root/tests-out /root/tests-summary.txt /root/tests-mem.txt
 mkdir -p "$GRINDWATCH_HOME" /root/tests-out
+# Build caches idle for 20 h go first (the user's rule for build folders): cargo never prunes
+# debug/incremental (a folder per crate hash and checkout) nor the programs of examples built
+# from an older crate, and this folder grew about 30 GB a day (4.11.2026: 74 GB, the disk with
+# the market's database at 93 %). Not while another build runs: it may be using them.
+free_mb() { df -Pm / | awk 'NR==2 {print $4}'; }
+gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
+before=$(free_mb)
+if pgrep -x cargo >/dev/null || pgrep -x rustc >/dev/null; then
+  echo "AUFRÄUMEN $(date +%T) übersprungen: ein anderer Build läuft"
+else
+  for d in "$CARGO_TARGET_DIR/debug/incremental" "$CARGO_TARGET_DIR/debug/examples"; do
+    [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 -mmin +1200 -exec rm -rf {} +
+  done
+  echo "AUFRÄUMEN $(date +%T): $(gb $(( $(free_mb) - before ))) GB frei geworden, $(gb "$(free_mb)") GB frei"
+fi
+# The market server writes its database on this disk: a build that could fill it does not start
+# (a test build takes up to 5 GB, the release's Windows and server builds after it a few more).
+if [ "$(free_mb)" -lt 10240 ]; then
+  echo "PLATTE-VOLL $(date +%T): nur $(gb "$(free_mb)") GB frei"
+  echo "TESTS-ENDE $(date +%T) (nicht gestartet, Platte fast voll)"
+  exit 1
+fi
 echo "BUILD-START $(date +%T)"
 /usr/bin/time -v cargo --config "profile.dev.opt-level=1" --config "profile.dev.package.'*'.opt-level=2" test --locked --no-run > /root/tests-build.log 2>&1
 st=$?
