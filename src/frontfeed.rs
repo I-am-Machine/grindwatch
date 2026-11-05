@@ -16,8 +16,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How often the picture is taken.
+/// How often the picture is taken while a store or the Shop Search is open in the window, or one
+/// was a short while ago (`FrontFeed::fast`): an item window may be open for a tenth of a second.
 const EVERY: Duration = Duration::from_millis(100);
+/// ... and otherwise, in a town with no store open: enough to see the first store of a walk open
+/// (it stays open while the player looks), a fifth of the pictures. Up to 1.3.273 ten a second
+/// here too: with the player's character in a town, 10 whole pictures of the game a second came
+/// off the graphics card for nothing but waiting for a store.
+const CALM: Duration = Duration::from_millis(500);
 /// Pictures waiting at most (a full picture of 1920 x 1440 is 11 MB). The engine reads them
 /// within a tick; when it cannot keep up, the oldest go and are counted.
 pub const QUEUE: usize = 30;
@@ -28,6 +34,9 @@ pub struct FrontFeed {
     /// The game window to take pictures of: the one in front while the market may be read in it
     /// (set by the engine), else none.
     pub target: Option<isize>,
+    /// A store or the Shop Search is open in it, or was a short while ago (set by the engine):
+    /// pictures every `EVERY`, else every `CALM`.
+    pub fast: bool,
     /// Pictures not read yet, oldest first: window, when taken, the windows in it, the picture.
     pub frames: VecDeque<Shot>,
     /// Pictures that found the queue full since the engine last asked.
@@ -95,7 +104,10 @@ fn run(feed: Arc<Mutex<FrontFeed>>, mut grabber: Grabber, stop: Arc<AtomicBool>)
     let mut last: Option<(isize, u64)> = None;
     while !stop.load(Ordering::Relaxed) {
         let start = Instant::now();
-        let target = feed.lock().unwrap().target;
+        let (target, fast) = {
+            let f = feed.lock().unwrap();
+            (f.target, f.fast)
+        };
         match target {
             Some(id) => {
                 if start >= next_enum || !wins.iter().any(|w: &crate::grabber::GameWin| w.id == id) {
@@ -116,7 +128,14 @@ fn run(feed: Arc<Mutex<FrontFeed>>, mut grabber: Grabber, stop: Arc<AtomicBool>)
             }
             None => last = None,
         }
-        std::thread::sleep(EVERY.saturating_sub(start.elapsed()));
+        // Calm, the wait is cut short as soon as the engine sees a store open.
+        let gap = if fast { EVERY } else { CALM };
+        while start.elapsed() < gap && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(EVERY.min(gap.saturating_sub(start.elapsed())));
+            if !fast && feed.lock().unwrap().fast {
+                break;
+            }
+        }
     }
 }
 

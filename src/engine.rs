@@ -52,6 +52,16 @@ pub const UNNAMED: &str = "Name wird erkannt…";
 const HEADER_EVERY: (f64, f64) = (6.0, 2.0);
 /// One client gets a full-frame scan (chat box, map, autohunt, portrait) per tick, in turn.
 const SCAN_MIN_GAP: f64 = 4.0;
+/// ... a client in the background that hunts settled on a known map only this often (see
+/// `scan_gap`): its full scans find the same each time, and what does change there shows in the
+/// reads of every tick first, which bring its scan forward (`HUD_LOST_TICKS`). With 9 clients
+/// the full scans were a third of the tracker's work (5.11.2026).
+const SCAN_SETTLED_GAP: f64 = 20.0;
+/// Ticks in a row in which the reads of every tick find neither HP, SP nor the EXP strip of a
+/// client that showed them: its HUD is gone (a loading screen, the lobby, the "connection lost"
+/// screen), its full scan comes at once. Two, so the fade of a teleport (well under a second)
+/// does not call for one.
+const HUD_LOST_TICKS: u32 = 2;
 /// How long full scans skip pictures the teleport fade dimmed (see `Engine::scan_client`); a
 /// fade takes well under a second, after this the picture counts as it looks.
 const DIM_SKIP_SECS: f64 = 3.0;
@@ -105,6 +115,11 @@ const NAME_LOG_EVERY: f64 = 30.0;
 const NAME_LOG_MAX: u64 = 1 << 20;
 /// Seconds between reads of the big window: it carries the HP and SP numbers.
 const BASIC_EVERY: f64 = 1.5;
+/// While the pixels of the full window give its name, level, HP, SP and weight, OCR reads it only
+/// this often (it found the window and told the full one from the short one; the pixels read all
+/// of it exactly since 1.3.217). OCR of the window was a fifth of the tracker's work with 9
+/// clients (5.11.2026: 260 reads a minute, 60 ms of every second).
+const BASIC_OCR_EVERY: f64 = 60.0;
 /// Level readings kept, and how many must agree before the level shown changes.
 const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
@@ -1482,6 +1497,16 @@ struct Client {
     switch: Option<Pending>,
     next_header: f64,
     last_scan: f64,
+    /// The reads of every tick find its HUD (HP, SP or the EXP strip), and in how many ticks in a
+    /// row they did not; its full scan is due at once (see `HUD_LOST_TICKS`).
+    hud_tick: bool,
+    hud_misses: u32,
+    scan_now: bool,
+    /// Where the full scan last found the autohunt toggles (the sword's top left corner): a
+    /// settled client is looked at there every tick (`Engine::watch_toggles`).
+    sword_at: Option<(u32, u32)>,
+    /// Ticks in a row in which the toggles there showed the other state.
+    sword_diff: u32,
     /// When the window was last looked at for stores while in front, and when the last of
     /// those looks found a store or the Shop Search open (see `MARKET_TOUR_SECS`).
     market_front_at: f64,
@@ -1710,6 +1735,8 @@ struct Client {
     /// (`basicinfo::base_bar_left_out`). Until it shows a bar again or another character comes.
     max_level: bool,
     basic_short: bool,
+    /// When OCR last read the big window (`BASIC_OCR_EVERY`).
+    basic_ocr_at: f64,
     /// In the classic look: since when the weight has not been readable, and whether the player
     /// was told.
     weight_hidden_since: Option<f64>,
@@ -1908,6 +1935,11 @@ impl Client {
             switch: None,
             next_header: 0.0,
             last_scan: -1e9,
+            hud_tick: false,
+            hud_misses: 0,
+            scan_now: false,
+            sword_at: None,
+            sword_diff: 0,
             market_front_at: -1e9,
             market_store_at: -1e9,
             vending: None,
@@ -2017,6 +2049,7 @@ impl Client {
             basic_bars: None,
             max_level: false,
             basic_short: false,
+            basic_ocr_at: f64::NEG_INFINITY,
             weight_hidden_since: None,
             weight_hidden_sent: false,
             classic_seen_at: f64::NEG_INFINITY,
@@ -4332,6 +4365,38 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, cfg: AppConfig, notifier: Option<Notifi
         .expect("Engine-Thread");
 }
 
+/// How long a client may go without a full scan (see `SCAN_SETTLED_GAP`). Settled: in the
+/// background (the window in front is where the player opens the inventory, a store, the
+/// equipment window, read by the full scan), in the game under a name, on a confirmed map,
+/// its HUD found by the reads of every tick (the classic look without HP lines and EXP strip is
+/// not), nothing about it in doubt (no loading screen, no fade, no lost connection, no frozen
+/// picture, no display problem), and busy as before: vending, or hunting with autohunt on where
+/// the last full scan saw the toggles (`Engine::watch_toggles` looks at them every tick).
+/// Never where a window lies over the toggles: the party window over them on four of the user's
+/// clients (5.11.2026) lets the full scan see them only now and then, and each look counts. At
+/// every 20 s, ThisIsAFK!'s autohunt was known only 68 min after a restart (at every ~7 s within
+/// 2 min), and without it no loot counted and "keine EXP" was told while it hunted.
+fn scan_gap(c: &Client, front: bool, frozen: bool) -> f64 {
+    let settled = !front
+        && !frozen
+        && c.name.is_some()
+        && !c.confirm
+        && !c.loading
+        && c.lobby.is_none()
+        && c.display.is_none()
+        && c.dim_since.is_none()
+        && c.disconnected != Some(true)
+        && c.hud_tick
+        && c.map.is_some()
+        && c.doubt.is_none()
+        && (c.vending.is_some() || (c.autohunt == Some(AutoHunt::On) && c.sword_at.is_some()));
+    if settled {
+        SCAN_SETTLED_GAP
+    } else {
+        SCAN_MIN_GAP
+    }
+}
+
 /// Since when the client's picture has not changed, once that is long enough to call it frozen.
 fn frozen_since(wk: Option<&WinKills>, now: Instant) -> Option<Instant> {
     wk?.still_since.filter(|t| now.saturating_duration_since(*t).as_secs_f64() >= FROZEN_AFTER)
@@ -4572,6 +4637,9 @@ struct Engine {
     diag_exps: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
     display_reports: usize,
+    /// The picture of the big character window `read_basic` took this tick: the reads of own
+    /// casts in the same tick take it instead of a picture of their own.
+    basic_shot: Option<(isize, f64, Rgba)>,
     /// The names the windows showed before the tracker restarted, still to be taken over
     /// (`windownames`), and when they were last saved.
     window_names: Vec<windownames::Entry>,
@@ -4720,6 +4788,7 @@ impl Engine {
             diag_outs: 0,
             diag_exps: 0,
             display_reports: 0,
+            basic_shot: None,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
             window_names_saved: f64::NEG_INFINITY,
             held_saved: grindwatch::market::load_held(&data_dir().join(grindwatch::market::HELD_FILE), chrono::Utc::now().timestamp()),
@@ -4827,6 +4896,7 @@ impl Engine {
             self.market_front(now);
             self.full_scan(now);
             self.note_player(now);
+            self.kill_calm();
             self.market_front(self.now());
             self.ocr_left = OCR_PER_TICK;
             // Rotate the starting client so the OCR budget is shared fairly.
@@ -5499,17 +5569,75 @@ impl Engine {
     }
 
     /// One client per tick gets a full frame: loading screen, chat box, map, autohunt, portrait.
+    /// A client whose HUD the reads of every tick lost goes first.
     fn full_scan(&mut self, now: f64) {
+        let urgent = self.order.iter().copied().find(|id| self.clients.get(id).is_some_and(|c| c.scan_now && !c.minimized));
+        if let Some(id) = urgent {
+            self.scan_client(id, now);
+            return;
+        }
+        let front = platform::foreground();
         let n = self.order.len();
         for _ in 0..n {
             self.scan_cursor = (self.scan_cursor + 1) % n;
             let id = self.order[self.scan_cursor];
-            let due = self.clients.get(&id).map_or(false, |c| !c.minimized && now - c.last_scan >= SCAN_MIN_GAP);
+            let frozen = frozen_since(self.kills.lock().unwrap().wins.get(&id), Instant::now()).is_some();
+            // The others keep the turn they had before: one full scan a tick goes round all clients
+            // (with 9 every 6.75 s), the settled ones only leave their turns empty. At 4 s the
+            // others took the turns the settled left (5.11.2026, 15:17: 70 full scans a minute
+            // instead of 85, the unsettled read every 4 s instead of every 6.75 s).
+            let gap = |c: &Client| {
+                let gap = scan_gap(c, front == Some(id), frozen);
+                if gap == SCAN_SETTLED_GAP {
+                    gap
+                } else {
+                    gap.max(n as f64 * TICK.as_secs_f64())
+                }
+            };
+            let due = self.clients.get(&id).map_or(false, |c| !c.minimized && now - c.last_scan >= gap(c));
             if due {
                 self.scan_client(id, now);
                 return;
             }
         }
+    }
+
+    /// A settled client (see `scan_gap`) gets its full scan only every 20 s: whether its autohunt
+    /// went off or on is looked at every tick on the toggles alone (a part of about 100 x 50
+    /// where the full scan found them). The other state there two ticks in a row brings the full
+    /// scan now. Toggles not found there (the fade of a teleport darkens them for a moment, a
+    /// window over them) call for nothing: a HUD gone for longer brings the scan by itself
+    /// (`HUD_LOST_TICKS`), toggles gone for good the next full scan.
+    fn watch_toggles(&mut self, id: isize, frozen: bool) {
+        let front = platform::foreground() == Some(id);
+        let Some(c) = self.clients.get(&id) else { return };
+        let Some(at) = c.sword_at.filter(|_| scan_gap(c, front, frozen) == SCAN_SETTLED_GAP) else { return };
+        let was = c.autohunt;
+        let (x, y, w, h) = hud::toggles_area(at);
+        let seen = self.grab(id, x as i32, y as i32, w, h).and_then(|part| hud::toggles_near(&part, (at.0 - x, at.1 - y))).map(|t| t.state);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        match seen {
+            Some(state) if Some(state) != was => {
+                c.sword_diff += 1;
+                if c.sword_diff >= 2 {
+                    c.sword_diff = 0;
+                    c.scan_now = true;
+                }
+            }
+            _ => c.sword_diff = 0,
+        }
+    }
+
+    /// Tells the kill thread which windows can see no monster now: in a town (no monster spawns
+    /// on one), out of the game or on a loading screen. It looks at them only every few seconds.
+    fn kill_calm(&mut self) {
+        let calm = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.out_of_game() || c.loading || c.map.as_deref().is_some_and(grindwatch::mapnames::no_hunting))
+            .map(|(id, _)| *id)
+            .collect();
+        self.kills.lock().unwrap().calm = calm;
     }
 
     /// Key presses and mouse actions go to the window in front: on a game window they are the
@@ -5532,9 +5660,13 @@ impl Engine {
         // Pictures are taken while the market may be read there: a character in a town (stores
         // stand in towns) or one whose map is not known yet, in the game.
         let target = front.filter(|id| self.clients.get(id).is_some_and(|c| !c.minimized && c.lobby.is_none() && c.map.as_deref().map_or(true, grindwatch::mapnames::is_town)));
+        // Ten pictures a second only at a store or in the Shop Search, and for a while after one
+        // closed (walking the market, the next store opens a moment later).
+        let fast = target.is_some_and(|id| self.shops.get(&id).is_some_and(|w| w.at_store()) || self.clients.get(&id).is_some_and(|c| now - c.market_store_at <= MARKET_TOUR_SECS));
         let (shots, dropped) = {
             let mut f = self.front.lock().unwrap();
             f.target = target;
+            f.fast = fast;
             (std::mem::take(&mut f.frames), std::mem::take(&mut f.dropped))
         };
         let mut read = Vec::new();
@@ -5555,6 +5687,13 @@ impl Engine {
         }
         let Some(id) = front else { return };
         if read.contains(&id) {
+            return;
+        }
+        // The front feed takes pictures of this window: one that did not change at all brings no
+        // shot, and there is nothing new to read in it either. Up to 1.3.273 the engine took a
+        // whole picture of its own then, twice a second. Its own look only where the feed takes
+        // none (a window read from the screen, which may show another program).
+        if target == Some(id) && !self.grabber.screen_read(id) {
             return;
         }
         let _client = perf::client(id);
@@ -5595,6 +5734,9 @@ impl Engine {
     }
 
     fn scan_client(&mut self, id: isize, now: f64) {
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.scan_now = false;
+        }
         // The game's UI scaling first: it decides the size every reader sees the window at.
         self.check_stretch(id, now);
         let Some(w) = self.win(id) else { return };
@@ -5928,6 +6070,7 @@ impl Engine {
         if !frozen {
             c.hud_at = now;
         }
+        c.sword_at = toggles.as_ref().map(|t| (t.x, t.y));
         let hunt_state = toggles.map(|t| t.state);
         if let Some(state) = hunt_state {
             c.autohunt = Some(state);
@@ -6972,6 +7115,7 @@ impl Engine {
     fn read_basic(&mut self, id: isize, at: (i32, i32), now: f64) {
         let (bw, bh) = grindwatch::basicinfo::SIZE;
         let Some(img) = self.grab(id, at.0, at.1, bw, bh) else { return };
+        self.basic_shot = Some((id, now, img.clone()));
         let fp = img.fingerprint();
         if let Some(c) = self.clients.get_mut(&id) {
             if c.header_unchanged(fp, now) {
@@ -6979,13 +7123,26 @@ impl Engine {
                 return;
             }
         }
-        self.ocr_left = self.ocr_left.saturating_sub(1);
-        let t = Instant::now();
-        // Its black letters only.
-        let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&img), 3, Some(true));
-        perf::add(Stage::OcrHeader, t.elapsed());
-        let Some(lines) = lines else { return };
-        let read = grindwatch::basicinfo::parse(&lines);
+        // The full window as before, its name, level and values all in its pixels: no OCR.
+        let ocr_due = self.clients.get(&id).is_none_or(|c| c.basic_short || now - c.basic_ocr_at >= BASIC_OCR_EVERY);
+        let pixels_only = if ocr_due { None } else { grindwatch::basicinfo::read_pixels(&img) };
+        let without_ocr = pixels_only.is_some();
+        let (lines, read) = match pixels_only {
+            Some(b) => (Vec::new(), Some(b)),
+            None => {
+                self.ocr_left = self.ocr_left.saturating_sub(1);
+                let t = Instant::now();
+                // Its black letters only.
+                let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&img), 3, Some(true));
+                perf::add(Stage::OcrHeader, t.elapsed());
+                let Some(lines) = lines else { return };
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.basic_ocr_at = now;
+                }
+                let read = grindwatch::basicinfo::parse(&lines);
+                (lines, read)
+            }
+        };
         // The name from the window's pixels where they show the window (exact, every letter a
         // name may have), OCR's only where they do not; a window whose name the pixels do not
         // give has none (no OCR guess at a name with letters OCR cannot tell).
@@ -7075,8 +7232,9 @@ impl Engine {
         c.basic_misses = 0;
         let before = c.name.clone();
         let mut text = format!(
-            "Basic Information ({}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}, Klasse {}",
+            "Basic Information ({}{}) bei {at:?}: OCR-Name „{}“, Stufe {}{level_from}, Name aus den Pixeln: {pixel_text}, Klasse {}",
             if b.short { "klein" } else { "groß" },
+            if without_ocr { ", nur Pixel" } else { "" },
             b.name,
             b.level.map_or("nicht lesbar".to_string(), |l| l.to_string()),
             match class_px {
@@ -7655,7 +7813,8 @@ impl Engine {
         let cast_read = match full_at {
             Some(at) => {
                 let (bw, bh) = grindwatch::basicinfo::SIZE;
-                self.grab(id, at.0, at.1, bw, bh).map(|img| {
+                let taken = self.basic_shot.take().filter(|(i, t, _)| *i == id && *t == now).map(|(_, _, img)| img);
+                taken.or_else(|| self.grab(id, at.0, at.1, bw, bh)).map(|img| {
                     let v = grindwatch::basicinfo::pixel_values(&grindwatch::basicinfo::undim(&img));
                     let lb = grindwatch::basicinfo::level_bars(&img);
                     let px = match lb.as_slice() {
@@ -7667,6 +7826,24 @@ impl Engine {
             }
             None => Some((sp.map(|s| s.cur), None, bars.as_ref().map(|b| (b.base_px.0, b.job_px.0)))),
         };
+        // Its HUD gone from the reads of this tick and the last: its full scan comes now. The big
+        // window counts by its pixels of this tick (`cast_read`): its own read (`hp`, `sp`) comes
+        // only every few ticks, and on the highest level the EXP strip shows no bar.
+        let window_seen = full_at.is_some() && cast_read.as_ref().is_some_and(|(sp, weight, px)| sp.is_some() || weight.is_some() || px.is_some());
+        if let Some(c) = self.clients.get_mut(&id) {
+            if hp.is_some() || sp.is_some() || bars.is_some() || window_seen {
+                c.hud_tick = true;
+                c.hud_misses = 0;
+            } else if c.hud_tick {
+                c.hud_misses += 1;
+                if c.hud_misses >= HUD_LOST_TICKS {
+                    c.hud_tick = false;
+                    c.hud_misses = 0;
+                    c.scan_now = true;
+                }
+            }
+        }
+        self.watch_toggles(id, frozen);
         if let (Some((cast_sp, cast_weight, cast_bars)), Some(c)) = (cast_read, self.clients.get_mut(&id)) {
             c.casts.read(now, cast_sp, cast_weight, cast_bars);
         }
@@ -9340,7 +9517,7 @@ impl Engine {
                     (st.line_share, st.rt.bar.levelups, st.rt.bar.false_levelups),
                     st.bars,
                     format!(
-                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0} hoechststufe={}",
+                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0} hoechststufe={} scan_vor={:.0}s scan_abstand={:.0}s hud={} schwert={:?} map_reads={} dim={} getrennt={:?} anzeige={:?} laden={}",
                         if c.avatar_world.is_some() { "world" } else if c.avatar.is_some() { "front" } else { "-" },
                         c.weight,
                         c.hp,
@@ -9363,7 +9540,16 @@ impl Engine {
                         c.partners,
                         c.cover,
                         c.kills_since.map_or(0.0, |t| self.now() - t),
-                        c.max_level
+                        c.max_level,
+                        now - c.last_scan,
+                        scan_gap(c, platform::foreground() == Some(w.id), frozen_since(self.kills.lock().unwrap().wins.get(&w.id), Instant::now()).is_some()),
+                        c.hud_tick,
+                        c.sword_at,
+                        c.map_reads.len(),
+                        c.dim_since.is_some(),
+                        c.disconnected,
+                        c.display,
+                        c.vending.is_some()
                     ),
                 ));
             }
@@ -9753,6 +9939,28 @@ mod tests {
         c.confirm = true;
         assert!(!c.calc_ready());
         assert_eq!(grindwatch::equip::window_rect(bx, top), (bx as i32 - 113, top as i32 - 37, 280, 194));
+    }
+
+    #[test]
+    fn only_a_hunter_with_its_toggles_seen_is_read_less_often() {
+        // ThisIsAFK! on 5.11.2026: the party window over its toggles, killing all along. Read
+        // every 20 s, its autohunt was known only after 68 min; it keeps the usual turn.
+        let mut c = Client::new(1);
+        c.name = Some("ThisIsAFK!".into());
+        c.map = Some("Clock Tower B2F".into());
+        c.hud_tick = true;
+        c.bar_times.push_back(100.0);
+        assert_eq!(scan_gap(&c, false, false), SCAN_MIN_GAP, "Zustand unbekannt, Schwert verdeckt");
+        c.autohunt = Some(AutoHunt::On);
+        assert_eq!(scan_gap(&c, false, false), SCAN_MIN_GAP, "Schwert verdeckt");
+        c.sword_at = Some((1680, 102));
+        assert_eq!(scan_gap(&c, false, false), SCAN_SETTLED_GAP);
+        assert_eq!(scan_gap(&c, true, false), SCAN_MIN_GAP, "das Fenster vorne");
+        assert_eq!(scan_gap(&c, false, true), SCAN_MIN_GAP, "stehendes Bild");
+        c.autohunt = None;
+        assert_eq!(scan_gap(&c, false, false), SCAN_MIN_GAP, "Zustand unbekannt");
+        c.vending = Some(50.0);
+        assert_eq!(scan_gap(&c, false, false), SCAN_SETTLED_GAP, "eigener Laden");
     }
 
     /// Three minutes of a character's kill count, one tick per second: an EXP message every

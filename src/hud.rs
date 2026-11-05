@@ -352,11 +352,18 @@ pub fn toggles_anywhere(frame: &Rgba) -> Option<AutoHuntIcon> {
 /// The toggles where they were found before (`at`, the sword's top left corner), a few pixels
 /// either way: the cheap look for them in every picture once [`toggles_anywhere`] found them.
 pub fn toggles_near(frame: &Rgba, at: (u32, u32)) -> Option<AutoHuntIcon> {
+    let (x0, y0, w, h) = toggles_area(at);
+    let w = (x0 + w).min(frame.w).saturating_sub(x0);
+    let h = (y0 + h).min(frame.h).saturating_sub(y0);
+    autohunt_pair(frame, &framed_icons_in(frame, (x0, y0), w, h))
+}
+
+/// The part of the picture [`toggles_near`] looks in for toggles found at `at`: x, y, width and
+/// height. A picture of this part alone, with `at` moved by its corner, tells the same.
+pub fn toggles_area(at: (u32, u32)) -> (u32, u32, u32, u32) {
     const PLAY: u32 = 6;
     let (x0, y0) = (at.0.saturating_sub(PLAY), at.1.saturating_sub(PLAY));
-    let w = (at.0 + *PAIR_STEP.end() + ICON + PLAY).min(frame.w).saturating_sub(x0);
-    let h = (at.1 + ICON + PAIR_ROWS + PLAY).min(frame.h).saturating_sub(y0);
-    autohunt_pair(frame, &framed_icons_in(frame, (x0, y0), w, h))
+    (x0, y0, at.0 + *PAIR_STEP.end() + ICON + PLAY - x0, at.1 + ICON + PAIR_ROWS + PLAY - y0)
 }
 
 /// The sword icon among `icons` that has the potion icon right of it, with its state.
@@ -750,6 +757,22 @@ mod tests {
                 "hud_win{i}: sword is left of the potion"
             );
             assert!(sword.x + 200 < LABEL.0 as u32, "hud_win{i}: left of the map box");
+        }
+    }
+
+    #[test]
+    fn the_toggles_alone_tell_the_same_state() {
+        crate::skip_without_fixtures!();
+        // What the engine looks at every tick on a settled client: only the part around the
+        // toggles where the full scan found them, a picture of its own.
+        for (i, &expected) in FIXTURES.iter().enumerate() {
+            let f = fixture(i);
+            let sword = find_autohunt_icon(&f).unwrap();
+            let (x, y, w, h) = toggles_area((sword.x, sword.y));
+            assert!(w * h <= 110 * 55, "hud_win{i}: {w} x {h}");
+            let part = f.crop(x as i32, y as i32, w, h);
+            let near = toggles_near(&part, (sword.x - x, sword.y - y)).unwrap_or_else(|| panic!("hud_win{i}: not found in its part"));
+            assert_eq!((near.state, near.x + x, near.y + y), (expected, sword.x, sword.y), "hud_win{i}");
         }
     }
 

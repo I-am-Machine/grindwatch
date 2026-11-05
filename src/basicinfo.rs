@@ -747,6 +747,50 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
     })
 }
 
+/// The full window read from its pixels alone: name, level, HP, SP and weight, each exactly, or
+/// `None` when any of them is not to be read (the short window, a tooltip or the hotkey bar over a
+/// row, the cursor over a number): then OCR reads the window as before. The picture as grabbed
+/// (the fade around a teleport is undone here).
+pub fn read_pixels(img: &Rgba) -> Option<Basic> {
+    let px = undim(img);
+    let values = pixel_values(&px)?;
+    let level = pixel_level(&px)??;
+    let name = pixel_name(&px, false)??;
+    if !crate::names::plausible_exact(&name) {
+        return None;
+    }
+    Some(Basic { name, level: Some(level), hp: Some(values.hp?), sp: Some(values.sp?), weight: Some(values.weight?), exp: None, short: false })
+}
+
+#[cfg(test)]
+mod pixel_only_tests {
+    use super::*;
+
+    #[test]
+    fn the_full_window_alone_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        // The short window never: OCR tells it (it shows no weight).
+        for file in ["basicinfo_short_exact.png", "basicinfo_short.png"] {
+            assert_eq!(read_pixels(&load(file)), None, "{file}");
+        }
+        // Where it reads, exactly what each pixel reader gives on its own.
+        let mut read = 0;
+        for file in ["basicinfo_full.png", "basicinfo_full_exact.png", "basicinfo_full_german.png", "basicinfo_full_hotbar.png", "basicinfo_full_jaypee.png", "basicinfo_full_level64.png", "basicinfo_full_maxlevel.png", "basicinfo_full_maxlevel_scaled.png"] {
+            let img = load(file);
+            let Some(b) = read_pixels(&img) else { continue };
+            read += 1;
+            let px = undim(&img);
+            assert_eq!(Some(Some(b.name.clone())), pixel_name(&px, false), "{file}");
+            assert_eq!(Some(b.level), pixel_level(&px), "{file}");
+            let v = pixel_values(&px).unwrap();
+            assert_eq!((b.hp, b.sp, b.weight, b.short), (v.hp, v.sp, v.weight, false), "{file}");
+        }
+        assert!(read >= 3, "only {read} full windows read from their pixels alone");
+        assert_eq!(read_pixels(&load("basicinfo_full_level64.png")).map(|b| b.level), Some(Some(64)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -196,6 +196,30 @@ pub fn replay(rec: &Recording, covered: &BTreeMap<i64, bool>) -> Vec<Replayed> {
     out
 }
 
+/// The recording as a kill watch would have seen it that looks at each client every `fast`
+/// seconds while bars are around (`busy_secs` after the last one) and every `slow` seconds
+/// otherwise: of the recorded samples, the first at or after each look was due. Recorded looks
+/// come a few milliseconds early or late, so a sample counts as due `JITTER` before its time.
+pub fn resample(rec: &Recording, fast: f64, slow: f64, busy_secs: f64) -> Recording {
+    const JITTER: f64 = 0.02;
+    let mut out = Recording { samples: BTreeMap::new(), exp: rec.exp.clone(), chars: rec.chars.clone(), cover: rec.cover.clone() };
+    for (id, samples) in &rec.samples {
+        let mut k = KillTracker::default();
+        let mut due = f64::NEG_INFINITY;
+        let mut kept = Vec::new();
+        for (t, bars) in samples {
+            if *t < due - JITTER {
+                continue;
+            }
+            k.update(*t, bars);
+            due = t + if k.busy(*t, busy_secs) { fast } else { slow };
+            kept.push((*t, bars.clone()));
+        }
+        out.samples.insert(*id, kept);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +274,25 @@ mod tests {
         assert_eq!(killshare::shares(&lines("Goldpiggies"), &lines("ThatIsAFK!"), 0.0, end), Some(false));
         assert_eq!(killshare::shares(&lines("Gregor_Kurzweilmann"), &lines("Brutalus_Maximus"), 0.0, end), Some(false));
         assert_eq!(killshare::shares(&lines("Brutalus_Maximus"), &lines("ThatIsAFK!"), 0.0, end), Some(true));
+    }
+
+    #[test]
+    fn half_the_looks_count_the_same_kills() {
+        crate::skip_without_fixtures!();
+        // The kill watch's gaps since 1.3.274 (240 ms while bars are around, else 400 ms) against
+        // the recording taken at 120 and 300 ms: about half the looks, and on no client more than
+        // one kill fewer (at 600 ms ThatIsAFK! lost 2 of 24).
+        let rec = brutalus();
+        let base = replay(&rec, &BTreeMap::new());
+        let half = resample(&rec, 0.24, 0.4, 3.0);
+        let looks = |r: &Recording| r.samples.values().map(Vec::len).sum::<usize>();
+        assert!(looks(&half) * 10 <= looks(&rec) * 6, "{} of {} looks", looks(&half), looks(&rec));
+        let rows = replay(&half, &BTreeMap::new());
+        for b in &base {
+            let n = rows.iter().find(|r| r.id == b.id).unwrap();
+            let (k0, k1) = (b.bars_alive + b.bars_dying, n.bars_alive + n.bars_dying);
+            assert!(k1 + 1 >= k0, "{}: {} kills, at half the looks {}", b.name, k0, k1);
+        }
     }
 
     #[test]
