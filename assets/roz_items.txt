@@ -318,6 +318,7 @@ Bill of Birds
 Billow
 Binoculars
 Biotite
+Bird Missile Card
 Biretta
 Bitter Herb
 Black Dyestuffs
@@ -339,6 +340,7 @@ Blessing of Exorcism
 Blessing of Yggdrasil
 Blessing of Yggdrasil - 3 Days
 Blessing of Yggdrasil - 7 Days
+Blessing of the Clock Tower
 Blood Flavored Soda
 Bloody Axe
 Bloody Edge
@@ -367,6 +369,7 @@ Book of Mother Earth
 Book of the Apocalypse
 Book of the Blazing Sun
 Book of the Devil
+Bookmark of Memories
 Boost: Acid Bomb Lv.1
 Boost: Arrow Vulcan Lv.1
 Boost: Blitz Beat Lv.1
@@ -424,6 +427,7 @@ Bubble Gum
 Bubble Gum 5ea Box
 Buckler
 Budget Pack I
+Budget Pack II
 Bug Leg
 Bulb Band
 Bulk Buyer Shop License
@@ -500,6 +504,7 @@ Cloak
 Clock Card
 Clock Casket
 Clock Hands
+Clock Tower Gear
 Clock Tower Key
 Clock Tower Manager Headphones
 Clothing Dye Coupon
@@ -597,6 +602,7 @@ Crystal Wrapped in Flames
 Crystal of Blue Light
 Cultish Masque
 Culture Gift Box A
+Curse of the Clock Tower
 Cursed Arrow
 Cursed Emerald
 Cursed Emerald Earring
@@ -790,9 +796,11 @@ Fancy Coral Reef
 Fancy Flower
 Fang
 Fashion Connoisseur Pack
+Fashion Connoisseur Pack II
 Fashion Wig
 Fashionable Glasses
 Fashionista Pack
+Fashionista Pack II
 Fate Package
 Fatty Chubby Earthworm
 Feather
@@ -901,6 +909,7 @@ Fruit Mix
 Fur Seal Card
 Furseal Cell
 Gakkung Bow
+Galactor Army Card
 Galapago Card
 Galapago Cell
 Galbi
@@ -915,13 +924,22 @@ Garment Package D
 Garment Package E
 Garnet
 Gas Mask
+Gatchaman Card
+Gatchaman Collaboration Package I
+Gatchaman Collaboration Package II
+Gatchaman Costume Selection Scroll I
+Gatchaman Costume Selection Scroll II
 Geek Glasses
 Gem Poring Card
 Gemmed Sallet
 Gemstone
+General’s Cape
 Gentleman's Staff
 Ghost Bandana
 Ghost Free Charm
+Ghostly Scroll
+Ghostly Scroll 10 Box
+Ghostly Scroll Box
 Ghostring Card
 Ghoul Card
 Giant Band Aid
@@ -968,6 +986,7 @@ Golden Mace
 Golden Roasted Apple
 Golden Thief Bug Card
 Golem Card
+Gorgeous Feather
 Grain
 Grampa Beard
 Grand Circlet
@@ -1061,6 +1080,7 @@ Headset
 Healing Potion
 Heart Hairpin
 Heavenly Fruit Juice
+Heavy Feather
 Heavy Guild Coin Pouch
 Hellfire
 Helm
@@ -1110,6 +1130,7 @@ Hunter Fly Egg
 Hunter Fly Egg Lv.1
 Hunter Fly Egg Lv.2
 Hunter Guild Gakkung Bow
+Hunter’s Cape
 Hwergelmir's Tonic
 Hydra Card
 INT +1
@@ -1175,8 +1196,10 @@ Jellopy
 Jellopy Fragment Box
 Jeniffer Card
 Jeremy's Beauty Coupon
+Jeremy's Beauty Coupon Box
 Jeremy's Beauty Coupon II
 Jeremy's Beauty Coupon III
+Jeremy's Beauty Coupon Selection Box
 Jewel Crown
 Job Package A
 Job Package B
@@ -1412,6 +1435,8 @@ Merchant's Essence Lv.2
 Mermaid's Heart
 Merman Card
 Metaller Card
+Mid Missile Button
+Mid Powder
 Mighty Staff
 Mileage Ticket
 Milk
@@ -1491,6 +1516,7 @@ Necklace of Wisdom
 Nereid Card
 New Style Coupon
 Nightmare Card
+Nimble Feather
 Nine Tail Card
 Nine Tails
 Ninja Suit
@@ -1552,6 +1578,8 @@ Omen of Tempest
 Opal
 Opera Masque
 Opera Phantom Mask
+Operation Firebird Footprints
+Operation Firebird Footprints (Garment)
 Ora Ora
 Orange
 Orange Dyestuffs
@@ -1704,6 +1732,7 @@ Premium Enriched Elunium Package
 Premium Enriched Oridecon Package
 Premium Fly Wing
 Premium Fly Wing (Event Only)
+Premium Ghostly Costume Box
 Premium Growth Package
 Premium HD Elunium Package
 Premium HD Oridecon Package
@@ -1851,6 +1880,7 @@ Rope Wrapped in Flames
 Rosary
 Rose Quartz
 Rotar Zairo Card
+Rotating Gear
 Rotten Bandage
 Rotten Fish
 Rouge
@@ -2089,6 +2119,7 @@ Special Buff Selection Box
 Special Costume Box
 Special Costume Box I
 Special Dragon Beard Noodles
+Special Ghostly Costume Box
 Special Limited Package I
 Special Limited Package II
 Special Meat Stew
@@ -2126,6 +2157,7 @@ Stalactic Golem Card
 Star Crumb
 Star Dust
 Star Dust Blade
+Stat Reduction Potion Selection Box
 Status Reset Ticket
 Steamed Alligator with Vegetable
 Steamed Ancient Lips
@@ -2166,6 +2198,7 @@ Strong Hair Costume Box
 Strouf Card
 Stun Arrow
 Stunner
+Sturdy Feather
 Subjugation Team Boots
 Subjugation Team's Armor
 Subjugation Team's Ring
@@ -2291,6 +2324,8 @@ Union of Tribe
 Unlimited Drink
 Unlimited Drink 10ea Box
 Unlimited Fly Wing
+Unlimited Giant Fly Wing
+Unlimited Giant Fly Wing 1-Day Box
 Unripe Apple
 VIP Buff Package
 VIP Elunium Package
@@ -2322,6 +2357,7 @@ Valkyrie Supply Box (Movement)
 Valkyrie Supply Box (Premium)
 Valkyrie Supply Box (Recovery)
 Value Pack
+Value Pack II
 Variable Casting Reduction (Garment)
 Variable Casting Reduction (Lower)
 Variable Casting Reduction (Middle)
@@ -2502,6 +2538,8 @@ Zweihander
 [Costume] Accordion Bag (Bound)
 [Costume] Adventurer's Hat
 [Costume] Adventurer's Hat (Bound)
+[Costume] Alarm Mask
+[Costume] Alarm Mask (Bound)
 [Costume] Alchemist's Square Bag
 [Costume] Alchemist's Square Bag (Bound)
 [Costume] Alien Sunglasses - Green
@@ -2791,6 +2829,7 @@ Zweihander
 [Costume] Dimensional Portal (Bound)
 [Costume] Divine Phoenix
 [Costume] Divine Phoenix (Bound)
+[Costume] Doctor's Urgent Transmission
 [Costume] Double Tenth Hat
 [Costume] Double Tenth Hat (Bound)
 [Costume] Double Tenth Scarf
@@ -2843,6 +2882,8 @@ Zweihander
 [Costume] Electro Two-Side Up Hair (Bound)
 [Costume] Elven Ears
 [Costume] Elven Ears (Bound)
+[Costume] Enhanced Whisper Mask
+[Costume] Enhanced Whisper Mask (Bound)
 [Costume] Eremes Guile's Scarf (Bound)
 [Costume] Evil Druid Hat
 [Costume] Evil Druid Hat (Bound)
@@ -2864,10 +2905,13 @@ Zweihander
 [Costume] Fallen Angel Beret (Bound)
 [Costume] Fallen Angel's Blessing
 [Costume] Fallen Angel's Blessing (Bound)
+[Costume] Fallen Bishop Hibram’s Evil Spirit
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)
 [Costume] Fancy Bicycle
 [Costume] Fancy Bicycle (Bound)
 [Costume] Fancy Flower
 [Costume] Fancy Flower (Bound)
+[Costume] Farewell Gatchaman!
 [Costume] Feather Bonnet
 [Costume] Feather Bonnet (Bound)
 [Costume] Fedora
@@ -2902,18 +2946,29 @@ Zweihander
 [Costume] Full Moon (Bound)
 [Costume] Funeral Hat
 [Costume] Funeral Hat (Bound)
+[Costume] G-1 Ken, the Eagle
+[Costume] G-2 Joe, the Condor
+[Costume] G-3 Jun, the Swan
+[Costume] G-4 Jinpei, the Swallow
+[Costume] G-5 Ryu, the Owl
 [Costume] Gabriel's Wings
 [Costume] Gabriel's Wings (Bound)
+[Costume] Galactor's Leader
 [Costume] Galapago Hat
 [Costume] Galapago Hat (Bound)
 [Costume] Garden of Eden
 [Costume] Garden of Eden (Bound)
 [Costume] Gas Mask
 [Costume] Gas Mask (Bound)
+[Costume] Gatchaman! Move Out!
 [Costume] Gerhard Von Devi Bag
 [Costume] Gerhard Von Devi Bag (Bound)
 [Costume] Ghost Bandana
 [Costume] Ghost Bandana (Bound)
+[Costume] Ghost Bat
+[Costume] Ghost Bat (Bound)
+[Costume] Ghostring Tall Hat
+[Costume] Ghostring Tall Hat (Bound)
 [Costume] Ghoul Mask
 [Costume] Ghoul Mask (Bound)
 [Costume] Giant Black Cat
@@ -2936,6 +2991,8 @@ Zweihander
 [Costume] Goblin Leader Mask (Bound)
 [Costume] Gold Shower
 [Costume] Gold Shower (Bound)
+[Costume] Golden Brain Hat
+[Costume] Golden Brain Hat (Bound)
 [Costume] Golden Bunny Hairband
 [Costume] Golden Bunny Hairband (Bound)
 [Costume] Golden Gear
@@ -3012,6 +3069,7 @@ Zweihander
 [Costume] Honey Dipper (Bound)
 [Costume] Honey Pancake
 [Costume] Honey Pancake (Bound)
+[Costume] Honorary Gatchaman
 [Costume] Hugging Cat
 [Costume] Hugging Cat (Bound)
 [Costume] Husky Hat
@@ -3071,7 +3129,9 @@ Zweihander
 [Costume] Kiwi's Peak
 [Costume] Kiwi's Peak (Bound)
 [Costume] Kumamon Doll
+[Costume] Kumamon Doll (Bound)
 [Costume] Kumamon Mask
+[Costume] Kumamon Mask (Bound)
 [Costume] Labrys
 [Costume] Labrys (Bound)
 [Costume] Large Hibiscus
@@ -3220,10 +3280,14 @@ Zweihander
 [Costume] Opera Masque (Bound)
 [Costume] Orbiting Skull
 [Costume] Orbiting Skull (Bound)
+[Costume] Orc Helm
+[Costume] Orc Helm (Bound)
 [Costume] Ordinary Black Magician Hat
 [Costume] Ordinary Black Magician Hat (Bound)
 [Costume] Over Protector
 [Costume] Over Protector (Bound)
+[Costume] Owlduke Silk Hat
+[Costume] Owlduke Silk Hat (Bound)
 [Costume] Pagdaya
 [Costume] Pagdaya (Bound)
 [Costume] Pale Moon Hat
@@ -3340,6 +3404,8 @@ Zweihander
 [Costume] Ribbon (Bound)
 [Costume] Ribbon Hat
 [Costume] Ribbon Hat (Bound)
+[Costume] Rideword
+[Costume] Rideword (Bound)
 [Costume] Robo Eye
 [Costume] Robo Eye (Bound)
 [Costume] Romantic Leaf
@@ -3354,6 +3420,8 @@ Zweihander
 [Costume] Rose Wave - Blonde Pink (Bound)
 [Costume] Rose Wave - Silver
 [Costume] Rose Wave - Silver (Bound)
+[Costume] Rotating Gears
+[Costume] Rotating Gears (Bound)
 [Costume] Round Eyes
 [Costume] Round Eyes (Bound)
 [Costume] Rudra Wing (Bound)
@@ -3421,6 +3489,8 @@ Zweihander
 [Costume] Snow Rabbit Knit Hat (Bound)
 [Costume] Snowman Hat
 [Costume] Snowman Hat (Bound)
+[Costume] Soda in Mouth
+[Costume] Soda in Mouth (Bound)
 [Costume] Soldier Backpack
 [Costume] Soldier Backpack (Bound)
 [Costume] Sorcerer's Cloak
@@ -3608,6 +3678,8 @@ Zweihander
 [Costume] Whale Cap (Bound)
 [Costume] Whisper Mask
 [Costume] Whisper Mask (Bound)
+[Costume] Whisper’s Blessing
+[Costume] Whisper’s Blessing (Bound)
 [Costume] Whistle
 [Costume] Whistle (Bound)
 [Costume] White Bear Hat (Bound)
@@ -3709,14 +3781,18 @@ Zweihander
 [Event] Best Video Creator Reward Box
 [Event] Blessing of Yggdrasil
 [Event] Blessing of Yggdrasil - 7 Days
+[Event] Bloodstained Standard-Issue Bandage
 [Event] Blue Potion 10ea Box
 [Event] Boarding Halter Box - 30 Days
 [Event] Boarding Halter Box - 7 Days
 [Event] Bubble Gum
 [Event] Butterfly Wing
 [Event] CM Reward Box I
+[Event] CM Reward Box II
+[Event] CM Reward Box III
 [Event] Calm Guild Ticket
 [Event] Challenge Drink
+[Event] Clean Standard-Issue Bandage
 [Event] Community 100,000 Reward Box
 [Event] Community 30,000 Reward Box
 [Event] Community 50,000 Reward Box
@@ -3743,6 +3819,7 @@ Zweihander
 [Event] Guild Level 10 Achievement Reward
 [Event] Guild Level 15 Achievement Reward
 [Event] Guild Level 5 Achievement Reward
+[Event] Guild Standard Armor Enhancement Powder
 [Event] Guild Ticket Box
 [Event] Gym Membership Card
 [Event] HD Bradium
@@ -3791,6 +3868,7 @@ Zweihander
 [Event] Megaphone
 [Event] Mental Recovery Box
 [Event] Mimir's Well
+[Event] Muscle Activation Potion
 [Event] Orange Potion 20ea Box
 [Event] Passion Guild Ticket
 [Event] Potion Pouch
@@ -3804,6 +3882,7 @@ Zweihander
 [Event] RHCP Starter Bundle
 [Event] RHCP Task Reward
 [Event] RHCP Viewer Reward
+[Event] RO FESTA 2026 Bundle
 [Event] Red Potion 20ea Box
 [Event] Referral Reward Box
 [Event] Reward Package I
@@ -3822,6 +3901,7 @@ Zweihander
 [Event] Small Healing Potion
 [Event] Small Life Potion
 [Event] Small Mana Potion
+[Event] Standard Eyesight Enhancer Pouch
 [Event] Survey Reward
 [Event] Token of Siegfried
 [Event] Tool Dealer Summon Bell
@@ -3829,35 +3909,112 @@ Zweihander
 [Event] Tool Dealer Summon Bell Box - 7 Days
 [Event] Top Referrer Reward Box
 [Event] Treasure Hunt Card Box
+[Event] Uhyo~ Lucky Cookie
 [Event] Unlimited Drink
 [Event] Unlimited Fly Wing 1 Day Box
 [Event] Unlimited Fly Wing 3-Day Box
 [Event] Unlimited Fly Wing 5-Day Box
+[Event] Unlimited Giant Fly Wing 1-Day Box
+[Event] Unlimited Giant Fly Wing 3-Day Box
+[Event] Unlimited Giant Fly Wing 7-Day Box
 [Event] User Livestream Event Reward
 [Event] VIP Kafra Buff Box
 [Event] Video Creator Reward Box
+[Event] Washed Standard-Issue Bandage
 [Event] Weapon +7 Refine Reward Box
 [Event] Weapon +8 Refine Reward Box
 [Event] Weapon +9 Refine Reward Box
 [Event] White Potion 20ea Box
 [Event] Wisdom Guild Ticket
 [Event] Yellow Potion 20ea Box
+[GetPoring] Algae Zombiring Device
+[GetPoring] Alpine Snowring Device
 [GetPoring] Baby Deviruchi Device
 [GetPoring] Banarina Device
 [GetPoring] Baphoring Jr. Device
+[GetPoring] Blue Moon Loliruring Device
+[GetPoring] Blue Sporing Device
+[GetPoring] Buldak Onigiring Device
+[GetPoring] Cheddar Loliruring Device
+[GetPoring] Cheese Onigiring Device
+[GetPoring] Cheese Sporing Device
+[GetPoring] Cheese Takoring Device
+[GetPoring] Chestnut Withering Device
+[GetPoring] Citrus Snowring Device
+[GetPoring] Cosmic Takoring Device
+[GetPoring] Cream Soda Loliruring Device
+[GetPoring] Crimson Baby Ruchi Device
+[GetPoring] Cyborg Nutsring Device
+[GetPoring] Dewdrop Trapring Device
+[GetPoring] Diver Kapparing Device
+[GetPoring] Eerie Baphoring Jr. Device
+[GetPoring] Eerie Kapparing Device
+[GetPoring] Egg White Onigiring Device
+[GetPoring] Fishcake Onigiring Device
+[GetPoring] Fluorescent Zombiring Device
+[GetPoring] Ghost Baby Ruchi Device
+[GetPoring] Gold Kiwiring Device
+[GetPoring] Grape Trapring Device
+[GetPoring] Hellfire Trapring Device
+[GetPoring] Hopeful Pecopecoring Device
+[GetPoring] Infernal Baphoring Jr. Device
+[GetPoring] Ion Poodle Poring Device
 [GetPoring] Kapparing Device
 [GetPoring] Kiwiring Device
+[GetPoring] Lagoon Withering Device
+[GetPoring] Lava Zombiring Device
 [GetPoring] Loli Ruring Device
+[GetPoring] Mango Kiwiring Device
+[GetPoring] Mango Parfait Nyang Device
+[GetPoring] Marimo Snowring Device
+[GetPoring] Melon Parfait Nyang Device
+[GetPoring] Mentaiko Takoring Device
+[GetPoring] Mercury Trapring Device
+[GetPoring] Midnight Snowring Device
+[GetPoring] Milk Sporing Device
+[GetPoring] Muscat Poodle Poring Device
+[GetPoring] Nebula UFOring Device
+[GetPoring] Neptune UFOring Device
+[GetPoring] Noel Withering Device
 [GetPoring] Nutsring Device
+[GetPoring] Odile Banarina Device
 [GetPoring] Onigiring Device
+[GetPoring] Overripe Banarina Device
 [GetPoring] Parfait Nyang Device
+[GetPoring] Passionate Pecopecoring Device
+[GetPoring] Peaceful Pecopecoring Device
 [GetPoring] Pecoring Device
+[GetPoring] Pickle Nutsring Device
+[GetPoring] Pippin Kiwiring Device
+[GetPoring] Pippin Loliruring Device
+[GetPoring] Plague Pecopecoring Device
+[GetPoring] Pluto UFOring Device
+[GetPoring] Polar Kapparing Device
 [GetPoring] Poodle Poring Device
+[GetPoring] Popsicle Baby Ruchi Device
+[GetPoring] Raindrop Poodle Poring Device
+[GetPoring] Red Kiwiring Device
+[GetPoring] Roasted Nutsring Device
+[GetPoring] Sheep Poodle Poring Device
+[GetPoring] Snowberry Parfait Nyang Device
 [GetPoring] Snowring Device
+[GetPoring] Soda Parfait Nyang Device
+[GetPoring] Spicy Banarina Device
 [GetPoring] Sporeing Device
+[GetPoring] Sunset Withering Device
+[GetPoring] Sweetheart Kapparing Device
 [GetPoring] Takoring Device
+[GetPoring] Toadstool Sporing Device
+[GetPoring] Toxic Baphoring Jr. Device
+[GetPoring] Toxic Zombiring Device
 [GetPoring] Trapring Device
 [GetPoring] UFOring Device
+[GetPoring] Ube Nutsring Device
+[GetPoring] Unripe Banarina Device
+[GetPoring] Uranus UFOring Device
+[GetPoring] Verdant Baphoring Jr. Device
+[GetPoring] Void Baby Ruchi Device
+[GetPoring] Wasabi Takoring Device
 [GetPoring] Withering Device
 [GetPoring] Zomboring Device
 [Golden Thief Bug] Doll Reward (High Grade)

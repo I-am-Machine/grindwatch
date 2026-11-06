@@ -200,6 +200,7 @@ Gangster Mask	Headgear
 Gas Mask	Headgear
 Geek Glasses	Headgear
 Gemmed Sallet	Headgear
+General’s Cape	Garment
 Gentleman's Staff	One-Handed Staff
 Ghost Bandana	Headgear
 Giant Band Aid	Headgear
@@ -251,6 +252,7 @@ Hora	Knuckle
 Hot-blooded Headband	Headgear
 Hunter Bow	Bow
 Hunter Guild Gakkung Bow	Bow
+Hunter’s Cape	Garment
 Indian Fillet	Headgear
 Iron Cain	Headgear
 Jack be Dandy	Headgear
@@ -375,6 +377,7 @@ Romantic Gent	Headgear
 Romantic Leaf	Headgear
 Rope	Whip
 Rosary	Accessory
+Rotating Gear	Garment
 Royal Knight Lance	Two-Handed Spear
 Royal Knight's Broadsword	Two-Handed Sword
 Rudra Bow	Bow
@@ -507,6 +510,8 @@ Zweihander	Two-Handed Sword
 [Costume] Accordion Bag (Bound)	Costume
 [Costume] Adventurer's Hat	Costume
 [Costume] Adventurer's Hat (Bound)	Costume
+[Costume] Alarm Mask	Costume
+[Costume] Alarm Mask (Bound)	Costume
 [Costume] Alchemist's Square Bag	Costume
 [Costume] Alchemist's Square Bag (Bound)	Costume
 [Costume] Alien Sunglasses - Green	Costume
@@ -795,6 +800,7 @@ Zweihander	Two-Handed Sword
 [Costume] Dimensional Portal (Bound)	Costume
 [Costume] Divine Phoenix	Costume
 [Costume] Divine Phoenix (Bound)	Costume
+[Costume] Doctor's Urgent Transmission	Costume
 [Costume] Double Tenth Hat	Costume
 [Costume] Double Tenth Hat (Bound)	Costume
 [Costume] Double Tenth Scarf	Costume
@@ -847,6 +853,8 @@ Zweihander	Two-Handed Sword
 [Costume] Electro Two-Side Up Hair (Bound)	Costume
 [Costume] Elven Ears	Costume
 [Costume] Elven Ears (Bound)	Costume
+[Costume] Enhanced Whisper Mask	Costume
+[Costume] Enhanced Whisper Mask (Bound)	Costume
 [Costume] Eremes Guile's Scarf (Bound)	Costume
 [Costume] Evil Druid Hat	Costume
 [Costume] Evil Druid Hat (Bound)	Costume
@@ -868,10 +876,13 @@ Zweihander	Two-Handed Sword
 [Costume] Fallen Angel Beret (Bound)	Costume
 [Costume] Fallen Angel's Blessing	Costume
 [Costume] Fallen Angel's Blessing (Bound)	Costume
+[Costume] Fallen Bishop Hibram’s Evil Spirit	Costume
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	Costume
 [Costume] Fancy Bicycle	Costume
 [Costume] Fancy Bicycle (Bound)	Costume
 [Costume] Fancy Flower	Costume
 [Costume] Fancy Flower (Bound)	Costume
+[Costume] Farewell Gatchaman!	Costume
 [Costume] Feather Bonnet	Costume
 [Costume] Feather Bonnet (Bound)	Costume
 [Costume] Fedora	Costume
@@ -906,18 +917,29 @@ Zweihander	Two-Handed Sword
 [Costume] Full Moon (Bound)	Costume
 [Costume] Funeral Hat	Costume
 [Costume] Funeral Hat (Bound)	Costume
+[Costume] G-1 Ken, the Eagle	Costume
+[Costume] G-2 Joe, the Condor	Costume
+[Costume] G-3 Jun, the Swan	Costume
+[Costume] G-4 Jinpei, the Swallow	Costume
+[Costume] G-5 Ryu, the Owl	Costume
 [Costume] Gabriel's Wings	Costume
 [Costume] Gabriel's Wings (Bound)	Costume
+[Costume] Galactor's Leader	Costume
 [Costume] Galapago Hat	Costume
 [Costume] Galapago Hat (Bound)	Costume
 [Costume] Garden of Eden	Costume
 [Costume] Garden of Eden (Bound)	Costume
 [Costume] Gas Mask	Costume
 [Costume] Gas Mask (Bound)	Costume
+[Costume] Gatchaman! Move Out!	Costume
 [Costume] Gerhard Von Devi Bag	Costume
 [Costume] Gerhard Von Devi Bag (Bound)	Costume
 [Costume] Ghost Bandana	Costume
 [Costume] Ghost Bandana (Bound)	Costume
+[Costume] Ghost Bat	Costume
+[Costume] Ghost Bat (Bound)	Costume
+[Costume] Ghostring Tall Hat	Costume
+[Costume] Ghostring Tall Hat (Bound)	Costume
 [Costume] Ghoul Mask	Costume
 [Costume] Ghoul Mask (Bound)	Costume
 [Costume] Giant Black Cat	Costume
@@ -940,6 +962,8 @@ Zweihander	Two-Handed Sword
 [Costume] Goblin Leader Mask (Bound)	Costume
 [Costume] Gold Shower	Costume
 [Costume] Gold Shower (Bound)	Costume
+[Costume] Golden Brain Hat	Costume
+[Costume] Golden Brain Hat (Bound)	Costume
 [Costume] Golden Bunny Hairband	Costume
 [Costume] Golden Bunny Hairband (Bound)	Costume
 [Costume] Golden Gear	Costume
@@ -1016,6 +1040,7 @@ Zweihander	Two-Handed Sword
 [Costume] Honey Dipper (Bound)	Costume
 [Costume] Honey Pancake	Costume
 [Costume] Honey Pancake (Bound)	Costume
+[Costume] Honorary Gatchaman	Costume
 [Costume] Hugging Cat	Costume
 [Costume] Hugging Cat (Bound)	Costume
 [Costume] Husky Hat	Costume
@@ -1075,7 +1100,9 @@ Zweihander	Two-Handed Sword
 [Costume] Kiwi's Peak	Costume
 [Costume] Kiwi's Peak (Bound)	Costume
 [Costume] Kumamon Doll	Costume
+[Costume] Kumamon Doll (Bound)	Costume
 [Costume] Kumamon Mask	Costume
+[Costume] Kumamon Mask (Bound)	Costume
 [Costume] Labrys	Costume
 [Costume] Labrys (Bound)	Costume
 [Costume] Large Hibiscus	Costume
@@ -1224,10 +1251,14 @@ Zweihander	Two-Handed Sword
 [Costume] Opera Masque (Bound)	Costume
 [Costume] Orbiting Skull	Costume
 [Costume] Orbiting Skull (Bound)	Costume
+[Costume] Orc Helm	Costume
+[Costume] Orc Helm (Bound)	Costume
 [Costume] Ordinary Black Magician Hat	Costume
 [Costume] Ordinary Black Magician Hat (Bound)	Costume
 [Costume] Over Protector	Costume
 [Costume] Over Protector (Bound)	Costume
+[Costume] Owlduke Silk Hat	Costume
+[Costume] Owlduke Silk Hat (Bound)	Costume
 [Costume] Pagdaya	Helmet
 [Costume] Pagdaya (Bound)	Helmet
 [Costume] Pale Moon Hat	Costume
@@ -1343,6 +1374,8 @@ Zweihander	Two-Handed Sword
 [Costume] Ribbon (Bound)	Costume
 [Costume] Ribbon Hat	Costume
 [Costume] Ribbon Hat (Bound)	Costume
+[Costume] Rideword	Costume
+[Costume] Rideword (Bound)	Costume
 [Costume] Robo Eye	Costume
 [Costume] Robo Eye (Bound)	Costume
 [Costume] Romantic Leaf	Costume
@@ -1357,6 +1390,8 @@ Zweihander	Two-Handed Sword
 [Costume] Rose Wave - Blonde Pink (Bound)	Costume
 [Costume] Rose Wave - Silver	Costume
 [Costume] Rose Wave - Silver (Bound)	Costume
+[Costume] Rotating Gears	Costume
+[Costume] Rotating Gears (Bound)	Costume
 [Costume] Round Eyes	Costume
 [Costume] Round Eyes (Bound)	Costume
 [Costume] Rudra Wing (Bound)	Costume
@@ -1424,6 +1459,8 @@ Zweihander	Two-Handed Sword
 [Costume] Snow Rabbit Knit Hat (Bound)	Costume
 [Costume] Snowman Hat	Costume
 [Costume] Snowman Hat (Bound)	Costume
+[Costume] Soda in Mouth	Costume
+[Costume] Soda in Mouth (Bound)	Costume
 [Costume] Soldier Backpack	Costume
 [Costume] Soldier Backpack (Bound)	Costume
 [Costume] Sorcerer's Cloak	Costume
@@ -1610,6 +1647,8 @@ Zweihander	Two-Handed Sword
 [Costume] Whale Cap (Bound)	Costume
 [Costume] Whisper Mask	Costume
 [Costume] Whisper Mask (Bound)	Costume
+[Costume] Whisper’s Blessing	Costume
+[Costume] Whisper’s Blessing (Bound)	Costume
 [Costume] Whistle	Costume
 [Costume] Whistle (Bound)	Costume
 [Costume] White Bear Hat (Bound)	Costume

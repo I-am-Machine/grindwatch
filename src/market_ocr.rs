@@ -9911,8 +9911,9 @@ pub(crate) mod tests {
     fn a_line_below_a_name_is_no_part_of_it_unless_they_make_one_item() {
         let mut db = Prices::embedded();
         // The next row (32 px further down), a second line that makes no item with the first, a
-        // first line that is an item of its own and another with the second ("Elunium" over
-        // "Box": in doubt, no row), a forged piece (no row), and the purchase list's title.
+        // first line that is an item of its own and another with the second ("Abyss Scroll" over
+        // "Box": in doubt, no row), a forged piece (no row), and the purchase list's title. Not
+        // "Elunium" over "Box": only the NPC list has an Elunium Box, the client not.
         let lines = real(&[
             (76.0, 105.0, 11.0, "Nordfeld Mantle"),
             (194.0, 105.0, 12.0, "1,950,000 z"),
@@ -9921,7 +9922,7 @@ pub(crate) mod tests {
             (76.0, 169.0, 11.0, "+7 Hood"),
             (193.0, 169.0, 12.0, "5,000,000 z"),
             (76.0, 182.0, 11.0, "Tsurugi"),
-            (76.0, 201.0, 11.0, "Elunium"),
+            (76.0, 201.0, 11.0, "Abyss Scroll"),
             (205.0, 201.0, 12.0, "120,000 z"),
             (76.0, 214.0, 11.0, "Box"),
             (76.0, 233.0, 12.0, "Very Very Very Str"),
@@ -9932,7 +9933,7 @@ pub(crate) mod tests {
         let s = parse_store(&lines, &mut db);
         let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
         assert_eq!(rows, [("Nordfeld Mantle", 1_950_000), ("Nordfeld Mantle", 5_950_000), ("+7 Hood", 5_000_000)], "{s:?}");
-        assert_eq!(s.priced, 5, "the Elunium in doubt and the forged Finger have a price, no row");
+        assert_eq!(s.priced, 5, "the Abyss Scroll in doubt and the forged Finger have a price, no row");
     }
 
     #[test]
@@ -12255,6 +12256,34 @@ pub(crate) mod tests {
         let end = w.finish(10.5);
         assert!(end.rows.is_empty(), "{:?}", end.rows);
         assert!(end.notes.iter().any(|n| n.starts_with("verworfen: 1 Ausrüstung nicht vollständig erkannt: +7 Nordfeld Soldier's Armor")), "{:?}", end.notes);
+    }
+
+    /// A store's Hunter’s Cape (a garment, new with the client's patch of 29.10.2026) goes out
+    /// under the client's name with the options of its item window, which the OCR reads with a
+    /// plain apostrophe ("Hunter's Cape", "Type : Garment", 1106-1458418-w1_panel.txt of the
+    /// server PC, 06.11.2026). Up to 1.3.274 row and window were the NPC list's "Hunter's Cap", a
+    /// hat Ragnarok Zero does not have, and the row went out without its window. Without the
+    /// window it goes nowhere now: a garment may carry options.
+    #[test]
+    fn a_hunters_cape_goes_out_under_the_clients_name_with_its_window() {
+        let mut db = Prices::embedded();
+        const READ: &str = "Hunter's Cape";
+        const CAPE: &str = "Hunter’s Cape";
+        let title = real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")]);
+        let mut ocr = reads_in_turn(vec![armor_store(READ), title, piece_window(READ, &["MHP +200", "DEF +35"])]);
+        let mut w = watch();
+        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        let b = w.scan(&frame_with_window(200, 100, 320, 190), 11.0, &mut db, false, &mut ocr);
+        assert!(b.rows.is_empty(), "{:?}", b.rows);
+        let end = w.finish(11.5);
+        assert_eq!(got(&end), [(CAPE.to_string(), 1_150_000, strings(&["MHP +200", "DEF +35"]))]);
+        assert_eq!(end.checked, [(CAPE.to_string(), 1_150_000)]);
+        let mut ocr = reads_in_turn(vec![armor_store(READ), real(&[(15.0, 40.0, 13.0, "Merchant Shop - Bandito")])]);
+        let mut w = watch();
+        w.scan(&frame_with_window(200, 100, 320, 180), 10.0, &mut db, false, &mut ocr);
+        let end = w.finish(10.5);
+        assert!(end.rows.is_empty(), "{:?}", end.rows);
+        assert!(end.notes.iter().any(|n| n.starts_with(&format!("verworfen: 1 Ausrüstung nicht vollständig erkannt: {CAPE}"))), "{:?}", end.notes);
     }
 
     #[test]

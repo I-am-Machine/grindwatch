@@ -41,6 +41,18 @@ pub fn is_gear(item: &str) -> bool {
     kind(item).is_some()
 }
 
+/// Kinds of gear the game never makes a crafted piece of: a Blacksmith forges weapons, an
+/// Alchemist brews potions, bottles and Embryos; armour, hats, garments, shoes, accessories,
+/// shields and costumes come only as they drop or are given.
+const NEVER_CRAFTED: [&str; 10] = ["Armor", "Shoes", "Garment", "Headgear", "Helmet", "Helm", "Accessory", "Shield", "Shadow Equipment", "Special Equipment"];
+
+/// Whether a crafted piece, its maker's name in front ("Fresh2Sell's Embryo", "+8 Selling`Man's
+/// Gladius"), may be of this item: a weapon or no gear. "Hunter's Cap" is no Cap of a maker named
+/// Hunter: trackers up to 1.3.274 sent the client's Hunter’s Cape so, as a hat of the NPC list.
+pub fn may_be_crafted(item: &str) -> bool {
+    kind(item).is_none_or(|k| !NEVER_CRAFTED.contains(&k) && !k.starts_with("Costume"))
+}
+
 /// Gear an NPC enchants by the client's enchant list (`tools/enchantable.py`).
 const ENCHANTABLE: &str = include_str!("../assets/roz_enchantable.txt");
 
@@ -95,6 +107,16 @@ mod tests {
             assert!(!is_gear(not), "{not}");
         }
         assert!(table().len() > 1500);
+    }
+
+    #[test]
+    fn crafted_pieces_are_weapons_or_no_gear() {
+        for crafted in ["Gladius", "+8 Gladius", "Two-Handed Axe", "Saber", "Stunner", "Haedonggum", "Embryo", "Alcohol", "Blue Potion", "Glistening Coat", "Plant Bottle"] {
+            assert!(may_be_crafted(crafted), "{crafted}");
+        }
+        for never in ["Cap", "Hunter’s Cape", "Boots", "Nordfeld Mantle", "Glove", "Guard", "[Costume] Ghost Bat", "Nordfeld Platinum Helm"] {
+            assert!(!may_be_crafted(never), "{never}");
+        }
     }
 
     #[test]

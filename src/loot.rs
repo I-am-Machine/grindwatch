@@ -139,44 +139,47 @@ impl Prices {
         hit
     }
 
-    /// An item of Ragnarok Zero an OCR'd name refers to: the item names of the game client
-    /// (`assets/roz_items.txt`), else the NPC price table, spelled as the client spells them
-    /// ([`as_in_game`]). Only the name; no price comes with it.
+    /// An item of Ragnarok Zero an OCR'd name refers to, as the game client names it: an item
+    /// name of the client (`assets/roz_items.txt`, what its windows show). Only the name; no
+    /// price comes with it.
     ///
-    /// The name exactly (signs aside) in either list comes first. Else the closest name of both
-    /// (see [`fuzzy`]), and only where no other item is as close: names of the game that differ in
-    /// a digit or a letter ("Armor +7 Refinement Guarantee Ticket", "Armor +8 …") are all as far
+    /// The name exactly (signs aside) comes first. Else the closest name of the client (see
+    /// [`fuzzy`]), and only where no other item is as close: names of the game that differ in a
+    /// digit or a letter ("Armor +7 Refinement Guarantee Ticket", "Armor +8 …") are all as far
     /// from an OCR slip in that place ("Armor +B …"), and none of them is the one.
+    ///
+    /// Never a name of the NPC price table the client does not have: that list is rAthena's, and
+    /// 25,379 of its 27,172 names are no item of Ragnarok Zero ("Hunter's Cap"). Up to 1.3.274 it
+    /// was looked through as well, and the client's Hunter’s Cape (new with the patch of
+    /// 29.10.2026, which the client's list here did not have yet) came out as "Hunter's Cap", a
+    /// letter off: 290 offers up to 06.11.2026, 141 of them without the item window a garment
+    /// needs (a hat of the NPC list was no gear). A name the client's list here lacks is no item
+    /// now, never another one.
     pub fn game_item(&mut self, name: &str) -> Option<String> {
         let k = key(name);
         if k.len() < 3 {
             return None;
         }
-        if let Some((n, _)) = self.by_key.get(&k) {
-            return Some(as_in_game(n));
-        }
-        if let Some(n) = game_names().get(&k) {
+        if let Some(n) = client_name(name) {
             return Some(n.to_string());
         }
         if let Some(hit) = self.game_cache.get(&k) {
             return hit.clone();
         }
-        let names = || self.by_key.iter().map(|(o, (n, _))| (o.as_str(), n.as_str())).chain(game_names().iter().map(|(o, n)| (o.as_str(), *n)));
-        let hit = fuzzy(&k, names).map(as_in_game);
+        let hit = fuzzy(&k, || game_names().iter().map(|(o, n)| (o.as_str(), *n))).map(str::to_string);
         self.game_cache.insert(k, hit.clone());
         hit
     }
 
     /// The one item of the game an OCR'd name is with a thin letter it lost put back ("Muffer":
-    /// Muffler); for names of five letters and more, which `game_item` did not find.
+    /// Muffler); for names of five letters and more, which `game_item` did not find. Only the
+    /// client's names, as there.
     pub fn game_item_thin(&self, name: &str) -> Option<String> {
         let k = key(name);
         if k.len() < 5 {
             return None;
         }
-        let mut hits: Vec<String> = with_a_thin_letter(&k)
-            .filter_map(|t| self.by_key.get(&t).map(|(n, _)| as_in_game(n)).or_else(|| game_names().get(&t).map(|n| n.to_string())))
-            .collect();
+        let mut hits: Vec<String> = with_a_thin_letter(&k).filter_map(|t| game_names().get(&t).map(|n| n.to_string())).collect();
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         match hits.as_slice() {
@@ -213,8 +216,8 @@ impl Prices {
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
         // start without one is none of these (the key leaves signs out).
         let start_signed = signed(start.trim_start());
+        // The client's names only, as in `game_item`.
         let mut hits: Vec<&str> = game_names().iter().filter(|(other, n)| other.starts_with(&k) && (start_signed || !signed(n))).map(|(_, n)| *n).collect();
-        hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         hits.into_iter().map(str::to_string).collect()
@@ -278,10 +281,12 @@ impl Prices {
         game_names().keys().any(|o| close(o)) || self.by_key.keys().any(|o| close(o))
     }
 
-    /// `exact` for any item of the game: the table, else the client's item names, spelled as the
-    /// client spells them ([`as_in_game`]).
+    /// `exact` for any item of the game, as the client names it: an item name of the client
+    /// (case, spaces and signs aside), never one only the NPC price table has (see
+    /// [`Prices::game_item`]): the server keeps no offer under a name the game's windows never
+    /// show, from a tracker of 1.3.274 or older either ("Hunter's Cap").
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
-        self.exact(name).map(|(n, _)| as_in_game(&n)).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
+        client_name(name).map(str::to_string)
     }
 
     /// The English name of an item named in another language of the client, spelled `name`
@@ -346,6 +351,12 @@ pub fn as_in_game(name: &str) -> String {
         Some(n) if signed(n) == signed(name) => n.to_string(),
         _ => name.to_string(),
     }
+}
+
+/// The client's name of the item spelled `name` (case, spaces and signs aside; a plain weapon
+/// keeps its name over its star weapon's, see [`game_names`]).
+fn client_name(name: &str) -> Option<&'static str> {
+    game_names().get(&key(name)).copied()
 }
 
 /// The item names of the game client, by `key`. A star weapon ("★ Short Spear") has the key of
@@ -861,7 +872,8 @@ mod tests {
         // With the "h" read as "tl" the name is Helm of Faith's: Helm of Faith II, a letter off
         // with the look-alikes merged ("tl" for "I", "I" left over), is not the one.
         assert_eq!(p.lookup("Helm of Faittl (Summoner)").map(|x| x.0).as_deref(), Some("Helm of Faith (Summoner)"));
-        assert_eq!(p.game_item("Helm of Faittl (Summoner)").as_deref(), Some("Helm of Faith (Summoner)"));
+        // Only the NPC list has these helms: no item of the game's windows.
+        assert_eq!(p.game_item("Helm of Faittl (Summoner)"), None);
         // "rn" read for "m": Capricorn Diadem, not Capricon Diadem.
         assert_eq!(p.lookup("Capricom Diadem").map(|x| x.0).as_deref(), Some("Capricorn Diadem"));
     }
@@ -903,9 +915,9 @@ mod tests {
         assert_eq!(p.game_item_starting("★ Stiletto Forg").as_deref(), Some("★ Stiletto Forging Token"));
         assert_eq!(p.game_item_starting("Nordfeld Mant").as_deref(), Some("Nordfeld Mantle"));
         // 10001_panel.png: "Athletic Subjugation Team..." is the start of four items' names in
-        // the client, and of the NPC list's name of the boots.
+        // the client (the NPC list's "Subjugation Team's Boots" is none of the client's).
         assert_eq!(p.game_item_starting("Subjugation Team"), None);
-        assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Boots", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
+        assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
         assert!(p.client_item("+9 Subjugation Team's Armor") && p.client_item("Subjugation Team Boots") && !p.client_item("Subjugation Team's Boots"));
         assert_eq!(p.game_items_starting("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
         // The whole name, cut before its slots ("Subjugation Team's Armor [1]").
@@ -935,6 +947,35 @@ mod tests {
         for (n, en) in [("Kurzer Speer", "Short Spear"), ("Lance courte", "Short Spear"), ("Kısa Mızrak", "Short Spear"), ("Stilett", "Stiletto"), ("Estilete", "Stiletto")] {
             assert_eq!(p.foreign_item(n).as_deref(), Some(en), "{n}");
         }
+    }
+
+    /// The client's Hunter’s Cape (patch of 29.10.2026, its apostrophe a typographic one) is
+    /// itself, read with any apostrophe or none; up to 1.3.274 the client's list here lacked it,
+    /// and the market took the NPC list's "Hunter's Cap", a letter off, which Ragnarok Zero does
+    /// not have. A name only that list has is no item of the market now; the loot keeps the list.
+    #[test]
+    fn items_of_the_client_only_never_one_of_the_npc_list_alone() {
+        let mut p = Prices::embedded();
+        for read in ["Hunter’s Cape", "Hunter's Cape", "Hunters Cape", "Hunter`s Cape", "Hunter's Cap"] {
+            assert_eq!(p.game_item(read).as_deref(), Some("Hunter’s Cape"), "{read}");
+        }
+        assert_eq!(p.exact_game_item("Hunter's Cape").as_deref(), Some("Hunter’s Cape"));
+        assert_eq!(p.exact_game_item("Hunter's Cap"), None, "no item of the game");
+        assert_eq!(p.game_item("General's Cape").as_deref(), Some("General’s Cape"));
+        assert_eq!(p.items_cut_from("Hunter’s Ca"), ["Hunter’s Cape"]);
+        assert!(p.client_item("+7 Hunter's Cape") && !p.client_item("Hunter's Cap"));
+        assert!(p.lookup("Hunter's Cap").is_some(), "the loot's list");
+        // Every name the market takes is the client's: also for a slip close to one only the NPC
+        // list has ("Mystery Wing", "Elemental Converter").
+        for read in ["Mystery Wing", "Mystery Wlng", "Elemental Converter", "Concentration I", "Failed Engine"] {
+            assert!(p.game_item(read).is_none_or(|n| p.client_item(&n)), "{read}");
+            assert_eq!(p.exact_game_item(read), None, "{read}");
+        }
+        // New items of the patches up to 06.11.2026 are themselves, not the older ones beside them.
+        for n in ["Budget Pack II", "Mid Powder", "[Event] CM Reward Box II", "Fashion Connoisseur Pack II", "[Costume] Ghost Bat"] {
+            assert_eq!(p.game_item(n).as_deref(), Some(n));
+        }
+        assert_eq!(p.game_item("Costume Ghost Bat").as_deref(), Some("[Costume] Ghost Bat"));
     }
 
     /// The market names an item as the game's windows show it, not as the NPC price table from

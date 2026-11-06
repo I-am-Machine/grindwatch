@@ -110,11 +110,11 @@ ATK Small +1%	es	Ataque pequeño 1
 ATK Small +1%	fr	Attaque petite 1
 ATK Small +1%	th	Small ATK1
 ATK Small +1%	tr	Küçük Saldırı 1
-ATK Stone (Lower)	de	ATK-Stein - Unten
+ATK Stone (Lower)	de	ANG-Stein (Unten)
 ATK Stone (Lower)	es	Piedra de ATQ (Inferior)
 ATK Stone (Lower)	fr	Pierre d'attaque - Inférieure
 ATK Stone (Lower)	tr	ATK Taşı (Alt)
-ATK Stone (Middle)	de	ATK-Stein - Mitte
+ATK Stone (Middle)	de	ANG-Stein (Mitte)
 ATK Stone (Middle)	es	Piedra de ATQ (Medio)
 ATK Stone (Middle)	fr	Pierre d'attaque - Intermédiaire
 ATK Stone (Middle)	tr	ATK Taşı (Orta)
@@ -1316,6 +1316,10 @@ Binoculars	tr	Teleskop
 Biotite	de	Biotit
 Biotite	es	Biotita
 Biotite	tr	Biyotit
+Bird Missile Card	de	Bird-Missile-Karte
+Bird Missile Card	es	Carta Misil Ave
+Bird Missile Card	fr	Carte du Missile oiseau
+Bird Missile Card	tr	Bird Missile Kartı
 Biretta	es	Birreta
 Bitter Herb	de	Bitterkraut
 Bitter Herb	es	Hierba amarga
@@ -1340,7 +1344,7 @@ Black Market Bulk Buyer Shop License	th	Shabby Street Stall License
 Black Market Bulk Buyer Shop License	tr	Fakir Satın Alma Dükkanı İzni
 Black Witch Hat	de	Schwarzer Hexenhut
 Black Witch Hat	es	Sombrero de bruja negra
-Black Witch Hat	fr	Chapeau de sorcière noir
+Black Witch Hat	fr	Chapeau de sorcière noire
 Black Witch Hat	tr	Siyah Cadı Şapkası
 Blacksmith Blessing	de	Schmieds Segen
 Blacksmith Blessing	es	Bendición del herrero
@@ -1397,6 +1401,10 @@ Blessing of Yggdrasil - 7 Days	de	Segen von Yggdrasil - 7 Tage
 Blessing of Yggdrasil - 7 Days	es	Bendición de Yggdrasil de 7 días
 Blessing of Yggdrasil - 7 Days	fr	Bénédiction d'Yggdrasil (7 jours)
 Blessing of Yggdrasil - 7 Days	tr	Yggdrasil’in Kutsaması - 7 Gün
+Blessing of the Clock Tower	de	Segen des Uhrturms
+Blessing of the Clock Tower	es	Bendición de la Torre del Reloj
+Blessing of the Clock Tower	fr	Bénédiction de la Tour de l'horloge
+Blessing of the Clock Tower	tr	Saat Kulesinin Kutsaması
 Blood Flavored Soda	de	Blutgeschmack-Limonade
 Blood Flavored Soda	es	Refresco carbonatado con sabor a sangre
 Blood Flavored Soda	fr	Soda pétillant sanguinolent
@@ -1512,6 +1520,10 @@ Book of the Devil	de	Buch der Dämonenbeschwörung
 Book of the Devil	es	Pergamino de invocación demoníaca
 Book of the Devil	fr	Livre d’invocation démoniaque
 Book of the Devil	tr	Iblis Çağırma Kitabı
+Bookmark of Memories	de	Lesezeichen der Erinnerungen
+Bookmark of Memories	es	Marcapáginas de los Recuerdos
+Bookmark of Memories	fr	Marque-page des souvenirs
+Bookmark of Memories	tr	Anıların Kitap Ayracı
 Boost: Acid Bomb Lv.1	de	Boost: Säuredemonstration Lv. 1
 Boost: Acid Bomb Lv.1	es	Amplificación: Bomba Ácida Nv. 1
 Boost: Acid Bomb Lv.1	fr	Amplification : Démonstration acide niv. 1
@@ -1762,6 +1774,11 @@ Budget Pack I	de	Sparpaket I
 Budget Pack I	es	Paquete económico I
 Budget Pack I	fr	Pack économique I
 Budget Pack I	tr	Hesaplı Paket I
+Budget Pack II	de	Sparpaket II
+Budget Pack II	es	Paquete económico II
+Budget Pack II	fr	Pack économique II
+Budget Pack II	tr	Ekonomik Paket II
+Budget Pack II	tr	Hesaplı Paket II
 Bug Leg	de	Kurze Beine
 Bug Leg	es	Patas cortas
 Bug Leg	fr	Patte courte
@@ -1797,7 +1814,7 @@ Butterfly Wing	de	Schmetterlingsflügel
 Butterfly Wing	es	Ala de mariposa
 Butterfly Wing	fr	Aile de papillon
 Butterfly Wing	tr	Kelebek Kanadı
-CRI Stone (Upper)	de	CRIT-Stein - Oben
+CRI Stone (Upper)	de	CRI-Stein (Oben)
 CRI Stone (Upper)	es	Piedra crítica (superior)
 CRI Stone (Upper)	fr	Pierre de critique - Supérieure
 CRI Stone (Upper)	tr	CRI Taşı (Üst)
@@ -2047,22 +2064,25 @@ Clock Card	fr	Carte de Clock
 Clock Card	tr	Clock Kartı
 Clock Casket	de	Clock-Casquette
 Clock Casket	es	Casquete de Reloj
-Clock Casket	fr	Casquette Clock
+Clock Casket	fr	Casquette Horloge
 Clock Casket	tr	Saat Sandığı
 Clock Hands	de	Uhrzeiger
 Clock Hands	es	Aguja de reloj
 Clock Hands	fr	Aiguille d’horloge
 Clock Hands	th	Clock Hand
 Clock Hands	tr	Saat Akrebi
+Clock Tower Gear	de	Zahnrad des Uhrturms
+Clock Tower Gear	es	Engranaje de la Torre del Reloj
+Clock Tower Gear	fr	Engrenage de la Tour de l'horloge
+Clock Tower Gear	tr	Saat Kulesi Dişlisi
 Clock Tower Key	de	Uhrturmschlüssel
 Clock Tower Key	es	Llave de Torre del Reloj
 Clock Tower Key	fr	Clé de la tour de l'horloge
 Clock Tower Key	tr	Saat Kulesi Anahtarı
 Clock Tower Manager Headphones	de	Headset des Uhrturmverwalters
 Clock Tower Manager Headphones	es	Intercomunicador del administrador de la Torre del Reloj
-Clock Tower Manager Headphones	fr	Casque du gestionnaire de la tour de l’horloge
-Clock Tower Manager Headphones	th	Clock Tower Manager Hat
-Clock Tower Manager Headphones	tr	Clock Tower Manager's Income
+Clock Tower Manager Headphones	fr	Casque du gestionnaire de la Tour de l'horloge
+Clock Tower Manager Headphones	tr	Saat Kulesi Yöneticisinin Kulaklığı
 Clothing Dye Coupon	de	Kleidungsfärbe-Coupon
 Clothing Dye Coupon	es	Cupón de Tinte de Ropa
 Clothing Dye Coupon	fr	Coupon de teinture de vêtements
@@ -2209,40 +2229,40 @@ Costume Change Ticket Box	de	Kostümwechsel-Ticketbox
 Costume Change Ticket Box	es	Caja de tickets de cambio de disfraz
 Costume Change Ticket Box	fr	Boîte de tickets de changement de costume
 Costume Change Ticket Box	tr	Kostüm Değiştirme Bileti Kutusu
-Costume Enchant Stone (Garment) Box	de	[Kostüm] Verzauberungsstein-Box - Umhang
+Costume Enchant Stone (Garment) Box	de	[Kostüm] Verzauberungsstein-Box (Überwurf)
 Costume Enchant Stone (Garment) Box	es	[Disfraz] Caja de Piedra de Encantamiento (Manto)
-Costume Enchant Stone (Garment) Box	fr	[Costume] Boîte de pierre d'enchantement - Cape
+Costume Enchant Stone (Garment) Box	fr	[Costume] Boîte de pierre d'enchantement (Cape)
 Costume Enchant Stone (Garment) Box	th	Costume Enchant Stone Box (Garment)
-Costume Enchant Stone (Garment) Box	tr	[Kostüm] Büyülü Taş (Garment) Kutusu
+Costume Enchant Stone (Garment) Box	tr	Kostüm Büyüleme Taşı (Kıyafet) Kutusu
 Costume Enchant Stone (Garment) Box A	de	[Kostüm] Verzauberungsstein-Box - Umhang A
 Costume Enchant Stone (Garment) Box A	es	[Disfraz] Caja de Piedra de Encantamiento (Manto) A
 Costume Enchant Stone (Garment) Box A	fr	[Costume] Boîte de pierre d'enchantement A - Cape
 Costume Enchant Stone (Garment) Box A	tr	[Kostüm] Büyülü Taş (Garment) Kutusu A
-Costume Enchant Stone (Lower) Box	de	[Kostüm] Verzauberungsstein-Box - Unten
+Costume Enchant Stone (Lower) Box	de	[Kostüm] Verzauberungsstein-Box (Unten)
 Costume Enchant Stone (Lower) Box	es	[Disfraz] Caja de Piedra de Encantamiento (Inferior)
 Costume Enchant Stone (Lower) Box	fr	[Costume] Boîte de pierre d'enchantement - Inférieure
 Costume Enchant Stone (Lower) Box	th	Costume Enchant Stone Box (Lower)
-Costume Enchant Stone (Lower) Box	tr	[Kostüm] Büyülü Taş (Lower) Kutusu
+Costume Enchant Stone (Lower) Box	tr	Kostüm Büyüleme Taşı (Alt) Kutusu
 Costume Enchant Stone (Lower) Box A	de	[Kostüm] Verzauberungsstein-Box - Unten A
 Costume Enchant Stone (Lower) Box A	es	[Disfraz] Caja de Piedra de Encantamiento (Inferior) A
 Costume Enchant Stone (Lower) Box A	fr	[Costume] Boîte de pierre d'enchantement A - Inférieure
 Costume Enchant Stone (Lower) Box A	th	Costume Enchant Stone Box (Lower) A
 Costume Enchant Stone (Lower) Box A	tr	[Kostüm] Büyülü Taş (Lower) Kutusu A
-Costume Enchant Stone (Middle) Box	de	[Kostüm] Verzauberungsstein-Box - Mitte
+Costume Enchant Stone (Middle) Box	de	[Kostüm] Verzauberungsstein-Box (Mitte)
 Costume Enchant Stone (Middle) Box	es	[Disfraz] Caja de Piedra de Encantamiento (Media)
 Costume Enchant Stone (Middle) Box	fr	[Costume] Boîte de pierre d'enchantement - Intermédiaire
 Costume Enchant Stone (Middle) Box	th	Costume Enchant Stone Box (Middle)
-Costume Enchant Stone (Middle) Box	tr	[Kostüm] Büyülü Taş (Middle) Kutusu
+Costume Enchant Stone (Middle) Box	tr	Kostüm Büyüleme Taşı (Orta) Kutusu
 Costume Enchant Stone (Middle) Box A	de	[Kostüm] Verzauberungsstein-Box - Mitte A
 Costume Enchant Stone (Middle) Box A	es	[Disfraz] Caja de Piedra de Encantamiento (Media) A
 Costume Enchant Stone (Middle) Box A	fr	[Costume] Boîte de pierre d'enchantement A - Intermédiaire
 Costume Enchant Stone (Middle) Box A	th	Costume Enchant Stone Box (Middle) A
 Costume Enchant Stone (Middle) Box A	tr	[Kostüm] Büyülü Taş (Middle) Kutusu A
-Costume Enchant Stone (Upper) Box	de	[Kostüm] Verzauberungsstein-Box - Oben
+Costume Enchant Stone (Upper) Box	de	[Kostüm] Verzauberungsstein-Box (Oben)
 Costume Enchant Stone (Upper) Box	es	[Disfraz] Caja de Piedra de Encantamiento (Superior)
 Costume Enchant Stone (Upper) Box	fr	[Costume] Boîte de pierre d'enchantement - Supérieure
 Costume Enchant Stone (Upper) Box	th	Costume Enchant Stone Box (Upper)
-Costume Enchant Stone (Upper) Box	tr	[Kostüm] Büyülü Taş (Upper) Kutusu
+Costume Enchant Stone (Upper) Box	tr	Kostüm Büyüleme Taşı (Üst) Kutusu
 Costume Enchant Stone (Upper) Box A	de	[Kostüm] Verzauberungsstein-Box - Oben A
 Costume Enchant Stone (Upper) Box A	es	[Disfraz] Caja de Piedra de Encantamiento (Superior) A
 Costume Enchant Stone (Upper) Box A	fr	[Costume] Boîte de pierre d'enchantement A - Supérieure
@@ -2361,11 +2381,11 @@ Critical (Lower)	es	Piedra crítica (Inferior)
 Critical (Lower)	fr	Pierre de critique - Inférieure
 Critical (Lower)	th	Fatal (Lower)
 Critical (Lower)	tr	Kritik Taşı (Alt)
-Critical (Upper)	de	Kritikstein - Oben
+Critical (Upper)	de	Kritikstein (Oben)
 Critical (Upper)	es	Piedra crítica (Superior)
 Critical (Upper)	fr	Pierre de critique - Supérieure
 Critical (Upper)	th	Fatal (Upper)
-Critical (Upper)	tr	Kritik Taşı (Üst)
+Critical (Upper)	tr	Kritik (Üst)
 Critical Lv.1	de	Fatal Lv. 1
 Critical Lv.1	es	Letal Nv. 1
 Critical Lv.1	fr	Coup fatal niv. 1
@@ -2374,19 +2394,19 @@ Critical Lv.2	de	Fatal Lv. 2
 Critical Lv.2	es	Letal Nv. 2
 Critical Lv.2	fr	Coup fatal niv. 2
 Critical Lv.2	tr	Kritik Sv.2
-Critical Stone (Garment)	de	Kritikstein - Umhang
+Critical Stone (Garment)	de	Kritikstein (Überwurf)
 Critical Stone (Garment)	es	Piedra crítica (Manto)
 Critical Stone (Garment)	fr	Pierre de critique - Cape
 Critical Stone (Garment)	tr	Kritik Taşı (Kıyafet)
-Critical Stone (Lower)	de	Kritikstein - Unten
+Critical Stone (Lower)	de	Kritikstein (Unten)
 Critical Stone (Lower)	es	Piedra crítica (Inferior)
 Critical Stone (Lower)	fr	Pierre de critique - Inférieure
 Critical Stone (Lower)	tr	Kritik Taşı (Alt)
-Critical Stone (Middle)	de	Kritikstein - Mitte
+Critical Stone (Middle)	de	Kritikstein (Mitte)
 Critical Stone (Middle)	es	Piedra crítica (Centro)
 Critical Stone (Middle)	fr	Pierre de critique - Intermédiaire
 Critical Stone (Middle)	tr	Kritik Taşı (Orta)
-Critical Stone (Upper)	de	Kritikstein - Oben
+Critical Stone (Upper)	de	Kritikstein (Oben)
 Critical Stone (Upper)	es	Piedra crítica (Superior)
 Critical Stone (Upper)	fr	Pierre de critique - Supérieure
 Critical Stone (Upper)	tr	Kritik Taşı (Üst)
@@ -2463,6 +2483,10 @@ Culture Gift Box A	de	Kultur-Geschenkbox A
 Culture Gift Box A	es	Caja de regalo cultural A
 Culture Gift Box A	fr	Boîte cadeau Culture A
 Culture Gift Box A	tr	Kültür Hediye Kutusu A
+Curse of the Clock Tower	de	Fluch des Uhrturms
+Curse of the Clock Tower	es	Maldición de la Torre del Reloj
+Curse of the Clock Tower	fr	Malédiction de la Tour de l'horloge
+Curse of the Clock Tower	tr	Saat Kulesinin Laneti
 Cursed Arrow	de	Verfluchter Pfeil
 Cursed Arrow	es	Flecha Maldita
 Cursed Arrow	fr	Flèche maudite
@@ -2524,7 +2548,7 @@ DEF +20	fr	DÉF+20
 DEF +20	ko	DEF+20
 DEF +20	tr	DEF+20
 DEF +20	zh	DEF+20
-DEF Stone (Middle)	de	DEF-Stein - Mitte
+DEF Stone (Middle)	de	VER-Stein (Mitte)
 DEF Stone (Middle)	es	Piedra de DEF (parte media)
 DEF Stone (Middle)	fr	Pierre de défense - Intermédiaire
 DEF Stone (Middle)	tr	DEF Taşı (Orta)
@@ -2776,9 +2800,9 @@ Double Attack	de	Doppelschlag
 Double Attack	es	Doble Ataque
 Double Attack	fr	Double attaque
 Double Attack	tr	Çifte Saldırı
-Double Attack Stone (Garment)	de	Doppelschlag-Stein
+Double Attack Stone (Garment)	de	Doppelschlag-Stein (Überwurf)
 Double Attack Stone (Garment)	es	Piedra de Doble Ataque (manto)
-Double Attack Stone (Garment)	fr	Pierre de double attaque
+Double Attack Stone (Garment)	fr	Pierre de double attaque (Cape)
 Double Attack Stone (Garment)	tr	Çifte Saldırı Taşı (Kıyafet)
 Double Ten Day Guardian Shield (Bound)	de	Doppelter Zehntel-Schutzschild (Gebunden)
 Double Ten Day Guardian Shield (Bound)	es	Escudo del Guardián del Doble Diez (vinculado)
@@ -3191,10 +3215,10 @@ FLEE +1	ko	FLEE+1
 FLEE +3	es	EVA +3
 FLEE +3	fr	ESQ +3
 FLEE +3	ko	FLEE+3
-FLEE Stone (Lower)	de	FLEE-Stein - Unten
+FLEE Stone (Lower)	de	FLEE-Stein (Unten)
 FLEE Stone (Lower)	es	Piedra de evasión(inferior)
-FLEE Stone (Lower)	fr	Pierre d’esquive - Inférieure
-FLEE Stone (Lower)	tr	KAÇINMA Taşı (Alt)
+FLEE Stone (Lower)	fr	Pierre d'esquive - Inférieure
+FLEE Stone (Lower)	tr	Savuşturma Taşı (Alt)
 Fable Scroll	de	Märchenrolle
 Fable Scroll	es	Pergamino de fábulas
 Fable Scroll	fr	Parchemin de fable
@@ -3252,6 +3276,10 @@ Fashion Connoisseur Pack	de	Fashion-Connoisseur-Paket
 Fashion Connoisseur Pack	es	Paquete Fashion Connoisseur
 Fashion Connoisseur Pack	fr	Pack Connaisseur de mode
 Fashion Connoisseur Pack	tr	Moda Uzmanı Paketi
+Fashion Connoisseur Pack II	de	Modekenner-Paket II
+Fashion Connoisseur Pack II	es	Paquete de experto en moda II
+Fashion Connoisseur Pack II	fr	Pack Connaisseur de mode II
+Fashion Connoisseur Pack II	tr	Moda Uzmanı Paketi II
 Fashion Wig	de	Perücke
 Fashion Wig	es	Peluca de moda
 Fashion Wig	fr	Perruque de mode
@@ -3265,6 +3293,10 @@ Fashionista Pack	de	Fashionista-Paket
 Fashionista Pack	es	Paquete Fashionista
 Fashionista Pack	fr	Pack Fashionista
 Fashionista Pack	tr	Moda Tutkunu Paketi
+Fashionista Pack II	de	Fashionista-Paket II
+Fashionista Pack II	es	Paquete Fashionista II
+Fashionista Pack II	fr	Pack Fashionista II
+Fashionista Pack II	tr	Moda Tutkunu Paketi II
 Fate Package	de	Schicksalspaket
 Fate Package	es	Paquete del destino
 Fate Package	fr	Pack du Destin
@@ -3710,6 +3742,10 @@ Gakkung Bow	de	Gakkung-Bogen
 Gakkung Bow	es	Arco de Gakkung
 Gakkung Bow	fr	Arc Gakkung
 Gakkung Bow	tr	Gakkung Yayı
+Galactor Army Card	de	Galactor-Armee-Karte
+Galactor Army Card	es	Carta del Ejército Galactor
+Galactor Army Card	fr	Carte de l'armée Galactor
+Galactor Army Card	tr	Galactor Ordusu Kartı
 Galapago Card	de	Galapago-Karte
 Galapago Card	es	Carta Galápago
 Galapago Card	fr	Carte de Galapagos
@@ -3761,6 +3797,28 @@ Gas Mask	de	Gasmaske
 Gas Mask	es	Máscara de gas
 Gas Mask	fr	Masque à gaz
 Gas Mask	tr	Gaz Maskesi
+Gatchaman Card	de	Gatchaman-Karte
+Gatchaman Card	es	Carta Comando G
+Gatchaman Card	fr	Carte Gatchaman
+Gatchaman Card	tr	Gatchaman Kartı
+Gatchaman Collaboration Package I	de	Gatchaman-Kollabo-Paket I
+Gatchaman Collaboration Package I	es	Paquete Gatchaman I
+Gatchaman Collaboration Package I	fr	Pack de collab. Gatchaman I
+Gatchaman Collaboration Package I	tr	Gatchaman İş Birliği Paketi I
+Gatchaman Collaboration Package II	de	Gatchaman-Kollabo-Paket II
+Gatchaman Collaboration Package II	es	Paquete Gatchaman II
+Gatchaman Collaboration Package II	fr	Pack de collab. Gatchaman II
+Gatchaman Collaboration Package II	tr	Gatchaman İş Birliği Paketi II
+Gatchaman Costume Selection Scroll I	de	Gatchaman-Kostüm-Auswahlrolle I
+Gatchaman Costume Selection Scroll I	es	Pergamino de selección de disfraz de Comando G I
+Gatchaman Costume Selection Scroll I	fr	Parchemin de sélection de costume de Gatchaman I
+Gatchaman Costume Selection Scroll I	th	Costume Gatchaman Selection Scroll I
+Gatchaman Costume Selection Scroll I	tr	Gatchaman Kostüm Seçim Parşömeni I
+Gatchaman Costume Selection Scroll II	de	Gatchaman-Kostüm-Auswahlrolle II
+Gatchaman Costume Selection Scroll II	es	Pergamino de selección de disfraz de Comando G II
+Gatchaman Costume Selection Scroll II	fr	Parchemin de sélection de costume de Gatchaman II
+Gatchaman Costume Selection Scroll II	th	Costume Gatchaman Selection Scroll II
+Gatchaman Costume Selection Scroll II	tr	Gatchaman Kostüm Seçim Parşömeni II
 Geek Glasses	de	Spin-Brille
 Geek Glasses	es	Gafas giratorias
 Geek Glasses	fr	Lunettes Spin
@@ -3778,6 +3836,10 @@ Gemstone	es	Mineral de gema
 Gemstone	fr	Minerai de gemme
 Gemstone	th	Gem Stone
 Gemstone	tr	Mücevher Cevheri
+General’s Cape	de	Überwurf des Generals
+General’s Cape	es	Manto del General
+General’s Cape	fr	Cape du général
+General’s Cape	tr	General Pelerini
 Gentleman's Staff	de	Stab des Gentlemans
 Gentleman's Staff	es	Bastón sacerdotal
 Gentleman's Staff	fr	Bâton de gentleman
@@ -3791,6 +3853,21 @@ Ghost Free Charm	de	Goldener Talisman
 Ghost Free Charm	es	Sello de alma dorado
 Ghost Free Charm	fr	Charme doré
 Ghost Free Charm	tr	Altın Tılsım
+Ghostly Scroll	de	Geisterhafte Schriftrolle
+Ghostly Scroll	es	Pergamino fantasmal
+Ghostly Scroll	fr	Parchemin fantomatique
+Ghostly Scroll	tr	Hayalet Parşömeni
+Ghostly Scroll 10 Box	de	Geisterhaften Schriftrollen 10 Kisten
+Ghostly Scroll 10 Box	de	Kiste mit 10 geisterhaften Schriftrollen
+Ghostly Scroll 10 Box	es	Caja de 10 pergaminos fantasmales
+Ghostly Scroll 10 Box	fr	Boîte de 10 parchemins fantomatiques
+Ghostly Scroll 10 Box	th	10 Ghostly Scroll Box
+Ghostly Scroll 10 Box	tr	10 Hayalet Parşömeni Kutusu
+Ghostly Scroll 10 Box	tr	10'lu Hayalet Parşömeni Kutusu
+Ghostly Scroll Box	de	Kiste mit geisterhafter Schriftrolle
+Ghostly Scroll Box	es	Caja de pergamino fantasmal
+Ghostly Scroll Box	fr	Boîte de parchemin fantomatique
+Ghostly Scroll Box	tr	Hayalet Parşömeni Kutusu
 Ghostring Card	de	Ghostring-Karte
 Ghostring Card	es	Carta Ghostring
 Ghostring Card	fr	Carte de Ghostring
@@ -3971,6 +4048,11 @@ Golem Card	de	Golem-Karte
 Golem Card	es	Carta Gólem
 Golem Card	fr	Carte du Golem
 Golem Card	tr	Golem Kartı
+Gorgeous Feather	de	Prächtige Feder
+Gorgeous Feather	es	Pluma vistosa
+Gorgeous Feather	fr	Plume somptueuse
+Gorgeous Feather	th	Brilliant Feather
+Gorgeous Feather	tr	Gösterişli Tüy
 Grain	de	Getreide
 Grain	es	Granos
 Grain	fr	Céréales
@@ -4228,18 +4310,17 @@ HD Oridecon Package	tr	HD Oridekon Paketi
 HIT +1	es	Precisión +1
 HIT +1	fr	PRÉC+1
 HIT +1	ko	HIT + 1
-HIT +1	th	HIT +3
-HIT Stone (Lower)	de	HIT-Stein - Unten
+HIT Stone (Lower)	de	HIT-Stein (Unten)
 HIT Stone (Lower)	es	Piedra de PREC (inferior)
 HIT Stone (Lower)	fr	Pierre de précision - Inférieure
 HIT Stone (Lower)	tr	HIT Taşı (Alt)
-HP Stone (Lower)	de	MHP-Stein - Unten
+HP Stone (Lower)	de	LP-Stein (Unten)
 HP Stone (Lower)	es	Piedra de HP (Inferior)
-HP Stone (Lower)	fr	Pierre de vitalité max. - Inférieure
+HP Stone (Lower)	fr	Pierre de vitalité - Inférieure
 HP Stone (Lower)	tr	HP Taşı (Alt)
-HP Stone (Middle)	de	MHP-Stein - Mitte
+HP Stone (Middle)	de	LP-Stein (Mitte)
 HP Stone (Middle)	es	Piedra de HP (Centro)
-HP Stone (Middle)	fr	Pierre de vitalité max. - Intermédiaire
+HP Stone (Middle)	fr	Pierre de vitalité - Intermédiaire
 HP Stone (Middle)	tr	HP Taşı (Orta)
 Hahwaju	es	Licor Hahwa
 Hahwaju	th	Liqueur of Lotus
@@ -4349,6 +4430,10 @@ Heavenly Fruit Juice	es	Zumo de frutas celestial
 Heavenly Fruit Juice	fr	Jus de fruits céleste
 Heavenly Fruit Juice	th	Heaven Fruit Juice
 Heavenly Fruit Juice	tr	Cennetsel Meyve Suyu
+Heavy Feather	de	Schwere Feder
+Heavy Feather	es	Pluma pesada
+Heavy Feather	fr	Plume pesante
+Heavy Feather	tr	Ağır Tüy
 Heavy Guild Coin Pouch	de	Schwerer Gildenmünzbeutel
 Heavy Guild Coin Pouch	es	Bolsa abultada de monedas de gremio
 Heavy Guild Coin Pouch	fr	Bourse de pièces de guilde lourde
@@ -4545,6 +4630,10 @@ Hunter Guild Gakkung Bow	de	Jägergilden-Hornbogen
 Hunter Guild Gakkung Bow	es	Arco de cuerno del gremio de Cazadores
 Hunter Guild Gakkung Bow	fr	Arbalète de la guilde des chasseurs
 Hunter Guild Gakkung Bow	tr	Avcı Loncası Boynuz Yay
+Hunter’s Cape	de	Überwurf des Jägers
+Hunter’s Cape	es	Manto del Cazador
+Hunter’s Cape	fr	Cape du chasseur
+Hunter’s Cape	tr	Avcı Pelerini
 Hwergelmir's Tonic	de	Hvergelmirs Wein
 Hwergelmir's Tonic	es	Licor de Hvergelmir
 Hwergelmir's Tonic	fr	Vin de Hvergelmir
@@ -4786,18 +4875,27 @@ Jeniffer Card	th	Jennifer Card
 Jeniffer Card	tr	Jeniffer Kartı
 Jeremy's Beauty Coupon	de	Jeremys Schönheitsgutschein
 Jeremy's Beauty Coupon	es	Cupón de peluquería de Jeremy
-Jeremy's Beauty Coupon	fr	Bon de beauté de Jeremy
+Jeremy's Beauty Coupon	fr	Bon de soin de Jeremy
 Jeremy's Beauty Coupon	th	Jeremy’s Beauty Coupon
 Jeremy's Beauty Coupon	tr	Jeremy’nin Güzellik Kuponu
+Jeremy's Beauty Coupon Box	de	Jeremys Schönheitsgutschein-Kiste
+Jeremy's Beauty Coupon Box	es	Caja de cupón de peluquería de Jeremy
+Jeremy's Beauty Coupon Box	fr	Boîte de Bon de soin de Jeremy
+Jeremy's Beauty Coupon Box	fr	Boîte de coupon de beauté de Jeremy
+Jeremy's Beauty Coupon Box	tr	Jeremy'nin Güzellik Kuponu Kutusu
 Jeremy's Beauty Coupon II	de	Jeremys Schönheitsgutschein II
 Jeremy's Beauty Coupon II	es	Cupón de peluquería de Jeremy II
-Jeremy's Beauty Coupon II	fr	Bon de beauté de Jeremy II
+Jeremy's Beauty Coupon II	fr	Bon de soin de Jeremy II
 Jeremy's Beauty Coupon II	tr	Jeremy’nin Güzellik Kuponu II
 Jeremy's Beauty Coupon III	de	Jeremys Schönheitsgutschein III
 Jeremy's Beauty Coupon III	es	Cupón de peluquería de Jeremy III
-Jeremy's Beauty Coupon III	fr	Bon de beauté de Jeremy III
+Jeremy's Beauty Coupon III	fr	Bon de soin de Jeremy III
 Jeremy's Beauty Coupon III	th	Jeremy’s Beauty Coupon III
 Jeremy's Beauty Coupon III	tr	Jeremy’nin Güzellik Kuponu III
+Jeremy's Beauty Coupon Selection Box	de	Jeremys Schönheitsgutschein-Auswahlkiste
+Jeremy's Beauty Coupon Selection Box	es	Caja de selección de cupón de peluquería de Jeremy
+Jeremy's Beauty Coupon Selection Box	fr	Boîte de sélection de Bon de soin de Jeremy
+Jeremy's Beauty Coupon Selection Box	tr	Jeremy'nin Güzellik Kuponu Seçim Kutusu
 Jewel Crown	de	Juwelenkrone
 Jewel Crown	es	Corona de joyas
 Jewel Crown	fr	Couronne sertie de joyaux
@@ -5051,7 +5149,7 @@ Large Siege Purple Potion	de	Großer Belagerungs-Lila-Trank
 Large Siege Purple Potion	es	Poción violeta de gran capacidad para asedio
 Large Siege Purple Potion	fr	Grande potion de siège violette
 Large Siege Purple Potion	tr	Büyük Kuşatma Mor İksiri
-Large Stone (Upper)	de	Großer Stein - Oben
+Large Stone (Upper)	de	Großer Stein (Oben)
 Large Stone (Upper)	es	Piedra grande (superior)
 Large Stone (Upper)	fr	Pierre de grande taille - Supérieure
 Large Stone (Upper)	tr	Büyük Taş (Üst)
@@ -5419,13 +5517,13 @@ MATK Lv.3	es	MATQ Nv. 3
 MATK Lv.3	fr	ATQ.M niv. 3
 MATK Lv.3	ko	MATK3Lv
 MATK Lv.3	tr	MATK Sv.3
-MATK Stone (Lower)	de	MATK-Stein - Unten
+MATK Stone (Lower)	de	MANG-Stein (Unten)
 MATK Stone (Lower)	es	Piedra de MATQ (Inferior)
-MATK Stone (Lower)	fr	Pierre d’attaque magique - Inférieure
+MATK Stone (Lower)	fr	Pierre d'attaque magique - Inférieure
 MATK Stone (Lower)	tr	MATK Taşı (Alt)
-MATK Stone (Middle)	de	MATK-Stein - Mitte
+MATK Stone (Middle)	de	MANG-Stein (Mitte)
 MATK Stone (Middle)	es	Piedra de MATQ (Medio)
-MATK Stone (Middle)	fr	Pierre d’attaque magique - Intermédiaire
+MATK Stone (Middle)	fr	Pierre d'attaque magique - Intermédiaire
 MATK Stone (Middle)	tr	MATK Taşı (Orta)
 MD Poring Village Reward	de	MD: Poring-Dorf-Belohnung
 MD Poring Village Reward	es	Recompensa de la aldea MD Poring
@@ -5436,7 +5534,7 @@ MDEF +2	ko	MDEF+2
 MDEF +4	fr	DÉF.M+4
 MDEF +4	ko	MDEF+4
 MDEF +4	zh	MDEF+4
-MDEF Stone (Lower)	de	MDEF-Stein - Unten
+MDEF Stone (Lower)	de	MVER-Stein (Unten)
 MDEF Stone (Lower)	es	Piedra de MDEF (inferior)
 MDEF Stone (Lower)	fr	Pierre de défense magique - Inférieure
 MDEF Stone (Lower)	tr	MDEF Taşı (Alt)
@@ -5668,14 +5766,14 @@ Matyr's Leash	de	Halskette von Matyr
 Matyr's Leash	es	Collar de Matyr
 Matyr's Leash	fr	Collier de Matyr
 Matyr's Leash	tr	Matyr'ın Tasması
-MaxHP Stone (Middle)	de	Max.-HP-Stein - Mitte
+MaxHP Stone (Middle)	de	MaxLP-Stein (Mitte)
 MaxHP Stone (Middle)	es	Piedra de vitalidad (medio)
-MaxHP Stone (Middle)	fr	Pierre de vitalité max. - Intermédiaire
-MaxHP Stone (Middle)	tr	MHP Taşı (Orta)
-MaxSP Stone (Lower)	de	MSP-Stein - Unten
+MaxHP Stone (Middle)	fr	Pierre de vitalité - Intermédiaire
+MaxHP Stone (Middle)	tr	MaxHP Taşı (Orta)
+MaxSP Stone (Lower)	de	MaxSP-Stein (Unten)
 MaxSP Stone (Lower)	es	Piedra mágica (inferior)
-MaxSP Stone (Lower)	fr	Pierre de magie max. - Inférieure
-MaxSP Stone (Lower)	tr	MSP Taşı (Alt)
+MaxSP Stone (Lower)	fr	Pierre de magie - Inférieure
+MaxSP Stone (Lower)	tr	MaxSP Taşı (Alt)
 Maya Card	de	Maya-Karte
 Maya Card	es	Carta Maya
 Maya Card	fr	Carte de Maya
@@ -5688,7 +5786,7 @@ Medicine Bowl	de	Mörserschale
 Medicine Bowl	es	Mortero medicinal
 Medicine Bowl	fr	Mortier
 Medicine Bowl	tr	Havan Kasesi
-Medium Stone (Upper)	de	Mittlerer Stein - Oben
+Medium Stone (Upper)	de	Mittlerer Stein (Oben)
 Medium Stone (Upper)	es	Piedra mediana (superior)
 Medium Stone (Upper)	fr	Pierre de taille moyenne - Supérieure
 Medium Stone (Upper)	tr	Orta Taş (Üst)
@@ -5751,6 +5849,14 @@ Metaller Card	de	Metaller-Karte
 Metaller Card	es	Carta Metalero
 Metaller Card	fr	Carte de Métalleux
 Metaller Card	tr	Metaller Kartı
+Mid Missile Button	de	Mid-Raketenknopf
+Mid Missile Button	es	Botón del Misil Mid
+Mid Missile Button	fr	Bouton du Missile Mid
+Mid Missile Button	tr	Mid Füzesi Düğmesi
+Mid Powder	de	Mid-Pulver
+Mid Powder	es	Polvo de Mid
+Mid Powder	fr	Poudre de Mid
+Mid Powder	tr	Mid Tozu
 Mighty Staff	de	Might-Stab
 Mighty Staff	es	Báculo poderoso
 Mighty Staff	fr	Bâton de puissance
@@ -6057,11 +6163,16 @@ Nereid Card	tr	Nereid Kartı
 New Style Coupon	de	Beauty-Gutschein
 New Style Coupon	es	Cupón de Peluquería
 New Style Coupon	fr	Coupon coiffure
-New Style Coupon	tr	Güzellik Kuponu
+New Style Coupon	tr	Yeni Stil Kuponu
 Nightmare Card	de	Nightmare-Karte
 Nightmare Card	es	Carta Pesadilla
 Nightmare Card	fr	Carte de Cauchemar
 Nightmare Card	tr	Kabus Kartı
+Nimble Feather	de	Flinke Feder
+Nimble Feather	es	Pluma ágil
+Nimble Feather	fr	Plume agile
+Nimble Feather	th	Swift Feather
+Nimble Feather	tr	Çevik Tüy
 Nine Tail Card	de	Neunschwanz-Karte
 Nine Tail Card	es	Carta Nueve Colas
 Nine Tail Card	fr	Carte de Renard à neuf queues
@@ -6310,6 +6421,16 @@ Opera Phantom Mask	de	Maske des Phantoms der Oper
 Opera Phantom Mask	es	Máscara del Fantasma de la Ópera
 Opera Phantom Mask	fr	Masque du fantôme de l’opéra
 Opera Phantom Mask	tr	Opera Hayaleti Maskesi
+Operation Firebird Footprints	de	Fußspuren der Operation Feuervogel
+Operation Firebird Footprints	es	Huellas de la Operación Pájaro de Fuego
+Operation Firebird Footprints	fr	Empreintes de l'opération Oiseau de feu
+Operation Firebird Footprints	th	Operation Phoenix Footprints
+Operation Firebird Footprints	tr	Ateş Kuşu Operasyonu Ayak İzleri
+Operation Firebird Footprints (Garment)	de	Fußspuren der Operation Feuervogel (Überwurf)
+Operation Firebird Footprints (Garment)	es	Huellas de la Operación Pájaro de Fuego (Capa)
+Operation Firebird Footprints (Garment)	fr	Empreintes de l'opération Oiseau de feu (Cape)
+Operation Firebird Footprints (Garment)	th	Operation Phoenix Footprints (Garment)
+Operation Firebird Footprints (Garment)	tr	Ateş Kuşu Operasyonu Ayak İzleri (Giysi)
 Orange	es	Naranja
 Orange	tr	Portakal
 Orange Dyestuffs	de	Scharlachroter Farbstoff
@@ -6918,6 +7039,10 @@ Premium Fly Wing (Event Only)	de	Hochwertiger Fliegenflügel (Event-exklusiv)
 Premium Fly Wing (Event Only)	es	Ala de mosca de primera calidad (Evento)
 Premium Fly Wing (Event Only)	fr	Ailes de mouche premium (Exclusif à l'événement)
 Premium Fly Wing (Event Only)	tr	Premium Uçuş Kanadı (Sadece Etkinlik)
+Premium Ghostly Costume Box	de	Premiumkiste mit Geisterkostümen
+Premium Ghostly Costume Box	es	Caja prémium de disfraces fantasmales
+Premium Ghostly Costume Box	fr	Boîte premium de costumes fantomatiques
+Premium Ghostly Costume Box	tr	Premium Hayalet Kostümü Kutusu
 Premium Growth Package	de	Premium-Wachstumspaket
 Premium Growth Package	es	Paquete Premium de Crecimiento
 Premium Growth Package	fr	Pack de croissance premium
@@ -6944,7 +7069,7 @@ Premium Refining Package	fr	Pack de raffinement premium
 Premium Refining Package	tr	Premium Yükseltme Paketi
 Premium Shadow Costume Box	de	Premium-Schatten-Kostümkiste
 Premium Shadow Costume Box	es	Caja premium de disfraces de sombra
-Premium Shadow Costume Box	fr	Boîte premium de costumes de l'ombre
+Premium Shadow Costume Box	fr	Boîte de costumes premium de l'ombre
 Premium Shadow Costume Box	tr	Premium Gölge Kostüm Kutusu
 Pretend Murdered	de	Theaterrequisite
 Pretend Murdered	es	Atrezzo teatral
@@ -7189,19 +7314,19 @@ Recovery Potion	de	Heiltrank
 Recovery Potion	es	Poción de recuperación
 Recovery Potion	fr	Potion de récupération
 Recovery Potion	tr	İyileştirme İksiri
-Recovery Skill Stone (Upper)	de	Heilfertigkeits-Stein - Oben
+Recovery Skill Stone (Upper)	de	Heilfertigkeits-Stein (Oben)
 Recovery Skill Stone (Upper)	es	Piedra de habilidad de recuperación(superior)
 Recovery Skill Stone (Upper)	fr	Pierre de compétence de récupération - Supérieure
-Recovery Skill Stone (Upper)	tr	İyileştirme Etkili Taş (Üst)
-Recovery Stone (Lower)	de	Heilstein - Unten
+Recovery Skill Stone (Upper)	tr	İyileştirme Becerisi Taşı (Üst)
+Recovery Stone (Lower)	de	Heilstein (Unten)
 Recovery Stone (Lower)	es	Piedra de recuperación(inferior)
 Recovery Stone (Lower)	fr	Pierre de récupération - Inférieure
 Recovery Stone (Lower)	tr	İyileştirme Taşı (Alt)
-Recovery Stone (Middle)	de	Heilstein - Mitte
+Recovery Stone (Middle)	de	Heilstein (Mitte)
 Recovery Stone (Middle)	es	Piedra de recuperación(centro)
 Recovery Stone (Middle)	fr	Pierre de récupération - Intermédiaire
 Recovery Stone (Middle)	tr	İyileştirme Taşı (Orta)
-Recovery Stone (Upper)	de	Heilstein - Oben
+Recovery Stone (Upper)	de	Heilstein (Oben)
 Recovery Stone (Upper)	es	Piedra de recuperación(superior)
 Recovery Stone (Upper)	fr	Pierre de récupération - Supérieure
 Recovery Stone (Upper)	tr	İyileştirme Taşı (Üst)
@@ -7521,6 +7646,10 @@ Rotar Zairo Card	de	Rotar-Zairo-Karte
 Rotar Zairo Card	es	Carta Rotar Zairo
 Rotar Zairo Card	fr	Carte de Rotar Zairo
 Rotar Zairo Card	tr	Rotar Zairo Kartı
+Rotating Gear	de	Rotierendes Zahnrad
+Rotating Gear	es	Engranaje Giratorio
+Rotating Gear	fr	Engrenage rotatif
+Rotating Gear	tr	Dönen Dişli
 Rotten Bandage	de	Verfaulte Bandage
 Rotten Bandage	es	Vendaje podrido
 Rotten Bandage	fr	Bandage pourri
@@ -7609,7 +7738,7 @@ SP +50	de	MSP + 50
 SP +50	fr	PM max. + 50
 SP +50	ko	SP+50
 SP +50	tr	MSP +50
-SP Stone (Middle)	de	SP-Stein - Mitte
+SP Stone (Middle)	de	SP-Stein (Mitte)
 SP Stone (Middle)	es	Piedra de SP (Centro)
 SP Stone (Middle)	fr	Pierre de magie - Intermédiaire
 SP Stone (Middle)	tr	SP Taşı (Orta)
@@ -8344,7 +8473,7 @@ Small Ribbons	de	Zwei kleine Schleifenbänder
 Small Ribbons	es	Dos cintas pequeñas
 Small Ribbons	fr	Deux petits rubans
 Small Ribbons	tr	Küçük Kurdela
-Small Stone (Upper)	de	Kleiner Stein - Oben
+Small Stone (Upper)	de	Kleiner Stein (Oben)
 Small Stone (Upper)	es	Piedra pequeña (superior)
 Small Stone (Upper)	fr	Pierre de petite taille - Supérieure
 Small Stone (Upper)	tr	Küçük Taş (Üst)
@@ -8478,6 +8607,11 @@ Special Dragon Beard Noodles	es	Fideos de barba de dragón especiales
 Special Dragon Beard Noodles	fr	Nouilles spéciales à la barbe de dragon
 Special Dragon Beard Noodles	th	Dragon Beard Noodles
 Special Dragon Beard Noodles	tr	Özel Ejderha Sakalı Eriştesi
+Special Ghostly Costume Box	de	Spezialkiste mit Geisterkostümen
+Special Ghostly Costume Box	es	Caja especial de disfraces fantasmales
+Special Ghostly Costume Box	fr	Boîte de costumes fantomatiques spéciaux
+Special Ghostly Costume Box	fr	Boîte spéciale de costumes fantomatiques
+Special Ghostly Costume Box	tr	Özel Hayalet Kostümü Kutusu
 Special Limited Package I	de	Spezielles limitiertes Paket I
 Special Limited Package I	es	Paquete limitado especial I
 Special Limited Package I	fr	Pack spécial édition limitée I
@@ -8501,7 +8635,7 @@ Special Royal Jelly Herbal Tea	fr	Thé aux herbes spécial à la gelée royale
 Special Royal Jelly Herbal Tea	tr	Özel Kraliyet Jölesi Bitki Çayı
 Special Shadow Costume Box	de	Spezielle Schatten-Kostümkiste
 Special Shadow Costume Box	es	Caja especial de disfraces de sombra
-Special Shadow Costume Box	fr	Boîte spéciale de costumes de l'ombre
+Special Shadow Costume Box	fr	Boîte de costumes spéciaux de l'ombre
 Special Shadow Costume Box	tr	Özel Gölge Kostüm Kutusu
 Special Toast	de	Spezial-Toast
 Special Toast	es	Tostada especial
@@ -8634,6 +8768,10 @@ Star Dust Blade	de	Stardust-Klinge
 Star Dust Blade	es	Espada Stardust
 Star Dust Blade	fr	Lame de poussière d’étoiles
 Star Dust Blade	tr	Yıldıztozu Kılıcı
+Stat Reduction Potion Selection Box	de	Auswahlkiste für Attribut-Reduktionstränke
+Stat Reduction Potion Selection Box	es	Caja de selección de pociones de reducción de atributos
+Stat Reduction Potion Selection Box	fr	Boîte de sélection de potions de réduction de caractéristiques
+Stat Reduction Potion Selection Box	tr	Statü Azaltma İksiri Seçim Kutusu
 Status Reset Ticket	de	Ticket zum Zurücksetzen der Statuswerte
 Status Reset Ticket	es	Cupón de reinicio de estado
 Status Reset Ticket	fr	Parchemin de réinitialisation des caractéristiques
@@ -8796,6 +8934,10 @@ Stun Arrow	es	Flecha de aturdimiento
 Stun Arrow	fr	Flèche étourdissante
 Stun Arrow	tr	Sersemletici Ok
 Stunner	tr	Sersemletici
+Sturdy Feather	de	Robuste Feder
+Sturdy Feather	es	Pluma resistente
+Sturdy Feather	fr	Plume robuste
+Sturdy Feather	tr	Sağlam Tüy
 Subjugation Team Boots	de	Stiefel des Jagdtrupps
 Subjugation Team Boots	es	Botas del Grupo de subyugación
 Subjugation Team Boots	fr	Bottes de l'escouade d'extermination
@@ -9304,6 +9446,17 @@ Unlimited Fly Wing	de	Unendlicher Fliegenflügel
 Unlimited Fly Wing	es	Ala de mosca ilimitada
 Unlimited Fly Wing	fr	Aile de mouche infinie
 Unlimited Fly Wing	tr	Sınırsız Sinek Kanadı
+Unlimited Giant Fly Wing	de	Unendlicher riesiger Flügel
+Unlimited Giant Fly Wing	es	Ala de mosca gigante ilimitada
+Unlimited Giant Fly Wing	fr	Aile de mouche géante infinie
+Unlimited Giant Fly Wing	tr	Sınırsız Dev Sinek Kanadı
+Unlimited Giant Fly Wing 1-Day Box	de	Unendlicher riesiger Fliegenflügel 1-Tages-Kiste
+Unlimited Giant Fly Wing 1-Day Box	de	Unendlicher riesiger Flügel 1-Tages-Kiste
+Unlimited Giant Fly Wing 1-Day Box	es	Caja de Ala de mosca gigante ilimitada (1 día)
+Unlimited Giant Fly Wing 1-Day Box	fr	Boîte d'Aile de mouche géante infinie (1 jour)
+Unlimited Giant Fly Wing 1-Day Box	th	Unlimited Giant Fly Wing 1 Day Box
+Unlimited Giant Fly Wing 1-Day Box	tr	1 Günlük Sınırsız Dev Sinek Kanadı Kutusu
+Unlimited Giant Fly Wing 1-Day Box	tr	Sınırsız Dev Sinek Kanadı 1 Günlük Kutusu
 Unripe Apple	de	Unreifer Apfel
 Unripe Apple	es	Manzana verde
 Unripe Apple	fr	Pomme pas mûre
@@ -9412,6 +9565,11 @@ Value Pack	de	Vorteilspaket
 Value Pack	es	Paquete de valor
 Value Pack	fr	Pack avantage
 Value Pack	tr	Değerli Paket
+Value Pack II	de	Vorteilspaket II
+Value Pack II	es	Paquete de gran valor II
+Value Pack II	fr	Pack avantageux II
+Value Pack II	tr	Avantaj Paketi II
+Value Pack II	tr	Değerli Paket II
 Variable Casting Reduction (Garment)	de	Reduzierung der variablen Zauberzeit
 Variable Casting Reduction (Garment)	es	Reducción de Conjuración Variable
 Variable Casting Reduction (Garment)	fr	Réduction du temps d'incantation variable
@@ -9420,31 +9578,31 @@ Variable Casting Reduction (Garment)	tr	Değişken Büyü Süresi Azaltma
 Variable Casting Reduction (Lower)	de	Stein der variablen Zauberzeit - Unten
 Variable Casting Reduction (Lower)	es	Piedra de conjuración variable (parte inferior)
 Variable Casting Reduction (Lower)	fr	Pierre d'incantation variable - Inférieure
-Variable Casting Reduction (Lower)	th	Variable Cast Reduction Lower
+Variable Casting Reduction (Lower)	th	Variable Cast Reduction (Lower)
 Variable Casting Reduction (Lower)	tr	Değişken Büyü Taşı (Alt)
 Variable Casting Reduction (Middle)	de	Stein der variablen Zauberzeit - Mitte
 Variable Casting Reduction (Middle)	es	Piedra de conjuración variable (parte media)
 Variable Casting Reduction (Middle)	fr	Pierre d'incantation variable - Intermédiaire
-Variable Casting Reduction (Middle)	th	Variable Cast Reduction Middle
+Variable Casting Reduction (Middle)	th	Variable Cast Reduction (Middle)
 Variable Casting Reduction (Middle)	tr	Değişken Büyü Taşı (Orta)
-Variable Casting Reduction (Upper)	de	Stein der variablen Zauberzeit - Oben
+Variable Casting Reduction (Upper)	de	Stein der variablen Zauberzeit (Oben)
 Variable Casting Reduction (Upper)	es	Piedra de conjuración variable (parte superior)
 Variable Casting Reduction (Upper)	fr	Pierre d'incantation variable - Supérieure
-Variable Casting Reduction (Upper)	th	Variable Cast Reduction Upper
-Variable Casting Reduction (Upper)	tr	Değişken Büyü Taşı (Üst)
+Variable Casting Reduction (Upper)	th	Variable Cast Reduction (Upper)
+Variable Casting Reduction (Upper)	tr	Değişken Büyü Azaltma (Üst)
 Variable Casting Stone (Garment)	de	Stein der variablen Zauberzeit - Umhang
 Variable Casting Stone (Garment)	es	Piedra de conjuración variable (capa)
 Variable Casting Stone (Garment)	fr	Pierre d'incantation variable - Cape
 Variable Casting Stone (Garment)	tr	Değişken Büyü Taşı (Kıyafet)
-Variable Casting Stone (Lower)	de	Stein der variablen Zauberzeit - Unten
+Variable Casting Stone (Lower)	de	Stein der variablen Zauberzeit (Unten)
 Variable Casting Stone (Lower)	es	Piedra de conjuración variable (parte inferior)
 Variable Casting Stone (Lower)	fr	Pierre d'incantation variable - Inférieure
 Variable Casting Stone (Lower)	tr	Değişken Büyü Taşı (Alt)
-Variable Casting Stone (Middle)	de	Stein der variablen Zauberzeit - Mitte
+Variable Casting Stone (Middle)	de	Stein der variablen Zauberzeit (Mitte)
 Variable Casting Stone (Middle)	es	Piedra de conjuración variable (parte media)
 Variable Casting Stone (Middle)	fr	Pierre d'incantation variable - Intermédiaire
 Variable Casting Stone (Middle)	tr	Değişken Büyü Taşı (Orta)
-Variable Casting Stone (Upper)	de	Stein der variablen Zauberzeit - Oben
+Variable Casting Stone (Upper)	de	Stein der variablen Zauberzeit (Oben)
 Variable Casting Stone (Upper)	es	Piedra de conjuración variable (parte superior)
 Variable Casting Stone (Upper)	fr	Pierre d'incantation variable - Supérieure
 Variable Casting Stone (Upper)	tr	Değişken Büyü Taşı (Üst)
@@ -10061,7 +10219,7 @@ Zweihander	de	Zweihänder
 Zweihander	es	Zweihänder
 [Amon Ra] Doll Reward (High Grade)	de	[Amon Ra] Puppenbelohnung (hohe Stufe)
 [Amon Ra] Doll Reward (High Grade)	es	[Amon Ra] Recompensa de muñeco (superior)
-[Amon Ra] Doll Reward (High Grade)	fr	[Amon-Ra] Poupée en récompense (Grade supérieur)
+[Amon Ra] Doll Reward (High Grade)	fr	[Amon-Râ] Poupée en récompense (Grade supérieur)
 [Amon Ra] Doll Reward (High Grade)	tr	[Amon Ra] Oyuncak Bebek Ödülü (Yüksek Seviye)
 [Amon Ra] Doll Reward (Low Grade)	de	[Amon Ra] Puppenbelohnung (niedrige Stufe)
 [Amon Ra] Doll Reward (Low Grade)	es	[Amon Ra] Recompensa de muñeco (inferior)
@@ -10161,6 +10319,16 @@ Zweihander	es	Zweihänder
 [Costume] Adventurer's Hat (Bound)	fr	[Costume] Chapeau d'aventurier (Lié)
 [Costume] Adventurer's Hat (Bound)	th	Costume Adventurer's Hat (Bound)
 [Costume] Adventurer's Hat (Bound)	tr	[Kostüm] Maceracı Şapkası (Bağlı)
+[Costume] Alarm Mask	de	[Kostüm] Alarm-Maske
+[Costume] Alarm Mask	es	[Disfraz] Máscara de Alarma
+[Costume] Alarm Mask	fr	[Costume] Visière d'Alarm
+[Costume] Alarm Mask	th	Costume Alarm Mask
+[Costume] Alarm Mask	tr	[Kostüm] Alarm Maskesi
+[Costume] Alarm Mask (Bound)	de	[Kostüm] Alarm-Maske (Gebunden)
+[Costume] Alarm Mask (Bound)	es	[Disfraz] Máscara de Alarma (Vinculado)
+[Costume] Alarm Mask (Bound)	fr	[Costume] Visière d'Alarm (Lié)
+[Costume] Alarm Mask (Bound)	th	Costume Alarm Mask (Bound)
+[Costume] Alarm Mask (Bound)	tr	[Kostüm] Alarm Maskesi (Bağlı)
 [Costume] Alchemist's Square Bag	de	[Kostüm] Quadratische Tasche des Alchemisten
 [Costume] Alchemist's Square Bag	es	[Disfraz] Bolsa Cuadrada del Alquimista
 [Costume] Alchemist's Square Bag	fr	[Costume] Besace de l'alchimiste
@@ -11605,6 +11773,11 @@ Zweihander	es	Zweihänder
 [Costume] Divine Phoenix (Bound)	fr	[Costume] Phénix divin (Lié)
 [Costume] Divine Phoenix (Bound)	th	Costume Divine Phoenix (Bound)
 [Costume] Divine Phoenix (Bound)	tr	[Kostüm] İlahi Anka Kuşu (Bağlı)
+[Costume] Doctor's Urgent Transmission	de	[Kostüm] Notruf des Doktors
+[Costume] Doctor's Urgent Transmission	es	[Disfraz] Comunicación Urgente del Doctor
+[Costume] Doctor's Urgent Transmission	fr	[Costume] Communication urgente du docteur
+[Costume] Doctor's Urgent Transmission	th	Costume Dr.Nambu's Emergency Transmission
+[Costume] Doctor's Urgent Transmission	tr	[Kostüm] Doktorun Acil Mesajı
 [Costume] Double Tenth Hat	de	[Kostüm] Doppelter Zehntelhut
 [Costume] Double Tenth Hat	es	[Disfraz] Sombrero Conmemorativo del Doble Diez
 [Costume] Double Tenth Hat	fr	[Costume] Chapeau Double Dix
@@ -11865,6 +12038,16 @@ Zweihander	es	Zweihänder
 [Costume] Elven Ears (Bound)	fr	[Costume] Oreilles de fée (Liées)
 [Costume] Elven Ears (Bound)	th	Costume Elven Ears (Bound)
 [Costume] Elven Ears (Bound)	tr	[Kostüm] Peri Kulakları (Bağlı)
+[Costume] Enhanced Whisper Mask	de	[Kostüm] Verbesserte Whisper-Maske
+[Costume] Enhanced Whisper Mask	es	[Disfraz] Máscara de Susurro mejorada
+[Costume] Enhanced Whisper Mask	fr	[Costume] Masque de Murmure amélioré
+[Costume] Enhanced Whisper Mask	th	Costume Evolved Whisper Mask
+[Costume] Enhanced Whisper Mask	tr	[Kostüm] Geliştirilmiş Fısıltı Maskesi
+[Costume] Enhanced Whisper Mask (Bound)	de	[Kostüm] Verbesserte Whisper-Maske (Gebunden)
+[Costume] Enhanced Whisper Mask (Bound)	es	[Disfraz] Máscara de Susurro mejorada (Vinculado)
+[Costume] Enhanced Whisper Mask (Bound)	fr	[Costume] Masque de Murmure amélioré (Lié)
+[Costume] Enhanced Whisper Mask (Bound)	th	Costume Evolved Whisper Mask (Bound)
+[Costume] Enhanced Whisper Mask (Bound)	tr	[Kostüm] Geliştirilmiş Fısıltı Maskesi (Bağlı)
 [Costume] Eremes Guile's Scarf (Bound)	de	[Kostüm] Eremes Guiles Schal (Gebunden)
 [Costume] Eremes Guile's Scarf (Bound)	es	[Disfraz] Bufanda de Eremes Guile (Vinculado)
 [Costume] Eremes Guile's Scarf (Bound)	fr	[Costume] Écharpe d'Eremes Guile (Lié)
@@ -11970,6 +12153,16 @@ Zweihander	es	Zweihänder
 [Costume] Fallen Angel's Blessing (Bound)	fr	[Costume] Bénédiction de l'ange déchu (Lié)
 [Costume] Fallen Angel's Blessing (Bound)	th	Costume Fallen Angel's Blessing (Bound)
 [Costume] Fallen Angel's Blessing (Bound)	tr	[Kostüm] Düşmüş Meleğin Kutsaması (Bağlı)
+[Costume] Fallen Bishop Hibram’s Evil Spirit	de	[Kostüm] Böser Geist des gefallenen Bischofs Hibram
+[Costume] Fallen Bishop Hibram’s Evil Spirit	es	[Disfraz] Espíritu maligno del Obispo Caído Hibram
+[Costume] Fallen Bishop Hibram’s Evil Spirit	fr	[Costume] Esprit maléfique de l'évêque déchu Hibram
+[Costume] Fallen Bishop Hibram’s Evil Spirit	th	Costume Hibram Evil Spirit
+[Costume] Fallen Bishop Hibram’s Evil Spirit	tr	[Kostüm] Düşmüş Başrahip Hibram’ın Kötü Ruhu
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	de	[Kostüm] Böser Geist des gefallenen Bischofs Hibram (Gebunden)
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	es	[Disfraz] Espíritu maligno del Obispo Caído Hibram (Vinculado)
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	fr	[Costume] Esprit maléfique de l'évêque déchu Hibram (Lié)
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	th	Costume Hibram Evil Spirit (Bound)
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	tr	[Kostüm] Düşmüş Başrahip Hibram’ın Kötü Ruhu (Bağlı)
 [Costume] Fancy Bicycle	de	[Kostüm] Schickes Fahrrad
 [Costume] Fancy Bicycle	es	[Disfraz] Bicicleta Rápida
 [Costume] Fancy Bicycle	fr	[Costume] Vélo élégant
@@ -11990,6 +12183,11 @@ Zweihander	es	Zweihänder
 [Costume] Fancy Flower (Bound)	fr	[Costume] Fleur décorative (Lié)
 [Costume] Fancy Flower (Bound)	th	Costume Fancy Flower (Bound)
 [Costume] Fancy Flower (Bound)	tr	[Kostüm] Dekoratif Çiçek (Bağlı)
+[Costume] Farewell Gatchaman!	de	[Kostüm] Leb wohl, Gatchaman!
+[Costume] Farewell Gatchaman!	es	[Disfraz] ¡Adiós, Comando G!
+[Costume] Farewell Gatchaman!	fr	[Costume] Adieu, Gatchaman !
+[Costume] Farewell Gatchaman!	th	Costume Farewell, Gatchaman!
+[Costume] Farewell Gatchaman!	tr	[Kostüm] Elveda Gatchaman!
 [Costume] Feather Bonnet	de	[Kostüm] Federhut
 [Costume] Feather Bonnet	es	[Disfraz] Sombrero de plumas
 [Costume] Feather Bonnet	fr	[Costume] Chapeau à plumes
@@ -12166,6 +12364,31 @@ Zweihander	es	Zweihänder
 [Costume] Funeral Hat (Bound)	fr	[Costume] Chapeau funéraire (Lié)
 [Costume] Funeral Hat (Bound)	th	Costume Funeral Hat (Bound)
 [Costume] Funeral Hat (Bound)	tr	[Kostüm] Cenaze Şapkası (Bağlı)
+[Costume] G-1 Ken, the Eagle	de	[Kostüm] G-1 Ken, der Adler
+[Costume] G-1 Ken, the Eagle	es	[Disfraz] G-1 Ken, el Águila
+[Costume] G-1 Ken, the Eagle	fr	[Costume] G-1 Ken, l'Aigle
+[Costume] G-1 Ken, the Eagle	th	Costume Ken the Eagle
+[Costume] G-1 Ken, the Eagle	tr	[Kostüm] G-1 Kartal Ken
+[Costume] G-2 Joe, the Condor	de	[Kostüm] G-2 Joe, der Kondor
+[Costume] G-2 Joe, the Condor	es	[Disfraz] G-2 Joe, el Cóndor
+[Costume] G-2 Joe, the Condor	fr	[Costume] G-2 Joe, le Condor
+[Costume] G-2 Joe, the Condor	th	Costume Joe the Condor
+[Costume] G-2 Joe, the Condor	tr	[Kostüm] G-2 Kondor Joe
+[Costume] G-3 Jun, the Swan	de	[Kostüm] G-3 Jun, der Schwan
+[Costume] G-3 Jun, the Swan	es	[Disfraz] G-3 Jun, el Cisne
+[Costume] G-3 Jun, the Swan	fr	[Costume] G-3 Jun, le Cygne
+[Costume] G-3 Jun, the Swan	th	Costume Jun the Swan
+[Costume] G-3 Jun, the Swan	tr	[Kostüm] G-3 Kuğu Jun
+[Costume] G-4 Jinpei, the Swallow	de	[Kostüm] G-4 Jinpei, die Schwalbe
+[Costume] G-4 Jinpei, the Swallow	es	[Disfraz] G-4 Jinpei, la Golondrina
+[Costume] G-4 Jinpei, the Swallow	fr	[Costume] G-4 Jinpei, l'Hirondelle
+[Costume] G-4 Jinpei, the Swallow	th	Costume Jinpei the Swallow
+[Costume] G-4 Jinpei, the Swallow	tr	[Kostüm] G-4 Kırlangıç Jinpei
+[Costume] G-5 Ryu, the Owl	de	[Kostüm] G-5 Ryu, die Eule
+[Costume] G-5 Ryu, the Owl	es	[Disfraz] G-5 Ryu, el Búho
+[Costume] G-5 Ryu, the Owl	fr	[Costume] G-5 Ryu, le Hibou
+[Costume] G-5 Ryu, the Owl	th	Costume Ryu the Owl
+[Costume] G-5 Ryu, the Owl	tr	[Kostüm] G-5 Baykuş Ryu
 [Costume] Gabriel's Wings	de	[Kostüm] Gabriels Flügel
 [Costume] Gabriel's Wings	es	[Disfraz] Alas de Gabriel
 [Costume] Gabriel's Wings	fr	[Costume] Ailes de Gabriel
@@ -12176,6 +12399,11 @@ Zweihander	es	Zweihänder
 [Costume] Gabriel's Wings (Bound)	fr	[Costume] Ailes de Gabriel (Lié)
 [Costume] Gabriel's Wings (Bound)	th	Costume Gabriel's Wings (Bound)
 [Costume] Gabriel's Wings (Bound)	tr	[Kostüm] Gabriel'in Kanatları (Bağlı)
+[Costume] Galactor's Leader	de	[Kostüm] Anführer von Galactor
+[Costume] Galactor's Leader	es	[Disfraz] Líder de Galactor
+[Costume] Galactor's Leader	fr	[Costume] Chef de Galactor
+[Costume] Galactor's Leader	th	Costume Leader of Galactor
+[Costume] Galactor's Leader	tr	[Kostüm] Galactor Lideri
 [Costume] Galapago Hat	de	[Kostüm] Galapago-Hut
 [Costume] Galapago Hat	es	[Disfraz] Sombrero de Galápago
 [Costume] Galapago Hat	fr	[Costume] Chapeau de Galapago
@@ -12206,6 +12434,11 @@ Zweihander	es	Zweihänder
 [Costume] Gas Mask (Bound)	fr	[Costume] Masque à gaz (Lié)
 [Costume] Gas Mask (Bound)	th	Costume Gas Mask (Bound)
 [Costume] Gas Mask (Bound)	tr	[Kostüm] Gaz Maskesi (Bağlı)
+[Costume] Gatchaman! Move Out!	de	[Kostüm] Gatchaman, ausrücken!
+[Costume] Gatchaman! Move Out!	es	[Disfraz] ¡Comando G, en marcha!
+[Costume] Gatchaman! Move Out!	fr	[Costume] Gatchaman, en avant !
+[Costume] Gatchaman! Move Out!	th	Costume Gatchaman, Move Out!
+[Costume] Gatchaman! Move Out!	tr	[Kostüm] Gatchaman, Harekete Geç!
 [Costume] Gerhard Von Devi Bag	de	Deviruchi-Rucksack
 [Costume] Gerhard Von Devi Bag	es	Mochila de Deviruchi
 [Costume] Gerhard Von Devi Bag	fr	Sac à dos Deviruchi
@@ -12226,6 +12459,26 @@ Zweihander	es	Zweihänder
 [Costume] Ghost Bandana (Bound)	fr	[Costume] Bandeau des défunts (Lié)
 [Costume] Ghost Bandana (Bound)	th	Costume Ghost Bandana (Bound)
 [Costume] Ghost Bandana (Bound)	tr	[Kostüm] Dead Headband (Bağlı)
+[Costume] Ghost Bat	de	[Kostüm] Geisterfledermaus
+[Costume] Ghost Bat	es	[Disfraz] Murciélago fantasma
+[Costume] Ghost Bat	fr	[Costume] Chauve-souris fantôme
+[Costume] Ghost Bat	th	Costume Ghost Bat
+[Costume] Ghost Bat	tr	[Kostüm] Hayalet Yarasa
+[Costume] Ghost Bat (Bound)	de	[Kostüm] Geisterfledermaus (Gebunden)
+[Costume] Ghost Bat (Bound)	es	[Disfraz] Murciélago fantasma (Vinculado)
+[Costume] Ghost Bat (Bound)	fr	[Costume] Chauve-souris fantôme (Lié)
+[Costume] Ghost Bat (Bound)	th	Costume Ghost Bat (Bound)
+[Costume] Ghost Bat (Bound)	tr	[Kostüm] Hayalet Yarasa (Bağlı)
+[Costume] Ghostring Tall Hat	de	[Kostüm] Ghostring-Zylinder
+[Costume] Ghostring Tall Hat	es	[Disfraz] Sombrero de copa de Ghostring
+[Costume] Ghostring Tall Hat	fr	[Costume] Haut-de-forme Ghostring
+[Costume] Ghostring Tall Hat	th	Costume Ghostring Tall Hat
+[Costume] Ghostring Tall Hat	tr	[Kostüm] Ghostring Silindir Şapka
+[Costume] Ghostring Tall Hat (Bound)	de	[Kostüm] Ghostring-Zylinder (Gebunden)
+[Costume] Ghostring Tall Hat (Bound)	es	[Disfraz] Sombrero de copa de Ghostring (Vinculado)
+[Costume] Ghostring Tall Hat (Bound)	fr	[Costume] Haut-de-forme Ghostring (Lié)
+[Costume] Ghostring Tall Hat (Bound)	th	Costume Ghostring Tall Hat (Bound)
+[Costume] Ghostring Tall Hat (Bound)	tr	[Kostüm] Ghostring Silindir Şapka (Bağlı)
 [Costume] Ghoul Mask	de	[Kostüm] Zombie-Maske - Grün
 [Costume] Ghoul Mask	es	[Disfraz] Máscara de zombi verde
 [Costume] Ghoul Mask	fr	[Costume] Masque de zombie - Vert
@@ -12336,6 +12589,16 @@ Zweihander	es	Zweihänder
 [Costume] Gold Shower (Bound)	fr	Averse d'or (Liée)
 [Costume] Gold Shower (Bound)	th	Costume Gold Shower (Bound)
 [Costume] Gold Shower (Bound)	tr	Altın Yağmuru (Bağlı)
+[Costume] Golden Brain Hat	de	[Kostüm] Goldener Gehirnhut
+[Costume] Golden Brain Hat	es	[Disfraz] Sombrero de Cerebro Dorado
+[Costume] Golden Brain Hat	fr	[Costume] Chapeau Cerveau doré
+[Costume] Golden Brain Hat	th	Costume Yellow Brain Hat
+[Costume] Golden Brain Hat	tr	[Kostüm] Altın Beyin Şapkası
+[Costume] Golden Brain Hat (Bound)	de	[Kostüm] Goldener Gehirnhut (Gebunden)
+[Costume] Golden Brain Hat (Bound)	es	[Disfraz] Sombrero de Cerebro Dorado (Vinculado)
+[Costume] Golden Brain Hat (Bound)	fr	[Costume] Chapeau Cerveau Doré (Lié)
+[Costume] Golden Brain Hat (Bound)	th	Costume Yellow Brain Hat (Bound)
+[Costume] Golden Brain Hat (Bound)	tr	[Kostüm] Altın Beyin Şapkası (Bağlı)
 [Costume] Golden Bunny Hairband	de	[Kostüm] Goldenes Hasenband
 [Costume] Golden Bunny Hairband	es	[Disfraz] Banda de conejo dorado
 [Costume] Golden Bunny Hairband	fr	[Costume] Bandeau de lapin doré
@@ -12716,6 +12979,11 @@ Zweihander	es	Zweihänder
 [Costume] Honey Pancake (Bound)	fr	[Costume] Pancake au miel (Lié)
 [Costume] Honey Pancake (Bound)	th	Costume Honey Pancake (Bound)
 [Costume] Honey Pancake (Bound)	tr	[Kostüm] Ballı Pankek (Bağlı)
+[Costume] Honorary Gatchaman	de	[Kostüm] Ehrenmitglied von Gatchaman
+[Costume] Honorary Gatchaman	es	[Disfraz] Miembro Honorario de Comando G
+[Costume] Honorary Gatchaman	fr	[Costume] Gatchaman honoraire
+[Costume] Honorary Gatchaman	th	Costume Honorary Gatchaman
+[Costume] Honorary Gatchaman	tr	[Kostüm] Onursal Gatchaman
 [Costume] Hugging Cat	de	[Kostüm] Umarmende Katze
 [Costume] Hugging Cat	es	[Disfraz] Gato abrazador
 [Costume] Hugging Cat	fr	[Costume] Chat câlin
@@ -13011,11 +13279,21 @@ Zweihander	es	Zweihänder
 [Costume] Kumamon Doll	fr	[Costume] Poupée Kumamon
 [Costume] Kumamon Doll	th	Costume Kumamon Doll
 [Costume] Kumamon Doll	tr	[Kostüm] Kumamon Bebeği
+[Costume] Kumamon Doll (Bound)	de	[Kostüm] Kumamon-Puppe (Gebunden)
+[Costume] Kumamon Doll (Bound)	es	[Disfraz] Muñeco de Kumamon (Vinculado)
+[Costume] Kumamon Doll (Bound)	fr	[Costume] Poupée Kumamon (Lié)
+[Costume] Kumamon Doll (Bound)	th	Costume Kumamon Doll (Bound)
+[Costume] Kumamon Doll (Bound)	tr	[Kostüm] Kumamon Bebeği (Bağlı)
 [Costume] Kumamon Mask	de	[Kostüm] Kumamon-Maske
 [Costume] Kumamon Mask	es	[Disfraz] Máscara de Kumamon
 [Costume] Kumamon Mask	fr	[Costume] Masque de Kumamon
 [Costume] Kumamon Mask	th	Costume Kumamon Mask
 [Costume] Kumamon Mask	tr	[Kostüm] Kumamon Maskesi
+[Costume] Kumamon Mask (Bound)	de	[Kostüm] Kumamon-Maske (Gebunden)
+[Costume] Kumamon Mask (Bound)	es	[Disfraz] Máscara de Kumamon (Vinculado)
+[Costume] Kumamon Mask (Bound)	fr	[Costume] Masque de Kumamon (Lié)
+[Costume] Kumamon Mask (Bound)	th	Costume Kumamon Mask (Bound)
+[Costume] Kumamon Mask (Bound)	tr	[Kostüm] Kumamon Maskesi (Bağlı)
 [Costume] Labrys	de	[Kostüm] Labrys
 [Costume] Labrys	es	[Disfraz] Labrys
 [Costume] Labrys	th	Costume Labrys
@@ -13320,15 +13598,16 @@ Zweihander	es	Zweihänder
 [Costume] Magnolia's Hat (Bound)	fr	[Costume] Chapeau de Magnolia (Lié)
 [Costume] Magnolia's Hat (Bound)	th	Costume Magnolia Hat (Bound)
 [Costume] Magnolia's Hat (Bound)	tr	[Kostüm] Magnolia'nin Şapkası (Bağlı)
-[Costume] Majestic Goat	de	[Kostüm] Majestic Goat
+[Costume] Majestic Goat	de	[Kostüm] Majestätische Ziege
 [Costume] Majestic Goat	es	[Disfraz] Cabra majestuosa
+[Costume] Majestic Goat	fr	[Costume] Chèvre majestueuse
 [Costume] Majestic Goat	th	Costume Majestic Goat
-[Costume] Majestic Goat	tr	[Kostüm] Majestic Goat
-[Costume] Majestic Goat (Bound)	de	[Kostüm] Majestic Goat (Gebunden)
+[Costume] Majestic Goat	tr	[Kostüm] Görkemli Keçi
+[Costume] Majestic Goat (Bound)	de	[Kostüm] Majestätische Ziege (Gebunden)
 [Costume] Majestic Goat (Bound)	es	[Disfraz] Cabra majestuosa (Vinculado)
-[Costume] Majestic Goat (Bound)	fr	[Costume] Majestic Goat (Lié)
+[Costume] Majestic Goat (Bound)	fr	[Costume] Chèvre majestueuse (Lié)
 [Costume] Majestic Goat (Bound)	th	Costume Majestic Goat (Bound)
-[Costume] Majestic Goat (Bound)	tr	[Kostüm] Majestic Goat (Bağlı)
+[Costume] Majestic Goat (Bound)	tr	[Kostüm] Görkemli Keçi (Bağlı)
 [Costume] Majoruros Horns	de	[Kostüm] Hörner des Major Uros
 [Costume] Majoruros Horns	es	[Disfraz] Cuernos de Majoruros
 [Costume] Majoruros Horns	fr	[Costume] Cornes de Major Uros
@@ -13752,6 +14031,16 @@ Zweihander	es	Zweihänder
 [Costume] Orbiting Skull (Bound)	fr	[Costume] Crâne en gravitation (Lié)
 [Costume] Orbiting Skull (Bound)	th	Costume Haunting Skull (Bound)
 [Costume] Orbiting Skull (Bound)	tr	[Kostüm] Yörüngede Dönen Kafatası (Bağlı)
+[Costume] Orc Helm	de	[Kostüm] Orkhelm
+[Costume] Orc Helm	es	[Disfraz] Yelmo de Orco
+[Costume] Orc Helm	fr	[Costume] Heaume d'Orc
+[Costume] Orc Helm	th	Costume Orc Helm
+[Costume] Orc Helm	tr	[Kostüm] Ork Miğferi
+[Costume] Orc Helm (Bound)	de	[Kostüm] Orkhelm (Gebunden)
+[Costume] Orc Helm (Bound)	es	[Disfraz] Yelmo de Orco (Vinculado)
+[Costume] Orc Helm (Bound)	fr	[Costume] Heaume d'Orc (Lié)
+[Costume] Orc Helm (Bound)	th	Costume Orc Helm (Bound)
+[Costume] Orc Helm (Bound)	tr	[Kostüm] Ork Miğferi (Bağlı)
 [Costume] Ordinary Black Magician Hat	de	[Kostüm] Gewöhnlicher Schwarzmagier-Hut
 [Costume] Ordinary Black Magician Hat	es	[Disfraz] Sombrero de mago negro común
 [Costume] Ordinary Black Magician Hat	fr	[Costume] Chapeau de magicien noir ordinaire
@@ -13772,6 +14061,16 @@ Zweihander	es	Zweihänder
 [Costume] Over Protector (Bound)	fr	[Costume] Surprotecteur (Lié)
 [Costume] Over Protector (Bound)	th	Costume Overprotector (Bound)
 [Costume] Over Protector (Bound)	tr	[Kostüm] Aşırı Koruyucu (Bağlı)
+[Costume] Owlduke Silk Hat	de	[Kostüm] Zylinder von Eulenduke
+[Costume] Owlduke Silk Hat	es	[Disfraz] Sombrero de Copa de Duque Búho
+[Costume] Owlduke Silk Hat	fr	[Costume] Haut-de-forme du Duc hibou
+[Costume] Owlduke Silk Hat	th	Costume Owlduke Silk Hat
+[Costume] Owlduke Silk Hat	tr	[Kostüm] Baykuş Dükü'nün İpek Şapkası
+[Costume] Owlduke Silk Hat (Bound)	de	[Kostüm] Zylinder von Eulenduke (Gebunden)
+[Costume] Owlduke Silk Hat (Bound)	es	[Disfraz] Sombrero de Copa de Duque Búho (Vinculado)
+[Costume] Owlduke Silk Hat (Bound)	fr	[Costume] Haut-de-forme du Duc Hibou (Lié)
+[Costume] Owlduke Silk Hat (Bound)	th	Costume Owlduke Silk Hat (Bound)
+[Costume] Owlduke Silk Hat (Bound)	tr	[Kostüm] Baykuş Dükü'nün Silindir Şapkası (Bağlı)
 [Costume] Pagdaya	de	[Kostüm] Pagdaya
 [Costume] Pagdaya	es	[Disfraz] Pagdayaw
 [Costume] Pagdaya	th	Costume Outfit Ati Atihan
@@ -14353,6 +14652,15 @@ Zweihander	es	Zweihänder
 [Costume] Ribbon Hat (Bound)	fr	[Costume] Chapeau à ruban (Lié)
 [Costume] Ribbon Hat (Bound)	th	Costume Ribbon Hat (Bound)
 [Costume] Ribbon Hat (Bound)	tr	[Kostüm] Kurdele Şapka (Bağlı)
+[Costume] Rideword	de	[Kostüm] Rideword
+[Costume] Rideword	es	[Disfraz] Rideword
+[Costume] Rideword	th	Costume Rideword Hat
+[Costume] Rideword	tr	[Kostüm] Rideword
+[Costume] Rideword (Bound)	de	[Kostüm] Rideword (Gebunden)
+[Costume] Rideword (Bound)	es	[Disfraz] Rideword (Vinculado)
+[Costume] Rideword (Bound)	fr	[Costume] Rideword (Lié)
+[Costume] Rideword (Bound)	th	Costume Rideword Hat (Bound)
+[Costume] Rideword (Bound)	tr	[Kostüm] Rideword (Bağlı)
 [Costume] Robo Eye	de	[Kostüm] Robo-Auge
 [Costume] Robo Eye	es	[Disfraz] Ojo Robótico
 [Costume] Robo Eye	fr	[Costume] Œil de robot
@@ -14423,6 +14731,16 @@ Zweihander	es	Zweihänder
 [Costume] Rose Wave - Silver (Bound)	fr	[Costume] Vague rose - Argentée (Lié)
 [Costume] Rose Wave - Silver (Bound)	th	Costume Rose Wave - Silver (Bound)
 [Costume] Rose Wave - Silver (Bound)	tr	[Kostüm] Gül Dalgası - Gümüş (Bağlı)
+[Costume] Rotating Gears	de	[Kostüm] Rotierende Zahnräder
+[Costume] Rotating Gears	es	[Disfraz] Engranajes Giratorios
+[Costume] Rotating Gears	fr	[Costume] Engrenages Rotatifs
+[Costume] Rotating Gears	th	Costume Rotating Gears
+[Costume] Rotating Gears	tr	[Kostüm] Dönen Dişliler
+[Costume] Rotating Gears (Bound)	de	[Kostüm] Rotierende Zahnräder (Gebunden)
+[Costume] Rotating Gears (Bound)	es	[Disfraz] Engranajes Giratorios (Vinculado)
+[Costume] Rotating Gears (Bound)	fr	[Costume] Engrenages Rotatifs (Lié)
+[Costume] Rotating Gears (Bound)	th	Costume Rotating Gears (Bound)
+[Costume] Rotating Gears (Bound)	tr	[Kostüm] Dönen Dişliler (Bağlı)
 [Costume] Round Eyes	de	[Kostüm] Runde Pupillen
 [Costume] Round Eyes	es	[Disfraz] Ojos Redondos
 [Costume] Round Eyes	fr	[Costume] Yeux ronds
@@ -14766,6 +15084,16 @@ Zweihander	es	Zweihänder
 [Costume] Snowman Hat (Bound)	fr	[Costume] Chapeau bonhomme de neige (Lié)
 [Costume] Snowman Hat (Bound)	th	Costume Snowman Hat (Bound)
 [Costume] Snowman Hat (Bound)	tr	[Kostüm] Kardan Adam Şapkası (Bağlı)
+[Costume] Soda in Mouth	de	[Kostüm] Limonade im Mund
+[Costume] Soda in Mouth	es	[Disfraz] Refresco en la Boca
+[Costume] Soda in Mouth	fr	[Costume] Soda à la bouche
+[Costume] Soda in Mouth	th	Costume Soda in Mouth
+[Costume] Soda in Mouth	tr	[Kostüm] Ağızda Gazoz
+[Costume] Soda in Mouth (Bound)	de	[Kostüm] Limonade im Mund (Gebunden)
+[Costume] Soda in Mouth (Bound)	es	[Disfraz] Refresco en la Boca (Vinculado)
+[Costume] Soda in Mouth (Bound)	fr	[Costume] Soda à la Bouche (Lié)
+[Costume] Soda in Mouth (Bound)	th	Costume Soda in Mouth (Bound)
+[Costume] Soda in Mouth (Bound)	tr	[Kostüm] Ağızda Gazoz (Bağlı)
 [Costume] Soldier Backpack	de	Soldaten-Rucksack
 [Costume] Soldier Backpack	es	Mochila de soldado
 [Costume] Soldier Backpack	fr	Sac à dos de soldat
@@ -15708,6 +16036,16 @@ Zweihander	es	Zweihänder
 [Costume] Whisper Mask (Bound)	fr	Masque de Chuchoteur (Lié)
 [Costume] Whisper Mask (Bound)	th	Costume Whisper Mask (Bound)
 [Costume] Whisper Mask (Bound)	tr	Fısıltı Maskesi (Bağlı)
+[Costume] Whisper’s Blessing	de	[Kostüm] Whispers Segen
+[Costume] Whisper’s Blessing	es	[Disfraz] Bendición de Susurro
+[Costume] Whisper’s Blessing	fr	[Costume] Bénédiction des Murmures
+[Costume] Whisper’s Blessing	th	Costume Whisper’s Blessing
+[Costume] Whisper’s Blessing	tr	[Kostüm] Fısıltı'nın Kutsaması
+[Costume] Whisper’s Blessing (Bound)	de	[Kostüm] Whispers Segen (Gebunden)
+[Costume] Whisper’s Blessing (Bound)	es	[Disfraz] Bendición de Susurro (Vinculado)
+[Costume] Whisper’s Blessing (Bound)	fr	[Costume] Bénédiction de Murmure (Lié)
+[Costume] Whisper’s Blessing (Bound)	th	Costume Whisper’s Blessing (Bound)
+[Costume] Whisper’s Blessing (Bound)	tr	[Kostüm] Fısıltı'nın Kutsaması (Bağlı)
 [Costume] Whistle	de	[Kostüm] Pfeife
 [Costume] Whistle	es	[Disfraz] Silbato
 [Costume] Whistle	fr	[Costume] Sifflet
@@ -16170,6 +16508,10 @@ Zweihander	es	Zweihänder
 [Event] Blessing of Yggdrasil - 7 Days	es	[Evento] Bendición de Yggdrasil de 7 días
 [Event] Blessing of Yggdrasil - 7 Days	fr	[Évén.] Bénédiction d'Yggdrasil (7 jours)
 [Event] Blessing of Yggdrasil - 7 Days	tr	[Etkinlik] Yggdrasil’in Kutsaması - 7 Gün
+[Event] Bloodstained Standard-Issue Bandage	de	[Event] Blutbefleckte Standardbinde
+[Event] Bloodstained Standard-Issue Bandage	es	[Evento] Vendaje reglamentario ensangrentado
+[Event] Bloodstained Standard-Issue Bandage	fr	[Évén.] Bandage réglementaire ensanglanté
+[Event] Bloodstained Standard-Issue Bandage	tr	[Satılamaz] Kanlı Standart Bandaj
 [Event] Blue Potion 10ea Box	de	Blauer Trank (Gebunden) - 10er-Box
 [Event] Blue Potion 10ea Box	de	[Event] Blauer Trank - 10er-Box
 [Event] Blue Potion 10ea Box	es	Caja con Poción azul (vinculada) 10 unidades
@@ -16200,6 +16542,14 @@ Zweihander	es	Zweihänder
 [Event] CM Reward Box I	es	[Evento] Caja de recompensa de CM I
 [Event] CM Reward Box I	fr	[Évén.] Boîte de récompense CM I
 [Event] CM Reward Box I	tr	[Satılamaz] CM Ödül Kutusu I
+[Event] CM Reward Box II	de	[Event] CM-Belohnungskiste II
+[Event] CM Reward Box II	es	[Evento] Caja de recompensa de CM II
+[Event] CM Reward Box II	fr	[Évén.] Boîte de récompense CM II
+[Event] CM Reward Box II	tr	[Satılamaz] CM Ödül Kutusu II
+[Event] CM Reward Box III	de	[Event] CM-Belohnungskiste III
+[Event] CM Reward Box III	es	[Evento] Caja de recompensa de CM III
+[Event] CM Reward Box III	fr	[Évén.] Boîte de récompense CM III
+[Event] CM Reward Box III	tr	[Satılamaz] CM Ödül Kutusu III
 [Event] Calm Guild Ticket	de	[Event] Gildenticket der Gelassenheit
 [Event] Calm Guild Ticket	es	[Evento] Billete del Gremio de la Calma
 [Event] Calm Guild Ticket	fr	[Évén.] Ticket de guilde du Calme
@@ -16208,6 +16558,10 @@ Zweihander	es	Zweihänder
 [Event] Challenge Drink	fr	[Évén.] Boisson de défi
 [Event] Challenge Drink	th	[Event] Challenger Drink
 [Event] Challenge Drink	tr	[Etkinlik] Meydan Okuma İçeceği
+[Event] Clean Standard-Issue Bandage	de	[Event] Saubere Standardbandage
+[Event] Clean Standard-Issue Bandage	es	[Evento] Venda reglamentaria limpia
+[Event] Clean Standard-Issue Bandage	fr	[Évén.] Bandage réglementaire propre
+[Event] Clean Standard-Issue Bandage	tr	[Satılamaz] Temiz Standart Bandaj
 [Event] Community 100,000 Reward Box	de	[Event] Community-100.000-Belohnungskiste
 [Event] Community 100,000 Reward Box	es	[Evento] Caja de recompensa de la comunidad 100 000
 [Event] Community 100,000 Reward Box	fr	[Évén.] Boîte de récompense de communauté 100 000
@@ -16319,6 +16673,10 @@ Zweihander	es	Zweihänder
 [Event] Guild Level 5 Achievement Reward	es	[Evento] Recompensa por alcanzar el nivel 5 del gremio
 [Event] Guild Level 5 Achievement Reward	fr	[Évén.] Récompense de niveau 5 de guilde
 [Event] Guild Level 5 Achievement Reward	tr	[Etkinlik] Lonca Seviye 5 Başarı Ödülü
+[Event] Guild Standard Armor Enhancement Powder	de	[Event] Standard-Rüstungsverstärkungspulver der Gilde
+[Event] Guild Standard Armor Enhancement Powder	es	[Evento] Polvo de mejora de armaduras estándar del Gremio
+[Event] Guild Standard Armor Enhancement Powder	fr	[Évén.] Poudre de renforcement d'armure standard de guilde
+[Event] Guild Standard Armor Enhancement Powder	tr	[Satılamaz] Lonca Standart Zırh Güçlendirme Tozu
 [Event] Guild Ticket Box	de	[Event] Gildenticket-Box
 [Event] Guild Ticket Box	es	[Evento] Caja de Billetes del Gremio
 [Event] Guild Ticket Box	fr	[Évén.] Boîte de tickets de guilde
@@ -16539,6 +16897,10 @@ Zweihander	es	Zweihänder
 [Event] Mimir's Well	es	[Evento] Agua de la Fuente de Mimir
 [Event] Mimir's Well	fr	[Évén.] Eau de source de Mimir
 [Event] Mimir's Well	tr	[Etkinlik] Mimir'in Pınar Suyu
+[Event] Muscle Activation Potion	de	[Event] Muskelaktivierungstrank
+[Event] Muscle Activation Potion	es	[Evento] Poción activadora muscular
+[Event] Muscle Activation Potion	fr	[Évén.] Potion d'activation musculaire
+[Event] Muscle Activation Potion	tr	[Satılamaz] Kas Aktivasyon İksiri
 [Event] Orange Potion 20ea Box	de	[Event] Oranger Trank - 20er-Box
 [Event] Orange Potion 20ea Box	es	[Evento] Caja de 20 pociones naranjas
 [Event] Orange Potion 20ea Box	fr	[Évén.] Boîte de 20 potions écarlates
@@ -16595,6 +16957,10 @@ Zweihander	es	Zweihänder
 [Event] RHCP Viewer Reward	es	[Evento] RHCP Recompensa de espectador
 [Event] RHCP Viewer Reward	fr	[Évén.] Récompense de viewer RHCP
 [Event] RHCP Viewer Reward	tr	[Satılamaz] RHCP İzleyici Ödülü
+[Event] RO FESTA 2026 Bundle	de	[Event] RO FESTA 2026-Paket
+[Event] RO FESTA 2026 Bundle	es	[Evento] Pack de RO FESTA 2026
+[Event] RO FESTA 2026 Bundle	fr	[Évén.] Pack RO FESTA 2026
+[Event] RO FESTA 2026 Bundle	tr	[Satılamaz] RO FESTA 2026 Paketi
 [Event] Red Potion 20ea Box	de	[Event] Roter Trank - 20er-Box
 [Event] Red Potion 20ea Box	es	[Evento] Caja de 20 pociones rojas
 [Event] Red Potion 20ea Box	fr	[Évén.] Boîte de 20 potions rouges
@@ -16622,17 +16988,22 @@ Zweihander	es	Zweihänder
 [Event] Screenshot Event Reward	tr	[Etkinlik] Ekran Görüntüsü Ödülü
 [Event] Selection Event 1st Place Reward	de	[Event] Belohnung für den 1. Platz im Auswahl-Event
 [Event] Selection Event 1st Place Reward	es	[Evento] Recompensa del 1.er puesto del evento de selección
-[Event] Selection Event 1st Place Reward	fr	[Évén.] Récompense de l'événement de sélection : 1ere place
 [Event] Selection Event 1st Place Reward	fr	[Évén.] Récompense de l'événement de sélection : 1re place
+[Event] Selection Event 1st Place Reward	fr	[Évén.] Récompense de l'événement de sélection : Étage 1re place
 [Event] Selection Event 1st Place Reward	tr	[Etkinlik] Seçim Etkinliği 1.'lik Ödülü
+[Event] Selection Event 1st Place Reward	tr	[Satılamaz] Seçim Etkinliği 1.'lik Ödülü
 [Event] Selection Event 2nd Place Reward	de	[Event] Belohnung für den 2. Platz im Auswahl-Event
 [Event] Selection Event 2nd Place Reward	es	[Evento] Recompensa del 2.º puesto del evento de selección
 [Event] Selection Event 2nd Place Reward	fr	[Évén.] Récompense de l'événement de sélection : 2e place
+[Event] Selection Event 2nd Place Reward	fr	[Évén.] Récompense de l'événement de sélection : Étage 2 place
 [Event] Selection Event 2nd Place Reward	tr	[Etkinlik] Seçim Etkinliği 2.'lik Ödülü
+[Event] Selection Event 2nd Place Reward	tr	[Satılamaz] Seçim Etkinliği 2.'lik Ödülü
 [Event] Selection Event 3rd Place Reward	de	[Event] Belohnung für den 3. Platz im Auswahl-Event
 [Event] Selection Event 3rd Place Reward	es	[Evento] Recompensa del 3.er puesto del evento de selección
 [Event] Selection Event 3rd Place Reward	fr	[Évén.] Récompense de l'événement de sélection : 3e place
+[Event] Selection Event 3rd Place Reward	fr	[Évén.] Récompense de l'événement de sélection : Étage 3 place
 [Event] Selection Event 3rd Place Reward	tr	[Etkinlik] Seçim Etkinliği 3.'lük Ödülü
+[Event] Selection Event 3rd Place Reward	tr	[Satılamaz] Seçim Etkinliği 3.'lük Ödülü
 [Event] Selection Event Participation Reward	de	[Event] Belohnung für die Teilnahme am Auswahl-Event
 [Event] Selection Event Participation Reward	es	[Evento] Recompensa por participar en el evento de selección
 [Event] Selection Event Participation Reward	fr	[Évén.] Récompense de participation à l'événement de sélection
@@ -16640,7 +17011,7 @@ Zweihander	es	Zweihänder
 [Event] Selection Event Score Reward (100,000 Points)	de	[Event] Punktebelohnung für das Auswahl-Event (100.000 Punkte)
 [Event] Selection Event Score Reward (100,000 Points)	es	[Evento] Recompensa por puntos del evento de selección (100.000 puntos)
 [Event] Selection Event Score Reward (100,000 Points)	fr	[Évén.] Récompense de score de l'événement de sélection (100 000 points)
-[Event] Selection Event Score Reward (100,000 Points)	tr	[Etkinlik] Seçim Etkinliği Puan Ödülü (100.000 Puan)
+[Event] Selection Event Score Reward (100,000 Points)	tr	[Satılamaz] Seçim Etkinliği Puan Ödülü (100.000 Puan)
 [Event] Selection Event Score Reward (30,000 Points)	de	[Event] Punktebelohnung für das Auswahl-Event (30.000 Punkte)
 [Event] Selection Event Score Reward (30,000 Points)	es	[Evento] Recompensa por puntos del evento de selección (30.000 puntos)
 [Event] Selection Event Score Reward (30,000 Points)	fr	[Évén.] Récompense de score de l'événement de sélection (30 000 points)
@@ -16656,7 +17027,7 @@ Zweihander	es	Zweihänder
 [Event] Selection Event Score Reward (70,000 Points)	de	[Event] Punktebelohnung für das Auswahl-Event (70.000 Punkte)
 [Event] Selection Event Score Reward (70,000 Points)	es	[Evento] Recompensa por puntos del evento de selección (70.000 puntos)
 [Event] Selection Event Score Reward (70,000 Points)	fr	[Évén.] Récompense de score de l'événement de sélection (70 000 points)
-[Event] Selection Event Score Reward (70,000 Points)	tr	[Etkinlik] Seçim Etkinliği Puan Ödülü (70.000 Puan)
+[Event] Selection Event Score Reward (70,000 Points)	tr	[Satılamaz] Seçim Etkinliği Puan Ödülü (70.000 Puan)
 [Event] Small Healing Potion	de	[Event] Kleiner Heiltrank
 [Event] Small Healing Potion	es	[Evento] Poción de curación pequeña
 [Event] Small Healing Potion	fr	[Évén.] Petite potion de soin
@@ -16673,6 +17044,10 @@ Zweihander	es	Zweihänder
 [Event] Small Mana Potion	fr	[Évén.] Petite potion de mana
 [Event] Small Mana Potion	th	[Not For Sale] Small Mana Potion
 [Event] Small Mana Potion	tr	[Etkinlik] Küçük Mana İksiri
+[Event] Standard Eyesight Enhancer Pouch	de	[Event] Beutel mit Standard-Sehkraftverstärkern
+[Event] Standard Eyesight Enhancer Pouch	es	[Evento] Bolsa de potenciadores visuales estándar
+[Event] Standard Eyesight Enhancer Pouch	fr	[Évén.] Sac de stimulant visuel standard
+[Event] Standard Eyesight Enhancer Pouch	tr	[Satılamaz] Standart Görüş Güçlendirici Kesesi
 [Event] Survey Reward	de	[Event] Umfragebelohnung
 [Event] Survey Reward	es	[Evento] Recompensa de encuesta
 [Event] Survey Reward	fr	[Évén.] Récompense sondage
@@ -16704,6 +17079,10 @@ Zweihander	es	Zweihänder
 [Event] Treasure Hunt Card Box	es	[Evento] Caja de Carta de búsqueda del tesoro
 [Event] Treasure Hunt Card Box	fr	[Évén.] Boîte de Carte de chasse au trésor
 [Event] Treasure Hunt Card Box	tr	[Etkinlik] Hazine Avı Kart Kutusu
+[Event] Uhyo~ Lucky Cookie	de	[Event] Uhyo~ Glückskeks
+[Event] Uhyo~ Lucky Cookie	es	[Evento] Uhyo~ Galleta de la suerte
+[Event] Uhyo~ Lucky Cookie	fr	[Évén.] Uhyo~ Biscuit chinois
+[Event] Uhyo~ Lucky Cookie	tr	[Satılamaz] Uhyo~ Şanslı Kurabiye
 [Event] Unlimited Drink	es	[Evento] Bebida infinita
 [Event] Unlimited Drink	fr	[Évén.] Boisson illimitée
 [Event] Unlimited Drink	tr	[Etkinlik] Sınırsız İçecek
@@ -16721,6 +17100,21 @@ Zweihander	es	Zweihänder
 [Event] Unlimited Fly Wing 5-Day Box	fr	[Évén.] Boîte de 5 jours d'Ailes de mouches infinies
 [Event] Unlimited Fly Wing 5-Day Box	th	[Event] Unlimited Fly Wing 5 Days Box
 [Event] Unlimited Fly Wing 5-Day Box	tr	[Etkinlik] Sınırsız Sinek Kanadı 5 Günlük Kutu
+[Event] Unlimited Giant Fly Wing 1-Day Box	de	[Event] Unendlicher Riesiger Flügel 1-Tages-Kiste
+[Event] Unlimited Giant Fly Wing 1-Day Box	es	[Evento] Caja de Ala de mosca gigante ilimitada (1 día)
+[Event] Unlimited Giant Fly Wing 1-Day Box	fr	[Évén.] Boîte d'Aile de mouche géante infinie (1 jour)
+[Event] Unlimited Giant Fly Wing 1-Day Box	th	[Event] Unlimited Giant Fly Wing 1 Day Box
+[Event] Unlimited Giant Fly Wing 1-Day Box	tr	[Satılamaz] Sınırsız Dev Sinek Kanadı 1 Günlük Kutu
+[Event] Unlimited Giant Fly Wing 3-Day Box	de	[Event] Unendlicher Riesiger Flügel 3-Tage-Kiste
+[Event] Unlimited Giant Fly Wing 3-Day Box	es	[Evento] Caja de Ala de mosca gigante ilimitada (3 días)
+[Event] Unlimited Giant Fly Wing 3-Day Box	fr	[Évén.] Boîte d'Aile de mouche géante infinie (3 jours)
+[Event] Unlimited Giant Fly Wing 3-Day Box	th	[Event] Unlimited Giant Fly Wing 3 Days Box
+[Event] Unlimited Giant Fly Wing 3-Day Box	tr	[Satılamaz] Sınırsız Dev Sinek Kanadı 3 Günlük Kutu
+[Event] Unlimited Giant Fly Wing 7-Day Box	de	[Event] Unendlicher Riesiger Flügel 7-Tage-Kiste
+[Event] Unlimited Giant Fly Wing 7-Day Box	es	[Evento] Caja de Ala de mosca gigante ilimitada (7 días)
+[Event] Unlimited Giant Fly Wing 7-Day Box	fr	[Évén.] Boîte d'Aile de mouche géante infinie (7 jours)
+[Event] Unlimited Giant Fly Wing 7-Day Box	th	[Event] Unlimited Giant Fly Wing 7 Days Box
+[Event] Unlimited Giant Fly Wing 7-Day Box	tr	[Satılamaz] Sınırsız Dev Sinek Kanadı 7 Günlük Kutu
 [Event] User Livestream Event Reward	de	[Event] Belohnung für das Spieler-Livestream-Event
 [Event] User Livestream Event Reward	es	[Evento] Recompensa del evento de retransmisión en directo de jugadores
 [Event] User Livestream Event Reward	fr	[Évén.] Récompense de l'événement de livestream des joueurs
@@ -16733,6 +17127,10 @@ Zweihander	es	Zweihänder
 [Event] Video Creator Reward Box	es	[Evento] Caja de Recompensa de Creador de Vídeos
 [Event] Video Creator Reward Box	fr	[Évén.] Boîte de récompense de Créateur vidéo
 [Event] Video Creator Reward Box	tr	[Etkinlik] Video İçerik Üreticisi Ödül Kutusu
+[Event] Washed Standard-Issue Bandage	de	[Event] Gewaschene Standardbinde
+[Event] Washed Standard-Issue Bandage	es	[Evento] Vendaje reglamentario lavado
+[Event] Washed Standard-Issue Bandage	fr	[Évén.] Bandage réglementaire lavé
+[Event] Washed Standard-Issue Bandage	tr	[Satılamaz] Yıkanmış Standart Bandaj
 [Event] Weapon +7 Refine Reward Box	de	[Event] Belohnungskiste für Waffenveredelung +7
 [Event] Weapon +7 Refine Reward Box	es	[Evento] Caja de recompensa de refinamiento de arma +7
 [Event] Weapon +7 Refine Reward Box	fr	[Évén.] Boîte de récompense d'amélioration d'arme +7
@@ -16762,6 +17160,16 @@ Zweihander	es	Zweihänder
 [Event] Yellow Potion 20ea Box	fr	[Évén.] Boîte de 20 potions jaunes
 [Event] Yellow Potion 20ea Box	th	[Event] 20 Yellow Potion Box
 [Event] Yellow Potion 20ea Box	tr	[Etkinlik] Sarı İksir 20'li Kutu
+[GetPoring] Algae Zombiring Device	de	[GetPoring] Algen-Zombiring-Gerät
+[GetPoring] Algae Zombiring Device	es	[GetPoring] Zombiring de Algas Dispositivo
+[GetPoring] Algae Zombiring Device	fr	[GetPoring] Appareil Zombiring Algues
+[GetPoring] Algae Zombiring Device	th	[Get Poring] Algae Zombiring Device
+[GetPoring] Algae Zombiring Device	tr	[GetPoring] Yosun Zombiring Cihazı
+[GetPoring] Alpine Snowring Device	de	[GetPoring] Alpen-Schneering-Gerät
+[GetPoring] Alpine Snowring Device	es	[GetPoring] Nevoring Alpino Dispositivo
+[GetPoring] Alpine Snowring Device	fr	[GetPoring] Appareil Neigering Alpin
+[GetPoring] Alpine Snowring Device	th	[Get Poring] Alpine Snowring Device
+[GetPoring] Alpine Snowring Device	tr	[GetPoring] Karlı Dağ Karing Cihazı
 [GetPoring] Baby Deviruchi Device	de	[GetPoring] Baby-Deviruchi-Gerät
 [GetPoring] Baby Deviruchi Device	es	[GetPoring] Baby Deviruchi Dispositivo
 [GetPoring] Baby Deviruchi Device	fr	[GetPoring] Appareil Bébé Deviruchi
@@ -16770,12 +17178,148 @@ Zweihander	es	Zweihänder
 [GetPoring] Banarina Device	de	[GetPoring] Banarina-Gerät
 [GetPoring] Banarina Device	es	[GetPoring] Banarina Dispositivo
 [GetPoring] Banarina Device	fr	[GetPoring] Appareil Banarina
+[GetPoring] Banarina Device	th	[Get Poring] Banarina Device
 [GetPoring] Banarina Device	tr	[GetPoring] Banarina Cihazı
 [GetPoring] Baphoring Jr. Device	de	[GetPoring] Baphoring Jr.-Gerät
 [GetPoring] Baphoring Jr. Device	es	[GetPoring] Baphoring Jr. Dispositivo
 [GetPoring] Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr.
 [GetPoring] Baphoring Jr. Device	th	[Get Poring] Baphoring Jr. Device
 [GetPoring] Baphoring Jr. Device	tr	[GetPoring] Baphoring Jr. Cihazı
+[GetPoring] Blue Moon Loliruring Device	de	[GetPoring] Blaumond-Loliruring-Gerät
+[GetPoring] Blue Moon Loliruring Device	es	[GetPoring] Loliruring de Luna Azul Dispositivo
+[GetPoring] Blue Moon Loliruring Device	fr	[GetPoring] Appareil Loliruring Lune Bleue
+[GetPoring] Blue Moon Loliruring Device	th	[Get Poring] Blue Moon Loli Ruring Device
+[GetPoring] Blue Moon Loliruring Device	tr	[GetPoring] Mavi Ay Loliruring Cihazı
+[GetPoring] Blue Sporing Device	de	[GetPoring] Blaues Sporing-Gerät
+[GetPoring] Blue Sporing Device	es	[GetPoring] Sporing Azul Dispositivo
+[GetPoring] Blue Sporing Device	fr	[GetPoring] Appareil Sporering Bleu
+[GetPoring] Blue Sporing Device	th	[Get Poring] Blue Sporing Device
+[GetPoring] Blue Sporing Device	tr	[GetPoring] Mavi Sporing Cihazı
+[GetPoring] Buldak Onigiring Device	de	[GetPoring] Buldak-Onigiring-Gerät
+[GetPoring] Buldak Onigiring Device	es	[GetPoring] Onigiring Buldak Dispositivo
+[GetPoring] Buldak Onigiring Device	fr	[GetPoring] Appareil Onigiring Buldak
+[GetPoring] Buldak Onigiring Device	th	[Get Poring] Buldak Onigiring Device
+[GetPoring] Buldak Onigiring Device	tr	[GetPoring] Buldak Onigiring Cihazı
+[GetPoring] Cheddar Loliruring Device	de	[GetPoring] Cheddar-Loliruring-Gerät
+[GetPoring] Cheddar Loliruring Device	es	[GetPoring] Loliruring de Cheddar Dispositivo
+[GetPoring] Cheddar Loliruring Device	fr	[GetPoring] Appareil Loliruring Cheddar
+[GetPoring] Cheddar Loliruring Device	th	[Get Poring] Cheddar Loli Ruring Device
+[GetPoring] Cheddar Loliruring Device	tr	[GetPoring] Çedar Peynirli Loliruring Cihazı
+[GetPoring] Cheese Onigiring Device	de	[GetPoring] Käse-Onigiring-Gerät
+[GetPoring] Cheese Onigiring Device	es	[GetPoring] Onigiring de Queso Dispositivo
+[GetPoring] Cheese Onigiring Device	fr	[GetPoring] Appareil Onigiring Fromage
+[GetPoring] Cheese Onigiring Device	th	[Get Poring] Cheese Onigiring Device
+[GetPoring] Cheese Onigiring Device	tr	[GetPoring] Peynirli Onigiring Cihazı
+[GetPoring] Cheese Sporing Device	de	[GetPoring] Käse-Sporing-Gerät
+[GetPoring] Cheese Sporing Device	es	[GetPoring] Sporing de Queso Dispositivo
+[GetPoring] Cheese Sporing Device	fr	[GetPoring] Appareil Sporering Fromage
+[GetPoring] Cheese Sporing Device	th	[Get Poring] Cheese Sporing Device
+[GetPoring] Cheese Sporing Device	tr	[GetPoring] Peynirli Sporing Cihazı
+[GetPoring] Cheese Takoring Device	de	[GetPoring] Käse-Takoring-Gerät
+[GetPoring] Cheese Takoring Device	es	[GetPoring] Takoring de Queso Dispositivo
+[GetPoring] Cheese Takoring Device	fr	[GetPoring] Appareil Takoring Fromage
+[GetPoring] Cheese Takoring Device	th	[Get Poring] Cheese Takoring Device
+[GetPoring] Cheese Takoring Device	tr	[GetPoring] Peynirli Ahtaporing Cihazı
+[GetPoring] Chestnut Withering Device	de	[GetPoring] Maronen-Verwittering-Gerät
+[GetPoring] Chestnut Withering Device	es	[GetPoring] Marchitín de Castaña Dispositivo
+[GetPoring] Chestnut Withering Device	fr	[GetPoring] Appareil Flétring Châtaigne
+[GetPoring] Chestnut Withering Device	th	[Get Poring] Chestnut Withering Device
+[GetPoring] Chestnut Withering Device	tr	[GetPoring] Kestane Solguncuk Cihazı
+[GetPoring] Citrus Snowring Device	de	[GetPoring] Zitrus-Schneering-Gerät
+[GetPoring] Citrus Snowring Device	es	[GetPoring] Nevoring Cítrico Dispositivo
+[GetPoring] Citrus Snowring Device	fr	[GetPoring] Appareil Neigering Agrume
+[GetPoring] Citrus Snowring Device	th	[Get Poring] Citrus Snowring Device
+[GetPoring] Citrus Snowring Device	tr	[GetPoring] Narenciye Karing Cihazı
+[GetPoring] Cosmic Takoring Device	de	[GetPoring] Kosmisches Takoring-Gerät
+[GetPoring] Cosmic Takoring Device	es	[GetPoring] Takoring Cósmico Dispositivo
+[GetPoring] Cosmic Takoring Device	fr	[GetPoring] Appareil Takoring Cosmique
+[GetPoring] Cosmic Takoring Device	th	[Get Poring] Cosmic Takoring Device
+[GetPoring] Cosmic Takoring Device	tr	[GetPoring] Kozmik Ahtaporing Cihazı
+[GetPoring] Cream Soda Loliruring Device	de	[GetPoring] Cremesoda-Loliruring-Gerät
+[GetPoring] Cream Soda Loliruring Device	es	[GetPoring] Loliruring de Cream Soda Dispositivo
+[GetPoring] Cream Soda Loliruring Device	fr	[GetPoring] Appareil Loliruring Glace flottante
+[GetPoring] Cream Soda Loliruring Device	th	[Get Poring] Cream Soda Loli Ruring Device
+[GetPoring] Cream Soda Loliruring Device	tr	[GetPoring] Kremalı Soda Loliruring Cihazı
+[GetPoring] Crimson Baby Ruchi Device	de	[GetPoring] Karmesinroter Baby-Ruchi-Gerät
+[GetPoring] Crimson Baby Ruchi Device	es	[GetPoring] Bebé Deviruchi Carmesí Dispositivo
+[GetPoring] Crimson Baby Ruchi Device	fr	[GetPoring] Appareil Bébé Ruchi Cramoisi
+[GetPoring] Crimson Baby Ruchi Device	th	[Get Poring] Crimson Baby Deviruchi Device
+[GetPoring] Crimson Baby Ruchi Device	tr	[GetPoring] Kızıl Bebek Ruchi Cihazı
+[GetPoring] Cyborg Nutsring Device	de	[GetPoring] Cyborg-Nussring-Gerät
+[GetPoring] Cyborg Nutsring Device	es	[GetPoring] Cacahuering Cyborg Dispositivo
+[GetPoring] Cyborg Nutsring Device	fr	[GetPoring] Appareil Noixring Cyborg
+[GetPoring] Cyborg Nutsring Device	th	[Get Poring] Cyborg Nutsring Device
+[GetPoring] Cyborg Nutsring Device	tr	[GetPoring] Siborg Fıstıkçık Cihazı
+[GetPoring] Dewdrop Trapring Device	de	[GetPoring] Tau-Trapring-Gerät
+[GetPoring] Dewdrop Trapring Device	es	[GetPoring] Trapring de Rocío Dispositivo
+[GetPoring] Dewdrop Trapring Device	fr	[GetPoring] Appareil Piègering Rosée
+[GetPoring] Dewdrop Trapring Device	th	[Get Poring] Dewdrop Trapring Device
+[GetPoring] Dewdrop Trapring Device	tr	[GetPoring] Çiy Trapring Cihazı
+[GetPoring] Diver Kapparing Device	de	[GetPoring] Taucher-Kapparing-Gerät
+[GetPoring] Diver Kapparing Device	es	[GetPoring] Kapparing Buceador Dispositivo
+[GetPoring] Diver Kapparing Device	fr	[GetPoring] Appareil Kapparing Plongeur
+[GetPoring] Diver Kapparing Device	th	[Get Poring] Diver Kapparing Device
+[GetPoring] Diver Kapparing Device	tr	[GetPoring] Dalgıç Amcaring Cihazı
+[GetPoring] Eerie Baphoring Jr. Device	de	[GetPoring] Unheimlicher Baphoring Jr.-Gerät
+[GetPoring] Eerie Baphoring Jr. Device	es	[GetPoring] Baphoring Jr. Escalofriante Dispositivo
+[GetPoring] Eerie Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr. Sinistre
+[GetPoring] Eerie Baphoring Jr. Device	th	[Get Poring] Eerie Baphoring Jr. Device
+[GetPoring] Eerie Baphoring Jr. Device	tr	[GetPoring] Ürpertici Baphoring Jr. Cihazı
+[GetPoring] Eerie Kapparing Device	de	[GetPoring] Unheimlicher Kapparing-Gerät
+[GetPoring] Eerie Kapparing Device	es	[GetPoring] Kapparing Escalofriante Dispositivo
+[GetPoring] Eerie Kapparing Device	fr	[GetPoring] Appareil Kapparing Sinistre
+[GetPoring] Eerie Kapparing Device	th	[Get Poring] Eerie Kapparing Device
+[GetPoring] Eerie Kapparing Device	tr	[GetPoring] Ürpertici Amcaring Cihazı
+[GetPoring] Egg White Onigiring Device	de	[GetPoring] Eiweiß-Onigiring-Gerät
+[GetPoring] Egg White Onigiring Device	es	[GetPoring] Onigiring de Clara de Huevo Dispositivo
+[GetPoring] Egg White Onigiring Device	fr	[GetPoring] Appareil Onigiring Blanc d'Œuf
+[GetPoring] Egg White Onigiring Device	th	[Get Poring] Egg White Onigiring Device
+[GetPoring] Egg White Onigiring Device	tr	[GetPoring] Yumurta Akı Onigiring Cihazı
+[GetPoring] Fishcake Onigiring Device	de	[GetPoring] Fischkuchen-Onigiring-Gerät
+[GetPoring] Fishcake Onigiring Device	es	[GetPoring] Onigiring de Pastel de Pescado Dispositivo
+[GetPoring] Fishcake Onigiring Device	fr	[GetPoring] Appareil Onigiring Gâteau de Poisson
+[GetPoring] Fishcake Onigiring Device	th	[Get Poring] Fishcake Onigiring Device
+[GetPoring] Fishcake Onigiring Device	tr	[GetPoring] Balık Keki Onigiring Cihazı
+[GetPoring] Fluorescent Zombiring Device	de	[GetPoring] Fluoreszierendes Zombiring-Gerät
+[GetPoring] Fluorescent Zombiring Device	es	[GetPoring] Zombiring Fluorescente Dispositivo
+[GetPoring] Fluorescent Zombiring Device	fr	[GetPoring] Appareil Zombiring Fluorescent
+[GetPoring] Fluorescent Zombiring Device	th	[Get Poring] Fluorescent Zombiring Device
+[GetPoring] Fluorescent Zombiring Device	tr	[GetPoring] Floresan Zombiring Cihazı
+[GetPoring] Ghost Baby Ruchi Device	de	[GetPoring] Geister-Baby-Ruchi-Gerät
+[GetPoring] Ghost Baby Ruchi Device	es	[GetPoring] Bebé Deviruchi Fantasma Dispositivo
+[GetPoring] Ghost Baby Ruchi Device	fr	[GetPoring] Appareil Bébé Ruchi Fantôme
+[GetPoring] Ghost Baby Ruchi Device	th	[Get Poring] Ghost Baby Deviruchi Device
+[GetPoring] Ghost Baby Ruchi Device	tr	[GetPoring] Hayalet Bebek Ruchi Cihazı
+[GetPoring] Gold Kiwiring Device	de	[GetPoring] Gold-Kiwiring-Gerät
+[GetPoring] Gold Kiwiring Device	es	[GetPoring] Kiwiring Dorado Dispositivo
+[GetPoring] Gold Kiwiring Device	fr	[GetPoring] Appareil Kiwiring Doré
+[GetPoring] Gold Kiwiring Device	th	[Get Poring] Gold Kiwiring Device
+[GetPoring] Gold Kiwiring Device	tr	[GetPoring] Altın Kiwiring Cihazı
+[GetPoring] Grape Trapring Device	de	[GetPoring] Trauben-Trapring-Gerät
+[GetPoring] Grape Trapring Device	es	[GetPoring] Trapring de Uva Dispositivo
+[GetPoring] Grape Trapring Device	fr	[GetPoring] Appareil Piègering Raisin
+[GetPoring] Grape Trapring Device	th	[Get Poring] Grape Trapring Device
+[GetPoring] Grape Trapring Device	tr	[GetPoring] Üzüm Trapring Cihazı
+[GetPoring] Hellfire Trapring Device	de	[GetPoring] Höllenfeuer-Trapring-Gerät
+[GetPoring] Hellfire Trapring Device	es	[GetPoring] Trapring de Fuego Infernal Dispositivo
+[GetPoring] Hellfire Trapring Device	fr	[GetPoring] Appareil Piègering Feu Infernal
+[GetPoring] Hellfire Trapring Device	th	[Get Poring] Hellfire Trapring Device
+[GetPoring] Hellfire Trapring Device	tr	[GetPoring] Cehennem Ateşi Trapring Cihazı
+[GetPoring] Hopeful Pecopecoring Device	de	[GetPoring] Hoffnungsvoller Pecopecoring-Gerät
+[GetPoring] Hopeful Pecopecoring Device	es	[GetPoring] Pecopecoring Esperanzado Dispositivo
+[GetPoring] Hopeful Pecopecoring Device	fr	[GetPoring] Appareil Pecopecoring Plein d'Espoir
+[GetPoring] Hopeful Pecopecoring Device	th	[Get Poring] Hopeful Pecopecoring Device
+[GetPoring] Hopeful Pecopecoring Device	tr	[GetPoring] Umut Dolu Pecopecoring Cihazı
+[GetPoring] Infernal Baphoring Jr. Device	de	[GetPoring] Höllischer Baphoring Jr.-Gerät
+[GetPoring] Infernal Baphoring Jr. Device	es	[GetPoring] Baphoring Jr. Infernal Dispositivo
+[GetPoring] Infernal Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr. Infernal
+[GetPoring] Infernal Baphoring Jr. Device	th	[Get Poring] Infernal Baphoring Jr. Device
+[GetPoring] Infernal Baphoring Jr. Device	tr	[GetPoring] Cehennem Baphoring Jr. Cihazı
+[GetPoring] Ion Poodle Poring Device	de	[GetPoring] Ionen-Pudelng-Gerät
+[GetPoring] Ion Poodle Poring Device	es	[GetPoring] Poring Caniche Iónico Dispositivo
+[GetPoring] Ion Poodle Poring Device	fr	[GetPoring] Appareil Poring Caniche Ionique
+[GetPoring] Ion Poodle Poring Device	th	[Get Poring] Ion Poodlering Device
+[GetPoring] Ion Poodle Poring Device	tr	[GetPoring] İyon Finoring Cihazı
 [GetPoring] Kapparing Device	de	[GetPoring] Kapparing-Gerät
 [GetPoring] Kapparing Device	es	[GetPoring] Kapparing Dispositivo
 [GetPoring] Kapparing Device	fr	[GetPoring] Appareil Kapparing
@@ -16786,50 +17330,236 @@ Zweihander	es	Zweihänder
 [GetPoring] Kiwiring Device	fr	[GetPoring] Appareil Kiwiring
 [GetPoring] Kiwiring Device	th	[Get Poring] Kiwiring Device
 [GetPoring] Kiwiring Device	tr	[GetPoring] Kiwiring Cihazı
+[GetPoring] Lagoon Withering Device	de	[GetPoring] Lagunen-Verwittering-Gerät
+[GetPoring] Lagoon Withering Device	es	[GetPoring] Marchitín de Laguna Dispositivo
+[GetPoring] Lagoon Withering Device	fr	[GetPoring] Appareil Flétring Lagon
+[GetPoring] Lagoon Withering Device	th	[Get Poring] Lagoon Withering Device
+[GetPoring] Lagoon Withering Device	tr	[GetPoring] Lagün Solguncuk Cihazı
+[GetPoring] Lava Zombiring Device	de	[GetPoring] Lava-Zombiring-Gerät
+[GetPoring] Lava Zombiring Device	es	[GetPoring] Zombiring de Lava Dispositivo
+[GetPoring] Lava Zombiring Device	fr	[GetPoring] Appareil Zombiring Lave
+[GetPoring] Lava Zombiring Device	th	[Get Poring] Lava Zombiring Device
+[GetPoring] Lava Zombiring Device	tr	[GetPoring] Lav Zombiring Cihazı
 [GetPoring] Loli Ruring Device	de	[GetPoring] Loli-Ruring-Gerät
 [GetPoring] Loli Ruring Device	es	[GetPoring] Loli Ruring Dispositivo
 [GetPoring] Loli Ruring Device	fr	[GetPoring] Appareil Loli Ruring
+[GetPoring] Loli Ruring Device	th	[Get Poring] Loli Ruring Device
 [GetPoring] Loli Ruring Device	tr	[GetPoring] Loli Ruring Cihazı
+[GetPoring] Mango Kiwiring Device	de	[GetPoring] Mango-Kiwiring-Gerät
+[GetPoring] Mango Kiwiring Device	es	[GetPoring] Kiwiring de Mango Dispositivo
+[GetPoring] Mango Kiwiring Device	fr	[GetPoring] Appareil Kiwiring Mangue
+[GetPoring] Mango Kiwiring Device	th	[Get Poring] Mango Kiwiring Device
+[GetPoring] Mango Kiwiring Device	tr	[GetPoring] Mango Kiwiring Cihazı
+[GetPoring] Mango Parfait Nyang Device	de	[GetPoring] Mango-Parfait Nyang-Gerät
+[GetPoring] Mango Parfait Nyang Device	es	[GetPoring] Parfait Nyang de Mango Dispositivo
+[GetPoring] Mango Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang Mangue
+[GetPoring] Mango Parfait Nyang Device	th	[Get Poring] Mango Parfait Nyang Device
+[GetPoring] Mango Parfait Nyang Device	tr	[GetPoring] Mango Parfe Nyang Cihazı
+[GetPoring] Marimo Snowring Device	de	[GetPoring] Marimo-Schneering-Gerät
+[GetPoring] Marimo Snowring Device	es	[GetPoring] Nevoring de Marimo Dispositivo
+[GetPoring] Marimo Snowring Device	fr	[GetPoring] Appareil Neigering Marimo
+[GetPoring] Marimo Snowring Device	th	[Get Poring] Marimo Snowring Device
+[GetPoring] Marimo Snowring Device	tr	[GetPoring] Marimo Karing Cihazı
+[GetPoring] Melon Parfait Nyang Device	de	[GetPoring] Melonen-Parfait Nyang-Gerät
+[GetPoring] Melon Parfait Nyang Device	es	[GetPoring] Parfait Nyang de Melón Dispositivo
+[GetPoring] Melon Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang Melon
+[GetPoring] Melon Parfait Nyang Device	th	[Get Poring] Melon Parfait Nyang Device
+[GetPoring] Melon Parfait Nyang Device	tr	[GetPoring] Kavun Parfering Cihazı
+[GetPoring] Mentaiko Takoring Device	de	[GetPoring] Mentaiko-Takoring-Gerät
+[GetPoring] Mentaiko Takoring Device	es	[GetPoring] Takoring de Mentaiko Dispositivo
+[GetPoring] Mentaiko Takoring Device	fr	[GetPoring] Appareil Takoring Mentaiko
+[GetPoring] Mentaiko Takoring Device	th	[Get Poring] Mentaiko Takoring Device
+[GetPoring] Mentaiko Takoring Device	tr	[GetPoring] Mentaiko Ahtaporing Cihazı
+[GetPoring] Mercury Trapring Device	de	[GetPoring] Quecksilber-Trapring-Gerät
+[GetPoring] Mercury Trapring Device	es	[GetPoring] Trapring de Mercurio Dispositivo
+[GetPoring] Mercury Trapring Device	fr	[GetPoring] Appareil Piègering Mercure
+[GetPoring] Mercury Trapring Device	th	[Get Poring] Mercury Trapring Device
+[GetPoring] Mercury Trapring Device	tr	[GetPoring] Cıva Trapring Cihazı
+[GetPoring] Midnight Snowring Device	de	[GetPoring] Mitternachts-Schneering-Gerät
+[GetPoring] Midnight Snowring Device	es	[GetPoring] Nevoring de Medianoche Dispositivo
+[GetPoring] Midnight Snowring Device	fr	[GetPoring] Appareil Neigering de Minuit
+[GetPoring] Midnight Snowring Device	th	[Get Poring] Midnight Snowring Device
+[GetPoring] Midnight Snowring Device	tr	[GetPoring] Gece Yarısı Karing Cihazı
+[GetPoring] Milk Sporing Device	de	[GetPoring] Milch-Sporing-Gerät
+[GetPoring] Milk Sporing Device	es	[GetPoring] Sporing de Leche Dispositivo
+[GetPoring] Milk Sporing Device	fr	[GetPoring] Appareil Sporering Lait
+[GetPoring] Milk Sporing Device	th	[Get Poring] Milk Sporing Device
+[GetPoring] Milk Sporing Device	tr	[GetPoring] Sütlü Sporing Cihazı
+[GetPoring] Muscat Poodle Poring Device	de	[GetPoring] Muskat-Pudelng-Gerät
+[GetPoring] Muscat Poodle Poring Device	es	[GetPoring] Poring Caniche Moscatel Dispositivo
+[GetPoring] Muscat Poodle Poring Device	fr	[GetPoring] Appareil Poring Caniche Muscat
+[GetPoring] Muscat Poodle Poring Device	th	[Get Poring] Muscat Poodlering Device
+[GetPoring] Muscat Poodle Poring Device	tr	[GetPoring] Misket Üzümü Finoring Cihazı
+[GetPoring] Nebula UFOring Device	de	[GetPoring] Sternennebel-UFO-Ring-Gerät
+[GetPoring] Nebula UFOring Device	es	[GetPoring] UFOring de Nebulosa Dispositivo
+[GetPoring] Nebula UFOring Device	fr	[GetPoring] Appareil OVNiring Nébuleuse
+[GetPoring] Nebula UFOring Device	th	[Get Poring] Nebula UFOring Device
+[GetPoring] Nebula UFOring Device	tr	[GetPoring] Nebula UFOring Cihazı
+[GetPoring] Neptune UFOring Device	de	[GetPoring] Neptun-UFO-Ring-Gerät
+[GetPoring] Neptune UFOring Device	es	[GetPoring] UFOring de Neptuno Dispositivo
+[GetPoring] Neptune UFOring Device	fr	[GetPoring] Appareil OVNiring Neptune
+[GetPoring] Neptune UFOring Device	th	[Get Poring] Neptune UFOring Device
+[GetPoring] Neptune UFOring Device	tr	[GetPoring] Neptün UFOring Cihazı
+[GetPoring] Noel Withering Device	de	[GetPoring] Weihnachts-Verwittering-Gerät
+[GetPoring] Noel Withering Device	es	[GetPoring] Marchitín Navideño Dispositivo
+[GetPoring] Noel Withering Device	fr	[GetPoring] Appareil Flétring de Noël
+[GetPoring] Noel Withering Device	th	[Get Poring] Noel Withering Device
+[GetPoring] Noel Withering Device	tr	[GetPoring] Noel Solguncuk Cihazı
 [GetPoring] Nutsring Device	de	[GetPoring] Nussring-Gerät
 [GetPoring] Nutsring Device	es	[GetPoring] Nutsring Dispositivo
 [GetPoring] Nutsring Device	fr	[GetPoring] Appareil Noixring
 [GetPoring] Nutsring Device	th	[Get Poring] Nutsring Device
 [GetPoring] Nutsring Device	tr	[GetPoring] Fıstıkçık Cihazı
+[GetPoring] Odile Banarina Device	de	[GetPoring] Schwarzschwan-Banarina-Gerät
+[GetPoring] Odile Banarina Device	es	[GetPoring] Banarina Cisne Negro Dispositivo
+[GetPoring] Odile Banarina Device	fr	[GetPoring] Appareil Banarina Cygne Noir
+[GetPoring] Odile Banarina Device	th	[Get Poring] Odile Banarina Device
+[GetPoring] Odile Banarina Device	tr	[GetPoring] Kara Kuğu Banarina Cihazı
 [GetPoring] Onigiring Device	de	[GetPoring] Onigiring-Gerät
 [GetPoring] Onigiring Device	es	[GetPoring] Dispositivo Onigiring
 [GetPoring] Onigiring Device	fr	[GetPoring] Appareil Onigiring
 [GetPoring] Onigiring Device	th	[Get Poring] Onigiring Device
 [GetPoring] Onigiring Device	tr	[GetPoring] Onigiring Cihazı
+[GetPoring] Overripe Banarina Device	de	[GetPoring] Überreifes Banarina-Gerät
+[GetPoring] Overripe Banarina Device	es	[GetPoring] Banarina Pasado Dispositivo
+[GetPoring] Overripe Banarina Device	fr	[GetPoring] Appareil Banarina Trop Mûr
+[GetPoring] Overripe Banarina Device	th	[Get Poring] Overripe Banarina Device
+[GetPoring] Overripe Banarina Device	tr	[GetPoring] Aşırı Olgun Banarina Cihazı
 [GetPoring] Parfait Nyang Device	de	[GetPoring] Parfait Nyang-Gerät
 [GetPoring] Parfait Nyang Device	es	[GetPoring] Parfait Nyang Dispositivo
 [GetPoring] Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang
 [GetPoring] Parfait Nyang Device	th	[Get Poring] Parfait Nyang Device
 [GetPoring] Parfait Nyang Device	tr	[GetPoring] Parfering Cihazı
+[GetPoring] Passionate Pecopecoring Device	de	[GetPoring] Leidenschaftlicher Pecopecoring-Gerät
+[GetPoring] Passionate Pecopecoring Device	es	[GetPoring] Pecopecoring Apasionado Dispositivo
+[GetPoring] Passionate Pecopecoring Device	fr	[GetPoring] Appareil Pecopecoring Passionné
+[GetPoring] Passionate Pecopecoring Device	th	[Get Poring] Passionate Pecopecoring Device
+[GetPoring] Passionate Pecopecoring Device	tr	[GetPoring] Tutkulu Pecopecoring Cihazı
+[GetPoring] Peaceful Pecopecoring Device	de	[GetPoring] Friedlicher Pecopecoring-Gerät
+[GetPoring] Peaceful Pecopecoring Device	es	[GetPoring] Pecopecoring Pacífico Dispositivo
+[GetPoring] Peaceful Pecopecoring Device	fr	[GetPoring] Appareil Pecopecoring Paisible
+[GetPoring] Peaceful Pecopecoring Device	th	[Get Poring] Peaceful Pecopecoring Device
+[GetPoring] Peaceful Pecopecoring Device	tr	[GetPoring] Huzurlu Pecopecoring Cihazı
 [GetPoring] Pecoring Device	de	[GetPoring] Pecopecoring-Gerät
 [GetPoring] Pecoring Device	es	[GetPoring] Pecopecoring Dispositivo
 [GetPoring] Pecoring Device	fr	[GetPoring] Appareil Pecoring
-[GetPoring] Pecoring Device	th	[Get Poring] Pecoring Device
+[GetPoring] Pecoring Device	th	[Get Poring] Pecopecoring Device
 [GetPoring] Pecoring Device	tr	[GetPoring] Pecoring Cihazı
+[GetPoring] Pickle Nutsring Device	de	[GetPoring] Gurken-Nussring-Gerät
+[GetPoring] Pickle Nutsring Device	es	[GetPoring] Cacahuering de Pepinillo Dispositivo
+[GetPoring] Pickle Nutsring Device	fr	[GetPoring] Appareil Noixring Cornichon
+[GetPoring] Pickle Nutsring Device	th	[Get Poring] Pickle Nutsring Device
+[GetPoring] Pickle Nutsring Device	tr	[GetPoring] Turşu Fıstıkçık Cihazı
+[GetPoring] Pippin Kiwiring Device	de	[GetPoring] Grünapfel-Kiwiring-Gerät
+[GetPoring] Pippin Kiwiring Device	es	[GetPoring] Kiwiring de Manzana Verde Dispositivo
+[GetPoring] Pippin Kiwiring Device	fr	[GetPoring] Appareil Kiwiring Pomme Verte
+[GetPoring] Pippin Kiwiring Device	th	[Get Poring] Pippin Kiwiring Device
+[GetPoring] Pippin Kiwiring Device	tr	[GetPoring] Yeşil Elma Kiwiring Cihazı
+[GetPoring] Pippin Loliruring Device	de	[GetPoring] Grünapfel-Loliruring-Gerät
+[GetPoring] Pippin Loliruring Device	es	[GetPoring] Loliruring de Manzana Verde Dispositivo
+[GetPoring] Pippin Loliruring Device	fr	[GetPoring] Appareil Loliruring Pomme Verte
+[GetPoring] Pippin Loliruring Device	th	[Get Poring] Pippin Loli Ruring Device
+[GetPoring] Pippin Loliruring Device	tr	[GetPoring] Yeşil Elma Loliruring Cihazı
+[GetPoring] Plague Pecopecoring Device	de	[GetPoring] Pestdoktor-Pecopecoring-Gerät
+[GetPoring] Plague Pecopecoring Device	es	[GetPoring] Pecopecoring Doctor de la Peste Dispositivo
+[GetPoring] Plague Pecopecoring Device	fr	[GetPoring] Appareil Pecopecoring Docteur de la Peste
+[GetPoring] Plague Pecopecoring Device	th	[Get Poring] Plague Pecopecoring Device
+[GetPoring] Plague Pecopecoring Device	tr	[GetPoring] Veba Pecopecoring Cihazı
+[GetPoring] Pluto UFOring Device	de	[GetPoring] Pluto-UFO-Ring-Gerät
+[GetPoring] Pluto UFOring Device	es	[GetPoring] UFOring de Plutón Dispositivo
+[GetPoring] Pluto UFOring Device	fr	[GetPoring] Appareil OVNiring Pluton
+[GetPoring] Pluto UFOring Device	th	[Get Poring] Pluto UFOring Device
+[GetPoring] Pluto UFOring Device	tr	[GetPoring] Plüton UFOring Cihazı
+[GetPoring] Polar Kapparing Device	de	[GetPoring] Polar-Kapparing-Gerät
+[GetPoring] Polar Kapparing Device	es	[GetPoring] Kapparing Polar Dispositivo
+[GetPoring] Polar Kapparing Device	fr	[GetPoring] Appareil Kapparing Polaire
+[GetPoring] Polar Kapparing Device	th	[Get Poring] Polar Kapparing Device
+[GetPoring] Polar Kapparing Device	tr	[GetPoring] Kutup Amcaring Cihazı
 [GetPoring] Poodle Poring Device	de	[GetPoring] Pudeling-Gerät
 [GetPoring] Poodle Poring Device	es	[GetPoring] Poodle Poring Dispositivo
 [GetPoring] Poodle Poring Device	fr	[GetPoring] Appareil Poring Caniche
-[GetPoring] Poodle Poring Device	th	[Get Poring] Poodle Poring Device
+[GetPoring] Poodle Poring Device	th	[Get Poring] Poodlering Device
 [GetPoring] Poodle Poring Device	tr	[GetPoring] Finoring Cihazı
+[GetPoring] Popsicle Baby Ruchi Device	de	[GetPoring] Wassereis-Baby-Ruchi-Gerät
+[GetPoring] Popsicle Baby Ruchi Device	es	[GetPoring] Bebé Deviruchi Polo Helado Dispositivo
+[GetPoring] Popsicle Baby Ruchi Device	fr	[GetPoring] Appareil Bébé Ruchi Glace
+[GetPoring] Popsicle Baby Ruchi Device	th	[Get Poring] Popsicle Baby Deviruchi Device
+[GetPoring] Popsicle Baby Ruchi Device	tr	[GetPoring] Çubuk Dondurma Bebek Ruchi Cihazı
+[GetPoring] Raindrop Poodle Poring Device	de	[GetPoring] Regentropfen-Pudelng-Gerät
+[GetPoring] Raindrop Poodle Poring Device	es	[GetPoring] Poring Caniche Gota de Lluvia Dispositivo
+[GetPoring] Raindrop Poodle Poring Device	fr	[GetPoring] Appareil Poring Caniche Goutte de Pluie
+[GetPoring] Raindrop Poodle Poring Device	th	[Get Poring] Raindrop Poodlering Device
+[GetPoring] Raindrop Poodle Poring Device	tr	[GetPoring] Yağmur Damlası Finoring Cihazı
+[GetPoring] Red Kiwiring Device	de	[GetPoring] Rotes Kiwiring-Gerät
+[GetPoring] Red Kiwiring Device	es	[GetPoring] Kiwiring Rojo Dispositivo
+[GetPoring] Red Kiwiring Device	fr	[GetPoring] Appareil Kiwiring Rouge
+[GetPoring] Red Kiwiring Device	th	[Get Poring] Red Kiwiring Device
+[GetPoring] Red Kiwiring Device	tr	[GetPoring] Kırmızı Kiwiring Cihazı
+[GetPoring] Roasted Nutsring Device	de	[GetPoring] Geröstetes Nussring-Gerät
+[GetPoring] Roasted Nutsring Device	es	[GetPoring] Cacahuering Tostado Dispositivo
+[GetPoring] Roasted Nutsring Device	fr	[GetPoring] Appareil Noixring Grillé
+[GetPoring] Roasted Nutsring Device	th	[Get Poring] Roasted Nutsring Device
+[GetPoring] Roasted Nutsring Device	tr	[GetPoring] Kavrulmuş Fıstıkçık Cihazı
+[GetPoring] Sheep Poodle Poring Device	de	[GetPoring] Schaf-Pudelng-Gerät
+[GetPoring] Sheep Poodle Poring Device	es	[GetPoring] Poring Caniche Oveja Dispositivo
+[GetPoring] Sheep Poodle Poring Device	fr	[GetPoring] Appareil Poring Caniche Mouton
+[GetPoring] Sheep Poodle Poring Device	th	[Get Poring] Sheep Poodlering Device
+[GetPoring] Sheep Poodle Poring Device	tr	[GetPoring] Koyun Finoring Cihazı
+[GetPoring] Snowberry Parfait Nyang Device	de	[GetPoring] Schneebeeren-Parfait Nyang-Gerät
+[GetPoring] Snowberry Parfait Nyang Device	es	[GetPoring] Parfait Nyang de Fresa Nevada Dispositivo
+[GetPoring] Snowberry Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang Symphorine
+[GetPoring] Snowberry Parfait Nyang Device	th	[Get Poring] Snowberry Parfait Nyang Device
+[GetPoring] Snowberry Parfait Nyang Device	tr	[GetPoring] Kar Çileği Parfe Nyang Cihazı
 [GetPoring] Snowring Device	de	[GetPoring] Schneering-Gerät
 [GetPoring] Snowring Device	es	[GetPoring] Snowring Dispositivo
 [GetPoring] Snowring Device	fr	[GetPoring] Appareil Neigering
 [GetPoring] Snowring Device	th	[Get Poring] Snowring Device
 [GetPoring] Snowring Device	tr	[GetPoring] Karing Cihazı
+[GetPoring] Soda Parfait Nyang Device	de	[GetPoring] Soda-Parfait Nyang-Gerät
+[GetPoring] Soda Parfait Nyang Device	es	[GetPoring] Parfait Nyang de Soda Dispositivo
+[GetPoring] Soda Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang Soda
+[GetPoring] Soda Parfait Nyang Device	th	[Get Poring] Soda Parfait Nyang Device
+[GetPoring] Soda Parfait Nyang Device	tr	[GetPoring] Soda Parfering Cihazı
+[GetPoring] Spicy Banarina Device	de	[GetPoring] Scharfe Banarina-Gerät
+[GetPoring] Spicy Banarina Device	es	[GetPoring] Banarina Picante Dispositivo
+[GetPoring] Spicy Banarina Device	fr	[GetPoring] Appareil Banarina Épicé
+[GetPoring] Spicy Banarina Device	th	[Get Poring] Spicy Banarina Device
+[GetPoring] Spicy Banarina Device	tr	[GetPoring] Acılı Banarina Cihazı
 [GetPoring] Sporeing Device	de	[GetPoring] Sporeing-Gerät
 [GetPoring] Sporeing Device	es	[GetPoring] Sporeing Dispositivo
 [GetPoring] Sporeing Device	fr	[GetPoring] Appareil Sporeing
-[GetPoring] Sporeing Device	th	[GetPoring] Sporing Device
+[GetPoring] Sporeing Device	th	[Get Poring] Sporing Device
 [GetPoring] Sporeing Device	tr	[GetPoring] Sporing Cihazı
+[GetPoring] Sunset Withering Device	de	[GetPoring] Sonnenuntergang-Verwittering-Gerät
+[GetPoring] Sunset Withering Device	es	[GetPoring] Marchitín del Atardecer Dispositivo
+[GetPoring] Sunset Withering Device	fr	[GetPoring] Appareil Flétring Coucher de Soleil
+[GetPoring] Sunset Withering Device	th	[Get Poring] Sunset Withering Device
+[GetPoring] Sunset Withering Device	tr	[GetPoring] Gün Batımı Solguncuk Cihazı
+[GetPoring] Sweetheart Kapparing Device	de	[GetPoring] Liebstes Kapparing-Gerät
+[GetPoring] Sweetheart Kapparing Device	es	[GetPoring] Kapparing Enamorado Dispositivo
+[GetPoring] Sweetheart Kapparing Device	fr	[GetPoring] Appareil Kapparing d'Amour
+[GetPoring] Sweetheart Kapparing Device	th	[Get Poring] Sweetheart Kapparing Device
+[GetPoring] Sweetheart Kapparing Device	tr	[GetPoring] Sevgili Amcaring Cihazı
 [GetPoring] Takoring Device	de	[GetPoring] Takoring-Gerät
 [GetPoring] Takoring Device	es	[GetPoring] Takoring Dispositivo
 [GetPoring] Takoring Device	fr	[GetPoring] Appareil Takoring
 [GetPoring] Takoring Device	th	[Get Poring] Takoring Device
 [GetPoring] Takoring Device	tr	[GetPoring] Ahtaporing Cihazı
+[GetPoring] Toadstool Sporing Device	de	[GetPoring] Giftpilz-Sporing-Gerät
+[GetPoring] Toadstool Sporing Device	es	[GetPoring] Sporing de Seta Venenosa Dispositivo
+[GetPoring] Toadstool Sporing Device	fr	[GetPoring] Appareil Sporering Champignon Vénéneux
+[GetPoring] Toadstool Sporing Device	th	[Get Poring] Toadstool Sporing Device
+[GetPoring] Toadstool Sporing Device	tr	[GetPoring] Zehirli Mantar Sporing Cihazı
+[GetPoring] Toxic Baphoring Jr. Device	de	[GetPoring] Giftiger Baphoring Jr.-Gerät
+[GetPoring] Toxic Baphoring Jr. Device	es	[GetPoring] Baphoring Jr. Tóxico Dispositivo
+[GetPoring] Toxic Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr. Toxique
+[GetPoring] Toxic Baphoring Jr. Device	th	[Get Poring] Toxic Baphoring Jr. Device
+[GetPoring] Toxic Baphoring Jr. Device	tr	[GetPoring] Zehirli Baphoring Jr. Cihazı
+[GetPoring] Toxic Zombiring Device	de	[GetPoring] Giftiges Zombiring-Gerät
+[GetPoring] Toxic Zombiring Device	es	[GetPoring] Zombiring Tóxico Dispositivo
+[GetPoring] Toxic Zombiring Device	fr	[GetPoring] Appareil Zombiring Toxique
+[GetPoring] Toxic Zombiring Device	th	[Get Poring] Toxic Zombiring Device
+[GetPoring] Toxic Zombiring Device	tr	[GetPoring] Zehirli Zombiring Cihazı
 [GetPoring] Trapring Device	de	[GetPoring] Trapring-Gerät
 [GetPoring] Trapring Device	es	[GetPoring] Trapring Dispositivo
 [GetPoring] Trapring Device	fr	[GetPoring] Appareil Trapring
@@ -16840,6 +17570,36 @@ Zweihander	es	Zweihänder
 [GetPoring] UFOring Device	fr	[GetPoring] Appareil OVNiring
 [GetPoring] UFOring Device	th	[Get Poring] UFOring Device
 [GetPoring] UFOring Device	tr	[GetPoring] UFOring Cihazı
+[GetPoring] Ube Nutsring Device	de	[GetPoring] Lila-Süßkartoffel-Nussring-Gerät
+[GetPoring] Ube Nutsring Device	es	[GetPoring] Cacahuering de Boniato Morado Dispositivo
+[GetPoring] Ube Nutsring Device	fr	[GetPoring] Appareil Noixring Patate Douce Violette
+[GetPoring] Ube Nutsring Device	th	[Get Poring] Ube Nutsring Device
+[GetPoring] Ube Nutsring Device	tr	[GetPoring] Mor Tatlı Patates Fıstıkçık Cihazı
+[GetPoring] Unripe Banarina Device	de	[GetPoring] Unreifes Banarina-Gerät
+[GetPoring] Unripe Banarina Device	es	[GetPoring] Banarina Inmaduro Dispositivo
+[GetPoring] Unripe Banarina Device	fr	[GetPoring] Appareil Banarina Pas Mûr
+[GetPoring] Unripe Banarina Device	th	[Get Poring] Unripe Banarina Device
+[GetPoring] Unripe Banarina Device	tr	[GetPoring] Ham Banarina Cihazı
+[GetPoring] Uranus UFOring Device	de	[GetPoring] Uranus-UFO-Ring-Gerät
+[GetPoring] Uranus UFOring Device	es	[GetPoring] UFOring de Urano Dispositivo
+[GetPoring] Uranus UFOring Device	fr	[GetPoring] Appareil OVNiring Uranus
+[GetPoring] Uranus UFOring Device	th	[Get Poring] Uranus UFOring Device
+[GetPoring] Uranus UFOring Device	tr	[GetPoring] Uranüs UFOring Cihazı
+[GetPoring] Verdant Baphoring Jr. Device	de	[GetPoring] Sattgrüner Baphoring Jr.-Gerät
+[GetPoring] Verdant Baphoring Jr. Device	es	[GetPoring] Baphoring Jr. Frondoso Dispositivo
+[GetPoring] Verdant Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr. Verdoyant
+[GetPoring] Verdant Baphoring Jr. Device	th	[Get Poring] Verdant Baphoring Jr. Device
+[GetPoring] Verdant Baphoring Jr. Device	tr	[GetPoring] Yemyeşil Baphoring Jr. Cihazı
+[GetPoring] Void Baby Ruchi Device	de	[GetPoring] Leeren-Baby-Ruchi-Gerät
+[GetPoring] Void Baby Ruchi Device	es	[GetPoring] Bebé Deviruchi del Vacío Dispositivo
+[GetPoring] Void Baby Ruchi Device	fr	[GetPoring] Appareil Bébé Ruchi du Vide
+[GetPoring] Void Baby Ruchi Device	th	[Get Poring] Void Baby Deviruchi Device
+[GetPoring] Void Baby Ruchi Device	tr	[GetPoring] Boşluk Bebek Ruchi Cihazı
+[GetPoring] Wasabi Takoring Device	de	[GetPoring] Wasabi-Takoring-Gerät
+[GetPoring] Wasabi Takoring Device	es	[GetPoring] Takoring de Wasabi Dispositivo
+[GetPoring] Wasabi Takoring Device	fr	[GetPoring] Appareil Takoring Wasabi
+[GetPoring] Wasabi Takoring Device	th	[Get Poring] Wasabi Takoring Device
+[GetPoring] Wasabi Takoring Device	tr	[GetPoring] Wasabi Ahtaporing Cihazı
 [GetPoring] Withering Device	de	[GetPoring] Verwelking-Gerät
 [GetPoring] Withering Device	es	[GetPoring] Withering Dispositivo
 [GetPoring] Withering Device	fr	[GetPoring] Appareil Flétring

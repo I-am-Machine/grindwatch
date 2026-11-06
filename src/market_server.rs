@@ -1510,6 +1510,116 @@ fn feed_resend(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("PRAGMA user_version = 9;").map_err(|e| e.to_string())
 }
 
+/// Copy of the database before the items got the names of the client's list of 06.11.2026, and
+/// the list of what changed.
+const CLIENT_ITEMS_BACKUP: &str = "markt-vor-clientitems.sqlite";
+pub const CLIENT_ITEMS_REPORT: &str = "markt-clientitems.txt";
+
+/// What version 10 does with the offers of an item (see [`client_items`]).
+#[derive(Debug, PartialEq)]
+enum ClientItem {
+    /// Under this name of the client, with the item window the gear needs.
+    Renamed(String),
+    /// No item of the game: the offers go.
+    Unknown,
+}
+
+/// What version 10 does with the offers kept under `item` (`None`: nothing). The client's
+/// Hunter’s Cape (a garment, new with the patch of 29.10.2026) went in as "Hunter's Cap": a hat
+/// of the NPC price table that Ragnarok Zero does not have, a letter off (`loot::Prices::game_item`
+/// up to 1.3.274); players name their stores "Hunter's Cape …", and the options of these pieces
+/// are a garment's (FLEE, MHP, "Damage Taken from … Monsters"). Items stored under the NPC
+/// table's spelling because the client's list here did not have them yet go under the client's
+/// ("Costume Ghost Bat" is "[Costume] Ghost Bat"). A name that is neither the client's nor a
+/// crafted piece's ("Elemental Converter", "Concentration I") is no item of the game.
+fn client_item(item: &str, db: &Prices) -> Option<ClientItem> {
+    let (refine, rest) = market::split_refine(item);
+    let refine = refine.filter(|r| *r > 0).map_or(String::new(), |r| format!("+{r} "));
+    if rest.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>() == "hunterscap" {
+        return Some(ClientItem::Renamed(format!("{refine}Hunter’s Cape")));
+    }
+    match canonical_item(item, db) {
+        Some(name) if name != item => Some(ClientItem::Renamed(name)),
+        Some(_) => None,
+        None if market::crafted_from_name(item, &|n| db.exact_game_item(n)).is_some() => None,
+        None => Some(ClientItem::Unknown),
+    }
+}
+
+/// Version 10: the offers kept up to 1.3.274 under names of the NPC price table that the client
+/// does not show go under the client's names (`client_item`), and the offers of an item renamed so
+/// that is gear needing its item window (`gear::bare` aside) stay only with the window read: with
+/// options read they count as read (like `gear_needs_window`), the rest of a vending store goes. On
+/// 06.11.2026: 290 offers of "Hunter's Cap", 137 of them without the window, and two of "Costume
+/// Ghost Bat" without it; six offers of names no item has. Once, with a copy of the database
+/// before (`markt-vor-clientitems.sqlite`); `markt-clientitems.txt` lists what changed.
+fn client_items(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 10 {
+        return Ok(());
+    }
+    let items: Vec<String> = conn
+        .prepare("SELECT DISTINCT item FROM obs ORDER BY item")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let db = Prices::embedded();
+    let plan: Vec<(String, ClientItem)> = items.into_iter().filter_map(|old| client_item(&old, &db).map(|what| (old, what))).collect();
+    if !plan.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(CLIENT_ITEMS_BACKUP);
+        if !backup.exists() && path.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut report = String::new();
+        let (mut moved, mut windowless, mut unknown) = (0usize, 0usize, 0usize);
+        for (old, what) in &plan {
+            match what {
+                ClientItem::Renamed(new) => {
+                    let key = new.to_lowercase();
+                    // The offers under the new name already go first, then the rest is renamed.
+                    let twice = tx
+                        .execute(
+                            "DELETE FROM obs WHERE item = ?1 AND EXISTS (SELECT 1 FROM obs o WHERE o.id != obs.id AND o.item_key = ?2 AND o.kind = obs.kind AND o.price = obs.price
+                                 AND o.map = obs.map AND o.server = obs.server AND o.shop = obs.shop AND o.merchant = obs.merchant AND o.hour = obs.hour AND o.piece = obs.piece)",
+                            params![old, key],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let m = tx.execute("UPDATE obs SET item = ?1, item_key = ?2 WHERE item = ?3", params![new, key, old]).map_err(|e| e.to_string())?;
+                    let mut gone = 0;
+                    if crate::gear::is_gear(new) && !crate::gear::bare(new) {
+                        tx.execute("UPDATE obs SET checked = 1 WHERE item_key = ?1 AND kind = 0 AND checked = 0 AND affixes != ''", params![key]).map_err(|e| e.to_string())?;
+                        gone = tx.execute("DELETE FROM obs WHERE item_key = ?1 AND kind = 0 AND checked = 0", params![key]).map_err(|e| e.to_string())?;
+                    }
+                    tx.execute("UPDATE items SET item = ?1 WHERE item_key = ?2", params![new, key]).map_err(|e| e.to_string())?;
+                    report.push_str(&format!("{old};{new};{};{twice};{gone}\r\n", m - gone));
+                    (moved, windowless) = (moved + m - gone, windowless + gone);
+                }
+                ClientItem::Unknown => {
+                    let g = tx.execute("DELETE FROM obs WHERE item = ?1", params![old]).map_err(|e| e.to_string())?;
+                    report.push_str(&format!("{old};kein Item des Spiels;0;0;{g}\r\n"));
+                    unknown += g;
+                }
+            }
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, 0, 0 FROM obs GROUP BY item_key;
+             DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let head = format!(
+            "Items mit den Namen des Clients am {} ({} Items, {moved} Einträge umbenannt, {windowless} Ausrüstung ohne Itemfenster und {unknown} ohne Item des Spiels herausgenommen, vorher gesichert in {CLIENT_ITEMS_BACKUP}):\r\nItem vorher;Item jetzt;Einträge umbenannt;schon unter dem neuen Namen da;ohne Itemfenster oder Item herausgenommen\r\n",
+            chrono::Local::now().format("%d.%m.%Y %H:%M"),
+            plan.len()
+        );
+        let _ = std::fs::write(dir.join(CLIENT_ITEMS_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 10;").map_err(|e| e.to_string())
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Db, String> {
         if let Some(dir) = path.parent() {
@@ -1599,6 +1709,7 @@ impl Db {
         crafted_names(&conn, path)?;
         game_spellings(&conn, path)?;
         feed_resend(&conn)?;
+        client_items(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -5086,8 +5197,8 @@ mod tests {
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
-        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names, 9 for the sites.
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names, 9 for the sites, 10 for the client's names.
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -6234,7 +6345,7 @@ mod tests {
         let report = std::fs::read_to_string(path.with_file_name(CRAFTED_REPORT)).unwrap();
         assert!(report.contains("(3 umbenannt, 2 herausgenommen,"), "{report}");
         assert!(report.contains("Embryo;Hergestellt von Nameless;herausgenommen (Hersteller vom Spiel noch nicht geladen);"), "{report}");
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -6283,6 +6394,7 @@ mod tests {
         }
         assert_eq!(db.item_name("Costume Pig Nose").unwrap().as_deref(), Some("[Costume] Pig Nose"));
         assert_eq!(db.item_name("Royal Jelly").unwrap(), None);
+        assert!(!path.with_file_name(CLIENT_ITEMS_BACKUP).exists(), "nothing for version 10 to do");
         assert!(path.with_file_name(SPELLING_BACKUP).exists());
         let report = std::fs::read_to_string(path.with_file_name(SPELLING_REPORT)).unwrap();
         assert!(report.contains("(3 Items, 3 Einträge umbenannt, 1 schon unter dem neuen Namen da und herausgenommen,"), "{report}");
@@ -6293,7 +6405,113 @@ mod tests {
         // Once: a database at version 8 stays as it is.
         let db = Db::open(&path).unwrap();
         assert_eq!(db.count(), 5);
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The client's Hunter’s Cape (a garment, new with the patch of 29.10.2026) went in up to
+    /// 1.3.274 as the NPC list's "Hunter's Cap", a hat Ragnarok Zero does not have, and so without
+    /// the item window a garment needs. Once: the pieces with their options read go under the
+    /// client's name and count as read, those without the window go (a buying store's row needs
+    /// none); so do a costume the client's list did not have yet, kept in the NPC list's spelling
+    /// without its window, and names no item of the game has. Crafted pieces and items of the
+    /// client stay as they are, the sites hear of every change.
+    #[test]
+    fn offers_under_names_the_client_does_not_have_get_the_clients() {
+        let path = temp_db("clientitems");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let db = Db::open(&path).unwrap();
+        // Item, kind, price, options, read with the window.
+        let rows = [
+            ("Hunter's Cap", 0, 4_000_000, "", false),
+            ("Hunter's Cap", 0, 8_500_000, "MHP +169 | FLEE +13", false),
+            ("Hunter's Cap", 0, 10_000_000, "MHP +183 | FLEE +15 | Damage Taken from Formless Monsters -6%", true),
+            ("Hunter's Cap", 1, 900_000, "", false),
+            ("+7 Hunter's Cap", 0, 14_888_888, "MHP +217 | Variable Casting Time -9%", false),
+            ("Costume Ghost Bat", 0, 10_000_000, "", false),
+            ("Elemental Converter", 0, 19_999, "", false),
+            ("Concentration I", 0, 1_600, "", false),
+            ("AlixFey's Embryo", 0, 450_000, "", false),
+            ("Elunium", 0, 80_000, "", false),
+            ("+7 Jur", 0, 2_000_000, "", false),
+        ];
+        for (item, kind, price, affixes, checked) in rows {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, affixes, checked)
+                     VALUES (?1, ?2, ?3, ?4, 'prontera market street', ?5, ?6, ?5, ?7, 'Cydix', ?8, ?9)",
+                    params![item, item.to_lowercase(), kind, price, now - 100, (now - 100) / 3600, INSTALL, affixes, checked],
+                )
+                .unwrap();
+        }
+        db.conn.execute_batch("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, COUNT(*), MAX(seen_at) FROM obs GROUP BY item_key;").unwrap();
+        let fed: i64 = db.conn.query_row("SELECT max(seq) FROM feed", [], |r| r.get(0)).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 9;").unwrap();
+        client_items(&db.conn, &path).unwrap();
+        let kept: Vec<(String, String, i64, i64, bool)> = db
+            .conn
+            .prepare("SELECT item, item_key, kind, price, checked FROM obs ORDER BY price")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let row = |item: &str, kind: i64, price: i64, checked: bool| (item.to_string(), item.to_lowercase(), kind, price, checked);
+        assert_eq!(
+            kept,
+            [
+                row("Elunium", 0, 80_000, false),
+                row("AlixFey's Embryo", 0, 450_000, false),
+                row("Hunter’s Cape", 1, 900_000, false),
+                row("+7 Jur", 0, 2_000_000, false),
+                row("Hunter’s Cape", 0, 8_500_000, true),
+                row("Hunter’s Cape", 0, 10_000_000, true),
+                row("+7 Hunter’s Cape", 0, 14_888_888, true),
+            ]
+        );
+        let listed: Vec<(String, i64)> = db.conn.prepare("SELECT item, count FROM items ORDER BY item").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let entry = |item: &str, n: i64| (item.to_string(), n);
+        assert_eq!(listed, [entry("+7 Hunter’s Cape", 1), entry("+7 Jur", 1), entry("AlixFey's Embryo", 1), entry("Elunium", 1), entry("Hunter’s Cape", 3)]);
+        // Four renamed, four gone (the window-less cape and costume, the two names of no item).
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM feed WHERE seq > ?1", params![fed], |r| r.get::<_, i64>(0)).unwrap(), 4 + 4);
+        for asked in ["Hunter’s Cape", "Hunter's Cape", "hunter's cape"] {
+            assert_eq!(db.item_name(asked).unwrap().as_deref(), Some("Hunter’s Cape"), "{asked}");
+        }
+        assert_eq!(db.item_name("Hunter's Cap").unwrap(), None);
+        assert!(path.with_file_name(CLIENT_ITEMS_BACKUP).exists());
+        let report = std::fs::read_to_string(path.with_file_name(CLIENT_ITEMS_REPORT)).unwrap();
+        assert!(report.contains("(5 Items, 4 Einträge umbenannt, 2 Ausrüstung ohne Itemfenster und 2 ohne Item des Spiels herausgenommen,"), "{report}");
+        assert!(report.contains("Hunter's Cap;Hunter’s Cape;3;0;1\r\n"), "{report}");
+        assert!(report.contains("+7 Hunter's Cap;+7 Hunter’s Cape;1;0;0\r\n"), "{report}");
+        assert!(report.contains("Costume Ghost Bat;[Costume] Ghost Bat;0;0;1\r\n"), "{report}");
+        assert!(report.contains("Elemental Converter;kein Item des Spiels;0;0;1\r\n"), "{report}");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        // Once: a database at version 10 stays as it is.
+        db.conn.execute("UPDATE obs SET item = 'Hunter''s Cap', item_key = 'hunter''s cap' WHERE price = 900000", []).unwrap();
+        client_items(&db.conn, &path).unwrap();
+        assert_eq!(db.count(), 7);
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM obs WHERE item = 'Hunter''s Cap'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A tracker of 1.3.274 or older still sends the client's Hunter’s Cape as "Hunter's Cap", a
+    /// name only the NPC price table has: the server keeps no offer under it. The cape itself
+    /// is gear and needs its item window.
+    #[test]
+    fn a_name_only_the_npc_list_has_is_refused() {
+        let path = temp_db("npconly");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let mut cap = o("Hunter's Cap", 4_000_000, StoreKind::Vending, 30);
+        cap.affixes = vec!["MHP +169".into(), "FLEE +13".into()];
+        let mut bare = o("Hunter's Cape", 3_000_000, StoreKind::Vending, 30);
+        bare.checked = false;
+        let rep = db.insert(INSTALL, &[cap, bare, o("Hunter's Cape", 5_000_000, StoreKind::Vending, 30)], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 2));
+        let kept: Vec<(String, i64)> = db.conn.prepare("SELECT item, price FROM obs").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(kept, [("Hunter’s Cape".to_string(), 5_000_000)]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -6624,7 +6842,7 @@ mod tests {
         assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
         assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -7751,7 +7969,7 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let again = db.feed_after(4, 10).unwrap();
         assert_eq!(again.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.item.clone()))).collect::<Vec<_>>(), [(5, 1, Some("Elunium".to_string())), (7, 3, Some("Phracon".to_string()))]);
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(db.feed_waiting(7).unwrap(), 0, "once");

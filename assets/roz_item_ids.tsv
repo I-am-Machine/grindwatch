@@ -38,16 +38,16 @@ Abyss Scroll Box	201097
 Abyss Scroll Box (10)	201098
 Account Death Penalty Buff	23465
 Account Death Penalty Buff - 7 Days	23693
-Account Death Penalty Buff Box	17917,200881
-Account Death Penalty Buff Box - 7 Days	17954,200912
+Account Death Penalty Buff Box	17917,200881,201168
+Account Death Penalty Buff Box - 7 Days	17954,200912,201199
 Account Drop Rate Buff	23464
 Account Drop Rate Buff - 7 Days	23694
-Account Drop Rate Buff Box	17916,200880
-Account Drop Rate Buff Box - 7 Days	17955,200911
+Account Drop Rate Buff Box	17916,200880,201167
+Account Drop Rate Buff Box - 7 Days	17955,200911,201198
 Account EXP Buff	23463
 Account EXP Buff - 7 Days	23695
-Account EXP Buff Box	17915,200879
-Account EXP Buff Box - 7 Days	17956,200910
+Account EXP Buff Box	17915,200879,201166
+Account EXP Buff Box - 7 Days	17956,200910,201197
 Account Storage Expansion Buff	23681
 Account Storage Expansion Buff - 7 Days	23692
 Account Storage Expansion Buff Box	17937
@@ -88,7 +88,7 @@ Adventurer's Suit	450311,450318
 Aerial	5011
 Agate	7291
 Agi Up Potion	102891,107045
-Agi Up Potion 10ea Box	200898
+Agi Up Potion 10ea Box	200898,201185
 Ahura Mazdah	2199
 Al Noma's Relic Box	1003223
 Alarm Card	4244
@@ -100,7 +100,7 @@ Alchemist Guild Chain	16081
 Alcohol	970
 Alcohol Creation Guide	7127
 Ale's Blessing	23608,107043
-Ale's Blessing 10ea Box	200896
+Ale's Blessing 10ea Box	200896,201183
 Alice Card	4253
 Alice Wig	19356
 Alice's Apron	7047
@@ -304,7 +304,7 @@ Beanie	5076
 Bear Package A	105657
 Bear's Footskin	948
 Bearfoot Special	12073
-Beauty Coupon Box	200899
+Beauty Coupon Box	200899,201186
 Bee Sting	939
 Beef Head	6254
 Beetle King Card	4307
@@ -319,6 +319,7 @@ Bill of Birds	925
 Billow	7091
 Binoculars	2296
 Biotite	7297
+Bird Missile Card	300734
 Biretta	2216,2217
 Bitter Herb	621
 Black Dyestuffs	983
@@ -340,6 +341,7 @@ Blessing of Exorcism	108165
 Blessing of Yggdrasil	23481,23543
 Blessing of Yggdrasil - 3 Days	102203
 Blessing of Yggdrasil - 7 Days	23737
+Blessing of the Clock Tower	108204
 Blood Flavored Soda	12099
 Bloody Axe	1363
 Bloody Edge	7024
@@ -352,7 +354,7 @@ Blue Hairband	5052
 Blue Herb	510
 Blue Potion	505
 Boarding Halter Box	101139,105903
-Boarding Halter Box - 30 Days	200906
+Boarding Halter Box - 30 Days	200906,201193
 Bomb Wick	2279
 Bomber Steak	12043
 Bone Helm	5017,5162
@@ -368,6 +370,7 @@ Book of Mother Earth	1554
 Book of the Apocalypse	1557
 Book of the Blazing Sun	1555
 Book of the Devil	642
+Bookmark of Memories	7015
 Boost: Acid Bomb Lv.1	1000037
 Boost: Arrow Vulcan Lv.1	1000049
 Boost: Blitz Beat Lv.1	1000046
@@ -422,9 +425,10 @@ Broken Sword	7110
 Brooch	2605
 Brown Root	7188
 Bubble Gum	12210,14873
-Bubble Gum 5ea Box	13607,200916
+Bubble Gum 5ea Box	13607,200916,201203
 Buckler	460059,460069
-Budget Pack I	201112
+Budget Pack I	201112,201229
+Budget Pack II	201161,201237
 Bug Leg	1042
 Bulb Band	5034
 Bulk Buyer Shop License	6377
@@ -458,7 +462,7 @@ Celestial Package A	105564
 Chain	1519,590071,590075
 Chain Mail	450310,450323
 Challenge Drink	23605,107040
-Challenge Drink 10ea Box	200893
+Challenge Drink 10ea Box	200893,201180
 Chaos Jellostone	25473
 Character Name Change Coupon	12790
 Character Slot Expansion Card	103307
@@ -501,12 +505,13 @@ Cloak	480381,480386
 Clock Card	4299
 Clock Casket	19357
 Clock Hands	1095
+Clock Tower Gear	108494
 Clock Tower Key	7026
 Clock Tower Manager Headphones	19333
 Clothing Dye Coupon	6046
-Clothing Dye Coupon Box	200900
+Clothing Dye Coupon Box	200900,201187
 Clothing Dye Coupon II	6047
-Clothing Dye Coupon II Box	200901
+Clothing Dye Coupon II Box	200901,201188
 Clover	705
 Clown Nose	2262
 Club	1501,590072
@@ -537,7 +542,7 @@ Correlation Between Magic and Power	1000646
 Corsair	5019
 Costume Binding Injector	1002169
 Costume Change Ticket	6959
-Costume Change Ticket Box	201110
+Costume Change Ticket Box	201110,201228
 Costume Enchant Stone (Garment) Box	104672
 Costume Enchant Stone (Garment) Box A	105912
 Costume Enchant Stone (Lower) Box	104673
@@ -554,7 +559,7 @@ Costume Shiba Inu	19291
 Costume Sparkler Fountain (Bound)	401127
 Costume Straight Long Box	200998
 Costume Unbinding Injector	1002168
-Costume Unbinding Injector Box	200889
+Costume Unbinding Injector Box	200889,201176
 Cotton Shirt	2301,2302
 Counteragent	973
 Crab Card	4153
@@ -598,6 +603,7 @@ Crystal Wrapped in Flames	1002446
 Crystal of Blue Light	25475
 Cultish Masque	1045
 Culture Gift Box A	200732
+Curse of the Clock Tower	108205
 Cursed Arrow	1761
 Cursed Emerald	25457
 Cursed Emerald Earring	28568
@@ -742,21 +748,21 @@ Enchant Stone Craft Box A	105520
 Enchant Stone Craft Box B	105913
 Encyclopedia	1564
 Enriched Abrasive	102892,107044
-Enriched Abrasive 10ea Box	200897
+Enriched Abrasive 10ea Box	200897,201184
 Enriched Elunium	7619
 Enriched Elunium 10ea Box	200268
-Enriched Elunium Box (10)	201076
+Enriched Elunium Box (10)	201076,201222
 Enriched Elunium Package	201091
 Enriched Oridecon	7620
 Enriched Oridecon 10ea Box	200267
-Enriched Oridecon Box (10)	201077
+Enriched Oridecon Box (10)	201077,201223
 Enriched Oridecon Package	201092
 Erupting Flame Katar	610067
 Erzsebet Card	27271
 Essence of Blue Flame	23686
-Essential Package	17898,200878
+Essential Package	17898,200878,201165
 Essential Package - 3 Days	200280
-Essential Package - 7 Days	17957,200909
+Essential Package - 7 Days	17957,200909,201196
 Evil Bone Wand	1615
 Evil Druid Card	4141
 Evil Horn	923
@@ -791,9 +797,11 @@ Fancy Coral Reef	25507
 Fancy Flower	2207
 Fang	1063
 Fashion Connoisseur Pack	201141
+Fashion Connoisseur Pack II	201160,201236
 Fashion Wig	10005
 Fashionable Glasses	5047
 Fashionista Pack	201140
+Fashionista Pack II	201159,201235
 Fate Package	106055
 Fatty Chubby Earthworm	632
 Feather	949
@@ -902,6 +910,7 @@ Fruit Mix	12063
 Fur Seal Card	4312
 Furseal Cell	1000656
 Gakkung Bow	700084,700088
+Galactor Army Card	300733
 Galapago Card	4152
 Galapago Cell	1000655
 Galbi	12022
@@ -916,13 +925,22 @@ Garment Package D	200643
 Garment Package E	200644
 Garnet	718
 Gas Mask	5005
+Gatchaman Card	300732
+Gatchaman Collaboration Package I	200831
+Gatchaman Collaboration Package II	200832
+Gatchaman Costume Selection Scroll I	106300
+Gatchaman Costume Selection Scroll II	106301
 Geek Glasses	2243
 Gem Poring Card	300938
 Gemmed Sallet	2230,2231
 Gemstone	7300
+General’s Cape	480999
 Gentleman's Staff	1629
 Ghost Bandana	2274
 Ghost Free Charm	6656
+Ghostly Scroll	108434
+Ghostly Scroll 10 Box	201155,201231
+Ghostly Scroll Box	201154,201230
 Ghostring Card	4047
 Ghoul Card	4110
 Giant Band Aid	5063
@@ -969,6 +987,7 @@ Golden Mace	1524
 Golden Roasted Apple	11554
 Golden Thief Bug Card	27153
 Golem Card	4072
+Gorgeous Feather	105668
 Grain	577
 Grampa Beard	2241
 Grand Circlet	5007
@@ -995,7 +1014,7 @@ Ground Petite Egg Lv.1	313624
 Ground Petite Egg Lv.2	313625
 Grove Card	4377
 Growth Elixir	105743
-Growth Elixir 5ea Box	200915
+Growth Elixir 5ea Box	200915,201202
 Growth Elixir Package	201088
 Growth Potion 5ea Box	200779
 Guard	460058,460068
@@ -1018,17 +1037,17 @@ Guitar	570055,570061
 Gullinbursti Card	4164
 Gumoongoh	570060,570085
 Gym Membership Card	1001207
-Gym Membership Card Box	200271,200930
+Gym Membership Card Box	200271,200930,201217
 Gym Membership Package	201084
 HD Bradium	1001210
-HD Bradium 10ea Box	200884
+HD Bradium 10ea Box	200884,201171
 HD Carnium	1001209
-HD Carnium 10ea Box	200885
+HD Carnium 10ea Box	200885,201172
 HD Elunium	1001206
-HD Elunium 10ea Box	200882
+HD Elunium 10ea Box	200882,201169
 HD Elunium Package	201089
 HD Oridecon	1001205
-HD Oridecon 10ea Box	200883
+HD Oridecon 10ea Box	200883,201170
 HD Oridecon Package	201090
 HIT +1	4884
 HIT Stone (Lower)	6644
@@ -1062,13 +1081,14 @@ Headset	5001
 Healing Potion	1000661
 Heart Hairpin	5041
 Heavenly Fruit Juice	12094
+Heavy Feather	105667
 Heavy Guild Coin Pouch	100110
 Hellfire	1471
 Helm	2228,2229
 Her Heart	659
 Herb Marinade Beef	12044
 Heroic Emblem	968
-Hidden World Key Gift Box	200628,200888
+Hidden World Key Gift Box	200628,200888,201175
 Hidden World Pouch	200720
 High Heels	2409
 High Orc Card	4322
@@ -1111,6 +1131,7 @@ Hunter Fly Egg	9008
 Hunter Fly Egg Lv.1	313596
 Hunter Fly Egg Lv.2	313597
 Hunter Guild Gakkung Bow	18169
+Hunter’s Cape	481000
 Hwergelmir's Tonic	12095
 Hydra Card	4035
 INT +1	4710
@@ -1152,7 +1173,7 @@ Insight Lv.5	104586
 Insight Lv.6	104587
 Invent Expand Package	201085
 Inventory Expansion Coupon	25792
-Inventory Expansion Coupon Box	200264,200931
+Inventory Expansion Coupon Box	200264,200931,201218
 Iron	998
 Iron Arrow	1770
 Iron Arrow Quiver	12005
@@ -1176,8 +1197,10 @@ Jellopy	909
 Jellopy Fragment Box	23649
 Jeniffer Card	27272
 Jeremy's Beauty Coupon	6707
+Jeremy's Beauty Coupon Box	201158,201234
 Jeremy's Beauty Coupon II	25736
 Jeremy's Beauty Coupon III	1002432
+Jeremy's Beauty Coupon Selection Box	108435
 Jewel Crown	5002
 Job Package A	200756
 Job Package B	200757
@@ -1190,8 +1213,8 @@ Jur	610061,610066
 KUSO Package A	105808
 Kafra Cart Free Ticket	7061
 Kafra Storage Bell	23648
-Kafra Storage Bell Box	17921,200907
-Kafra Storage Bell Box - 7 Days	200913
+Kafra Storage Bell Box	17921,200907,201194
+Kafra Storage Bell Box - 7 Days	200913,201200
 Kafra Warp Free Ticket	7060
 Karvodailnirol	972
 Katana	1116,600048,600050
@@ -1268,7 +1291,7 @@ Lemon Dyestuffs	976
 Lesser Growth Potion	23142
 Letter from D	1000650
 Life Insurance	12209,23613
-Life Insurance 10ea Box	200903
+Life Insurance 10ea Box	200903,201190
 Light Epsilon	1366
 Lime Green Point	6363
 Liquid Wrapped in Flames	1002448
@@ -1402,7 +1425,7 @@ Medusa Card	4124
 Megalith Card	4200
 Megalodon Card	4067
 Megaphone	12221
-Megaphone 10ea Box	200905
+Megaphone 10ea Box	200905,201192
 Melon	6264
 Memento	934
 Memory Book	2109
@@ -1413,12 +1436,14 @@ Merchant's Essence Lv.2	29394
 Mermaid's Heart	950
 Merman Card	4199
 Metaller Card	4057
+Mid Missile Button	1002382
+Mid Powder	1002381
 Mighty Staff	1613
 Mileage Ticket	25901
 Milk	519
 Mimic Card	4205
 Mimir's Well	23611,107042
-Mimir's Well 10ea Box	200895
+Mimir's Well 10ea Box	200895,201182
 Mine Hat	5031
 Mini Furnace	612
 Mini Propeller	2259
@@ -1483,7 +1508,7 @@ Mystery Scroll 10ea Box	200996
 Mystery Scroll Box	200995
 Mystic Frozen	995
 Name Change Box	17159
-Name Change Card Box	200902
+Name Change Card Box	200902,201189
 Naqsi	2904
 Necklace	2603
 Necklace Box	1000649
@@ -1492,6 +1517,7 @@ Necklace of Wisdom	1007
 Nereid Card	4167
 New Style Coupon	7622
 Nightmare Card	4127
+Nimble Feather	105669
 Nine Tail Card	4159
 Nine Tails	1022
 Ninja Suit	2337
@@ -1553,6 +1579,8 @@ Omen of Tempest	7089
 Opal	727
 Opera Masque	2281
 Opera Phantom Mask	5043
+Operation Firebird Footprints	314813
+Operation Firebird Footprints (Garment)	1002642
 Ora Ora	701
 Orange	582
 Orange Dyestuffs	980
@@ -1698,16 +1726,17 @@ Premium Butterfly Wing (Event Only)	105053
 Premium Costume Box	201099
 Premium Costume Box I	201108
 Premium Course Meal	23604,107039
-Premium Course Meal Box	200892
+Premium Course Meal Box	200892,201179
 Premium Elixir Package	201008
 Premium Elunium Package	201011
-Premium Enriched Elunium Package	201095
-Premium Enriched Oridecon Package	201096
+Premium Enriched Elunium Package	201095,201226
+Premium Enriched Oridecon Package	201096,201227
 Premium Fly Wing	105049
 Premium Fly Wing (Event Only)	105050
+Premium Ghostly Costume Box	201157,201233
 Premium Growth Package	201005
-Premium HD Elunium Package	201093
-Premium HD Oridecon Package	201094
+Premium HD Elunium Package	201093,201224
+Premium HD Oridecon Package	201094,201225
 Premium Oridecon Package	201012
 Premium Recovery Package	201006
 Premium Refining Package	201013
@@ -1852,6 +1881,7 @@ Rope Wrapped in Flames	1002447
 Rosary	2608
 Rose Quartz	7293
 Rotar Zairo Card	4192
+Rotating Gear	481001
 Rotten Bandage	930
 Rotten Fish	624
 Rouge	739
@@ -1963,18 +1993,18 @@ Shibasays × Mountain City Card	300737
 Shield	460060,460071
 Shimmering Opal	25458
 Shimmering Opal Earrings	28569
-Shining Acolyte Armor Package	200920
-Shining Archer Armor Package	200922
+Shining Acolyte Armor Package	200920,201207
+Shining Archer Armor Package	200922,201209
 Shining Armor	789
-Shining Axe Box	200926
+Shining Axe Box	200926,201213
 Shining Bastard Sword	600081
 Shining Boots	470427
-Shining Bow Box	200929
+Shining Bow Box	200929,201216
 Shining Buckler	460155
 Shining Chain Mail	450539
 Shining Clip	490975
 Shining Cloak	480793
-Shining Dagger Box	200923
+Shining Dagger Box	200923,201210
 Shining Formal Dress	450540
 Shining Great Bow	700137
 Shining Guard	460156
@@ -1982,9 +2012,9 @@ Shining Guisarme	630068
 Shining Hammer	620067
 Shining Hood	480795
 Shining Long Coat	450541
-Shining Mace Box	200928
-Shining Mage Armor Package	200918
-Shining Merchant Armor Package	200919
+Shining Mace Box	200928,201215
+Shining Mage Armor Package	200918,201205
+Shining Merchant Armor Package	200919,201206
 Shining Metal Staff	640073
 Shining Muffler	480794
 Shining Ring Pommel Saber	500142
@@ -1997,13 +2027,13 @@ Shining Shoes	470428
 Shining Short Spear	530086
 Shining Smasher	590123
 Shining Solid Ore	1000551
-Shining Spear Box	200925
-Shining Staff Box	200927
+Shining Spear Box	200925,201212
+Shining Staff Box	200927,201214
 Shining Stiletto	510214
 Shining Stone	640
-Shining Sword Box	200924
-Shining Swordsman Armor Package	200917
-Shining Thief Armor Package	200921
+Shining Sword Box	200924,201211
+Shining Swordsman Armor Package	200917,201204
+Shining Thief Armor Package	200921,201208
 Shining Thief Clothes	450543
 Shining Tights	450544
 Shining Wand	550208
@@ -2048,12 +2078,12 @@ Slightly Worn Box	25359
 Slim Potion Creation Guide	7133
 Slingshot	7195
 Small Healing Potion	22817,107046
-Small Healing Potion 10ea Box	200890
+Small Healing Potion 10ea Box	200890,201177
 Small Life Potion	14534
 Small Life Potion 10ea Box	13711
 Small Life Potion 30ea Box	13712
 Small Mana Potion	23203,100005,107047
-Small Mana Potion 10ea Box	200750,200891
+Small Mana Potion 10ea Box	200750,200891,201178
 Small Mana Potion 30ea Box	200751
 Small Ribbons	5085
 Small Stone (Upper)	6792
@@ -2090,6 +2120,7 @@ Special Buff Selection Box	108083
 Special Costume Box	201100
 Special Costume Box I	201109
 Special Dragon Beard Noodles	25380
+Special Ghostly Costume Box	201156,201232
 Special Limited Package I	201082
 Special Limited Package II	201083
 Special Meat Stew	12089
@@ -2127,6 +2158,7 @@ Stalactic Golem Card	4223
 Star Crumb	1000
 Star Dust	1001
 Star Dust Blade	1148
+Stat Reduction Potion Selection Box	201240
 Status Reset Ticket	6720
 Steamed Alligator with Vegetable	12087
 Steamed Ancient Lips	12069
@@ -2167,6 +2199,7 @@ Strong Hair Costume Box	105720
 Strouf Card	4111
 Stun Arrow	1758
 Stunner	1522,590078
+Sturdy Feather	105672
 Subjugation Team Boots	22150
 Subjugation Team's Armor	15220
 Subjugation Team's Ring	28539
@@ -2226,7 +2259,7 @@ Tights	450313,450328
 Tiny Egg Shell	10012
 Toad Card	4306
 Token of Siegfried	7621,25310
-Token of Siegfried 10ea Box	12922,200904
+Token of Siegfried 10ea Box	12922,200904,201191
 Tolerance: Acid Bomb Lv.1	1000061
 Tolerance: Arrow Vulcan Lv.1	1000073
 Tolerance: Blitz Beat Lv.1	1000070
@@ -2253,8 +2286,8 @@ Tolerance: Storm Gust Lv.1	1000055
 Tolerance: Waterball Lv.1	1000064
 Tongue	1015
 Tool Dealer Summon Bell	23647
-Tool Dealer Summon Bell Box	17920,200908
-Tool Dealer Summon Bell Box - 7 Days	200914
+Tool Dealer Summon Bell Box	17920,200908,201195
+Tool Dealer Summon Bell Box - 7 Days	200914,201201
 Tooth of Bat	913
 Toothless Costume Package I	200694
 Toothless Costume Package II	200695
@@ -2290,8 +2323,10 @@ Undershirt	2522
 Unicorn Horn	2257
 Union of Tribe	658
 Unlimited Drink	23607,107041
-Unlimited Drink 10ea Box	200894
+Unlimited Drink 10ea Box	200894,201181
 Unlimited Fly Wing	12887
+Unlimited Giant Fly Wing	23023
+Unlimited Giant Fly Wing 1-Day Box	201164,201239
 Unripe Apple	619
 VIP Buff Package	201014
 VIP Elunium Package	201016
@@ -2323,6 +2358,7 @@ Valkyrie Supply Box (Movement)	107767
 Valkyrie Supply Box (Premium)	107769
 Valkyrie Supply Box (Recovery)	107768
 Value Pack	201111
+Value Pack II	201162,201238
 Variable Casting Reduction (Garment)	29358
 Variable Casting Reduction (Lower)	29158
 Variable Casting Reduction (Middle)	29157
@@ -2467,11 +2503,11 @@ Zargon	912
 Zealotus Card	4277
 Zealotus Mask	5121
 Zelstar	25399
-Zelstar 40ea Box	17880,200887
-Zelstar 4ea Box	17918,200886
-Zelstar Package I	201009
-Zelstar Package II	201010
-Zelstar Package III	201015
+Zelstar 40ea Box	17880,200887,201174
+Zelstar 4ea Box	17918,200886,201173
+Zelstar Package I	201009,201219
+Zelstar Package II	201010,201220
+Zelstar Package III	201015,201221
 Zenorc Card	4096
 Zenorc's Fang	1044
 Zerom Card	4064
@@ -2503,6 +2539,8 @@ Zweihander	1168
 [Costume] Accordion Bag (Bound)	480907
 [Costume] Adventurer's Hat	19581
 [Costume] Adventurer's Hat (Bound)	401445
+[Costume] Alarm Mask	19791
+[Costume] Alarm Mask (Bound)	436025
 [Costume] Alchemist's Square Bag	31687
 [Costume] Alchemist's Square Bag (Bound)	410735
 [Costume] Alien Sunglasses - Green	410253
@@ -2792,6 +2830,7 @@ Zweihander	1168
 [Costume] Dimensional Portal (Bound)	420936
 [Costume] Divine Phoenix	480318
 [Costume] Divine Phoenix (Bound)	480739
+[Costume] Doctor's Urgent Transmission	420731
 [Costume] Double Tenth Hat	31587
 [Costume] Double Tenth Hat (Bound)	401033
 [Costume] Double Tenth Scarf	31835
@@ -2844,6 +2883,8 @@ Zweihander	1168
 [Costume] Electro Two-Side Up Hair (Bound)	420561
 [Costume] Elven Ears	19551
 [Costume] Elven Ears (Bound)	410484
+[Costume] Enhanced Whisper Mask	31669
+[Costume] Enhanced Whisper Mask (Bound)	410753
 [Costume] Eremes Guile's Scarf (Bound)	421025
 [Costume] Evil Druid Hat	19824
 [Costume] Evil Druid Hat (Bound)	401075
@@ -2865,10 +2906,13 @@ Zweihander	1168
 [Costume] Fallen Angel Beret (Bound)	420472
 [Costume] Fallen Angel's Blessing	31183
 [Costume] Fallen Angel's Blessing (Bound)	410419
+[Costume] Fallen Bishop Hibram’s Evil Spirit	480473
+[Costume] Fallen Bishop Hibram’s Evil Spirit (Bound)	480992
 [Costume] Fancy Bicycle	420908
 [Costume] Fancy Bicycle (Bound)	420933
 [Costume] Fancy Flower	20205
 [Costume] Fancy Flower (Bound)	400841
+[Costume] Farewell Gatchaman!	420729
 [Costume] Feather Bonnet	20057
 [Costume] Feather Bonnet (Bound)	400880
 [Costume] Fedora	19828
@@ -2903,18 +2947,29 @@ Zweihander	1168
 [Costume] Full Moon (Bound)	410495
 [Costume] Funeral Hat	20114
 [Costume] Funeral Hat (Bound)	400871
+[Costume] G-1 Ken, the Eagle	430026
+[Costume] G-2 Joe, the Condor	430027
+[Costume] G-3 Jun, the Swan	430028
+[Costume] G-4 Jinpei, the Swallow	430029
+[Costume] G-5 Ryu, the Owl	430030
 [Costume] Gabriel's Wings	20530
 [Costume] Gabriel's Wings (Bound)	480859
+[Costume] Galactor's Leader	430025
 [Costume] Galapago Hat	19852
 [Costume] Galapago Hat (Bound)	400886
 [Costume] Garden of Eden	31388
 [Costume] Garden of Eden (Bound)	400891
 [Costume] Gas Mask	19736
 [Costume] Gas Mask (Bound)	436016
+[Costume] Gatchaman! Move Out!	420730
 [Costume] Gerhard Von Devi Bag	20518
 [Costume] Gerhard Von Devi Bag (Bound)	480635
 [Costume] Ghost Bandana	20055
 [Costume] Ghost Bandana (Bound)	401022
+[Costume] Ghost Bat	420078
+[Costume] Ghost Bat (Bound)	421040
+[Costume] Ghostring Tall Hat	31123
+[Costume] Ghostring Tall Hat (Bound)	401311
 [Costume] Ghoul Mask	410059
 [Costume] Ghoul Mask (Bound)	410473
 [Costume] Giant Black Cat	20598
@@ -2937,6 +2992,8 @@ Zweihander	1168
 [Costume] Goblin Leader Mask (Bound)	436017
 [Costume] Gold Shower	20544
 [Costume] Gold Shower (Bound)	480675
+[Costume] Golden Brain Hat	20063
+[Costume] Golden Brain Hat (Bound)	401189
 [Costume] Golden Bunny Hairband	31775
 [Costume] Golden Bunny Hairband (Bound)	401041
 [Costume] Golden Gear	19799
@@ -3013,6 +3070,7 @@ Zweihander	1168
 [Costume] Honey Dipper (Bound)	480654
 [Costume] Honey Pancake	20256
 [Costume] Honey Pancake (Bound)	400846
+[Costume] Honorary Gatchaman	401207
 [Costume] Hugging Cat	400182
 [Costume] Hugging Cat (Bound)	400888
 [Costume] Husky Hat	31457
@@ -3072,7 +3130,9 @@ Zweihander	1168
 [Costume] Kiwi's Peak	420868
 [Costume] Kiwi's Peak (Bound)	420879
 [Costume] Kumamon Doll	480559
+[Costume] Kumamon Doll (Bound)	480851
 [Costume] Kumamon Mask	400799
+[Costume] Kumamon Mask (Bound)	401406
 [Costume] Labrys	480316
 [Costume] Labrys (Bound)	480637
 [Costume] Large Hibiscus	19812
@@ -3221,10 +3281,14 @@ Zweihander	1168
 [Costume] Opera Masque (Bound)	436020
 [Costume] Orbiting Skull	410201
 [Costume] Orbiting Skull (Bound)	410739
+[Costume] Orc Helm	19901
+[Costume] Orc Helm (Bound)	401188
 [Costume] Ordinary Black Magician Hat	19893
 [Costume] Ordinary Black Magician Hat (Bound)	401614
 [Costume] Over Protector	20283
 [Costume] Over Protector (Bound)	400946
+[Costume] Owlduke Silk Hat	20037
+[Costume] Owlduke Silk Hat (Bound)	401187
 [Costume] Pagdaya	19689
 [Costume] Pagdaya (Bound)	440025
 [Costume] Pale Moon Hat	31447
@@ -3341,6 +3405,8 @@ Zweihander	1168
 [Costume] Ribbon (Bound)	401560
 [Costume] Ribbon Hat	20372
 [Costume] Ribbon Hat (Bound)	400879
+[Costume] Rideword	20216
+[Costume] Rideword (Bound)	401186
 [Costume] Robo Eye	20145
 [Costume] Robo Eye (Bound)	410453
 [Costume] Romantic Leaf	20223
@@ -3355,6 +3421,8 @@ Zweihander	1168
 [Costume] Rose Wave - Blonde Pink (Bound)	420480
 [Costume] Rose Wave - Silver	420275
 [Costume] Rose Wave - Silver (Bound)	420483
+[Costume] Rotating Gears	20990
+[Costume] Rotating Gears (Bound)	480714
 [Costume] Round Eyes	19624
 [Costume] Round Eyes (Bound)	410513
 [Costume] Rudra Wing (Bound)	480587
@@ -3422,6 +3490,8 @@ Zweihander	1168
 [Costume] Snow Rabbit Knit Hat (Bound)	401026
 [Costume] Snowman Hat	400585
 [Costume] Snowman Hat (Bound)	401123
+[Costume] Soda in Mouth	31261
+[Costume] Soda in Mouth (Bound)	420723
 [Costume] Soldier Backpack	20581
 [Costume] Soldier Backpack (Bound)	480652
 [Costume] Sorcerer's Cloak	20630
@@ -3609,6 +3679,8 @@ Zweihander	1168
 [Costume] Whale Cap (Bound)	401131
 [Costume] Whisper Mask	19610
 [Costume] Whisper Mask (Bound)	440030
+[Costume] Whisper’s Blessing	20547
+[Costume] Whisper’s Blessing (Bound)	480777
 [Costume] Whistle	20492
 [Costume] Whistle (Bound)	420463
 [Costume] White Bear Hat (Bound)	401036
@@ -3710,14 +3782,18 @@ Zweihander	1168
 [Event] Best Video Creator Reward Box	107838
 [Event] Blessing of Yggdrasil	9527
 [Event] Blessing of Yggdrasil - 7 Days	102517
+[Event] Bloodstained Standard-Issue Bandage	1003309
 [Event] Blue Potion 10ea Box	9539,107725
 [Event] Boarding Halter Box - 30 Days	107822
 [Event] Boarding Halter Box - 7 Days	108118
 [Event] Bubble Gum	12497
 [Event] Butterfly Wing	107077
 [Event] CM Reward Box I	108294
+[Event] CM Reward Box II	108389
+[Event] CM Reward Box III	108390
 [Event] Calm Guild Ticket	108175
 [Event] Challenge Drink	23726
+[Event] Clean Standard-Issue Bandage	108291
 [Event] Community 100,000 Reward Box	107862
 [Event] Community 30,000 Reward Box	107864
 [Event] Community 50,000 Reward Box	107865
@@ -3744,6 +3820,7 @@ Zweihander	1168
 [Event] Guild Level 10 Achievement Reward	107895
 [Event] Guild Level 15 Achievement Reward	107896
 [Event] Guild Level 5 Achievement Reward	107894
+[Event] Guild Standard Armor Enhancement Powder	108290
 [Event] Guild Ticket Box	108202
 [Event] Gym Membership Card	6309,6846
 [Event] HD Bradium	1003140
@@ -3792,6 +3869,7 @@ Zweihander	1168
 [Event] Megaphone	107897
 [Event] Mental Recovery Box	107907
 [Event] Mimir's Well	23732
+[Event] Muscle Activation Potion	108295
 [Event] Orange Potion 20ea Box	107722
 [Event] Passion Guild Ticket	108172
 [Event] Potion Pouch	108201
@@ -3805,6 +3883,7 @@ Zweihander	1168
 [Event] RHCP Starter Bundle	107909
 [Event] RHCP Task Reward	108177
 [Event] RHCP Viewer Reward	108176
+[Event] RO FESTA 2026 Bundle	108391
 [Event] Red Potion 20ea Box	107721
 [Event] Referral Reward Box	107071
 [Event] Reward Package I	108057
@@ -3823,6 +3902,7 @@ Zweihander	1168
 [Event] Small Healing Potion	107337
 [Event] Small Life Potion	12516
 [Event] Small Mana Potion	23012,107336
+[Event] Standard Eyesight Enhancer Pouch	108331
 [Event] Survey Reward	107650
 [Event] Token of Siegfried	6316
 [Event] Tool Dealer Summon Bell	102010
@@ -3830,35 +3910,112 @@ Zweihander	1168
 [Event] Tool Dealer Summon Bell Box - 7 Days	106337
 [Event] Top Referrer Reward Box	107075
 [Event] Treasure Hunt Card Box	108018
+[Event] Uhyo~ Lucky Cookie	108292
 [Event] Unlimited Drink	23727
 [Event] Unlimited Fly Wing 1 Day Box	107320
 [Event] Unlimited Fly Wing 3-Day Box	23582
 [Event] Unlimited Fly Wing 5-Day Box	107832
+[Event] Unlimited Giant Fly Wing 1-Day Box	108446
+[Event] Unlimited Giant Fly Wing 3-Day Box	108447
+[Event] Unlimited Giant Fly Wing 7-Day Box	108448
 [Event] User Livestream Event Reward	107965
 [Event] VIP Kafra Buff Box	107086
 [Event] Video Creator Reward Box	107836
+[Event] Washed Standard-Issue Bandage	1100065
 [Event] Weapon +7 Refine Reward Box	107884
 [Event] Weapon +8 Refine Reward Box	107885
 [Event] Weapon +9 Refine Reward Box	107886
 [Event] White Potion 20ea Box	107724
 [Event] Wisdom Guild Ticket	108203
 [Event] Yellow Potion 20ea Box	107723
+[GetPoring] Algae Zombiring Device	1240067
+[GetPoring] Alpine Snowring Device	1240031
 [GetPoring] Baby Deviruchi Device	1240010
 [GetPoring] Banarina Device	1240015
 [GetPoring] Baphoring Jr. Device	1240001
+[GetPoring] Blue Moon Loliruring Device	1240085
+[GetPoring] Blue Sporing Device	1240087
+[GetPoring] Buldak Onigiring Device	1240061
+[GetPoring] Cheddar Loliruring Device	1240083
+[GetPoring] Cheese Onigiring Device	1240060
+[GetPoring] Cheese Sporing Device	1240088
+[GetPoring] Cheese Takoring Device	1240047
+[GetPoring] Chestnut Withering Device	1240072
+[GetPoring] Citrus Snowring Device	1240030
+[GetPoring] Cosmic Takoring Device	1240049
+[GetPoring] Cream Soda Loliruring Device	1240082
+[GetPoring] Crimson Baby Ruchi Device	1240022
+[GetPoring] Cyborg Nutsring Device	1240065
+[GetPoring] Dewdrop Trapring Device	1240043
+[GetPoring] Diver Kapparing Device	1240034
+[GetPoring] Eerie Baphoring Jr. Device	1240028
+[GetPoring] Eerie Kapparing Device	1240035
+[GetPoring] Egg White Onigiring Device	1240058
+[GetPoring] Fishcake Onigiring Device	1240059
+[GetPoring] Fluorescent Zombiring Device	1240068
+[GetPoring] Ghost Baby Ruchi Device	1240024
+[GetPoring] Gold Kiwiring Device	1240050
+[GetPoring] Grape Trapring Device	1240042
+[GetPoring] Hellfire Trapring Device	1240045
+[GetPoring] Hopeful Pecopecoring Device	1240019
+[GetPoring] Infernal Baphoring Jr. Device	1240029
+[GetPoring] Ion Poodle Poring Device	1240038
 [GetPoring] Kapparing Device	1240003
 [GetPoring] Kiwiring Device	1240012
+[GetPoring] Lagoon Withering Device	1240070
+[GetPoring] Lava Zombiring Device	1240069
 [GetPoring] Loli Ruring Device	1240016
+[GetPoring] Mango Kiwiring Device	1240053
+[GetPoring] Mango Parfait Nyang Device	1240056
+[GetPoring] Marimo Snowring Device	1240032
+[GetPoring] Melon Parfait Nyang Device	1240055
+[GetPoring] Mentaiko Takoring Device	1240046
+[GetPoring] Mercury Trapring Device	1240044
+[GetPoring] Midnight Snowring Device	1240033
+[GetPoring] Milk Sporing Device	1240086
+[GetPoring] Muscat Poodle Poring Device	1240039
+[GetPoring] Nebula UFOring Device	1240077
+[GetPoring] Neptune UFOring Device	1240075
+[GetPoring] Noel Withering Device	1240073
 [GetPoring] Nutsring Device	1240008
+[GetPoring] Odile Banarina Device	1240081
 [GetPoring] Onigiring Device	1240007
+[GetPoring] Overripe Banarina Device	1240079
 [GetPoring] Parfait Nyang Device	1240006
+[GetPoring] Passionate Pecopecoring Device	1240018
+[GetPoring] Peaceful Pecopecoring Device	1240020
 [GetPoring] Pecoring Device	1240000
+[GetPoring] Pickle Nutsring Device	1240062
+[GetPoring] Pippin Kiwiring Device	1240051
+[GetPoring] Pippin Loliruring Device	1240084
+[GetPoring] Plague Pecopecoring Device	1240021
+[GetPoring] Pluto UFOring Device	1240076
+[GetPoring] Polar Kapparing Device	1240037
 [GetPoring] Poodle Poring Device	1240004
+[GetPoring] Popsicle Baby Ruchi Device	1240025
+[GetPoring] Raindrop Poodle Poring Device	1240040
+[GetPoring] Red Kiwiring Device	1240052
+[GetPoring] Roasted Nutsring Device	1240063
+[GetPoring] Sheep Poodle Poring Device	1240041
+[GetPoring] Snowberry Parfait Nyang Device	1240057
 [GetPoring] Snowring Device	1240002
+[GetPoring] Soda Parfait Nyang Device	1240054
+[GetPoring] Spicy Banarina Device	1240080
 [GetPoring] Sporeing Device	1240017
+[GetPoring] Sunset Withering Device	1240071
+[GetPoring] Sweetheart Kapparing Device	1240036
 [GetPoring] Takoring Device	1240005
+[GetPoring] Toadstool Sporing Device	1240089
+[GetPoring] Toxic Baphoring Jr. Device	1240026
+[GetPoring] Toxic Zombiring Device	1240066
 [GetPoring] Trapring Device	1240011
 [GetPoring] UFOring Device	1240014
+[GetPoring] Ube Nutsring Device	1240064
+[GetPoring] Unripe Banarina Device	1240078
+[GetPoring] Uranus UFOring Device	1240074
+[GetPoring] Verdant Baphoring Jr. Device	1240027
+[GetPoring] Void Baby Ruchi Device	1240023
+[GetPoring] Wasabi Takoring Device	1240048
 [GetPoring] Withering Device	1240009
 [GetPoring] Zomboring Device	1240013
 [Golden Thief Bug] Doll Reward (High Grade)	107508

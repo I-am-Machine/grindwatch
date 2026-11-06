@@ -491,7 +491,7 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
         // Cut short by the window ("Lisel_HexesGladi..."): the one item that starts so.
         let cut = tail.trim_end().trim_end_matches(['.', '…', ' ']);
         let name = if cut.len() < tail.trim_end().len() { db.game_item_starting(cut) } else { db.game_item(tail) };
-        let Some(name) = name.filter(|_| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2) else { continue };
+        let Some(name) = name.filter(|n| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2 && crate::gear::may_be_crafted(n)) else { continue };
         if element.is_none() && db.possessive_item_like(&base, &name) {
             continue;
         }
@@ -563,7 +563,8 @@ pub fn crafted_from_name(name: &str, item: &dyn Fn(&str) -> Option<String>) -> O
             continue;
         }
         let forged = FORGE_ELEMENTS.iter().find_map(|e| tail.strip_prefix(*e).and_then(|t| t.strip_prefix(' ')).and_then(|t| item(t)).map(|base| (Some(e.to_string()), base)));
-        if let Some((element, base)) = forged.or_else(|| item(tail).map(|base| (None, base))) {
+        // Only a weapon or no gear ("Hunter's Cap" is no Cap of a Hunter, see `gear::may_be_crafted`).
+        if let Some((element, base)) = forged.or_else(|| item(tail).map(|base| (None, base))).filter(|(_, base)| crate::gear::may_be_crafted(base)) {
             return Some(Crafted { item: with_refine(refine, &base), maker: maker.to_string(), stars, element, sure: true });
         }
     }
