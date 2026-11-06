@@ -441,6 +441,9 @@ pub struct StayView {
     pub kill_secs: f64,
     pub zeny: u64,
     pub zeny_secs: f64,
+    /// What it picked up there, item by item with the amount (most first), for the items the
+    /// player can choose for the line (`config::MapTotalShow`); counted in `zeny_secs`.
+    pub items: Vec<(String, u64)>,
     /// Seconds since it left that map, while it visits another one.
     pub away: Option<f64>,
 }
@@ -3861,6 +3864,13 @@ fn stay_since(unix: i64) -> String {
     } else {
         t.format("%d.%m. %H:%M").to_string()
     }
+}
+
+/// The items picked up during a stay with their amounts, most first (by name when equal).
+fn stay_items(s: &grindwatch::mapstay::Stay) -> Vec<(String, u64)> {
+    let mut items: Vec<(String, u64)> = s.loot.items.iter().filter(|(_, v)| v.0 > 0).map(|(k, v)| (k.clone(), v.0)).collect();
+    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    items
 }
 
 /// The per-map loot log. Files of earlier versions know only the day the recording started;
@@ -8669,6 +8679,7 @@ impl Engine {
                 kill_secs: s.kill_secs,
                 zeny: s.zeny(&self.book),
                 zeny_secs: s.loot.secs,
+                items: stay_items(s),
                 away,
             }),
             loot_zeny: st.loot_value(&self.book),

@@ -775,6 +775,36 @@ en: Map total
 fr: Total map
 es: Total del mapa
 
+de: Klicken: auswählen, was in dieser Zeile steht (Kills, Zeny, Items wie Witch Starsand).
+en: Click: choose what this line shows (kills, Zeny, items like Witch Starsand).
+fr: Cliquer : choisir ce que montre cette ligne (kills, Zeny, objets comme Witch Starsand).
+es: Clic: elegir qué muestra esta línea (kills, Zeny, objetos como Witch Starsand).
+
+de: In der Zeile „Map gesamt“ zeigen:
+en: Show in the “Map total” line:
+fr: Afficher dans la ligne « Total map » :
+es: Mostrar en la línea «Total del mapa»:
+
+de: Kills auf der Map
+en: Kills on the map
+fr: Kills sur la map
+es: Kills en el mapa
+
+de: Zeny (Wert des Loots)
+en: Zeny (value of the loot)
+fr: Zeny (valeur du loot)
+es: Zeny (valor del loot)
+
+de: Aufgehoben auf {}:
+en: Picked up on {}:
+fr: Ramassé sur {} :
+es: Recogido en {}:
+
+de: noch nichts
+en: nothing yet
+fr: rien pour l'instant
+es: nada todavía
+
 de: auf {}
 en: on {}
 fr: sur {}

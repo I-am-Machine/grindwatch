@@ -1064,6 +1064,31 @@ en: Grindwatch is free. If you want to help carry the market server, you can don
 fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par virement :
 es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar por transferencia:
 
+de: Grindwatch unterstützen: per Karte oder Überweisung
+en: Support Grindwatch: by card or bank transfer
+fr: Soutenir Grindwatch : par carte ou par virement
+es: Apoyar Grindwatch: con tarjeta o por transferencia
+
+de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann spenden, mit Karte oder per Überweisung.
+en: Grindwatch is free. If you want to help carry the market server, you can donate by card or by bank transfer.
+fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par carte ou par virement.
+es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar con tarjeta o por transferencia.
+
+de: Mit Karte spenden
+en: Donate by card
+fr: Faire un don par carte
+es: Donar con tarjeta
+
+de: Öffnet die Bezahlseite von Stripe im Browser: Betrag frei wählbar, z. B. mit Kreditkarte, Apple Pay oder Google Pay. Grindwatch selbst sieht keine Kartendaten.
+en: Opens Stripe's payment page in the browser: any amount you like, e.g. by credit card, Apple Pay or Google Pay. Grindwatch itself never sees card details.
+fr: Ouvre la page de paiement de Stripe dans le navigateur : montant libre, p. ex. par carte de crédit, Apple Pay ou Google Pay. Grindwatch ne voit jamais les données de carte.
+es: Abre la página de pago de Stripe en el navegador: importe libre, p. ej. con tarjeta de crédito, Apple Pay o Google Pay. Grindwatch nunca ve los datos de la tarjeta.
+
+de: Oder per Überweisung:
+en: Or by bank transfer:
+fr: Ou par virement :
+es: O por transferencia:
+
 de: Kontoinhaber
 en: Account holder
 fr: Titulaire du compte

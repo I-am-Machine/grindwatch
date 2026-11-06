@@ -264,6 +264,10 @@ pub struct TelegramConfig {
     /// automatic: on once one of its autopot's potions is known (see `pots_active`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pots_mode: std::collections::BTreeMap<String, bool>,
+    /// What the "Map gesamt" line of a character's row shows, chosen by the player (a click on
+    /// "Map gesamt"). A character not listed shows its kills and the loot's Zeny.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub map_total: std::collections::BTreeMap<String, MapTotalShow>,
     /// The rules the potion lists were learnt with (see `POT_RULES`). A file without it was
     /// written before this version: 0.
     #[serde(default)]
@@ -329,12 +333,43 @@ impl Default for TelegramConfig {
             hp_pot_items: std::collections::BTreeMap::new(),
             hp_pot_removed: std::collections::BTreeMap::new(),
             pots_mode: std::collections::BTreeMap::new(),
+            map_total: std::collections::BTreeMap::new(),
             pot_rules: POT_RULES,
             conv_items: std::collections::BTreeMap::new(),
             conv_removed: std::collections::BTreeMap::new(),
             sp_pot_item: std::collections::BTreeMap::new(),
             woe_sea: false,
             muted: Vec::new(),
+        }
+    }
+}
+
+/// What the "Map gesamt" line of a character's row shows: its kills on the map, the loot's Zeny,
+/// and how many of the chosen items it picked up there (e.g. "1.234 Witch Starsand"). Without a
+/// choice: kills and Zeny, as before there was one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct MapTotalShow {
+    pub kills: bool,
+    pub zeny: bool,
+    /// Items by their name in the game, in the order the player ticked them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+}
+
+impl Default for MapTotalShow {
+    fn default() -> Self {
+        MapTotalShow { kills: true, zeny: true, items: Vec::new() }
+    }
+}
+
+impl MapTotalShow {
+    /// The item ticked on or off: on goes to the end of the line, off leaves it.
+    pub fn toggle_item(&mut self, item: &str) {
+        if let Some(i) = self.items.iter().position(|x| x == item) {
+            self.items.remove(i);
+        } else {
+            self.items.push(item.to_string());
         }
     }
 }
@@ -731,6 +766,19 @@ impl TelegramConfig {
         }
     }
 
+    /// What the character's "Map gesamt" line shows (kills and Zeny unless the player chose).
+    pub fn map_total(&self, name: &str) -> MapTotalShow {
+        self.map_total.iter().find(|(k, _)| crate::names::same_name(k, name)).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    /// The player's choice for the line; the plain one (kills and Zeny) is not kept.
+    pub fn set_map_total(&mut self, name: &str, show: MapTotalShow) {
+        self.map_total.retain(|k, _| !crate::names::same_name(k, name));
+        if show != MapTotalShow::default() {
+            self.map_total.insert(name.to_string(), show);
+        }
+    }
+
     /// What the automatic pots mode says: on once one of the autopot's potions is known for the
     /// character (found by the bars, or added by the player).
     pub fn pots_auto(&self, name: &str) -> bool {
@@ -1044,6 +1092,31 @@ mod tests {
         t.set_pots_mode("Gregor_Kurzweilmann", None);
         assert!(!t.pot_items("Gregor_Kurzweilmann", false).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The choice for the "Map gesamt" line: kills and Zeny without one (also from files of
+    /// earlier versions), kept per character by name, the plain choice not written at all.
+    #[test]
+    fn map_total_choice_per_character() {
+        let mut t: TelegramConfig = serde_json::from_str(r#"{"pot_rules": 2}"#).unwrap();
+        assert_eq!(t.map_total("Sinx"), MapTotalShow { kills: true, zeny: true, items: vec![] });
+        let mut show = t.map_total("Sinx");
+        show.kills = false;
+        show.toggle_item("Witch Starsand");
+        show.toggle_item("Jellopy");
+        show.toggle_item("Jellopy");
+        t.set_map_total("Sinx", show.clone());
+        assert_eq!(show.items, ["Witch Starsand"]);
+        assert_eq!(t.map_total("sinx"), show);
+        assert_eq!(t.map_total("Other"), MapTotalShow::default());
+        // Written and read back; a file without the item list reads an empty one.
+        let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back.map_total("Sinx"), show);
+        let old: MapTotalShow = serde_json::from_str(r#"{"kills": false}"#).unwrap();
+        assert_eq!(old, MapTotalShow { kills: false, zeny: true, items: vec![] });
+        // Back to kills and Zeny: nothing kept.
+        t.set_map_total("SINX", MapTotalShow::default());
+        assert!(t.map_total.is_empty() && !serde_json::to_string(&t).unwrap().contains("map_total"));
     }
 
 

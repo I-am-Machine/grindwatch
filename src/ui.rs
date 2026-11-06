@@ -1,7 +1,7 @@
 use grindwatch::telegram::SendResult;
 use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, StayView, Tone, WeightSource, UNNAMED};
 use grindwatch::pricebook::PriceBook;
-use grindwatch::config::TelegramConfig;
+use grindwatch::config::{MapTotalShow, TelegramConfig};
 use grindwatch::telegram::{Cmd, Notifier, Status};
 use grindwatch::vitals::Vital;
 use crate::platform;
@@ -927,45 +927,134 @@ fn session_tip(c: &CharView) -> String {
     t
 }
 
-/// The "Map gesamt" line of a character's row in the overview: its kills and Zeny on the map it
-/// farms, since it came there (a short visit elsewhere keeps them, a longer map change starts
-/// them over, see `grindwatch::mapstay`), the amount in semibold with its average per hour beside
-/// it; how long it was counted shows in the tooltip.
-fn stay_line(ui: &mut egui::Ui, c: &CharView) {
-    let Some(s) = &c.stay else { return };
-    let kills_total = c.kills.is_some().then(|| {
-        let rate = (s.kill_secs >= 300.0).then(|| format!("{}/h", fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64)));
-        (format!("{} Kills", fmt_int(s.kills)), rate)
-    });
-    let zeny_total = (s.zeny > 0 || s.zeny_secs > 0.0).then(|| {
-        let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
-        (zeny_short(s.zeny as f64), rate)
-    });
-    if kills_total.is_some() || zeny_total.is_some() {
-        let tip = stay_tip(c, s);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new(tr!("Map gesamt")).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-            for (k, part) in [kills_total, zeny_total].into_iter().flatten().enumerate() {
-                if k > 0 {
-                    ui.add_space(8.0);
-                }
-                ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
-                if let Some(r) = &part.1 {
-                    ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-                }
+/// The "Map gesamt" line of a character's row in the overview: what it got on the map it farms,
+/// since it came there (a short visit elsewhere keeps it, a longer map change starts it over, see
+/// `grindwatch::mapstay`). What shows is the player's choice (`show`): its kills, the loot's
+/// Zeny, and how many of chosen items it picked up there ("1.234 Witch Starsand"), each amount in
+/// semibold with its average per hour beside it; how long it was counted shows in the tooltip.
+/// A click on "Map gesamt" opens the choice; the new one comes back once the player changed it.
+fn stay_line(ui: &mut egui::Ui, c: &CharView, show: &MapTotalShow) -> Option<MapTotalShow> {
+    let s = c.stay.as_ref()?;
+    let parts = stay_parts(c, s, show);
+    // Nothing counted yet and nothing chosen: no line, as before the choice. A choice of the
+    // player's always shows the line, so the menu stays in reach.
+    if parts.is_empty() && *show == MapTotalShow::default() {
+        return None;
+    }
+    let tip = stay_tip(c, s, show);
+    let mut changed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        // "Map gesamt" with a small arrow: a click opens the choice (only for a named character,
+        // the choice is kept by name).
+        let choosable = c.name != UNNAMED;
+        let sense = if choosable { Sense::click() } else { Sense::hover() };
+        let label = ui.add(egui::Label::new(RichText::new(tr!("Map gesamt")).font(reg(10.0)).color(MUTED)).sense(sense));
+        let resp = if choosable {
+            let (r, arrow) = ui.allocate_exact_size(Vec2::new(8.0, 10.0), Sense::click());
+            let hot = label.hovered() || arrow.hovered();
+            let col = if hot { TEXT } else { MUTED };
+            let m = Pos2::new(r.center().x, r.center().y + 1.5);
+            ui.painter().line_segment([m + Vec2::new(-3.0, -2.5), m], Stroke::new(1.3, col));
+            ui.painter().line_segment([m + Vec2::new(3.0, -2.5), m], Stroke::new(1.3, col));
+            let both = label.union(arrow);
+            if both.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            // On a short visit elsewhere: which map the totals belong to.
-            if s.away.is_some() {
+            both.on_hover_text(format!("{}\n\n{}", tr!("Klicken: auswählen, was in dieser Zeile steht (Kills, Zeny, Items wie Witch Starsand)."), tip))
+        } else {
+            label.on_hover_text(&tip)
+        };
+        if choosable {
+            // Kept by the character's name: the rows of the overview move with the weight.
+            let id = egui::Id::new(("map-gesamt-wahl", &c.name));
+            egui::Popup::menu(&resp).id(id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                changed = map_total_menu(ui, s, show);
+            });
+        }
+        for (k, part) in parts.iter().enumerate() {
+            if k > 0 {
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new(trf!("auf {}", s.map)).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
             }
-        });
+            ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
+            if let Some(r) = &part.1 {
+                ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+            }
+        }
+        // On a short visit elsewhere: which map the totals belong to.
+        if s.away.is_some() {
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new(trf!("auf {}", s.map)).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
+        }
+    });
+    changed
+}
+
+/// The amounts of the "Map gesamt" line in the order shown, each with its average per hour once
+/// 5 minutes are behind it: the kills ("1.234 Kills", "317/h"), the loot's Zeny ("1,23 Mio z",
+/// "317k/h") and the chosen items ("57 Witch Starsand", "14/h"; 0 while none was picked up).
+fn stay_parts(c: &CharView, s: &StayView, show: &MapTotalShow) -> Vec<(String, Option<String>)> {
+    let mut parts = Vec::new();
+    if show.kills && c.kills.is_some() {
+        let rate = (s.kill_secs >= 300.0).then(|| format!("{}/h", fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64)));
+        parts.push((format!("{} Kills", fmt_int(s.kills)), rate));
+    }
+    if show.zeny && (s.zeny > 0 || s.zeny_secs > 0.0) {
+        let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
+        parts.push((zeny_short(s.zeny as f64), rate));
+    }
+    for item in &show.items {
+        let n = stay_item(s, item);
+        parts.push((format!("{} {}", fmt_int(n), item), (s.zeny_secs >= 300.0).then(|| format!("{}/h", items_per_hour(n, s.zeny_secs)))));
+    }
+    parts
+}
+
+/// The choice of the "Map gesamt" line: kills, Zeny, and every item picked up on the map (most
+/// first, with the amount), ticked on and off. Items chosen earlier that were not picked up here
+/// stay in the list (with 0) so they can be ticked off. Returns the new choice once it changed.
+fn map_total_menu(ui: &mut egui::Ui, s: &StayView, show: &MapTotalShow) -> Option<MapTotalShow> {
+    let mut next = show.clone();
+    ui.set_min_width(220.0);
+    ui.label(RichText::new(tr!("In der Zeile „Map gesamt“ zeigen:")).font(semi(12.0)).color(TEXT));
+    ui.add_space(2.0);
+    ui.checkbox(&mut next.kills, RichText::new(tr!("Kills auf der Map")).font(reg(12.0)));
+    ui.checkbox(&mut next.zeny, RichText::new(tr!("Zeny (Wert des Loots)")).font(reg(12.0)));
+    ui.separator();
+    ui.label(RichText::new(trf!("Aufgehoben auf {}:", s.map)).font(reg(11.0)).color(MUTED));
+    let gone: Vec<&String> = show.items.iter().filter(|i| !s.items.iter().any(|(k, _)| k == *i)).collect();
+    if s.items.is_empty() && gone.is_empty() {
+        ui.label(RichText::new(tr!("noch nichts")).font(reg(11.5)).color(MUTED));
+    }
+    egui::ScrollArea::vertical().id_salt("map_total_items").max_height(260.0).show(ui, |ui| {
+        let rows = s.items.iter().map(|(k, n)| (k, *n)).chain(gone.into_iter().map(|k| (k, 0)));
+        for (item, n) in rows {
+            let mut on = next.items.contains(item);
+            if ui.checkbox(&mut on, RichText::new(format!("{} ({})", item, fmt_int(n))).font(reg(12.0))).changed() {
+                next.toggle_item(item);
+            }
+        }
+    });
+    (next != *show).then_some(next)
+}
+
+/// How many of the item the character picked up during the stay.
+fn stay_item(s: &StayView, item: &str) -> u64 {
+    s.items.iter().find(|(k, _)| k == item).map_or(0, |(_, n)| *n)
+}
+
+/// Items per hour: whole numbers, one decimal under 10 ("2,5"), so a rare drop does not read 0.
+fn items_per_hour(n: u64, secs: f64) -> String {
+    let r = n as f64 / secs * 3600.0;
+    if n > 0 && r < 10.0 {
+        decimal(&format!("{:.1}", r))
+    } else {
+        fmt_int(r.round() as u64)
     }
 }
 
 /// What the "Map gesamt" line of the overview counts (see `grindwatch::mapstay`).
-fn stay_tip(c: &CharView, s: &StayView) -> String {
+fn stay_tip(c: &CharView, s: &StayView, show: &MapTotalShow) -> String {
     let away_min = (grindwatch::mapstay::AWAY_SECS / 60.0).round();
     // The averages beside the totals, spelled out once there are 5 minutes behind them.
     let kills = if s.kill_secs >= 300.0 {
@@ -988,6 +1077,17 @@ fn stay_tip(c: &CharView, s: &StayView) -> String {
         away_min,
         s.map
     );
+    // The chosen items, counted like the Zeny in the farm time.
+    for item in &show.items {
+        let n = stay_item(s, item);
+        let amount = format!("{} {}", fmt_int(n), item);
+        let calc = if s.zeny_secs >= 300.0 {
+            per_hour_calc(&amount, s.zeny_secs, false, &items_per_hour(n, s.zeny_secs))
+        } else {
+            trf!("{} in {} Farmzeit (pro Stunde ab 5 Minuten)", amount, duration_text(s.zeny_secs))
+        };
+        t.push_str(&format!("\n{}: {}.", item, calc));
+    }
     if let Some(away) = s.away {
         let now_on = c.map.as_ref().map_or(tr!("auf einer anderen Map").to_string(), |m| trf!("auf {}", m));
         t.push_str(&trf!(
@@ -4039,7 +4139,12 @@ impl App {
                         }
                     });
                 }
-                stay_line(ui, c);
+                // What the player chose for the line; a change is saved at once.
+                let show = if c.name == UNNAMED { MapTotalShow::default() } else { self.notifier.state().cfg.map_total(&c.name) };
+                if let Some(next) = stay_line(ui, c, &show) {
+                    self.notifier.state().cfg.set_map_total(&c.name, next);
+                    self.notifier.send(Cmd::Save);
+                }
                 ui.add_space(2.0);
                 // Autohunt status, HP and SP
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 14.0), Layout::right_to_left(Align::Center), |ui| {
