@@ -335,7 +335,8 @@ pub fn autohunt_state(frame: &Rgba) -> Option<AutoHunt> {
 /// to the right): a single outlined square elsewhere, as a stretched or unusual picture can show
 /// one, is not taken for the toggle. Elsewhere in the picture: [`toggles_anywhere`].
 pub fn find_autohunt_icon(frame: &Rgba) -> Option<AutoHuntIcon> {
-    autohunt_pair(frame, &framed_icons(frame))
+    let x0 = frame.w.saturating_sub(ICON_SEARCH.0);
+    autohunt_pair(frame, &framed_icons_in(frame, (x0, 0), frame.w - x0, frame.h.min(ICON_SEARCH.1), true))
 }
 
 /// The sword and potion toggles anywhere in the picture. The classic look draws them where the
@@ -346,7 +347,7 @@ pub fn find_autohunt_icon(frame: &Rgba) -> Option<AutoHuntIcon> {
 /// a picture read from the screen may show another client's, which the caller has to rule out.
 /// About 30 ms for a picture of 1920 x 1440 (the corner alone: a third of it).
 pub fn toggles_anywhere(frame: &Rgba) -> Option<AutoHuntIcon> {
-    autohunt_pair(frame, &framed_icons_in(frame, (0, 0), frame.w, frame.h))
+    autohunt_pair(frame, &framed_icons_in(frame, (0, 0), frame.w, frame.h, true))
 }
 
 /// The toggles where they were found before (`at`, the sword's top left corner), a few pixels
@@ -355,7 +356,7 @@ pub fn toggles_near(frame: &Rgba, at: (u32, u32)) -> Option<AutoHuntIcon> {
     let (x0, y0, w, h) = toggles_area(at);
     let w = (x0 + w).min(frame.w).saturating_sub(x0);
     let h = (y0 + h).min(frame.h).saturating_sub(y0);
-    autohunt_pair(frame, &framed_icons_in(frame, (x0, y0), w, h))
+    autohunt_pair(frame, &framed_icons_in(frame, (x0, y0), w, h, true))
 }
 
 /// The part of the picture [`toggles_near`] looks in for toggles found at `at`: x, y, width and
@@ -366,23 +367,49 @@ pub fn toggles_area(at: (u32, u32)) -> (u32, u32, u32, u32) {
     (x0, y0, at.0 + *PAIR_STEP.end() + ICON + PLAY - x0, at.1 + ICON + PAIR_ROWS + PLAY - y0)
 }
 
-/// The sword icon among `icons` that has the potion icon right of it, with its state.
-fn autohunt_pair(frame: &Rgba, icons: &[(u32, u32)]) -> Option<AutoHuntIcon> {
+/// The sword icon among `icons` that has the potion icon right of it, with its state. A sword
+/// over a light window (`light`, see [`framed_icons_in`]) needs a white blade.
+fn autohunt_pair(frame: &Rgba, icons: &[(u32, u32, bool)]) -> Option<AutoHuntIcon> {
     let potion_right_of = |x: u32, y: u32| {
-        icons.iter().any(|&(px, py)| px > x && PAIR_STEP.contains(&(px - x)) && py.abs_diff(y) <= PAIR_ROWS && !has_sword_blade(frame, px, py))
+        icons.iter().any(|&(px, py, _)| px > x && PAIR_STEP.contains(&(px - x)) && py.abs_diff(y) <= PAIR_ROWS && !has_sword_blade(frame, px, py))
     };
     icons
         .iter()
         .copied()
-        .filter(|&(x, y)| has_sword_blade(frame, x, y) && potion_right_of(x, y))
-        .find_map(|(x, y)| icon_tint(frame, x, y).map(|state| AutoHuntIcon { x, y, size: ICON, state }))
+        .filter(|&(x, y, light)| if light { has_white_blade(frame, x, y) } else { has_sword_blade(frame, x, y) })
+        .filter(|&(x, y, _)| potion_right_of(x, y))
+        .find_map(|(x, y, _)| icon_tint(frame, x, y).map(|state| AutoHuntIcon { x, y, size: ICON, state }))
+}
+
+/// The pixels of the band the sword's main blade runs through (see [`has_sword_blade`]).
+fn blade_band(frame: &Rgba, x: u32, y: u32) -> impl Iterator<Item = [u8; 4]> + '_ {
+    (6..=16).flat_map(move |r| (r + 2..=r + 4).map(move |c| frame.px(x + c, y + r)))
 }
 
 /// The sword glyph's main blade runs diagonally from the top-left towards the
 /// centre; the potion glyph (bottle and sparkles) leaves that band empty.
 fn has_sword_blade(frame: &Rgba, x: u32, y: u32) -> bool {
-    let band = || (6..=16).flat_map(|r| (r + 2..=r + 4).map(move |c| frame.px(x + c, y + r)));
-    band().filter(|&p| min_max(p).0 >= 170).count() * 10 >= band().count() * 7
+    blade_band(frame, x, y).filter(|&p| min_max(p).0 >= 170).count() * 10 >= blade_band(frame, x, y).count() * 7
+}
+
+/// The blade of a sword over a light window: white, not just light. Light pastel pictures (the
+/// loading artwork, `lobby_loading.png`) pass [`has_sword_blade`] in rose or peach; the real
+/// blade over the party window is white in 91 to 100 % of the band, those pictures in none.
+fn has_white_blade(frame: &Rgba, x: u32, y: u32) -> bool {
+    let white = |p: [u8; 4]| {
+        let (lo, hi) = min_max(p);
+        lo >= 200 && hi - lo <= 40
+    };
+    blade_band(frame, x, y).filter(|&p| white(p)).count() * 10 >= blade_band(frame, x, y).count() * 7
+}
+
+/// Clearly blue or red: the fill of the toggles, also where the game draws them see-through over
+/// a light window (light blue, rose). White, grey, the window's text and the glow around them
+/// are not, nor yellow: the loading artwork's light rays (`lobby_loading.png`, a player's day
+/// picture of 18.10.2026) have as much more red than blue, but nearly as much green as red.
+fn is_tinted(p: [u8; 4]) -> bool {
+    let (r, g, b) = (p[0] as i16, p[1] as i16, p[2] as i16);
+    b - r >= 50 || (r - b >= 50 && r - g >= 50)
 }
 
 /// Blue fill means on, red fill off; anything else is not the toggle.
@@ -399,46 +426,76 @@ fn icon_tint(frame: &Rgba, x: u32, y: u32) -> Option<AutoHunt> {
 
 /// Top-left corners of brightly outlined square icons with a dark fill (the
 /// sword and potion toggles) left of the minimap, best outline first, overlaps suppressed.
+/// Dark fills only: what tells the HUD is there ([`is_loading_screen`]).
 fn framed_icons(frame: &Rgba) -> Vec<(u32, u32)> {
     let x0 = frame.w.saturating_sub(ICON_SEARCH.0);
-    framed_icons_in(frame, (x0, 0), frame.w - x0, frame.h.min(ICON_SEARCH.1))
+    framed_icons_in(frame, (x0, 0), frame.w - x0, frame.h.min(ICON_SEARCH.1), false).into_iter().map(|(x, y, _)| (x, y)).collect()
 }
 
-/// `framed_icons` in the area `w` x `h` at `(x0, y0)` (inside the frame).
-fn framed_icons_in(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32) -> Vec<(u32, u32)> {
+/// `framed_icons` in the area `w` x `h` at `(x0, y0)` (inside the frame), each with whether its
+/// fill is light. With `light`, also icons whose fill is light but clearly blue or red: the game
+/// draws the toggles see-through, and over the white party window (four of the user's clients,
+/// 5.11.2026, the party list right next to the minimap) their dark fill turns light blue or
+/// rose. Their outline is just as bright there, their blade white and their tint as clear, only
+/// the dark fill was missing: their autohunt stayed unknown for long stretches (68 min after a
+/// restart on ThisIsAFK!), and meanwhile no loot counted and "keine EXP" was told.
+fn framed_icons_in(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32, light: bool) -> Vec<(u32, u32, bool)> {
     if w < ICON || h < ICON {
         return Vec::new();
     }
-    let mask = BrightMask::new(frame, (x0, y0), w, h);
-    let mut found: Vec<(u32, u32, u32)> = (0..=h - ICON)
+    let bright = Mask::new(frame, (x0, y0), w, h, is_bright);
+    let tinted = light.then(|| Mask::new(frame, (x0, y0), w, h, is_tinted));
+    let mut found: Vec<(u32, u32, u32, bool)> = (0..=h - ICON)
         .flat_map(|y| (0..=w - ICON).map(move |x| (x, y)))
-        .filter_map(|(x, y)| mask.outline_score(x, y).map(|s| (s, x0 + x, y0 + y)))
+        .filter_map(|(x, y)| outline_score(&bright, tinted.as_ref(), x, y).map(|(s, light)| (s, x0 + x, y0 + y, light)))
         .collect();
-    found.sort_by_key(|&(score, ..)| std::cmp::Reverse(score));
-    let mut kept: Vec<(u32, u32)> = Vec::new();
-    for (_, x, y) in found {
-        if kept.iter().all(|&(kx, ky)| kx.abs_diff(x) >= ICON || ky.abs_diff(y) >= ICON) {
-            kept.push((x, y));
+    // A dark fill first among equal outlines: a light one a pixel beside it (the glow around a
+    // toggle) never takes its place.
+    found.sort_by_key(|&(score, _, _, light)| (std::cmp::Reverse(score), light));
+    let mut kept: Vec<(u32, u32, bool)> = Vec::new();
+    for (_, x, y, light) in found {
+        if kept.iter().all(|&(kx, ky, _)| kx.abs_diff(x) >= ICON || ky.abs_diff(y) >= ICON) {
+            kept.push((x, y, light));
         }
     }
     kept
 }
 
-/// Bright-pixel mask of a frame region with row/column prefix sums.
-struct BrightMask {
+/// Outline score of an icon at `(x, y)` and whether its fill is light: every side of the outline
+/// (one pixel in, rounded corners skipped) at least 85 % bright, the ring just inside the outline
+/// at most half bright (a dark fill), or with `tinted` at least 70 % clearly blue or red (a
+/// light one). The toggles over the party window: 81 to 95 % tinted; light pictures whose
+/// outline passes (the loading and server screens, a white window with a blue title bar): at
+/// most 56 %, and much white.
+fn outline_score(bright: &Mask, tinted: Option<&Mask>, x: u32, y: u32) -> Option<(u32, bool)> {
+    const CORNER: u32 = 4;
+    const FILL_INSET: u32 = 5;
+    let side_len = ICON - 2 - 2 * CORNER;
+    let score = bright.ring(x, y, 1, CORNER).try_fold(0, |sum, n| (n * 20 >= side_len * 17).then_some(sum + n))?;
+    let ring_len = 4 * (ICON - 2 * FILL_INSET);
+    let fill: u32 = bright.ring(x, y, FILL_INSET, 0).sum();
+    if fill * 2 <= ring_len {
+        return Some((score, false));
+    }
+    let tint: u32 = tinted?.ring(x, y, FILL_INSET, 0).sum();
+    (tint * 10 >= ring_len * 7).then_some((score, true))
+}
+
+/// A pixel mask of a frame region (the pixels `on` takes) with row/column prefix sums.
+struct Mask {
     w: usize,
     rows: Vec<u32>,
     cols: Vec<u32>,
 }
 
-impl BrightMask {
-    fn new(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32) -> Self {
+impl Mask {
+    fn new(frame: &Rgba, (x0, y0): (u32, u32), w: u32, h: u32, on: fn([u8; 4]) -> bool) -> Self {
         let (w, h) = (w as usize, h as usize);
         let mut rows = vec![0; h * (w + 1)];
         let mut cols = vec![0; (h + 1) * w];
         for y in 0..h {
             for x in 0..w {
-                let b = is_bright(frame.px(x0 + x as u32, y0 + y as u32)) as u32;
+                let b = on(frame.px(x0 + x as u32, y0 + y as u32)) as u32;
                 rows[y * (w + 1) + x + 1] = rows[y * (w + 1) + x] + b;
                 cols[(y + 1) * w + x] = cols[y * w + x] + b;
             }
@@ -446,19 +503,19 @@ impl BrightMask {
         Self { w, rows, cols }
     }
 
-    /// Bright pixels on row `y`, columns `x..x + len`.
+    /// Pixels of the mask on row `y`, columns `x..x + len`.
     fn row(&self, y: u32, x: u32, len: u32) -> u32 {
         let base = y as usize * (self.w + 1);
         self.rows[base + (x + len) as usize] - self.rows[base + x as usize]
     }
 
-    /// Bright pixels in column `x`, rows `y..y + len`.
+    /// Pixels of the mask in column `x`, rows `y..y + len`.
     fn col(&self, x: u32, y: u32, len: u32) -> u32 {
         let x = x as usize;
         self.cols[(y + len) as usize * self.w + x] - self.cols[y as usize * self.w + x]
     }
 
-    /// Bright pixels on each side (top, bottom, left, right) of the square ring at
+    /// Pixels of the mask on each side (top, bottom, left, right) of the square ring at
     /// `inset` of the icon at `(x, y)`, skipping `skip` pixels at both ends of a side.
     fn ring(&self, x: u32, y: u32, inset: u32, skip: u32) -> impl Iterator<Item = u32> + '_ {
         let (a, b) = (inset, ICON - 1 - inset);
@@ -469,20 +526,6 @@ impl BrightMask {
             2 => self.col(x + a, y + a + skip, len),
             _ => self.col(x + b, y + a + skip, len),
         })
-    }
-
-    /// Outline score of an icon at `(x, y)`: every side of the outline (one pixel
-    /// in, rounded corners skipped) at least 85 % bright, the ring just inside
-    /// the outline at most half bright.
-    fn outline_score(&self, x: u32, y: u32) -> Option<u32> {
-        const CORNER: u32 = 4;
-        const FILL_INSET: u32 = 5;
-        let side_len = ICON - 2 - 2 * CORNER;
-        let score = self
-            .ring(x, y, 1, CORNER)
-            .try_fold(0, |sum, n| (n * 20 >= side_len * 17).then_some(sum + n))?;
-        let fill: u32 = self.ring(x, y, FILL_INSET, 0).sum();
-        (fill * 2 <= 4 * (ICON - 2 * FILL_INSET)).then_some(score)
     }
 }
 
@@ -773,6 +816,53 @@ mod tests {
             let part = f.crop(x as i32, y as i32, w, h);
             let near = toggles_near(&part, (sword.x - x, sword.y - y)).unwrap_or_else(|| panic!("hud_win{i}: not found in its part"));
             assert_eq!((near.state, near.x + x, near.y + y), (expected, sword.x, sword.y), "hud_win{i}");
+        }
+    }
+
+    /// Top-right 440x240 crops of three of the user's clients on 5.11.2026 at 21:10 with the
+    /// party window over the toggles (`hud_party<i>.png`: ThisIsAFK!, -Sandra-, Fiese_Hexe), all
+    /// hunting with autohunt on.
+    const PARTY: usize = 3;
+
+    #[test]
+    fn reads_the_toggles_under_the_party_window() {
+        crate::skip_without_fixtures!();
+        for i in 0..PARTY {
+            let f = load_png_rgba(&crate::testdata::path().join(format!("hud_party{i}.png"))).unwrap();
+            // The dark fills alone make no pair there: up to 1.3.274 their autohunt was unknown.
+            let dark: Vec<(u32, u32, bool)> = framed_icons(&f).into_iter().map(|(x, y)| (x, y, false)).collect();
+            assert_eq!(autohunt_pair(&f, &dark), None, "hud_party{i}");
+            let sword = find_autohunt_icon(&f).unwrap_or_else(|| panic!("hud_party{i}: no sword"));
+            assert_eq!(sword.state, On, "hud_party{i}");
+            assert!((195..=202).contains(&sword.x) && (98..=104).contains(&sword.y), "hud_party{i}: {sword:?}");
+            // The look of every tick at the part around them tells the same.
+            let (x, y, w, h) = toggles_area((sword.x, sword.y));
+            let part = f.crop(x as i32, y as i32, w, h);
+            assert_eq!(toggles_near(&part, (sword.x - x, sword.y - y)).map(|t| t.state), Some(On), "hud_party{i}");
+            assert_eq!(toggles_anywhere(&f).map(|t| t.state), Some(On), "hud_party{i}");
+            assert!(!is_loading_screen(&f), "hud_party{i}");
+        }
+    }
+
+    #[test]
+    fn reads_the_toggles_over_a_bright_skill_effect() {
+        crate::skip_without_fixtures!();
+        // A player's classic look (19.10.2026): the toggles under the hotkey bar, a fiery skill
+        // effect behind them. Their fill turned light: the client counted as out of the game.
+        let f = load_png_rgba(&crate::testdata::path().join("toggles_klassisch_effekt.png")).unwrap();
+        let sword = toggles_anywhere(&f).expect("Schwert");
+        assert_eq!((sword.x, sword.y, sword.state), (102, 6, On));
+    }
+
+    #[test]
+    fn light_pictures_show_no_toggles() {
+        crate::skip_without_fixtures!();
+        // Pictures where a light fill alone made a pair: the pastel artwork of the loading and
+        // server screens, a white window with a blue title bar over monsters.
+        for name in ["lobby_loading", "diag_lobby_bitte_warten", "uiskalierung_130_serverwahl", "mobbars_brutalus", "mobbars_none"] {
+            let f = load_png_rgba(&crate::testdata::path().join(format!("{name}.png"))).unwrap();
+            assert_eq!(find_autohunt_icon(&f), None, "{name}");
+            assert_eq!(toggles_anywhere(&f), None, "{name}");
         }
     }
 
