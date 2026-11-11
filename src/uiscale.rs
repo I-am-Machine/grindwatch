@@ -645,8 +645,18 @@ const SEGMENT_DETAIL: f64 = 8.0;
 /// much for the next (at most 1.1 times).
 const MAX_MISFIT: f64 = 2.0;
 const APART: f64 = 1.4;
-/// Settings of the option looked for, in percent.
-const PERCENTS: std::ops::RangeInclusive<u32> = 101..=200;
+/// Settings of the option looked for, in percent. Up to 200 % until 1.3.276: a player with three
+/// clients of 4096 x 1961 (install 20209f8c, 10.11.2026) plays at about 250 % (the rows of the
+/// Basic Information window 35 pixels apart for 14), nothing was undone, no name, no map and no
+/// store row was read in five hours, and the windows counted as "Lobby-Bild" most of the time.
+const PERCENTS: std::ops::RangeInclusive<u32> = 101..=300;
+/// The smallest inner size tried, as a part of the outer one (300 % draws a third).
+const SMALLEST: u32 = 3;
+/// Beyond 200 % only inner widths of at least this many pixels are tried: every width tried
+/// costs time on each window every minute, and a window up to 2048 wide (1920 x 1080 and the
+/// like, nearly every player) is looked at as before 1.3.277 (detect over 366 real pictures:
+/// the same verdicts, twice the time with the whole range at every size).
+const MIN_INNER: u32 = 1024;
 
 /// The misfit of a stretch from `n_src` inner pixels along `lines` (rows when `along_x`): per
 /// segment with detail, the miss per pixel the stretch cannot choose freely there (a size close
@@ -721,14 +731,16 @@ pub fn fits(img: &Rgba, along_x: bool, candidates: &[u32]) -> Vec<(u32, f64)> {
     fits
 }
 
-/// The inner widths tried for a frame `w` wide.
+/// The inner widths tried for a frame `w` wide: down to half of it, and beyond that down to a
+/// third while at least `MIN_INNER`.
 pub fn widths(w: u32) -> Vec<u32> {
+    let least = (w / 2).min((w / SMALLEST).max(MIN_INNER));
     let mut v: Vec<u32> = PERCENTS
         .flat_map(|p| {
             let c = w * 100 / p;
             [c.saturating_sub(1), c, c + 1]
         })
-        .filter(|&n| n >= w / 2 && n < w)
+        .filter(|&n| n >= least && n < w)
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -756,7 +768,7 @@ fn best_along(img: &Rgba, along_x: bool, candidates: &[u32]) -> Option<(u32, f64
 }
 
 /// Whether the full frame `img` (a window's client area) was drawn smaller and stretched, and
-/// how: inner widths for every setting from 101 to 200 % are tried along the rows with the most
+/// how: inner widths for every setting from 101 to 300 % are tried along the rows with the most
 /// detail, then inner heights near the same factor along the columns.
 pub fn detect(img: &Rgba) -> Verdict {
     detect_held(img, None)
@@ -789,7 +801,7 @@ pub fn detect_held(img: &Rgba, held: Option<Stretch>) -> Verdict {
         return Verdict::Plain { best: mx };
     }
     let guess = (img.h as f64 * iw as f64 / img.w as f64).round() as u32;
-    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / 2 && n < img.h).collect();
+    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / SMALLEST && n < img.h).collect();
     let Some((ih, _, _, sy)) = best_along(img, false, &heights) else {
         return Verdict::Unknown;
     };
@@ -885,6 +897,60 @@ mod tests {
         assert!(matches!(detect(&plain), Verdict::Plain { .. }), "{:?}", detect(&plain));
         let blank = Rgba { w: 1920, h: 1440, data: vec![255; 1920 * 1440 * 4] };
         assert_eq!(detect(&blank), Verdict::Unknown);
+    }
+
+    /// The widths tried: up to 200 % as before 1.3.277 for windows up to 2048 wide, beyond that
+    /// down to 300 % while the game draws at least 1024 wide.
+    #[test]
+    fn settings_beyond_200_percent_are_tried_on_big_windows() {
+        let range = |w: u32| {
+            let v = widths(w);
+            (*v.first().unwrap(), *v.last().unwrap())
+        };
+        assert_eq!(range(1920), (960, 1901));
+        assert_eq!(range(1600).0, 800);
+        assert_eq!(range(2560).0, 1024);
+        assert_eq!(range(4096).0, 1365);
+        assert!(widths(4096).contains(&1638) && widths(3840).contains(&1536));
+    }
+
+    /// A player's three clients of 4096 x 1961 at about 250 % (install 20209f8c, 10.11.2026): the
+    /// option went beyond the 200 % looked for, nothing was undone and nothing read. A market
+    /// picture in the classic look (Basic Information window, a Merchant Shop open, a Buying
+    /// Items window with a shift of its own) drawn at 1638 x 784 and stretched as the game does
+    /// to that window: told from the pixels alone, and once undone the Basic Information window
+    /// and the store's prices read as from the picture at 100 %.
+    #[test]
+    fn a_window_at_250_percent_is_found_and_read() {
+        crate::skip_without_fixtures!();
+        let one = fixture("markt_vollbild_klassisch.png").crop(0, 0, 1638, 784);
+        let corner = |img: &Rgba| {
+            let c = crate::basicinfo::undim(&img.crop(0, 0, 300, 180)).into_owned();
+            (crate::basicinfo::pixel_name(&c, false), crate::basicinfo::pixel_values(&c).map(|v| (v.hp.map(|h| (h.cur, h.max)), v.sp.map(|s| (s.cur, s.max)))))
+        };
+        let want = corner(&one);
+        assert!(want.0.clone().flatten().is_some() && want.1.is_some_and(|v| v.0.is_some()), "{want:?}");
+        let prices = |img: &Rgba| {
+            let panel = img.crop(0, 120, 280, 380);
+            crate::market_ocr::price_cells(&crate::market_ocr::panel_for_ocr(&panel, crate::market_ocr::picked_band(&panel)))
+        };
+        assert!(prices(&one).len() >= 10, "{:?}", prices(&one));
+        // The Buying Items window (inner x 280..560) a fifth of an inner pixel off.
+        let big = as_the_game(&one, 4096, 1961, 700..1400, -0.2);
+        let t = std::time::Instant::now();
+        let verdict = detect(&big);
+        let ms = t.elapsed().as_millis();
+        let Verdict::Stretched { stretch, misfit, next } = verdict else { panic!("{verdict:?}") };
+        assert_eq!((stretch.inner, stretch.outer, stretch.percent()), ((1638, 784), (4096, 1961), 250), "{misfit} {next} ({ms} ms)");
+        let cap = |x: u32, y: u32, w: u32, h: u32| Some(big.crop(x as i32, y as i32, w, h));
+        let (back, _) = stretch.grab(0, 0, stretch.inner.0, stretch.inner.1, None, cap).unwrap();
+        assert_eq!(corner(&back), want);
+        assert_eq!(prices(&back), prices(&one));
+        // As the readers ask for it: the corner alone.
+        let part = stretch.grab(0, 0, 300, 180, None, cap).unwrap().0;
+        assert_eq!(corner(&part), want);
+        // At 100 % the same picture is told plain.
+        assert!(matches!(detect(&fixture("markt_vollbild_klassisch.png")), Verdict::Plain { .. }));
     }
 
     /// Helly's clients at 130 % on a 1920 x 1080 window (18.10.2026 01:01 and 01:11), his graphics
