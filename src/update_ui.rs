@@ -143,13 +143,15 @@ impl App {
         if let Some(install) = grindwatch::market::install_id() {
             self.update.updater.set_report(&install, self.update.auto && !self.update.server_here);
         }
-        // Automatic updates: only while no store, no Shop Search and no store row waiting for
-        // its map would be lost with the restart.
-        if self.update.auto && !self.update.server_here {
+        // Automatic updates (the switch, or the operator asks for the update, `update::WANTED_FILE`):
+        // only while no store, no Shop Search and no store row waiting for its map would be lost
+        // with the restart.
+        if self.update_by_itself() {
             let quiet = !self.shared.lock().unwrap().market_busy;
             if self.update.updater.auto(quiet) {
                 let version = self.update.updater.state().available.as_ref().map(|r| r.version.to_string()).unwrap_or_default();
-                grindwatch::update::note(Some(&self.update.log), &format!("automatisch: Version {} wird installiert (auf dem Server-PC getestet, kein Laden offen)", version));
+                let why = if self.update.auto { "automatisch" } else { "vom Betreiber angefordert" };
+                grindwatch::update::note(Some(&self.update.log), &format!("{why}: Version {} wird installiert (auf dem Server-PC getestet, kein Laden offen)", version));
                 // The player sees what happens.
                 self.update.panel = true;
             } else if self.update.updater.state().available.is_some() {
@@ -158,6 +160,13 @@ impl App {
                 ctx.request_repaint_after(Duration::from_secs(20));
             }
         }
+    }
+
+    /// Whether the tested version goes in by itself: automatic updates are on, or the operator
+    /// asks this installation for the update (`update::State::wanted`, also with the switch off).
+    /// Never on the PC with the market server, where the release script installs.
+    fn update_by_itself(&self) -> bool {
+        (self.update.auto || self.update.updater.state().wanted) && !self.update.server_here
     }
 
     /// The toggle for automatic updates beside the version in the footer. On the PC with the
@@ -203,9 +212,9 @@ impl App {
         }
     }
 
-    /// With automatic updates on: when the one on offer comes by itself.
+    /// With automatic updates on (or asked by the operator): when the one on offer comes by itself.
     fn auto_when(&mut self, ui: &mut egui::Ui, install: &Install) {
-        if !self.update.auto || self.update.server_here || *install != Install::Idle {
+        if !self.update_by_itself() || *install != Install::Idle {
             return;
         }
         let tested = {
@@ -316,7 +325,7 @@ impl App {
                         let text = if left <= 1 { tr!("Neuer Versuch gleich …").to_string() } else { trf!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
                         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
-                    } else if gave_up && self.update.auto && !self.update.server_here {
+                    } else if gave_up && self.update_by_itself() {
                         ui.label(RichText::new(tr!("Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.")).font(reg(12.0)).color(MUTED));
                     }
                     ui.add_space(4.0);

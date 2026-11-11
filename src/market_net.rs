@@ -51,6 +51,8 @@ pub struct Reply {
     pub debug: Option<u64>,
     /// The bytes a second it sends them at (`debugreq::PACE_HEADER`).
     pub pace: Option<u64>,
+    /// Seconds left of the operator's request to update (`update::WANTED_HEADER`).
+    pub wanted: Option<u64>,
 }
 
 /// The parts of an http(s) URL WinHTTP wants separately.
@@ -306,6 +308,7 @@ mod transport {
             let tested = text_header(req.0, crate::update::READY_HEADER);
             let debug = crate::debugreq::parse_header(text_header(req.0, crate::debugreq::HEADER).as_deref());
             let pace = crate::debugreq::parse_header(text_header(req.0, crate::debugreq::PACE_HEADER).as_deref());
+            let wanted = crate::debugreq::parse_header(text_header(req.0, crate::update::WANTED_HEADER).as_deref());
             let mut out = Vec::new();
             let mut buf = [0u8; 8192];
             loop {
@@ -316,7 +319,7 @@ mod transport {
                 }
                 out.extend_from_slice(&buf[..n as usize]);
             }
-            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested, debug, pace })
+            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested, debug, pace, wanted })
         }
     }
 }
@@ -375,8 +378,9 @@ mod transport {
         let (version, tested) = (header(crate::update::VERSION_HEADER), header(crate::update::READY_HEADER));
         let debug = crate::debugreq::parse_header(header(crate::debugreq::HEADER).as_deref());
         let pace = crate::debugreq::parse_header(header(crate::debugreq::PACE_HEADER).as_deref());
+        let wanted = crate::debugreq::parse_header(header(crate::update::WANTED_HEADER).as_deref());
         let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
-        Ok(Reply { status, body, retry_after, version, tested, debug, pace })
+        Ok(Reply { status, body, retry_after, version, tested, debug, pace, wanted })
     }
 }
 

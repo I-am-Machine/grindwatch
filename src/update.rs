@@ -41,6 +41,14 @@
 //!   a version came out (the user on 2026-10-17: "2min nachdem es bei mir im test gelaufen ist
 //!   ohne probleme", 1.3.127, then "1min nachdem sie bei mir ohne fehler laufen"). Not on the PC
 //!   with the market server, where the release script installs.
+//! * Asked by the operator (from 1.3.280): an installation the operator names in `WANTED_FILE`
+//!   next to the market server's database (or all with "alle"), with the end of the request,
+//!   gets the tested version the same way, also with the setting off: the server says so in
+//!   `WANTED_HEADER` on the update line, at once when it changes (`State::wanted`). Same rules
+//!   as the automatic install (tested version only, never with a store open, not on the server's
+//!   PC). Why: on 2026-11-11 a new player with three clients at 250 % UI scaling (install
+//!   20209f8c) sent no market data; 1.3.277 fixed it, but the tracker had automatic updates off
+//!   and stayed on 1.3.276 reading nothing, and nothing the server said could change that.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
@@ -77,6 +85,13 @@ pub const VERSION_HEADER: &str = "X-Grindwatch-Version";
 /// The header that names the version on offer once it is tested on the server's PC (see
 /// `market_server::TEST_TIME`): automatic updates take only that one, at once.
 pub const READY_HEADER: &str = "X-Grindwatch-Tested";
+/// The header of the update line's answer while the operator asks this installation to update
+/// (seconds left of the request, `WANTED_FILE`): the tested version goes in as with automatic
+/// updates on.
+pub const WANTED_HEADER: &str = "X-Grindwatch-Update";
+/// The operator's update requests next to the market server's database, as `debugreq::FILE`:
+/// `{"<installation or its first 8 or more characters, or alle>": "2026-11-12 18:00"}`.
+pub const WANTED_FILE: &str = "update-anfordern.json";
 
 /// One small request (about 1.5 KB) an hour: a new version shows its button the same hour, not
 /// up to six hours later, which on a day of several releases left players without a button.
@@ -973,6 +988,9 @@ pub struct State {
     gave_ups: u32,
     /// When the market server last answered, on the update line or to a check.
     pub heard: Option<Instant>,
+    /// The operator asks this installation to update (`WANTED_HEADER`, as the update line last
+    /// heard): the tested version goes in by itself, also with automatic updates off.
+    pub wanted: bool,
     /// The new version runs: close the window now.
     pub close_now: bool,
     /// When a hint last asked for a check (`Updater::nudge`).
@@ -1093,6 +1111,7 @@ impl Updater {
             gave_up: None,
             gave_ups: 0,
             heard: None,
+            wanted: false,
             close_now: false,
             hinted_at: None,
             refuted: None,
@@ -1243,13 +1262,15 @@ fn line_url(url: &str) -> Option<String> {
 /// that should change; before 1.3.226 it ignores it), and how many seconds its window has run
 /// this version without a pause (`window`, from 1.3.255; none in a run with a program error):
 /// from the operator's installation that is what tests the version on offer for a server without
-/// a window of its own (`market_server::wait_for_release`, the Linux VM).
-fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool, window: Option<u64>) -> String {
+/// a window of its own (`market_server::wait_for_release`, the Linux VM), and whether it believes
+/// the operator asks it to update (`wanted`, from 1.3.280: answered at once when that changes).
+#[allow(clippy::too_many_arguments)]
+fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool, window: Option<u64>, wanted: bool) -> String {
     let enc = crate::market_net::enc;
     let tested = tested.map_or(String::new(), |t| t.to_string());
     let mut q = format!("{}?have={}&tested={}&mine={}", url, enc(&have.to_string()), enc(&tested), enc(&mine.to_string()));
     if let Some((install, auto)) = report {
-        q.push_str(&format!("&install={}&auto={}&debug={}", enc(&install), if auto { 1 } else { 0 }, if debug { 1 } else { 0 }));
+        q.push_str(&format!("&install={}&auto={}&debug={}&wanted={}", enc(&install), if auto { 1 } else { 0 }, if debug { 1 } else { 0 }, u8::from(wanted)));
         if let Some(w) = window {
             q.push_str(&format!("&window={}", w));
         }
@@ -1276,14 +1297,14 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
         let asked = Instant::now();
         // Taken on its own: a lock taken inside the request stays until the answer, the whole
         // hold, and the window and the check wait for it (1.3.109 and 1.3.110 hung at the start).
-        let (report, tested) = {
+        let (report, tested, wanted) = {
             let s = updater.state();
-            (s.report.clone(), s.tested.clone())
+            (s.report.clone(), s.tested.clone(), s.wanted)
         };
         // How long the window has run this version, for the operator's word on a release; a run
         // with a program error says nothing (`note_panic`).
         let window = if panicked() { None } else { crate::market_server::window_running_secs() };
-        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested(), window), &[], LINE_HOLD + TIMEOUT);
+        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested(), window, wanted), &[], LINE_HOLD + TIMEOUT);
         // The version tested on the server's PC, as this answer names it: news too.
         let news = match &reply {
             Ok(r) if r.status == 200 || r.status == 204 => {
@@ -1293,6 +1314,13 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
                 crate::debugreq::heard_pace(r.pace);
                 let now_tested = r.tested.as_deref().and_then(Version::parse);
                 let changed = now_tested != tested;
+                // Whether the operator asks for the update (`WANTED_HEADER`), in every answer.
+                let now_wanted = r.wanted.is_some();
+                if now_wanted != wanted {
+                    note(log, if now_wanted { "Leitung zum Marktserver: der Betreiber fordert das Update an (es kommt auch ohne Auto-Update, sobald die Version auf dem Server-PC getestet ist)" } else { "Leitung zum Marktserver: Update-Anforderung des Betreibers vorbei" });
+                    updater.state().wanted = now_wanted;
+                }
+                let changed_wanted = now_wanted != wanted;
                 // The server answers: an install that gave up while it was out of reach may go
                 // in again (`State::resume_due`).
                 let back = {
@@ -1310,14 +1338,14 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
                     }
                     updater.state().tested = now_tested;
                 }
-                if changed || back {
+                if changed || back || changed_wanted {
                     // The window decides about the automatic install at once, not within the
                     // 20 seconds it looks by itself (`update_ui`).
                     if let Some(wake) = &updater.wake {
                         wake();
                     }
                 }
-                changed
+                changed || changed_wanted
             }
             _ => false,
         };
@@ -1571,18 +1599,19 @@ mod tests {
     use super::*;
 
     /// The update line names the tracker's own version, and once known its installation, the
-    /// switch and whether it sends its debug data now; the version last heard of stays apart.
+    /// switch, whether it sends its debug data now and whether it believes the operator asks it
+    /// to update; the version last heard of stays apart.
     #[test]
     fn the_update_line_says_who_asks() {
         let v = |s: &str| Version::parse(s).unwrap();
         let url = "https://x.example/api/v1/update/wait";
-        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true, Some(61)), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108", "no window without the installation");
+        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true, Some(61), true), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108", "no window without the installation");
         assert_eq!(
-            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false, None),
-            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1&debug=0"
+            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false, None, false),
+            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1&debug=0&wanted=0"
         );
-        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true, None).ends_with("&auto=0&debug=1"));
-        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), true)), false, Some(61)).ends_with("&auto=1&debug=0&window=61"));
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true, None, true).ends_with("&auto=0&debug=1&wanted=1"));
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), true)), false, Some(61), false).ends_with("&auto=1&debug=0&wanted=0&window=61"));
     }
 
     /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.

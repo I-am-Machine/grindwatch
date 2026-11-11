@@ -33,6 +33,13 @@ pictures take about a quarter of an hour, several trackers asked at once longer:
 
 The wishes live in fehlersuche.json next to the database (installation -> end, local time): on
 the VM, written there over ssh (the server reads the file again as soon as it changes).
+
+Since 1.3.280 the operator can also ask a tracker to update: it installs the version tested on
+the server PC even with Auto-Update off (never while a store or the Shop Search is open). The
+requests live in update-anfordern.json, same form; a tracker older than 1.3.280 ignores them:
+
+    python tools/spieler.py Pandaemonium --update       (24 hours)
+    python tools/spieler.py alle --update 6
 """
 
 import argparse
@@ -110,17 +117,21 @@ def sync_from_vm(days):
     print(f"Von der VM: {len(need)} von {seen} Dateien der letzten {days} Tage geholt ({got / 1e6:.1f} MB), Datenbank {len(db) / 1e6:.1f} MB, Cache {ROOT}")
 
 
-def wishes_path():
-    return os.path.join(ROOT, "fehlersuche.json")
+WISHES = "fehlersuche.json"
+UPDATES = "update-anfordern.json"
 
 
-def load_wishes():
-    """fehlersuche.json without the searches that are over."""
+def wishes_path(name=WISHES):
+    return os.path.join(ROOT, name)
+
+
+def load_wishes(name=WISHES):
+    """fehlersuche.json (or update-anfordern.json) without the requests that are over."""
     try:
         if ON_VM:
-            text = ssh(f"cat {VM_HOME}/fehlersuche.json 2>/dev/null; true").decode("utf-8-sig", "replace")
+            text = ssh(f"cat {VM_HOME}/{name} 2>/dev/null; true").decode("utf-8-sig", "replace")
         else:
-            with open(wishes_path(), encoding="utf-8-sig") as f:
+            with open(wishes_path(name), encoding="utf-8-sig") as f:
                 text = f.read()
         wishes = json.loads(text) if text.strip() else {}
     except (OSError, ValueError):
@@ -136,19 +147,19 @@ def load_wishes():
     return out
 
 
-def save_wishes(wishes):
+def save_wishes(wishes, name=WISHES):
     text = json.dumps(wishes, indent=2) + "\n"
     if ON_VM:
         # Written whole and then put in place, so the server never reads half a file; the file
         # stays the server user's.
-        ssh("python3 -c \"import os,sys; p='" + VM_HOME + "/fehlersuche.json'; t=p+'.neu'; d=sys.stdin.buffer.read(); "
-            "open(t,'wb').write(d); os.replace(t,p)\" && chown grindwatch:grindwatch " + VM_HOME + "/fehlersuche.json && chmod 644 " + VM_HOME + "/fehlersuche.json",
+        ssh("python3 -c \"import os,sys; p='" + VM_HOME + "/" + name + "'; t=p+'.neu'; d=sys.stdin.buffer.read(); "
+            "open(t,'wb').write(d); os.replace(t,p)\" && chown grindwatch:grindwatch " + VM_HOME + "/" + name + " && chmod 644 " + VM_HOME + "/" + name,
             stdin=text.encode("utf-8"))
         return
-    tmp = wishes_path() + ".neu"
+    tmp = wishes_path(name) + ".neu"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(tmp, wishes_path())
+    os.replace(tmp, wishes_path(name))
 
 
 def wish_of(wishes, install):
@@ -210,11 +221,19 @@ def main():
     ap.add_argument("--anfordern", type=float, nargs="?", const=2.0, metavar="STUNDEN",
                     help="Diagnose-Daten dieser Installationen anfordern (Standard 2 Stunden)")
     ap.add_argument("--beenden", action="store_true", help="die Fehlersuche bei ihnen beenden")
+    ap.add_argument("--update", type=float, nargs="?", const=24.0, metavar="STUNDEN",
+                    help="ein Update dieser Installationen anfordern: die getestete Version kommt auch ohne Auto-Update (Standard 24 Stunden, ab 1.3.280)")
     ap.add_argument("--lokal", action="store_true", help="die Ordner dieses PCs lesen (Server bis 29.10.2026), nicht die VM")
     a = ap.parse_args()
     if a.lokal:
         ROOT, ON_VM = PC_ROOT, False
     want = a.name.lower()
+    if want == "alle" and a.update:
+        updates = load_wishes(UPDATES)
+        updates["alle"] = (datetime.datetime.now() + datetime.timedelta(hours=a.update)).strftime(TIME)
+        save_wishes(updates, UPDATES)
+        print(f"Alle Tracker ab 1.3.280 installieren die getestete Version bis {updates['alle']} auch ohne Auto-Update.")
+        return
     if want == "alle" and (a.anfordern or a.beenden):
         wishes = load_wishes()
         if a.beenden:
@@ -296,12 +315,24 @@ def main():
                   " Update-Leitung binnen Sekunden und schickt dann Protokolle, die letzten Bilder und Meldungen,"
                   " langsam (alle angefragten Tracker zusammen 40 KB/s, die Bilder eines Trackers etwa eine"
                   " Viertelstunde); danach dieses Skript erneut aufrufen.")
+    updates = load_wishes(UPDATES)
+    if a.update:
+        end = (datetime.datetime.now() + datetime.timedelta(hours=a.update)).strftime(TIME)
+        for install in installs:
+            updates[install] = end
+        save_wishes(updates, UPDATES)
+        print(f"Update angefordert bis {end} bei {len(installs)} Installation(en): ein Tracker ab 1.3.280 hört es"
+              " auf seiner Update-Leitung binnen Sekunden und installiert die auf dem Server-PC getestete Version"
+              " auch ohne Auto-Update, sobald kein Laden und keine Shop-Suche offen ist.")
     for install, names in sorted(installs.items()):
         print("=" * 100)
         print(f"Installation {install}: {', '.join(sorted(names))}")
         until = wish_of(wishes, install)
         print(f"  Fehlersuche: angefordert bis {until}" if until else
               "  Fehlersuche: nicht angefordert, der Tracker sendet keine Diagnose-Daten (--anfordern)")
+        up = wish_of(updates, install)
+        if up:
+            print(f"  Update: angefordert bis {up} (kommt ab 1.3.280 auch ohne Auto-Update)")
         if db:
             row = db.execute("SELECT version, auto, last_seen FROM installs WHERE install = ?", (install,)).fetchone()
             if row:

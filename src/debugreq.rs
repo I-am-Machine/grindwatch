@@ -111,7 +111,13 @@ pub struct Book {
 impl Book {
     /// The list in the folder `dir` (the database's).
     pub fn new(dir: Option<&Path>) -> Book {
-        Book { path: dir.map(|d| d.join(FILE)), seen: Mutex::new(None) }
+        Book::named(dir, FILE)
+    }
+
+    /// A list of the same kind under another name in `dir`: the operator's update requests
+    /// (`update::WANTED_FILE`).
+    pub fn named(dir: Option<&Path>, file: &str) -> Book {
+        Book { path: dir.map(|d| d.join(file)), seen: Mutex::new(None) }
     }
 
     /// Seconds left of the search for `install` now, when one is asked for.

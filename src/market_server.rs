@@ -47,6 +47,10 @@
 //!   pictures) are taken only from installations the operator asks them of in
 //!   `fehlersuche.json` next to the database (see [`crate::debugreq`]); the update line tells the
 //!   tracker in `X-Grindwatch-Debug`. Unasked, they are refused the way older trackers drop them.
+//! - The operator asks installations to update in `update-anfordern.json` next to the database
+//!   (same form as `fehlersuche.json`); the update line tells the tracker in `X-Grindwatch-Update`,
+//!   and from 1.3.280 it installs the tested version also with automatic updates off (see
+//!   `crate::update`).
 //! - `GET /api/v1/health`.
 //! - Not asked for but sent: every offer stored, changed or removed goes to the sites listed in
 //!   `markt-weitergabe.json` next to the database (see [`crate::partnerfeed`], `docs/weitergabe.md`).
@@ -2899,6 +2903,8 @@ struct Shared {
     /// trackers whose update line came lately (for their share of `debugreq::BUDGET`), and the
     /// bodies of debug uploads being read (`DebugBody`).
     debug: crate::debugreq::Book,
+    /// Whom the operator asks to update (`update::WANTED_FILE` next to the database).
+    update_wanted: crate::debugreq::Book,
     debug_lines: Mutex<HashMap<String, Instant>>,
     debug_bodies: AtomicUsize,
     /// The program on offer packed for the clients that take it (`PackedExe`).
@@ -2954,6 +2960,7 @@ impl Server {
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
             diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
             debug: crate::debugreq::Book::new(opts.db.parent()),
+            update_wanted: crate::debugreq::Book::named(opts.db.parent(), crate::update::WANTED_FILE),
             debug_lines: Mutex::new(HashMap::new()),
             debug_bodies: AtomicUsize::new(0),
             packed_exe: PackedExe::default(),
@@ -3096,22 +3103,25 @@ struct Response {
     /// Seconds the asking tracker sends its debug data and the bytes a second it sends them at
     /// (`debugreq::HEADER`, `debugreq::PACE_HEADER`; update line only).
     debug: Option<(u64, u64)>,
+    /// Seconds left of the operator's request to update the asking tracker
+    /// (`update::WANTED_HEADER`; update line only).
+    wanted: Option<u64>,
     /// The body is packed with gzip (`Content-Encoding`, see `takes_gzip`).
     packed: bool,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None, packed: false }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None, wanted: None, packed: false }
     }
 
     fn file(body: Vec<u8>, content_type: &'static str) -> Self {
-        Self { status: 200, body, content_type, retry_after: None, debug: None, packed: false }
+        Self { status: 200, body, content_type, retry_after: None, debug: None, wanted: None, packed: false }
     }
 
     /// The answer of an update line: nothing but the headers.
-    fn line(debug: Option<(u64, u64)>) -> Self {
-        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug, packed: false }
+    fn line(debug: Option<(u64, u64)>, wanted: Option<u64>) -> Self {
+        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug, wanted, packed: false }
     }
 
     /// Packed with gzip for a client that takes it (`takes_gzip`): an answer of text (the
@@ -3317,12 +3327,15 @@ impl Drop for Line<'_> {
 /// none; from 1.3.127) is answered as soon as that changes too, with the tested one in
 /// `update::READY_HEADER`. Every answer names the seconds the tracker sends its debug data in
 /// `debugreq::HEADER` while the operator asks for them; a tracker that says whether it sends them
-/// (`debug`, from 1.3.226) is answered as soon as that should change.
+/// (`debug`, from 1.3.226) is answered as soon as that should change. The same for the operator's
+/// request to update (`update::WANTED_HEADER`, `wanted` from 1.3.280).
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
     let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
     let debug = || req.param("install").and_then(|i| shared.debug.left(i));
     let sends = req.param("debug").map(|d| d == "1");
+    let wanted = || req.param("install").and_then(|i| shared.update_wanted.left(i));
+    let believes_wanted = req.param("wanted").map(|w| w == "1");
     // An asked tracker counts for the budget's split while its line is held.
     let share = || req.param("install").and_then(|i| shared.debug_for(i));
     share();
@@ -3344,7 +3357,7 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         }
     }
     if line_locks_window(req.param("mine")) {
-        return Response::line(None);
+        return Response::line(None, None);
     }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
@@ -3358,9 +3371,12 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         if sends.is_some_and(|s| s != debug().is_some()) {
             break;
         }
+        if believes_wanted.is_some_and(|w| w != wanted().is_some()) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Response::line(share())
+    Response::line(share(), wanted())
 }
 
 /// How long an asked tracker counts for the split of `debugreq::BUDGET` after its update line
@@ -3772,6 +3788,9 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     }
     if let Some((secs, pace)) = r.debug {
         head.push_str(&format!("{}: {}\r\n{}: {}\r\n", crate::debugreq::HEADER, secs, crate::debugreq::PACE_HEADER, pace));
+    }
+    if let Some(secs) = r.wanted {
+        head.push_str(&format!("{}: {}\r\n", crate::update::WANTED_HEADER, secs));
     }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
@@ -4490,6 +4509,73 @@ mod tests {
         end.join().unwrap();
         assert!(debug.is_none() && took >= Duration::from_secs(2) && took < Duration::from_secs(10), "{debug:?} after {took:?}");
         s.stop();
+    }
+
+    /// The operator asks installations to update (`update::WANTED_FILE`; 2026-11-11 a player with
+    /// automatic updates off stayed on 1.3.276, which read nothing at 250 % UI scaling, and
+    /// nothing the server said could change that): the update line names the request in
+    /// `update::WANTED_HEADER`, at once when the tracker believes otherwise, apart from the debug
+    /// data. The tracker's updater, its switch off, takes it (`update::State::wanted`, which makes
+    /// the window install the tested version, `update_ui`) and hears within moments when it is
+    /// taken back.
+    #[test]
+    fn the_update_line_tells_whom_the_operator_wants_updated() {
+        use crate::update;
+        let mut o = opts("wantedline", "", Limits::default());
+        o.version = "9.9.9".into();
+        let dir = o.db.parent().unwrap().to_path_buf();
+        offer_release(&o, "9.9.9");
+        let wanted_file = dir.join(update::WANTED_FILE);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let line = |install: &str, believes: bool| {
+            let t = Instant::now();
+            let r = get(&url, &format!("/api/v1/update/wait?have=9.9.9&tested=&mine=9.9.9&install={install}&auto=0&debug=0&wanted={}", u8::from(believes)));
+            assert_eq!(r.status, 204);
+            (r.wanted, r.debug, t.elapsed())
+        };
+        let (wanted, _, took) = line("b382af6668ba9c4b", true);
+        assert!(wanted.is_none() && took < Duration::from_secs(5), "no list: nobody, told at once ({took:?})");
+        std::fs::write(&wanted_file, r#"{"B382AF66": "2099-01-01 00:00"}"#).unwrap();
+        let (wanted, debug, took) = line("b382af6668ba9c4b", false);
+        assert!(took < Duration::from_secs(5), "answered at once: {took:?}");
+        assert_eq!((wanted, debug), (Some(crate::debugreq::MAX_SECS as u64), None), "asked to update, a week at most; no debug data");
+        let (wanted, _, took) = line(INSTALL, true);
+        assert!(wanted.is_none() && took < Duration::from_secs(5), "another one is not asked: told at once ({took:?})");
+
+        // The tracker, automatic updates off: its line hears the request.
+        let log = dir.join("tracker-verlauf.txt");
+        let u = update::Updater::spawn(update::Options {
+            url: Some(format!("{url}/api/v1/update")),
+            exe: dir.join("installiert").join(update::EXE_ASSET),
+            current: update::Version::parse("1.0.0").unwrap(),
+            first_check: Duration::from_secs(3600),
+            watch: Duration::from_secs(1),
+            wake: None,
+            log: Some(log.clone()),
+            hint_gap: update::HINT_GAP,
+            retries: &update::INSTALL_RETRIES,
+        });
+        u.set_report("b382af6668ba9c4b", false);
+        // The first line may have gone before the installation was known: it is answered at once
+        // (9.9.9 on offer), the next names it. Held a whole line only should the start be slow.
+        let wait_for = |what: &str, at_most: Duration, done: &dyn Fn(&update::State) -> bool| {
+            let t = Instant::now();
+            while !done(&u.state()) {
+                assert!(t.elapsed() < at_most, "{what}: {:?}", u.state());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            t.elapsed()
+        };
+        wait_for("asked", update::LINE_HOLD + Duration::from_secs(15), &|s| s.wanted && s.available.is_some());
+        assert_eq!(u.state().install, update::Install::Idle, "the updater itself installs nothing: the window decides");
+        std::fs::write(&wanted_file, "{}").unwrap();
+        let took = wait_for("taken back", Duration::from_secs(10), &|s| !s.wanted);
+        assert!(took < Duration::from_secs(5), "within moments, not after the line's hold: {took:?}");
+        let notes = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(notes.contains("der Betreiber fordert das Update an") && notes.contains("Update-Anforderung des Betreibers vorbei"), "{notes}");
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Unasked, the tracker keeps its debug data at home: the name report and the diagnostic
