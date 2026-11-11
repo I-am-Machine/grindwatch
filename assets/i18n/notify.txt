@@ -67,6 +67,11 @@ en: rare loot
 fr: loote rarement
 es: lootea poco
 
+de: ⚠️ HP/SP-Regeneration ist aus (ab {} % Gewicht)
+en: ⚠️ HP/SP regeneration is off (from {}% weight)
+fr: ⚠️ régénération PV/PM coupée (dès {} % de poids)
+es: ⚠️ regeneración de PV/PM desactivada (desde el {} % de peso)
+
 de: Inventar voll in etwa {} (gegen {})
 en: inventory full in about {} (around {})
 fr: inventaire plein dans environ {} (vers {})

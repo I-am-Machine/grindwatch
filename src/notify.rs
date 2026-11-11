@@ -16,6 +16,14 @@ use std::collections::{HashMap, VecDeque};
 
 /// Weight shares (in %) that send a message when crossed from below, unless set otherwise.
 pub const WEIGHT_STEPS: [u8; 2] = [50, 65];
+/// From this weight share (in %) the game stops the natural HP and SP regeneration (the player,
+/// 16.10.2026: above 70 % "hört SP/HP reg auf"); a weight message at or above it says so.
+pub const REGEN_STOP_PCT: u32 = 70;
+
+/// Whether `cur` of `max` weight is at or above [`REGEN_STOP_PCT`].
+pub fn regen_stopped(cur: u32, max: u32) -> bool {
+    max > 0 && cur as u64 * 100 >= REGEN_STOP_PCT as u64 * max as u64
+}
 /// Points below a threshold the weight has to fall (storage run) before the next crossing counts.
 pub const REARM_POINTS: f64 = 5.0;
 /// Two weight reads further apart than this do not confirm each other.
@@ -404,11 +412,15 @@ impl Event {
         let at = clock(self.at);
         match &self.what {
             What::Weight { pct, cur, max, full_in, no_loot, rare_loot, pots, .. } => {
-                let full = match full_in {
+                let mut full = match full_in {
                     _ if *no_loot => format!(" · {}", if *rare_loot { tr!("lootet selten") } else { tr!("lootet nicht") }),
                     Some(s) if *s > 0.0 => format!(" · {}", trf!("Inventar voll in etwa {} (gegen {})", duration_words(*s), clock(self.at + s))),
                     _ => String::new(),
                 };
+                // By the whole weight, potions included: that is what the game goes by.
+                if regen_stopped(*cur, *max) {
+                    full.insert_str(0, &format!(" · {}", trf!("⚠️ HP/SP-Regeneration ist aus (ab {} % Gewicht)", REGEN_STOP_PCT)));
+                }
                 match pots {
                     // Pots mode: the potions still to be drunk do not fill the inventory.
                     Some(p) => trf!(
@@ -2760,6 +2772,29 @@ mod tests {
         }
         let t = rare.telegram_text(&clock);
         assert!(t.starts_with("⚖️ JustSage: Gewicht 66 % (2320/3500) · lootet selten · Northern Cave Lu"), "{t}");
+    }
+
+    #[test]
+    fn weight_message_from_70_percent_says_the_regeneration_is_off() {
+        let ev = |pct, cur, pots| Event {
+            char: "JustSage".into(),
+            what: What::Weight { step: 1, pct, cur, max: 3500, full_in: Some(5400.0), no_loot: false, rare_loot: false, pots },
+            map: Some("Northern Cave Lu".into()),
+            at: 0.0,
+            cause: None,
+            since: None,
+        };
+        let t = ev(70, 2450, None).telegram_text(&clock);
+        assert!(t.starts_with("⚖️ JustSage: Gewicht 70 % (2450/3500) · ⚠️ HP/SP-Regeneration ist aus (ab 70 % Gewicht) · Inventar voll in etwa "), "{t}");
+        // 2449 of 3500 is 69.97 %: the regeneration still runs.
+        let t = ev(70, 2449, None).telegram_text(&clock);
+        assert!(!t.contains("Regeneration"), "{t}");
+        let t = ev(66, 2320, None).telegram_text(&clock);
+        assert!(!t.contains("Regeneration"), "{t}");
+        // Pots mode: 66 % without the potions, 71 % with them, which the game goes by.
+        let t = ev(66, 2490, Some(180)).telegram_text(&clock);
+        assert!(t.contains("mit Pots 71 % · ⚠️ HP/SP-Regeneration ist aus (ab 70 % Gewicht)"), "{t}");
+        assert!(regen_stopped(2450, 3500) && !regen_stopped(2449, 3500) && !regen_stopped(0, 0));
     }
 
     #[test]
