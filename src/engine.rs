@@ -7294,7 +7294,12 @@ impl Engine {
                 self.level_runs.top_level = None;
                 self.level_runs.dirty = true;
             }
-        } else if !b.short && grindwatch::basicinfo::base_bar_left_out(&px) {
+        } else if !b.short
+            && grindwatch::basicinfo::base_bar_left_out(&px)
+            // Below the game's highest level a window without a bar is no highest level (level 70
+            // until the patch of 12.11.2026, 80 since).
+            && b.level.or(c.level).map_or(true, |l| l >= grindwatch::exptable::TOP_LEVEL)
+        {
             if !c.max_level {
                 text.push_str(", Höchststufe: kein EXP-Balken im Fenster");
             }

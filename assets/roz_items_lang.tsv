@@ -143,11 +143,14 @@ Account Death Penalty Buff - 7 Days	de	Account-Todesstrafe-Buff - 7 Tage
 Account Death Penalty Buff - 7 Days	es	Bonificación de penalización por muerte de cuenta (7 días)
 Account Death Penalty Buff - 7 Days	fr	Bonus de réduction de pénalité de mort de compte (7 jours)
 Account Death Penalty Buff - 7 Days	tr	Hesap Ölüm Cezası Takviyesi - 7 Gün
+Account Death Penalty Buff Box	de	Account-Todesstrafen-Buff-Box
 Account Death Penalty Buff Box	de	Box Account-Todesstrafe-Buff
 Account Death Penalty Buff Box	es	Caja de bonificación de penalización por muerte de cuenta
 Account Death Penalty Buff Box	fr	Boîte buff compte - Pénalité de mort
 Account Death Penalty Buff Box	fr	Boîte de bonus de réduction de pénalité de mort de compte
+Account Death Penalty Buff Box	fr	Boîte de buff de compte - Pénalité de mort
 Account Death Penalty Buff Box	tr	Hesap Ölüm Cezası Takviye Kutusu
+Account Death Penalty Buff Box - 7 Days	de	7-Tage-Box Account-Todesstrafen-Buff
 Account Death Penalty Buff Box - 7 Days	de	Box Account-Todesstrafe-Buff - 7 Tage
 Account Death Penalty Buff Box - 7 Days	es	Caja de bonificación de penalización por muerte de cuenta (7 días)
 Account Death Penalty Buff Box - 7 Days	fr	Boîte buff compte - Pénalité de mort 7 j
@@ -161,15 +164,20 @@ Account Drop Rate Buff - 7 Days	de	Account-Drop-Rate-Buff - 7 Tage
 Account Drop Rate Buff - 7 Days	es	Bonificación de tasa de obtención de cuenta
 Account Drop Rate Buff - 7 Days	fr	Bonus de taux de butin de compte (7 jours)
 Account Drop Rate Buff - 7 Days	tr	Hesap Düşürme Oranı Takviyesi - 7 Gün
+Account Drop Rate Buff Box	de	Account-Droprate-Buff-Box
 Account Drop Rate Buff Box	de	Box Account-Drop-Rate-Buff
 Account Drop Rate Buff Box	es	Caja de bonificación de tasa de obtención de cuenta
 Account Drop Rate Buff Box	fr	Boîte buff compte - Taux de drop
 Account Drop Rate Buff Box	fr	Boîte de bonus de taux de butin de compte
+Account Drop Rate Buff Box	fr	Boîte de buff de compte - Taux de drop
 Account Drop Rate Buff Box	tr	Hesap Düşürme Oranı Güçlendirme Kutusu
+Account Drop Rate Buff Box	tr	Hesap Düşürme Oranı Takviye Kutusu
+Account Drop Rate Buff Box - 7 Days	de	Account-Droprate-Buff-Box - 7 Tage
 Account Drop Rate Buff Box - 7 Days	de	Box Account-Drop-Rate-Buff - 7 Tage
 Account Drop Rate Buff Box - 7 Days	es	Caja de bonificación de tasa de obtención de cuenta (7 días)
 Account Drop Rate Buff Box - 7 Days	fr	Boîte buff compte - Taux de drop 7 j
 Account Drop Rate Buff Box - 7 Days	fr	Boîte de bonus de taux de butin de compte (7 jours)
+Account Drop Rate Buff Box - 7 Days	tr	Hesap Düşme Oranı Takviye Kutusu - 7 Gün
 Account Drop Rate Buff Box - 7 Days	tr	Hesap Düşürme Oranı Güçlendirme Kutusu - 7 Gün
 Account EXP Buff	de	Account-EXP-Buff
 Account EXP Buff	es	Bonificación de EXP de cuenta
@@ -179,11 +187,14 @@ Account EXP Buff - 7 Days	de	Account-EXP-Buff - 7 Tage
 Account EXP Buff - 7 Days	es	Bonificación de EXP de cuenta (7 días)
 Account EXP Buff - 7 Days	fr	Bonus d'expérience de compte (7 jours)
 Account EXP Buff - 7 Days	tr	Hesap EXP Takviyesi - 7 Gün
+Account EXP Buff Box	de	Account-EXP-Buff-Box
 Account EXP Buff Box	de	Box Account-EXP-Buff
 Account EXP Buff Box	es	Caja de bonificación de EXP de cuenta
 Account EXP Buff Box	fr	Boîte buff compte - EXP
 Account EXP Buff Box	fr	Boîte de bonus d'expérience de compte
+Account EXP Buff Box	fr	Boîte de buff de compte - EXP
 Account EXP Buff Box	tr	Hesap EXP Takviye Kutusu
+Account EXP Buff Box - 7 Days	de	Account-EXP-Buff-Box - 7 Tage
 Account EXP Buff Box - 7 Days	de	Box Account-EXP-Buff - 7 Tage
 Account EXP Buff Box - 7 Days	es	Caja de bonificación de EXP de cuenta (7 días)
 Account EXP Buff Box - 7 Days	fr	Boîte buff compte - EXP 7 j
@@ -425,6 +436,7 @@ Ale's Blessing	fr	Bénédiction de Ale
 Ale's Blessing	tr	Ale'nin Kutsaması
 Ale's Blessing 10ea Box	de	10er-Kiste Segen von Ale
 Ale's Blessing 10ea Box	es	Caja de 10 bendiciones de Eir
+Ale's Blessing 10ea Box	fr	Boîte de 10 Bénédiction d'Ale
 Ale's Blessing 10ea Box	fr	Boîte de 10 Bénédiction de Ale
 Ale's Blessing 10ea Box	th	10 Ale's Blessing Box
 Ale's Blessing 10ea Box	tr	Ale'nin Kutsaması 10'lu Kutu
@@ -1256,6 +1268,7 @@ Bearfoot Special	fr	Plat spécial à la patte d’ours
 Bearfoot Special	th	Bear Paw Special
 Bearfoot Special	tr	Özel Ayı Pençesi Yemeği
 Beauty Coupon Box	de	Box mit Schönheits Gutschein
+Beauty Coupon Box	de	Box mit Schönheitsgutschein
 Beauty Coupon Box	es	Caja de Cupón de Peluquería
 Beauty Coupon Box	fr	Boîte de Coupon beauté
 Beauty Coupon Box	th	New Style Coupon Box
@@ -1759,10 +1772,12 @@ Bubble Gum	de	Kaugummi
 Bubble Gum	es	Goma de Mascar
 Bubble Gum	fr	Chewing-gum
 Bubble Gum	tr	Balon Sakızı
+Bubble Gum 5ea Box	de	5er-Box Kaugummi
 Bubble Gum 5ea Box	de	5er-Kiste Kaugummi
 Bubble Gum 5ea Box	de	Kaugummi - 5er-Box
 Bubble Gum 5ea Box	es	Caja de 5 Gomas de Mascar
 Bubble Gum 5ea Box	fr	Boîte de 5 Chewing-gum
+Bubble Gum 5ea Box	fr	Boîte de 5 Chewing-gums
 Bubble Gum 5ea Box	fr	Boîte de 5 chewing-gums
 Bubble Gum 5ea Box	th	5 Bubble Gum Box
 Bubble Gum 5ea Box	tr	Balon Sakızı 5 Kutusu
@@ -1777,7 +1792,6 @@ Budget Pack I	tr	Hesaplı Paket I
 Budget Pack II	de	Sparpaket II
 Budget Pack II	es	Paquete económico II
 Budget Pack II	fr	Pack économique II
-Budget Pack II	tr	Ekonomik Paket II
 Budget Pack II	tr	Hesaplı Paket II
 Bug Leg	de	Kurze Beine
 Bug Leg	es	Patas cortas
@@ -2088,6 +2102,7 @@ Clothing Dye Coupon	es	Cupón de Tinte de Ropa
 Clothing Dye Coupon	fr	Coupon de teinture de vêtements
 Clothing Dye Coupon	tr	Kıyafet Boya Kuponu
 Clothing Dye Coupon Box	de	Box mit Kleidungsfärbe-Coupon
+Clothing Dye Coupon Box	de	Box mit Kleidungsfärbegutschein
 Clothing Dye Coupon Box	es	Caja de Cupón de Tinte de Ropa
 Clothing Dye Coupon Box	fr	Boîte de Coupon de teinture de vêtements
 Clothing Dye Coupon Box	tr	Kıyafet Boya Kuponu Kutusu
@@ -2096,6 +2111,7 @@ Clothing Dye Coupon II	es	Cupón de Tinte de Ropa II
 Clothing Dye Coupon II	fr	Coupon de teinture de vêtements II
 Clothing Dye Coupon II	tr	Kıyafet Boya Kuponu II
 Clothing Dye Coupon II Box	de	Box mit Kleidungsfärbe-Coupon II
+Clothing Dye Coupon II Box	de	Box mit Kleidungsfärbegutschein II
 Clothing Dye Coupon II Box	es	Caja de Cupón de Tinte de Ropa II
 Clothing Dye Coupon II Box	fr	Boîte de Coupon de teinture de vêtements II
 Clothing Dye Coupon II Box	tr	Kıyafet Boya Kuponu II Kutusu
@@ -2283,6 +2299,10 @@ Costume Seller Pack I	de	Kostümhändlerpaket I
 Costume Seller Pack I	es	Paquete de vendedor de disfraces I
 Costume Seller Pack I	fr	Pack de vendeur de costumes I
 Costume Seller Pack I	tr	Kostüm Tüccarı Paketi I
+Costume Seller Pack II	de	Kostümverkäufer-Paket II
+Costume Seller Pack II	es	Paquete del vendedor de disfraces II
+Costume Seller Pack II	fr	Pack du vendeur de costumes II
+Costume Seller Pack II	tr	Kostüm Tüccarı Paketi II
 Costume Shiba Inu	de	[Kostüm] Shiba Inu
 Costume Shiba Inu	es	[Disfraz] Shiba Inu
 Costume Shiba Inu	fr	[Costume] Shiba Inu
@@ -2299,8 +2319,10 @@ Costume Unbinding Injector	de	[Kostüm] Bindungsentferner
 Costume Unbinding Injector	es	[Disfraz] Eliminador de vinculación
 Costume Unbinding Injector	fr	[Costume] Dissolvant de liaison
 Costume Unbinding Injector	tr	[Kostüm] Bağ Çözme Enjektörü
+Costume Unbinding Injector Box	de	[Kostüm] Entbindungsinjektor-Box
 Costume Unbinding Injector Box	de	[Kostüm] Entbindungsinjektor-Kiste
 Costume Unbinding Injector Box	es	Caja de [Disfraz] Eliminador de vinculación
+Costume Unbinding Injector Box	fr	Boîte d’[Costume] Dissolvant de liaison
 Costume Unbinding Injector Box	fr	Boîte d’[Costume] Injecteur de déliaison
 Costume Unbinding Injector Box	tr	[Kostüm] Bağ Çözme Enjektörü Kutusu
 Cotton Shirt	de	Hemd
@@ -3083,6 +3105,7 @@ Enriched Elunium 10ea Box	fr	Boîte de 10 éluniums hautement concentrés
 Enriched Elunium 10ea Box	th	10 HD Elunium Box
 Enriched Elunium 10ea Box	tr	Zenginleştirilmiş Elunyum 10'lu Kutu
 Enriched Elunium Box (10)	de	Box mit 10 Konzentriertes Elunium
+Enriched Elunium Box (10)	de	Konzentriertes-Elunium-Box (10)
 Enriched Elunium Box (10)	es	Caja de 10 Elunium enriquecido
 Enriched Elunium Box (10)	fr	Boîte de 10 Eluniums enrichis
 Enriched Elunium Box (10)	th	10 Enriched Elunium Box
@@ -3101,6 +3124,7 @@ Enriched Oridecon 10ea Box	fr	Boîte de 10 oridecons hautement concentrés
 Enriched Oridecon 10ea Box	th	10 HD Oridecon Box
 Enriched Oridecon 10ea Box	tr	Zenginleştirilmiş Oridekon 10'lu Kutu
 Enriched Oridecon Box (10)	de	Box mit 10 Konzentriertes Oridecon
+Enriched Oridecon Box (10)	de	Konzentriertes-Oridecon-Box (10)
 Enriched Oridecon Box (10)	es	Caja de 10 Oridecon enriquecido
 Enriched Oridecon Box (10)	fr	Boîte de 10 Oridecons enrichis
 Enriched Oridecon Box (10)	th	10 Enriched Oridecon Box
@@ -3123,14 +3147,17 @@ Essence of Blue Flame	es	Esencia de llama azul
 Essence of Blue Flame	fr	Essence de flamme bleue
 Essence of Blue Flame	tr	Mavi Alev Özütü
 Essential Package	de	Essential Paket
+Essential Package	de	Essential-Paket
 Essential Package	es	Paquete esencial
 Essential Package	fr	Pack Essentiel
+Essential Package	fr	Pack essentiel
 Essential Package	tr	Temel Paket
 Essential Package - 3 Days	de	Essential-Paket - 3 Tage
 Essential Package - 3 Days	es	Paquete esencial (3 días)
 Essential Package - 3 Days	fr	Pack Essentiel (3 jours)
 Essential Package - 3 Days	tr	Temel Paket - 3 Gün
 Essential Package - 7 Days	de	Essential Paket - 7 Tage
+Essential Package - 7 Days	de	Essential-Paket - 7 Tage
 Essential Package - 7 Days	es	Paquete esencial (7 días)
 Essential Package - 7 Days	fr	Pack Essentiel - 7 j
 Essential Package - 7 Days	tr	Temel Paket - 7 Gün
@@ -3812,12 +3839,10 @@ Gatchaman Collaboration Package II	tr	Gatchaman İş Birliği Paketi II
 Gatchaman Costume Selection Scroll I	de	Gatchaman-Kostüm-Auswahlrolle I
 Gatchaman Costume Selection Scroll I	es	Pergamino de selección de disfraz de Comando G I
 Gatchaman Costume Selection Scroll I	fr	Parchemin de sélection de costume de Gatchaman I
-Gatchaman Costume Selection Scroll I	th	Costume Gatchaman Selection Scroll I
 Gatchaman Costume Selection Scroll I	tr	Gatchaman Kostüm Seçim Parşömeni I
 Gatchaman Costume Selection Scroll II	de	Gatchaman-Kostüm-Auswahlrolle II
 Gatchaman Costume Selection Scroll II	es	Pergamino de selección de disfraz de Comando G II
 Gatchaman Costume Selection Scroll II	fr	Parchemin de sélection de costume de Gatchaman II
-Gatchaman Costume Selection Scroll II	th	Costume Gatchaman Selection Scroll II
 Gatchaman Costume Selection Scroll II	tr	Gatchaman Kostüm Seçim Parşömeni II
 Geek Glasses	de	Spin-Brille
 Geek Glasses	es	Gafas giratorias
@@ -3858,11 +3883,9 @@ Ghostly Scroll	es	Pergamino fantasmal
 Ghostly Scroll	fr	Parchemin fantomatique
 Ghostly Scroll	tr	Hayalet Parşömeni
 Ghostly Scroll 10 Box	de	Geisterhaften Schriftrollen 10 Kisten
-Ghostly Scroll 10 Box	de	Kiste mit 10 geisterhaften Schriftrollen
 Ghostly Scroll 10 Box	es	Caja de 10 pergaminos fantasmales
 Ghostly Scroll 10 Box	fr	Boîte de 10 parchemins fantomatiques
 Ghostly Scroll 10 Box	th	10 Ghostly Scroll Box
-Ghostly Scroll 10 Box	tr	10 Hayalet Parşömeni Kutusu
 Ghostly Scroll 10 Box	tr	10'lu Hayalet Parşömeni Kutusu
 Ghostly Scroll Box	de	Kiste mit geisterhafter Schriftrolle
 Ghostly Scroll Box	es	Caja de pergamino fantasmal
@@ -4157,9 +4180,11 @@ Growth Elixir	de	Wachstumselixier
 Growth Elixir	es	Elixir de crecimiento
 Growth Elixir	fr	Élixir de croissance
 Growth Elixir	tr	Büyüme İksiri
+Growth Elixir 5ea Box	de	5er-Box Elixier des Wachstums
 Growth Elixir 5ea Box	de	5er-Kiste Elixier des Wachstums
 Growth Elixir 5ea Box	es	Caja de elixires de crecimiento (5)
 Growth Elixir 5ea Box	fr	Boîte de 5 Élixir de croissance
+Growth Elixir 5ea Box	fr	Boîte de 5 Élixirs de croissance
 Growth Elixir 5ea Box	th	5 Growth Elixir Box
 Growth Elixir 5ea Box	tr	Büyüme İksiri 5'li Kutu
 Growth Elixir Package	de	Elixier-des-Wachstums-Paket
@@ -4257,10 +4282,12 @@ Gym Membership Card	es	Pase de gimnasio
 Gym Membership Card	fr	Abonnement de salle de sport
 Gym Membership Card	tr	Spor Salonu Üyeliği
 Gym Membership Card Box	de	Box mit Fitnessstudio-Mitglieds-Karte
+Gym Membership Card Box	de	Box mit Fitnessstudio-Mitgliedskarte
 Gym Membership Card Box	de	Fitnessstudio Mitglieds-Karte-Box
 Gym Membership Card Box	es	Caja de Pase de gimnasio
 Gym Membership Card Box	fr	Boîte d'abonnement à la salle de sport
 Gym Membership Card Box	fr	Boîte d’Abonnement de salle de sport
+Gym Membership Card Box	tr	Spor Salonu Üyelik Kartı Kutusu
 Gym Membership Card Box	tr	Spor Salonu Üyelik Kutusu
 Gym Membership Package	de	Fitnessstudio-Mitglieds-Karte Paket
 Gym Membership Package	es	Paquete de Pase de gimnasio
@@ -4271,14 +4298,17 @@ HD Bradium	de	HD-Bradium
 HD Bradium	es	Bradium HD
 HD Bradium	fr	Bradium HD
 HD Bradium 10ea Box	de	10er-Kiste HD-Bradium
+HD Bradium 10ea Box	de	HD Bradium - 10er-Box
 HD Bradium 10ea Box	es	Caja de 10 Bradium HD
 HD Bradium 10ea Box	fr	Boîte de 10 Bradium HD
+HD Bradium 10ea Box	fr	Boîte de 10 Bradiums HD
 HD Bradium 10ea Box	th	10 HD Bradium Box
 HD Bradium 10ea Box	tr	HD Bradium 10'lu Kutu
 HD Carnium	de	HD-Carnium
 HD Carnium	es	Carnium HD
 HD Carnium	fr	Carnium HD
 HD Carnium 10ea Box	de	10er-Kiste HD-Carnium
+HD Carnium 10ea Box	de	HD Carnium - 10er-Box
 HD Carnium 10ea Box	es	Caja de 10 Carnium HD
 HD Carnium 10ea Box	fr	Boîte de 10 Carnium HD
 HD Carnium 10ea Box	th	10 HD Carnium Box
@@ -4298,9 +4328,11 @@ HD Elunium Package	tr	HD Elunyum Paketi
 HD Oridecon	es	Oridecon de alta concentración
 HD Oridecon	fr	Oridecon HD
 HD Oridecon	tr	HD Oridekon
+HD Oridecon 10ea Box	de	HD Oridecon - 10er-Box
 HD Oridecon 10ea Box	de	HD Oridecon 10 Box
 HD Oridecon 10ea Box	es	Caja de 10 Oridecon de alta concentración
 HD Oridecon 10ea Box	fr	Boîte de 10 Oridecon HD
+HD Oridecon 10ea Box	fr	Boîte de 10 Oridecons HD
 HD Oridecon 10ea Box	th	10 HD Oridecon Box
 HD Oridecon 10ea Box	tr	HD Oridekon 10'lu Kutu
 HD Oridecon Package	de	HD Oridecon-Paket
@@ -4464,6 +4496,7 @@ Hidden World Key Gift Box	es	Caja de regalo de llave del Mundo oculto
 Hidden World Key Gift Box	fr	Boîte cadeau Clé du monde secret
 Hidden World Key Gift Box	fr	Boîte cadeau de clé du monde caché
 Hidden World Key Gift Box	tr	Gizli Dünya Anahtar Hediye Kutusu
+Hidden World Key Gift Box	tr	Gizli Dünya Anahtarı Hediye Kutusu
 Hidden World Pouch	de	Beutel der Verborgenen Welt
 Hidden World Pouch	es	Bolsa del Mundo oculto
 Hidden World Pouch	fr	Bourse du monde secret
@@ -4785,6 +4818,7 @@ Inventory Expansion Coupon	de	Coupon zur Inventarerweiterung
 Inventory Expansion Coupon	es	Cupón de expansión de inventario
 Inventory Expansion Coupon	fr	Coupon d’extension d’inventaire
 Inventory Expansion Coupon	tr	Envanter Genişletme Kuponu
+Inventory Expansion Coupon Box	de	Box mit Coupon zur Inventarerweiterung
 Inventory Expansion Coupon Box	de	Box mit Inventar Erweiterungs Coupon
 Inventory Expansion Coupon Box	de	Box mit Inventarerweiterungs-Coupon
 Inventory Expansion Coupon Box	es	Caja de 1 cupón de expansión de inventario
@@ -4881,7 +4915,6 @@ Jeremy's Beauty Coupon	tr	Jeremy’nin Güzellik Kuponu
 Jeremy's Beauty Coupon Box	de	Jeremys Schönheitsgutschein-Kiste
 Jeremy's Beauty Coupon Box	es	Caja de cupón de peluquería de Jeremy
 Jeremy's Beauty Coupon Box	fr	Boîte de Bon de soin de Jeremy
-Jeremy's Beauty Coupon Box	fr	Boîte de coupon de beauté de Jeremy
 Jeremy's Beauty Coupon Box	tr	Jeremy'nin Güzellik Kuponu Kutusu
 Jeremy's Beauty Coupon II	de	Jeremys Schönheitsgutschein II
 Jeremy's Beauty Coupon II	es	Cupón de peluquería de Jeremy II
@@ -4943,12 +4976,14 @@ Kafra Storage Bell	th	Kafra Bell
 Kafra Storage Bell	tr	Kafra Depolama Zili
 Kafra Storage Bell Box	de	Kafra Lagerglocke-Box
 Kafra Storage Bell Box	de	Kafra-Lagerglocke-Box
+Kafra Storage Bell Box	de	Kafra-Lagerglocken-Box
 Kafra Storage Bell Box	es	Caja de campana de almacén de Kafra
 Kafra Storage Bell Box	fr	Boîte de cloche d’entrepôt Kafra
 Kafra Storage Bell Box	fr	Boîte de cloches d'entrepôt Kafra
 Kafra Storage Bell Box	th	Kafra Bell Box
 Kafra Storage Bell Box	tr	Kafra Depolama Zili Kutusu
 Kafra Storage Bell Box - 7 Days	de	7-Tage-Box Kafra Lagerglocke
+Kafra Storage Bell Box - 7 Days	de	7-Tage-Box Kafra-Lagerglocke
 Kafra Storage Bell Box - 7 Days	es	Caja de Campana de almacén de Kafra (7 días)
 Kafra Storage Bell Box - 7 Days	fr	Boîte de 7 j de Cloche d’entrepôt Kafra
 Kafra Storage Bell Box - 7 Days	th	Kafra Bell Box - 7 Days
@@ -5248,6 +5283,7 @@ Life Insurance	de	Zertifikat der Lebensversicherung
 Life Insurance	es	Certificado de seguro de vida
 Life Insurance	fr	Certificat d'assurance vie
 Life Insurance	tr	Hayat Sigortası Sertifikası
+Life Insurance 10ea Box	de	10er-Box Zertifikat der Lebensversicherung
 Life Insurance 10ea Box	de	10er-Kiste Zertifikat der Lebensversicherung
 Life Insurance 10ea Box	es	Caja de 10 Certificados de seguro de vida
 Life Insurance 10ea Box	fr	Boîte de 10 Certificat d'assurance vie
@@ -5256,6 +5292,19 @@ Life Insurance 10ea Box	tr	Hayat Sigortası Sertifikası 10'lu Kutu
 Light Epsilon	es	Épsilon de luz
 Light Epsilon	fr	Light Épsilon
 Light Epsilon	tr	Hafif Epsilon
+Light Scroll	de	Lichtschriftrolle
+Light Scroll	es	Pergamino de luz
+Light Scroll	fr	Parchemin de lumière
+Light Scroll	tr	Işık Parşömeni
+Light Scroll 10 Box	de	Kiste mit 10 Lichtschriftrollen
+Light Scroll 10 Box	es	Caja de 10 pergaminos de luz
+Light Scroll 10 Box	fr	Boîte de 10 parchemins de lumière
+Light Scroll 10 Box	th	10 Light Scroll Box
+Light Scroll 10 Box	tr	10 Işık Parşömeni Kutusu
+Light Scroll Box	de	Lichtschriftrollen-Kiste
+Light Scroll Box	es	Caja de pergamino de luz
+Light Scroll Box	fr	Boîte de parchemin de lumière
+Light Scroll Box	tr	Işık Parşömeni Kutusu
 Lime Green Point	de	Limettengrüner Punkt
 Lime Green Point	es	Punto verde lima
 Lime Green Point	fr	Point vert lime
@@ -5806,9 +5855,11 @@ Megaphone	de	Megafon
 Megaphone	es	Megáfono
 Megaphone	fr	Mégaphone
 Megaphone	tr	Megafon
+Megaphone 10ea Box	de	10er-Box Megafon
 Megaphone 10ea Box	de	10er-Kiste Megafon
 Megaphone 10ea Box	es	Caja de 10 Megáfonos
 Megaphone 10ea Box	fr	Boîte de 10 Mégaphone
+Megaphone 10ea Box	fr	Boîte de 10 Mégaphones
 Megaphone 10ea Box	th	10 Megaphone Box
 Megaphone 10ea Box	tr	Megafon 10'lu Kutu
 Melon	de	Melone
@@ -6137,6 +6188,7 @@ Name Change Box	es	Caja de cambio de nombre
 Name Change Box	fr	Boîte de cartes de changement de nom
 Name Change Box	tr	İsim Değiştirme Kartı Kutusu
 Name Change Card Box	de	Namensänderungs-Karte-Box
+Name Change Card Box	de	Namensänderungskarten-Box
 Name Change Card Box	es	Caja de cambio de nombre
 Name Change Card Box	fr	Boîte de Carte de changement de nom
 Name Change Card Box	tr	İsim Değiştirme Kartı Kutusu
@@ -7011,8 +7063,10 @@ Premium Course Meal	es	Menú Completo Premium
 Premium Course Meal	fr	Plat complet Premium
 Premium Course Meal	tr	Premium Tam Menü
 Premium Course Meal Box	de	Box mit Höchste Qualität-Menü
+Premium Course Meal Box	de	Box mit Premium-Menü
 Premium Course Meal Box	es	Caja de Menú Completo Premium
 Premium Course Meal Box	fr	Boîte de 10 Plat complet Premium
+Premium Course Meal Box	fr	Boîte de Plat complet Premium
 Premium Course Meal Box	tr	Premium Tam Menü Kutusu
 Premium Elixir Package	de	Premium-Elixierpaket
 Premium Elixir Package	es	Paquete Premium de Elixires
@@ -7023,10 +7077,12 @@ Premium Elunium Package	es	Paquete Premium de Elunium
 Premium Elunium Package	fr	Pack d'Elunium premium
 Premium Elunium Package	tr	Premium Elunyum Paketi
 Premium Enriched Elunium Package	de	Premium-Paket mit Konzentriertes Elunium
+Premium Enriched Elunium Package	de	Premium-Paket: Konzentriertes Elunium
 Premium Enriched Elunium Package	es	Paquete prémium de Elunium enriquecido
 Premium Enriched Elunium Package	fr	Pack premium d'Elunium enrichi
 Premium Enriched Elunium Package	tr	Premium Zenginleştirilmiş Elunyum Paketi
 Premium Enriched Oridecon Package	de	Premium-Paket mit Konzentriertes Oridecon
+Premium Enriched Oridecon Package	de	Premium-Paket: Konzentriertes Oridecon
 Premium Enriched Oridecon Package	es	Paquete prémium de Oridecon enriquecido
 Premium Enriched Oridecon Package	fr	Pack premium d'Oridecon enrichi
 Premium Enriched Oridecon Package	tr	Premium Zenginleştirilmiş Oridekon Paketi
@@ -7048,13 +7104,20 @@ Premium Growth Package	es	Paquete Premium de Crecimiento
 Premium Growth Package	fr	Pack de croissance premium
 Premium Growth Package	tr	Premium Büyüme Paketi
 Premium HD Elunium Package	de	Premium-Paket mit HD Elunium
+Premium HD Elunium Package	de	Premium-Paket mit HD-Elunium
 Premium HD Elunium Package	es	Paquete prémium de Elunium de alta concentración
+Premium HD Elunium Package	fr	Pack premium d'Elunium HD
 Premium HD Elunium Package	fr	Pack premium d'Élunium HD
 Premium HD Elunium Package	tr	Premium HD Elunyum Paketi
 Premium HD Oridecon Package	de	Premium-Paket mit HD Oridecon
+Premium HD Oridecon Package	de	Premium-Paket mit HD-Oridecon
 Premium HD Oridecon Package	es	Paquete prémium de Oridecon de alta concentración
 Premium HD Oridecon Package	fr	Pack premium d'Oridecon HD
 Premium HD Oridecon Package	tr	Premium HD Oridekon Paketi
+Premium Light Costume Box	de	Premium-Lichtkostüm-Kiste
+Premium Light Costume Box	es	Caja prémium de disfraces de luz
+Premium Light Costume Box	fr	Boîte premium de costumes de lumière
+Premium Light Costume Box	tr	Premium Işık Kostümü Kutusu
 Premium Oridecon Package	de	Premium-Oridecon-Paket
 Premium Oridecon Package	es	Paquete Premium de Oridecon
 Premium Oridecon Package	fr	Pack d'Oridecon premium
@@ -8089,12 +8152,15 @@ Shimmering Opal Earrings	es	Pendiente de ópalo de luz radiante
 Shimmering Opal Earrings	fr	Boucles d’oreilles en opale scintillante
 Shimmering Opal Earrings	tr	Parıldayan Opal Küpe
 Shining Acolyte Armor Package	de	Leuchtendes Rüstungspaket für Akolyth
+Shining Acolyte Armor Package	de	Leuchtendes Rüstungspaket für Akolythen
 Shining Acolyte Armor Package	es	Paquete de Armaduras Brillantes de Acólito
 Shining Acolyte Armor Package	fr	Pack d’armure Acolyte brillant
 Shining Acolyte Armor Package	tr	Parlayan Mürit Zırh Paketi
 Shining Archer Armor Package	de	Leuchtendes Rüstungspaket für Bogenschütze
+Shining Archer Armor Package	de	Leuchtendes Rüstungspaket für Bogenschützen
 Shining Archer Armor Package	es	Paquete de Armaduras Brillantes de Arquero
 Shining Archer Armor Package	fr	Pack d’armure Archer brillant
+Shining Archer Armor Package	tr	Parlayan Okçu Zırh Paketi
 Shining Archer Armor Package	tr	Parlayan Yaycı Zırh Paketi
 Shining Armor	de	Leuchtende Rüstung
 Shining Armor	es	Armadura brillante
@@ -8168,6 +8234,7 @@ Shining Mace Box	de	Leuchtende Streitkolben-Box
 Shining Mace Box	es	Caja de Maza Brillante
 Shining Mace Box	fr	Boîte de Masse brillante
 Shining Mace Box	tr	Parlayan Ezici Silah Kutusu
+Shining Mace Box	tr	Parlayan Topuz Kutusu
 Shining Mage Armor Package	de	Leuchtendes Rüstungspaket für Magier
 Shining Mage Armor Package	es	Paquete de Armaduras Brillantes de Mago
 Shining Mage Armor Package	fr	Pack d’armure Mage brillant
@@ -8250,6 +8317,7 @@ Shining Swordsman Armor Package	fr	Pack d’armure Épéiste brillant
 Shining Swordsman Armor Package	th	Shining Swordman Armor Package
 Shining Swordsman Armor Package	tr	Parlayan Kılıç Ustası Zırh Paketi
 Shining Thief Armor Package	de	Leuchtendes Rüstungspaket für Dieb
+Shining Thief Armor Package	de	Leuchtendes Rüstungspaket für Diebe
 Shining Thief Armor Package	es	Paquete de Armaduras Brillantes de Ladrón
 Shining Thief Armor Package	fr	Pack d’armure Voleur brillant
 Shining Thief Armor Package	tr	Parlayan Hırsız Zırh Paketi
@@ -8432,6 +8500,7 @@ Small Healing Potion	es	Poción de curación pequeña
 Small Healing Potion	fr	Petite potion de soin
 Small Healing Potion	tr	Küçük İyileştirme İksiri
 Small Healing Potion 10ea Box	de	10er-Kiste Kleiner Heiltrank
+Small Healing Potion 10ea Box	de	Kleiner Heiltrank - 10er-Box
 Small Healing Potion 10ea Box	es	Caja de 10 pociones de curación pequeñas
 Small Healing Potion 10ea Box	fr	Boîte de 10 Petite potion de soin
 Small Healing Potion 10ea Box	th	10 Small Healing Potion Box
@@ -8458,6 +8527,7 @@ Small Mana Potion	fr	Petite potion de mana
 Small Mana Potion	tr	Küçük Mana İksiri
 Small Mana Potion 10ea Box	de	Box mit 10 Kleiner Manatrank
 Small Mana Potion 10ea Box	de	Kleine Mana-Trankbox (10 Stück)
+Small Mana Potion 10ea Box	de	Kleiner Manatrank - 10er-Box
 Small Mana Potion 10ea Box	es	Caja de 10 Poción pequeña de maná
 Small Mana Potion 10ea Box	es	Caja de 10 pociones de maná pequeñas
 Small Mana Potion 10ea Box	fr	Boîte de 10 Petite potion de mana
@@ -8610,8 +8680,11 @@ Special Dragon Beard Noodles	tr	Özel Ejderha Sakalı Eriştesi
 Special Ghostly Costume Box	de	Spezialkiste mit Geisterkostümen
 Special Ghostly Costume Box	es	Caja especial de disfraces fantasmales
 Special Ghostly Costume Box	fr	Boîte de costumes fantomatiques spéciaux
-Special Ghostly Costume Box	fr	Boîte spéciale de costumes fantomatiques
 Special Ghostly Costume Box	tr	Özel Hayalet Kostümü Kutusu
+Special Light Costume Box	de	Spezielle Lichtkostüm-Kiste
+Special Light Costume Box	es	Caja especial de disfraces de luz
+Special Light Costume Box	fr	Boîte spéciale de costumes de lumière
+Special Light Costume Box	tr	Özel Işık Kostümü Kutusu
 Special Limited Package I	de	Spezielles limitiertes Paket I
 Special Limited Package I	es	Paquete limitado especial I
 Special Limited Package I	fr	Pack spécial édition limitée I
@@ -9173,6 +9246,7 @@ Token of Siegfried	de	Zeichen des Siegfried
 Token of Siegfried	es	Emblema de Siegfried
 Token of Siegfried	fr	Insigne de Siegfried
 Token of Siegfried	tr	Siegfried'in Jetonu
+Token of Siegfried 10ea Box	de	10er-Box Zeichen des Siegfried
 Token of Siegfried 10ea Box	de	Zeichen des Siegfried - 10er-Box
 Token of Siegfried 10ea Box	de	Zeichen des Siegfried 10 Box
 Token of Siegfried 10ea Box	es	Caja de 10 Emblemas de Siegfried
@@ -9180,6 +9254,7 @@ Token of Siegfried 10ea Box	fr	Boîte de 10 Insigne de Siegfried
 Token of Siegfried 10ea Box	fr	Boîte de 10 insignes de Siegfried
 Token of Siegfried 10ea Box	th	10 Token of Siegfried Box
 Token of Siegfried 10ea Box	tr	Siegfried Jetonu 10 Kutusu
+Token of Siegfried 10ea Box	tr	Siegfried Jetonu 10'lu Kutu
 Tolerance: Acid Bomb Lv.1	de	Resistenz: Acid Demonstration Lv. 1
 Tolerance: Acid Bomb Lv.1	es	Tolerancia: Bomba Ácida Nv. 1
 Tolerance: Acid Bomb Lv.1	fr	Résistance : Démonstration acide niv. 1
@@ -9294,13 +9369,17 @@ Tool Dealer Summon Bell	fr	Cloche d’appel du marchand d’outils
 Tool Dealer Summon Bell	th	Merchant Bell
 Tool Dealer Summon Bell	tr	Tüccar Çağrı Zili
 Tool Dealer Summon Bell Box	de	Händler-Rufglockenbox
+Tool Dealer Summon Bell Box	de	Werkzeughändler-Beschwörungsglocken-Box
 Tool Dealer Summon Bell Box	es	Caja de campanita del mercader de herramientas
 Tool Dealer Summon Bell Box	fr	Boîte de Cloche d’appel du marchand d’outils
+Tool Dealer Summon Bell Box	fr	Boîte de Cloche d’invocation du marchand d’outils
 Tool Dealer Summon Bell Box	th	Merchant Bell Box
 Tool Dealer Summon Bell Box	tr	Tüccar Çağrı Zili Kutusu
 Tool Dealer Summon Bell Box - 7 Days	de	7-Tage-Box Händler-Rufglocke
+Tool Dealer Summon Bell Box - 7 Days	de	7-Tage-Box Werkzeughändler-Beschwörungsglocke
 Tool Dealer Summon Bell Box - 7 Days	es	Caja de campanita del mercader de herramientas (7 días)
 Tool Dealer Summon Bell Box - 7 Days	fr	Boîte de 7 j de Cloche d’appel du marchand d’outils
+Tool Dealer Summon Bell Box - 7 Days	fr	Boîte de 7 j de Cloche d’invocation du marchand d’outils
 Tool Dealer Summon Bell Box - 7 Days	th	Merchant Bell Box - 7 Days
 Tool Dealer Summon Bell Box - 7 Days	tr	Tüccar Çağrı Zili 7 Günlük Kutu
 Tooth of Bat	de	Fledermauszahn
@@ -9450,13 +9529,11 @@ Unlimited Giant Fly Wing	de	Unendlicher riesiger Flügel
 Unlimited Giant Fly Wing	es	Ala de mosca gigante ilimitada
 Unlimited Giant Fly Wing	fr	Aile de mouche géante infinie
 Unlimited Giant Fly Wing	tr	Sınırsız Dev Sinek Kanadı
-Unlimited Giant Fly Wing 1-Day Box	de	Unendlicher riesiger Fliegenflügel 1-Tages-Kiste
 Unlimited Giant Fly Wing 1-Day Box	de	Unendlicher riesiger Flügel 1-Tages-Kiste
 Unlimited Giant Fly Wing 1-Day Box	es	Caja de Ala de mosca gigante ilimitada (1 día)
 Unlimited Giant Fly Wing 1-Day Box	fr	Boîte d'Aile de mouche géante infinie (1 jour)
 Unlimited Giant Fly Wing 1-Day Box	th	Unlimited Giant Fly Wing 1 Day Box
 Unlimited Giant Fly Wing 1-Day Box	tr	1 Günlük Sınırsız Dev Sinek Kanadı Kutusu
-Unlimited Giant Fly Wing 1-Day Box	tr	Sınırsız Dev Sinek Kanadı 1 Günlük Kutusu
 Unripe Apple	de	Unreifer Apfel
 Unripe Apple	es	Manzana verde
 Unripe Apple	fr	Pomme pas mûre
@@ -9568,7 +9645,6 @@ Value Pack	tr	Değerli Paket
 Value Pack II	de	Vorteilspaket II
 Value Pack II	es	Paquete de gran valor II
 Value Pack II	fr	Pack avantageux II
-Value Pack II	tr	Avantaj Paketi II
 Value Pack II	tr	Değerli Paket II
 Variable Casting Reduction (Garment)	de	Reduzierung der variablen Zauberzeit
 Variable Casting Reduction (Garment)	es	Reducción de Conjuración Variable
@@ -10166,12 +10242,14 @@ Zelstar 40ea Box	fr	Boîte de 40 Zelstar
 Zelstar 40ea Box	id	Zelstar x40 Box
 Zelstar 40ea Box	th	40 Zelstar Box
 Zelstar 40ea Box	tr	Zelstar 40 Kutusu
+Zelstar 40ea Box	tr	Zelstar 40'lı Kutu
 Zelstar 4ea Box	de	Zelstar 4er-Box
 Zelstar 4ea Box	es	Caja de 4 Zelstar
 Zelstar 4ea Box	fr	Boîte de 4 Zelstar
 Zelstar 4ea Box	id	Zelstar x4 Box
 Zelstar 4ea Box	th	4 Zelstar Box
 Zelstar 4ea Box	tr	Zelstar 4 Kutusu
+Zelstar 4ea Box	tr	Zelstar 4'lü Kutu
 Zelstar Package I	de	Zelstar-Paket I
 Zelstar Package I	es	Paquete de Zelstar I
 Zelstar Package I	fr	Pack de Zelstar I
@@ -10755,6 +10833,16 @@ Zweihander	es	Zweihänder
 [Costume] Bear Head (Bound)	fr	[Costume] Déguisement d'ours en peluche (Lié)
 [Costume] Bear Head (Bound)	th	Costume Bear Head (Bound)
 [Costume] Bear Head (Bound)	tr	[Kostüm] Ayı Maskotu (Bağlı)
+[Costume] Beer Server	de	[Kostüm] Bierzapfanlage
+[Costume] Beer Server	es	[Disfraz] Dispensador de cerveza
+[Costume] Beer Server	fr	[Costume] Tireuse à bière
+[Costume] Beer Server	th	Costume Beer Server
+[Costume] Beer Server	tr	[Kostüm] Bira Sebili
+[Costume] Beer Server (Bound)	de	[Kostüm] Bierzapfanlage (Gebunden)
+[Costume] Beer Server (Bound)	es	[Disfraz] Dispensador de cerveza (Vinculado)
+[Costume] Beer Server (Bound)	fr	[Costume] Tireuse à bière (Liée)
+[Costume] Beer Server (Bound)	th	Costume Beer Server (Bound)
+[Costume] Beer Server (Bound)	tr	[Kostüm] Bira Sebili (Bağlı)
 [Costume] Binoculars	de	[Kostüm] Fernrohr
 [Costume] Binoculars	es	[Disfraz] Telescopio
 [Costume] Binoculars	fr	[Costume] Longue-vue
@@ -10875,6 +10963,16 @@ Zweihander	es	Zweihänder
 [Costume] Blaze Wave (Bound)	fr	[Costume] Vague flamboyante (Liée)
 [Costume] Blaze Wave (Bound)	th	Costume Braid Wave (Bound)
 [Costume] Blaze Wave (Bound)	tr	[Kostüm] Alev Dalgası (Bağlı)
+[Costume] Blessed Sky Lantern	de	[Kostüm] Gesegnete Himmelslaterne
+[Costume] Blessed Sky Lantern	es	[Disfraz] Farol celeste bendecido
+[Costume] Blessed Sky Lantern	fr	[Costume] Lanterne céleste bénie
+[Costume] Blessed Sky Lantern	th	Costume Sky Lantern
+[Costume] Blessed Sky Lantern	tr	[Kostüm] Kutsanmış Gök Feneri
+[Costume] Blessed Sky Lantern (Bound)	de	[Kostüm] Gesegnete Himmelslaterne (Gebunden)
+[Costume] Blessed Sky Lantern (Bound)	es	[Disfraz] Farol celeste bendecido (Vinculado)
+[Costume] Blessed Sky Lantern (Bound)	fr	[Costume] Lanterne céleste bénie (Liée)
+[Costume] Blessed Sky Lantern (Bound)	th	Costume Sky Lantern (Bound)
+[Costume] Blessed Sky Lantern (Bound)	tr	[Kostüm] Kutsanmış Gök Feneri (Bağlı)
 [Costume] Blessing of Angels	de	[Kostüm] Segen der Engel
 [Costume] Blessing of Angels	es	[Disfraz] Bendición de los ángeles
 [Costume] Blessing of Angels	fr	[Costume] Bénédiction des anges
@@ -10905,6 +11003,16 @@ Zweihander	es	Zweihänder
 [Costume] Blood Sucker (Bound)	fr	[Costume] Suceur de sang (Lié)
 [Costume] Blood Sucker (Bound)	th	Costume Blood Sucker (Bound)
 [Costume] Blood Sucker (Bound)	tr	[Kostüm] Blood Sucker (Bağlı)
+[Costume] Bloody’s Ears	de	[Kostüm] Bloodys Ohren
+[Costume] Bloody’s Ears	es	[Disfraz] Orejas de Bloody
+[Costume] Bloody’s Ears	fr	[Costume] Oreilles de Bloody
+[Costume] Bloody’s Ears	th	Costume Ear of Bloody Flame
+[Costume] Bloody’s Ears	tr	[Kostüm] Bloody’nin Kulakları
+[Costume] Bloody’s Ears (Bound)	de	[Kostüm] Bloodys Ohren (Gebunden)
+[Costume] Bloody’s Ears (Bound)	es	[Disfraz] Orejas de Bloody (Vinculado)
+[Costume] Bloody’s Ears (Bound)	fr	[Costume] Oreilles de Bloody (Liées)
+[Costume] Bloody’s Ears (Bound)	th	Costume Ear of Bloody Flame (Bound)
+[Costume] Bloody’s Ears (Bound)	tr	[Kostüm] Bloody’nin Kulakları (Bağlı)
 [Costume] Blue Angeling Wing	de	[Kostüm] Strahlend blaue Angeling-Flügel
 [Costume] Blue Angeling Wing	es	[Disfraz] Alas Brillantes Azules de Angeling
 [Costume] Blue Angeling Wing	fr	[Costume] Ailes d'Angeling bleues éclatantes
@@ -11175,6 +11283,16 @@ Zweihander	es	Zweihänder
 [Costume] Butterfly Hairpin (Bound)	fr	[Costume] Barrette papillon (Lié)
 [Costume] Butterfly Hairpin (Bound)	th	Costume Butterfly Hairpin (Bound)
 [Costume] Butterfly Hairpin (Bound)	tr	[Kostüm] Kelebek Tokası (Bağlı)
+[Costume] Cactus Hat	de	[Kostüm] Kaktushut
+[Costume] Cactus Hat	es	[Disfraz] Sombrero de cactus
+[Costume] Cactus Hat	fr	[Costume] Chapeau cactus
+[Costume] Cactus Hat	th	Costume Cactus Hat
+[Costume] Cactus Hat	tr	[Kostüm] Kaktüs Şapkası
+[Costume] Cactus Hat (Bound)	de	[Kostüm] Kaktushut (Gebunden)
+[Costume] Cactus Hat (Bound)	es	[Disfraz] Sombrero de cactus (Vinculado)
+[Costume] Cactus Hat (Bound)	fr	[Costume] Chapeau cactus (Lié)
+[Costume] Cactus Hat (Bound)	th	Costume Cactus Hat (Bound)
+[Costume] Cactus Hat (Bound)	tr	[Kostüm] Kaktüs Şapkası (Bağlı)
 [Costume] Cake Hat	de	[Kostüm] Kuchenhut
 [Costume] Cake Hat	es	[Disfraz] Sombrero de pastel
 [Costume] Cake Hat	fr	[Costume] Chapeau gâteau
@@ -11421,8 +11539,18 @@ Zweihander	es	Zweihänder
 [Costume] Clock Tower Manager Headphones	de	[Kostüm] Headset des Uhrturmverwalters
 [Costume] Clock Tower Manager Headphones	es	[Disfraz] Incom del administrador de la Torre del Reloj
 [Costume] Clock Tower Manager Headphones	fr	[Costume] Casque du gardien du beffroi
-[Costume] Clock Tower Manager Headphones	th	Costume Clock Tower Manager Hat
+[Costume] Clock Tower Manager Headphones	th	Costume Clock Tower Manager Headphones
 [Costume] Clock Tower Manager Headphones	tr	[Kostüm] Kule Bekçisinin Geliri
+[Costume] Closed Eyes	de	[Kostüm] Geschlossene Augen
+[Costume] Closed Eyes	es	[Disfraz] Ojos cerrados
+[Costume] Closed Eyes	fr	[Costume] Yeux fermés
+[Costume] Closed Eyes	th	Costume Closed Eyes
+[Costume] Closed Eyes	tr	[Kostüm] Kapalı Gözler
+[Costume] Closed Eyes (Bound)	de	[Kostüm] Geschlossene Augen (Gebunden)
+[Costume] Closed Eyes (Bound)	es	[Disfraz] Ojos cerrados (Vinculado)
+[Costume] Closed Eyes (Bound)	fr	[Costume] Yeux fermés (Liés)
+[Costume] Closed Eyes (Bound)	th	Costume Closed Eyes (Bound)
+[Costume] Closed Eyes (Bound)	tr	[Kostüm] Kapalı Gözler (Bağlı)
 [Costume] Clutch Bouquet	de	[Kostüm] Clutch-Blumenstrauß
 [Costume] Clutch Bouquet	es	[Disfraz] Ramo de Novia
 [Costume] Clutch Bouquet	fr	[Costume] Bouquet pochette
@@ -13054,6 +13182,16 @@ Zweihander	es	Zweihänder
 [Costume] Idol's Flower Stage (Bound)	fr	[Costume] Star de la scène (Liée)
 [Costume] Idol's Flower Stage (Bound)	th	Costume Idol's Flower Stage (Bound)
 [Costume] Idol's Flower Stage (Bound)	tr	[Kostüm] Sahne Yıldızı (Bağlı)
+[Costume] Ifrit’s Breath	de	[Kostüm] Ifrits Atem
+[Costume] Ifrit’s Breath	es	[Disfraz] Aliento de Ifrit
+[Costume] Ifrit’s Breath	fr	[Costume] Souffle d’Ifrit
+[Costume] Ifrit’s Breath	th	Costume Ifrit’s Breath
+[Costume] Ifrit’s Breath	tr	[Kostüm] İfrit’in Nefesi
+[Costume] Ifrit’s Breath (Bound)	de	[Kostüm] Ifrits Atem (Gebunden)
+[Costume] Ifrit’s Breath (Bound)	es	[Disfraz] Aliento de Ifrit (Vinculado)
+[Costume] Ifrit’s Breath (Bound)	fr	[Costume] Souffle d’Ifrit (Lié)
+[Costume] Ifrit’s Breath (Bound)	th	Costume Ifrit’s Breath (Bound)
+[Costume] Ifrit’s Breath (Bound)	tr	[Kostüm] İfrit’in Nefesi (Bağlı)
 [Costume] Injured Bandage Eyepatch	de	[Kostüm] Augenklappe des Verwundeten
 [Costume] Injured Bandage Eyepatch	es	[Disfraz] Parche ocular del herido
 [Costume] Injured Bandage Eyepatch	fr	[Costume] Bandeau du blessé
@@ -13184,6 +13322,16 @@ Zweihander	es	Zweihänder
 [Costume] Judge Hat (Bound)	fr	[Costume] Chapeau de juge (Lié)
 [Costume] Judge Hat (Bound)	th	Costume Judge Hat (Bound)
 [Costume] Judge Hat (Bound)	tr	[Kostüm] Hakim Şapkası (Bağlı)
+[Costume] Juncea's Bone Wings	de	[Kostüm] Yngkeas Knochenflügel
+[Costume] Juncea's Bone Wings	es	[Disfraz] Alas óseas de Yngkea
+[Costume] Juncea's Bone Wings	fr	[Costume] Ailes osseuses de Yngkea
+[Costume] Juncea's Bone Wings	th	Costume Wings of Simulation Juncea
+[Costume] Juncea's Bone Wings	tr	[Kostüm] Yngkea’nın Kemik Kanatları
+[Costume] Juncea's Bone Wings (Bound)	de	[Kostüm] Yngkeas Knochenflügel (Gebunden)
+[Costume] Juncea's Bone Wings (Bound)	es	[Disfraz] Alas óseas de Yngkea (Vinculado)
+[Costume] Juncea's Bone Wings (Bound)	fr	[Costume] Ailes osseuses de Yngkea (Liées)
+[Costume] Juncea's Bone Wings (Bound)	th	Costume Wings of Simulation Juncea (Bound)
+[Costume] Juncea's Bone Wings (Bound)	tr	[Kostüm] Yngkea’nın Kemik Kanatları (Bağlı)
 [Costume] Kachua's Lucky Key	de	[Kostüm] Kachuas Glücksschlüssel
 [Costume] Kachua's Lucky Key	es	[Disfraz] Llave de la Suerte de Kachua
 [Costume] Kachua's Lucky Key	fr	[Costume] Clé porte-bonheur de Kachua
@@ -13343,6 +13491,16 @@ Zweihander	es	Zweihänder
 [Costume] Lazy Cat Luke (Bound)	fr	[Costume] Chat paresseux Luke (Lié)
 [Costume] Lazy Cat Luke (Bound)	th	Costume Lazy Cat Luke (Bound)
 [Costume] Lazy Cat Luke (Bound)	tr	[Kostüm] Tembel Kedi Luke (Bağlı)
+[Costume] Leaf Umbrella	de	[Kostüm] Blattschirm
+[Costume] Leaf Umbrella	es	[Disfraz] Paraguas de hoja
+[Costume] Leaf Umbrella	fr	[Costume] Parapluie feuille
+[Costume] Leaf Umbrella	th	Costume Leaf Umbrella
+[Costume] Leaf Umbrella	tr	[Kostüm] Yaprak Şemsiye
+[Costume] Leaf Umbrella (Bound)	de	[Kostüm] Blattschirm (Gebunden)
+[Costume] Leaf Umbrella (Bound)	es	[Disfraz] Paraguas de hoja (Vinculado)
+[Costume] Leaf Umbrella (Bound)	fr	[Costume] Parapluie feuille (Lié)
+[Costume] Leaf Umbrella (Bound)	th	Costume Leaf Umbrella (Bound)
+[Costume] Leaf Umbrella (Bound)	tr	[Kostüm] Yaprak Şemsiye (Bağlı)
 [Costume] Liberty Fort	de	[Kostüm] Bastion der Freiheit
 [Costume] Liberty Fort	es	[Disfraz] Bastión de la libertad
 [Costume] Liberty Fort	fr	[Costume] Bastion de la liberté
@@ -13498,6 +13656,16 @@ Zweihander	es	Zweihänder
 [Costume] Long Tongue (Bound)	fr	[Costume] Longue langue (Liée)
 [Costume] Long Tongue (Bound)	th	Costume Long Tongue (Bound)
 [Costume] Long Tongue (Bound)	tr	[Kostüm] Uzun Dil (Bağlı)
+[Costume] Lotus Flower Crown	de	[Kostüm] Lotusblumenkranz
+[Costume] Lotus Flower Crown	es	[Disfraz] Corona de loto
+[Costume] Lotus Flower Crown	fr	[Costume] Couronne de lotus
+[Costume] Lotus Flower Crown	th	Costume Krathong Crown
+[Costume] Lotus Flower Crown	tr	[Kostüm] Lotus Çiçeği Tacı
+[Costume] Lotus Flower Crown (Bound)	de	[Kostüm] Lotusblumenkranz (Gebunden)
+[Costume] Lotus Flower Crown (Bound)	es	[Disfraz] Corona de loto (Vinculado)
+[Costume] Lotus Flower Crown (Bound)	fr	[Costume] Couronne de lotus (Liée)
+[Costume] Lotus Flower Crown (Bound)	th	Costume Krathong Crown (Bound)
+[Costume] Lotus Flower Crown (Bound)	tr	[Kostüm] Lotus Çiçeği Tacı (Bağlı)
 [Costume] Low Ponytail - Black (Mid)	de	[Kostüm] Tiefer Pferdeschwanz - Schwarz (Mitte)
 [Costume] Low Ponytail - Black (Mid)	es	[Disfraz] Coleta Baja Negra (Medio)
 [Costume] Low Ponytail - Black (Mid)	fr	[Costume] Queue-de-cheval basse - Noire
@@ -13896,6 +14064,16 @@ Zweihander	es	Zweihänder
 [Costume] Mystic Rose (Bound)	fr	[Costume] Rose mystique (Lié)
 [Costume] Mystic Rose (Bound)	th	Costume Mystic Rose (Bound)
 [Costume] Mystic Rose (Bound)	tr	[Kostüm] Gizemli Gül (Bağlı)
+[Costume] Necklace of Subjugation	de	[Kostüm] Halskette der Unterwerfung
+[Costume] Necklace of Subjugation	es	[Disfraz] Collar de sumisión
+[Costume] Necklace of Subjugation	fr	[Costume] Collier de soumission
+[Costume] Necklace of Subjugation	th	Costume Vassalage Necklace
+[Costume] Necklace of Subjugation	tr	[Kostüm] Boyun Eğdirme Kolyesi
+[Costume] Necklace of Subjugation (Bound)	de	[Kostüm] Halskette der Unterwerfung (Gebunden)
+[Costume] Necklace of Subjugation (Bound)	es	[Disfraz] Collar de sumisión (Vinculado)
+[Costume] Necklace of Subjugation (Bound)	fr	[Costume] Collier de soumission (Lié)
+[Costume] Necklace of Subjugation (Bound)	th	Costume Vassalage Necklace (Bound)
+[Costume] Necklace of Subjugation (Bound)	tr	[Kostüm] Boyun Eğdirme Kolyesi (Bağlı)
 [Costume] Necktie	de	[Kostüm] Krawatte
 [Costume] Necktie	es	[Disfraz] Corbata
 [Costume] Necktie	fr	[Costume] Cravate
@@ -15476,6 +15654,16 @@ Zweihander	es	Zweihänder
 [Costume] Sunset Shrine (Bound)	fr	[Costume] Sanctuaire du couchant (Lié)
 [Costume] Sunset Shrine (Bound)	th	Costume Sunset Shrine (Bound)
 [Costume] Sunset Shrine (Bound)	tr	[Kostüm] Gün Batımı Tapınağı (Bağlı)
+[Costume] Sunshade Towel	de	[Kostüm] Sonnenschutztuch
+[Costume] Sunshade Towel	es	[Disfraz] Toalla para el sol
+[Costume] Sunshade Towel	fr	[Costume] Serviette pare-soleil
+[Costume] Sunshade Towel	th	Costume Desert Scarf
+[Costume] Sunshade Towel	tr	[Kostüm] Güneşlik Havlu
+[Costume] Sunshade Towel (Bound)	de	[Kostüm] Sonnenschutztuch (Gebunden)
+[Costume] Sunshade Towel (Bound)	es	[Disfraz] Toalla para el sol (Vinculado)
+[Costume] Sunshade Towel (Bound)	fr	[Costume] Serviette pare-soleil (Liée)
+[Costume] Sunshade Towel (Bound)	th	Costume Desert Scarf (Bound)
+[Costume] Sunshade Towel (Bound)	tr	[Kostüm] Güneşlik Havlu (Bağlı)
 [Costume] Surfboard	de	[Kostüm] Surfbrett
 [Costume] Surfboard	es	[Disfraz] Tabla de surf
 [Costume] Surfboard	fr	[Costume] Planche de surf
@@ -15791,6 +15979,16 @@ Zweihander	es	Zweihänder
 [Costume] Triangle Roof Hat (Bound)	fr	[Costume] Chapeau à toit triangulaire (Lié)
 [Costume] Triangle Roof Hat (Bound)	th	Costume Triangle Roof Hat (Bound)
 [Costume] Triangle Roof Hat (Bound)	tr	[Kostüm] Üçgen Çatı Şapka (Bağlı)
+[Costume] Triple Ice Cream	de	[Kostüm] Dreifaches Eis
+[Costume] Triple Ice Cream	es	[Disfraz] Helado triple
+[Costume] Triple Ice Cream	fr	[Costume] Triple glace
+[Costume] Triple Ice Cream	th	Costume Triple Ice Cream
+[Costume] Triple Ice Cream	tr	[Kostüm] Üçlü Dondurma
+[Costume] Triple Ice Cream (Bound)	de	[Kostüm] Dreifaches Eis (Gebunden)
+[Costume] Triple Ice Cream (Bound)	es	[Disfraz] Helado triple (Vinculado)
+[Costume] Triple Ice Cream (Bound)	fr	[Costume] Triple glace (Liée)
+[Costume] Triple Ice Cream (Bound)	th	Costume Triple Ice Cream (Bound)
+[Costume] Triple Ice Cream (Bound)	tr	[Kostüm] Üçlü Dondurma (Bağlı)
 [Costume] Twin Peaks	de	[Kostüm] Zwillingstürme
 [Costume] Twin Peaks	es	[Disfraz] Torres gemelas
 [Costume] Twin Peaks	fr	[Costume] Tours jumelles
@@ -15801,6 +15999,16 @@ Zweihander	es	Zweihänder
 [Costume] Twin Peaks (Bound)	fr	[Costume] Tours jumelles (Lié)
 [Costume] Twin Peaks (Bound)	th	Costume Twin Towers (Bound)
 [Costume] Twin Peaks (Bound)	tr	[Kostüm] İkiz Kuleler (Bağlı)
+[Costume] Type 8 Purgatory Wings	de	[Kostüm] Typ-8-Fegefeuerflügel
+[Costume] Type 8 Purgatory Wings	es	[Disfraz] Alas del purgatorio tipo 8
+[Costume] Type 8 Purgatory Wings	fr	[Costume] Ailes du purgatoire type 8
+[Costume] Type 8 Purgatory Wings	th	Costume Type 8 Purgatory Wings
+[Costume] Type 8 Purgatory Wings	tr	[Kostüm] Tip 8 Araf Kanatları
+[Costume] Type 8 Purgatory Wings (Bound)	de	[Kostüm] Typ-8-Fegefeuerflügel (Gebunden)
+[Costume] Type 8 Purgatory Wings (Bound)	es	[Disfraz] Alas del purgatorio tipo 8 (Vinculado)
+[Costume] Type 8 Purgatory Wings (Bound)	fr	[Costume] Ailes du purgatoire type 8 (Liées)
+[Costume] Type 8 Purgatory Wings (Bound)	th	Costume Type 8 Purgatory Wings (Bound)
+[Costume] Type 8 Purgatory Wings (Bound)	tr	[Kostüm] Tip 8 Araf Kanatları (Bağlı)
 [Costume] Type-14 Rainbow Wings	de	[Kostüm] Typ-14-Regenbogenflügel
 [Costume] Type-14 Rainbow Wings	es	[Disfraz] Alas Arcoíris Tipo 14
 [Costume] Type-14 Rainbow Wings	fr	[Costume] Ailes arc-en-ciel type 14
@@ -16550,6 +16758,11 @@ Zweihander	es	Zweihänder
 [Event] CM Reward Box III	es	[Evento] Caja de recompensa de CM III
 [Event] CM Reward Box III	fr	[Évén.] Boîte de récompense CM III
 [Event] CM Reward Box III	tr	[Satılamaz] CM Ödül Kutusu III
+[Event] CM Reward Box IV	de	[Event] CM-Belohnungskiste IV
+[Event] CM Reward Box IV	es	[Evento] Caja de recompensa de CM IV
+[Event] CM Reward Box IV	fr	[Évén.] Boîte de récompenses CM IV
+[Event] CM Reward Box IV	ko	[Event] CM Rewards Bundle IV
+[Event] CM Reward Box IV	tr	[Satılamaz] CM Ödül Kutusu IV
 [Event] Calm Guild Ticket	de	[Event] Gildenticket der Gelassenheit
 [Event] Calm Guild Ticket	es	[Evento] Billete del Gremio de la Calma
 [Event] Calm Guild Ticket	fr	[Évén.] Ticket de guilde du Calme
@@ -16732,6 +16945,10 @@ Zweihander	es	Zweihänder
 [Event] Influencer Coupon Box (Recovery)	fr	[Évén.] Boîte de coupons d'influenceur (Récupération)
 [Event] Influencer Coupon Box (Recovery)	id	[Event] Kotak Kupon Influencer (Pemulihan)
 [Event] Influencer Coupon Box (Recovery)	tr	[Etkinlik] Influencer Kupon Kutusu (İyileştirme)
+[Event] Insect Token	de	[Event] Insekten-Marke
+[Event] Insect Token	es	[Evento] Ficha de insecto
+[Event] Insect Token	fr	[Évén.] Jeton d’insecte
+[Event] Insect Token	tr	[Satılamaz] Böcek Jetonu
 [Event] Inventory Expansion Coupon	de	[Event] Coupon zur Inventarerweiterung
 [Event] Inventory Expansion Coupon	es	[Evento] Cupón de expansión de inventario
 [Event] Inventory Expansion Coupon	fr	[Évén.] Coupon d’extension d’inventaire
@@ -16764,6 +16981,14 @@ Zweihander	es	Zweihänder
 [Event] KP Spending Payback Reward Box V	fr	[Évén.] Remboursement cumulatif de PK dépensés V
 [Event] KP Spending Payback Reward Box V	tr	[Etkinlik] KP Harcaması Geri Ödeme Ödülü V
 [Event] KP Spending Payback Reward Box V	tr	[Satılamaz] KP Harcaması Geri Ödeme Ödülü V
+[Event] KP Spending Payback Reward Box VI	de	[Event] KP-Ausgaben-Payback-Belohnungskiste VI
+[Event] KP Spending Payback Reward Box VI	es	[Evento] Recompensa por uso de KP VI
+[Event] KP Spending Payback Reward Box VI	fr	[Évén.] Boîte de remboursement cumulatif PK VI
+[Event] KP Spending Payback Reward Box VI	tr	[Satılamaz] KP Harcaması Geri Ödeme Ödül Kutusu VI
+[Event] KP Spending Payback Reward Box VII	de	[Event] KP-Ausgaben-Payback-Belohnungskiste VII
+[Event] KP Spending Payback Reward Box VII	es	[Evento] Recompensa por uso de KP VII
+[Event] KP Spending Payback Reward Box VII	fr	[Évén.] Boîte de remboursement cumulatif PK VII
+[Event] KP Spending Payback Reward Box VII	tr	[Satılamaz] KP Harcaması Geri Ödeme Ödül Kutusu VII
 [Event] Kafra Storage Bell	de	[Event] Kafra-Lagerglocke
 [Event] Kafra Storage Bell	es	[Evento] Campana de almacén de Kafra
 [Event] Kafra Storage Bell	fr	[Évén.] Cloche d'entrepôt Kafra
@@ -16901,6 +17126,22 @@ Zweihander	es	Zweihänder
 [Event] Muscle Activation Potion	es	[Evento] Poción activadora muscular
 [Event] Muscle Activation Potion	fr	[Évén.] Potion d'activation musculaire
 [Event] Muscle Activation Potion	tr	[Satılamaz] Kas Aktivasyon İksiri
+[Event] OneOne Reward Box I	de	[Event] OneOne-Belohnungskiste I
+[Event] OneOne Reward Box I	es	[Evento] Caja de recompensa OneOne I
+[Event] OneOne Reward Box I	fr	[Évén.] Boîte de récompense OneOne I
+[Event] OneOne Reward Box I	tr	[Satılamaz] OneOne Ödül Kutusu I
+[Event] OneOne Reward Box II	de	[Event] OneOne-Belohnungskiste II
+[Event] OneOne Reward Box II	es	[Evento] Caja de recompensa OneOne II
+[Event] OneOne Reward Box II	fr	[Évén.] Boîte de récompense OneOne II
+[Event] OneOne Reward Box II	tr	[Satılamaz] OneOne Ödül Kutusu II
+[Event] OneOne Reward Box III	de	[Event] OneOne-Belohnungskiste III
+[Event] OneOne Reward Box III	es	[Evento] Caja de recompensa OneOne III
+[Event] OneOne Reward Box III	fr	[Évén.] Boîte de récompense OneOne III
+[Event] OneOne Reward Box III	tr	[Satılamaz] OneOne Ödül Kutusu III
+[Event] OneOne Reward Box IV	de	[Event] OneOne-Belohnungskiste IV
+[Event] OneOne Reward Box IV	es	[Evento] Caja de recompensa OneOne IV
+[Event] OneOne Reward Box IV	fr	[Évén.] Boîte de récompense OneOne IV
+[Event] OneOne Reward Box IV	tr	[Satılamaz] OneOne Ödül Kutusu IV
 [Event] Orange Potion 20ea Box	de	[Event] Oranger Trank - 20er-Box
 [Event] Orange Potion 20ea Box	es	[Evento] Caja de 20 pociones naranjas
 [Event] Orange Potion 20ea Box	fr	[Évén.] Boîte de 20 potions écarlates
@@ -16970,6 +17211,10 @@ Zweihander	es	Zweihänder
 [Event] Referral Reward Box	es	[Evento] Caja de referido recibido
 [Event] Referral Reward Box	fr	[Évén.] Boîte parrainage reçu
 [Event] Referral Reward Box	tr	[Etkinlik] Alınan Tavsiye Kutusu
+[Event] Reward Box I	de	[Event] Belohnungskiste I
+[Event] Reward Box I	es	[Evento] Caja de recompensas I
+[Event] Reward Box I	fr	[Évén.] Boîte de récompenses I
+[Event] Reward Box I	tr	[Satılamaz] Ödül Kutusu I
 [Event] Reward Package I	de	[Event] Belohnungspaket I
 [Event] Reward Package I	es	[Evento] Paquete de recompensas I
 [Event] Reward Package I	fr	[Évén.] Pack de récompenses I
@@ -17127,6 +17372,10 @@ Zweihander	es	Zweihänder
 [Event] Video Creator Reward Box	es	[Evento] Caja de Recompensa de Creador de Vídeos
 [Event] Video Creator Reward Box	fr	[Évén.] Boîte de récompense de Créateur vidéo
 [Event] Video Creator Reward Box	tr	[Etkinlik] Video İçerik Üreticisi Ödül Kutusu
+[Event] Warrior Token	de	[Event] Krieger-Marke
+[Event] Warrior Token	es	[Evento] Ficha de guerrero
+[Event] Warrior Token	fr	[Évén.] Jeton de guerrier
+[Event] Warrior Token	tr	[Satılamaz] Savaşçı Jetonu
 [Event] Washed Standard-Issue Bandage	de	[Event] Gewaschene Standardbinde
 [Event] Washed Standard-Issue Bandage	es	[Evento] Vendaje reglamentario lavado
 [Event] Washed Standard-Issue Bandage	fr	[Évén.] Bandage réglementaire lavé

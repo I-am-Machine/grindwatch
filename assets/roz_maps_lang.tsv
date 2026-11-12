@@ -7,6 +7,10 @@
 1@begi	es	Aldea de Poring
 1@begi	fr	Village des Porings
 1@begi	tr	Poring Köyü
+1@gat	de	Im verdächtigen Portal
+1@gat	es	Interior del Portal Sospechoso
+1@gat	fr	À l'intérieur du portail suspect
+1@gat	tr	Şüpheli Portalın İçi
 1@nraid	de	Verteidigung von Nordfeld
 1@nraid	es	Defensa de Nordfeld
 1@nraid	fr	Défense de Nordfeld
@@ -45,6 +49,102 @@ alde_alche	de	Alchemisten-Jobwechsel
 alde_alche	es	Lugar de cambio de clase a Alquimista
 alde_alche	fr	Changement de classe Alchimiste
 alde_alche	tr	Simyacı İş Değişimi
+alde_d01_a	de	Uhrturm U1
+alde_d01_a	es	Torre del Reloj, sótano 1
+alde_d01_a	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_a	tr	Saat Kulesi B1
+alde_d01_b	de	Uhrturm U1
+alde_d01_b	es	Torre del Reloj, sótano 1
+alde_d01_b	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_b	tr	Saat Kulesi B1
+alde_d01_c	de	Uhrturm U1
+alde_d01_c	es	Torre del Reloj, sótano 1
+alde_d01_c	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_c	tr	Saat Kulesi B1
+alde_d01_d	de	Uhrturm U1
+alde_d01_d	es	Torre del Reloj, sótano 1
+alde_d01_d	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_d	tr	Saat Kulesi B1
+alde_d01_y	de	Uhrturm U1
+alde_d01_y	es	Torre del Reloj, sótano 1
+alde_d01_y	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_y	tr	Saat Kulesi B1
+alde_d01_z	de	Uhrturm U1
+alde_d01_z	es	Torre del Reloj, sótano 1
+alde_d01_z	fr	Tour de l'horloge – Sous-sol 1
+alde_d01_z	tr	Saat Kulesi B1
+alde_d02_a	de	Uhrturm U2
+alde_d02_a	es	Torre del Reloj, sótano 2
+alde_d02_a	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_a	tr	Saat Kulesi B2
+alde_d02_b	de	Uhrturm U2
+alde_d02_b	es	Torre del Reloj, sótano 2
+alde_d02_b	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_b	tr	Saat Kulesi B2
+alde_d02_c	de	Uhrturm U2
+alde_d02_c	es	Torre del Reloj, sótano 2
+alde_d02_c	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_c	tr	Saat Kulesi B2
+alde_d02_d	de	Uhrturm U2
+alde_d02_d	es	Torre del Reloj, sótano 2
+alde_d02_d	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_d	tr	Saat Kulesi B2
+alde_d02_y	de	Uhrturm U2
+alde_d02_y	es	Torre del Reloj, sótano 2
+alde_d02_y	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_y	tr	Saat Kulesi B2
+alde_d02_z	de	Uhrturm U2
+alde_d02_z	es	Torre del Reloj, sótano 2
+alde_d02_z	fr	Tour de l'horloge – Sous-sol 2
+alde_d02_z	tr	Saat Kulesi B2
+alde_d03_a	de	Uhrturm U3
+alde_d03_a	es	Torre del Reloj, sótano 3
+alde_d03_a	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_a	tr	Saat Kulesi B3
+alde_d03_b	de	Uhrturm U3
+alde_d03_b	es	Torre del Reloj, sótano 3
+alde_d03_b	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_b	tr	Saat Kulesi B3
+alde_d03_c	de	Uhrturm U3
+alde_d03_c	es	Torre del Reloj, sótano 3
+alde_d03_c	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_c	tr	Saat Kulesi B3
+alde_d03_d	de	Uhrturm U3
+alde_d03_d	es	Torre del Reloj, sótano 3
+alde_d03_d	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_d	tr	Saat Kulesi B3
+alde_d03_y	de	Uhrturm U3
+alde_d03_y	es	Torre del Reloj, sótano 3
+alde_d03_y	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_y	tr	Saat Kulesi B3
+alde_d03_z	de	Uhrturm U3
+alde_d03_z	es	Torre del Reloj, sótano 3
+alde_d03_z	fr	Tour de l'horloge – Sous-sol 3
+alde_d03_z	tr	Saat Kulesi B3
+alde_d04_a	de	Uhrturm U4
+alde_d04_a	es	Torre del Reloj, sótano 4
+alde_d04_a	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_a	tr	Saat Kulesi B4
+alde_d04_b	de	Uhrturm U4
+alde_d04_b	es	Torre del Reloj, sótano 4
+alde_d04_b	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_b	tr	Saat Kulesi B4
+alde_d04_c	de	Uhrturm U4
+alde_d04_c	es	Torre del Reloj, sótano 4
+alde_d04_c	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_c	tr	Saat Kulesi B4
+alde_d04_d	de	Uhrturm U4
+alde_d04_d	es	Torre del Reloj, sótano 4
+alde_d04_d	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_d	tr	Saat Kulesi B4
+alde_d04_y	de	Uhrturm U4
+alde_d04_y	es	Torre del Reloj, sótano 4
+alde_d04_y	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_y	tr	Saat Kulesi B4
+alde_d04_z	de	Uhrturm U4
+alde_d04_z	es	Torre del Reloj, sótano 4
+alde_d04_z	fr	Tour de l'horloge – Sous-sol 4
+alde_d04_z	tr	Saat Kulesi B4
 alde_dun01	de	Uhrturm U1
 alde_dun01	es	Torre del Reloj, sótano 1
 alde_dun01	fr	Tour de l'horloge – SS1
@@ -230,6 +330,18 @@ bea_d01_b	de	Westhöhle Karu
 bea_d01_b	es	Cueva de Karu al oeste de Comodo
 bea_d01_b	fr	Grotte ouest - Karu
 bea_d01_b	tr	Batı Karu Mağarası
+bea_d01_c	de	Westhöhle Karu
+bea_d01_c	es	Cueva de Karu al oeste de Comodo
+bea_d01_c	fr	Grotte ouest – Karu
+bea_d01_c	tr	Batı Karu Mağarası
+bea_d01_d	de	Westhöhle Karu
+bea_d01_d	es	Cueva de Karu al oeste de Comodo
+bea_d01_d	fr	Grotte ouest – Karu
+bea_d01_d	tr	Batı Karu Mağarası
+bea_d01_y	de	Westhöhle Karu
+bea_d01_y	es	Cueva de Karu al oeste de Comodo
+bea_d01_y	fr	Grotte ouest – Karu
+bea_d01_y	tr	Batı Karu Mağarası
 bea_d01_z	de	Westhöhle Karu
 bea_d01_z	es	Cueva de Karu al oeste de Comodo
 bea_d01_z	fr	Grotte ouest - Karu
@@ -1386,6 +1498,21 @@ iz_d03_b	es	Cueva submarina, piso 4
 iz_d03_b	fr	Donjon de la grotte sous-marine – SS4
 iz_d03_b	th	Undersea Tunnel 4F
 iz_d03_b	tr	Denizaltı Mağarası Zindanı 4K
+iz_d03_c	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_c	es	Cueva submarina, piso 4
+iz_d03_c	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_c	th	Undersea Tunnel 4F
+iz_d03_c	tr	Denizaltı Mağarası Zindanı 4K
+iz_d03_d	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_d	es	Cueva submarina, piso 4
+iz_d03_d	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_d	th	Undersea Tunnel 4F
+iz_d03_d	tr	Denizaltı Mağarası Zindanı 4K
+iz_d03_y	de	Unterwasserhöhlen-Dungeon U4
+iz_d03_y	es	Cueva submarina, piso 4
+iz_d03_y	fr	Donjon de la grotte sous-marine – SS4
+iz_d03_y	th	Undersea Tunnel 4F
+iz_d03_y	tr	Denizaltı Mağarası Zindanı 4K
 iz_d03_z	de	Unterwasserhöhlen-Dungeon U4
 iz_d03_z	es	Cueva submarina, piso 4
 iz_d03_z	fr	Donjon de la grotte sous-marine – SS4
@@ -1401,6 +1528,21 @@ iz_d04_b	es	Cueva submarina, piso 5
 iz_d04_b	fr	Donjon de la grotte sous-marine – SS5
 iz_d04_b	th	Undersea Tunnel 5F
 iz_d04_b	tr	Denizaltı Mağarası Zindanı 5K
+iz_d04_c	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_c	es	Cueva submarina, piso 5
+iz_d04_c	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_c	th	Undersea Tunnel 5F
+iz_d04_c	tr	Denizaltı Mağarası 5K
+iz_d04_d	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_d	es	Cueva submarina, piso 5
+iz_d04_d	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_d	th	Undersea Tunnel 5F
+iz_d04_d	tr	Denizaltı Mağarası 5K
+iz_d04_y	de	Unterwasserhöhlen-Dungeon U5
+iz_d04_y	es	Cueva submarina, piso 5
+iz_d04_y	fr	Donjon de la grotte sous-marine – SS5
+iz_d04_y	th	Undersea Tunnel 5F
+iz_d04_y	tr	Denizaltı Mağarası 5K
 iz_d04_z	de	Unterwasserhöhlen-Dungeon U5
 iz_d04_z	es	Cueva submarina, piso 5
 iz_d04_z	fr	Donjon de la grotte sous-marine – SS5
@@ -3819,6 +3961,102 @@ sp_d05_z	de	Sphinx U5
 sp_d05_z	es	Mazmorra de la esfinge, piso 5
 sp_d05_z	fr	Sphinx – SS5
 sp_d05_z	tr	Sfenks B5
+tow_d01_a	de	Uhrturm E1
+tow_d01_a	es	Torre del Reloj, piso 1
+tow_d01_a	fr	Tour de l'horloge – Étage 1
+tow_d01_a	tr	Saat Kulesi 1. Kat
+tow_d01_b	de	Uhrturm E1
+tow_d01_b	es	Torre del Reloj, piso 1
+tow_d01_b	fr	Tour de l'horloge – Étage 1
+tow_d01_b	tr	Saat Kulesi 1. Kat
+tow_d01_c	de	Uhrturm E1
+tow_d01_c	es	Torre del Reloj, piso 1
+tow_d01_c	fr	Tour de l'horloge – Étage 1
+tow_d01_c	tr	Saat Kulesi 1. Kat
+tow_d01_d	de	Uhrturm E1
+tow_d01_d	es	Torre del Reloj, piso 1
+tow_d01_d	fr	Tour de l'horloge – Étage 1
+tow_d01_d	tr	Saat Kulesi 1. Kat
+tow_d01_y	de	Uhrturm E1
+tow_d01_y	es	Torre del Reloj, piso 1
+tow_d01_y	fr	Tour de l'horloge – Étage 1
+tow_d01_y	tr	Saat Kulesi 1. Kat
+tow_d01_z	de	Uhrturm E1
+tow_d01_z	es	Torre del Reloj, piso 1
+tow_d01_z	fr	Tour de l'horloge – Étage 1
+tow_d01_z	tr	Saat Kulesi 1. Kat
+tow_d02_a	de	Uhrturm E2
+tow_d02_a	es	Torre del Reloj, piso 2
+tow_d02_a	fr	Tour de l'horloge – Étage 2
+tow_d02_a	tr	Saat Kulesi 2. Kat
+tow_d02_b	de	Uhrturm E2
+tow_d02_b	es	Torre del Reloj, piso 2
+tow_d02_b	fr	Tour de l'horloge – Étage 2
+tow_d02_b	tr	Saat Kulesi 2. Kat
+tow_d02_c	de	Uhrturm E2
+tow_d02_c	es	Torre del Reloj, piso 2
+tow_d02_c	fr	Tour de l'horloge – Étage 2
+tow_d02_c	tr	Saat Kulesi 2. Kat
+tow_d02_d	de	Uhrturm E2
+tow_d02_d	es	Torre del Reloj, piso 2
+tow_d02_d	fr	Tour de l'horloge – Étage 2
+tow_d02_d	tr	Saat Kulesi 2. Kat
+tow_d02_y	de	Uhrturm E2
+tow_d02_y	es	Torre del Reloj, piso 2
+tow_d02_y	fr	Tour de l'horloge – Étage 2
+tow_d02_y	tr	Saat Kulesi 2. Kat
+tow_d02_z	de	Uhrturm E2
+tow_d02_z	es	Torre del Reloj, piso 2
+tow_d02_z	fr	Tour de l'horloge – Étage 2
+tow_d02_z	tr	Saat Kulesi 2. Kat
+tow_d03_a	de	Uhrturm E3
+tow_d03_a	es	Torre del Reloj, piso 3
+tow_d03_a	fr	Tour de l'horloge – Étage 3
+tow_d03_a	tr	Saat Kulesi 3. Kat
+tow_d03_b	de	Uhrturm E3
+tow_d03_b	es	Torre del Reloj, piso 3
+tow_d03_b	fr	Tour de l'horloge – Étage 3
+tow_d03_b	tr	Saat Kulesi 3. Kat
+tow_d03_c	de	Uhrturm E3
+tow_d03_c	es	Torre del Reloj, piso 3
+tow_d03_c	fr	Tour de l'horloge – Étage 3
+tow_d03_c	tr	Saat Kulesi 3. Kat
+tow_d03_d	de	Uhrturm E3
+tow_d03_d	es	Torre del Reloj, piso 3
+tow_d03_d	fr	Tour de l'horloge – Étage 3
+tow_d03_d	tr	Saat Kulesi 3. Kat
+tow_d03_y	de	Uhrturm E3
+tow_d03_y	es	Torre del Reloj, piso 3
+tow_d03_y	fr	Tour de l'horloge – Étage 3
+tow_d03_y	tr	Saat Kulesi 3. Kat
+tow_d03_z	de	Uhrturm E3
+tow_d03_z	es	Torre del Reloj, piso 3
+tow_d03_z	fr	Tour de l'horloge – Étage 3
+tow_d03_z	tr	Saat Kulesi 3. Kat
+tow_d04_a	de	Uhrturm E4
+tow_d04_a	es	Torre del Reloj, piso 4
+tow_d04_a	fr	Tour de l'horloge – Étage 4
+tow_d04_a	tr	Saat Kulesi 4. Kat
+tow_d04_b	de	Uhrturm E4
+tow_d04_b	es	Torre del Reloj, piso 4
+tow_d04_b	fr	Tour de l'horloge – Étage 4
+tow_d04_b	tr	Saat Kulesi 4. Kat
+tow_d04_c	de	Uhrturm E4
+tow_d04_c	es	Torre del Reloj, piso 4
+tow_d04_c	fr	Tour de l'horloge – Étage 4
+tow_d04_c	tr	Saat Kulesi 4. Kat
+tow_d04_d	de	Uhrturm E4
+tow_d04_d	es	Torre del Reloj, piso 4
+tow_d04_d	fr	Tour de l'horloge – Étage 4
+tow_d04_d	tr	Saat Kulesi 4. Kat
+tow_d04_y	de	Uhrturm E4
+tow_d04_y	es	Torre del Reloj, piso 4
+tow_d04_y	fr	Tour de l'horloge – Étage 4
+tow_d04_y	tr	Saat Kulesi 4. Kat
+tow_d04_z	de	Uhrturm E4
+tow_d04_z	es	Torre del Reloj, piso 4
+tow_d04_z	fr	Tour de l'horloge – Étage 4
+tow_d04_z	tr	Saat Kulesi 4. Kat
 tra_fild	de	Prontera-Trainingsgelände
 tra_fild	es	Campo de entrenamiento de Prontera
 tra_fild	fr	Terrain d'entraînement extérieur de Prontera

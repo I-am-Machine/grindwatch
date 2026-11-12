@@ -217,7 +217,14 @@ pub struct LevelRuns {
 
 impl LevelRuns {
     pub fn load(path: &Path) -> Self {
-        crate::config::load_json_or_keep(path)
+        let mut runs: Self = crate::config::load_json_or_keep(path);
+        // A highest level noted before the game raised it (70 until 12.11.2026) is none any more:
+        // every character on it would go on as if no EXP could come.
+        if runs.top_level.is_some_and(|l| l < crate::exptable::TOP_LEVEL) {
+            runs.top_level = None;
+            runs.dirty = true;
+        }
+        runs
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -312,14 +319,18 @@ mod tests {
     }
 
     /// The game's highest level survives saving and loading (a restart); a file written before it
-    /// was noted loads all its runs, with no highest level.
+    /// was noted loads all its runs, with no highest level. The 70 noted before the game raised
+    /// the highest level to 80 (12.11.2026) loads as none.
     #[test]
     fn the_highest_level_is_kept_over_a_restart() {
         let dir = std::env::temp_dir().join(format!("grindwatch-levelrun-top-{}", std::process::id()));
         let path = dir.join("level-laeufe.json");
-        let runs = LevelRuns { top_level: Some(70), ..Default::default() };
+        let runs = LevelRuns { top_level: Some(80), ..Default::default() };
         runs.save(&path).unwrap();
-        assert_eq!(LevelRuns::load(&path).top_level, Some(70));
+        assert_eq!(LevelRuns::load(&path).top_level, Some(80));
+        let before_the_patch = LevelRuns { top_level: Some(70), ..Default::default() };
+        before_the_patch.save(&path).unwrap();
+        assert_eq!(LevelRuns::load(&path).top_level, None);
         std::fs::write(&path, r#"{"runs":{"Khabib_Normagomedov":{"level":70,"since":1,"last":2,"from_start":true,"read":0.0,"estimated":0.0,"counted":0.0,"bar":0.0,"active":0.0,"watched":1.0,"covered":0.0}}}"#).unwrap();
         let old = LevelRuns::load(&path);
         assert_eq!((old.runs["Khabib_Normagomedov"].level, old.top_level), (70, None));

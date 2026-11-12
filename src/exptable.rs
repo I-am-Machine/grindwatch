@@ -120,6 +120,12 @@ const BASE_EXP: &[(u32, u64)] = &[
     (109, 835_891_572_900),
 ];
 
+/// The game's highest base level: RO Zero Global raised it from 70 to 80 with the patch of
+/// 12.11.2026. On it the character window draws no EXP bar and no EXP comes any more
+/// (`basicinfo::base_bar_left_out`); a window without a bar below it is not on the highest level.
+/// The job level is read up to it as well.
+pub const TOP_LEVEL: u32 = 80;
+
 pub type ExpTable = BTreeMap<u32, u64>;
 
 pub fn default_base_table() -> ExpTable {

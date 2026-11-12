@@ -555,6 +555,7 @@ Costume Enchant Stone Effect Box A	105519
 Costume Enchant Transfer Ticket	1002727
 Costume Mystery Wing Box	200997
 Costume Seller Pack I	201113
+Costume Seller Pack II	201251
 Costume Shiba Inu	19291
 Costume Sparkler Fountain (Bound)	401127
 Costume Straight Long Box	200998
@@ -1293,6 +1294,9 @@ Letter from D	1000650
 Life Insurance	12209,23613
 Life Insurance 10ea Box	200903,201190
 Light Epsilon	1366
+Light Scroll	108534
+Light Scroll 10 Box	201248
+Light Scroll Box	201247
 Lime Green Point	6363
 Liquid Wrapped in Flames	1002448
 Little Evil Horn	1038
@@ -1737,6 +1741,7 @@ Premium Ghostly Costume Box	201157,201233
 Premium Growth Package	201005
 Premium HD Elunium Package	201093,201224
 Premium HD Oridecon Package	201094,201225
+Premium Light Costume Box	201250
 Premium Oridecon Package	201012
 Premium Recovery Package	201006
 Premium Refining Package	201013
@@ -2121,6 +2126,7 @@ Special Costume Box	201100
 Special Costume Box I	201109
 Special Dragon Beard Noodles	25380
 Special Ghostly Costume Box	201156,201232
+Special Light Costume Box	201249
 Special Limited Package I	201082
 Special Limited Package II	201083
 Special Meat Stew	12089
@@ -2626,6 +2632,8 @@ Zweihander	1168
 [Costume] Bear Candy Cart (Bound)	410436
 [Costume] Bear Head	440010
 [Costume] Bear Head (Bound)	440029
+[Costume] Beer Server	480130
+[Costume] Beer Server (Bound)	481007
 [Costume] Binoculars	19734
 [Costume] Binoculars (Bound)	410482
 [Costume] Black Cat	31186
@@ -2650,12 +2658,16 @@ Zweihander	1168
 [Costume] Black Witch Hat with Earflaps (Bound)	401070
 [Costume] Blaze Wave	420377
 [Costume] Blaze Wave (Bound)	420633
+[Costume] Blessed Sky Lantern	31460
+[Costume] Blessed Sky Lantern (Bound)	436028
 [Costume] Blessing of Angels	20404
 [Costume] Blessing of Angels (Bound)	410547
 [Costume] Blinking Eyes	31301
 [Costume] Blinking Eyes (Bound)	410444
 [Costume] Blood Sucker	20264
 [Costume] Blood Sucker (Bound)	420700
+[Costume] Bloody’s Ears	410608
+[Costume] Bloody’s Ears (Bound)	410762
 [Costume] Blue Angeling Wing	20526
 [Costume] Blue Angeling Wing (Bound)	480680
 [Costume] Blue Brain Hat	20064
@@ -2710,6 +2722,8 @@ Zweihander	1168
 [Costume] Bunny Headdress (Bound)	401031
 [Costume] Butterfly Hairpin	19771
 [Costume] Butterfly Hairpin (Bound)	400840
+[Costume] Cactus Hat	20297
+[Costume] Cactus Hat (Bound)	401640
 [Costume] Cake Hat	20118
 [Costume] Cake Hat (Bound)	401038
 [Costume] Captain's Pipe	19692
@@ -2760,6 +2774,8 @@ Zweihander	1168
 [Costume] Claw Hairpin	31061
 [Costume] Claw Hairpin (Bound)	400824
 [Costume] Clock Tower Manager Headphones	20131
+[Costume] Closed Eyes	410371
+[Costume] Closed Eyes (Bound)	410619
 [Costume] Clutch Bouquet	480177
 [Costume] Clutch Bouquet (Bound)	480693
 [Costume] Coif	31401
@@ -3085,6 +3101,8 @@ Zweihander	1168
 [Costume] Idol Standing Mic (Bound)	410486
 [Costume] Idol's Flower Stage	410487
 [Costume] Idol's Flower Stage (Bound)	410488
+[Costume] Ifrit’s Breath	19817
+[Costume] Ifrit’s Breath (Bound)	421053
 [Costume] Injured Bandage Eyepatch	410343
 [Costume] Injured Bandage Eyepatch (Bound)	410551
 [Costume] Ink Painting - Day	420423
@@ -3111,6 +3129,8 @@ Zweihander	1168
 [Costume] Jubil Clock Tower (Bound)	420903
 [Costume] Judge Hat	19943
 [Costume] Judge Hat (Bound)	430012
+[Costume] Juncea's Bone Wings	480488
+[Costume] Juncea's Bone Wings (Bound)	481002
 [Costume] Kachua's Lucky Key	480311
 [Costume] Kachua's Lucky Key (Bound)	480623
 [Costume] Kasa Wing Feather	31178
@@ -3143,6 +3163,8 @@ Zweihander	1168
 [Costume] Large Orc Hero Helm (Bound)	430015
 [Costume] Lazy Cat Luke	420338
 [Costume] Lazy Cat Luke (Bound)	420688
+[Costume] Leaf Umbrella	20605
+[Costume] Leaf Umbrella (Bound)	480711
 [Costume] Liberty Fort	420902
 [Costume] Liberty Fort (Bound)	420905
 [Costume] Light Tower	420867
@@ -3174,6 +3196,8 @@ Zweihander	1168
 [Costume] Long Ponytail - Yellow (Bound)	420495
 [Costume] Long Tongue	20169
 [Costume] Long Tongue (Bound)	420577
+[Costume] Lotus Flower Crown	31143
+[Costume] Lotus Flower Crown (Bound)	401639
 [Costume] Low Ponytail - Black (Mid)	31345
 [Costume] Low Ponytail - Black (Mid) (Bound)	410465
 [Costume] Low Ponytail - Brown (Mid)	31347
@@ -3254,6 +3278,8 @@ Zweihander	1168
 [Costume] Mystery Wing (Bound)	480735
 [Costume] Mystic Rose	20181
 [Costume] Mystic Rose (Bound)	400860
+[Costume] Necklace of Subjugation	31954
+[Costume] Necklace of Subjugation (Bound)	420937
 [Costume] Necktie	20208
 [Costume] Necktie (Bound)	400868
 [Costume] Neti Heart Bubblegum	20305
@@ -3568,6 +3594,8 @@ Zweihander	1168
 [Costume] Sunglasses (Bound)	410405
 [Costume] Sunset Shrine	420872
 [Costume] Sunset Shrine (Bound)	420880
+[Costume] Sunshade Towel	420063
+[Costume] Sunshade Towel (Bound)	421054
 [Costume] Surfboard	480321
 [Costume] Surfboard (Bound)	480906
 [Costume] Surprised Mask	19793
@@ -3630,8 +3658,12 @@ Zweihander	1168
 [Costume] Trace of Battle (Bound)	400876
 [Costume] Triangle Roof Hat	19911
 [Costume] Triangle Roof Hat (Bound)	401088
+[Costume] Triple Ice Cream	480129
+[Costume] Triple Ice Cream (Bound)	480861
 [Costume] Twin Peaks	420901
 [Costume] Twin Peaks (Bound)	420904
+[Costume] Type 8 Purgatory Wings	31561
+[Costume] Type 8 Purgatory Wings (Bound)	410760
 [Costume] Type-14 Rainbow Wings	31527
 [Costume] Type-14 Rainbow Wings (Bound)	410702
 [Costume] Uriel's Wings (Bound)	480971
@@ -3791,6 +3823,7 @@ Zweihander	1168
 [Event] CM Reward Box I	108294
 [Event] CM Reward Box II	108389
 [Event] CM Reward Box III	108390
+[Event] CM Reward Box IV	108552
 [Event] Calm Guild Ticket	108175
 [Event] Challenge Drink	23726
 [Event] Clean Standard-Issue Bandage	108291
@@ -3834,13 +3867,16 @@ Zweihander	1168
 [Event] Influencer Coupon Box (Mana)	107935
 [Event] Influencer Coupon Box (Offense)	107931
 [Event] Influencer Coupon Box (Recovery)	107932
+[Event] Insect Token	1003365
 [Event] Inventory Expansion Coupon	25791
 [Event] KP Cumulative Reward Box	107879,107880,107881,107882,107883
 [Event] KP Spending Payback Reward Box I	108025
 [Event] KP Spending Payback Reward Box II	108026
 [Event] KP Spending Payback Reward Box III	108027
-[Event] KP Spending Payback Reward Box IV	108028,108260
-[Event] KP Spending Payback Reward Box V	108029,108261
+[Event] KP Spending Payback Reward Box IV	108028,108260,108504
+[Event] KP Spending Payback Reward Box V	108029,108261,108505
+[Event] KP Spending Payback Reward Box VI	108506
+[Event] KP Spending Payback Reward Box VII	108507
 [Event] Kafra Storage Bell	101350
 [Event] Kafra Storage Bell Box	102011
 [Event] Kafra Storage Bell Box - 7 Days	102518
@@ -3870,6 +3906,10 @@ Zweihander	1168
 [Event] Mental Recovery Box	107907
 [Event] Mimir's Well	23732
 [Event] Muscle Activation Potion	108295
+[Event] OneOne Reward Box I	108535
+[Event] OneOne Reward Box II	108536
+[Event] OneOne Reward Box III	108537
+[Event] OneOne Reward Box IV	108538
 [Event] Orange Potion 20ea Box	107722
 [Event] Passion Guild Ticket	108172
 [Event] Potion Pouch	108201
@@ -3886,6 +3926,7 @@ Zweihander	1168
 [Event] RO FESTA 2026 Bundle	108391
 [Event] Red Potion 20ea Box	107721
 [Event] Referral Reward Box	107071
+[Event] Reward Box I	108551
 [Event] Reward Package I	108057
 [Event] Reward Package II	108056
 [Event] Rookie Live Star Reward Box	107834
@@ -3921,6 +3962,7 @@ Zweihander	1168
 [Event] User Livestream Event Reward	107965
 [Event] VIP Kafra Buff Box	107086
 [Event] Video Creator Reward Box	107836
+[Event] Warrior Token	1003364
 [Event] Washed Standard-Issue Bandage	1100065
 [Event] Weapon +7 Refine Reward Box	107884
 [Event] Weapon +8 Refine Reward Box	107885

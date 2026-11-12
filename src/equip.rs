@@ -833,7 +833,7 @@ pub fn parse_job_level(text: &str) -> Option<u32> {
         return None;
     }
     let digits: String = rest[first..].iter().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok().filter(|l| (1..=70).contains(l))
+    digits.parse().ok().filter(|l| (1..=crate::exptable::TOP_LEVEL).contains(l))
 }
 
 #[cfg(test)]
@@ -1248,5 +1248,8 @@ mod tests {
         assert_eq!(parse_job_level("Ease ly, 53 JobLy, 52"), Some(52));
         assert_eq!(parse_job_level("Base Lv. 53 Job"), None);
         assert_eq!(parse_job_level("Job Lv. 99"), None);
+        // Level 80 since the patch of 12.11.2026.
+        assert_eq!(parse_job_level("Base Lv. 80 Job Lv. 76"), Some(76));
+        assert_eq!(parse_job_level("Job Lv. 81"), None);
     }
 }
