@@ -521,17 +521,17 @@ mod tests {
     fn levelup_vs_death() {
         let t = default_base_table();
         let mut bt = BarTracker::default();
-        let mut lvl = 80u32;
+        let mut lvl = 60u32;
         for f in [0.70, 0.70, 0.30, 0.30] {
             bt.update(f, 200, true, &t, &mut lvl);
         }
-        assert_eq!(lvl, 81);
+        assert_eq!(lvl, 61);
         let mut bt = BarTracker::default();
-        let mut lvl = 80u32;
+        let mut lvl = 60u32;
         for f in [0.70, 0.70, 0.60, 0.60] {
             bt.update(f, 200, true, &t, &mut lvl);
         }
-        assert_eq!(lvl, 80);
+        assert_eq!(lvl, 60);
         assert!(bt.lost > 0.0);
     }
 
