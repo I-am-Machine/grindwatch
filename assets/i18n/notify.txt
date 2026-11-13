@@ -202,20 +202,20 @@ en: 🧪 {}: {} SP pots left{} · {}
 fr: 🧪 {} : encore {} potions SP{} · {}
 es: 🧪 {}: quedan {} pociones SP{} · {}
 
-de: ☠️ {} ist vermutlich gestorben: jetzt in {} (vorher {}) · {}
-en: ☠️ {} probably died: now in {} (before: {}) · {}
-fr: ☠️ Mort probable de {} : maintenant à {} (avant : {}) · {}
-es: ☠️ {} probablemente ha muerto: ahora en {} (antes: {}) · {}
+de: ☠️ {} ist gestorben: jetzt in {} (vorher {}) · {}
+en: ☠️ {} died: now in {} (before: {}) · {}
+fr: ☠️ {} est mort : maintenant à {} (avant : {}) · {}
+es: ☠️ {} ha muerto: ahora en {} (antes: {}) · {}
 
 de: 🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}
 en: 🏠 {} went to town: now in {} (before: {}), the inventory was full ({:.0}%) · {}
 fr: 🏠 {} a rejoint la ville : maintenant à {} (avant : {}), l'inventaire était plein ({:.0} %) · {}
 es: 🏠 {} se fue a la ciudad: ahora en {} (antes: {}), el inventario estaba lleno ({:.0} %) · {}
 
-de: ☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}
-en: ☠️ {} probably died: map changed to {} (before: {}), Autohunt off · {}
-fr: ☠️ Mort probable de {} : changement de map vers {} (avant : {}), Autohunt désactivé · {}
-es: ☠️ {} probablemente ha muerto: cambio de mapa a {} (antes: {}), Autohunt desactivado · {}
+de: ☠️ {} ist gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}
+en: ☠️ {} died: map changed to {} (before: {}), Autohunt off · {}
+fr: ☠️ {} est mort : changement de map vers {} (avant : {}), Autohunt désactivé · {}
+es: ☠️ {} ha muerto: cambio de mapa a {} (antes: {}), Autohunt desactivado · {}
 
 de: ☠️ {} ist tot{} · {}
 en: ☠️ {} is dead{} · {}
@@ -342,20 +342,20 @@ en: {}: weight covered (mostly the mouse cursor)
 fr: {} : poids masqué (le plus souvent le curseur)
 es: {}: peso tapado (casi siempre el cursor)
 
-de: {} ist vermutlich gestorben: jetzt in {} (vorher {})
-en: {} probably died: now in {} (before: {})
-fr: Mort probable de {} : maintenant à {} (avant : {})
-es: {} probablemente ha muerto: ahora en {} (antes: {})
+de: {} ist gestorben: jetzt in {} (vorher {})
+en: {} died: now in {} (before: {})
+fr: {} est mort : maintenant à {} (avant : {})
+es: {} ha muerto: ahora en {} (antes: {})
 
 de: {} ist in die Stadt gewechselt ({}), das Inventar war voll
 en: {} went to town ({}), the inventory was full
 fr: {} a rejoint la ville ({}), l'inventaire était plein
 es: {} se fue a la ciudad ({}), el inventario estaba lleno
 
-de: {} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus
-en: {} probably died: now on {} (before: {}), Autohunt off
-fr: Mort probable de {} : maintenant sur {} (avant : {}), Autohunt désactivé
-es: {} probablemente ha muerto: ahora en {} (antes: {}), Autohunt desactivado
+de: {} ist gestorben: jetzt auf {} (vorher {}), Autohunt aus
+en: {} died: now on {} (before: {}), Autohunt off
+fr: {} est mort : maintenant sur {} (avant : {}), Autohunt désactivé
+es: {} ha muerto: ahora en {} (antes: {}), Autohunt desactivado
 
 de: {} ist tot
 en: {} is dead
@@ -396,6 +396,11 @@ de: EXP-Balken gefallen
 en: EXP bar dropped
 fr: barre d'EXP en baisse
 es: la barra de EXP bajó
+
+de: Todes-Fenster des Spiels „The player has died.“
+en: the game's death box "The player has died."
+fr: fenêtre de mort du jeu « The player has died. »
+es: ventana de muerte del juego «The player has died.»
 
 de: HP fast auf einen Schlag von {:.0} % auf 0 ({} s)
 en: HP fell from {:.0}% to 0 almost in one hit ({} s)
@@ -502,10 +507,10 @@ en: In town · {} (inventory was full)
 fr: En ville · {} (l'inventaire était plein)
 es: En la ciudad · {} (el inventario estaba lleno)
 
-de: Vermutlich tot · jetzt auf {}
-en: Probably dead · now on {}
-fr: Mort probable · maintenant sur {}
-es: Posible muerte · ahora en {}
+de: Tot · jetzt auf {}
+en: Dead · now on {}
+fr: Mort · maintenant sur {}
+es: Ha muerto · ahora en {}
 
 de: Autohunt gestoppt seit {}
 en: Autohunt stopped since {}

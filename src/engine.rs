@@ -6067,6 +6067,11 @@ impl Engine {
         // A portrait is cut only from a picture of the game alone.
         let foreign_look = self.shows_other(id);
         let n_clients = self.clients.len();
+        // The game's own word that the character died: its box in the middle of the window (see
+        // `deathbox`), from the game's own picture only (through a window in front the middle
+        // shows that window).
+        let (dx, dy, dw, dh) = grindwatch::deathbox::area(frame.w, frame.h);
+        let death_box = (!loading && !self.grabber.foreign(id, dx, dy, dw, dh)).then(|| grindwatch::deathbox::shown(&frame));
         let Some(c) = self.clients.get_mut(&id) else { return };
         if loading {
             // Behind a loading screen lies another map: its name is taken from fresh reads, and
@@ -6082,6 +6087,17 @@ impl Engine {
         }
         c.sword_at = toggles.as_ref().map(|t| (t.x, t.y));
         let hunt_state = toggles.map(|t| t.state);
+        // Before the autohunt icon: the box is what makes leaving the map with autohunt off a
+        // death (`CharWatch::autohunt`, `map_changed`).
+        if let (Some(shown), true, Some(n)) = (death_box, picture_live(frozen, c.disconnected), &c.name) {
+            let w = self.watches.entry(n.clone()).or_insert_with(|| CharWatch::new(n));
+            let ev = w.death_window(now, shown, hunt_state == Some(AutoHunt::On));
+            if ev.is_some() {
+                death_note(n, &format!("Todes-Fenster des Spiels gesehen (HP {:?}, Autohunt {:?}, Map {})", c.hp, hunt_state, c.map.as_deref().unwrap_or("?")));
+                death_evidence(n, w.cause(), &c.chats);
+            }
+            self.events.extend(ev);
+        }
         if let Some(state) = hunt_state {
             c.autohunt = Some(state);
             // A frozen picture keeps showing the last state, so does one behind the "connection
@@ -7899,6 +7915,11 @@ impl Engine {
         let was_dead = watch.dead();
         // Also from a picture that stands still: a dead character lies where nothing may move.
         self.events.extend(watch.hp(now, hp, !c.loading));
+        // Dead HP that is no death yet (HP 1 without the EXP penalty seen): the game's death box
+        // decides, looked for by the full scan, now rather than in up to 20 s.
+        if !c.loading && !watch.dead() && hp.is_some_and(|v| v.max > grindwatch::notify::HP_DEAD_MAX && v.cur <= grindwatch::notify::HP_DEAD_MAX) {
+            c.scan_now = true;
+        }
         if watch.dead() != was_dead {
             let what = if was_dead { "lebt wieder" } else { "HP 0/1 gelesen" };
             death_note(&name, &format!("{} ({:?}, Autohunt {:?}, Map {})", what, hp, c.autohunt, c.map.as_deref().unwrap_or("?")));
@@ -9025,10 +9046,10 @@ impl Engine {
             }
             if let (What::Incident(i), None) = (&e.what, e.since) {
                 let kind = match i {
-                    Incident::Town { full: None, .. } => "Vermutlich gestorben (Wechsel in eine Stadt)",
+                    Incident::Town { full: None, .. } => "Gestorben (Wechsel in eine Stadt)",
                     Incident::Town { .. } => "In die Stadt gewechselt (Inventar voll)",
-                    Incident::Respawn { .. } => "Vermutlich gestorben (Map gewechselt, Autohunt aus)",
-                    Incident::HpZero => "Tot (HP 0/1 gelesen)",
+                    Incident::Respawn { .. } => "Gestorben (Map gewechselt, Autohunt aus)",
+                    Incident::HpZero => "Tot (HP 0/1 oder Todes-Fenster des Spiels)",
                     Incident::AutohuntOff { .. } => "Autohunt gestoppt",
                     Incident::Disconnected => "Verbindung getrennt",
                     Incident::Frozen => "Client hängt",

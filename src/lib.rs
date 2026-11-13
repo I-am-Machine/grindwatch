@@ -68,6 +68,7 @@ pub mod portrait;
 pub mod pots;
 pub mod pricebook;
 pub mod rozero;
+pub mod deathbox;
 pub mod session;
 pub mod statusicons;
 pub mod storageplan;
