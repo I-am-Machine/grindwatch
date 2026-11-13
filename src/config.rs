@@ -1147,7 +1147,7 @@ mod tests {
         assert_eq!(partial.poll_ms, 150);
         assert_eq!(partial.characters[0].name, "X");
         assert_eq!(partial.characters[0].level, 50);
-        assert_eq!(partial.base_exp_table.len(), 71);
+        assert_eq!(partial.base_exp_table.len(), 72);
     }
 
     /// A config.json saved before 1.3.217 holds the table from level 50 on: the levels below
@@ -1159,7 +1159,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
         let old: ExpTable = default_base_table().into_iter().filter(|(l, _)| *l >= 50).collect();
-        assert_eq!(old.len(), 22);
+        assert_eq!(old.len(), 23);
         std::fs::write(&p, serde_json::json!({ "base_exp_table": old }).to_string()).unwrap();
         let cfg = AppConfig::load(&p);
         assert_eq!(cfg.base_exp_table, default_base_table());
@@ -1187,7 +1187,8 @@ mod tests {
         let cfg = AppConfig::load(&p);
         assert_eq!(cfg.base_exp_table, default_base_table());
         assert_eq!(crate::exptable::need(&cfg.base_exp_table, 70), Some(577_400_000));
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 72), None);
+        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 72), Some(636_900_000));
+        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 73), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

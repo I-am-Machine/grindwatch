@@ -19,9 +19,11 @@ use std::collections::BTreeMap;
 /// 17 characters on 8 PCs, median 577.4 M (each character's own median 576.2 to 578.5 M, but for
 /// a log missing most lines and one PC whose log reads a few percent high); level 71 from 365
 /// spans of 10 characters, median 606.9 M, 605.8 M without that PC (the others' own medians
-/// 600.6 to 606.7 M). Each within about half a percent. The player confirmed 577 M for level 70. Levels 72 to 80 stay out until enough
-/// of them is measured: a wrong value is worse than none (without one, the tracker counts the
-/// battle log only and tells so).
+/// 600.6 to 606.7 M). Each within about half a percent. The player confirmed 577 M for level 70.
+/// Level 72 from the first 10 spans (one character, 9 % of the level): 636.9 M, which is 71 times
+/// 1.05 as 71 is 70 times 1.05; it is in because a character counted by its bar alone gets no EXP
+/// at all on a level without a value (-Sandra- on 72, 13.11.2026). Levels 73 to 80 stay out until
+/// they are measured: no number rather than a guessed one.
 const BASE_EXP: &[(u32, u64)] = &[
     (1, 2_500),
     (2, 3_000),
@@ -95,6 +97,7 @@ const BASE_EXP: &[(u32, u64)] = &[
     // From here on the patch of 12.11.2026, measured (see above): no longer 1.2 times the level before.
     (70, 577_400_000),
     (71, 606_500_000),
+    (72, 636_900_000),
 ];
 
 /// The game's highest base level: RO Zero Global raised it from 70 to 80 with the patch of
@@ -124,15 +127,15 @@ mod tests {
     #[test]
     fn table_complete_and_increasing() {
         let t = default_base_table();
-        assert_eq!(t.len(), 71);
-        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=71).collect::<Vec<_>>());
+        assert_eq!(t.len(), 72);
+        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=72).collect::<Vec<_>>());
         assert_eq!(need(&t, 1), Some(2_500));
         assert_eq!(need(&t, 47), Some(10_302_000));
         assert_eq!(need(&t, 50), Some(17_801_700));
         assert_eq!(need(&t, 69), Some(568_722_300));
         assert_eq!(need(&t, 0), None);
         // Levels not measured yet after the patch: none rather than the old, wrong ones.
-        for l in 72..=TOP_LEVEL + 29 {
+        for l in 73..=TOP_LEVEL + 29 {
             assert_eq!(need(&t, l), None, "Lv {l}");
         }
         let v: Vec<u64> = t.values().copied().collect();
@@ -162,6 +165,7 @@ mod tests {
         let t = default_base_table();
         assert_eq!(need(&t, 70), Some(577_400_000));
         assert_eq!(need(&t, 71), Some(606_500_000));
+        assert_eq!(need(&t, 72), Some(636_900_000));
         assert!(need(&t, 70).unwrap() < need(&t, 69).unwrap() * 12 / 10);
     }
 }
