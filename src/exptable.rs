@@ -7,7 +7,21 @@ use std::collections::BTreeMap;
 /// table: its rows 47 to 50 are the guide's, and they add up to its 89,006,400 for Lv. 1 → 50);
 /// before, the table began at 50, and a character below it got no check against its bar and
 /// "Keine EXP-Tabelle für Lv 47" (NinaAckermann, 19.10.2026). Each level needs 1.2 times the one
-/// before, rounded down to hundreds, from level 2 up to 109 (`each_level_is_a_fifth_more`).
+/// before, rounded down to hundreds, from level 2 up to 69 (`each_level_is_a_fifth_more`).
+///
+/// The patch of 12.11.2026 raised the highest level from 70 to 80 and changed the EXP from level
+/// 70 on: the old table went on with 1.2 times (682,466,700 for 70, 818,960,000 for 71), but
+/// characters whose battle log matched the table within 1 % on level 60 to 69 took about 15 % less
+/// for 70 and 26 % less for 71. No official table for the new levels was reachable (the guide
+/// answers 403, and data.grf holds no EXP table: the server sends the EXP to the next level), so
+/// 70 and 71 are the trackers' measurement of 13.11.2026 (the EXP bar's spans against the battle
+/// log, `needbook::Span`, table `exp_stretches` of the market server): level 70 from 795 spans of
+/// 17 characters on 8 PCs, median 577.4 M (each character's own median 576.2 to 578.5 M, but for
+/// a log missing most lines and one PC whose log reads a few percent high); level 71 from 365
+/// spans of 10 characters, median 606.9 M, 605.8 M without that PC (the others' own medians
+/// 600.6 to 606.7 M). Each within about half a percent. The player confirmed 577 M for level 70. Levels 72 to 80 stay out until enough
+/// of them is measured: a wrong value is worse than none (without one, the tracker counts the
+/// battle log only and tells so).
 const BASE_EXP: &[(u32, u64)] = &[
     (1, 2_500),
     (2, 3_000),
@@ -78,46 +92,9 @@ const BASE_EXP: &[(u32, u64)] = &[
     (67, 394_946_100),
     (68, 473_935_300),
     (69, 568_722_300),
-    (70, 682_466_700),
-    (71, 818_960_000),
-    (72, 982_752_000),
-    (73, 1_179_302_400),
-    (74, 1_415_162_800),
-    (75, 1_698_195_300),
-    (76, 2_037_834_300),
-    (77, 2_445_401_100),
-    (78, 2_934_481_300),
-    (79, 3_521_377_500),
-    (80, 4_225_653_000),
-    (81, 5_070_783_600),
-    (82, 6_084_940_300),
-    (83, 7_301_928_300),
-    (84, 8_762_313_900),
-    (85, 10_514_776_600),
-    (86, 12_617_731_900),
-    (87, 15_141_278_200),
-    (88, 18_169_533_800),
-    (89, 21_803_440_500),
-    (90, 26_164_128_600),
-    (91, 31_396_954_300),
-    (92, 37_676_345_100),
-    (93, 45_211_614_100),
-    (94, 54_253_936_900),
-    (95, 65_104_724_200),
-    (96, 78_125_669_000),
-    (97, 93_750_802_800),
-    (98, 112_500_963_300),
-    (99, 135_001_155_900),
-    (100, 162_001_387_000),
-    (101, 194_401_664_400),
-    (102, 233_281_997_200),
-    (103, 279_938_396_600),
-    (104, 335_926_075_900),
-    (105, 403_111_291_000),
-    (106, 483_733_549_200),
-    (107, 580_480_259_000),
-    (108, 696_576_310_800),
-    (109, 835_891_572_900),
+    // From here on the patch of 12.11.2026, measured (see above): no longer 1.2 times the level before.
+    (70, 577_400_000),
+    (71, 606_500_000),
 ];
 
 /// The game's highest base level: RO Zero Global raised it from 70 to 80 with the patch of
@@ -125,6 +102,10 @@ const BASE_EXP: &[(u32, u64)] = &[
 /// (`basicinfo::base_bar_left_out`); a window without a bar below it is not on the highest level.
 /// The job level is read up to it as well.
 pub const TOP_LEVEL: u32 = 80;
+
+/// The first level whose EXP the patch of 12.11.2026 changed: a table saved before holds the old
+/// values from here on (`config::AppConfig::load` drops them).
+pub const PATCHED_FROM: u32 = 70;
 
 pub type ExpTable = BTreeMap<u32, u64>;
 
@@ -143,14 +124,17 @@ mod tests {
     #[test]
     fn table_complete_and_increasing() {
         let t = default_base_table();
-        assert_eq!(t.len(), 109);
-        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=109).collect::<Vec<_>>());
+        assert_eq!(t.len(), 71);
+        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=71).collect::<Vec<_>>());
         assert_eq!(need(&t, 1), Some(2_500));
         assert_eq!(need(&t, 47), Some(10_302_000));
         assert_eq!(need(&t, 50), Some(17_801_700));
-        assert_eq!(need(&t, 109), Some(835_891_572_900));
+        assert_eq!(need(&t, 69), Some(568_722_300));
         assert_eq!(need(&t, 0), None);
-        assert_eq!(need(&t, 110), None);
+        // Levels not measured yet after the patch: none rather than the old, wrong ones.
+        for l in 72..=TOP_LEVEL + 29 {
+            assert_eq!(need(&t, l), None, "Lv {l}");
+        }
         let v: Vec<u64> = t.values().copied().collect();
         assert!(v.windows(2).all(|w| w[1] > w[0]));
     }
@@ -165,9 +149,19 @@ mod tests {
             assert_eq!(need(&t, row - 1), Some(exp), "Zeile {row} der Anleitung");
         }
         assert_eq!((1..50).map(|l| need(&t, l).unwrap()).sum::<u64>(), 89_006_400);
-        for l in 2..=109 {
+        for l in 2..=69 {
             let before = need(&t, l - 1).unwrap();
             assert_eq!(need(&t, l), Some(before * 12 / 10 / 100 * 100), "Lv {l}");
         }
+    }
+
+    /// The patch of 12.11.2026: level 70 and 71 as measured, far below the old 1.2 times
+    /// (682,466,700 and 818,960,000), and no longer a fifth more than the level before.
+    #[test]
+    fn levels_from_70_on_are_the_patched_ones() {
+        let t = default_base_table();
+        assert_eq!(need(&t, 70), Some(577_400_000));
+        assert_eq!(need(&t, 71), Some(606_500_000));
+        assert!(need(&t, 70).unwrap() < need(&t, 69).unwrap() * 12 / 10);
     }
 }

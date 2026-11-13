@@ -411,12 +411,12 @@ mod tests {
         let mut c = CharRuntime::default();
         c.bar.settled = Some(0.5);
         c.bar.width = 200;
-        let n70 = need(&table, 70).unwrap() as f64;
-        let n72 = need(&table, 72).unwrap() as f64;
-        c.session.base = (0.2 * n72) as u64;
-        c.bar.gained = 0.2 * n70;
-        match c.verdict(&table, 70, 3.0) {
-            Verdict::Mismatch { level_hint, .. } => assert_eq!(level_hint, Some(72)),
+        let n66 = need(&table, 66).unwrap() as f64;
+        let n68 = need(&table, 68).unwrap() as f64;
+        c.session.base = (0.2 * n68) as u64;
+        c.bar.gained = 0.2 * n66;
+        match c.verdict(&table, 66, 3.0) {
+            Verdict::Mismatch { level_hint, .. } => assert_eq!(level_hint, Some(68)),
             v => panic!("{:?}", v),
         }
     }
