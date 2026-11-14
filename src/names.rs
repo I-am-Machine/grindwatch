@@ -99,20 +99,74 @@ fn read_header_checked(header: &Rgba, ocr_lines: &[TextLine], strict: bool) -> O
 pub fn read_header_exact(header: &Rgba) -> Option<(u32, String)> {
     let px = text_pixels(header);
     let ink = black_on_white(header, &px);
-    let comps: Vec<Glyph> = components(&px).into_iter().filter_map(Glyph::new).collect();
-    let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| line_capital(g).is_some()).collect();
-    anchors.sort_by_key(|g| (g.top, g.x0));
-    anchors.into_iter().find_map(|g| read_line_at(header, &ink, g))
+    let read = |diagonal: bool, tried: &[(u32, u32)]| {
+        let comps: Vec<Glyph> = components_by(&px, diagonal).into_iter().filter_map(Glyph::new).collect();
+        let mut anchors: Vec<&Glyph> = comps.iter().filter(|g| line_capital(g).is_some() && !tried.contains(&(g.x0, g.top))).collect();
+        anchors.sort_by_key(|g| (g.top, g.x0));
+        let at: Vec<(u32, u32)> = anchors.iter().map(|g| (g.x0, g.top)).collect();
+        (anchors.into_iter().find_map(|g| read_line_at(header, &ink, g)), at)
+    };
+    // The outline runs round each glyph's sides, not its corners: light ground behind the line
+    // (the pale paving of Prontera behind Swalley's "Lv.60 Swallnetic", 18. and 19.10.2026)
+    // touches a glyph corner to corner and joins it, and the "L" is no "L" any more. Then once
+    // more with the glyphs joined only side to side, as the outline keeps them.
+    match read(true, &[]) {
+        (Some(line), _) => Some(line),
+        (None, tried) => read(false, &tried).0,
+    }
+}
+
+/// The white areas (4-connected) with a pixel in the bold cell at `top` that are not pure white
+/// everywhere: the glyphs are drawn in pure white (255, 255, 255), a light picture behind them
+/// is not ("Lv.60 Swallnetic" on the pale paving of Prontera, 18.10.2026: the paving seen
+/// through the hole of the "0", the "a" and the "S" was 255/252/245 and the like, and with the
+/// black outline round it looked like ink of the glyphs).
+fn tinted_white(img: &Rgba, top: i32) -> std::collections::HashSet<(i32, i32)> {
+    let white = |x: i32, y: i32| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && img.px(x as u32, y as u32)[..3].iter().all(|&c| c >= WHITE);
+    let pure = |x: i32, y: i32| img.px(x as u32, y as u32)[..3] == [255, 255, 255];
+    let mut seen = std::collections::HashSet::new();
+    let mut tinted = std::collections::HashSet::new();
+    for y in top.max(0)..(top + BOLD_CELL).min(img.h as i32) {
+        for x in 0..img.w as i32 {
+            if !white(x, y) || seen.contains(&(x, y)) {
+                continue;
+            }
+            let (mut area, mut todo) = (vec![(x, y)], vec![(x, y)]);
+            seen.insert((x, y));
+            while let Some((cx, cy)) = todo.pop() {
+                for (nx, ny) in [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)] {
+                    if white(nx, ny) && seen.insert((nx, ny)) {
+                        area.push((nx, ny));
+                        todo.push((nx, ny));
+                    }
+                }
+            }
+            if !area.iter().all(|&(ax, ay)| pure(ax, ay)) {
+                tinted.extend(area);
+            }
+        }
+    }
+    tinted
 }
 
 /// The white of the picture behind the line that reaches into it: every white area (4-connected)
-/// of `img` with a pixel above the bold cell at `top` or below it, or with none above the line's
-/// last row `base` (the foot of its "L"). A glyph's white stays inside its outline and its cell,
+/// of `img` with a pixel above the bold cell at `top` or below it, with none above the line's
+/// last row `base` (the foot of its "L"), or with a side on a colour of the picture. A glyph's white stays inside its outline and its cell,
 /// and every glyph has white above the foot of the line; a light picture behind the line runs
 /// through it or lies under it (Zantetzu's "Zanstealzu" on 17.10.2026: a white stroke down
 /// between the legs of the "n" and on below the line, a speck under the "s").
 fn white_behind(img: &Rgba, top: i32, base: i32) -> std::collections::HashSet<(i32, i32)> {
     let white = |x: i32, y: i32| x >= 0 && y >= 0 && (x as u32) < img.w && (y as u32) < img.h && img.px(x as u32, y as u32)[..3].iter().all(|&c| c >= WHITE);
+    // A glyph's white has the black outline all round it; a white area with a side on a colour
+    // of the picture (neither white nor outline black) lies open to the world behind the line:
+    // the white stripes of a stall's awning between the letters of Swalley's "Swallnetic"
+    // (18.10.2026), inside the cell and over the foot of the line.
+    let open = |x: i32, y: i32| {
+        [(0, -1), (0, 1), (-1, 0), (1, 0)].iter().any(|&(dx, dy)| {
+            let (nx, ny) = (x + dx, y + dy);
+            nx >= 0 && ny >= 0 && (nx as u32) < img.w && (ny as u32) < img.h && !white(nx, ny) && !img.px(nx as u32, ny as u32)[..3].iter().all(|&c| c <= OUTLINE)
+        })
+    };
     let inside = |y: i32| (top..top + BOLD_CELL).contains(&y);
     let mut seen = std::collections::HashSet::new();
     let mut behind = std::collections::HashSet::new();
@@ -131,7 +185,7 @@ fn white_behind(img: &Rgba, top: i32, base: i32) -> std::collections::HashSet<(i
                     }
                 }
             }
-            if area.iter().any(|&(_, ay)| !inside(ay)) || area.iter().all(|&(_, ay)| ay > base) {
+            if area.iter().any(|&(_, ay)| !inside(ay)) || area.iter().all(|&(_, ay)| ay > base) || area.iter().any(|&(ax, ay)| open(ax, ay)) {
                 behind.extend(area);
             }
         }
@@ -162,7 +216,11 @@ fn line_capital(g: &Glyph) -> Option<char> {
 /// 17.10.2026, 20 minutes without a name) is not the line's: when the whole width does not read,
 /// the line up to the first gap no name has ([`line_end`]). A line that still does not read is
 /// read once more with the white of the picture behind it (`white_behind` in `img`) taken as
-/// either ink or ground: whatever two names could be read from it gives none.
+/// either ink or ground: whatever two names could be read from it gives none. Where even that
+/// reads nothing (the pale paving of Prontera behind Swalley's "Lv.60 Swallnetic", 18. and
+/// 19.10.2026, all round the line and in the holes of its glyphs), the line is read a last time
+/// with that white taken away as the ground it is, and with it every white area not pure white
+/// (`tinted_white`): every glyph then read exactly as before.
 fn read_line_at(img: &Rgba, ink: &Rgba, g: &Glyph) -> Option<(u32, String)> {
     let cap = crate::uifont::bold_glyph(line_capital(g)?)?;
     let row = cap.cols.first()?.trailing_zeros() as i32;
@@ -175,7 +233,18 @@ fn read_line_at(img: &Rgba, ink: &Rgba, g: &Glyph) -> Option<(u32, String)> {
         let behind = white_behind(img, top, base);
         let unsure = |x: i32, y: i32| behind.contains(&(x, y));
         let read = |x_end: i32| crate::uifont::read_bold_unsure(ink, pen, top, x_end, is_black, &unsure);
-        read(ink.w as i32).or_else(|| end.and_then(read))
+        read(ink.w as i32).or_else(|| end.and_then(read)).or_else(|| {
+            let mut ground = ink.clone();
+            for &(x, y) in behind.iter().chain(&tinted_white(img, top)) {
+                if x >= 0 && y >= 0 && (x as u32) < ground.w && (y as u32) < ground.h {
+                    let i = ((y as u32 * ground.w + x as u32) * 4) as usize;
+                    ground.data[i..i + 3].fill(255);
+                }
+            }
+            let end = line_end(&ground, pen, top);
+            let read = |x_end: i32| crate::uifont::read_bold(&ground, pen, top, x_end, is_black);
+            read(ground.w as i32).or_else(|| end.and_then(read))
+        })
     };
     let text = read(ink.w as i32).or_else(|| end.and_then(read)).or_else(doubting)?;
     let rest = LEVEL_PREFIXES.iter().find_map(|p| text.strip_prefix(p))?;
@@ -327,6 +396,15 @@ pub fn ident(name: &str) -> String {
     key.replace("rn", "m")
 }
 
+/// Whether two names differ only in the signs between their letters: the same letters and
+/// digits, case and all, in the same order, and other dots, dashes, spaces or `!` (".Vaer" and
+/// "Vaer": OCR drops the dot in front, a sign it takes for a speck). Names with another letter
+/// ("Hödr" and "Hodr", "ThisIsAFK!" and "This1sAFK!") or no difference at all are not.
+pub fn differs_in_signs_only(a: &str, b: &str) -> bool {
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    a != b && letters(a) == letters(b)
+}
+
 /// Whether two reads name the same character: equal identity keys, one read being the leading
 /// or trailing words of the other (OCR split the name at `_` or a space), or, for long names,
 /// an OCR slip apart. Names that differ in a digit (alts like "Knight2"/"Knight3") never match.
@@ -460,6 +538,12 @@ impl Glyph {
 
 /// 8-connected components of a pixel set.
 fn components(px: &[(u32, u32)]) -> Vec<Vec<(u32, u32)>> {
+    components_by(px, true)
+}
+
+/// Connected components of a pixel set: 8-connected, or with `diagonal` false only through the
+/// four sides of a pixel.
+fn components_by(px: &[(u32, u32)], diagonal: bool) -> Vec<Vec<(u32, u32)>> {
     let mut left: HashSet<(u32, u32)> = px.iter().copied().collect();
     let mut out = Vec::new();
     for &p in px {
@@ -472,6 +556,9 @@ fn components(px: &[(u32, u32)]) -> Vec<Vec<(u32, u32)>> {
             i += 1;
             for dy in -1..=1 {
                 for dx in -1..=1 {
+                    if !diagonal && dx != 0 && dy != 0 {
+                        continue;
+                    }
                     if let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) {
                         if left.remove(&(nx, ny)) {
                             comp.push((nx, ny));
@@ -1282,6 +1369,29 @@ mod tests {
             let got = read(*i, lines).map(|r| r.1);
             assert_eq!(got, Some(crate::testdata::real(want)), "win{i} {:?}", lines[0].text);
         }
+    }
+
+    /// A name with a dot in front: Swalley's Acolyte ".Vaer" (diagnostic picture of 19.10.2026
+    /// 08:30, 1600 x 900). OCR drops the dot ("Vaer"); the pixels keep it.
+    #[test]
+    fn a_dot_in_front_of_the_name_is_part_of_it() {
+        crate::skip_without_fixtures!();
+        let real = load_png_rgba(&crate::testdata::path().join("header_punkt_vorne.png")).unwrap();
+        assert_eq!(read_header_exact(&real), Some((46, crate::testdata::real(".Moorlicht"))));
+        assert!(crate::testdata::real(".Moorlicht").starts_with('.'));
+    }
+
+    /// Light ground right behind the line, Swalley's merchants in Prontera (diagnostic pictures
+    /// of 18. and 19.10.2026, 1600 x 900): the pale paving touches the glyphs corner to corner,
+    /// where their outline has no pixel, so the "L" of "Lv." joined the paving and no line was
+    /// found; the white stripes of a stall's awning lie between the letters. Both read now.
+    #[test]
+    fn light_ground_right_behind_the_line() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        assert_eq!(read_header_exact(&load("header_helles_pflaster.png")), Some((60, crate::testdata::real("Pflasterlicht"))));
+        assert_eq!(read_header_exact(&load("header_helles_pflaster_2.png")), Some((70, crate::testdata::real("Pflasterweg"))));
+        assert_eq!(read_header_exact(&load("header_markise.png")), Some((60, crate::testdata::real("Pflasterlicht"))));
     }
 
     /// Another player's name in the world behind the line, a gap after the character's: Zantetzu's

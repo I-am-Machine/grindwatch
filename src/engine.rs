@@ -10139,6 +10139,29 @@ mod tests {
         assert_eq!(e.name.as_deref(), Some("Jürgen"));
     }
 
+    /// Swalley's ".Vaer" (dot in front): his book of 16.10.2026 has OCR's "Vaer", and the window
+    /// kept that name after a restart (`fenster-namen.json`). The pixels' ".Vaer" takes the
+    /// window like a new name, and OCR's "Vaer" is gone from the book.
+    #[test]
+    fn the_exact_spelling_takes_over_from_ocr_s() {
+        let mut book = NameBook::with_names(&["Daemn", "Vaer"]);
+        let mut c = Client::new(1);
+        c.header_read(Some(46), "Vaer", false, &mut book, 0.0);
+        assert_eq!(c.name.as_deref(), Some("Vaer"));
+        let mut took = None;
+        for t in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
+            if c.header_read(Some(46), ".Vaer", true, &mut book, t) == (NameStep::Took { switched: true }) {
+                took = Some(t);
+            }
+        }
+        assert_eq!(took, Some(12.0), "three reads over ten seconds, as any new name");
+        assert_eq!(c.name.as_deref(), Some(".Vaer"));
+        assert_eq!(book.names, [".Vaer", "Daemn"]);
+        // OCR's read without the dot keeps the name.
+        assert_eq!(c.header_read(Some(46), "Vaer", false, &mut book, 14.0), NameStep::Kept);
+        assert_eq!(c.name.as_deref(), Some(".Vaer"));
+    }
+
     /// Helly's two windows (17.10.2026 23:41, his name log): the Assassin "helIyy" (small L,
     /// capital i) and the Rogue "heIIyy" (two capital i), both new, read from the pixels every
     /// two seconds side by side. The first one confirmed took the other window too, as OCR's

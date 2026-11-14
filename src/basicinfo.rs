@@ -1091,6 +1091,11 @@ mod tests {
         let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
         assert_eq!(pixel_name(&load("basicinfo_full_jaypee.png"), false), Some(Some("Jaypee".to_string())));
         assert_eq!(pixel_name(&load("basicinfo_full.png"), false), Some(Some("Raging".to_string())));
+        // Swalley's ".Vaer" (name report of 2026-10-16 18:53, 1600 x 900): the dot in front, which
+        // OCR drops, is part of the name; on 16.10. the window gave no name at all.
+        let vaer = load("basicinfo_full_punkt_vorne.png");
+        assert_eq!(pixel_name(&vaer, false), Some(Some(crate::testdata::real(".Moorlicht"))));
+        assert_eq!(pixel_class(&vaer, false), Some(Some("Acolyte")));
         let full = load("basicinfo_full_exact.png");
         assert_eq!(pixel_name(&full, false), Some(Some(crate::testdata::real("ThatIsAFK!"))));
         for top in [19, 20, 21] {
