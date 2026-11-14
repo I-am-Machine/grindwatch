@@ -2668,10 +2668,21 @@ fn pixel_titles() -> [&'static str; crate::market::STORE_TITLES.len()] {
     crate::market::STORE_TITLES.map(|(t, _)| t)
 }
 
-/// How far into the crop the title's pen may stand: at 16 in every vending window of the market
-/// captures (the window's edge and the title bar's left end before it); another window at the
-/// left of the crop would push it, so up to here.
+/// How far into the crop the title's pen stands first looked for: at 16 in every vending window
+/// of the market captures (the window's edge and the title bar's left end before it). Another
+/// window left of the store runs together with it into one panel and pushes it further: in a
+/// game window of 1024 x 768 the store opens beside the equipment and status windows (Bentamod,
+/// 12.11.2026: 2 of 706 reads of stores found their title here, the OCR read the others' names,
+/// "T-CIO" and "T 00" for T-00, "CeciMerch" for LeciMerch, each a store of its own in the
+/// database). Where the title is not here, [`find_title`] looks along the whole crop.
 const TITLE_PEN_MAX: i32 = 60;
+
+/// One of `titles` drawn in the client's window font above `bottom`: first where the store's
+/// window begins the crop (the pen up to [`TITLE_PEN_MAX`]), else anywhere along it.
+fn find_title(crop: &Rgba, titles: &[&str], bottom: i32) -> Option<(usize, i32, i32)> {
+    let ink = &uifont::is_black;
+    uifont::find_any(crop, titles, (0, TITLE_PEN_MAX), (0, bottom), ink).or_else(|| uifont::find_any(crop, titles, (TITLE_PEN_MAX, crop.w as i32), (0, bottom), ink))
+}
 
 /// The title of another player's store from the pixels of its title bar, as the line the OCR
 /// would give for it: "Merchant Shop - " or "Buying Store - " ([`PIXEL_TITLES`]) found column
@@ -2693,7 +2704,7 @@ const TITLE_PEN_MAX: i32 = 60;
 pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let ink = &uifont::is_black;
     let titles = pixel_titles();
-    let (prefix, pen, top) = uifont::find_any(crop, &titles, (0, TITLE_PEN_MAX), (0, bottom), ink).map(|(i, pen, top)| (titles[i], pen, top))?;
+    let (prefix, pen, top) = find_title(crop, &titles, bottom).map(|(i, pen, top)| (titles[i], pen, top))?;
     let start = pen + uifont::width(prefix)?;
     let name = uifont::read_name(crop, start, top, crop.w as i32, ink).filter(|name| merchant_in_title(&format!("{prefix}{name}")).as_deref() == Some(name.as_str()));
     let (text, end) = match name {
@@ -2735,7 +2746,7 @@ fn pixel_title_alone(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let ink = &uifont::is_black;
     let titles = pixel_titles();
     let bare: Vec<&str> = titles.iter().map(|t| t.trim_end_matches([' ', '-'])).collect();
-    let (i, pen, top) = uifont::find_any(crop, &bare, (0, TITLE_PEN_MAX), (0, bottom), ink)?;
+    let (i, pen, top) = find_title(crop, &bare, bottom)?;
     let end = pen + uifont::width(bare[i])?;
     let after = uifont::ink_columns(crop, top, end, end + ALONE_GAP, ink);
     (end + ALONE_GAP <= crop.w as i32 && after.iter().all(|&c| c == 0)).then(|| TextLine { text: titles[i].to_string(), x: pen as f32, y: top as f32 + 2.0, w: (end - pen) as f32, h: 12.0 })
@@ -7120,6 +7131,13 @@ impl ShopWatch {
             store_now = true;
             let old = self.session.take();
             let mut new_session = false;
+            // A merchant the OCR read, the pixels not: the name may be misread, and a read of the
+            // same store a moment later another way ("T-CIO" and "T 00" of T-00 by turns,
+            // "CeciMerch" and "LeciMerch", Bentamod 12.11.2026 18:48:06-18:48:11). At the place of
+            // the store before and with its rows, such a name makes no other store of it (whose
+            // rows went out again under it, each store twice in the database) and does not rename
+            // it; a name the pixels read does (the merchant exactly).
+            let ocr_named = scan.merchant.is_some() && !title.as_ref().is_some_and(|t| t.pixels);
             // A store the Shop Search opened from afar: the client's title alone over its rows,
             // the search's store whose rows it lists (see `SearchWatch::opened_from`), a search of
             // that kind. Its title is the store's.
@@ -7147,7 +7165,12 @@ impl ShopWatch {
                 }
                 let named = s.merchant.is_some() && s.merchant == scan.merchant;
                 let shares = s.rows.is_empty() || scan.rows.iter().any(|r| s.rows.iter().any(|o| o.item == r.item && o.price == r.price));
-                s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant) && (named || (same_place(&s.key, &area) && shares))
+                let there = same_place(&s.key, &area) && shares;
+                // Its rows mostly the store's: another store opened in its place may share a row
+                // with it (Elunium at 9,999 z in many).
+                let alike = scan.rows.iter().filter(|r| s.shown.iter().any(|(i, p)| *i == r.item && *p == r.price)).count();
+                let misread = ocr_named && there && alike * 2 > scan.rows.len();
+                s.kind == kind && (scan.merchant.is_none() || s.merchant.is_none() || s.merchant == scan.merchant || misread) && (named || there)
             };
             let mut s = match old {
                 Some(s) if same_store(&s) => s,
@@ -7196,8 +7219,11 @@ impl ShopWatch {
             s.key = area;
             s.gone = 0;
             s.seen_at = now;
-            // Only what this read showed: a merchant not read is none rather than the last.
-            s.merchant = scan.merchant.clone();
+            // Only what this read showed: a merchant not read is none rather than the last. An
+            // other name the OCR read in the same store is a misread of the one it had.
+            if new_session || !ocr_named || s.merchant.is_none() {
+                s.merchant = scan.merchant.clone();
+            }
             // Where the character stands: the same store stands where it stood at an earlier
             // read, when this frame's coordinates are covered.
             s.pos = self.position.or(s.pos);
@@ -12441,6 +12467,35 @@ pub(crate) mod tests {
         assert!(look_at(&mut w, &mut db, &[(STORE, other), item], None, 14.0).rows.is_empty());
     }
 
+    /// A store whose merchant only the OCR reads, one way in one read and another way in the next
+    /// ("T-CIO" and "T 00" of T-00, Bentamod 12.11.2026 18:48:06-18:48:11): one store, its rows
+    /// out once under the first name, not again under the second. Another merchant's store
+    /// opened in its place with one row alike (Elunium at 9,999 z) is another store; a name the
+    /// pixels read is the merchant (see `ShopWatch::read_panel`, `ocr_named`).
+    #[test]
+    fn a_merchant_the_ocr_reads_two_ways_makes_no_second_store() {
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let card: &[(&str, f32)] = &[("Drainliar Card", 20.0), ("499,999 z", 200.0)];
+        let elunium: &[(&str, f32)] = &[("Elunium", 20.0), ("9,999 z", 200.0)];
+        let oridecon: &[(&str, f32)] = &[("Oridecon", 20.0), ("9,999 z", 200.0)];
+        let list: &[(&str, f32)] = &[("Buying Items", 250.0)];
+        let store = |name: &str| window(&[&[(name, 20.0)], card, elunium, oridecon, list]);
+        let a = look_at(&mut w, &mut db, &[(STORE, store("Merchant Shop - T-CIO"))], None, 10.0);
+        assert_eq!((got(&a).len(), a.merchant.as_deref()), (3, Some("T-CIO")), "{:?}", a.notes);
+        let b = look_at(&mut w, &mut db, &[(STORE, store("Merchant Shop - T 00"))], None, 10.5);
+        assert_eq!((got(&b), b.merchant.as_deref()), (Vec::new(), Some("T-CIO")), "{:?}", b.notes);
+        let c = look_at(&mut w, &mut db, &[(STORE, store("Merchant Shop - T-CIO"))], None, 11.0);
+        assert!(got(&c).is_empty(), "{:?}", c.notes);
+        // Babyoo's store in its place: Elunium at 9,999 z the only row alike.
+        let mimic: &[(&str, f32)] = &[("Mimic Card", 20.0), ("200,000 z", 200.0)];
+        let matyr: &[(&str, f32)] = &[("Matyr Card", 20.0), ("200,000 z", 200.0)];
+        let other = window(&[&[("Merchant Shop - Babyoo", 20.0)], elunium, mimic, matyr, list]);
+        let d = look_at(&mut w, &mut db, &[(STORE, other)], None, 12.0);
+        assert_eq!(d.merchant.as_deref(), Some("Babyoo"), "{:?}", d.notes);
+        assert_eq!(got(&d).len(), 3, "{:?}", d.notes);
+    }
+
     #[test]
     fn an_enchantments_window_never_goes_by_a_guess() {
         let mut db = Prices::embedded();
@@ -14432,6 +14487,34 @@ pub(crate) mod tests {
         let r = read_window(&img, &mut db, &mut |_| Some(lines.clone())).unwrap();
         let t = r.title.expect("the title");
         assert!(t.pixels && t.alone && t.lines.len() == 1 && t.lines[0].text == "Merchant Shop - ", "{t:?}");
+    }
+
+    /// A store window beside another one, in one panel with it: in a game window of 1024 x 768
+    /// the store opens right of the equipment and status windows (Bentamod, 12.11.2026). Its
+    /// title stands far into the crop then; read from the pixels all the same, not by the OCR,
+    /// which made "T-CIO" and "T 00" of T-00 and "CeciMerch" of LeciMerch.
+    #[test]
+    fn a_store_title_right_of_another_window_is_read_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let full = crate::imageops::load_png_rgba(&crate::testdata::path().join("markt_vollbild_klassisch.png")).unwrap();
+        // babyoo's store in the classic look, its title bar at the crop's left.
+        let store = full.crop(0, 110, 280, 120);
+        let alone = pixel_title(&store, 30).expect("the title at the crop's left");
+        assert_eq!(alone.text, "Merchant Shop - babyoo");
+        // The inventory window left of it.
+        let left = full.crop(664, 848, 278, 120);
+        let mut both = Rgba::new(left.w + store.w, 120);
+        for (img, x0) in [(&left, 0), (&store, left.w)] {
+            for y in 0..img.h {
+                for x in 0..img.w {
+                    let (i, j) = (((y * both.w + x0 + x) * 4) as usize, ((y * img.w + x) * 4) as usize);
+                    both.data[i..i + 4].copy_from_slice(&img.data[j..j + 4]);
+                }
+            }
+        }
+        let t = pixel_title(&both, 30).expect("the title right of the other window");
+        assert_eq!((t.text.as_str(), t.x), ("Merchant Shop - babyoo", alone.x + left.w as f32));
+        assert!(pixel_title_alone(&both, 30).is_none());
     }
 
     /// A store the Shop Search opened from afar shows the client's title alone, "Merchant Shop"
