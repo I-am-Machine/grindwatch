@@ -41,7 +41,17 @@
 # use, separators other than the space, the scripts written right to left (see Skip), and glyphs
 # src/uifont.rs cannot read (see Readable). The counts are printed at the end.
 #
-param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12, [int]$Weight = 400, [string]$Only = "", [switch]$NoFallback, [string[]]$Fallback = @("Gulim:1", "Gulim:129", "Segoe UI:1", "Lucida Sans Unicode:1", "Microsoft Sans Serif:1"))
+# The Han ideographs on their own (-Han), into assets/tahoma12han.txt:
+#   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/tahoma12han.txt -Han
+# The client drew a merchant's name of three of them (U+6068 U+65E0 U+6DAF) pixel for pixel as
+# Tahoma's GDI font linking draws them, which is the glyph of MS UI Gothic (SHIFTJIS), 11 x 11 in
+# cell rows 2 to 12 with an advance of 12 (grindwatch-data/fixtures/market/1108-2223320-w0_panel.png,
+# 8.11.2026); Gulim, SimSun, Microsoft YaHei and MingLiU draw them otherwise. A Han ideograph goes
+# in where MS UI Gothic has it and the linking draws it exactly so (where the linking takes it from
+# another font, a client may draw it otherwise). Run it where MS UI Gothic is Tahoma's first
+# linked font (Windows' default).
+#
+param([string]$Out, [string]$Face = "Tahoma", [int]$Height = -12, [int]$Weight = 400, [string]$Only = "", [switch]$NoFallback, [switch]$Han, [string[]]$Fallback = @("Gulim:1", "Gulim:129", "Segoe UI:1", "Lucida Sans Unicode:1", "Microsoft Sans Serif:1"))
 Add-Type -AssemblyName System.Drawing
 $src = @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -158,6 +168,29 @@ function Readable([string]$line) {
   elseif ($b[2] -gt 0 -and ($b[1] -lt 0 -or $b[1] + $b[3] -gt $main.Tm.tmHeight)) { $why = "ink outside the cell" }
   if ($why) { $script:left[$why] = 1 + [int]$script:left[$why]; return $false }
   return $true
+}
+
+# -Han: the Han ideographs alone (see the head of this file).
+if ($Han) {
+  $gothic = New-Object TahomaTable("MS UI Gothic", $Height, 128, $Weight)
+  $inGothic = New-Object System.Collections.Generic.HashSet[int]
+  foreach ($c in $gothic.Cmap()) { [void]$inGothic.Add($c) }
+  $lines.Add("# Han ideographs as Tahoma's GDI font linking draws them where that is the glyph of $($gothic.FaceName) (see tools/tahoma12.ps1 -Han).")
+  # The drawing alone: the advance, the ink box but its top and the rows (A, B and C come from the
+  # font where it has the glyph, from the ink where Tahoma lacks it; the linking puts the glyph on
+  # Tahoma's baseline, 2 rows lower than in MS UI Gothic's own cell).
+  function Ink([string]$l) { $p = $l -split " [|] "; $b = $p[1] -split " "; return (($p[0] -split " ")[0]) + " | " + $b[0] + " " + $b[2] + " " + $b[3] + " | " + $p[2] }
+  $taken = 0; $differ = 0
+  for ($code = 0x4E00; $code -le 0x9FFF; $code++) {
+    if (-not $inGothic.Contains($code) -or (Skip $code)) { continue }
+    $l = $main.Line($code)
+    if ($l.EndsWith("| 0 0 0 0 |") -or (Ink $l) -ne (Ink ($gothic.Line($code)))) { $differ++; continue }
+    if (Readable $l) { $lines.Add(("{0:X4} {1}" -f $code, $l)); $taken++ }
+  }
+  [System.IO.File]::WriteAllLines($Out, $lines, (New-Object System.Text.UTF8Encoding $false))
+  "wrote $($lines.Count) lines to ${Out}: $taken Han ideographs as $($gothic.FaceName) draws them, $differ drawn otherwise or not at all"
+  foreach ($k in $script:left.Keys) { "left out ($k): $($script:left[$k])" }
+  return
 }
 
 # -Only "0020-007E,00A0-017F,20AC": the code points to take, in hex, single or as ranges.

@@ -940,6 +940,9 @@ pub struct SearchScan {
     pub rows: Vec<SearchRow>,
     /// Rows with something in them left out: their shop, item, amount or price not read for sure.
     pub skipped: usize,
+    /// Of those, the ones the pixels show something of (see [`search_partial`]): their place on
+    /// the page, the store's title and the price where the pixels give them.
+    pub partial: Vec<(usize, Option<String>, Option<u64>)>,
 }
 
 /// Where a Shop Search's table is in a read: the left edge and the top of its column head "Shop
@@ -1034,7 +1037,12 @@ fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Opti
         }
         match search_row(lines, cols, k, (hx, hy), crop, &mut prices, db).filter(|_| !astray[k]) {
             Some(r) => out.rows.push(r),
-            None => out.skipped += 1,
+            None => {
+                out.skipped += 1;
+                if let Some((shop, price)) = crop.and_then(|c| search_partial(c, (hx, hy), k, &mut prices)) {
+                    out.partial.push((k, shop, price));
+                }
+            }
         }
     }
     Some(out)
@@ -1128,6 +1136,21 @@ fn search_pixel_price(crop: &Rgba, head: (f32, f32), index: usize, cells: &mut O
     let mut at = cells.iter().filter(|c| (c.rect.x as f32) >= x0 && (c.rect.x as f32) < x1 && (c.rect.y as f32 + 5.5 - mid).abs() <= 8.0);
     let one = at.next()?;
     at.next().is_none().then_some(one.value).filter(|v| (1..=MAX_PRICE).contains(v))
+}
+
+/// The store's title and the price of the Shop Search's row `index` whose item is not read (see
+/// [`SearchScan::partial`]), each from the pixels of `crop` where they give it: the title letter by
+/// letter ([`search_cell`]), the price in the client's digit font ([`search_pixel_price`]). `None`
+/// where the row shows neither nor its amount: no row there (the game's tooltip of the row above
+/// reaching into its place). A forged piece's name cut by the column ("Very Very Very
+/// StrongSellr...", Mafioso 4.11.2026 20:33) names no item, its row is no offer, but its store and
+/// price tell which store a window the search opened from afar is (see
+/// [`SearchWatch::opened_from`]); a row whose title the cursor or the tooltip covers tells that
+/// such a row is there (its amount, its price in the column the tooltip leaves free).
+fn search_partial(crop: &Rgba, head: (f32, f32), index: usize, prices: &mut Option<Vec<PriceCell>>) -> Option<(Option<String>, Option<u64>)> {
+    let shop = search_cell(crop, head, index, 0);
+    let price = search_pixel_price(crop, head, index, prices);
+    (shop.is_some() || price.is_some() || search_cell(crop, head, index, 2).is_some()).then_some((shop, price))
 }
 
 /// Where the window puts a row's texts: the cell tops of the window font ([`uifont::CELL`])
@@ -2021,7 +2044,9 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // prices: an NPC's has no such title. GeForce's 92 Old Blue Box for 9,999 z (an NPC sells
     // them for 10,000) made his store with a Pupa Card and three costumes an NPC's, and none of
     // its rows went out (16.10.2026 10:14); a player bought such boxes and the market had none.
-    let player_title = lines.iter().any(|l| l.y < top && store_title(&l.text));
+    // Also one whose first words another window covers ("…Shop - 100Merchant", see
+    // `pixel_title_covered`).
+    let player_title = lines.iter().any(|l| l.y < top && (store_title(&l.text) || crate::market::covered_title(&l.text).is_some()));
     scan.npc = npc_shop || (!player_title && (npc_word || (npc_like > 0 && npc_like * 2 >= known)));
     // Another player's title over the rows: they are his, whatever the player's own setup window
     // beside says (NuclearCat's store over Swallnetic's "Opening purchase shop", see below).
@@ -2033,7 +2058,12 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         // is not in the window, only on the sign above the merchant: anything else up there is
         // the title bar misread ("Merchant op—Lisel_Hexe", "Merc ant") or an icon's count over a
         // row ("7 • 1 f Token"), never the store's title.
-        scan.merchant = lines.iter().filter(|l| l.y < top).filter_map(|l| merchant_in_title(&l.text).map(|n| (l.y, n))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
+        scan.merchant = lines
+            .iter()
+            .filter(|l| l.y < top)
+            .filter_map(|l| merchant_in_title(&l.text).or_else(|| crate::market::covered_title(&l.text).map(|(_, n)| n)).map(|n| (l.y, n)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1);
     }
     // That title is only another player's vending window's: it tells the window also where an
     // item or enchant window covers its purchase list (19926, 4257_panel.png).
@@ -2042,11 +2072,18 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     // "Buying Shop - "), the words of the read may be another window's: the player's own
     // "Opening purchase shop" with its "purchase Zeny limit" over NuclearCat's vending window
     // made it a buying store (17.10.2026 08:38), and its armor and two Jur went out as bought.
+    // A title whose first words another window covers tells the kind where its tail does
+    // ("Laden - " ends only the German vending window's; "Shop - " ends "Merchant Shop - " and
+    // "Buying Shop - "): then the words of the read do.
     let title_kind = lines
         .iter()
-        .filter(|l| l.y < top && store_title(&l.text))
-        .min_by(|a, b| a.y.total_cmp(&b.y))
-        .map(|l| if vending_title(&l.text) { StoreKind::Vending } else { StoreKind::Buying });
+        .filter(|l| l.y < top)
+        .filter_map(|l| {
+            let vending = if store_title(&l.text) { Some(vending_title(&l.text)) } else { crate::market::covered_title(&l.text)?.0 };
+            vending.map(|v| (l.y, if v { StoreKind::Vending } else { StoreKind::Buying }))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1);
 
     scan.kind = match (vending, buying) {
         _ if title_kind.is_some() && !npc_shop => title_kind,
@@ -2641,7 +2678,12 @@ pub fn read_window(crop: &Rgba, db: &mut Prices, ocr: &mut dyn FnMut(&Rgba) -> O
     let fits = |top: f32| top > 14.0 && top < crop.h as f32;
     let mut title = None;
     if (fits(top) || fits(pixel_top)) && others_store(&lines, db) {
-        let drawn = |top: f32| fits(top).then(|| pixel_title(crop, top as i32).map(|t| (t, false)).or_else(|| pixel_title_alone(crop, top as i32).map(|t| (t, true)))).flatten().map(|t| (t, top));
+        let drawn = |top: f32| {
+            fits(top)
+                .then(|| pixel_title(crop, top as i32).map(|t| (t, false)).or_else(|| pixel_title_alone(crop, top as i32).map(|t| (t, true))).or_else(|| pixel_title_covered(crop, top as i32).map(|t| (t, false))))
+                .flatten()
+                .map(|t| (t, top))
+        };
         title = match drawn(top).or_else(|| drawn(pixel_top).filter(|_| pixel_top > top)) {
             Some(((t, alone), top)) => {
                 with_title(&mut lines, std::slice::from_ref(&t));
@@ -2710,7 +2752,8 @@ pub fn pixel_title(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let (text, end) = match name {
         Some(name) => {
             let text = format!("{prefix}{name}");
-            let end = pen + uifont::width(&text)?;
+            // In the names' glyphs: a name of Han ideographs has none in the window font's table.
+            let end = pen + uifont::width_name(&text)?;
             (text, end)
         }
         None => {
@@ -2750,6 +2793,57 @@ fn pixel_title_alone(crop: &Rgba, bottom: i32) -> Option<TextLine> {
     let end = pen + uifont::width(bare[i])?;
     let after = uifont::ink_columns(crop, top, end, end + ALONE_GAP, ink);
     (end + ALONE_GAP <= crop.w as i32 && after.iter().all(|&c| c == 0)).then(|| TextLine { text: titles[i].to_string(), x: pen as f32, y: top as f32 + 2.0, w: (end - pen) as f32, h: 12.0 })
+}
+
+/// The title of another player's store whose first words another window covers, from the pixels
+/// of its title bar: a title's tail ("Shop - " of "Merchant Shop - ", see
+/// `market::title_tails`) found column for column as [`pixel_title`] finds the whole title, along
+/// the crop above `bottom` (the window covering it pushes the tail right: -Sandra-'s skill bar over
+/// the "Merchant" of "Merchant Shop - 100Merchant", 8.11.2026 18:34:20, its "Shop" 70 px into the
+/// crop), and the name after it decoded exactly ([`uifont::read_name`]). The line
+/// is "…Shop - 100Merchant" ([`crate::market::COVERED_TITLE`], `market::covered_title`): the name
+/// is the merchant's whatever words are covered; the kind of the window comes from the tail where
+/// only one kind of title ends so, else from the words of the read (the purchase list beside a
+/// vending window). Nothing where the name does not decode exactly: an unknown merchant's title
+/// tail tells nothing [`pixel_title`] does not. Nor where the text does not stand on the title
+/// bar's blue ([`on_title_bar`]): a shop sign above the window is black on white, and its free
+/// text may say "Cheap Shop - PM me".
+fn pixel_title_covered(crop: &Rgba, bottom: i32) -> Option<TextLine> {
+    let ink = &uifont::is_black;
+    let tails: Vec<&str> = crate::market::title_tails().into_iter().map(|(t, _)| t).collect();
+    let (i, pen, top) = uifont::find_any(crop, &tails, (0, crop.w as i32), (0, bottom), ink)?;
+    let start = pen + uifont::width(tails[i])?;
+    let name = uifont::read_name(crop, start, top, crop.w as i32, ink)?;
+    let text = format!("{}{}{name}", crate::market::COVERED_TITLE, tails[i]);
+    if crate::market::covered_title(&text).map(|(_, n)| n).as_deref() != Some(name.as_str()) {
+        return None;
+    }
+    let end = pen + uifont::width_name(&format!("{}{name}", tails[i]))?;
+    on_title_bar(crop, pen, end, top).then(|| TextLine { text, x: pen as f32, y: top as f32 + 2.0, w: (end - pen) as f32, h: 12.0 })
+}
+
+/// Whether the text cell from column `x0` to `x1` at cell top `top` stands on a window's title bar:
+/// the ground around the black letters and their white halo is the bar's blue gradient ((132, 148,
+/// 206) at its top to (222, 247, 255) in the cell's last row, -Sandra-'s store on 8.11.2026), nine
+/// pixels of ten of it at least; a sign's ground is white, the world's anything.
+fn on_title_bar(crop: &Rgba, x0: i32, x1: i32, top: i32) -> bool {
+    let blue = |p: [u8; 4]| p[2] >= 200 && (120..=230).contains(&p[0]) && p[2] as i32 - p[0] as i32 >= 25;
+    let (mut bar, mut other) = (0, 0);
+    for y in top.max(0)..(top + uifont::CELL as i32).min(crop.h as i32) {
+        for x in x0.max(0)..x1.min(crop.w as i32) {
+            let p = crop.px(x as u32, y as u32);
+            // The letters and their halo (a step off where the game's UI scaling was undone).
+            if uifont::is_black(p) || p[..3].iter().all(|&c| c >= 240) {
+                continue;
+            }
+            if blue(p) {
+                bar += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    bar > 0 && other * 10 <= bar
 }
 
 /// The Shop Search's title in the client's languages (`MSI_SEARCH_STOREINFO`; the Indonesian
@@ -2792,7 +2886,7 @@ const TITLE_GAP: f32 = 6.0;
 /// ending at 94; 147653's 2 rows below the cell), and a row that overlaps the title's box so is a
 /// row still.
 fn with_title(lines: &mut Vec<TextLine>, title: &[TextLine]) {
-    let Some(t) = title.iter().filter(|l| store_title(&l.text)).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
+    let Some(t) = title.iter().filter(|l| store_title(&l.text) || crate::market::covered_title(&l.text).is_some()).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
     let cy = t.y + t.h / 2.0;
     lines.retain(|l| {
         let across = l.x < t.x + t.w && l.x + l.w > t.x;
@@ -5836,7 +5930,8 @@ fn slot_news(p: &mut Piece, read: &SlotRead, now: f64) -> String {
 /// A piece no read of its row named the merchant with waits: the server keeps no price without
 /// one. Returns whether it went out.
 fn hand_piece(s: &mut Session, id: u64, out: &mut Outcome) -> bool {
-    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p) && (p.merchant.is_some() || s.own || s.search_shop.is_some())) else { return false };
+    // A piece of the player's own store goes nowhere (see `end_session`).
+    let Some(p) = s.pieces.iter_mut().find(|p| p.id == id).filter(|p| complete(p) && !s.own && (p.merchant.is_some() || s.search_shop.is_some())) else { return false };
     let mut row = piece_row(p);
     if p.sent.as_ref() == Some(&row.affixes) {
         return false;
@@ -5979,7 +6074,7 @@ fn end_session(mut s: Session, now: f64, out: &mut Outcome) -> Vec<Parting> {
         parting.extend(plain.into_iter().map(|r| (s.kind, None, None, r, s.pos, Some(s.began))));
         return parting;
     }
-    let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && (p.merchant.is_some() || s.own || s.search_shop.is_some()) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
+    let due: Vec<u64> = s.pieces.iter().filter(|p| complete(p) && (p.merchant.is_some() || s.search_shop.is_some()) && p.sent.as_ref() != Some(&piece_row(p).affixes)).map(|p| p.id).collect();
     if releasable(&s, now) {
         for (shop, merchant, r, pos) in std::mem::take(&mut s.carry) {
             parting.push((s.kind, shop, merchant, r, pos, None));
@@ -7141,11 +7236,21 @@ impl ShopWatch {
             // A store the Shop Search opened from afar: the client's title alone over its rows,
             // the search's store whose rows it lists (see `SearchWatch::opened_from`), a search of
             // that kind. Its title is the store's.
-            let from_search = title
-                .as_ref()
-                .filter(|t| t.alone && !scan.own && self.search.kind == Some(kind))
-                .and_then(|_| self.search.opened_from(appeared, &scan.rows))
-                .cloned();
+            let from_search = title.as_ref().filter(|t| t.alone && !scan.own && self.search.kind == Some(kind)).and_then(|_| {
+                // The prices the window lists: its rows', its forged pieces', and those of its
+                // rows no read named (a forged piece's name the window cut), the Shop Search's
+                // own rows beside it left out.
+                let outside: Vec<TextLine> = match search_area(&lines) {
+                    Some((x0, y0, x1, y1)) => lines
+                        .iter()
+                        .map(|l| if (x0..=x1).contains(&(l.x + l.w / 2.0)) && (y0..=y1).contains(&(l.y + l.h / 2.0)) { TextLine { text: String::new(), ..l.clone() } } else { l.clone() })
+                        .collect(),
+                    None => lines.to_vec(),
+                };
+                let made: Vec<(StoreRow, crate::market::Crafted)> = crafted.iter().cloned().chain(cut.iter().map(|(r, k)| (r.clone(), k.crafted()))).collect();
+                let listed: Vec<u64> = scan.rows.iter().chain(made.iter().map(|(r, _)| r)).map(|r| r.price).chain(unread_rows(&outside, &scan, &made).into_iter().map(|(_, p)| p)).collect();
+                self.search.opened_from(appeared, &scan.rows, &listed)
+            });
             // The same store: the same merchant (also moved), or one not read in the same place
             // with rows it showed before. Another merchant's store in the same place is another
             // store, and so is one there with none of the rows of the last. Where the search
@@ -7159,7 +7264,7 @@ impl ShopWatch {
                 }
                 if let Some(shop) = &s.search_shop {
                     let new = scan.rows.iter().any(|r| !s.shown.iter().any(|(i, p)| *i == r.item && *p == r.price));
-                    if new && from_search.as_ref().is_none_or(|r| &r.shop != shop) {
+                    if new && from_search.as_ref().is_none_or(|r| r != shop) {
                         return false;
                     }
                 }
@@ -7191,7 +7296,7 @@ impl ShopWatch {
                         at: now,
                         merchant: None,
                         title: None,
-                        search_shop: from_search.as_ref().map(|r| r.shop.clone()),
+                        search_shop: from_search.clone(),
                         shown: Vec::new(),
                         rows: Vec::new(),
                         picked: None,
@@ -7499,6 +7604,13 @@ impl ShopWatch {
                 }
                 (Some(_), None, _) if i.maker.is_some() => "hergestellt, keiner Zeile zugeordnet".to_string(),
                 (Some(_), None, Some(_)) if i.affixes.is_empty() => "ohne Affixe".to_string(),
+                // The player's own store being set up: its gear goes nowhere, with an item window
+                // or without (see `end_session`). The windows he opens there are mostly of pieces in
+                // his inventory, not in the store: I-Sell-to-Vendor opened two Hunter’s Capes with
+                // other options (6.11.2026 20:38:57 and 20:38:59) and each went at once as the
+                // store's one Hunter’s Cape, without a merchant (the server refused both) and
+                // before the game had opened the store.
+                (Some(s), None, Some(_)) if s.own => "im eigenen Laden, geht nicht raus (eigene Ausrüstung)".to_string(),
                 (Some(s), None, Some(r)) => {
                     let to = if s.picked.as_ref().is_some_and(|p| by_pick && p.item == r.item && p.price == r.price) {
                         format!("an die markierte Zeile ({} z)", zeny(r.price))
@@ -7507,7 +7619,7 @@ impl ShopWatch {
                     };
                     // With the merchant of the store's last read, as its plain rows (see
                     // `take_rows`): without him, the window's next read hands it on.
-                    if (s.merchant.is_some() || s.own) && !s.affixed.contains(&(r.item.clone(), r.price)) {
+                    if s.merchant.is_some() && !s.affixed.contains(&(r.item.clone(), r.price)) {
                         s.affixed.push((r.item.clone(), r.price));
                         out.checked.push((r.item.clone(), r.price));
                         out.rows.push(with_window(r.clone(), i));
@@ -7977,6 +8089,11 @@ pub struct SearchWatch {
     /// (see [`merged_page`]): a row the game's tooltip covers now, from a read before.
     page: Vec<SearchRow>,
     page_at: (f32, f32),
+    /// The page's rows by their place, each with its store's title and its price where a read of
+    /// the page gave them from the pixels, its rows read and those whose item no read named
+    /// ([`SearchScan::partial`]) alike (see [`SearchWatch::opened_from`]): a title the cursor or the
+    /// game's tooltip covers in one read stands in the read before.
+    partial: Vec<Option<(Option<String>, Option<u64>)>>,
     /// The picked row of the last read where no read showed its item (see [`covered_row`]).
     covered: Option<Covered>,
     /// Offers handed on and when.
@@ -8058,15 +8175,32 @@ impl SearchWatch {
     /// store's window showed with "good price" on light blue). The store is the one of the
     /// page's rows read for sure whose item at its price the window lists: one store's title
     /// alone, else the one of the row the mouse was on in the scan before the window appeared.
-    fn opened_from(&self, at: f64, rows: &[StoreRow]) -> Option<&SearchRow> {
+    /// Where no row read for sure fits, the one store of every row of the page
+    /// ([`SearchWatch::partial`]: read or not, each with its store's title from the pixels), when
+    /// the window lists a price of one of them (`prices`: its rows', its forged pieces' and those
+    /// of its rows no read named); nothing while a row of the page shows no title in any read of
+    /// it (its store may be the one opened): Mafioso opened "Steel, Opal, ST..." from its three
+    /// forged Stunners at 2,000,000 and 3,000,000 z, whose names the column cut (4.11.2026
+    /// 20:33:17), and the window's Cursed Ruby, Opal, Elemental Converters and Exchange Stones
+    /// waited for a merchant and went nowhere, in four visits on 3. and 4.11.2026.
+    fn opened_from(&self, at: f64, rows: &[StoreRow], prices: &[u64]) -> Option<String> {
         let fits = |r: &&SearchRow| rows.iter().any(|o| same_piece(&o.item, &r.row.item) && o.price == r.row.price);
         let page: Vec<&SearchRow> = self.rows.iter().zip(&self.sure).filter(|(_, &sure)| sure).map(|(r, _)| r).chain(self.page.iter()).filter(fits).collect();
-        let first = page.first()?;
-        if page.iter().all(|r| r.shop == first.shop) {
-            return Some(first);
+        if let Some(first) = page.first() {
+            if page.iter().all(|r| r.shop == first.shop) {
+                return Some(first.shop.clone());
+            }
+            let clicked = self.row_at(self.hovered_before(at)?)?;
+            return page.into_iter().find(|r| r.shop == clicked.shop).map(|r| r.shop.clone());
         }
-        let clicked = self.row_at(self.hovered_before(at)?)?;
-        page.into_iter().find(|r| r.shop == clicked.shop)
+        let mut shops: Vec<&str> = Vec::new();
+        let mut listed = false;
+        for (title, price) in self.partial.iter().flatten() {
+            shops.push(title.as_deref()?);
+            listed |= price.is_some_and(|p| prices.contains(&p));
+        }
+        let first = *shops.first()?;
+        (listed && shops.iter().all(|s| *s == first)).then(|| first.to_string())
     }
 
     /// Whether a scan showed the search's window (`there`): after [`GONE_SCANS`] scans in a row
@@ -8081,6 +8215,7 @@ impl SearchWatch {
             search_held(&held, out);
             (self.key, self.picked, self.last_piece, self.gone) = (None, None, None, 0);
             self.page.clear();
+            self.partial.clear();
             self.covered = None;
         }
     }
@@ -8373,6 +8508,44 @@ impl ShopWatch {
             // the next read.
             if !(same_page && is == PageIs::Unknown && !sure.contains(&true)) {
                 s.page = rows.iter().zip(&sure).filter(|(_, &k)| k).map(|(r, _)| r.clone()).collect();
+            }
+            // The page's rows by place for `opened_from`: what this read shows of each, and what
+            // the reads before showed where this one shows nothing (the cursor or the tooltip over
+            // a title); another page (another place, a title or price that differs at a place)
+            // starts over.
+            let mut now: Vec<Option<(Option<String>, Option<u64>)>> = vec![None; SEARCH_ROWS];
+            for (k, title, price) in &scan.partial {
+                now[*k] = Some((title.clone(), *price));
+            }
+            for (r, &t) in rows.iter().zip(&titled) {
+                if let Some(x) = now.get_mut(r.index) {
+                    *x = Some((t.then(|| r.shop.clone()), Some(r.row.price)));
+                }
+            }
+            let other = !same_page
+                || is == PageIs::Other
+                || s.partial.len() != SEARCH_ROWS
+                || s.partial.iter().zip(&now).any(|(old, new)| match (old, new) {
+                    (Some((ot, op)), Some((nt, np))) => (ot.is_some() && nt.is_some() && ot != nt) || (op.is_some() && np.is_some() && op != np),
+                    _ => false,
+                });
+            if other {
+                s.partial = now;
+            } else {
+                for (old, new) in s.partial.iter_mut().zip(now) {
+                    match (old.as_mut(), new) {
+                        (Some((ot, op)), Some((nt, np))) => {
+                            if nt.is_some() {
+                                *ot = nt;
+                            }
+                            if np.is_some() {
+                                *op = np;
+                            }
+                        }
+                        (None, Some(n)) => *old = Some(n),
+                        _ => {}
+                    }
+                }
             }
             s.page_at = at;
             s.sure = sure;
@@ -14584,6 +14757,151 @@ pub(crate) mod tests {
         let rings: Vec<(String, u64, Vec<String>)> = all.iter().flat_map(|o| &o.search).filter(|o| o.row.item == "Subjugation Team's Ring").map(|o| (o.shop.clone(), o.row.price, o.row.affixes.clone())).collect();
         assert_eq!(rings, [("Stuff".to_string(), 500_000, strings(&["MHP +100"]))], "{notes:#?}");
         assert!(all.iter().all(|o| o.rows.is_empty()), "no store rows without a merchant: {notes:#?}");
+    }
+
+    /// Mafioso opened "Steel, Opal, ST..." from the Shop Search (4.11.2026 20:33:17). The search
+    /// listed three forged Stunners of that store, at 2,000,000 and 3,000,000 z, whose names its
+    /// column cut ("Very Very Very StrongSellr..."): no row of it was read, the store's titles and
+    /// the prices from the pixels all the same (20:33:16), in reads before also with the mouse on
+    /// the third row, its cursor over that row's title and the game's tooltip over the second's,
+    /// the window drawn see-through, no price read (20:33:06). The store's window, "Merchant Shop"
+    /// alone, lists the Stunners among Cursed Ruby, Opal, three Elemental Converters, two Exchange
+    /// Stones, a Large Stone and a Hunter Fly Card: its rows go out as the search's offers of that
+    /// store, also when the read just before showed the covered rows. Up to 1.3.284 they waited
+    /// for a merchant no read could show and went nowhere, in four visits on 3. and 4.11.2026.
+    #[test]
+    fn a_store_the_search_opened_from_rows_it_cannot_name_goes_as_its_offers() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let (img, lines) = capture("1104-2033166-w0");
+        let scan = parse_search_pictured(&img, &lines, &mut db).expect("the search");
+        assert!(scan.rows.is_empty() && scan.skipped == 3, "{scan:?}");
+        let shop = scan.partial.first().and_then(|p| p.1.clone()).expect("a title");
+        assert!(shop.starts_with("Steel, Opal, ST"), "{shop}");
+        let titled = Some(shop.clone());
+        assert_eq!(scan.partial, [(0, titled.clone(), Some(2_000_000)), (1, titled.clone(), Some(2_000_000)), (2, titled.clone(), Some(3_000_000))]);
+        let (img, lines) = capture("1104-2033065-w0");
+        let covered = parse_search_pictured(&img, &lines, &mut db).expect("the search");
+        assert_eq!(covered.partial, [(0, titled.clone(), None), (1, None, None), (2, None, None)]);
+        let mut w = ShopWatch { equipment: Some(|_| Some(false)), slots_off: true, ..Default::default() };
+        let mut at = 100.0;
+        let mut look = |w: &mut ShopWatch, shots: &[(&str, u32, u32)], scans: usize| {
+            let (f, mut ocr) = scene(shots);
+            let mut got = Outcome::default();
+            for _ in 0..scans {
+                let o = w.scan(&f, at, &mut db, false, &mut ocr);
+                got.search.extend(o.search);
+                got.rows.extend(o.rows);
+                got.notes.extend(o.notes);
+                at += 0.3;
+            }
+            got
+        };
+        // The search alone (20:33:16), then as it was with the cursor and the tooltip over two
+        // titles (20:33:06), then the store beside it (20:33:17), each where it stood.
+        let mut all = vec![look(&mut w, &[("1104-2033166-w0", 202, 168)], 2)];
+        all.push(look(&mut w, &[("1104-2033065-w0", 202, 168)], 2));
+        all.push(look(&mut w, &[("1104-2033173-w0", 0, 40)], 3));
+        let notes: Vec<String> = all.iter().flat_map(|o| o.notes.clone()).collect();
+        assert!(notes.iter().any(|n| n.contains(&format!("Laden aus der Shop-Suche geöffnet (Titel ohne Händler): „{shop}“"))), "{notes:#?}");
+        let offers: Vec<(String, String, u64)> = all.iter().flat_map(|o| &o.search).map(|o| (o.shop.clone(), o.row.item.clone(), o.row.price)).collect();
+        for (item, price) in [("Cursed Ruby", 50_000), ("Opal", 35_000), ("Elemental Converter (Wind)", 16_000), ("VIT Exchange Stone (Lower)", 4_500_000), ("Large Stone (Upper)", 8_000_000), ("Hunter Fly Card", 2_000_000)] {
+            assert!(offers.contains(&(shop.clone(), item.to_string(), price)), "{item}: {offers:?} {notes:#?}");
+        }
+        assert!(all.iter().all(|o| o.rows.is_empty()), "no store rows without a merchant: {notes:#?}");
+    }
+
+    /// -Sandra-'s skill bar lay over the start of a store's title bar (8.11.2026 18:34:20): of
+    /// "Merchant Shop - 100Merchant" the window showed "Shop - 100Merchant". The whole title was
+    /// not found, no merchant read, and the Tower Keeper Card for 160,000,000 z, a Heroic Emblem
+    /// and a Key of the Underground went nowhere. The title's tail and the name after it, read
+    /// from the pixels, name the merchant; the purchase list beside the window tells the kind
+    /// ("Shop - " also ends "Buying Shop - "). The same text on a shop sign (black on white) is
+    /// no title.
+    #[test]
+    fn a_title_whose_first_word_is_covered_names_its_merchant() {
+        use crate::market::covered_title;
+        assert_eq!(covered_title("…Shop - 100Merchant"), Some((None, "100Merchant".to_string())));
+        assert_eq!(covered_title("…Laden - Hödr"), Some((Some(true), "Hödr".to_string())));
+        assert_eq!(covered_title("…Store - Ragnar"), Some((Some(false), "Ragnar".to_string())));
+        assert_eq!(covered_title("Shop - 100Merchant"), None);
+        assert_eq!(covered_title("…Shop - "), None);
+        // Drawn on the title bar's blue and on a sign's white.
+        let mut bar = Rgba::new(300, 40);
+        for (y, px) in bar.data.chunks_mut(4 * 300).enumerate() {
+            let c: [u8; 4] = if (5..21).contains(&y) { [156, 181, 231, 255] } else { [40, 45, 20, 255] };
+            px.chunks_mut(4).for_each(|p| p.copy_from_slice(&c));
+        }
+        let mut sign = bar.clone();
+        for y in 5..21 {
+            for x in 0..300 {
+                sign.data[((y * 300 + x) * 4) as usize..][..3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        for img in [&mut bar, &mut sign] {
+            crate::uifont::paint(img, 40, 6, "Cheap Shop - PMme", [0, 0, 0, 255]).unwrap();
+        }
+        assert_eq!(pixel_title_covered(&bar, 30).map(|t| t.text).as_deref(), Some("…Shop - PMme"));
+        assert!(pixel_title_covered(&sign, 30).is_none());
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let (img, lines) = capture("1108-1834207-w0");
+        let r = read_window(&img, &mut db, &mut |_| Some(lines.clone())).unwrap();
+        let t = r.title.expect("the title");
+        assert!(t.pixels && !t.alone && t.lines.len() == 1 && t.lines[0].text == "…Shop - 100Merchant", "{t:?}");
+        let s = parse_store(&r.lines, &mut db);
+        assert_eq!((s.kind, s.merchant.as_deref(), s.own, s.npc), (Some(StoreKind::Vending), Some("100Merchant"), false, false), "{:?}", r.lines);
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        for row in [("Tower Keeper Card", 160_000_000), ("Heroic Emblem", 999_000), ("Key of the Underground", 72_000)] {
+            assert!(rows.contains(&row), "{row:?}: {rows:?}");
+        }
+        // A title found whole is read as before.
+        let (named, _) = capture("1017-1435390-w0");
+        let h = named.h as i32;
+        assert!(pixel_title(&named, h).is_some_and(|t| t.text == "Merchant Shop - MoneyInTheBank"));
+    }
+
+    /// A merchant named in Han ideographs, "恨无涯" (Mafioso at his store, 8.11.2026 22:23:31): his
+    /// Stainer, Creamy and Smokie Card and his Wind of Verdure waited for a merchant no read could
+    /// show and went nowhere. The client draws the name from Windows' linking of Tahoma, the glyphs
+    /// of `uifont::HAN`: the name reads from the pixels as any other.
+    #[test]
+    fn a_merchant_named_in_han_ideographs() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let (img, lines) = capture("1108-2223320-w0");
+        let r = read_window(&img, &mut db, &mut |_| Some(lines.clone())).unwrap();
+        let t = r.title.expect("the title");
+        assert!(t.pixels && t.lines.len() == 1 && t.lines[0].text == "Merchant Shop - 恨无涯", "{t:?}");
+        let s = parse_store(&r.lines, &mut db);
+        assert_eq!((s.kind, s.merchant.as_deref()), (Some(StoreKind::Vending), Some("恨无涯")), "{:?}", r.lines);
+        let rows: Vec<(&str, u64)> = s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect();
+        assert_eq!(rows, [("Stainer Card", 55_555), ("Creamy Card", 440_000), ("Smokie Card", 150_000), ("Wind of Verdure", 3_000)]);
+    }
+
+    /// Item windows the player opens while he sets up his own store go nowhere: they are mostly of
+    /// pieces in his inventory. I-Sell-to-Vendor's "Available Items for Vending" (6.11.2026
+    /// 20:38:57 and 20:38:59) with a Hunter’s Cape listed: the window of one Hunter’s Cape, then
+    /// of another with other options, each went at once as the store's one Hunter’s Cape for
+    /// 1,500,000 z, without a merchant (the server refused them) and before the game had opened
+    /// the store.
+    #[test]
+    fn item_windows_of_the_own_store_being_set_up_go_nowhere() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let mut w = watch();
+        let mut notes = Vec::new();
+        let mut at = 10.0;
+        for stem in ["1106-2038572-w0", "1106-2038594-w0"] {
+            let (f, mut ocr) = scene(&[(stem, 0, 232)]);
+            for _ in 0..3 {
+                let o = w.scan(&f, at, &mut db, false, &mut ocr);
+                assert!(o.rows.is_empty() && o.checked.is_empty(), "{:?} {:?}", o.rows, o.notes);
+                notes.extend(o.notes);
+                at += 0.5;
+            }
+        }
+        assert!(notes.iter().any(|n| n.starts_with("Item-Fenster: Hunter’s Cape") && n.ends_with("im eigenen Laden, geht nicht raus (eigene Ausrüstung)")), "{notes:#?}");
     }
 
     /// The Shop Search of 4809 (ALDI NORD's "Subjugation Team's Ring [1]" for 2,999,999 z picked)

@@ -36,9 +36,10 @@
 //! found in the client. [`read_name`] reads with the glyphs of the characters a name may have
 //! ([`name_char`]): printable ASCII, Latin-1 and the rest of the code page 1252 (what a western
 //! Windows types: "ö", "ß", "é", "ñ", "€"), and the letters of Latin Extended-A ("ş", "ğ", "ł",
-//! "č"). A name in another script (Cyrillic, Greek, Thai, Hangul, Chinese) or with a symbol of the
-//! second font reads as no name, never as look-alike letters, and so does one with a letter that
-//! another one draws alike ("Ð" and "Đ"). The stores' titles are free text ("★Silk", "B>Evil",
+//! "č"), and Han ideographs as the client draws them from Windows' linking of Tahoma (the merchant
+//! "恨无涯" of 8.11.2026, see [`HAN`]). A name in another script (Cyrillic, Greek, Thai, Hangul) or
+//! with a symbol of the second font reads as no name, never as look-alike letters, and so does one
+//! with a letter that another one draws alike ("Ð" and "Đ"). The stores' titles are free text ("★Silk", "B>Evil",
 //! "162|103") and the items' names have signs too ("★ Stiletto"): [`read`] and [`read_line`] take
 //! every glyph. The character's line over its HP bar is drawn in a bold font ([`read_bold`]).
 //!
@@ -117,6 +118,7 @@ impl Glyph {
         }
     }
 
+    #[cfg(test)]
     fn same_ink(&self, other: &Glyph) -> bool {
         self.adv == other.adv && self.x0 == other.x0 && self.cols == other.cols
     }
@@ -152,15 +154,33 @@ fn table() -> &'static Table {
     })
 }
 
+/// The Han ideographs as the client draws them in its window font, in the table's form: where
+/// Tahoma lacks them, Windows' font linking of Tahoma draws them from MS UI Gothic, 11 x 11 in cell
+/// rows 2 to 12 with an advance of 12. A merchant's title bar of 8.11.2026, "Merchant Shop - 恨无涯"
+/// (1108-2223320-w0_panel.png), shows them so pixel for pixel; Gulim, SimSun, Microsoft YaHei and
+/// MingLiU draw them otherwise. `tools/tahoma12.ps1 -Han` makes the table again: the 12,584 of
+/// U+4E00 to U+9FFF that MS UI Gothic has, each drawn by the linking exactly as by MS UI Gothic. A
+/// client that draws them from another font (another Windows, another linking) reads none of
+/// them: no name rather than another one. Only in the names' table ([`name_table`]): the stores'
+/// titles and the items' names keep the table as it was (one of its box-drawing lines might draw
+/// like "一").
+const HAN: &str = include_str!("../assets/tahoma12han.txt");
+
+/// Whether `c` is a Han ideograph of [`HAN`]'s range (CJK Unified Ideographs).
+fn han(c: char) -> bool {
+    matches!(c as u32, 0x4E00..=0x9FFF)
+}
+
 /// The characters of the code page 1252 beyond Latin-1 (its bytes 0x80 to 0x9F).
 const CP1252_EXTRA: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
 
 /// Whether a character's name may have `c`: a printable character of ASCII, of Latin-1 or of the
-/// code page 1252 (the "ö" of "Hödr", "ß", "é", "ñ", "Ø", "€", "Œ"), or a letter of Latin
-/// Extended-A ("ş", "ğ", "ı", "ł", "č"). See the module's doc for what is known of the names the
-/// game allows; a name with anything else (Cyrillic, Greek, Hangul, Thai) reads as nothing.
+/// code page 1252 (the "ö" of "Hödr", "ß", "é", "ñ", "Ø", "€", "Œ"), a letter of Latin
+/// Extended-A ("ş", "ğ", "ı", "ł", "č"), or a Han ideograph (the merchant "恨无涯" on the market,
+/// 8.11.2026, see [`HAN`]). See the module's doc for what is known of the names the game allows; a
+/// name with anything else (Cyrillic, Greek, Hangul, Thai) reads as nothing.
 pub fn name_char(c: char) -> bool {
-    matches!(c as u32, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0x17F) || CP1252_EXTRA.contains(c)
+    matches!(c as u32, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0x17F) || CP1252_EXTRA.contains(c) || han(c)
 }
 
 /// The glyphs a character's name may have ([`name_char`]), each as the one name character that
@@ -181,11 +201,11 @@ fn names_of(glyphs: Vec<Glyph>) -> Vec<Glyph> {
 }
 
 /// The window font's glyphs of the names: the merchant in a title bar ([`read_name`]), the name in
-/// the character window ([`read_name_line`]).
+/// the character window ([`read_name_line`]); with the Han ideographs ([`HAN`]).
 fn name_table() -> &'static Table {
     static PARSED: OnceLock<Table> = OnceLock::new();
     PARSED.get_or_init(|| {
-        let (cell, glyphs) = parse(TABLE);
+        let (cell, glyphs) = parse_all(&[TABLE, HAN]);
         build(cell, names_of(glyphs))
     })
 }
@@ -355,13 +375,22 @@ fn build(cell: u32, glyphs: Vec<Glyph>) -> Table {
 /// glyph its twins; glyphs the reader cannot take (ink outside the cell, more than `LEFT` columns
 /// before the pen or `RIGHT` past the advance, no advance, too wide) are left out.
 fn parse(text: &str) -> (u32, Vec<Glyph>) {
-    let cell = text
-        .lines()
-        .find_map(|l| l.strip_prefix("# font ")?.split(" : cell ").nth(1)?.split_whitespace().next()?.parse::<u32>().ok())
+    parse_all(&[text])
+}
+
+/// [`parse`] of table texts one after the other, as one table: the cell of the first, a glyph of a
+/// later text that draws like an earlier one its twin. The twins are found by their drawing in a
+/// map (the 14,000 glyphs of the window font and the 12,584 Han ideographs, compared each with each,
+/// took long).
+fn parse_all(texts: &[&str]) -> (u32, Vec<Glyph>) {
+    let cell = texts
+        .first()
+        .and_then(|text| text.lines().find_map(|l| l.strip_prefix("# font ")?.split(" : cell ").nth(1)?.split_whitespace().next()?.parse::<u32>().ok()))
         .filter(|c| (1..=16).contains(c))
         .unwrap_or(CELL);
     let mut out: Vec<Glyph> = Vec::new();
-    for line in text.lines() {
+    let mut drawn: HashMap<(i32, i32, Vec<u16>), usize> = HashMap::new();
+    for line in texts.iter().flat_map(|t| t.lines()) {
         let line = line.trim_end();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -387,10 +416,12 @@ fn parse(text: &str) -> (u32, Vec<Glyph>) {
                 }
             }
         }
-        let g = Glyph { ch, adv, x0, cols, twins: Vec::new() };
-        match out.iter_mut().find(|o| o.same_ink(&g)) {
-            Some(o) => o.twins.push(ch),
-            None => out.push(g),
+        match drawn.get(&(adv, x0, cols.clone())) {
+            Some(&i) => out[i].twins.push(ch),
+            None => {
+                drawn.insert((adv, x0, cols.clone()), out.len());
+                out.push(Glyph { ch, adv, x0, cols, twins: Vec::new() });
+            }
         }
     }
     (cell, out)
@@ -479,6 +510,12 @@ impl<'a> Band<'a> {
 /// The advance of a text: how far the pen moves over it. None for a character the table lacks.
 pub fn width(text: &str) -> Option<i32> {
     width_in(table(), text)
+}
+
+/// [`width`] of a text of the names' characters ([`name_char`], with the Han ideographs of
+/// [`HAN`]): a title bar with its merchant ("Merchant Shop - 恨无涯").
+pub fn width_name(text: &str) -> Option<i32> {
+    width_in(name_table(), text)
 }
 
 /// [`width`] in the bold font ([`BOLD`]).
@@ -803,7 +840,9 @@ fn decodes(t: &'static Table, cols: &[u16], unsure: &[u16], origin: i32, pen: i3
 /// Cyrillic, 3 Armenian, 4 Hangul, 5 any other; `None` for whatever is no letter (digits, signs,
 /// symbols), which goes with any script.
 fn script(c: char) -> Option<u8> {
-    if !c.is_alphabetic() {
+    // A Han ideograph draws like nothing of another script (its twins are Han too): it goes with
+    // any, so that a name of Han and Latin letters ("Ai恨") reads.
+    if !c.is_alphabetic() || han(c) {
         return None;
     }
     Some(match c as u32 {
@@ -825,7 +864,7 @@ fn rarity(c: char) -> u32 {
     match c as u32 {
         0..=0x7F => 0,
         0xA0..=0xFF => 1,
-        0x100..=0x17F | 0x370..=0x3FF | 0x400..=0x4FF | 0x530..=0x58F | 0x3130..=0x318F | 0xAC00..=0xD7A3 => 2,
+        0x100..=0x17F | 0x370..=0x3FF | 0x400..=0x4FF | 0x530..=0x58F | 0x3130..=0x318F | 0xAC00..=0xD7A3 | 0x4E00..=0x9FFF => 2,
         _ => 100,
     }
 }
@@ -1122,7 +1161,7 @@ pub fn readable(text: &str) -> bool {
 /// [`readable`] for a character's name ([`read_name`]): only the names' characters, and neither
 /// "Ðuro" nor "Đuro" (the two draw alike).
 pub fn readable_name(text: &str) -> bool {
-    text.chars().all(name_char) && readable_in(table(), name_table(), text)
+    text.chars().all(name_char) && readable_in(name_table(), name_table(), text)
 }
 
 /// [`readable_name`] in the bold font ([`read_bold`]).
@@ -1401,6 +1440,26 @@ mod tests {
         let back = |text: &str| read_name(&picture(200, 20, &[(5, 3, text)]), 5, 3, 200, &is_black);
         assert_eq!(back("ВОВА").as_deref(), Some("BOBA"));
         assert_eq!(back("ВОВАж"), None);
+    }
+
+    /// Names of Han ideographs ([`HAN`]) after the title, alone or with Latin letters and digits,
+    /// read back exactly as names; the table of the stores' titles and the items' names
+    /// ([`read`]) has none of them. The merchant of 8.11.2026, "恨无涯", as the client drew it in his
+    /// title bar (1108-2223320-w0_panel.png): its three glyphs are the table's, pixel for pixel.
+    #[test]
+    fn names_of_han_ideographs_read_back_exactly() {
+        let (_, ideographs) = parse(HAN);
+        assert!(ideographs.len() > 12_000 && ideographs.iter().all(|g| han(g.ch) && g.adv == 12), "{}", ideographs.len());
+        for name in ["恨无涯", "Ai恨", "无名123", "龍_x", "一二三"] {
+            let mut img = picture(300, 30, &[(16, 8, TITLE)]);
+            paint_in(name_table(), &mut img, 16 + 95, 8, name, [0, 0, 0, 255]).expect(name);
+            assert_eq!(read_name(&img, 16 + 95, 8, img.w as i32, &is_black).as_deref(), Some(name), "{name}");
+            assert!(readable_name(name) && !readable(name), "{name}");
+        }
+        crate::skip_without_fixtures!();
+        let img = capture("1108-2223320-w0");
+        let (pen, top) = find(&img, TITLE, (0, 60), (100, 130), &is_black).expect("Titel");
+        assert_eq!(read_name(&img, pen + width(TITLE).unwrap(), top, img.w as i32, &is_black).as_deref(), Some("恨无涯"));
     }
 
     /// Every text of two name characters (112 896 of them) in either font, decoded as a name: it

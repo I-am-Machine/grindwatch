@@ -1483,11 +1483,12 @@ pub struct App {
 
 /// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
 /// may have (the game writes them with Tahoma and a second font, see `uifont`), Segoe UI for
-/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul; and
+/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul, MS
+/// Gothic for the Han ideographs (a merchant "恨无涯", read from the pixels since `uifont::HAN`); and
 /// Segoe UI Emoji for the emoji of the Telegram messages in "Verlauf" (🔌, 🎒, 🏠). Without them
 /// a Korean merchant or character showed as a row of empty boxes. Mapped from the file once for
 /// the whole run, not read: only the pages egui reads are loaded, shared with the file cache of
-/// Windows (the four together are 28 MB), and egui copies the bytes of a font that is not
+/// Windows (the five together are 37 MB), and egui copies the bytes of a font that is not
 /// `'static` for every window.
 fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
     static FONTS: std::sync::OnceLock<Vec<(&'static str, &'static [u8])>> = std::sync::OnceLock::new();
@@ -1500,7 +1501,7 @@ fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
             let m = unsafe { memmap2::Mmap::map(&f) }.ok()?;
             Some(&**Box::leak(Box::new(m)))
         };
-        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("segoe-ui-emoji", "seguiemj.ttf")]
+        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("ms-gothic", "msgothic.ttc"), ("segoe-ui-emoji", "seguiemj.ttf")]
             .into_iter()
             .filter_map(|(name, file)| Some((name, map(file)?)))
             .collect()

@@ -226,6 +226,46 @@ pub fn vending_title(title: &str) -> bool {
     title_and_merchant(title).is_some_and(|(vending, _)| vending)
 }
 
+/// The mark in front of a store's title whose first words another window covered, as the title bar
+/// read from its pixels gives it (`market_ocr::pixel_title_covered`): "…Shop - 100Merchant". Never
+/// alone (`market_ocr::UNREAD_TAIL`, the same sign alone, is a name's unread second line).
+pub const COVERED_TITLE: char = '…';
+
+/// The tails a store's title shows where another window covers its first words: each title of
+/// [`STORE_TITLES`] from a later word on ("Shop - " of "Merchant Shop - ", "Laden - " of "Händler
+/// Laden - "), each with the kind of window it ends the title of, `Some(true)` for a vending
+/// window's, `None` where titles of both kinds end so ("Shop - " also ends "Buying Shop - ").
+pub fn title_tails() -> Vec<(&'static str, Option<bool>)> {
+    let mut tails: Vec<(&'static str, Option<bool>)> = Vec::new();
+    for (t, vending) in STORE_TITLES {
+        for (i, _) in t.match_indices(' ') {
+            let tail = &t[i + 1..];
+            if !tail.starts_with(char::is_alphabetic) {
+                continue;
+            }
+            match tails.iter_mut().find(|(s, _)| *s == tail) {
+                Some((_, kind)) if *kind != Some(vending) => *kind = None,
+                Some(_) => {}
+                None => tails.push((tail, Some(vending))),
+            }
+        }
+    }
+    tails
+}
+
+/// The merchant of a store's title whose first words another window covered ("…Shop - 100Merchant",
+/// see [`COVERED_TITLE`]), and the kind of window its tail tells where it tells one (see
+/// [`title_tails`]): the name after the longest tail the title shows. -Sandra-'s skill bar lay over
+/// the "Merchant" of "Merchant Shop - 100Merchant" (8.11.2026 18:34:20): the whole title was not
+/// found, no merchant was read, and the Tower Keeper Card for 160,000,000 z went nowhere.
+pub fn covered_title(title: &str) -> Option<(Option<bool>, String)> {
+    let rest = title.trim().strip_prefix(COVERED_TITLE)?;
+    let (tail, kind) = title_tails().into_iter().filter(|(t, _)| rest.starts_with(t)).max_by_key(|(t, _)| t.len())?;
+    let name: String = rest[tail.len()..].split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((kind, name))
+}
+
 /// The titles as the client draws them, letter for letter, each with whether it is a vending
 /// window's (else a buying store's), in every language of the client written in Latin letters
 /// (`data\msgstringtable_ml.csv`: `MSI_ITEM_MERCHANT_STORE`, `MSI_BUYINGSTORE_SHOPWND_TITLE`;

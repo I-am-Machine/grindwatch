@@ -4045,7 +4045,7 @@ mod tests {
     /// semibold: the umlauts, „“, –, …, € and the other signs of all texts in the code (without
     /// the tests) and of the guide. With the fonts of Windows (`system_fallbacks`) also the emoji
     /// of the Telegram messages, which "Verlauf" shows, and names in the scripts the game writes:
-    /// Hangul, Thai, Armenian, Georgian, next to Greek and Cyrillic, which Inter has.
+    /// Hangul, Thai, Armenian, Georgian, Han, next to Greek and Cyrillic, which Inter has.
     #[test]
     fn texts_of_the_program_draw_with_the_app_fonts() {
         let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -4065,14 +4065,14 @@ mod tests {
         // ("＋5"), the byte order mark.
         let mut chars: std::collections::BTreeSet<char> = text.chars().filter(|c| !c.is_ascii() && !"─＋\u{feff}".contains(*c)).collect();
         assert!(chars.len() > 80 && "äöüÄÖÜß„“–…•·×≈🔌🎒".chars().all(|c| chars.contains(&c)), "{chars:?}");
-        let windows = super::super::system_fallbacks().len() == 4;
+        let windows = super::super::system_fallbacks().len() == 5;
         let emoji = |c: &char| *c as u32 >= 0x2300 && !('\u{2500}'..'\u{2600}').contains(c) || *c == '\u{fe0f}';
         if !windows {
             chars.retain(|c| !emoji(c));
         }
         chars.extend("€‚‘’‹›«»°±²³µ¼½¾¡¿ÀÉÈÊÑÇØÅÆŒœŠšŽžŸ".chars());
         if windows {
-            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი".chars().filter(|c| !c.is_whitespace()));
+            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი 恨无涯".chars().filter(|c| !c.is_whitespace()));
         }
         chars.extend("Μαρία Мария Łukasz Şükrü Đorđe".chars().filter(|c| !c.is_whitespace() && !c.is_ascii()));
         let ctx = egui::Context::default();
@@ -4106,6 +4106,6 @@ mod tests {
         // thousand tests at once) 2 s were once not enough (4.6 s, 17.10.2026); a hang still shows.
         assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
         #[cfg(windows)]
-        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
+        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic, MS Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
     }
 }
