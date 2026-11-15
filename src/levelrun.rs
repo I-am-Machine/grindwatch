@@ -365,10 +365,10 @@ mod tests {
         assert!((done.wall() - done.run.watched).abs() <= 2.0, "{} {}", done.wall(), done.run.watched);
         let line = done.csv_line("Khabib");
         assert!(line.contains(";62 → 63;ja;ja;"), "{line}");
-        assert!(line.contains(";158720100;"), "{line}");
+        assert!(line.contains(";98822500;"), "{line}");
         assert_eq!(line.split(';').count(), CSV_HEADER.split(';').count());
         assert_eq!(runs.recent["Khabib"], vec![done.clone()]);
-        assert_eq!(done.summary().unwrap(), "Lv. 62 bis 63 in 52,9 h (ganz beobachtet): gezählt 100,0 % der EXP-Tabelle, Kampflog allein 50,0 %.");
+        assert_eq!(done.summary().unwrap(), "Lv. 62 bis 63 in 32,9 h (ganz beobachtet): gezählt 100,0 % der EXP-Tabelle, Kampflog allein 50,0 %.");
         assert!((done.lines_deviation().unwrap() + 0.5).abs() < 1e-4);
         // The next level runs from the level-up on.
         assert!(runs.runs["Khabib"].from_start && runs.runs["Khabib"].level == 63);

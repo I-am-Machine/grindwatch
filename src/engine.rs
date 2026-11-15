@@ -7187,8 +7187,14 @@ impl Engine {
             None => "-".to_string(),
         };
         // The level from the pixels too where they show its label (the full window): OCR reads
-        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level.
-        let level_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_level(&px));
+        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level. In
+        // the short window OCR read "Lv.70" as "Lv.7Cl" (level 7 on four PCs from 12.11.2026):
+        // its level row from the pixels where it reads, else OCR's.
+        let level_px = match &read {
+            Some(b) if b.short => grindwatch::basicinfo::pixel_short_level(&px).filter(|l| l.is_some()),
+            Some(_) => grindwatch::basicinfo::pixel_level(&px),
+            None => None,
+        };
         let level_from = match level_px {
             Some(Some(_)) => " (aus den Pixeln)",
             Some(None) => " (Zeile in den Pixeln, Zahl nicht lesbar)",
@@ -11845,9 +11851,31 @@ mod tests {
         done: Vec<grindwatch::levelrun::Done>,
     }
 
+    /// The table before the patch of 12.11.2026 (2,500 for level 1, 1.2 times per level): the
+    /// game the hunts recorded in October ran in.
+    fn before_patch() -> ExpTable {
+        let mut t = ExpTable::new();
+        let mut exp = 2_500u64;
+        for level in 1..=109u32 {
+            t.insert(level, exp);
+            exp = exp * 12 / 10 / 100 * 100;
+        }
+        t
+    }
+
     impl Replay {
         fn new(seed: u64, level: u32, frac: f64, per_s: f64, mobs: &[u64], same: f64) -> Self {
             Self::with_game(grindwatch::exptable::default_base_table(), seed, level, frac, per_s, mobs, same)
+        }
+
+        /// A hunt recorded before the patch of 12.11.2026: the game and the tracker on the table
+        /// of then ([`before_patch`]).
+        fn before_patch(seed: u64, level: u32, frac: f64, per_s: f64, mobs: &[u64], same: f64) -> Self {
+            let old = before_patch();
+            let mut r = Self::with_game(old.clone(), seed, level, frac, per_s, mobs, same);
+            r.base = old.clone();
+            r.table = old;
+            r
         }
 
         fn with_game(game: ExpTable, seed: u64, level: u32, frac: f64, per_s: f64, mobs: &[u64], same: f64) -> Self {
@@ -12011,10 +12039,11 @@ mod tests {
         // The user's party (a kill every 1.9 s, four monsters of about 5,950 base EXP, the same
         // one again in two of five kills: 11.4 M EXP per hour) with a battle log of four lines
         // that keeps up with about half of the kills. Level 54 from 55 %, all of level 55, into
-        // 56: 5.7 hours. Once with the fill drawn rounded down and in sight all the time, once
-        // rounded up and under the chat window for the last 30 % of each level.
+        // 56: 5.7 hours (on the table before the patch of 12.11.2026). Once with the fill drawn
+        // rounded down and in sight all the time, once rounded up and under the chat window for
+        // the last 30 % of each level.
         for (ceil, cover) in [(false, None), (true, Some(295))] {
-            let mut r = Replay::new(0x9e37_79b9_7f4a_7c15, 54, 0.55, 0.53, &[5970, 5917, 6044, 5885], 0.4);
+            let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 54, 0.55, 0.53, &[5970, 5917, 6044, 5885], 0.4);
             (r.ceil, r.cover) = (ceil, cover);
             let looks = r.run(5.7 * 3600.0);
             assert_eq!((r.level, r.level_ups.len()), (56, 2));
@@ -12057,7 +12086,7 @@ mod tests {
             assert_eq!(done.run.covered > 0.0, cover.is_some());
             // The battle log shows three quarters per bar pixel: the table is not confirmed by
             // it, and not contradicted.
-            match r.needs.check(55, &grindwatch::exptable::default_base_table()) {
+            match r.needs.check(55, &r.base) {
                 Some(grindwatch::needbook::Check::Unconfirmed { dev, .. }) => assert!(dev < -0.1 && dev > -0.4, "{dev}"),
                 c => panic!("{c:?}"),
             }
@@ -12070,10 +12099,11 @@ mod tests {
         // the party at 7.2 M EXP per hour (112 kills in 15 minutes), eight minutes a pixel. At
         // 18:15:45 "Level-Up in 6 min" (6.4 minutes), the level came after 14.3. With the fill
         // drawn rounded up, 1.75 pixels of EXP left show as one: the time by the strip is half
-        // the real one, and nothing the tracker reads can tell it better.
-        let need67 = need(&grindwatch::exptable::default_base_table(), 67).unwrap() as f64;
+        // the real one, and nothing the tracker reads can tell it better. (The table before the
+        // patch of 12.11.2026: level 67 needs 159 M since, a pixel 378,000.)
+        let need67 = need(&before_patch(), 67).unwrap() as f64;
         let px = need67 / LEN as f64;
-        let mut r = Replay::new(0x2545_f491_4f6c_dd1d, 67, (LEN as f64 - 10.0) / LEN as f64, 0.125, &[15_900, 16_100, 16_000, 15_950], 0.4);
+        let mut r = Replay::before_patch(0x2545_f491_4f6c_dd1d, 67, (LEN as f64 - 10.0) / LEN as f64, 0.125, &[15_900, 16_100, 16_000, 15_950], 0.4);
         r.ceil = true;
         let looks = r.run(5400.0);
         let up = r.level_ups[0];
@@ -12097,7 +12127,7 @@ mod tests {
         let early = looks.iter().find(|l| l.t >= 300.0).and_then(|l| l.eta.clone()).unwrap();
         assert!(!early.wide() && early.secs > 3600.0, "{early:?}");
         // Under the chat window the carried fill knows the EXP left no better: a range too.
-        let mut r = Replay::new(0x2545_f491_4f6c_dd1d, 67, (LEN as f64 - 10.0) / LEN as f64, 0.125, &[15_900, 16_100, 16_000, 15_950], 0.4);
+        let mut r = Replay::before_patch(0x2545_f491_4f6c_dd1d, 67, (LEN as f64 - 10.0) / LEN as f64, 0.125, &[15_900, 16_100, 16_000, 15_950], 0.4);
         (r.ceil, r.cover) = (true, Some(LEN - 7));
         let looks = r.run(5400.0);
         let up = r.level_ups[0];
@@ -12166,10 +12196,10 @@ mod tests {
         // began at 50; the game needs 12,362,400): alone, a kill every 5 s at 3,600 base EXP,
         // every line read. Before the battle log covered a fifth of the level there is no
         // "Level-Up in"; after it, the level's EXP is learnt and the forecast meets the truth.
-        let game = grindwatch::exptable::default_base_table();
+        // (The table before the patch of 12.11.2026, as then.)
         let mobs = [3600, 3590, 3610, 3605, 3620, 3580, 3595, 3615];
         let mean = mobs.iter().sum::<u64>() as f64 / mobs.len() as f64;
-        let mut r = Replay::with_game(game, 0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
+        let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
         r.base.remove(&48);
         r.table = r.base.clone();
         let early = r.run(1800.0);
@@ -12197,7 +12227,7 @@ mod tests {
         }
         // With an entry 5 % too small it says so.
         let mut small = grindwatch::exptable::default_base_table();
-        small.insert(52, 25_634_400 * 100 / 105);
+        small.insert(52, need(&small, 52).unwrap() * 100 / 105);
         assert!(matches!(r.needs.check(52, &small), Some(grindwatch::needbook::Check::Contradicted { .. })));
     }
 }

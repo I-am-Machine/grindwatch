@@ -897,14 +897,10 @@ impl AppConfig {
 
     pub fn load(path: &Path) -> AppConfig {
         let mut cfg: AppConfig = load_json_or_keep(path);
-        // From level 70 on a saved table holds what the game asked before the patch of
-        // 12.11.2026 (682,466,700 for 70, on up to 109): those go, the game's table counts.
-        cfg.base_exp_table.retain(|level, _| *level < crate::exptable::PATCHED_FROM);
-        // The game's table, also where a file saved before 1.3.217 holds it from level 50 on
-        // only: the levels it lacks come in (NinaAckermann at 47 had no check against her bar).
-        for (level, exp) in default_base_table() {
-            cfg.base_exp_table.entry(level).or_insert(exp);
-        }
+        // The game's table, whatever a saved file holds: it is fixed game data, nobody sets it.
+        // Saved ones hold what the game asked before the patch of 12.11.2026 (2,500 for level 1,
+        // 682,466,700 for 70, on up to 109), the ones saved before 1.3.217 from level 50 on only.
+        cfg.base_exp_table = default_base_table();
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
         // 1.3.98 to 1.3.100 turned the player's 68 into 70 by themselves (there is no switch
         // for it, so a 70 is theirs): back to what the player set.
@@ -1130,8 +1126,8 @@ mod tests {
         let p = dir.join("config.json");
         let d = AppConfig::load(&p);
         assert_eq!(d.characters.len(), 1);
-        assert_eq!(d.base_exp_table.get(&70), Some(&577_400_000));
-        assert_eq!(d.base_exp_table.get(&75), None);
+        assert_eq!(d.base_exp_table.get(&70), Some(&577_729_800));
+        assert_eq!(d.base_exp_table.get(&79), None);
         let mut c = d.clone();
         c.characters[0].chat = Some(Region { x: -1920, y: 100, w: 500, h: 180 });
         c.characters.push(CharacterConfig { id: c.next_id(), name: "Sinx".into(), ..Default::default() });
@@ -1147,48 +1143,34 @@ mod tests {
         assert_eq!(partial.poll_ms, 150);
         assert_eq!(partial.characters[0].name, "X");
         assert_eq!(partial.characters[0].level, 50);
-        assert_eq!(partial.base_exp_table.len(), 72);
+        assert_eq!(partial.base_exp_table.len(), 78);
     }
 
-    /// A config.json saved before 1.3.217 holds the table from level 50 on: the levels below
-    /// come in when it loads, the saved ones stay.
+    /// A config.json saved before the patch of 12.11.2026 holds the old table (2,500 for level 1,
+    /// 1.2 times per level up to 109), one saved before 1.3.217 only its levels from 50 on: either
+    /// loads as the game's table of now, no old value left and no level missing.
     #[test]
-    fn an_old_table_gets_the_levels_below_50() {
-        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_table_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("config.json");
-        let old: ExpTable = default_base_table().into_iter().filter(|(l, _)| *l >= 50).collect();
-        assert_eq!(old.len(), 23);
-        std::fs::write(&p, serde_json::json!({ "base_exp_table": old }).to_string()).unwrap();
-        let cfg = AppConfig::load(&p);
-        assert_eq!(cfg.base_exp_table, default_base_table());
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(10_302_000));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A config.json saved before the patch of 12.11.2026 holds the old table up to 109, 1.2
-    /// times per level from 70 on as well: from 70 on the patched table counts, and the levels
-    /// not measured yet are gone instead of keeping the old values.
-    #[test]
-    fn a_table_saved_before_the_patch_gets_the_new_levels() {
+    fn a_saved_table_loads_as_the_games() {
         let dir = std::env::temp_dir().join(format!("grindwatch_cfg_patch_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        let mut old = default_base_table();
-        let mut exp = old[&69];
-        for level in 70..=109u32 {
-            exp = exp * 12 / 10 / 100 * 100;
+        let mut old = ExpTable::new();
+        let mut exp = 2_500u64;
+        for level in 1..=109u32 {
             old.insert(level, exp);
+            exp = exp * 12 / 10 / 100 * 100;
         }
-        assert_eq!((old[&70], old[&71], old[&109]), (682_466_700, 818_960_000, 835_891_572_900));
-        std::fs::write(&p, serde_json::json!({ "base_exp_table": old }).to_string()).unwrap();
-        let cfg = AppConfig::load(&p);
-        assert_eq!(cfg.base_exp_table, default_base_table());
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 70), Some(577_400_000));
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 72), Some(636_900_000));
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 73), None);
+        assert_eq!((old[&47], old[&69], old[&70], old[&109]), (10_302_000, 568_722_300, 682_466_700, 835_891_572_900));
+        let from_50: ExpTable = old.iter().filter(|(l, _)| **l >= 50).map(|(l, e)| (*l, *e)).collect();
+        for saved in [old, from_50] {
+            std::fs::write(&p, serde_json::json!({ "base_exp_table": saved }).to_string()).unwrap();
+            let cfg = AppConfig::load(&p);
+            assert_eq!(cfg.base_exp_table, default_base_table());
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(1_309_600));
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 70), Some(577_729_800));
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 79), None);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

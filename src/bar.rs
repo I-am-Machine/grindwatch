@@ -495,8 +495,8 @@ mod tests {
         let t = default_base_table();
         let mut bt = BarTracker::default();
         let mut lvl = 60u32;
-        let n60 = 110_222_400f64;
-        let n61 = 132_266_800f64;
+        let n60 = need(&t, 60).unwrap() as f64;
+        let n61 = need(&t, 61).unwrap() as f64;
         assert_eq!(bt.update(0.50, 200, true, &t, &mut lvl), BarEvent::None);
         assert_eq!(bt.update(0.50, 200, true, &t, &mut lvl), BarEvent::Baseline);
         assert_eq!(bt.update(0.501, 200, true, &t, &mut lvl), BarEvent::None);

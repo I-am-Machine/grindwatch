@@ -248,19 +248,40 @@ fn vital(row: &str) -> Option<Vital> {
 /// the "v" a quote and a slash ("Base L\"/. 61"), or the "Lv" a number ("Base 14/.64" for "Base
 /// Lv. 64", OnlyAutoHunt on the user's PC on 2026-10-16, taken for level 14 for an hour): then the
 /// last number after "Base" or "Job", the level being the last thing in the row.
+///
+/// In the short window's Arial 11 OCR reads the "0" as "C" and the thin slash after the level as
+/// "l" or "I" ("Lv.7Cl Priest Lv.7Cl Exp. 27.2 %" for "Lv.70 / Priest / Lv.70 / Exp. 27.2 %"):
+/// the level was 7 then, and 6 for "Lv.6Cl", on four PCs after the patch of 12.11.2026, so their
+/// characters on 60 and 70 counted the EXP bar with the EXP of level 6 or 7. Now the "C" is a 0,
+/// and a last "l" or "I" that makes the level higher than the game's highest is the slash. A
+/// small letter right after the digits ("Lv.6t:y") is a garbled level: none rather than its first
+/// digit.
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
-    let like_digit = |c: char| c.is_ascii_digit() || "OoDlI".contains(c);
+    let like_digit = |c: char| c.is_ascii_digit() || "OoDlIC".contains(c);
     let read: String = match LEVEL_WORDS.iter().filter_map(|p| s.find(p).map(|at| (at, p.len()))).min() {
         // OCR garbles the dot now and then ("Lv¥.66").
-        Some((at, len)) => s[at + len..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| like_digit(*c)).collect(),
+        Some((at, len)) => {
+            let rest = s[at + len..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+            let read: String = rest.chars().take_while(|c| like_digit(*c)).collect();
+            if rest[read.len()..].starts_with(|c: char| c.is_ascii_lowercase()) {
+                return None;
+            }
+            read
+        }
         None => {
             let low = s.to_ascii_lowercase();
             let label = ["base", "job"].iter().find_map(|p| low.find(p).map(|at| at + p.len()))?;
             s[label..].split(|c: char| !like_digit(c)).filter(|w| w.chars().any(|c| c.is_ascii_digit())).last()?.to_string()
         }
     };
-    number(&read).filter(|l| (1..=999).contains(l))
+    let read = read.replace('C', "0");
+    let top = crate::exptable::TOP_LEVEL;
+    let slash = read.strip_suffix(['l', 'I']).and_then(number).filter(|l| (1..=top).contains(l));
+    match number(&read).filter(|l| (1..=999).contains(l)) {
+        Some(l) if l > top && slash.is_some() => slash,
+        read => read,
+    }
 }
 
 /// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
@@ -515,6 +536,31 @@ const CLASS_COLS: i32 = 190;
 const SHORT_ROW_X: i32 = -2;
 const SHORT_ROW_TOPS: (i32, i32) = (13, 20);
 
+/// The short window's level row from its pixels, in its parts ("Lv.70", "Priest", "Lv.70",
+/// "Exp. 27.2 %"): `None` when the window is not to be found in the pixels, `Some(None)` when it
+/// is but its row does not read as one.
+fn short_row(img: &Rgba) -> Option<Option<Vec<String>>> {
+    let (ox, oy) = windows(img).into_iter().next()?;
+    let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+    let row = crate::uifont::read_small_line(img, (rx + SHORT_ROW_X, img.w as i32), (ry + SHORT_ROW_TOPS.0, ry + SHORT_ROW_TOPS.1), &crate::uifont::is_black);
+    Some(row.and_then(|(text, _, _)| {
+        let parts: Vec<String> = text.split(" / ").map(str::to_string).collect();
+        (level_row(&text) && parts.len() >= 3).then_some(parts)
+    }))
+}
+
+/// The base level of the short window from its pixels: the first part of its level row
+/// ("Lv.70 / Priest / …", [`short_row`]), digits only after the level word. OCR reads that row's
+/// "0" as "C" (see [`level`]); the pixels give the level exactly. `None` when the window is not
+/// to be found in the pixels, `Some(None)` when it is but no level reads.
+pub fn pixel_short_level(img: &Rgba) -> Option<Option<u32>> {
+    Some(short_row(img)?.and_then(|parts| {
+        let word = LEVEL_WORDS.iter().find(|w| parts[0].starts_with(*w))?;
+        let digits = parts[0][word.len()..].strip_prefix('.')?;
+        (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| digits.parse().ok()).flatten().filter(|l| (1..=999).contains(l))
+    }))
+}
+
 /// The character's class (`classes`, the English name of it) from the window's pixels: in the
 /// full window the row under the name (Tahoma 12 as the name, `uifont::read_name_line`), in the
 /// short one the second part of the level row ("Lv.66 / Priest / …", Arial 11). The full
@@ -527,13 +573,7 @@ const SHORT_ROW_TOPS: (i32, i32) = (13, 20);
 pub fn pixel_class(img: &Rgba, short: bool) -> Option<Option<&'static str>> {
     let ink = &crate::uifont::is_black;
     if short {
-        let (ox, oy) = windows(img).into_iter().next()?;
-        let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
-        let row = crate::uifont::read_small_line(img, (rx + SHORT_ROW_X, img.w as i32), (ry + SHORT_ROW_TOPS.0, ry + SHORT_ROW_TOPS.1), ink);
-        return Some(row.and_then(|(text, _, _)| {
-            let parts: Vec<&str> = text.split(" / ").collect();
-            (level_row(&text) && parts.len() >= 3).then(|| crate::classes::canonical(parts[1])).flatten()
-        }));
+        return Some(short_row(img)?.and_then(|parts| crate::classes::canonical(&parts[1])));
     }
     let (pen, top) = title_at(img)?;
     // The name wiped glyph by glyph where it reads: its descenders reach into the class row's
@@ -1041,6 +1081,7 @@ mod tests {
         }
         for file in ["basicinfo_short_exact.png", "basicinfo_short.png"] {
             assert_eq!(pixel_class(&load(file), true), Some(Some("Priest")), "{file}");
+            assert_eq!(pixel_short_level(&load(file)), Some(Some(66)), "{file}");
         }
         let (full, short) = (load("basicinfo_full_exact.png"), load("basicinfo_short_exact.png"));
         let put = |img: &mut Rgba, x: u32, y: u32, p: [u8; 4]| {
@@ -1073,6 +1114,12 @@ mod tests {
         assert_eq!(pixel_class(&short_with("Lv.66 / Wizard / Lv.67 / Exp. 90.2 %"), true), Some(Some("Wizard")));
         assert_eq!(pixel_class(&short_with("Niv.66 / Sage / Niv.67 / Exp. 90.2 %"), true), Some(Some("Sage")));
         assert_eq!(pixel_class(&short_with("Lv.66 / Bauer / Lv.67 / Exp. 90.2 %"), true), Some(None));
+        // The level of the short window: what OCR read as "Lv.7Cl" and "Lv.6Cl" (see `level`).
+        assert_eq!(pixel_short_level(&short_with("Lv.70 / Priest / Lv.70 / Exp. 27.2 %")), Some(Some(70)));
+        assert_eq!(pixel_short_level(&short_with("Lv.60 / Hunter / Lv.50 / Exp. 0.3 %")), Some(Some(60)));
+        assert_eq!(pixel_short_level(&short_with("Niv.73 / Sage / Niv.70 / Exp. 1.0 %")), Some(Some(73)));
+        assert_eq!(pixel_short_level(&short_with("Lv.7 / Priest / Lv.70 / Exp. 27.2 %")), Some(Some(7)));
+        assert_eq!(pixel_short_level(&short_with("Lv. / Priest / Lv.70 / Exp. 27.2 %")), Some(None));
         // The title covered: the full window is not to be found in the pixels.
         let mut f = full.clone();
         for (x, y) in (15..40).flat_map(|x| (2..12).map(move |y| (x, y))) {
@@ -1155,6 +1202,14 @@ mod tests {
         assert_eq!(parse(&w).unwrap().weight, Some((594, 2900)));
         assert_eq!(level("Base Lv. 99"), Some(99));
         assert_eq!(level("Ly¥.66 / Priest"), Some(66));
+        // The short window's rows as OCR read them on four PCs from 12.11.2026 on: the "0" a
+        // "C", the slash after it an "l" or "I".
+        assert_eq!(level("Lv.7Cl Priest Lv.7Cl Exp. 27.2 %"), Some(70));
+        assert_eq!(level("Lv.7CI Assassin Lv.7CI Exp. 0.2 %"), Some(70));
+        assert_eq!(level("Lv.6Cl Hunter ! Exp. 0.3 %"), Some(60));
+        assert_eq!(level("Lv.7ll Priest"), Some(71));
+        assert_eq!(level("Lv.7l Priest"), Some(71));
+        assert_eq!(level("Lv.6t:y Exp. 0.3 96"), None);
         assert_eq!(exp_share("Lv.66 Priest Lv.67 Exp. 79.4 %"), Some(0.794));
         assert_eq!(exp_share("Lv.66 / Priest / Lv.67 / Exp. 0.0 %"), Some(0.0));
     }
